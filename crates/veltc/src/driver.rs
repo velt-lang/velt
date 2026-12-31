@@ -338,6 +338,8 @@ pub struct Session {
     /// The pools' sizes the manifests set, by C library (`vpm::PackageGraph::native_threads`),
     /// which lowering folds into the program's async C calls; set by the check.
     pub native_threads: Vec<(String, usize)>,
+    /// The search for std's prebuilt objects, begun beside the load of a program for `velt dev`'s JIT.
+    pub(crate) hooks_ahead: Option<std_cache::Ahead>,
 }
 
 impl Session {
@@ -397,7 +399,7 @@ fn prebuilt_finder(
     match (scope.prebuilt && !sess.generator_build, scope.jit) {
         (false, _) => None,
         (true, false) => std_cache::Finder::for_build(opts),
-        (true, true) => std_cache::Finder::for_jit(opts, sess.verbose),
+        (true, true) => std_cache::Finder::for_jit(opts, sess.verbose, sess.hooks_ahead.as_ref()),
     }
 }
 
@@ -436,6 +438,8 @@ fn compile_to_vir_linking(
         ..CheckScope::default()
     };
     let whole = scope.clone();
+    sess.hooks_ahead =
+        (scope.jit && !sess.generator_build).then(|| std_cache::Ahead::begin(opts, sess.verbose));
     // What a check again starts from: the files and diagnostics from before this one.
     let before = (sess.sm.files().count(), sess.diagnostics.len());
     let loaded = units_lowering::load(sess, opts, dest, &mut scope)?;
