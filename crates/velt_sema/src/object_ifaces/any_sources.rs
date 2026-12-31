@@ -5,6 +5,8 @@
 //! object, and one of std's options types made the program's casts views, which a whole-program
 //! check has none of.
 
+use rustc_hash::FxHashSet;
+
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::units::Stage;
@@ -15,6 +17,33 @@ impl Ctx<'_> {
     /// may give), and a literal's own interface type.
     pub(crate) fn note_dyn_object_source(&mut self, t: TyId) {
         self.note_dyn_object_source_in(t, None);
+    }
+
+    /// A value of type `t` that the program's own code converts to `any`.
+    pub(crate) fn note_own_source(&mut self, t: TyId) {
+        self.object_impls.generic_sources |= self.has_type_params(t);
+    }
+
+    /// The types converted to `any` in generic code of the program's own, as each site that
+    /// instantiates it makes them (`pass(o)` of `pass<T>(t: T) { return read(t); }`), are sources as
+    /// those converted elsewhere (#8220). Asked where the program converts what an `any` holds to an
+    /// object type or an interface alone (`to_iface`): no other looks at them.
+    ///
+    /// A program may hold hundreds of types so (what each `Signal<T>` is of), and cast to as many. So one
+    /// held in no other way (`generic_only`) is viewed only where the cast would stop otherwise;
+    /// elsewhere the cast copies it, as before (`Ctx::copied_as_before`).
+    pub(super) fn note_generic_sources(&mut self, to_iface: bool) {
+        let casts = to_iface || self.object_impls.views.casts_any();
+        if !self.object_impls.generic_sources || !casts {
+            return;
+        }
+        let before = self.view_sources();
+        for t in crate::any_iface_sites::held_in_generics(self) {
+            self.note_dyn_object_source(t);
+        }
+        let mut more: FxHashSet<TyId> = self.view_sources().into_iter().collect();
+        before.iter().for_each(|t| _ = more.remove(t));
+        self.object_impls.generic_only = more;
     }
 
     /// [`Self::note_dyn_object_source`] in the body of `by` (`None`: outside a function).
