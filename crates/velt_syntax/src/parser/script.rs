@@ -9,7 +9,9 @@
 //! function the code makes names (an arrow, a function expression, a method, a function declared
 //! in a block; #1872): as in Node, that function sees the module's variable, which it may assign
 //! from another task (a request handler), and what the statements assign after making it, where
-//! a local of `main` would be captured as a copy. When module state can't hold one that only
+//! a local of `main` would be captured as a copy. With an object that stays, its other names and the
+//! object literals holding it stay too, where such a function names them (#7147): one object on a
+//! worker, which gets a copy of the module and one of the function. When module state can't hold one that only
 //! a function the code makes keeps there (a promise, a variable a `Mutex` `with` callback uses:
 //! types the parser can't see), sema checks the program again with it in `main`, where it was
 //! before (`velt_sema` `script_locals`). Sema initializes the
@@ -257,7 +259,12 @@ impl Parser<'_> {
                 let names = bound_names(&v.pattern);
                 let used = (0..items.len())
                     .any(|j| j != i && keep[j] && names.iter().any(|n| free[j].contains(n)));
-                if used {
+                // A closure's other name for an object that stays, or an object holding it: a worker gets a
+                // copy of the module, and one of the closure with what it captured. As a local of `main` this
+                // would be copied with the closure, and be another object there (#7147).
+                let beside =
+                    || captured.iter().any(|n| names.contains(n)) && holds_kept(items, &keep, v);
+                if used || beside() {
                     keep[i] = true;
                     changed = true;
                 }
@@ -427,6 +434,64 @@ fn fresh_object(e: &Expr) -> bool {
         ExprKind::Paren(e) | ExprKind::Cast { expr: e, .. } => fresh_object(e),
         _ => false,
     }
+}
+
+/// Is an object that variable `v` is another name of, or holds as it is made, one that a variable which stays
+/// (`keep`) is made with?
+fn holds_kept(items: &[Item], keep: &[bool], v: &VarDecl) -> bool {
+    let mut names = held_objects(v);
+    let mut at = 0;
+    while let Some(name) = names.get(at).cloned() {
+        at += 1;
+        for (item, keep) in items.iter().zip(keep) {
+            let ItemKind::Var(of) = &item.kind else {
+                continue;
+            };
+            if !bound_names(&of.pattern).contains(&name) {
+                continue;
+            }
+            let made = |e: &Expr| fresh_object(e) || matches!(bare(e).kind, ExprKind::Object(_));
+            if *keep && of.init.as_ref().is_some_and(made) {
+                return true;
+            }
+            for n in held_objects(of) {
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+        }
+    }
+    false
+}
+
+/// `e` without parentheses and casts.
+fn bare(e: &Expr) -> &Expr {
+    match &e.kind {
+        ExprKind::Paren(e) | ExprKind::Cast { expr: e, .. } => bare(e),
+        _ => e,
+    }
+}
+
+/// The names whose values variable `v` is or holds as it is made: of a plain name, or an object literal. None
+/// where its type is one that checks narrow, or where a function in it names `v` itself (`fresh` in
+/// [`Parser::kept_vars`]).
+fn held_objects(v: &VarDecl) -> Vec<String> {
+    let Some(init) = &v.init else {
+        return vec![];
+    };
+    if !matches!(bare(init).kind, ExprKind::Ident(_) | ExprKind::Object(_)) {
+        return vec![];
+    }
+    let names = bound_names(&v.pattern);
+    if v.ty.as_deref().is_some_and(wide_type)
+        || own_captures(init).iter().any(|n| names.contains(n))
+    {
+        return vec![];
+    }
+    (super::script_names::expr_free_uses(init).into_iter())
+        .filter(|u| !u.deferred)
+        .map(|u| u.name)
+        .collect()
 }
 
 /// The names the functions that `init` makes refer to.
