@@ -1,0 +1,42 @@
+// A class method is visible in a conditional type, including through a base.
+type HasRun<T> = T extends { run(): void } ? "yes" : "no";
+type Takes<T> = T extends { run(n: number): string } ? "yes" : "no";
+type Result<T> = T extends { run(n: number): infer R } ? R : never;
+type Argument<T> = T extends { run(n: infer A): string } ? A : never;
+type Mixed<T> = T extends { id: number; run(): void } ? "yes" : "no";
+
+class Task { run(): void {} }
+class Count { id = 1; run(): number { return this.id; } }
+class Missing { stop(): void {} }
+class OnlyStatic { static run(): void {} }
+class Hidden { private run(): void {} }
+class Protected { protected run(): void {} }
+class Field { run = () => 1; }
+class Accessor { get run(): number { return 2; } }
+class Base<T> { run(n: T): string { return String(n); } }
+class Child extends Base<number> {}
+class Required { run(n: number, x: number): string { return String(x + n); } }
+class Wrong { run(n: number): number { return n; } }
+class Later { async run(): Promise<number> { return 1; } }
+
+const a: HasRun<Task> = "yes";
+const b: HasRun<Count> = "yes";
+const c: HasRun<Missing> = "no";
+const d: HasRun<OnlyStatic> = "no";
+const e: HasRun<Hidden> = "no";
+const f: HasRun<Protected> = "no";
+const g: HasRun<Field> = "yes";
+const h: HasRun<Accessor> = "no";
+const i: HasRun<Child> = "no";
+const j: HasRun<Later> = "yes";
+console.log(a, b, c, d, e, f, g, h, i, j);
+const k: Takes<Base<number>> = "yes";
+const l: Takes<Child> = "yes";
+const m: Takes<Base<string>> = "no";
+const n: Takes<Required> = "no";
+const o: Takes<Wrong> = "no";
+const p: Mixed<Count> = "yes";
+const q: Mixed<Task> = "no";
+const r: Result<Child> = "result";
+const s: Argument<Child> = 23;
+console.log(k, l, m, n, o, p, q, r, s);

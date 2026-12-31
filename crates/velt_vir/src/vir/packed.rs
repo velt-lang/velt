@@ -86,6 +86,20 @@ impl std::fmt::Debug for Packed {
 }
 
 impl Packed {
+    /// A body that is read from elsewhere, until [`Self::lies_in`] says where: at `at` in one block with others.
+    pub(super) fn read(at: Range<usize>, blocks: u32, calls: Option<CallNotes>) -> Packed {
+        Packed {
+            bytes: None,
+            at,
+            blocks,
+            calls: calls.map(Box::new),
+        }
+    }
+
+    pub(super) fn lies_in(&mut self, block: &Arc<[u8]>) {
+        self.bytes = (!self.at.is_empty()).then(|| block.clone());
+    }
+
     /// What was noted of the body, if anything.
     pub fn calls(&self) -> Option<&CallNotes> {
         self.calls.as_deref()
@@ -179,7 +193,7 @@ impl Function {
         self.packed.calls = calls;
     }
 
-    fn param_locals(&self) -> Vec<LocalDecl> {
+    pub(super) fn param_locals(&self) -> Vec<LocalDecl> {
         self.locals[..self.params.len().min(self.locals.len())].to_vec()
     }
 

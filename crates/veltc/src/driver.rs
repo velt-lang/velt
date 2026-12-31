@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use velt_common::{Diagnostics, SourceMap};
+use velt_common::{std_hooks, Diagnostics, SourceMap};
 use velt_sema::hir;
 use velt_vir::vir;
 
@@ -27,6 +27,7 @@ mod host_modules;
 pub(crate) mod jsx_runtime;
 mod last_counted;
 mod load_stage;
+mod looked;
 pub(crate) mod memory;
 mod one_go;
 mod optimize;
@@ -65,15 +66,18 @@ pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, PLACES
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    decline_library, library_checked, library_file_changed, library_runs, pin_library,
-    prebuilt_library_entries, prebuilt_library_files, prebuilt_link_library, prebuilt_say_link,
-    prebuilt_ship, prebuilt_warm, HookLibrary, NOT_STORED, PREBUILT_SAY,
+    decline_library, lasting, library_checked, library_file_changed, library_is_linked,
+    library_runs, library_waits, pin_library, prebuilt_library_entries, prebuilt_library_files,
+    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, HookLibrary,
+    NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 
 pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
 pub use file_names::NamesFor;
+pub(crate) use looked::project_settled;
+pub use looked::Looked;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
 use output::{codegen_units, link_stage, write_file};
@@ -205,6 +209,10 @@ pub struct Session {
     /// `velt dev`: `Some` asks for the checked program's interface summary, which replaces it
     /// (`velt_sema::interface`). `None`: none is made.
     pub interfaces: Option<std::sync::Arc<velt_sema::interface::Summary>>,
+    /// `velt dev`: note what the build looks at ([`Session::looked`]). When what the packages come from was
+    /// read: the process's start.
+    pub looks: Option<std::time::SystemTime>,
+    pub looked: Option<Looked>,
     /// The running version's, which a warm reload may change by the edited functions alone.
     pub running: Option<std::sync::Arc<velt_sema::interface::Summary>>,
     /// `velt dev`: keep the check of the program (`velt_sema::KeptCheck`, in [`Session::kept`]),
@@ -233,6 +241,8 @@ pub struct Session {
     pub kept_lowering: Option<velt_vir::KeptLowering>,
     /// A warm reload's edited files, whose functions are lowered into the kept lowering.
     pub splice_files: Option<Vec<velt_common::FileId>>,
+    /// The functions and constants that hold another value, where the edit changes values alone.
+    pub splice_values: Option<Vec<hir::DefId>>,
     /// A warm reload's program got the numbers of the version before, or why not
     /// (`velt_sema::KeptCheck::align`).
     pub aligned: Option<Result<velt_sema::Aligned, String>>,
@@ -503,11 +513,14 @@ fn lower_checked(
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,
-        executor_object: dest != VirFor::Jit
-            && velt_common::std_hooks::prebuilt::executor_object(
+        // The JIT's program calls it where `velt dev`'s library of lasting modules has it.
+        executor_object: match dest {
+            VirFor::Jit => lasting::has(std_hooks::prebuilt::EXECUTOR),
+            _ => std_hooks::prebuilt::executor_object(
                 velt_codegen_llvm::is_wasm(&target),
                 opts.release,
             ),
+        },
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
         packs_after: None,
@@ -683,7 +696,7 @@ pub fn compile_for_jit(
     sess: &mut Session,
     opts: &BuildOptions,
 ) -> Result<vir::Program, BuildError> {
-    on_pipeline_thread(sess, |sess| compile_to_vir_linking(sess, opts, VirFor::Jit))
+    on_pipeline_thread(sess, |sess| looked::compile(sess, opts))
 }
 
 /// [`compile_for_jit`] with what module resolution looked at, as a stamped build notes it: the
