@@ -544,7 +544,11 @@ impl KeptCheck {
                 }
                 let modules: Vec<_> = edited_modules.iter().map(made).collect::<Option<_>>()?;
                 let facts = cx.for_reload.source_facts.clone()?;
-                Some(Probed { facts, modules })
+                Some(Probed {
+                    facts,
+                    modules,
+                    groups: None,
+                })
             });
             let ask = || {
                 crate::timings::pass("kept: probe", || {
@@ -629,6 +633,10 @@ impl KeptCheck {
                 crate::kept_imports::bind_again(&mut cx, *m, old)?;
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
+            }
+            // (The program's own come first, `ctx.set_closure_groups`.)
+            for (had, now) in (cx.closure_groups.iter_mut()).zip(probed.groups.iter().flatten()) {
+                had.arrows.clone_from(&now.arrows);
             }
             // Bodies that aren't checked again go by the answers there were.
             crate::source_answers::ask_again(&mut cx, &probed.modules)?;
