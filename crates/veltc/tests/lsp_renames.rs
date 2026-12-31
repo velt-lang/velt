@@ -629,3 +629,100 @@ f();"#;
         .replace("log(Symbol", "log(label");
     changes_only(src, "Symbol =", "label", &after);
 }
+
+/// `src` with every `«x»` renamed to `new`, from each of them, and it prints what it did.
+fn each_is_renamed(src: &str, new: &str) {
+    let before = src.replace(['«', '»'], "");
+    let mut after = String::new();
+    let mut at = vec![];
+    let mut len = 0;
+    for part in src.split('«') {
+        let rest = match part.split_once('»') {
+            Some((name, rest)) => {
+                at.push(len);
+                len += name.len();
+                after.push_str(new);
+                rest
+            }
+            None => part,
+        };
+        after.push_str(rest);
+        len += rest.len();
+    }
+    is_right(&before);
+    is_right(&after);
+    for lo in at {
+        // The shortest text that is found there first.
+        let from = &before[lo..];
+        let end = (1..=from.len())
+            .find(|&n| from.is_char_boundary(n) && before.find(&from[..n]) == Some(lo));
+        let needle = &from[..end.expect("a text of its own")];
+        let got = renamed(&before, needle, new);
+        assert_eq!(got.as_deref(), Ok(after.as_str()), "from `{needle}`");
+    }
+}
+
+#[test]
+fn a_type_parameter_is_renamed_where_it_can_be_named() {
+    each_is_renamed(
+        "type T = string;
+class Box<«T»> {
+  private all: Map<string, «T»> = new Map<string, «T»>();
+  constructor(first: «T») { this.all.set(\"first\", first); }
+  map<U>(f: (x: «T») => U): Box<U> { return new Box<U>(f(this.first())); }
+  other<T>(x: T): T { return x; }
+  first(): «T» { return this.all.get(\"first\") as «T»; }
+}
+const t: T = new Box(1).other(\"a\");
+console.log(t, new Box(2).map((x) => x + 1).first());
+",
+        "Item",
+    );
+}
+
+/// `new X()` where a constant or a parameter holds the class: a value alone, no type of that name.
+#[test]
+fn a_variable_that_holds_a_class_is_renamed() {
+    each_is_renamed(
+        "class A { constructor(public n: number) {} }
+const «kept»: new (n: number) => A = A;
+function later(held: new (n: number) => A): A { return new held(4); }
+console.log(new «kept»(1).n, later(«kept»).n);
+",
+        "maker",
+    );
+    each_is_renamed(
+        "class A { constructor(public n: number) {} }
+function later(«held»: new (n: number) => A): A { return new «held»(4); }
+console.log(later(A).n);
+",
+        "maker",
+    );
+}
+
+/// Uses the check records nothing for, or another thing: beside a value of an `any`, in the condition on a
+/// cast of one, and the rest of one.
+#[test]
+fn a_use_beside_an_any_is_renamed() {
+    each_is_renamed(
+        "const held: any = { id: 1 };
+function triple(this: any, «n»: number): number { return this.id * 3 + «n»; }
+console.log(triple.call(held, 2));
+",
+        "more",
+    );
+    each_is_renamed(
+        "const held: any = { id: 1 };
+const «o» = held.id as number | undefined;
+if («o») { console.log(«o»); }
+",
+        "one",
+    );
+    each_is_renamed(
+        "const held: any = { id: 1, a: 2, b: 3 };
+const { id, ...«rest» } = held;
+console.log(id, «rest»);
+",
+        "others",
+    );
+}
