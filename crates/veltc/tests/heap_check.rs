@@ -62,6 +62,27 @@ export function overRelease<T>(o: T): void {
   }
 }
 
+/** Makes the first word of the block at `p` the count of its last reference. */
+export function count(p: u64): void {
+  // SAFETY: a block of the test's, of a word or more.
+  unsafe {
+    addressStore<u64>(p as usize, 1);
+  }
+}
+
+/** A reference to the counted block at `p` (`size` bytes) taken and given up, as compiled code does. */
+export function takeAndGive(p: u64, size: u64): void {
+  // SAFETY: none: the tests do it to a freed block.
+  unsafe {
+    addressStore<u64>(p as usize, addressLoad<u64>(p as usize) + 1);
+    if (addressLoad<u64>(p as usize) == 1) {
+      heapFree(p, size, 8);
+    } else {
+      addressStore<u64>(p as usize, addressLoad<u64>(p as usize) - 1);
+    }
+  }
+}
+
 /** The word at `p`. */
 export function peek(p: u64): u64 {
   // SAFETY: none: the tests read where they must not.
@@ -98,7 +119,7 @@ fn probe_std(dir: &test_dir::TestDir) {
 /// `vars` (the others unset).
 fn run(dir: &test_dir::TestDir, name: &str, body: &str, args: &[&str], vars: &[&str]) -> Output {
     let main = format!(
-        "import {{ alloc, free, freeBufferOf, peek, poke }} from \"velt/zz_probe\";\n\
+        "import {{ alloc, count, free, freeBufferOf, peek, poke, takeAndGive }} from \"velt/zz_probe\";\n\
          function main() {{\n  {body}\n  console.log(\"after\");\n}}\n"
     );
     run_source(dir, name, &main, args, vars)
@@ -175,6 +196,13 @@ fn each_misuse_aborts_with_its_report() {
             (
                 "double",
                 "const p = alloc(24, 8);\n  free(p, 24, 8);\n  free(p, 24, 8);",
+                "double free",
+                24,
+            ),
+            (
+                // Balanced, so no word of the block tells: its count starts at 0 then.
+                "taken_again",
+                "const p = alloc(24, 8);\n  count(p);\n  free(p, 24, 8);\n  takeAndGive(p, 24);",
                 "double free",
                 24,
             ),

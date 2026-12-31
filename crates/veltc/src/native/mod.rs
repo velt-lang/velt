@@ -31,6 +31,7 @@ pub fn check_declares(
     graph: Option<&PackageGraph>,
     std_files: &HashSet<FileId>,
     target: &str,
+    inputs: &mut Vec<String>,
     diags: &mut Diagnostics,
 ) -> CChecked {
     let mut checked = c_decls::Checked::default();
@@ -66,7 +67,7 @@ pub fn check_declares(
     if let Some(root) = check_std {
         headers::check_std(p, sm, root, std_files, target, diags);
     }
-    headers::check(p, sm, graph, std_files, target, diags)
+    headers::check(p, sm, graph, std_files, target, inputs, diags)
 }
 
 /// The error for a `declare function` (not `declare c`) outside the standard library.

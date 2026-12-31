@@ -1,5 +1,8 @@
-void_result_as_value.velt:7:9: error: the type `{ run: () => string }` does not implement `{ run: () => void }`
+void_result_as_value.velt:12:6: error: the type `() => string` does not satisfy the constraint `() => void`
+  = note: required by `T extends () => void` of function `call`
+
+void_result_as_value.velt:13:9: error: the type `{ run: () => string }` does not implement `{ run: () => void }`
   = note: required by `T extends { run: () => void }` of function `callAll`
 
-void_result_as_value.velt:9:43: error: mismatched types
+void_result_as_value.velt:15:43: error: mismatched types
   = note: expected Record<string, () => void>, found Record<string, () => string>
