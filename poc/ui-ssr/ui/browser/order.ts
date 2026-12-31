@@ -40,6 +40,7 @@ function rising(was: number[]): number[] {
   for (let i = 0; i < was.length; i++) {
     if (was[i] < 0) continue;
     let lo = 0, hi = tails.length;
+    if (hi > 0 && was[tails[hi - 1]] < was[i]) lo = hi;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       if (was[tails[mid]] < was[i]) lo = mid + 1; else hi = mid;

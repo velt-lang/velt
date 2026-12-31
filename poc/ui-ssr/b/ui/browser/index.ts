@@ -1,7 +1,7 @@
 import { arrived, owner, page } from "../../../ui/browser/owner";
-import { build } from "../../../ui/browser/signal";
+import { build, unread } from "../../../ui/browser/signal";
 import { Cursor } from "../../../ui/browser/place";
-import { child, part, Setup } from "./block";
+import { child, part } from "./block";
 import { Cx, late } from "./cx";
 import type { Element } from "./jsx-runtime";
 
@@ -11,9 +11,12 @@ export type { Child, Element, UiEvent } from "./jsx-runtime";
 
 /** `setup` runs once for each place the component stands in; the function it gives runs again when something it read changes. */
 export function component<P = {}>(setup: (props: P, cx: Cx) => () => Element | string | number | null | undefined | false): (props: P) => Element {
-  const made = new Setup(setup);
-  return () => made as unknown as Element;
+  const c = () => null as unknown as Element;
+  return Object.assign(c, { setup });
 }
+
+/** The value of this moment, for setup: it will not follow. */
+export const first = <T>(read: () => T): T => unread(read);
 
 /** Makes the server's page alive. */
 export function hydrate(app: (props: {}) => Element, root: HTMLElement, setup?: (cx: Cx) => void): void {

@@ -9,15 +9,18 @@ sed '/lowered/d; /^export async function listAsLowered/,/^}/d' $A/list.tsx > src
 python3 ../../bench/for_b.py $A/main.velt src/main.velt
 python3 ../../bench/for_b.py $A/server.tsx src/server.tsx
 cat > src/shapes.tsx <<'T'
-import type { Element } from "ui";
+import { component, type Element } from "ui";
 import type { SmallPageData, TableRow } from "./data";
-import { Level, SmallPage, Table } from "./pages";
+import { Level, PlainLevel, SmallPage, Table } from "./pages";
 
 export function small(page: SmallPageData): Element {
   return <SmallPage page={page} />;
 }
 export function table(rows: TableRow[]): Element {
   return <Table rows={rows} />;
+}
+export function deepPlain(): Element {
+  return component(() => () => <PlainLevel depth={12} branching={3} />)({});
 }
 export function deep(): Element {
   return <Level depth={12} branching={3} />;

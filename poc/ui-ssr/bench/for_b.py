@@ -8,6 +8,7 @@ if sys.argv[1].endswith("main.velt"):
     i = s.index('  if (how == "writer")'); j = s.index('  if (shape == "small-page") {\n    return renderNow')
     s = s[:i] + s[j:]
     s = s.replace('how == "cx" ? page.cxTable(inp.rows) : page.table(inp.rows)', "page.table(inp.rows)")
+    s = s.replace('return renderNow(page.deep(), cx)', 'return renderNow(how == "plain" ? page.deepPlain() : page.deep(), cx)')
 else:
     i = s.index("/** Gives its number"); j = s.index("async function main()")
     s = s[:i] + s[j:]

@@ -596,6 +596,7 @@ impl KeptCheck {
             let (mut were, mut are) = (vec![], vec![]);
             for (def, m, at) in found {
                 let new = probed.modules.iter().find(|(i, _)| *i == m);
+                let at_item = at.0;
                 let code = new.and_then(|(_, new)| code_at(&new.ast, at));
                 let code = code.ok_or("not found in the edited module")?;
                 let old = code_at(&cx.modules[m].ast, at).ok_or("not found in its module")?;
@@ -611,6 +612,13 @@ impl KeptCheck {
                 were.push(at);
                 are.push(code.span());
                 defs.push((def, code));
+                // A component's body that writes its JSX is made of the same code.
+                let item = new.and_then(|(_, new)| new.ast.items.get(at_item));
+                if let Some((d, f)) =
+                    item.and_then(|i| crate::collect::jsx_written::again(&cx, m, i))
+                {
+                    defs.push((d, Code::Fn(f)));
+                }
                 // A static method is one more definition in each class that inherits it.
                 let Code::Fn(old) = old else { continue };
                 for copy in same_source(&cx, old) {
@@ -725,6 +733,9 @@ impl KeptCheck {
             };
             if let Some(rules) = copies.answers.found() {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
+            }
+            if let (Some(why), true) = (&why, std::env::var_os("VELT_RELOAD_WHY").is_some()) {
+                eprintln!("velt-sema: more than literals: {why}");
             }
             let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more), &[]));
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;

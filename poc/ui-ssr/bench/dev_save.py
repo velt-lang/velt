@@ -1,9 +1,9 @@
 """One save in `velt dev`: from writing the file until the server answers with the new page."""
 import os, re, signal, subprocess, sys, time, urllib.request
-app = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../app")
+app = os.path.join(os.path.dirname(os.path.abspath(__file__)), sys.argv[1] if len(sys.argv) > 1 else "../app")
 page = os.path.join(app, "src/pages/BookList.tsx"); keep = open(page).read()
 env = dict(os.environ, PORT="3444")
-log = open(os.path.join(app, "../out/dev.log"), "w")
+log = open(os.path.join(app, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../out/dev.log")), "w")
 def body():
     try: return urllib.request.urlopen("http://127.0.0.1:3444/books", timeout=2).read().decode()
     except Exception: return ""
