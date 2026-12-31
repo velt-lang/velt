@@ -24,6 +24,8 @@ pub(crate) struct NestedItem {
     pub lo: u32,
     pub hi: u32,
     pub name: String,
+    /// Its name with those of the functions around it, which no other item has.
+    pub qual: String,
     pub item: Item,
 }
 
@@ -239,6 +241,7 @@ fn fn_body<'m>(
             lo: scope.lo,
             hi: scope.hi,
             name: ident.name.clone(),
+            qual: q.clone(),
             item: it,
         });
         item_bodies(cx, m, item, &q, (&locals, tparams), inner_class, defs, used);
@@ -475,6 +478,6 @@ fn reject_nested_statics(cx: &mut Ctx, item: &ast::Item) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     NestedItem {
-        module, lo, hi, name, item,
+        module, lo, hi, name, qual, item,
     }
 }
