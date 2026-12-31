@@ -1,0 +1,118 @@
+class Animal { a = 1; }
+class Dog extends Animal { d = 2; }
+type HasRun<T> = T extends { run(): void } ? "yes" : "no";
+type MDog<T> = T extends { run(x: Dog): void } ? "yes" : "no";
+type PDog<T> = T extends { run: (x: Dog) => void } ? "yes" : "no";
+type MAnimal<T> = T extends { run(x: Animal): void } ? "yes" : "no";
+type PAnimal<T> = T extends { run: (x: Animal) => void } ? "yes" : "no";
+type Num<T> = T extends { run(x: number): number } ? "yes" : "no";
+type Opt<T> = T extends { run?: () => void } ? "yes" : "no";
+type OptB<T> = T extends { run?: () => void; b?: number } ? "yes" : "no";
+type Prop<T> = T extends { run: number } ? "yes" : "no";
+type Unk<T> = T extends { run: unknown } ? "yes" : "no";
+type Und<T> = T extends { run: (() => void) | undefined } ? "yes" : "no";
+type Any<T> = T extends { run(...args: any[]): any } ? "yes" : "no";
+type Deep<T> = T extends { t: { run(): void } } ? "yes" : "no";
+type Arr<T> = T extends { run(): void }[] ? "yes" : "no";
+type Pro<T> = T extends { run(): Promise<number> } ? "yes" : "no";
+type StrF<T> = T extends { run(x: string): void } ? "yes" : "no";
+type Empty<T> = T extends {} ? "yes" : "no";
+type Keys<T> = T extends { run(): void; stop(): void } ? "yes" : "no";
+type Not<T> = T extends { a: number } ? "yes" : "no";
+interface IRun { run(): void }
+type IfRun<T> = T extends IRun ? "yes" : "no";
+class Plain { run(): void {} }
+class TakesDog { run(x: Dog): void {} }
+class TakesAnimal { run(x: Animal): void {} }
+class Gen { run<V>(v: V): V { return v; } }
+class GenC<U> { run<V extends U>(v: V): V { return v; } }
+class PrivB { b = 1; private run(): void {} }
+class ProtB { b = 1; protected run(): void {} }
+class PrivField { b = 1; private run = 1; }
+class StatB { b = 1; static run(): void {} }
+class SetOnly { set run(x: number) {} }
+class GetSet { get run(): number { return 1; } set run(x: number) {} }
+class Over {
+    run(x: number): number;
+    run(x: string): string;
+    run(x: number | string): number | string { return x; }
+}
+class OptParam { run(x?: number): number { return 1; } }
+class Asy { async run(): Promise<number> { return 1; } }
+class Two { run(): void {} stop(): void {} }
+class Holder { t = new Plain(); }
+abstract class Abs { abstract run(): void; }
+class FromAbs extends Abs { run(): void {} }
+class Sub extends Plain { stop(): void {} }
+class PrivOnly { private run(): void {} }
+class RunN { run(x: number): void {} }
+interface HasOpt { run?(): void }
+class StrM { run(x: string): number { return 1; } }
+class Impl implements IRun { run(): void {} }
+const c0: HasRun<Plain> = "yes";
+const c1: MDog<TakesDog> = "yes";
+const c2: MDog<TakesAnimal> = "yes";
+const c3: MAnimal<TakesDog> = "yes";
+const c4: PAnimal<TakesDog> = "no";
+const c5: PDog<TakesAnimal> = "yes";
+const c6: PDog<TakesDog> = "yes";
+const c9: Num<GenC<string>> = "no";
+const c10: StrF<Gen> = "yes";
+const c11: Opt<PrivB> = "no";
+const c12: OptB<PrivB> = "no";
+const c13: OptB<ProtB> = "no";
+const c14: OptB<PrivField> = "no";
+const c15: OptB<StatB> = "yes";
+const c16: OptB<Plain> = "yes";
+const c17: Opt<PrivOnly> = "no";
+const c18: HasRun<SetOnly> = "no";
+const c20: Prop<GetSet> = "yes";
+const c21: Num<Over> = "yes";
+const c22: StrF<Over> = "yes";
+const c23: Num<OptParam> = "yes";
+const c24: HasRun<OptParam> = "yes";
+const c28: Unk<Plain> = "yes";
+const c29: Unk<StatB> = "no";
+const c30: Und<Plain> = "yes";
+const c31: Any<TakesDog> = "yes";
+const c32: Any<Gen> = "yes";
+const c33: Any<StatB> = "no";
+const c34: Any<Asy> = "yes";
+const c35: Deep<Holder> = "yes";
+const c36: Arr<Plain[]> = "yes";
+const c37: Arr<StatB[]> = "no";
+const c38: Pro<Asy> = "yes";
+const c39: Pro<Plain> = "no";
+const c40: Empty<Plain> = "yes";
+const c41: Keys<Two> = "yes";
+const c42: Keys<Plain> = "no";
+const c43: Keys<Sub> = "yes";
+const c44: HasRun<Sub> = "yes";
+const c45: HasRun<Abs> = "yes";
+const c46: HasRun<FromAbs> = "yes";
+const c47: IfRun<Plain> = "yes";
+const c48: IfRun<Impl> = "yes";
+const c49: IfRun<Sub> = "yes";
+const c50: IfRun<StatB> = "no";
+const c51: IfRun<IRun> = "yes";
+const c52: HasRun<IRun> = "yes";
+const c53: HasRun<HasOpt> = "no";
+const c54: Opt<HasOpt> = "yes";
+const c56: HasRun<RunN> = "no";
+const c57: HasRun<Plain | Two> = "yes";
+const c60: MDog<{ run(x: Animal): void }> = "yes";
+const c61: MAnimal<{ run(x: Dog): void }> = "yes";
+const c62: PAnimal<{ run: (x: Dog) => void }> = "no";
+const c63: PAnimal<{ run(x: Dog): void }> = "no";
+const c64: Num<StrM> = "no";
+const c65: Not<Animal> = "yes";
+const c66: Not<Dog> = "yes";
+const c67: Any<Plain> = "yes";
+console.log(c0, c1, c2, c3, c4, c5, c6, c9);
+console.log(c10, c11, c12, c13, c14, c15, c16, c17);
+console.log(c18, c20, c21, c22, c23, c24, c28, c29);
+console.log(c30, c31, c32, c33, c34, c35, c36, c37);
+console.log(c38, c39, c40, c41, c42, c43, c44, c45);
+console.log(c46, c47, c48, c49, c50, c51, c52, c53);
+console.log(c54, c56, c57, c60, c61, c62, c63, c64);
+console.log(c65, c66, c67);

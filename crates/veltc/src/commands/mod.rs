@@ -36,7 +36,7 @@ use crate::cli::{Command, DevMode};
 use crate::style;
 
 pub(crate) use build::names_here;
-pub(crate) use build::{argv_env, ARGV_VAR, SCRIPT_VAR};
+pub(crate) use build::{argv_env, reported, ARGV_VAR, SCRIPT_VAR};
 pub use build::{build_options, exit_code, failure_code, report};
 
 /// Run `cmd` and return the process exit code (`velt run` exits directly with the program's code).
@@ -94,13 +94,14 @@ fn execute_command(cmd: Command) -> ExitCode {
             say,
             objects,
             thread_locals,
+            words,
         } => {
-            let linked =
-                crate::driver::prebuilt_link_library(&target, &key, &objects, &thread_locals);
-            if say {
-                return crate::driver::prebuilt_say_link(linked);
+            let defines = [&thread_locals[..], &words];
+            let linked = crate::driver::prebuilt_link_library(&target, &key, &objects, defines);
+            match say {
+                Some(name) => return crate::driver::prebuilt_say_link(&name, linked),
+                None => linked,
             }
-            linked
         }
         Command::Build(args) => return build::build_command(&args),
         Command::Run {

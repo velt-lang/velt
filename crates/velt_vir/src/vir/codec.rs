@@ -12,6 +12,7 @@
 //!   whole: the first problem empties the [`Reader`], and everything after it decodes as zeros. Damage can
 //!   still give another program (a bit of a number): the caller keeps a checksum.
 
+mod packs;
 #[cfg(test)]
 mod tests;
 
@@ -27,18 +28,44 @@ const RESERVE: usize = 1 << 20;
 
 /// The program's bytes.
 pub fn encode(program: &Program) -> Vec<u8> {
+    written(program, false)
+}
+
+/// The program [`encode`] made `bytes` of; `None` when they are not a whole one.
+pub fn decode(bytes: &[u8]) -> Option<Program> {
+    read(bytes, false)
+}
+
+/// [`encode`] with every body as [`Function::pack`] keeps it, after its length: one that is put away is
+/// copied, and [`decode_packed`] reads none.
+pub fn encode_packed(program: &Program) -> Vec<u8> {
+    written(program, true)
+}
+
+/// The program [`encode_packed`] made `bytes` of, its bodies put away; `None` when they are not a whole
+/// one. A body is read when it is taken out, and must be right then: the caller has compared a checksum.
+pub fn decode_packed(bytes: &[u8]) -> Option<Program> {
+    read(bytes, true)
+}
+
+fn written(program: &Program, packs: bool) -> Vec<u8> {
     let mut w = Writer {
         out: Vec::with_capacity(program.funcs.len() * FUNCTION),
         last: None,
+        packs,
     };
     program.enc(&mut w);
     w.out
 }
 
-/// The program [`encode`] made `bytes` of; `None` when they are not a whole one.
-pub fn decode(bytes: &[u8]) -> Option<Program> {
+fn read(bytes: &[u8], packs: bool) -> Option<Program> {
     let mut r = Reader::new(bytes);
-    let program = Program::dec(&mut r);
+    r.packs = packs;
+    let mut program = Program::dec(&mut r);
+    if packs {
+        let block = r.bodies.into();
+        (program.funcs.iter_mut()).for_each(|f| f.packed.lies_in(&block));
+    }
     (!r.failed && r.bytes.is_empty()).then_some(program)
 }
 
@@ -47,6 +74,7 @@ pub(super) fn encode_body(f: &Function, to: &mut Vec<u8>) {
     let mut w = Writer {
         out: std::mem::take(to),
         last: None,
+        packs: false,
     };
     f.locals.enc(&mut w);
     f.blocks.enc(&mut w);
@@ -130,6 +158,8 @@ fn dec_locs(r: &mut Reader) -> Vec<Vec<Option<SrcLoc>>> {
 struct Writer {
     out: Vec<u8>,
     last: Option<SrcLoc>,
+    /// Bodies are written apart ([`encode_packed`]).
+    packs: bool,
 }
 
 struct Reader<'a> {
@@ -138,6 +168,9 @@ struct Reader<'a> {
     uncounted: usize,
     last: Option<SrcLoc>,
     failed: bool,
+    packs: bool,
+    /// The bodies read apart, one after the other.
+    bodies: Vec<u8>,
 }
 
 impl Writer {
@@ -157,6 +190,8 @@ impl<'a> Reader<'a> {
             uncounted: bytes.len(),
             last: None,
             failed: false,
+            packs: false,
+            bodies: vec![],
         }
     }
     fn fail(&mut self) {
@@ -620,25 +655,38 @@ structs! {
 
 /// (One whose body is put away is written as the one it is.)
 macro_rules! function {
-    ($($f:ident),*) => {
+    ($($f:ident),*; $($body:ident),*) => {
         impl Codec for Function {
             fn enc(&self, w: &mut Writer) {
+                if w.packs {
+                    let Function { $($f,)* $($body: _,)* locs: _, packed: _ } = self;
+                    $($f.enc(w);)*
+                    packs::enc_apart(self, w);
+                    return;
+                }
                 let whole = self.whole();
-                let Function { $($f,)* locs, packed: _ } = &*whole;
+                let Function { $($f,)* $($body,)* locs, packed: _ } = &*whole;
                 $($f.enc(w);)*
+                $($body.enc(w);)*
                 enc_locs(locs, w);
             }
             fn dec(r: &mut Reader) -> Self {
                 $(let $f = Codec::dec(r);)*
-                Function { $($f,)* locs: dec_locs(r), packed: Packed::default() }
+                if r.packs {
+                    let (locals, packed) = packs::dec_apart(r);
+                    return Function { $($f,)* locals, blocks: vec![], locs: vec![], packed };
+                }
+                $(let $body = Codec::dec(r);)*
+                Function { $($f,)* $($body,)* locs: dec_locs(r), packed: Packed::default() }
             }
         }
     };
 }
 
 function! {
-    symbol, params, ret, locals, blocks, linkage, param_attrs, is_poll, target, baseline,
-    cold, rare, keeps_registers, inline, inline_calls, stops_unwind, called_by_name, c_abi
+    symbol, params, ret, linkage, param_attrs, is_poll, target, baseline, cold, rare, keeps_registers,
+    inline, inline_calls, stops_unwind, called_by_name, c_abi;
+    locals, blocks
 }
 
 impl Codec for StaticData {
