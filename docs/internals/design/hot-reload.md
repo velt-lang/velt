@@ -343,7 +343,10 @@ order, each with its message:
 machine values can't be put behind it: a frame that still runs calls it the old way. That a function may
 throw doesn't always show in the machine values: a text or an object comes back where a pointer says, with or
 without the tag of an error in front. So the signature holds the size of what each pointer leads to, which the tag
-makes larger (`facts::signature`; not for an async function's step, which only gets frames of its own version). A function that is only
+makes larger (`facts::signature`; not for an async function's step, which only gets frames of its own version). A
+promise's result has the same two forms, and is read by whoever holds the promise, for as long as anyone holds it. So
+the form is part of an async function's signature as well (`facts::result_form`), and where it changes the program
+restarts, unless the function's state only ever lies in its caller's. A function that is only
 called by name gets a slot of its own in the version that changes it, with all its callers compiled again; the
 old slot keeps the old code (`Left::resigned`). A frame that calls it goes on with that code, which is right for a call
 that ends. A loop may never end, and no later edit of the function would show in it; so where any version so far

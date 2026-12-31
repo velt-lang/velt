@@ -74,29 +74,7 @@ fn what_std_has_no_use_for_any_more_stays_for_old_values() {
 
 /// `both` calls `first`, makes the file `go.waits`, waits for the file `go`, and then calls `second`, which is
 /// `declared` and called by `call`.
-fn waits_between(go: &Path, declared: &str, call: &str, is_async: bool) -> String {
-    let (kind, wait, text) = match is_async {
-        true => ("async function", "await sleep(1);", "Promise<string>"),
-        false => ("function", "", "string"),
-    };
-    // (`main` holds what it waits for in its own frame, and would be another one.)
-    let main = match is_async {
-        true => {
-            "let busy = false;
-async function main() {
-  setInterval(() => {
-    if (busy) return;
-    busy = true;
-    both().then((text) => { console.log(text); busy = false; });
-  }, 1);
-}"
-        }
-        false => {
-            "async function main() {
-  while (true) { console.log(both()); await sleep(1); }
-}"
-        }
-    };
+fn waits_between(go: &Path, declared: &str, call: &str) -> String {
     format!(
         "import {{ existsSync, unlinkSync, writeFileSync }} from \"velt/fs\";
 const go = {go:?};
@@ -105,18 +83,20 @@ function first(): string {{
   return \"first\";
 }}
 {declared}
-{kind} both(): {text} {{
+function both(): string {{
   try {{
     const one = first();
     writeFileSync(go + \".waits\", \"\");
-    while (!existsSync(go)) {{ {wait} }}
+    while (!existsSync(go)) {{}}
     unlinkSync(go);
     return one + \" \" + {call};
   }} catch (e) {{
     return \"failed\";
   }}
 }}
-{main}
+async function main() {{
+  while (true) {{ console.log(both()); await sleep(1); }}
+}}
 "
     )
 }
@@ -146,34 +126,29 @@ const THROWS: &str = "if (go === \"\") throw new Error(\"no\"); return \"may thr
 /// save comes goes on with the functions it began with: the one it calls next too.
 #[test]
 fn a_call_that_is_under_way_calls_the_functions_it_began_with() {
-    for is_async in [false, true] {
-        let dir = TestDir::new();
-        let (path, go) = (dir.path().join("main.velt"), dir.path().join("go"));
-        let program = |body: &str| {
-            let (declared, call) = match is_async {
-                true => ("async function second(): Promise<string>", "await second()"),
-                false => ("function second(): string", "second()"),
-            };
-            waits_between(&go, &format!("{declared} {{ {body} }}"), call, is_async)
-        };
-        let texts = [(PLAIN, "plain"), (THROWS, "may throw")];
-        save(&path, program(PLAIN));
-        let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
-        let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("async {is_async}: {e}"));
-        until_it_waits(&dev, &go);
-        for turn in 1..5 {
-            let ((_, was), (text, is)) = (texts[(turn - 1) % 2], texts[turn % 2]);
-            let mark = dev.mark();
-            save(&path, program(text));
-            ok(dev.wait_stderr(mark, SWAPPED).map(drop));
-            for prints in [was, is] {
-                std::fs::write(&go, "").unwrap();
-                ok(dev.wait_stdout(mark, &format!("first {prints}")));
-                until_it_waits(&dev, &go);
-            }
-            let said = dev.stderr_since(mark);
-            assert!(!said.iter().any(|l| l.contains(RESTARTED)), "{said:?}");
+    let dir = TestDir::new();
+    let (path, go) = (dir.path().join("main.velt"), dir.path().join("go"));
+    let program = |body: &str| {
+        let declared = format!("function second(): string {{ {body} }}");
+        waits_between(&go, &declared, "second()")
+    };
+    let texts = [(PLAIN, "plain"), (THROWS, "may throw")];
+    save(&path, program(PLAIN));
+    let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
+    let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
+    until_it_waits(&dev, &go);
+    for turn in 1..5 {
+        let ((_, was), (text, is)) = (texts[(turn - 1) % 2], texts[turn % 2]);
+        let mark = dev.mark();
+        save(&path, program(text));
+        ok(dev.wait_stderr(mark, SWAPPED).map(drop));
+        for prints in [was, is] {
+            std::fs::write(&go, "").unwrap();
+            ok(dev.wait_stdout(mark, &format!("first {prints}")));
+            until_it_waits(&dev, &go);
         }
+        let said = dev.stderr_since(mark);
+        assert!(!said.iter().any(|l| l.contains(RESTARTED)), "{said:?}");
     }
 }
 
@@ -221,12 +196,12 @@ const all = [made()];"
     for (before, after, call, prints) in cases {
         let dir = TestDir::new();
         let (path, go) = (dir.path().join("main.velt"), dir.path().join("go"));
-        save(&path, waits_between(&go, &before, call, false));
+        save(&path, waits_between(&go, &before, call));
         let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
         let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{after}: {e}"));
         until_it_waits(&dev, &go);
         let mark = dev.mark();
-        save(&path, waits_between(&go, &after, call, false));
+        save(&path, waits_between(&go, &after, call));
         ok(dev.wait_stderr(mark, OTHERWISE).map(drop));
         let said = dev.stderr_since(mark);
         assert!(
@@ -300,6 +275,109 @@ function second(): string {{ {line} return \"r{by}\"; }}
                 "velt dev: hot-swapped"
             };
             ok(dev.wait_stderr(mark, done).map(drop));
+        }
+    }
+}
+
+/// A promise outlives the call that made it, and who holds it reads its result as the function wrote it when that code
+/// was compiled. A save after which the function may throw, or can no longer, restarts: also while a loop that awaits it,
+/// a held promise or a `Promise.all` has not come to it yet.
+#[test]
+fn a_promise_is_read_as_it_was_made() {
+    let waits = "while (!existsSync(go)) await sleep(1);";
+    let awaited = format!(
+        "async function both(): Promise<string> {{
+  try {{ {waits} return await second(); }} catch (e) {{ return \"caught\"; }}
+}}
+async function run() {{ while (true) {{ console.log(await both()); await sleep(5); }} }}"
+    );
+    let held = format!(
+        "const made: Promise<string>[] = [];
+async function run() {{
+  while (true) {{
+    made.push(second());
+    {waits}
+    try {{ console.log(await made.pop()!); }} catch (e) {{ console.log(\"caught\"); }}
+    await sleep(5);
+  }}
+}}"
+    );
+    let all = format!(
+        "async function run() {{
+  while (true) {{
+    {waits}
+    try {{ console.log((await Promise.all([second(), second()]))[1]); }} catch (e) {{ console.log(\"caught\"); }}
+    await sleep(5);
+  }}
+}}"
+    );
+    let small = format!(
+        "async function run() {{
+  while (true) {{
+    {waits}
+    try {{ const s = await second(); console.log(`r${{s.b0}}` + (s.b14 > s.b13 ? \"x\" : \"\")); }}
+    catch (e) {{ console.log(\"caught\"); }}
+    await sleep(5);
+  }}
+}}"
+    );
+    for (how, rest) in [
+        ("awaited", awaited),
+        ("held", held),
+        ("all", all),
+        ("fifteen bytes", small),
+    ] {
+        let dir = TestDir::new();
+        let (path, go) = (dir.path().join("main.velt"), dir.path().join("go"));
+        let program = |by: usize| {
+            let line = match by % 2 {
+                1 => "if (limit < 0) throw new Error(\"no\");",
+                _ => "",
+            };
+            // (A tag in front of a value of 15 bytes ends where padding does without it.)
+            let bytes: Vec<String> = (0..15).map(|i| format!("b{i}: u8")).collect();
+            let given: Vec<String> = (0..15).map(|i| format!("b{i}: {}", by + i)).collect();
+            let second = match how {
+                "fifteen bytes" => format!(
+                    "struct Small {{ {} }}
+async function second(): Promise<Small> {{ {line} return {{ {} }}; }}",
+                    bytes.join("; "),
+                    given.join(", "),
+                ),
+                _ => format!(
+                    "async function second(): Promise<string> {{
+  {line} const r = \"x\".repeat(limit);
+  return \"r{by}\" + r;
+}}"
+                ),
+            };
+            format!(
+                "import {{ existsSync }} from \"velt/fs\";
+const go = {go:?}, limit = [1].length;
+{second}
+{rest}
+async function main() {{ await run(); }}
+"
+            )
+        };
+        save(&path, program(0));
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
+        let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{how}: {e}"));
+        ok(dev
+            .wait_stderr(Mark::default(), "velt dev: started")
+            .map(drop));
+        for by in 1..4 {
+            let mark = dev.mark();
+            save(&path, program(by));
+            ok(dev.wait_stderr(mark, RESTARTED).map(drop));
+            std::fs::write(&go, "").unwrap();
+            ok(dev.wait_stdout(mark, &format!("r{by}x")));
+            std::fs::remove_file(&go).unwrap();
+            let said = dev.stderr_since(mark);
+            assert!(
+                !said.iter().any(|l| l.contains("exited")),
+                "{how}: {said:?}"
+            );
         }
     }
 }

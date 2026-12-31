@@ -189,9 +189,12 @@ impl Facts {
 /// the same for all. The size tells whether the function may throw: such a result has a tag of its own in front, so it
 /// is always larger than the same one without. Two *types* of one size are told apart by name, before this is asked
 /// (velt_vir `boxing/shapes.rs`), for methods and closures too.
-pub(super) type Signature = (Vec<(Ty, u64)>, Ty);
+///
+/// An async function gives back a promise, whose result whoever holds it reads where the function's step wrote it: so the
+/// form of that result counts as well ([`result_form`]).
+pub(super) type Signature = (Vec<(Ty, u64)>, Ty, u64);
 
-fn signature(func: &Function) -> Signature {
+fn signature(program: &Program, func: &Function, refs: &[(u32, bool)]) -> Signature {
     // (The frame of an async function's step has another size after almost every edit. A step is only given frames
     // of its own version: `roles::is_pinned`.)
     let size = |i: usize| match func.is_poll {
@@ -199,8 +202,31 @@ fn signature(func: &Function) -> Signature {
         false => (func.param_attrs.get(i)).map_or(0, |a| a.dereferenceable),
     };
     let params = func.params.iter().enumerate();
-    (params.map(|(i, &ty)| (ty, size(i))).collect(), func.ret)
+    let params = params.map(|(i, &ty)| (ty, size(i))).collect();
+    let steps = refs.iter().map(|&(f, _)| &program.funcs[f as usize]);
+    let step = steps
+        .into_iter()
+        .find(|f| roles::is_step_of(&f.symbol, &func.symbol));
+    (
+        params,
+        func.ret,
+        step.map_or(0, |f| result_form(program, &f.whole())),
+    )
 }
+
+/// The form of the result of the async function whose step is `step`: how many bytes it has for it, and whether it writes
+/// one that may be an error. Its state begins with the result, and the word that says where it goes on comes next, which
+/// is the state's first field. That word starts at a multiple of four, so the bytes alone don't tell a value of 15 from
+/// the same with a tag in front.
+fn result_form(program: &Program, step: &Function) -> u64 {
+    let state = deref_agg(step).and_then(|a| program.aggs[a.0 as usize].fields.first());
+    let tagged = |a: AggId| program.aggs[a.0 as usize].name.starts_with(RESULT);
+    let throws = deref_agg_of(step, &tagged).is_some();
+    state.map_or(0, |&(_, at)| u64::from(at)) << 1 | u64::from(throws)
+}
+
+/// What the layouts of a value that may be an error are called (velt_vir `type_name`).
+const RESULT: &str = "Result<";
 
 /// The layouts and the types' tables `program` has from these on ([`Facts::layouts`], [`Facts::type_tables`]).
 pub(super) fn added(
@@ -271,7 +297,7 @@ pub(crate) fn function_facts(
         .any(|&(f, _)| has_entry(&program.funcs[f as usize].symbol));
     let fn_facts = FunctionFacts {
         index,
-        signature: signature(func),
+        signature: signature(program, func, &refs),
         fingerprint: print,
         makes: match calls_hook {
             true => hooks_as_entries(&text),
@@ -543,8 +569,13 @@ fn cast_static(func: &Function, arg: &Operand) -> Option<StaticId> {
 
 /// The aggregate `func` reads or writes its first parameter (the block) as.
 fn deref_agg(func: &Function) -> Option<AggId> {
+    deref_agg_of(func, &|_| true)
+}
+
+/// [`deref_agg`], the first that `wanted` takes.
+fn deref_agg_of(func: &Function, wanted: &dyn Fn(AggId) -> bool) -> Option<AggId> {
     let of = |p: &Place| match p.proj.first() {
-        Some(Proj::Deref(Ty::Agg(a))) if p.local.0 == 0 => Some(*a),
+        Some(Proj::Deref(Ty::Agg(a))) if p.local.0 == 0 && wanted(*a) => Some(*a),
         _ => None,
     };
     let operand = |o: &Operand| match o {

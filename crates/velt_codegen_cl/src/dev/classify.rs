@@ -47,7 +47,7 @@ type Shares<'a> = &'a dyn Fn(&str) -> Option<Shared>;
 /// See [`Shares`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Shared {
-    /// A value may call it, or it is known by its code.
+    /// A value may call it, a promise it made may be held, or it is known by its code.
     Held,
     /// A loop that may still run calls it.
     Again,

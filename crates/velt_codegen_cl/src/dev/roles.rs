@@ -42,6 +42,16 @@ pub(crate) fn is_pinned(symbol: &str) -> bool {
         || PINNED_PREFIXES.iter().any(|p| base.starts_with(p))
 }
 
+/// The step of the async function with this symbol, if it is one.
+pub(super) fn step_of(symbol: &str) -> String {
+    format!("{symbol}$poll")
+}
+
+/// Is `symbol` that of the step of the function `of`?
+pub(super) fn is_step_of(symbol: &str, of: &str) -> bool {
+    symbol.strip_prefix(of) == Some("$poll")
+}
+
 /// Is the key ambiguous (a repeated symbol renamed with `$dup<n>`)?
 pub(crate) fn is_ambiguous(symbol: &str) -> bool {
     symbol.contains(DUPLICATE)

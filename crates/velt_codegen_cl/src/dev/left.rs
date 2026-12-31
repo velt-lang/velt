@@ -88,7 +88,7 @@ impl Left {
     /// What the notes take, which count as the code that stays does (old_code.rs).
     pub fn bytes(&self) -> usize {
         let of = |name: &String, entries: usize| name.len() + 64 * (entries + 1);
-        let functions = self.signatures.iter().map(|(k, (ps, _))| of(k, ps.len()));
+        let functions = self.signatures.iter().map(|(k, (ps, ..))| of(k, ps.len()));
         let layouts = (self.layouts.iter())
             .map(|(k, s)| of(k, s.len()) + s.keys().map(String::len).sum::<usize>());
         let tables = self.tables.iter().map(|(k, t)| of(k, t.len()));
@@ -151,10 +151,13 @@ impl Left {
     }
 
     /// Why `key`, a function that `old`, which runs, or an earlier version has, can't get a slot of its own where it
-    /// is called otherwise: a value may call it, it is known by its code, or a loop that may still run calls it, which
+    /// is called otherwise: a value may call it, or a promise it made is held, it is known by its code, or a loop that may still run calls it, which
     /// would do so for good ([`super::rounds`]). `None`: only calls that end reach it, by name.
     pub fn shares_slot(&self, old: &Facts, key: &str) -> Option<Shared> {
-        if roles::is_pinned(key) || old.address_taken.contains(key) || self.held.contains(key) {
+        // A promise is held for as long as anyone likes, and read as the function gave it.
+        let is_async = old.funcs.contains_key(&roles::step_of(key));
+        let held = old.address_taken.contains(key) || self.held.contains(key);
+        if roles::is_pinned(key) || is_async || held {
             return Some(Shared::Held);
         }
         let key = rounds::print(key);
