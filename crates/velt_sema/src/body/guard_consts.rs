@@ -12,6 +12,7 @@ use super::recheck::Mark;
 use super::{FnCx, LocalKind};
 use crate::ctx::Item;
 use crate::defs::DefInfo;
+use crate::extra_keys::named::Constant;
 use crate::hir::{self, LocalId, TyId};
 use crate::resolve::TyEnv;
 
@@ -23,6 +24,12 @@ impl FnCx<'_, '_> {
             self.note_const_strings(local, e);
         }
         self.note_guard_const(local, v);
+        if !self.cx.scopes[self.module].is_std {
+            if let Some(span) = super::locals::declared(&self.f, local) {
+                let at = self.made_of_local(h);
+                self.cx.note_made_of(Constant::Local(span), h, at);
+            }
+        }
     }
 
     /// Records the type guards that the constant `local`, declared as `v`, holds.

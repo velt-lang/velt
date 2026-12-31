@@ -1,0 +1,39 @@
+// check: no leaks
+type Options<T> = { cb: T; title?: string };
+function read<T extends () => void>(o: Options<T>): any {
+  const f = o.cb;
+  return f();
+}
+function optional<T extends () => void>(o: { cb?: T }): any {
+  const f = o.cb;
+  return f?.();
+}
+function run<T extends () => void>(f: T): any { return f(); }
+function group<T extends () => void>(f: T, g: T): any[] {
+  return [f(), g()];
+}
+function rest<T extends () => void>(f: T, ...more: T[]): any {
+  return more[0]();
+}
+function pass<T extends () => void>(f: T): any {
+  const w = () => {
+    console.log("in arrow");
+    return f();
+  };
+  return run(w);
+}
+function stored<T extends () => void>(o: { cb: T }): void {
+  const f = o.cb;
+  const r: any = f();
+  console.log(r);
+}
+function numeral(): number { return 7; }
+function done(): void {}
+const options = { cb: numeral };
+console.log(read({ cb: () => 1 }), read(options));
+console.log(optional({ cb: () => 2 }));
+console.log(group(() => 3, () => {}));
+console.log(rest(() => {}, () => 4, () => {}));
+console.log(pass(() => 5));
+stored({ cb: () => 6 });
+console.log(read({ cb: done }), optional({ cb: done }));

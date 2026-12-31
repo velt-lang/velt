@@ -231,11 +231,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         let mut dispatch = Dispatch::default();
         for (_, u) in &mut new {
             velt_common::give_up::point();
-            for (t, span) in &u.types {
-                for (m, args) in dispatch.targets(cx, *t) {
-                    u.dyn_calls.push((m, args, *span));
-                }
-            }
+            u.dispatch(cx, &mut dispatch);
         }
         walked.uses.extend(new);
         let mut sites = FxHashMap::default();
@@ -530,8 +526,7 @@ fn propagate(
         velt_common::give_up::point();
         let (f, u) = &uses[i];
         let mut reqs: Vec<(DefId, Vec<TyId>, Span, u64)> = vec![];
-        for (k, (d, targs, span)) in u.calls.iter().enumerate() {
-            let site = u.guards.get(k).copied().unwrap_or(0);
+        for ((d, targs, span), site) in u.calls() {
             if generated.contains(d) {
                 reqs.push((*d, targs.clone(), *span, site));
             }

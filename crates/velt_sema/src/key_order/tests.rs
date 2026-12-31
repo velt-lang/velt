@@ -1,7 +1,8 @@
 //! Tests of the merged key orders (`super`) and the spread plans.
 
 use super::{key_orders, merged, Merge, NO_LOCAL, OPTIONAL_WRITE, PARSED, PLAN_SOURCE};
-use super::{plan_parts, PlanPart, PLAN_PROXY, SPREAD_PLAN};
+use super::{order_types, plan_parts, plan_types, PlanPart, PLAN_PROXY, SPREAD_PLAN};
+use super::{STEP_INDEX, STEP_SOME};
 use crate::hir::DefId;
 
 #[test]
@@ -149,4 +150,39 @@ fn spread_results_that_copy_each_other_settle() {
     entries.push((DefId(2), vec![0, 1]));
     let ko = key_orders(&entries, |_| 2, |_| true);
     assert!(ko.per_object(DefId(1)) && ko.per_object(DefId(2)));
+}
+
+/// Where a plan names types, among numbers that may read the same.
+#[test]
+fn a_plan_says_where_its_types_are() {
+    let p = [
+        7,
+        PLAN_PROXY,
+        7,
+        5,
+        1,
+        2,
+        7,
+        7,
+        PLAN_SOURCE,
+        7,
+        7,
+        4,
+        7,
+        7,
+        STEP_SOME,
+        0,
+        STEP_INDEX,
+        7,
+        9,
+        7,
+        1,
+        7,
+        7,
+        7,
+    ];
+    assert_eq!(plan_types(&p), [9, 12, 18]);
+    assert_eq!(order_types(&plan(&p)), [10, 13, 19]);
+    assert!(order_types(&p).is_empty());
+    assert!(plan_types(&[PLAN_SOURCE, 7, 7, 1, 7]).is_empty());
 }

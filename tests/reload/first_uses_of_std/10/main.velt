@@ -1,0 +1,25 @@
+// Edits whose code is the first to use something of std, each beside the ones before: a number's text,
+// a Map, a sort with a function, an `any`, a regular expression, JSON, a mark of `performance` (whose
+// module keeps a Map of them), a date.
+let n = 3;
+
+function use(s: string): string {
+  const out = [s];
+  out.push(String(n * 5));
+  const m = new Map<string, number>([[s, n]]); m.forEach((v, k) => { out.push(k + v); });
+  const parts = s.split(" "); parts.sort((a, b) => a < b ? -1 : 1); out.push(parts.join("+"));
+  const a: any = { n, s }; out.push(String(a.s) + String(a.n + 1));
+  out.push(s.replace(/b+/g, "c") + String(/a$/.test(s)));
+  out.push(JSON.stringify({ n, s }));
+  performance.mark("from"); out.push(performance.measure("m", "from").name);
+  out.push(new Date(0).toISOString());
+  out.push("end");
+  return out.join(" | ");
+}
+
+async function main() {
+  while (true) {
+    console.log(use("b a"));
+    await sleep(20);
+  }
+}

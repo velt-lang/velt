@@ -118,6 +118,8 @@ pub enum Request {
     /// `program`: the version this process is to run ([`program::send`]).
     Program,
     /// `changed` or `unlike <why>`: what the check of the program this process was handed found.
+    /// `stale <why>`, with the version that runs after it ([`program::send`]), and `none-left`: whether
+    /// function values keep their old code.
     Told(Told),
     /// `watch-stop`: keep this connection to send [`reply_stop`] later.
     WatchStop,
@@ -135,12 +137,20 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
     if let Some(why) = first.strip_prefix("unlike ") {
         return Ok(Request::Told(Told::Unlike(why.to_string())));
     }
+    if let Some(reason) = first.strip_prefix("stale ") {
+        // (Without it the restart is one that builds.)
+        return Ok(Request::Told(Told::Stale {
+            reason: reason.to_string(),
+            program: reload::read_program(&mut reader).unwrap_or(None),
+        }));
+    }
     let ok = match first {
         "built ok" => true,
         "built failed" => false,
         "read" => return Ok(Request::Read),
         "program" => return Ok(Request::Program),
         "changed" => return Ok(Request::Told(Told::Changed)),
+        "none-left" => return Ok(Request::Told(Told::NoneLeft)),
         "watch-stop" => return Ok(Request::WatchStop),
         other => return Err(io::Error::other(format!("unexpected request `{other}`"))),
     };
@@ -209,12 +219,18 @@ pub fn report_read(socket: &OsStr) -> io::Result<()> {
 /// Host side: what the check of the program this process was handed found. An error unless the supervisor has
 /// heard it.
 pub fn report_told(socket: &OsStr, told: &Told) -> io::Result<()> {
+    let one_line = |s: &str| s.replace(['\n', '\r'], " ");
     let line = match told {
         Told::Changed => "changed\n".into(),
-        Told::Unlike(why) => format!("unlike {}\n", why.replace(['\n', '\r'], " ")),
+        Told::Unlike(why) => format!("unlike {}\n", one_line(why)),
+        Told::Stale { reason, .. } => format!("stale {}\n", one_line(reason)),
+        Told::NoneLeft => "none-left\n".into(),
     };
     let stream = connect(socket)?;
     (&stream).write_all(line.as_bytes())?;
+    if let Told::Stale { program, .. } = told {
+        program::send(&stream, program.as_deref())?;
+    }
     expect_line(&stream, "ok")
 }
 

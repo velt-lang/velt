@@ -2,11 +2,10 @@
 
 use super::*;
 
-/// Code that calls a function of std by a module the first check had no need of is checked cold,
-/// which loads it: the first text given to `console.log` as a format (it was printed with its `%d`),
+/// Code that calls a function of std by a module the first check had no need of has it loaded: the first text given to `console.log` as a format (it was printed with its `%d`),
 /// a comparison of a `bigint` with a number.
 #[test]
-fn an_edit_that_first_needs_a_module_of_std_is_checked_cold() {
+fn an_edit_that_first_needs_a_module_of_std_reloads_warm() {
     for (body, from, to) in [
         (
             "const t: [number, string] = [7, \"a %d b\"]; console.log(t[0], 5);",
@@ -25,8 +24,26 @@ fn an_edit_that_first_needs_a_module_of_std_is_checked_cold() {
         ),
     ] {
         let src = format!("function main() {{ {body} }}\n");
-        refused(&edit(&src, from, to), "std code");
+        let out = edit(&src, from, to);
+        assert!(
+            out.iter().all(|r| matches!(r, Reload::Warm)),
+            "{from}: {out:?}"
+        );
     }
+}
+
+/// One module of std, then another in its place: what the numbers of its definitions stood for in the version
+/// before says nothing of them now, as the comparison of two versions that may differ in a literal alone takes
+/// them.
+#[test]
+fn one_module_of_std_after_another_reloads_warm() {
+    let src = |what: &str| {
+        format!("function main() {{ const b = BigInt(5); const n = 4; const t: [number, string] = [7, \"a %d b\"]; {what} }}\n")
+    };
+    let (format, compare) = ("console.log(t[1], n);", "console.log(b > n, n);");
+    let edits = [format, compare, format, "console.log(t[1], 5);", compare].map(src);
+    let out = reloads(&src("console.log(n);"), &edits);
+    assert!(out.iter().all(|r| matches!(r, Reload::Warm)), "{out:?}");
 }
 
 /// A generator that an object held as `any` gives is converted by a function of a std module that

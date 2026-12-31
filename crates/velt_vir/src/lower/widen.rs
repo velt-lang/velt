@@ -467,7 +467,7 @@ impl FnLower<'_, '_> {
         // What the check notes of the live set, not the set itself: that is given to lowering for its
         // assertions alone (`assert_live`), by a compiler that makes them.
         let thrown = self.cx.std_used(super::thrown_value::WRAPS);
-        if !thrown || self.cx.hir.unchecked().contains(&hook) {
+        if !thrown || !self.cx.has_code(hook) {
             return None;
         }
         // It takes the value: the `ThrownValue` holds it.
