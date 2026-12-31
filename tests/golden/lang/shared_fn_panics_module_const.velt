@@ -1,0 +1,17 @@
+// A module constant holds the `shared(...)`: no function's body has it.
+type F = (x: i64) => i64;
+
+function mk(): F {
+  let n: i64 = 0;
+  return (x: i64): i64 => {
+    n += x;
+    return n;
+  };
+}
+
+const kept = [mk()];
+const f = shared(kept[0]);
+
+async function main() {
+  console.log(f(1));
+}

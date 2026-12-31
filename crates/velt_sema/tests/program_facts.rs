@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::programs::ok_src;
+use common::programs::{err_src, ok_src};
 use velt_sema::hir::{Def, DefId, Program};
 
 /// The std object type named `name` and its checked definition, as text.
@@ -56,6 +56,112 @@ fn putting_a_function_in_shared_changes_the_program_not_the_closures() {
     assert_eq!(plain_form, sharing_form);
     assert!(sharing.changes_held.contains(&d2));
     assert!(!plain.changes_held.contains(&d1));
+}
+
+/// A closure that changes what it captured, and ways out of the compiler's sight.
+const MAKES: &str = "type F = (x: number) => number;\n\
+     function mk(): F { let n = 0; return (x) => { n += x; return n; }; }\n\
+     function other(): (a: string, b: string) => string {\n\
+       let t = \"\"; return (a, b) => { t += a + b; return t; };\n\
+     }\n\
+     class Bx<T> { v: T; constructor(v: T) { this.v = v; } take(): T { return this.v; } }\n";
+
+/// Are the closures of `mk` and of `other` among those that change what they captured?
+fn changers(rest: &str) -> [bool; 2] {
+    let p = ok_src(&format!("{MAKES}{rest}"));
+    ["mk", "other"].map(|f| {
+        let (d, _) = function(&p, &format!("{f}::{{closure#0}}"));
+        p.changes_held.contains(&d)
+    })
+}
+
+/// Of the closures that change what they captured, those are found that may get into `shared(...)`:
+/// of a type it holds, or captured by one. A program that shares one function of a type of its own
+/// asked it of every closure (#7066).
+#[test]
+fn only_closures_that_may_be_shared_are_asked_what_they_change() {
+    let main = |share: &str| {
+        format!(
+            "function main() {{\n  const fs = [mk()];\n  const s = {share};\n  \
+             console.log(s == null, fs.length, other()(\"a\", \"b\"));\n}}"
+        )
+    };
+    assert_eq!(
+        changers(&main("shared((x: boolean) => !x)")),
+        [false, false]
+    );
+    assert_eq!(changers(&main("shared(fs.pop()!)")), [true, false]);
+}
+
+/// However it gets there.
+#[test]
+fn a_closure_shared_by_a_detour_is_asked_what_it_changes() {
+    for (way, program) in [
+        ("an array", "function main() { const fs = [mk()]; console.log(shared(fs.pop()!)(1)); }"),
+        (
+            "a map",
+            "function main() { const m = new Map<string, F>(); m.set(\"a\", mk());\n  \
+             console.log(shared(m.get(\"a\")!)(1)); }",
+        ),
+        (
+            "a generic class",
+            "function main() { console.log(shared(new Bx<F>(mk()).take())(1)); }",
+        ),
+        (
+            "a generic function that shares",
+            "function share<T>(v: T): shared<T> { return shared(v); }\n\
+             function main() { const fs = [mk()]; console.log(share<F>(fs.pop()!)(1)); }",
+        ),
+        (
+            "a field",
+            "class Has { f: F; constructor(f: F) { this.f = f; } }\n\
+             function main() { const h = [new Has(mk())]; console.log(shared((x: number) => h[0].f(x))(1)); }",
+        ),
+        (
+            "an object in it",
+            "function main() { const fs = [mk()]; const s = shared({ id: 1, f: fs.pop()! }); console.log(s == null); }",
+        ),
+        (
+            "a closure that is given back",
+            "function calls(f: F): (s: string) => number { return (s) => f(s.length); }\n\
+             function main() { const fs = [calls(mk())]; console.log(shared(fs.pop()!)(\"a\")); }",
+        ),
+        (
+            "an interface",
+            "interface Runs { run(x: number): number }\n\
+             class Runner implements Runs { f: F; constructor(f: F) { this.f = f; } run(x: number): number { return this.f(x); } }\n\
+             function main() { const rs: Runs[] = [new Runner(mk())]; console.log(shared((s: string) => rs[0].run(1))(\"a\")); }",
+        ),
+        (
+            "a subclass",
+            "class Base { id = 1; }\n\
+             class Sub extends Base { f: F; constructor(f: F) { super(); this.f = f; } }\n\
+             function main() { const bs: Base[] = [new Sub(mk())]; console.log(shared((s: string) => bs[0].id)(\"a\")); }",
+        ),
+        (
+            "a type with more parameters",
+            "type G = (x: number, y: string) => number;\n\
+             function main() { const gs: G[] = [mk()]; console.log(shared(gs.pop()!)(1, \"a\")); }",
+        ),
+        (
+            "a spawned task",
+            "async function work(f: shared<F>): Promise<number> { return f(1); }\n\
+             async function main() { const fs = [mk()]; const s = shared(fs.pop()!); console.log(await spawn(work(s.clone()))); }",
+        ),
+        (
+            "a module constant",
+            "const all = [mk()];\nconst s = shared(all[0]);\nfunction main() { console.log(s(1)); }",
+        ),
+    ] {
+        assert!(changers(program)[0], "by {way}");
+    }
+    // By way of an `any` it is refused.
+    let any = "function main() { const all: any[] = [mk()]; console.log(shared(all[0] as F)(1)); }";
+    let said = err_src(&format!("{MAKES}{any}"));
+    assert!(
+        said.contains("must stay on the task that created it"),
+        "{said}"
+    );
 }
 
 /// Which closures change what they captured is kept from one to the next. `near` calls the function

@@ -54,7 +54,7 @@ fn capture_setup_needs_a_body_to_inspect() {
     }
 }
 
-/// A library clone method still needs the walk even when the closure captures nothing.
+/// A library clone method still needs the walk where a closure in `shared(...)` captured something.
 #[test]
 fn a_library_clone_still_asks_what_it_changes() {
     let _serial = serial();
@@ -65,7 +65,8 @@ fn a_library_clone_still_asks_what_it_changes() {
          }",
         "import { Stamp } from \"./pack\";
          function main() {
-           const read = shared(() => new Stamp().clone().n);
+           const x = 3;
+           const read = shared(() => new Stamp().clone().n + x);
            console.log(read());
          }",
     );

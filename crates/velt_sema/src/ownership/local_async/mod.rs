@@ -98,6 +98,7 @@ mod rest_branches;
 mod settled;
 mod settles;
 mod share_advice;
+mod shared_fns;
 mod shares;
 mod spawned;
 pub(in crate::ownership) mod targets;

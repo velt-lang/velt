@@ -1,0 +1,24 @@
+// The function in `shared(...)` takes fewer parameters than its type lists.
+type G = (x: i64, y: string) => i64;
+
+function mk(): G {
+  let n: i64 = 0;
+  return (x) => {
+    n += x;
+    return n;
+  };
+}
+
+function mk0(): () => i64 {
+  let n: i64 = 0;
+  return () => {
+    n += 1;
+    return n;
+  };
+}
+
+async function main() {
+  const gs: G[] = [mk0(), mk()];
+  const f = shared(gs.pop()!);
+  console.log(f(1, "a"));
+}

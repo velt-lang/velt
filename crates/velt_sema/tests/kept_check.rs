@@ -477,6 +477,21 @@ fn a_reload_of_an_edited_method_and_constructor_gives_the_edited_program() {
     assert_warm_reload_matches(&edited, &["Counter.constructor", "Counter.bump"]);
 }
 
+/// The save that brings the first closure of a type into `shared(...)`: which closures change what they
+/// captured is asked only of those that may get there, so of none before it. (One that brings the first
+/// `shared(...)` of all is checked whole.)
+#[test]
+fn a_reload_of_an_edit_that_shares_the_first_of_a_type_gives_the_edited_program() {
+    let base = "type F = (x: number) => number;\n\
+         function mk(): F { let n = 0; return (x) => { n += x; return n; }; }\n\
+         function main() { const one = shared((s: string) => s); console.log(one(\"a\"), gives([mk()])); }\n\
+         function gives(fs: F[]): number { const f = fs.pop()!; return f(1); }\n";
+    let edited = base.replace("const f = fs.pop()!;", "const f = shared(fs.pop()!);");
+    let held = |src: &str| program_and_kept(src).0.changes_held.len();
+    assert_eq!([held(base), held(&edited)], [0, 1]);
+    assert_warm_reload_from(base, &edited, &["gives"], false);
+}
+
 #[test]
 fn a_reload_of_an_edit_changing_an_inferred_result_falls_back_or_matches() {
     // `total`'s result is inferred: returning a string changes its interface, which callers'
