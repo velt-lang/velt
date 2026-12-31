@@ -450,3 +450,28 @@ fn importers_in_a_workspace_opened_through_a_link() {
         }
     }
 }
+
+/// Files that are open but not on disk, nor the folder they are to be in, below a link: with that folder
+/// open in the editor by either path, and with none.
+#[cfg(unix)]
+#[test]
+fn importers_that_are_not_saved_in_a_folder_behind_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("real")).unwrap();
+    std::os::unix::fs::symlink("real", tmp.path().join("link")).unwrap();
+    let ws = |by: &str| Url::from_file_path(tmp.path().join(by).join("not/yet")).unwrap();
+    let starts = [
+        json!({ "capabilities": {} }),
+        json!({ "capabilities": {}, "rootUri": ws("link") }),
+        json!({ "capabilities": {}, "rootUri": ws("real") }),
+    ];
+    for init in starts {
+        let of = |name: &str| Url::parse(&format!("{}/{name}", ws("link"))).unwrap();
+        let mut client = Client::start_with(init.clone());
+        client.open(&of("il.velt"), LIB);
+        client.open(&of("im.velt"), MAIN);
+        let said = ask(&mut client, &of("il.velt"), LIB, "make");
+        assert_eq!(said, Ok(2), "{init}");
+        client.shutdown();
+    }
+}
