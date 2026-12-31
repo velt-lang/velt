@@ -142,6 +142,9 @@ impl FnLower<'_, '_> {
                 ty: e,
             });
             self.cast_routes = true;
+            // (A view it makes converts its values where they are read, as a conversion written in
+            // the shared body does: looking at them here too ran a getter twice.)
+            self.cast_fail.written = true;
             (caught, handler, evt)
         });
         let outer = std::mem::replace(&mut self.cx.shapes.std_glue, true);

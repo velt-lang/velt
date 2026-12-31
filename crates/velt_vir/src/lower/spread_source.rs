@@ -360,6 +360,8 @@ impl FnLower<'_, '_> {
             ty: e,
         });
         self.cast_routes = true;
+        // (A view among them converts its values where they are read.)
+        self.cast_fail.written = true;
         let vals = self.spread_copy_body([fields, uses, order, lacks, kept], ty);
         self.scopes.pop();
         self.switch_to(handler);

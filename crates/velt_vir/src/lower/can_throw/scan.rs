@@ -11,6 +11,7 @@ use super::super::any_eq::nothing_lit;
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::async_fn::embedded_call;
 use super::super::frame_envs::children;
+use super::super::live_tags::picks_member;
 use super::super::proxy_typed::{own_slots, private_name};
 use super::promises::Walked;
 use super::stored_lists::place;
@@ -375,7 +376,7 @@ impl<'p> Scan<'p, '_> {
             }
             E::Call { callee, args } => self.call(callee, args, e.ty),
             E::Match { scrutinee, arms } => {
-                if self.asks_tag(scrutinee.ty) {
+                if arms.iter().any(|a| picks_member(&a.pat)) && self.asks_tag(scrutinee.ty) {
                     self.source(Source::Always);
                 }
                 arms.iter().for_each(|a| self.pattern(&a.pat));

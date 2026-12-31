@@ -78,13 +78,14 @@ impl Solver<'_, '_> {
 /// fills them, so none is a view. `Map`'s constructor reads the entries it is given.
 pub(super) fn arrays_are_stds_own(name: &str) -> bool {
     const FILES: [&str; 6] = [
-        velt_common::std_item!(lang_map_live, ""),
-        velt_common::std_item!(lang_map_order, ""),
-        velt_common::std_item!(lang_map_spread, ""),
-        velt_common::std_item!(lang_map_table, ""),
-        velt_common::std_item!(lang_map_visit, ""),
-        velt_common::std_item!(lang_hooks_record_shaped, ""),
+        velt_common::std_module!(lang_map_live),
+        velt_common::std_module!(lang_map_order),
+        velt_common::std_module!(lang_map_spread),
+        velt_common::std_module!(lang_map_table),
+        velt_common::std_module!(lang_map_visit),
+        velt_common::std_module!(lang_hooks_record_shaped),
     ];
     let method = name.strip_prefix(velt_common::std_item!(prelude_map, "Map."));
-    method.is_some_and(|m| m != "constructor") || FILES.iter().any(|f| name.starts_with(f))
+    let file = name.split("::").next();
+    method.is_some_and(|m| m != "constructor") || file.is_some_and(|f| FILES.contains(&f))
 }
