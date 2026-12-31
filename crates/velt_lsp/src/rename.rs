@@ -28,6 +28,7 @@ use crate::references::{declarations, named_at, uses};
 mod checked;
 mod indirect;
 mod same;
+mod type_parameters;
 
 pub use checked::is_right;
 pub(crate) use same::parsed_as;
@@ -45,6 +46,21 @@ pub fn rename(
             false => Err(format!("`{new_name}` cannot be a name")),
         };
     }
+    let of_prelude = || {
+        let ide = analysis.ide.as_ref()?;
+        let visible = ide.scope_at(analysis.file(), offset);
+        visible
+            .into_iter()
+            .find(|(n, d)| n == new_name && d.kind.is_type() && analysis.is_std(d.module))
+    };
+    let of_types = || !is_type_name(new_name) || of_prelude().is_some();
+    // Sema has no reference for one, but may have the function's for the whole of an overload.
+    if let Some(edits) = type_parameters::rename(analysis, offset, new_name) {
+        return match is_name(new_name) && !of_types() {
+            true => edits,
+            false => Err(format!("`{new_name}` cannot be a name")),
+        };
+    }
     let before = same::resolved(analysis, &HashMap::new());
     // A shorthand `{ x }` names a property too.
     let (def, alias) = match named.filter(|(d, _)| can_be_renamed(d)) {
@@ -58,14 +74,6 @@ pub fn rename(
         },
     };
     check_kind(analysis, &def)?;
-    let of_prelude = || {
-        let ide = analysis.ide.as_ref()?;
-        let visible = ide.scope_at(analysis.file(), offset);
-        visible
-            .into_iter()
-            .find(|(n, d)| n == new_name && d.kind.is_type() && analysis.is_std(d.module))
-    };
-    let of_types = || !is_type_name(new_name) || of_prelude().is_some();
     if !is_name(new_name) || def.kind.is_type() && of_types() {
         return Err(format!("`{new_name}` cannot be a name"));
     }
