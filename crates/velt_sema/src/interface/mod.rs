@@ -26,6 +26,7 @@
 //! sema keeps to itself without putting them in the HIR (which functions return fresh values,
 //! `fresh_returns`), which the per-function passes read from the kept checking context.
 
+mod disk_names;
 mod fact;
 mod hashing;
 mod same;
@@ -33,6 +34,7 @@ mod std_defs;
 mod tables;
 mod types;
 
+pub use disk_names::{DiskName, DiskNames, Place, Root};
 pub use std_defs::{std_def_texts, std_defs, std_keeps, StdDef};
 pub(crate) use types::Named;
 

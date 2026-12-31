@@ -640,7 +640,7 @@ impl KeptCheck {
                             cx.loads = None;
                             copies.drop_later(cx);
                             return Ok((
-                                Reloaded::Literals(edit, said.clone()),
+                                Reloaded::Literals(Box::new(edit), said.clone()),
                                 Some(next),
                                 None,
                                 None,
