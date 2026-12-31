@@ -183,6 +183,7 @@ impl CountedSeed {
             defs,
             flags: own_flags,
             any_walked,
+            collects,
             in_cells,
             collections_run_code,
             any_call_keys,
@@ -227,6 +228,7 @@ impl CountedSeed {
         }
         for f in [
             any_walked,
+            collects,
             collections_run_code,
             no_await_steps,
             for_build,
@@ -295,6 +297,7 @@ impl CountedSeed {
             unseeded_flags: c.list(read_flag)?,
             asks: c.list(read_flag)?,
             any_walked: read_flag(c)?,
+            collects: read_flag(c)?,
             collections_run_code: read_flag(c)?,
             no_await_steps: read_flag(c)?,
             for_build: read_flag(c)?,

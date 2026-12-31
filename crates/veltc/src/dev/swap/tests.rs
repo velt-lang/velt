@@ -308,6 +308,52 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
     assert!(matches!(back, Reloaded::Swapped { .. }), "{back:?}");
 }
 
+/// A program that has the cycle collector keeps it when the last class on a cycle is taken out: `main`, which gave
+/// it its tables, has run, and what was made is tracked. One that never had it is checked as before.
+#[test]
+fn a_running_program_keeps_its_cycle_collector() {
+    use crate::dev::handover::reload::Reloaded;
+    let source = |part: &str| {
+        format!("class Node {{ next: Node | null = null; }}\nfunction part(): number {{ {part} }}\nasync function main() {{ console.log(part()); await sleep(1); }}\n")
+    };
+    let cycle = source("const n = new Node(); n.next = n; return 2;");
+    let plain = source("return 1;");
+    let collects = |c: &super::Carried| c.seed.as_ref().unwrap().collects_cycles();
+    let (mut session, mut carried) = running(&cycle);
+    assert!(collects(&carried));
+    for next in [&plain, &cycle, &plain] {
+        match host_reload(&mut session, &mut carried, next, Ok(())) {
+            Reloaded::Swapped { .. } => assert!(collects(&carried)),
+            Reloaded::Restart { reason, .. } => panic!("restarted: {reason}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let (mut session, mut carried) = running(&plain);
+    let other = source("return 3;");
+    let done = host_reload(&mut session, &mut carried, &other, Ok(()));
+    assert!(matches!(done, Reloaded::Swapped { .. }), "{done:?}");
+    assert!(!collects(&carried));
+}
+
+/// The glue of a class that a version has no use of stays for the values there are. The class back as it was
+/// goes on with them; with another field it is another class for them: the program restarts.
+#[test]
+fn a_class_that_was_away_comes_back_as_it_was_or_restarts() {
+    use crate::dev::handover::reload::Reloaded;
+    let source = |fields: &str, part: &str| {
+        format!("class Node {{ {fields} }}\nconst held: any[] = [];\nfunction part(): number {{ {part} return held.length; }}\nasync function main() {{ console.log(part()); await sleep(1); }}\n")
+    };
+    let (one, two) = ("a = 1; name = \"n\";", "a = 1; b = 2; name = \"n\";");
+    let used = "held.push(new Node());";
+    let (mut session, mut carried) = running(&source(one, used));
+    for next in [source(one, ""), source(one, used), source(one, "")] {
+        let done = host_reload(&mut session, &mut carried, &next, Ok(()));
+        assert!(matches!(done, Reloaded::Swapped { .. }), "{done:?}");
+    }
+    let done = host_reload(&mut session, &mut carried, &source(two, used), Ok(()));
+    assert!(matches!(done, Reloaded::Restart { .. }), "{done:?}");
+}
+
 /// A closure that such a version doesn't have is still the running program's: put back, it is the one
 /// it was.
 #[test]

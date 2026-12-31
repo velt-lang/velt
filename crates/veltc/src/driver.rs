@@ -705,6 +705,11 @@ pub fn compile(sess: &mut Session, opts: &BuildOptions) -> Result<vir::Program, 
     on_pipeline_thread(sess, |sess| compile_to_vir(sess, opts))
 }
 
+/// Has the running program, whose next version `sess` builds, the cycle collector? Then that has it too.
+fn keeps_collector(sess: &Session) -> bool {
+    (sess.counted_seed.as_ref()).is_some_and(velt_vir::CountedSeed::collects_cycles)
+}
+
 /// [`compile`] for the dev JIT, which runs the program in this process: what differs is how it
 /// reaches C variables (`velt_vir::LowerOptions::jit`).
 pub fn compile_for_jit(

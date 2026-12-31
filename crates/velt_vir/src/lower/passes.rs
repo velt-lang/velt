@@ -305,6 +305,7 @@ fn lower_passes<'h>(
         // The collector's lowering reads the cycle-capable set (`Cx::tracked_class`): a program
         // that has it computes the set on every pass (`ClosedCycles`).
         cx.report_sites = opts.cycle_sites || (opts.debug_report && debug_counted());
+        cx.keeps_cycles = (opts.counted_seed).is_some_and(super::CountedSeed::collects_cycles);
         cx.cycle_facts = cx.report_sites || cx.collects_cycles();
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.finds_keys_in_tables = opts.shapes;
@@ -378,6 +379,9 @@ fn lower_passes<'h>(
             continue;
         }
         let mut next = cx.close_boxing();
+        if let (0, Some(seed)) = (pass, opts.counted_seed) {
+            cx.seed_made(&mut next, seed);
+        }
         let too_early = cx.with_traced(&mut counted, &next);
         // Not where the pass's context or its types are kept for a later version.
         // What a build after an edit starts from has them all but for the edit's.

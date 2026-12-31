@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{Def, DefId, TyId, TyKind};
 
+use super::super::set_kinds::Holds;
+use super::super::Boxing;
 use super::begins::Begins;
 use super::names::Names;
 use super::{CountedSeed, Made};
@@ -15,6 +17,22 @@ use crate::lower::{record, Cx};
 const SHAPE: &str = "shape ";
 
 impl Cx<'_> {
+    /// Counts in `next`, what the first pass ended with, the types that `seed` counts and that weren't there
+    /// when the pass began: the version the seed is of had them of an earlier one, where this program makes
+    /// them as it is lowered (the `(() => void)[]` of a field's type). They are counted from the next pass on.
+    pub(in crate::lower) fn seed_made(&mut self, next: &mut Boxing, seed: &CountedSeed) {
+        let Some(names) = seed.types.first().filter(|_| !seed.for_build) else {
+            return;
+        };
+        if names.len() <= next.boxes.all(record::between()).count() {
+            return;
+        }
+        let made = self.seed_types(seed, &FxHashMap::default(), &Names::default());
+        let made = names.iter().filter_map(|n| made.get(n)).flatten().copied();
+        let made: Vec<TyId> = made.filter(|&t| self.belongs(t, Holds::Boxed)).collect();
+        next.boxes.extend(made);
+    }
+
     /// The types of this program that `seed` names, by name: the one lowering uses of those
     /// spelled alike. A twin (`TyTable::twin`) is spelled as the type it stands for, and an
     /// object type as every other of its shape (`Cx::canon`): taking another one of them left

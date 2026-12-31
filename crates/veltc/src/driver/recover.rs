@@ -114,6 +114,7 @@ fn check_recovering_once(
         make_std_known: false,
         entry_world: false,
         ends: false,
+        keeps_collector: false,
     };
     // The std modules the check demands are served as for a program that loaded cleanly
     // (`sema_stage`): the load left them to the check (#3150).

@@ -17,6 +17,7 @@ mod c_constants;
 mod checks;
 mod closure_places;
 mod closures;
+mod collector_kept;
 mod comments;
 mod copied_constants;
 mod differential;

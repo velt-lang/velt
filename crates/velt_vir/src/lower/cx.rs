@@ -141,6 +141,9 @@ pub(super) struct Cx<'h> {
     /// Record where the values of each type are made (boxing/cycles_sites.rs): the cycle report of
     /// `VELT_DEBUG_COUNTED` or the `perf/cycle-capable` lint is asked for.
     pub(super) report_sites: bool,
+    /// The program runs already and gave the collector its table (`CountedSeed::collects_cycles`): it keeps
+    /// the collector where it has no class on a cycle any more.
+    pub(super) keeps_cycles: bool,
     /// The program has loaded the prelude's `Proxy`: it may make proxies.
     pub(super) proxy_loaded: bool,
     /// The functions of this facts-only pass whose view loops are left to version once the

@@ -47,6 +47,9 @@ pub struct CheckOptions {
     /// is left to the system, as is std's unit's file, mapped. Giving both back took 7 ms of a small
     /// program's build. Additive.
     pub ends: bool,
+    /// The running program of `velt dev` has the cycle collector, so its next version keeps it: what was
+    /// made is tracked, and `main`, which gave the collector its tables, has run. Additive.
+    pub keeps_collector: bool,
 }
 
 impl Default for CheckOptions {
@@ -63,6 +66,7 @@ impl Default for CheckOptions {
             make_std_known: false,
             entry_world: false,
             ends: false,
+            keeps_collector: false,
         }
     }
 }

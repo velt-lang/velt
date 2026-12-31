@@ -83,6 +83,7 @@ impl<'h> Cx<'h> {
             late: Default::default(),
             cycle_facts: false,
             report_sites: false,
+            keeps_cycles: false,
             proxy_loaded: false,
             deferred: FxHashMap::default(),
             deferred_new: vec![],

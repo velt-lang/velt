@@ -482,13 +482,20 @@ pub struct StaticData {
 }
 
 impl StaticData {
+    /// The cycle collector's list of a running program that has no such type any more: a count of none, and
+    /// what tells it from a number.
+    pub const NO_TYPES: [u8; 16] = *b"\0\0\0\0\0\0\0\0no types";
+
     /// Is it the program's list of types that hold tracked objects, which `main` gives the cycle collector (a
     /// count, then pairs that begin with a type's glue)? Any other static of glue whose address means
     /// nothing says something of the code that names it.
     pub fn is_glue_list(&self) -> bool {
         const FIRST: u32 = 8;
-        let first = self.relocs.iter().min_by_key(|(at, _)| *at);
-        self.address_free && matches!(first, Some((FIRST, Const::Func(_))))
+        self.address_free
+            && match self.relocs.iter().min_by_key(|(at, _)| *at) {
+                Some((at, to)) => *at == FIRST && matches!(to, Const::Func(_)),
+                None => self.bytes == Self::NO_TYPES,
+            }
     }
 }
 

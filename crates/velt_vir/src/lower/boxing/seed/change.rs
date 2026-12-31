@@ -8,6 +8,13 @@ use velt_sema::hir::Def;
 use super::{record, CountedSeed, Cx, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
 
 impl CountedSeed {
+    /// Has the running program this is of given its classes to the cycle collector? Its next version is
+    /// checked and lowered so that it has it too (`velt_sema::CheckOptions::keeps_collector`,
+    /// `Cx::keeps_cycles`). Not asked of a seed that a build starts from.
+    pub fn collects_cycles(&self) -> bool {
+        self.collects && !self.for_build
+    }
+
     /// Storage kept for earlier names, charged once against the old code
     /// limit. Count table capacities, entries and their buffers. Allocator
     /// bookkeeping and unoccupied slots in tree nodes are not included.
@@ -264,11 +271,15 @@ impl CountedSeed {
             }
             more = more.or_else(|| runs.difference(of_sources).next().map(said));
         }
-        // A word more in every `any` table, that nobody asks for once the sources hold no such value.
+        // A word more in every `any` table, that nobody asks for once the sources hold no such value; the
+        // collector, with nothing to do.
         let wider = |runs: bool, of_sources: bool| runs && !of_sources;
         let weak = |seed: &Self| seed.unseeded_flags.contains(&true);
         if let Some(what) = self.table_change(sources) {
-            if wider(sources.any_walked, self.any_walked) || wider(weak(sources), weak(self)) {
+            if wider(sources.any_walked, self.any_walked)
+                || wider(sources.collects, self.collects)
+                || wider(weak(sources), weak(self))
+            {
                 return Err(what);
             }
             more = more.or(Some(what));
@@ -323,6 +334,9 @@ impl CountedSeed {
     fn table_change(&self, next: &Self) -> Option<String> {
         if self.unseeded_flags != next.unseeded_flags {
             return Some("whether `object` values can be held weakly changed".to_string());
+        }
+        if self.collects != next.collects {
+            return Some("whether the program collects cycles changed".to_string());
         }
         if self.any_walked != next.any_walked {
             return Some("the `any` tables' trace slot changed".to_string());
@@ -530,6 +544,14 @@ mod tests {
         let mut running = sources.clone();
         running.any_walked = true;
         other(&running, "trace slot");
+        let mut running = sources.clone();
+        running.collects = true;
+        other(&running, "collects cycles");
+        // It may run on with the collector, and not without.
+        running.any_walked = true;
+        let more = running.beyond(&sources).expect("more alone");
+        assert!(more.is_some_and(|m| m.contains("collects cycles")));
+        assert!(sources.beyond(&running).is_err());
         let mut running = sources.clone();
         running.any_call_keys.insert("run".into());
         other(&running, "`run` is called");

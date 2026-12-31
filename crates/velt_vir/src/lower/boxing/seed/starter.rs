@@ -228,6 +228,7 @@ impl CountedSeed {
             for_build: true,
             // Left out (module docs). A new field has to be placed too.
             unseeded_flags: vec![false],
+            collects: false,
             unseeded_types: vec![],
             unseeded_defs: vec![],
             proxies: None,

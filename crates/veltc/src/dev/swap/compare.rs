@@ -106,7 +106,8 @@ fn glue_list(p: &Program) -> Vec<Collected> {
     };
     let mut out = vec![];
     for list in p.statics.iter().filter(|s| s.is_glue_list()) {
-        for at in (8..list.bytes.len()).step_by(16) {
+        let n = u64::from_le_bytes(word(list, 0)) as usize;
+        for at in (0..n).map(|i| 8 + i * 16) {
             let words = [at, at + 8].map(|at| (word(list, at), pointed(list, at)));
             let [glue, of] = [&words[0], &words[1]].map(name);
             out.push(Collected { glue, of, words });

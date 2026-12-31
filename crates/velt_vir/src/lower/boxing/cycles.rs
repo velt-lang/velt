@@ -121,6 +121,12 @@ impl Cx<'_> {
         self.demands(index)
     }
 
+    /// Does `main` give the collector the classes on a cycle, the program's being those of `cycles`?
+    pub(in crate::lower) fn gives_cycles(&self, cycles: Option<&CycleCapable>) -> bool {
+        self.collects_cycles()
+            && (self.keeps_cycles || cycles.is_some_and(|c| !c.walked.is_empty()))
+    }
+
     /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):
     /// not yet one that a weak map's key or value may be or lead to, a lock-set or a freezable one
     /// (their count words carry other marks), nor one of a hierarchy a collection leaves out

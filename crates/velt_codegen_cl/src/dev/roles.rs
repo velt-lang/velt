@@ -47,6 +47,12 @@ pub(crate) fn is_ambiguous(symbol: &str) -> bool {
     symbol.contains(DUPLICATE)
 }
 
+/// Is it a function of std that is the same in every version: not one made for types of the program?
+pub(crate) fn is_stds_own(symbol: &str) -> bool {
+    let name = velt_vir::mangle::demangle(symbol);
+    name.starts_with(velt_common::std_modules::CANONICAL_PREFIX) && !name.contains('<')
+}
+
 /// The closure a closure function belongs to: (enclosing function's name, closure number), from
 /// the readable name `parent::{closure#N}` (type arguments may follow).
 pub(crate) fn closure_slot(symbol: &str) -> Option<(String, u32)> {

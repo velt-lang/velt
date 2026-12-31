@@ -124,6 +124,8 @@ pub struct Counted {
     /// A cycle collection looks into dynamic values, and the `any` tables say how
     /// (`CycleCapable::any_walked`).
     any_walked: bool,
+    /// The program has the cycle collector ([`CountedSeed::collects_cycles`]).
+    collects: bool,
     /// The class hierarchies of `CycleCapable::in_cells`, all and those of its `only`. Not compared: no
     /// live value carries them.
     in_cells: [BTreeSet<String>; 2],
@@ -546,6 +548,7 @@ impl Cx<'_> {
             ],
             flags: flags(b).to_vec(),
             any_walked: cycles.0.as_ref().is_some_and(|c| c.any_walked),
+            collects: self.gives_cycles(cycles.0.as_ref()),
             in_cells: [
                 defs(&mut cycles.0.iter().flat_map(|c| c.in_cells.any.iter())),
                 defs(&mut cycles.0.iter().flat_map(|c| c.in_cells.only.iter())),

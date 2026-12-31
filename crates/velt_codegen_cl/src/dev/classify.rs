@@ -229,7 +229,9 @@ fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
 /// What is said where a function whose address `old` takes is `gone` from the version after it: of
 /// one of the program's rather than of one made for it. A closure that captures something else now is
 /// another one from then on: a value of the one before runs its old code, which knows its environment
-/// (`Facts::leaving`).
+/// (`Facts::leaving`). So does one of std's own, which no edit changes (what the program gave the cycle
+/// collector to call at a task's end), and glue: it is made from its type alone, and values of a type that
+/// is another now restart the program anyway.
 pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String> {
     let key = (old.address_taken.iter().map(String::as_str))
         .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
@@ -237,6 +239,7 @@ pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String
             let name = roles::display(roles::within(k));
             !old.leaving.iter().any(|of| name.starts_with(of.as_str()))
         })
+        .filter(|k| !k.starts_with("_G") && !roles::is_stds_own(k))
         // (One in a slot that the program asks for no more is called by nobody.)
         .filter(|k| !velt_vir::asked_slots::fills_one(k))
         .min_by_key(|k| (k.starts_with("_G"), *k))?;

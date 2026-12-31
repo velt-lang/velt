@@ -170,7 +170,8 @@ impl FnLower<'_, '_> {
 
     pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
         record::answer("has_cycle_roots", (), |_| {
-            (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
+            self.cx.keeps_cycles
+                || (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
         })
     }
 }
@@ -411,7 +412,10 @@ impl super::super::Cx<'_> {
             relocs.push((at as u32 + 8, Const::Func(trace)));
         }
         let data = &mut self.statics[table.0 as usize];
-        data.bytes = bytes;
+        data.bytes = match n {
+            0 => StaticData::NO_TYPES.to_vec(),
+            _ => bytes,
+        };
         data.relocs = relocs;
     }
 }

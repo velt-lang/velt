@@ -46,6 +46,7 @@ impl CountedSeed {
             defs,
             flags,
             any_walked,
+            collects: _,
             in_cells: [in_any_cell, in_cells_only],
             collections_run_code,
             any_call_keys,

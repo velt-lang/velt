@@ -177,6 +177,7 @@ fn sema_once(
         make_std_known: sess.make_std_known,
         entry_world: sess.entry_world,
         ends: sess.ends,
+        keeps_collector: super::keeps_collector(sess),
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
