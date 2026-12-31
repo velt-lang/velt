@@ -9,7 +9,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use velt_common::Span;
-use velt_syntax::ast::{ItemKind, Module};
+use velt_syntax::ast::{Import, ItemKind, Module};
 
 use super::Fix;
 use crate::analysis::Analysis;
@@ -32,6 +32,15 @@ pub fn default_specifiers(module: &Module) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// What `module` imports from others, and exports again from them.
+pub fn imports_of(module: &Module) -> Vec<Import> {
+    let imports = module.items.iter().filter_map(|item| match &item.kind {
+        ItemKind::Import(i) if !i.from.is_empty() => Some(i.clone()),
+        _ => None,
+    });
+    imports.collect()
 }
 
 /// Does relative specifier `spec` in the file at `importer` name the module at `target`?
