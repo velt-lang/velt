@@ -28,21 +28,36 @@ use crate::references::{declarations, named_at, uses};
 mod checked;
 mod indirect;
 mod same;
+mod type_parameters;
 
 pub use checked::is_right;
 pub(crate) use same::parsed_as;
 
+/// The texts of a rename, and where what it renames is declared, or why there is none.
+type Rename = Result<(Vec<(Span, String)>, Span), String>;
+
 /// The texts that rename the definition at `offset` to `new_name`, and where that is declared, or why it
 /// cannot be renamed.
-pub fn rename(
-    analysis: &Analysis,
-    offset: u32,
-    new_name: &str,
-) -> Result<(Vec<(Span, String)>, Span), String> {
+pub fn rename(analysis: &Analysis, offset: u32, new_name: &str) -> Rename {
     let named = named_at(analysis, offset);
     if let Some(key) = index_key(analysis, offset).filter(|_| named.is_none()) {
         return match is_name(new_name) {
             true => Ok((vec![(key.span, new_name.to_string())], key.span)),
+            false => Err(format!("`{new_name}` cannot be a name")),
+        };
+    }
+    let of_prelude = || {
+        let ide = analysis.ide.as_ref()?;
+        let visible = ide.scope_at(analysis.file(), offset);
+        visible
+            .into_iter()
+            .find(|(n, d)| n == new_name && d.kind.is_type() && analysis.is_std(d.module))
+    };
+    let of_types = || !is_type_name(new_name) || of_prelude().is_some();
+    // Sema has no reference for one, but may have the function's for the whole of an overload.
+    if let Some(edits) = type_parameters::rename(analysis, offset, new_name) {
+        return match is_name(new_name) && !of_types() {
+            true => edits,
             false => Err(format!("`{new_name}` cannot be a name")),
         };
     }
@@ -59,14 +74,6 @@ pub fn rename(
         },
     };
     check_kind(analysis, &def)?;
-    let of_prelude = || {
-        let ide = analysis.ide.as_ref()?;
-        let visible = ide.scope_at(analysis.file(), offset);
-        visible
-            .into_iter()
-            .find(|(n, d)| n == new_name && d.kind.is_type() && analysis.is_std(d.module))
-    };
-    let of_types = || !is_type_name(new_name) || of_prelude().is_some();
     if !is_name(new_name) || def.kind.is_type() && of_types() {
         return Err(format!("`{new_name}` cannot be a name"));
     }
