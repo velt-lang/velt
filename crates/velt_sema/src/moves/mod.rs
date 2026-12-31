@@ -158,7 +158,7 @@ pub(crate) fn check_all(cx: &mut Ctx) -> Outcome {
     let t = &cx.ty;
     let plain = [t.unit, t.bool_, t.i32, t.i64, t.u64, t.usize, t.f64];
     // A finished unit's are not read (reading one of its definitions decodes it).
-    let read = |d: DefId| cx.is_asked(d) && cx.of_unit(d);
+    let read = |d: DefId| cx.of_unit(d) && cx.is_asked(d);
     let local_tys: Vec<Vec<TyId>> = (0..cx.defs.len())
         .map(|i| match read(DefId(i as u32)).then(|| &cx.defs[i]) {
             Some(Some(Def::Fn(f))) => f.body.locals.iter().map(|l| l.ty).collect(),
