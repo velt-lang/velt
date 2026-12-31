@@ -29,6 +29,7 @@ pub(crate) struct Rounds(std::cell::Cell<usize>);
 
 impl Rounds {
     /// Round `name` starts.
+    #[track_caller]
     pub(crate) fn start(&self, name: &'static str) {
         velt_common::give_up::point();
         let nth = self.0.get() + 1;
@@ -140,6 +141,7 @@ pub(crate) fn start() {
 
 /// Run `f`, the pass `name`, timing it when timing is on. The check may be told to stop before it
 /// (`velt_common::give_up`).
+#[track_caller]
 pub(crate) fn pass<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
     velt_common::give_up::point();
     if PASSES.with(|p| p.borrow().is_none()) {

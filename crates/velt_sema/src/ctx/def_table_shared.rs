@@ -27,12 +27,8 @@ impl<T> DefTable<T> {
 
     /// [`Self::share`], where most entries written since the last time are what they were, as `same`
     /// tells: a pass that goes over a body to write opens it whether it changes or not. Those are read
-    /// from what was shared before again. Not done, and the table as it was, when somebody `waits`.
-    pub(crate) fn share_changed(
-        &mut self,
-        waits: &dyn Fn() -> bool,
-        same: impl Fn(&T, &T) -> bool,
-    ) -> bool
+    /// from what was shared before again. The work may stop at each entry, and leaves the table as it was.
+    pub(crate) fn share_changed(&mut self, same: impl Fn(&T, &T) -> bool)
     where
         T: Clone,
     {
@@ -41,9 +37,7 @@ impl<T> DefTable<T> {
             let changed = Slots::empty(n);
             for i in 0..n {
                 let Some(x) = self.items.get(i) else { continue };
-                if waits() {
-                    return false;
-                }
+                velt_common::give_up::point();
                 if !self.under(i).is_some_and(|was| same(x, was)) {
                     // SAFETY: a copy of a value that these slots' own table holds.
                     unsafe { changed.set(i, x.clone()) };
@@ -52,7 +46,6 @@ impl<T> DefTable<T> {
             self.items = changed;
         }
         self.share();
-        true
     }
 
     /// A copy that has the entries written out (`units/codec/away.rs`), as after [`Self::share`]: they are not

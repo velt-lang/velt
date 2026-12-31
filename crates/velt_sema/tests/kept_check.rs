@@ -5,7 +5,7 @@
 mod common;
 
 use common::programs::load_src;
-use velt_common::give_up::Token;
+use velt_common::give_up::Pause;
 use velt_sema::generated::GenInput;
 use velt_sema::{check_generating_kept, CheckOptions, Checked, KeptCheck, PendingKept};
 
@@ -343,48 +343,101 @@ fn a_save_that_comes_meanwhile_stops_the_making_of_the_answers() {
     assert_eq!(asked(true), None, "made once");
 }
 
-/// The finding of the answers may stop at any point for a save, and leaves nothing of it: the save, and one that
-/// goes by the answers found later, give what they give of a check whose answers were never given up.
+/// What [`BODIES`] has nothing of: objects, functions and writes through `any`, types that depend on type
+/// parameters, a lock, a promise.
+const VIEWS: &str = "
+interface Shape { name: string; area(k: number): number; }
+interface Part { name?: string; side?: number; }
+class Square implements Shape { name = \"q\"; side = 2; area(k: number): number { return this.side * k; } }
+type Told<T> = T extends string ? number : T;
+class Box<T> { held: T; constructor(x: T) { this.held = x; } told(t: Told<T>): Told<T> { return t; } }
+function pick<T, K extends keyof T>(x: T, k: K): T[K] { return x[k]; }
+function views(it: any, f: any): number {
+  const s = it as Shape;
+  s.name = \"r\";
+  const p = it as Part;
+  const add = f as (k: number) => number;
+  return s.area(2) + add(3) + (p.side ?? 0);
+}
+async function later(n: number): Promise<number> { return n; }
+async function main() {
+  const m = shared(new Mutex<number>(1));
+  m.with((v) => v + 1);
+  const b = new Box<string>(\"b\");
+  const part: Part = { name: \"p\" };
+  const o = { name: \"o\", area: (k: number) => k };
+  console.log(views(new Square(), (k: number) => k + 1), views(o, (k: number) => k), b.told(1), pick({ a: 1 }, \"a\"), part.name);
+  console.log(await later(2));
+}
+";
+
+/// The finding of the answers may stand still at any point for a save, which gives what it gives of a check
+/// nobody finds any of: and the answers, found to the end around the saves, are those of a check left alone.
 #[test]
-fn answers_given_up_at_any_point_leave_nothing_behind() {
-    /// More points than there are.
-    const ALL: usize = usize::MAX - 1;
-    let l = load_src(&BODIES.replace("sum + m.size", "sum - m.size"));
-    let names = [("main".to_string(), "total".to_string())];
+fn answers_found_around_saves_are_those_found_at_once() {
+    found_around_saves(BODIES, ("sum + m.size", "sum - m.size"), "total");
+}
+
+#[test]
+fn answers_found_around_saves_beside_views_are_those_found_at_once() {
+    found_around_saves(VIEWS, ("+ add(3)", "- add(3)"), "views");
+}
+
+/// Stops the finding of what `base` answers at every place there is, and has `edit`, one of `function`,
+/// reloaded at each.
+fn found_around_saves(base: &str, edit: (&str, &str), function: &str) {
+    let l = load_src(&base.replace(edit.0, edit.1));
+    let names = [("main".to_string(), function.to_string())];
     let reload = |kept: &KeptCheck| {
         let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
-        canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
+        let program = canonical(r.unwrap_or_else(|e| panic!("{e}")).0);
+        (program, kept.over_the_whole_program())
     };
     let nobody = Default::default();
-    let (_, undisturbed) = program_and_kept(BODIES);
-    let token = Token::after(ALL);
-    undisturbed.prepare_until(&nobody, &token);
-    assert!(undisturbed.has_answers());
-    let points = ALL - token.left();
-    assert!(points > 100, "they may stop nearly nowhere: {points}");
-    let expected = reload(&undisturbed);
-    let (_, kept) = program_and_kept(BODIES);
-    // Each of the first, and some of all.
-    let some = (0..points).filter(|at| *at < 8 || at % (points / 48) == 0);
-    let mut stopped = 0;
-    for at in some {
-        let token = Token::after(at);
-        kept.prepare_until(&nobody, &token);
-        if !token.is_given_up() {
-            // (What was read once isn't read again: there are fewer the next time.)
-            assert!(kept.has_answers(), "at {at} of {points}");
+    let (_, alone) = program_and_kept(base);
+    let (expected, why) = reload(&alone);
+    assert_eq!(why.as_deref(), Some("no answers are kept"));
+    alone.prepare(&nobody);
+    assert_eq!(alone.has_answers().map(|took| took.stood), Some(0));
+    assert!(reload(&alone) == (expected.clone(), None), "found at once");
+
+    let (_, kept) = program_and_kept(base);
+    let mut stood = 0;
+    loop {
+        // Every place of the compiler's source it comes by, and some points of those it comes by often.
+        kept.prepare_standing_at(&nobody, Pause::at_each_place(4999));
+        if let Some(took) = kept.has_answers() {
+            assert_eq!(took.stood, stood);
             break;
         }
-        assert!(!kept.has_answers(), "at {at} of {points}");
+        stood += 1;
         assert!(
-            reload(&kept) == expected,
-            "after a stop at {at} of {points}"
+            kept.is_prepared(),
+            "the copy for the save is made all the same"
         );
-        stopped += 1;
+        let (program, why) = reload(&kept);
+        assert_eq!(why.as_deref(), Some("no answers are kept"));
+        assert!(program == expected, "where it stood the {stood}th time");
     }
-    assert!(stopped > 24, "stopped only {stopped} times of {points}");
-    kept.prepare(&nobody);
-    assert!(reload(&kept) == expected, "from the answers found at last");
+    assert!(stood > 40, "it stood only {stood} times");
+    assert!(
+        reload(&kept) == (expected, None),
+        "found around {stood} saves"
+    );
+}
+
+/// A kept check that goes while the finding of its answers stands still takes that along.
+#[test]
+fn a_kept_check_goes_while_its_answers_are_found() {
+    let nobody = Default::default();
+    for stood in [1, 2, 20, 40] {
+        let (_, kept) = program_and_kept(BODIES);
+        for _ in 0..stood {
+            kept.prepare_standing_at(&nobody, Pause::at_each_place(4999));
+        }
+        assert!(kept.has_answers().is_none(), "found after {stood}");
+        drop(kept);
+    }
 }
 
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.

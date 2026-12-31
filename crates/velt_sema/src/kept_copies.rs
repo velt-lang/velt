@@ -3,26 +3,25 @@
 //! ([`KeptCheck::prepare`](crate::KeptCheck::prepare)). And the copies of the modules it was given.
 
 use std::cell::RefCell;
-use std::rc::Rc;
 
 use crate::ctx::Ctx;
+use crate::kept_answers::{Finding, Took};
 use crate::kept_literals::GpuCode;
-use crate::kept_rules::{Rules, Waiting};
 use crate::SourceModule;
-use velt_common::give_up::{until, Token};
+use velt_common::give_up::Pause;
 
 type Slot = RefCell<Option<Box<Ctx<'static>>>>;
 
 /// Declared before what the context borrows, so that it is dropped first.
 #[derive(Default)]
 pub(crate) struct Copies {
+    /// The answers of the passes over the kept context, once they were looked for.
+    pub(crate) answers: Finding,
     /// The next reload's.
     ready: Slot,
     /// The last reload's, dropped with the next [`Self::prepare`]: that takes as long as a small
     /// edit's check. (Dropping it reads nothing it borrows, `crate::kept`.)
     used: Slot,
-    /// The answers of the passes over the kept context ([`Self::rules`]), once they were looked for.
-    rules: RefCell<Option<Option<Rc<Rules<'static>>>>>,
 }
 
 impl Copies {
@@ -35,11 +34,6 @@ impl Copies {
         }
     }
 
-    /// Were the answers looked for ([`Self::find_rules`])?
-    pub(crate) fn has_rules(&self) -> bool {
-        self.rules.borrow().is_some()
-    }
-
     pub(crate) fn is_ready(&self) -> bool {
         self.ready.borrow().is_some()
     }
@@ -48,34 +42,6 @@ impl Copies {
     pub(crate) fn take(&self, kept: &Ctx<'static>) -> Ctx<'static> {
         let ready = self.ready.take();
         ready.map_or_else(|| kept.clone(), |copy| *copy)
-    }
-
-    /// What the passes over `kept` answer, if that was looked for ([`Self::find_rules`]).
-    pub(crate) fn rules(&self) -> Option<Rc<Rules<'static>>> {
-        self.rules.borrow().clone().flatten()
-    }
-
-    /// Looks for the answers of the passes over `kept`, unless that is done: as long as a reload
-    /// without them takes, so when nobody waits: they are left for the next time once somebody does
-    /// (`waiting`), or once `token` says so. On sema's thread, for which this one does.
-    pub(crate) fn find_rules(&self, kept: &Ctx<'static>, waiting: &Waiting, token: &Token) {
-        struct Shared<'a>(&'a Copies, &'a Ctx<'static>, &'a Waiting);
-        // SAFETY: both are used on sema's thread alone while this thread waits for it, so the `Rc`s
-        // in them are never touched from two threads at once.
-        unsafe impl Sync for Shared<'_> {}
-        impl Shared<'_> {
-            // A method, so that the closure captures the wrapper, not its fields.
-            fn find(&self) {
-                *self.0.rules.borrow_mut() = crate::kept_rules::of(self.1.clone(), self.2);
-            }
-        }
-        if self.rules.borrow().is_none() {
-            let shared = Shared(self, kept, waiting);
-            // `None`: it left at a pass, and what it worked on was a copy.
-            let _ = until(token, || {
-                crate::generating::on_sema_thread(|_| shared.find())
-            });
-        }
     }
 
     /// `cx` is used: to drop when nobody waits.
@@ -140,20 +106,21 @@ impl crate::KeptCheck {
     /// Makes the copy of the kept context that the next reload checks its edit in, unless there
     /// is one. It takes longer than the check of a small edit, so the dev host makes it once it
     /// has answered a reload, when nobody waits for it.
-    /// Then what the passes over the kept context answer, once (`crate::kept_rules`), unless a save
-    /// comes meanwhile and sets `waiting`: it is asked before every pass, as a save waits for this.
+    /// Then what the passes over the kept context answer, once (`crate::kept_answers`): that stands still
+    /// when a save comes meanwhile and sets `waiting`, as the save waits for this, and goes on where it
+    /// was the next time.
     /// Then the definitions these read back go again (`DefTable::put_away`).
     pub fn prepare(&self, waiting: &crate::Waiting) {
-        self.prepare_until(waiting, &Token::watching(waiting.clone()));
+        self.prepare_standing_at(waiting, Pause::default());
     }
 
-    /// [`Self::prepare`], left where `token` says so.
-    pub fn prepare_until(&self, waiting: &crate::Waiting, token: &Token) {
+    /// [`Self::prepare`], where the finding of the answers, if it begins now, stands still at `pause`.
+    pub fn prepare_standing_at(&self, waiting: &crate::Waiting, pause: Pause) {
         if let Some(before) = self.owned.before() {
             self.copies.prepare(before);
-            self.copies.find_rules(before, waiting, token);
+            self.copies.answers.go_on(before, waiting, pause);
             self.gpu.get_or_init(|| GpuCode::of(before));
-            if self.copies.has_rules() {
+            if self.has_answers().is_some() {
                 // SAFETY: the copies are of this kept check, which one thread uses at a time, and
                 // nothing runs in one between two reloads; what is kept of the passes above, which read
                 // every definition back, holds no reference to one.
@@ -162,9 +129,10 @@ impl crate::KeptCheck {
         }
     }
 
-    /// Were the answers of the passes found ([`Self::prepare`]), for the next reload to go by?
-    pub fn has_answers(&self) -> bool {
-        self.copies.has_rules()
+    /// Were the answers of the passes found ([`Self::prepare`]), for the next reload to go by, and how
+    /// long did that take?
+    pub fn has_answers(&self) -> Option<Took> {
+        self.copies.answers.took()
     }
 
     /// Is the next reload's copy made ([`Self::prepare`])?
