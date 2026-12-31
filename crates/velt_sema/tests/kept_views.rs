@@ -130,42 +130,29 @@ fn a_conversion_that_is_kept_first_is_said() {
     );
 }
 
-/// Each thing the edits below do another function does too, so that none is new: a cast of an object, and one of
-/// what was parsed, though nothing else sees either there, and the writes of their fields.
-const WAYS: &str = "class N { n = 1; } type V = { a: number }; type O = { at: { n: number } }; type P = { at: N; b: string };
-function parse(s: string): number { const w = JSON.parse(s); return (w as V).a; }
-function show(x: any): void { console.log(x); }
-function write(v: V): void { v.a = 5; }
+/// The edit that hands `p` over says nothing new: another function's object is cast there too, though nothing
+/// else sees that one, and the write is there already.
+const SEEN: &str =
+    "class N { n = 1; } type O = { at: { n: number } }; type P = { at: N; b: string };
 function fill(o: unknown): number { const f = o as O; f.at = { n: 5 }; return f.at.n; }
-function far(s: string, p: P): void { let n = 1; HERE; console.log(n, p.b); }
+function far(p: P): void { let n = 1; HERE; console.log(n, p.b); }
 function main() {
-  const s = \"{\\\"a\\\":1}\"; const p: P = { at: new N(), b: \"b\" };
-  const own: P = { at: new N(), b: \"c\" }; console.log(fill(own));
-  write({ a: 1 }); show(1); console.log(parse(s)); far(s, p); console.log(p.at.n);
+  const p: P = { at: new N(), b: \"b\" }; const own: P = { at: new N(), b: \"c\" };
+  console.log(fill(own)); far(p); console.log(p.at.n);
 }";
 
-/// `edit` of [`WAYS`] changes which views there are, which only a cold check goes on with.
-fn makes_another_view(edit: &str) {
-    let src = WAYS.replace("HERE;", &padded("n += 1;"));
-    let l = load_src(&src.replacen(&padded("n += 1;"), &padded(edit), 1));
-    let kept = kept(&src);
+#[test]
+fn an_object_that_is_cast_elsewhere_and_seen_here_is_found() {
+    each(SEEN, &[("n += p.at.n;", None)]);
+    // That makes another view, which only a cold check goes on with.
+    let src = SEEN.replace("HERE;", &padded("n += 1;"));
+    let edited = src.replacen(&padded("n += 1;"), &padded("n += fill(p);"), 1);
+    let (l, kept) = (load_src(&edited), kept(&src));
     kept.prepare(&Default::default());
     let far = [("main".to_string(), "far".to_string())];
     let r = kept.reload(&l.modules, l.root, &far, CheckOptions::default());
     let why = r.err().map(|e| e.to_string()).unwrap_or_default();
-    assert!(why.contains("other views of objects"), "{edit}: {why}");
-}
-
-#[test]
-fn a_parsed_record_that_is_cast_and_seen_here_is_found() {
-    each(WAYS, &[("n += (JSON.parse(s) as V).a;", None)]);
-    makes_another_view("const w=JSON.parse(s); n+=(w as V).a; show(w);");
-}
-
-#[test]
-fn an_object_that_is_cast_elsewhere_and_seen_here_is_found() {
-    each(WAYS, &[("n += p.at.n;", None)]);
-    makes_another_view("n += fill(p);");
+    assert!(why.contains("other views of objects"), "{why}");
 }
 
 /// An object given as another type without a cast: the place is one of a view, wherever an edit moves it to.

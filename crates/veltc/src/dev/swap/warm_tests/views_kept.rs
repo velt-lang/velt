@@ -56,3 +56,26 @@ fn a_field_written_first_or_no_longer_is_asked_of_the_program() {
     let why = asked(&edits);
     assert!(why.iter().all(Option::is_some), "{why:?}");
 }
+
+/// What was parsed and cast is a copy where nothing else sees it, and a view where something does. No function
+/// says anything new with the edit: another casts one too, and another writes the field.
+#[test]
+fn a_parsed_record_that_is_seen_again_after_its_cast_is_found() {
+    let src = "type V = { a: number };
+function parse(s: string): number { const w = JSON.parse(s); return (w as V).a; }
+function show(x: any): void { console.log(x); }
+function write(v: V): void { v.a = 5; }
+function far(s: string): void { const w = JSON.parse(s); const v = w as V; console.log(v.a); }
+function main() { write({ a: 1 }); show(1); const s = \"{\\\"a\\\":1}\"; console.log(parse(s)); far(s); }
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let same = src.replacen("console.log(v.a);", "console.log(v.a + 1);", 1);
+    let out = d.reload(&[("main.velt", &same)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let kept = d.kept.as_ref().expect("kept");
+    assert_eq!(kept.views_over_the_whole_program(), None);
+    let seen = src.replacen("console.log(v.a);", "console.log(v.a); show(w);", 1);
+    let out = d.reload(&[("main.velt", &seen)]);
+    let told = format!("{out:?}");
+    assert!(told.contains("other views of objects"), "{told}");
+}
