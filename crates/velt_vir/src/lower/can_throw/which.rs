@@ -77,10 +77,12 @@ impl Solver<'_, '_> {
 /// and slots, std/prelude/map.velt), which std alone makes and fills: none is a view? The constructor
 /// reads the entries it is given.
 pub(super) fn maps_own_arrays(name: &str) -> bool {
-    const TABLE: [&str; 3] = [
+    const TABLE: [&str; 5] = [
         velt_common::std_item!(lang_map_table, ""),
         velt_common::std_item!(lang_map_spread, ""),
         velt_common::std_item!(lang_map_order, ""),
+        velt_common::std_item!(lang_map_live, ""),
+        velt_common::std_item!(lang_map_visit, ""),
     ];
     let method = name.strip_prefix(velt_common::std_item!(prelude_map, "Map."));
     method.is_some_and(|m| m != "constructor") || TABLE.iter().any(|t| name.starts_with(t))

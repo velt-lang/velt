@@ -527,7 +527,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "record_view_caught.rs",
         "record_view_caught",
         ".emit_thrown(",
-        Scan("I::RecordViewGet | I::RecordViewSet"),
+        Scan("I::RecordViewGet | I::RecordViewSync | I::RecordViewSet"),
     ),
     (
         "spread_object.rs",
