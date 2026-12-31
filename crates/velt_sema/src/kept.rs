@@ -521,12 +521,16 @@ impl KeptCheck {
             // has no place in an edited file, which the edit moves.
             let known = crate::timings::pass("kept: alike", || {
                 let placed = &cx.for_reload.source_facts.as_ref()?.files;
+                let globals = !cx.global_props.is_empty();
                 let made = |&m: &usize| {
                     let (old, new) = (input?.get(m)?, modules.get(m)?);
                     if placed.contains(&old.file.0) {
                         return None;
                     }
-                    Some((m, crate::kept_alike::rewritten(old, new, cx.modules[m])?))
+                    Some((
+                        m,
+                        crate::kept_alike::rewritten(old, new, cx.modules[m], globals)?,
+                    ))
                 };
                 // (A save of a comment moves code of a file and names no code of it.)
                 let mut others = (input?.iter().zip(modules).enumerate())
