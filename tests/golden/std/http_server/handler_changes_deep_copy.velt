@@ -1,0 +1,36 @@
+// A handler that changes what a deep copy of a captured object holds changes nothing of the captured one, as in Node:
+// nothing is refused.
+import { serve } from "velt/net/http/server";
+
+class Row {
+  name = "a";
+}
+class Data {
+  rows: Row[] = [new Row()];
+}
+function rename(r: Row): void {
+  r.name += "b";
+}
+function copy(d: Data): Data {
+  return d.clone();
+}
+
+async function main() {
+  const d = new Data();
+  const s = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const c = d.clone();
+    rename(c.rows[0]);
+    for (const r of d.clone().rows) rename(r);
+    rename(d.rows.clone()[0]);
+    rename(d.rows.map((r) => r.clone())[0]);
+    rename(copy(d).rows[0]);
+    return new Response(`${c.rows[0].name} ${d.rows[0].name}`);
+  });
+  for (let i = 0; i < 2; i++) {
+    const r = await fetch(`http://localhost:${s.port}/`);
+    console.log(await r.text());
+  }
+  console.log(d.rows[0].name);
+  await s.shutdown();
+}
+main();
