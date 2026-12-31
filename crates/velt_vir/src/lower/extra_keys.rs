@@ -250,7 +250,7 @@ impl FnLower<'_, '_> {
     /// not (also where the object has none, or its type keeps none: then the current block,
     /// `None`). `value`: where a share of the value of a key in the source object goes
     /// ([`Self::extras_value`] gives that of a listed one).
-    fn extras_find(
+    pub(super) fn extras_find(
         &mut self,
         data: crate::vir::Local,
         key: crate::vir::Local,

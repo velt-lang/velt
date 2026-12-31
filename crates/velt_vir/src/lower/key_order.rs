@@ -4,7 +4,7 @@
 //! list).
 
 use super::whole::Whole;
-use crate::lower::record::Overview;
+use crate::lower::record::{Overview, Said};
 use velt_sema::hir::{self, DefId};
 pub(super) use velt_sema::key_order::KeyOrders;
 
@@ -50,12 +50,13 @@ impl super::Cx<'_> {
 
     /// The entry of `hir::Program::literal_orders` for the literal at `at`.
     pub(in crate::lower) fn literal_entry(&self, at: velt_common::Span) -> Option<Vec<u32>> {
-        super::record::answer("literal_order", at, |o| {
+        let find = |o: Overview<'_>| {
             let l = self.hir.literal_orders().all(o);
             let key = |s: &velt_common::Span| (s.file.0, s.lo, s.hi);
             let i = l.binary_search_by_key(&key(&at), |(s, _)| key(s)).ok()?;
             Some(l[i].1.clone())
-        })
+        };
+        super::record::answer_as("literal_order", at, find, say_order)
     }
 
     /// Is the function being built generated code (a module a source generator wrote)? Its
@@ -89,4 +90,16 @@ impl super::Cx<'_> {
         let orders = self.key_orders.get_or_insert_with(|| key_orders(hir, o));
         orders.per_object(d)
     }
+}
+
+/// The entry of a literal in a question's answer: the types of a spread's plan as such.
+pub(in crate::lower) fn say_order(order: &Option<Vec<u32>>) -> Said {
+    let Some(order) = order else {
+        return Said::List(vec![]);
+    };
+    let mut all: Vec<Said> = order.iter().map(|n| Said::Num(u64::from(*n))).collect();
+    for i in velt_sema::key_order::order_types(order) {
+        all[i] = Said::Def(DefId(order[i]));
+    }
+    Said::List(vec![Said::List(all)])
 }

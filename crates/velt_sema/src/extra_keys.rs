@@ -142,7 +142,7 @@ fn with_spreads(
     for d in crate::body::lazy_std::walked(cx, cx.defs.len()) {
         visit_ref::def_exprs(cx, DefId(d as u32), &mut |e: &Expr| {
             if let E::AdtLit { def, spread, .. } = &e.kind {
-                let kept = spread.as_deref().map_or(&[][..], |s| &s.kept);
+                let kept = spread.as_deref().map_or(&[][..], |s| &*s.kept);
                 let into = [Some(*def), twin_of(cx, *def)].into_iter().flatten();
                 for d in into.filter(|d| !kept.is_empty() && keeps(cx, *d)) {
                     spreads.push((d, crate::key_order::plan_sources(kept).collect()));

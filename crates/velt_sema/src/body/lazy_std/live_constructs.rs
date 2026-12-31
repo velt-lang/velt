@@ -537,6 +537,7 @@ pub(super) fn note_program_code(
     let given = std::mem::take(&mut w.given);
     let types_here = &w.types[types..];
     super::super::record_conversions::note_given(cx, types_here, &given, &mut w.asked_records);
+    super::super::list_conversions::note_generic_lists(cx, types_here, &given, converted);
     if !cx.lazy.record_hooks {
         super::super::record_conversions::note_user_conversions(
             cx,
