@@ -39,28 +39,16 @@ pub fn is_right(
     // A message may name what is renamed.
     let mut names: BTreeSet<&str> = edits.iter().map(|(at, _)| before.snippet(*at)).collect();
     names.insert(new);
-    let unnamed = |message: &str| {
-        let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-        let words = message.split_inclusive(|c| !is_word(c));
-        let parts = words.map(|part| {
-            let word = part.trim_end_matches(|c| !is_word(c));
-            match names.contains(word) {
-                true => format!("•{}", &part[word.len()..]),
-                false => part.to_string(),
-            }
-        });
-        parts.collect::<String>()
-    };
     let mut known: BTreeMap<_, usize> = BTreeMap::new();
     for (severity, (path, lo), message) in said(before) {
         let at = to((path, lo));
         *known
-            .entry((severity, path, at, unnamed(message)))
+            .entry((severity, path, at, unnamed(message, &names)))
             .or_default() += 1;
     }
     for (severity, (path, lo), message) in said(&after) {
         let left = known
-            .get_mut(&(severity, path, lo, unnamed(message)))
+            .get_mut(&(severity, path, lo, unnamed(message, &names)))
             .filter(|n| **n > 0);
         let Some(left) = left else {
             let file = path.file_name().unwrap_or_default().display();
@@ -148,4 +136,27 @@ fn moved<'a>(
         out.entry(to(at)).or_default().insert(to(declared));
     }
     out
+}
+
+fn unnamed(message: &str, names: &BTreeSet<&str>) -> String {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let words = message.split_inclusive(|c| !is_word(c));
+    let parts = words.map(|part| {
+        let word = part.trim_end_matches(|c| !is_word(c));
+        match names.contains(word) {
+            true => format!("•{}", &part[word.len()..]),
+            false => part.to_string(),
+        }
+    });
+    // The article follows the name in diagnostics like "an `A`".
+    parts.collect::<String>().replace(" an `•`", " a `•`")
+}
+
+#[test]
+fn only_the_article_before_the_renamed_word_changes() {
+    let names = BTreeSet::from(["A", "Row"]);
+    let key = |s| unnamed(s, &names);
+    assert_eq!(key("prints an `A`"), key("prints a `Row`"));
+    assert_ne!(key("prints an `Other`"), key("prints a `Other`"));
+    assert_ne!(key("prints an `A`"), key("prints an `AA`"));
 }

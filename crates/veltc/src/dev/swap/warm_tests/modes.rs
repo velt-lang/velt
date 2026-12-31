@@ -284,3 +284,22 @@ async function main(): Promise<void> {
         "{out:?}"
     );
 }
+
+/// Which literals keep their type is a table of the bodies' check, which the inference doesn't read: an edit of
+/// one is no reason to ask more, nor for a compiler that compares to stop.
+#[test]
+fn an_edit_of_a_literal_that_keeps_its_type_asks_nobody_else() {
+    let src = "function shown(s: string): string {
+  let last = \"\";
+  const show = () => (last === \"\" ? \"none\" : last);
+  if (s.length > 1) { last = s; }
+  return show();
+}
+function main() { console.log(shown(\"a\"), shown(\"ab\")); }
+";
+    let edits = [
+        ("? \"none\" : last", "? last : \"some\""),
+        ("last = s;", "last = s.length > 2 ? \"long\" : \"short\";"),
+    ];
+    assert_eq!(asked(src, &edits), vec![None; edits.len()]);
+}
