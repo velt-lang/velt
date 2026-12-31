@@ -228,7 +228,7 @@ impl Solver<'_, '_> {
             "::"
         );
         match s {
-            Source::Getter => true,
+            Source::Getter | Source::View => true,
             Source::Fn(d, _) => matches!(self.p.def(*d), Def::Fn(f) if f.name.starts_with(OF)),
             _ => false,
         }

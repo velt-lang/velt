@@ -416,7 +416,7 @@ impl<'p> Scan<'p, '_> {
         }
         Some(match types.kind(t) {
             TyKind::Array(_) => Source::Viewed(t),
-            _ => Source::Getter,
+            _ => Source::View,
         })
     }
 
@@ -518,8 +518,11 @@ impl<'p> Scan<'p, '_> {
             TyKind::Dyn(..) => true,
             _ => false,
         };
-        if self.traps && t.is_none_or(object) {
-            self.source(Source::Getter);
+        match t {
+            _ if !self.traps => {}
+            None => self.source(Source::Getter),
+            Some(t) if object(t) => self.source(Source::View),
+            Some(_) => {}
         }
         for (view, found) in self.views.into_iter().flatten() {
             let may = match (t, view) {

@@ -91,6 +91,9 @@ enum Source {
     Promise(TyId),
     /// An operation on an `any` that may run an accessor or a trap of the program.
     Getter,
+    /// A read of what may be a view of an object, which may run one too, or find what isn't of the view's
+    /// type (`Solver::view_errors`). An `any` is never a view.
+    View,
     /// The text of an object, which its `toString` may write.
     Text,
     /// A call through a slot of an interface, or of a class (of the class that has it first).
@@ -150,6 +153,9 @@ pub(super) struct CanThrow {
     traps: bool,
     /// Does a proxy run code of the program at all?
     trapped: bool,
+    /// Does the program make proxies, beside the views of its objects? An `any` holds none of those: a view
+    /// converted to one is its object again (any_view.rs).
+    makes_proxies: bool,
     /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
@@ -218,6 +224,7 @@ impl CanThrow {
             views,
             traps,
             trapped,
+            makes_proxies,
             held,
             texts,
             bodies,
@@ -241,12 +248,21 @@ impl CanThrow {
         let types = |t: &Option<Vec<TyId>>| t.as_deref().map(|t| t.iter().copied().collect());
         let promises: (Option<FxHashSet<TyId>>, _) = (types(promises), types(&other.promises));
         let flags = [
-            views, traps, trapped, held, texts, runs_traps, records, shapes,
+            views,
+            traps,
+            trapped,
+            makes_proxies,
+            held,
+            texts,
+            runs_traps,
+            records,
+            shapes,
         ];
         let others = [
             &other.views,
             &other.traps,
             &other.trapped,
+            &other.makes_proxies,
             &other.held,
             &other.texts,
             &other.runs_traps,

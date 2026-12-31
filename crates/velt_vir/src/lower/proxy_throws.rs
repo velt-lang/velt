@@ -177,6 +177,10 @@ impl FnLower<'_, '_> {
         direct: impl FnOnce(&mut Self, vir::Local, TyId, &Ready) -> R,
     ) -> Option<(vir::BlockId, R)> {
         let (pty, r) = self.proxy_route(name)?;
+        // (Most programs only have views, which no `any` holds: a test at each read of one for nothing.)
+        if !self.cx.any_proxies() {
+            return None;
+        }
         let imp = self.cx.hir.any_impl()?;
         let table = self.vtable_addr(VtableKey::Impl(imp, pty));
         let is_proxy = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), table));
