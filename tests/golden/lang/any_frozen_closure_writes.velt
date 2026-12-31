@@ -1,0 +1,69 @@
+// The program's only writes to a frozen object are in closures, through a record made of it: each is
+// refused as anywhere else (#8084). (The closure's name for the record was looked up as another variable of
+// the function around it, and the object got no mark to test.)
+const o: any = Object.freeze({ a: 1 });
+const r = o as Record<string, any>;
+function t(what: string, write: () => void): void {
+  try {
+    write();
+    console.log(what, "none");
+  } catch (e) {
+    console.log(what, (e as Error).message);
+  }
+}
+t("= new", () => {
+  r["n"] = 1;
+});
+t("= own", () => {
+  r["a"] = 2;
+});
+t("++ new", () => {
+  r["n"]++;
+});
+t("++ own", () => {
+  r["a"]++;
+});
+t("-- own", () => {
+  --r["a"];
+});
+t("+= new", () => {
+  r["n"] += 1;
+});
+t("+= own", () => {
+  r["a"] += 1;
+});
+t("||= new", () => {
+  r["n"] ||= 1;
+});
+t("||= own", () => {
+  r["a"] ||= 5;
+});
+t("??= new", () => {
+  r["n"] ??= 1;
+});
+t("??= own", () => {
+  r["a"] ??= 5;
+});
+t("&&= own", () => {
+  r["a"] &&= 5;
+});
+t("two levels", () => {
+  const inner = () => {
+    r["a"] += 1;
+  };
+  inner();
+});
+async function later(): Promise<void> {
+  const write = async () => {
+    await Promise.resolve();
+    r["n"] = 1;
+  };
+  try {
+    await write();
+    console.log("async none");
+  } catch (e) {
+    console.log("async", (e as Error).message);
+  }
+}
+await later();
+console.log(JSON.stringify(o));
