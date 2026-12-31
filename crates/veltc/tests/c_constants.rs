@@ -186,6 +186,103 @@ fn a_constant_s_value_comes_from_the_headers() {
     .unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// The project's files are as old as those of a project that is worked in.
+fn settled(dir: &Path) {
+    for name in [
+        "app/package.velt",
+        "app/velt.lock.json",
+        "bind/package.velt",
+    ] {
+        let file = std::fs::File::options().write(true).open(dir.join(name));
+        let before = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        file.and_then(|f| f.set_modified(before)).expect(name);
+    }
+}
+
+/// A start of `velt dev` runs the version the last one kept, but not once a header its constants come from has
+/// changed, here one that is included.
+#[test]
+fn a_version_kept_for_the_next_start_goes_with_its_headers() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let files = [("native/own.h", OWN_H), ("native/more/values.h", VALUES_H)];
+    // (It goes on: a version is written behind a program that runs.)
+    let main = MAIN
+        .replace("function main", "async function main")
+        .replace(
+            "${table()}`);\n",
+            "${table()}`);\n  while (true) await sleep(10);\n",
+        );
+    project(dir.path(), NATIVE, LIB, &files, &main, ALLOW);
+    std::fs::write(dir.path().join("app/main.velt"), &main).unwrap();
+    // The first start writes the lockfile. A version is kept where these were settled when it started.
+    let run = velt(dir.path(), &dir.path().join("home"), &["check"]);
+    assert!(run.status.success(), "{}", output(&run));
+    settled(dir.path());
+    let cache = dir.path().join("cache").to_string_lossy().into_owned();
+    let env = [
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_PREBUILT_HOOKS", "0"),
+    ];
+    let start = |line: &str| {
+        let dev = reload_support::Dev::start_with_env(&dir.path().join("app"), &["-v"], &env);
+        let all = reload_support::Mark::default();
+        (dev.wait_stdout(all, line)).unwrap_or_else(|e| panic!("{e}"));
+        dev
+    };
+    let runs = |dev: &reload_support::Dev| dev.transcript().contains("runs the version kept");
+    let dev = start("2.5 1.5 true 41");
+    (dev.wait_stderr(Default::default(), "kept this version")).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!runs(&dev));
+    drop(dev);
+    assert!(runs(&start("2.5 1.5 true 41")));
+    let header = dir.path().join("bind/native/more/values.h");
+    std::fs::write(header, VALUES_H.replace("41", "42")).unwrap();
+    let dev = start("2.5 1.5 true 42");
+    assert!(!runs(&dev), "{}", dev.transcript());
+}
+
+/// A header that newly stands where clang looks first is read, though each file that was read is as it was: by a
+/// build, which remembers what clang said, and by a start of `velt dev`, which has the last one's version.
+#[test]
+fn a_header_that_newly_comes_first_is_read() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = dir.path().join("home");
+    let native = ", native: { c: { own: { system: { default: \"own\" }, headers: [\"native/own.h\"], includes: [\"native/more\"] } } }";
+    let files = [
+        ("native/own.h", "#include <values.h>\n"),
+        ("native/more/values.h", "#define OWN_FIRST 1\n"),
+    ];
+    let lib = "export declare c const OWN_FIRST: i32;\n";
+    let main = "import { OWN_FIRST } from \"bind\";\n\nasync function main() {\n  console.log(`first ${OWN_FIRST}`);\n  while (process.argv.length < 3) await sleep(10);\n}\n";
+    project(dir.path(), native, lib, &files, main, ALLOW);
+    std::fs::write(dir.path().join("app/main.velt"), main).unwrap();
+    let run = || output(&velt(dir.path(), &home, &["run", "main.velt", "once"]));
+    assert_eq!(run(), "first 1\n");
+    settled(dir.path());
+    let (cache, own_home) = (dir.path().join("cache"), home.clone());
+    let env = [
+        ("VELT_BUILD_CACHE", cache.to_str().unwrap()),
+        ("VELT_HOME", own_home.to_str().unwrap()),
+        ("VELT_PREBUILT_HOOKS", "0"),
+    ];
+    let start = |line: &str, kept: &str| {
+        let dev = reload_support::Dev::start_with_env(&dir.path().join("app"), &["-v"], &env);
+        let all = reload_support::Mark::default();
+        (dev.wait_stdout(all, line)).unwrap_or_else(|e| panic!("{e}"));
+        (dev.wait_stderr(all, kept)).unwrap_or_else(|e| panic!("{e}"));
+        dev.stdout_since(all)
+    };
+    start("first 1", "kept this version");
+    start("first 1", "runs the version kept");
+    // `-I` of the package's root comes before its `includes`.
+    std::fs::write(dir.path().join("bind/values.h"), "#define OWN_FIRST 2\n").unwrap();
+    let said = start("first 2", "is built here: what");
+    assert!(!said.iter().any(|l| l == "first 1"), "{said:?}");
+    assert_eq!(run(), "first 2\n");
+}
+
 /// Until `CFunction`, a function pointer crosses as `Ptr<void>`, which is how a constant like
 /// `SQLITE_TRANSIENT` reaches the function that takes it; a typed pointer doesn't match.
 #[test]
