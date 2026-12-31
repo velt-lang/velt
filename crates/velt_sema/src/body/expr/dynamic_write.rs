@@ -552,7 +552,9 @@ impl FnCx<'_, '_> {
         if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
             &strip(target).kind
         {
-            self.cx.note_named_write(obj, object, &name, self.body_def);
+            let at = self.made_of_local(obj);
+            self.cx
+                .note_named_write(obj, object, &name, (self.body_def, at));
         }
     }
 

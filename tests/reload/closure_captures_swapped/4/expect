@@ -1,0 +1,5 @@
+action: swap
+jit get /make: 4
+jit get /show: old 10, new m 11, old 12, new m 13
+exe get /make: 1
+exe get /show: new m 1

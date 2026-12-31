@@ -3,4 +3,5 @@
 // in flight is cut off, and word of the functions swapped while it runs. https://veltlang.com/docs/std/dev/.
 
 export { drained, joinStop } from "velt/dev/stop";
+export { outdated } from "velt/dev/outdated";
 export { onSwap, swaps } from "velt/dev/swaps";
