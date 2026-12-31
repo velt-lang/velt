@@ -209,9 +209,8 @@ impl<'h> Cx<'h> {
     fn late_stmt(&mut self, s: &hir::Stmt, w: &mut Walk) {
         match &s.kind {
             S::Let { init, .. } => init.iter().for_each(|e| self.late_expr(e, w)),
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
-                self.late_expr(init, w)
-            }
+            S::LetPat { init, .. } => self.late_expr(init, w),
+            S::Expr(init) | S::Return(Some(init)) => self.late_expr(init, w),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.late_expr(cond, w);

@@ -117,7 +117,7 @@ fn deep(levels: u32) -> Expr {
         ty: TyId(0),
         span: Span::DUMMY,
     };
-    let mut e = expr(ExprKind::Lit(Lit::Int(1)));
+    let mut e = expr(ExprKind::Lit(Lit::Int(velt_common::U128::new(1))));
     for _ in 0..levels {
         e = expr(ExprKind::Cast(Box::new(e)));
     }

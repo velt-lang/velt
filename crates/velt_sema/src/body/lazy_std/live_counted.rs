@@ -91,8 +91,14 @@ pub(super) fn note_captures(cx: &mut Ctx, d: DefId) {
     };
     let locals = (f.captures.iter()).map(|c| &f.body.locals[c.inner.0 as usize]);
     let held: Vec<TyId> = locals.filter(|l| !l.weak).map(|l| l.ty).collect();
-    if !held.is_empty() {
-        cx.lazy.live.captured.insert(d, held);
+    let live = &mut cx.lazy.live;
+    let was = match held.is_empty() {
+        true => live.captured.remove(&d),
+        false => live.captured.insert(d, held),
+    };
+    // Checked again (a kept check's reload), it may capture others, which are as many.
+    if was.is_some_and(|was| live.captured.get(&d) != Some(&was)) {
+        live.cycles_asked = Asked::default();
     }
 }
 

@@ -1,5 +1,5 @@
 // `fetch` over HTTPS against a velt/http server with the test certificate.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { afterAll, beforeAll, describe, expect, it } from "velt/test";
 import "velt/test/http";
 import { IoError } from "velt/io";

@@ -455,6 +455,7 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
 #[test]
 fn an_edit_that_breaks_a_rule_of_unsafe_code_refuses() {
     let main = "import { one } from \"kit\";
+import * as kit from \"kit\";
 function two(): number { return 2; }
 function main() { console.log(one(), two()); }
 ";
@@ -462,6 +463,8 @@ function main() { console.log(one(), two()); }
   // SAFETY: nothing here needs any.
   return unsafe { 1 };
 }
+// SAFETY: nothing here needs any.
+export unsafe function bare(): number { return 4; }
 ";
     let app = "import type { Package } from \"velt/package\";
 export const pkg: Package = {
@@ -487,10 +490,17 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {}
     let kept = kit.replace("{ 1 }", "{ 10 }");
     let out = d.reload(&[("kit/src/lib.velt", &kept)]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    let bare = kit.replace("SAFETY: nothing", "Nothing");
+    let bare = kit.replacen("SAFETY: nothing", "Nothing", 1);
     refused(&[d.reload(&[("kit/src/lib.velt", &bare)])], "unsafe code");
     let raw = main.replace("return 2;", "return unsafe { 3 };");
     refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");
+    // By the name of the whole module: what is raw of it is not the program's to use.
+    let mut d = start();
+    let whole = main.replace("return 2;", "return kit.one();");
+    let out = d.reload(&[("app/main.velt", &whole)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let raw = main.replace("return 2;", "return kit.bare();");
+    refused(&[d.reload(&[("app/main.velt", &raw)])], "unsafe code");
 }
 
 /// A constant that is an object or a call is made by a function of its own: an edit of its

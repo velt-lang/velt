@@ -113,7 +113,11 @@ impl FnCx<'_, '_> {
                     );
                     continue;
                 }
-                worker = Some(self.mk(H::Lit(hir::Lit::Int(0)), i64_ty, name.span));
+                worker = Some(self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(0))),
+                    i64_ty,
+                    name.span,
+                ));
                 continue;
             }
             let h = self.expr(v, Some(i64_ty), Want::Move);

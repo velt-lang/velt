@@ -66,6 +66,7 @@ pub(crate) struct Mark {
     children: usize,
     /// All definitions then.
     defs: usize,
+    pending_methods: usize,
 }
 
 impl Mark {
@@ -87,6 +88,7 @@ impl Mark {
             closures: None,
             children: children(cx).len(),
             defs: cx.info.len(),
+            pending_methods: cx.type_level.expanded.pending_methods.len(),
         }
     }
 
@@ -139,6 +141,10 @@ impl Mark {
 
     /// [`Self::rollback`], but for what `keep` holds for.
     fn undo(&self, cx: &mut Ctx, mut keep: impl FnMut(&Ctx, &Node) -> bool) {
+        cx.type_level
+            .expanded
+            .pending_methods
+            .truncate(self.pending_methods);
         let since = split_children(cx, self.children);
         // Outside every body their notes are in the lists already, among the others.
         let outside = cx.rechecks.is_empty();
@@ -178,6 +184,10 @@ impl Mark {
     /// and what is made once. Its closures are created again by the next check
     /// (`reuse_closure`).
     pub(crate) fn rollback_own(&self, cx: &mut Ctx) {
+        cx.type_level
+            .expanded
+            .pending_methods
+            .truncate(self.pending_methods);
         let kept = split_children(cx, self.children);
         let closures = drop_notes(cx, &self.lens, &[], &kept, false);
         self.restore_children(cx, kept);

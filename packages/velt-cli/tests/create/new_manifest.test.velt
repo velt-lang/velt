@@ -25,7 +25,7 @@ describe("a new package's manifest", () => {
   version: "0.1.0",
   velt: "0.1",
   dependencies: {
-    "http-server": {
+    "velt/net/http/server": {
       git: "https://github.com/velt-lang/velt",
       tag: "v0.5.0",
       path: "packages/http-server",
