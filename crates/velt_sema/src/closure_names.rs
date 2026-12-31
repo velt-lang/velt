@@ -52,6 +52,9 @@ struct Family {
 pub struct LeftClosure {
     /// The name it had (`Page::{closure#3}`).
     pub was: String,
+    /// The closures of the version before that it was written in, by their names: their code made its values, as
+    /// that of the function around them all did. (All closures of a function are numbered in one row.)
+    pub within: Vec<String>,
     /// What the one in its place is declared as, if it is.
     pub declared: Option<String>,
     /// Where the one in its place is. `None`: it is gone.
@@ -387,6 +390,7 @@ impl ClosureNames {
                     let before = span.and_then(|s| sm.get(s.file).text().get(..s.lo as usize));
                     LeftClosure {
                         was: format!("{name}{MARK}{}}}", old[i].number),
+                        within: within(old, i, &name),
                         declared: before.and_then(declared).map(String::from),
                         span,
                     }
@@ -415,18 +419,28 @@ impl ClosureNames {
         for (name, family) in now.0.iter_mut() {
             if !family.here && self.0.get(name).is_some_and(|f| f.here) {
                 // None of them has its number again: values made before may keep it for good.
-                let gone = std::mem::take(&mut family.closures)
-                    .into_iter()
-                    .map(|c| LeftClosure {
-                        was: format!("{name}{MARK}{}}}", c.number),
-                        declared: None,
-                        span: None,
-                    });
+                let old = std::mem::take(&mut family.closures);
+                let gone = old.iter().enumerate().map(|(i, c)| LeftClosure {
+                    was: format!("{name}{MARK}{}}}", c.number),
+                    within: within(&old, i, name),
+                    declared: None,
+                    span: None,
+                });
                 family.left = gone.collect();
             }
         }
         now
     }
+}
+
+/// The names of those of `all`, the closures of the function `name`, that number `i` of them is written in.
+fn within(all: &[Closure], i: usize, name: &str) -> Vec<String> {
+    let of = &all[i];
+    let around =
+        |c: &&Closure| c.at <= of.at && of.end <= c.end && (c.at, c.end) != (of.at, of.end);
+    (all.iter().filter(around))
+        .map(|c| format!("{name}{MARK}{}}}", c.number))
+        .collect()
 }
 
 /// The numbers of the closures `new`, some of which have one number: those they had where none was

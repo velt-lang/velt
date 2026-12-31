@@ -24,12 +24,15 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// take.
 const PATIENCE_ENV: &str = "VELT_DEV_OLD_CODE_MS";
 
-/// [`PATIENCE`], or `$VELT_DEV_OLD_CODE_MS`.
-fn patience() -> Duration {
-    (std::env::var(PATIENCE_ENV).ok())
-        .and_then(|v| v.trim().parse().ok())
-        .map_or(PATIENCE, Duration::from_millis)
+/// `$VELT_DEV_OLD_CODE_MS`.
+fn patience() -> Option<Duration> {
+    let set = std::env::var(PATIENCE_ENV).ok()?;
+    Some(Duration::from_millis(set.trim().parse().ok()?))
 }
+
+/// The same for a program that asks to be told of swaps (`velt/dev`'s `onSwap`): it makes them anew itself, all of a
+/// large page at once.
+const PATIENCE_WITH_ONE_THAT_ASKS: Duration = Duration::from_secs(3);
 
 /// How often their count is looked at: until it is known whether they stay, while a restart is made ready
 /// for them, and later, as code that ran at the swap may still make one.
@@ -44,6 +47,8 @@ const LOOKS: [Duration; 3] = [
 struct Old {
     /// The name it had, by which it is counted.
     name: String,
+    /// The closures whose code made its values (`LeftClosure::within`).
+    makers: Vec<String>,
     /// What became of it, as people know it.
     shown: String,
     /// Since when values of it live though it is old, at every look: a save begins nothing anew, so that
@@ -63,6 +68,7 @@ impl Left {
                 let around = around.rsplit("::").next().unwrap_or(around);
                 return Old {
                     name: l.was.clone(),
+                    makers: l.within.clone(),
                     shown: format!("a function in `{around}` is gone"),
                     over: None,
                 };
@@ -75,6 +81,7 @@ impl Left {
             };
             Old {
                 name: l.was.clone(),
+                makers: l.within.clone(),
                 shown: format!("{what} captures something else now"),
                 over: None,
             }
@@ -93,12 +100,20 @@ impl Left {
     pub fn names(&self) -> Vec<String> {
         self.0.iter().map(|old| old.name.clone()).collect()
     }
+
+    /// Each with the closures whose code made its values.
+    pub fn makers(&self) -> Vec<(String, Vec<String>)> {
+        let of = self.0.iter();
+        of.map(|old| (old.name.clone(), old.makers.clone()))
+            .collect()
+    }
 }
 
 /// The closures of all versions before the running one that others took the place of.
 pub(super) struct Stale {
     left: Left,
-    patience: Duration,
+    /// Instead of the time there is by itself.
+    patience: Option<Duration>,
     /// Every source file of the running version.
     pub files: Vec<ReadFile>,
     /// The supervisor makes a restart ready for them.
@@ -151,7 +166,7 @@ impl Stale {
     }
 
     /// Looks at how many live (`living`): what the supervisor has to be told, if anything.
-    pub fn look(&mut self, now: Instant, living: impl Fn(&str) -> u64) -> Option<Told> {
+    pub fn look(&mut self, now: Instant, living: impl Fn(&str) -> u64, asks: bool) -> Option<Told> {
         for old in &mut self.left.0 {
             match living(&old.name) {
                 0 => old.over = None,
@@ -163,7 +178,11 @@ impl Stale {
         let Some(old) = alive.min_by_key(|old| old.over) else {
             return std::mem::take(&mut self.told).then_some(Told::NoneLeft);
         };
-        let stays = |since| now.duration_since(since) >= self.patience;
+        let patience = self.patience.unwrap_or(match asks {
+            true => PATIENCE_WITH_ONE_THAT_ASKS,
+            false => PATIENCE,
+        });
+        let stays = |since| now.duration_since(since) >= patience;
         if self.told || !old.over.is_some_and(stays) {
             return None;
         }
@@ -183,6 +202,7 @@ mod tests {
     fn one(name: &str) -> Old {
         Old {
             name: name.into(),
+            makers: vec![],
             shown: format!("`{name}` captures something else now"),
             over: None,
         }
@@ -190,7 +210,7 @@ mod tests {
 
     fn stale() -> Stale {
         let mut stale = Stale {
-            patience: PATIENCE,
+            patience: None,
             ..Stale::default()
         };
         stale.swapped(Left(vec![one("a"), one("b")]), &[]);
@@ -209,21 +229,34 @@ mod tests {
     fn what_every_swap_left_is_named() {
         let mut s = stale();
         assert_eq!(s.names(), ["a", "b"]);
-        assert_eq!(s.look(Instant::now(), |_| 0), None);
+        assert_eq!(s.look(Instant::now(), |_| 0, false), None);
         s.saved();
         s.swapped(Left(vec![one("c")]), &[]);
         assert_eq!(s.names(), ["a", "b", "c"]);
+    }
+
+    /// A program that is told of swaps makes its functions anew itself, and has longer for it.
+    #[test]
+    fn a_program_that_asks_has_three_seconds() {
+        let mut s = stale();
+        let start = Instant::now();
+        assert_eq!(s.look(start, |_| 1, true), None);
+        assert_eq!(s.look(start + PATIENCE * 2, |_| 1, true), None);
+        assert!(s.look(start + PATIENCE * 4, |_| 1, true).is_some());
+        let mut s = stale();
+        assert_eq!(s.look(start, |_| 1, false), None);
+        assert!(s.look(start + PATIENCE * 2, |_| 1, false).is_some());
     }
 
     #[test]
     fn those_that_end_within_a_second_are_not_spoken_of() {
         let mut s = stale();
         let start = Instant::now();
-        assert_eq!(s.look(start, |_| 3), None);
-        assert_eq!(s.look(start + PATIENCE / 2, |_| 0), None);
+        assert_eq!(s.look(start, |_| 3, false), None);
+        assert_eq!(s.look(start + PATIENCE / 2, |_| 0, false), None);
         // One that code of the version before makes later has its own second.
-        assert_eq!(s.look(start + PATIENCE * 5, |_| 1), None);
-        assert_eq!(s.look(start + PATIENCE * 6, |_| 0), None);
+        assert_eq!(s.look(start + PATIENCE * 5, |_| 1, false), None);
+        assert_eq!(s.look(start + PATIENCE * 6, |_| 0, false), None);
     }
 
     #[test]
@@ -232,18 +265,18 @@ mod tests {
         let late = Instant::now() + PATIENCE;
         let b = |name: &str| u64::from(name == "b");
         let said = "`b` captures something else now, and one made before is still in use";
-        assert_eq!(s.look(late, b), told(said));
+        assert_eq!(s.look(late, b, false), told(said));
         // Said once.
-        assert_eq!(s.look(late, b), None);
+        assert_eq!(s.look(late, b, false), None);
         assert_eq!(s.next_look(), Some(LOOKS[1]));
-        assert_eq!(s.look(late, |_| 0), Some(Told::NoneLeft));
-        assert_eq!(s.look(late, |_| 0), None);
+        assert_eq!(s.look(late, |_| 0, false), Some(Told::NoneLeft));
+        assert_eq!(s.look(late, |_| 0, false), None);
         // A save gives up what was made ready. What was old before it is waited for no longer again; what it leaves is.
-        assert_eq!(s.look(late, b), None);
-        assert_eq!(s.look(late + PATIENCE, b), told(said));
+        assert_eq!(s.look(late, b, false), None);
+        assert_eq!(s.look(late + PATIENCE, b, false), told(said));
         s.saved();
         s.swapped(Left(vec![one("c")]), &[]);
-        assert_eq!(s.look(late + PATIENCE, b), told(said));
+        assert_eq!(s.look(late + PATIENCE, b, false), told(said));
     }
 
     #[test]

@@ -231,6 +231,7 @@ mod tests {
             unlike: false,
             handed: None,
             stale: Default::default(),
+            stand_for: vec![],
             keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };
@@ -317,6 +318,7 @@ mod tests {
             unlike: false,
             handed: None,
             stale: Default::default(),
+            stand_for: vec![],
             keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };
