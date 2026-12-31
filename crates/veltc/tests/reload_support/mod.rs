@@ -243,6 +243,16 @@ impl Dev {
         Ok(found.unwrap_or_else(Instant::now))
     }
 
+    /// Wait until `velt dev` has said what became of the save after `mark`. The program's own lines come by
+    /// another pipe, which another thread reads: that they are here says nothing of what is on stderr yet.
+    #[allow(dead_code)]
+    pub fn wait_outcome(&self, mark: Mark) {
+        // (`reloaded`: the program had ended.)
+        let words = ["hot-swapped", "restarted", "reloaded"].map(|w| format!("velt dev: {w}"));
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        (self.wait_stderr_any(mark, &words)).unwrap_or_else(|e| panic!("{e}"));
+    }
+
     /// Wait for a stderr line after `mark` for which `matches` holds (`what` describes it).
     #[allow(dead_code)]
     pub fn wait_stderr_where(
