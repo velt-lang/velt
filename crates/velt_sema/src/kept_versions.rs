@@ -1,8 +1,49 @@
 //! The versions made since the kept check (`crate::kept`): the one the finished program at hand is of, and that of
 //! the last reload, until it is taken in.
 
-use crate::kept_literals::Version;
+use crate::ctx::Ctx;
+use crate::kept_literals::Bodies;
+use crate::kept_orders::Orders;
 use crate::kept_rules::CHECKS;
+
+/// A version made since the kept check.
+#[derive(Clone, Default)]
+pub(crate) struct Version {
+    /// The bodies that differ from the kept check's, as checked.
+    pub bodies: Bodies,
+    /// Its diagnostics, where they aren't the kept check's.
+    pub said: Option<velt_common::Diagnostics>,
+    /// The std modules that were loaded for it, besides the kept check's, when its bodies were checked, in order:
+    /// they say which definition a number past the kept check's is.
+    pub loads: Vec<usize>,
+    /// What its bodies reach of std is more than the kept check has (`crate::kept_again::reaches_more`).
+    pub more_of_std: bool,
+    /// The orders its literals write their keys in, where they may be others than the kept check's.
+    pub orders: Option<Orders>,
+}
+
+impl Version {
+    /// The version with `bodies`, checked in `cx` with the modules `loads`, whose diagnostics are `said`; and [`Self::more_of_std`].
+    pub fn of(
+        cx: &Ctx,
+        bodies: Bodies,
+        (loads, more_of_std): (Vec<usize>, bool),
+        said: &[velt_common::Diagnostic],
+    ) -> Version {
+        Version {
+            bodies,
+            loads,
+            more_of_std,
+            said: Some(said.to_vec()),
+            orders: Some(Orders::of(cx)),
+        }
+    }
+
+    pub fn with_said(mut self, said: &[velt_common::Diagnostic]) -> Version {
+        self.said = Some(said.to_vec());
+        self
+    }
+}
 
 pub(crate) struct Versions {
     /// The one the finished program at hand is of; `None` when that isn't known.
@@ -19,6 +60,8 @@ pub(crate) struct Versions {
     pub over_all: Option<String>,
     /// The same of the checks that go down the calls of generic code (`crate::kept_calls`).
     pub calls_over_all: Option<&'static str>,
+    /// The same of those that look at one body at a time (`crate::kept_block`).
+    pub block_over_all: Option<&'static str>,
 }
 
 impl Default for Versions {
@@ -31,6 +74,7 @@ impl Default for Versions {
             more_than_literals: None,
             over_all: None,
             calls_over_all: None,
+            block_over_all: None,
         }
     }
 }
@@ -55,6 +99,12 @@ impl crate::KeptCheck {
     /// `None`: they were left out.
     pub fn calls_over_the_whole_program(&self) -> Option<&'static str> {
         self.versions.borrow().calls_over_all
+    }
+
+    /// Why the passes that look at one body at a time went over the whole program in that reload; `None`: they
+    /// looked at the functions asked again alone.
+    pub fn block_over_the_whole_program(&self) -> Option<&'static str> {
+        self.versions.borrow().block_over_all
     }
 
     /// Why a check after the modes went over the whole program in that reload, though the modes

@@ -120,3 +120,52 @@ pub fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+/// The functions' names a module keeps, from its name section; `None` where it has none, as one built with
+/// `--release` and without `-g`.
+#[allow(dead_code)] // Not every test binary reads one.
+pub fn function_names(wasm: &[u8]) -> Option<Vec<String>> {
+    let number = |at: &mut usize| {
+        let (mut n, mut shift) = (0, 0);
+        loop {
+            let b = wasm[*at];
+            *at += 1;
+            n |= usize::from(b & 0x7f) << shift;
+            shift += 7;
+            if b & 0x80 == 0 {
+                return n;
+            }
+        }
+    };
+    let text = |at: &mut usize| {
+        let len = number(at);
+        *at += len;
+        String::from_utf8_lossy(&wasm[*at - len..*at]).into_owned()
+    };
+    let mut next = 8;
+    while next < wasm.len() {
+        let custom = wasm[next] == 0;
+        let mut at = next + 1;
+        let size = number(&mut at);
+        next = at + size;
+        if !custom || text(&mut at) != "name" {
+            continue;
+        }
+        while at < next {
+            let functions = wasm[at] == 1;
+            at += 1;
+            let size = number(&mut at);
+            if !functions {
+                at += size;
+                continue;
+            }
+            let count = number(&mut at);
+            let name = |_| {
+                number(&mut at);
+                text(&mut at)
+            };
+            return Some((0..count).map(name).collect());
+        }
+    }
+    None
+}

@@ -1,0 +1,5 @@
+import { load } from "lib";
+
+type Row = { id: number };
+const by = load<Record<string, Row[]>>('{"a":[{"id":6}]}');
+console.log(by["a"]![0]!.id);

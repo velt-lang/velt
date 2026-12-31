@@ -23,7 +23,7 @@ use super::meet_narrowing::folded;
 use super::scopes::{add_known_keys, keep_known_keys, known_keys};
 use super::{CaptureCx, Excluded, FnCx, Frame, LocalKind, Scope};
 use crate::ctx::Item;
-use crate::hir::{LocalDef, LocalId, TyId};
+use crate::hir::{self, LocalDef, LocalId, TyId};
 use velt_common::Span;
 
 pub(in crate::body) fn frame_lookup(f: &Frame, name: &str) -> Option<LocalId> {
@@ -31,6 +31,37 @@ pub(in crate::body) fn frame_lookup(f: &Frame, name: &str) -> Option<LocalId> {
         .iter()
         .rev()
         .find_map(|s| s.names.get(name).copied())
+}
+
+impl FnCx<'_, '_> {
+    /// The local of the function being checked that `l` is there: `l` itself, or what the closure being
+    /// checked captures as `l`. `None` for a local of a closure, whose numbers are its own.
+    pub(super) fn outermost(&self, l: LocalId) -> Option<LocalId> {
+        let within = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        within.take(self.outer.len()).try_fold(l, |l, f| {
+            let capture = f.captures.iter().find(|c| c.inner == l)?;
+            Some(capture.outer)
+        })
+    }
+
+    /// Where the local that `e` is made of (`extra_keys::named::local_of`) is declared, in the code being
+    /// checked or around it.
+    pub(super) fn made_of_local(&self, e: &hir::Expr) -> Option<Span> {
+        let mut l = crate::extra_keys::named::local_of(self.cx, e)?;
+        for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
+            let Some(c) = f.captures.iter().find(|c| c.inner == l) else {
+                return declared(f, l);
+            };
+            l = c.outer;
+        }
+        None
+    }
+}
+
+/// Where local `l` of `f` is declared, where the program declares it.
+pub(super) fn declared(f: &Frame, l: LocalId) -> Option<Span> {
+    let span = f.locals.get(l.0 as usize)?.span;
+    (span != Span::DUMMY).then_some(span)
 }
 
 /// Narrowing of local `l` in frame `f`: (non-null, union members, subclass).

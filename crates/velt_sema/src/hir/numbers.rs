@@ -96,6 +96,22 @@ none!(
     [u8; 16],
 );
 
+/// Gives the types among the numbers of `order`, which are at `types`, theirs.
+fn plan(order: &mut [u32], types: Vec<usize>, to: &NewNumbers) {
+    for i in types {
+        let mut d = DefId(order[i]);
+        d.number(to);
+        order[i] = d.0;
+    }
+}
+
+impl Numbers for spread_lit::Plan {
+    fn number(&mut self, to: &NewNumbers) {
+        let types = crate::key_order::plan_types(self);
+        plan(&mut self.0, types, to);
+    }
+}
+
 impl Numbers for Expr {
     fn number(&mut self, to: &NewNumbers) {
         let Expr { kind, ty, span: _ } = self;
@@ -201,7 +217,12 @@ impl Program {
     /// Gives every definition and type the number `to` says; `len`: how many places there are for each
     /// then. A place that nothing gets is what it is in `before`, which nothing in the program names: a type of
     /// it may still be known to who lowered `before`. A function's is empty ([`Def::Absent`]).
-    pub(crate) fn number(&mut self, to: &NewNumbers, len: (usize, usize), before: &Program) {
+    pub(crate) fn number(
+        &mut self,
+        to: &NewNumbers,
+        len: (usize, usize),
+        (before, kept): (&Program, &TyTable),
+    ) {
         let Program {
             types,
             defs,
@@ -287,10 +308,10 @@ impl Program {
             c_exports,
             c_callbacks: _,
             key_orders,
-            literal_orders: _,
+            literal_orders,
             arrow_defaults,
         } = self;
-        types.number(to, len, &before.types);
+        types.number(to, len, kept);
         defs.present_mut().for_each(|(_, d)| d.number(to));
         let left = |i: usize| match before.defs.get(i) {
             Some(d) if !matches!(d, Def::Fn(_)) => d.clone(),
@@ -373,7 +394,17 @@ impl Program {
         generated.number(to);
         decorators.number(to);
         c_exports.number(to);
-        list(key_orders, to);
+        // As `list`, of what it is before the plans in it have their numbers.
+        let in_order = key_orders.is_sorted();
+        let orders = key_orders.iter_mut().map(|(_, o)| o);
+        for o in orders.chain(literal_orders.iter_mut().map(|(_, o)| o)) {
+            let types = crate::key_order::order_types(o);
+            plan(o, types, to);
+        }
+        key_orders.number(to);
+        if in_order {
+            key_orders.sort_unstable();
+        }
         arrow_defaults.number(to);
     }
 }
@@ -393,7 +424,7 @@ mod tests {
                 defs: vec![],
                 types: types.map(TyId).to_vec(),
             };
-            p.number(&to, (0, 5), &Program::default());
+            p.number(&to, (0, 5), (&Program::default(), &TyTable::default()));
             p.union_shapes.keys().next().cloned().expect("the union")
         };
         assert_eq!(give(&mut p, [0, 4, 2, 3, 1]), [TyId(2), TyId(4)]);
@@ -412,5 +443,58 @@ mod tests {
         let mut args = Few::from(vec![TyId(1), TyId(0), TyId(7)]);
         args.number(&to);
         assert_eq!(args[..], [TyId(4), TyId(0), TyId(7)]);
+    }
+
+    /// The types in a spread's plan are numbers among others, which stay.
+    #[test]
+    fn a_plan_has_the_new_numbers_of_its_types() {
+        use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN};
+        let to = NewNumbers {
+            defs: [0, 5, 4].map(DefId).to_vec(),
+            types: vec![],
+        };
+        let (was, now) = (
+            vec![1, PLAN_SOURCE, 1, 1, 1, 2, 1, 1, 1, 1],
+            vec![1, PLAN_SOURCE, 5, 1, 1, 4, 1, 1, 1, 1],
+        );
+        let mut plan = spread_lit::Plan(was.clone());
+        plan.number(&to);
+        assert_eq!(plan.0, now);
+        let marked = |p: &[u32]| [&[SPREAD_PLAN], p].concat();
+        let of = |n: usize| {
+            let mut p = Program::default();
+            (0..n).for_each(|_| p.defs.push(Def::Absent));
+            p
+        };
+        let mut p = of(3);
+        p.key_orders = vec![(DefId(2), marked(&was)), (DefId(2), was.clone())];
+        p.literal_orders = vec![(Span::DUMMY, marked(&was)), (Span::DUMMY, was.clone())];
+        p.number(&to, (6, 0), (&of(6), &TyTable::default()));
+        assert_eq!(
+            p.key_orders,
+            [(DefId(4), marked(&now)), (DefId(4), was.clone())]
+        );
+        assert_eq!(
+            p.literal_orders,
+            [(Span::DUMMY, marked(&now)), (Span::DUMMY, was)]
+        );
+    }
+
+    /// Two plans of one type, told apart by a type in them that comes in the other order then.
+    #[test]
+    fn plans_in_order_are_in_order_by_their_new_numbers() {
+        use crate::key_order::{PLAN_SOURCE, SPREAD_PLAN};
+        let plan = |of: u32| vec![SPREAD_PLAN, PLAN_SOURCE, of, 0, 0, 0];
+        let to = NewNumbers {
+            defs: [0, 5, 4].map(DefId).to_vec(),
+            types: vec![],
+        };
+        let mut before = Program::default();
+        (0..6).for_each(|_| before.defs.push(Def::Absent));
+        let mut p = Program::default();
+        (0..3).for_each(|_| p.defs.push(Def::Absent));
+        p.key_orders = vec![(DefId(0), plan(1)), (DefId(0), plan(2))];
+        p.number(&to, (6, 0), (&before, &TyTable::default()));
+        assert_eq!(p.key_orders, [(DefId(0), plan(4)), (DefId(0), plan(5))]);
     }
 }

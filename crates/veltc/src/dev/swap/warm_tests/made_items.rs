@@ -3,8 +3,8 @@
 use super::*;
 
 /// The parser adds items of its own to a file with `using`, `import.meta` or `export default` before
-/// a declaration: a body there reloads warm as elsewhere. Only an edit before the file's first
-/// `import.meta`, in the same body, moves the constant it reads and is checked cold.
+/// a declaration: a body there reloads warm as elsewhere, also where the edit is before the file's first
+/// `import.meta`, in the same body: the constant it reads stays.
 #[test]
 fn a_body_beside_items_of_the_parsers_own_reloads_warm() {
     let part = "export default function part(n: number): number {
@@ -36,8 +36,8 @@ function main() { console.log(own(), part(1)); }
     }
     let out = d.reload(&[("part.velt", &part.replace("n + 1", "n * 3"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    // The constant moves.
+    // The constant stays.
     let (from, to) = ("  const named", "  console.log(3);\n  const named");
     let out = d.reload(&[("main.velt", &src.replace(from, to))]);
-    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+    assert!(matches!(out, Reload::Warm), "{out:?}");
 }

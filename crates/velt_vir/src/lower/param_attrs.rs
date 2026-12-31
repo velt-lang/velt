@@ -225,7 +225,7 @@ impl Cx<'_> {
             if class && depth > 0 {
                 return false;
             }
-            if self.hir.code_written().contains(&d) {
+            if self.marked(crate::lower::std_defs::not_there::Mark::CodeWritten, d) {
                 return true;
             }
         }
