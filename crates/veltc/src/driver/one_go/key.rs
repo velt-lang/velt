@@ -138,7 +138,7 @@ impl Parts {
             stops_unwind,
             called_by_name,
             c_abi,
-            // (The builds that come here put no body away.)
+            // (One that was put away has been taken out: the group it is compiled in does that.)
             packed: _,
         } = func;
         let flags = [
@@ -189,8 +189,8 @@ impl Parts {
     /// The names a debugger shows, and those of the parameters (the out-pointer's says what it is).
     fn names(&mut self, func: &Function) {
         for (i, l) in func.locals.iter().enumerate() {
-            let name = l.name.as_ref();
-            let name = name.filter(|_| i < func.params.len() || l.debug.is_some());
+            let name = l.name();
+            let name = name.filter(|_| i < func.params.len() || l.debug().is_some());
             let said = u8::from(l.lent) | u8::from(l.counts_live) << 1;
             self.bytes.push(said | u8::from(name.is_some()) << 2);
             if let Some(name) = name {
@@ -202,7 +202,7 @@ impl Parts {
     /// The variables a debugger shows: the types by their keys, which hold what they are made of.
     fn vars(&mut self, table: &Table, program: &Program, func: &Function, start: Option<SrcLoc>) {
         for (i, l) in (0..).zip(&func.locals) {
-            let Some(d) = &l.debug else {
+            let Some(d) = l.debug() else {
                 continue;
             };
             self.number(i);
@@ -327,7 +327,7 @@ impl Table {
             }
         }
         // The name of its last parameter says whether a caller lends it a slot.
-        let last = (f.params.len().checked_sub(1)).and_then(|i| f.locals.get(i)?.name.as_deref());
+        let last = (f.params.len().checked_sub(1)).and_then(|i| f.locals.get(i)?.name());
         p.bytes.push(u8::from(last == Some("ret.out")));
         p.bytes.push(f.linkage as u8);
         p.text(&format!("{:?}", f.c_abi));

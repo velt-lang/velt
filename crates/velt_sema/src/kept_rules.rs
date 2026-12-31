@@ -91,6 +91,22 @@ impl Asked<'_> {
         matches!(self, Asked::On(..))
     }
 
+    /// Is this check to keep the graph of the libraries' functions: how many types the kept context has.
+    pub(crate) fn keeps_libraries(&self) -> Option<usize> {
+        match self {
+            Asked::Keep(types) => Some(*types),
+            _ => None,
+        }
+    }
+
+    /// The graph of the libraries' functions that is kept.
+    pub(crate) fn libraries(&self) -> Option<&crate::ownership::Libraries> {
+        match self {
+            Asked::By(rules, _) => rules.libraries.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Notes the callbacks of locks `ownership::check_locked` found.
     pub(crate) fn note_callbacks(&self, found: Callbacks) {
         if let Asked::On(rules, ..) = self {
@@ -120,6 +136,8 @@ pub(crate) struct Rules<'m> {
     /// The tables as the inference found them, where the short ways are compared ([`checks`]).
     tables: Vec<(&'static str, u64)>,
     modes: Kept<'m>,
+    /// The graph of the libraries' functions (`ownership::infer_local_async`).
+    libraries: Option<Rc<crate::ownership::Libraries>>,
     /// Of the passes that look at one body at a time (`crate::kept_block`).
     block: Option<crate::kept_block::Block<'m>>,
     checks: OnceCell<Checks>,
@@ -204,6 +222,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         before,
                         tables,
                         modes,
+                        libraries: cx.for_reload.libraries.take(),
                         block: None,
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
@@ -406,9 +425,10 @@ pub(crate) fn checks() -> bool {
 /// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
-/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`). Of `scopes`, which an
-/// import's names change (`crate::kept_imports`), it asks whether a module is std's.
-const UNREAD: [&str; 33] = [
+/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`), or by lowering
+/// (`super_calls`). Of `scopes`, which an import's names change (`crate::kept_imports`), it asks whether a module
+/// is std's.
+const UNREAD: [&str; 34] = [
     "adapter_uses",
     "any",
     "any_thread_callbacks",
@@ -436,6 +456,7 @@ const UNREAD: [&str; 33] = [
     "objects",
     "refusal_and_catch",
     "scopes",
+    "super_calls",
     "tested_reads",
     "throwing_ops",
     "union_views",

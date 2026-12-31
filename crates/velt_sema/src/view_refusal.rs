@@ -91,6 +91,7 @@ pub(crate) use assumed::ViewsFound;
 use assumed::{assumed_now, grow, more_than};
 use index::Index;
 use known::Known;
+pub(crate) use same_type::LookKept;
 use uses::{Uses, Write};
 
 /// What [`Ctx::accepted_views`] finds.
@@ -293,10 +294,11 @@ impl Ctx<'_> {
         // Those that lack a required field, of an object no such cast is of: no view.
         let mut unmade: FxHashSet<(TyId, TyId)> = FxHashSet::default();
         let mut uses = Uses::default();
-        if !sources.is_empty() {
+        if !sources.is_empty() || casting {
             uses = timings::pass("views: uses", || self.view_uses());
         }
         let mut known = Known::of(&uses);
+        sources.extend(self.std_sources(&casts, (&uses, &mut known)));
         let index = timings::pass("views: index", || Index::of(self, &sources, &mut known));
         let all = || (0..sources.len()).collect::<Vec<_>>();
         let began = std::time::Instant::now();
@@ -319,6 +321,9 @@ impl Ctx<'_> {
                 };
                 crate::check_work::add_view_pairs(may.len());
                 for s in may.into_iter().map(|i| sources[i]) {
+                    if self.copied_as_before(s, t) {
+                        continue;
+                    }
                     match self.adding_pair((s, t), from, &mut made, (&uses, &mut known)) {
                         Some(false) => continue,
                         Some(true) => _ = unmade.insert((s, t)),
@@ -331,8 +336,10 @@ impl Ctx<'_> {
                 true => all(),
                 false => index.fitting(cx, t, (&uses, &mut known)),
             };
-            pairs.extend(self.member_pairs(&sources, &mut may));
-            pairs.extend(self.element_pairs(&sources, &mut may));
+            let mut more = self.member_pairs(&sources, &mut may);
+            more.extend(self.element_pairs(&sources, &mut may));
+            more.retain(|&(s, t)| !self.copied_as_before(s, t));
+            pairs.extend(more);
         }
         crate::timings::record("views: pairs of the casts", began.elapsed());
         pairs.extend(self.list_pairs(&casts, &sites));
@@ -349,7 +356,7 @@ impl Ctx<'_> {
             false => FxHashSet::default(),
         };
         let converted: FxHashSet<TyId> = sources.iter().copied().collect();
-        pairs.retain(|&(s, _)| self.view_record(s).is_some() || !self.declared_by_std(s));
+        pairs.retain(|&p| !self.std_refused(p, (&uses, &mut known)));
         if pairs.is_empty() && !given {
             return (vec![], true, vec![]);
         }
@@ -363,9 +370,10 @@ impl Ctx<'_> {
             false => index.fitting(cx, t, (&uses, &mut known.borrow_mut())),
         };
         let mut held = |cx: &mut Self, t: TyId| known.borrow_mut().dynamic.has(cx, t);
-        let given = timings::pass("views: pairs of the given", || {
+        let mut given = timings::pass("views: pairs of the given", || {
             self.given_pairs(&sources, &mut may, &mut held)
         });
+        given.retain(|&(s, t)| !self.copied_as_before(s, t));
         pairs.extend(given);
         let began = std::time::Instant::now();
         let mut known = known.into_inner();
@@ -397,7 +405,7 @@ impl Ctx<'_> {
                 || array
                 || self.view_object(s)
                 || self.literal_struct(s)
-                || self.view_class(s);
+                || self.object_class(s) && !self.std_refused((s, t), (&uses, &mut known));
             // The index names no pair that a cast can't make: asked of those that come here another way.
             let mut unmade = |cx: &mut Self, known: &mut Known| match every {
                 true => unmade.contains(&(s, t)),
@@ -445,7 +453,8 @@ impl Ctx<'_> {
                         false => index.fitting(self, m, (&uses, &mut known)),
                     };
                     let may = may.into_iter().map(|i| sources[i]);
-                    let more = self.got_elsewhere(may, m, (&uses, &mut known));
+                    let mut more = self.got_elsewhere(may, m, (&uses, &mut known));
+                    more.retain(|&(s, t)| !self.copied_as_before(s, t));
                     got.extend(more.iter().map(|p| (self.view_core(p.0), p.1)));
                     pairs.extend(more);
                 }
@@ -495,7 +504,9 @@ impl Ctx<'_> {
         if known.unfit.contains(&asked) {
             return false;
         }
-        let fits = self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
+        // (Not of what else std declares, such as an `any` or an array: as fits.rs tells.)
+        let refused = self.object_class(from) && self.std_refused((from, to), (uses, &mut *known));
+        let fits = !refused && self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
         if !fits {
             known.unfit.insert(asked);
         }
@@ -530,7 +541,7 @@ impl Ctx<'_> {
         let (mut parts, mut dynamic) = (vec![], None);
         // Nothing deletes a property of a class instance or of a literal with accessors
         // through `any` yet.
-        let undeletable = array || self.view_class(from) || self.literal_struct(from);
+        let undeletable = array || self.object_class(from) || self.literal_struct(from);
         for (name, have, fit) in &fits {
             // One a view added is kept beside the object's own (`crate::extra_keys`).
             let own = undeletable && !matches!(fit, Fit::Missing { .. });
@@ -614,6 +625,12 @@ impl Ctx<'_> {
                     known.tested.note((from, to), name);
                     continue;
                 }
+                // Of a type that was a copy before, no write is refused that the copy took: it is a view
+                // only where the object, a literal that is given room for the value, can hold it.
+                if tested && !self.given_room(from) && self.some_literals_of(to, name, (*have, fit))
+                {
+                    return false;
+                }
                 if tested && known.tested.takes(w, (from, to), name) {
                     known.tested.unfit(from, name);
                     if known.walked.tests {
@@ -696,7 +713,7 @@ impl Ctx<'_> {
         if self.literal_structs.contains(&d) {
             return self.literal_fields(d, &args);
         }
-        if self.view_class(t) {
+        if self.object_class(t) {
             return Some(self.class_fields(t));
         }
         if !self.is_object_type(t) {

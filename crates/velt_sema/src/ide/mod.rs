@@ -279,19 +279,11 @@ fn covers(s: Span, file: FileId, offset: u32) -> bool {
     s.file == file && s.lo <= offset && offset <= s.hi
 }
 
-/// The innermost (shortest) of `items` whose span covers the offset.
-fn innermost<'a, T>(
-    items: impl Iterator<Item = &'a (Span, T)>,
-    file: FileId,
-    offset: u32,
-) -> Option<&'a T>
-where
-    T: 'a,
-{
-    items
-        .filter(|(s, _)| covers(*s, file, offset))
-        .min_by_key(|(s, _)| (s.hi - s.lo, u32::MAX - s.lo))
-        .map(|(_, t)| t)
+/// The innermost (shortest) of `spans` that covers the offset.
+fn innermost(spans: impl Iterator<Item = Span>, file: FileId, offset: u32) -> Option<Span> {
+    spans
+        .filter(|s| covers(*s, file, offset))
+        .min_by_key(|s| (s.hi - s.lo, u32::MAX - s.lo))
 }
 
 impl Analysis {
@@ -317,19 +309,27 @@ impl Analysis {
     pub fn def_at(&self, file: FileId, offset: u32) -> Option<DefRef> {
         // Not the function the parser makes of a script's statements, whose name is empty and stands
         // where the first of them begins, perhaps with a name.
-        let written = self.refs.iter().filter(|(s, _)| s.lo < s.hi);
-        innermost(written, file, offset).cloned()
+        let written = self.refs.iter().map(|(s, _)| *s).filter(|s| s.lo < s.hi);
+        self.def_of(innermost(written, file, offset)?)
     }
 
     /// The definition the name whose span is exactly `span` denotes (a use or the declaration
-    /// itself); `None` when no name with that span was recorded. Where several were, the first
-    /// recorded wins, as with [`Analysis::def_at`].
+    /// itself); `None` when no name with that span was recorded. Where several were, the one
+    /// declared there wins, then the first recorded, as with [`Analysis::def_at`].
     pub fn def_of(&self, span: Span) -> Option<DefRef> {
         let index = self.ref_index.get_or_init(|| {
             let mut index =
                 FxHashMap::with_capacity_and_hasher(self.refs.len(), Default::default());
             for (i, (s, _)) in self.refs.iter().enumerate() {
                 index.entry(*s).or_insert(i);
+            }
+            // What is declared there comes before what the check calls to make its value, which has a
+            // name of its own (`restAny` for the `...rest` of an `any`).
+            for (i, (s, d)) in self.refs.iter().enumerate() {
+                let first = &self.refs[index[s]].1;
+                if d.span == *s && d.kind == DefKind::Local && first.name != d.name {
+                    index.insert(*s, i);
+                }
             }
             index
         });

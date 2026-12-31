@@ -256,8 +256,8 @@ pub struct Session {
     pub literals_only: bool,
     /// The last `velt dev` version's optimized program, which a splice changes.
     pub dev_program: Option<vir::Program>,
-    /// After how many functions a kept lowering puts bodies away (`velt_vir::LowerOptions::packs_after`),
-    /// where a test asks for another number than `warm`'s.
+    /// After how many functions a lowering puts bodies away (`velt_vir::LowerOptions::packs_after`),
+    /// where a test asks for another number than `warm`'s or `one_go`'s.
     pub packs_after: Option<usize>,
     /// What the debug pipeline kept of its run over [`Session::dev_program`].
     pub debug_kept: Option<velt_opt::DebugKept>,
@@ -488,10 +488,15 @@ fn lower_checked(
     let native_threads = sess.native_threads.clone();
     let asked = std::cell::RefCell::default();
     let names = file_names::FileNames::of(opts);
+    let edited = |path: &std::path::Path| names.is_edited(path);
     let lower_opts = velt_vir::LowerOptions {
         source_map: Some(&sm),
         std_root: std_root.as_deref(),
         file_names: Some(&|path| names.name(path)),
+        edited_files: match sess.keep_lowering {
+            true => Some(&edited),
+            false => None,
+        },
         debug_as_shown: opts.release,
         // A debug compiler links the debug runtime, which checks that no two tasks use one
         // captured variable's cell (#916); release programs and release compilers skip it. So
@@ -530,7 +535,7 @@ fn lower_checked(
         },
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
-        packs_after: None,
+        packs_after: (sess.one_go).then(|| sess.packs_after.unwrap_or(one_go::PACKS_AFTER)),
     };
     let mut dev_opt = None;
     let lower = || -> Result<Result<vir::Program, Vec<velt_common::Diagnostic>>, BuildError> {
@@ -618,7 +623,10 @@ fn lower_checked(
         Some(how) => *how == warm::DevOpt::Whole,
         None => sess.dev_start != DevStart::Not && dest == VirFor::Jit,
     };
-    verify_stage::run(sess, &program, dev_opt.as_ref(), kept)?;
+    // (`one_go` verifies those it compiles: one that an earlier build compiled was verified then. A debug
+    // compiler verifies all of them.)
+    let later = kept || (sess.one_go && !cfg!(debug_assertions));
+    verify_stage::run(sess, &program, dev_opt.as_ref(), later)?;
     // What each function asked while it was lowered, with its code (`VELT_ASKED`).
     std_cache::asked::write(&program, asked.take()).map_err(BuildError::Failed)?;
 
@@ -652,8 +660,8 @@ fn lower_checked(
             velt_opt::debug_delta_heap_calls(&mut program, &changed.functions);
             sess.dev_changed = Some(changed);
         }
-        Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
-        None if kept => warm::optimize_kept(sess, &mut program)?,
+        Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, opts, &mut program)?,
+        None if kept => warm::optimize_kept(sess, opts, &mut program)?,
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
     }
     if let Some(kept) = &mut sess.kept_lowering {

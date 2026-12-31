@@ -404,7 +404,7 @@ impl FnLower<'_, '_> {
         let name = (self.info.get(l.0 as usize))
             .and_then(|i| i.vir)
             .and_then(|v| self.locals.get(v.0 as usize))
-            .and_then(|d| d.name.as_deref());
+            .and_then(|d| d.name());
         name == Some("<default error>")
     }
 

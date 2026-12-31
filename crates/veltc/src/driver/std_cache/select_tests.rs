@@ -707,3 +707,57 @@ fn every_function_never_served_exists() {
         );
     }
 }
+
+/// Of a program whose bodies are put away, only what the functions the cache names read is taken out, and
+/// the answers are those of the whole program.
+#[test]
+fn a_program_with_its_bodies_put_away_has_the_same_served() {
+    let (large, small) = (SMALL + 5, 3);
+    let whole = Program {
+        funcs: vec![
+            // Named: a large one, over small ones, one of them two calls away.
+            func("a", large, &[1, 3], None),
+            func("b", small, &[2, 4], None),
+            func("c", small, &[], None),
+            // Large: declared, and stays away, with what it calls.
+            func("d", large, &[5], None),
+            Function {
+                inline: Inline::Always,
+                ..func("e", large, &[6], None)
+            },
+            func("f", small, &[], None),
+            never("g", small, &[], None),
+            // Named, but a debug build inlines it: a call and nothing else.
+            func("h", 0, &[3], None),
+            // Nobody names it.
+            func("i", large, &[2], None),
+        ],
+        ..Default::default()
+    };
+    let symbol = |n: &str| velt_vir::mangle::mangle(&format!("std/m::{n}"));
+    let made: HashSet<String> = ["a", "h", "gone"].map(symbol).into();
+    let mut away = whole.clone();
+    away.funcs.iter_mut().for_each(vir::Function::pack);
+    unpack_named(&mut away, &made, Depth::Small);
+    let left = (0..9).filter(|&i| away.funcs[i].is_packed());
+    assert_eq!(left.collect::<Vec<_>>(), [3, 5, 6, 8]);
+    let answers = |p: &Program| {
+        let helpers = velt_opt::debug_inlined(&p.funcs);
+        let rule = Rule::Debug {
+            helpers: &helpers,
+            thread_data: true,
+            user_sites: &[],
+        };
+        let served = named(p, &made).into_iter();
+        let served = served.filter(|&i| serves(p, &names(p), rule, i));
+        served
+            .map(|i| {
+                let set = inlinable(p, i, Depth::Small);
+                let declared = declared(p, &set);
+                (i, set, declared)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(answers(&away), answers(&whole));
+    assert_eq!(answers(&whole)[0].0, 0);
+}

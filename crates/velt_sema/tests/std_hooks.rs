@@ -577,6 +577,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_late",
             "extra_key_names",
             "extra_inspect",
+            "extra_inspect_added",
             "extra_key_text",
             "class_object",
             "class_object_statics",

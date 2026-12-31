@@ -1,0 +1,28 @@
+// What a getter returns may be a method that uses `this`. Stored in an object literal and called
+// there, Node calls it with the literal as `this`: refused, by the getter's name.
+class Box {
+  name = "b";
+  run(): string {
+    return "run " + this.name;
+  }
+  get value(): () => string {
+    return this.run;
+  }
+  get other(): any {
+    return this.run;
+  }
+  get size(): i64 {
+    return this.name.length;
+  }
+}
+
+type Slot = { value: any; other: any; size: any };
+
+function slot(v: any): Slot {
+  return { value: v, other: v, size: v };
+}
+
+const s = slot(new Box().value);
+console.log(s.value(), s.other(), s.size());
+const read = { value: new Box().value };
+console.log(read.value());

@@ -148,6 +148,8 @@ pub(crate) struct ForReload {
     /// The functions a pass over the unit's looks at, where it is asked of these alone (`crate::kept_block`):
     /// each with the closures it makes.
     pub only: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
+    /// The graph of the libraries' functions, on its way to the answers kept (`crate::kept_rules::Rules`).
+    pub libraries: std::cell::RefCell<Option<std::rc::Rc<crate::ownership::Libraries>>>,
     /// The types of the values the edited bodies converted to `any` before (`crate::kept_views`).
     pub converted_before: rustc_hash::FxHashSet<TyId>,
 }
@@ -221,11 +223,17 @@ pub(crate) enum Member {
     Static(usize),
 }
 
-/// The function named `name` among `cx`'s definitions.
+/// The function named `name` among `cx`'s definitions, or the module constant after `const `.
 pub(crate) fn find_fn(cx: &Ctx, name: &str) -> Result<DefId, String> {
-    (0..cx.defs.len())
-        .map(|i| DefId(i as u32))
-        .find(|&d| matches!(cx.info[d.0 as usize], DefInfo::Fn(_)) && cx.fn_info(d).name == name)
+    let constant = name.strip_prefix("const ");
+    let is = |d: &DefId| match &cx.info[d.0 as usize] {
+        DefInfo::Fn(f) => f.name == name,
+        DefInfo::Global(g) => Some(&*g.name) == constant,
+        _ => false,
+    };
+    (0..cx.defs.len() as u32)
+        .map(DefId)
+        .find(is)
         .ok_or_else(|| format!("no function `{name}`"))
 }
 

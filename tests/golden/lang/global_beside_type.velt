@@ -1,0 +1,50 @@
+// A type of the program's own takes the place of a global's type, not of its value (expected output
+// from `node`): `new`, `instanceof`, a static and a call mean the global.
+interface Set {
+  own: number;
+}
+
+type RegExp = { own: number };
+
+interface Date {
+  own: number;
+}
+
+type Promise = { own: number };
+
+interface Error {
+  own: number;
+}
+
+type URL = { own: number };
+
+interface Map {
+  own: number;
+}
+
+type Uint8Array = { own: number };
+
+const set: Set = { own: 1 };
+const regexp: RegExp = { own: 2 };
+const date: Date = { own: 3 };
+const promise: Promise = { own: 4 };
+const error: Error = { own: 5 };
+const url: URL = { own: 6 };
+const map: Map = { own: 7 };
+const bytes: Uint8Array = { own: 8 };
+console.log(set.own, regexp.own, date.own, promise.own, error.own, url.own, map.own, bytes.own);
+
+const s = new Set<number>([1, 2]);
+console.log(s.size, s instanceof Set);
+const r = new RegExp("a+");
+console.log(r.test("caat"), r instanceof RegExp);
+const d = new Date(0);
+console.log(d.getTime(), d instanceof Date, Date.UTC(1970, 0, 2));
+const e = new Error("message");
+console.log(e.message, e instanceof Error);
+const u = new URL("http://host/path");
+console.log(u.pathname, u instanceof URL);
+const m = new Map<string, number>([["a", 1]]);
+console.log(m.get("a"), m instanceof Map);
+console.log(new Uint8Array(3).length);
+new Promise<number>((resolve) => resolve(9)).then((n) => console.log(n));

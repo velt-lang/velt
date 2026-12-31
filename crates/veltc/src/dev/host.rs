@@ -125,6 +125,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             let _ = crate::dev::handover::report_read(socket);
         }
     };
+    let c_sources = super::native::Early::of(opts.packages.as_ref());
     // The functions the last start called: their code is made before the program starts, the others' behind it.
     let called = place.as_ref().map(Place::called).unwrap_or_default();
     // The version the last process built, if there is one and this process can run it.
@@ -187,8 +188,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
             (None, true) => super::read_files_ahead(&sess),
             (None, false) => super::read_files(&sess),
         };
-        let named = super::native::source_files(opts.packages.as_ref());
-        files.extend(named.into_iter().map(Into::into));
+        files.extend(c_sources.read_files(opts.packages.as_ref()));
         files.extend(
             driver::prebuilt_library_files(&driver::prebuilt_library_entries())
                 .into_iter()

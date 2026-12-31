@@ -256,10 +256,11 @@ fn program_and_kept(src: &str) -> (Box<velt_sema::hir::Program>, KeptCheck) {
 #[test]
 fn a_reload_of_unchanged_bodies_gives_the_program_the_check_gave() {
     let (cold, kept) = program_and_kept(BODIES);
-    let names = kept.own_functions();
-    let warm = kept
+    let names = kept.own_code();
+    let (warm, other) = kept
         .reload_unchanged(&names, CheckOptions::default())
         .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(other, None);
     let (a, b) = (canonical(cold), canonical(warm));
     if a != b {
         let line = (a.lines().zip(b.lines()))

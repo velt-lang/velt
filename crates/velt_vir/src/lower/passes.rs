@@ -268,8 +268,14 @@ fn lower_passes<'h>(
         cx.counted_missed = std::mem::take(&mut handed.counted_missed);
         let seed = opts.counted_seed.filter(|_| pass == 0);
         let standing = seed.map(|s| cx.seeded_standing(s));
-        cx.take_can_throw(handed.can_throw.take(), standing);
+        let can_throw = handed.can_throw.take();
         let locs = std::mem::take(&mut handed).give(&mut cx);
+        // (What throws goes by which files are edited, which these say.)
+        cx.locs = locs.or_else(|| {
+            opts.source_map
+                .map(|sm| srcloc::LocMap::new(sm, opts).into())
+        });
+        cx.take_can_throw(can_throw, standing);
         cx.check_can_throw();
         cx.find_rejecting();
         cx.lay.endless = Some(endless.clone());
@@ -303,10 +309,6 @@ fn lower_passes<'h>(
         cx.glue_slots.keep_all = want_seed || glue::demand_off();
         cx.finds_keys_in_tables = opts.shapes;
         cx.shapes.on = cx.shapes.wanted;
-        cx.locs = locs.or_else(|| {
-            opts.source_map
-                .map(|sm| srcloc::LocMap::new(sm, opts).into())
-        });
         cx.debug = (opts.debug_info && cx.locs.is_some()).then(Default::default);
         cx.debug_std = opts.debug_std;
         if let (0, Some(seed)) = (pass, opts.counted_seed) {
