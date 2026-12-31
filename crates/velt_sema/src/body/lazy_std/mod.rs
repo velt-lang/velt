@@ -41,6 +41,7 @@ use crate::hir::{DefId, TyId, TyKind};
 
 mod demanded;
 mod hook_stubs;
+mod list_conversions;
 mod literal_method;
 mod live;
 mod live_set;
@@ -275,6 +276,10 @@ pub(crate) struct Lazy {
     /// or a non-std module put a value whose members, elements or values hold one into an `any`
     /// (where a member written through the `any` converts to it)?
     record_conversion: bool,
+    /// Does the program's own code convert a dynamic value to a type parameter's type, and give one
+    /// of its own a list (`list_conversions`)?
+    generic_target: bool,
+    gives_list: bool,
     /// Types found to hold no record with string keys (`record_conversions::holds_string_record`):
     /// asked again for every definition whose code has them.
     no_string_record: FxHashSet<TyId>,
@@ -360,6 +365,8 @@ impl Lazy {
             own_record: false,
             generic_any: false,
             record_conversion: false,
+            generic_target: false,
+            gives_list: false,
             no_string_record: FxHashSet::default(),
             record_hooks: false,
             sched_hooks: false,
@@ -753,7 +760,7 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
-        record_conversion, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
+        record_conversion, generic_target, gives_list, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,

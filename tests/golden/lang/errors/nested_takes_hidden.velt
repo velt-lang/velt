@@ -1,0 +1,118 @@
+// A nested function or class that uses a variable of the function around it is refused, also when
+// the module, an import or the language has something of that name: that is not what it names.
+import { join } from "velt/path";
+
+export const v = 100;
+export function w(): number {
+  return 100;
+}
+export class Box {
+  n = 100;
+}
+export type Kind = "a";
+console.log(join("a", "b"), new Box().n);
+
+export function bodies(v: number): number {
+  class C {
+    field = v;
+    get read(): number {
+      return v;
+    }
+    constructor(n: number = v) {
+      this.field += n;
+    }
+    method(): number {
+      const arrow = () => v;
+      return arrow();
+    }
+  }
+  function generic<T>(x: T): number {
+    return v;
+  }
+  const arrow = <T>(x: T): T => (v > 0 ? x : x);
+  return new C().method() + generic("") + arrow("").length + arrow([1]).length;
+}
+
+export function variables(k: number): void {
+  const w = (): number => k;
+  class Calls {
+    m(): number {
+      return w();
+    }
+  }
+  const join = "x";
+  let Kind = 1;
+  class Names {
+    m() {
+      Kind = 2;
+      return { join };
+    }
+  }
+  for (const v of [1]) {
+    class Loop {
+      m = v;
+    }
+    console.log(new Loop().m);
+  }
+  for (let v = 0; v < 1; v++) {
+    class Loop {
+      m = v;
+    }
+    console.log(new Loop().m);
+  }
+  try {
+    throw new Error("a");
+  } catch (v) {
+    class Caught {
+      m = v;
+    }
+    console.log(new Caught().m);
+  }
+  console.log(new Calls().m(), new Names().m().join.length);
+}
+
+export function language(Math: { max(): number }, console: { log(): void }): number {
+  class C {
+    m(): number {
+      console.log();
+      return Math.max();
+    }
+  }
+  return new C().m();
+}
+
+const own = function* w(n: number): Generator<number, void, undefined> {
+  class C {
+    m(): Generator<number, void, undefined> {
+      return w(n - 1);
+    }
+  }
+  if (n > 0) yield* new C().m();
+};
+
+export function member(v: number): number {
+  enum E {
+    A = v,
+  }
+  return E.A;
+}
+
+export function keys(v: string): void {
+  class Object {
+    m(): object {
+      return { [v]: 1 };
+    }
+  }
+  class Field {
+    [v] = 1;
+  }
+  class Method {
+    [v](): number {
+      return 1;
+    }
+  }
+  class Static {
+    static readonly [v] = 1;
+  }
+  console.log(new Object().m(), new Field(), new Method(), new Static());
+}
