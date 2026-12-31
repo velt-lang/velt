@@ -230,3 +230,14 @@ const walked = function* walker(k: i64): Generator<i64> {
   yield k;
 };
 console.log([...walked(3)].join(","));
+const nearer = function me(n: number): number {
+  if (n > 0) {
+    let me = 1;
+    me = me + 1;
+    me++;
+    return me;
+  }
+  const inner = (me: number) => (me = me * 2);
+  return n < 0 ? me(1) : inner(4);
+};
+console.log(nearer(1), nearer(0), nearer(-1));

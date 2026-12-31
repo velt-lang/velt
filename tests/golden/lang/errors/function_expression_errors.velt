@@ -1,7 +1,8 @@
 // `this` in a function expression without a `this` parameter (TypeScript's TS2683), and a
 // `this` parameter on an arrow (TS2730). Not supported yet: a function expression that uses its own
 // name and has a parameter without a written type, or uses `this` (`this` in one with a `this`
-// parameter is in `this_param_unsupported`).
+// parameter is in `this_param_unsupported`). And an assignment to its own name, which is no variable, in each
+// of its forms; one to a nearer name is fine.
 const g = function () {
   return this;
 };
@@ -14,4 +15,36 @@ const o = {
   down: function down(n: number): number {
     return n <= 0 ? 0 : down(n - this.step);
   },
+};
+const kept = function me(n: number): number {
+  const later = () => {
+    me = (n: number) => 7;
+  };
+  later();
+  me ??= (n: number) => 8;
+  [me] = [later];
+  ({ me } = { me: later });
+  ({ to: me = later, ...me } = { to: later });
+  for (me of [later]) {
+    me++;
+  }
+  return n > 0 ? me(n - 1) : 0;
+};
+const go = function go(n: number): number {
+  go = kept;
+  return n;
+};
+const steps = function* walk(n: number): Generator<number> {
+  walk = kept as any;
+  yield n;
+};
+const nearer = function me(n: number): number {
+  if (n > 0) {
+    let me = 1;
+    me = me + 1;
+    me++;
+    return me;
+  }
+  const inner = (me: number) => (me = me * 2);
+  return n < 0 ? me(1) : inner(4);
 };

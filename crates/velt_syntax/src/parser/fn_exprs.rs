@@ -72,8 +72,11 @@ impl<'a> Parser<'a> {
                 body: body.into(),
                 overloads: vec![],
             };
-            if let (true, Some(own)) = (uses_this, crate::scope::own_name_of(&f)) {
-                self.diags.push(own_name_and_this(own));
+            if let Some(own) = crate::scope::own_name_of(&f) {
+                if uses_this {
+                    self.diags.push(own_name_and_this(own));
+                }
+                self.check_own_name(&f);
             }
             return Ok(ExprKind::Function(Box::new(f)));
         }
@@ -134,11 +137,15 @@ impl<'a> Parser<'a> {
             if !keeps_this {
                 self.check_fn_this(this_param, &body, in_object);
             }
-            return Ok(ExprKind::Function(Box::new(FnDecl {
+            let f = FnDecl {
                 sig,
                 body: (*body).into(),
                 overloads: vec![],
-            })));
+            };
+            if own.is_some() {
+                self.check_own_name(&f);
+            }
+            return Ok(ExprKind::Function(Box::new(f)));
         }
         if in_object && this_param.is_none() {
             self.method_this_arrow_param(lo, &mut params, &body);
@@ -152,6 +159,21 @@ impl<'a> Parser<'a> {
             body: ArrowBody::Block(body),
             is_async,
         })
+    }
+
+    /// The function expression `f` can't be given another value under its own name.
+    fn check_own_name(&mut self, f: &FnDecl) {
+        for own in crate::scope::own_name_assigned(f) {
+            let d = Diagnostic::error(
+                format!(
+                    "cannot assign to `{}`: it is the name of the function expression it is in",
+                    own.name
+                ),
+                own.span,
+            )
+            .with_note("TypeScript refuses this too (TS2630), and Node throws a `TypeError`; use a variable of another name");
+            self.diags.push(d);
+        }
     }
 
     /// The type of `this` declared by the `this` parameter of the parameter list parsed last,
