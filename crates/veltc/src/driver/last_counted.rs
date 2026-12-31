@@ -8,8 +8,9 @@
 //! [`MOST_BUILDS`] builds that started from another one, the next lowers from nothing; and at once
 //! when more is counted than [`MOST_GROWTH`] times what the last build from nothing counted. (That
 //! says nothing of what that build itself counted and the program no longer needs: the builds end
-//! it.) `velt clean --cache` or `VELT_BUILD_CACHE=off` gives a build from nothing at any time, and
-//! `--release` always is one.
+//! it.) And an entry that names a part of std the program doesn't use now is no start for it: the check
+//! left that part's code out, which lowering would build. `velt clean --cache` or `VELT_BUILD_CACHE=off`
+//! gives a build from nothing at any time, and `--release` always is one.
 //!
 //! An entry is of the program in one place: its file's path. A program that has none starts from the entry
 //! of the last build of the same program anywhere else ([`Named`]: the package's name and the file in it), as
@@ -301,10 +302,12 @@ impl LastCounted {
                 // Not where it has one that isn't fit: that asks for a build from nothing, and two checkouts
                 // would hand each other what they count too much.
                 let is_new = own.is_none();
-                let last = own.unwrap_or_default();
+                // Nor from what the program counted when it used more of std: the check left that code out.
+                let fits = |s: &CountedSeed| s.names_no_more(program);
+                let last = own.filter(|e| fits(&e.seed)).unwrap_or_default();
                 let first = !last.is_fit();
                 let build = (dev && first).then(|| entry(cache, &built)).flatten();
-                let build = build.filter(Entry::is_fit).map(|e| e.seed);
+                let build = build.filter(Entry::is_fit).map(|e| e.seed).filter(fits);
                 let package = || starter_for(cache, &target, &sess.starter_files, program);
                 let elsewhere = || named.as_ref().filter(|_| is_new)?.start(cache, program);
                 let starter = build

@@ -480,8 +480,7 @@ pub(in crate::driver) fn export_calls_out(sess: &Session, program: &mut vir::Pro
     }
     for h in prebuilt::calls_out() {
         let symbol = velt_vir::mangle::mangle(h.qualified());
-        let defined =
-            (program.funcs.iter_mut()).find(|f| f.symbol == symbol && !f.blocks.is_empty());
+        let defined = (program.funcs.iter_mut()).find(|f| f.symbol == symbol && f.has_body());
         if let Some(f) = defined {
             f.linkage = vir::Linkage::Export;
             unknown_callers(f);

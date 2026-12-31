@@ -43,7 +43,7 @@ pub fn asked_for(
     let l = load_src(&src.replacen(&from, &padded(to), 1));
     let names = [("main".to_string(), f.to_string())];
     kept.prepare(&Default::default());
-    let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
     r.unwrap_or_else(|e| panic!("{to}: {e}"));
     assert_eq!(kept.over_the_whole_program(), None, "{to}: the modes");
     why(kept)

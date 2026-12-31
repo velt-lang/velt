@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use velt_vir::fingerprint::{Canon, Fingerprint, Mode, Names};
-use velt_vir::vir::{AggId, AggLayout, Const, Program, StaticData, StaticId};
+use velt_vir::vir::{AggId, AggLayout, Const, FuncId, Program, StaticData, StaticId};
 use velt_vir::Changed;
 
 use super::classify::{self, Decision};
@@ -26,6 +26,10 @@ pub(crate) struct Kept {
     /// ones the running version has.
     aggs: Vec<u64>,
     statics: Vec<u64>,
+    /// The cycle collector's lists of types ([`StaticData::is_glue_list`]), by index, with the functions each
+    /// names. The one static that may be another in a version that is compared by its functions: `main` gave the
+    /// collector the list it had at the start, and no other code names it.
+    lists: FxHashMap<usize, Vec<FuncId>>,
     /// How many functions and statics take each key's address ([`Facts::address_taken`]).
     addresses: FxHashMap<String, u32>,
     /// The functions each function refers to, by index ([`refs`]).
@@ -45,6 +49,8 @@ pub(crate) struct Change {
     refs: Vec<Box<[u32]>>,
     /// The functions nothing reaches now, where that may be others than before.
     unused: Option<FxHashSet<String>>,
+    /// Which of [`Kept::lists`] are others now.
+    lists: Vec<usize>,
 }
 
 impl Change {
@@ -86,13 +92,14 @@ impl Kept {
             keys: program.funcs.iter().map(|f| f.symbol.clone()).collect(),
             aggs: program.aggs.iter().map(agg_hash).collect(),
             statics: program.statics.iter().map(static_hash).collect(),
+            lists: FxHashMap::default(),
             addresses: FxHashMap::default(),
             refs,
             pinned_users: FxHashMap::default(),
             hooks: facts::StateHooks::new(),
         };
-        for data in &program.statics {
-            kept.count_static(program, data);
+        for (i, data) in program.statics.iter().enumerate() {
+            kept.count_static(program, i, data);
         }
         for (key, f) in &facts.funcs {
             kept.add(key, f);
@@ -115,9 +122,10 @@ impl Kept {
         changed: &Changed,
     ) -> Option<Change> {
         let known = self.keys.len();
-        if program.funcs.len() < known || !self.same_tables(program, changed) {
+        if program.funcs.len() < known {
             return None;
         }
+        let lists = self.other_statics(program, changed)?;
         let mut at: Vec<usize> = changed.functions.clone();
         at.extend(known..program.funcs.len());
         at.sort_unstable();
@@ -163,6 +171,7 @@ impl Kept {
         // Another reference, a new function or a new table: what is reached may be another.
         let others = program.funcs.len() > known
             || program.statics.len() > self.statics.len()
+            || !lists.is_empty()
             || at.iter().zip(&now).any(|(&i, now)| self.refs[i] != *now);
         let refs_now = |i: usize| {
             let refs = match at.binary_search(&i) {
@@ -178,13 +187,15 @@ impl Kept {
             decision: Decision::Swap(vec![]),
             names: canon.into_names(),
             funcs,
+            lists,
         };
         change.decision = self.decide(facts, &change);
         Some(change)
     }
 
-    /// Are the running version's aggregates and statics the first ones of `program`?
-    fn same_tables(&self, program: &Program, changed: &Changed) -> bool {
+    /// Which of the running version's statics are others in `program`, if they are [`Self::lists`] alone, and its
+    /// aggregates and statics are the first ones of `program`.
+    fn other_statics(&self, program: &Program, changed: &Changed) -> Option<Vec<usize>> {
         let agg = |i: usize| {
             self.aggs
                 .get(i)
@@ -194,15 +205,19 @@ impl Kept {
             let had = self.statics.get(i);
             had.is_none_or(|h| *h == static_hash(&program.statics[i]))
         };
+        let list = |i: usize| self.lists.contains_key(&i) && program.statics[i].is_glue_list();
         let same = program.aggs.len() >= self.aggs.len()
             && program.statics.len() >= self.statics.len()
             && changed.aggs.iter().all(|&i| agg(i))
-            && changed.statics.iter().all(|&i| data(i));
+            && changed.statics.iter().all(|&i| data(i) || list(i));
         debug_assert!(
-            !same || (0..self.aggs.len()).all(agg) && (0..self.statics.len()).all(data),
+            !same
+                || (0..self.aggs.len()).all(agg)
+                    && (0..self.statics.len()).all(|i| data(i) || changed.statics.contains(&i)),
             "ICE: another table nobody told"
         );
-        same
+        let others = changed.statics.iter().copied().filter(|&i| !data(i));
+        same.then(|| others.collect())
     }
 
     /// `classify` of the running version and `change`, in its order. Functions, types and statics
@@ -286,15 +301,18 @@ impl Kept {
         }
         for (i, data) in program.statics.iter().enumerate().skip(self.statics.len()) {
             facts.add_static(program, &canon, StaticId(i as u32));
-            self.count_static(program, data);
+            self.count_static(program, i, data);
             self.statics.push(static_hash(data));
-            for (_, target) in &data.relocs {
-                if let Const::Func(f) = target {
-                    facts
-                        .address_taken
-                        .insert(program.funcs[f.0 as usize].symbol.clone());
-                }
+            take_addresses(facts, program, data);
+        }
+        for i in change.lists {
+            for f in self.lists.remove(&i).unwrap_or_default() {
+                self.leave_address(facts, &program.funcs[f.0 as usize].symbol);
             }
+            let data = &program.statics[i];
+            self.count_static(program, i, data);
+            self.statics[i] = static_hash(data);
+            take_addresses(facts, program, data);
         }
         self.names = canon.into_names();
         self.keys.resize(program.funcs.len(), String::new());
@@ -333,13 +351,7 @@ impl Kept {
     /// Takes `f` out of the indexes, and what only it took the address of out of `facts`.
     fn remove(&mut self, facts: &mut Facts, key: &str, f: &FunctionFacts) {
         for k in &f.address_refs {
-            if let Some(n) = self.addresses.get_mut(k) {
-                *n -= 1;
-                if *n == 0 {
-                    self.addresses.remove(k);
-                    facts.address_taken.remove(k);
-                }
-            }
+            self.leave_address(facts, k);
         }
         for k in &f.pinned_refs {
             if let Some(users) = self.pinned_users.get_mut(k) {
@@ -348,14 +360,41 @@ impl Kept {
         }
     }
 
-    fn count_static(&mut self, program: &Program, data: &StaticData) {
-        for (_, target) in &data.relocs {
-            if let Const::Func(f) = target {
-                let key = &program.funcs[f.0 as usize].symbol;
-                *self.addresses.entry(key.clone()).or_default() += 1;
+    /// One less takes the address of `key`.
+    fn leave_address(&mut self, facts: &mut Facts, key: &str) {
+        if let Some(n) = self.addresses.get_mut(key) {
+            *n -= 1;
+            if *n == 0 {
+                self.addresses.remove(key);
+                facts.address_taken.remove(key);
             }
         }
     }
+
+    /// Notes what `data`, the program's static `i`, takes the address of.
+    fn count_static(&mut self, program: &Program, i: usize, data: &StaticData) {
+        for f in functions(data) {
+            let key = &program.funcs[f.0 as usize].symbol;
+            *self.addresses.entry(key.clone()).or_default() += 1;
+        }
+        if data.is_glue_list() {
+            self.lists.insert(i, functions(data).collect());
+        }
+    }
+}
+
+/// The functions `data` points at, one for each time.
+fn functions(data: &StaticData) -> impl Iterator<Item = FuncId> + '_ {
+    data.relocs.iter().filter_map(|(_, target)| match target {
+        Const::Func(f) => Some(*f),
+        _ => None,
+    })
+}
+
+/// Notes in `facts` that `data` takes the address of functions.
+fn take_addresses(facts: &mut Facts, program: &Program, data: &StaticData) {
+    let keys = functions(data).map(|f| program.funcs[f.0 as usize].symbol.clone());
+    facts.address_taken.extend(keys);
 }
 
 /// The functions `f` calls or takes the address of, by index, each once.
@@ -399,7 +438,7 @@ mod tests {
     use super::super::running::Running;
     use super::*;
     use velt_vir::vir::{
-        BasicBlock, FuncId, Function, Linkage, Local, Operand, Place, Rvalue, Stmt, Terminator, Ty,
+        BasicBlock, Function, Linkage, Local, Operand, Place, Rvalue, Stmt, Terminator, Ty,
     };
 
     /// A program of functions `f0`, `f1`, …, each taking the address of those of its list. The
@@ -471,5 +510,72 @@ mod tests {
             kept.apply(&mut facts, &now, change);
         }
         assert!(asked > 100 && lost > 20, "{asked} asked, {lost} lost one");
+    }
+
+    /// The cycle collector's list, `program`'s one static, with an entry for each of `of`.
+    fn with_list(refs: &[Vec<u32>], of: &[u32]) -> Program {
+        let mut p = program(refs);
+        let mut bytes = vec![0u8; 8 + of.len() * 16];
+        bytes[..8].copy_from_slice(&(of.len() as u64).to_le_bytes());
+        let entry = |(i, &f): (usize, &u32)| (8 + i as u32 * 16, Const::Func(FuncId(f)));
+        p.statics.push(StaticData {
+            bytes,
+            align: 8,
+            address_free: true,
+            relocs: of.iter().enumerate().map(entry).collect(),
+            ..StaticData::default()
+        });
+        p
+    }
+
+    /// A version whose list of what the cycle collector looks through is another is compared by its functions
+    /// like any other, and what is known after it is what a comparison of the whole programs gives: entries come,
+    /// go and change places. Of any other static that is another, nothing is told.
+    #[test]
+    fn another_list_for_the_cycle_collector_is_compared_as_the_whole_programs_are() {
+        let mut state = 7u64;
+        let mut random = move |below: usize| {
+            state = (state.wrapping_mul(6364136223846793005)).wrapping_add(1442695040888963407);
+            (state >> 33) as usize % below
+        };
+        let mut refs: Vec<Vec<u32>> = vec![vec![1], vec![2], vec![], vec![4], vec![], vec![]];
+        let mut list = vec![3, 5];
+        let first = with_list(&refs, &list);
+        let mut running = Running::of(&first);
+        let mut kept = running.keep(&first).expect("it is the one");
+        let mut facts = running.facts;
+        let (mut came, mut went) = (0, 0);
+        for _ in 0..200 {
+            let i = random(refs.len());
+            let mut changed = vec![i];
+            if refs.len() < 20 && random(3) == 0 {
+                changed.push(refs.len());
+                refs.push(vec![]);
+            }
+            refs[i] = vec![random(refs.len()) as u32];
+            match random(4) {
+                0 if list.len() > 1 => drop(list.remove(random(list.len()))),
+                1 => list.push(random(refs.len()) as u32),
+                2 => list.reverse(),
+                _ => {}
+            }
+            let now = with_list(&refs, &list);
+            let whole = Facts::update(&facts, &now, &changed);
+            let decision = classify::classify(&facts, &whole);
+            let change = kept.change(&facts, &now, &Changed::functions_of(&now, changed));
+            let change = change.expect("the list alone is another");
+            assert_eq!(change.decision, decision, "{refs:?} {list:?}");
+            let was = facts.address_taken.clone();
+            kept.apply(&mut facts, &now, change);
+            assert!(facts == whole, "{refs:?} {list:?}");
+            came += usize::from(facts.address_taken.difference(&was).next().is_some());
+            went += usize::from(was.difference(&facts.address_taken).next().is_some());
+        }
+        assert!(came > 20 && went > 20, "{came} came, {went} went");
+        // The same words, but not the list.
+        let mut other = with_list(&refs, &list);
+        other.statics[0].address_free = false;
+        let none = Changed::functions_of(&other, vec![]);
+        assert!(kept.change(&facts, &other, &none).is_none());
     }
 }
