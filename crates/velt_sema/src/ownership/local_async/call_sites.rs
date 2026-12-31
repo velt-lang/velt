@@ -18,6 +18,7 @@ use super::graph::{Graph, Home, Node, CROSSES, STORED};
 use super::{as_error, instances, outermost, types, Propagation};
 
 /// A call through a function value.
+#[derive(Clone, PartialEq)]
 pub(super) struct Indirect {
     /// The callee's type.
     pub ty: TyId,
@@ -35,7 +36,7 @@ pub(super) struct Indirect {
 }
 
 /// Where values go that the graph's edges don't show, for [`held_in_locals`].
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct Held {
     /// The functions used as values (`E::FnRef`), which may be called with any type arguments,
     /// and those named by code outside every function body (module-level and field initializers,
