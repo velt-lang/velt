@@ -15,9 +15,12 @@ use velt_syntax::visit::{self, Visit};
 
 use crate::index;
 
+mod expressions;
+
 /// A module: its tree, and the module each specifier of its imports names.
 pub struct Module<'a> {
     pub ast: &'a ast::Module,
+    pub text: &'a str,
     pub imports: HashMap<&'a str, usize>,
 }
 
@@ -51,6 +54,13 @@ pub enum Role {
 #[derive(Default)]
 pub struct Names {
     pub at: BTreeMap<(u32, Role), What>,
+    /// The final name of a type path, such as `T` in `N.T`. Only this part can
+    /// be resolved to a type by the check, even where syntax has just the letters.
+    pub type_ends: BTreeMap<(u32, Role), Span>,
+    /// Keys and type queries may be folded away before the check records their use.
+    pub values: Vec<Span>,
+    /// An expression's written name and the declaration it renames with.
+    pub expressions: Vec<(Span, Span)>,
     /// The names that are given twice: in one scope, at the top of the module, or among its exports.
     pub twice: Vec<String>,
     /// What it exports, by name.
@@ -195,7 +205,7 @@ impl<'a> Program<'a> {
             twice: twice.iter().map(|id| id.name.clone()).collect(),
             ..Names::default()
         };
-        for (id, declared) in uses {
+        for &(id, declared) in &uses {
             let what = match declared {
                 Some(d) if !is_top(d) => What::Declared(vec![(m, d.span.lo)]),
                 Some(d) => own(&d.name),
@@ -205,6 +215,9 @@ impl<'a> Program<'a> {
         }
         let mut found = Found::default();
         visit::walk_module(module, &mut found);
+        found
+            .expressions
+            .record(m, self.modules[m].text, &uses, &mut out);
         out.texts = std::mem::take(&mut found.texts);
         for id in &found.declared {
             let what = match is_top(id) {
@@ -213,15 +226,51 @@ impl<'a> Program<'a> {
             };
             out.at.insert((id.span.lo, Role::Own), what);
         }
-        // (`[KEY]` is a constant's name in a scope, and which one isn't said here: no letters.)
-        let is_letters = |id: &&&Ident| velt_syntax::computed_key_name(id).is_none();
-        for id in found.letters.iter().filter(is_letters) {
-            out.at.insert((id.span.lo, Role::Outer), letters(&id.name));
+        out.values = found.values;
+        for id in found.letters {
+            if let Some(key) = velt_syntax::computed_key_name(id) {
+                // In an object literal the key has a lexical scope. In a class
+                // or an interface it names a module constant. For an enum key
+                // such as [Key.Size], only Key names the enum. The parser
+                // omits whitespace from the path, so use only its first span.
+                let first = key.split('.').next().unwrap_or(key);
+                let mut span = id.span;
+                span.hi = span.lo + first.len() as u32;
+                out.at
+                    .entry((span.lo, Role::Own))
+                    .or_insert_with(|| own(first));
+                out.values.push(span);
+            } else {
+                out.at.insert((id.span.lo, Role::Outer), letters(&id.name));
+            }
         }
         for path in &found.types {
+            let Some(last) = path.last() else { continue };
+            let last = last.span;
+            let role = if path.len() == 1 {
+                Role::Type
+            } else {
+                Role::Outer
+            };
+            out.type_ends.insert((last.lo, role), last);
+            if let Some(&decl) = found.signature_types.get(&last.lo) {
+                out.at
+                    .insert((last.lo, Role::Type), What::Declared(vec![(m, decl)]));
+                continue;
+            }
             let first = &path[0].name;
             // By its letters where an inner declaration may be meant.
+            // In `namespace A { namespace B { ... } type X = B.T }`, only
+            // the qualified B belongs to the nested namespace.
+            let nested = || {
+                found.nested.get(first.as_str()).is_some_and(|blocks| {
+                    blocks
+                        .iter()
+                        .any(|b| b.lo <= path[0].span.lo && last.hi <= b.hi)
+                })
+            };
             let by_letters = found.inner_types.contains(first.as_str())
+                || path.len() > 1 && nested()
                 || path.len() == 1 && velt_sema::is_built_in_type_name(first);
             let what = match by_letters {
                 true => letters(first),
@@ -298,15 +347,21 @@ impl<'a> Program<'a> {
 /// The names a walk of a module finds that its scopes ([`velt_syntax::scope::uses`]) don't have.
 #[derive(Default)]
 struct Found<'a> {
+    expressions: expressions::Expressions<'a>,
     /// Names that are declared.
     declared: Vec<&'a Ident>,
     /// Properties, by themselves.
     letters: Vec<&'a Ident>,
     /// `a.b`: a name before the point, if that is all there is, and the one after it.
     members: Vec<(Option<&'a Ident>, &'a Ident)>,
+    values: Vec<Span>,
     types: Vec<&'a [Ident]>,
+    /// A parameter or return type spelled as a type parameter of its own signature.
+    signature_types: HashMap<u32, u32>,
     /// Type parameters and the types declared in functions.
     inner_types: HashSet<&'a str>,
+    /// A nested namespace can share its name with a type in the module.
+    nested: HashMap<&'a str, Vec<Span>>,
     /// `<Card>` and `</Card>`.
     closing: Vec<(&'a Ident, &'a Ident)>,
     texts: Vec<Span>,
@@ -354,6 +409,17 @@ impl<'a> Found<'a> {
 
     fn signature(&mut self, sig: &'a ast::FnSig) {
         self.generics(&sig.generics);
+        if !sig.generics.is_empty() {
+            for ty in sig.params.iter().map(|p| &p.ty).chain(&sig.ret) {
+                let ast::TypeExprKind::Named { path, .. } = &ty.kind else {
+                    continue;
+                };
+                let [id] = path.as_slice() else { continue };
+                if let Some(p) = sig.generics.iter().find(|p| p.name.name == id.name) {
+                    self.signature_types.insert(id.span.lo, p.name.span.lo);
+                }
+            }
+        }
         for p in &sig.params {
             match &p.pattern {
                 Some(p) => self.pattern(p),
@@ -432,6 +498,7 @@ impl<'a> Visit<'a> for Found<'a> {
                 self.signature(sig);
             }
             I::Class(t) | I::Struct(t) => {
+                self.expressions.classes.push(&t.name);
                 self.declared.push(&t.name);
                 self.generics(&t.generics);
                 self.letters.extend(t.fields.iter().map(|f| &f.name));
@@ -466,6 +533,14 @@ impl<'a> Visit<'a> for Found<'a> {
                 // Its names are inner ones.
                 let names = n.items.iter().flat_map(index::item_names);
                 self.inner_types.extend(names.map(|id| id.name.as_str()));
+                for child in &n.items {
+                    if let I::Namespace(inner) = &child.kind {
+                        self.nested
+                            .entry(&inner.name.name)
+                            .or_default()
+                            .push(item.span);
+                    }
+                }
             }
             I::Var(_) | I::Import(_) | I::Augment(_) => {}
         }
@@ -507,6 +582,13 @@ impl<'a> Visit<'a> for Found<'a> {
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
         self.pattern(&v.pattern);
+        if let (ast::VarKind::Const, ast::PatternKind::Ident(id), Some(E::Function(f))) =
+            (v.kind, &v.pattern.kind, v.init.as_ref().map(|e| &e.kind))
+        {
+            if f.sig.is_generator && id.name == f.sig.name.name {
+                self.expressions.generators.insert(f.sig.name.span.lo, id);
+            }
+        }
     }
 
     fn ty(&mut self, t: &'a ast::TypeExpr) {
@@ -515,6 +597,7 @@ impl<'a> Visit<'a> for Found<'a> {
             T::Named { path, .. } => self.types.push(path),
             // `typeof a.b`: `a` is a value (`velt_syntax::scope::uses`).
             T::Query(path) => {
+                self.values.extend(path.first().map(|id| id.span));
                 for (i, id) in path.iter().enumerate().skip(1) {
                     self.members.push(((i == 1).then(|| &path[0]), id));
                 }
@@ -551,6 +634,9 @@ impl<'a> Visit<'a> for Found<'a> {
     }
 
     fn expr(&mut self, e: &'a ast::Expr) {
+        if matches!(e.kind, E::Arrow { .. } | E::Function(_)) {
+            self.expressions.functions.push(e.span);
+        }
         match &e.kind {
             E::Member { object, prop, .. } => {
                 let object = match &object.kind {
@@ -558,6 +644,22 @@ impl<'a> Visit<'a> for Found<'a> {
                     _ => None,
                 };
                 self.members.push((object, prop));
+            }
+            E::Index { index, .. }
+            | E::Binary {
+                op: ast::BinaryOp::In,
+                lhs: index,
+                ..
+            } => {
+                // A folded index need not leave a reference, for instance
+                // when the call in o[Kind.Name]() is through an any.
+                let mut first = &**index;
+                while let E::Member { object, .. } = &first.kind {
+                    first = object;
+                }
+                if let E::Ident(id) = &first.kind {
+                    self.values.push(id.span);
+                }
             }
             E::Object(props) | E::StructLit { props, .. } => {
                 for p in props {
@@ -606,7 +708,6 @@ impl<'a> Visit<'a> for Found<'a> {
             | E::Update { .. }
             | E::Cond { .. }
             | E::Call { .. }
-            | E::Index { .. }
             | E::Array(_)
             | E::NumArray(_)
             | E::Spread(_)
