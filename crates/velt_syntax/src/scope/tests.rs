@@ -165,6 +165,10 @@ fn variables_taken_by_nested_declarations() {
         ("try {} catch (b) { function f() { return b; } }", &["b f"]),
         ("const C = a; function f() { return new C(); }", &["C f"]),
         ("class C { m() { return { [a]: 1 }; } }", &["a C"]),
+        (
+            "class C { [a] = 1; static [a] = 2; [a]() {} [Symbol.iterator]() {} }",
+            &["a C", "a C", "a C"],
+        ),
         ("enum E { b = a }", &["a E"]),
         ("enum E { a = 1, b = a + 1 }", &[]),
         // Not a nested declaration's, a nearer one, a declaration, a neighbour's, the module's.

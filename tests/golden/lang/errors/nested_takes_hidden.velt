@@ -97,11 +97,22 @@ export function member(v: number): number {
   return E.A;
 }
 
-export function key(v: string): object {
-  class C {
+export function keys(v: string): void {
+  class Object {
     m(): object {
       return { [v]: 1 };
     }
   }
-  return new C().m();
+  class Field {
+    [v] = 1;
+  }
+  class Method {
+    [v](): number {
+      return 1;
+    }
+  }
+  class Static {
+    static readonly [v] = 1;
+  }
+  console.log(new Object().m(), new Field(), new Method(), Static);
 }

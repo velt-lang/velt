@@ -158,6 +158,11 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
             ObjectProp::Method(f) => &f.sig.name,
             _ => return,
         };
+        self.key(id);
+    }
+
+    /// [`Self::object_key`], also for the name of a class's member.
+    fn key(&mut self, id: &'a Ident) {
         if let Some(name) = crate::computed_key_name(id) {
             let first = name.split('.').next().unwrap_or(name);
             self.note_taken(first, id.span);
@@ -247,6 +252,11 @@ impl<'a, 'w, const ALL: bool> Walker<'a, 'w, ALL> {
                 self.generic_queries(&t.generics);
                 self.decorators(&t.decorators);
                 t.extends.iter().for_each(|t| self.class(t));
+                if self.around.is_some() {
+                    let methods = t.methods.iter().map(|m| &m.decl.sig.name);
+                    let names = t.fields.iter().map(|f| &f.name).chain(methods);
+                    names.for_each(|name| self.key(name));
+                }
                 for field in &t.fields {
                     self.decorators(&field.decorators);
                     self.ty(&field.ty);
