@@ -350,7 +350,7 @@ async function main() {{
     let (dir, cache) = (TestDir::new(), TestDir::new());
     save(
         &dir.path().join("main.velt"),
-        &main("held.push(page);", RENDER),
+        main("held.push(page);", RENDER),
     );
     let at = cache.path().to_string_lossy().into_owned();
     let env = [
@@ -369,7 +369,7 @@ async function main() {{
         let mark = dev.mark();
         save(
             &dir.path().join("main.velt"),
-            &main("held.push(other);", RENDER_MORE),
+            main("held.push(other);", RENDER_MORE),
         );
         says(dev, mark, SWAPPED);
         (dev.wait_stdout(mark, "swaps 1 held true its true")).unwrap_or_else(|e| panic!("{e}"));
