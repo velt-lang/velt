@@ -406,7 +406,7 @@ impl Ctx<'_> {
             let made = Expr {
                 kind: H::AdtLit {
                     def: cell_def,
-                    type_args: vec![],
+                    type_args: vec![].into(),
                     fields: vec![arg.clone()],
                     converted: crate::hir::Conversion::No,
                     spread: None,

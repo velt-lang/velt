@@ -210,6 +210,48 @@ fn no_worker_runs_when_the_end_is_told() {
     });
 }
 
+/// A worker may be stopped while it still loads. Where a module it had loaded waits at its top (an
+/// `await`), node (22.24) then died now and then with a fault of its own, after the program had
+/// printed all it should. A run rarely stops one at that moment, so what is asked is that none waits.
+#[test]
+fn a_worker_loads_without_waiting() {
+    check_by("loads.mjs", "prints", &[1], 1, 0, |_| {
+        "velt_web.mjs function\nvelt_threads.mjs function\n".into()
+    });
+}
+
+/// A program that waits for what can't come any more says so, with an exit code of its own; where another
+/// module runs it, how node ends is that module's to say.
+#[test]
+fn a_run_that_nothing_settles_is_told() {
+    if let Some(missing) = wasm_tools::missing_tools("wasm32-unknown-unknown", "node") {
+        eprintln!("note: {missing} not available; skipping the run that waits");
+        return;
+    }
+    let root = wasm_tools::root();
+    let dir =
+        work_dir::work_dir(&root, "wasm-threads").join(format!("waits-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("work dir");
+    for file in ["velt_web.mjs", "velt_threads.mjs"] {
+        std::fs::copy(root.join("crates/veltc/js").join(file), dir.join(file)).expect("the glue");
+    }
+    let scripts = root.join("crates/veltc/tests/wasm_threads");
+    std::fs::copy(scripts.join("waits.mjs"), dir.join("waits.mjs")).expect("the script");
+    // `velt_start` hands its root to the host's turns, asks for none and returns.
+    let module = dir.join("waits.wasm");
+    let bytes = b"\0asm\x01\0\0\0\0\x21\x09velt.hostvelt:turns\thosted\t\tvoid\
+        \x01\x08\x02\x60\0\0\x60\0\x01\x7f\x02\x15\x01\x0avelt:turns\x06hosted\0\0\
+        \x03\x02\x01\x01\x07\x0e\x01\x0avelt_start\0\x01\x0a\x08\x01\x06\0\x10\0\x41\0\x0b";
+    std::fs::write(&module, bytes).expect("the module");
+    let told = "velt: the program ended while it still waited for something\n";
+    for (script, code, said) in [("velt_web.mjs", 13, told), ("waits.mjs", 0, "")] {
+        let out = run(&module, script, 1);
+        assert_eq!(out.status.code(), Some(code), "{script}: {out:?}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), said, "{script}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A thread uses an address in memory that another one added a moment ago, with each kind of
 /// operation an engine stops where the thread has not heard of the growth: V8 stopped nearly every
 /// such run, and one in some hundred of the programs above.
@@ -357,6 +399,41 @@ fn a_trap_writes_what_stdout_holds() {
         assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
         assert_eq!(String::from_utf8_lossy(&out.stdout), said, "{name}");
         let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+    }
+}
+
+/// The linker writes the name of its output into the module, and that was a temporary file with the number of
+/// the process in it: two builds of one program were never the same bytes (#8171).
+#[test]
+fn every_build_gives_the_same_bytes() {
+    for target in ["wasm32-unknown-unknown", "wasm32-unknown-unknown-threads"] {
+        for flags in [&[][..], &["--release"]] {
+            let Some(module) = threads_module::build("tails", flags, None, target) else {
+                return;
+            };
+            let first = std::fs::read(&module).expect("the module");
+            let dir = module.parent().expect("a directory");
+            // Again in the same place, which a debug build knows, and linked again.
+            std::fs::remove_file(&module).expect("the module");
+            let again = no_window::command(env!("CARGO_BIN_EXE_velt"))
+                .current_dir(dir)
+                .args(["build", "--target", target])
+                .args(flags)
+                .args(["tails.velt", "-o"])
+                .arg(&module)
+                .output()
+                .expect("run velt");
+            assert!(again.status.success(), "{again:?}");
+            let second = std::fs::read(&module).expect("the module");
+            assert!(first == second, "{target} {flags:?}: other bytes");
+            let left = (std::fs::read_dir(dir).expect("its directory").flatten())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .find(|n| n.contains(".link-") && !n.ends_with(".link-stamp"));
+            assert_eq!(left, None, "left by {target} {flags:?}");
+            let _ = std::fs::remove_dir_all(dir);
+            let named = |name: &[u8]| first.windows(name.len()).any(|w| w == name);
+            assert!(named(b"tails.wasm"), "{target} {flags:?}: its name");
+        }
     }
 }
 

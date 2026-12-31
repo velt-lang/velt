@@ -6,7 +6,7 @@ use velt_common::Span;
 use super::{CTy, Callee, DefId, Expr, ExprKind, TyId};
 
 /// Module-level `let`s: one slot each in a process-wide tuple (hir_encodings.md "Module state").
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModuleState {
     /// The state tuple: element `i` is the type of slot `i`.
     pub ty: TyId,

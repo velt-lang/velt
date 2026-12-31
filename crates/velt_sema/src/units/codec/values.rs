@@ -92,6 +92,16 @@ impl Codec for i64 {
     }
 }
 
+/// As the `u128` it holds.
+impl Codec for velt_common::U128 {
+    fn enc(&self, w: &mut Writer) {
+        self.get().enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        u128::dec(r).into()
+    }
+}
+
 /// 128-bit integers (`hir::Lit::Int`, literal types' and C constants' values) as LEB128 too:
 /// almost all are small.
 impl Codec for u128 {
@@ -348,6 +358,22 @@ impl<T: Codec> Codec for std::cell::RefCell<T> {
     }
     fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
         self.borrow().lists(at, out);
+    }
+}
+
+/// As the `Vec` it is.
+impl<T: Codec> Codec for velt_syntax::ast::Few<T> {
+    fn enc(&self, w: &mut Writer) {
+        w.uint(self.len() as u64);
+        for v in self {
+            v.enc(w);
+        }
+    }
+    fn dec(r: &mut Reader) -> Self {
+        Vec::dec(r).into()
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 

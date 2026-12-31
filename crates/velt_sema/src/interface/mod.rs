@@ -26,16 +26,22 @@
 //! sema keeps to itself without putting them in the HIR (which functions return fresh values,
 //! `fresh_returns`), which the per-function passes read from the kept checking context.
 
+mod disk_names;
 mod hashing;
+mod same;
 mod std_defs;
 mod tables;
+mod types;
 
+pub use disk_names::{DiskName, DiskNames, Place, Root};
 pub use std_defs::{std_def_texts, std_defs, std_keeps, StdDef};
+pub(crate) use types::Named;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::hir::{self, Def, DefId};
 use hashing::Hashing;
+pub use same::plainly as plainly_same;
 
 /// The interfaces of a checked program's functions and its program-wide facts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -181,6 +187,9 @@ impl Summary {
     /// std function one version checked and the other left unchecked, or one only one version
     /// has (its module loaded on demand), is part of the `reached std` fact.
     pub fn changes(&self, newer: &Summary) -> Vec<Change> {
+        if std::ptr::eq(self, newer) {
+            return vec![];
+        }
         let mut out: Vec<Change> = (self.facts.iter().zip(&newer.facts))
             .filter(|(a, b)| a != b)
             .map(|(a, _)| Change::Fact(a.0))

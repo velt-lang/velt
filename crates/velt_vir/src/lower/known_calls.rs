@@ -312,9 +312,8 @@ impl Walk<'_, '_> {
                     names.insert(*local, c);
                 }
             }
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => {
-                self.expr(init, f, names)
-            }
+            S::LetPat { init, .. } => self.expr(init, f, names),
+            S::Expr(init) | S::Return(Some(init)) => self.expr(init, f, names),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond, f, names);

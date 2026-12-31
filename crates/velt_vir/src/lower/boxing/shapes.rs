@@ -17,7 +17,7 @@ use velt_sema::hir::{AdtKind, Def, DefId, FieldDef, FnDef, PassMode};
 use crate::lower::Cx;
 
 /// A definition's parts in order: a name and what is said of it.
-type Shape = Vec<(String, String)>;
+pub(super) type Shape = Vec<(String, String)>;
 
 /// A pointer looks the same whether the caller or the callee keeps the argument.
 /// Record the final modes used by call.rs and abi.rs, including the receiver. A

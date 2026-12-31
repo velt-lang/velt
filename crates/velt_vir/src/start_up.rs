@@ -17,6 +17,7 @@
 
 use crate::notes::Noted;
 use crate::vir::{FuncId, Program};
+use crate::Changed;
 use velt_common::std_hooks::prebuilt;
 
 /// The start-up check's entry, by its demangled name (`crate::mangle::demangle`).
@@ -34,17 +35,47 @@ pub fn mark_baseline(program: &mut Program) {
 /// [`mark_baseline`], with `reached` called for each function the check reaches before it is asked
 /// what it reaches itself: a caller that hasn't optimized the program yet does it there.
 pub fn mark_baseline_with(program: &mut Program, reached: &mut dyn FnMut(&mut Program, FuncId)) {
-    // (Every reload of `velt dev` asks every symbol: the name is looked for before it is demangled.)
-    let entry =
-        |symbol: &str| symbol.contains("cpuStart") && crate::mangle::demangle(symbol) == ENTRY;
-    mark_from(program, &entry, reached);
+    let all = named(program, &is_entry);
+    mark_from(program, all, reached);
+}
+
+/// (The name is looked for before it is demangled: a program has tens of thousands.)
+fn is_entry(symbol: &str) -> bool {
+    symbol.contains("cpuStart") && crate::mangle::demangle(symbol) == ENTRY
+}
+
+/// [`mark_baseline`] of a program that was marked before `changes`: a function made again has the mark
+/// it had (`Delta::apply`), and only such a one reaches another now.
+pub fn mark_baseline_changed(program: &mut Program, changes: &Changed) {
+    let mut from = changes.functions.clone();
+    from.retain(|&i| {
+        let f = &program.funcs[i];
+        f.baseline || is_entry(&f.symbol)
+    });
+    mark_from(program, from, &mut |_, _| ());
+    debug_assert_eq!(
+        unmarked(program),
+        None,
+        "ICE: it runs before the start-up check, and nobody told"
+    );
+}
+
+/// A function the start-up check reaches in `program` that hasn't the mark, by symbol: found by marking the whole
+/// program.
+fn unmarked(program: &mut Program) -> Option<String> {
+    let had: Vec<bool> = program.funcs.iter().map(|f| f.baseline).collect();
+    mark_baseline(program);
+    let mut new = program.funcs.iter().zip(had);
+    new.find(|(f, had)| f.baseline && !had)
+        .map(|(f, _)| f.symbol.clone())
 }
 
 /// In the world of a prebuilt hook module's object, mark every function the entry points of the
 /// start-up check's work reach (`prebuilt::symbol`, after the world's `entry_points`) as
 /// `baseline`: the object of std/lang/hooks/cpu_found.velt. Every other world is left as it is.
 pub fn mark_prebuilt_baseline(program: &mut Program) {
-    mark_from(program, &is_work, &mut |_, _| ());
+    let work = named(program, &is_work);
+    mark_from(program, work, &mut |_, _| ());
 }
 
 /// Is `program` the world whose functions [`mark_prebuilt_baseline`] marks?
@@ -57,15 +88,20 @@ fn is_work(symbol: &str) -> bool {
     (symbol.strip_prefix(prebuilt::PREFIX)).is_some_and(|name| WORK.contains(&name))
 }
 
-/// Mark every function reached from those whose symbol `root` accepts as `baseline`.
+/// The functions whose symbol `accepts` does.
+fn named(program: &Program, accepts: &dyn Fn(&str) -> bool) -> Vec<usize> {
+    let all = program.funcs.iter().enumerate();
+    all.filter(|(_, f)| accepts(&f.symbol))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Mark `todo` and every function reached from them as `baseline`.
 fn mark_from(
     program: &mut Program,
-    root: &dyn Fn(&str) -> bool,
+    mut todo: Vec<usize>,
     visit: &mut dyn FnMut(&mut Program, FuncId),
 ) {
-    let mut todo: Vec<usize> = (0..program.funcs.len())
-        .filter(|&i| root(&program.funcs[i].symbol))
-        .collect();
     let mut seen = vec![false; program.funcs.len()];
     while let Some(i) = todo.pop() {
         if std::mem::replace(&mut seen[i], true) {
@@ -187,5 +223,41 @@ mod tests {
         other.funcs.push(func(ENTRY, &[], None));
         mark_prebuilt_baseline(&mut other);
         assert!(other.funcs.iter().all(|f| !f.baseline));
+    }
+
+    /// Only the functions said to be changed are asked what they reach. One that nobody named is found by a
+    /// compiler with its checks on.
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        should_panic(expected = "runs before the start-up check")
+    )]
+    fn a_changed_function_that_nobody_named_is_found() {
+        let program = |calls: &[u32]| Program {
+            aggs: vec![],
+            funcs: vec![
+                func(ENTRY, &[1], None),
+                func("a", calls, None),
+                func("b", &[], None),
+            ],
+            externs: vec![],
+            statics: vec![],
+            files: vec![],
+            debug_types: vec![],
+        };
+        let mut p = program(&[]);
+        mark_baseline(&mut p);
+        p.funcs[1] = Function {
+            baseline: true,
+            ..program(&[2]).funcs.swap_remove(1)
+        };
+        let mut named = p.clone();
+        let changes = Changed {
+            functions: vec![1],
+            ..Changed::default()
+        };
+        mark_baseline_changed(&mut named, &changes);
+        assert!(named.funcs[2].baseline);
+        mark_baseline_changed(&mut p, &Changed::default());
     }
 }

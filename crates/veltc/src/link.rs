@@ -55,7 +55,7 @@ pub fn link_executable(
     }
     // A link that fails half-way must not leave a stamp that matches the old executable.
     let _ = std::fs::remove_file(&stamp_path);
-    let tmp = temporary_output(exe);
+    let tmp = temporary_output(target, exe);
     let linked = velt_link::link(&velt_link::LinkRequest {
         target,
         objects: &objects,
@@ -71,6 +71,9 @@ pub fn link_executable(
     if linked.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
+    if let Some(dir) = tmp.parent().filter(|_| target.starts_with("wasm")) {
+        let _ = std::fs::remove_dir(dir);
+    }
     linked?;
     // Best effort: without a stamp the next build just links again.
     let _ = std::fs::write(&stamp_path, stamp(&key, exe));
@@ -81,9 +84,16 @@ pub fn link_executable(
 /// before it is renamed into place. Without a `.` after the stem, the linkers that name a debug
 /// file after their output (`link.exe`, `lld-link`: `<stem>.pdb`) name it as for `exe`, so the
 /// program finds it.
-fn temporary_output(exe: &Path) -> PathBuf {
+///
+/// A WebAssembly module has the name of the linker's output in it: there it is a directory, which holds
+/// the module under its own name, so that every build gives the same bytes.
+fn temporary_output(target: &str, exe: &Path) -> PathBuf {
     let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
-    exe.with_file_name(format!("{stem}.link-{}", unique()))
+    let tmp = exe.with_file_name(format!("{stem}.link-{}", unique()));
+    match exe.file_name().filter(|_| target.starts_with("wasm")) {
+        Some(name) => tmp.join(name),
+        None => tmp,
+    }
 }
 
 /// `<pid>-<n>`: a name no other link, in this process or another, uses at the same time.
@@ -258,10 +268,10 @@ mod tests {
     fn links_beside_the_executable_and_renames() {
         let tmp = tempfile::tempdir().unwrap();
         let exe = tmp.path().join("my.app.exe");
-        let linked = temporary_output(&exe);
+        let linked = temporary_output("x86_64-pc-windows-msvc", &exe);
         // The debug file a linker names after its output (`<stem>.pdb`) is the executable's.
         assert_eq!(linked.with_extension("pdb"), exe.with_extension("pdb"));
-        assert_ne!(temporary_output(&exe), linked);
+        assert_ne!(temporary_output("x86_64-pc-windows-msvc", &exe), linked);
         std::fs::write(&exe, b"old").unwrap();
         std::fs::write(&linked, b"new").unwrap();
         replace(&linked, &exe).unwrap();

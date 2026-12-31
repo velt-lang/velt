@@ -51,7 +51,7 @@ impl Ctx<'_> {
         for h in of {
             if to
                 .iter()
-                .any(|&w| self.one_type(h, w) || self.holds_literals_of(w, h))
+                .any(|&w| self.one_type(h, w) || self.holds_literals_of(w, h) || self.numbers(h, w))
             {
                 continue;
             }
@@ -205,7 +205,27 @@ impl Ctx<'_> {
         let of = self.union_members(h).unwrap_or_else(|| vec![h]);
         let to = self.union_members(w).unwrap_or_else(|| vec![w]);
         self.nothings_fit(have, want)
-            && (of.into_iter()).all(|h| to.iter().any(|&w| self.one_type(h, w)))
+            && (of.into_iter()).all(|h| {
+                to.iter()
+                    .any(|&w| self.one_type(h, w) || self.numbers(h, w))
+            })
+    }
+
+    /// Are `a` and `b` types of numbers, of any size? A read of an `f32` or an `i32` converts the
+    /// number the object holds, as a cast of that number does: a literal under `any` has `number`s.
+    pub(super) fn numbers(&self, a: TyId, b: TyId) -> bool {
+        let number = |t| matches!(self.ty.kind(t), TyKind::Int(_) | TyKind::Float(_));
+        number(a) && number(b)
+    }
+
+    /// Is `t` a number of a size (`f32`, `i32`), or an array of them?
+    fn sized_number(&self, t: TyId) -> bool {
+        match *self.ty.kind(t) {
+            TyKind::Array(e) => self.sized_number(self.view_core(e)),
+            TyKind::Int(_) => true,
+            TyKind::Float(_) => t != self.ty.f64,
+            _ => false,
+        }
     }
 
     /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
@@ -346,7 +366,7 @@ impl Ctx<'_> {
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a
-    /// dynamic type, an array of objects, or an option that isn't an optional field's? `wide`: what
+    /// dynamic type, an array of objects, a number of a size, or an option that isn't an optional field's? `wide`: what
     /// is known of others.
     fn has_wide_field(&mut self, t: TyId, wide: &mut Holders) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| {
@@ -364,6 +384,7 @@ impl Ctx<'_> {
                 cx.dynamic(core).is_some()
                     || cx.union_members(core).is_some()
                     || cx.array_of_objects(core)
+                    || cx.sized_number(core)
                     || core != f && !optional
             })
         };

@@ -48,7 +48,7 @@ pub(super) struct Cx<'h> {
     pub(super) std_fns: std::cell::OnceCell<FxHashMap<&'h str, DefId>>,
     /// The first function or class of each name, and its module, built on first use
     /// (std_defs.rs): one map, not a scan of every def per call (7% of a build's lowering).
-    pub(super) prelude_defs: std::cell::OnceCell<std_defs::StdDefs<'h>>,
+    pub(super) prelude_defs: std::cell::OnceCell<std_defs::StdDefs>,
     /// The class roots of the targets of `weak` fields, built on first use (weak_fields.rs
     /// `slot_target`).
     pub(super) weak_targets: std::cell::OnceCell<FxHashSet<DefId>>,
@@ -164,6 +164,7 @@ pub(super) struct Cx<'h> {
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
     /// What they were, where a reload's are others (kept_answers.rs).
     pub(super) fields_named: Option<index_order::Named>,
+    pub(super) fn_writes_were: Option<write_effects::FnWrites>,
     pub(super) writes_were: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
     pub(super) captured_types: Option<FxHashSet<TyId>>,

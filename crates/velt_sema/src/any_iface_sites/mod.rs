@@ -42,7 +42,7 @@ pub(crate) mod taken;
 pub(crate) use casts::{held_outside_casts, instantiated_casts, instantiated_types};
 pub(crate) use held_params::instantiated_at;
 pub(crate) use key_sources::{conversions_and_keys, KeySources};
-pub(crate) use said::instances_said;
+pub(crate) use said::{each_instance, Instance};
 pub(crate) use scan::{Key, Scan};
 use scan::{Scanner, Site};
 
@@ -341,6 +341,7 @@ fn carry(
         }
     }
     while let Some((g, t, k)) = work.pop() {
+        velt_common::give_up::point();
         let Some(sites) = callers.get(&g) else {
             continue;
         };
@@ -422,6 +423,7 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
     out.reserve(walked.len());
     for &i in walked.iter().filter(|&&i| i < cx.defs.len()) {
+        velt_common::give_up::point();
         // A body is read again only once it was written.
         let Some(own) = cx.defs.kept(i, |d| scanner.def(&cx.ty, d.as_ref()?)) else {
             continue;

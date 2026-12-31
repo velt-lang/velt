@@ -360,7 +360,7 @@ impl FnLower<'_, '_> {
         if let Some(h) = self.half_of(ty) {
             let f = match &inner.kind {
                 hir::ExprKind::Lit(hir::Lit::Float(f)) if op == hir::UnOp::Neg => *f,
-                hir::ExprKind::Lit(hir::Lit::Int(n)) if op == hir::UnOp::Neg => *n as f64,
+                hir::ExprKind::Lit(hir::Lit::Int(n)) if op == hir::UnOp::Neg => n.get() as f64,
                 _ => super::ice("an operator on a storage float (sema widens its operands)"),
             };
             return super::half::half_lit(-f, h);
@@ -369,7 +369,7 @@ impl FnLower<'_, '_> {
         if op == hir::UnOp::Neg {
             match &inner.kind {
                 hir::ExprKind::Lit(hir::Lit::Int(n)) if t.is_int() => {
-                    return cint(super::operand::wrap_int(-(*n as i128), t), t)
+                    return cint(super::operand::wrap_int(-(n.get() as i128), t), t)
                 }
                 hir::ExprKind::Lit(hir::Lit::Float(f)) => {
                     return Operand::Const(Const::Float(-f), t)
