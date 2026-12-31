@@ -618,6 +618,12 @@ impl Ctx<'_> {
                     known.tested.note((from, to), name);
                     continue;
                 }
+                // Of a type that was a copy before, no write is refused that the copy took: it is a view
+                // only where the object, a literal that is given room for the value, can hold it.
+                if tested && !self.given_room(from) && self.some_literals_of(to, name, (*have, fit))
+                {
+                    return false;
+                }
                 if tested && known.tested.takes(w, (from, to), name) {
                     known.tested.unfit(from, name);
                     if known.walked.tests {
