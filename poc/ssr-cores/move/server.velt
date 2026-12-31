@@ -1,0 +1,54 @@
+// The same small server twice, to compare tasks that stay on one worker with tasks that may move.
+//   server <port> <pinned|move|perrequest>
+// pinned      each connection's task is spawned on the next worker and stays there
+// move        each connection's task may move at any wait (`spawn` alone)
+// perrequest  the connection is pinned; each render is a task of its own that may move
+// It reads just enough HTTP for load/load.c (GET, keep-alive, one request at a time).
+import { Data, makeData } from "../render/data.velt";
+import { page, PLACE } from "../render/pages.velt";
+import { listen, TcpStream } from "velt/net";
+import { args } from "velt/process";
+import { workerCount } from "velt/task";
+
+async function rendered(d: shared<Data>, name: string): Promise<string> {
+  return page(name, d, 1, PLACE);
+}
+
+async function connection(conn: TcpStream, d: shared<Data>, apart: bool): Promise<void> {
+  try {
+    while (true) {
+      const ask = await conn.readString();
+      if (ask.length == 0) {
+        break;
+      }
+      const name =
+        ask.startsWith("GET /small ") ? "small" : ask.startsWith("GET /table ") ? "table" : "tree";
+      const html = apart ? await spawn(rendered(d, name)) : page(name, d, 1, PLACE);
+      const head = `HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.length}\r\n\r\n`;
+      conn.writeLater(head);
+      conn.writeLater(html);
+      await conn.drained(65536);
+    }
+  } catch (e) {
+    // The client went away.
+  }
+  conn.close();
+}
+
+async function main() {
+  const a = args();
+  const listener = await listen(`127.0.0.1:${a[0]}`);
+  const d = shared(makeData());
+  const workers = workerCount();
+  console.log("ready");
+  let next: i64 = 0;
+  while (true) {
+    const conn = await listener.accept();
+    if (a[1] == "move") {
+      spawn(connection(conn, d, false));
+    } else {
+      spawn(connection(conn, d, a[1] == "perrequest"), { worker: next });
+    }
+    next = (next + 1) % workers;
+  }
+}

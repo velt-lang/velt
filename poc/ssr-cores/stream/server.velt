@@ -1,0 +1,29 @@
+// Streaming: the head of the page goes out before the late data is there.
+//   server <port>
+// /late/<ms>: the page's head at once, its rows after <ms>. /open: how many requests wait.
+import { makeData } from "../render/data.velt";
+import { PLACE, small } from "../render/pages.velt";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
+import { args } from "velt/process";
+
+async function main() {
+  const a = args();
+  const d = shared(makeData());
+  const open = shared(new Atomic<i64>(0));
+  await serveHttp({ port: parseInt(a[0], 10) }, async (req: HttpRequest, res: HttpResponse) => {
+    if (req.pathIs("/open")) {
+      res.send(`${open.load()}`);
+      return;
+    }
+    const ms = parseInt(req.path().slice(6), 10);
+    const out = await res.stream("text/html; charset=utf-8");
+    await out.write("<!DOCTYPE html><html><head><title>Late</title></head><body><p>Loading</p>");
+    open.add(1);
+    await sleep(ms as i64);
+    open.sub(1);
+    await out.write(small(d, 1, PLACE));
+    await out.write("</body></html>");
+    await out.end();
+  });
+  console.log("ready");
+}

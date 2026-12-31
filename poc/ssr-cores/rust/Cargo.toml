@@ -1,0 +1,16 @@
+[package]
+name = "ssr-cores"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not part of the repository workspace.
+[workspace]
+
+[dependencies]
+xitca-web = "=0.8.3"
+mimalloc = { version = "0.1", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,170 @@
+// Three pages written by hand: typed data in, one string builder per request, nothing changed that
+// another request sees. `way` picks how a text of the data gets into the page (README.md):
+//   "std"    `escapeHtml(text)`, then append its result
+//   "place"  look at the text where it is (plain.velt); append it when it has nothing to escape
+//   "props"  as "place", after each component's texts were stored in a props object of its own
+import { Branch, Data, Row } from "./data.velt";
+import { plain } from "./plain.velt";
+import { escapeHtml } from "velt/text";
+
+export const STD = 0;
+export const PLACE = 1;
+export const PROPS = 2;
+
+function text(out: StringBuilder, s: string, way: i64): void {
+  if (way != STD && plain(s)) {
+    out.append(s);
+    return;
+  }
+  out.append(escapeHtml(s));
+}
+
+function money(out: StringBuilder, cents: i64): void {
+  out.appendInt(cents / 100);
+  out.append(cents % 100 < 10 ? ".0" : ".");
+  out.appendInt(cents % 100);
+}
+
+function head(out: StringBuilder, title: string): void {
+  out.append("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>");
+  out.append(title);
+  out.append("</title><link rel=\"stylesheet\" href=\"/app.css\"></head><body>");
+}
+
+class RowProps {
+  id: i64;
+  name: string;
+  email: string;
+  note: string;
+  cents: i64;
+
+  constructor(r: Row) {
+    this.id = r.id;
+    this.name = r.name;
+    this.email = r.email;
+    this.note = r.note;
+    this.cents = r.cents;
+  }
+}
+
+function rowOfProps(out: StringBuilder, p: RowProps): void {
+  out.append("<tr class=\"row\"><td>");
+  out.appendInt(p.id);
+  out.append("</td><td>");
+  text(out, p.name, PLACE);
+  out.append("</td><td>");
+  text(out, p.email, PLACE);
+  out.append("</td><td>");
+  text(out, p.note, PLACE);
+  out.append("</td><td>");
+  money(out, p.cents);
+  out.append("</td></tr>");
+}
+
+function row(out: StringBuilder, r: Row, way: i64): void {
+  out.append("<tr class=\"row\"><td>");
+  out.appendInt(r.id);
+  out.append("</td><td>");
+  text(out, r.name, way);
+  out.append("</td><td>");
+  text(out, r.email, way);
+  out.append("</td><td>");
+  text(out, r.note, way);
+  out.append("</td><td>");
+  money(out, r.cents);
+  out.append("</td></tr>");
+}
+
+/** About 1 KB: a header, five links, and three rows of the data starting at `n`. */
+export function small(d: Data, n: i64, way: i64): string {
+  return smallOf(d.rows[n % 1000], d.rows[(n + 1) % 1000], d.rows[(n + 2) % 1000], n, way);
+}
+
+export function smallOf(a: Row, b: Row, c: Row, n: i64, way: i64): string {
+  const out = new StringBuilder(2048);
+  head(out, "Small page");
+  out.append("<header><h1>Orders</h1><nav><a href=\"/\">Home</a><a href=\"/orders\">Orders</a>");
+  out.append(
+    "<a href=\"/stock\">Stock</a><a href=\"/people\">People</a><a href=\"/help\">Help</a>",
+  );
+  out.append("</nav></header><main><p>Page ");
+  out.appendInt(n);
+  out.append("</p><table><tbody>");
+  if (way == PROPS) {
+    rowOfProps(out, new RowProps(a));
+    rowOfProps(out, new RowProps(b));
+    rowOfProps(out, new RowProps(c));
+  } else {
+    row(out, a, way);
+    row(out, b, way);
+    row(out, c, way);
+  }
+  out.append("</tbody></table></main></body></html>");
+  return out.take();
+}
+
+export function table(d: Data, way: i64): string {
+  const out = new StringBuilder(256 * 1024);
+  head(out, "Table");
+  out.append(
+    "<table><thead><tr><th>Id</th><th>Name</th><th>Mail</th><th>Note</th><th>Sum</th></tr></thead><tbody>",
+  );
+  for (const r of d.rows) {
+    if (way == PROPS) {
+      rowOfProps(out, new RowProps(r));
+    } else {
+      row(out, r, way);
+    }
+  }
+  out.append("</tbody></table></body></html>");
+  return out.take();
+}
+
+class BranchProps {
+  label: string;
+  open: bool;
+
+  constructor(label: string, open: bool) {
+    this.label = label;
+    this.open = open;
+  }
+}
+
+function branch(out: StringBuilder, b: Branch, way: i64): void {
+  out.append(b.children.length > 0 ? "<li class=\"open\"><span>" : "<li><span>");
+  if (way == PROPS) {
+    const p = new BranchProps(b.label, b.children.length > 0);
+    text(out, p.label, PLACE);
+  } else {
+    text(out, b.label, way);
+  }
+  out.append("</span>");
+  if (b.children.length > 0) {
+    out.append("<ul>");
+    for (const c of b.children) {
+      branch(out, c, way);
+    }
+    out.append("</ul>");
+  }
+  out.append("</li>");
+}
+
+export function tree(d: Data, way: i64): string {
+  const out = new StringBuilder(80 * 1024);
+  head(out, "Tree");
+  out.append("<ul>");
+  branch(out, d.tree, way);
+  out.append("</ul></body></html>");
+  return out.take();
+}
+
+export function page(name: string, d: Data, n: i64, way: i64): string {
+  if (name == "small") {
+    return small(d, n % 1000, way);
+  }
+  if (name == "hot") {
+    // The small page of the same three rows every time, as a shop's front page.
+    return small(d, 1, way);
+  }
+  return name == "table" ? table(d, way) : tree(d, way);
+}

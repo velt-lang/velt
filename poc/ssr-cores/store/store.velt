@@ -1,0 +1,245 @@
+// A store that every request reads (three rows, a small page) and some requests write (one row's
+// sum). Requests a second over all workers.
+//   store <lock|rwlock|atom|atomlist|atomrows|isolate|frozen> <reads per write; 0: no writes> <ms>
+// lock      shared<Mutex<Data>>, the page rendered inside `with`
+// rwlock    shared<RwLock<Data>>, the page rendered inside `read`
+// atom      an `Atom` of the whole data; a write clones all of it and puts the copy in place
+// atomlist  an `Atom` of a list of `shared<Row>`; a write copies the list, not the rows
+// atomrows  an `Atom` per row; a write replaces that row
+// isolate   each worker has data of its own; a write is sent to every worker on its channel
+// frozen    `shared<Data>` that nobody writes: the ceiling
+import { Data, makeData, Row } from "../render/data.velt";
+import { PLACE, smallOf } from "../render/pages.velt";
+import { pinTo } from "../render/pin.velt";
+import { args, exit } from "velt/process";
+import { Atom, Channel, channel } from "velt/sync";
+import { workerCount } from "velt/task";
+
+class Gate {
+  ready: Atomic<u32> = new Atomic<u32>(0);
+}
+
+class Rows {
+  rows: Atom<Row>[] = [];
+}
+
+class List {
+  rows: shared<Row>[] = [];
+}
+
+class Write {
+  id: i64;
+  cents: i64;
+
+  constructor(id: i64, cents: i64) {
+    this.id = id;
+    this.cents = cents;
+  }
+}
+
+class Plan {
+  gate: shared<Gate>;
+  every: i64;
+  ms: f64;
+  workers: u32;
+  me: i64;
+
+  constructor(gate: shared<Gate>, every: i64, ms: f64, workers: u32, me: i64) {
+    this.gate = gate;
+    this.every = every;
+    this.ms = ms;
+    this.workers = workers;
+    this.me = me;
+  }
+}
+
+function changed(r: Row, cents: i64): Row {
+  return new Row(r.id, r.name, r.email, r.note, cents);
+}
+
+function copied(d: Data): Data {
+  const next = new Data();
+  for (const r of d.rows) {
+    next.rows.push(changed(r, r.cents));
+  }
+  return next;
+}
+
+// Runs `read(n)` and, once in `every` requests, `write(row, cents)` until the time is over.
+function run(p: Plan, read: (n: i64) => i64, write: (id: i64, cents: i64) => void): f64 {
+  pinTo(p.me);
+  for (let i: i64 = 0; i < 5000; i++) {
+    read(i % 1000);
+  }
+  p.gate.ready.add(1);
+  while (p.gate.ready.load("acquire") < p.workers) {
+    Atomic.spinHint();
+  }
+  const begin = performance.now();
+  let now = begin;
+  let done: i64 = 0;
+  let bytes: i64 = 0;
+  let at = p.me * 251;
+  while (now - begin < p.ms) {
+    for (let i: i64 = 0; i < 16; i++) {
+      done++;
+      at = (at * 137 + 41) % 1000;
+      if (p.every > 0 && done % p.every == 0) {
+        write(at, 10000 + done % 80000);
+      } else {
+        bytes += read(at);
+      }
+    }
+    now = performance.now();
+  }
+  if (bytes < done * 400) {
+    console.error("pages too short");
+    exit(1);
+  }
+  return (done as f64) * 1000 / (now - begin);
+}
+
+function sized(d: Data, n: i64): i64 {
+  return smallOf(d.rows[n], d.rows[(n + 1) % 1000], d.rows[(n + 2) % 1000], n, PLACE).length as i64;
+}
+
+async function byLock(p: Plan, m: shared<Mutex<Data>>): Promise<f64> {
+  return run(
+    p,
+    (n) => m.with((d) => sized(d, n)),
+    (id, cents) => m.with((d) => {
+      d.rows[id].cents = cents;
+    }),
+  );
+}
+
+async function byRwLock(p: Plan, m: shared<RwLock<Data>>): Promise<f64> {
+  return run(
+    p,
+    (n) => m.read((d) => sized(d, n)),
+    (id, cents) => m.write((d) => {
+      d.rows[id].cents = cents;
+    }),
+  );
+}
+
+async function byAtom(p: Plan, a: shared<Atom<Data>>): Promise<f64> {
+  return run(
+    p,
+    (n) => a.read((d) => sized(d, n)),
+    (id, cents) => {
+      a.update((d) => {
+        const next = copied(d);
+        next.rows[id].cents = cents;
+        return shared(next);
+      });
+    },
+  );
+}
+
+async function byAtomList(p: Plan, a: shared<Atom<List>>): Promise<f64> {
+  return run(
+    p,
+    (n) => a.read(
+      (d) =>
+        smallOf(d.rows[n], d.rows[(n + 1) % 1000], d.rows[(n + 2) % 1000], n, PLACE).length as i64,
+    ),
+    (id, cents) => {
+      a.update((d) => {
+        const next = new List();
+        for (const r of d.rows) {
+          next.rows.push(r);
+        }
+        next.rows[id] = shared(changed(d.rows[id], cents));
+        return shared(next);
+      });
+    },
+  );
+}
+
+async function byAtomRows(p: Plan, a: shared<Rows>): Promise<f64> {
+  return run(
+    p,
+    (n) => a.rows[n].read(
+      (x) => a.rows[(n + 1) % 1000].read(
+        (y) => a.rows[(n + 2) % 1000].read((z) => smallOf(x, y, z, n, PLACE).length as i64),
+      ),
+    ),
+    (id, cents) => {
+      a.rows[id].update((r) => shared(changed(r, cents)));
+    },
+  );
+}
+
+async function byIsolate(p: Plan, inboxes: Channel<Write>[]): Promise<f64> {
+  const d = makeData();
+  const mine = inboxes[p.me];
+  return run(
+    p,
+    (n) => {
+      let w = mine.tryReceive();
+      while (w != null) {
+        d.rows[w.id].cents = w.cents;
+        w = mine.tryReceive();
+      }
+      return sized(d, n);
+    },
+    (id, cents) => {
+      for (const box of inboxes) {
+        box.trySend(new Write(id, cents));
+      }
+    },
+  );
+}
+
+async function byFrozen(p: Plan, d: shared<Data>): Promise<f64> {
+  return run(p, (n) => sized(d, n), (_id, _cents) => {});
+}
+
+async function main() {
+  const a = args();
+  const every = parseInt(a[1], 10) as i64;
+  const workers = workerCount();
+  const gate = shared(new Gate());
+  const plan = (i: i64) => new Plan(gate, every, parseFloat(a[2]), workers as u32, i);
+  const lock = shared(new Mutex(makeData()));
+  const rw = shared(new RwLock(makeData()));
+  const atom = shared(Atom.create(shared(makeData())));
+  const rows = new Rows();
+  const list = new List();
+  for (const r of makeData().rows) {
+    rows.rows.push(Atom.create(shared(changed(r, r.cents))));
+    list.rows.push(shared(changed(r, r.cents)));
+  }
+  const lists = shared(Atom.create(shared(list)));
+  const all = shared(rows);
+  const frozen = shared(makeData());
+  const inboxes: Channel<Write>[] = [];
+  for (let i: i64 = 0; i < workers; i++) {
+    inboxes.push(channel<Write>(100000));
+  }
+  const tasks: Promise<f64>[] = [];
+  for (let i: i64 = 0; i < workers; i++) {
+    const p = plan(i);
+    if (a[0] == "lock") {
+      tasks.push(spawn(byLock(p, lock), { worker: i }));
+    } else if (a[0] == "rwlock") {
+      tasks.push(spawn(byRwLock(p, rw), { worker: i }));
+    } else if (a[0] == "atom") {
+      tasks.push(spawn(byAtom(p, atom), { worker: i }));
+    } else if (a[0] == "atomlist") {
+      tasks.push(spawn(byAtomList(p, lists), { worker: i }));
+    } else if (a[0] == "atomrows") {
+      tasks.push(spawn(byAtomRows(p, all), { worker: i }));
+    } else if (a[0] == "isolate") {
+      tasks.push(spawn(byIsolate(p, [...inboxes]), { worker: i }));
+    } else {
+      tasks.push(spawn(byFrozen(p, frozen), { worker: i }));
+    }
+  }
+  let sum: f64 = 0;
+  for (const r of await Promise.all(tasks)) {
+    sum += r;
+  }
+  console.log(sum.toFixed(1));
+}

@@ -1,0 +1,103 @@
+// Renders per second with no HTTP. Each worker has one pinned task that renders pages until the
+// time is over; all start at one gate.
+//   scale <small|hot|table|tree> <own|shared> <std|place|props> <ms>
+// own: each worker makes its own data. shared: one `shared<Data>` that all workers read.
+// `scale <page> own <way> print` writes the page itself (small: number 1), for the byte check.
+import { Data, makeData } from "./data.velt";
+import { page, PLACE, PROPS, STD } from "./pages.velt";
+import { pinTo } from "./pin.velt";
+import { args, exit } from "velt/process";
+import { workerCount } from "velt/task";
+
+class Gate {
+  ready: Atomic<u32> = new Atomic<u32>(0);
+  start: Atomic<u32> = new Atomic<u32>(0);
+}
+
+class Work {
+  gate: shared<Gate>;
+  name: string;
+  way: i64;
+  ms: f64;
+  workers: u32;
+  me: i64;
+
+  constructor(gate: shared<Gate>, name: string, way: i64, ms: f64, workers: u32, me: i64) {
+    this.gate = gate;
+    this.name = name;
+    this.way = way;
+    this.ms = ms;
+    this.workers = workers;
+    this.me = me;
+  }
+}
+
+// Renders until `ms` are over; how many a second. Every page's length is checked, and the first
+// and the last page whole.
+function measure(w: Work, d: Data): f64 {
+  pinTo(w.me);
+  const small = w.name == "small" || w.name == "hot";
+  const expected = page(w.name, d, 1, STD);
+  for (let i: i64 = 0; i < (small ? 20000 : 50); i++) {
+    page(w.name, d, i, w.way);
+  }
+  w.gate.ready.add(1);
+  while (w.gate.ready.load("acquire") < w.workers) {
+    Atomic.spinHint();
+  }
+  const batch: i64 = small ? 64 : 1;
+  const begin = performance.now();
+  let done: i64 = 0;
+  let bytes: i64 = 0;
+  let now = begin;
+  while (now - begin < w.ms) {
+    for (let i: i64 = 0; i < batch; i++) {
+      bytes += page(w.name, d, done + i, w.way).length as i64;
+    }
+    done += batch;
+    now = performance.now();
+  }
+  if (page(w.name, d, 1, w.way) != expected) {
+    console.error("another page than the first");
+    exit(1);
+  }
+  if (!small && bytes != done * (expected.length as i64)) {
+    console.error("a page of another length");
+    exit(1);
+  }
+  return (done as f64) * 1000 / (now - begin);
+}
+
+async function own(w: Work): Promise<f64> {
+  pinTo(w.me);
+  return measure(w, makeData());
+}
+
+async function together(w: Work, d: shared<Data>): Promise<f64> {
+  return measure(w, d);
+}
+
+async function main() {
+  const a = args();
+  const name = a[0];
+  const way = a[2] == "std" ? STD : a[2] == "place" ? PLACE : PROPS;
+  if (a[3] == "print") {
+    console.log(page(name, makeData(), 1, way));
+    return;
+  }
+  const workers = workerCount();
+  const gate = shared(new Gate());
+  const data = shared(makeData());
+  const tasks: Promise<f64>[] = [];
+  for (let i: i64 = 0; i < workers; i++) {
+    const w = new Work(gate, name, way, parseFloat(a[3]), workers as u32, i);
+    tasks.push(
+      a[1] == "own" ? spawn(own(w), { worker: i }) : spawn(together(w, data), { worker: i }),
+    );
+  }
+  let sum: f64 = 0;
+  for (const r of await Promise.all(tasks)) {
+    sum += r;
+  }
+  console.log(sum.toFixed(1));
+}

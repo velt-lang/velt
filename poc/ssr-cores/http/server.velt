@@ -1,0 +1,56 @@
+// The pages behind the HTTP server.
+//   server <port> <fast|web> <shared|captured> <std|place|props>
+// fast: `serveHttp`, whose handler writes into the connection's buffer. web: `serve`, with the
+// global Request and Response. shared: the handler captured a `shared<Data>`; captured: the plain
+// object, of which every request gets a copy.
+import { page, PLACE, PROPS, STD } from "../render/pages.velt";
+import { makeData } from "../render/data.velt";
+import { HttpRequest, HttpResponse, serve, serveHttp } from "velt/net/http/server";
+import { args } from "velt/process";
+
+const HTML = "text/html; charset=utf-8";
+
+function answer(res: HttpResponse, html: string): void {
+  res.header("content-type", HTML);
+  res.send(html);
+}
+
+function nameOf(req: HttpRequest): string {
+  return req.pathIs("/small") ? "small" : req.pathIs("/table") ? "table" : "tree";
+}
+
+async function main() {
+  const a = args();
+  const port = parseInt(a[0], 10);
+  const way = a[3] == "std" ? STD : a[3] == "place" ? PLACE : PROPS;
+  if (a[1] == "fast" && a[2] == "shared") {
+    const d = shared(makeData());
+    await serveHttp({ port: port }, async (req: HttpRequest, res: HttpResponse) => {
+      if (req.pathIs("/plain")) {
+        res.send("Hello, World!");
+        return;
+      }
+      answer(res, page(nameOf(req), d, 1, way));
+    });
+  } else if (a[1] == "fast") {
+    const d = makeData();
+    await serveHttp({ port: port }, async (req: HttpRequest, res: HttpResponse) => {
+      if (req.pathIs("/plain")) {
+        res.send("Hello, World!");
+        return;
+      }
+      answer(res, page(nameOf(req), d, 1, way));
+    });
+  } else {
+    const d = shared(makeData());
+    await serve({ port: port }, async (req: Request): Promise<Response> => {
+      const path = req.url.slice(req.url.indexOf("/", 8));
+      if (path == "/plain") {
+        return new Response("Hello, World!");
+      }
+      const name = path == "/small" ? "small" : path == "/table" ? "table" : "tree";
+      return new Response(page(name, d, 1, way), { headers: { "content-type": HTML } });
+    });
+  }
+  console.log("ready");
+}

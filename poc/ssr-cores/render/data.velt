@@ -1,0 +1,66 @@
+// The data the pages are made from, built at start as an app has it from its database: texts are
+// made at run time, longer than a string keeps in place, so each has a heap buffer.
+
+export class Row {
+  id: i64;
+  name: string;
+  email: string;
+  note: string;
+  cents: i64;
+
+  constructor(id: i64, name: string, email: string, note: string, cents: i64) {
+    this.id = id;
+    this.name = name;
+    this.email = email;
+    this.note = note;
+    this.cents = cents;
+  }
+}
+
+export class Branch {
+  label: string;
+  children: Branch[] = [];
+
+  constructor(label: string) {
+    this.label = label;
+  }
+}
+
+export class Data {
+  rows: Row[] = [];
+  tree: Branch = new Branch("The root of the whole deep tree, level 0");
+}
+
+const TABLE_ROWS = 1000;
+const TREE_LEVELS = 200;
+
+export function makeData(): Data {
+  const d = new Data();
+  for (let i: i64 = 0; i < TABLE_ROWS; i++) {
+    // One note in ten has something to escape.
+    const note =
+      i % 10 == 3
+        ? `Asked for "gift wrap" & a card <${i}> on the parcel`
+        : `Delivered to the front door on day ${i}, nothing to add`;
+    d.rows.push(
+      new Row(
+        i,
+        `Customer number ${i} of the northern region`,
+        `customer.${i}@mail.northern-region.example.com`,
+        note,
+        (i * 7919) % 100000,
+      ),
+    );
+  }
+  // A chain of TREE_LEVELS levels, each with three leaves before the next level.
+  let at = d.tree;
+  for (let level: i64 = 1; level <= TREE_LEVELS; level++) {
+    for (let k: i64 = 0; k < 3; k++) {
+      at.children.push(new Branch(`Leaf ${k} beside the branch of level ${level}`));
+    }
+    const next = new Branch(`The branch that goes on down at level ${level}`);
+    at.children.push(next);
+    at = next;
+  }
+  return d;
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "allowNative": [
+    "ssr-cores"
+  ],
+  "packages": [
+    {
+      "name": "velt/net/http/server",
+      "version": "0.1.0",
+      "source": "path+../../packages/http-server"
+    }
+  ]
+}

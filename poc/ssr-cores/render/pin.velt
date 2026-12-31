@@ -1,0 +1,22 @@
+// Keeps the calling thread on one core. Without it Linux often left two busy threads on one core
+// for a whole run of 250 ms, in the Rust program too: the rows then showed the system's choice.
+import { Ptr } from "velt/ffi";
+
+declare c type cpu_set_t;
+declare c("c") function sched_setaffinity(pid: i32, size: usize, mask: Ptr<cpu_set_t> | null): i32;
+declare c("c") function calloc(n: usize, size: usize): Ptr<u8> | null;
+declare c("c") function free(p: Ptr<u8> | null): void;
+
+export function pinTo(core: i64): void {
+  // SAFETY: a zeroed block of 128 bytes, freed below.
+  const block = unsafe { calloc(1, 128) };
+  if (block === null) {
+    return;
+  }
+  // SAFETY: one byte inside the block, which the kernel reads as a mask of 1,024 cores.
+  unsafe {
+    Ptr.write<u8>(block, (core / 8) as usize, (1 << (core % 8)) as u8);
+    sched_setaffinity(0, 128, Ptr.cast<cpu_set_t, u8>(block));
+    free(block);
+  }
+}

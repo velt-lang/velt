@@ -1,0 +1,24 @@
+// Whether a text can go into HTML as it is: no `&`, `<`, `>`, `"` or `'`. It reads the text where
+// the string keeps it, so a text of shared data is not counted. `escapeHtml` answers the same
+// question but returns the text, and a string that is returned is counted: an atomic add and an
+// atomic subtract on a word that every core uses when the data is shared.
+import { utf8Length } from "velt/encoding";
+import { u8x16 } from "velt/simd";
+
+export function plain(s: string): bool {
+  const n = utf8Length(s) as usize;
+  const quote = u8x16.splat(0x22);
+  const apostrophe = u8x16.splat(0x27);
+  const greater = u8x16.splat(0x3e);
+  const one = u8x16.splat(1);
+  const two = u8x16.splat(2);
+  for (let i: usize = 0; i < n; i += 16) {
+    const v = u8x16.loadString(s, i);
+    // `&` and `'` differ in one bit, as do `<` and `>`.
+    const found = v.eq(quote).or(v.or(one).eq(apostrophe)).or(v.or(two).eq(greater));
+    if (found.any()) {
+      return false;
+    }
+  }
+  return true;
+}

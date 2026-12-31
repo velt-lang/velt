@@ -1,0 +1,11 @@
+import type { Package } from "velt/package";
+
+// Server rendering on every core: pages with no HTTP (render/) and behind the HTTP server (http/).
+export const pkg: Package = {
+  name: "ssr-cores",
+  version: "0.1.0",
+  dependencies: { "velt/net/http/server": { path: "../../packages/http-server" } },
+  // render/pin.velt's calls of the C library.
+  native: { c: { c: { unchecked: true } } }, // sched_setaffinity needs _GNU_SOURCE
+  allowNative: ["ssr-cores"],
+};
