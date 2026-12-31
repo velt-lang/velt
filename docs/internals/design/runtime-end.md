@@ -170,14 +170,15 @@ runtime:
    each, exported; a JIT program that uses one calls its accessors there, as it calls the hooks.
    The objects keep their `initialexec` accesses, which a linked program needs: on Linux a
    library opened at run time takes them from glibc's spare static TLS, which the few words fit;
-   Mach-O and COFF have one model. Done: every prebuilt module is in the library but those that
-   stay in the program. The rule: a module whose function's address the C library or a live
-   value may hold, or whose private state live code on other threads shares, stays in the
-   program, as moving it between the program and the library would make that reload restart the
+   Mach-O and COFF have one model. Done: every prebuilt module is in a library but TLS and
+   regular expressions. The rule: a module whose function's address the C library or a live
+   value may hold, or whose private state live code on other threads shares, stays where it is for as long as
+   the process lives, as moving it between the program and a library would make that reload restart the
    program, or leave its state in the other copy (module state would start over; workers would
    park on one copy while reloaded code wakes the other). A module's manifest lists the
    functions whose address its object's code takes and the words of its own it writes (`held`
-   lines), and veltc keeps each such module out: std's writer of stdout and stderr (its exit
+   lines), and veltc puts each such module in a second library, which a process takes when it starts and keeps
+   to its end (std-object.md "Under `velt dev`"): std's writer of stdout and stderr (its exit
    flush, registered with the C library, and its buffers), the mutex slow path (its thread end
    call, handed to `pthread_key_create`, and its park table and reader list), the blocks of
    module state (their table), and the process's arguments (kept once read). On Linux each library takes about

@@ -240,7 +240,7 @@ impl Finder {
         if !prebuilt::for_target(object, wasm, js_host) || host_only && !js_host {
             return false;
         }
-        let not_in_library = [prebuilt::EXECUTOR, prebuilt::TLS, prebuilt::REGEX].contains(&object);
+        let not_in_library = jit::IN_NONE.contains(&object);
         if self.jit.is_some() && not_in_library || !prebuilt::linked_in(object, wasm, self.release)
         {
             return false;
@@ -446,24 +446,8 @@ fn pin(cached: &Path, swept: &Path) -> std::io::Result<(Pinned, PathBuf)> {
             sweep_stale_pins(&temp, now);
         }
     });
-    let dir = loop {
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = temp.join(format!("{PIN_PREFIX}{}-{n}", std::process::id()));
-        // A new directory only this user can write to, never one that is there already: left by a
-        // killed process of the same id (ids come back: Linux counts to 32,768 by default), or made
-        // by someone else. Then the next number.
-        #[cfg(unix)]
-        let created =
-            std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-                .create(&dir);
-        #[cfg(not(unix))]
-        let created = std::fs::DirBuilder::new().create(&dir);
-        match created {
-            Ok(()) => break Pinned(dir),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    };
+    let name = |n| format!("{PIN_PREFIX}{}-{n}", std::process::id());
+    let dir = own_dir::new(&temp, &NEXT, name)?;
     let to = dir.0.join("object");
     std::fs::hard_link(cached, &to).or_else(|_| std::fs::copy(cached, &to).map(drop))?;
     Ok((dir, to))
@@ -788,12 +772,15 @@ use defines::{define_statics, define_tls, shares_thread_locals};
 #[path = "prebuilt_entries.rs"]
 pub(super) mod entries;
 
+#[path = "prebuilt_own_dir.rs"]
+mod own_dir;
+
 #[path = "prebuilt_manifest.rs"]
 mod manifest;
 use manifest::Manifest;
 
 #[path = "prebuilt_jit.rs"]
-mod jit;
+pub(super) mod jit;
 
 #[cfg(test)]
 #[path = "prebuilt_tests.rs"]
