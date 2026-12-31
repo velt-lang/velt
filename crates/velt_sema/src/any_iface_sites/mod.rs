@@ -343,6 +343,7 @@ fn carry(
         }
     }
     while let Some((g, t, k)) = work.pop() {
+        velt_common::give_up::point();
         let Some(sites) = callers.get(&g) else {
             continue;
         };
@@ -424,6 +425,7 @@ fn collect(cx: &mut Ctx) -> Vec<(DefId, Unit)> {
     let walked = crate::body::lazy_std::walked(cx, cx.info.len().max(cx.defs.len()));
     out.reserve(walked.len());
     for &i in walked.iter().filter(|&&i| i < cx.defs.len()) {
+        velt_common::give_up::point();
         // A body is read again only once it was written.
         let Some(own) = cx.defs.kept(i, |d| scanner.def(&cx.ty, d.as_ref()?)) else {
             continue;

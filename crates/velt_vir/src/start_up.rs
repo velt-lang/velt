@@ -53,6 +53,21 @@ pub fn mark_baseline_changed(program: &mut Program, changes: &Changed) {
         f.baseline || is_entry(&f.symbol)
     });
     mark_from(program, from, &mut |_, _| ());
+    debug_assert_eq!(
+        unmarked(program),
+        None,
+        "ICE: it runs before the start-up check, and nobody told"
+    );
+}
+
+/// A function the start-up check reaches in `program` that hasn't the mark, by symbol: found by marking the whole
+/// program.
+fn unmarked(program: &mut Program) -> Option<String> {
+    let had: Vec<bool> = program.funcs.iter().map(|f| f.baseline).collect();
+    mark_baseline(program);
+    let mut new = program.funcs.iter().zip(had);
+    new.find(|(f, had)| f.baseline && !had)
+        .map(|(f, _)| f.symbol.clone())
 }
 
 /// In the world of a prebuilt hook module's object, mark every function the entry points of the
@@ -208,5 +223,41 @@ mod tests {
         other.funcs.push(func(ENTRY, &[], None));
         mark_prebuilt_baseline(&mut other);
         assert!(other.funcs.iter().all(|f| !f.baseline));
+    }
+
+    /// Only the functions said to be changed are asked what they reach. One that nobody named is found by a
+    /// compiler with its checks on.
+    #[test]
+    #[cfg_attr(
+        debug_assertions,
+        should_panic(expected = "runs before the start-up check")
+    )]
+    fn a_changed_function_that_nobody_named_is_found() {
+        let program = |calls: &[u32]| Program {
+            aggs: vec![],
+            funcs: vec![
+                func(ENTRY, &[1], None),
+                func("a", calls, None),
+                func("b", &[], None),
+            ],
+            externs: vec![],
+            statics: vec![],
+            files: vec![],
+            debug_types: vec![],
+        };
+        let mut p = program(&[]);
+        mark_baseline(&mut p);
+        p.funcs[1] = Function {
+            baseline: true,
+            ..program(&[2]).funcs.swap_remove(1)
+        };
+        let mut named = p.clone();
+        let changes = Changed {
+            functions: vec![1],
+            ..Changed::default()
+        };
+        mark_baseline_changed(&mut named, &changes);
+        assert!(named.funcs[2].baseline);
+        mark_baseline_changed(&mut p, &Changed::default());
     }
 }
