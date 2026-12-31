@@ -1,0 +1,4 @@
+// check: no leaks
+function inner<T extends () => void>(f: T): any { return f(); }
+function outer<T extends () => void>(f: T): any { return inner(async () => await f()); }
+console.log(await outer(() => 2), await outer(async () => 4));
