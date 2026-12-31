@@ -34,16 +34,12 @@ impl Sites {
         Sites((cx.defs.len() == defs).then_some(uses))
     }
 
-    fn get(&mut self, cx: &mut Ctx) -> &[(DefId, Uses)] {
+    pub(super) fn get(&mut self, cx: &mut Ctx) -> &[(DefId, Uses)] {
         self.0.get_or_insert_with(|| {
             let mut uses = crate::inst_sites::collect(cx, false);
             let mut dispatch = Dispatch::default();
             for (_, u) in &mut uses {
-                for (t, span) in u.types.clone() {
-                    for (m, args) in dispatch.targets(cx, t) {
-                        u.dyn_calls.push((m, args, span));
-                    }
-                }
+                u.dispatch(cx, &mut dispatch);
             }
             uses
         })
@@ -89,7 +85,8 @@ pub(super) fn of(
     let mut work = 0u64;
     while let Some(i) = rounds.pop() {
         let (f, u) = &uses[i];
-        let calls = (u.calls.iter().chain(&u.dyn_calls)).map(|(d, a, _)| (*d, a.clone()));
+        let calls =
+            (u.calls().map(|(c, _)| c).chain(&u.dyn_calls)).map(|(d, a, _)| (*d, a.clone()));
         let sites: Vec<(DefId, Vec<TyId>)> = calls
             .chain(u.closures.iter().map(|c| (*c, vec![])))
             .collect();
@@ -170,7 +167,7 @@ pub(super) fn of_all(
     let mut work = 0u64;
     while let Some(i) = rounds.pop() {
         let (f, u) = &uses[i];
-        let calls = (u.calls.iter().chain(&u.dyn_calls)).map(|(d, a, _)| (*d, &a[..]));
+        let calls = (u.calls().map(|(c, _)| c).chain(&u.dyn_calls)).map(|(d, a, _)| (*d, &a[..]));
         let mut grew = false;
         let calls = calls.chain(u.closures.iter().map(|c| (*c, &[][..])));
         for (k, (d, args)) in calls.enumerate() {
@@ -221,7 +218,7 @@ pub(super) fn of_all(
 pub(super) fn type_args(cx: &mut Ctx, sites: &mut Sites) -> Vec<TyId> {
     let mut out: FxHashSet<TyId> = FxHashSet::default();
     for (_, u) in sites.get(cx) {
-        for (_, args, _) in u.calls.iter().chain(&u.dyn_calls) {
+        for (_, args, _) in u.calls().map(|(c, _)| c).chain(&u.dyn_calls) {
             out.extend(args.iter().filter(|a| !has_param(cx, **a)));
         }
     }
