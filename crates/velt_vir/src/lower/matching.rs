@@ -482,9 +482,7 @@ impl FnLower<'_, '_> {
     /// Is `l` a variable the compiler made, whose name starts with `prefix`, that owns its value?
     fn hidden_as(&self, l: hir::LocalId, prefix: &str) -> bool {
         let info = &self.info[l.0 as usize];
-        let name = info
-            .vir
-            .and_then(|v| self.locals[v.0 as usize].name.as_deref());
+        let name = info.vir.and_then(|v| self.locals[v.0 as usize].name());
         info.droppable && name.is_some_and(|n| n.starts_with(prefix))
     }
 
