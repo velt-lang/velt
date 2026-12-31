@@ -7,8 +7,8 @@ use velt_sema::hir::{DefId, FnDef};
 
 use super::{Cx, Work};
 use crate::vir::{
-    Callee, Const, ExternFn, ExternId, FuncId, Function, Linkage, Operand, Rvalue, StaticData,
-    Stmt, Terminator, Ty,
+    BasicBlock, Callee, Const, ExternFn, ExternId, FuncId, Function, Linkage, Operand, Rvalue,
+    StaticData, Stmt, Terminator, Ty,
 };
 
 /// What the symbol of an entry starts with, before the function's own.
@@ -117,7 +117,7 @@ pub(super) fn hooks_to_externs(
             *c = number[c.0 as usize];
         }
     }
-    for b in funcs.iter_mut().flat_map(|f| &mut f.blocks) {
+    let mut block = |b: &mut BasicBlock| {
         for s in &mut b.stmts {
             match s {
                 Stmt::Assign(_, rv) => match rv {
@@ -165,6 +165,15 @@ pub(super) fn hooks_to_externs(
             | Terminator::Return(a) => op(a),
             Terminator::Goto(_) | Terminator::Unreachable => {}
         }
+    };
+    for f in funcs.iter_mut() {
+        // What was noted of a body put away has the old numbers, as the body.
+        let packed = f.is_packed();
+        f.unpack();
+        f.blocks.iter_mut().for_each(&mut block);
+        if packed {
+            f.pack_noting();
+        }
     }
     let mut i = 0;
     funcs.retain(|_| {
@@ -176,7 +185,8 @@ pub(super) fn hooks_to_externs(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vir::{BasicBlock, BlockId};
+    use crate::notes::{FnNotes, Noted};
+    use crate::vir::BlockId;
 
     fn calls(symbol: &str, callee: u32, arg: u32) -> Function {
         let mut f = Function::new(symbol.to_string(), vec![], Ty::Unit, Linkage::Internal);
@@ -204,6 +214,16 @@ mod tests {
     /// hint of the functions after it follows; a declared plain function stays.
     #[test]
     fn a_declared_hook_is_an_extern_and_no_function() {
+        declared_hook(false);
+    }
+
+    /// In a body put away too, and in what is noted beside it.
+    #[test]
+    fn a_body_put_away_calls_by_the_new_numbers() {
+        declared_hook(true);
+    }
+
+    fn declared_hook(put_away: bool) {
         let hook = HOOKS
             .iter()
             .find(|h| h.prebuilt && matches!(h.sig, Sig::Fn(_)));
@@ -215,12 +235,25 @@ mod tests {
             import("velt_obj_plain"),
             calls("b", 2, 1),
         ];
+        if put_away {
+            for f in &mut funcs {
+                let refers = FnNotes::of(f);
+                f.pack_noting();
+                f.note_refers(refers);
+            }
+        }
         let mut externs = vec![];
         let mut statics = vec![StaticData {
             relocs: vec![(0, Const::Func(FuncId(1))), (8, Const::Func(FuncId(3)))],
             ..StaticData::default()
         }];
         hooks_to_externs(&mut funcs, &mut externs, &mut statics);
+        for (i, f) in funcs.iter_mut().enumerate() {
+            assert_eq!(f.is_packed(), put_away && f.linkage != Linkage::Import);
+            let noted = std::slice::from_ref(f).notes(FuncId(0)).into_owned();
+            f.unpack();
+            assert_eq!(noted, FnNotes::of(f), "{i}");
+        }
         let names: Vec<&str> = funcs.iter().map(|f| f.symbol.as_str()).collect();
         assert_eq!(names, ["a", "velt_obj_plain", "b"]);
         assert_eq!(externs.len(), 1);

@@ -211,19 +211,26 @@ impl FnLower<'_, '_> {
     /// dropped): in a local, the header stays in registers across the calls of a loop, where
     /// LLVM would reload it from the box after each one. Here (an argument, a receiver, a
     /// loop's source) code may run while it is read, see [`shared_value`](Self::shared_value);
-    /// as the base of a projection, [`projection_base`](Self::projection_base).
+    /// as the base of a projection, [`projection_base`](Self::projection_base). A struct with an
+    /// `Atomic` among its words is read in its box: a method changes that one, not a copy's.
     fn shared_read(&mut self, s: &hir::Expr) -> Operand {
-        self.shared_read_in(s, BoxHold::IfReplaceable)
+        let ty = self.sub(s.ty);
+        let whole = match self.cx.kind(ty) {
+            TyKind::Shared(inner) => self.cx.atomic_within(inner, &mut Default::default()),
+            _ => false,
+        };
+        self.shared_read_in(s, BoxHold::IfReplaceable, whole)
     }
 
-    /// [`shared_read`](Self::shared_read), `runs_code` as for [`shared_value`](Self::shared_value).
-    fn shared_read_in(&mut self, s: &hir::Expr, hold: BoxHold) -> Operand {
+    /// [`shared_read`](Self::shared_read), `hold` as for [`shared_value`](Self::shared_value);
+    /// `in_place`: what is read of it has an `Atomic` among its words.
+    fn shared_read_in(&mut self, s: &hir::Expr, hold: BoxHold, in_place: bool) -> Operand {
         if self.atomic_shared(s) {
             return self.shared_get(s);
         }
         let (place, inner) = self.shared_value(s, hold);
         let vt = self.cx.ty(inner);
-        if vt == Ty::Unit || self.cx.holds_counted(inner) {
+        if vt == Ty::Unit || in_place || self.cx.holds_counted(inner) {
             return Operand::Copy(place);
         }
         let tmp = self.copy_to_temp(Operand::Copy(place), vt);
@@ -240,7 +247,7 @@ impl FnLower<'_, '_> {
             K::Call {
                 callee: hir::Callee::Intrinsic(Intrinsic::SharedRead),
                 args,
-            } => self.shared_read_in(&args[0], hold),
+            } => self.shared_read_in(&args[0], hold, false),
             K::Field { .. } | K::Index { .. } => {
                 self.proj_hold = Some(hold);
                 let v = self.expr(e);
@@ -250,6 +257,25 @@ impl FnLower<'_, '_> {
             }
             _ => self.expr(e),
         }
+    }
+
+    /// [`projection_base`](Self::projection_base) of a field of type `field` of `e`.
+    pub(in crate::lower) fn field_base(
+        &mut self,
+        e: &hir::Expr,
+        field: impl FnOnce(&mut Self) -> TyId,
+        hold: BoxHold,
+    ) -> Operand {
+        if let hir::ExprKind::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::SharedRead),
+            args,
+        } = &e.kind
+        {
+            let ty = field(self);
+            let in_place = self.cx.atomic_within(ty, &mut Default::default());
+            return self.shared_read_in(&args[0], hold, in_place);
+        }
+        self.projection_base(e, hold)
     }
 
     /// `Intrinsic::SharedRead` consumed (moved into a variable, an owned parameter, a field):
