@@ -16,7 +16,7 @@ use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
-use super::keyed::Site;
+use super::keyed::{Keyed, Site};
 pub(crate) use super::record_again::{left as captures_left, Kept as KeptCaptures};
 use super::settled::body;
 use super::targets::Literals;
@@ -103,19 +103,19 @@ pub(super) fn holders(cx: &mut Ctx) -> Option<Holders> {
 }
 
 /// What the walks of closures ask, with what was found of the whole program.
-pub(super) fn asking(cx: &mut Ctx, closures: &[DefId]) -> Memo {
+pub(super) fn asking(cx: &mut Ctx, closures: &[DefId]) -> (Memo, Keyed) {
     crate::check_work::add_capture_setup();
     let lits = pass("captures: function values", || {
         super::WholeProgram::literals(cx)
     });
-    let keyed = pass("captures: stores by key", || {
-        super::keyed::keyed_fields(cx, &lits, closures)
+    let mut keyed = pass("captures: stores by key", || {
+        super::keyed::keyed(cx, &lits, closures)
     });
     let fed = pass("captures: fields fed", || {
-        Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()))
+        Rc::new(super::WholeProgram::fed(cx, keyed.fields.keys().copied()))
     });
-    let fed_sites = Rc::new(keyed);
-    walks(lits, fed, fed_sites)
+    let fed_sites = Rc::new(std::mem::take(&mut keyed.fields));
+    (walks(lits, fed, fed_sites), keyed)
 }
 
 /// The memory of the walks, which know that of the program.

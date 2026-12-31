@@ -131,7 +131,7 @@ fn whole(cx: &mut Ctx, keep: bool) -> Option<Kept> {
         cx.changes_held.extend(clones.into_iter().map(|(m, _)| m));
         return None;
     }
-    let mut memo = asking(cx, &closures);
+    let (mut memo, keyed) = asking(cx, &closures);
     let mut asked = Answers::default();
     for c in closures {
         let changes = closure_changes(cx, c, &mut memo);
@@ -146,7 +146,7 @@ fn whole(cx: &mut Ctx, keep: bool) -> Option<Kept> {
         return None;
     }
     let said = pass("kept: what is said of captures", || {
-        Said::of(cx, &memo.lits)
+        Said::of(cx, &memo.lits, &keyed)
     });
     crate::timings::say(|| {
         let (definitions, all, facts) = said.size();
@@ -212,6 +212,7 @@ impl Kept {
         let (fed, fed_sites) = (self.fed.clone(), self.fed_sites.clone());
         let mut memo = walks(self.lits.clone(), fed, fed_sites);
         let mut held = vec![];
+        let start = std::time::Instant::now();
         let stands = |cx: &Ctx, d| !reach.contains(&outer(cx, d)) && !self.around.contains(&d);
         let mut asked = 0;
         for c in closures {
@@ -234,7 +235,10 @@ impl Kept {
         if was_cut(&memo) {
             return Err("a walk the stack ended");
         }
-        crate::timings::say(|| format!("kept: {asked} closures asked again"));
+        crate::timings::say(|| {
+            let took = start.elapsed();
+            format!("kept: {asked} closures asked again in {took:?}")
+        });
         cx.changes_held.extend(held);
         Ok(())
     }

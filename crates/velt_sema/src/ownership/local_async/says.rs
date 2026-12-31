@@ -24,7 +24,7 @@ use super::converts::{gets_dynamic, in_library_module, Converts};
 use super::fed::feeds;
 use super::gives::{code_of, fields_of};
 use super::holds::captured;
-use super::keyed::Storing;
+use super::keyed::{Keyed, Storing};
 use super::named::{texts, Types};
 use super::targets::Literals;
 use super::types::mentions_param;
@@ -51,8 +51,8 @@ struct Say<'a> {
 }
 
 impl Said {
-    pub(super) fn of(cx: &mut Ctx, lits: &Literals) -> Said {
-        let storing = Storing::of(cx, lits);
+    pub(super) fn of(cx: &mut Ctx, lits: &Literals, keyed: &Keyed) -> Said {
+        let storing = Storing::of(cx, lits, keyed);
         let mut say = Say::new(cx, lits, &storing);
         let mut by: FxHashMap<DefId, Box<[Fact]>> = FxHashMap::default();
         let mut within: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();

@@ -105,3 +105,20 @@ function main() {{ const p = new P(); const q = new Q(); far(p, q); {SHARED} }}"
         &[("n += p.x;", MADE), ("n += q.y;", None)],
     );
 }
+
+/// A call more of a function that may store by key but stores nothing in what it is given adds nothing; one of a
+/// function that does is told.
+#[test]
+fn another_call_of_what_stores_nothing_given_is_no_news() {
+    each(
+        &format!(
+            "class P {{ x = 1; }}
+class Box {{ p: P = new P(); o: P = new P(); }}
+function put(b: any, p: P): void {{ b.o = p; }}
+function own(p: P): number {{ const b = new Box(); put(b, p); return b.o.x; }}
+function far(p: P, b: Box): void {{ let n = p.x; HERE; console.log(n); }}
+function main() {{ const p = new P(); const b = new Box(); const f = () => {{ far(p, b); console.log(own(p)); }}; f(); {SHARED} }}"
+        ),
+        &[("n += own(p);", None), ("put(b, p);", BY_KEY)],
+    );
+}

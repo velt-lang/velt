@@ -212,13 +212,29 @@ pub(super) fn keyed_fields(
     lits: &Literals,
     roots: &[DefId],
 ) -> FxHashMap<Field, Site> {
+    keyed(cx, lits, roots).fields
+}
+
+/// What [`keyed_fields`] found, and of which functions it knows that a call of them stores nothing.
+#[derive(Default)]
+pub(super) struct Keyed {
+    pub fields: FxHashMap<Field, Site>,
+    /// The functions that may store by key ([`may_store`]).
+    may: FxHashSet<DefId>,
+    /// Those of them the crossings reach that store nothing in what they are given, and call nothing they
+    /// are given: another call of one adds nothing, whatever it is given.
+    quiet: FxHashSet<DefId>,
+}
+
+/// [`keyed_fields`], with what a reload goes by ([`said`]).
+pub(super) fn keyed(cx: &mut Ctx, lits: &Literals, roots: &[DefId]) -> Keyed {
     // Stores by key are where summaries come from; a program without one has nothing to feed.
     if !lits.stores_by_key() {
-        return FxHashMap::default();
+        return Keyed::default();
     }
     let may = may_store(cx, lits);
     if may.is_empty() {
-        return FxHashMap::default();
+        return Keyed::default();
     }
     let mut run = Run::new(lits, may);
     for &r in roots {
@@ -235,7 +251,14 @@ pub(super) fn keyed_fields(
     }
     crate::check_work::add_keyed_work(run.steps);
     run.payloads.sink_all(&mut run.flows);
-    run.flows.fields(cx, lits)
+    let quiet = (run.known.iter().copied())
+        .filter(|d| (run.sums.get(&Node::Fn(*d))).is_some_and(Summary::is_empty))
+        .collect();
+    Keyed {
+        fields: run.flows.fields(cx, lits),
+        may: run.may,
+        quiet,
+    }
 }
 
 /// Prepare function `d` and queue all its events, the first time it is needed: a function of

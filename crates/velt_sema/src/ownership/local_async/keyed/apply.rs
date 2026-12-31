@@ -92,6 +92,11 @@ pub(super) struct Summary {
 }
 
 impl Summary {
+    /// Does a call of what has it store nothing, whatever it is given?
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == (0, 0)
+    }
+
     fn len(&self) -> (u32, u32) {
         (self.stores.list.len() as u32, self.latent.list.len() as u32)
     }
