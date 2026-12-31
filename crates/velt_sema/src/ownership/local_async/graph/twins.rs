@@ -7,14 +7,14 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::Listed;
 use crate::ctx::Ctx;
 use crate::defs::{FnInfo, FnKind};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E};
-use crate::visit_ref;
+use crate::hir::DefId;
 
 /// The twins, and the functions of std that only they call: none that the compiler calls by itself (the
 /// hook table's), and so none that those call.
-pub(super) fn only_for_twins(cx: &Ctx) -> FxHashSet<DefId> {
+pub(super) fn only_for_twins(cx: &Ctx, bodies: &Listed) -> FxHashSet<DefId> {
     let twin = |d: &DefId| {
         let name = cx.try_fn(*d).map_or("", |f| f.name.as_str());
         name.ends_with("OrThrow")
@@ -22,7 +22,7 @@ pub(super) fn only_for_twins(cx: &Ctx) -> FxHashSet<DefId> {
     };
     let live: Vec<DefId> = (crate::body::lazy_std::walked(cx, cx.defs.len()).into_iter())
         .map(|i| DefId(i as u32))
-        .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(_))))
+        .filter(|d| bodies.of(*d).is_some())
         .filter(|d| !is_std(cx, *d) || crate::body::lazy_std::is_live(cx, *d))
         .collect();
     let mut out: FxHashSet<DefId> = live.iter().copied().filter(twin).collect();
@@ -31,8 +31,10 @@ pub(super) fn only_for_twins(cx: &Ctx) -> FxHashSet<DefId> {
     }
     let mut uses = Uses::default();
     for &d in &live {
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-            visit_ref::exprs(&f.body.block, &mut |e: &Expr| uses.note(d, e));
+        if let Some(said) = bodies.of(d) {
+            uses.calls.extend(said.calls.iter().map(|c| (d, *c)));
+            uses.values.extend(&said.values);
+            uses.made_in.extend(said.makes.iter().map(|c| (*c, d)));
         }
     }
     let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
@@ -42,8 +44,10 @@ pub(super) fn only_for_twins(cx: &Ctx) -> FxHashSet<DefId> {
     }
     loop {
         let more: Vec<DefId> = (callers.iter())
-            .filter(|(d, _)| !out.contains(d) && uses.is_only_called(cx, **d))
+            .filter(|(d, _)| !out.contains(d))
             .filter(|(d, by)| by.iter().all(|c| *c == **d || out.contains(c)))
+            // (Last: it asks the hook table by name, and few come this far.)
+            .filter(|(d, _)| uses.is_only_called(cx, **d))
             .map(|(d, _)| *d)
             .collect();
         if more.is_empty() {
@@ -72,18 +76,6 @@ struct Uses {
 }
 
 impl Uses {
-    fn note(&mut self, of: DefId, e: &Expr) {
-        match &e.kind {
-            E::FnRef(d, _) => _ = self.values.insert(*d),
-            E::Closure(c) => _ = self.made_in.insert(*c, of),
-            E::Call {
-                callee: Callee::Def(d, _),
-                ..
-            } => self.calls.push((of, *d)),
-            _ => {}
-        }
-    }
-
     fn outermost(&self, mut d: DefId) -> DefId {
         while let Some(&p) = self.made_in.get(&d) {
             d = p;

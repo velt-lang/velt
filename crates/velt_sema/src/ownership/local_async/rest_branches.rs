@@ -5,14 +5,15 @@
 
 use rustc_hash::FxHashSet;
 
+use super::graph::Listed;
 use crate::ctx::Ctx;
 use crate::fn_hiding::Event;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnWrapped, Intrinsic};
+use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, FnWrapped, Intrinsic};
 use crate::ownership::local_closures::walk::{self, Visit};
 
 /// The closures of the program that are made only in such code, if it never runs.
-pub(super) fn dead_closures(cx: &Ctx) -> FxHashSet<DefId> {
-    let mut find = Find::default();
+pub(super) fn dead_closures(cx: &Ctx, bodies: &Listed) -> FxHashSet<DefId> {
+    let mut dead = FxHashSet::default();
     let within = cx.fn_hiding.iter().filter_map(|e| match e {
         Event::Widen {
             unwraps: true,
@@ -23,7 +24,7 @@ pub(super) fn dead_closures(cx: &Ctx) -> FxHashSet<DefId> {
     });
     let mut work: Vec<DefId> = within.collect();
     if work.is_empty() {
-        return find.dead;
+        return dead;
     }
     // The closures in a body are bodies of their own; what a dead one makes is dead too.
     let mut seen = FxHashSet::default();
@@ -31,24 +32,29 @@ pub(super) fn dead_closures(cx: &Ctx) -> FxHashSet<DefId> {
         if !seen.insert(d) {
             continue;
         }
-        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        let Some(said) = bodies.of(d) else {
             continue;
         };
-        walk::block(&f.body.block, &mut find);
-        work.append(&mut find.found);
+        dead.extend(&said.dead);
+        work.extend(&said.makes);
     }
-    let mut work: Vec<DefId> = find.dead.iter().copied().collect();
+    let mut work: Vec<DefId> = dead.iter().copied().collect();
     while let Some(d) = work.pop() {
-        let mut inner = Find::default();
-        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
-            walk::block(&f.body.block, &mut inner);
+        if let Some(said) = bodies.of(d) {
+            work.extend(said.makes.iter().filter(|c| dead.insert(**c)));
         }
-        work.extend(inner.found.into_iter().filter(|c| find.dead.insert(*c)));
     }
-    match hides(cx, &find.dead) {
+    match hides(cx, &dead) {
         true => FxHashSet::default(),
-        false => find.dead,
+        false => dead,
     }
+}
+
+/// The closures that `body` makes only in such code.
+pub(super) fn closures(body: &Block) -> Vec<DefId> {
+    let mut find = Find::default();
+    walk::block(body, &mut find);
+    find.dead
 }
 
 /// Is a function of the program, or std, hidden into a type by code that a later conversion calls
@@ -82,7 +88,7 @@ pub(super) fn tests_rest(cond: &Expr) -> bool {
 struct Find {
     /// The closures of a body.
     found: Vec<DefId>,
-    dead: FxHashSet<DefId>,
+    dead: Vec<DefId>,
 }
 
 impl Visit for Find {

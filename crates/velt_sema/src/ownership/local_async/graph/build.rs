@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use super::listed::{Kept, Listed};
 use super::{twins, Graph, Home, To, Walk, STORED};
 use crate::ctx::Ctx;
 use crate::defs::BodyState;
@@ -42,9 +43,12 @@ pub(crate) struct Libraries {
     /// Where a library's definition that a pass before wrote names a type made since the kept context: how many
     /// types there were, and what those are.
     later: Option<(usize, u64)>,
+    /// What the libraries' bodies say of whom they name.
+    said: Kept,
 }
 
 /// The functions there are to walk.
+#[derive(PartialEq)]
 struct Bodies {
     /// The libraries' and the program's own.
     libraries: Vec<DefId>,
@@ -56,9 +60,9 @@ struct Bodies {
 }
 
 impl Bodies {
-    fn of(cx: &Ctx) -> Bodies {
-        let dead = super::super::rest_branches::dead_closures(cx);
-        let twins = twins::only_for_twins(cx);
+    fn of(cx: &Ctx, listed: &Listed) -> Bodies {
+        let dead = super::super::rest_branches::dead_closures(cx, listed);
+        let twins = twins::only_for_twins(cx, listed);
         let mut out = Bodies {
             libraries: vec![],
             own: vec![],
@@ -139,7 +143,7 @@ impl Libraries {
     /// in the program's classes, which no save changes that goes by a kept check (`crate::kept`,
     /// `same_nested_items`). A constant's value is followed where the program names it, and by `outside::shares`
     /// each time.
-    fn stands(&self, cx: &Ctx, now: &Bodies) -> Result<(), &'static str> {
+    fn stands(&self, cx: &Ctx, now: &Bodies, others: &Others) -> Result<(), &'static str> {
         // (What an edit adds comes after all there was.)
         if cx.defs.len() < self.definitions || cx.ty.table.len() < self.types {
             return Err("definitions or types are gone");
@@ -157,23 +161,48 @@ impl Libraries {
         if !self.later.as_ref().is_none_or(same) {
             return Err("other types in the libraries' definitions");
         }
-        // What the passes before wrote of the libraries' definitions is what they wrote then.
+        match others.defs.is_empty() && !others.info {
+            true => Ok(()),
+            false => Err("a pass before changes a library's definition"),
+        }
+    }
+
+    /// Which of the libraries' definitions the passes before wrote otherwise than then.
+    fn others(&self, cx: &Ctx) -> Others {
         let own = |d: u32| is_own(cx, DefId(d));
         let written = (written(&cx.defs, own), written(&cx.info, own));
-        let other = |of: Vec<DefId>| of.into_iter().any(|d| !own(d.0));
-        match other(differing(&cx.defs, (&self.before.0, &written.0)))
-            || other(differing(&cx.info, (&self.before.1, &written.1)))
-        {
-            true => Err("a pass before changes a library's definition"),
-            false => Ok(()),
+        let of = |all: Vec<DefId>| all.into_iter().filter(|d| !own(d.0)).collect::<Vec<_>>();
+        Others {
+            defs: of(differing(&cx.defs, (&self.before.0, &written.0))),
+            info: !of(differing(&cx.info, (&self.before.1, &written.1))).is_empty(),
         }
     }
 }
 
+/// The libraries' definitions that are others than when their graph was made.
+struct Others {
+    defs: Vec<DefId>,
+    /// Is what is said about one another?
+    info: bool,
+}
+
 /// The graph of every checked function body.
 pub(in crate::ownership::local_async) fn build(cx: &Ctx) -> Graph {
-    let bodies = Bodies::of(cx);
-    let kept = cx.rules.libraries().map(|l| (l.stands(cx, &bodies), l));
+    let kept = (cx.rules.libraries())
+        // (A definition that isn't there any more has nothing to say.)
+        .filter(|l| cx.defs.len() >= l.definitions)
+        .map(|l| (l, l.others(cx)));
+    let said = (kept.as_ref()).map(|(l, others)| (&l.said, others.defs.iter().copied().collect()));
+    let listed = Listed::new(cx, said);
+    let bodies = Bodies::of(cx, &listed);
+    if checks() && kept.is_some() {
+        let whole = Bodies::of(cx, &Listed::new(cx, None));
+        assert!(
+            bodies == whole,
+            "ICE: other functions to walk than the bodies say"
+        );
+    }
+    let kept = kept.map(|(l, others)| (l.stands(cx, &bodies, &others), l));
     let mut g = match kept {
         Some((Ok(()), l)) => {
             crate::timings::say(|| "kept: the graph of the libraries".to_string());
@@ -207,6 +236,7 @@ pub(in crate::ownership::local_async) fn build(cx: &Ctx) -> Graph {
         cx.for_reload.libraries.replace(Some(Rc::new(Libraries {
             later,
             graph,
+            said: listed.keep(|d| !is_own(cx, d)),
             walked: bodies.libraries.clone(),
             skipped: bodies.skipped.clone(),
             no_rest: bodies.no_rest,
