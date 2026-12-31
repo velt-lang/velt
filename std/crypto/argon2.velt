@@ -1,0 +1,168 @@
+// velt/crypto (internal): Argon2id (RFC 9106, version 0x13), the password hash behind
+// `hashPassword` and `verifyPassword` (password.velt). It fills `memory` KiB with blocks of 128
+// words, each made from the one before and one chosen among the others, `passes` times over, so
+// that a guess costs the memory and the time it costs here. The lanes (`lanes`) are filled one
+// after the other on the calling thread: the result is the same.
+//
+// The first half of the first pass chooses its blocks by position alone; from there on they
+// depend on the password (RFC 9106 §3.4), which is what makes guessing on a GPU slow.
+
+import { blockTrim } from "#heap-c";
+import { arrayZeroed, noInline } from "velt/lang/intrinsics";
+import { fillBlock, WORDS, workBlocks } from "velt/crypto/argon2_block";
+import { Blake2b, blake2bLong } from "velt/crypto/blake2b";
+
+/** What Argon2id is asked for. */
+export type Argon2 = {
+  password: u8[];
+  salt: u8[];
+  /** A key held apart from the hashes, and data bound to them; empty in a stored password. */
+  secret: u8[];
+  data: u8[];
+  /** KiB, at least 8 for each lane. */
+  memory: u32;
+  passes: u32;
+  lanes: u32;
+  /** The hash's length in bytes, at least 4. */
+  length: u32;
+};
+
+const VERSION: u32 = 0x13;
+/** The `y` of Argon2id. */
+const TYPE: u32 = 2;
+/** The parts of a pass: a block of one lane sees another lane's of the parts before only. */
+const SLICES: usize = 4;
+
+// The memory and where in it a segment lies.
+type Fill = {
+  blocks: u64[];
+  /** Blocks in a segment and in a lane. */
+  segment: usize;
+  lane: usize;
+  lanes: usize;
+  passes: usize;
+  /** `workBlocks()` */
+  work: u64[];
+};
+
+/** The Argon2id hash of `a`. Its memory goes back to the system, not into the next allocations. */
+export function argon2id(a: Argon2): u8[] {
+  const hash = filled(a);
+  blockTrim();
+  return hash;
+}
+
+@noInline
+function filled(a: Argon2): u8[] {
+  const lanes = a.lanes as usize;
+  const segment = (a.memory as usize) / (SLICES * lanes);
+  const lane = SLICES * segment;
+  const f: Fill = {
+    blocks: arrayZeroed<u64>(lanes * lane * WORDS),
+    segment,
+    lane,
+    lanes,
+    passes: a.passes as usize,
+    work: workBlocks(),
+  };
+  const seed = seedOf(a);
+  for (let l: usize = 0; l < lanes; l++) {
+    firstBlock(f, seed, l, 0);
+    firstBlock(f, seed, l, 1);
+  }
+  for (let pass: usize = 0; pass < f.passes; pass++) {
+    for (let slice: usize = 0; slice < SLICES; slice++) {
+      for (let l: usize = 0; l < lanes; l++) {
+        fillSegment(f, pass, slice, l);
+      }
+    }
+  }
+  // The lanes' last blocks together.
+  const last = Buffer.alloc(8 * WORDS);
+  for (let i: usize = 0; i < WORDS; i++) {
+    let x: u64 = 0;
+    for (let l: usize = 0; l < lanes; l++) {
+      x = x ^ f.blocks[((l + 1) * lane - 1) * WORDS + i];
+    }
+    for (let j: usize = 0; j < 8; j++) {
+      last[8 * i + j] = ((x >> ((8 * j) as u64)) & 0xff) as u8;
+    }
+  }
+  return blake2bLong(last, a.length as usize);
+}
+
+// H_0 (RFC 9106 §3.2): all that was asked, in 64 bytes.
+function seedOf(a: Argon2): u8[] {
+  const h = new Blake2b(64);
+  for (const x of [a.lanes, a.length, a.memory, a.passes, VERSION, TYPE]) {
+    h.update32(x);
+  }
+  for (const part of [a.password, a.salt, a.secret, a.data]) {
+    h.update32(part.length as u32);
+    h.update(part);
+  }
+  return h.digest();
+}
+
+// Block `i` (0 or 1) of lane `l`, which the others start from.
+function firstBlock(f: Fill, seed: u8[], l: usize, i: usize) {
+  const from = seed.slice();
+  for (const x of [i, l]) {
+    for (let j: usize = 0; j < 4; j++) {
+      from.push(((x >> (8 * j)) & 0xff) as u8);
+    }
+  }
+  const bytes = blake2bLong(from, 8 * WORDS);
+  const at = (l * f.lane + i) * WORDS;
+  for (let w: usize = 0; w < WORDS; w++) {
+    let x: u64 = 0;
+    for (let j: usize = 8; j > 0; j--) {
+      x = (x << 8) | (bytes[8 * w + j - 1] as u64);
+    }
+    f.blocks[at + w] = x;
+  }
+}
+
+// The blocks of `slice` of lane `l` (RFC 9106 §3.4).
+function fillSegment(f: Fill, pass: usize, slice: usize, l: usize) {
+  const byPlace = pass == 0 && slice < SLICES / 2;
+  // Two blocks for the choices made by place: what they are made of, and 128 of them at a time.
+  const made = arrayZeroed<u64>(byPlace ? 3 * WORDS : 0);
+  if (byPlace) {
+    const what = [pass, l, slice, f.lanes * f.lane, f.passes, TYPE as usize];
+    for (let i: usize = 0; i < what.length; i++) {
+      made[WORDS + i] = what[i] as u64;
+    }
+  }
+  const from: usize = pass == 0 && slice == 0 ? 2 : 0;
+  const start = l * f.lane;
+  for (let i = from; i < f.segment; i++) {
+    if (byPlace && (i == from || i % WORDS == 0)) {
+      // The block of zeros is the first one: `made` is zeroed and nothing writes there.
+      made[WORDS + 6]++;
+      fillBlock(made, 0, WORDS, 2 * WORDS, false, f.work);
+      fillBlock(made, 0, 2 * WORDS, 2 * WORDS, false, f.work);
+    }
+    const at = slice * f.segment + i;
+    const before = start + (at == 0 ? f.lane : at) - 1;
+    const choice = byPlace ? made[2 * WORDS + (i % WORDS)] : f.blocks[before * WORDS];
+    // The first segment sees its own lane only.
+    const lane = pass == 0 && slice == 0 ? l : ((choice >> 32) % (f.lanes as u64)) as usize;
+    const chosen = lane * f.lane + chosenBlock(f, pass, slice, i, lane == l, choice & 0xffffffff);
+    fillBlock(f.blocks, before * WORDS, chosen * WORDS, (start + at) * WORDS, pass > 0, f.work);
+  }
+}
+
+// Which block of its lane `x` (32 bits) chooses for block `i` of the segment (RFC 9106 §3.4.2),
+// among those finished: more often one made lately.
+function chosenBlock(f: Fill, pass: usize, slice: usize, i: usize, same: bool, x: u64): usize {
+  // The finished blocks: of the other segments, and in the block's own lane those before it, but
+  // for the last one, which the block is made from anyway.
+  const others = pass == 0 ? slice * f.segment : f.lane - f.segment;
+  const own: usize = same ? i : 0;
+  const count = others + own - (same || i == 0 ? 1 : 0);
+  const square = (x * x) >> 32;
+  const back = ((count as u64) * square) >> 32;
+  const start = pass == 0 ? 0 : (slice + 1) * f.segment;
+  return (start + count - 1 - (back as usize)) % f.lane;
+}
