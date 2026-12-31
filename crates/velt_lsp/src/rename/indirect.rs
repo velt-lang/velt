@@ -43,6 +43,22 @@ fn fits(role: Role, def: &DefRef) -> bool {
 /// renamable value in the check.
 pub(super) fn at(a: &Analysis, before: &Resolved, offset: u32) -> Option<DefRef> {
     let names = before.get(&a.root)?;
+    if let Some(&(name, binding)) = names
+        .expressions
+        .iter()
+        .find(|(s, _)| s.lo <= offset && offset <= s.hi)
+    {
+        if name != binding {
+            return a.ide.as_ref()?.def_of(binding);
+        }
+        return Some(DefRef {
+            name: a.snippet(name).to_owned(),
+            kind: DefKind::Local,
+            module: a.root,
+            span: name,
+            detail: String::new(),
+        });
+    }
     let (_, role, (module, lo)) = uses(names).find(|(s, _, _)| s.lo <= offset && offset <= s.hi)?;
     let file = a.modules.get(module)?.file;
     let mut defs = a
@@ -56,6 +72,11 @@ pub(super) fn at(a: &Analysis, before: &Resolved, offset: u32) -> Option<DefRef>
 
 pub(super) fn add(r: &mut Renamed<'_>, before: &Resolved) {
     for names in before.values() {
+        for &(name, binding) in &names.expressions {
+            if r.def.span == binding {
+                r.refs.push(name);
+            }
+        }
         for (span, role, place) in uses(names) {
             if place == (r.def.module, r.def.span.lo) && fits(role, &r.def) {
                 r.refs.push(span);
