@@ -410,7 +410,7 @@ fn a_module_lasts_for_what_its_object_holds() {
         let tls = tls.iter().map(|id| format!("velt_tls_get_{id}_64_0"));
         let kept = [tls.collect(), owned(statics), owned(held)];
         store_stand_in(&finder, tmp.path(), hook, kept);
-        finder.find(HOOKS[hook].module_entry).unwrap()
+        std::sync::Arc::new(finder.find(HOOKS[hook].module_entry).unwrap())
     };
     let word = "velt_word_00000000000000ab 0700000000000000";
     let not_velts = (HOOKS.iter())
@@ -439,4 +439,17 @@ fn a_module_lasts_for_what_its_object_holds() {
             "velt_word_00000000000000ab=0700000000000000",
         ]
     );
+}
+
+/// The first check takes the finder that was at work beside the load, with what it found; one after it looks for
+/// itself.
+#[test]
+fn a_finder_at_work_goes_to_one_check() {
+    let opts = BuildOptions::default();
+    let ahead = jit::Ahead::begin(&opts, false);
+    let looked = || {
+        let finder = Finder::for_jit(&opts, false, Some(&ahead)).expect("std and a build cache");
+        finder.jit.expect("for the JIT").has_looked()
+    };
+    assert_eq!([looked(), looked()], [true, false]);
 }

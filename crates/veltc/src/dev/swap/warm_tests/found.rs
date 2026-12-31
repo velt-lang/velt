@@ -27,8 +27,8 @@ function main() { const d: any = make(); first.push(1); console.log(d.length); }
 }
 
 /// A function, class or enum declared in a function is a definition of its own, which the check of
-/// the edited body uses as it is: an edit that changes one, or moves it, refuses (it once swapped
-/// nothing, and the old code went on), and one after a type reloads.
+/// the edited body uses as it is: an edit that changes one refuses (it once swapped nothing, and the old code
+/// went on), and one after a type, or before it, reloads.
 #[test]
 fn an_edit_of_a_declaration_in_a_function_refuses() {
     for (types, from, to) in [
@@ -48,11 +48,6 @@ fn an_edit_of_a_declaration_in_a_function_refuses() {
             "A = 1",
             "A = 4",
         ),
-        (
-            "console.log(\"a\"); class W { i = 1; } const n = new W().i;",
-            "\"a\"",
-            "\"ab\"",
-        ),
     ] {
         let src = format!("function main() {{ {types} console.log(n, \"end\"); }}\n");
         refused(&edit(&src, from, to), "a declaration in the body");
@@ -62,6 +57,10 @@ fn an_edit_of_a_declaration_in_a_function_refuses() {
             assert!(matches!(out[0], Reload::Warm), "{src}: {out:?}");
         }
     }
+    let src =
+        "function main() { console.log(\"a\"); class W { i = 1; } console.log(new W().i); }\n";
+    let out = edit(src, "\"a\"", "\"ab\"");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// Where a closure was made is known only once it is made: the splice forgets it for the edited

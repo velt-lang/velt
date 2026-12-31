@@ -1,0 +1,35 @@
+// check: no leaks
+function both<T extends () => void>(f?: T, o?: { cb?: T }): any { return f?.(); }
+console.log(both(() => 1));
+
+function field<T extends () => void>(o: { cb: T }): any { const f = o.cb; return f(); }
+console.log(field({ cb: () => 2 }));
+
+function first<T extends () => void>(a: T, b: T): any { return a(); }
+console.log(first(() => 3, () => {}));
+
+function inner<T extends () => void>(f: T): any { return f(); }
+function block<T extends () => void>(f: T): any { return inner(() => { return f(); }); }
+console.log(block(() => 4));
+
+function local<T extends () => void>(f: T): any { const w = () => f(); return inner(w); }
+console.log(local(() => 5));
+
+function second<T extends () => void>(a: T, b: T): any { return b(); }
+function inList<T extends () => void>(fs: T[]): any { return fs[0](); }
+function action(): void {}
+function value(): number { return 7; }
+console.log(first(value, action), first(action, value));
+console.log(second(() => 8, () => {}), second(() => {}, () => 9));
+console.log(inList([() => "ten", () => {}]), inList([action, value]));
+console.log(field({ cb: () => {} }), field({ cb: action }), field({ cb: value }));
+console.log(block(action), local(action));
+const s = "hello";
+const object = { text: s };
+const held = field({ cb: () => object });
+console.log(held.text, held === object, first(() => s + "!", action));
+function withArgument<T extends (n: number) => void>(o: { cb: T }): any {
+  const f = o.cb;
+  return f(4);
+}
+console.log(withArgument({ cb: x => 3 * x }));

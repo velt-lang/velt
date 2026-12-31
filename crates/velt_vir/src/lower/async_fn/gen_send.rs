@@ -214,7 +214,7 @@ impl FnLower<'_, '_> {
 
     /// Finish a `throw()` nothing caught: done, [`GEN_REJECTED`].
     fn reject(&mut self) {
-        self.set_tag(DONE);
+        self.end_state();
         self.terminate(Terminator::Return(cint(GEN_REJECTED, Ty::U32)));
     }
 

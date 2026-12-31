@@ -317,21 +317,23 @@ impl Rw {
             let S::Item(item) = &s.kind else { continue };
             let I::Function(f) = &item.kind else { continue };
             let sc = scan_fn(f);
+            // (By scopes, as `scan::fn_takes`.)
+            let by_scope = std::cell::OnceCell::new();
+            let takes = |n: &String| {
+                let used = || velt_syntax::scope::names_used_by(f);
+                !sc.binds.contains(n) || by_scope.get_or_init(used).contains(n.as_str())
+            };
             if !f.sig.generics.is_empty() || !f.overloads.is_empty() || sc.this {
-                pinned.extend(sc.refs.into_iter().filter(|n| !sc.binds.contains(n)));
+                pinned.extend(sc.refs.iter().filter(|n| takes(n)).cloned());
                 continue;
             }
             let encloses = sc
                 .values
                 .iter()
-                .filter(|n| !sc.binds.contains(*n) && !sc.classes.contains(*n))
+                .filter(|n| takes(n) && !sc.classes.contains(*n))
                 .any(|n| locals.contains(&class_key(n)))
                 || type_names(f).iter().any(|n| locals.contains(&type_key(n)));
-            let free = sc
-                .refs
-                .into_iter()
-                .filter(|n| !sc.binds.contains(n))
-                .collect();
+            let free = sc.refs.iter().filter(|n| takes(n)).cloned().collect();
             cands.push(Cand {
                 at,
                 name: f.sig.name.clone(),

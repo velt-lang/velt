@@ -30,7 +30,7 @@ pub(super) struct SetOf<'h, T>(&'static str, &'h HashSet<T>);
 pub(super) struct DefSet<'h>(&'static str, &'h HashSet<DefId>);
 
 /// A table by definition, as [`DefSet`].
-pub(super) struct DefTable<'h, V>(&'h HashMap<DefId, V>);
+pub(super) struct DefTable<'h, V>(&'static str, &'h HashMap<DefId, V>);
 
 /// A table of the program.
 pub(super) struct TableOf<'h, K, V>(&'static str, &'h HashMap<K, V>);
@@ -79,7 +79,7 @@ macro_rules! questions {
             })*
             $(#[inline]
             pub(super) fn $of_def(self) -> DefTable<'h, $has> {
-                DefTable(&self.0.$of_def)
+                DefTable(stringify!($of_def), &self.0.$of_def)
             })*
 
             $(#[inline]
@@ -106,6 +106,9 @@ macro_rules! questions {
                 match what {
                     $(stringify!($flag) => {
                         <()>::unsay(of).map(|()| self.0.$flag.is_empty().say())
+                    })*
+                    $(stringify!($of_def) => {
+                        <()>::unsay(of).map(|()| self.0.$of_def.is_empty().say())
                     })*
                     $(stringify!($fact) => <()>::unsay(of).map(|()| self.$fact().say()),)*
                     $(stringify!($set) => self.$set().ask(of),)*
@@ -150,6 +153,7 @@ questions! {
     def_tables {
         upcasts: Vec<DefId>,
         cpu_targets: CpuTargets,
+        closure_changes: (bool, Vec<(String, Span)>),
         fresh_closures: FreshClosure,
         fn_wrappers: FnWrapped,
         whole_copies: (DefId, bool, Vec<String>),
@@ -187,7 +191,6 @@ questions! {
         union_templates: u32 => DefId,
         fn_shapes: Span => FnShape,
         type_ops: TyId => TyId,
-        closure_changes: DefId => (bool, Vec<(String, Span)>),
         type_names: TyId => String,
         generated: (DefId, Vec<TyId>) => DefId,
         decorators: DecoratorTarget => Vec<Decorator>,
@@ -404,7 +407,13 @@ impl<'h, V> DefTable<'h, V> {
     #[inline]
     pub(super) fn get(self, d: &DefId) -> Option<&'h V> {
         record::asked("def", || d.say(), || Said::Content(*d));
-        self.0.get(d)
+        self.1.get(d)
+    }
+
+    pub(super) fn is_empty(self) -> bool {
+        let yes = self.1.is_empty();
+        record::asked(self.0, || ().say(), || yes.say());
+        yes
     }
 }
 
@@ -431,6 +440,11 @@ impl<'h, T: Eq + Hash> SetOf<'h, T> {
 }
 
 impl<'h, K: Eq + Hash, V> TableOf<'h, K, V> {
+    /// Has it `k`? Asked of a program that is compared with another, by no function.
+    pub(super) fn has(self, k: &K) -> bool {
+        self.1.contains_key(k)
+    }
+
     #[inline]
     #[track_caller]
     pub(super) fn get<Q: Eq + Hash + Say + ?Sized>(self, k: &Q) -> Option<&'h V>

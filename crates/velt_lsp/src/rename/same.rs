@@ -203,7 +203,7 @@ impl Renamed<'_> {
 }
 
 /// `text` parsed as the file at `path`, and how many errors that gives.
-pub(super) fn parsed_as(path: &std::path::Path, text: &str) -> (ast::Module, usize) {
+pub(crate) fn parsed_as(path: &std::path::Path, text: &str) -> (ast::Module, usize) {
     let mut sm = SourceMap::new();
     let file = sm.add(path, text);
     let text = sm.get(file).text();
