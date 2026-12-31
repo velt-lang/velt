@@ -219,6 +219,7 @@ mod options;
 mod overload_adapter;
 mod overload_erasure;
 mod overloads;
+mod own_names;
 mod ownership;
 mod par;
 mod param_copies;
@@ -348,9 +349,8 @@ pub use error_arguments::one_a_package as error_arguments_by_package;
 pub(crate) use whole_check::{check_on_current_thread, check_timed};
 
 mod sema_stack;
-pub(crate) use sema_stack::{
-    stack_address, FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET, SEMA_STACK_BYTES,
-};
+pub use sema_stack::SEMA_STACK_BYTES;
+pub(crate) use sema_stack::{stack_address, FALLBACK_STACK_BUDGET, SEMA_STACK_BUDGET};
 
 /// CONTRACT: check a whole program. `modules[root]` must define `main`.
 /// Returns `Some(program)` iff there are no errors; warnings may accompany either outcome.

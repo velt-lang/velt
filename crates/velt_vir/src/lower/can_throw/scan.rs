@@ -16,7 +16,7 @@ use super::promises::Walked;
 use super::stored_lists::place;
 use super::traps::{handler_by_std, is_proxy_ctor, Makes};
 use super::types::viewable;
-use super::{record_views, texts, Closures, Source, Viewed};
+use super::{record_views, texts, Source, Viewed};
 
 mod marks;
 
@@ -57,6 +57,9 @@ pub(super) fn views(p: &Program) -> Views {
         .collect()
 }
 
+/// The closure that a callee is known to be.
+pub(super) type KnownCallee<'v> = dyn Fn(&Expr) -> Option<DefId> + 'v;
+
 pub(super) struct Scan<'p, 'v> {
     pub(super) p: &'p Program,
     pub views: Option<&'v Views>,
@@ -83,7 +86,7 @@ pub(super) struct Scan<'p, 'v> {
     /// throw: what is done with one may run a trap.
     pub arrays: Option<&'v Viewed>,
     /// The closure a callee is known to hold, where that says what the call throws.
-    pub known: Option<Closures<'v>>,
+    pub known: Option<&'v KnownCallee<'v>>,
     /// The record types whose values may be views (record_views.rs); `None`: any may.
     pub records: Option<&'v Viewed>,
     pub found: Vec<Source>,
@@ -591,7 +594,7 @@ impl<'p> Scan<'p, '_> {
                     self.source(Source::Fn(*d, targs.clone()));
                 }
             }
-            Callee::Indirect(f) => match self.known.and_then(|k| k.callee(f)) {
+            Callee::Indirect(f) => match self.known.and_then(|callee| callee(f)) {
                 Some(d) if !super::solve::quiet_call(self.p, d) => self.source(Source::Known(d)),
                 _ => self.called(f.ty),
             },
