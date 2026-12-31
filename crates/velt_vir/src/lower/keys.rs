@@ -138,6 +138,8 @@ pub(super) fn put_functions(funcs: &mut [Function], new: Vec<(u32, Function)>) -
             }
             _ => others |= suffix != Some(""),
         }
+        // (`start_up::mark_baseline_changed`.)
+        f.baseline = was.baseline;
         *was = f;
     }
     if others {

@@ -9,7 +9,8 @@
 //! and whether each stream is colored.
 //!
 //! The answer lies in the build cache, one per question, the last one only, and only that of a check
-//! that took a while ([`WORTH`]) and isn't of a [`SMALL`] file alone.
+//! that took a while ([`WORTH`]) and isn't of a [`SMALL`] file alone. A second time it lies there for other
+//! checkouts of the program ([`elsewhere`]).
 //!
 //! In doubt a check runs. It keeps nothing when it ends in anything but diagnostics, and nothing
 //! where its inputs aren't all known:
@@ -22,7 +23,7 @@
 //! - a project whose manifest, lockfile or workspace file changed at or near the run's start: the
 //!   graph was resolved before the stamp was made, so one changed in between would be stamped
 //!   against the graph read from what it was before; the next run, when the file is settled, keeps
-//!   it ([`project_settled`]).
+//!   it (`driver::project_settled`).
 //!
 //! `--fix`, `--perf`, the package's lints, `--ts-compat`, `--std`, `--verbose` and
 //! `--no-generators` run as they do without this, and so does a check with a `VELT_*` variable that
@@ -38,9 +39,13 @@ use std::time::{Duration, SystemTime};
 use velt_build_cache::{Key, KeyHasher};
 use vpm::probe::{content_hash, Seen};
 
+mod elsewhere;
+
+use elsewhere::Elsewhere;
+
 use crate::backend::Backend;
 use crate::cli::CheckArgs;
-use crate::driver::{stamp, BuildOptions, CheckScope, Session};
+use crate::driver::{project_settled, stamp, BuildOptions, CheckScope, Session};
 use crate::style::{enabled, Stream};
 
 /// The kind of the build cache's entries, and what one starts with.
@@ -55,11 +60,17 @@ const WORTH: Duration = Duration::from_millis(200);
 /// which is 2% of hello world's check.
 const SMALL: u64 = 2048;
 
-/// `always`: every answer is kept, however quick or small what it is of (for tests).
+/// `always`: every answer is kept, however quick or small what it is of (for tests). `compare`: that too, and
+/// a program with a kept answer is checked all the same; another answer is an internal error.
 const KEEP_ENV: &str = "VELT_CHECK_KEEP";
 
 fn keeps_all() -> bool {
-    std::env::var(KEEP_ENV).is_ok_and(|v| v == "always")
+    std::env::var(KEEP_ENV).is_ok_and(|v| v == "always" || v == "compare")
+}
+
+/// Is a kept answer only compared with the one of a check?
+pub(super) fn compares() -> bool {
+    std::env::var(KEEP_ENV).is_ok_and(|v| v == "compare")
 }
 
 /// The `VELT_*` variables a check whose answer is kept may run with, besides those that say which velt
@@ -101,6 +112,30 @@ impl Answer {
 /// A question an answer may be kept for.
 pub(super) struct Asked {
     key: Key,
+    elsewhere: Option<Elsewhere>,
+}
+
+/// What is asked.
+struct Question<'a> {
+    args: &'a CheckArgs,
+    opts: &'a BuildOptions,
+    scope: &'a CheckScope,
+    dir: std::path::PathBuf,
+}
+
+impl Question<'_> {
+    /// Adds all but where the program lies to `h`, each text as `said` gives it.
+    fn add_to(&self, h: &mut KeyHasher, said: &dyn Fn(String) -> String) {
+        let input = vpm::relpath::absolute(&self.opts.input);
+        let options =
+            stamp::options_key_at(self.opts, Backend::Cranelift, &said(format!("{input:?}")));
+        h.part(&options.0);
+        let colored = (enabled(Stream::Stdout), enabled(Stream::Stderr));
+        let (args, dir, scope) = (self.args, &self.dir, self.scope);
+        h.part(said(format!("{args:?} {dir:?} {colored:?} {scope:?}")).as_bytes());
+        // Where std is, when nothing names it, is asked of the executable, which the options' key has.
+        h.part(format!("{:?}", velt_loader::std_root()).as_bytes());
+    }
 }
 
 /// May an answer to `args` be kept at all?
@@ -137,20 +172,31 @@ pub(super) fn asked(args: &CheckArgs, opts: &BuildOptions, scope: &CheckScope) -
     if opts.packages.is_none() && !keeps_all() && small() {
         return None;
     }
+    let question = Question {
+        args,
+        opts,
+        scope,
+        dir: std::env::current_dir().ok()?,
+    };
     let mut h = KeyHasher::new();
     h.part(HEADER.as_bytes());
-    h.part(&stamp::options_key(opts, Backend::Cranelift).0);
-    let dir = std::env::current_dir().ok()?;
-    let colored = (enabled(Stream::Stdout), enabled(Stream::Stderr));
-    h.part(format!("{args:?} {dir:?} {colored:?} {scope:?}").as_bytes());
-    // Where std is, when nothing names it, is asked of the executable, which the options' key has.
-    h.part(format!("{:?}", velt_loader::std_root()).as_bytes());
-    Some(Asked { key: h.finish() })
+    question.add_to(&mut h, &|text| text);
+    Some(Asked {
+        key: h.finish(),
+        elsewhere: Elsewhere::of(&question),
+    })
 }
 
 impl Asked {
-    /// The kept answer, when nothing it was made of changed.
+    /// The kept answer, when nothing it was made of changed: the one of this place, else one of a check
+    /// elsewhere that read the same.
     pub fn kept(&self) -> Option<Answer> {
+        let own = || self.kept_here();
+        let cache = crate::build_cache::cache()?;
+        own().or_else(|| self.elsewhere.as_ref()?.kept(cache, &self.key))
+    }
+
+    fn kept_here(&self) -> Option<Answer> {
         let entry = crate::build_cache::cache()?.get_key(KIND, &self.key)?;
         let (text, answer) = parse(&entry)?;
         // Every time in the text is of a file settled when it was read (`vpm::probe`).
@@ -180,22 +226,10 @@ impl Asked {
         };
         let text = stamp::check_text(&self.key, &sess.sm, seen, &sess.generator_inputs);
         cache.replace_key(KIND, &self.key, &render(&text, answer));
+        if let Some(elsewhere) = &self.elsewhere {
+            elsewhere.keep(cache, &text, answer);
+        }
     }
-}
-
-/// Were the project files (manifests, lockfile, workspace) all settled before the run began: each
-/// read's modification time older than `began` by the build cache's margin? One changed at or after
-/// the start may have changed between resolve() reading it and here, with the graph then built from
-/// what it was before, so the answer isn't kept; the next run, when it is settled, keeps it. (A file
-/// replaced by one with an older time, `mv`, is the limit a modification-time stamp has.)
-fn project_settled(project: &Seen, began: SystemTime) -> bool {
-    /// FAT's 2 s, the coarsest time a file system keeps (`vpm::probe::is_settled`).
-    const MARGIN: u128 = 2_000_000_000;
-    let Ok(began) = began.duration_since(SystemTime::UNIX_EPOCH) else {
-        return false;
-    };
-    let began = began.as_nanos();
-    (project.read.values()).all(|r| r.stat.is_some_and(|(_, time)| time + MARGIN < began))
 }
 
 /// Are the inputs of a check of `opts` that ended with `sess`'s diagnostics all known (module docs)?

@@ -24,6 +24,15 @@ pub(crate) fn run_noted(program: &mut Program, notes: &[FnNotes]) -> Option<Vec<
     remove(program, live)
 }
 
+/// Drop the bodies of the functions that aren't `live` ([`live_by`]), which keep their numbers until
+/// [`run`] removes them. Nothing refers to them but each other: a pass can name one again only from a
+/// record of its own (`const_fields::Specializations::forget`).
+pub(crate) fn drop_bodies(program: &mut Program, live: &[bool]) {
+    for (f, _) in (program.funcs.iter_mut().zip(live)).filter(|(_, l)| !**l) {
+        f.take_body();
+    }
+}
+
 /// Remove the functions that aren't `live`; the new numbers if there are any.
 fn remove(program: &mut Program, live: Vec<bool>) -> Option<Vec<Option<FuncId>>> {
     // What its body refers to would not be seen, and keep the old numbers.

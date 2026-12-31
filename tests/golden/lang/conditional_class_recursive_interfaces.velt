@@ -1,0 +1,5 @@
+interface Left { visit(x: Left): Left }
+interface Right { visit(x: Right): Right }
+type Accepts<T> = T extends Right ? true : false;
+const a: Accepts<Left> = true;
+console.log(a);

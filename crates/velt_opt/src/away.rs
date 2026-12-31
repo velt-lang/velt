@@ -38,7 +38,18 @@ const LARGE: u64 = 1_200_000;
 /// Whether the functions of a program of this size are put away; `VELT_PUT_AWAY=1` or `0` says it for
 /// every size, to compare the two.
 pub(crate) fn worth_it(size: u64) -> bool {
-    match std::env::var("VELT_PUT_AWAY").as_deref() {
+    large(size, "VELT_PUT_AWAY")
+}
+
+/// Whether a program of this size loses the functions nothing calls after each round
+/// (`dead_funcs::drop_bodies`); `VELT_DROP_DEAD=1` or `0` says it for every size. Unlike putting
+/// functions away it changes what the optimizer makes.
+pub(crate) fn drops(size: u64) -> bool {
+    large(size, "VELT_DROP_DEAD")
+}
+
+fn large(size: u64, var: &str) -> bool {
+    match std::env::var(var).as_deref() {
         Ok("1") => true,
         Ok("0") => false,
         _ => size >= LARGE,

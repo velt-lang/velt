@@ -315,6 +315,17 @@ fn unused_functions_keep_a_hook_while_its_extern_is_called() {
     assert_valid(&p);
 }
 
+#[test]
+fn a_hook_keeps_its_body_while_its_extern_is_called() {
+    let mut p = program(true);
+    let live = crate::dead_funcs::live_functions(&p);
+    crate::dead_funcs::drop_bodies(&mut p, &live);
+    assert!(
+        p.funcs.iter().all(|f| f.has_body()),
+        "heap_calls calls them"
+    );
+}
+
 /// The passes add to a function's lists one entry at a time (a rewritten call's casts here); an
 /// optimized program holds them without spare room, as lowering gave them.
 #[test]

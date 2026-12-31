@@ -275,7 +275,7 @@ fn arrays_maps_and_destructuring() {
         .stmts
         .iter()
         .filter_map(|s| match &s.kind {
-            hir::StmtKind::LetPat { pat, .. } => Some(pat),
+            hir::StmtKind::LetPat { pat, .. } => Some(&**pat),
             _ => None,
         })
         .collect();

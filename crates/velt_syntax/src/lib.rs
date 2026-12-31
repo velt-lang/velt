@@ -376,6 +376,14 @@ pub fn comment_ranges(src: &str) -> Vec<std::ops::Range<u32>> {
     on_parser_thread(|| parse_with_comments(FileId(0), src).2)
 }
 
+/// [`parse_file`], with the [`comment_ranges`] of `src`.
+pub fn parse_file_and_comments(
+    file: FileId,
+    src: &str,
+) -> (ast::Module, Diagnostics, Vec<std::ops::Range<u32>>) {
+    on_parser_thread(|| parse_with_comments(file, src))
+}
+
 /// Byte ranges of the tokens of `src`, in source order, lexing it as code throughout: where JSX
 /// starts is decided by the parser, so inside JSX they are approximate. For tests that cut a file
 /// where a token starts or ends (the parser's robustness sweep).
