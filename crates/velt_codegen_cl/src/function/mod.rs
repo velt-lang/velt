@@ -20,7 +20,8 @@
 //! definite assignment, so its only assignment dominates every reachable read. Blocks are
 //! translated in VIR order, which need not follow dominance; a read that comes before the
 //! assignment in that order (or a second assignment the count missed) is recorded, and the
-//! function is translated again with those locals as variables.
+//! function is translated again with those locals as variables. Where the others still are too many,
+//! those that are never alive at the same time share a variable (`shared_vars`).
 
 mod atomic;
 mod binary;
@@ -31,6 +32,9 @@ mod half;
 mod operand;
 mod place;
 mod rounding;
+mod shared_vars;
+#[cfg(test)]
+mod shared_vars_tests;
 mod simd;
 mod simd_half;
 mod simd_partial;
@@ -441,6 +445,13 @@ fn allocate_locals(
             }
         }
     }
+    // Not those debug info finds: the shadow slot goes by the variable.
+    let shared = shared_vars::plan(function, |i| {
+        let split = split.fields.get(i).is_some_and(Option::is_some) || pointer(i).is_some();
+        let register = !(in_memory[i] || single[i] || function.locals[i].ty == Ty::Unit);
+        register && !split && !keyed(i)
+    });
+    let shared = |i: usize| (shared.as_ref()).map_or(i, |with| with[i] as usize);
     let mut struct_slots = FxHashMap::default();
     let mut next = function.locals.len();
     for (i, local) in function.locals.iter().enumerate() {
@@ -489,6 +500,7 @@ fn allocate_locals(
                 }
                 Storage::Value(i as u32)
             }
+            _ if shared(i) != i => storage[shared(i)],
             ty => {
                 let var = builder.declare_var(scalar_type(ty));
                 if shadow {
