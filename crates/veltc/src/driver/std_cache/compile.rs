@@ -128,7 +128,7 @@ pub(super) fn program_of(
         f.param_attrs = assumed.attrs(&f.param_attrs);
         f.locs.clear();
         // No line info, so no variables: this program has no files or types for them.
-        f.locals.iter_mut().for_each(|l| l.debug = None);
+        f.locals.iter_mut().for_each(|l| l.set_debug(None));
         f.linkage = if j == i {
             Linkage::Export
         } else if own_copy.contains(&j) {

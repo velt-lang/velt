@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
         };
         let vt = self.cx.ty(ty);
         let c = self.counted_alloc(vt);
-        let name = self.locals[l.0 as usize].name.clone();
+        let name = self.locals[l.0 as usize].name().map(str::to_string);
         self.cell_check_new(c.clone(), name.as_deref());
         self.assign(Place::local(l), crate::vir::Rvalue::Use(c));
         // Every byte a drop may read, which for a union is more than its tag (`stmt.rs` `let_cell`
@@ -75,7 +75,7 @@ impl FnLower<'_, '_> {
         let (l, vt) = (info.vir, self.cx.ty(info.ty));
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
         let c = self.counted_alloc(vt);
-        let name = l.and_then(|l| self.locals[l.0 as usize].name.clone());
+        let name = l.and_then(|l| self.locals[l.0 as usize].name().map(str::to_string));
         self.cell_check_new(c.clone(), name.as_deref());
         let at = self.operand_place(c.clone(), Ty::Ptr);
         self.store(proj(&at, Proj::Deref(vt)), v);
