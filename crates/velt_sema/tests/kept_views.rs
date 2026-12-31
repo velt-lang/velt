@@ -1,0 +1,89 @@
+//! The look for views of objects (velt_sema `view_refusal/kept.rs`) is left out of a reload where the program says
+//! of them what it said in the kept check: each kind of fact is told by an edit that changes only it. A debug
+//! compiler looks beside it, and compares what both find.
+
+mod common;
+
+use common::kept::each_of;
+
+/// Each of `edits` of function `far`, put in and taken out again: what replaces `HERE;`, and why the whole
+/// program is asked.
+fn each(src: &str, edits: &[(&str, Option<&str>)]) {
+    each_of(src, edits, |kept| {
+        kept.views_over_the_whole_program().map(str::to_string)
+    });
+}
+
+/// The checks of locks went over the whole program: they go by what is written too.
+const LOCKS: Option<&str> = Some("the checks before it went over the whole program");
+
+const PROGRAM: &str = "type P = { a: number; b: string; c?: number }; type V = { a: number };
+type R = { a: number }; type L = { length: number; k?: number };
+class K { n = 1; m = 2; }
+function view(p: P): void { const v = p as unknown as V; v.a = 5; console.log(p.a, v.a, p.b); }
+function write(p: P): void { p.a = 6; p.c = 1; }
+function any(p: P): void { const x: any = p; console.log(x.a); }
+function list(a: any): void { const l = a as L; console.log(l.length, l); }
+function count(s: L): number { return s.length; }
+function far(p: P, r: R, k: K, a: any, xs: number[]): void { let n = 1; HERE; console.log(n, r.a, k.n); }
+function main() {
+  const p: P = { a: 1, b: \"b\" };
+  view(p); write(p); any(p); list([1]); console.log(count({ length: 2 }));
+  far(p, { a: 2 }, new K(), 1, [1]);
+}";
+
+#[test]
+fn an_edit_that_says_nothing_new_takes_the_answer() {
+    each(
+        PROGRAM,
+        &[
+            ("n = n * 2 - 1;", None),
+            ("if (n > 3) return;", None),
+            ("n += p.a;", None),
+            // Another function writes it too, and another converts one.
+            ("p.a = 7;", None),
+            ("console.log(p.a);", None),
+        ],
+    );
+}
+
+#[test]
+fn a_field_that_is_written_first_is_said() {
+    each(
+        PROGRAM,
+        &[
+            ("p.b = \"x\";", Some("the fields it writes")),
+            ("k.n = 3;", LOCKS),
+        ],
+    );
+}
+
+#[test]
+fn a_property_deleted_first_is_said() {
+    each(PROGRAM, &[("delete p.c;", Some("what it deletes"))]);
+}
+
+/// Which values a function writes, and what it does with a conversion, no table has: only the functions say it.
+const VALUES: &str = "type P = { a: string | number; b: string }; type V = { a: string | number };
+type L = { length: number; k?: number };
+function view(p: P): void { const v = p as unknown as V; v.a = 5; console.log(p.a, v.a, p.b); }
+function write(p: P): void { p.a = 6; }
+function read(a: any): number { return (a as L).length; }
+function show(l: L): void { console.log(l); }
+function far(p: P, a: any): void { let n = 1; HERE; console.log(n, p.b); }
+function main() { const p: P = { a: 1, b: \"b\" }; view(p); write(p); show({ length: 1 }); console.log(read([1])); far(p, [1, 2]); }";
+
+const SAID: Option<&str> = Some("what a function writes or converts");
+
+#[test]
+fn the_type_of_a_value_that_is_written_first_is_said() {
+    each(VALUES, &[("p.a = 8;", None), ("p.a = \"x\";", SAID)]);
+}
+
+#[test]
+fn a_conversion_that_is_kept_first_is_said() {
+    each(
+        VALUES,
+        &[("n += (a as L).length;", None), ("show(a as L);", SAID)],
+    );
+}

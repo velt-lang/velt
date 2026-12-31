@@ -322,6 +322,7 @@ impl<'m> Ctx<'m> {
     /// The kept check's answer, where it is this program's.
     pub(super) fn kept_views(&mut self) -> Option<Accepted> {
         let Asked::ByToo(rules, Some(other), _) = &self.rules else {
+            LEFT.set(Some("the checks before it went over the whole program"));
             return None;
         };
         let (rules, other) = (rules.clone(), other.clone());
