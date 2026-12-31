@@ -26,6 +26,7 @@ mod edits;
 mod fault;
 #[cfg(unix)]
 mod fault_unix;
+mod first_watch;
 mod handed;
 pub mod handover;
 mod host;
@@ -41,6 +42,7 @@ mod native;
 mod orphan;
 mod packages;
 pub(crate) mod process_statics;
+mod restart_behind;
 mod settle;
 mod supervisor;
 mod swap;
