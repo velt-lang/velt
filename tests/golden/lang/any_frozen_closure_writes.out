@@ -1,0 +1,15 @@
+= new Cannot add property n, object is not extensible
+= own Cannot assign to read only property 'a' of object '#<Object>'
+++ new Cannot add property n, object is not extensible
+++ own Cannot assign to read only property 'a' of object '#<Object>'
+-- own Cannot assign to read only property 'a' of object '#<Object>'
++= new Cannot add property n, object is not extensible
++= own Cannot assign to read only property 'a' of object '#<Object>'
+||= new Cannot add property n, object is not extensible
+||= own none
+??= new Cannot add property n, object is not extensible
+??= own none
+&&= own Cannot assign to read only property 'a' of object '#<Object>'
+two levels Cannot assign to read only property 'a' of object '#<Object>'
+async Cannot add property n, object is not extensible
+{"a":1}
