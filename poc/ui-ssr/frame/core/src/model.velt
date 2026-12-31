@@ -71,3 +71,12 @@ export function trimmed(of: Model<string>): Model<string> {
 export function numeric(of: Model<number>): Model<string> {
   return view(of, (n) => `${n}`, (s, old) => (s.trim() === "" || Number.isNaN(Number(s)) ? old : Number(s)));
 }
+
+/** As `numeric`, but an empty text is `null`. */
+export function numberOrNull(of: Model<number | null>): Model<string> {
+  return view(
+    of,
+    (n) => (n === null ? "" : `${n}`),
+    (s, old) => (s.trim() === "" ? null : Number.isNaN(Number(s)) ? old : Number(s)),
+  );
+}

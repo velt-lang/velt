@@ -43,6 +43,19 @@ class Lines extends Out {
   }
 }
 
+/** A child as JSX would make it. */
+class Call extends Part {
+  private readonly run: (out: Out) => void;
+
+  constructor(run: (out: Out) => void) {
+    super();
+    this.run = run;
+  }
+  write(out: Out): void {
+    this.run(out);
+  }
+}
+
 const depth = defineInjectable<number>("depth", () => 0);
 const Tree = component<{ name: string; below: string[] } & Define.Slot<"leaf", string> & Define.Slot<"default">>(({ props, slots, signal, computed, provide, inject }) => {
   const at = inject(depth);
@@ -74,10 +87,25 @@ const Form = component(({ signal }) => {
   };
 });
 
+const Page = component<{ name: string }>(({ props, inject }) => (out) => out.text(`page ${props.name} at ${inject(depth)}`));
+/** What a router does: the next page is begun, and shown once it is ready. */
+const Router = component(({ out, provide, signal }) => {
+  provide(depth, 7);
+  const begin = out.begins();
+  const now = signal({ page: begin(new Call((o) => Page({ name: "a" }, o))) });
+  const next = begin(new Call((o) => Page({ name: "b" }, o)));
+  if (next.ready) {
+    now.page.end();
+    now.page = next;
+  }
+  return (out) => out.child(now.page);
+});
+
 function main() {
   const out = new Lines();
   Tree({ name: "top", below: ["mid", "low"], children: "a child" }, out);
   Tree({ name: "beside", below: [] }, out);
   Form({}, out);
+  Router({}, out);
   console.log(out.lines.join("\n"));
 }

@@ -4,6 +4,8 @@
 import { effect, untrack } from "velvet/reactive";
 import { AsyncState, keyText } from "./data";
 import type { FetchContext, Keyed, Load } from "./data";
+import { Plain } from "./begun";
+import type { Begun } from "./begun";
 import type { Child, Key } from "./element";
 import type { ErrorScopeOptions } from "./errors";
 import { Offer } from "./inject";
@@ -51,6 +53,16 @@ export abstract class Out extends Whose {
   }
 
   // The same for all.
+
+  /**
+   * Asked for in a setup, as a hook is; it notes what is provided, the owner and the error scope there, and does no harm where nothing
+   * is begun. What it gives may be called at any time after, from a handler or an effect, but not inside a render. A target
+   * that stays has its own.
+   */
+  begins(): (child: Child) => Begun {
+    const { offers } = this;
+    return (child) => new Plain(child, offers);
+  }
 
   /** What is provided here, by the nearest first. */
   offers: Offer | null = null;

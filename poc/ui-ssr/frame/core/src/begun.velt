@@ -1,0 +1,53 @@
+import { Part } from "./element";
+import type { Child } from "./element";
+import type { Offer } from "./inject";
+import type { Out } from "./out";
+
+/**
+ * Something begun before it is shown, a router's next page say: a target that stays runs its setup and first render and starts its
+ * loads, unseen. What `Out.begins()` gives makes one.
+ *
+ * - It lives once. Shown is: given in a render. Given again, or moved, it is the same one; a render that no longer gives it ends it,
+ *   as with any component. After its end, or in a second place at the same time, it shows nothing, and a development build says so.
+ * - Unseen it renders for what changes. It has no place: sizes are 0, `focus()` does nothing, `autoFocus` waits until it is shown.
+ *   What needs a place belongs in onMounted, which runs once it is shown, parents first as ever.
+ * - Ended without having been shown: cleanups and onUnmounted run, loads are aborted, onMounted never runs.
+ * - One that isn't shown yet ends with the component whose setup asked for `begins()`.
+ * - An error in a setup or a load makes it ready and is thrown where it is shown, to the error scope around who began it, unless a
+ *   scope inside takes it.
+ * - While a page is taken over from a server it makes nothing until it is written, and is then taken over in its place.
+ * - Not directly inside an `<svg>`. In a target with tables it is given through a component without tags, not straight in a tag.
+ */
+export abstract class Begun extends Part {
+  /** Whether all loads that aren't late are there, of all components in it, also of those that appear while it is unseen. Followed; once true it stays so. */
+  abstract get ready(): bool;
+  abstract end(): void;
+}
+
+/** Where everything is shown once nothing is begun: it is ready, and runs when it is written, with what was provided where `begins()` was asked for. */
+export class Plain extends Begun {
+  private readonly child: Child;
+  private readonly offers: Offer | null;
+  private ended = false;
+
+  constructor(child: Child, offers: Offer | null) {
+    super();
+    this.child = child;
+    this.offers = offers;
+  }
+  get ready(): bool {
+    return true;
+  }
+  end(): void {
+    this.ended = true;
+  }
+  write(out: Out): void {
+    if (this.ended) {
+      return;
+    }
+    const { offers } = out;
+    out.offers = this.offers;
+    out.child(this.child);
+    out.offers = offers;
+  }
+}
