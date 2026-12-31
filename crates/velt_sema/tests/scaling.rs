@@ -63,6 +63,8 @@ mod record_casts;
 mod repeated_types;
 #[path = "scaling/replaced_once.rs"]
 mod replaced_once;
+#[path = "scaling/reruns.rs"]
+mod reruns;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
 #[path = "scaling/shared_closures.rs"]
