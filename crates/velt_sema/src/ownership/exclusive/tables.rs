@@ -47,6 +47,7 @@ impl Tables {
         ran: super::stores_again::Reaching,
         reach: &[DefId],
     ) -> Option<Tables> {
+        let mut laps = crate::timings::laps();
         let value_params = {
             let bodies: Vec<(DefId, &FnDef)> = (reach.iter())
                 .filter_map(|d| match &cx.defs[d.0 as usize] {
@@ -64,10 +65,16 @@ impl Tables {
             let calls = let_borrow::Checking(cx);
             ValueParams::again(&self.value_params, &bodies, &calls, is_method)?
         };
+        laps.at("ex: value params again");
         let stores = super::stores_again::again(cx, &self.stores, ran, reach)?;
+        laps.at("ex: stores again");
+        let replaced = overlap::Replaced::of(cx, &stores);
+        laps.at("ex: stores replaced");
+        let written = runs_code::borrowed_code_written(cx);
+        laps.at("ex: stores written");
         Some(Tables {
-            replaced: overlap::Replaced::of(cx, &stores),
-            written: runs_code::borrowed_code_written(cx),
+            replaced,
+            written,
             stores: Rc::new(stores),
             value_params: Rc::new(value_params),
             again: Default::default(),
