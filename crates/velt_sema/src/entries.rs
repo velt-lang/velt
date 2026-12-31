@@ -318,12 +318,9 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
                 && unit_links(cx, prebuilt::EXECUTOR)
                 && l.entries.is_some_and(|entry| entry(start).is_some())
         }
-        None => match cx.loads {
-            Some(l) => {
-                crate::body::lazy_std::entries_linked(cx)
-                    && l.entries.is_some_and(|entry| entry(start).is_some())
-            }
-            // A kept check's reload has no build to ask: what its check was told.
+        None => match cx.loads.and_then(|l| l.entries) {
+            Some(entry) => crate::body::lazy_std::entries_linked(cx) && entry(start).is_some(),
+            // A kept check's reload has no build to ask, also where it can load: what its check was told.
             None => cx.entry.exports_left,
         },
     };

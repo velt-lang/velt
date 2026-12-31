@@ -1,0 +1,40 @@
+// velt/dev (tests): `outdated` in a program that `velt dev` doesn't run, for every kind of function. What it
+// says after a swap is crates/veltc/tests/reload_outdated.
+import { describe, expect, it } from "velt/test";
+import { outdated } from "velt/dev";
+
+function plain(): void {}
+
+function wide(a: number, b?: string): string {
+  return `${a}${b ?? ""}`;
+}
+
+async function later(a: string): Promise<string> {
+  return a;
+}
+
+class Counter {
+  n = 0;
+  add(by: number): number {
+    this.n += by;
+    return this.n;
+  }
+}
+
+describe("velt/dev outdated", () => {
+  it("is false for every function without velt dev", () => {
+    const text = "a".repeat(3);
+    const kept = (more: string) => text + more;
+    const counter = new Counter();
+    const narrow: (a: number) => string = wide;
+    expect(outdated(plain)).toBe(false);
+    expect(outdated(wide, 0)).toBe(false);
+    expect(outdated(narrow)).toBe(false);
+    expect(outdated(later)).toBe(false);
+    expect(outdated(kept)).toBe(false);
+    expect(outdated((n: number) => counter.add(n))).toBe(false);
+    // Asked, not taken: they are called after.
+    expect(kept("b")).toBe("aaab");
+    expect(narrow(1)).toBe("1");
+  });
+});
