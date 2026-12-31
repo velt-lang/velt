@@ -67,8 +67,19 @@ pub struct Names {
     pub public: Vec<String>,
     /// Where a name is given that only others see: `g` of `export { f as g }`.
     pub given_outside: Vec<u32>,
-    /// The text between the tags of elements, in which no word is a name.
+    /// JSX text and fixed symbol keys, in which no word refers to a local.
     pub texts: Vec<Span>,
+}
+
+impl Names {
+    // The parser turns [Symbol.iterator] and [globalThis.Symbol.iterator]
+    // into the same fixed property. An ordinary computed key such as [K]
+    // or an index expression still has its own name lookup.
+    fn symbol_key(&mut self, id: &Ident) {
+        if id.name.starts_with("[Symbol.") {
+            self.texts.push(id.span);
+        }
+    }
 }
 
 /// The names of the modules `of`.
@@ -206,6 +217,11 @@ impl<'a> Program<'a> {
             ..Names::default()
         };
         for &(id, declared) in &uses {
+            // The parser supplies Object.keys for a for-in loop. Its
+            // zero-width Object never refers to a local of that name.
+            if id.span.lo == id.span.hi && id.name == "Object" {
+                continue;
+            }
             let what = match declared {
                 Some(d) if !is_top(d) => What::Declared(vec![(m, d.span.lo)]),
                 Some(d) => own(&d.name),
@@ -228,6 +244,7 @@ impl<'a> Program<'a> {
         }
         out.values = found.values;
         for id in found.letters {
+            out.symbol_key(id);
             if let Some(key) = velt_syntax::computed_key_name(id) {
                 // In an object literal the key has a lexical scope. In a class
                 // or an interface it names a module constant. For an enum key
@@ -246,6 +263,18 @@ impl<'a> Program<'a> {
         }
         for path in &found.types {
             let Some(last) = path.last() else { continue };
+            // The constructor in new Map() is a value. When there is no
+            // such value in scope, a type alias or interface called Map
+            // does not supply it. Keep the value lookup alone in that case.
+            if path.len() == 1
+                && found.constructors.contains(&last.span.lo)
+                && matches!(
+                    out.at.get(&(last.span.lo, Role::Own)),
+                    Some(What::Letters(_))
+                )
+            {
+                continue;
+            }
             let last = last.span;
             let role = if path.len() == 1 {
                 Role::Type
@@ -294,6 +323,7 @@ impl<'a> Program<'a> {
             }
         }
         for (object, id) in &found.members {
+            out.symbol_key(id);
             let object = object.and_then(|o| out.at.get(&(o.span.lo, Role::Own)));
             let what = match object {
                 Some(What::Namespace(from)) => exported(*from, &id.name),
@@ -356,6 +386,7 @@ struct Found<'a> {
     members: Vec<(Option<&'a Ident>, &'a Ident)>,
     values: Vec<Span>,
     types: Vec<&'a [Ident]>,
+    constructors: HashSet<u32>,
     /// A parameter or return type spelled as a type parameter of its own signature.
     signature_types: HashMap<u32, u32>,
     /// Type parameters and the types declared in functions.
@@ -695,9 +726,14 @@ impl<'a> Visit<'a> for Found<'a> {
             E::Jsx(element) => self.element(element),
             // A value by its name, and the class of `new` and `instanceof` as one, are
             // `velt_syntax::scope::uses`'s; what else these hold are expressions and types.
+            E::New { class: ty, .. } | E::InstanceOf { ty, .. } => {
+                if let ast::TypeExprKind::Named { path, .. } = &ty.kind {
+                    if let [id] = path.as_slice() {
+                        self.constructors.insert(id.span.lo);
+                    }
+                }
+            }
             E::Ident(_)
-            | E::New { .. }
-            | E::InstanceOf { .. }
             | E::Lit(_)
             | E::Template { .. }
             | E::This
