@@ -1,0 +1,3 @@
+getter_returns_method.velt:22:19: error: the value of property `value` is a function not written in the literal, and the getter `value` may return a method that uses `this`, so it is not supported yet
+getter_returns_method.velt:22:29: error: the value of property `other` is a function not written in the literal, and the getter `other` may return a method that uses `this`, so it is not supported yet
+getter_returns_method.velt:27:23: error: the value of property `value` is a function not written in the literal, and the getter `value` may return a method that uses `this`, so it is not supported yet

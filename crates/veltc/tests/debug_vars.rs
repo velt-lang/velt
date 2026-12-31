@@ -113,9 +113,9 @@ fn vars_of(p: &Program, f: &velt_vir::vir::Function) -> BTreeMap<String, (String
     f.locals
         .iter()
         .filter_map(|l| {
-            let d = l.debug.as_ref()?;
+            let d = l.debug()?;
             let ty = p.debug_ty(d.ty).name.clone();
-            Some((l.name.clone()?, (ty, d.decl.line, d.param)))
+            Some((l.name().map(str::to_string)?, (ty, d.decl.line, d.param)))
         })
         .collect()
 }
@@ -198,8 +198,8 @@ fn block_variables_end_with_their_block() {
     let end_of = |name: &str| {
         main.locals
             .iter()
-            .find(|l| l.name.as_deref() == Some(name) && l.debug.is_some())
-            .and_then(|l| l.debug.as_ref().unwrap().end)
+            .find(|l| l.name() == Some(name) && l.debug().is_some())
+            .and_then(|l| l.debug().unwrap().end)
     };
     let x = end_of("x").expect("x ends with the loop body");
     assert_eq!((x.line, x.col), (30, 4), "{x:?}");
@@ -212,7 +212,7 @@ fn block_variables_end_with_their_block() {
     assert!(area
         .locals
         .iter()
-        .filter_map(|l| l.debug.as_ref())
+        .filter_map(|l| l.debug())
         .all(|d| d.end.is_none()));
 }
 
@@ -228,7 +228,7 @@ fn a_narrowed_number_stays_described() {
     let described: Vec<Ty> = main
         .locals
         .iter()
-        .filter(|l| l.name.as_deref() == Some("n") && l.debug.is_some())
+        .filter(|l| l.name() == Some("n") && l.debug().is_some())
         .map(|l| l.ty)
         .collect();
     assert_eq!(described.len(), 1, "{described:?}");
@@ -262,7 +262,7 @@ function main() {
         let funcs = p.funcs.iter().filter(|f| std(f) == in_std);
         funcs
             .flat_map(|f| &f.locals)
-            .filter(|l| l.debug.is_some())
+            .filter(|l| l.debug().is_some())
             .count()
     };
     let plain = compile_opts(CALLED, false, true, false);
@@ -274,8 +274,8 @@ function main() {
         let mut names = f
             .locals
             .iter()
-            .filter(|l| l.debug.is_some())
-            .filter_map(|l| l.name.as_ref());
+            .filter(|l| l.debug().is_some())
+            .filter_map(|l| l.name());
         names.any(|n| n == "order")
     });
     let vars = vars_of(
@@ -296,7 +296,7 @@ fn builds_that_only_run_describe_nothing() {
     assert!(p
         .funcs
         .iter()
-        .all(|f| f.locals.iter().all(|l| l.debug.is_none())));
+        .all(|f| f.locals.iter().all(|l| l.debug().is_none())));
 }
 
 #[test]
@@ -306,7 +306,7 @@ fn release_builds_describe_nothing() {
     assert!(p
         .funcs
         .iter()
-        .all(|f| f.locals.iter().all(|l| l.debug.is_none())));
+        .all(|f| f.locals.iter().all(|l| l.debug().is_none())));
 }
 
 #[test]
@@ -327,8 +327,8 @@ fn sema_temporaries_are_hidden_and_user_names_are_not() {
         .funcs
         .iter()
         .flat_map(|f| f.locals.iter())
-        .filter(|l| l.debug.is_some())
-        .filter_map(|l| l.name.clone())
+        .filter(|l| l.debug().is_some())
+        .filter_map(|l| l.name().map(str::to_string))
         .collect();
     assert!(names.iter().any(|n| n == "__mine"), "{names:?}");
     assert!(
@@ -345,10 +345,7 @@ fn closure_captures_are_not_params() {
     let closure = p
         .funcs
         .iter()
-        .find(|f| {
-            f.symbol.contains("closure")
-                && f.locals.iter().any(|l| l.name.as_deref() == Some("base"))
-        })
+        .find(|f| f.symbol.contains("closure") && f.locals.iter().any(|l| l.name() == Some("base")))
         .expect("the closure");
     let vars = vars(&p, &closure.symbol);
     assert!(vars["x"].2, "{vars:?}");
@@ -589,10 +586,9 @@ fn catch_bodies_and_switch_cases_end_their_variables() {
     let end_of = |name: &str| {
         main.locals
             .iter()
-            .find(|l| l.name.as_deref() == Some(name) && l.debug.is_some())
+            .find(|l| l.name() == Some(name) && l.debug().is_some())
             .unwrap_or_else(|| panic!("no {name}"))
-            .debug
-            .as_ref()
+            .debug()
             .unwrap()
             .end
     };
@@ -682,10 +678,9 @@ fn a_block_left_out_of_the_code_ends_its_variables() {
         .unwrap();
     let end_of = |name: &str| {
         (pick.locals.iter())
-            .find(|l| l.name.as_deref() == Some(name) && l.debug.is_some())
+            .find(|l| l.name() == Some(name) && l.debug().is_some())
             .unwrap_or_else(|| panic!("no {name}"))
-            .debug
-            .as_ref()
+            .debug()
             .unwrap()
             .end
     };

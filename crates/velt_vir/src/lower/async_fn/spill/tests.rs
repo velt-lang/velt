@@ -16,13 +16,7 @@ use crate::vir::{
 mod many_awaits;
 
 fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
-    let decl = |ty| LocalDecl {
-        ty,
-        name: None,
-        debug: None,
-        lent: false,
-        counts_live: false,
-    };
+    let decl = |ty| LocalDecl::new(ty, None);
     Function {
         symbol: "t$poll".into(),
         params: vec![Ty::Ptr, Ty::Ptr],

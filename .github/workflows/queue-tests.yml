@@ -1,7 +1,7 @@
 # The unit and integration tests on one OS, in parallel shards from one build: called by ci.yml's
-# `queue-tests` for each OS the merge queue and the merge trains check, and by its `pr-tests` for a
-# pull request that selects many tests (`select`, crates/xtask/src/pr_shards.rs). One job builds every test
-# binary and packs them (`cargo xtask check --part nextest --pack`,
+# `queue-tests` for each OS the merge queue and the merge trains check, by its `pr-tests` for a
+# pull request that selects many tests (`select`, crates/xtask/src/pr_shards.rs), and by the
+# after-merge gate (main-gate.yml). One job builds every test binary and packs them (`cargo xtask check --part nextest --pack`,
 # crates/xtask/src/check/test_archive.rs); then each shard downloads the archive and runs every
 # n-th test (`--archive`, `VELT_TEST_SHARD=<i>/<n>`) on its own runner, without building. Until
 # 2026-12-23 each shard built for itself: 11 minutes on Linux, 20 on macOS, 25 on Windows. A
@@ -74,6 +74,18 @@ on:
           object of queue-plan's outputs.
         type: string
         default: "{}"
+      job-timeout:
+        description: >-
+          The time limit in minutes of the build, of each shard and of each unit tests' job. The
+          after-merge gate (main-gate.yml) gives them more than the trains' 60.
+        type: number
+        default: 60
+    outputs:
+      cancelled:
+        description: >-
+          `true` when a job was cancelled (its time limit, or a person) rather than failed: the
+          after-merge gate's issue says "did not finish".
+        value: ${{ jobs.tests.outputs.cancelled }}
 
 env:
   CARGO_INCREMENTAL: "0"
@@ -91,7 +103,7 @@ jobs:
   build:
     name: build
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.job-timeout }}
     permissions:
       contents: read
       actions: write
@@ -152,7 +164,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(inputs.shards) }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.job-timeout }}
     permissions:
       contents: read
       actions: write
@@ -230,7 +242,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(inputs.unit_shards != 'null' && inputs.unit_shards || '["none"]') }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.job-timeout }}
     permissions:
       contents: read
       actions: write
@@ -272,7 +284,16 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+    outputs:
+      cancelled: ${{ steps.cancelled.outputs.cancelled }}
     steps:
+      - name: was anything cancelled
+        id: cancelled
+        env:
+          RESULTS: ${{ needs.build.result }} ${{ needs.shard.result }} ${{ needs.unit.result }}
+        run: |
+          case " $RESULTS " in *" cancelled "*) c=true ;; *) c=false ;; esac
+          echo "cancelled=$c" >> "$GITHUB_OUTPUT"
       - name: the build and every shard passed
         env:
           BUILD: ${{ needs.build.result }}
