@@ -227,9 +227,7 @@ function main() {
 ";
     let mut d = Differential::start(&[("main.velt", main)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &main.replace("() => b.n", "() => a.n"))]);
-    assert!(
-        matches!(&out, Reload::Refused(why) if why.contains("std code")),
-        "{out:?} {:?}",
-        d.whole
-    );
+    let whole = d.whole.as_deref().unwrap_or_default();
+    assert!(matches!(out, Reload::Warm), "{out:?} {whole}");
+    assert!(whole.contains("cycle_adopt"), "{whole}");
 }

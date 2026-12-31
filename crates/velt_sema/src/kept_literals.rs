@@ -41,7 +41,7 @@ use crate::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Lit, Pat
 use crate::kept_orders::{place_and_order, Orders, OwnOrders};
 use crate::kept_plain::{self as plain, Captured, Changed, Given};
 use crate::kept_shape::{cut_spans, Shape};
-use crate::kept_versions::Versions;
+use crate::kept_versions::{Version, Versions};
 use crate::visit::VisitMut;
 
 /// The bodies of some functions and of the closures in them, as their check left them, before the
@@ -68,33 +68,6 @@ impl Body {
             Body::Fn(f) => f.span,
             Body::Init(e) => e.span,
         }
-    }
-}
-
-/// A version made since the kept check.
-#[derive(Clone, Default)]
-pub(crate) struct Version {
-    /// The bodies that differ from the kept check's, as checked.
-    pub bodies: Bodies,
-    /// Its diagnostics, where they aren't the kept check's.
-    pub said: Option<velt_common::Diagnostics>,
-    /// The orders its literals write their keys in, where they may be others than the kept check's.
-    orders: Option<Orders>,
-}
-
-impl Version {
-    /// The version with `bodies`, checked in `cx`, whose diagnostics are `said`.
-    pub fn of(cx: &Ctx, bodies: Bodies, said: &[velt_common::Diagnostic]) -> Version {
-        Version {
-            bodies,
-            said: Some(said.to_vec()),
-            orders: Some(Orders::of(cx)),
-        }
-    }
-
-    pub fn with_said(mut self, said: &[velt_common::Diagnostic]) -> Version {
-        self.said = Some(said.to_vec());
-        self
     }
 }
 

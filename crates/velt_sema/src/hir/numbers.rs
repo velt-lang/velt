@@ -217,7 +217,12 @@ impl Program {
     /// Gives every definition and type the number `to` says; `len`: how many places there are for each
     /// then. A place that nothing gets is what it is in `before`, which nothing in the program names: a type of
     /// it may still be known to who lowered `before`. A function's is empty ([`Def::Absent`]).
-    pub(crate) fn number(&mut self, to: &NewNumbers, len: (usize, usize), before: &Program) {
+    pub(crate) fn number(
+        &mut self,
+        to: &NewNumbers,
+        len: (usize, usize),
+        (before, kept): (&Program, &TyTable),
+    ) {
         let Program {
             types,
             defs,
@@ -306,7 +311,7 @@ impl Program {
             literal_orders,
             arrow_defaults,
         } = self;
-        types.number(to, len, &before.types);
+        types.number(to, len, kept);
         defs.present_mut().for_each(|(_, d)| d.number(to));
         let left = |i: usize| match before.defs.get(i) {
             Some(d) if !matches!(d, Def::Fn(_)) => d.clone(),
@@ -419,7 +424,7 @@ mod tests {
                 defs: vec![],
                 types: types.map(TyId).to_vec(),
             };
-            p.number(&to, (0, 5), &Program::default());
+            p.number(&to, (0, 5), (&Program::default(), &TyTable::default()));
             p.union_shapes.keys().next().cloned().expect("the union")
         };
         assert_eq!(give(&mut p, [0, 4, 2, 3, 1]), [TyId(2), TyId(4)]);
@@ -464,7 +469,7 @@ mod tests {
         let mut p = of(3);
         p.key_orders = vec![(DefId(2), marked(&was)), (DefId(2), was.clone())];
         p.literal_orders = vec![(Span::DUMMY, marked(&was)), (Span::DUMMY, was.clone())];
-        p.number(&to, (6, 0), &of(6));
+        p.number(&to, (6, 0), (&of(6), &TyTable::default()));
         assert_eq!(
             p.key_orders,
             [(DefId(4), marked(&now)), (DefId(4), was.clone())]
@@ -489,7 +494,7 @@ mod tests {
         let mut p = Program::default();
         (0..3).for_each(|_| p.defs.push(Def::Absent));
         p.key_orders = vec![(DefId(0), plan(1)), (DefId(0), plan(2))];
-        p.number(&to, (6, 0), &before);
+        p.number(&to, (6, 0), (&before, &TyTable::default()));
         assert_eq!(p.key_orders, [(DefId(0), plan(4)), (DefId(0), plan(5))]);
     }
 }

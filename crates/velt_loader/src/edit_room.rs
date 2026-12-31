@@ -1,8 +1,8 @@
 //! Room for edits in a program's own files and those of the packages it uses by path, for
 //! `velt dev` ([`LoadOptions::edit_room`], docs/internals/design/dev-warm-front-end.md "Room for edits"): blanks at the end of
-//! each body of a top-level declaration (`velt_syntax::bodies`, [`velt_common::Room`]), so that
-//! a body's new length moves nothing after it, and before each such declaration, so that a comment
-//! or a blank line above it doesn't either.
+//! each body of a top-level declaration and of each import's names (`velt_syntax::bodies`,
+//! [`velt_common::Room`]), so that a body's new length, or a name more, moves nothing after it, and
+//! before each such declaration, so that a comment or a blank line above it doesn't either.
 //!
 //! [`LoadOptions::edit_room`]: crate::LoadOptions::edit_room
 
@@ -14,8 +14,8 @@ use velt_syntax::ast::{self, ItemKind};
 
 /// The blanks each body gets: about a hundred lines more than it had when its check was kept.
 const PER_BODY: u32 = 4096;
-/// Those of a constant that is a literal, a list or a name: some hundred lines of a file may be
-/// such constants, and they grow little.
+/// Those of a constant that is a literal, a list or a name, and of an import's names: some hundred
+/// lines of a file may be such, and they grow little.
 const PER_VALUE: u32 = 256;
 /// Those before a top-level definition, for a comment above it: some eight lines more. A file has many
 /// definitions, and what stands between them grows little.
@@ -75,8 +75,8 @@ pub fn is_edited_here(path: &Path) -> bool {
     !cached && !path.components().any(|c| c.as_os_str() == "node_modules")
 }
 
-/// Where `src` has room, in order, and how many blanks each place gets: at the end of each body, before
-/// each top-level definition, and at the end of the file.
+/// Where `src` has room, in order, and how many blanks each place gets: at the end of each body and of each
+/// import's names, before each top-level definition, and at the end of the file.
 fn ends(path: &Path, src: &str) -> Vec<(u32, u32)> {
     let opts = vpm::sources::parse_options(path);
     let module = velt_syntax::parse_with(FileId(0), src, &opts).module;
@@ -92,6 +92,7 @@ fn ends(path: &Path, src: &str) -> Vec<(u32, u32)> {
             out.push((item.span.lo, PER_GAP));
             at = item.span.hi;
         }
+        out.extend(velt_syntax::bodies::import_list(src, item).map(|(_, end)| (end, PER_VALUE)));
         let bodies = velt_syntax::bodies::bodies(src, item).into_iter();
         out.extend(bodies.map(|b| (b.room_at, if b.copied { PER_VALUE } else { PER_BODY })));
     }
