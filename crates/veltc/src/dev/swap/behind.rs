@@ -423,7 +423,7 @@ fn brought(
     }
     super::step(super::Step::Swapping);
     session.retired_bytes_are(carried.retired.retired_bytes());
-    session.edited_are(vec![]);
+    session.edited_are(velt_codegen_cl::Edited::nothing());
     session.same_sources();
     session.widening(carried.params.widened(&sess.dev_params));
     session.knows(std::mem::take(&mut sess.dev_read));

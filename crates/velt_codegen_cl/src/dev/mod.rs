@@ -45,6 +45,7 @@ mod words;
 pub use alike::Whole;
 pub use facts::{reader, FunctionRead};
 pub use late::{called_as, Called, Rest};
+pub use refresh::Edited;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
@@ -124,8 +125,8 @@ pub struct DevSession {
     /// ([`Self::memory_is`]).
     replaced_from: Option<usize>,
     memory: Option<usize>,
-    /// The functions whose own text the next version changes ([`Self::edited_are`]).
-    edited: Vec<String>,
+    /// What the user edited of the next version ([`Self::edited_are`]).
+    edited: Edited,
     /// The next reload is no edit ([`Self::same_sources`]).
     same_sources: bool,
     /// How long to wait after each function a reload puts in place ([`Self::pause_between`]).
@@ -228,7 +229,7 @@ impl DevSession {
             inits: refresh::Inits::default(),
             replaced_from: None,
             memory: None,
-            edited: vec![],
+            edited: Edited::default(),
             same_sources: false,
             pause: None,
             tables: FxHashMap::default(),

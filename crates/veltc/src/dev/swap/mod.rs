@@ -461,7 +461,7 @@ fn attempt(
     };
     let refused = || refused.then(|| LASTING_CHANGED.to_string());
     let changed = changed.or_else(refused);
-    let mut edited = vec![];
+    let mut edited = velt_codegen_cl::Edited::default();
     let mut left = stale::Left::default();
     if program.is_ok() {
         let own = match snapshot.take().filter(|_| warm) {
@@ -478,7 +478,10 @@ fn attempt(
             carried.closures = closures;
         }
         if let Some(before) = &carried.own {
-            edited = super::edits::functions(before, &own, &opts.input);
+            edited = velt_codegen_cl::Edited {
+                functions: super::edits::functions(before, &own, &opts.input),
+                touched: super::edits::touched(before, &own),
+            };
         }
         if let (true, Some(before)) = (verbose, &carried.own) {
             let edit = super::edits::classify(before, &own);
