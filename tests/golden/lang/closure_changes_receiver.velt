@@ -86,6 +86,16 @@ function walk(w: Whole, b: { k: () => void }): string {
   return `${part.v} ${w.part.v} ${seen} ${xs.length} ${w.xs.length}`;
 }
 
+/** A part of the object is the argument, and the closure puts another in its place. */
+function sum(xs: number[], b: { k: () => void }): string {
+  let seen = 0;
+  for (const x of xs) {
+    seen += x;
+    b.k();
+  }
+  return `${seen} ${xs.length}`;
+}
+
 const take = (f: () => void): string => {
   f();
   return "x";
@@ -167,6 +177,17 @@ async function main() {
         w.xs = [9];
       },
     }),
+  );
+
+  const parts = new Whole();
+  console.log(
+    sum(parts.xs, {
+      k: () => {
+        parts.xs = [parts.n];
+        parts.n += 1;
+      },
+    }),
+    parts.xs.join(),
   );
 
   const held = new Held();

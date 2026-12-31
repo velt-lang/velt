@@ -42,6 +42,32 @@ class Owner {
   current: Holder<string> | null = new Holder<string>(new Part("first"), "h".repeat(3));
 }
 
+/** Keeps what it is given, for later. */
+class Bell {
+  parts: Part[] = [];
+  arms: { run: () => void }[] = [];
+  keep(arms: { run: () => void }): number {
+    this.arms.push(arms);
+    return this.parts.length;
+  }
+  put(name: string): void {
+    this.parts = [...this.parts, new Part(name)];
+    rung.push(this.parts.map((p) => p.name).join("+"));
+  }
+}
+
+const rung: string[] = [];
+const bells: { run: () => void }[] = [];
+
+/** Fired when this function has returned, and nothing but the closures holds the instance. */
+function keeps(name: string): void {
+  const bell = new Bell();
+  bell.keep({ run: () => bell.put(name) });
+  bell.keep({ run: () => take(() => bell.put(`${name}!`)) });
+  bells.push(...bell.arms);
+  bell.arms = [];
+}
+
 const take = (f: () => void): void => f();
 
 /** The owner lets go of the instance while its own method runs. */
@@ -89,4 +115,12 @@ async function main() {
   console.log(await waiting);
   const g = new Holder<Holder<string>>(new Part("outer"), h);
   console.log(g.held.match({ run: () => take(() => g.held.swap("inner")) }));
+
+  keeps("one");
+  keeps("two");
+  const others = ["three", "four"].map((n) => new Holder<string>(new Part(n), n));
+  for (const b of [...bells, ...bells]) {
+    b.run();
+  }
+  console.log(rung.join(" "), others.map((o) => o.part.name).join());
 }
