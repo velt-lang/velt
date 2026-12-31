@@ -1,0 +1,36 @@
+// `velvet/web` in a page.
+
+import { propsOf } from "velvet/core/target";
+import type { Context, Tag } from "velvet/core";
+import { Html } from "velvet/web/html";
+import { Made, Out } from "velvet/core";
+
+/** Kept as the core's own components are. */
+class MadeBoth<P> extends Made {
+  private readonly run: (context: Context<P>) => (out: Html) => void;
+  private readonly own: Tag<P>;
+
+  constructor(run: (context: Context<P>) => (out: Html) => void, own: Tag<P>) {
+    super();
+    this.run = run;
+    this.own = own;
+  }
+  get setup(): any {
+    return this.run;
+  }
+  get props(): any {
+    return this.own;
+  }
+  start(out: Out, props?: any): (out: Out) => void {
+    const here = out as Html;
+    const render = this.run({ props: props === undefined ? propsOf<P>(this.own, here) : (props as Props<P>), out: here });
+    return (out) => render(out as Html);
+  }
+}
+
+/** The core's context, and HTML's tags in its JSX: for a page and a server both. */
+export function component<P = {}>(setup: (context: Context<P>) => (out: Html) => void): (props: Tag<P>, out: Html) => void {
+  return (props: Tag<P>, out: Html) => {
+    out.component(new MadeBoth<P>(setup, props));
+  };
+}

@@ -6,7 +6,8 @@ import { component as nativeComponent, NativeOut, Window } from "velvet/native";
 import { component as phoneComponent, PhoneOut } from "velvet/phone";
 import { component as serverComponent, ServerOut } from "velvet/web/ssr";
 import type { IntrinsicElements } from "velvet/web/ssr/jsx-runtime";
-import { component as webComponent, WebOut } from "velvet/web";
+import { component as bothComponent } from "velvet/web";
+import { component as webComponent, WebOut } from "velvet/web/page";
 
 class Likes {
   readonly count: Signal<number>;
@@ -61,6 +62,11 @@ const OnServer = serverComponent<{ id: number }>(({ props, signal, request, resp
     out.html.append(`<p>${n.value} ${request.url}</p>`);
   };
 });
+/** For a page and a server: one import. */
+const InBoth = bothComponent<{ to: string }>(({ props, signal }) => {
+  const n = signal(1);
+  return (out) => out.markup(`<a>${props.to} ${n.value}</a>`);
+});
 const InPage = webComponent<{ id: number }>(({ props, onMounted, root }) => {
   onMounted(() => root.focus());
   return (out) => out.text(`${props.id}`);
@@ -77,10 +83,12 @@ const OnPhone = phoneComponent<{ id: number }>(({ props, safeArea, onBack, windo
 function server(out: ServerOut): void {
   Everywhere({ title: "s", slots: { row: (n) => `${n}` }, children: "text" }, out);
   OnServer({ id: 1 }, out);
+  InBoth({ to: "/" }, out);
 }
 function web(out: WebOut): void {
   Everywhere({ title: "p" }, out);
   InPage({ id: 1 }, out);
+  InBoth({ to: "/" }, out);
 }
 function native(out: NativeOut): void {
   Everywhere({ title: "n" }, out);
@@ -102,5 +110,6 @@ function main() {
   const out = new ServerOut(new Request("http://a/b"), new AbortController().signal);
   OnServer({ id: 3 }, out);
   console.log(tags({ href: "/" }, { model: () => "x" }, { colspan: 2 }));
+  InBoth({ to: "/" }, out);
   console.log(out.html.take(), out.response.status);
 }

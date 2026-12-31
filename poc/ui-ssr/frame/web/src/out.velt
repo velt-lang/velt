@@ -1,4 +1,5 @@
-import { Last, Made, Out } from "velvet/core";
+import { Last, Made } from "velvet/core";
+import { Html } from "velvet/web/html";
 import type { Child, ErrorScopeOptions, Hook, Key, Load, Moment } from "velvet/core";
 import { followed } from "velvet/reactive/objects";
 /** An element of the page: in a browser `HTMLElement` itself. */
@@ -8,7 +9,7 @@ export interface PageElement {
 }
 
 /** One page. */
-export class WebOut extends Out {
+export class WebOut extends Html {
   readonly root: PageElement;
 
   constructor(root: PageElement) {
@@ -18,6 +19,9 @@ export class WebOut extends Out {
 
   get follows(): (it: any) => any {
     return followed;
+  }
+  markup(s: string): void {
+    throw new Error("a page has templates");
   }
   text(s: string): void {
     throw new Error("stub: lane web");

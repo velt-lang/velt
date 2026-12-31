@@ -1,0 +1,4 @@
+// error: a component for both that wants the page's root
+import { component } from "velvet/web";
+const A = component<{ id: number }>(({ root }) => (out) => out.text(root.tagName));
+function main() {}

@@ -1,0 +1,10 @@
+// `velvet/web` on a server: what velvet/web/ssr has, with the signature written again, as that is what is compared.
+
+import type { Context, Tag } from "velvet/core";
+import { Html } from "velvet/web/html";
+import { component as onServer } from "velvet/web/ssr/both";
+
+/** The core's context, and HTML's tags in its JSX: for a page and a server both. */
+export function component<P = {}>(setup: (context: Context<P>) => (out: Html) => void): (props: Tag<P>, out: Html) => void {
+  return onServer<P>(setup);
+}

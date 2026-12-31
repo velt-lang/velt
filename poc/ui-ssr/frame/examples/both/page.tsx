@@ -1,5 +1,5 @@
 import { Define, numeric } from "velvet/core";
-import { component } from "velvet/web";
+import { component } from "velvet/web/page";
 import { List } from "./list";
 
 const Field = component<Define.Model<string>>(({ props }) => () => <input model={props.model} title={props.model.value} />);

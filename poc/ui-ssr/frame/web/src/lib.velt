@@ -1,4 +1,8 @@
-export { component } from "./component";
-export type { WebContext } from "./component";
-export { WebOut } from "./out";
-export type { PageElement } from "./out";
+// What a file for a page and a server imports. Which half it is, the program's target says (package.velt, `imports`); both have the same
+// names with the same signatures, which `velt check` compares.
+//
+// What wants more than both have imports its half by itself, and is then for that one alone: "velvet/web/page" (root), "velvet/web/ssr"
+// (request, response, gone).
+export { component } from "#half";
+export { Html } from "velvet/web/html";
+export type { Handler, Style, UiEvent } from "velvet/web/html";

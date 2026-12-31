@@ -1,0 +1,14 @@
+// `velvet/web` on a server.
+
+import { propsOf } from "velvet/core/target";
+import type { Context, Tag } from "velvet/core";
+import { Html } from "velvet/web/html";
+
+/** The core's context, and HTML's tags in its JSX: for a page and a server both. */
+export function component<P = {}>(setup: (context: Context<P>) => (out: Html) => void): (props: Tag<P>, out: Html) => void {
+  return (props: Tag<P>, out: Html) => {
+    const { offers } = out;
+    setup({ props: propsOf<P>(props, out), out })(out);
+    out.offers = offers;
+  };
+}

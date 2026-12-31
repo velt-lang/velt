@@ -1,0 +1,10 @@
+import { Out } from "velvet/core";
+
+/**
+ * Where components with HTML's tags write, whether on a server or in a page. A file for both names this one: `velvet/web`'s
+ * `component` and its JSX runtime take it. `ServerOut` and the page's are below it.
+ */
+export abstract class Html extends Out {
+  /** Markup as it is; texts go through `text`, which escapes them. (A page's script has templates instead, and doesn't come here.) */
+  abstract markup(s: string): void;
+}

@@ -2,6 +2,8 @@
 
 import type { Bound, Ref } from "velvet/core";
 
+export { Html } from "./out";
+
 /** What a handler is given: the few things of an event that a file for both may use. A page's own has all of it. */
 export interface UiEvent {
   readonly currentTarget: { value: string; checked: boolean };

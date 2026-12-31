@@ -4,5 +4,7 @@ import type { Package } from "velt/package";
 export const pkg: Package = {
   name: "velvet/web",
   version: "0.0.1",
-  dependencies: { "velvet/reactive": { path: "../reactive" }, "velvet/core": { path: "../core" }, "velvet/web/html": { path: "../html" } },
+  // `js` until there is a condition for a browser's script.
+  imports: { "#half": { js: "./src/both.velt", default: "./src/server.velt" } },
+  dependencies: { "velvet/web/ssr": { path: "../ssr" }, "velvet/reactive": { path: "../reactive" }, "velvet/core": { path: "../core" }, "velvet/web/html": { path: "../html" } },
 };
