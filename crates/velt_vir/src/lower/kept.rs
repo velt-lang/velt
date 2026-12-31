@@ -38,6 +38,8 @@ mod places;
 use places::Places;
 pub(super) use places::{files_of, InFile};
 
+#[path = "kept_askers.rs"]
+mod askers;
 #[path = "kept_changes.rs"]
 mod changes;
 use changes::changed_closures;
@@ -568,6 +570,10 @@ impl Cx<'_> {
                 self.trace_again(&next)?;
                 next = self.close_boxing();
             }
+            if next != self.boxing && self.boxing.same_but_interior(&next) {
+                self.build_askers_again(&next)?;
+                next = self.close_boxing();
+            }
             if next != self.boxing {
                 let changes = self.boxing.changes(&next);
                 return Err(format!("the edit counts other types: {changes}"));
@@ -597,6 +603,9 @@ impl Cx<'_> {
         }
         if !self.missed.is_empty() {
             return Err("a function throws that was found not to".into());
+        }
+        if let Some(name) = self.made_otherwise() {
+            return Err(format!("the edit changes how `{name}` gives its result"));
         }
         let built = self.built_log.take().unwrap_or_default();
         Ok(built.into_iter().map(|f| f.0 as usize).collect())

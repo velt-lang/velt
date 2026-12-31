@@ -1,0 +1,69 @@
+// Module constants that hold a function without captures, in a program on the executor: read
+// without the module lock, they are what Node reads. The one the program assigns, the ones it
+// compares and the one it reads too early go through their slot, as before.
+const add = (a: number, b: number): number => a + b;
+
+function twice(n: number): number {
+  return add(n, n);
+}
+const again = twice;
+const alias = again;
+
+let count = 0;
+const bump = (): number => ++count;
+
+let changing = (n: number): number => n + 1;
+let still = (n: number): number => n - 1;
+
+class Point {
+  x = 3;
+  static made = 0;
+  constructor() {
+    Point.made++;
+  }
+}
+const Made: new () => Point = Point;
+const SameMade = Made;
+
+const table: Record<string, (n: number) => number> = { again, still };
+
+const atStart = alias(add(1, 2));
+
+function mayFail(n: number): number {
+  if (n > 2) {
+    throw new RangeError(`no ${n}`);
+  }
+  return n;
+}
+const failing = mayFail;
+
+const later = async (n: number): Promise<number> => {
+  await Promise.resolve();
+  return alias(n);
+};
+const listed = function* (n: number) {
+  yield n;
+  yield add(n, 1);
+};
+
+async function main() {
+  console.log(add(1, 2), again(4), alias(5), atStart);
+  console.log(await spawn(async () => alias(add(3, 4))));
+  bump();
+  await spawn(async () => bump());
+  console.log(count);
+  changing = (n) => n + 100;
+  console.log(changing(1), await spawn(async () => changing(2)), still(9));
+  console.log(new Made().x, new SameMade().x, Made.name, Point.made, new Made() instanceof Made);
+  console.log(table["again"](6), table["still"](6), [1, 2, 3].map(twice), [3, 4].map(alias));
+  try {
+    failing(1);
+    failing(3);
+  } catch (e) {
+    console.log(String(e));
+  }
+  console.log(await later(8), [...listed(1)]);
+  const kept = add;
+  console.log(kept(5, 6), typeof add, typeof Made);
+}
+main();
