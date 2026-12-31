@@ -214,6 +214,31 @@ pub(crate) fn held_types_but(cx: &mut Ctx, but: &FxHashSet<DefId>) -> Vec<TyId> 
     out
 }
 
+/// The types that generic definitions of the program's own convert to `any`, as each site
+/// instantiating them makes them ([`held_types`]).
+pub(crate) fn held_in_generics(cx: &mut Ctx) -> Vec<TyId> {
+    // Reported later, as in `instantiated_conversions`.
+    if crate::instantiation_cycles::has_growing_cycle(cx) {
+        return vec![];
+    }
+    let units = collect(cx);
+    let callers = callers_of(&units);
+    let mut start = vec![];
+    for (d, u) in units.iter().filter(|(d, _)| !std_def(cx, *d)) {
+        let held = u.held.iter().filter(|t| cx.has_type_params(**t));
+        start.extend(held.map(|t| (*d, *t, 0, Span::DUMMY)));
+    }
+    let mut out = vec![];
+    carry(cx, &callers, start, &mut |cx, t, _, _| {
+        if !cx.ty.has_error(t) {
+            out.push(t);
+        }
+    });
+    out.sort_unstable_by_key(|t| t.0);
+    out.dedup();
+    out
+}
+
 /// Is the value of type `t` that definition `d` converts to `any` one of the program's own?
 fn own_value(cx: &Ctx, d: DefId, t: TyId) -> bool {
     !std_def(cx, d) || cx.has_type_params(t)
