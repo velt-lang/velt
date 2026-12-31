@@ -1,5 +1,4 @@
-// std/imports.velt: the standard library's conditional imports, as a package's `imports` field
-// (https://veltlang.com/docs/reference/modules/ "Conditional imports").
+// The std's conditional imports, a package's `imports` (https://veltlang.com/docs/reference/modules/).
 
 import type { Imports } from "velt/package";
 

@@ -1179,7 +1179,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 
   Set by `velt` for its compiler: `VELT_CLI` (its own path).
   Set by `velt dev` for the program (not for users): `VELT_DEV_SOCKET` (a Unix socket path, or a
-  named pipe `\\.\pipe\velt-dev-<pid>-<n>` on Windows). Set by the launcher for the toolchain:
+  named pipe `\\.\pipe\velt-dev-<pid>-<n>` on Windows), and with `--js` `VELT_DEV_SCRIPT` (the folder
+  of the page's script). Set by the launcher for the toolchain:
   `VELT_LAUNCHER`, `VELT_TOOLCHAIN_SELECTED`, `VELT_LAUNCHER_HOPS`; like the launcher's own, they
   are no part of what a kept answer, a build stamp or a test stamp goes by (veltc
   `stamp::CHOOSES_VELT`). Set by the test runner for a harness: `VELT_TEST_PLAN`,

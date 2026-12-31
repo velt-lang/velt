@@ -586,6 +586,7 @@ program are checked after the new text is there, by a `velt build --js` in a pro
 next save ends: `error` then says what it found. `velt dev` prints both.
 
 From a save to the new list: 5 to 7 ms for six modules with a debug `velt`; the check took about a second.
+From the save to the picture in Chromium, with a page that asks its server every 5 ms: 24 ms, the median of 20.
 
 ## Runtime cost
 
