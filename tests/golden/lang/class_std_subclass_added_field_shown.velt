@@ -1,0 +1,34 @@
+// An object of a class that extends one of std's is shown as what it is, with the field added to it: by
+// `console.log`, `String` and `JSON.stringify`.
+interface L { label?: string }
+
+class Late extends TypeError {}
+class Coded extends RangeError {
+  code = 4;
+}
+
+const made: Error[] = [
+  new RangeError("range"),
+  new TypeError("type"),
+  new SyntaxError("syntax"),
+  new ReferenceError("reference"),
+  new EvalError("eval"),
+  new URIError("uri"),
+  new Late("late"),
+  new Coded("coded"),
+  new Error("plain", { cause: "why" }),
+  new RangeError("caused", { cause: new TypeError("inner") }),
+];
+for (const e of made) {
+  e.stack = `${e.name}: ${e.message}\n    at here`;
+  if (e.cause instanceof Error) e.cause.stack = "TypeError: inner\n    at there";
+}
+
+for (const e of made) console.log(e);
+console.log("--");
+for (const e of made) (e as any as L).label = "seen";
+for (const e of made) {
+  console.log(e);
+  console.log(String(e), JSON.stringify(e), e.constructor.name, e instanceof RangeError);
+}
+console.log({ inside: made[0] }, [made[6]]);
