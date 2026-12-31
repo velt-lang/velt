@@ -1,6 +1,6 @@
 // error: element
-import { Html } from "velvet/server/jsx-runtime";
-import type { Child } from "velvet/server/jsx-runtime";
+import { Html } from "velvet/web/server/jsx-runtime";
+import type { Child } from "velvet/web/server/jsx-runtime";
 import { Part } from "velvet/core";
 class Node extends Part {
   write(out: any): void {}

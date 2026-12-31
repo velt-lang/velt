@@ -7,8 +7,8 @@ export const pkg: Package = {
   dependencies: {
     "velvet/reactive": { path: "../reactive" },
     "velvet/core": { path: "../core" },
-    "velvet/html": { path: "../html" },
-    "velvet/server": { path: "../server" },
+    "velvet/web/html": { path: "../html" },
+    "velvet/web/server": { path: "../server" },
     "velvet/web": { path: "../web" },
     "velvet/native": { path: "../native" },
     "velvet/phone": { path: "../phone" },

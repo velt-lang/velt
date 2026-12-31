@@ -6,8 +6,8 @@ What the lanes compile against. A function whose body says `stub: lane …` is t
 |---|---|---|
 | `reactive` | velvet/reactive | `cells.velt`: Signal, Computed, what `signal()` gives; `graph.velt`, `objects.velt`: stubs |
 | `core` | velvet/core | component, Context, slots, inject, watch, views of a model; `useData`'s steps are stubs |
-| `html` | velvet/html | types only: all elements of the HTML standard but the obsolete ones; `for_tsc.py` writes the same for the page |
-| `server` | velvet/server | ServerOut without the writing |
+| `html` | velvet/web/html | types only: all elements of the HTML standard but the obsolete ones; `for_tsc.py` writes the same for the page |
+| `server` | velvet/web/server | ServerOut without the writing |
 | `web` | velvet/web | the types in Velt, and `browser/*.d.ts`, the same for the page's TypeScript |
 | `native`, `phone` | | stand-ins for the examples: a window's context, and a phone's that adds to it |
 

@@ -2,7 +2,7 @@ import type { Package } from "velt/package";
 
 // The types of HTML's tags, attributes and events, for the server and the page. No code.
 export const pkg: Package = {
-  name: "velvet/html",
+  name: "velvet/web/html",
   version: "0.0.1",
   dependencies: { "velvet/core": { path: "../core" } },
 };

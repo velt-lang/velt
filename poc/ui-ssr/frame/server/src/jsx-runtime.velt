@@ -2,7 +2,7 @@
 
 import { Part } from "velvet/core";
 import type { Child as CoreChild, Key } from "velvet/core";
-import type { Tags } from "velvet/html";
+import type { Tags } from "velvet/web/html";
 import { ServerOut } from "./out";
 
 export { ServerOut as Out } from "./out";
@@ -19,5 +19,5 @@ export type ElementChildrenAttribute = { children: Child };
 export interface IntrinsicAttributes {
   key?: Key;
 }
-/** Another package may add tags: `declare module "velvet/server/jsx-runtime" { interface IntrinsicElements { … } }`. */
+/** Another package may add tags: `declare module "velvet/web/server/jsx-runtime" { interface IntrinsicElements { … } }`. */
 export interface IntrinsicElements extends Tags<Child> {}
