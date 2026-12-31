@@ -19,6 +19,7 @@ use velt_sema::hir::{self, DefId, TyId};
 use velt_sema::interface::Summary;
 
 use super::boxing::told::News;
+use super::can_throw::Reached;
 use super::std_defs::StdDefs;
 use super::whole::Whole;
 use super::work_defs::work_def;
@@ -411,8 +412,19 @@ impl Cx<'_> {
             // Callers elsewhere are compiled for what throws.
             self.calm = None;
             let now = self.can_throw(between);
-            let mut reached = again.to_vec();
-            reached.retain(|&d| old.is_some_and(|old| self.newly_reached(d, old, (&before, &now))));
+            let mut reached = vec![];
+            for (&d, old) in again.iter().zip(old.into_iter().cycle()) {
+                match self.reached(d, old, (&before, &now)) {
+                    Reached::Before => {}
+                    Reached::Newly => reached.push(d),
+                    Reached::Otherwise => {
+                        let name = &self.fn_def(d).name;
+                        return Err(format!(
+                            "the edit changes what can throw (`{name}` is back, and otherwise)"
+                        ));
+                    }
+                }
+            }
             let p = self.hir.program(between);
             if let Some(of) = before.other_answers(&now, p, again, &shared, &reached) {
                 return Err(format!("the edit changes what can throw ({of})"));

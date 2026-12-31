@@ -12,6 +12,17 @@ use super::{CanThrow, Made};
 /// function's, which is asked about its own steps too (`Cx::steps_throw`).
 type Says<'a> = (TyId, bool, &'a [TyId], Option<DefId>);
 
+/// Who may hold an answer about a function of a reload's program ([`Cx::reached`]).
+#[derive(PartialEq)]
+pub(in crate::lower) enum Reached {
+    /// Callers compiled in the version before.
+    Before,
+    /// Nobody, or code that was compiled for the answers it has again.
+    Newly,
+    /// Code of an earlier version, compiled for others.
+    Otherwise,
+}
+
 /// What is said of one function by its number, for its callers and itself.
 #[derive(PartialEq, Default)]
 pub(in crate::lower) struct OfOne {
@@ -22,22 +33,21 @@ pub(in crate::lower) struct OfOne {
 }
 
 impl Cx<'_> {
-    /// Does nobody hold an answer about `d` that is another `now` than `before`, as no live code reached it
-    /// in the program before, `old`, or none does in this one (`Program::unchecked`)? What std has and a
-    /// program doesn't use is there without its code, and throws nothing: a first call of it is compiled for
-    /// what it throws now. What was said of one that live code left is noted, as what was compiled for it
-    /// stays, and compared when it is reached again.
-    pub(in crate::lower) fn newly_reached(
+    /// Who holds an answer about `d`: nobody where no live code reached it in the program before, `old`, or none
+    /// does in this one (`Program::unchecked`). What std has and a program doesn't use is there without its code,
+    /// and throws nothing: a first call of it is compiled for what it throws now. What was said of one that live
+    /// code left is noted, as what was compiled for it stays, and compared when it is reached again.
+    pub(in crate::lower) fn reached(
         &mut self,
         d: DefId,
         old: &Program,
         (before, now): (&CanThrow, &CanThrow),
-    ) -> bool {
-        match (
+    ) -> Reached {
+        let same = match (
             old.unchecked.contains(&d),
             self.hir.unchecked().contains(&d),
         ) {
-            (false, false) => false,
+            (false, false) => return Reached::Before,
             (true, true) => true,
             (false, true) => {
                 self.throws_left.insert(d, before.of_one(d));
@@ -48,6 +58,10 @@ impl Cx<'_> {
                 // Without a note no answer of it may be about.
                 None => !self.instances_throw.keys().any(|(of, _)| *of == d),
             },
+        };
+        match same {
+            true => Reached::Newly,
+            false => Reached::Otherwise,
         }
     }
 }
@@ -67,7 +81,7 @@ impl CanThrow {
     /// it. A closure is known to the function that makes it alone, which is lowered again where it
     /// makes others now: the number of one says nothing, as it may be another closure's. Not of one a
     /// module constant holds (`shared`), which functions of other files call by its name. Nor is anything
-    /// asked of those `reached` (sorted, [`Cx::newly_reached`]).
+    /// asked of those `reached` (sorted, [`Reached::Newly`]).
     pub(in crate::lower) fn other_answers(
         &self,
         new: &CanThrow,

@@ -167,3 +167,33 @@ export function safe(n: number): string { try { return [n].map((x) => shout(x))[
         }
     }
 }
+
+/// `join` throws, goes, and throws nothing when it is back, as what made it throw has gone meanwhile.
+#[test]
+fn a_std_method_that_is_back_and_throws_no_more_is_a_cold_build_s() {
+    let program = |body: &str, limit: &str| {
+        format!(
+            "function shout(x: number): string {{ {limit} return `${{x}}`; }}
+function safe(n: number): string {{ try {{ return [n].map((x) => shout(x))[0]; }} catch (e) {{ return \"far\"; }} }}
+function joined(q: number[]): string {{ try {{ return {body}; }} catch (e) {{ return \"none\"; }} }}
+function main(): void {{ console.log(safe(1), joined([1, 2])); }}
+"
+        )
+    };
+    let throws = "if (x > 5) throw new RangeError(`${x}`);";
+    let mut d = Differential::start(&[("main.velt", &program("q.join()", throws))])
+        .expect("the program builds");
+    for (body, limit) in [
+        ("\"-\"", throws),
+        ("\"-\"", ""),
+        ("q.join()", ""),
+        ("\"-\"", ""),
+        ("\"-\"", throws),
+        ("q.join()", throws),
+        ("`${q.length}`", throws),
+        ("q.join()", ""),
+    ] {
+        // Compared with a cold build in `reload`.
+        d.reload(&[("main.velt", &program(body, limit))]);
+    }
+}

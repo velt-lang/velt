@@ -26,7 +26,7 @@ pub(super) struct Cx<'h> {
     pub(super) name_numbers: std::cell::OnceCell<super::boxing::Names>,
     pub(super) instances_throw: FxHashMap<(DefId, Vec<TyId>), bool>,
     /// What was said of the functions of std that no live code calls any more, in a kept lowering
-    /// (`newly_reached`).
+    /// (`Cx::reached`).
     pub(super) throws_left: FxHashMap<DefId, super::can_throw::OfOne>,
     /// The prelude's `Proxy` class type, once looked up (proxy_throws.rs).
     pub(super) prelude_proxy: Option<Option<TyId>>,
