@@ -95,8 +95,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let mut file = String::new();
         let texts: Vec<(String, String)> = (changes.into_iter())
             .map(|(name, at)| {
-                let locs = self.cx.locs.as_ref();
-                let place = locs.and_then(|m| Some(m.describe(m.loc(at)?)));
+                let at = self.cx.locs.as_ref().and_then(|m| m.loc(at));
+                let place = at.and_then(|at| self.cx.described(at));
                 let at = match place.as_deref().and_then(split_place) {
                     Some((f, at)) => {
                         file = f.to_string();
