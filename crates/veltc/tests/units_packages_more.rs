@@ -130,6 +130,24 @@ fn a_package_that_only_compares_the_class_of_a_value_stays_in_the_unit() {
     refuse_programs("statics_given", &["given"]);
 }
 
+/// A package's generic function casts parsed data to the list, or the record of lists, that the program
+/// calls it for: only the program's call says that it is one (#8169).
+#[test]
+fn a_package_s_generic_loader_gives_the_program_its_rows() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/units_packages_programs/loads");
+    for (program, prints) in [("rows", "4,5\n"), ("groups", "6\n")] {
+        let dir = test_dir::TestDir::new();
+        let dir = dir.path();
+        let app = std::fs::read_to_string(from.join(format!("{program}.velt"))).unwrap();
+        write(dir, "a", "n", &app);
+        std::fs::copy(from.join("lib.velt"), dir.join("lib/src/lib.velt")).unwrap();
+        for how in [How::Whole, ALL, How::Over] {
+            let ran = run_as(dir, how, &["run", "main.velt"]);
+            assert_eq!(ran.out, prints, "{program}: {}", ran.said);
+        }
+    }
+}
+
 /// Small programs with a package each, by what was wrong of it by units once.
 #[test]
 fn programs_that_differed_by_units_do_what_they_do_whole() {
