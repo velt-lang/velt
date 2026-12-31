@@ -282,6 +282,8 @@ that pointer) but gets `frozen` (`crates/velt_vir/src/vir.rs` invariant 9,
 `crates/velt_vir/src/lower/param_attrs.rs`): nothing changes the parameter's other bytes during
 the call. `frozen` is never set for a type whose values module state can reach, since any callee
 could write the argument through a module variable or `static` field the call site cannot see.
+(A borrowed `string` has it in every program: the caller hands over a share of a string that the
+call may replace, [semantics.md](semantics.md) "Borrows through counted objects".)
 An atomic operation never reads or writes anything else, and no byte of an `Atomic` itself is
 promoted.
 
