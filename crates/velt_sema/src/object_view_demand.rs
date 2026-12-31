@@ -579,6 +579,15 @@ impl Ctx<'_> {
 }
 
 impl Views {
+    /// Does the program convert what a dynamic value holds to an object type anywhere?
+    pub(crate) fn casts_any(&self) -> bool {
+        self.generic
+            || !(self.targets.is_empty()
+                && self.given.is_empty()
+                && self.members.is_empty()
+                && self.elements.is_empty())
+    }
+
     /// Does the program convert what a dynamic value holds to object types ([`Self::unboxed`]), in a
     /// trap too?
     pub(crate) fn unboxes(&self) -> bool {
