@@ -108,19 +108,18 @@ fn a_write_of_the_shared_part_stops() {
 #[test]
 fn entries_written_as_they_were_are_not_kept_again() {
     let mut t: DefTable<String> = vec!["a".to_string(), "b".into(), "c".into()].into();
-    assert!(t.share_changed(&|| false, |now, was| now == was));
+    t.share_changed(|now, was| now == was);
     assert_eq!(t.last_shared(), 3, "nothing was shared before");
     let mut after = t.clone();
     after.iter_mut().for_each(|_| ());
     after[1].push('1');
     after.push("d".into());
     let whole: Vec<String> = after.iter().cloned().collect();
-    let asked = std::cell::Cell::new(0);
-    let waits = || asked.replace(asked.get() + 1) == 2;
-    assert!(!after.share_changed(&waits, |now, was| now == was));
-    assert_eq!(asked.get(), 3, "asked at each, and stops at once");
+    let two = velt_common::give_up::Token::after(2);
+    let stopped = velt_common::give_up::until(&two, || after.share_changed(|now, was| now == was));
+    assert_eq!(stopped, None, "it may stop at each");
     assert!(after.iter().eq(whole.iter()) && after.wrote().1 == 4);
-    assert!(after.share_changed(&|| false, |now, was| now == was));
+    after.share_changed(|now, was| now == was);
     assert_eq!(after.last_shared(), 2, "the changed one and the new one");
     assert!(std::ptr::eq(&after[0], &t[0]) && std::ptr::eq(&after[2], &t[2]));
     let mut copy = after.clone();
