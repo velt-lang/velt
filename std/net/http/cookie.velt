@@ -2,6 +2,7 @@
 // `setCookie` and `deleteCookie` add `Set-Cookie` headers to a response's, `getSetCookies` reads
 // them back. Deno's std `http/cookie` shapes, on plain `Headers`, so clients use them too.
 
+import { RECORD_PUT } from "velt/lang/hooks/keys";
 import { Headers } from "velt/net/http/fetch/headers";
 import {
   allOf,
@@ -71,9 +72,9 @@ export function getCookies(headers: Headers): Record<string, string> {
       const ve = trimSpace(h, vs, end);
       if (ne > ns && allOf(h, ns, ne, TOKEN) && isValueAt(h, vs, ve)) {
         const name = h.slice(ns, ne);
-        // An own key: `in` would also see `Object.prototype`'s (`constructor`, `toString`).
+        // Whatever its name (`__proto__`). An own key: `in` would also see `Object.prototype`'s (`constructor`, `toString`).
         if (!Object.hasOwn(out, name)) {
-          out[name] = h.slice(vs, ve);
+          out[RECORD_PUT](name, h.slice(vs, ve));
         }
       }
     }

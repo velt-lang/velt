@@ -218,6 +218,10 @@ pub enum Intrinsic {
     /// std only (std/prelude/map.velt): `nullAs<T>() -> T`, `null` as a nullable `T` (`HoldsNull`).
     /// Any other `T` stops the program (internal error): std reaches it only behind `HoldsNull`.
     NullAs,
+    /// std only (std/lang/hooks/record_proto.velt): `isObject<T>(value: borrow T) -> bool`: is `typeof value`
+    /// `"object"` or `"function"`, and `value` not `null`? A constant where `T` tells; it makes nothing an
+    /// `any`, as `typeof` of a `T` does (truthy/holds_object.rs).
+    IsObject,
     /// Compiler-internal (no source syntax): `(x: borrow T) -> bool`, JS truthiness of a value
     /// whose type is a type parameter (`!x`, `if (x)` on a `T`), the test chosen by lowering per
     /// instantiation as for a value of that type (truthiness.rs in sema): `false`, `null`, `0`,

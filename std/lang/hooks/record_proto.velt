@@ -1,6 +1,6 @@
 // velt/lang/hooks (internal): the one key a write doesn't add to a record (std/prelude/record.velt).
 
-import { recordShapeKeyStr } from "velt/lang/intrinsics";
+import { isObject, recordShapeKeyStr } from "velt/lang/intrinsics";
 import { RECORD_IS_NULL_PROTO } from "velt/lang/hooks/keys";
 
 /**
@@ -8,6 +8,5 @@ import { RECORD_IS_NULL_PROTO } from "velt/lang/hooks/keys";
  * number, a string or a boolean? An object would be the record's prototype: that is a key here.
  */
 export function setsProto<K, V>(r: Record<K, V>, key: K, value: V): bool {
-  const refused = value === null || (typeof value !== "object" && typeof value !== "function");
-  return refused && recordShapeKeyStr(key) == "__proto__" && !r[RECORD_IS_NULL_PROTO]();
+  return !isObject(value) && recordShapeKeyStr(key) == "__proto__" && !r[RECORD_IS_NULL_PROTO]();
 }
