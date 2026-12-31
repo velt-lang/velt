@@ -434,7 +434,7 @@ impl FnCx<'_, '_> {
             return;
         };
         let probe = self.mk(hir::ExprKind::Lit(hir::Lit::Unit), ty, span);
-        if self.try_coerce(probe, declared).is_err() {
+        if !self.would_convert(probe, declared) {
             let probe = self.mk(hir::ExprKind::Lit(hir::Lit::Unit), ty, span);
             self.not_assignable(shown, &probe, COMMON_WHAT);
         }
