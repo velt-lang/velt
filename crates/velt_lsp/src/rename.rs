@@ -33,13 +33,12 @@ mod type_parameters;
 pub use checked::is_right;
 pub(crate) use same::parsed_as;
 
+/// The texts of a rename, and where what it renames is declared, or why there is none.
+type Rename = Result<(Vec<(Span, String)>, Span), String>;
+
 /// The texts that rename the definition at `offset` to `new_name`, and where that is declared, or why it
 /// cannot be renamed.
-pub fn rename(
-    analysis: &Analysis,
-    offset: u32,
-    new_name: &str,
-) -> Result<(Vec<(Span, String)>, Span), String> {
+pub fn rename(analysis: &Analysis, offset: u32, new_name: &str) -> Rename {
     let named = named_at(analysis, offset);
     if let Some(key) = index_key(analysis, offset).filter(|_| named.is_none()) {
         return match is_name(new_name) {

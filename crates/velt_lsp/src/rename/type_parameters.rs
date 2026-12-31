@@ -22,13 +22,9 @@ struct TypeParameter<'a> {
     within: Span,
 }
 
-/// The texts that rename the type parameter at `offset` to `new`, or why it can't be renamed; `None`
-/// where none is.
-pub(super) fn rename(
-    analysis: &Analysis,
-    offset: u32,
-    new: &str,
-) -> Option<Result<Vec<(Span, String)>, String>> {
+/// The texts that rename the type parameter at `offset` to `new`, and where it is declared, or why it
+/// can't be renamed; `None` where none is.
+pub(super) fn rename(analysis: &Analysis, offset: u32, new: &str) -> Option<super::Rename> {
     let module = &analysis.module().ast;
     let mut found = TypeParameters::default();
     visit::walk_module(module, &mut Whole(&mut found));
@@ -52,7 +48,10 @@ pub(super) fn rename(
                 param.name
             ))
         }
-        None => Ok(at.into_iter().map(|s| (s, new.to_string())).collect()),
+        None => {
+            let edits = at.into_iter().map(|s| (s, new.to_string()));
+            Ok((edits.collect(), param.declared[0]))
+        }
     })
 }
 
