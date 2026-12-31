@@ -410,9 +410,9 @@ impl CanThrow {
         out
     }
 
-    /// Is `d` a closure the program makes?
+    /// Is `d` a closure the program makes, a value or only called by its name?
     pub(super) fn knows_closure(&self, d: DefId) -> bool {
-        self.closures.contains_key(&d)
+        self.closures.contains_key(&d) || self.by_name.contains(&d)
     }
 }
 
