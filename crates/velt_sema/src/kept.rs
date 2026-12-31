@@ -711,7 +711,7 @@ impl KeptCheck {
                                     Some(next),
                                     None,
                                     None,
-                                    (None, None),
+                                    (None, None, None),
                                 ));
                             }
                         }
@@ -734,13 +734,21 @@ impl KeptCheck {
                 next,
                 why,
                 crate::kept_rules::left(),
-                (crate::kept_calls::left(), crate::kept_block::left()),
+                (
+                    crate::kept_calls::left(),
+                    crate::kept_block::left(),
+                    crate::ownership::libraries_left(),
+                ),
             ))
         })?;
         let mut versions = self.versions.borrow_mut();
         versions.next = next;
         (versions.more_than_literals, versions.over_all) = (why, over_all);
-        (versions.calls_over_all, versions.block_over_all) = left;
+        (
+            versions.calls_over_all,
+            versions.block_over_all,
+            versions.libraries_walked,
+        ) = left;
         drop(versions);
         match &mut out {
             Reloaded::Program(program, _) => self.c.give(program),

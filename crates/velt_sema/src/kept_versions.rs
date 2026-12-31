@@ -62,6 +62,8 @@ pub(crate) struct Versions {
     pub calls_over_all: Option<&'static str>,
     /// The same of those that look at one body at a time (`crate::kept_block`).
     pub block_over_all: Option<&'static str>,
+    /// Why the graph of the libraries' functions was made again (`ownership::Libraries`).
+    pub libraries_walked: Option<&'static str>,
 }
 
 impl Default for Versions {
@@ -75,6 +77,7 @@ impl Default for Versions {
             over_all: None,
             calls_over_all: None,
             block_over_all: None,
+            libraries_walked: None,
         }
     }
 }
@@ -99,6 +102,12 @@ impl crate::KeptCheck {
     /// `None`: they were left out.
     pub fn calls_over_the_whole_program(&self) -> Option<&'static str> {
         self.versions.borrow().calls_over_all
+    }
+
+    /// Why the libraries' functions were walked again for the async closures in that reload; `None`: it went on
+    /// from the graph kept of them.
+    pub fn libraries_walked_again(&self) -> Option<&'static str> {
+        self.versions.borrow().libraries_walked
     }
 
     /// Why the passes that look at one body at a time went over the whole program in that reload; `None`: they

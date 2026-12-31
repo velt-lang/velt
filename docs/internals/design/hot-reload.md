@@ -566,6 +566,8 @@ slot. `velt build` and `velt run` never use them.
 
 - The cycle collector's list of types (`Cx::cycle_table`) is the one `main` gave at the start: a type
   that a save adds isn't on it, and a cycle through a value of it is freed only after a restart.
+- A cycle through a closure that a save takes out is not collected in the running program, as the new code no
+  longer looks into that closure's environment. Such a closure counts as old code in use, so the program restarts.
 - Code that is already running keeps running old code: a future in flight (by design), `main`'s
   remaining body, an endless loop inside one async function. The functions they call do swap.
 - Editing an async function that `main` awaits directly, outside a loop, restarts (`main changed`):
