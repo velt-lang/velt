@@ -19,7 +19,7 @@ class Inputs {
 async function page1(how: string, shape: string, inp: Inputs): Promise<string> {
   if (how == "lowered" || how == "lowered-text") {
     if (shape == "list") {
-      return await listAsLowered(inp.books);
+      return await listAsLowered(inp.books, how == "lowered-text");
     }
     const b = new StringBuilder(4096);
     if (how == "lowered") {

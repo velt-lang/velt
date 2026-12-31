@@ -33,6 +33,7 @@ mod provider;
 mod sole_child;
 mod text_run;
 mod whole_spread;
+mod write;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -41,6 +42,7 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H};
 use open_spread::Open;
 pub(crate) use provider::{Provider, Runtimes};
+pub(crate) use write::holds_jsx;
 
 impl FnCx<'_, '_> {
     /// A JSX element or fragment expression.

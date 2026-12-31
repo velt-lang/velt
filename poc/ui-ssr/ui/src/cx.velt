@@ -54,7 +54,7 @@ export class Hole {
 }
 
 export class Cx {
-  readonly out: StringBuilder = new StringBuilder(4096);
+  out: StringBuilder = new StringBuilder(16384);
   scope: Scope | null = null;
   /** The page's own defaults, made on first use. */
   private made: Scope | null = null;
@@ -62,8 +62,8 @@ export class Cx {
   /** Whether late data may follow the page. */
   stream = true;
   holes: Hole[] = [];
-  /** Finished output before each waiting hole. */
-  parts: string[] = [];
+  /** What was written before each waiting hole. */
+  parts: StringBuilder[] = [];
   nextHole = 0;
   /** `"key":json` of each value that has come and isn't sent yet. */
   data: string[] = [];
@@ -87,6 +87,15 @@ export class Cx {
   /** Gives `value` to the components below the one that calls it. */
   provide<T>(make: () => T, value: T): void {
     this.scope = new Scope(make, value, this.scope);
+  }
+
+  /** Drops what was written after the first `length` characters, and what waits in it. */
+  cutBack(length: i64): void {
+    const kept = (this.parts.length > 0 ? this.parts[0] : this.out).take().slice(0, length);
+    this.out = new StringBuilder(16384);
+    this.out.append(kept);
+    this.parts = [];
+    this.holes = [];
   }
 
   /** Starts loading; the browser gets the value with the page and doesn't ask again. */

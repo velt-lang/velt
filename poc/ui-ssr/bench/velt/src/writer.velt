@@ -3,7 +3,6 @@
 // By hand here, to know what it would give (DESIGN.md "What Velt could add").
 import { component, type Element } from "ui";
 import { StringBuilder, escapeHtml } from "velt/text";
-import { Html } from "ui/element";
 import { scoreColor, type TableRow } from "./data";
 
 function text(out: StringBuilder, s: string): void {
@@ -30,7 +29,6 @@ function Row({ row }: { row: TableRow }): Element {
     out.append("</span></td><td>");
     text(out, row.active ? "yes" : "no");
     out.append("</td></tr>");
-    return new Html("");
   });
 }
 
@@ -41,7 +39,6 @@ export function Table({ rows }: { rows: TableRow[] }): Element {
       row.write(cx);
     }
     cx.out.append("</tbody></table>");
-    return new Html("");
   });
 }
 
@@ -59,6 +56,5 @@ export function Level({ depth, branching }: { depth: number; branching: number }
       }
     }
     out.append("</div>");
-    return new Html("");
   });
 }

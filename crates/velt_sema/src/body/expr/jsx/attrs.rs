@@ -20,6 +20,8 @@ pub(super) struct Attr {
     pub value: hir::Expr,
     /// The value when it is known at compile time (the precompile lowering writes it out).
     pub fixed: Option<Fixed>,
+    /// The value before it was converted, when it is a `string` (`write.rs` writes it as text).
+    pub text: Option<hir::Expr>,
     /// Written as `name=…` (not taken from a spread source).
     explicit: bool,
     /// The value's own type (for messages).
@@ -35,6 +37,7 @@ impl Attr {
             name,
             value,
             fixed: None,
+            text: None,
             explicit: true,
             written,
         }
@@ -86,6 +89,7 @@ impl FnCx<'_, '_> {
                             name,
                             value,
                             fixed: None,
+                            text: None,
                             explicit: false,
                             written,
                         };
@@ -102,11 +106,14 @@ impl FnCx<'_, '_> {
                     let exp = fty.unwrap_or(p.attr_value);
                     let (h, fixed) = self.attr_value(p, value, Some(exp), *span);
                     let written = h.ty;
+                    let writes = p.writer.is_some() && written == self.cx.ty.str_;
+                    let text = writes.then(|| h.clone());
                     let value = self.attr_converted(p, h, fty, &n, tag);
                     let attr = Attr {
                         name: n,
                         value,
                         fixed,
+                        text,
                         explicit: true,
                         written,
                     };

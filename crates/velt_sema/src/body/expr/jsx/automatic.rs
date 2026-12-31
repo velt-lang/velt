@@ -206,6 +206,7 @@ pub(super) fn load(cx: &mut Ctx, m: usize, t: usize, source: String, at: Span) -
         FactoryFn::Def(d) | FactoryFn::Value(d) => d,
     };
     Some(Provider {
+        writer: None,
         source,
         jsx: def,
         fragment: def,

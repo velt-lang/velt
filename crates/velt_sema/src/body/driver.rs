@@ -586,6 +586,12 @@ fn check_fn<'m>(cx: &mut Ctx<'m>, def: DefId, src: FnSource<'m>) -> hir::FnDef {
     };
     let mut frame = Frame::new(f.kind, frame_ret);
     frame.is_async = f.is_async || f.is_async_gen;
+    if let FnSource::Decl(d) = src {
+        let out = d.sig.params.last().map(|p| &p.name.name);
+        frame.jsx_out = out
+            .filter(|n| *n == crate::collect::jsx_written::OUT_PARAM)
+            .cloned();
+    }
     frame.top_level = f.is_async
         && f.module == cx.root
         && (f.name == "main" || f.name == velt_syntax::SCRIPT_MAIN)

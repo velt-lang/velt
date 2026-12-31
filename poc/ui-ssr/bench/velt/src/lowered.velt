@@ -95,7 +95,42 @@ function row({ book }: { book: Book }, cx: Cx): void {
   });
 }
 
-function shelf({ books }: { books: Book[] }, cx: Cx): void {
+// The same two with `cx` as a second parameter of the component: no closure around the body.
+function linkCx(props: { to: string; children: string }, cx: Cx): void {
+    const here = cx.use(router);
+    cx.out.append("<a href=\"");
+    text(cx.out, props.to);
+    drop((e) => {
+      e.preventDefault();
+      here.go(props.to);
+    });
+    cx.out.append("\">");
+    text(cx.out, props.children);
+    cx.out.append("</a>");
+}
+
+function rowCx({ book }: { book: Book }, cx: Cx): void {
+    const server = cx.use(api);
+    const visit = cx.use(likes);
+    const count = signal(book.likes);
+    const like = async () => {
+      count.value = await server.like(book.id);
+      visit.add();
+    };
+    cx.out.append("<li class=\"book\">");
+    linkCx({ to: `/books/${book.id}`, children: book.title }, cx);
+    cx.out.append("<span class=\"author\">");
+    text(cx.out, book.author);
+    cx.out.append(", ");
+    cx.out.appendNumber(book.year);
+    cx.out.append("</span>");
+    drop(like);
+    cx.out.append("<button class=\"like\">♥ ");
+    cx.out.appendNumber(count.value);
+    cx.out.append("</button></li>");
+}
+
+function shelf({ books }: { books: Book[] }, cx: Cx, second: boolean): void {
   const filter = signal("");
   const shown = computed(() => {
     const q = filter.value.toLowerCase();
@@ -109,14 +144,14 @@ function shelf({ books }: { books: Book[] }, cx: Cx): void {
   cx.out.append(" of ");
   cx.out.appendNumber(books.length);
   cx.out.append("</span></p><ul class=\"books\">");
-  const each = (b: Book) => row({ book: b }, cx);
+  const each = (b: Book) => (second ? rowCx({ book: b }, cx) : row({ book: b }, cx));
   for (const b of shown.value) {
     each(b);
   }
   cx.out.append("</ul>");
 }
 
-export async function listLowered(books: Book[], server: Api): Promise<string> {
+export async function listLowered(books: Book[], server: Api, second: boolean): Promise<string> {
   const cx = new Cx();
   cx.provide(api, server);
   call(cx, (cx) => {
@@ -128,7 +163,7 @@ export async function listLowered(books: Book[], server: Api): Promise<string> {
     cx.out.append("</span></header><main><section><h1>Books</h1>");
   });
   const list = await cx.load("books", () => server.books()).promise;
-  shelf({ books: list }, cx);
+  shelf({ books: list }, cx, second);
   cx.out.append("</section></main><script>__ui={data:{}}</script><script>Object.assign(__ui.data,{\"books\":");
   cx.out.append(JSON.stringify(list).replaceAll("<", "\\u003c"));
   cx.out.append("});</script>");

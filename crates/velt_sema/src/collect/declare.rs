@@ -222,6 +222,7 @@ pub(super) fn declare_item<'m>(
         items.push(id);
     }
     bind(cx, m, item, name, it);
+    super::jsx_written::declare(cx, m, item, items);
 }
 
 /// The declared name of a function / type / alias item.

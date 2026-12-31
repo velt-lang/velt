@@ -1,62 +1,83 @@
-// The parts of a page that change shape: lists, conditions, data on its way.
+// The parts of a page that change shape: lists, conditions, data on its way. They write: their
+// last parameter is the output (`jsx-runtime`'s `Out`), and so is that of the functions they are given.
 
+import { StringBuilder } from "velt/text";
 import { Computed, Signal } from "./signal";
-import { Call, Element, Html, List } from "./element";
-import { elementOf } from "./jsx-runtime";
+import { Call } from "./element";
+import { jsxWriteChild } from "./jsx-runtime";
 import type { Child } from "./jsx-runtime";
 import { Hole } from "./cx";
 import type { Cx, Loaded } from "./cx";
 
 /** One element per item; the browser keeps an item's element as long as `by` gives the same key. */
-export function For<T>(props: {
-  each: Computed<T[]> | Signal<T[]> | T[];
-  by: (item: T) => number | string;
-  children: (item: T) => Element;
-}): Element {
+export function For<T>(
+  props: {
+    each: Computed<T[]> | Signal<T[]> | T[];
+    by: (item: T) => number | string;
+    children: (item: T, cx: Cx) => void;
+  },
+  cx: Cx,
+): void {
   const each = props.each;
-  return new List((Array.isArray(each) ? each : each.value).map(props.children));
+  for (const item of Array.isArray(each) ? each : each.value) {
+    props.children(item, cx);
+  }
 }
 
 /** `children()` while `when` holds, else `else()`. */
-export function Show(props: {
-  when: Computed<boolean> | Signal<boolean>;
-  children: () => Element;
-  else?: () => Element;
-}): Element {
+export function Show(
+  props: {
+    when: Computed<boolean> | Signal<boolean>;
+    children: (cx: Cx) => void;
+    else?: (cx: Cx) => void;
+  },
+  cx: Cx,
+): void {
   if (props.when.value) {
-    return props.children();
+    props.children(cx);
+  } else if (props.else != null) {
+    props.else(cx);
   }
-  return props.else != null ? props.else() : new Html("");
 }
 
 /** `children(value)`, made anew when the value changes. */
-export function Match<T>(props: {
-  on: Computed<T> | Signal<T>;
-  children: (value: T) => Element;
-}): Element {
-  return props.children(props.on.value);
+export function Match<T>(
+  props: { on: Computed<T> | Signal<T>; children: (value: T, cx: Cx) => void },
+  cx: Cx,
+): void {
+  props.children(props.on.value, cx);
 }
 
 /** What a page says of a load that failed; the browser's half has the same. */
 const FAILED = "This part could not be loaded.";
 
-/** The content for loaded data. With `pending` the page is sent at once and the content follows; without it the page waits. */
-export function Await<T>(props: {
-  of: Loaded<T>;
-  pending?: Child;
-  error?: (message: string) => Element;
-  children: (value: T) => Element;
-}): Element {
-  return new Call((cx) => wait(props.of, props.pending, props.error, props.children, cx));
+// What went wrong is for the server's log; the page only says that something did.
+function fail(
+  cx: Cx,
+  key: string,
+  why: string,
+  error: ((message: string, cx: Cx) => void) | undefined,
+): void {
+  console.error(`the content of "${key}" failed: ${why}`);
+  cx.failed.push(key);
+  if (error != null) {
+    error(FAILED, cx);
+  } else {
+    cx.out.append(`<p class="error">${FAILED}</p>`);
+  }
 }
 
-function wait<T>(
-  of: Loaded<T>,
-  pending: Child,
-  error: ((message: string) => Element) | undefined,
-  children: (value: T) => Element,
+/** The content for loaded data. With `pending` the page is sent at once and the content follows; without it the page waits. */
+export function Await<T>(
+  props: {
+    of: Loaded<T>;
+    pending?: Child;
+    error?: (message: string, cx: Cx) => void;
+    children: (value: T, cx: Cx) => void;
+  },
   cx: Cx,
-): Element {
+): void {
+  const { of, pending, error, children } = props;
   const id = cx.nextHole++;
   const late = pending != null && cx.stream;
   cx.holes.push(
@@ -69,20 +90,29 @@ function wait<T>(
         try {
           value = await of.promise;
         } catch (e) {
-          // What went wrong is for the server's log; the page only says that something did.
-          console.error(`load "${of.key}" failed: ${e}`);
-          cx.failed.push(of.key);
-          return error != null ? error(FAILED) : new Html(`<p class="error">${FAILED}</p>`);
+          return new Call((cx) => fail(cx, of.key, `${e}`, error));
         }
-        cx.data.push(`${JSON.stringify(of.key)}:${JSON.stringify(value)}`);
-        return children(value);
+        return new Call((cx) => {
+          const before = cx.out.length;
+          try {
+            children(value, cx);
+            cx.data.push(`${JSON.stringify(of.key)}:${JSON.stringify(value)}`);
+          } catch (e) {
+            // Half of the content is written: none of it is sent.
+            cx.cutBack(before);
+            fail(cx, of.key, `${e}`, error);
+          }
+        });
       },
       cx.scope,
     ),
   );
   if (late) {
-    return new List([new Html(`<!--${id}-->`), elementOf(pending), new Html(`<!--/${id}-->`)]);
+    cx.out.append(`<!--${id}-->`);
+    jsxWriteChild(cx, pending);
+    cx.out.append(`<!--/${id}-->`);
+    return;
   }
-  cx.parts.push(cx.out.take());
-  return new Html("");
+  cx.parts.push(cx.out);
+  cx.out = new StringBuilder(1024);
 }

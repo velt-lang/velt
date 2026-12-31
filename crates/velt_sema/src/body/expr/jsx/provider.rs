@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::write::Writer;
 use crate::body::FnCx;
 use crate::collect::export_of;
 use crate::ctx::{Ctx, Item};
@@ -50,6 +51,8 @@ pub(crate) struct Provider {
     pub component: DefId,
     pub async_component: Option<DefId>,
     pub precompile: Option<Precompile>,
+    /// The exports that write to an output (`write.rs`); only with the precompile exports.
+    pub writer: Option<Writer>,
     /// `jsxTextSeparator` (precompile only): markup written between adjacent text parts.
     pub text_separator: Option<String>,
     /// `jsxSoleEmpty` (precompile only): what a `null` or boolean sole child of an element
@@ -289,6 +292,7 @@ fn load(cx: &mut Ctx, m: usize, at: Span) -> Option<Provider> {
     }
     let children_field = children_field(cx, t, &source, at)?;
     let precompile = element.and_then(|e| precompile(cx, t, at, e));
+    let writer = precompile.and_then(|_| super::write::writer(cx, t));
     let (text_separator, sole_empty) = match precompile {
         Some(_) => (
             string_const(cx, t, &source, at, "jsxTextSeparator", "<!--t-->", FOLDED)?,
@@ -311,6 +315,7 @@ fn load(cx: &mut Ctx, m: usize, at: Span) -> Option<Provider> {
         component_attrs,
         async_component: function(cx, t, "jsxAsyncComponent"),
         precompile,
+        writer: writer.filter(|_| text_separator.is_none() && sole_empty.is_none()),
         text_separator,
         sole_empty,
         void_elements,

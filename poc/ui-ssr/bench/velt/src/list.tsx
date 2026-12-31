@@ -34,8 +34,8 @@ export async function listPage(books: Book[]): Promise<string> {
   return await pageText(<App />, cx);
 }
 
-export async function listAsLowered(books: Book[]): Promise<string> {
-  return await listLowered(books, new Given(books));
+export async function listAsLowered(books: Book[], second: boolean): Promise<string> {
+  return await listLowered(books, new Given(books), second);
 }
 
 /** The same page by hand. */

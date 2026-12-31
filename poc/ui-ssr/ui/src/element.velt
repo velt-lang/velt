@@ -61,21 +61,21 @@ export class List extends Element {
 
 /** Content that asks its request for something: runs when the page gets to it, so it sees what the components above provide. */
 export class Call extends Element {
-  run: (cx: Cx) => Element;
+  run: (cx: Cx) => void;
 
-  constructor(run: (cx: Cx) => Element) {
+  constructor(run: (cx: Cx) => void) {
     super();
     this.run = run;
   }
 
   write(cx: Cx): void {
     const scope = cx.scope;
-    this.run(cx).write(cx);
+    this.run(cx);
     cx.scope = scope;
   }
 }
 
 /** The body of a component that needs its page's `Cx`: `return component((cx) => { … })`. */
-export function component(run: (cx: Cx) => Element): Element {
+export function component(run: (cx: Cx) => void): Element {
   return new Call(run);
 }

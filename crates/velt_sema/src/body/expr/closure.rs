@@ -107,6 +107,11 @@ impl FnCx<'_, '_> {
         else {
             unreachable!("ICE: closure of a non-arrow expression")
         };
+        let jsx_out = match self.writing_arrow(e, exp) {
+            Some((_, Some(e))) => return self.closure_in(&e, exp, escaping),
+            Some((out, None)) => Some(out),
+            None => None,
+        };
         crate::check_work::add_closure_check();
         // A member of a recursive closure group (`closure_group`).
         let member = self.pending_member.take();
@@ -245,6 +250,7 @@ impl FnCx<'_, '_> {
         // A future owns everything it uses: async closures always capture by value.
         frame.escaping = escaping || is_async;
         frame.discards_value = ret.is_none() && !is_async && ret_ty == Some(self.cx.ty.unit);
+        frame.jsx_out = jsx_out;
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
         frame.never_end = ret.is_none() && (exp.is_none() || promise_callback || never_ctx);
         frame.never_ctx = never_ctx;
@@ -573,7 +579,9 @@ impl FnCx<'_, '_> {
         match body {
             ast::ArrowBody::Expr(e) => {
                 let voided = self.f.ret == Some(self.cx.ty.unit) && void_op(e).is_some();
+                let written = self.written_result(e);
                 let h = match self.f.ret {
+                    _ if written.is_some() => written.expect("ICE: written JSX"),
                     Some(_) if self.f.discards_value => {
                         let h = self.expr_stmt(e);
                         self.note_dropped(h.ty);

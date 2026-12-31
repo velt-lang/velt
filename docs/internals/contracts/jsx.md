@@ -429,6 +429,30 @@ order) and prints what Node prints for it (its twin: `bench/sigx_precompile/twin
 `lang/errors/jsx_runtime_attributes_not_string` and `lang/errors/jsx_automatic_template_shape` the
 messages.
 
+## Writing to the output (optional exports, a study)
+A runtime with the precompile exports may also export a type `Out` (its own class) and
+
+```ts ignore
+function jsxBuilder(out: Out): StringBuilder;                    // velt/text's: markup, numbers
+function jsxWriteText(out: Out, text: string): void;             // a text, escaped
+function jsxWriteAttr(out: Out, name: string, value: AttrValue): void;
+function jsxWriteChild(out: Out, child: Child): void;            // any other child
+function jsxWritten(write: (out: Out) => void): Element;         // writing, as a value
+```
+A function type whose last parameter is `Out` and whose result is `void` *writes*. JSX returned by
+an arrow given where such a type is expected goes to that output, in source order, and nothing is
+returned. A component whose last parameter is `Out` is called with it. Any other component that
+returns JSX gets a second body that writes, used where its element stands in written JSX; as a
+value it is what it is today.
+- A `string` attribute is written ` name="escaped text"`, a template literal in one piece by piece.
+- `c ? a : b` and `c && a` (`c` a `boolean`) are an `if`; `xs.map((x) => <…/>)` of an array and
+  `Array.from({ length: n }, (_, i) => <…/>)` are loops.
+- Everything else is a value and goes to `jsxWriteChild`: JSX in a variable or a prop, a component
+  that returns something else, an async component, an element with a spread or a `key`.
+- Order: source order. A template's (above) differs: its texts run before its slots.
+- After a throw, what was written stays: a provider that shows an error in its place cuts it back.
+- Not with `jsxTextSeparator` or `jsxSoleEmpty`. Without these exports nothing changes.
+
 ## Attributes of every component (optional exports)
 TypeScript checks a component element's attributes against `Props & JSX.IntrinsicAttributes`:
 `IntrinsicAttributes` lists attributes that every component accepts besides its own props. Velt

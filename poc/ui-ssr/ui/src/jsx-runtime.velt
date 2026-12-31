@@ -1,14 +1,18 @@
 // The JSX provider (docs/internals/contracts/jsx.md) of the server: host elements become strings
 // at compile time with the dynamic parts escaped in place; components become `Call`s.
 
-import { escapeHtml } from "velt/text";
+
+import { escapeHtml, StringBuilder } from "velt/text";
 import type { IntrinsicElements as Html0, Style } from "velt/jsx";
 import type { ButtonAttrs, FormAttrs, HtmlAttrs, InputAttrs } from "velt/jsx/attrs";
 import type { AnchorAttrs } from "velt/jsx/attrs";
 import { Computed, Signal } from "./signal";
-import { Element, Html, List, Tree } from "./element";
+import { Call, Element, Html, List, Tree } from "./element";
+import type { Cx } from "./cx";
+import { plain } from "./plain";
 
 export { Element } from "./element";
+export { Cx as Out } from "./cx";
 export type ElementChildrenAttribute = { children: Child };
 
 /** What a handler gets: the few things of an event that shared code may use. */
@@ -125,12 +129,12 @@ export function jsxList(rows: string[]): string {
 }
 
 export function jsxComponent<P>(
-  component: (props: P) => Element,
+  component: (props: P) => Element | null,
   props: P,
   key: string | null,
   name: string,
 ): Element {
-  return component(props);
+  return component(props) ?? new Html("");
 }
 
 export function elementOf(c: Child): Element {
@@ -172,4 +176,55 @@ export function jsx(
     return new Html(open);
   }
   return new Tree([open, `</${tag}>`], [Fragment(children, null)]);
+}
+
+// Writing straight to the page's output: what a component returns when it is called for it.
+
+export function jsxBuilder(cx: Cx): StringBuilder {
+  return cx.out;
+}
+
+export function jsxWriteText(cx: Cx, s: string): void {
+  // Appended from where it is: a text of data that several cores read is not counted.
+  if (plain(s)) {
+    cx.out.append(s);
+  } else {
+    cx.out.append(escapeHtml(s));
+  }
+}
+
+export function jsxWriteAttr(cx: Cx, name: string, v: AttrValue): void {
+  if (typeof v !== "function") {
+    cx.out.append(jsxAttr(name, v));
+  }
+}
+
+export function jsxWriteChild(cx: Cx, c: Child): void {
+  if (typeof c === "number") {
+    cx.out.appendNumber(c);
+  } else if (c instanceof Element) {
+    c.write(cx);
+  } else if (Array.isArray(c)) {
+    for (const e of c) {
+      e.write(cx);
+    }
+  } else if (typeof c === "string") {
+    jsxWriteText(cx, c);
+  } else if (c == null || typeof c === "boolean") {
+    return;
+  } else if (typeof c === "function") {
+    jsxWriteText(cx, c());
+  } else {
+    const now = c.value;
+    if (typeof now === "number") {
+      cx.out.appendNumber(now);
+    } else {
+      jsxWriteText(cx, now);
+    }
+  }
+}
+
+/** A part that only writes, as a value: written when the page gets to it. */
+export function jsxWritten(write: (cx: Cx) => void): Element {
+  return new Call(write);
 }

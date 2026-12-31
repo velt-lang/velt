@@ -50,6 +50,8 @@ pub(crate) struct Frame {
     /// annotation: as in TypeScript, the value its body or a `return` gives is evaluated and
     /// dropped (`(s: string) => void` takes `(s) => out.push(s)` whatever `push` returns).
     pub discards_value: bool,
+    /// The parameter JSX is written to instead of being returned (`expr/jsx/write.rs`).
+    pub jsx_out: Option<String>,
     /// The body has a `return` statement of its own.
     pub has_return: bool,
     /// An arrow without a written result type asserted to a function type (`(() => …) as F`):
@@ -524,6 +526,7 @@ impl Frame {
             captures: vec![],
             escaping: false,
             discards_value: false,
+            jsx_out: None,
             has_return: false,
             asserted_ret: false,
             never_end: false,

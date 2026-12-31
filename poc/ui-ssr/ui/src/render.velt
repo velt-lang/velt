@@ -36,18 +36,24 @@ export function renderNow(el: Element, cx: Cx): string {
   return cx.out.take();
 }
 
-// Writes `el` and waits for the data without `pending`; what is late stays in `late`.
-async function settle(el: Element, cx: Cx, late: Hole[]): Promise<string> {
+// Writes `el` into the page's output and waits for the data without `pending`; what is late goes
+// to `late`.
+async function settle(el: Element, cx: Cx, late: Hole[]): Promise<void> {
   el.write(cx);
   if (cx.holes.length === 0) {
-    return cx.out.take();
+    return;
   }
   const holes = cx.holes;
   const parts = cx.parts;
-  parts.push(cx.out.take());
   cx.holes = [];
   cx.parts = [];
-  let html = parts[0];
+  if (parts.length === 0) {
+    late.push(...holes);
+    return;
+  }
+  // `parts` is what was written before each waiting place; the output now is what follows the last.
+  parts.push(cx.out);
+  cx.out = parts[0];
   let next = 1;
   for (const hole of holes) {
     if (hole.late) {
@@ -56,10 +62,10 @@ async function settle(el: Element, cx: Cx, late: Hole[]): Promise<string> {
     }
     const content = await hole.ready();
     cx.scope = hole.scope;
-    html += (await settle(content, cx, late)) + parts[next];
+    await settle(content, cx, late);
+    cx.out.append(parts[next].take());
     next++;
   }
-  return html;
 }
 
 function takeData(cx: Cx): string {
@@ -89,16 +95,16 @@ function escapeTitle(s: string): string {
 /** The page as one text, everything waited for, with the script that carries its data. */
 export async function pageText(el: Element, cx: Cx): Promise<string> {
   cx.stream = false;
-  const body = await settle(el, cx, []);
-  return `${body}${START}${scriptOf(takeData(cx))}`;
+  await settle(el, cx, []);
+  return `${cx.out.take()}${START}${scriptOf(takeData(cx))}`;
 }
 
 /** The answer with the page: whole when nothing is late, else the page first and each late part as it comes. */
 export async function pageResponse(el: Element, cx: Cx, shell: Shell): Promise<Response> {
   const late: Hole[] = [];
-  const body = await settle(el, cx, late);
+  await settle(el, cx, late);
   const start = late.length > 0 ? LATE : START;
-  const page = `${shell.head}${escapeTitle(cx.title)}${shell.open}${body}${shell.close}${start}${scriptOf(takeData(cx) + waits(late))}`;
+  const page = `${shell.head}${escapeTitle(cx.title)}${shell.open}${cx.out.take()}${shell.close}${start}${scriptOf(takeData(cx) + waits(late))}`;
   const headers: [string, string][] = [["content-type", "text/html; charset=utf-8"]];
   if (late.length === 0) {
     return new Response(page, { headers });
@@ -113,9 +119,9 @@ async function* chunks(page: string, late: Hole[], cx: Cx): AsyncGenerator<u8[]>
     const hole = late.shift()!;
     const content = await hole.ready();
     cx.scope = hole.scope;
-    const html = await settle(content, cx, late);
+    await settle(content, cx, late);
     yield utf8Encode(
-      `<template id="ui${hole.id}">${html}</template>${scriptOf(`${takeData(cx)}__ui.late(${hole.id})`)}`,
+      `<template id="ui${hole.id}">${cx.out.take()}</template>${scriptOf(`${takeData(cx)}__ui.late(${hole.id})`)}`,
     );
   }
 }

@@ -1,7 +1,7 @@
 // The server that is measured: /list is the app's list page with 100 books, /hand the same page
 // by hand, /table sigx's table page; /test/… are pages whose data is the request's own.
 // PORT and VELT_THREADS from the environment.
-import { component, For, type Element } from "ui";
+import { Await, component, type Element } from "ui";
 import { Cx, pageResponse, pageText, shellOf } from "ui/render";
 import { serve } from "velt/net/http/server";
 import { App } from "app/App";
@@ -67,6 +67,45 @@ function Seen(): Element {
   return component((cx) => <i>{cx.use(likes).count}</i>);
 }
 
+/** Writes half of itself and fails. */
+function Half({ n }: { n: number }): Element {
+  return component((cx) => (
+    <ul>
+      <li>first half</li>
+      <Broken n={n} />
+    </ul>
+  ));
+}
+
+function Broken({ n }: { n: number }): Element {
+  return component((cx) => {
+    if (n > 0) {
+      throw new Error(`broken ${n}`);
+    }
+    return <li>second half</li>;
+  });
+}
+
+/** What fails: the page itself, or content that was waited for, or late content. */
+function Failing({ where }: { where: string }): Element {
+  return component((cx) => {
+    const data = cx.load("n", async () => 1);
+    return (
+      <main>
+        <h1>Whole</h1>
+        {where === "page" ? <Half n={1} /> : null}
+        {where === "waited" ? <Await of={data}>{(n) => <Half n={n} />}</Await> : null}
+        {where === "late" ? (
+          <Await of={data} pending={<i>wait</i>} error={(m) => <b>{m}</b>}>
+            {(n) => <Half n={n} />}
+          </Await>
+        ) : null}
+        <footer>end</footer>
+      </main>
+    );
+  });
+}
+
 async function main() {
   const data = shared(new Data());
   const shell = shared(shellOf(page));
@@ -84,6 +123,9 @@ async function main() {
     }
     if (path === "/table") {
       return await pageResponse(<Table rows={data.rows} />, cx, shell);
+    }
+    if (path.startsWith("/test/fails/")) {
+      return await pageResponse(<Failing where={path.slice(12)} />, cx, shell);
     }
     const n = parseInt(path.slice(path.lastIndexOf("/") + 1), 10);
     const visit = new Likes();
