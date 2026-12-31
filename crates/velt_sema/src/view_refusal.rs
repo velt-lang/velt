@@ -278,7 +278,7 @@ impl Ctx<'_> {
     /// Before the look: what of a former one is gone, and what is only read is out of it.
     fn start_views(&mut self) {
         self.object_impls.views.stopped = false;
-        self.leave_read_only();
+        timings::pass("views: only read", || self.leave_read_only());
     }
 
     /// The pairs of the casts the program writes: of records, and in generic code.

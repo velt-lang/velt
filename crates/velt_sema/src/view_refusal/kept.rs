@@ -28,6 +28,7 @@ use crate::hir::{DefId, TyId};
 use crate::kept_rules::{checks, Asked};
 use crate::object_view_demand::Views;
 use crate::record_cast_views::UnseenCasts;
+use crate::timings;
 use crate::units::codec::content_of;
 
 thread_local! {
@@ -432,16 +433,19 @@ impl<'m> Ctx<'m> {
         if !self.for_reload.same_calls {
             return Err("other calls or types");
         }
-        let now = tables(self, names);
+        let now = timings::pass("views: kept, tables", || tables(self, names));
         let another = kept.tables.iter().zip(&now).find(|(a, b)| a != b);
         if let Some((what, _)) = another {
             return Err(what.0);
         }
         let is = kept.answer.mapped(&mut |t| kept.made.here(self, t));
-        let says = Says::of(self, &is.lists, names);
-        let own = other.iter().filter(|d| !std_def(self, **d));
-        let now: Vec<_> = own.map(|d| (*d, says.said(self, *d))).collect();
-        if kept.said.news(&now) {
+        let news = timings::pass("views: kept, said", || {
+            let says = Says::of(self, &is.lists, names);
+            let own = other.iter().filter(|d| !std_def(self, **d));
+            let now: Vec<_> = own.map(|d| (*d, says.said(self, *d))).collect();
+            kept.said.news(&now)
+        });
+        if news {
             return Err("what a function writes or converts");
         }
         let casts = self.with_types_kept(|cx| cx.written_casts());
@@ -450,7 +454,9 @@ impl<'m> Ctx<'m> {
         }
         let (mut unseen, mut copies) = (UnseenCasts::default(), vec![]);
         for (t, seen, none) in &is.noted.seen {
-            let found = self.casts_unseen(*t, &is.noted.writes, &mut unseen);
+            let found = timings::pass("views: kept, who sees", || {
+                self.casts_unseen(*t, &is.noted.writes, &mut unseen)
+            });
             if (found.seen, found.unseen.is_empty()) != (*seen, *none) {
                 return Err("who sees an object it casts");
             }
@@ -471,7 +477,7 @@ impl<'m> Ctx<'m> {
 }
 
 fn timings_say(why: &str) {
-    crate::timings::say(|| format!("the views of the whole program: {why}"));
+    timings::say(|| format!("the views of the whole program: {why}"));
 }
 
 /// What was found and written.
