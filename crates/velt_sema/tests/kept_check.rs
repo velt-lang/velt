@@ -399,7 +399,16 @@ fn found_around_saves(base: &str, edit: (&str, &str), function: &str) {
     assert_eq!(why.as_deref(), Some("no answers are kept"));
     alone.prepare(&nobody);
     assert_eq!(alone.has_answers().map(|took| took.stood), Some(0));
-    assert!(reload(&alone) == (expected.clone(), None), "found at once");
+    let (now, why) = reload(&alone);
+    let views = alone.views_over_the_whole_program();
+    eprintln!("WHY {why:?} views {views:?} same {}", now == expected);
+    if now != expected {
+        let (a, b) = (format!("{expected:?}").replace(", ", ",\n"), format!("{now:?}").replace(", ", ",\n"));
+        std::fs::write("/tmp/s734-kc-a.txt", a).unwrap();
+        std::fs::write("/tmp/s734-kc-b.txt", b).unwrap();
+        panic!("differs");
+    }
+    assert!(why.is_none(), "found at once");
 
     let (_, kept) = program_and_kept(base);
     let mut stood = 0;
