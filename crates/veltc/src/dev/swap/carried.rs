@@ -5,7 +5,7 @@ use std::time::Instant;
 use velt_vir::vir::Program;
 
 use super::ahead::{Ahead, Changed};
-use super::behind::{Behind, Ended, Whose};
+use super::behind::{Behind, Ended};
 use super::late::{Late, Ready};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
@@ -264,23 +264,15 @@ impl Carried {
                 say(format_args!(
                     "velt dev: the version handed over is brought to what its sources give, in {functions} functions: {why}"
                 ));
-                match whose {
-                    Whose::Std => {}
-                    Whose::Ran => {
-                        crate::style::warning(&format!("velt dev: {}", crate::dev::told::stays_as_it_ran()));
-                        crate::style::flush();
-                    }
-                    Whose::Own => {
-                        crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
-                        crate::style::flush();
-                    }
-                }
+                crate::dev::told::differed(whose, crate::dev::told::mended(&why));
             }
-            Ended::More(why) => {
+            Ended::More(why, whose) => {
                 // Nothing is known of it but its code, as before the check: the next save is built cold, and
                 // compared with what runs by the types that counts.
-                crate::style::error(&format!("velt dev: {}", crate::dev::told::goes_on(&why)));
-                crate::style::flush();
+                say(format_args!(
+                    "velt dev: the version handed over is more than its sources give, and goes on; the next save is built from nothing: {why}"
+                ));
+                crate::dev::told::differed(whose, crate::dev::told::goes_on(&why));
             }
             Ended::Another(why) => {
                 self.unlike = true;

@@ -228,10 +228,16 @@ function main() {{ const xs: number[][] = [[1]]; {held} console.log(xs.length + 
     NO_SWAP.set(true);
     let (ended, carried) = checked(|p| twice(of_std(p)), |_| ());
     match &ended {
-        Ended::More(why) => assert!(why.contains("no swap: refused by a test"), "{why}"),
+        Ended::More(why, Whose::Std) => {
+            assert!(why.contains("no swap: refused by a test"), "{why}");
+        }
         other => panic!("{other:?}"),
     }
     assert!(carried.kept.is_none() && !carried.known && !carried.unlike);
+    // So does `main` as it already ran, which is said.
+    NO_SWAP.set(true);
+    let (ended, _) = checked(main, |_| ());
+    assert!(matches!(ended, Ended::More(_, Whose::Ran)), "{ended:?}");
     // One of the program's own that gives another number may not.
     NO_SWAP.set(true);
     let (ended, _) = checked(turned, |_| ());
