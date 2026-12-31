@@ -1,21 +1,11 @@
 // Everything one render needs, in one object of its request: the output, what is provided, the
 // loaded data. No module variables, so requests render on every core without a lock.
 
-import { StringBuilder } from "velt/text";
+import { escapeHtml, StringBuilder } from "velt/text";
+import { Cx as Core, find, Scope } from "core";
+import type { Turns } from "core";
 import type { Element } from "./element";
-
-/** One provided value; `outer` are those of the components above. */
-export class Scope {
-  readonly make: any;
-  readonly value: any;
-  readonly outer: Scope | null;
-
-  constructor(make: any, value: any, outer: Scope | null) {
-    this.make = make;
-    this.value = value;
-    this.outer = outer;
-  }
-}
+import { plain } from "./plain";
 
 /** Data a component can't be shown without: there when its render function runs. */
 export class Loaded<T> {
@@ -75,9 +65,9 @@ export class Hole {
   }
 }
 
-export class Cx {
+export class Cx extends Core {
   out: StringBuilder = new StringBuilder(16384);
-  scope: Scope | null = null;
+  readonly turns: Turns | null = null;
   /** The page's own defaults, made on first use. */
   private made: Scope | null = null;
   title = "";
@@ -108,9 +98,14 @@ export class Cx {
     return value;
   }
 
-  /** Gives `value` to the components below the one that calls it. */
-  provide<T>(make: () => T, value: T): void {
-    this.scope = new Scope(make, value, this.scope);
+  /** For components that don't know they are in HTML; the others write to `out` directly. */
+  text(s: string): void {
+    // Appended from where it is: a text of data that several cores read is not counted.
+    if (plain(s)) {
+      this.out.append(s);
+    } else {
+      this.out.append(escapeHtml(s));
+    }
   }
 
   /** Drops what was written since there were `length` characters in the output, `parts` finished ones and `holes`. */
@@ -170,15 +165,10 @@ export class Cx {
   }
 
   /** Browser only. */
-  mounted(run: () => void): void {}
-  effect(run: () => void): void {}
-}
-
-function find(from: Scope | null, make: any): Scope | null {
-  for (let s = from; s !== null; s = s.outer) {
-    if (s.make === make) {
-      return s;
-    }
+  follow(props: any): any {
+    return props;
   }
-  return null;
+  onMounted(run: () => void): void {}
+  onUnmounted(run: () => void): void {}
+  effect(run: () => void): void {}
 }

@@ -132,6 +132,22 @@ const checks = {
     assert.equal(await p.locator(".late").count(), 0);
     assert.deepEqual(await text(p, "footer"), ["end"]);
   },
+  async shared() {
+    const p = await open("/shared");
+    const rows = () => text(p, ".row");
+    await p.click(".row:nth-of-type(1) .more");
+    await p.click("#add");
+    assert.deepEqual(await rows(), ["2 milk + x", "1 bread & <butter> + x", "1 thing 2 + x"]);
+    // The row in use moves and keeps the focus.
+    await p.focus(".row:nth-of-type(3) .more");
+    await p.evaluate(() => document.getElementById("turn").click());
+    assert.deepEqual(await rows(), ["1 thing 2 + x", "1 bread & <butter> + x", "2 milk + x"]);
+    assert.ok(await p.evaluate(() => document.activeElement.className === "more"), "the focus is lost");
+    await p.click(".row:nth-of-type(2) .drop");
+    assert.deepEqual(await text(p, "h1"), ["2 things add turn"]);
+    await p.click("#dot");
+    assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll("circle")].map((c) => c instanceof SVGCircleElement && c.getBBox().x)), [1, 11, 21]);
+  },
 };
 let bad = 0;
 for (const [name, check] of Object.entries(checks)) {

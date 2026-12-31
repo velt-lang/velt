@@ -1,6 +1,6 @@
 // JSX of a render function as blocks: each JSX place is one template, made once, and an array of
 // the values of its holes, in source order. A small stand-in for a compiler, on TypeScript's
-// parser; esbuild calls it for .tsx. The library's side is ui/browser/block.ts.
+// parser; esbuild calls it for .tsx. The library's side is ui/browser/core/block.ts.
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 const ts = createRequire(new URL("../bench/node/", import.meta.url))("typescript");

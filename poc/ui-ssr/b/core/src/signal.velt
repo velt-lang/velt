@@ -1,0 +1,143 @@
+// State that what reads it follows. A renderer that writes once (a server) gives no `Turns`: a signal
+// is a plain field then, but for one test at each read and write.
+
+/** Something that runs again when what it read has changed. */
+export class Run {
+  readonly depth: number;
+  readonly go: () => void;
+  readonly turns: Turns;
+  active = true;
+  waits = false;
+  /** Who tells this one. */
+  heard: Readers[] = [];
+
+  constructor(turns: Turns, depth: number, go: () => void) {
+    this.turns = turns;
+    this.depth = depth;
+    this.go = go;
+  }
+
+  run(): void {
+    if (!this.active) {
+      return;
+    }
+    this.leave();
+    const outer = this.turns.now;
+    this.turns.now = this;
+    try {
+      this.go();
+    } finally {
+      this.turns.now = outer;
+    }
+  }
+
+  end(): void {
+    this.active = false;
+    this.leave();
+  }
+
+  private leave(): void {
+    for (const r of this.heard) {
+      r.runs.delete(this);
+    }
+    this.heard = [];
+  }
+}
+
+export class Readers {
+  readonly runs: Set<Run> = new Set<Run>();
+}
+
+/** The one rule: after the running code has ended, once, parents first. When that is, the renderer says. */
+export class Turns {
+  now: Run | null = null;
+  private queue: Run[] = [];
+  private readonly later: (flush: () => void) => void;
+
+  constructor(later: (flush: () => void) => void) {
+    this.later = later;
+  }
+
+  read(readers: Readers): void {
+    const { now } = this;
+    if (now !== null && !readers.runs.has(now)) {
+      readers.runs.add(now);
+      now.heard.push(readers);
+    }
+  }
+
+  changed(readers: Readers): void {
+    for (const run of [...readers.runs]) {
+      this.ask(run);
+    }
+  }
+
+  ask(run: Run): void {
+    if (run.waits) {
+      return;
+    }
+    run.waits = true;
+    this.queue.push(run);
+    if (this.queue.length === 1) {
+      this.later(() => this.flush());
+    }
+  }
+
+  /** `run` without being heard as a reader. */
+  unheard<T>(run: () => T): T {
+    const outer = this.now;
+    this.now = null;
+    try {
+      return run();
+    } finally {
+      this.now = outer;
+    }
+  }
+
+  flush(): void {
+    while (this.queue.length > 0) {
+      let first = 0;
+      for (let i = 1; i < this.queue.length; i++) {
+        if (this.queue[i].depth < this.queue[first].depth) {
+          first = i;
+        }
+      }
+      const [run] = this.queue.splice(first, 1);
+      run.waits = false;
+      run.run();
+    }
+  }
+}
+
+export class Signal<T> {
+  private now: T;
+  private readonly turns: Turns | null;
+  private readonly readers: Readers | null;
+
+  constructor(now: T, turns: Turns | null) {
+    this.now = now;
+    this.turns = turns;
+    this.readers = turns === null ? null : new Readers();
+  }
+
+  get value(): T {
+    if (this.turns !== null) {
+      this.turns.read(this.readers!);
+    }
+    return this.now;
+  }
+
+  set value(next: T) {
+    if (Object.is(this.now, next)) {
+      return;
+    }
+    this.now = next;
+    if (this.turns !== null) {
+      this.turns.changed(this.readers!);
+    }
+  }
+
+  peek(): T {
+    return this.now;
+  }
+}

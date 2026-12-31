@@ -14,9 +14,22 @@ const Row = component<{ book: Book }>((props, cx) => {
 });
 ```
 
+**The parts** (`../PARITY.md`, "Renderers"):
+
+| | what it is | knows |
+|---|---|---|
+| `core/src` | Velt: signals, components, what JSX gives; `live.velt`, a page that stays | no tag, no screen |
+| `ui/src` | Velt: HTML text for a server | tags, `cx.out` |
+| `terminal/src` | Velt: a terminal, 120 lines | its own four tags |
+| `ui/browser/core` | the browser's core: blocks, lists, props, error scopes, on the eleven functions of `renderer.ts` | no DOM |
+| `ui/browser/page.ts` | those eleven for a page | the DOM |
+| `shared/src` | a component package without a tag | `core` alone |
+
+`second/` is the second app: slots, an object changed in place, every kind of input, a dialog, error scopes, and `shared`'s component, which `terminal/` shows too.
+
 **Blocks (B1).** Each JSX place is one template, made once and cloned, and an array of the values of its holes. A render that runs again gives a new array; hole by hole, a value that is the same is passed over. No nodes are made or compared. A component is entered only when one of its props is another value. A list matches rows by key and moves as few as it can.
 
-**Props** are one object for the component's whole life; its fields are what the parent's last render gave. The render function runs when one changes, and a `computed` or an effect made in setup that reads `props.x` is told too. What setup takes out (`const { size } = props`) keeps its first value. When such a prop then changes, the development build says which prop of which component it is. Where the first value is meant, `first(() => props.size)` says so.
+**Props** are one object for the component's whole life; its fields are what the parent's last render gave. The render function runs when one changes, and a `computed` or an effect made in setup that reads `props.x` is told too. What setup takes out (`const { size } = props`) keeps its first value. When such a prop then changes, the development build says which prop of which component it is. Where the first value is meant, `untrack(() => props.size)` says so.
 
 **Server.** Setup, then the render function once, straight into the output. `cx.load` holds back the component's place until the data is there; with `cx.loadLate` it is rendered now with `undefined` and again when the data has come.
 
@@ -92,6 +105,35 @@ Scripts, gzip: the book shop A 4.6 KB, B 6.9 KB. This table's page A 3.6, B 5.9,
 - *Deep tree, first show* (2.2 times, 1.6 as plain functions). An object and an effect for each component. Warm it is 3.9 against 3 ms.
 - *The script* is 2.3 KB larger.
 
+## What a renderer behind a table costs
+
+**Server**, instructions a render, the same machine and compiler; the same HTML in all three:
+
+| | before the split | split as it is | every write through a table |
+|---|---:|---:|---:|
+| list | 0.761 M | 0.759 M | 0.771 M (+1.6 %) |
+| small-page | 16.8 k | 16.8 k | 17.3 k (+3.2 %) |
+| large-table-1k | 2.97 M | 2.86 M | 3.01 M (+5.0 %) |
+| deep-tree | 96.9 M | 91.8 M | 107.8 M (+17 %) |
+| deep-tree, plain functions | 56.3 M | 56.3 M | 71.6 M (+27 %) |
+
+(Percent against the split as it is, which the third was made from; it has a second renderer in the program, so that no call can be made direct: `bench/table.patch`.) So the server doesn't use one. The choice is made when compiling, per file: a file whose JSX comes from `ui` writes to `ui`'s output directly. Only a component package that knows no renderer goes through `Cx.text`, one call for each text.
+
+**A page that stays, native** (`core/src/live.velt`): `Live<N, R extends Renderer<N>>` is a generic class, compiled for each renderer.
+
+**Browser**, 10,000 rows, ms, median of 7, one run; `b_two` has another renderer at work in the same program:
+
+| | direct calls | eleven functions | with two renderers |
+|---|---:|---:|---:|
+| first show | 54.9 | 56.7 | 55.0 |
+| hydrate | 53.1 | 53.5 | 52.4 |
+| a signal every row reads | 17.5 | 17.4 | 16.5 |
+| every 10th row | 6.6 | 6.5 | 6.4 |
+| swap | 6.2 | 6.1 | 5.3 |
+| clear | 48.5 | 46.9 | 48.4 |
+
+No difference that can be told from noise; the script is 0.5 KB larger, gzip (6.9 and 7.4).
+
 ## Tried and taken out: live holes and a list form (B2)
 
 Commit cb6eae2448 has both. A *live hole* is an expression such as `{count.value}` that the library runs by itself, without the render function. The list form makes nothing for a row whose item is the same object.
@@ -139,4 +181,6 @@ A changed text takes a quick path in `velt dev`. Written JSX had lost it (617 an
 
 ## Missing
 
-Spreads on elements in the browser's transform. `first(…)` is needed for `signal(props.book.likes)` too, else the development build names it when the book is replaced; that may be one word too many.
+On the server, an error scope around a component that waits for data: what that component throws when the data has come fails the page.
+
+Spreads on elements in the browser's transform. `untrack(…)` is needed for `signal(props.book.likes)` too, else the development build names it when the book is replaced; that may be one word too many.

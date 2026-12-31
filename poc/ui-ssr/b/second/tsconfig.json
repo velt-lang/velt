@@ -1,15 +1,38 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "jsx": "react-jsx",
     "jsxImportSource": "ui",
     "strict": true,
     "noEmit": true,
     "types": [],
-    "paths": { "ui": ["../ui/browser/index.ts"], "ui/jsx-runtime": ["../ui/browser/jsx-runtime.ts"] }
+    "paths": {
+      "ui": [
+        "../ui/browser/index.ts"
+      ],
+      "ui/jsx-runtime": [
+        "../ui/browser/jsx-runtime.ts"
+      ],
+      "core": [
+        "../ui/browser/index.ts"
+      ],
+      "core/jsx-runtime": [
+        "../ui/browser/jsx-runtime.ts"
+      ],
+      "shared": [
+        "../shared/src/lib.tsx"
+      ]
+    }
   },
-  "include": ["src", "browser"]
+  "include": [
+    "src",
+    "browser"
+  ]
 }

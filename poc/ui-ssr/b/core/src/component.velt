@@ -1,0 +1,30 @@
+import type { Cx } from "./cx";
+import { Element, Use } from "./element";
+
+export type Setup<P> = (props: P, cx: Cx) => () => Element;
+
+/** `setup` runs once for each place the component stands in; the function it gives, whenever what it read changes. */
+export function component<P>(setup: Setup<P>): (props: P) => Element {
+  return (props: P) => new UseOf<P>(setup, props);
+}
+
+class UseOf<P> extends Use {
+  readonly setup: any;
+  private readonly run: Setup<P>;
+  private readonly props: P;
+
+  constructor(run: Setup<P>, props: P) {
+    super();
+    this.setup = run;
+    this.run = run;
+    this.props = props;
+  }
+
+  get all(): any {
+    return this.props;
+  }
+
+  start(cx: Cx): () => Element {
+    return this.run(cx.turns === null ? this.props : (cx.follow(this.props) as P), cx);
+  }
+}

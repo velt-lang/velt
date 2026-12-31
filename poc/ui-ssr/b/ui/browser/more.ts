@@ -1,7 +1,8 @@
-// Parts that aren't lists or conditions: other inputs, a portal, an error scope, code that comes later.
+// What only a page has: its inputs and the portal; and the scope for errors.
 
-
-import { block, builtIn, ErrorPart, PortalPart, template } from "./block";
+import { block, builtIn, type Child as Use, ElsewherePart, ErrorPart, template } from "./core/block";
+import { Cursor } from "./core/renderer";
+import { page } from "./page";
 import type { Child, Element } from "./jsx-runtime";
 
 interface Named {
@@ -45,6 +46,11 @@ export const trimmed = (of: Model<string>): Model<string> => view(of, (s) => s, 
 /** A number typed as text; what is no number leaves the old one. */
 export const numeric = (of: Model<number>): Model<string> => view(of, (n) => String(n), (s, old) => (s.trim() === "" || Number.isNaN(Number(s)) ? old : Number(s)));
 
+class PortalPart extends ElsewherePart {
+  constructor(v: Use, at: Cursor) {
+    super(v, at, new Cursor(page, document.body, null, false));
+  }
+}
 /** `children` where the page's layout doesn't matter to it: at the end of the body. The server writes nothing. */
 export const Portal: (p: { children: Child }) => Element = builtIn(PortalPart) as any;
 

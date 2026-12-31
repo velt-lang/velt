@@ -1,0 +1,252 @@
+// A page that stays: a component's render function runs again when what it read has changed, and
+// what it gives is compared with what is there. `N` is what the renderer's elements are; it is
+// compiled for each renderer, so its calls are direct.
+
+import { Cx } from "./cx";
+import type { Scope } from "./cx";
+import { Element, List, Tag, Use, Words } from "./element";
+import type { AttrValue } from "./element";
+import { Run, Turns } from "./signal";
+
+export interface Renderer<N> {
+  element(tag: string): N;
+  text(s: string): N;
+  setText(node: N, s: string): void;
+  setAttr(node: N, name: string, value: AttrValue): void;
+  /** Puts `node` before `next` (null: last); nothing to do when it stands there. */
+  insert(parent: N, node: N, next: N | null): void;
+  remove(node: N): void;
+  after(node: N): N | null;
+  /** Calls `flush` once, after the code that runs now. */
+  later(flush: () => void): void;
+}
+
+class LiveCx extends Cx {
+  readonly turns: Turns | null;
+  ends: (() => void)[] = [];
+  mounts: (() => void)[] = [];
+
+  /** What the parent gave last. */
+  private given: any = null;
+
+  constructor(turns: Turns, scope: Scope | null) {
+    super();
+    this.turns = turns;
+    this.scope = scope;
+  }
+
+  text(s: string): void {}
+
+  follow(props: any): any {
+    this.given = props;
+    const now = (name: string): any => this.given[name];
+    return new Proxy(props, {
+      get(props: any, name: string | symbol, self: any): any {
+        return now(name as string);
+      },
+    });
+  }
+
+  /** Takes over what the parent gives now; whether anything differs. */
+  take(now: any): boolean {
+    const old = this.given;
+    this.given = now;
+    return Object.keys(now).some((name) => old[name] !== now[name]);
+  }
+
+  onMounted(run: () => void): void {
+    this.mounts.push(run);
+  }
+
+  onUnmounted(run: () => void): void {
+    this.ends.push(run);
+  }
+}
+
+/** What stands in one place of the page, and what it was made of. */
+class Part<N> {
+  made: Element;
+  node: N | null = null;
+  parts: Part<N>[] = [];
+  cx: LiveCx | null = null;
+  run: Run | null = null;
+
+  constructor(made: Element) {
+    this.made = made;
+  }
+
+  nodes(into: N[]): void {
+    if (this.node !== null) {
+      into.push(this.node);
+      return;
+    }
+    for (const p of this.parts) {
+      p.nodes(into);
+    }
+  }
+
+  end(): void {
+    this.run?.end();
+    for (const p of this.parts) {
+      p.end();
+    }
+    for (const run of this.cx?.ends ?? []) {
+      run();
+    }
+  }
+}
+
+/** A list without rows keeps its place with an empty text. */
+function rowsOf(e: List): Element[] {
+  return e.items.length === 0 ? [new Words("")] : e.items;
+}
+
+export class Live<N, R extends Renderer<N>> {
+  readonly turns: Turns;
+  /** How often a component has rendered. */
+  renders = 0;
+  private readonly to: R;
+
+  constructor(to: R) {
+    this.to = to;
+    this.turns = new Turns((flush) => to.later(flush));
+  }
+
+  /** Shows `e` in `root`; what is returned takes it away. */
+  show(e: Element, root: N): () => void {
+    const p = this.make(e, root, null, 0);
+    this.put(p, root, null);
+    return () => {
+      this.drop(p);
+    };
+  }
+
+  private make(e: Element, parent: N, scope: Scope | null, depth: number): Part<N> {
+    const p = new Part<N>(e);
+    if (e instanceof Words) {
+      p.node = this.to.text(e.text);
+    } else if (e instanceof Tag) {
+      const node = this.to.element(e.name);
+      p.node = node;
+      for (let i = 0; i < e.names.length; i++) {
+        this.to.setAttr(node, e.names[i], e.values[i]);
+      }
+      const inner = this.make(e.inner, node, scope, depth);
+      p.parts = [inner];
+      this.put(inner, node, null);
+    } else if (e instanceof List) {
+      p.parts = rowsOf(e).map((x) => this.make(x, parent, scope, depth));
+    } else if (e instanceof Use) {
+      this.start(p, e, parent, scope, depth + 1);
+    } else {
+      throw new Error("this element is of a renderer that writes");
+    }
+    return p;
+  }
+
+  private start(p: Part<N>, e: Use, parent: N, scope: Scope | null, depth: number): void {
+    const cx = new LiveCx(this.turns, scope);
+    p.cx = cx;
+    const render = this.turns.unheard(() => e.start(cx));
+    const run = new Run(this.turns, depth, () => {
+      this.renders++;
+      const out = render();
+      this.turns.unheard(() => {
+        if (p.parts.length === 0) {
+          p.parts = [this.make(out, parent, cx.scope, depth)];
+          return;
+        }
+        const old: N[] = [];
+        p.nodes(old);
+        const next = this.to.after(old[old.length - 1]);
+        p.parts = [this.patch(p.parts[0], out, parent, cx.scope, depth)];
+        this.put(p, parent, next);
+      });
+    });
+    p.run = run;
+    run.run();
+    for (const mounted of cx.mounts) {
+      mounted();
+    }
+  }
+
+  /** `p` showing `e`, or another in its place. */
+  private patch(p: Part<N>, e: Element, parent: N, scope: Scope | null, depth: number): Part<N> {
+    const old = p.made;
+    if (old === e) {
+      return p;
+    }
+    if (old.key === e.key) {
+      if (old instanceof Words && e instanceof Words) {
+        if (old.text !== e.text) {
+          this.to.setText(p.node!, e.text);
+        }
+        p.made = e;
+        return p;
+      }
+      if (old instanceof Tag && e instanceof Tag && old.name === e.name && old.names.length === e.names.length) {
+        const node = p.node!;
+        for (let i = 0; i < e.names.length; i++) {
+          if (old.values[i] !== e.values[i]) {
+            this.to.setAttr(node, e.names[i], e.values[i]);
+          }
+        }
+        p.parts = [this.patch(p.parts[0], e.inner, node, scope, depth)];
+        this.put(p.parts[0], node, null);
+        p.made = e;
+        return p;
+      }
+      if (old instanceof List && e instanceof List) {
+        this.rows(p, e, parent, scope, depth);
+        p.made = e;
+        return p;
+      }
+      if (old instanceof Use && e instanceof Use && old.setup === e.setup) {
+        if (p.cx!.take(e.all)) {
+          this.turns.ask(p.run!);
+        }
+        return p;
+      }
+    }
+    this.drop(p);
+    return this.make(e, parent, scope, depth);
+  }
+
+  /** The same key is the same row; without keys, the same place. */
+  private rows(p: Part<N>, e: List, parent: N, scope: Scope | null, depth: number): void {
+    const byKey = new Map<string, Part<N>>();
+    p.parts.forEach((row, i) => byKey.set(row.made.key ?? `#${i}`, row));
+    p.parts = rowsOf(e).map((x, i) => {
+      const key = x.key ?? `#${i}`;
+      const row = byKey.get(key);
+      if (row === undefined) {
+        return this.make(x, parent, scope, depth);
+      }
+      byKey.delete(key);
+      return this.patch(row, x, parent, scope, depth);
+    });
+    for (const gone of byKey.values()) {
+      this.drop(gone);
+    }
+  }
+
+  /** Puts what `p` shows before `next`. */
+  private put(p: Part<N>, parent: N, next: N | null): void {
+    const nodes: N[] = [];
+    p.nodes(nodes);
+    let at = next;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      this.to.insert(parent, nodes[i], at);
+      at = nodes[i];
+    }
+  }
+
+  private drop(p: Part<N>): void {
+    const nodes: N[] = [];
+    p.nodes(nodes);
+    p.end();
+    for (const node of nodes) {
+      this.to.remove(node);
+    }
+  }
+}

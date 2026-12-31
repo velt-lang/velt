@@ -1,0 +1,94 @@
+2 things> <[add]> [turn]
+1 milk [+] [x]
+1 bread [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] <[turn]>
+1 milk [+] [x]
+1 bread [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] [turn]
+1 milk <[+]> [x]
+1 bread [+] [x]
+Tab and Enter
+
+-- enter: 1 rendered
+2 things> [add] [turn]
+2 milk <[+]> [x]
+1 bread [+] [x]
+Tab and Enter
+
+-- enter: 1 rendered
+2 things> [add] [turn]
+3 milk <[+]> [x]
+1 bread [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] [turn]
+3 milk [+] <[x]>
+1 bread [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] [turn]
+3 milk [+] [x]
+1 bread <[+]> [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] [turn]
+3 milk [+] [x]
+1 bread [+] <[x]>
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> <[add]> [turn]
+3 milk [+] [x]
+1 bread [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] <[turn]>
+3 milk [+] [x]
+1 bread [+] [x]
+Tab and Enter
+
+-- enter: 1 rendered
+2 things> [add] <[turn]>
+1 bread [+] [x]
+3 milk [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] [turn]
+1 bread <[+]> [x]
+3 milk [+] [x]
+Tab and Enter
+
+-- enter: 1 rendered
+2 things> [add] [turn]
+2 bread <[+]> [x]
+3 milk [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] [turn]
+2 bread [+] <[x]>
+3 milk [+] [x]
+Tab and Enter
+
+-- tab: 0 rendered
+2 things> [add] [turn]
+2 bread [+] [x]
+3 milk <[+]> [x]
+Tab and Enter
+
+-- enter: 1 rendered
+2 things> [add] [turn]
+2 bread [+] [x]
+4 milk <[+]> [x]
+Tab and Enter

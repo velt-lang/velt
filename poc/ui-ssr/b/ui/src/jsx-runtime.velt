@@ -9,7 +9,6 @@ import type { AnchorAttrs } from "velt/jsx/attrs";
 import { Computed, Signal } from "./signal";
 import { Call, Element, Html, List, Tree } from "./element";
 import type { Cx } from "./cx";
-import { plain } from "./plain";
 
 export { Element } from "./element";
 export { Cx as Out } from "./cx";
@@ -39,6 +38,7 @@ export type Child = Element | Element[] | Text;
 export type AttrValue =
   | string
   | number
+  | i64
   | boolean
   | null
   | undefined
@@ -186,12 +186,7 @@ export function jsxBuilder(cx: Cx): StringBuilder {
 }
 
 export function jsxWriteText(cx: Cx, s: string): void {
-  // Appended from where it is: a text of data that several cores read is not counted.
-  if (plain(s)) {
-    cx.out.append(s);
-  } else {
-    cx.out.append(escapeHtml(s));
-  }
+  cx.text(s);
 }
 
 export function jsxWriteAttr(cx: Cx, name: string, v: AttrValue): void {

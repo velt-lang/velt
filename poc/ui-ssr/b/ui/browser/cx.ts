@@ -54,11 +54,24 @@ export class Cx extends Base {
   private needed: Loaded<any>[] = [];
   late: Loaded<any>[] = [];
 
+  /** The same as the `signal` of the library, for components that know no renderer. */
+  signal<T>(value: T): Signal<T> {
+    return new Signal(value);
+  }
+
   // @ts-expect-error: another kind of load than model A's
   load<T>(key: string, start: () => Promise<T>): Loaded<T> {
     const loaded = new Loaded(key, start);
     this.needed.push(loaded);
     return loaded;
+  }
+
+  /** After the page has the component. */
+  onMounted(run: () => void): void {
+    this.mounted(run);
+  }
+  onUnmounted(run: () => void): void {
+    this.ended(run);
   }
 
   loadLate<T>(key: string, start: () => Promise<T>): { readonly value: T | undefined; readonly failed: boolean; reload(): void } {

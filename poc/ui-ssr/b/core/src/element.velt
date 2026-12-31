@@ -1,0 +1,74 @@
+// What JSX gives. A renderer that writes calls `write`; one that keeps the page alive looks at what it
+// is (live.velt). A renderer adds kinds of its own.
+
+import type { Cx } from "./cx";
+
+export type Handler = () => void;
+export type AttrValue = string | number | boolean | null | undefined | Handler;
+
+export abstract class Element {
+  key: string | null = null;
+  abstract write(cx: Cx): void;
+}
+
+export class Words extends Element {
+  readonly text: string;
+
+  constructor(text: string) {
+    super();
+    this.text = text;
+  }
+
+  write(cx: Cx): void {
+    cx.text(this.text);
+  }
+}
+
+export class List extends Element {
+  readonly items: Element[];
+
+  constructor(items: Element[]) {
+    super();
+    this.items = items;
+  }
+
+  write(cx: Cx): void {
+    for (const item of this.items) {
+      item.write(cx);
+    }
+  }
+}
+
+/** A tag of the renderer. */
+export class Tag extends Element {
+  readonly name: string;
+  readonly names: string[];
+  readonly values: AttrValue[];
+  readonly inner: Element;
+
+  constructor(name: string, names: string[], values: AttrValue[], inner: Element) {
+    super();
+    this.name = name;
+    this.names = names;
+    this.values = values;
+    this.inner = inner;
+  }
+
+  write(cx: Cx): void {
+    throw new Error(`<${this.name}> is of a renderer that keeps its page`);
+  }
+}
+
+/** A component in its place, whatever its props. */
+export abstract class Use extends Element {
+  abstract readonly setup: any;
+  /** The props. */
+  abstract get all(): any;
+  abstract start(cx: Cx): () => Element;
+
+  write(cx: Cx): void {
+    const scope = cx.scope;
+    this.start(cx)().write(cx);
+    cx.scope = scope;
+  }
+}

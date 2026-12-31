@@ -25,7 +25,7 @@ export function writeComponent<P>(setup: Setup<P>, props: P, cx: Cx): void {
 }
 
 /** The value of this moment, for setup: the browser does not follow it. */
-export function first<T>(read: () => T): T {
+export function untrack<T>(read: () => T): T {
   return read();
 }
 

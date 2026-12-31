@@ -2,11 +2,14 @@
 // compared value by value, never node by node. The same JSX place gives the same template, so
 // only its holes can differ; a component whose props are the same isn't entered.
 
-import { build, Effect, inBuild, readerNow, tell, track, type Readers } from "../../../ui/browser/signal";
-import { owned, Owner, owner } from "../../../ui/browser/owner";
-import { bindModel, Cursor, setAttr } from "../../../ui/browser/place";
-import { order, type Row } from "../../../ui/browser/order";
-import { Cx, late } from "./cx";
+import { build, Effect, inBuild, readerNow, tell, track, type Readers } from "../../../../ui/browser/signal";
+import { owned, Owner, owner } from "../../../../ui/browser/owner";
+import { order, type Row } from "./order";
+import { Cursor, shape, type Renderer, type Shape } from "./renderer";
+import { Cx, late } from "../cx";
+
+type N = any;
+type R = Renderer<N>;
 
 /** An element of a template: tag ("" for a fragment), fixed attributes, holes in attributes, children. */
 type Spec = [tag: string, fixed: Record<string, string>, live: [name: string, hole: number][], children: (string | number | Spec)[]];
@@ -17,9 +20,11 @@ const TEXT = 1, HANDLER = 3, MODEL = 4;
 
 class Template {
   readonly still: Block;
-  private made: Node | null = null;
+  private made: Shape | null = null;
   /** For each hole, the way to its node (its element, or the text that stands for it). */
   private ways: number[][] = [];
+  /** For a hole without a text to stand for it: how many nodes are before it in its parent. */
+  private before: number[] = [];
   readonly names: string[] = [];
   constructor(readonly spec: Spec, readonly kinds: number[]) {
     this.still = new Block(this, [], undefined);
@@ -31,45 +36,39 @@ class Template {
     for (const c of children) if (typeof c === "object") this.name(c);
   }
 
-  /** For a hole without a text to stand for it: how many nodes are before it in its parent. */
-  private before: number[] = [];
-
   /**
    * New nodes, and for each hole its element, the text that stands for it, or (`next` not
    * `undefined`) its parent and the node it comes before.
    */
-  make(values: unknown[]): { root: Node; at: Node[]; next: (Node | null | undefined)[] } {
-    if (this.made === null) this.made = this.first(this.spec, [], values);
-    const root = this.made.cloneNode(true), next: (Node | null | undefined)[] = [];
-    const at = this.ways.map((way) => { let n = root; for (const i of way) n = child_(n, i)!; return n; });
-    for (let i = 0; i < at.length; i++) next.push(this.before[i] === undefined ? undefined : child_(at[i], this.before[i]));
+  make(r: R, parent: N, values: unknown[]): { root: N; at: N[]; next: (N | null | undefined)[] } {
+    this.made ??= this.shape(this.spec, [], values);
+    const root = r.make(this.made, parent), next: (N | null | undefined)[] = [];
+    const at = this.ways.map((way) => { let n = root; for (const i of way) n = child_(r, n, i)!; return n; });
+    for (let i = 0; i < at.length; i++) next.push(this.before[i] === undefined ? undefined : child_(r, at[i], this.before[i]));
     return { root, at, next };
   }
 
-  // A hole that holds a text in the first block made gets a text node of the template; one that
-  // holds elements gets none.
-  private first([tag, fixed, live, children]: Spec, way: number[], values: unknown[]): Node {
-    const el = tag === "" ? document.createDocumentFragment() : document.createElement(tag);
-    for (const name in fixed) (el as Element).setAttribute(name, fixed[name]);
+  // A hole that holds a text in the first block made gets a text in the shape; one that holds
+  // elements gets none.
+  private shape([tag, fixed, live, children]: Spec, way: number[], values: unknown[]): Shape {
+    const inner: (Shape | string)[] = [];
     for (const [, hole] of live) this.ways[hole] = way;
-    let n = 0;
     for (const c of children) {
       if (typeof c === "number" && typeof values[c] === "object" && values[c] !== null) {
         this.ways[c] = way;
-        this.before[c] = n;
+        this.before[c] = inner.length;
         continue;
       }
-      if (typeof c === "number") this.ways[c] = [...way, n];
-      el.appendChild(typeof c === "object" ? this.first(c, [...way, n], values) : new Text(typeof c === "string" ? c : ""));
-      n++;
+      if (typeof c === "number") this.ways[c] = [...way, inner.length];
+      inner.push(typeof c === "object" ? this.shape(c, [...way, inner.length], values) : typeof c === "string" ? c : "");
     }
-    return el;
+    return shape(tag, fixed, inner);
   }
 }
 
-function child_(parent: Node, i: number): Node | null {
-  let n = parent.firstChild;
-  while (i-- > 0) n = n!.nextSibling;
+function child_(r: R, parent: N, i: number): N | null {
+  let n = r.first(parent);
+  while (i-- > 0) n = r.next(n);
   return n;
 }
 
@@ -85,31 +84,34 @@ export const template = (spec: Spec, kinds: number[]): Template => new Template(
 export const block = (t: Template, values: unknown[], key?: Key): Block => new Block(t, values, key);
 export const child = (c: any, props: Record<string, unknown>, key?: Key): Child => new Child(c, props, key);
 
-/** Something in the page: it has at least one node. */
-interface Part extends Row {
-  key: Key;
+/** Something that is shown: it has at least one node. */
+export abstract class Part implements Row<N> {
+  key: Key = undefined;
+  abstract get first(): N;
+  abstract get last(): N;
   /** Takes over `v` if it is the same kind of thing; false: put another in its place. */
-  patch(v: unknown): boolean;
+  abstract patch(v: unknown, r: R): boolean;
   /** Ends what is alive in it; its nodes are the caller's. */
-  end(): void;
+  abstract end(): void;
 }
 
 const isText = (v: unknown): boolean => typeof v === "string" || typeof v === "number";
 const textOf = (v: unknown): string => (isText(v) ? String(v) : "");
 
-class TextPart implements Part {
-  key: Key = undefined;
-  first: Text;
-  constructor(node: Text, private now: unknown) {
-    this.first = node;
+class TextPart extends Part {
+  constructor(readonly node: N, private now: unknown) {
+    super();
   }
-  get last(): Node {
-    return this.first;
+  get first(): N {
+    return this.node;
   }
-  patch(v: unknown): boolean {
+  get last(): N {
+    return this.node;
+  }
+  patch(v: unknown, r: R): boolean {
     if (typeof v === "object" && v !== null) return false;
     if (v !== this.now) {
-      this.first.data = textOf(v);
+      r.text(this.node, textOf(v));
       this.now = v;
     }
     return true;
@@ -125,16 +127,16 @@ class Handler {
   }
 }
 
-class BlockPart implements Part {
-  key: Key;
+class BlockPart extends Part {
   private t: Template;
   private values: unknown[];
   /** For each hole: its part, its handler, or its element. */
   private holes: any[];
-  private one: Node | null = null;
-  private edges: [Part | Node, Part | Node] | null = null;
+  private one: N | null = null;
+  private edges: [Part | N, Part | N] | null = null;
 
   constructor(b: Block, at: Cursor) {
+    super();
     this.t = b.t;
     this.key = b.key;
     this.values = b.values;
@@ -143,94 +145,95 @@ class BlockPart implements Part {
     else this.make(at);
   }
 
-  get first(): Node {
+  get first(): N {
     return this.one ?? edge(this.edges![0], true);
   }
-  get last(): Node {
+  get last(): N {
     return this.one ?? edge(this.edges![1], false);
   }
 
   private make(at: Cursor): void {
-    const { values, holes, t } = this;
-    const { root, at: nodes, next } = t.make(values);
-    const whole = root.nodeType !== 11;
-    // The edges of a fragment, before the page takes its nodes out of it.
-    const [from, to] = [root.firstChild, root.lastChild];
+    const { values, holes, t } = this, { r, parent } = at;
+    const { root, at: nodes, next } = t.make(r, parent, values);
+    const whole = t.spec[0] !== "";
+    // The edges of several nodes, before they are taken out of what holds them.
+    const from = whole ? null : r.first(root);
+    let to = from;
+    if (!whole) for (let n = from; n !== null; n = r.next(n)) to = n;
     let inner = false;
     for (let i = 0; i < nodes.length; i++) {
       const v = values[i], node = nodes[i];
-      if (t.kinds[i] > TEXT) this.attr(i, node as HTMLElement, false);
+      if (t.kinds[i] > TEXT) this.attr(i, node, r, false);
       else if (typeof v !== "object" || v === null) {
-        const text = next[i] === undefined ? (node as Text) : node.insertBefore(new Text(""), next[i]!);
         const s = textOf(v);
-        if (s !== "") text.data = s;
-        holes[i] = new TextPart(text, v);
+        if (next[i] === undefined) {
+          if (s !== "") r.text(node, s);
+          holes[i] = new TextPart(node, v);
+        } else {
+          const text = r.make(s, node);
+          r.put(node, text, next[i]!);
+          holes[i] = new TextPart(text, v);
+        }
       } else inner = true;
     }
-    // First into the page, then what is inside it: a tree that is put in whole is walked again at
+    // First into its place, then what is inside it: a tree that is put in whole is walked again at
     // every level above it.
-    const parent = at.parent;
-    if (whole) parent.insertBefore(root, at.next);
-    const stay = whole ? null : at.next;
-    if (!whole) parent.insertBefore(root, stay);
+    at.put(root);
     if (inner) {
       for (let i = 0; i < nodes.length; i++) {
-        const v = values[i], node = nodes[i];
+        const v = values[i], node = nodes[i], before = next[i];
         if (holes[i] !== undefined || t.kinds[i] > TEXT) continue;
-        const next_ = next[i];
-        // What stood in the fragment itself stands in the page's parent now.
-        const own = node === root && !whole ? parent : next_ === undefined ? node.parentNode! : node;
-        if (next_ !== undefined) {
-          const end = next_ ?? (own === parent && !whole ? stay : null);
-          holes[i] = part(v, new Cursor(own, end === null ? own.lastChild : end.previousSibling, false));
+        // What stood beside others without a tag around them stands in `parent` now.
+        if (before !== undefined) {
+          const beside = node === root && !whole;
+          holes[i] = part(v, new Cursor(r, beside ? parent : node, before ?? (beside ? at.next : null), false));
         } else {
-          holes[i] = part(v, new Cursor(own, node.previousSibling, false));
-          own.removeChild(node);
+          const own = r.parent(node);
+          holes[i] = part(v, new Cursor(r, own, node, false));
+          r.remove(own, node);
         }
       }
     }
-    if (whole) this.one = at.prev = root;
+    if (whole) this.one = root;
     else {
       const kids = t.spec[3], a = kids[0], b = kids[kids.length - 1];
       this.edges = [typeof a === "number" ? holes[a] : from!, typeof b === "number" ? holes[b] : to!];
-      at.prev = stay === null ? parent.lastChild : stay.previousSibling;
     }
   }
 
-  /** The server's nodes, in the order it wrote them. */
-  private take([tag, fixed, live, children]: Spec, at: Cursor, top: boolean): void {
-    let inner = at;
+  /** The nodes that are there, in the order the server wrote them. */
+  private take([tag, fixed, live, children]: Spec, at: Cursor, top: boolean): N {
+    let inner = at, el: N = null;
     if (tag !== "") {
-      const { el, found } = at.element(tag);
+      const got = at.element(tag);
+      el = got.el;
       if (top) this.one = el;
-      if (!found) for (const name in fixed) el.setAttribute(name, fixed[name]);
-      inner = new Cursor(el, null, found);
-      for (const [, hole] of live) this.attr(hole, el, found);
+      if (!got.found) for (const name in fixed) at.r.attr(el, name, fixed[name]);
+      inner = new Cursor(at.r, el, got.found ? at.r.first(el) : null, got.found);
+      for (const [, hole] of live) this.attr(hole, el, at.r, got.found);
     }
-    let from: Part | Node | null = null, to: Part | Node | null = null;
+    let from: Part | N = null, to: Part | N = null;
     for (const c of children) {
-      if (typeof c === "object") this.take(c, inner, false);
-      else if (typeof c === "string") inner.text(c);
-      else this.holes[c] = part(this.values[c], inner);
-      if (tag === "") {
-        to = typeof c === "number" ? this.holes[c] : inner.prev!;
-        from ??= to;
-      }
+      if (typeof c === "object") to = this.take(c, inner, false);
+      else if (typeof c === "string") to = inner.text(c);
+      else to = this.holes[c] = part(this.values[c], inner);
+      from ??= to;
     }
-    if (tag === "") this.edges = [from!, to!];
+    if (tag === "") this.edges = [from, to];
+    return el;
   }
 
-  private attr(i: number, el: HTMLElement, found: boolean): void {
+  private attr(i: number, el: N, r: R, found: boolean): void {
     const v = this.values[i], kind = this.t.kinds[i];
-    if (kind === HANDLER) el.addEventListener(this.t.names[i].slice(2).toLowerCase(), (this.holes[i] = new Handler(v as any)));
-    else if (kind === MODEL) bindModel(el as HTMLInputElement, v as any, found);
+    if (kind === HANDLER) r.listen(el, this.t.names[i], (this.holes[i] = new Handler(v as any)));
+    else if (kind === MODEL) r.model(el, v as any, found);
     else {
       this.holes[i] = el;
-      if (!found && v != null && v !== false) setAttr(el, this.t.names[i], v);
+      if (!found && v != null && v !== false) r.attr(el, this.t.names[i], v);
     }
   }
 
-  patch(v: unknown): boolean {
+  patch(v: unknown, r: R): boolean {
     if (!(v instanceof Block) || v.t !== this.t || v.key !== this.key) return false;
     const old = this.values, now = v.values, { kinds, names } = this.t;
     if (old === now) return true;
@@ -239,9 +242,9 @@ class BlockPart implements Part {
       const v = now[i];
       if (v === old[i]) continue;
       const kind = kinds[i];
-      if (kind <= TEXT) this.holes[i] = patched(this.holes[i], v);
+      if (kind <= TEXT) this.holes[i] = patched(this.holes[i], v, r);
       else if (kind === HANDLER) this.holes[i].f = v;
-      else if (kind !== MODEL) setAttr(this.holes[i], names[i], v);
+      else if (kind !== MODEL) r.attr(this.holes[i], names[i], v);
     }
     return true;
   }
@@ -252,7 +255,7 @@ class BlockPart implements Part {
   }
 }
 
-const edge = (p: Part | Node, first: boolean): Node => (p instanceof Node ? p : first ? p.first : p.last);
+const edge = (p: Part | N, first: boolean): N => (p instanceof Part ? (first ? p.first : p.last) : p);
 
 /**
  * The props a component sees: one object for its whole life, whose fields are what the parent's
@@ -292,15 +295,17 @@ function fieldsOf(c: PropsClass, props: Record<string, unknown>): void {
 }
 
 /** A component in the page: made by `component` (setup and render function) or a plain function. */
-class ChildPart implements Part {
-  key: Key;
+class ChildPart extends Part {
   private c: any;
   private props: Props;
   private inner: Part | null = null;
   private effect: Effect;
   private own: Owner;
+  private r: R;
 
   constructor(v: Child, private at: Cursor) {
+    super();
+    this.r = at.r;
     const c = (this.c = v.c as any);
     this.key = v.key;
     const Class: PropsClass = (c.props ??= propsClass());
@@ -318,21 +323,19 @@ class ChildPart implements Part {
     const own = (this.own = new Owner(owner));
     const cx = new Cx(own);
     const render = build(() => owned(own, () => setup(props, cx)));
-    const mark = cx.late.length > 0 && at.hydrate && at.next instanceof Comment ? at.next : null;
-    if (mark !== null) at.prev = mark;
+    const id = cx.late.length > 0 ? at.mark : null, mark = id !== null ? at.skip() : null;
     this.effect = new Effect(guarded(own, () => {
       const v = cx.ready() ? render() : null;
       build(() => owned(own, () => this.show(v)));
     }), own.depth, true, (e) => (props.render = e));
-    if (mark !== null) {
-      const end = at.next as Comment;
-      at.prev = end;
-      if (end.data === `/${mark.data}` && !cx.late.every((l) => l.there)) {
+    if (id !== null && at.mark === `/${id}`) {
+      at.skip();
+      if (!cx.late.every((l) => l.there)) {
         // The late content is in the page now: taken over as the rest was.
-        late.set(mark.data, () => {
+        late.set(id, () => {
           this.inner!.end();
           this.inner = null;
-          this.at = new Cursor(mark.parentNode!, mark, true);
+          this.at = new Cursor(at.r, at.r.parent(mark), at.r.next(mark), true);
           this.effect.go();
         });
       }
@@ -340,13 +343,13 @@ class ChildPart implements Part {
   }
 
   private show(v: unknown): void {
-    this.inner = this.inner === null ? part(v, this.at) : patched(this.inner, v);
+    this.inner = this.inner === null ? part(v, this.at) : patched(this.inner, v, this.r);
   }
 
-  get first(): Node {
+  get first(): N {
     return this.inner!.first;
   }
-  get last(): Node {
+  get last(): N {
     return this.inner!.last;
   }
 
@@ -365,7 +368,7 @@ class ChildPart implements Part {
 
   private tookOut(name: string): void {
     if (!this.props.taken?.delete(name)) return;
-    console.error(new Error(`The prop "${name}" of ${this.c.name || "a component"} has changed, but its setup read it once and keeps the first value. Read props.${name} in the render function or in a computed(); if the first value is meant, write first(() => props.${name}).`));
+    console.error(new Error(`The prop "${name}" of ${this.c.name || "a component"} has changed, but its setup read it once and keeps the first value. Read props.${name} in the render function or in a computed(); if the first value is meant, write untrack(() => props.${name}).`));
   }
 
   end(): void {
@@ -401,78 +404,76 @@ function guarded(by: Owner, run: () => void): () => void {
 }
 const scopes = new WeakMap<Owner, (e: unknown) => void>();
 
-export class ErrorPart implements Part {
-  key: Key;
+export class ErrorPart extends Part {
   private own: Owner;
   private inner!: Part;
   private failed = false;
+  private r: R;
 
   constructor(private v: Child, at: Cursor) {
+    super();
+    this.r = at.r;
     this.key = v.key;
     this.own = new Owner(owner);
     this.inner = this.place(at);
   }
 
   private place(at: Cursor): Part {
-    const before = at.prev, { parent } = at;
+    const { r, parent } = at;
     this.failed = false;
     const own = (this.own = new Owner(this.own.outer));
     scopes.set(own, (e) => this.fail(e));
-    const mark = at.hydrate ? at.next : null;
-    if (mark instanceof Comment && mark.data === "!") return this.takeFailed(at, mark);
+    if (at.mark === "!") return this.takeFailed(at);
+    const start = r.make("", parent), { next } = at;
+    r.put(parent, start, next);
     try {
       return owned(own, () => part(this.v.props.children, at));
     } catch (e) {
       // Nothing of the half stays, nor of what the server wrote for it.
       own.end();
-      const stop = at.hydrate ? null : at.next;
-      if (at.hydrate) while ((before === null ? parent.firstChild : before.nextSibling) !== null) parent.removeChild((before === null ? parent.firstChild : before.nextSibling)!);
-      else while ((before === null ? parent.firstChild : before.nextSibling) !== stop) parent.removeChild((before === null ? parent.firstChild : before.nextSibling)!);
-      at.prev = before;
-      return this.fallback(e, new Cursor(parent, before, false), at);
+      if (at.hydrate) at.next = null;
+      for (let n = r.next(start); n !== at.next; n = r.next(start)) r.remove(parent, n!);
+      return this.fallback(e, new Cursor(r, parent, at.next, false));
+    } finally {
+      r.remove(parent, start);
     }
   }
 
   /** It failed on the server, which wrote the fallback between two marks: tried here beside the page. */
-  private takeFailed(at: Cursor, mark: Comment): Part {
-    const aside = document.createDocumentFragment(), { parent } = at;
-    parent.removeChild(mark);
+  private takeFailed(at: Cursor): Part {
+    const { r, parent } = at, mark = at.skip(), aside = r.make(shape(""), parent);
+    r.remove(parent, mark);
     let made: Part;
     let fits = false;
     try {
-      made = owned(this.own, () => part(this.v.props.children, new Cursor(aside, null, false)));
+      made = owned(this.own, () => part(this.v.props.children, new Cursor(r, aside, null, false)));
       fits = true;
     } catch (e) {
       this.own.end();
       made = this.fallback(e, at);
     }
-    for (let n = at.next; n !== null; n = at.next) {
-      parent.removeChild(n);
-      if (n instanceof Comment && n.data === "/!") break;
+    while (at.next !== null) {
+      const last = at.mark === "/!";
+      r.remove(parent, at.skip());
+      if (last) break;
     }
-    if (fits) {
-      const { last } = made;
-      parent.insertBefore(aside, at.next);
-      at.prev = last;
-    }
+    if (fits) at.put(aside);
     return made;
   }
 
-  private fallback(e: unknown, at: Cursor, outer?: Cursor): Part {
+  private fallback(e: unknown, at: Cursor): Part {
     this.failed = true;
     const message = e instanceof Error ? e.message : String(e);
-    const made = owned(this.own, () => part((this.v.props.fallback as any)(message, () => this.retry()), at));
-    if (outer !== undefined) outer.prev = at.prev;
-    return made;
+    return owned(this.own, () => part((this.v.props.fallback as any)(message, () => this.retry()), at));
   }
 
   private swap(make: (at: Cursor) => Part): void {
-    const old = this.inner, { first } = old;
-    const at = new Cursor(first.parentNode!, first.previousSibling, false);
+    const old = this.inner, { r } = this, { first } = old;
+    const at = new Cursor(r, r.parent(first), first, false);
     old.end();
     this.own.end();
     this.inner = build(() => make(at));
-    removeNodes(old);
+    removeNodes(old, r);
   }
   private fail(e: unknown): void {
     this.swap((at) => this.fallback(e, at));
@@ -483,10 +484,10 @@ export class ErrorPart implements Part {
     queueMicrotask(() => { if (this.failed && this.own === own) this.swap((at) => this.place(at)); });
   }
 
-  get first(): Node {
+  get first(): N {
     return this.inner.first;
   }
-  get last(): Node {
+  get last(): N {
     return this.inner.last;
   }
   patch(v: unknown): boolean {
@@ -494,7 +495,7 @@ export class ErrorPart implements Part {
     this.v = v;
     if (!this.failed) {
       try {
-        const now = owned(this.own, () => patched(this.inner, v.props.children));
+        const now = owned(this.own, () => patched(this.inner, v.props.children, this.r));
         // A component below that failed has put the fallback here already.
         if (!this.failed) this.inner = now;
       } catch (e) {
@@ -509,47 +510,53 @@ export class ErrorPart implements Part {
   }
 }
 
-export class PortalPart implements Part {
-  key: Key;
-  first: Node;
+export class ElsewherePart extends Part {
   private inner: Part;
-  constructor(private v: Child, at: Cursor) {
+  private node: N;
+  private r: R;
+  /** `to`: where the children go; at the place itself is an empty text. */
+  constructor(private v: Child, at: Cursor, to: Cursor) {
+    super();
+    this.r = to.r;
     this.key = v.key;
-    this.first = at.put(new Text(""));
-    this.inner = part(v.props.children, new Cursor(document.body, document.body.lastChild, false));
+    this.node = at.put(at.r.make("", at.parent));
+    this.inner = part(v.props.children, to);
   }
-  get last(): Node {
-    return this.first;
+  get first(): N {
+    return this.node;
+  }
+  get last(): N {
+    return this.node;
   }
   patch(v: unknown): boolean {
     if (!(v instanceof Child) || v.c !== this.v.c || v.key !== this.key) return false;
-    this.inner = patched(this.inner, v.props.children);
+    this.inner = patched(this.inner, v.props.children, this.r);
     return true;
   }
   end(): void {
     this.inner.end();
-    removeNodes(this.inner);
+    removeNodes(this.inner, this.r);
   }
 }
 
-class ListPart implements Part {
-  key: Key = undefined;
+class ListPart extends Part {
   private rows: Part[];
   constructor(private old: unknown[], at: Cursor) {
+    super();
     const v = old;
     this.rows = v.map((x) => part(x, at));
-    if (this.rows.length === 0) this.rows.push(new TextPart(at.put(new Text("")), null));
+    if (this.rows.length === 0) this.rows.push(new TextPart(at.text(""), null));
     check(v);
   }
 
-  get first(): Node {
+  get first(): N {
     return this.rows[0].first;
   }
-  get last(): Node {
+  get last(): N {
     return this.rows[this.rows.length - 1].last;
   }
 
-  patch(v: unknown): boolean {
+  patch(v: unknown, r: R): boolean {
     if (v === this.old) return true;
     if (!Array.isArray(v)) return false;
     this.old = v;
@@ -558,12 +565,12 @@ class ListPart implements Part {
     // The usual cases first: the same rows, more or fewer at the end.
     let same = 0;
     const both = Math.min(old.length, v.length);
-    while (same < both && old[same].key === keyOf(v[same]) && old[same].patch(v[same])) same++;
+    while (same < both && old[same].key === keyOf(v[same]) && old[same].patch(v[same], r)) same++;
     if (same === v.length && same === old.length) return true;
-    const parent = old[0].first.parentNode!, end = this.last.nextSibling;
+    const parent = r.parent(old[0].first), end = r.next(this.last);
     // And the same at the end.
     let tail = 0;
-    while (tail < both - same && old[old.length - 1 - tail].key === keyOf(v[v.length - 1 - tail]) && old[old.length - 1 - tail].patch(v[v.length - 1 - tail])) tail++;
+    while (tail < both - same && old[old.length - 1 - tail].key === keyOf(v[v.length - 1 - tail]) && old[old.length - 1 - tail].patch(v[v.length - 1 - tail], r)) tail++;
     const next = old.slice(0, same), was: number[] = [];
     const wanted = v.slice(same, v.length - tail), stop = old.length - tail;
     const used = new Uint8Array(old.length);
@@ -579,29 +586,29 @@ class ListPart implements Part {
         }
         at = byKey.get(key);
       }
-      const row = at !== undefined && used[at] === 0 && old[at].patch(wanted[i]) ? old[at] : null;
+      const row = at !== undefined && used[at] === 0 && old[at].patch(wanted[i], r) ? old[at] : null;
       if (row !== null) used[at!] = 1;
       was.push(row === null ? -1 : at!);
       next.push(row ?? (null as any));
     }
     if (v.length === 0) {
-      const only = this.first.previousSibling === null && end === null;
-      for (const row of old) { row.end(); if (!only) removeNodes(row); }
-      const empty = new Text("");
-      if (only) parent.textContent = "";
-      parent.insertBefore(empty, end);
+      const only = end === null && r.first(parent) === this.first;
+      for (const row of old) { row.end(); if (!only) removeNodes(row, r); }
+      const empty = r.make("", parent);
+      if (only) r.empty(parent);
+      r.put(parent, empty, end);
       next.push(new TextPart(empty, null));
     } else {
       const gone: Part[] = [];
       for (let i = same; i < stop; i++) if (used[i] === 0) gone.push(old[i]);
       const rows = next.slice(same);
       const seat = rows.map((r, i) => r ?? ({ first: null, last: null, i } as any));
-      order(seat, was, parent, tail > 0 ? old[stop].first : end, (s: any, i, before) => {
-        const made = part(wanted[i], new Cursor(parent, before === null ? parent.lastChild : before.previousSibling, false));
+      order(r, seat, was, parent, tail > 0 ? old[stop].first : end, (s: any, i, before) => {
+        const made = part(wanted[i], new Cursor(r, parent, before, false));
         next[same + i] = made;
         s.first = made.first;
       });
-      for (const row of gone) { row.end(); removeNodes(row); }
+      for (const row of gone) { row.end(); removeNodes(row, r); }
       for (let i = stop; i < old.length; i++) next.push(old[i]);
     }
     this.rows = next;
@@ -637,20 +644,20 @@ export function part(v: unknown, at: Cursor): Part {
 }
 
 /** `p` showing `v`, or another part in its place. */
-function patched(p: Part, v: unknown): Part {
-  if (p.patch(v)) return p;
+export function patched(p: Part, v: unknown, r: R): Part {
+  if (p.patch(v, r)) return p;
   const { first } = p;
-  const made = part(v, new Cursor(first.parentNode!, first.previousSibling, false));
+  const made = part(v, new Cursor(r, r.parent(first), first, false));
   p.end();
-  removeNodes(p);
+  removeNodes(p, r);
   return made;
 }
 
-function removeNodes(p: Row): void {
-  const { last } = p, parent = last.parentNode!;
+function removeNodes(p: Part, r: R): void {
+  const { last } = p, parent = r.parent(last);
   for (let n = p.first; ; ) {
-    const next = n.nextSibling!;
-    parent.removeChild(n);
+    const next = r.next(n);
+    r.remove(parent, n);
     if (n === last) return;
     n = next;
   }

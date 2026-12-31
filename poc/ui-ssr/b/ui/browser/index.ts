@@ -1,7 +1,8 @@
 import { arrived, owner, page } from "../../../ui/browser/owner";
 import { build, unread } from "../../../ui/browser/signal";
-import { Cursor } from "../../../ui/browser/place";
-import { child, part } from "./block";
+import { child, part } from "./core/block";
+import { Cursor } from "./core/renderer";
+import { page as renderer } from "./page";
 import { Cx, late } from "./cx";
 import type { Element } from "./jsx-runtime";
 
@@ -18,12 +19,12 @@ export function component<P = {}>(setup: (props: P, cx: Cx) => () => Element | s
 }
 
 /** The value of this moment, for setup: it will not follow. */
-export const first = <T>(read: () => T): T => unread(read);
+export const untrack = <T>(read: () => T): T => unread(read);
 
 /** Makes the server's page alive. */
 export function hydrate(app: (props: {}) => Element, root: HTMLElement, setup?: (cx: Cx) => void): void {
   setup?.(new Cx(owner));
-  build(() => part(child(app, {}), new Cursor(root, null, true)));
+  build(() => part(child(app, {}), new Cursor(renderer, root, root.firstChild, true)));
   const put = page.late;
   if (put === undefined) return;
   page.late = (id) => {
@@ -37,5 +38,5 @@ export function hydrate(app: (props: {}) => Element, root: HTMLElement, setup?: 
 
 /** Makes a page in an empty `root`, or takes over what is there. */
 export function mount(app: (props: {}) => Element, root: HTMLElement, take = false): void {
-  build(() => part(child(app, {}), new Cursor(root, null, take)));
+  build(() => part(child(app, {}), new Cursor(renderer, root, take ? root.firstChild : null, take)));
 }

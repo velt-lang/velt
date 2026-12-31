@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+// A component package without a tag: it works with every renderer.
+export const pkg: Package = {
+  name: "shared",
+  version: "0.0.1",
+  dependencies: { core: { path: "../core" } },
+  jsx: { importSource: "core" },
+};

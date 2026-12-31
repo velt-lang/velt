@@ -1,0 +1,122 @@
+// The terminal: `<box>` puts what is in it below each other, `<row>` beside each other, `<text>` and
+// `<button>` show it. Tab goes to the next button and Enter presses it.
+
+import type { AttrValue, Element } from "core";
+import { Live } from "core/live";
+import type { Renderer } from "core/live";
+
+class Node {
+  readonly tag: string;
+  words: string;
+  attrs: Map<string, AttrValue> = new Map<string, AttrValue>();
+  kids: Node[] = [];
+  parent: Node | null = null;
+
+  constructor(tag: string, words: string) {
+    this.tag = tag;
+    this.words = words;
+  }
+
+  /** Its lines. */
+  lines(focus: Node | null): string[] {
+    if (this.tag === "") {
+      return this.words === "" ? [] : [this.words];
+    }
+    const inner = this.kids.map((k) => k.lines(focus)).filter((l) => l.length > 0);
+    if (this.tag === "box") {
+      return inner.flat();
+    }
+    const one = inner.map((l) => l.join(" ")).join(this.tag === "row" ? " " : "");
+    if (this.tag === "button") {
+      return [this === focus ? `\x1b[7m[${one}]\x1b[0m` : `[${one}]`];
+    }
+    return [this.attrs.get("bold") === true ? `\x1b[1m${one}\x1b[0m` : one];
+  }
+
+  buttons(): Node[] {
+    return this.tag === "button" ? [this] : this.kids.flatMap((k) => k.buttons());
+  }
+}
+
+class Screen implements Renderer<Node> {
+  /** Calls the flush when the key's handler is done, then paints: once for each key. */
+  waiting: (() => void) | null = null;
+
+  element(tag: string): Node {
+    return new Node(tag, "");
+  }
+  text(s: string): Node {
+    return new Node("", s);
+  }
+  setText(node: Node, s: string): void {
+    node.words = s;
+  }
+  setAttr(node: Node, name: string, value: AttrValue): void {
+    node.attrs.set(name, value);
+  }
+  insert(parent: Node, node: Node, next: Node | null): void {
+    if (node.parent === parent && this.after(node) === next) {
+      return;
+    }
+    this.remove(node);
+    const at = next === null ? parent.kids.length : parent.kids.indexOf(next);
+    parent.kids.splice(at, 0, node);
+    node.parent = parent;
+  }
+  remove(node: Node): void {
+    const { parent } = node;
+    if (parent !== null) {
+      parent.kids.splice(parent.kids.indexOf(node), 1);
+      node.parent = null;
+    }
+  }
+  after(node: Node): Node | null {
+    const kids = node.parent?.kids ?? [];
+    const at = kids.indexOf(node) + 1;
+    return at < kids.length ? kids[at] : null;
+  }
+  later(flush: () => void): void {
+    this.waiting = flush;
+  }
+}
+
+function firstOf(buttons: Node[]): Node | null {
+  return buttons.length > 0 ? buttons[0] : null;
+}
+
+/** An app in the terminal. */
+export class Terminal {
+  private readonly screen: Screen = new Screen();
+  private readonly root: Node = new Node("box", "");
+  readonly live: Live<Node, Screen>;
+  private focus: Node | null = null;
+
+  constructor(app: Element) {
+    this.live = new Live<Node, Screen>(this.screen);
+    this.live.show(app, this.root);
+    this.focus = firstOf(this.root.buttons());
+  }
+
+  key(key: string): void {
+    const buttons = this.root.buttons();
+    if (key === "tab" && buttons.length > 0) {
+      const at = buttons.findIndex((b) => b === this.focus);
+      this.focus = buttons[(at + 1) % buttons.length];
+    } else if (key === "enter") {
+      const press = this.focus?.attrs.get("onPress");
+      if (typeof press === "function") {
+        press();
+      }
+    }
+    const flush = this.screen.waiting;
+    this.screen.waiting = null;
+    flush?.();
+    if (!this.root.buttons().some((b) => b === this.focus)) {
+      this.focus = firstOf(this.root.buttons());
+    }
+  }
+
+  paint(): string {
+    return this.root.lines(this.focus).join("\n");
+  }
+}
