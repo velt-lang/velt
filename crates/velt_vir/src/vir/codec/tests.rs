@@ -403,6 +403,38 @@ fn a_body_put_away_comes_back() {
     assert!(matches!(away.whole(), std::borrow::Cow::Borrowed(_)));
 }
 
+/// A program written with its bodies apart comes back with them put away, whether they were or not.
+#[test]
+fn a_program_comes_back_with_its_bodies_put_away() {
+    let p = program();
+    let mut away = p.clone();
+    away.funcs.iter_mut().for_each(Function::pack);
+    let bytes = encode_packed(&p);
+    assert!(bytes == encode_packed(&away));
+    let back = decode_packed(&bytes).expect("whole");
+    let bodies = |p: &Program| p.funcs.iter().filter(|f| !f.blocks.is_empty()).count();
+    assert!(bodies(&p) > 0 && bodies(&back) == 0);
+    assert_eq!(whole(&back.whole()), whole(&p));
+    assert!(encode_packed(&back) == bytes && encode(&back) == encode(&p));
+    for n in 0..bytes.len() {
+        assert!(decode_packed(&bytes[..n]).is_none(), "{n}");
+    }
+}
+
+/// What was noted of a body, and how many blocks it has, come back with it.
+#[test]
+fn a_body_put_away_is_written_with_its_notes() {
+    let p = program();
+    let mut noted = p.clone();
+    noted.funcs.iter_mut().for_each(Function::pack_noting);
+    let back = decode_packed(&encode_packed(&noted)).expect("whole");
+    for (i, f) in p.funcs.iter().enumerate() {
+        let notes = (!f.blocks.is_empty()).then(|| CallNotes::of(f));
+        assert_eq!(back.funcs[i].packed.calls(), notes.as_ref(), "{}", f.symbol);
+        assert_eq!(back.funcs[i].block_count(), f.blocks.len(), "{}", f.symbol);
+    }
+}
+
 /// Whoever only reads a body leaves it as it was put away; a change of it is put away with it.
 #[test]
 fn a_body_put_away_is_read_and_changed() {
@@ -498,6 +530,7 @@ fn a_number_no_constant_can_have_is_not_read() {
         let mut w = Writer {
             out: vec![],
             last: None,
+            packs: false,
         };
         n.enc(&mut w);
         let mut r = Reader::new(&w.out);
@@ -545,6 +578,7 @@ fn a_count_of_more_than_the_bytes_left_is_none() {
         let mut w = Writer {
             out: vec![],
             last: None,
+            packs: false,
         };
         w.int(count);
         w.out.extend([0; 3]);
@@ -590,6 +624,7 @@ fn a_path_is_written_as_the_list_of_its_steps() {
         let mut w = Writer {
             out: vec![],
             last: None,
+            packs: false,
         };
         v.enc(&mut w);
         w.out
@@ -674,6 +709,7 @@ fn places_come_back_as_the_blocks_have_them() {
         let mut w = Writer {
             out: vec![],
             last: None,
+            packs: false,
         };
         enc_locs(locs, &mut w);
         w.out
@@ -717,6 +753,7 @@ fn a_place_without_a_path_is_one_number() {
         let mut w = Writer {
             out: vec![],
             last: None,
+            packs: false,
         };
         place.enc(&mut w);
         assert_eq!(w.out.len(), bytes, "{place:?}");

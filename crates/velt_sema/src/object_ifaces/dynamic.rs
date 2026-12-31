@@ -72,6 +72,7 @@ pub(crate) fn make_dynamic_object_impls(cx: &mut Ctx) {
                 cx.widen_converted();
             }
             for &t in &sources {
+                velt_common::give_up::point();
                 for (iface, args) in pass.iter().cloned() {
                     if done.insert((t, iface, args.clone())) {
                         made_any = true;

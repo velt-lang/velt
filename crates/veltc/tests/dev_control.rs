@@ -691,6 +691,20 @@ fn deaf(dir: &TestDir) -> String {
         .into()
 }
 
+/// The processes `velt dev` started, once there is one: it says `building` before it starts any.
+#[cfg(unix)]
+fn first_started_by(velt: u32) -> Vec<u32> {
+    let since = std::time::Instant::now();
+    loop {
+        let started = processes::started_by(velt);
+        if !started.is_empty() || since.elapsed() > GUARD {
+            return started;
+        }
+        // timing: polls for a process of another process, which nothing tells of.
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// However the starter ends, `velt dev` and the program do: a program that is asked and ends within
 /// two seconds, one that doesn't listen within seven.
 #[test]
@@ -728,7 +742,7 @@ fn the_starter_is_killed() {
                     }
                 }
                 #[cfg(unix)]
-                pids.extend(processes::started_by(pids[0]));
+                pids.extend(first_started_by(pids[0]));
                 assert!(pids.len() > 1 || cfg!(windows), "{at}: {pids:?}");
                 starter.kill().unwrap();
                 starter.wait().unwrap();
