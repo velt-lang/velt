@@ -7,8 +7,8 @@
 use velt_sema::hir::{TyId, TyKind};
 
 use crate::lower::hook_calls::{self as hooks, ty, HookTy};
-use crate::lower::{FnLower, ScopeKind};
-use crate::vir::{self, BlockId, Const, Operand, Place, Rvalue, Ty};
+use crate::lower::{cint, FnLower, ScopeKind};
+use crate::vir::{self, BinOp, BlockId, Const, Operand, Place, Rvalue, Ty};
 
 /// std's class whose errors show the ones they are made of, and the field that holds them.
 const AGGREGATE: &str = velt_common::std_item!(lang_promise_aggregate_error, "AggregateError");
@@ -123,6 +123,7 @@ impl FnLower<'_, '_> {
             tests.push(self.hidden_depth(depth));
         }
         tests.extend(e.cause.clone());
+        tests.extend(self.has_extras(e.place, e.ty));
         for ((index, _, t), _) in &e.fields {
             let fp = self.field_place(e.place, e.ty, *index);
             tests.push(self.field_present(&fp, e.ty, *index, *t));
@@ -183,6 +184,7 @@ impl FnLower<'_, '_> {
             self.switch_to(on);
         }
         self.push_error_fields(e, child, written);
+        self.push_error_added(e, child, written);
         let (after_bb, done) = (self.new_block(), self.new_block());
         self.branch(Operand::Copy(Place::local(shown_after)), after_bb, done);
         self.switch_to(after_bb);
@@ -190,7 +192,44 @@ impl FnLower<'_, '_> {
         self.goto(done);
         self.switch_to(done);
         self.push_hidden_accessors(e.buf, e.ty, child, ", ");
+        if self.cx.extras_slot(e.ty).is_none() {
+            return self.push_text(e.buf, " }");
+        }
+        // The fields added to it may all be deleted again.
+        let (close, end) = (self.new_block(), self.new_block());
+        self.branch(Operand::Copy(Place::local(written)), close, end);
+        self.switch_to(close);
         self.push_text(e.buf, " }");
+        self.goto(end);
+        self.switch_to(end);
+    }
+
+    /// The fields the program added to the error (extra_keys.rs).
+    fn push_error_added(&mut self, e: &Printed<'_>, child: &Operand, written: vir::Local) {
+        if self.cx.extras_slot(e.ty).is_none() {
+            return;
+        }
+        let some = Operand::Copy(Place::local(written));
+        let some = self.rvalue_temp(Ty::U32, Rvalue::Cast(some, Ty::U32));
+        let two = cint(2, Ty::U32);
+        let before = self.rvalue_temp(Ty::U32, Rvalue::Binary(BinOp::Sub, two, some));
+        let start = self.builder_len(e.buf);
+        // (Its own are shown already, or in the first line.)
+        let own: Vec<String> = match self.cx.kind(e.ty) {
+            TyKind::Adt(d, _) => (self.cx.adt_def(d).fields.iter())
+                .map(|f| f.name.clone())
+                .collect(),
+            _ => vec![],
+        };
+        self.format_added(e.buf, (before, &own), (e.place, e.ty), child);
+        let end = self.builder_len(e.buf);
+        let grew = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Ne, start, end));
+        let (yes, done) = (self.new_block(), self.new_block());
+        self.branch(grew, yes, done);
+        self.switch_to(yes);
+        self.set_written(written, true);
+        self.goto(done);
+        self.switch_to(done);
     }
 
     /// The error's own fields.

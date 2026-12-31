@@ -11,7 +11,8 @@
 //!
 //! A subclass that adds nothing its base class's glue would do otherwise (`class RangeError extends
 //! Error {}`) is left to that glue ([`FnLower::same_members`]): every `Error` that becomes an `any`
-//! would have the reads and calls of each of std's error classes otherwise.
+//! would have the reads and calls of each of std's error classes otherwise. So are its keys (`in`,
+//! `Object.keys`, `delete`) where the two list the same ([`FnLower::same_keys`]).
 
 use velt_sema::hir::{self, DefId, DynMember, DynMemberKind, TyId, TyKind};
 
@@ -27,6 +28,11 @@ fn by_members(g: Glue) -> bool {
         g,
         Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnySet
     )
+}
+
+/// Does `g` do for an object what its keys say, beside its members?
+fn by_keys(g: Glue) -> bool {
+    matches!(g, Glue::AnyHas | Glue::AnyKeys | Glue::AnyDelete)
 }
 
 /// Are the members `a` of a subclass those of its base class, `b`, in any order?
@@ -127,8 +133,10 @@ impl FnLower<'_, '_> {
             return;
         }
         let mut subs = self.cx.any_subclasses(d);
-        if by_members(g) {
-            subs.retain(|&(_, s, _)| !self.same_members(s, d));
+        if by_members(g) || by_keys(g) {
+            subs.retain(|&(_, s, _)| {
+                !self.same_members(s, d) || by_keys(g) && !self.same_keys(s, d)
+            });
             if subs.is_empty() {
                 return;
             }
@@ -178,6 +186,34 @@ impl FnLower<'_, '_> {
         }
         same(&self.dyn_members_of(s), &self.dyn_members_of(d))
             && same(&self.call_members_of(s), &self.call_members_of(d))
+    }
+
+    /// Beside [`Self::same_members`]: does an object of `s` list the keys an object of `d` does, in the order it
+    /// does, and is what it inherits of a built-in the same?
+    fn same_keys(&mut self, s: DefId, d: DefId) -> bool {
+        let fields = |a: &hir::AdtDef| -> Vec<(String, bool, bool, bool, bool)> {
+            let one = |f: &hir::FieldDef| {
+                (
+                    f.name.clone(),
+                    f.optional,
+                    f.cell,
+                    f.declared_only,
+                    f.private,
+                )
+            };
+            a.fields.iter().map(one).collect()
+        };
+        let of = |s: &mut Self, d: DefId| {
+            let prefix = match s.std_class(d) {
+                true => s.cx.adt_def(d).fields.len(),
+                false => s.std_base_fields(d),
+            };
+            let order = s.cx.class_record(d).map(|r| (r.words, r.after));
+            let builtin = (s.class_builtin(d)).map(|b| (b.names, b.extra, b.typed_len));
+            let keeps = s.cx.keeps_extras(d);
+            (prefix, s.cx.error_keys(d), order, builtin, keeps)
+        };
+        fields(self.cx.adt_def(s)) == fields(self.cx.adt_def(d)) && of(self, s) == of(self, d)
     }
 
     /// Return what glue `g` of `ty` gives for `params`.
