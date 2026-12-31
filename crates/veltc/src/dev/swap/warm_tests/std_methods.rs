@@ -51,3 +51,25 @@ fn a_save_with_another_method_of_std_lowers_the_edited_file_alone() {
         }
     }
 }
+
+/// A function of std's is compiled for whatever it may be passed: a `reduce` from another start than all before
+/// it lowers the edited functions alone, put in and taken out.
+#[test]
+fn a_save_that_passes_std_another_number_lowers_the_edited_functions_alone() {
+    let program = |start: &str| {
+        format!(
+            "function total(xs: number[]): number {{ return xs.reduce((a, b) => a + b, 0); }}
+function other(xs: number[]): number {{ return xs.reduce((a, b) => a + b, {start}); }}
+function main(): void {{ console.log(total([1.5, 2]), other([2.5, 3])); }}
+"
+        )
+    };
+    let mut d = Differential::start(&[("main.velt", &program("0"))]).expect("the program builds");
+    for start in ["1", "0", "-1", "xs.length / 3", "0"] {
+        let out = d.reload(&[("main.velt", &program(start))]);
+        assert!(matches!(out, Reload::Warm), "{start}: {out:?}");
+        assert_eq!(d.whole, None, "{start}: lowered whole");
+        let std: Vec<_> = (d.again.iter().filter(|f| f.starts_with("_V3std"))).collect();
+        assert!(std.is_empty(), "{start}: {std:?}");
+    }
+}
