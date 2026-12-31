@@ -4,6 +4,7 @@
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use crate::lower::ask::{Known, Set, Sorted};
+use crate::lower::kept::About;
 use crate::lower::late_answers::No;
 use crate::lower::{record, Cx};
 
@@ -392,13 +393,14 @@ impl Cx<'_> {
     /// Only then may a param of type `t` be `noalias` (vir.rs invariant 9). Never in code that
     /// types of one shape share (shape/): which of them are borrowed so may change until a pass is
     /// complete, and would choose the body.
-    pub(in crate::lower) fn unique_refs(&self, t: TyId) -> bool {
+    pub(in crate::lower) fn unique_refs(&mut self, t: TyId) -> bool {
         if self.mentions_ph(t) {
             return false;
         }
         let unique = !self.counted(t) && !self.boxing.interior.contains(&t);
         if unique {
             self.late.note(|| No::Interior(t));
+            self.note_reader(About::Unique(t));
         }
         unique
     }

@@ -559,6 +559,10 @@ impl Cx<'_> {
                 self.trace_again(&next)?;
                 next = self.close_boxing();
             }
+            if next != self.boxing && self.boxing.same_but_interior(&next) {
+                self.build_askers_again(&next)?;
+                next = self.close_boxing();
+            }
             if next != self.boxing {
                 let changes = self.boxing.changes(&next);
                 return Err(format!("the edit counts other types: {changes}"));
@@ -641,6 +645,23 @@ impl Cx<'_> {
         self.drain_splice();
         self.build_iface_glues();
         Ok(())
+    }
+
+    /// More types have values borrowed inside a counted object in `next`, which is as the counted types are but
+    /// for that. The set answers one question only (`Cx::unique_refs`): who was told that no other reference to a
+    /// value of such a type may be is lowered again. Nobody was of a type that is new in the program.
+    fn build_askers_again(&mut self, next: &super::boxing::Boxing) -> Result<(), String> {
+        let mut askers = vec![];
+        for t in self.boxing.new_interior(next) {
+            for asker in self.readers.remove(&About::Unique(t)).into_iter().flatten() {
+                let Some(asker) = asker else {
+                    return Err("the edit changes whether references to a value are unique".into());
+                };
+                askers.push(asker);
+            }
+        }
+        self.boxing.add_interior(next);
+        self.build_readers_again(askers)
     }
 
     /// The trace glue of a function value looks into the closures that `next` has of its type, one more or fewer
