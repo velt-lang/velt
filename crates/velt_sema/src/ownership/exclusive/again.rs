@@ -126,7 +126,7 @@ impl Kept {
         };
         laps.at("ex: stores");
         let again = reentrant::captures(cx, &tables.stores, &fns);
-        if !again.same_but_for(&self.tables.again, &is_reached) {
+        if reentrant::forced() == 0 && !again.same_but_for(&self.tables.again, &is_reached) {
             return Err("other captures a closure changes while it runs");
         }
         again.of_only(&is_reached).put(cx);

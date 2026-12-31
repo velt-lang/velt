@@ -73,6 +73,9 @@ impl Again {
 pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
     let mut found: Vec<(DefId, LocalId, TyId)> = vec![];
     for &d in fns {
+        if forced() >= 1 && library(cx, d) {
+            continue;
+        }
         let info = cx.fn_info(d);
         // A closure that stays in its function is not stored: nothing can call it from outside.
         if info.kind != FnKind::Closure || !info.escaping || !cx.runs_code.contains(&d) {
@@ -147,6 +150,19 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
         }
     }
     out
+}
+
+/// For measuring only: 1 asks of no library closure, 2 reads what the calls give of no library body either.
+pub(super) fn forced() -> u32 {
+    static BY: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BY.get_or_init(|| {
+        let by = std::env::var("VELT_SEMA_FORCE");
+        by.ok().and_then(|v| v.parse().ok()).unwrap_or(0)
+    })
+}
+
+pub(super) fn library(cx: &Ctx, d: DefId) -> bool {
+    cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_library)
 }
 
 /// Is a value of type `t` a class instance?
@@ -247,6 +263,9 @@ impl Given {
     fn of(cx: &Ctx) -> Given {
         let mut out = Given::default();
         for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+            if forced() >= 2 && library(cx, DefId(i as u32)) {
+                continue;
+            }
             if let Some(Def::Fn(f)) = &cx.defs[i] {
                 visit_ref::block(&f.body.block, &mut out);
             }
