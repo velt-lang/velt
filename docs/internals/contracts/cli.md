@@ -697,7 +697,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   local), stored in the build cache (kind `stdhooklib`) under BLAKE3 over a header and each module's table
   entry and object key: the *lasting* one (`velt lasting hook library 1`) of every module whose manifest has a
   `held` line, or a `tls` line of a value such a module has too, and one of the others (`velt prebuilt hook
-  library 1`). The modules of TLS and regular expressions are in neither. A found module is one a library
+  library 1`). A found module is one a library
   holds, and the program calls `velt_hook_<entry>` there. The lasting library is taken by a process's first check that
   finds objects, or never; an edit of a std file of its modules restarts the program, which has them compiled
   in from then on. A library the cache lacks is linked by a detached process (its

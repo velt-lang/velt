@@ -423,8 +423,15 @@ impl Cx<'_> {
             tys.extend((0..rec.words).map(|_| Ty::U64));
             fields = rest;
         }
-        // The keys the type of an object literal lacks, after them (extra_keys.rs).
-        fields.extend(self.extras_part(t));
+        // The keys the type of an object literal lacks, after them (extra_keys.rs). An object of a class may
+        // be written to as one of its base, which has room for them then.
+        let extras = self.extras_part(t);
+        debug_assert!(
+            extras.is_some() || !self.base_keeps_extras(d),
+            "ICE: `{}` has no room for the keys its base class keeps",
+            self.type_name(t)
+        );
+        fields.extend(extras);
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
         self.lay.laying.push(t);

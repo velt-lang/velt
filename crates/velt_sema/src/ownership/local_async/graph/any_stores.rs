@@ -17,6 +17,7 @@ use crate::defs::{DefInfo, FnKind};
 use crate::hir::{AdtKind, Def, DefId, LocalId, TyId, TyKind};
 
 /// What a store in a member of an `any` puts where.
+#[derive(Clone, PartialEq)]
 pub(super) struct Stored {
     /// The value's node.
     pub value: usize,
@@ -27,7 +28,7 @@ pub(super) struct Stored {
     into: Option<Objects>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Objects {
     /// The fields the classes among them have.
     fields: FxHashSet<FieldKey>,

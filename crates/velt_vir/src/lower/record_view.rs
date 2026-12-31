@@ -452,10 +452,15 @@ impl FnLower<'_, '_> {
         }
         if !matches!(self.cx.kind(st), TyKind::Option(v, _) if v == any) {
             // An object of another type is a view of it, as one cast by itself (#5879).
+            // What isn't of the type goes to who called this, std's `Record`, where that throws.
+            let throws = self.throws_refusals();
+            let routes = self.cast_routes;
+            self.cast_routes |= throws;
             let v = self.any_unbox_kept_if(&got, st, |lw| match lw.record_view_kept(src) {
                 Some(kept) => Operand::Copy(kept),
                 None => Operand::Const(Const::Bool(false), Ty::Bool),
             });
+            self.cast_routes = routes;
             return self.own_value(v, st);
         }
         let some = Operand::Const(Const::Bool(true), Ty::Bool);
@@ -621,8 +626,15 @@ impl FnLower<'_, '_> {
             .cx
             .view_record_value(ty)
             .unwrap_or_else(|| self.cx.any_ty());
-        hooks::record_view_sync_all(self, [vt], ty::RecordViewSource::arg(src))
-            .emit_end_to(self, fresh.clone());
+        let sync = hooks::record_view_sync_all(self, [vt], ty::RecordViewSource::arg(src));
+        match sync.ends_by_throwing(self) && self.throws_refusals() {
+            // Before the old one is dropped: the view stays as it is.
+            true => {
+                let v = sync.emit_thrown(self);
+                self.move_into(v, &fresh);
+            }
+            false => sync.emit_end_to(self, fresh.clone()),
+        }
         self.drop_glue(mirror.clone(), map_ty);
         self.assign(mirror, Rvalue::Use(Operand::Copy(fresh)));
     }

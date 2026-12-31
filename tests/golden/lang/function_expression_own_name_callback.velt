@@ -1,0 +1,31 @@
+// A function expression that uses its own name as a callback (expected output from `node`): it gets
+// an index as a number, takes less than it is given, and a result nobody wants is dropped.
+const indexed = [1, 2].map(function h(n: number, i: number): number {
+  return n > 0 ? h(n - 1, i) : i;
+});
+console.log(indexed.join(","));
+const withDefault = [1, 2].map(function h(n: number, i: number = 5): number {
+  return n > 0 ? h(n - 1, i) : i;
+});
+console.log(withDefault.join(","));
+type Tree = { v: number; next: Tree | null };
+const trees: Tree[] = [{ v: 1, next: { v: 2, next: null } }];
+let sum = 0;
+trees.forEach(function go(t: Tree, i: number): void {
+  sum += t.v + i;
+  if (t.next) {
+    go(t.next, 10);
+  }
+});
+console.log(sum);
+
+function register(f: (n: number, s: string) => void): void {
+  f(2, "");
+}
+
+register(function h(n: number): number {
+  if (n === 0) {
+    console.log("registered");
+  }
+  return n > 0 ? h(n - 1) : 1;
+});

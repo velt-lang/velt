@@ -355,7 +355,8 @@ impl FnLower<'_, '_> {
         let synthetic = match &e.kind {
             hir::ExprKind::Local(l, _) => {
                 let info = self.info.get(l.0 as usize).and_then(|i| i.vir);
-                let name = info.and_then(|v| self.locals.get(v.0 as usize)?.name.clone());
+                let name =
+                    info.and_then(|v| self.locals.get(v.0 as usize)?.name().map(str::to_string));
                 // Sema names its temporaries `<spread>`, never a name a program can write.
                 name.is_none_or(|n| n.starts_with('<'))
             }
