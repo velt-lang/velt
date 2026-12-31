@@ -36,7 +36,7 @@ pub(super) const KEEPS_UNDEFINED: &str = "anyKeepsUndefined";
 
 impl Cx<'_> {
     /// May an object of type `t` have a key that reads as `undefined`: a record of such values, or an object
-    /// with a field that may be? In every other table the conversion finds no `has` slot, so a `Date` or a
+    /// with a field that may be? In every other table the `has` slot is null, so a `Date` or a
     /// `{ n: number }` held as `any` costs nothing more.
     pub(super) fn may_keep_undefined(&mut self, t: TyId) -> bool {
         let may = |cx: &Self, f: TyId| {
@@ -574,7 +574,7 @@ impl FnLower<'_, '_> {
 
     /// Has the object `data` of the table `desc` that is converted, or of the type `src` where that is
     /// known, the key at `key`, which reads as `undefined`? What its glue can't tell counts as no, and so
-    /// does a table without the slot ([`Cx::may_keep_undefined`]).
+    /// does a table whose slot is null ([`Cx::may_keep_undefined`]).
     fn converted_has(
         &mut self,
         (data, desc, src): (&Operand, &Operand, Option<TyId>),

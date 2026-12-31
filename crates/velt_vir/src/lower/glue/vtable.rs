@@ -272,6 +272,11 @@ impl Cx<'_> {
             true => n.max(super::super::any_receiver::SLOT_LENGTHS + HIDDEN + 1),
             false => n,
         };
+        // The `has` slot, null in a table a conversion needn't ask (any_object_fill.rs).
+        let n = match any && self.std_used(super::super::any_object_fill::KEEPS_UNDEFINED) {
+            true => n.max(super::super::any_has::SLOT_HAS + HIDDEN + 1),
+            false => n,
+        };
         // The weak slot of every `any` table when `object` is a weak key, or when a cycle collection
         // looks into dynamic values (weak_object.rs).
         let weak = match key {
