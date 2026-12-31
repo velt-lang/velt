@@ -289,6 +289,7 @@ pub(crate) fn run(
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
     let (mut changed, appends) = (false, crate::append_versions::appends(&program.funcs));
+    let texts = crate::borrowed_copies::Runtime::for_frozen(program);
     for scc in &sccs {
         for &caller in scc {
             budget.visit(caller);
@@ -301,6 +302,9 @@ pub(crate) fn run(
                 // has the params: read them once before it is inlined into its own callers.
                 let f = &mut program.funcs[caller.0 as usize];
                 crate::frozen::run(&program.aggs, f);
+                // A copy of a text of theirs needs no count of its own, also only while they are
+                // this function's.
+                crate::borrowed_copies::run_frozen(&program.aggs, &texts, f);
                 // Checks of inlined callees (a node read through helpers) and the caller's own
                 // range check are in one function now, while its frozen params still name the
                 // array lengths, and while it is small: a slow path inlined into it (`union`'s

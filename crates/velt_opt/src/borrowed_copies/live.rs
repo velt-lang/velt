@@ -11,6 +11,13 @@ use crate::visit::{derefs, rvalue_operands, successors, term_operands};
 impl Cx<'_> {
     /// Whether nothing can change a source of `f` while the family's text may still be read.
     pub(super) fn borrowable(&self, f: &Family) -> bool {
+        // Texts of `frozen` params: nothing does while this function runs (module doc).
+        if f.sources.iter().all(|s| self.frozen.contains(s)) {
+            return true;
+        }
+        if f.needs_frozen {
+            return false;
+        }
         let sources: Vec<Source> = f.sources.iter().map(|s| self.source(*s)).collect();
         let tracked: Vec<Local> = f.members.iter().chain(f.pointers.iter()).copied().collect();
         let index: FxHashMap<Local, usize> =

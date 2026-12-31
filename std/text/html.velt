@@ -215,17 +215,24 @@ function escapeFromHex(s: string, first: usize, n: usize): string {
   return escapeFrom(s, first, n, true);
 }
 
+// `nextSpecial` from the start, out of line as `escapeFromPlain` is.
+@noInline
+function firstSpecial(s: string, n: usize): usize {
+  return nextSpecial(s, 0, n);
+}
+
 /**
  * `s` with `&`, `<`, `>`, `"` and `'` replaced by `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&#39;`:
  * safe inside element content and in single- or double-quoted attribute values. Other
  * characters (including non-ASCII) are kept as they are. `s` itself, shared, when it has none of
  * them: the share keeps `s` borrowed (returning `s` would move it, and callers would copy a field
- * they pass in).
+ * they pass in). Inline, so that a caller that only reads the result sees that it may be `s`, and
+ * doesn't count it (velt_opt's `borrowed_copies/frozen_texts.rs`).
  */
-@noInline
+@inline("always")
 export function escapeHtml(s: string): string {
   const n = strByteLen(s);
-  const first = nextSpecial(s, 0, n);
+  const first = firstSpecial(s, n);
   if (first == n) {
     return share(s);
   }
@@ -233,10 +240,10 @@ export function escapeHtml(s: string): string {
 }
 
 /** As `escapeHtml`, with `'` as `&#x27;`, as react-dom writes it (std/jsx). */
-@noInline
+@inline("always")
 export function escapeHtmlHexApos(s: string): string {
   const n = strByteLen(s);
-  const first = nextSpecial(s, 0, n);
+  const first = firstSpecial(s, n);
   if (first == n) {
     return share(s);
   }

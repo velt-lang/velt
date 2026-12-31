@@ -1,0 +1,18 @@
+row 0 with a name of more than a few bytes|plain and what else there is to say|row 0 with a name of more than a few bytes
+row 1 with a name of more than a few bytes|a &lt; b and what else there is to say|row 1 with a name of more than a few bytes
+row 2 with a name of more than a few bytes|plain and what else there is to say|row 2 with a name of more than a few bytes
+
+plain and what else there is to say [
+  'row 0 with a name of more than a few bytes',
+  'plain and what else there is to say',
+  'row 1 with a name of more than a few bytes',
+  'a &amp; b and what else there is to say',
+  'row 2 with a name of more than a few bytes',
+  'plain and what else there is to say'
+]
+half-way: &lt;i&gt; and what else there is to say
+&lt;i&gt; and what else there is to say&lt;i&gt; and what else there is to saynone and what else there is to saynone and what else there is to say&lt;i&gt; and what else there is to say
+caught a panic
+row 20 with a name of more than a few bytesold &lt;a&gt; and what else there is to say row 1099 with a name of more than a few bytes
+row 30 with a name of more than a few bytesrow 30 with a name of more than a few bytes|x &gt; y and what else there is to say|row 30 with a name of more than a few bytesx &gt; y and what else there is to say true
+row 40 with a name of more than a few bytesbefore and what else there is to sayanother name, also longer than a few bytes

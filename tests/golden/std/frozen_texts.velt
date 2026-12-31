@@ -1,0 +1,152 @@
+// Texts read out of an object that nothing changes during the call, and handed on without a count
+// of their own (velt_opt's borrowed_copies/frozen_texts.rs): through a function that gives its
+// argument back or makes a new text, kept by the callee, across a throw, a panic, an await, and a
+// snapshot that is replaced meanwhile. An object that does change keeps the text read first.
+import { Atom } from "velt/sync";
+import { catchPanic } from "velt/task";
+import { escapeHtml } from "velt/text";
+
+class Row {
+  name: string;
+  note: string;
+  constructor(name: string, note: string) {
+    this.name = name;
+    this.note = note;
+  }
+}
+
+class Keeper {
+  kept: string = "";
+  list: string[] = [];
+}
+
+class Store {
+  atom: Atom<Row>;
+  constructor(atom: Atom<Row>) {
+    this.atom = atom;
+  }
+}
+
+/** Texts too long for a string to keep in place, made while the program runs. */
+function row(i: number, note: string): Row {
+  return new Row(`row ${i} with a name of more than a few bytes`, `${note} and what else there is to say`);
+}
+
+function dash(s: string): string {
+  return s.length > 4 ? s : "-";
+}
+
+function cell(out: StringBuilder, r: Row): void {
+  out.append(escapeHtml(r.name));
+  out.append("|");
+  out.append(escapeHtml(r.note));
+  out.append("|");
+  out.append(dash(r.name));
+}
+
+function hold(k: Keeper, s: string): void {
+  k.kept = s;
+  k.list.push(s);
+}
+
+function keeps(k: Keeper, r: Row): void {
+  hold(k, dash(r.name));
+  hold(k, escapeHtml(r.note));
+}
+
+function throwing(out: StringBuilder, r: Row, bad: boolean): void {
+  const text = escapeHtml(r.note);
+  out.append(text);
+  if (bad) {
+    throw new Error("half-way: " + text);
+  }
+  out.append(text);
+}
+
+function panicking(out: StringBuilder, r: Row): void {
+  const text = escapeHtml(r.name);
+  out.append(text);
+  if (out.length > 0) {
+    panic("stopped in " + text);
+  }
+  out.append(text);
+}
+
+function replacing(out: StringBuilder, s: shared<Store>): void {
+  s.atom.read((d) => {
+    const name = dash(d.name);
+    const note = escapeHtml(d.note);
+    for (let i = 0; i < 100; i++) {
+      s.atom.store(shared(row(1000 + i, "new <b>")));
+    }
+    out.append(name);
+    out.append(note);
+  });
+}
+
+async function waiting(r: shared<Row>): Promise<string> {
+  const out = new StringBuilder();
+  const text = escapeHtml(r.name);
+  await sleep(1);
+  out.append(text);
+  cell(out, r);
+  await yieldNow();
+  out.append(escapeHtml(r.note));
+  return out.take();
+}
+
+function changing(out: StringBuilder, r: Row, change: () => void): void {
+  const name = dash(r.name);
+  const note = escapeHtml(r.note);
+  change();
+  out.append(name);
+  out.append(note);
+  out.append(r.name);
+}
+
+async function main() {
+  const out = new StringBuilder();
+  for (let i = 0; i < 3; i++) {
+    cell(out, row(i, i == 1 ? "a < b" : "plain"));
+    out.append("\n");
+  }
+  console.log(out.take());
+
+  const k = new Keeper();
+  for (let i = 0; i < 3; i++) {
+    keeps(k, row(i, i == 1 ? "a & b" : "plain"));
+  }
+  console.log(k.kept, k.list);
+
+  for (const bad of [false, true]) {
+    try {
+      throwing(out, row(7, "<i>"), bad);
+      throwing(out, row(8, "none"), bad);
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+  console.log(out.take());
+
+  try {
+    await catchPanic(async () => panicking(new StringBuilder(), row(9, "none")));
+  } catch (e) {
+    console.log("caught a panic");
+  }
+
+  const store = shared(new Store(Atom.create(shared(row(20, "old <a>")))));
+  replacing(out, store);
+  console.log(out.take(), store.atom.load().name);
+
+  const one = shared(row(30, "x > y"));
+  const texts = await Promise.all([spawn(waiting(one)), spawn(waiting(one)), waiting(one)]);
+  console.log(texts[0], texts[0] == texts[1] && texts[1] == texts[2]);
+
+  const r = row(40, "before");
+  const rows = [r];
+  changing(out, r, () => {
+    rows[0].name = "another name, also longer than a few bytes";
+    rows[0].note = "";
+  });
+  console.log(out.take());
+}

@@ -25,7 +25,7 @@
 
 use velt_vir::vir::{
     AggLayout, Function, Local, LocalDecl, Operand, Place, Proj, ProjPath, Rvalue, Stmt,
-    Terminator, Ty,
+    Terminator, Ty, STR_AGG,
 };
 
 use crate::noalias::fresh_entry;
@@ -53,6 +53,60 @@ pub(crate) fn run(aggs: &[AggLayout], func: &mut Function) -> bool {
         changed = true;
     }
     changed
+}
+
+/// The locals of `func` that only ever hold the address of a string among a `frozen` param's own
+/// bytes (the param itself, a field of its object or value): neither the string's words nor, as
+/// the string keeps its reference, its text changes while the function runs.
+pub(crate) fn texts(aggs: &[AggLayout], func: &Function) -> Vec<Local> {
+    let mut out = vec![];
+    for i in 0..func.params.len() {
+        let attrs = func.param_attr(i);
+        let text = u64::from(aggs[STR_AGG.0 as usize].size);
+        if func.params[i] != Ty::Ptr || !attrs.frozen || attrs.dereferenceable < text {
+            continue;
+        }
+        let p = Local(i as u32);
+        if reassigned(func, p) {
+            continue;
+        }
+        for (l, name) in copies(func, p).into_iter().enumerate() {
+            let Some(proj) = name else { continue };
+            let inside = proj.is_empty()
+                || walk(
+                    aggs,
+                    &Place {
+                        local: p,
+                        proj: proj.clone(),
+                    },
+                )
+                .is_some_and(|w| {
+                    w.used == proj.len()
+                        && w.ty == Ty::Agg(STR_AGG)
+                        && !w.in_atomic
+                        && u64::from(w.offset) + text <= attrs.dereferenceable
+                });
+            if inside {
+                out.push(Local(l as u32));
+            }
+        }
+    }
+    out
+}
+
+/// Whether `func` assigns its param `p` or takes the address of the param itself.
+fn reassigned(func: &Function, p: Local) -> bool {
+    let mut found = false;
+    let mut visit = |pl: &Place, u: PlaceUse| {
+        found |= pl.local == p && pl.proj.is_empty() && u != PlaceUse::Read;
+    };
+    for block in &func.blocks {
+        for s in &block.stmts {
+            stmt_places(s, &mut visit);
+        }
+        term_places(&block.term, &mut visit);
+    }
+    found
 }
 
 /// A scalar field of the pointee, `(*p as pointee).path`.

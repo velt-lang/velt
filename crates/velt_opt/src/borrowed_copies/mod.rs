@@ -30,10 +30,14 @@
 //! it would have done. The source keeps its own reference, and so the text alive, for as long as
 //! the family reads it.
 //!
+//! A text of a `frozen` param can be borrowed across anything (`frozen_texts.rs`).
+//!
 //! The same analysis has a views mode (`views.rs`, run after this one): slices of the family
 //! join it, its drops stay, and a clone that starts it gives the family a static view of a heap
 //! ASCII source instead of a borrow.
 
+#[cfg(test)]
+mod frozen_texts_tests;
 #[cfg(test)]
 mod positions_tests;
 #[cfg(test)]
@@ -42,6 +46,7 @@ mod tests;
 mod views_tests;
 
 pub(crate) mod counted;
+mod frozen_texts;
 mod live;
 mod read_only;
 mod views;
@@ -54,8 +59,10 @@ use velt_vir::vir::{
     Rvalue, Stmt, Terminator, Ty, UnOp, STR_AGG,
 };
 
+use self::frozen_texts::{flagged, Flag, Lent};
 use crate::locals::Usage;
-use crate::srclocs::push_stmt;
+use crate::noalias::fresh_entry;
+use crate::srclocs::{prepend_stmts, push_stmt};
 use crate::str_hooks::StrHook;
 use crate::visit::{stmt_operands, successors, term_operands};
 
@@ -94,6 +101,7 @@ pub(crate) struct Runtime {
     /// The position translation's functions (std/lang/string/positions.velt, [`translates`]),
     /// `charCodeAt` of non-ASCII text among them (#2816).
     code_units: FxHashSet<FuncId>,
+    lent: Lent,
 }
 
 /// The name of the function of std/lang/string/positions.velt that `symbol` is (an instance
@@ -174,6 +182,24 @@ impl Runtime {
             read_only_fns,
             read_only,
             code_units,
+            lent: Lent::of(program),
+        }
+    }
+
+    /// What the inliner's runs need (`run_frozen`): of the runtime's functions the pass knows
+    /// only the clone and the drop, and of all others what their params promise.
+    pub(crate) fn for_frozen(program: &Program) -> Runtime {
+        Runtime {
+            clone: StrHook::clone_of(program),
+            drop: StrHook::drop_of(program),
+            alloc: None,
+            byte_slice_fns: FxHashSet::default(),
+            slice_fns: FxHashSet::default(),
+            slice_entry: None,
+            read_only: FxHashSet::default(),
+            read_only_fns: FxHashSet::default(),
+            code_units: FxHashSet::default(),
+            lent: Lent::of(program),
         }
     }
 
@@ -244,6 +270,11 @@ pub(crate) fn run(aggs: &[AggLayout], rt: &Runtime, func: &mut Function) -> bool
     run_mode(aggs, rt, func, false)
 }
 
+/// [`run`] on a function with a `frozen` param, before it is inlined into its callers.
+pub(crate) fn run_frozen(aggs: &[AggLayout], rt: &Runtime, func: &mut Function) -> bool {
+    func.param_attrs.iter().any(|a| a.frozen) && run_mode(aggs, rt, func, false)
+}
+
 /// Make the families of `func` that allow it string views (`views.rs`); returns whether
 /// anything changed.
 /// A view only pays where a family slices, and every slice of a string that is not static calls
@@ -269,6 +300,11 @@ fn run_mode(aggs: &[AggLayout], rt: &Runtime, func: &mut Function, views: bool) 
         }
     }
     let local_addresses = live::local_address_registers(func, &usage);
+    let frozen = if views {
+        FxHashSet::default()
+    } else {
+        crate::frozen::texts(aggs, func).into_iter().collect()
+    };
     let cx = Cx {
         aggs,
         rt,
@@ -277,12 +313,14 @@ fn run_mode(aggs: &[AggLayout], rt: &Runtime, func: &mut Function, views: bool) 
         addrs: &addrs,
         views,
         local_addresses: &local_addresses,
+        frozen: &frozen,
     };
     let mut done: FxHashSet<Local> = FxHashSet::default();
     // Members of the families borrowed so far: a family that shares one with them is left as
     // it is (its analysis assumed the other's clones stay).
     let mut claimed: FxHashSet<Local> = FxHashSet::default();
     let mut edits: Vec<Edit> = vec![];
+    let mut flags: Vec<Flag> = vec![];
     for bi in 0..func.blocks.len() {
         let Some(m) = cx.clone_into(bi) else { continue };
         if done.contains(&m) {
@@ -293,10 +331,17 @@ fn run_mode(aggs: &[AggLayout], rt: &Runtime, func: &mut Function, views: bool) 
         done.extend(family.members.iter().copied());
         if let Some(found) = family.filter(|f| !overlaps && cx.borrowable(f)) {
             claimed.extend(found.members.iter().copied());
-            edits.extend(found.edits);
+            if found.made.is_empty() {
+                edits.extend(found.edits);
+            } else {
+                flags.push(Flag {
+                    made: found.made,
+                    edits: found.edits,
+                });
+            }
         }
     }
-    if edits.is_empty() {
+    if edits.is_empty() && flags.is_empty() {
         return false;
     }
     for e in edits {
@@ -305,7 +350,25 @@ fn run_mode(aggs: &[AggLayout], rt: &Runtime, func: &mut Function, views: bool) 
             e => apply(func, e),
         }
     }
+    if !flags.is_empty() {
+        let unset: Vec<Stmt> = flags.into_iter().map(|f| flagged(func, f)).collect();
+        // Last: it may move the entry block, which the edits name by its number.
+        fresh_entry(func);
+        prepend_stmts(func, 0, unset);
+    }
     true
+}
+
+/// The zeros a drop leaves in string local `m`.
+fn zeros(m: Local) -> impl Iterator<Item = Stmt> {
+    (0..3).map(move |k| {
+        let field = Place {
+            local: m,
+            proj: [Proj::Field(k)].into(),
+        };
+        let zero = Operand::Const(velt_vir::vir::Const::int(0), Ty::U64);
+        Stmt::Assign(field, Rvalue::Use(zero))
+    })
 }
 
 /// A change to one call of a borrowed family.
@@ -329,19 +392,7 @@ fn apply(func: &mut Function, e: Edit) {
             let s = Stmt::Assign(Place::local(m), Rvalue::Use(Operand::Copy(from)));
             (block, vec![s])
         }
-        Edit::Zero { block, m } => {
-            let zero = |k| {
-                let field = Place {
-                    local: m,
-                    proj: [Proj::Field(k)].into(),
-                };
-                Stmt::Assign(
-                    field,
-                    Rvalue::Use(Operand::Const(velt_vir::vir::Const::int(0), Ty::U64)),
-                )
-            };
-            (block, (0..3).map(zero).collect())
-        }
+        Edit::Zero { block, m } => (block, zeros(m).collect()),
         Edit::Demote { .. } => panic!("ICE: borrowed_copies applies a demotion as a copy"),
     };
     let at = func.term_loc(bi);
@@ -369,6 +420,11 @@ struct Family {
     /// The blocks whose call drops a member (both modes).
     drops: Vec<usize>,
     edits: Vec<Edit>,
+    /// The blocks whose call writes a new string into a member.
+    made: Vec<usize>,
+    /// Holds only for texts of `frozen` params (module doc): a member was handed to a call that
+    /// borrows it, a call makes a member's string, or a static string's words joined.
+    needs_frozen: bool,
     /// Something the pass cannot account for.
     bail: bool,
 }
@@ -408,6 +464,8 @@ struct Cx<'a> {
     /// The registers that only ever hold the address of one of this function's locals
     /// (`live::local_address_registers`).
     local_addresses: &'a FxHashSet<Local>,
+    /// The locals that hold the address of a text of a `frozen` param (`frozen::texts`).
+    frozen: &'a FxHashSet<Local>,
 }
 
 /// A program point: block, then statement index (`stmts.len()` = the terminator).
@@ -456,6 +514,8 @@ impl Cx<'_> {
             f.edits.clear();
             f.sources.clear();
             f.drops.clear();
+            f.made.clear();
+            f.needs_frozen = false;
             for (bi, block) in self.func.blocks.iter().enumerate() {
                 for s in &block.stmts {
                     self.stmt(&mut f, s);
@@ -470,7 +530,7 @@ impl Cx<'_> {
             self.check_member_defs(&mut f);
         }
         if !f.bail {
-            f.bail = !self.clones_released(&f);
+            f.bail = !self.clones_released(&f) || !f.made.is_empty() && !self.one_value(&f);
         }
         f
     }
@@ -600,6 +660,10 @@ impl Cx<'_> {
         );
         let carries = (tainted && !flag) || addr;
         if !self.views && dst.proj.is_empty() && f.pointers.contains(&dst.local) && !carries {
+            if self.static_word(rv) {
+                f.needs_frozen = true;
+                return;
+            }
             // A family pointer that also holds other values: they could be another string's
             // words, which the family would then take for its own (and not drop). Views mode
             // keeps every drop, so tracking more than the family's values is only conservative.
@@ -731,7 +795,7 @@ impl Cx<'_> {
                     return;
                 }
                 if marked.contains(&true) && !self.rt.reads_only(callee) {
-                    f.bail = true;
+                    f.bail |= !self.handed(f, bi, callee, args, &marked);
                 }
                 if self.views && marked.contains(&true) {
                     if let Some(d) = dest {
