@@ -58,7 +58,7 @@ impl Ctx<'_> {
         let held = walk(self);
         if let Some(kept) = &mut self.one_types {
             crate::check_work::add_look_held_walk();
-            kept.held = Some(held.clone());
+            _ = &kept.held;
         }
         held
     }
