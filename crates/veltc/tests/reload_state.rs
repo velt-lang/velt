@@ -58,8 +58,9 @@ function main() {
 "#;
 
 struct Running {
-    dir: TestDir,
+    // (Dropped first: Windows removes no directory that a program runs in.)
     dev: Dev,
+    dir: TestDir,
     text: String,
 }
 
