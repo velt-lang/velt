@@ -467,7 +467,14 @@ fn a_file_outside_the_folders_is_not_changed() {
 /// A file that hands the name on is changed as well, so it has to be in the folder, and written by the user.
 #[test]
 fn a_relay_that_is_not_the_users_keeps_the_name() {
-    for relay in ["target", "node_modules/x", "../ext/src", "src"] {
+    for relay in [
+        "target",
+        "Target",
+        "node_modules/x",
+        "NODE_MODULES/x",
+        "../ext/src",
+        "src",
+    ] {
         let tmp = tempfile::tempdir().expect("temp dir");
         let write = |name: &str, text: &str| {
             let path = tmp.path().join("ws").join(name);
@@ -476,7 +483,7 @@ fn a_relay_that_is_not_the_users_keeps_the_name() {
         };
         let up = match relay {
             "../ext/src" => "../../ws/lib",
-            "node_modules/x" => "../../lib",
+            "node_modules/x" | "NODE_MODULES/x" => "../../lib",
             _ => "../lib",
         };
         write("lib.velt", "export const alpha = 1;\n");

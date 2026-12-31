@@ -85,7 +85,8 @@ impl Own {
         let path = real(path);
         let is_written = |below: &Path| {
             let mut dirs = below.iter();
-            dirs.any(|dir| SKIPPED_DIRS.iter().any(|s| dir == *s))
+            // (On some systems `Target` is `target`.)
+            dirs.any(|dir| SKIPPED_DIRS.iter().any(|s| dir.eq_ignore_ascii_case(s)))
         };
         let mut below = self
             .folders
