@@ -1,0 +1,70 @@
+//! A warm version beside the one before it: its numbers, and the interfaces that changed.
+
+use std::time::Instant;
+
+use velt_sema::hir;
+
+use crate::driver::Session;
+
+/// Gives `checked`, what `kept` made of the save, the numbers of the version whose lowering is kept, which goes by
+/// them.
+pub(super) fn align_numbers(
+    sess: &mut Session,
+    kept: &velt_sema::KeptCheck,
+    checked: &mut hir::Program,
+    files: &[velt_common::FileId],
+) {
+    let Some(before) = &sess.kept_lowering else {
+        return;
+    };
+    let t = Instant::now();
+    let done = kept.align((before.hir(), before.types()), checked, files);
+    // Without them its numbers say nothing of the version before.
+    if let Ok(velt_sema::Aligned {
+        apart: Some(why), ..
+    })
+    | Err(why) = &done
+    {
+        sess.splice_refused = Some(why.clone());
+        sess.kept_lowering = None;
+    }
+    sess.aligned = Some(done);
+    sess.record("numbers", t);
+}
+
+/// The interface summary of `checked`, where the session asks for one and has none yet.
+pub(in crate::driver) fn summarize(sess: &mut Session, checked: &hir::Program) {
+    if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
+        let t = Instant::now();
+        let same = (sess.kept_lowering.as_ref()).and_then(|k| k.same_interfaces(checked));
+        let of = || velt_sema::interface::Summary::of(checked).into();
+        sess.interfaces = Some(same.unwrap_or_else(of));
+        sess.record("interfaces", t);
+    }
+}
+
+/// Does the warm check of an edit of the bodies `edited` (module and name) differ from the running
+/// version in more than those functions: a fact of the whole program, or the interface of another
+/// function? Then the save is checked cold (`sess.warm_refused`). An edit seldom does that, and the
+/// warm check, whose passes read what the bodies' checks left them, seldom is wrong; where it was,
+/// such a fact had changed.
+pub(super) fn other_interfaces(
+    sess: &mut Session,
+    checked: &hir::Program,
+    edited: &[(String, String)],
+) -> bool {
+    summarize(sess, checked);
+    let (Some(running), Some(now)) = (&sess.running, &sess.interfaces) else {
+        return false;
+    };
+    let edited: Vec<&str> = edited.iter().map(|(_, name)| name.as_str()).collect();
+    let mut left = running.changes(now);
+    // (Std's code that this version is the first to reach was checked with it, and lowering asks for itself
+    // what it was told isn't there.)
+    left.retain(|c| !c.is_in(&edited) && !c.is_undeclared());
+    let Some(first) = left.first() else {
+        return false;
+    };
+    sess.warm_refused = Some(format!("the edit changes {first}"));
+    true
+}
