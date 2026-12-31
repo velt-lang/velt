@@ -54,7 +54,7 @@ fn callee(param: &str) -> vir::Function {
     let b = fb.block();
     ret(b, &mut fb);
     let mut f = fb.finish();
-    f.locals[0].name = Some(param.into());
+    f.locals[0].set_name(Some(param.into()));
     f
 }
 
@@ -80,7 +80,7 @@ fn memory(f: &vir::Function) -> Vec<bool> {
 }
 
 fn slots_of(f: &vir::Function, in_memory: &[bool]) -> (Vec<Option<u32>>, usize) {
-    let p = plan(&program(), f, in_memory, &|i| f.locals[i].debug.is_some()).unwrap();
+    let p = plan(&program(), f, in_memory, &|i| f.locals[i].debug().is_some()).unwrap();
     (p.local_slot, p.slots.len())
 }
 
@@ -323,7 +323,7 @@ fn an_address_stored_in_memory_escapes() {
 #[test]
 fn described_locals_and_params_keep_keyed_slots() {
     let mut f = sequential(3);
-    f.locals[1].debug = Some(Box::new(LocalDebug {
+    f.locals[1].set_debug(Some(LocalDebug {
         decl: SrcLoc {
             file: 0,
             line: 1,
@@ -334,9 +334,9 @@ fn described_locals_and_params_keep_keyed_slots() {
         by_ref: false,
         param: false,
     }));
-    f.locals[1].name = Some("s".into());
+    f.locals[1].set_name(Some("s".into()));
     let p = plan(&program(), &f, &memory(&f), &|i| {
-        f.locals[i].debug.is_some()
+        f.locals[i].debug().is_some()
     })
     .unwrap();
     let own = p.local_slot[1].unwrap() as usize;
@@ -671,7 +671,7 @@ fn result_after_a_loop(named: bool, calls: bool, around: bool) -> vir::Function 
     result(&mut fb, done);
     ret(done, &mut fb);
     let mut f = fb.finish();
-    f.locals[1].name = Some("ret.out".into());
+    f.locals[1].set_name(Some("ret.out".into()));
     f
 }
 
@@ -687,6 +687,6 @@ fn the_address_of_the_result_is_no_register_s_over_a_loop_without_it() {
     );
     assert_eq!(kept(false, true, false), None, "no loop");
     let mut other = result_after_a_loop(false, true, true);
-    other.locals[1].name = Some("p".into());
+    other.locals[1].set_name(Some("p".into()));
     assert_eq!(out_beside_loops(&other), None, "a pointer like any other");
 }
