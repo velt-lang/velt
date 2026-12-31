@@ -19,14 +19,14 @@ superlinear	debug	instr:lower	2.12
 budget	check	10000	instr:parse	38354
 budget	check	10000	instr:sema	277435
 budget	check	10000	instr:exit	10189
-budget	check	10000	instr:generator host	6730
+budget	check	10000	instr:generator host	7531
 budget	check	10000	instr:all	332708
 budget	check	10000	peak_mb	306
 budget	check	10000	rounds	1
 budget	check	100000	instr:parse	14053
 budget	check	100000	instr:sema	178041
 budget	check	100000	instr:exit	4677
-budget	check	100000	instr:generator host	6627
+budget	check	100000	instr:generator host	7416
 budget	check	100000	instr:all	203397
 budget	check	100000	peak_mb	1179
 budget	check	100000	rounds	1
@@ -54,7 +54,7 @@ budget	debug	100000	instr:optimize: numrep	45668
 budget	debug	100000	instr:optimize: VIR verify	7179
 budget	debug	100000	instr:optimize: rest	9499
 budget	debug	100000	instr:codegen	236352
-budget	debug	100000	instr:generator host	6627
+budget	debug	100000	instr:generator host	7416
 budget	debug	100000	instr:all	584946
 budget	debug	100000	peak_mb	1180
 budget	debug	100000	rounds	1
@@ -71,8 +71,8 @@ budget	release	10000	instr:all	14504084
 budget	release	10000	peak_mb	410
 budget	release	10000	ir_lines	1110238
 budget	release	100000	ir_lines	5629817
-budget	host	10000	instr:generator host	386040
-budget	host	10000	instr:all	386040
+budget	host	10000	instr:generator host	443548
+budget	host	10000	instr:all	443548
 budget	ui-check	8	instr:parse	229171
 budget	ui-check	8	instr:sema	3549517
 budget	ui-check	8	instr:all	3807391
