@@ -1,0 +1,104 @@
+//! The edited bodies of a reload checked again in the kept check's context (`crate::kept`), and what they reach of
+//! std then.
+
+use crate::ctx::Ctx;
+use crate::hir::DefId;
+use crate::kept_reload::{same_signature, signature};
+
+/// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
+/// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
+/// order of the first checks. `Err` when an edit changes what other bodies' checks read of its function
+/// (`signature`). `Ok`: how many diagnostics there were before the bodies were checked again.
+pub(crate) fn check_again(
+    cx: &mut Ctx<'static>,
+    defs: &[DefId],
+    mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
+) -> Result<usize, String> {
+    // The clone checks on this thread: how deep its checks nest is measured from here.
+    cx.stack_base = crate::stack_address();
+    let name = |cx: &Ctx, d: DefId| match cx.global(d) {
+        Some(g) => g.name.clone(),
+        None => cx.fn_info(d).name.clone(),
+    };
+    let mut order: Vec<(usize, DefId)> = vec![];
+    for &d in defs {
+        let at = crate::body::recheck::recorded_at(cx, d);
+        order.push((
+            at.ok_or_else(|| format!("`{}` was not recorded", name(cx, d)))?,
+            d,
+        ));
+    }
+    order.sort_by_key(|&(at, d)| (at, d.0));
+    let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
+    let pure = crate::body::pure_init::asked(cx, defs);
+    if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
+        return Err(format!("`{}` was not recorded", name(cx, d)));
+    }
+    let from = cx.diags.len();
+    for &(_, d) in &order {
+        swap(cx, d)?;
+    }
+    for &(_, d) in &order {
+        match cx.global(d).is_some() {
+            true => crate::body::ensure_global(cx, d),
+            false => crate::body::ensure_body(cx, d),
+        }
+    }
+    crate::body::recheck::put_back(cx);
+    if let Some(why) = crate::body::recheck::made_otherwise(cx) {
+        return Err(why);
+    }
+    for (d, sig) in before {
+        if !same_signature(cx, d, &sig) {
+            return Err(format!(
+                "the edit changes what other code sees of `{}`: its type, what it returns or throws",
+                name(cx, d)
+            ));
+        }
+    }
+    crate::body::pure_init::as_asked(cx, &pure)?;
+    match cx.recheck_refused() {
+        Some(why) => Err(why),
+        None => Ok(from),
+    }
+}
+
+/// Walks what the bodies of `defs`, checked again ([`check_again`]), reach of std. `Err` when they make std code
+/// live that wasn't checked or loaded.
+pub(crate) fn reaches_as_before(cx: &mut Ctx, defs: &[DefId]) -> Result<(), String> {
+    let reached = crate::body::lazy_std::reach_again(cx, defs);
+    if let Some(why) = cx.recheck_refused() {
+        return Err(why);
+    }
+    match reached {
+        true => Err("the edit reaches std code the kept check did not check or load".into()),
+        false => Ok(()),
+    }
+}
+
+/// May the text `s` be the name of a member, a module or a function, or a format of `console.log`?
+pub(crate) fn may_name(s: &str) -> bool {
+    s.contains('%') || !s.is_empty() && !s.contains(char::is_whitespace)
+}
+
+#[cfg(test)]
+mod tests {
+    /// What code of std a program needs goes by names and formats among its texts.
+    #[test]
+    fn a_text_of_several_words_names_nothing() {
+        for name in [
+            "toJSON",
+            "call",
+            "x-y",
+            "std/lang/a::b",
+            "%o",
+            "at %d of it",
+            "50 %",
+        ] {
+            assert!(super::may_name(name), "{name}");
+        }
+        for text in ["", "a text", "Something to press: by the pointer.", " x"] {
+            assert!(!super::may_name(text), "{text}");
+        }
+    }
+}
