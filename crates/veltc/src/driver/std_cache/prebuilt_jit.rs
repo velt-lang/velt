@@ -111,8 +111,8 @@ fn wanted() -> std::sync::MutexGuard<'static, Option<(Key, bool)>> {
 }
 
 /// What `-v` calls the two libraries.
-pub(crate) const REPLACED: &str = "std's prebuilt hook library";
-pub(crate) const LASTING: &str = "the library of std's lasting modules";
+const REPLACED: &str = "std's prebuilt hook library";
+const LASTING: &str = "the library of std's lasting modules";
 
 /// The modules no library has yet: a program compiles in what it uses of them.
 pub(super) const IN_NONE: [&str; 2] = [prebuilt::TLS, prebuilt::REGEX];
@@ -474,7 +474,7 @@ fn link_in_background(link: Link) {
         "--key",
         &key.hex(),
     ])
-    .args(verbose.then_some(SAY))
+    .args(verbose.then_some([SAY, name]).into_iter().flatten())
     .args(&objects)
     .args(&thread_locals)
     .args(&words)
