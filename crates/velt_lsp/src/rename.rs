@@ -33,16 +33,17 @@ mod type_parameters;
 pub use checked::is_right;
 pub(crate) use same::parsed_as;
 
-/// The texts that rename the definition at `offset` to `new_name`, or why it cannot be renamed.
+/// The texts that rename the definition at `offset` to `new_name`, and where that is declared, or why it
+/// cannot be renamed.
 pub fn rename(
     analysis: &Analysis,
     offset: u32,
     new_name: &str,
-) -> Result<Vec<(Span, String)>, String> {
+) -> Result<(Vec<(Span, String)>, Span), String> {
     let named = named_at(analysis, offset);
     if let Some(key) = index_key(analysis, offset).filter(|_| named.is_none()) {
         return match is_name(new_name) {
-            true => Ok(vec![(key.span, new_name.to_string())]),
+            true => Ok((vec![(key.span, new_name.to_string())], key.span)),
             false => Err(format!("`{new_name}` cannot be a name")),
         };
     }
@@ -105,7 +106,7 @@ pub fn rename(
         ));
     }
     what.is_the_same(&before, &edits, new_name)?;
-    Ok(edits)
+    Ok((edits, what.def.span))
 }
 
 /// The names that modules no longer export after `edits`, each with its module's file. A type in an
