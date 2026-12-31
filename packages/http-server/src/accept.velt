@@ -318,7 +318,11 @@ function startHere<H extends Http2>(
   );
 }
 
-/** `startHere` on the worker this is spawned on. */
+/**
+ * `startHere` on the worker this is spawned on. It lives as long as the connection (some 570 bytes),
+ * as the accept loop's scope waits for it: to be given the connection's own task instead, the
+ * accept loop would have to wait for that worker, which may be busy.
+ */
 async function startThere<H extends Http2>(
   conn: TcpStream,
   handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
