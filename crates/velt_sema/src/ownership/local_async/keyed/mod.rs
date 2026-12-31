@@ -46,11 +46,13 @@ use super::targets::Literals;
 mod apply;
 mod flow;
 mod prepare;
+mod said;
 
 use apply::{summarize, Joins, Node, Pending, Shape, Shapes, Summary};
 pub(crate) use flow::components;
 use flow::{Flows, Payloads};
 use prepare::{may_store, prepare};
+pub(super) use said::Storing;
 
 /// The key of a store: a constant name, or any field.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -179,6 +181,30 @@ struct Run<'a> {
     memo: Memo,
 }
 
+impl<'a> Run<'a> {
+    fn new(lits: &'a Literals, may: FxHashSet<DefId>) -> Run<'a> {
+        Run {
+            lits,
+            may,
+            prepared: FxHashMap::default(),
+            known: FxHashSet::default(),
+            sums: FxHashMap::default(),
+            users: FxHashMap::default(),
+            dirty: FxHashMap::default(),
+            work: VecDeque::new(),
+            queued: FxHashSet::default(),
+            ncap: FxHashMap::default(),
+            shapes: Shapes::default(),
+            joins: Joins::default(),
+            applied: FxHashMap::default(),
+            flows: Flows::default(),
+            payloads: Payloads::default(),
+            steps: 0,
+            memo: Memo::default(),
+        }
+    }
+}
+
 /// The fields stores by key may put a value that is not new in, from the functions the
 /// crossings `roots` reach, with where each was first fed (module docs).
 pub(super) fn keyed_fields(
@@ -194,25 +220,7 @@ pub(super) fn keyed_fields(
     if may.is_empty() {
         return FxHashMap::default();
     }
-    let mut run = Run {
-        lits,
-        may,
-        prepared: FxHashMap::default(),
-        known: FxHashSet::default(),
-        sums: FxHashMap::default(),
-        users: FxHashMap::default(),
-        dirty: FxHashMap::default(),
-        work: VecDeque::new(),
-        queued: FxHashSet::default(),
-        ncap: FxHashMap::default(),
-        shapes: Shapes::default(),
-        joins: Joins::default(),
-        applied: FxHashMap::default(),
-        flows: Flows::default(),
-        payloads: Payloads::default(),
-        steps: 0,
-        memo: Memo::default(),
-    };
+    let mut run = Run::new(lits, may);
     for &r in roots {
         ensure(cx, &mut run, r);
     }

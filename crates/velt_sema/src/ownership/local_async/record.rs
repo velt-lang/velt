@@ -5,6 +5,8 @@
 //! glue/many.rs). The walk is [`super::changes`]'s, once per closure, so it only runs for a program
 //! that puts a function in `shared(...)`.
 
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
@@ -13,7 +15,10 @@ use crate::timings::pass;
 use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
+use super::fed::Field;
+use super::keyed::Site;
 use super::settled::body;
+use super::targets::Literals;
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
 /// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
@@ -106,9 +111,18 @@ pub(super) fn asking(cx: &mut Ctx, closures: &[DefId]) -> Memo {
         super::keyed::keyed_fields(cx, &lits, closures)
     });
     let fed = pass("captures: fields fed", || {
-        std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()))
+        Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()))
     });
-    let fed_sites = std::rc::Rc::new(keyed);
+    let fed_sites = Rc::new(keyed);
+    walks(lits, fed, fed_sites)
+}
+
+/// The memory of the walks, which know that of the program.
+pub(super) fn walks(
+    lits: Rc<Literals>,
+    fed: Rc<Option<FxHashSet<Field>>>,
+    fed_sites: Rc<FxHashMap<Field, Site>>,
+) -> Memo {
     // One for all of them: only whether there is a change is asked, and they call into the same
     // functions.
     Memo {

@@ -43,7 +43,7 @@ impl Shapes {
         id
     }
 
-    fn get(&self, id: Shape) -> Option<Rc<[Vec<Arg>]>> {
+    pub(super) fn get(&self, id: Shape) -> Option<Rc<[Vec<Arg>]>> {
         self.list.get(id as usize).cloned()
     }
 }

@@ -30,57 +30,65 @@ pub(super) fn fed_fields(cx: &mut Ctx) -> Option<FxHashSet<Field>> {
     // definition is read (reading decodes it): the rest never runs for the program.
     crate::body::lazy_std::prepare_walk(cx);
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        // Asked before the definition is taken out of `cx.defs`.
-        let library = super::changes::in_library(cx, DefId(i as u32));
         velt_common::give_up::point();
-        let Some(def) = &cx.defs[i] else {
-            continue;
-        };
-        let mut stores = vec![];
-        match def {
-            Def::Fn(f) => walk::block(&f.body.block, &mut Stores(&mut stores)),
-            Def::Global(g) => walk::expr(&g.init, &mut Stores(&mut stores)),
-            Def::Adt(a) => {
-                let d = DefId(i as u32);
-                for (k, f) in a.fields.iter().enumerate() {
-                    if let Some(v) = &f.default {
-                        stores.push(Store::Field((d, k as u32), v.clone()));
-                        walk::expr(v, &mut Stores(&mut stores));
-                    }
-                }
-                for init in &a.inherited_inits {
-                    stores.push(Store::Field((d, init.field), init.init.clone()));
-                    walk::expr(&init.init, &mut Stores(&mut stores));
-                }
-            }
-            _ => {}
-        }
-        for s in stores {
-            let (field, value) = match s {
-                Store::Field((d, k), value) => match declaring(cx, d, k) {
-                    Some(f) => (f, value),
-                    None => continue,
-                },
-                Store::Named(ty, k, value) => match field_of(cx, ty, k) {
-                    Some(f) => (f, value),
-                    // A store into a field of a type parameter: any field may be fed. Library
-                    // code is left out, as it stores into the program's types only through
-                    // values it was given.
-                    None if !library => return None,
-                    None => continue,
-                },
-                Store::Every(ty) => {
-                    let n = field_count(cx, ty);
-                    fed.extend((0..n).filter_map(|k| field_of(cx, ty, k)));
-                    continue;
-                }
-            };
-            if !fed.contains(&field) && !own(cx, &value, &mut memo) {
-                fed.insert(field);
-            }
+        if !feeds(cx, DefId(i as u32), &mut memo, &mut fed) {
+            return None;
         }
     }
     Some(fed)
+}
+
+/// Adds the fields definition `d` stores a value that is not new in to `fed`; `false`: any may be one.
+pub(super) fn feeds(cx: &mut Ctx, d: DefId, memo: &mut Memo, fed: &mut FxHashSet<Field>) -> bool {
+    let i = d.0 as usize;
+    let library = super::changes::in_library(cx, d);
+    let Some(def) = &cx.defs[i] else {
+        return true;
+    };
+    let mut stores = vec![];
+    match def {
+        Def::Fn(f) => walk::block(&f.body.block, &mut Stores(&mut stores)),
+        Def::Global(g) => walk::expr(&g.init, &mut Stores(&mut stores)),
+        Def::Adt(a) => {
+            let d = DefId(i as u32);
+            for (k, f) in a.fields.iter().enumerate() {
+                if let Some(v) = &f.default {
+                    stores.push(Store::Field((d, k as u32), v.clone()));
+                    walk::expr(v, &mut Stores(&mut stores));
+                }
+            }
+            for init in &a.inherited_inits {
+                stores.push(Store::Field((d, init.field), init.init.clone()));
+                walk::expr(&init.init, &mut Stores(&mut stores));
+            }
+        }
+        _ => {}
+    }
+    for s in stores {
+        let (field, value) = match s {
+            Store::Field((d, k), value) => match declaring(cx, d, k) {
+                Some(f) => (f, value),
+                None => continue,
+            },
+            Store::Named(ty, k, value) => match field_of(cx, ty, k) {
+                Some(f) => (f, value),
+                // A store into a field of a type parameter: any field may be fed. Library
+                // code is left out, as it stores into the program's types only through
+                // values it was given.
+                None if !library => return false,
+                None => continue,
+            },
+            Store::Every(ty) => {
+                let n = field_count(cx, ty);
+                fed.extend((0..n).filter_map(|k| field_of(cx, ty, k)));
+                continue;
+            }
+        };
+        if !fed.contains(&field) && !own(cx, &value, memo) {
+            fed.insert(field);
+        }
+    }
+    true
 }
 
 /// Is a value stored by `value` the request's own: one that holds no reference, or a new one?

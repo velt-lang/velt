@@ -31,6 +31,13 @@ pub(super) fn called_with(cx: &Ctx, t: TyId) -> Vec<TyId> {
 /// Does the program's code get a dynamic value from a package: what a call returns, a field holds,
 /// or a function it gives one takes? Then it may hold what the package converted.
 pub(super) fn dynamic_from_packages(cx: &Ctx) -> bool {
+    gets_dynamic(cx, &mut |found| {
+        code(cx, &|m| !in_library_module(cx, m), found)
+    })
+}
+
+/// [`dynamic_from_packages`] of the code `walk` goes through.
+pub(super) fn gets_dynamic(cx: &Ctx, walk: &mut dyn FnMut(&mut dyn Visit)) -> bool {
     struct From<'a, 'm>(&'a Ctx<'m>, bool);
     impl From<'_, '_> {
         fn dynamic(&self, t: TyId) -> bool {
@@ -85,7 +92,7 @@ pub(super) fn dynamic_from_packages(cx: &Ctx) -> bool {
         }
     }
     let mut from = From(cx, false);
-    code(cx, &|m| !in_library_module(cx, m), &mut from);
+    walk(&mut from);
     from.1
 }
 

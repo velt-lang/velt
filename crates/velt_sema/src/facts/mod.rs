@@ -40,6 +40,9 @@ pub(crate) enum About {
     OfStd,
     Called,
     Typed,
+    Captured,
+    Fed,
+    Keyed,
 }
 
 /// Below what a fact is about.
@@ -52,7 +55,7 @@ const BITS: u32 = 59;
 pub(crate) struct Fact(u64);
 
 impl About {
-    pub(crate) const ALL: [About; 9] = [
+    pub(crate) const ALL: [About; 12] = [
         About::Lock,
         About::Made,
         About::Stored,
@@ -62,10 +65,13 @@ impl About {
         About::OfStd,
         About::Called,
         About::Typed,
+        About::Captured,
+        About::Fed,
+        About::Keyed,
     ];
 
     /// The fact of which `hash` is made.
-    fn fact(self, hash: u64) -> Fact {
+    pub(crate) fn fact(self, hash: u64) -> Fact {
         Fact((self as u64) << BITS | hash >> (64 - BITS))
     }
 
@@ -85,6 +91,9 @@ impl About {
             About::OfStd => "the types it calls std's generic code with",
             About::Called => "the types it calls generic code with",
             About::Typed => "the types it uses",
+            About::Captured => "what the functions it makes capture",
+            About::Fed => "the fields it gives what isn't new",
+            About::Keyed => "what it stores by key",
         }
     }
 }
@@ -118,10 +127,15 @@ impl Counted {
     }
 
     /// One more body, which says `facts`.
-    fn add(&mut self, facts: &[Fact]) {
+    pub(crate) fn add(&mut self, facts: &[Fact]) {
         for fact in facts {
             *self.0.entry(*fact).or_default() += 1;
         }
+    }
+
+    /// How many facts there are.
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
     }
 
     /// What the facts are about, among those `asked`, that the program says for the first time or no longer

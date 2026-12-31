@@ -17,11 +17,11 @@ fn each(src: &str, edits: &[(&str, Option<&str>)]) {
 /// `main` shares a function, without which nothing asks.
 const SHARED: &str = "const s = shared(() => 1); console.log(s());";
 
-const FED: Option<&str> = Some("the fields given what isn't new");
-const BY_KEY: Option<&str> = Some("the fields fed by key");
+const FED: Option<&str> = Some("the fields it gives what isn't new");
+const BY_KEY: Option<&str> = Some("what it stores by key");
 /// The lock checks ask for the whole program first, and nothing after them goes by what is kept.
 const LOCKS: Option<&str> = Some("no answers are kept");
-const MADE: Option<&str> = Some("the functions made and what they capture");
+const MADE: Option<&str> = Some("what the functions it makes capture");
 
 /// A closure whose own code is as it was begins to change what it captured, and no longer does, by what the
 /// function it calls does.

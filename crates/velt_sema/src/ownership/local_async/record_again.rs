@@ -2,26 +2,31 @@
 //! (`crate::kept_rules`): asked again of those alone that the edit reaches.
 //!
 //! What the walk of a closure goes by is its own body and all below it, which `ownership::reach` tells;
-//! what it knows of the whole program ([`World`]), which is compared; and, where it looks sideways, the
+//! what it knows of the whole program, which stands where the edit says nothing new and leaves nothing out
+//! ([`super::says`]); and, where it looks sideways, the
 //! program's function values and what its literals store in fields. A closure that looked sideways is
 //! asked each time.
 //!
 //! A debug compiler asks all of them beside it and compares.
 
 use std::cell::Cell;
+use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, TyId, TyKind};
+use crate::hir::{DefId, TyId};
 use crate::kept_rules::{checks, differs, Asked};
 use crate::ownership::reach::outer;
 use crate::timings::pass;
 
 use super::changes::{in_library, Memo};
 use super::fed::Field;
-use super::holds::captured;
-use super::record::{asking, clone_changes, closure_changes, holders, Holders};
+use super::keyed::Site;
+use super::named::Dynamic;
+use super::record::{asking, clone_changes, closure_changes, holders, walks, Holders};
+use super::says::Said;
+use super::targets::Literals;
 
 thread_local! {
     /// Why this thread's last check asked all of them; `None`: it didn't.
@@ -37,25 +42,26 @@ pub(crate) fn left() -> Option<&'static str> {
 
 /// What a kept check found.
 pub(crate) struct Kept {
-    world: World,
+    /// What the program says to the walks, by which the rest holds.
+    said: Said,
+    /// What the walks know of the program.
+    lits: Rc<Literals>,
+    fed: Rc<Option<FxHashSet<Field>>>,
+    fed_sites: Rc<FxHashMap<Field, Site>>,
+    converted: Vec<TyId>,
+    extracted: Vec<TyId>,
+    /// What is read of the program itself each time.
+    around_all: World,
     /// Those that change what they hold.
     held: FxHashSet<DefId>,
     /// Those whose walk looked sideways ([`super::settled::Settled::sideways`]).
     around: FxHashSet<DefId>,
 }
 
-/// What a walk goes by beside the bodies it goes through. Types are told by their numbers: a reload with
+/// What a walk goes by beside the code of the definitions. Types are told by their numbers: a reload with
 /// other types is refused before (`crate::kept_checks`).
 #[derive(PartialEq, Eq)]
 struct World {
-    /// The fields that may be given a value that is not new, and those of them fed by key.
-    fed: Option<FxHashSet<Field>>,
-    by_key: FxHashSet<Field>,
-    /// The types function values are made as, each with those of what one captured.
-    made: FxHashSet<(TyId, Vec<TyId>)>,
-    /// The types converted to dynamic values, and those they are converted to.
-    converted: Vec<TyId>,
-    extracted: Vec<TyId>,
     /// What the program's errors hold.
     thrown: Option<Vec<TyId>>,
     /// Which of the implementations are of types the program has.
@@ -63,32 +69,8 @@ struct World {
 }
 
 impl World {
-    fn of(cx: &Ctx, memo: &Memo) -> World {
-        let made = |&(g, ty): &(DefId, TyId)| {
-            let ty = match cx.ty.kind(ty) {
-                TyKind::FnPtr { .. } => Some(ty),
-                // One of a type of its own fits every call.
-                _ => None,
-            };
-            let of = match &cx.defs[g.0 as usize] {
-                Some(Def::Fn(f)) => captured(f).collect(),
-                _ => vec![],
-            };
-            (ty, of)
-        };
-        let mut set = FxHashSet::default();
-        for (ty, mut of) in memo.lits.made().iter().map(made) {
-            of.sort_unstable_by_key(|t| t.0);
-            of.dedup();
-            set.insert((ty.unwrap_or(cx.ty.unit), of));
-        }
-        let dynamic = cx.local_async.dynamic(cx);
+    fn of(cx: &Ctx) -> World {
         World {
-            fed: memo.fed.as_ref().clone(),
-            by_key: memo.fed_sites.keys().copied().collect(),
-            made: set,
-            converted: dynamic.converted.clone(),
-            extracted: dynamic.extracted.clone(),
             thrown: super::rejected::thrown_parts(cx).map(|ts| ts.to_vec()),
             impls: cx.impls.iter().map(|i| cx.has_impl(i)).collect(),
         }
@@ -96,32 +78,11 @@ impl World {
 
     /// What of it is another in `now`.
     fn differs(&self, now: &World) -> Option<&'static str> {
-        let World {
-            fed,
-            by_key,
-            made,
-            converted,
-            extracted,
-            thrown,
-            impls,
-        } = self;
-        let parts = [
-            // (`fed` has them too.)
-            (*by_key == now.by_key, "the fields fed by key"),
-            (*fed == now.fed, "the fields given what isn't new"),
-            (
-                *made == now.made,
-                "the functions made and what they capture",
-            ),
-            (*converted == now.converted, "the types converted to `any`"),
-            (
-                *extracted == now.extracted,
-                "the types an `any` is converted to",
-            ),
-            (*thrown == now.thrown, "what errors hold"),
-            (*impls == now.impls, "the types the program has"),
-        ];
-        parts.iter().find(|p| !p.0).map(|p| p.1)
+        let World { thrown, impls } = self;
+        if *thrown != now.thrown {
+            return Some("what errors hold");
+        }
+        (*impls != now.impls).then_some("the types the program has")
     }
 }
 
@@ -181,8 +142,27 @@ fn whole(cx: &mut Ctx, keep: bool) -> Option<Kept> {
         asked.add(m, changes, &mut memo);
     }
     cx.changes_held.extend(&asked.held);
-    (keep && !was_cut(&memo)).then(|| Kept {
-        world: World::of(cx, &memo),
+    if !keep || was_cut(&memo) {
+        return None;
+    }
+    let said = pass("kept: what is said of captures", || {
+        Said::of(cx, &memo.lits)
+    });
+    crate::timings::say(|| {
+        let (definitions, all, facts) = said.size();
+        format!(
+            "kept: {definitions} definitions say {all} things of captures, {facts} different ones"
+        )
+    });
+    let dynamic = cx.local_async.dynamic(cx);
+    Some(Kept {
+        said,
+        lits: memo.lits.clone(),
+        fed: memo.fed.clone(),
+        fed_sites: memo.fed_sites.clone(),
+        converted: dynamic.converted.clone(),
+        extracted: dynamic.extracted.clone(),
+        around_all: World::of(cx),
         held: asked.held,
         around: asked.around,
     })
@@ -214,11 +194,23 @@ impl Kept {
     /// that looked sideways. `Err`, and nothing put down: over the whole program, and why.
     fn again(&self, cx: &mut Ctx, reach: &FxHashSet<DefId>) -> Result<(), &'static str> {
         let Holders { closures, clones } = holders(cx).ok_or("nothing asks for them now")?;
-        let mut memo = asking(cx, &closures);
-        let now = pass("captures: the rest of the program", || World::of(cx, &memo));
-        if let Some(why) = self.world.differs(&now) {
+        if let Some(why) = self.around_all.differs(&World::of(cx)) {
             return Err(why);
         }
+        self.lits.forget_found();
+        let news = pass("kept: what is said of captures anew", || {
+            self.said.news(cx, &self.lits, reach)
+        });
+        if let Some(why) = news {
+            return Err(why);
+        }
+        // As a pass that gathers them leaves them for the walks.
+        cx.local_async.found_before(
+            self.lits.clone(),
+            Dynamic::new(self.converted.clone(), self.extracted.clone()),
+        );
+        let (fed, fed_sites) = (self.fed.clone(), self.fed_sites.clone());
+        let mut memo = walks(self.lits.clone(), fed, fed_sites);
         let mut held = vec![];
         let stands = |cx: &Ctx, d| !reach.contains(&outer(cx, d)) && !self.around.contains(&d);
         let mut asked = 0;

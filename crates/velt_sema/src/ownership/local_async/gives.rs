@@ -19,30 +19,40 @@ use super::worker_implicit::with_bases;
 /// fields.
 pub(super) fn code(cx: &Ctx, takes: &dyn Fn(usize) -> bool, found: &mut dyn Visit) {
     for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
-        let d = DefId(i as u32);
-        match &cx.defs[i] {
-            Some(Def::Fn(f)) if cx.try_fn(d).is_none_or(|f| takes(f.module)) => {
-                walk::block(&f.body.block, found)
+        code_of(cx, DefId(i as u32), takes, found);
+    }
+    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
+        fields_of(cx, DefId(i as u32), takes, found);
+    }
+}
+
+/// [`code`] of the function or variable `d` alone.
+pub(super) fn code_of(cx: &Ctx, d: DefId, takes: &dyn Fn(usize) -> bool, found: &mut dyn Visit) {
+    let i = d.0 as usize;
+    match &cx.defs[i] {
+        Some(Def::Fn(f)) if cx.try_fn(d).is_none_or(|f| takes(f.module)) => {
+            walk::block(&f.body.block, found)
+        }
+        Some(Def::Fn(_)) => {}
+        _ => {
+            let own = cx.global(d).filter(|g| takes(g.module));
+            if let (Some(_), Some(Def::Global(g))) = (own, &cx.defs[i]) {
+                walk::expr(&g.init, found);
             }
-            Some(Def::Fn(_)) => {}
-            _ => {
-                let own = cx.global(d).filter(|g| takes(g.module));
-                if let (Some(_), Some(Def::Global(g))) = (own, &cx.defs[i]) {
-                    walk::expr(&g.init, found);
-                }
-                if let Some(init) = own.and_then(|g| g.init.as_ref()) {
-                    walk::expr(init, found);
-                }
+            if let Some(init) = own.and_then(|g| g.init.as_ref()) {
+                walk::expr(init, found);
             }
         }
     }
-    for i in crate::body::lazy_std::defs_of(cx, crate::units::kind::ADT) {
-        if let crate::defs::DefInfo::Adt(a) = &cx.info[i] {
-            if takes(a.module) {
-                let own = (a.fields.iter()).filter_map(|f| f.default.as_ref());
-                let again = a.redefined.iter().filter_map(|r| r.init.as_ref());
-                own.chain(again).for_each(|e| walk::expr(e, found));
-            }
+}
+
+/// [`code`] of the values type `d` gives its fields.
+pub(super) fn fields_of(cx: &Ctx, d: DefId, takes: &dyn Fn(usize) -> bool, found: &mut dyn Visit) {
+    if let crate::defs::DefInfo::Adt(a) = &cx.info[d.0 as usize] {
+        if takes(a.module) {
+            let own = (a.fields.iter()).filter_map(|f| f.default.as_ref());
+            let again = a.redefined.iter().filter_map(|r| r.init.as_ref());
+            own.chain(again).for_each(|e| walk::expr(e, found));
         }
     }
 }
