@@ -263,11 +263,11 @@ fn first_visit(
     v.pending = (u.param_calls.iter())
         .map(|(p, s)| (p.clone(), *s, Site::Call))
         .collect();
-    for ((g, targs, span), site) in u.calls.iter().zip(&u.guards) {
+    for ((g, targs, span), site) in u.calls() {
         let e = Edge {
             args: targs.clone(),
             span: *span,
-            how: How::Call(*site),
+            how: How::Call(site),
         };
         st.add_edge(cx, s, i, *g, e, &mut v);
     }
@@ -281,7 +281,7 @@ fn first_visit(
         st.add_edge(cx, s, i, *c, e, &mut v);
     }
     let mut dispatched = u.dyn_calls.clone();
-    for (t, span) in &u.types {
+    for (t, span) in u.types() {
         let hooks = reach.hooks(cx, *t);
         dispatched.extend(hooks.into_iter().map(|(m, a)| (m, a, *span)));
     }

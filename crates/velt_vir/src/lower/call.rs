@@ -22,6 +22,7 @@ impl FnLower<'_, '_> {
         callee: &hir::Callee,
         args: &[hir::Expr],
         ty: TyId,
+        used: bool,
     ) -> Operand {
         let transfer = std::mem::take(&mut self.spawning.transfer_call);
         self.note_call_use(callee, args);
@@ -62,7 +63,7 @@ impl FnLower<'_, '_> {
                     def.0
                 )),
             },
-            hir::Callee::Indirect(f) => self.call_indirect(f, args, ty, transfer),
+            hir::Callee::Indirect(f) => self.call_indirect(f, args, ty, transfer, used),
             hir::Callee::Virtual { slot } => self.call_virtual(*slot, args, ty, transfer),
             hir::Callee::Dyn {
                 slot,
