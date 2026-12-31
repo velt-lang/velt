@@ -8,12 +8,15 @@ streaming with backpressure, graceful stops (also under `velt dev`, through
 [`Request`](https://veltlang.com/docs/std/net/http/#request) and return the global
 [`Response`](https://veltlang.com/docs/std/net/http/#response), the classes `fetch` uses, as in Deno and Bun;
 they run concurrently. With several workers (`workerCount()`: `VELT_THREADS`, else one per
-core) each connection is served on a task of its own, which gets the next worker in turn and
-stays there, as in thread-per-core servers, so a handler that computes for a long time holds
-back the other connections on its worker. A program with module state (a module-level `let`, or
-a module constant computed at startup) spreads its connections too, but its handlers that touch
-module state take the process-wide lock that guards it for each poll, so they wait for each
-other on it; pass such state to the handler as a captured value to use every core. The
+core) each connection is served on a task of its own. It starts on one of the workers and stays
+there while that worker keeps up, but it isn't tied to it: while a handler computes for a long time,
+the connections that wait behind it move to a worker that has time. So `currentWorker()` may give
+another number after an `await` in a handler, and what a program keeps for each worker needs a lock
+or an `Atomic`. (All requests of an HTTP/2 connection are on its one task, and move together.) A
+program with module state (a module-level `let`, or a module constant computed at startup) spreads
+its connections too, but its handlers that touch module state take the process-wide lock that
+guards it for each poll, so they wait for each other on it; pass such state to the handler as a
+captured value to use every core. The
 properties a program gives a function through `any` are module state too. A listening server keeps
 the process alive after `main` returns, like Node, until `server.close()`; dropping the
 `HttpServer` value does not stop it. A `main` that fails (an uncaught error, or a nonzero exit code) ends the process at once, servers

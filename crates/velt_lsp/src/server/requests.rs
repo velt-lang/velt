@@ -16,7 +16,6 @@ use lsp_types::{
     SemanticTokensOptions, SemanticTokensServerCapabilities, ServerCapabilities,
     SignatureHelpOptions, TextDocumentPositionParams, TextDocumentSyncCapability,
     TextDocumentSyncKind, TextDocumentSyncOptions, TextDocumentSyncSaveOptions, TextEdit, Url,
-    WorkspaceEdit,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -24,11 +23,10 @@ use velt_common::ice::caught;
 use velt_common::Span;
 
 use super::Server;
-use crate::code_actions::exports::imports_of;
 use crate::index::scope;
 use crate::line_index::LineIndex;
 use crate::{
-    code_lens, definition, highlight, hover, inlay_hints, manifest, references, rename, sema_query,
+    code_lens, definition, highlight, hover, inlay_hints, manifest, references, sema_query,
     semantic_tokens, signature_help, symbols,
 };
 
@@ -191,7 +189,8 @@ impl Server<'_> {
             }
             Rename::METHOD => {
                 let p: lsp_types::RenameParams = parse(params)?;
-                self.rename(&p).map(json)
+                let edit = self.rename(&p).map_err(RequestError::InvalidParams);
+                edit.map(json)
             }
             _ => self.dispatch_more(method, params),
         }
@@ -298,44 +297,6 @@ impl Server<'_> {
         )
     }
 
-    fn rename(
-        &mut self,
-        p: &lsp_types::RenameParams,
-    ) -> Result<Option<WorkspaceEdit>, RequestError> {
-        let pos = &p.text_document_position;
-        let Some(analysis) = self.analysis(&pos.text_document.uri) else {
-            return Ok(None);
-        };
-        let edits = rename::rename(analysis, offset(analysis, pos), &p.new_name)
-            .map_err(RequestError::InvalidParams)?;
-        let path = analysis.sm.get(analysis.file()).path.clone();
-        let check = |texts| {
-            let mut overlay = self.docs.overlay();
-            overlay.extend(texts);
-            crate::analysis::check(self.loader, &path, &overlay)
-        };
-        rename::is_right(analysis, &edits, &p.new_name, check)
-            .map_err(RequestError::InvalidParams)?;
-        let lost = rename::exports_lost(analysis, &edits);
-        let inside = match lost.is_empty() {
-            true => vec![],
-            false => (analysis.modules.iter())
-                .map(|m| (analysis.sm.get(m.file).path.clone(), imports_of(&m.ast)))
-                .collect(),
-        };
-        let mut changes: std::collections::HashMap<Url, Vec<TextEdit>> = Default::default();
-        for (at, text) in edits {
-            let loc = self.location(analysis, at).ok_or_else(|| {
-                RequestError::InvalidParams("a file that names it has no address".into())
-            })?;
-            let edit = TextEdit::new(loc.range, text);
-            changes.entry(loc.uri).or_default().push(edit);
-        }
-        self.no_importer_is_left(lost, &p.new_name, inside)
-            .map_err(RequestError::InvalidParams)?;
-        Ok(Some(WorkspaceEdit::new(changes)))
-    }
-
     /// One edit replacing the whole document, or none (already formatted / does not parse).
     fn formatting(&self, uri: &Url) -> Option<Vec<TextEdit>> {
         let doc = self.docs.get(uri)?;
@@ -362,7 +323,10 @@ impl Server<'_> {
     }
 }
 
-fn offset(analysis: &crate::analysis::Analysis, pos: &TextDocumentPositionParams) -> u32 {
+pub(super) fn offset(
+    analysis: &crate::analysis::Analysis,
+    pos: &TextDocumentPositionParams,
+) -> u32 {
     LineIndex::new(analysis.text()).offset(pos.position)
 }
 

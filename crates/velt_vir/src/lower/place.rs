@@ -133,7 +133,7 @@ impl FnLower<'_, '_> {
             None => BoxHold::No,
         };
         let at = self.owner_write_down(write, base, bty);
-        let v = self.projection_base(base, hold);
+        let v = self.field_base(base, |lw| lw.cx.member_ty(bty, index), hold);
         let bp = self.place_of(v, bty);
         if bp.proj.is_empty() && matches!(base.kind, hir::ExprKind::Call { .. }) {
             self.note_plain_tuple(bp.local, base, bty);

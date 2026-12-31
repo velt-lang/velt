@@ -1,0 +1,5 @@
+change_after_install_may.velt:27:3: warning: `cfg` may be changed after the install that gave each worker a copy of it: `set(…)` may change `cfg.v`: the workers go on with the value as it was
+change_after_install_may.velt:34:5: warning: `cfg` may be changed after the install that gave each worker a copy of it: the workers go on with the value as it was
+change_after_install_may.velt:41:26: warning: `cfg` may be changed after the install that gave each worker a copy of it: the workers go on with the value as it was
+change_after_install_may.velt:48:3: warning: `cfg` may be changed after the install that gave each worker a copy of it: the workers go on with the value as it was
+change_after_install_may.velt:55:13: warning: `cfg` may be changed after the install that gave each worker a copy of it: `cfg.set(…)` may change `cfg.v`: the workers go on with the value as it was

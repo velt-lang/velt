@@ -234,3 +234,38 @@ fn another_checkout_builds_no_library_again() {
     assert_eq!(run_host(&app, &home, &own, false), "8042\n4\n9\n");
     assert_eq!(run_host(&first.join("app"), &home, &no_zig, false), says);
 }
+
+/// C files saved just before `velt dev` starts are what its first build read: it doesn't build again for them, and
+/// the first change is the one that is saved then.
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+#[test]
+fn c_files_saved_just_before_the_start_are_no_change() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let app = project(dir.path());
+    let says = |what: &str| {
+        let text = format!("import {{ len }} from \"tiny\";\n\nasync function main() {{\n  console.log(\"{what}\", len(\"four\"));\n  await sleep(1000000000);\n}}\n");
+        std::fs::write(app.join("main.velt"), text).unwrap();
+    };
+    says("one");
+    let home = home_with_the_c_runtime(dir.path());
+    for file in std::fs::read_dir(dir.path().join("tiny/native")).unwrap() {
+        let file = file.unwrap().path();
+        let text = std::fs::read(&file).unwrap();
+        std::fs::write(&file, text).unwrap();
+    }
+    let env = [("VELT_HOME", home.to_str().unwrap())];
+    let dev = reload_support::Dev::start_with_env(&app, &["-v"], &env);
+    let ok = |r: Result<std::time::Instant, String>| r.unwrap_or_else(|e| panic!("{e}"));
+    ok(dev.wait_stderr(reload_support::Mark::default(), "velt dev: started"));
+    let at = dev.mark();
+    says("two");
+    ok(dev.wait_stderr(at, "velt dev: changed:"));
+    let changed = dev.stderr_since(at);
+    assert!(
+        !changed
+            .iter()
+            .any(|l| l.contains("changed:") && l.contains("tiny")),
+        "{changed:?}"
+    );
+}

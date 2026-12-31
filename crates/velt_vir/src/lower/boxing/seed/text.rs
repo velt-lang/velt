@@ -50,6 +50,7 @@ impl CountedSeed {
             collections_run_code,
             any_call_keys,
             any_write_keys,
+            std_uses: _,
             iface_tables,
             proxies,
             no_await_steps,

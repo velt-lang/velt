@@ -84,7 +84,8 @@ pub(super) enum Depth {
 /// `@noInline`: such a function stays a call, so its callers' objects declare it.
 pub(super) fn inlines(f: &vir::Function, depth: Depth) -> bool {
     let compiled_in = match depth {
-        Depth::Small => size(f) < SMALL || f.inline == Inline::Always,
+        // (Of one still put away `unpack_named` saw that it is not.)
+        Depth::Small => f.inline == Inline::Always || (!f.is_packed() && size(f) < SMALL),
         Depth::Whole => true,
     };
     f.inline != Inline::Never && compiled_in
@@ -171,10 +172,46 @@ pub(super) fn candidates(program: &vir::Program, names: &Names, rule: Rule) -> V
         .collect()
 }
 
+/// Whether the cache serves function `i` of `program`.
+pub(super) fn serves(program: &vir::Program, names: &Names, rule: Rule, i: usize) -> bool {
+    reason(program, names, rule, i).is_none()
+}
+
+/// The functions of `program` whose symbols are among `made`.
+pub(super) fn named(program: &vir::Program, made: &HashSet<String>) -> Vec<usize> {
+    (0..program.funcs.len())
+        .filter(|&i| made.contains(&program.funcs[i].symbol))
+        .collect()
+}
+
+/// Takes the bodies out that serving the functions `made` names reads, where they were put away: theirs,
+/// and those compiled into them at `depth` ([`inlinable`]). A large program has some hundred of its
+/// functions there and the others stay as they are.
+pub(super) fn unpack_named(program: &mut vir::Program, made: &HashSet<String>, depth: Depth) {
+    let mut out = named(program, made);
+    let mut seen: HashSet<usize> = out.iter().copied().collect();
+    while let Some(i) = out.pop() {
+        program.funcs[i].unpack();
+        for c in referenced(&program.funcs[i]) {
+            if !seen.insert(c) {
+                continue;
+            }
+            let f = &program.funcs[c];
+            let compiled_in = match f.is_packed() {
+                true => inlines(&f.whole(), depth),
+                false => inlines(f, depth),
+            };
+            if compiled_in {
+                out.push(c);
+            }
+        }
+    }
+}
+
 /// Why std function `i` stays in the program; `None` when the cache serves it.
 fn reason(program: &vir::Program, names: &Names, rule: Rule, i: usize) -> Option<&'static str> {
     let f = &program.funcs[i];
-    if f.linkage != Linkage::Internal || f.blocks.is_empty() {
+    if f.linkage != Linkage::Internal || !f.has_body() {
         return Some("not internal");
     }
     let name = velt_vir::mangle::demangle(&f.symbol);
