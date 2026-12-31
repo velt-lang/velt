@@ -318,6 +318,12 @@ fn drop_made(cx: &mut Ctx, made: Made, closures: Vec<DefId>, all: bool) -> Vec<D
     once_done::undone(cx, once);
     cx.rec.reported.retain(|d| !reported.contains(d));
     let fns = keep_impl_fns(cx, fns);
+    // A trial can be the first to ask for a list, as in
+    // Object.fromEntries(Object.entries(o)). Drop its pending entry with
+    // the function or the next use will call the discarded definition.
+    if !fns.is_empty() {
+        cx.kept_lists.take_made(&fns);
+    }
     let (stay, closures): (Vec<DefId>, Vec<DefId>) =
         (closures.into_iter()).partition(|c| cx.object_impls.keeps(*c));
     cx.closure_defs.extend(stay);
