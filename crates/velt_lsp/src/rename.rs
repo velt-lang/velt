@@ -13,6 +13,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use velt_common::{SourceMap, Span};
@@ -29,7 +30,7 @@ mod indirect;
 mod same;
 
 pub use checked::is_right;
-use same::parsed_as;
+pub(crate) use same::parsed_as;
 
 /// The texts that rename the definition at `offset` to `new_name`, or why it cannot be renamed.
 pub fn rename(
@@ -97,6 +98,34 @@ pub fn rename(
     }
     what.is_the_same(&before, &edits, new_name)?;
     Ok(edits)
+}
+
+/// The names that modules no longer export after `edits`, each with its module's file. A type in an
+/// exported namespace is reached by the namespace's name.
+pub fn exports_lost(analysis: &Analysis, edits: &[(Span, String)]) -> Vec<(PathBuf, String)> {
+    let mut lost = vec![];
+    for (at, text) in edits {
+        let Some(module) = analysis.modules.iter().find(|m| m.file == at.file) else {
+            continue;
+        };
+        let changed = |id: &ast::Ident| (id.span == *at).then(|| id.name.clone());
+        let name = module.ast.items.iter().find_map(|item| match &item.kind {
+            // `export { a }` and `export { a as b }`: what others see is written last.
+            I::Import(i) if item.exported => {
+                (i.names.iter()).find_map(|n| changed(n.alias.as_ref().unwrap_or(&n.name)))
+            }
+            I::Namespace(n) if item.exported && item.span.lo <= at.lo && at.hi <= item.span.hi => {
+                Some(n.name.name.clone())
+            }
+            _ if item.exported => index::item_names(item).into_iter().find_map(changed),
+            _ => None,
+        });
+        // `new as old` keeps the name for others.
+        let kept = |name: &String| text.rsplit(' ').next() == Some(name);
+        let path = &analysis.sm.get(at.file).path;
+        lost.extend(name.filter(|n| !kept(n)).map(|name| (path.clone(), name)));
+    }
+    lost
 }
 
 /// The key's name of an index signature at `offset` (`text` of `[text: string]: number`). Nothing can use it,

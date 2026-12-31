@@ -5,7 +5,7 @@ use std::time::Instant;
 use velt_vir::vir::Program;
 
 use super::ahead::{Ahead, Changed};
-use super::behind::{Behind, Ended};
+use super::behind::{Behind, Ended, Whose};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
 use crate::dev::kept_start::Keeper;
@@ -252,6 +252,22 @@ impl Carried {
                     tell(&Told::Changed);
                 }
             }
+            Ended::Brought(functions, why, whose) => {
+                say(format_args!(
+                    "velt dev: the version handed over is brought to what its sources give, in {functions} functions: {why}"
+                ));
+                match whose {
+                    Whose::Std => {}
+                    Whose::Ran => {
+                        crate::style::warning(&format!("velt dev: {}", crate::dev::told::stays_as_it_ran()));
+                        crate::style::flush();
+                    }
+                    Whose::Own => {
+                        crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
+                        crate::style::flush();
+                    }
+                }
+            }
             Ended::More(why) => {
                 // Nothing is known of it but its code, as before the check: the next save is built cold, and
                 // compared with what runs by the types that counts.
@@ -303,14 +319,23 @@ impl Carried {
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
     /// `waiting`: a save came meanwhile.
-    pub(super) fn prepare(&mut self, waiting: &velt_sema::Waiting) {
+    pub(super) fn prepare(&mut self, waiting: &velt_sema::Waiting, verbose: bool) {
+        let found = |c: &Carried| c.kept.as_ref()?.has_answers();
         if self.warm {
+            let had = found(self).is_some();
             driver::between_saves(
                 self.kept.as_mut(),
                 self.kept_lowering.as_mut(),
                 self.dev_program.as_mut(),
                 waiting,
             );
+            if let Some(took) = found(self).filter(|_| verbose && !had) {
+                crate::style::line(format_args!(
+                    "velt dev: the next saves check what they change alone (found in {} ms, around {} saves)",
+                    took.time.as_millis(),
+                    took.stood
+                ));
+            }
         }
     }
 

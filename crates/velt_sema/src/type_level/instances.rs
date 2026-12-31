@@ -47,11 +47,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
     let mut dispatch = Dispatch::default();
     for (_, u) in &mut uses {
         velt_common::give_up::point();
-        for (t, span) in &u.types {
-            for (m, args) in dispatch.targets(cx, *t) {
-                u.dyn_calls.push((m, args, *span));
-            }
-        }
+        u.dispatch(cx, &mut dispatch);
     }
     let reads = uses
         .iter()
@@ -79,7 +75,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         let mut found: Vec<(TyId, u64, Chain)> = vec![];
         let mut pending: Vec<ParamCall> = u.param_calls.iter().map(|(p, _)| p.clone()).collect();
         let mut made: Vec<TyId> = vec![];
-        for ((d, targs, call), site) in u.calls.iter().zip(&u.guards) {
+        for ((d, targs, call), site) in u.calls() {
             if made_by.contains(d) {
                 made.push(cx.ty.intern(TyKind::Adt(*d, targs.clone())));
             }
@@ -87,7 +83,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
                 made.push(cx.subst(*t, targs));
             }
             for (k, need, chain) in needs.get(d).into_iter().flatten() {
-                if let Some(g) = carry_guard(cx, *need, targs, *site) {
+                if let Some(g) = carry_guard(cx, *need, targs, site) {
                     let chain = through(cx, chain, (*d, targs.clone(), *call));
                     found.push((at(cx, *k, targs), g, chain));
                 }
@@ -152,7 +148,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         }
         let mut walked = FxHashSet::default();
         let mut own = vec![];
-        for (t, _) in &u.types {
+        for (t, _) in u.types() {
             ops_in(cx, *t, &mut walked, &mut own);
         }
         found.extend(own.into_iter().map(|k| (k, 0, vec![])));
