@@ -411,8 +411,10 @@ impl Cx<'_> {
             // Callers elsewhere are compiled for what throws.
             self.calm = None;
             let now = self.can_throw(between);
-            if let Some(of) = before.other_answers(&now, self.hir.program(between), again, &shared)
-            {
+            let mut reached = again.to_vec();
+            reached.retain(|&d| old.is_some_and(|old| self.newly_reached(d, old, (&before, &now))));
+            let p = self.hir.program(between);
+            if let Some(of) = before.other_answers(&now, p, again, &shared, &reached) {
                 return Err(format!("the edit changes what can throw ({of})"));
             }
             // What was found of a closure's number is another closure's now. (One the edit removed

@@ -62,6 +62,7 @@ use array_views::ArrayTraps;
 pub(super) use array_views::Viewed;
 pub(super) use ask::{explains, strict};
 pub(super) use calm::Calm;
+pub(super) use edits::OfOne;
 use made::Made;
 #[cfg(test)]
 pub(crate) use made::MADE_COMPARED;

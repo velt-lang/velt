@@ -5,24 +5,76 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{Def, DefId, Program, TyId};
 
+use super::super::Cx;
 use super::{CanThrow, Made};
 
 /// What a function made a value says of the values of its type. The number is a generator
 /// function's, which is asked about its own steps too (`Cx::steps_throw`).
 type Says<'a> = (TyId, bool, &'a [TyId], Option<DefId>);
 
+/// What is said of one function by its number, for its callers and itself.
+#[derive(PartialEq, Default)]
+pub(in crate::lower) struct OfOne {
+    throws: bool,
+    body: bool,
+    plain: bool,
+    by: Vec<TyId>,
+}
+
+impl Cx<'_> {
+    /// Does nobody hold an answer about `d` that is another `now` than `before`, as no live code reached it
+    /// in the program before, `old`, or none does in this one (`Program::unchecked`)? What std has and a
+    /// program doesn't use is there without its code, and throws nothing: a first call of it is compiled for
+    /// what it throws now. What was said of one that live code left is noted, as what was compiled for it
+    /// stays, and compared when it is reached again.
+    pub(in crate::lower) fn newly_reached(
+        &mut self,
+        d: DefId,
+        old: &Program,
+        (before, now): (&CanThrow, &CanThrow),
+    ) -> bool {
+        match (
+            old.unchecked.contains(&d),
+            self.hir.unchecked().contains(&d),
+        ) {
+            (false, false) => false,
+            (true, true) => true,
+            (false, true) => {
+                self.throws_left.insert(d, before.of_one(d));
+                true
+            }
+            (true, false) => match self.throws_left.remove(&d) {
+                Some(was) => was == now.of_one(d),
+                // Without a note no answer of it may be about.
+                None => !self.instances_throw.keys().any(|(of, _)| *of == d),
+            },
+        }
+    }
+}
+
 impl CanThrow {
+    fn of_one(&self, d: DefId) -> OfOne {
+        OfOne {
+            throws: self.fns.get(d.0 as usize) == Some(&true),
+            body: self.bodies.contains(&d),
+            plain: self.plain.contains(&d),
+            by: self.by.get(&d).cloned().unwrap_or_default(),
+        }
+    }
+
     /// What `new` answers otherwise than this of a function this knows, by name, if anything.
     /// `p` is the program of `new`, `again` (sorted) are the definitions whose code may be another in
     /// it. A closure is known to the function that makes it alone, which is lowered again where it
     /// makes others now: the number of one says nothing, as it may be another closure's. Not of one a
-    /// module constant holds (`shared`), which functions of other files call by its name.
+    /// module constant holds (`shared`), which functions of other files call by its name. Nor is anything
+    /// asked of those `reached` (sorted, [`Cx::newly_reached`]).
     pub(in crate::lower) fn other_answers(
         &self,
         new: &CanThrow,
         p: &Program,
         again: &[DefId],
         shared: &FxHashSet<DefId>,
+        reached: &[DefId],
     ) -> Option<String> {
         let closure = |d: DefId| {
             let made = |f: &velt_sema::hir::FnDef| f.name.contains("::{closure#");
@@ -32,7 +84,10 @@ impl CanThrow {
                 d => matches!(d, Some(Def::Absent)),
             }
         };
-        let own = |d: DefId| again.binary_search(&d).is_ok() && closure(d) && !shared.contains(&d);
+        let own = |d: DefId| {
+            reached.binary_search(&d).is_ok()
+                || again.binary_search(&d).is_ok() && closure(d) && !shared.contains(&d)
+        };
         let same_but_own = |was: &FxHashSet<DefId>, is: &FxHashSet<DefId>| {
             was.symmetric_difference(is).all(|&d| own(d))
         };
