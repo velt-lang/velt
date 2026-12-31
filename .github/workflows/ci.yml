@@ -39,7 +39,7 @@
 # can't be restored anywhere else), on Windows and
 # macOS too when the toolchain or the dependencies changed. A commit no passing queue or merge
 # train run tested checks every OS. The whole gate after a push and in the scheduled run runs as
-# parallel jobs per OS (main-gate.yml: test shards, and the goldens' build and shards); which OSes
+# parallel jobs per OS (main-gate.yml: a train's jobs, the tests and the goldens in shards); which OSes
 # is `cargo xtask main-plan`'s decision (crates/xtask/src/main_plan.rs).
 name: ci
 
@@ -562,6 +562,7 @@ jobs:
       # The OSes the gate runs on, and their shards (crates/xtask/src/os.rs).
       gate_os: ${{ steps.plan.outputs.gate_os }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
+      unit_shards: ${{ steps.plan.outputs.unit_shards }}
       golden_shards: ${{ steps.plan.outputs.golden_shards }}
       # How much of the VIR identity the golden shards compare (`sample`, as in the queue).
       vir_identity: ${{ steps.plan.outputs.vir_identity }}
@@ -756,8 +757,8 @@ jobs:
           os: Linux
           cancelled: ${{ job.status == 'cancelled' }}
 
-  # The whole gate on each OS main-plan gives (`gate_os`), as parallel jobs: test shards, and the
-  # goldens' build and shards (main-gate.yml, which says how they add up to `cargo xtask check
+  # The whole gate on each OS main-plan gives (`gate_os`), as parallel jobs: the lints, and
+  # the tests' and the goldens' builds and shards (main-gate.yml, which says how they add up to `cargo xtask check
   # --full` without the WebAssembly goldens, and opens or comments on "main fails on <OS>" when
   # they fail or don't finish). The scheduled run: Windows and macOS. A push: every OS when no
   # passing queue or train run tested the commit, Windows and macOS when one did but the change
@@ -783,6 +784,7 @@ jobs:
     with:
       os: ${{ matrix.os }}
       test_shards: ${{ toJSON(fromJSON(needs.main-plan.outputs.test_shards || '{}')[matrix.os]) }}
+      unit_shards: ${{ toJSON(fromJSON(needs.main-plan.outputs.unit_shards || '{}')[matrix.os]) }}
       golden_shards: ${{ toJSON(fromJSON(needs.main-plan.outputs.golden_shards || '{}')[matrix.os]) }}
       vir_identity: ${{ needs.main-plan.outputs.vir_identity || 'sample' }}
 

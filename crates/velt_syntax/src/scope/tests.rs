@@ -1,4 +1,4 @@
-use super::{free_in_expr, free_values, taken_from_around};
+use super::{free_in_expr, free_values, own_name_of, taken_from_around};
 use crate::parse_ts_file;
 use velt_common::FileId;
 
@@ -183,5 +183,53 @@ fn variables_taken_by_nested_declarations() {
         ("function f(x: typeof a) { return outer; }", &[]),
     ] {
         assert_eq!(taken(body), uses, "{body}");
+    }
+}
+
+/// Where a function expression names itself, and where a nearer declaration has the name.
+#[test]
+fn own_names_of_function_expressions() {
+    let own = |text: &str| -> Option<u32> {
+        let (module, diags) = parse_ts_file(FileId(0), &format!("const x = {text};"));
+        assert!(diags.is_empty(), "{diags:?}");
+        let crate::ast::ItemKind::Var(v) = &module.items[0].kind else {
+            panic!("not a const: {:?}", module.items[0]);
+        };
+        match &v.init.as_ref().expect("an initializer").kind {
+            crate::ast::ExprKind::Function(f) => own_name_of(f).map(|id| id.span.lo - 10),
+            // The parser gives an arrow for one that doesn't.
+            _ => None,
+        }
+    };
+    for (text, at) in [
+        ("function f(n: number) { return f(n); }", 31),
+        ("function f(n: number, d = f) {}", 0),
+        ("function f(n: number, d: any = f) {}", 31),
+        ("function f() { return { f }; }", 24),
+        ("function f() { return () => { class C { x = f; } }; }", 44),
+        ("function f(n: typeof f) {}", 21),
+        ("function* f() { yield f; }", 22),
+        ("function f() { return { [f.name]: 1 }; }", 25),
+        ("async function f() { { const f = 1; } f; }", 38),
+    ] {
+        let (_, diags) = parse_ts_file(FileId(0), &format!("const x = {text};"));
+        match at {
+            // A default without a written type.
+            0 => assert_eq!(diags.len(), 1, "{text}"),
+            _ => assert_eq!(own(text), Some(at), "{text}"),
+        }
+    }
+    for text in [
+        "function f() { return 1; }",
+        "function f(f: number) { return f; }",
+        "function f({ f }: any) { return f; }",
+        "function f() { const [f] = [1]; return f; }",
+        "function f() { try {} catch (f) { f; } }",
+        "function f() { for (const f of [1]) f; }",
+        "function f() { function f() {} f(); }",
+        "function f(o: any) { return o.f; }",
+        "function* f(f: number) { yield f; }",
+    ] {
+        assert_eq!(own(text), None, "{text}");
     }
 }
