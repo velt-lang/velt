@@ -1,5 +1,5 @@
 //! What a rename changes held against what every name of the program denotes: before and after, by the
-//! syntax alone ([`crate::names`]).
+//! syntax ([`crate::names`]) and checked type references.
 
 use std::collections::HashMap;
 
@@ -65,8 +65,47 @@ impl Renamed<'_> {
             };
             let mut left = after.at.clone();
             for ((lo, role), what) in &before.at {
-                let to = left.remove(&(moves[m].to(*lo, *role), *role));
-                if to != Some(moved(what)) {
+                let dest = (moves[m].to(*lo, *role), *role);
+                let Some(to) = left.remove(&dest) else {
+                    return Err(self.refusal(new, m, *lo));
+                };
+                let known = || {
+                    let span = *before.type_ends.get(&(*lo, *role))?;
+                    after.type_ends.get(&dest)?;
+                    let def = self.analysis.ide.as_ref()?.def_of(span)?;
+                    (def.kind.is_type() && def.span != Span::DUMMY).then_some(def)
+                };
+                if to == moved(what) {
+                    // A use inside an unused alias need not have been checked.
+                    // It may still use the old name or start referring to the
+                    // renamed type when it already uses the new name.
+                    if self.def.kind.is_type()
+                        && before.type_ends.contains_key(&(*lo, *role))
+                        && match what {
+                            What::Letters(word) if word == self.name => {
+                                known().is_none_or(|d| d.same_def(&self.def))
+                            }
+                            What::Letters(word) if word == new => known().is_none(),
+                            _ => false,
+                        }
+                    {
+                        return Err(self.refusal(new, m, *lo));
+                    }
+                    continue;
+                }
+                // A namespace member, a local type, or a name also used by a type
+                // parameter somewhere in the file may be known only by its letters
+                // here. Use the checked declaration at that exact type name instead.
+                // `is_right` checks that the edited program still names it.
+                let same_type = self.def.kind.is_type()
+                    && matches!(what, What::Letters(_))
+                    && known().is_some_and(|d| match to {
+                        What::Letters(_) => d.same_def(&self.def),
+                        // After an inner type changes name, the syntax alone may
+                        // resolve an unchanged use of a module type again.
+                        _ => to == moved(&What::Declared(vec![(d.module, d.span.lo)])),
+                    });
+                if !same_type {
                     return Err(self.refusal(new, m, *lo));
                 }
             }
