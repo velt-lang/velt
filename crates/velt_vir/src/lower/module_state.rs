@@ -13,6 +13,7 @@
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 mod fixed;
+mod lasting;
 mod reassigned;
 mod unread;
 pub(super) use reassigned::Reassigned;
@@ -40,6 +41,8 @@ pub(super) enum Access {
     /// `State` for a slot nothing changes once it is initialized (module_state/fixed.rs): without the
     /// module lock then.
     Fixed,
+    /// `() -> bool`: whether functions in module state are made to last (module_state/lasting.rs).
+    Lasting,
     /// `() -> ptr`: the block, allocated and initialized on the first access, unchecked.
     Block,
     /// `(state: ptr, n: u64)`: slots up to `n` may be read from now on.
@@ -322,6 +325,9 @@ impl FnLower<'_, '_> {
         // program, before the access functions decide.
         self.cx.module_desc();
         self.cx.note_slot(slot);
+        if self.cx.may_last(slot) {
+            return self.lasting_block(slot);
+        }
         let access = match self.cx.process_slot(slot) {
             true => Access::Process,
             false if self.fixed_by_type(slot) => Access::Fixed,
@@ -465,7 +471,10 @@ impl FnLower<'_, '_> {
                     let args = vec![Operand::Copy(Place::local(state))];
                     lw.call(vir::Callee::Func(f), args, None, false);
                 }
-                false => lw.init_slot(d, i as u32, state),
+                false => {
+                    lw.init_slot(d, i as u32, state);
+                    lw.make_last(i as u32, state);
+                }
             }
             if !lw.dead() {
                 // Slots up to this one may be read from now on.
@@ -735,6 +744,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 ("_Gmodule_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit)
             }
             Access::Fixed => lw.fixed_access_body(),
+            Access::Lasting => lw.lasting_access_body(),
             Access::Touch | Access::With | Access::WithEnd => lw.module_lock_body(a),
         };
         lw.scopes.clear();

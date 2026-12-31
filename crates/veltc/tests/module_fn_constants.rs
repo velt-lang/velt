@@ -1,5 +1,5 @@
-//! Module constants that hold a function without captures, or a value whose counts are atomic, are read
-//! without the module lock (velt_vir `module_state/fixed.rs`): tasks that read them run beside each
+//! Module constants that hold a function, or a value whose counts are atomic, are read without the
+//! module lock (velt_vir `module_state/fixed.rs`, `lasting.rs`): tasks that read them run beside each
 //! other.
 
 mod no_window;
@@ -151,4 +151,64 @@ fn tasks_that_read_a_constant_with_atomic_counts_run_beside_each_other() {
 #[test]
 fn a_task_waits_for_a_constant_that_is_not_initialized_yet() {
     assert_eq!(said(LATE, &[]), "42 after 1 4");
+}
+
+/// Functions a call made, with what they captured: a number, a text, other functions, properties.
+#[test]
+fn tasks_that_read_a_function_a_call_made_run_beside_each_other() {
+    let make = "const plus = (by: number) => (n: number): number => n + by;\n\
+                const both = (f: (n: number) => number, name: string) => (n: number): string => \
+                `${name} ${f(n)}`;\n";
+    meets(&format!("{make}const three = plus(3);"), "three(1)", "4");
+    let deep = format!("{make}const named = both(plus(3), `made ${{plus(1)(1)}}`);");
+    meets(&deep, "named(1)", "made 2 4");
+    // The program gives functions properties: each closure has an identity.
+    let line = "interface Line {\n  (n: number): number;\n  readonly by: number;\n}\n\
+                function line(by: number): Line {\n  const call = (n: number): number => n * by;\n  \
+                return Object.assign(call, { by });\n}\nconst add = line(7);";
+    meets(line, "add(3)", "21");
+}
+
+/// One whose captured variable changes, or holds a list, takes the lock: the changes of all tasks are
+/// kept, and two tasks never run in it at once.
+#[test]
+fn a_function_with_a_changing_capture_is_read_with_the_lock() {
+    let source = "const counter = (): (() => number) => {\n  let n = 0;\n  return () => ++n;\n};\n\
+                  const listed = (): ((n: number) => number) => {\n  const all: number[] = [];\n  \
+                  return (n) => all.push(n);\n};\n\
+                  const count = counter();\nconst list = listed();\n\
+                  async function work() {\n  for (let i = 0; i < 1000; i++) {\n    \
+                  for (let k = 0; k < 100; k++) {\n      count();\n      list(k);\n    }\n    \
+                  await null;\n  }\n}\n\
+                  async function main() {\n  \
+                  await Promise.all([spawn(work(), { worker: 0 }), spawn(work(), { worker: 1 })]);\n  \
+                  console.log(count(), list(0));\n}\nmain();\n";
+    assert_eq!(said(source, &[]), "200001 200001");
+}
+
+/// With the leak counters on the constants are dropped at the end, and nothing is left.
+#[test]
+fn functions_a_call_made_are_dropped_with_the_leak_counters_on() {
+    let source = "const plus = (by: string) => (n: number): string => `${by}${n}`;\n\
+                  const both = (f: (n: number) => string) => (n: number): string => f(n) + f(n);\n\
+                  const made = both(plus(`a text of its own ${[1, 2].length}`));\n\
+                  async function work(): Promise<number> {\n  return made(1).length;\n}\n\
+                  async function main() {\n  console.log(await spawn(work()), await spawn(work()));\n}\n\
+                  main();\n";
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), source).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .env("VELT_RC_STATS", "1")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{told}");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "40 40");
+    let blocks = (told.split_whitespace())
+        .find_map(|w| w.strip_prefix("blocks="))
+        .expect("the block counts");
+    let (made, freed) = blocks.split_once('/').expect("made/freed");
+    assert_eq!(made, freed, "{told}");
 }

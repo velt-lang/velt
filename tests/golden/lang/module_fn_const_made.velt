@@ -1,0 +1,93 @@
+// Module constants that hold a function a call made, with what it captured: one function for every
+// task, whatever is done with it, and those whose captures change keep each change.
+type Op = (n: number) => number;
+
+const plus = (by: number): Op => (n) => n + by;
+const both = (f: Op, g: Op): Op => (n) => g(f(n));
+const named = (name: string, f: Op): ((n: number) => string) => (n) => `${name} ${f(n)}`;
+const later = (f: Op): ((n: number) => Promise<number>) => async (n) => {
+  await null;
+  return f(n);
+};
+const counter = (): Op => {
+  let all = 0;
+  return (n) => (all += n);
+};
+const listed = (): Op => {
+  const seen: number[] = [];
+  return (n) => seen.push(n);
+};
+
+const three = plus(3);
+const alias = three;
+const eight = both(three, plus(5));
+const itself = both(eight, eight);
+const title = named(`a name that is ${"long ".repeat(5)}enough`, eight);
+const slow = later(itself);
+const count = counter();
+const list = listed();
+const around = both(count, list);
+const maybe: Op | null = three(1) > 3 ? plus(9) : null;
+const inside = { op: plus(20) };
+
+interface Line {
+  (n: number): number;
+  readonly route: { name: string };
+}
+function line(name: string): Line {
+  const call = (n: number): number => n * name.length;
+  return Object.assign(call, { route: { name } });
+}
+const add = line("books/add");
+const bare: any = plus(100);
+
+function handedOn(f: Op): Op[] {
+  const all: Op[] = [];
+  for (let i = 0; i < 100; i++) {
+    all.push(f);
+  }
+  return all.filter((g, i) => g === f && i % 2 === 0);
+}
+
+async function work(k: number): Promise<number> {
+  let s = 0;
+  const known = new Set<Op>([three, eight]);
+  for (let i = 0; i < 200; i++) {
+    const kept = handedOn(i % 2 === 0 ? eight : itself);
+    s += kept.length + kept[k](i) + title(i).length + three(i) + add(i) + maybe!(i) + inside.op(i);
+    s += known.has(alias) && !known.has(itself) ? 1 : 1000000;
+    if (i % 50 === 0) {
+      s += await slow(i);
+    }
+  }
+  return s;
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 8; k++) {
+    tasks.push(spawn(work(k)));
+  }
+  console.log((await Promise.all(tasks)).join(" "));
+
+  console.log(three === alias, three === eight, plus(3) === three, eight === [eight][0]);
+  console.log(title(1), itself(0), await slow(1));
+  count(2);
+  console.log(count(3), list(7), list(8), around(1), count(0), list(0));
+
+  const weak = new WeakMap<Op, string>();
+  weak.set(eight, "eight");
+  const ref = new WeakRef(three);
+  console.log(weak.get(eight), weak.get(three), ref.deref() === three);
+
+  console.log(add.route.name, add(2), Object.keys(add).join());
+  const loose: any = eight;
+  loose.told = "after the start";
+  const again: any = eight;
+  console.log(again.told, again === loose, eight(1), "told" in again);
+  delete loose.told;
+  console.log(again.told, bare(1), bare === bare);
+  Object.defineProperty(loose, "fixed", { value: 4, enumerable: false });
+  console.log(again.fixed, Object.keys(again).length, Reflect.set(loose, "more", 5), again.more);
+}
+main();

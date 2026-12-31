@@ -156,7 +156,7 @@ impl<'h> FnLower<'_, 'h> {
 
 impl Cx<'_> {
     /// Has a value of type `t` no count, or only atomic ones?
-    fn counts_atomically(&self, t: hir::TyId, depth: u32) -> bool {
+    pub(super) fn counts_atomically(&self, t: hir::TyId, depth: u32) -> bool {
         match self.raw_kind(t) {
             TyKind::Int(_)
             | TyKind::Float(_)
@@ -240,7 +240,7 @@ fn class_parts<'h>(hir: Whole<'h>, init: &'h E) -> Option<&'h [hir::Expr]> {
 }
 
 /// `e` without the shares around it: another reference to a value that has no count.
-fn unshared(mut e: &hir::Expr) -> &hir::Expr {
+pub(super) fn unshared(mut e: &hir::Expr) -> &hir::Expr {
     while let E::Call {
         callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
         args,

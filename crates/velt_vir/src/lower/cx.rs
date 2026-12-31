@@ -164,6 +164,8 @@ pub(super) struct Cx<'h> {
     pub(super) reassigned_slots: Option<module_state::Reassigned>,
     /// The arrows module state's initializers make once (module_state/fixed.rs), once asked.
     pub(super) once_made: Option<rustc_hash::FxHashSet<hir::DefId>>,
+    /// The module state slots that may hold a function that lasts (module_state/lasting.rs), once asked.
+    pub(super) may_last: Option<rustc_hash::FxHashSet<u32>>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
     /// What they were, where a reload's are others (kept_answers.rs).

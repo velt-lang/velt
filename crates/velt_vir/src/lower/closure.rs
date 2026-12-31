@@ -644,6 +644,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.counted_free(Operand::Copy(Place::local(env)), Ty::Agg(ea));
         };
         let weak = lw.cx.boxing.weak_envs.get();
+        lw.answer_last(def, targs, env);
         lw.release_as(Operand::Copy(Place::local(env)), weak, |lw| match glue {
             Some(glue) => lw.bracket_object(Operand::Copy(Place::local(env)), glue, drop),
             None => drop(lw),
