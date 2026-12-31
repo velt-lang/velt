@@ -8,13 +8,15 @@ use velt_common::Diagnostic;
 use crate::{
     asserted_targets, call_sigs, defined_accessors, defined_props, enum_keys, generic_arrows,
     global_this, interface_merge, module_chunks, module_destructure, namespaces, nested_closures,
-    overload_adapter, overloads, param_copies, recursive_aliases, taken_names, timings, to_rewrite,
-    units, SourceModule,
+    overload_adapter, overloads, own_names, param_copies, recursive_aliases, taken_names, timings,
+    to_rewrite, units, SourceModule,
 };
 
 /// What each rewrite made of the modules (`None`: nothing), and what it found.
 pub(crate) struct Rewritten {
     pub(crate) chunks: module_chunks::Split,
+    /// The function expressions that use their own names, rewritten (`own_names`).
+    pub(crate) named: Option<Vec<SourceModule>>,
     pub(crate) asserted: asserted_targets::Asserted,
     pub(crate) destructured: Option<Vec<SourceModule>>,
     pub(crate) global_ns: namespaces::GlobalNamespaces,
@@ -51,6 +53,8 @@ pub(crate) fn of(
         module_chunks::split(modules, root)
     });
     let modules = chunks.modules.as_deref().unwrap_or(modules);
+    let named = timings::pass("rewrite: own_names", || own_names::rewrite(modules, &looks));
+    let modules = named.as_deref().unwrap_or(modules);
     let asserted = timings::pass("rewrite: asserted_targets", || {
         asserted_targets::rewrite(modules, &looks)
     });
@@ -125,6 +129,7 @@ pub(crate) fn of(
     diags.extend(taken.diags.iter().cloned());
     Rewritten {
         chunks,
+        named,
         asserted,
         destructured,
         global_ns,
@@ -177,6 +182,7 @@ impl Rewritten {
         (self.flat.as_deref())
             .or(self.destructured.as_deref())
             .or(self.asserted.modules.as_deref())
+            .or(self.named.as_deref())
             .or(self.chunks.modules.as_deref())
             .unwrap_or(input)
     }
@@ -234,6 +240,7 @@ impl Rewritten {
         let (copied, closures) = (self.copied, self.closures);
         vec![
             vec(self.chunks.modules),
+            vec(self.named),
             vec(self.asserted.modules),
             vec(self.destructured),
             vec(self.flat),
