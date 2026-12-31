@@ -57,6 +57,19 @@ pub(in crate::lower) struct RefsMemo {
 }
 
 impl RefsMemo {
+    /// Takes the closures that are `gone` out of the answers about the version before: the glue that
+    /// looked into one is lowered again once the closures of this version are known (kept.rs
+    /// `trace_again`).
+    pub(in crate::lower) fn forget(&mut self, gone: impl Fn(DefId) -> bool) {
+        for closures in self.closures.values_mut() {
+            if closures.iter().any(|(d, _)| gone(*d)) {
+                *closures = (closures.iter().filter(|(d, _)| !gone(*d)))
+                    .cloned()
+                    .collect();
+            }
+        }
+    }
+
     /// Does an answer both have differ (a splice, kept_answers.rs)?
     pub(in crate::lower) fn differs(&self, now: &RefsMemo) -> bool {
         let fns = self.held_fns.as_ref().zip(now.held_fns.as_ref());

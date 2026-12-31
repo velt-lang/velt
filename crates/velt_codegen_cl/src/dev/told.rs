@@ -12,6 +12,14 @@ const SWAPS: &str = "std/dev/swaps::SWAPS:U64";
 const ON_SWAP: &str = "std/dev/swaps::ON_SWAP:U64";
 
 impl DevSession {
+    /// How many values live of the closure named `name` in the source, or
+    /// [`velt_vir::tls::LIVING_UNCOUNTED`] and more where one was made that isn't counted.
+    pub fn living(&self, name: &str) -> u64 {
+        let word = self.static_atomics.get(&velt_vir::tls::living_word(name));
+        // (Without a word no version had code that makes one.)
+        word.map_or(0, |w| w.load(Ordering::Acquire))
+    }
+
     /// A swap that compiled `functions` is in place, the last thing to do of it: the word that
     /// loops compare before they await a function (velt_vir `tls::SWAPS_WORD`), the program's
     /// count, then the function that calls those it asked for. Nothing where it uses none of them.

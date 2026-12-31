@@ -439,7 +439,7 @@ impl FnLower<'_, '_> {
         throws: Option<TyId>,
     ) -> Operand {
         let child = self.temp(Ty::Agg(info.state));
-        self.init_state(info, &Place::local(child), vals, false);
+        self.init_state(def, info, &Place::local(child), vals, false);
         if let Some(a) = self.asyncx.as_mut() {
             a.awaited.push(child);
         }
