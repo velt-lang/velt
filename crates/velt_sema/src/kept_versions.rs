@@ -19,6 +19,8 @@ pub(crate) struct Versions {
     pub over_all: Option<String>,
     /// The same of the checks that go down the calls of generic code (`crate::kept_calls`).
     pub calls_over_all: Option<&'static str>,
+    /// The same of those that look at one body at a time (`crate::kept_block`).
+    pub block_over_all: Option<&'static str>,
 }
 
 impl Default for Versions {
@@ -31,6 +33,7 @@ impl Default for Versions {
             more_than_literals: None,
             over_all: None,
             calls_over_all: None,
+            block_over_all: None,
         }
     }
 }
@@ -55,6 +58,12 @@ impl crate::KeptCheck {
     /// `None`: they were left out.
     pub fn calls_over_the_whole_program(&self) -> Option<&'static str> {
         self.versions.borrow().calls_over_all
+    }
+
+    /// Why the passes that look at one body at a time went over the whole program in that reload; `None`: they
+    /// looked at the functions asked again alone.
+    pub fn block_over_the_whole_program(&self) -> Option<&'static str> {
+        self.versions.borrow().block_over_all
     }
 
     /// Why a check after the modes went over the whole program in that reload, though the modes

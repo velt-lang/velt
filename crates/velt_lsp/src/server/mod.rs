@@ -14,10 +14,12 @@ mod checks;
 mod completion;
 mod features;
 mod fresh;
+mod importers;
 mod marks;
 mod requests;
 mod says_same;
 mod slow;
+mod sources;
 mod tokens;
 
 use std::collections::HashMap;

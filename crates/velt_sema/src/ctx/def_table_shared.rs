@@ -32,6 +32,24 @@ impl<T> DefTable<T> {
     where
         T: Clone,
     {
+        self.keep_changed(same);
+        self.share();
+    }
+
+    /// [`Self::share_changed`], with the entries that changed written out ([`Self::written_out`]).
+    pub(crate) fn write_out_changed(&mut self, same: impl Fn(&T, &T) -> bool)
+    where
+        T: Codec + Clone + 'static,
+    {
+        self.keep_changed(same);
+        *self = self.written_out();
+    }
+
+    /// Leaves the table the entries of its own that are others than those it shares.
+    fn keep_changed(&mut self, same: impl Fn(&T, &T) -> bool)
+    where
+        T: Clone,
+    {
         if self.under.is_some() {
             let n = self.items.len();
             let changed = Slots::empty(n);
@@ -45,7 +63,6 @@ impl<T> DefTable<T> {
             }
             self.items = changed;
         }
-        self.share();
     }
 
     /// A copy that has the entries written out (`units/codec/away.rs`), as after [`Self::share`]: they are not

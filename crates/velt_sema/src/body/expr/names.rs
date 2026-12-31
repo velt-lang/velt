@@ -458,25 +458,8 @@ impl FnCx<'_, '_> {
         if self.in_kept_nested() {
             return; // reported by `nested_closures` (recursion, or a use before a local)
         }
-        if self.generic_arrow {
-            self.cx.error(
-                Diagnostic::error(
-                    format!("`{}` cannot be captured by a generic arrow function", id.name),
-                    id.span,
-                )
-                .with_note("a local generic arrow function is a generic function nested in this one: it cannot use the local variables of enclosing functions")
-                .with_note(format!("pass `{}` as a parameter, or drop the type parameters to make it a closure", id.name)),
-            );
-            return;
-        }
-        self.cx.error(
-            Diagnostic::error(
-                format!("`{}` cannot be captured by a nested function", id.name),
-                id.span,
-            )
-            .with_note("nested declarations cannot use the local variables of enclosing functions")
-            .with_note("use an arrow function instead: `const f = (...) => { ... };`"),
-        );
+        let refusal = crate::taken_names::refusal(&id.name, id.span, self.generic_arrow);
+        self.cx.error(refusal);
     }
 
     /// Checking a capturing nested function `nested_closures` reported and left a declaration.
