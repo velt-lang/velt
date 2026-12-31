@@ -10,6 +10,7 @@ use crate::SourceModule;
 /// Something of everything.
 pub(super) fn all() -> Look {
     Look {
+        own_name: true,
         asserted_target: true,
         bodiless_default: true,
         fn_constant: true,
@@ -44,6 +45,7 @@ fn module(src: &str) -> SourceModule {
 /// The names of what `l` says may be there.
 fn yes(l: &Look) -> Vec<&'static str> {
     let Look {
+        own_name,
         asserted_target,
         bodiless_default,
         fn_constant,
@@ -57,6 +59,7 @@ fn yes(l: &Look) -> Vec<&'static str> {
         nested_item,
     } = l;
     [
+        (*own_name, "own_name"),
         (*asserted_target, "asserted_target"),
         (*bodiless_default, "bodiless_default"),
         (*fn_constant, "fn_constant"),

@@ -570,10 +570,24 @@ fn function_expressions_are_arrows() {
     );
     // `this` in a class declared inside the function is the class's.
     assert!(errors("const f = function () { class C { m() { return this; } } };").is_empty());
+    // One that names itself needs its parameters' types, and can't use `this`.
+    assert!(errors("const f = function g(n: number): number { return g(n); };").is_empty());
+    assert!(errors("const f = function g(g) { return g; };").is_empty());
     assert_eq!(
-        errors("const f = function g(n: number): number { return g(n); };"),
-        vec!["a function expression's own name (`g`) inside its body is not supported yet"]
+        errors("const f = function g(n) { return { g }; };"),
+        vec!["a function expression that uses its own name (`g`) needs a written type on each of its parameters"]
     );
+    for src in [
+        "const o = { f: function g(n: number) { return this.v + g(n); } };",
+        "const f = function g(this: T, n: number) { return this.v + g(n); };",
+        "const o = { f: function* g() { yield this; g(); } };",
+    ] {
+        assert_eq!(
+            errors(src),
+            vec!["a function expression that uses `this` and its own name (`g`) is not supported yet"],
+            "{src}"
+        );
+    }
     // A generator function expression's `this` is its own too.
     assert_eq!(
         errors("const g = function* () { yield this; };"),

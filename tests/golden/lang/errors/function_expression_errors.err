@@ -1,3 +1,4 @@
-function_expression_errors.velt:5:10: error: 'this' implicitly has type 'any' because it does not have a type annotation (TypeScript's TS2683)
-function_expression_errors.velt:8:27: error: a function expression's own name (`fact`) inside its body is not supported yet
-function_expression_errors.velt:10:12: error: an arrow function cannot have a 'this' parameter (TypeScript's TS2730)
+function_expression_errors.velt:6:10: error: 'this' implicitly has type 'any' because it does not have a type annotation (TypeScript's TS2683)
+function_expression_errors.velt:9:27: error: a function expression that uses its own name (`fact`) needs a written type on each of its parameters
+function_expression_errors.velt:11:12: error: an arrow function cannot have a 'this' parameter (TypeScript's TS2730)
+function_expression_errors.velt:15:25: error: a function expression that uses `this` and its own name (`down`) is not supported yet

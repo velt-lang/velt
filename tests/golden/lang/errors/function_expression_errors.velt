@@ -1,10 +1,17 @@
 // `this` in a function expression without a `this` parameter (TypeScript's TS2683), and a
-// `this` parameter on an arrow (TS2730). Not supported yet: a function expression's own name
-// inside its body (`this` in one with a `this` parameter is in `this_param_unsupported`).
+// `this` parameter on an arrow (TS2730). Not supported yet: a function expression that uses its own
+// name and has a parameter without a written type, or uses `this` (`this` in one with a `this`
+// parameter is in `this_param_unsupported`).
 const g = function () {
   return this;
 };
-const fact = function fact(n: number): number {
+const fact: (n: number) => number = function fact(n) {
   return n <= 1 ? 1 : n * fact(n - 1);
 };
 const k = (this: number) => 1;
+const o = {
+  step: 1,
+  down: function down(n: number): number {
+    return n <= 0 ? 0 : down(n - this.step);
+  },
+};
