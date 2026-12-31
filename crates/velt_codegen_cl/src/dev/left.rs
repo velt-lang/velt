@@ -6,10 +6,10 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::fingerprint::Fingerprint;
-use velt_vir::vir::{Program, Ty};
+use velt_vir::vir::Program;
 
 use super::classify::{self, Decision};
-use super::facts::Facts;
+use super::facts::{Facts, Signature};
 use super::roles;
 use super::running::Running;
 
@@ -21,7 +21,7 @@ pub(super) type Tables = FxHashMap<String, FxHashSet<Fingerprint>>;
 /// See the module docs. By name, as the last version that had it had it.
 #[derive(Default)]
 pub(super) struct Left {
-    signatures: FxHashMap<String, (Vec<Ty>, Ty)>,
+    signatures: FxHashMap<String, Signature>,
     layouts: Layouts,
     tables: Tables,
     /// The functions whose address an earlier version took and the running one doesn't: a value may call them.
@@ -146,7 +146,7 @@ impl Left {
     }
 
     /// Is `key` called otherwise than by what runs, or by the last version that had it?
-    pub fn is_called_otherwise(&self, old: &Facts, key: &str, now: &(Vec<Ty>, Ty)) -> bool {
+    pub fn is_called_otherwise(&self, old: &Facts, key: &str, now: &Signature) -> bool {
         let was = (old.funcs.get(key).map(|f| &f.signature)).or_else(|| self.signatures.get(key));
         was.is_some_and(|was| was != now)
     }
@@ -166,7 +166,7 @@ impl Left {
     /// Why a version can't follow that has these: a name is there again, and otherwise.
     pub fn change<'a>(
         &self,
-        signature: impl Fn(&str) -> Option<&'a (Vec<Ty>, Ty)>,
+        signature: impl Fn(&str) -> Option<&'a Signature>,
         layouts: &Layouts,
         tables: &Tables,
     ) -> Option<String> {

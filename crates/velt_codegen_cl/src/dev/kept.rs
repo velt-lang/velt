@@ -10,7 +10,7 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use velt_vir::fingerprint::{Canon, Fingerprint, Mode, Names};
-use velt_vir::vir::{AggId, AggLayout, Const, FuncId, Program, StaticData, StaticId, Ty};
+use velt_vir::vir::{AggId, AggLayout, Const, FuncId, Program, StaticData, StaticId};
 use velt_vir::Changed;
 
 use super::classify::{self, Decision};
@@ -209,7 +209,7 @@ impl Kept {
             lists,
         };
         let new = (change.funcs.iter()).map(|(_, k, f, _)| (k.as_str(), &f.signature));
-        let new: FxHashMap<&str, &(Vec<Ty>, Ty)> = new.collect();
+        let new: FxHashMap<&str, &facts::Signature> = new.collect();
         change.decision = match left.change(|k| new.get(k).copied(), &added.0, &added.1) {
             Some(why) => Decision::Restart(why),
             None => self.decide(facts, &change),

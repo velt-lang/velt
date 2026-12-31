@@ -71,3 +71,165 @@ fn what_std_has_no_use_for_any_more_stays_for_old_values() {
         "{said:?}"
     );
 }
+
+/// `both` calls `first`, makes the file `go.waits`, waits for the file `go`, and then calls `second`, which is
+/// `declared` and called by `call`.
+fn waits_between(go: &Path, declared: &str, call: &str, is_async: bool) -> String {
+    let (kind, wait, text) = match is_async {
+        true => ("async function", "await sleep(1);", "Promise<string>"),
+        false => ("function", "", "string"),
+    };
+    // (`main` holds what it waits for in its own frame, and would be another one.)
+    let main = match is_async {
+        true => {
+            "let busy = false;
+async function main() {
+  setInterval(() => {
+    if (busy) return;
+    busy = true;
+    both().then((text) => { console.log(text); busy = false; });
+  }, 1);
+}"
+        }
+        false => {
+            "async function main() {
+  while (true) { console.log(both()); await sleep(1); }
+}"
+        }
+    };
+    format!(
+        "import {{ existsSync, unlinkSync, writeFileSync }} from \"velt/fs\";
+const go = {go:?};
+function first(): string {{
+  if (go === \"\") throw new Error(\"no\");
+  return \"first\";
+}}
+{declared}
+{kind} both(): {text} {{
+  try {{
+    const one = first();
+    writeFileSync(go + \".waits\", \"\");
+    while (!existsSync(go)) {{ {wait} }}
+    unlinkSync(go);
+    return one + \" \" + {call};
+  }} catch (e) {{
+    return \"failed\";
+  }}
+}}
+{main}
+"
+    )
+}
+
+/// Waits until a call of `both` waits (what it prints comes when the program sleeps), and lets the next one say so
+/// again.
+fn until_it_waits(dev: &Dev, go: &Path) {
+    let waits = go.with_extension("waits");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !waits.exists() {
+        assert!(
+            Instant::now() < end,
+            "{:?}",
+            dev.stderr_since(Mark::default())
+        );
+        std::thread::yield_now();
+    }
+    std::fs::remove_file(waits).unwrap();
+}
+
+const SWAPPED: &str = "velt dev: hot-swapped";
+const OTHERWISE: &str = "velt dev: restarted (the signature of ";
+const PLAIN: &str = "return \"plain\";";
+const THROWS: &str = "if (go === \"\") throw new Error(\"no\"); return \"may throw\";";
+
+/// A save that makes a function throw, or no longer, changes how its text comes back. A call that is under way when the
+/// save comes goes on with the functions it began with: the one it calls next too.
+#[test]
+fn a_call_that_is_under_way_calls_the_functions_it_began_with() {
+    for is_async in [false, true] {
+        let dir = TestDir::new();
+        let (path, go) = (dir.path().join("main.velt"), dir.path().join("go"));
+        let program = |body: &str| {
+            let (declared, call) = match is_async {
+                true => ("async function second(): Promise<string>", "await second()"),
+                false => ("function second(): string", "second()"),
+            };
+            waits_between(&go, &format!("{declared} {{ {body} }}"), call, is_async)
+        };
+        let texts = [(PLAIN, "plain"), (THROWS, "may throw")];
+        save(&path, program(PLAIN));
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
+        let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("async {is_async}: {e}"));
+        until_it_waits(&dev, &go);
+        for turn in 1..5 {
+            let ((_, was), (text, is)) = (texts[(turn - 1) % 2], texts[turn % 2]);
+            let mark = dev.mark();
+            save(&path, program(text));
+            ok(dev.wait_stderr(mark, SWAPPED).map(drop));
+            for prints in [was, is] {
+                std::fs::write(&go, "").unwrap();
+                ok(dev.wait_stdout(mark, &format!("first {prints}")));
+                until_it_waits(&dev, &go);
+            }
+            let said = dev.stderr_since(mark);
+            assert!(!said.iter().any(|l| l.contains(RESTARTED)), "{said:?}");
+        }
+    }
+}
+
+/// Where a class's table or a function value leads to the function, or its result is another type of the same size, no
+/// slot of its own helps: the program starts again.
+#[test]
+fn a_method_or_another_type_of_the_same_size_restarts() {
+    let method = |body: &str| {
+        format!(
+            "class Base {{ second(): string {{ return \"base\"; }} }}
+class Over extends Base {{ override second(): string {{ {body} }} }}
+const all: Base[] = [new Base(), new Over()];"
+        )
+    };
+    let value = |body: &str| {
+        format!(
+            "function made(): () => string {{ return () => {{ {body} }}; }}
+const all = [made()];"
+        )
+    };
+    let pair = |ty: &str, made: &str| format!("function second(): {ty} {{ return {made}; }}");
+    let cases = [
+        (
+            method(PLAIN),
+            method(THROWS),
+            "all[all.length - 1].second()",
+            "may throw",
+        ),
+        (value(PLAIN), value(THROWS), "all[0]()", "may throw"),
+        // The fields changed round.
+        (
+            pair("{ x: number, y: string }", "{ x: 1, y: \"a\" }"),
+            pair("{ y: string, x: number }", "{ y: \"b\", x: 2 }"),
+            "`${second().x}${second().y}`",
+            "2b",
+        ),
+        // A text that may be an error, and one that may be a number.
+        (
+            format!("function second(): string {{ {THROWS} }}"),
+            pair("string | number", "go.length > 0 ? \"text\" : 5"),
+            "String(second())",
+            "text",
+        ),
+    ];
+    for (before, after, call, prints) in cases {
+        let dir = TestDir::new();
+        let (path, go) = (dir.path().join("main.velt"), dir.path().join("go"));
+        save(&path, waits_between(&go, &before, call, false));
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
+        let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{after}: {e}"));
+        until_it_waits(&dev, &go);
+        let mark = dev.mark();
+        save(&path, waits_between(&go, &after, call, false));
+        ok(dev.wait_stderr(mark, OTHERWISE).map(drop));
+        until_it_waits(&dev, &go);
+        std::fs::write(&go, "").unwrap();
+        ok(dev.wait_stdout(mark, &format!("first {prints}")));
+    }
+}

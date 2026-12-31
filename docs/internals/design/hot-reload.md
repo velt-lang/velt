@@ -340,7 +340,10 @@ order, each with its message:
 | a closure's code is now what another one's of its function was (the names below were not kept) | `closures in main were added or reordered` |
 
 **Functions called otherwise.** Old and new code share a function's slot, so one that takes or returns other
-machine values can't be put behind it: a frame that still runs calls it the old way. A function that is only
+machine values can't be put behind it: a frame that still runs calls it the old way. That a function may
+throw doesn't always show in the machine values: a text or an object comes back where a pointer says, with or
+without the tag of an error in front. So the signature holds the size of what each pointer leads to, which the tag
+makes larger (`facts::signature`; not for an async function's step, which only gets frames of its own version). A function that is only
 called by name gets a slot of its own in the version that changes it, with all its callers compiled again; the
 old slot keeps the old code (`Left::resigned`). Where an earlier version took its address a value may call it,
 and the program restarts.

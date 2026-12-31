@@ -27,7 +27,7 @@ pub(crate) struct FunctionFacts {
     /// Its index in the program.
     pub index: usize,
     /// Parameter and return types (scalars only, VIR invariant 2).
-    pub signature: (Vec<Ty>, Ty),
+    pub signature: Signature,
     pub fingerprint: Fingerprint,
     /// The same with a call of a std hook spelled alike through its function and through its entry in
     /// the hook library (`Canon::function_hooks_as_entries`): what tells whether it makes the
@@ -181,6 +181,25 @@ impl Facts {
     }
 }
 
+/// How a function is called: its params, each pointer with the size of what it leads to, and what it returns.
+///
+/// A text, an object and whatever may be an error come back where a pointer says, and the machine's signature is then
+/// the same for all. The size tells whether the function may throw: such a result has a tag of its own in front, so it
+/// is always larger than the same one without. Two *types* of one size are told apart by name, before this is asked
+/// (velt_vir `boxing/shapes.rs`), for methods and closures too.
+pub(super) type Signature = (Vec<(Ty, u64)>, Ty);
+
+fn signature(func: &Function) -> Signature {
+    // (The frame of an async function's step has another size after almost every edit. A step is only given frames
+    // of its own version: `roles::is_pinned`.)
+    let size = |i: usize| match func.is_poll {
+        true => 0,
+        false => (func.param_attrs.get(i)).map_or(0, |a| a.dereferenceable),
+    };
+    let params = func.params.iter().enumerate();
+    (params.map(|(i, &ty)| (ty, size(i))).collect(), func.ret)
+}
+
 /// The layouts and the types' tables `program` has from these on ([`Facts::layouts`], [`Facts::type_tables`]).
 pub(super) fn added(
     program: &Program,
@@ -250,7 +269,7 @@ pub(crate) fn function_facts(
         .any(|&(f, _)| has_entry(&program.funcs[f as usize].symbol));
     let fn_facts = FunctionFacts {
         index,
-        signature: (func.params.clone(), func.ret),
+        signature: signature(func),
         fingerprint: print,
         makes: match calls_hook {
             true => hooks_as_entries(&text),
