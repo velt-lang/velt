@@ -400,6 +400,7 @@ impl Cx<'_> {
     /// (`velt_sema::value_params`).
     pub(super) fn value_param_bits(&mut self, callee: CalleeId, args: usize) -> u64 {
         let def = self.callees[callee.0 as usize].0;
+        self.note_reader(About::Reaches(def, args as u32));
         self.value_param_bits_of(def, args)
     }
 

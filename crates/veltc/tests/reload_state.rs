@@ -224,3 +224,272 @@ fn a_value_of_a_type_with_a_field_more_restarts() {
     let restarted = "velt dev: restarted (";
     running.dev.wait_stderr(mark, restarted).expect("says so");
 }
+
+/// Saves `text` to `file` of the program of `dev`, in one step.
+fn put(dir: &TestDir, file: &str, text: &str) {
+    std::fs::write(dir.path().join("t.tmp"), text).expect("written");
+    std::fs::rename(dir.path().join("t.tmp"), dir.path().join(file)).expect("renamed");
+}
+
+/// A program of top-level statements, `change` among them, whose variable `w` is made of a constant of another
+/// module. It shows `w` whenever that is another. (The program is the last of the two, so that it ends before its
+/// directory goes.)
+fn top_level(change: &str) -> (TestDir, Dev) {
+    let dir = TestDir::new();
+    put(&dir, "lib.velt", "export const K = 6;\n");
+    let program = format!(
+        "import {{ K }} from \"./lib\";
+let w = K;
+const all = [K];
+{change}
+let last = \"\";
+const show = () => {{
+  const now = `shows ${{w}} ${{all.length}}`;
+  if (now !== last) {{ last = now; console.log(now); }}
+}};
+show();
+setInterval(show, 5);
+"
+    );
+    put(&dir, "main.velt", &program);
+    let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+    (dir, dev)
+}
+
+/// What top-level statements did to a variable they don't do again to one that is made again: the program
+/// restarts, and shows what a fresh run does (#7377).
+#[test]
+fn a_variable_that_top_level_statements_changed_restarts_the_program() {
+    let each = |(change, was, is): (&str, &str, &str)| {
+        let (dir, dev) = top_level(change);
+        dev.wait_stdout(dev.mark(), was).expect("starts");
+        let mark = dev.mark();
+        put(&dir, "lib.velt", "export const K = 7;\n");
+        let told = "velt dev: restarted (";
+        (dev.wait_stderr(mark, told)).unwrap_or_else(|e| panic!("{change}: {e}"));
+        (dev.wait_stdout(mark, is)).unwrap_or_else(|e| panic!("{change}: {e}"));
+    };
+    let changes = [
+        ("w += 1;", "shows 7 1", "shows 8 1"),
+        ("if (K > 1) { w++; }", "shows 7 1", "shows 8 1"),
+        (
+            "for (let i = 0; i < 2; i++) { w = w + 1; }",
+            "shows 8 1",
+            "shows 9 1",
+        ),
+        ("all.push(1);", "shows 6 2", "shows 7 2"),
+        ("K > 1 && all.push(1);", "shows 6 2", "shows 7 2"),
+        (
+            "class U { static n = [K]; }
+U.n.push(1);
+setTimeout(() => { w = U.n.length * 10 + U.n[0]; }, 1);",
+            "shows 26 1",
+            "shows 27 1",
+        ),
+        (
+            "class App { constructor(public r: number[]) {} get(p: number): App { this.r.push(p); return this; } }
+const app = new App([K]);
+app.get(1).get(2);
+setTimeout(() => { w = app.r.length * 10 + app.r[0]; }, 1);",
+            "shows 36 1",
+            "shows 37 1",
+        ),
+    ];
+    let (a, b) = changes.split_at(4);
+    std::thread::scope(|s| {
+        s.spawn(|| a.iter().copied().for_each(each));
+        b.iter().copied().for_each(each);
+    });
+}
+
+/// One that only functions change is the program's state: made again where its constant is edited, in the program
+/// that runs.
+#[test]
+fn a_variable_that_only_functions_change_is_made_again() {
+    let (dir, dev) = top_level("function more(): void { w += 10; }\nsetTimeout(more, 1);");
+    dev.wait_stdout(dev.mark(), "shows 16 1").expect("starts");
+    let mark = dev.mark();
+    put(&dir, "lib.velt", "export const K = 7;\n");
+    dev.wait_stdout(mark, "shows 7 1").expect("made again");
+    let said = dev.stderr_since(mark);
+    assert!(!said.iter().any(|l| l.contains("restarted")), "{said:?}");
+}
+
+/// Types that only the version before counted ask for hooks of std that this one's check has not loaded: an array
+/// held by a proxied object, what a generator gives as an `any` (#6962). Swapped in or restarted with a reason,
+/// and never an internal error.
+#[test]
+fn what_only_the_version_before_had_ends_no_reload() {
+    const PROXY: &str = "class PS { leaf: number[] = [1]; }
+const s = new Proxy(new PS(), {}) as any as PS;
+console.log(s.leaf[0]);
+const j = JSON.parse(\"[1]\");
+console.log(j[0]);
+";
+    const GENERATOR: &str =
+        "function* gg(): Generator<number> { let i = 0; while (i < 3) yield i++; }
+const a: any = gg();
+console.log(\"gn2\", a.next().value, [...a].length);
+";
+    const LOCK: &str = "const j = JSON.parse(\"[1]\");
+console.log(j);
+const rw = shared(new RwLock<{ n: number }>({ n: 1 }));
+rw.write((v) => { v.n++; });
+console.log(\"lock\", rw.read((v) => v.n));
+";
+    let series = |texts: &[&str]| {
+        let dir = TestDir::new();
+        let mut running: Option<Dev> = None;
+        for (i, text) in texts.iter().enumerate() {
+            let text =
+                format!("{text}console.log(\"version {i}\");\nsetInterval(() => {{}}, 1000);\n");
+            put(&dir, "main.velt", &text);
+            let dev = running
+                .take()
+                .unwrap_or_else(|| Dev::start_with_env(dir.path(), &["-v"], &[]));
+            let line = format!("version {i}");
+            (dev.wait_stdout(Default::default(), &line)).unwrap_or_else(|e| panic!("{text}: {e}"));
+            let said = dev.transcript();
+            assert!(!said.contains("ICE"), "{text}: {said}");
+            running = Some(dev);
+        }
+    };
+    std::thread::scope(|s| {
+        s.spawn(|| series(&[PROXY, "", PROXY]));
+        series(&[
+            "console.log(\"a1b22\".replace(/\\d+/g, \"#\"));\n",
+            GENERATOR,
+            LOCK,
+        ]);
+    });
+}
+
+/// A file in which one statement declares two variables is told of an edited constant of another file as any is:
+/// its functions read the new one, and what is made of it is made again. Each beside what a fresh run shows.
+#[test]
+fn two_variables_of_one_statement_see_an_edited_constant() {
+    let each = |(declared, was, is): (&str, &str, &str)| {
+        let dir = TestDir::new();
+        put(&dir, "lib.velt", "export const K = 6;\n");
+        let program = format!(
+            "import {{ K }} from \"./lib\";
+{declared}
+function view(): string {{ return `shows ${{K}} ${{a}} ${{b}}`; }}
+let last = \"\";
+const show = () => {{
+  const now = view();
+  if (now !== last) {{ last = now; console.log(now); }}
+}};
+show();
+setInterval(show, 5);
+"
+        );
+        put(&dir, "main.velt", &program);
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+        (dev.wait_stdout(dev.mark(), was)).unwrap_or_else(|e| panic!("{declared}: {e}"));
+        let mark = dev.mark();
+        put(&dir, "lib.velt", "export const K = 7;\n");
+        (dev.wait_stdout(mark, is)).unwrap_or_else(|e| panic!("{declared}: {e}"));
+    };
+    let programs = [
+        ("let a = 1, b = 2;", "shows 6 1 2", "shows 7 1 2"),
+        ("let a = K, b = 2;", "shows 6 6 2", "shows 7 7 2"),
+        (
+            "export const a = 1, b = K * 2;",
+            "shows 6 1 12",
+            "shows 7 1 14",
+        ),
+        (
+            "const o = { a: K, n: 1 }, { a, n: b } = o;",
+            "shows 6 6 1",
+            "shows 7 7 1",
+        ),
+        (
+            "let a = 1, b = 2;\nfor (let i = 0, n = K; i < n; i++) { b += 1; }",
+            "shows 6 1 8",
+            "shows 7 1 9",
+        ),
+        (
+            "let a = K, b = 1;\n[a, b] = [b, a];",
+            "shows 6 1 6",
+            "shows 7 1 7",
+        ),
+    ];
+    let (a, b) = programs.split_at(3);
+    std::thread::scope(|s| {
+        s.spawn(|| a.iter().copied().for_each(each));
+        b.iter().copied().for_each(each);
+    });
+}
+
+/// A variable that holds state is made again when its own initializer is edited, or a constant in it, though one
+/// statement declares it with others, or a pattern does; one whose initializer names nothing edited keeps its own.
+/// Each edit is made and taken back, beside what a fresh run shows.
+#[test]
+fn a_variable_of_a_statement_of_several_is_made_again() {
+    let each = |(lib, from, to, was, is): (&str, &str, &str, &str, &str)| {
+        let dir = TestDir::new();
+        let main = "import { get } from \"./lib\";
+let last = \"\";
+setInterval(() => {
+  const now = `shows ${get()}`;
+  if (now !== last) { last = now; console.log(now); }
+}, 5);
+";
+        put(&dir, "main.velt", main);
+        put(&dir, "lib.velt", lib);
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+        (dev.wait_stdout(dev.mark(), was)).unwrap_or_else(|e| panic!("{lib}: {e}"));
+        let edited = lib.replacen(from, to, 1);
+        assert_ne!(edited, lib);
+        for (text, shown) in [(&*edited, is), (lib, was)] {
+            let mark = dev.mark();
+            put(&dir, "lib.velt", text);
+            (dev.wait_stdout(mark, shown)).unwrap_or_else(|e| panic!("{from} to {to}: {e}"));
+        }
+    };
+    let get = |rest: &str| format!("{rest}\nexport function get(): string {{ return ");
+    let two =
+        get("let n1 = 1, n2 = 2;\nlet up = 0, calls = 0;") + "`${n1} ${n2} ${++calls > 0}`; }\n";
+    let map = get("const A = 1, B = 2;\nconst z = A, m = new Map<string, number>([[\"x\", B]]);")
+        + "`${m.get(\"x\") ?? 0} ${z}`; }\n";
+    let seen =
+        get("const A = 1, /* two */ B: number = 2;\nlet k = A, seen = B;") + "`${seen} ${k}`; }\n";
+    let array =
+        get("const [a, b] = [1, 2], c = 3;\nlet k = c, seen = b;") + "`${seen} ${k} ${a}`; }\n";
+    let object = get("const o = { a: 1, b: 2 }, { a, b } = o;\nlet k = 1, seen = b;")
+        + "`${seen} ${k} ${a}`; }\n";
+    let edits = [
+        (
+            &*two,
+            "n2 = 2",
+            "n2 = 5",
+            "shows 1 2 true",
+            "shows 1 5 true",
+        ),
+        (&*map, "B = 2", "B = 7", "shows 2 1", "shows 7 1"),
+        (
+            &*map,
+            "[\"x\", B]",
+            "[\"x\", B * 3]",
+            "shows 2 1",
+            "shows 6 1",
+        ),
+        (&*seen, "number = 2", "number = 3", "shows 2 1", "shows 3 1"),
+        (
+            &*seen,
+            "number = 2",
+            "number = 2.5",
+            "shows 2 1",
+            "shows 2.5 1",
+        ),
+        (&*seen, "seen = B", "seen = B + 4", "shows 2 1", "shows 6 1"),
+        (&*array, "[1, 2]", "[1, 7]", "shows 2 3 1", "shows 7 3 1"),
+        (&*object, "b: 2", "b: 7", "shows 2 1 1", "shows 7 1 1"),
+    ];
+    let (a, b) = edits.split_at(4);
+    std::thread::scope(|s| {
+        s.spawn(|| a.iter().copied().for_each(each));
+        b.iter().copied().for_each(each);
+    });
+}

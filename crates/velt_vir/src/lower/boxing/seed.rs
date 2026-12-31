@@ -69,6 +69,7 @@ mod made;
 mod names;
 mod proxies;
 mod starter;
+mod std_uses;
 mod tables;
 mod text;
 mod traced;
@@ -83,6 +84,7 @@ use crate::lower::record;
 use crate::lower::Cx;
 pub(in crate::lower) use names::Names;
 use starter::modules_of;
+pub(in crate::lower) use std_uses::Started;
 use tables::TableName;
 
 /// The counted types of a lowered program, in a form that outlives its type table. Copies share
@@ -129,6 +131,9 @@ pub struct Counted {
     collections_run_code: bool,
     any_call_keys: BTreeSet<String>,
     any_write_keys: BTreeSet<String>,
+    /// The names std's code was asked for by in this version of a running program or one before it
+    /// ([`CountedSeed::std_uses`]). Not compared.
+    std_uses: BTreeSet<String>,
     /// The proxy sets, of a program that makes proxies and has no lock value (module docs).
     proxies: Option<ProxySeed>,
     /// The program was lowered without the `await` steps, which nothing in it observes
@@ -148,7 +153,7 @@ pub struct Counted {
     /// (`boxing::outgrown`): the program's next start is from nothing.
     pub(in crate::lower) outgrown: bool,
     /// The lowering it is of started from a seed.
-    pub(in crate::lower) started: bool,
+    pub(in crate::lower) started: Started,
     /// It is what other programs share (starter.rs), not what an earlier build of this one counted.
     pub(in crate::lower) borrowed: bool,
     /// The modules of packages the program loaded, of a build (starter.rs).
@@ -333,18 +338,12 @@ impl CountedSeed {
         }
     }
 
-    /// Whether the lowering this is of started from another one's seed (and wasn't done again
-    /// without it).
-    pub fn is_started(&self) -> bool {
-        self.started
-    }
-
     /// A seed that counts these classes, for the tests of who keeps one.
     pub fn for_test(classes: impl Iterator<Item = String>, started: bool) -> CountedSeed {
         CountedSeed(Arc::new(Counted {
             defs: vec![classes.collect()],
             flags: vec![false; FLAG_COUNT],
-            started,
+            started: Started(started),
             ..Counted::default()
         }))
     }

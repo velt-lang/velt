@@ -125,3 +125,75 @@ function main(): void {{ console.log(total([1.5, 2]), other([2.5, 3])); }}
         assert!(std.is_empty(), "{start}: {std:?}");
     }
 }
+
+/// A method of std's that throws, where no live code called it: nothing was compiled for what it throws. `join`
+/// of numbers may throw where a function that another place gives to `map` for a text does. Put in, taken out, and
+/// in again, in a function of a constant's that may throw anyway.
+#[test]
+fn a_first_use_of_a_std_method_that_throws_lowers_the_edited_file_alone() {
+    let program = |body: &str| {
+        format!(
+            "import {{ safe, shout }} from \"./rows\";
+const page: {{ run: (n: number) => void }} = {{ run: (n: number): void => {{
+  console.log(safe(n), shout(n));
+  {body}
+}} }};
+function main(): void {{ page.run(1); page.run(3); }}
+"
+        )
+    };
+    let rows = "export function shout(x: number): string { if (x > 5) throw new RangeError(`${x}`); return `${x}`; }
+export function safe(n: number): string { try { return [n].map((x) => shout(x))[0]; } catch (e) { return \"far\"; } }
+";
+    for body in [
+        "const q: number[] = [3, n]; console.log(q.join());",
+        "const q: number[] = [3, n]; console.log(q.join(\"-\"), q.join());",
+        "const q: number[] = [3, n]; console.log(q.map((k) => k * 2).join());",
+    ] {
+        let mut d = Differential::start(&[("main.velt", &program("")), ("rows.velt", rows)])
+            .expect("the program builds");
+        for text in [body, "", body] {
+            let before = d.spliced;
+            // Out again it may be cold, for another reason: the program has lost what `join` brought.
+            let out = d.reload(&[("main.velt", &program(text))]);
+            let whole = d.whole.take().unwrap_or_default();
+            assert!(!whole.contains("what can throw"), "{text}: {whole}");
+            if text == body {
+                assert!(matches!(out, Reload::Warm), "{text}: {out:?}");
+                assert!(d.spliced > before, "{text}: {whole}");
+                let others = |f: &&String| f.contains("safe") || f.contains("shout");
+                assert_eq!(d.again.iter().find(others), None, "{text}");
+            }
+        }
+    }
+}
+
+/// `join` throws, goes, and throws nothing when it is back, as what made it throw has gone meanwhile.
+#[test]
+fn a_std_method_that_is_back_and_throws_no_more_is_a_cold_build_s() {
+    let program = |body: &str, limit: &str| {
+        format!(
+            "function shout(x: number): string {{ {limit} return `${{x}}`; }}
+function safe(n: number): string {{ try {{ return [n].map((x) => shout(x))[0]; }} catch (e) {{ return \"far\"; }} }}
+function joined(q: number[]): string {{ try {{ return {body}; }} catch (e) {{ return \"none\"; }} }}
+function main(): void {{ console.log(safe(1), joined([1, 2])); }}
+"
+        )
+    };
+    let throws = "if (x > 5) throw new RangeError(`${x}`);";
+    let mut d = Differential::start(&[("main.velt", &program("q.join()", throws))])
+        .expect("the program builds");
+    for (body, limit) in [
+        ("\"-\"", throws),
+        ("\"-\"", ""),
+        ("q.join()", ""),
+        ("\"-\"", ""),
+        ("\"-\"", throws),
+        ("q.join()", throws),
+        ("`${q.length}`", throws),
+        ("q.join()", ""),
+    ] {
+        // Compared with a cold build in `reload`.
+        d.reload(&[("main.velt", &program(body, limit))]);
+    }
+}

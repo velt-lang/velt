@@ -38,7 +38,7 @@ use crate::kept_again::{check_again, reaches_more};
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded};
-use crate::kept_owned::{Ends, Late, Loader, Owned};
+use crate::kept_owned::{place, Ends, Late, Loader, Owned, Place};
 use crate::kept_probe::{probe, Probed};
 use crate::kept_reload::{
     code_at, find_edited, find_fn, others_stay, same_at, same_nested_items, same_source, Code,
@@ -46,18 +46,6 @@ use crate::kept_reload::{
 use crate::kept_versions::{Version, Versions};
 use crate::std_load::StdLoads;
 use crate::SourceModule;
-
-/// The heap address and length of a module slice: what a kept check checks the driver's
-/// modules against.
-type Place = (usize, usize);
-
-fn place(modules: &[SourceModule]) -> Place {
-    match modules.len() {
-        // An empty slice's address means nothing: every empty one is the same place.
-        0 => (0, 0),
-        n => (modules.as_ptr() as usize, n),
-    }
-}
 
 thread_local! {
     /// The check's context after its bodies were checked (`crate::analyze`), the last round's.
@@ -349,12 +337,13 @@ impl KeptCheck {
     /// they were: the fast path's reload of an edit, before it has edits), from the context kept
     /// after the bodies' check: those bodies' first checks undone (`recheck::forget`), checked
     /// again, and the passes after the bodies' check run (`crate::reanalyze`). `Err` says why a
-    /// reload would take the cold check instead.
+    /// reload would take the cold check instead. With the program: what is another in the bodies than in the kept
+    /// check, if anything is, for which no first edit of theirs would be one of literals alone ([`Versions::edit`]).
     pub fn reload_unchanged(
         &self,
         names: &[String],
         opts: crate::CheckOptions,
-    ) -> Result<Box<crate::hir::Program>, String> {
+    ) -> Result<(Box<crate::hir::Program>, Option<String>), String> {
         struct Shared<'a>(&'a Ctx<'static>, &'a Assumed);
         // SAFETY: the clone is made, used and dropped on sema's thread while this thread waits
         // for it; nothing else uses the kept context meanwhile (`&self`), so the `Rc`s it
@@ -378,8 +367,12 @@ impl KeptCheck {
                 .collect::<Result<Vec<_>, String>>()?;
             crate::timings::start();
             let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
+            let other = kept_literals::bodies(&cx, defs.iter().copied()).and_then(|again| {
+                let (was, gpu) = (Version::default(), GpuCode::of(kept));
+                Versions::edit(kept, &cx, &was, &again, &gpu).err()
+            });
             reaches_more(&mut cx, &defs)?;
-            finish(cx, opts, from, assumed.clone()).map(|(p, _)| p)
+            finish(cx, opts, from, assumed.clone()).map(|(p, _)| (p, other))
         })
     }
 
@@ -401,7 +394,7 @@ impl KeptCheck {
         replaced: Vec<(usize, velt_syntax::ast::Module)>,
         root: usize,
         edited: &[(String, String)],
-        (opts, load): (crate::CheckOptions, Option<Late>),
+        (opts, load, std_before): (crate::CheckOptions, Option<Late>, &[String]),
         literals: bool,
     ) -> Result<Reloaded, String> {
         let Some(input) = self.owned.input.as_deref() else {
@@ -422,7 +415,8 @@ impl KeptCheck {
             std::mem::forget(std::mem::replace(&mut modules.modules[i], new));
             modules.fresh.push(i);
         }
-        self.reload_as(&modules.modules, root, edited, (opts, load), literals)
+        let with = (opts, load, std_before);
+        self.reload_as(&modules.modules, root, edited, with, literals)
     }
 
     /// The program after an edit of function bodies alone (dev-warm-front-end.md step 3 "C3"):
@@ -439,9 +433,9 @@ impl KeptCheck {
         modules: &[SourceModule],
         root: usize,
         edited: &[(String, String)],
-        opts: crate::CheckOptions,
+        (opts, std_before): (crate::CheckOptions, &[String]),
     ) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-        match self.reload_as(modules, root, edited, (opts, None), false)? {
+        match self.reload_as(modules, root, edited, (opts, None, std_before), false)? {
             Reloaded::Program(p, diags) => Ok((p, diags)),
             Reloaded::Literals(..) => Err("ICE: literals not asked for".into()),
         }
@@ -449,13 +443,13 @@ impl KeptCheck {
 
     /// [`Self::reload`]; with `literals`, an edit of literals alone gives what it changes of the
     /// last version's finished program instead of a program. `load`: the driver's, for a std module that
-    /// the edit is the first to need.
+    /// the edit is the first to need. `std_before`: [`crate::Loads::std_before`].
     fn reload_as(
         &self,
         modules: &[SourceModule],
         root: usize,
         edited: &[(String, String)],
-        (opts, load): (crate::CheckOptions, Option<Late>),
+        (opts, load, std_before): (crate::CheckOptions, Option<Late>, &[String]),
         literals: bool,
     ) -> Result<Reloaded, String> {
         struct Shared<'a>(
@@ -467,6 +461,7 @@ impl KeptCheck {
             &'a std::sync::OnceLock<GpuCode>,
             Option<&'a [SourceModule]>,
             Option<Loader<'a>>,
+            &'a [String],
         );
         // SAFETY: as in `reload_unchanged`; the edited modules are only read, and the copies are
         // only taken and put on sema's thread, while this thread waits for it.
@@ -494,6 +489,7 @@ impl KeptCheck {
             self.owned.input.as_deref().filter(|_| literals),
             load.zip(self.owned.loads.as_deref())
                 .map(|(late, kept)| Loader { late, kept }),
+            std_before,
         );
         let last = self.versions.borrow().last.clone();
         {
@@ -502,7 +498,8 @@ impl KeptCheck {
             versions.next_numbers = Default::default();
         }
         let (mut out, next, why, over_all, left) = crate::generating::on_sema_thread(|_| {
-            let &Shared(kept, modules, assumed, copies, scans, gpu, input, loader) = shared.get();
+            let &Shared(kept, modules, assumed, copies, scans, gpu, input, loader, std_before) =
+                shared.get();
             // `VELT_SEMA_TIMINGS`: the steps and passes of the reload.
             crate::timings::start();
             // Before the clone, which borrows its modules: dropped after it.
@@ -510,12 +507,14 @@ impl KeptCheck {
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
             // What the kept check itself could not load (it had no loader) it went on without.
             cx.std_missed = false;
+            crate::body::lazy_std::used_before(&mut cx, std_before);
             if let Some(loader) = loader {
                 // SAFETY: `cx` is dropped before this returns, but for the literals' way, which takes them out.
                 unsafe { loader.give(&mut cx) };
                 for path in loader.late.globals {
                     cx.demand_std(path);
                 }
+                cx.js_api_with_loaded(kept.modules.len())?;
             }
             let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept
@@ -630,6 +629,7 @@ impl KeptCheck {
                 // changed from here on.
                 let old = cx.modules[*m];
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
+                cx.movers_edited(old, new);
                 crate::kept_imports::bind_again(&mut cx, *m, old)?;
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);

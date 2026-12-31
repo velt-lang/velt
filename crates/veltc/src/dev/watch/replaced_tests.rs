@@ -183,3 +183,33 @@ fn links_that_come_with_a_directory_are_followed() {
         assert!(reported(&mut w), "whole {whole}, builds {builds}");
     }
 }
+
+/// A link to a directory on the way to a file that was read, made to lead to another directory: the file has
+/// changed, and saves are seen where it leads now (#7488).
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_directory_that_leads_elsewhere_changes_the_files_behind_it() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    let time = SystemTime::now() - Duration::from_secs(60);
+    for (d, text) in [("real", "one"), ("other", "two")] {
+        std::fs::create_dir(at(d)).unwrap();
+        std::fs::write(at(d).join("a.velt"), text).unwrap();
+        touch(&at(d).join("a.velt"), time);
+    }
+    std::fs::create_dir(at("app")).unwrap();
+    symlink("../real", at("app/libs")).unwrap();
+    let file = at("app/libs/a.velt");
+    let mut w = Watcher::new(true);
+    let snap = w.snapshot();
+    w.set([read_as(&file, "one")], &snap);
+    symlink("../other", at("app/new")).unwrap();
+    std::fs::rename(at("app/new"), at("app/libs")).unwrap();
+    assert!(reported(&mut w), "the link leads elsewhere");
+    assert_eq!(w.changed(), std::slice::from_ref(&file));
+    let snap = w.snapshot();
+    w.set([read_as(&file, "two")], &snap);
+    std::fs::write(at("other/a.velt"), "saved there").unwrap();
+    assert!(reported(&mut w), "a save where it leads now");
+}
