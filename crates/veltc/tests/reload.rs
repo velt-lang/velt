@@ -25,6 +25,8 @@ mod reload_bench;
 mod reload_elsewhere;
 mod reload_handed;
 mod reload_kept;
+mod reload_old_code;
+mod reload_outdated;
 mod reload_report;
 mod reload_support;
 mod test_dir;
@@ -217,7 +219,10 @@ fn run_case_with(
             std::thread::sleep(Duration::from_millis(50));
         }
         apply(step, dir.path());
-        let dev = dev.get_or_insert_with(|| Dev::start_with_env(dir.path(), &args, env));
+        // What old code does is looked at here, not that it is ended (`reload_old_code.rs`).
+        let stays: &[(&str, &str)] = &[("VELT_DEV_OLD_CODE_MS", "600000")];
+        let env = [stays, env].concat();
+        let dev = dev.get_or_insert_with(|| Dev::start_with_env(dir.path(), &args, &env));
         let mut run = Run {
             dev,
             mode,
@@ -460,6 +465,7 @@ reload_goldens! {
     awaited_in_loop
     closed_server_exits
     closure_captures
+    closure_captures_swapped
     closure_edited_beside_others
     closure_edited_in_another
     closure_moved_async
@@ -476,6 +482,7 @@ reload_goldens! {
     counted_seed
     fatal_keeps_stdout
     first_std_module
+    first_uses_of_std
     fn_identity_change
     generator_expressions
     generic_edit

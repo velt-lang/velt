@@ -165,8 +165,7 @@ impl Cx<'_> {
     pub(super) fn format_demanded(&self) -> bool {
         use velt_common::std_hooks::hook_index::{int_push, uint_push};
         // The hooks that list `Format` (velt_common `the_integer_hooks_are_demanded_by_their_constructs`).
-        let demanded = &self.hir.hooks_demanded();
-        demanded.contains(int_push) && demanded.contains(uint_push)
+        self.demands(int_push) && self.demands(uint_push)
     }
 }
 

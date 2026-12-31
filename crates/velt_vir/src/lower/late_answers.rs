@@ -187,7 +187,7 @@ impl Cx<'_> {
     /// the next pass would find what the maker shares. Was it new?
     fn late_view_maker(&mut self, next: &Boxing) -> bool {
         let views = |b: &Boxing| !b.proxy_types.is_empty() || !b.proxy_roots.is_empty();
-        let asked = (self.hir.hooks_demanded()).contains(hook_index::view_get);
+        let asked = self.demands(hook_index::view_get);
         if self.late.views || !asked || !views(next) || views(&self.boxing) {
             return false;
         }

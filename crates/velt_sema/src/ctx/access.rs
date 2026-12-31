@@ -9,16 +9,27 @@ use crate::hir::{DefId, TyId};
 
 impl<'m> Ctx<'m> {
     pub fn error(&mut self, d: Diagnostic) {
-        self.diags.push(d);
+        if !d.labels.first().is_some_and(|l| self.is_taken(l.span)) {
+            self.diags.push(d);
+        }
+    }
+
+    /// Does a nested declaration use a variable from around it at `at`? That is reported
+    /// (`crate::taken_names`), and what follows from it says no more.
+    pub(crate) fn is_taken(&self, at: Span) -> bool {
+        !self.taken_names.is_empty() && self.taken_names.contains(&at)
     }
 
     pub fn err(&mut self, msg: impl Into<String>, span: Span) {
-        self.diags.push(Diagnostic::error(msg, span));
+        self.error(Diagnostic::error(msg, span));
     }
 
     /// `msg` for a name `name` that nothing declares: with a note naming the import when it is
     /// one of the SIMD types, which are not global (`velt/simd`).
     pub fn not_found(&mut self, msg: String, name: &str, span: Span) {
+        if self.is_taken(span) {
+            return;
+        }
         if !self.poisoned.is_empty() && self.poisoned.contains(&(span.file, name.to_string())) {
             return;
         }
@@ -262,10 +273,21 @@ impl Ctx<'_> {
     /// whose bodies were checked for it: `units::glue`): what a pass over function bodies after
     /// the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
-        (self.fn_defs.iter().copied())
-            .filter(|d| self.of_unit(*d))
-            .filter(|d| self.fn_info(*d).state == crate::defs::BodyState::Done)
-            .collect()
+        let done = |d: &DefId| self.fn_info(*d).state == crate::defs::BodyState::Done;
+        let of_unit = (self.fn_defs.iter().copied()).filter(|d| self.of_unit(*d));
+        match &self.for_reload.only {
+            None => of_unit.filter(done).collect(),
+            Some(only) => of_unit.filter(|d| only.contains(d)).filter(done).collect(),
+        }
+    }
+
+    /// Does a pass that is asked of some functions alone look at `d` ([`ForReload::only`])?
+    #[inline]
+    pub(crate) fn is_asked(&self, d: DefId) -> bool {
+        self.for_reload
+            .only
+            .as_ref()
+            .is_none_or(|only| only.contains(&d))
     }
 
     /// Definition `d` is of the unit being checked: from [`Ctx::unit_base`] on, or one of std's
@@ -276,6 +298,11 @@ impl Ctx<'_> {
 
     /// The definitions of the unit being checked ([`Ctx::of_unit`]), by index, in order.
     pub(crate) fn unit_defs(&self) -> Vec<usize> {
+        if let Some(only) = &self.for_reload.only {
+            let mut out: Vec<usize> = only.iter().map(|d| d.0 as usize).collect();
+            out.sort_unstable();
+            return out;
+        }
         let mut out: Vec<usize> = self.unit_glue.iter().map(|d| d.0 as usize).collect();
         out.sort_unstable();
         out.extend(self.unit_base as usize..self.defs.len());

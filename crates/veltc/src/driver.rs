@@ -234,6 +234,9 @@ pub struct Session {
     pub closures_in_place: bool,
     /// Those of this version, once checked.
     pub closures: Option<std::sync::Arc<velt_sema::ClosureNames>>,
+    /// The closures of this version that only give a function of the program another type, each with that
+    /// function's name ([`warm::number_closures`]).
+    pub stand_for: Vec<(String, String)>,
     /// `velt dev`: keep the lowering of a JIT build ([`Session::kept_lowering`]).
     pub keep_lowering: bool,
     /// The kept lowering (velt_vir `KeptLowering`): a warm reload lowers its edited files into

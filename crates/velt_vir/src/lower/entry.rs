@@ -66,7 +66,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // `performance.now()`'s time origin, in a program that reads a clock: as near the start
         // of the process as Velt code gets (std/lang/hooks/clock.velt).
         let clock = velt_common::std_hooks::hook_index::clock_start;
-        if lw.cx.hir.hooks_demanded().contains(clock) {
+        if lw.cx.demands(clock) {
             hooks::clock_start(&mut lw, velt_common::std_hooks::Construct::Clock).emit(&mut lw);
         }
         let Some(def) = lw.cx.hir.entry() else {
@@ -271,7 +271,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             .async_info(def, &[])
             .unwrap_or_else(|| super::ice("async main has no state layout"));
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vec![], false);
+        self.init_state(def, &info, &Place::local(s), vec![], false);
         match self.run_root(super::cfunc(info.poll), s) {
             Some(a) => self.async_main_tail(def, a),
             None => cint(0, Ty::I32),
@@ -420,7 +420,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// strings cross to one, and its entry points throw nothing (velt_common `std_hooks/prebuilt.rs`).
     fn makes_errors(&self) -> bool {
         let header = (self.cx).std_hook(velt_common::std_hook!(uncaught_header));
-        !self.cx.hir.unchecked().contains(&header)
+        self.cx.has_code(header)
     }
 
     /// The `Error` class every member of the union `err` extends, when they all do (the errors
