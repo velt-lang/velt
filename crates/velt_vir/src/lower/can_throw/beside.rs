@@ -1,7 +1,7 @@
 //! Other answers that take a walk over every body of the program and only read it: which parameters reach a
 //! function value (callee_stores.rs), what each function stores (write_effects.rs) and which fields are
 //! assigned (index_order.rs). Each is found when the first function asks, and a large program's functions
-//! ask for all three. There they are found beside what throws, which takes longer and has cores to spare.
+//! ask for all three. There one thread finds them while the others find what throws, which takes longer.
 
 use std::rc::Rc;
 
@@ -12,7 +12,7 @@ use crate::lower::record::Overview;
 use crate::lower::write_effects::{fn_writes, FnWrites};
 use crate::lower::Cx;
 
-/// How many definitions a program has for which that is worth the threads: a smaller one may not ask.
+/// How many definitions a program has for which that is worth a thread: a smaller one may not ask.
 const MANY: usize = if cfg!(test) { 1 } else { 4_096 };
 
 #[cfg(test)]
@@ -50,18 +50,14 @@ impl Cx<'_> {
             self.fn_writes.is_none(),
             self.assigned_fields.is_none(),
         );
-        let (out, found) = std::thread::scope(|s| {
-            let params = beside(s, wanted.0, || value_params::of_program(p));
-            let writes = beside(s, wanted.1, || fn_writes(hir, o, keep));
-            let fields = beside(s, wanted.2, || AssignedFields::of(hir, o));
-            let out = work(self);
-            let found = Found {
-                params: params.and_then(done),
-                writes: writes.and_then(done),
-                fields: fields.and_then(done),
-            };
-            (out, found)
-        });
+        let find = || Found {
+            params: wanted.0.then(|| value_params::of_program(p)),
+            writes: wanted.1.then(|| fn_writes(hir, o, keep)),
+            fields: wanted.2.then(|| AssignedFields::of(hir, o)),
+        };
+        let (out, found) = crate::parallel::with_one_beside(find, || work(self));
+        // (No thread started: each is found when it is asked for.)
+        let found = found.unwrap_or_default();
         #[cfg(test)]
         BESIDE.with(|n| {
             let found = [
@@ -77,28 +73,5 @@ impl Cx<'_> {
         self.fn_writes = self.fn_writes.take().or(found.writes);
         self.assigned_fields = self.assigned_fields.take().or(found.fields);
         out
-    }
-}
-
-type Handle<'s, T> = std::thread::ScopedJoinHandle<'s, T>;
-
-/// `find` on a thread with the checker's stack, as it goes down the checked bodies; `None` where it isn't
-/// wanted or no thread starts: then it is found when it is asked for.
-fn beside<'s, 'e, T: Send + 's>(
-    s: &'s std::thread::Scope<'s, 'e>,
-    wanted: bool,
-    find: impl FnOnce() -> T + Send + 's,
-) -> Option<Handle<'s, T>> {
-    let thread = std::thread::Builder::new()
-        .name("velt-worker".into())
-        .stack_size(velt_sema::SEMA_STACK_BYTES);
-    wanted.then(|| thread.spawn_scoped(s, find).ok()).flatten()
-}
-
-/// What it found; its panic is raised here.
-fn done<T>(h: Handle<'_, T>) -> Option<T> {
-    match h.join() {
-        Ok(t) => Some(t),
-        Err(panic) => std::panic::resume_unwind(panic),
     }
 }

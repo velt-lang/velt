@@ -2,6 +2,7 @@
 //! (`VELT_JOBS`), and running a function over a slice in chunks with the results in the
 //! slice's order, so what is built from them doesn't depend on the number of threads.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The most threads `VELT_JOBS` may ask for, per core: each worker reserves a large stack.
@@ -10,11 +11,57 @@ const MAX_JOBS_PER_CORE: usize = 4;
 /// Stack of a worker thread.
 const WORKER_STACK_BYTES: usize = 32 << 20;
 
+thread_local! {
+    /// How many threads work beside this one on something else ([`with_one_beside`]).
+    static BESIDE: Cell<usize> = const { Cell::new(0) };
+}
+
 /// The number of threads the compiler works on: `VELT_JOBS` when it is a positive number (at
-/// most 4 per core), else the machine's available parallelism.
+/// most 4 per core), else the machine's available parallelism. Less those that work beside this one.
 pub fn jobs() -> usize {
     let cores = || std::thread::available_parallelism().map_or(1, |n| n.get());
-    jobs_from(std::env::var("VELT_JOBS").ok().as_deref(), cores)
+    let all = jobs_from(std::env::var("VELT_JOBS").ok().as_deref(), cores);
+    all.saturating_sub(BESIDE.get()).max(1)
+}
+
+/// One of [`BESIDE`] as long as it lives, also where the work beside it is given up by a panic.
+struct Taken;
+
+impl Taken {
+    fn one() -> Taken {
+        BESIDE.set(BESIDE.get() + 1);
+        Taken
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        BESIDE.set(BESIDE.get() - 1);
+    }
+}
+
+/// `work`, with `other` on a thread of its own beside it, with the checker's stack, as it goes down the
+/// checked bodies. In `work` [`jobs`] is one less. `None`: no thread started. A panic of `other` is raised
+/// here.
+pub(crate) fn with_one_beside<T, R: Send>(
+    other: impl FnOnce() -> R + Send,
+    work: impl FnOnce() -> T,
+) -> (T, Option<R>) {
+    std::thread::scope(|s| {
+        let thread = std::thread::Builder::new()
+            .name("velt-worker".into())
+            .stack_size(velt_sema::SEMA_STACK_BYTES);
+        let other = thread.spawn_scoped(s, other).ok();
+        let out = {
+            let _taken = other.is_some().then(Taken::one);
+            work()
+        };
+        let other = other.map(|h| {
+            h.join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (out, other)
+    })
 }
 
 fn jobs_from(var: Option<&str>, cores: impl FnOnce() -> usize) -> usize {
@@ -132,6 +179,42 @@ mod tests {
         assert_eq!(jobs_from(Some("0"), || 8), 8);
         assert_eq!(jobs_from(Some("many"), || 8), 8);
         assert_eq!(jobs_from(None, || 8), 8);
+    }
+
+    /// What works beside a thread counts: no more than [`jobs`] at once, whatever the work starts.
+    #[test]
+    fn one_beside_counts_as_a_job() {
+        let all = jobs();
+        if all < 2 {
+            return;
+        }
+        let (now, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let work = || {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            (0..200).for_each(|_| std::thread::yield_now());
+            now.fetch_sub(1, Ordering::SeqCst);
+        };
+        let left = AtomicUsize::new(1);
+        let other = || {
+            most.fetch_max(now.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            while left.load(Ordering::SeqCst) > 0 {
+                std::thread::yield_now();
+            }
+            now.fetch_sub(1, Ordering::SeqCst);
+            7
+        };
+        let (inside, found) = with_one_beside(other, || {
+            let inside = jobs();
+            map_chunks(&[0; 2_000], 1, 0, inside, |_, _| work());
+            left.store(0, Ordering::SeqCst);
+            inside
+        });
+        assert_eq!((inside, found), (all - 1, Some(7)));
+        let most = most.load(Ordering::SeqCst);
+        assert!(most <= all, "{most} threads worked where {all} may");
+        assert_eq!(jobs(), all);
+        let given_up = std::panic::catch_unwind(|| with_one_beside(|| (), || panic!("given up")));
+        assert!(given_up.is_err() && jobs() == all);
     }
 
     /// Results come in the chunks' order on any number of threads, each chunk with its first
