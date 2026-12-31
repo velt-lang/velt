@@ -5,6 +5,7 @@
 mod common;
 
 use common::programs::load_src;
+use velt_common::give_up::Token;
 use velt_sema::generated::GenInput;
 use velt_sema::{check_generating_kept, CheckOptions, Checked, KeptCheck, PendingKept};
 
@@ -340,6 +341,50 @@ fn a_save_that_comes_meanwhile_stops_the_making_of_the_answers() {
     assert_eq!(asked(true).as_deref(), Some("no answers are kept"));
     assert_eq!(asked(false), None);
     assert_eq!(asked(true), None, "made once");
+}
+
+/// The finding of the answers may stop at any point for a save, and leaves nothing of it: the save, and one that
+/// goes by the answers found later, give what they give of a check whose answers were never given up.
+#[test]
+fn answers_given_up_at_any_point_leave_nothing_behind() {
+    /// More points than there are.
+    const ALL: usize = usize::MAX - 1;
+    let l = load_src(&BODIES.replace("sum + m.size", "sum - m.size"));
+    let names = [("main".to_string(), "total".to_string())];
+    let reload = |kept: &KeptCheck| {
+        let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+        canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
+    };
+    let nobody = Default::default();
+    let (_, undisturbed) = program_and_kept(BODIES);
+    let token = Token::after(ALL);
+    undisturbed.prepare_until(&nobody, &token);
+    assert!(undisturbed.has_answers());
+    let points = ALL - token.left();
+    assert!(points > 100, "they may stop nearly nowhere: {points}");
+    let expected = reload(&undisturbed);
+    let (_, kept) = program_and_kept(BODIES);
+    // Each of the first, and some of all.
+    let some = (0..points).filter(|at| *at < 8 || at % (points / 48) == 0);
+    let mut stopped = 0;
+    for at in some {
+        let token = Token::after(at);
+        kept.prepare_until(&nobody, &token);
+        if !token.is_given_up() {
+            // (What was read once isn't read again: there are fewer the next time.)
+            assert!(kept.has_answers(), "at {at} of {points}");
+            break;
+        }
+        assert!(!kept.has_answers(), "at {at} of {points}");
+        assert!(
+            reload(&kept) == expected,
+            "after a stop at {at} of {points}"
+        );
+        stopped += 1;
+    }
+    assert!(stopped > 24, "stopped only {stopped} times of {points}");
+    kept.prepare(&nobody);
+    assert!(reload(&kept) == expected, "from the answers found at last");
 }
 
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.
