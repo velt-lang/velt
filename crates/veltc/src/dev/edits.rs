@@ -252,7 +252,7 @@ impl File {
                 // One made by the parser, of nothing: the whole file.
                 let text = |s| text(s).filter(|t| !t.is_empty()).unwrap_or(src).to_string();
                 file.script = f.body.stmts.iter().map(text).collect();
-                file.changes = written::by(&f.body);
+                file.changes = written::by(&module, &f.body);
             }
         }
         for (i, item) in items {

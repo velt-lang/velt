@@ -277,8 +277,24 @@ fn a_variable_that_top_level_statements_changed_restarts_the_program() {
             "shows 9 1",
         ),
         ("all.push(1);", "shows 6 2", "shows 7 2"),
+        ("K > 1 && all.push(1);", "shows 6 2", "shows 7 2"),
+        (
+            "class U { static n = [K]; }
+U.n.push(1);
+setTimeout(() => { w = U.n.length * 10 + U.n[0]; }, 1);",
+            "shows 26 1",
+            "shows 27 1",
+        ),
+        (
+            "class App { constructor(public r: number[]) {} get(p: number): App { this.r.push(p); return this; } }
+const app = new App([K]);
+app.get(1).get(2);
+setTimeout(() => { w = app.r.length * 10 + app.r[0]; }, 1);",
+            "shows 36 1",
+            "shows 37 1",
+        ),
     ];
-    let (a, b) = changes.split_at(2);
+    let (a, b) = changes.split_at(4);
     std::thread::scope(|s| {
         s.spawn(|| a.iter().copied().for_each(each));
         b.iter().copied().for_each(each);

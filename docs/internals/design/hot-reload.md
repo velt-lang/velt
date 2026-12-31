@@ -239,9 +239,11 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    - A module-level `let` whose initializer reads a value that is made again starts again too, also
      when the program has assigned it since.
    - Not one that top-level statements changed: `w += 1;`, inside an `if` or a loop too, or a call of its method for
-     what that does (`routes.push(home);`). They ran at the start and won't again, so the program restarts, which
+     what that does (`routes.push(home);`, `app.get(a).get(b);`). They ran at the start and won't again, so the program restarts, which
      runs them all in order (veltc `dev/edits/written.rs`, by the source). What a function did to a variable is
-     the program's state, though a top-level statement called it.
+     the program's state, though a top-level statement called it, and so is what `main()` did, which runs once as
+     they do: `function main() { all.push(9); }` is not seen, nor is a change through another name of the value
+     (`const it = all; it.push(1);`), or by a call whose value is taken (`const n = all.push(1);`).
    - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
      as nothing assigns a module `const`. So that this is bounded, a save that would replace one
      when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the
