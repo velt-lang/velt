@@ -6,6 +6,12 @@
 //! (`vir::Function::pack`, about a tenth of its size) and takes a copy of a callee out where it copies
 //! the body. What the steps after it ask of every function is noted here as it is put away; the first
 //! passes then take each one out for good.
+//!
+//! The rest of such a program is put away ([`all`]) before those passes too, and all of it twice more for a
+//! moment ([`rewrite`]). The passes change some functions and leave the others' lists where they are, spread
+//! over the allocator's pages: a page with one list alive is kept whole, and at the end a third of what the
+//! process held was the empty room beside such lists. Written down and read again they lie together, and the
+//! pages they were in are free.
 
 use std::borrow::Cow;
 
@@ -14,6 +20,7 @@ use velt_vir::vir::{FuncId, Function, Packer, Program};
 
 use crate::const_fields::{has_constant_fields, Reads};
 use crate::inline::{cost, SMALL_COST};
+use crate::{each_function, parallel, PassTimings};
 
 /// What was noted of the functions put away, by number; empty in a round that puts none away.
 #[derive(Default)]
@@ -55,6 +62,34 @@ fn large(size: u64, var: &str) -> bool {
         _ => size >= LARGE,
     }
 }
+
+/// Puts away every function of `program` that has a body, those beside each other in one block.
+pub(crate) fn all(program: &mut Program) {
+    let mut parts: Vec<&mut [Function]> = program.funcs.chunks_mut(TOGETHER).collect();
+    parallel::for_each(
+        &mut parts,
+        || (),
+        |(), part| {
+            let mut packer = Packer::default();
+            for (i, func) in part.iter().enumerate() {
+                packer.add(i, func);
+            }
+            packer.finish(part);
+        },
+    );
+}
+
+/// Every body of `program` written down and read again: the same, in lists that lie together.
+pub(crate) fn rewrite(program: &mut Program, t: &mut PassTimings) {
+    t.time("put away", || all(program));
+    each_function(program.funcs.iter_mut(), t, |t, func| {
+        t.time("unpack", || func.unpack());
+        false
+    });
+}
+
+/// How many functions [`all`] puts in one block, which goes once all of them are read again.
+const TOGETHER: usize = 64;
 
 /// The bytes of the functions put away together.
 const BLOCK: usize = 1 << 20;
