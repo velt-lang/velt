@@ -8,7 +8,7 @@ mod no_window;
 mod processes;
 mod test_dir;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dev_control_support::{gone, Control, ENDS, GUARD};
 use serde_json::{json, Value};
@@ -694,7 +694,7 @@ fn deaf(dir: &TestDir) -> String {
 /// The processes `velt dev` started, once there is one: it says `building` before it starts any.
 #[cfg(unix)]
 fn first_started_by(velt: u32) -> Vec<u32> {
-    let since = Instant::now();
+    let since = std::time::Instant::now();
     loop {
         let started = processes::started_by(velt);
         if !started.is_empty() || since.elapsed() > GUARD {
