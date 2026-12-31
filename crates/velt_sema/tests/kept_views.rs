@@ -93,6 +93,26 @@ fn a_list_that_generic_code_casts_to_is_looked_at_as_before() {
     each(ROWS, &[("n = n * 2 - 1;", None), ("p.a = 7;", None)]);
 }
 
+/// Passes after the look make types of their own here: for promises, tasks, what is thrown, and copies.
+const LATER: &str = "type P = { a: number; b: string }; type V = { a: number };
+class Item<T> { constructor(public value: T, public on: (t: T) => void) {} }
+function view(p: P): void { const v = p as unknown as V; v.a = 5; console.log(p.a, v.a, p.b); }
+function any(p: P): void { const x: any = p; console.log(x.a); }
+async function later(xs: number[]): Promise<string[]> { return Promise.all(xs.map(async (x) => { await sleep(1); return `${x}`; })); }
+function fails(n: number): number { if (n > 90) throw new TypeError(\"no\"); return n; }
+function far(p: P): void { let n = 1; HERE; console.log(n, p.a); }
+async function main() {
+  const p: P = { a: 1, b: \"b\" }; view(p); any(p); far(p);
+  const m = new Map<string, Item<number | string>>(); m.set(\"k\", new Item<number | string>(2, (t) => { console.log(t); }));
+  for (const [k, i] of m) { i.on(i.value); console.log(k); }
+  try { console.log(fails(3), await later([1, 2]), await spawn(async () => [{ q: 1 }].length)); } catch (e) { console.log(e); }
+}";
+
+#[test]
+fn types_that_later_passes_make_are_none_of_the_look() {
+    each(LATER, &[("n = n * 2 - 1;", None), ("n += p.a;", None)]);
+}
+
 const SAID: Option<&str> = Some("what a function writes or converts");
 
 #[test]

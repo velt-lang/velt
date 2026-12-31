@@ -16,6 +16,7 @@
 //! compares the two.
 
 use std::cell::RefCell;
+use std::ops::Range;
 
 use velt_common::Span;
 
@@ -77,9 +78,9 @@ impl Noted {
 /// The kept check's answer, and what it went by.
 pub(crate) struct Kept {
     tables: Tables,
-    /// How many types there were, and a number for those the passes had made.
+    /// How many types there were when the check looked, and a number for those the passes before had made.
     types: (usize, u64),
-    /// The types it made on its way.
+    /// The types it made then, on its way.
     made: Vec<TyKind>,
     said: All,
     /// The types cast to that hold one with an array's fields.
@@ -108,8 +109,10 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
     if !asked(cx) || crate::error_count(cx) > 0 {
         return None;
     }
+    // The passes after the look make types too, which a reload that comes to it doesn't have.
+    let (before, after) = cx.for_reload.types_at_look?;
     cx.with_types_kept(|cx| cx.start_views());
-    let (tables, types) = (tables(cx), types(cx, from));
+    let (tables, types) = (tables(cx), types(cx, from..before));
     let at = cx.ty.table.len();
     let targets = cx.object_impls.views.targets.clone();
     let lists = cx.with_lists(&targets);
@@ -130,11 +133,14 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
     if grown(&tables, &self::tables(cx)) {
         return None;
     }
-    let made = (at..cx.ty.table.len())
+    if cx.ty.table.len() != at {
+        return None;
+    }
+    let made = (before..after)
         .map(|t| cx.ty.table.kind(TyId(t as u32)).clone())
         .collect();
     let views = &cx.object_impls.views;
-    Some(Kept {
+    let kept = Kept {
         tables,
         types,
         made,
@@ -148,7 +154,32 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
         unfit: views.unfit.clone(),
         walked: views.walked.clone(),
         newly: views.newly.clone(),
-    })
+    };
+    let known = |t: &TyId| (t.0 as usize) < after;
+    kept.answers().iter().all(known).then_some(kept)
+}
+
+impl Kept {
+    /// The types it answers with.
+    fn answers(&self) -> Vec<TyId> {
+        let Noted {
+            casts,
+            seen,
+            writes,
+            copies,
+        } = &self.noted;
+        let mut out = self.lists.clone();
+        let pairs = casts.iter().chain(&self.accepted.0).chain(&self.unkept);
+        out.extend(pairs.flat_map(|p| [p.0, p.1]));
+        out.extend(seen.iter().map(|s| s.0));
+        out.extend(writes.iter().filter_map(|w| w.0));
+        out.extend(copies);
+        out.extend(&self.accepted.2);
+        out.extend(self.tested.iter().flat_map(|p| [p.0, p.1]));
+        out.extend(self.walked.iter().flat_map(|p| [p.0, p.1]));
+        out.extend(self.newly.iter().flat_map(|p| p.0.into_iter().chain([p.1])));
+        out
+    }
 }
 
 /// Did the look change what it reads? (Its own answers are kept: `Kept::newly`, and the casts it takes out.)
@@ -158,13 +189,13 @@ fn grown(before: &Tables, after: &Tables) -> bool {
     pairs.any(|(a, b)| a != b && !own(a.0))
 }
 
-/// How many types `cx` has, and a number for those from `from` on.
-fn types(cx: &Ctx, from: usize) -> (usize, u64) {
+/// How many types there are up to the end of `range`, and a number for those in it.
+fn types(cx: &Ctx, range: Range<usize>) -> (usize, u64) {
     let table = &cx.ty.table;
-    let made: Vec<u64> = (from..table.len())
+    let made: Vec<u64> = (range.clone())
         .map(|t| content_of(table.kind(TyId(t as u32))))
         .collect();
-    (table.len(), content_of(&made))
+    (range.end, content_of(&made))
 }
 
 fn in_order<T: Clone + Ord>(of: &[T]) -> Vec<T> {
@@ -383,7 +414,7 @@ impl<'m> Ctx<'m> {
         if let Some((what, _)) = another {
             return Err(what.0);
         }
-        if types(self, rules.types()) != kept.types {
+        if types(self, rules.types()..self.ty.table.len()) != kept.types {
             return Err("types made in another order");
         }
         let says = Says::of(self, &kept.lists);
@@ -450,7 +481,7 @@ fn told(cx: &Ctx, (pairs, all, extended): &Accepted) -> String {
         in_order(&views.newly),
         in_order(&views.fills),
         views.given,
-        types(cx, 0),
+        types(cx, 0..cx.ty.table.len()),
         of_views(views),
     )
 }
