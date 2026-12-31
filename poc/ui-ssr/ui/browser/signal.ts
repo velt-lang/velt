@@ -57,6 +57,7 @@ export class Signal<T> {
   }
 
   set value(next: T) {
+    if (__DEV__ && reader instanceof Effect && reader.renders) console.error(new Error("A signal is written while a component renders. Write it in a handler, or make the value with computed()."));
     if (Object.is(next, this.now)) return;
     this.now = next;
     for (const r of [...this.readers]) r.stale();
@@ -95,11 +96,13 @@ export class Computed<T> implements Reader {
 export class Effect implements Reader {
   sources = new Set<Set<Reader>>();
   private ended = false;
-  constructor(private run: () => void) {
+  /** `depth`: of its owner, parents run first; `renders`: a component's render function. */
+  constructor(private run: () => void, readonly depth = 0, readonly renders = false) {
     this.go();
   }
 
   go(): void {
+    queue.delete(this);
     if (this.ended) return;
     forget(this);
     reading(this, this.run);
@@ -112,15 +115,17 @@ export class Effect implements Reader {
 
   end(): void {
     this.ended = true;
+    queue.delete(this);
     forget(this);
   }
 }
 
 function flush(): void {
-  // Effects an effect makes stale run in the same flush.
-  for (const e of queue) {
-    queue.delete(e);
-    e.go();
+  // What an effect makes stale runs in the same flush.
+  while (queue.size > 0) {
+    const now = [...queue];
+    if (now.length > 1) now.sort((a, b) => a.depth - b.depth);
+    for (const e of now) if (queue.has(e)) e.go();
   }
 }
 

@@ -1,0 +1,127 @@
+// Turns a page into HTML: at once, or as a stream when some of its data is late.
+
+import { Element } from "./element";
+import { Cx, Hole } from "./cx";
+import { utf8Encode } from "velt/encoding";
+import { BodyStream } from "velt/net/http";
+
+export { Cx } from "./cx";
+
+/** The document around a page. */
+export interface Shell {
+  /** Before the title's text, between the title and the page, and after the page. */
+  head: string;
+  open: string;
+  close: string;
+}
+
+/** A document with `</title>` and `<!--app-->` where the page's title and content go. */
+export function shellOf(html: string): Shell {
+  const title = html.indexOf("</title>");
+  const app = html.indexOf("<!--app-->");
+  return { head: html.slice(0, title), open: html.slice(title, app), close: html.slice(app + 10) };
+}
+
+// Puts late content in its place, and hands a loaded value to the browser's half (which may
+// have the page already).
+const LATE =
+  "<script>__ui={data:{},wait:{},late(i){let t=document.getElementById('ui'+i),w=document.createTreeWalker(document,128),a;" +
+  "while((a=w.nextNode())&&a.data!=i);if(!a)return;for(let n;(n=a.nextSibling).data!='/'+i;)n.remove();" +
+  "a.after(t.content);t.remove()}}</script>";
+const START = "<script>__ui={data:{}}</script>";
+
+/** The markup of an element without waiting data. */
+export function renderNow(el: Element, cx: Cx): string {
+  el.write(cx);
+  return cx.out.take();
+}
+
+// Writes `el` into the page's output and waits for the data without `pending`; what is late goes
+// to `late`.
+async function settle(el: Element, cx: Cx, late: Hole[]): Promise<void> {
+  el.write(cx);
+  if (cx.holes.length === 0) {
+    return;
+  }
+  const holes = cx.holes;
+  const parts = cx.parts;
+  cx.holes = [];
+  cx.parts = [];
+  if (parts.length === 0) {
+    late.push(...holes);
+    return;
+  }
+  // `parts` is what was written before each waiting place; the output now is what follows the last.
+  parts.push(cx.out);
+  cx.out = parts[0];
+  let next = 1;
+  for (const hole of holes) {
+    if (hole.late) {
+      late.push(hole);
+      continue;
+    }
+    const content = await hole.ready();
+    cx.scope = hole.scope;
+    await settle(content, cx, late);
+    cx.out.append(parts[next].take());
+    next++;
+  }
+}
+
+function takeData(cx: Cx): string {
+  const failed = cx.failed.map((key) => `(__ui.failed??={})[${JSON.stringify(key).replaceAll("<", "\\u003c")}]=1;`).join("");
+  cx.failed = [];
+  if (cx.data.length === 0) {
+    return failed;
+  }
+  const json = cx.data.join(",").replaceAll("<", "\\u003c");
+  cx.data = [];
+  return `${failed}Object.assign(__ui.data,{${json}});`;
+}
+
+function scriptOf(code: string): string {
+  return code === "" ? "" : `<script>${code}</script>`;
+}
+
+// Tells the browser which values are still coming, so it doesn't ask for them itself.
+function waits(late: Hole[]): string {
+  return late.flatMap((hole) => hole.keys).map((key) => `__ui.wait[${JSON.stringify(key)}]=1;`).join("");
+}
+
+function escapeTitle(s: string): string {
+  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+}
+
+/** The page as one text, everything waited for, with the script that carries its data. */
+export async function pageText(el: Element, cx: Cx): Promise<string> {
+  cx.stream = false;
+  await settle(el, cx, []);
+  return `${cx.out.take()}${START}${scriptOf(takeData(cx))}`;
+}
+
+/** The answer with the page: whole when nothing is late, else the page first and each late part as it comes. */
+export async function pageResponse(el: Element, cx: Cx, shell: Shell): Promise<Response> {
+  const late: Hole[] = [];
+  await settle(el, cx, late);
+  const start = late.length > 0 ? LATE : START;
+  const page = `${shell.head}${escapeTitle(cx.title)}${shell.open}${cx.out.take()}${shell.close}${start}${scriptOf(takeData(cx) + waits(late))}`;
+  const headers: [string, string][] = [["content-type", "text/html; charset=utf-8"]];
+  if (late.length === 0) {
+    return new Response(page, { headers });
+  }
+  return new Response(BodyStream.from(chunks(page, late, cx)), { headers });
+}
+
+async function* chunks(page: string, late: Hole[], cx: Cx): AsyncGenerator<u8[]> {
+  yield utf8Encode(page);
+  // In page order; every load has started already.
+  while (late.length > 0) {
+    const hole = late.shift()!;
+    const content = await hole.ready();
+    cx.scope = hole.scope;
+    await settle(content, cx, late);
+    yield utf8Encode(
+      `<template id="ui${hole.id}">${cx.out.take()}</template>${scriptOf(`${takeData(cx)}__ui.late(${hole.id})`)}`,
+    );
+  }
+}

@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../out"
 one() { # how shape n
-  valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null ./bench $1 $2 count $3 2>&1 | awk '/I +refs/{gsub(",","",$NF); print $NF}'
+  valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/dev/null ${BENCH:-./bench} $1 $2 count $3 2>&1 | awk '/I +refs/{gsub(",","",$NF); print $NF}'
 }
 export VELT_THREADS=1
 while read -r s a b; do

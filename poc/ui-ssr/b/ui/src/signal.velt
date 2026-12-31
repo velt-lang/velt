@@ -1,0 +1,48 @@
+// Signals on the server: plain cells. Nothing listens, so a read is a field read and a write a
+// field write. The browser's (ui/browser/signal.ts) has the same shape and keeps its readers.
+
+/** A value the page can show and handlers can change. */
+export class Signal<T> {
+  value: T;
+
+  constructor(value: T) {
+    this.value = value;
+  }
+
+  /** The value of this moment, for a component's body. */
+  peek(): T {
+    return this.value;
+  }
+}
+
+/**
+ * A value made from signals. The server makes it once, at its first read: a page is rendered
+ * once, so a signal is set before anything is made from it.
+ */
+export class Computed<T> {
+  private make: () => T;
+  private made: T[] = [];
+
+  constructor(make: () => T) {
+    this.make = make;
+  }
+
+  get value(): T {
+    if (this.made.length === 0) {
+      this.made.push(this.make());
+    }
+    return this.made[0];
+  }
+
+  peek(): T {
+    return this.value;
+  }
+}
+
+export function signal<T>(value: T): Signal<T> {
+  return new Signal<T>(value);
+}
+
+export function computed<T>(make: () => T): Computed<T> {
+  return new Computed<T>(make);
+}

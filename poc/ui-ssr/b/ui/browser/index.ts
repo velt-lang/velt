@@ -1,0 +1,36 @@
+import { arrived, owner, page } from "../../../ui/browser/owner";
+import { build } from "../../../ui/browser/signal";
+import { Cursor } from "../../../ui/browser/place";
+import { child, part, Setup } from "./block";
+import { Cx, late } from "./cx";
+import type { Element } from "./jsx-runtime";
+
+export { signal, computed, Signal, Computed } from "../../../ui/browser/signal";
+export { Cx, Loaded } from "./cx";
+export type { Child, Element, UiEvent } from "./jsx-runtime";
+
+/** `setup` runs once for each place the component stands in; the function it gives runs again when something it read changes. */
+export function component<P = {}>(setup: (props: P, cx: Cx) => () => Element | string | number | null | undefined | false): (props: P) => Element {
+  const made = new Setup(setup);
+  return () => made as unknown as Element;
+}
+
+/** Makes the server's page alive. */
+export function hydrate(app: (props: {}) => Element, root: HTMLElement, setup?: (cx: Cx) => void): void {
+  setup?.(new Cx(owner));
+  build(() => part(child(app, {}), new Cursor(root, null, true)));
+  const put = page.late;
+  if (put === undefined) return;
+  page.late = (id) => {
+    put(id);
+    const then = late.get(String(id));
+    late.delete(String(id));
+    arrived();
+    then?.();
+  };
+}
+
+/** Makes a page in an empty `root`, or takes over what is there. */
+export function mount(app: (props: {}) => Element, root: HTMLElement, take = false): void {
+  build(() => part(child(app, {}), new Cursor(root, null, take)));
+}

@@ -205,6 +205,7 @@ pub(super) fn declare_item<'m>(
             items.push(id);
             bind(cx, m, item, name, Item::Def(id));
         }
+        super::jsx_written::declare(cx, m, item, items);
         return;
     }
     if let ast::ItemKind::ExternFn(s) = &item.kind {

@@ -1,0 +1,77 @@
+// A component: `setup` runs once for each place it stands in and gives the render function, which
+// the server runs once, straight into the page's output.
+
+import { StringBuilder } from "velt/text";
+import { Call } from "./element";
+import type { Element } from "./element";
+import { Hole } from "./cx";
+import type { Ask, Cx } from "./cx";
+
+export type Setup<P> = (props: P, cx: Cx) => (cx: Cx) => void;
+
+export function component<P = {}>(setup: Setup<P>): (props: P) => Element {
+  return (props: P) => new Call((cx) => writeComponent(setup, props, cx));
+}
+
+export function writeComponent<P>(setup: Setup<P>, props: P, cx: Cx): void {
+  const scope = cx.scope;
+  const render = setup(props, cx);
+  if (cx.asked.length === 0) {
+    render(cx);
+  } else {
+    waiting(render, cx);
+  }
+  cx.scope = scope;
+}
+
+const FAILED = "This part could not be loaded.";
+
+// The component asked for data in its setup. What it can't show without (`cx.load`) holds back
+// its place in the page; for the rest (`cx.loadLate`) it is rendered now and again when it is there.
+function waiting(render: (cx: Cx) => void, cx: Cx): void {
+  const needed = cx.asked.filter((a) => !a.late);
+  const late = cx.asked.filter((a) => a.late);
+  cx.asked = [];
+  const id = cx.nextHole++;
+  if (needed.length > 0) {
+    const ready = async () => {
+      let ok = true;
+      for (const a of needed) {
+        ok = (await a.arrive(cx)) && ok;
+      }
+      return new Call((cx) => {
+        if (!ok) {
+          cx.out.append(`<p class="error">${FAILED}</p>`);
+        } else if (late.length > 0) {
+          cx.asked = late;
+          waiting(render, cx);
+        } else {
+          render(cx);
+        }
+      });
+    };
+    cx.holes.push(new Hole(id, keysOf(needed), false, ready, cx.scope));
+    cx.parts.push(cx.out);
+    cx.out = new StringBuilder(1024);
+    return;
+  }
+  const ready = async () => {
+    for (const a of late) {
+      await a.arrive(cx);
+    }
+    return new Call(render);
+  };
+  cx.holes.push(new Hole(id, keysOf(late), cx.stream, ready, cx.scope));
+  if (!cx.stream) {
+    cx.parts.push(cx.out);
+    cx.out = new StringBuilder(1024);
+    return;
+  }
+  cx.out.append(`<!--${id}-->`);
+  render(cx);
+  cx.out.append(`<!--/${id}-->`);
+}
+
+function keysOf(asks: Ask[]): string[] {
+  return asks.map((a) => a.key);
+}

@@ -22,6 +22,7 @@ for r in $(seq "${2:-1}"); do
   for t in 1 4; do
     c=0; [ $t = 4 ] && c=0-3
     run "velt-poc $t" /list $c env VELT_THREADS=$t ./server
+    run "velt-poc-b $t" /list $c env VELT_THREADS=$t ./server-b
     run "velt-hand $t" /hand $c env VELT_THREADS=$t ./server
     run "node-sigx $t" /list $c env WORKERS=$t node node/server.mjs
     run "node-static $t" /static $c env WORKERS=$t node node/server.mjs

@@ -166,12 +166,14 @@ impl<'m> FnCx<'_, 'm> {
     ) -> Option<hir::Expr> {
         let w = p.writer?;
         let name = el.name.as_ref()?;
-        if intrinsic_tag(name).is_some() {
+        if p.component_attrs.is_some() || intrinsic_tag(name).is_some() {
             return None;
         }
         let d = self.writing_def(&w, name)?;
-        // Its own body returns an element: that one is used for a value.
-        if self.cx.fn_info(d).name.ends_with(')') {
+        // Its own body returns an element: that one is used for a value. (`const Row =
+        // component(…)` has none, and reading the constant would reach module state.)
+        let own = self.named_fn(&super::component::callee_ast(name)).is_some();
+        if own && self.cx.fn_info(d).name.ends_with(')') {
             return None;
         }
         let ty = self.cx.fn_info(w.written).params.first()?.ty;
@@ -194,7 +196,24 @@ impl<'m> FnCx<'_, 'm> {
     /// else its second body.
     fn writing_def(&mut self, w: &Writer, name: &ast::JsxName) -> Option<DefId> {
         let callee = super::component::callee_ast(name);
-        let (d, _) = self.named_fn(&callee)?;
+        let Some((d, _)) = self.named_fn(&callee) else {
+            // `const Row = component(…)`.
+            let ast::JsxName::Ident(id) = name else {
+                return None;
+            };
+            if self.is_local_name(&id.name) {
+                return None;
+            }
+            let Item::Def(d) = self.cx.lookup_item_at(self.module, &id.name, id.span)? else {
+                return None;
+            };
+            let (m, simple) = self.cx.global(d).map(|g| (g.module, g.name.clone()))?;
+            let simple = simple.rsplit("::").next()?;
+            return match self.cx.scopes[m].items.get(&written_name(simple))? {
+                Item::Def(d) => Some(*d),
+                _ => None,
+            };
+        };
         let f = self.cx.fn_info(d);
         if f.is_async {
             return None;
@@ -365,6 +384,25 @@ impl<'m> FnCx<'_, 'm> {
     }
 
     fn write_element(&mut self, t: &mut Writing<'_>, el: &ast::JsxElement) {
+        // A key means nothing to an output: only what it calls is run, after the element.
+        if let Some(k) = el.attrs.iter().position(super::key::is_key) {
+            let mut el = el.clone();
+            let key = el.attrs.remove(k);
+            self.write_element(t, &el);
+            if let ast::JsxAttr::Named {
+                value: Some(ast::JsxAttrValue::Expr { expr, .. }),
+                ..
+            } = key
+            {
+                let h = self.expr(&expr, None, Want::Borrow);
+                if !matches!(h.kind, H::Lit(_)) && !crate::body::places::is_place(&h) {
+                    self.write_markup(t, h.span);
+                    let span = h.span;
+                    t.stmts.push(stmt(S::Expr(h), span));
+                }
+            }
+            return;
+        }
         let Some(name) = &el.name else {
             return self.write_children(t, el);
         };
@@ -501,8 +539,7 @@ impl<'m> FnCx<'_, 'm> {
         el: &ast::JsxElement,
         name: &ast::JsxName,
     ) -> bool {
-        let keyed = el.attrs.iter().any(super::key::is_key);
-        if keyed || t.p.component_attrs.is_some() {
+        if t.p.component_attrs.is_some() {
             return false;
         }
         let Some(d) = self.writing_def(&t.w, name) else {

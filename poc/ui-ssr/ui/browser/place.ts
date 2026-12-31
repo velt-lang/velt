@@ -87,7 +87,7 @@ function placeTag(tag: Tag, at: Cursor): void {
   }
 }
 
-function bindModel(el: HTMLInputElement, model: Signal<string>, found: boolean): void {
+export function bindModel(el: HTMLInputElement, model: Signal<string>, found: boolean): void {
   const by = owner;
   const show = () => effect(() => {
     if (el.value !== model.value) el.value = model.value;
@@ -103,7 +103,7 @@ function bindModel(el: HTMLInputElement, model: Signal<string>, found: boolean):
   el.addEventListener("input", () => (model.value = el.value));
 }
 
-function setAttr(el: HTMLElement, name: string, value: unknown): void {
+export function setAttr(el: HTMLElement, name: string, value: unknown): void {
   if (value == null || value === false) el.removeAttribute(name);
   else if (typeof value === "object") Object.assign(el.style, value);
   else el.setAttribute(name, value === true ? "" : String(value));

@@ -1,6 +1,7 @@
 import { build, computed, type Computed, type Signal } from "./signal";
 import { arrived, Cx, effect, owner, page, type Loaded } from "./owner";
 import { Region, Tag, type Child, type Element } from "./jsx-runtime";
+import { order } from "./order";
 import { Cursor, place, placeOwned, removePlaced, type Placed } from "./place";
 
 type Live<T> = Signal<T> | Computed<T>;
@@ -16,33 +17,39 @@ export function For<T>(props: { each: Live<T[]> | T[]; by: (item: T) => number |
       const items = Array.isArray(each) ? each : each.value;
       build(() => {
         const next = new Map<number | string, Placed>();
-        const c = end === null ? at : new Cursor(start.parentNode!, start, false);
-        const keys = new Set(items.map(by));
-        for (const [key, row] of rows) if (!keys.has(key)) removePlaced(row);
+        if (end === null) {
+          for (const item of items) next.set(by(item), placeOwned(() => children(item), at));
+          rows = next;
+          return;
+        }
+        const old = new Map<number | string, number>();
+        let n = 0;
+        for (const key of rows.keys()) old.set(key, n++);
+        const all: Placed[] = [], was: number[] = [];
         for (const item of items) {
           const key = by(item);
           const row = rows.get(key);
-          if (row === undefined) {
-            next.set(key, placeOwned(() => children(item), c));
-          } else {
-            if (c.next !== row.first) moveRange(row, c);
-            c.prev = row.last;
-            next.set(key, row);
-          }
+          rows.delete(key);
+          const placed = row ?? { first: start, last: start, own: null! };
+          was.push(row === undefined ? -1 : old.get(key)!);
+          all.push(placed);
+          next.set(key, placed);
         }
+        if (next.size === 0 && start.previousSibling === null && end.nextSibling === null) {
+          // All of the parent: emptied at once.
+          for (const row of rows.values()) row.own.end();
+          start.parentNode!.replaceChildren(start, end);
+        } else {
+          for (const row of rows.values()) removePlaced(row);
+        }
+        order(all, was, start.parentNode!, end, (row, i, before) => {
+          Object.assign(row, placeOwned(() => children(items[i]), new Cursor(start.parentNode!, before!.previousSibling, false)));
+        });
         rows = next;
       });
       end ??= at.put(new Text(""));
     });
   });
-}
-
-function moveRange(row: Placed, to: Cursor): void {
-  const range = document.createRange();
-  range.setStartBefore(row.first);
-  range.setEndAfter(row.last);
-  const nodes = range.extractContents();
-  to.parent.insertBefore(nodes, to.next);
 }
 
 /** One content at a time: `pick` says which, and a new one replaces the old. */
@@ -126,9 +133,9 @@ export function takeLate(): void {
   };
 }
 
-/** Makes the server's page alive. */
-export function hydrate(app: () => Element, root: HTMLElement, setup?: (cx: Cx) => void): void {
+/** Makes the server's page alive, or (`take` false) makes the page in an empty `root`. */
+export function hydrate(app: () => Element, root: HTMLElement, setup?: (cx: Cx) => void, take = true): void {
   setup?.(new Cx(owner));
-  build(() => place(app(), new Cursor(root, null, true)));
+  build(() => place(app(), new Cursor(root, null, take)));
   takeLate();
 }

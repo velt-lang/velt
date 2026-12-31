@@ -14,18 +14,28 @@ interface Page {
 export const page: Page = ((globalThis as any).__ui ??= { data: {} });
 
 export class Owner {
-  private ends: (() => void)[] = [];
+  private ends: (() => void)[] | null = null;
+  private inner: Set<Owner> | null = null;
   provided: Map<unknown, unknown> | null = null;
+  readonly depth: number;
   constructor(readonly outer: Owner | null) {
-    outer?.onEnd(() => this.end());
+    this.depth = outer === null ? 0 : outer.depth + 1;
+    if (outer !== null) (outer.inner ??= new Set()).add(this);
   }
 
   onEnd(run: () => void): void {
-    this.ends.push(run);
+    (this.ends ??= []).push(run);
   }
 
   end(): void {
-    for (const run of this.ends.splice(0)) run();
+    this.outer?.inner?.delete(this);
+    this.close();
+  }
+
+  private close(): void {
+    if (this.inner !== null) for (const o of this.inner) o.close();
+    if (this.ends !== null) for (const run of this.ends) run();
+    this.inner = this.ends = null;
   }
 }
 
@@ -44,18 +54,18 @@ export function owned<T>(by: Owner, run: () => T): T {
 
 export function effect(run: () => void): void {
   const by = owner;
-  const e = new Effect(() => owned(by, run));
+  const e = new Effect(() => owned(by, run), by.depth);
   by.onEnd(() => e.end());
 }
 
 /** Resolvers of the values the server still sends, by key. */
-const waiting = new Map<string, Loaded<any>>();
+export const waiting = new Map<string, { took(): boolean }>();
 export function arrived(): void {
   for (const [key, loaded] of waiting) {
     if (loaded.took()) waiting.delete(key);
   }
 }
-function take(key: string): unknown {
+export function take(key: string): unknown {
   const value = page.data[key];
   delete page.data[key];
   delete page.wait?.[key];
@@ -110,10 +120,7 @@ export class Loaded<T> {
 }
 
 export class Cx {
-  private own: Owner;
-  constructor(own: Owner) {
-    this.own = own;
-  }
+  constructor(protected own: Owner) {}
 
   set title(text: string) {
     document.title = text;
