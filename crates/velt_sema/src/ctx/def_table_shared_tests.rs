@@ -1,5 +1,7 @@
 //! Tables that copies share (`DefTable::share`).
 
+use std::rc::Rc;
+
 use super::DefTable;
 
 /// A table read from a unit: an entry a copy only read is not one it wrote, and one it read
@@ -194,4 +196,33 @@ fn an_entry_too_deep_to_read_back_stays() {
     unsafe { t.put_away() };
     assert_eq!(t.last_shared(), 1);
     assert!(t.iter().eq(&[Hard(0), Hard(1), Hard(2)]));
+}
+
+/// What a body says of instantiations is kept, by the table and its copies, until the body is written, or what
+/// it depends on beside it is another.
+#[test]
+fn what_a_body_says_is_kept_until_it_is_written() {
+    use crate::inst_sites::{Body, Converts};
+    let mut t: DefTable<u32> = vec![1, 2].into();
+    let said = |t: &DefTable<u32>, i: usize| {
+        let scan = |n: &u32| {
+            let mut body = Body::default();
+            body.closures.push(crate::hir::DefId(*n));
+            Some(body)
+        };
+        t.kept_sites(i, scan).unwrap()
+    };
+    let none = Converts::default();
+    t.kept_sites_for(&none);
+    let (first, second) = (said(&t, 0), said(&t, 1));
+    let mut copy = t.clone();
+    assert!(Rc::ptr_eq(&said(&copy, 0), &first));
+    copy[0] = 5;
+    copy.kept_sites_for(&none);
+    assert_eq!(said(&copy, 0).closures, [crate::hir::DefId(5)]);
+    assert!(Rc::ptr_eq(&said(&copy, 1), &second) && Rc::ptr_eq(&said(&t, 0), &first));
+    let at = velt_common::Span::DUMMY;
+    let ty = crate::hir::TyId(0);
+    copy.kept_sites_for(&[((ty, ty, at), ty)].into_iter().collect());
+    assert!(!Rc::ptr_eq(&said(&copy, 1), &second));
 }
