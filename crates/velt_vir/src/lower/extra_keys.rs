@@ -507,7 +507,7 @@ impl FnLower<'_, '_> {
         if !at.read {
             self.extras_value(at, key, out);
         }
-        self.ret_status(super::any_member::ST_OK);
+        self.ret_found();
         self.switch_to(absent);
     }
 

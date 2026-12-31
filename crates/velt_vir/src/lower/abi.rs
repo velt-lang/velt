@@ -177,6 +177,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             user_body: false,
             uncaught_glue: super::frozen_mark::UncaughtVia::Inline,
             record_fill: 0,
+            holds: None,
             copied_members: false,
             string_site: false,
             string_fill: false,

@@ -46,7 +46,7 @@ impl FnLower<'_, '_> {
         let cp = self.cell_value_place(fp, slot, cell);
         let v = self.share_value(Operand::Copy(cp), value);
         self.any_box_with(v, value, out, true);
-        self.ret_status(super::any_member::ST_OK);
+        self.ret_read(value, |_| None);
         self.switch_to(no);
         self.any_nothing_into(velt_sema::hir::Nothing::Undefined, out);
         self.ret_status(super::any_member::ST_OK);

@@ -35,40 +35,18 @@ type FillSource<'a> = Option<(TyId, &'a [(String, Getter)])>;
 pub(super) const KEEPS_UNDEFINED: &str = "anyKeepsUndefined";
 
 impl Cx<'_> {
-    /// May an object of type `t` have a key that reads as `undefined`: a record of such values, or an object
-    /// with a field that may be? In every other table the `has` slot is null, so a `Date` or a
-    /// `{ n: number }` held as `any` costs nothing more.
-    pub(super) fn may_keep_undefined(&mut self, t: TyId) -> bool {
-        let may = |cx: &Self, f: TyId| {
-            cx.is_dynamic(f)
-                || match cx.raw_kind(f) {
-                    TyKind::Option(_, n) => n.has_undefined(),
-                    TyKind::Unit => true,
-                    _ => false,
-                }
-        };
-        if let Some(v) = self.view_record_value(t) {
-            return may(self, v);
-        }
+    /// May a conversion meet a proxy with a `has` trap: one the program makes? (Of a view of an object,
+    /// which has none, `ViewSource` tells.)
+    pub(super) fn asks_proxies(&self) -> bool {
+        self.boxing.proxies_anywhere.get() && self.boxing.proxy_class.get().is_some()
+    }
+
+    /// Is `t` the type of a proxy, whose `has` trap says what keys it has?
+    pub(super) fn is_prelude_proxy(&self, t: TyId) -> bool {
         let TyKind::Adt(d, _) = *self.raw_kind(t) else {
             return false;
         };
-        let hir::Def::Adt(a) = self.hir.def(d) else {
-            return false;
-        };
-        if a.name == super::any_proxy::PRELUDE_PROXY {
-            return true;
-        }
-        if a.name
-            .starts_with(velt_common::std_modules::CANONICAL_PREFIX)
-        {
-            return false;
-        }
-        let extended = a.kind == hir::AdtKind::Class && self.has_subclasses(d);
-        extended
-            || self.extras_part(t).is_some()
-            || self.demands(velt_common::std_hooks::hook_index::added_index)
-            || self.adt_field_tys(t).into_iter().any(|f| may(self, f))
+        matches!(self.hir.def(d), hir::Def::Adt(a) if a.name == super::any_proxy::PRELUDE_PROXY)
     }
 }
 
@@ -191,18 +169,40 @@ impl FnLower<'_, '_> {
             let ta = self.addr(tmp.clone());
             let key = self.str_lit(name);
             let ka = self.operand_addr(key, Ty::Agg(crate::vir::STR_AGG));
+            // Whether the object has the key is told with the value (any_member.rs `ST_HOLDS`).
+            let keyed = *optional && !strings && self.cx.presence_slot(ty, i as u32).is_some();
+            let mut holds = Operand::Const(Const::Bool(false), Ty::Bool);
             match src {
                 Some((s, getters)) => {
                     // What the glue doesn't answer (`unsupported`) reads `undefined`.
                     self.any_nothing_into(hir::Nothing::Undefined, &tmp);
-                    match getters.iter().find(|(n, _)| n == name) {
-                        Some(&(_, g)) => self.fill_getter(&data, s, (name, g), &tmp),
-                        None => {
-                            self.direct_glue(Glue::AnyGet, s, vec![data.clone(), ka.clone(), ta]);
+                    holds = match getters.iter().find(|(n, _)| n == name) {
+                        Some(&(_, g)) => {
+                            self.fill_getter(&data, s, (name, g), &tmp);
+                            Operand::Const(Const::Bool(true), Ty::Bool)
                         }
-                    }
+                        None => {
+                            if keyed {
+                                self.cx.note_std_use(KEEPS_UNDEFINED);
+                            }
+                            let args = vec![data.clone(), ka.clone(), ta];
+                            let st = self.direct_glue(Glue::AnyGet, s, args);
+                            let held = cint(super::any_member::ST_HOLDS, Ty::U8);
+                            self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, held))
+                        }
+                    };
                 }
-                None => self.any_get_name(&data, &desc, name, (ka.clone(), ta)),
+                None => {
+                    let told = keyed.then(|| Place::local(self.temp(Ty::Bool)));
+                    if let Some(t) = &told {
+                        self.cx.note_std_use(KEEPS_UNDEFINED);
+                        self.assign(t.clone(), Rvalue::Use(holds));
+                        holds = Operand::Copy(t.clone());
+                    }
+                    let outer = std::mem::replace(&mut self.holds, told);
+                    self.any_get_name(&data, &desc, name, (ka.clone(), ta));
+                    self.holds = outer;
+                }
             }
             if !optional {
                 let mut v = self.any_unbox_member(&tmp, fty);
@@ -238,10 +238,9 @@ impl FnLower<'_, '_> {
             };
             self.assign(val.clone(), Rvalue::Use(none));
             // A key that holds `undefined` is one of the object's all the same (#7512).
-            let keyed = self.cx.presence_slot(ty, i as u32).is_some() && !strings;
-            let is = match keyed {
-                true => self.converted_has((&data, &desc, src.map(|s| s.0)), &ka),
-                false => Operand::Const(Const::Bool(false), Ty::Bool),
+            let is = match keyed && src.is_none() {
+                true => self.converted_has((&data, &desc), &ka, holds),
+                false => holds,
             };
             self.assign(flag.clone(), Rvalue::Use(is));
             self.goto(join);
@@ -572,35 +571,28 @@ impl FnLower<'_, '_> {
         self.any_box_result(v, &r, out);
     }
 
-    /// Has the object `data` of the table `desc` that is converted, or of the type `src` where that is
-    /// known, the key at `key`, which reads as `undefined`? What its glue can't tell counts as no, and so
-    /// does a table whose slot is null ([`Cx::may_keep_undefined`]).
+    /// Has the object `data` of the table `desc` that is converted the key at `key`, which reads as
+    /// `undefined`? `holds`, which its read told, but for a proxy, whose `has` trap says it.
     fn converted_has(
         &mut self,
-        (data, desc, src): (&Operand, &Operand, Option<TyId>),
+        (data, desc): (&Operand, &Operand),
         key: &Operand,
+        holds: Operand,
     ) -> Operand {
-        let no = Operand::Const(Const::Bool(false), Ty::Bool);
-        let args = vec![data.clone(), key.clone(), cint(0, Ty::Ptr)];
-        let yes = cint(HAS_YES, Ty::U8);
-        if let Some(s) = src {
-            if !self.cx.may_keep_undefined(s) {
-                return no;
-            }
-            let st = self.direct_glue(Glue::AnyHas, s, args);
-            return self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, yes));
+        if !self.cx.asks_proxies() {
+            return holds;
         }
-        self.cx.note_std_use(KEEPS_UNDEFINED);
-        let has = Place::local(self.temp(Ty::Bool));
-        self.assign(has.clone(), Rvalue::Use(no));
-        let slot = self.dispatch(desc.clone(), SLOT_HAS);
-        let null = Rvalue::Binary(BinOp::Eq, slot, cint(0, Ty::Ptr));
-        let null = self.rvalue_temp(Ty::Bool, null);
+        let has = Place::local(self.copy_to_temp(holds, Ty::Bool));
+        let table = self.proxy_table();
+        let proxy = Rvalue::Binary(BinOp::Eq, desc.clone(), table);
+        let proxy = self.rvalue_temp(Ty::Bool, proxy);
         let (ask, done) = (self.new_block(), self.new_block());
-        self.branch(null, done, ask);
+        self.branch(proxy, ask, done);
         self.switch_to(ask);
+        let args = vec![data.clone(), key.clone(), cint(0, Ty::Ptr)];
         let st = self.any_slot(desc.clone(), SLOT_HAS, args, vec![Ty::Ptr; 3]);
-        self.assign(has.clone(), Rvalue::Binary(BinOp::Eq, st, yes));
+        let yes = Rvalue::Binary(BinOp::Eq, st, cint(HAS_YES, Ty::U8));
+        self.assign(has.clone(), yes);
         self.goto(done);
         self.switch_to(done);
         Operand::Copy(has)
