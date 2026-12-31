@@ -103,7 +103,7 @@ fn find(func: &Function, among: &[bool], params: usize) -> Vec<Name> {
             let copy = matches!(rv, Rvalue::Use(_)) && d.proj.is_empty() && src.proj.is_empty();
             let (name, object) = (d.local, src.local);
             let (i, j) = (name.0 as usize, object.0 as usize);
-            let named = func.locals[i].debug.is_some();
+            let named = func.locals[i].debug().is_some();
             if !copy || i == j || named || taken[i] || taken[j] || !(among[i] && among[j]) {
                 continue;
             }
@@ -323,7 +323,7 @@ mod tests {
             line: 1,
             col: 1,
         };
-        f.locals[l.0 as usize].debug = Some(Box::new(LocalDebug {
+        f.locals[l.0 as usize].set_debug(Some(LocalDebug {
             decl,
             end: None,
             ty: DebugTyId(0),
