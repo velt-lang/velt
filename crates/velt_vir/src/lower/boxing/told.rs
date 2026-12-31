@@ -165,6 +165,9 @@ pub(in crate::lower) struct Told {
     all: Facts,
 }
 
+/// The facts that only the closing of the counted types reads.
+const FOR_COUNTING: [&str; 2] = ["projections", "parts_out"];
+
 /// What was told since.
 pub(in crate::lower) enum News {
     /// Nothing: the facts are those that were.
@@ -226,6 +229,8 @@ impl Cx<'_> {
     /// more is no news where it changes neither answer about the values of its function type that is made of what they
     /// may own: whether giving one up can run the program's code (glue/drop_code.rs), and whether one refers to
     /// counted objects (refs.rs). (The counted types, which are compared apart, list the closures looked into.)
+    /// Nor is a borrow through a container, or a part moved out of one, of a type that has none yet: those are for
+    /// the counted types alone (`Cx::close_boxing`), which keep such a value alive while its container is counted.
     pub(in crate::lower) fn told_since(&mut self, before: Told) -> News {
         let facts = &self.facts;
         let new = |f: &FuncId| f.0 as usize >= before.functions;
@@ -237,18 +242,19 @@ impl Cx<'_> {
         }
         let same_tuples = facts.fn_tuple_writes == before.tuple_writes
             && facts.fn_read_params == before.read_params;
-        let mut envs = false;
+        let (mut envs, mut counting) = (false, false);
         for (now, was) in facts.sizes().iter().zip(&before.sizes) {
             match now {
                 now if now == was => {}
                 ("closure_envs", _) => envs = true,
+                (field, _) if FOR_COUNTING.contains(field) => counting = true,
                 (field, _) => return News::ForOthers(field),
             }
         }
         #[cfg(debug_assertions)]
-        self.assert_as_told(&before, envs);
+        self.assert_as_told(&before, (envs, counting));
         if !envs {
-            return match same_tuples {
+            return match same_tuples && !counting {
                 true => News::Nothing,
                 false => News::ForNone,
             };
@@ -286,15 +292,17 @@ impl Cx<'_> {
         }
     }
 
-    /// The facts that hold as much as `before` are the same; `envs`: but for the closures' environments.
+    /// The facts that hold as much as `before` are the same, but for the closures' environments (`envs`) and
+    /// those of [`FOR_COUNTING`] (`counting`).
     #[cfg(debug_assertions)]
-    fn assert_as_told(&self, before: &Told, envs: bool) {
+    fn assert_as_told(&self, before: &Told, (envs, counting): (bool, bool)) {
         macro_rules! compare {
             ($($field:ident)*) => {{
                 let Facts { $($field),* } = &self.facts;
                 $(
                     let per_function = ["fn_tuple_writes", "fn_read_params"].contains(&stringify!($field));
-                    let grew = envs && stringify!($field) == "closure_envs";
+                    let grew = envs && stringify!($field) == "closure_envs"
+                        || counting && FOR_COUNTING.contains(&stringify!($field));
                     assert!(
                         per_function || grew || *$field == before.all.$field,
                         "ICE: `{}` holds as much as before and other facts",

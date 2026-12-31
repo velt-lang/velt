@@ -14,7 +14,7 @@ impl DefTable<Option<crate::hir::Def>> {
         if self.frozen_below > 0 {
             violation(Location::caller());
         }
-        self.kept.get_mut().scans.clear();
+        *self.kept.get_mut() = super::Kept::default();
         self.decode_all();
         self.items.own_mut()
     }

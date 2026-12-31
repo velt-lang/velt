@@ -153,7 +153,7 @@ fn check_renaming(
         ];
         std::sync::Arc::new(kept_reload::Facts::of(modules, &rest))
     });
-    if kept_probe::probed(facts.as_deref(), modules) {
+    if kept_probe::probed(facts.as_ref(), modules) {
         return ((None, vec![]), Default::default());
     }
     let answers = facts

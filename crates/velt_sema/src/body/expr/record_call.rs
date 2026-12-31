@@ -37,6 +37,26 @@ impl RecordKey<'_> {
     }
 }
 
+impl super::super::FnCx<'_, '_> {
+    /// Notes the write of `key` to the record `obj`, for the object it may be a view of
+    /// (`extra_keys::named`).
+    pub(super) fn note_record_key(&mut self, obj: &hir::Expr, key: &RecordKey<'_>) {
+        if self.cx.scopes[self.module].is_std {
+            return;
+        }
+        let name = match key {
+            RecordKey::Name(id) => id.name.as_str(),
+            RecordKey::Index(ast::Expr {
+                kind: ast::ExprKind::Lit(ast::Lit::Str(s)),
+                ..
+            }) => s,
+            _ => "",
+        };
+        let at = self.made_of_local(obj);
+        self.cx.note_record_write(obj, name, (self.body_def, at));
+    }
+}
+
 /// `(object, key)` of a record assignment target (parentheses removed).
 pub(super) fn record_parts(target: &ast::Expr) -> (&ast::Expr, RecordKey<'_>) {
     match &target.kind {
@@ -137,7 +157,10 @@ impl FnCx<'_, '_> {
     /// constant, maybe a `T | null` one narrowed to its record (`Write::holder`).
     fn record_holder(&self, obj: &hir::Expr) -> Option<Holder> {
         match &obj.kind {
-            H::Local(l, _) => self.body_def.map(|d| Holder::Local(d, *l)),
+            H::Local(l, _) => {
+                let (d, l) = (self.body_def?, self.outermost(*l)?);
+                Some(Holder::Local(d, l))
+            }
             H::Global(d) => Some(Holder::Global(*d)),
             H::UnwrapSome(x, _) => self.record_holder(x),
             _ => None,

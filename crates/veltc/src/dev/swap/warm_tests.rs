@@ -12,6 +12,7 @@ use crate::driver::{self, BuildOptions, Session};
 use super::warm_harness::{mutate, mutate_in_place, Rng};
 
 mod bodies;
+mod borrows;
 mod c_constants;
 mod checks;
 mod closures;
@@ -28,6 +29,7 @@ mod literals;
 mod made_items;
 mod modes;
 mod numbers;
+mod one_body;
 mod plain;
 mod plain_tuples;
 mod proxies;

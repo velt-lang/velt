@@ -1,0 +1,15 @@
+function use<T extends () => void>(f: T): void {
+  f();
+}
+function bad<T extends () => void>(f: T): string {
+  return f();
+}
+use((n: number) => n);
+use(17);
+
+// The parameters come from the bound, but the result comes from the body.
+function keep<T extends (n: number) => void>(f: T): T {
+  return f;
+}
+const plus = keep(n => n + 1);
+const wrong: string = plus(4);
