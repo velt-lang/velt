@@ -422,7 +422,15 @@ pub fn check_std(
         defines: &std_defines(target),
         includes: &[],
     };
-    check_library(root, "c", read, &decls, (zig_target, target), diags);
+    check_library(
+        root,
+        "c",
+        read,
+        &decls,
+        (zig_target, target),
+        &mut vec![],
+        diags,
+    );
 }
 
 #[cfg(test)]

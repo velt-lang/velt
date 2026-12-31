@@ -299,10 +299,10 @@ impl Found {
 fn literal_of(v: &ast::VarDecl) -> Option<(&[ast::ObjectProp], Option<ast::TypeExpr>)> {
     let init = v.init.as_ref()?;
     match (&v.ty, &init.kind) {
-        (Some(t), E::Object(props)) => Some((props, Some(*t.clone()))),
+        (Some(t), E::Object(props)) => Some((props, Some((**t).clone()))),
         (None, E::Object(props)) => Some((props, None)),
         (None, E::Cast { expr, ty }) => match &expr.kind {
-            E::Object(props) => Some((props, Some(*ty.clone()))),
+            E::Object(props) => Some((props, Some((**ty).clone()))),
             _ => None,
         },
         _ => None,

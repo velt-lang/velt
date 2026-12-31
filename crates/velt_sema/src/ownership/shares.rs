@@ -50,7 +50,9 @@ pub(crate) fn soften_moves(cx: &mut Ctx) {
             _ => {}
         });
         cx.defs.give(d, f);
-        cx.fn_info_mut(d).soft_moves.extend(spans);
+        if !spans.is_empty() {
+            cx.fn_info_mut(d).soft_moves.extend(spans);
+        }
     }
 }
 

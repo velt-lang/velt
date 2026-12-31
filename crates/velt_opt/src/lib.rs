@@ -242,6 +242,8 @@ pub mod interp;
 mod testkit;
 
 #[cfg(test)]
+mod dead_bodies_tests;
+#[cfg(test)]
 mod import_tests;
 
 /// The functions with code: the per-function passes leave a declaration (an `Import` without
@@ -372,13 +374,14 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("error_returns", || error_returns::run(program));
             let mut budget = inline::Budget::for_program(program);
             let large = away::worth_it(budget.program);
+            let drops = away::drops(budget.program);
             let mut specs = const_fields::Specializations::default();
             for round in 0..MAX_ROUNDS {
                 let done = speed_round(
                     program,
                     (&mut budget, &mut specs),
                     served,
-                    large && round == 0,
+                    (large && round == 0, drops),
                     t,
                 );
                 if !done.changed {
@@ -387,7 +390,13 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 // Calls the last round made direct through known vtables (`heap_sroa::devirt`)
                 // get one more round, to be inlined and their objects replaced.
                 if round + 1 == MAX_ROUNDS && done.vtables {
-                    speed_round(program, (&mut budget, &mut specs), served, false, t);
+                    speed_round(
+                        program,
+                        (&mut budget, &mut specs),
+                        served,
+                        (false, drops),
+                        t,
+                    );
                 }
             }
             // Carried call-site hints stand for one join each (`inline::hints`), settled while the

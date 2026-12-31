@@ -88,7 +88,7 @@ impl FnCx<'_, '_> {
         let arms = vec![
             hir::Arm {
                 pat: p,
-                guard: Some(guard),
+                guard: Some(Box::new(guard)),
                 body: lit(true),
             },
             hir::Arm {
@@ -573,7 +573,7 @@ impl FnCx<'_, '_> {
         let arms = vec![
             hir::Arm {
                 pat,
-                guard: Some(not_ok),
+                guard: Some(Box::new(not_ok)),
                 body: fail,
             },
             hir::Arm {
