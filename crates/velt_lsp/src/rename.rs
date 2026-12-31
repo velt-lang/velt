@@ -365,6 +365,20 @@ impl<'a> Renamed<'a> {
     /// The definition itself, wherever its own name is written.
     fn everywhere(&self, new: &str) -> Edits {
         self.has_one_meaning(self.def.module, self.name, false)?;
+        // A declared namespace exports its types as members. They keep
+        // their own names even through an import that renames the namespace.
+        let namespace_type = self.def.kind.is_type()
+            && self.analysis.modules[self.def.module]
+                .ast
+                .items
+                .iter()
+                .any(|i| {
+                    let at = self.def.span;
+                    (matches!(i.kind, I::Namespace(_))
+                        || matches!(&i.kind, I::Augment(a) if a.module.is_none()))
+                        && i.span.lo <= at.lo
+                        && at.hi <= i.span.hi
+                });
         let exports = self.exporters();
         let mut edits: Vec<(Span, String)> = vec![];
         for (m, module) in self.analysis.modules.iter().enumerate() {
@@ -390,6 +404,8 @@ impl<'a> Renamed<'a> {
                     if changes {
                         edits.push((at, new.to_string()));
                     }
+                } else if namespace_type && self.is_member(m, at) {
+                    edits.push((at, new.to_string()));
                 } else if self.is_member(m, at) && m != self.def.module {
                     let first = places.members.get(&at).and_then(|f| f.as_deref());
                     match first.and_then(|ns| self.namespace(m, ns)) {
