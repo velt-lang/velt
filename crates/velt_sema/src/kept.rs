@@ -516,6 +516,7 @@ impl KeptCheck {
                 for path in loader.late.globals {
                     cx.demand_std(path);
                 }
+                cx.js_api_with_loaded(kept.modules.len())?;
             }
             let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept
@@ -630,6 +631,7 @@ impl KeptCheck {
                 // changed from here on.
                 let old = cx.modules[*m];
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
+                cx.movers_edited(old, new);
                 crate::kept_imports::bind_again(&mut cx, *m, old)?;
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
