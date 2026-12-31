@@ -77,7 +77,7 @@ impl FnCx<'_, '_> {
                 let arms = vec![
                     hir::Arm {
                         pat: self.present_pat(some, s.ty, span),
-                        guard,
+                        guard: guard.map(Box::new),
                         body: holds,
                     },
                     hir::Arm {

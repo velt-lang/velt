@@ -103,6 +103,7 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         ..Memo::default()
     };
     for c in closures {
+        velt_common::give_up::point();
         let assigned = cx.try_fn(c).is_some_and(|i| i.assigns_capture);
         let Some(f) = body(cx, c, &memo) else {
             continue;

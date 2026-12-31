@@ -693,13 +693,16 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   that failed as ``velt: prebuilt hooks: no object of `<entry>`: <why>``, and after optimization
   `velt: prebuilt hooks: <n> objects linked` when the program still calls into any.
   `velt dev`'s JIT looks objects up as a debug build does (`std_cache/prebuilt_jit.rs`), and fills
-  none. At its check's first lookup it opens the shared library of the objects of every module
-  whose manifest has no `static` and no `tls` line (`RTLD_NOW`, its symbols local), stored in the
-  build cache (kind `stdhooklib`) under BLAKE3 over `velt prebuilt hook library 1` and each such
-  module's table entry and object key; a found module is one the library holds, and the program
-  calls `velt_hook_<entry>` there. A library the cache lacks is linked by a detached process (its
-  own process group, no inherited streams; started once per key per host), the internal
-  `velt cache hook-library --target <t> --key <hex> <object>...`, while that check compiles the
+  none. At its check's first lookup it opens two shared libraries of the objects (`RTLD_NOW`, their symbols
+  local), stored in the build cache (kind `stdhooklib`) under BLAKE3 over a header and each module's table
+  entry and object key: the *lasting* one (`velt lasting hook library 1`) of every module whose manifest has a
+  `held` line, or a `tls` line of a value such a module has too, and one of the others (`velt prebuilt hook
+  library 1`). The modules of TLS and regular expressions are in neither. A found module is one a library
+  holds, and the program calls `velt_hook_<entry>` there. The lasting library is taken by a process's first check that
+  finds objects, or never; an edit of a std file of its modules restarts the program, which has them compiled
+  in from then on. A library the cache lacks is linked by a detached process (its
+  own process group, no inherited streams; started once per key per host, and once more if it fails), the internal
+  `velt cache hook-library --target <t> --key <hex> [<tls symbol>...] [<word>=<bytes in hex>...] <object>...`, while that check compiles the
   modules in. On Unix its niceness is the host's plus 10, at most 19 (`nice`). It holds the
   lock file `<cache>/warm/hooks/<hex>.lock` while it links (a second
   one waits, then finds the library stored), removes link directories older than ten minutes
@@ -708,13 +711,14 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   on macOS) and stores the library. A host that exits, restarts or is killed doesn't stop it.
   When it ends, a thread of the host's opens the library, so the reload that takes it opens no
   file. While the host runs, `-v` prints
-  `velt: std's prebuilt hook library is linked and open` (or why not), and a reload that finds
+  `velt: std's prebuilt hook library is linked and open` (or why not, and `: it is linked once more`), and a reload that finds
   it open prints `velt: std's prebuilt hook library is open already`. The next start opens it.
   The library calls the mimalloc inside `velt`,
   which exports its functions dynamically (veltc `build.rs`). The std files of the
   library's modules are watched as the program's are, so an edit of one reloads. No build cache,
   no library yet, a link that fails or a library that doesn't open: every module is a miss, and
-  `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``. On Windows the
+  `-v` prints ``velt: std's prebuilt hook modules are compiled in: <why>``, or ``velt: std's lasting modules are
+  compiled in: <why>`` (their library is `the library of std's lasting modules` in the lines above). On Windows the
   library is a DLL that imports from `velt.exe` by name, which exports what it takes (#4281).
 - The launcher (`packages/velt-launcher`, binary `velt-launcher`, installed as
   `<root>/bin/velt[.exe]`; `<root>` is the launcher's grandparent directory, else it exits 1).
@@ -913,7 +917,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   and a test. `cli`: std/cli argument parsing, subcommands, `--help`, usage errors → exit 2. `api`:
   JSON HTTP API (routes, validation, `ApiError` subclasses → status codes, `shared<Mutex<…>>`
   state), tests with `fetch` against a server on port 0. `websocket`: chat server + terminal
-  client (`serve`/`connect`). `api` and `websocket` depend on the `http-server` package as a git
+  client (`serve`/`connect`). `api` and `websocket` depend on the `velt/net/http/server` package as a git
   dependency on the Velt repository, at the toolchain's release tag (on `main` for a toolchain
   built from another commit). `lib`: `src/lib.velt` exports with `/** */` doc comments for `velt
   doc`, and a manifest with a `description` to edit. Templates are in the toolchain's

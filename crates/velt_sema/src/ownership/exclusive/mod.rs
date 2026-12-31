@@ -142,6 +142,7 @@ fn check_fns(cx: &mut Ctx, fns: &[DefId], tables: &Tables, two: bool) -> Vec<Def
     };
     let mut around = vec![];
     for &d in fns {
+        velt_common::give_up::point();
         stores.looked_around.set(false);
         if closures.is_none() && !cx.modules[cx.fn_info(d).module].is_std && as_value(cx, d) {
             closures = Some(Closures::of(cx, fns));

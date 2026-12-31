@@ -123,6 +123,7 @@ impl Literals {
         // In a check by units, std's code the program has (`lazy_std::walks`), asked before a
         // definition is read (reading decodes it).
         for i in crate::body::lazy_std::walked(cx, cx.defs.len()) {
+            velt_common::give_up::point();
             let def = DefId(i as u32);
             let d = &cx.defs[i];
             // Function values std makes reach the program only through std's API; they come

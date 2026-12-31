@@ -179,7 +179,10 @@ impl FnCx<'_, '_> {
                 bound.push((key.name.clone(), l));
             }
             out.push(hir::Stmt {
-                kind: S::LetPat { pat, init: value },
+                kind: S::LetPat {
+                    pat: Box::new(pat),
+                    init: Box::new(value),
+                },
                 span: sub.span,
             });
         }

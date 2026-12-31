@@ -119,6 +119,7 @@ use super::super::record::between;
 use super::super::{
     async_fn, clone_ring, index_order, key_order, quiet, replaceable, write_effects, Cx,
 };
+use super::Edited;
 use crate::vir;
 
 /// What [`Cx::forget_answers`] took out.
@@ -135,13 +136,8 @@ pub(super) struct Asked {
     observers: usize,
     /// `None`: kept, as only literals changed.
     whole: Option<Whole>,
-    /// The files edited (`edited`).
-    files: Vec<velt_common::FileId>,
-}
-
-/// Is `d` a function defined in one of `files`?
-fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId) -> bool {
-    matches!(hir.def(d), velt_sema::hir::Def::Fn(f) if files.contains(&f.span.file))
+    /// What was edited.
+    files: Edited,
 }
 
 /// The whole-program answers, as they were.
@@ -149,8 +145,8 @@ fn edited(hir: &velt_sema::hir::Program, files: &[velt_common::FileId], d: DefId
 struct Whole {
     captured_types: Option<FxHashSet<TyId>>,
     key_orders: Option<key_order::KeyOrders>,
+    /// Where they are others.
     fn_writes: Option<write_effects::FnWrites>,
-    /// Where it is another.
     fields_named: Option<index_order::Named>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
     callee_stores: FxHashMap<u32, Option<std::rc::Rc<super::super::callee_stores::Stores>>>,
@@ -246,12 +242,12 @@ impl Cx<'_> {
     /// callees store stays when each does the same by itself (`same_callees`).
     pub(super) fn forget_answers(
         &mut self,
-        files: &[velt_common::FileId],
+        files: &Edited,
         literals: bool,
         same_callees: bool,
     ) -> Asked {
         let hir = self.hir;
-        let edited = |d: DefId| edited(hir.program(between()), files, d);
+        let edited = |d: DefId| files.has(hir.program(between()), d);
         let quiet: Vec<_> = (self.quiet.iter())
             .filter(|((d, _), _)| edited(*d))
             .map(|(k, v)| (*k, *v))
@@ -293,7 +289,7 @@ impl Cx<'_> {
         let whole = (!literals).then(|| Whole {
             captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
-            fn_writes: self.fn_writes.take(),
+            fn_writes: self.fn_writes_were.take(),
             fields_named: self.fields_named.take(),
             field_writes: self.writes_were.take(),
             callee_stores: match same_callees {
@@ -313,7 +309,7 @@ impl Cx<'_> {
             plain_returns,
             observers,
             whole,
-            files: files.to_vec(),
+            files: files.clone(),
         }
     }
 
@@ -360,7 +356,7 @@ impl Cx<'_> {
         }
         let hir = self.hir;
         let now: FxHashSet<_> = (self.by_ref_params.iter())
-            .filter(|(d, _)| edited(hir.program(between()), &asked.files, *d))
+            .filter(|(d, _)| asked.files.has(hir.program(between()), *d))
             .cloned()
             .collect();
         if now != asked.by_ref {
@@ -403,11 +399,7 @@ impl Cx<'_> {
     /// The whole-program answers, computed again from the new program, are the old ones.
     /// Where what a function stores is another, who reads it is known: those functions, to build
     /// again (`Cx::readers`).
-    fn same_whole(
-        &mut self,
-        was: Whole,
-        files: &[velt_common::FileId],
-    ) -> Result<Vec<vir::FuncId>, String> {
+    fn same_whole(&mut self, was: Whole, files: &Edited) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         if was.refs.differs(&self.refs) {
@@ -430,14 +422,11 @@ impl Cx<'_> {
             self.key_orders = Some(now);
         }
         let mut changed = vec![];
-        if let Some(was) = was.fn_writes {
-            let now =
-                (self.fn_writes.take()).unwrap_or_else(|| write_effects::fn_writes(hir, between()));
+        if let (Some(was), Some(now)) = (was.fn_writes, &self.fn_writes) {
             let Some(others) = now.changed(&was, hir) else {
                 return differs("what the program stores");
             };
             changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
-            self.fn_writes = Some(now);
         }
         for (callee, was) in was.callee_stores {
             let now = self.find_summary_of(replaceable::CalleeId::of(callee));
@@ -464,7 +453,7 @@ impl Cx<'_> {
             }
         }
         let bodies = self.readers.keys().filter(|about| match about {
-            About::Body(d) => edited(hir.program(between()), files, *d),
+            About::Body(d) => files.has(hir.program(between()), *d),
             _ => false,
         });
         changed.extend(bodies);

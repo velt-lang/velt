@@ -403,8 +403,8 @@ impl FnCx<'_, '_> {
         };
         let kind = hir::StmtKind::While {
             label: None,
-            cond,
-            body,
+            cond: Box::new(cond),
+            body: Box::new(body),
             step: None,
         };
         out.push(hir::Stmt { kind, span });

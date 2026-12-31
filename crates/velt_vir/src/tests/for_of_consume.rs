@@ -13,9 +13,9 @@ use super::run;
 fn consume_loop(binding: Pat, iter: Expr, body: Vec<Stmt>) -> Stmt {
     st(StmtKind::ForOf {
         label: None,
-        binding,
-        iter,
-        body: block(body),
+        binding: Box::new(binding),
+        iter: Box::new(iter),
+        body: Box::new(block(body)),
         consume: true,
         share_elems: false,
         elems_stay: false,

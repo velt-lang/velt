@@ -26,6 +26,7 @@ import {
   strLen,
   strLoadPartialU8x16,
   strLoadU8x16,
+  strbufPushAsciiWord,
   strbufPushAsciiWords,
 } from "velt/lang/intrinsics";
 import { codePoint4 } from "velt/lang/string/code_units";
@@ -50,8 +51,18 @@ function pushRun(buf: string, b: u8, count: usize) {
     strbufPushAsciiWords(buf, w, w, w, 24);
     left -= 24;
   }
-  if (left > 0) {
-    strbufPushAsciiWords(buf, w, w, w, left);
+  if (left == 0) {
+    return;
+  }
+  // The bytes past the run are 0 (`strbufPushAsciiWords`): the last word is moved down by those it
+  // doesn't have.
+  const last = w >> ((((24 - left) & 7) * 8) as u64);
+  if (left <= 8) {
+    strbufPushAsciiWord(buf, last, left);
+  } else if (left <= 16) {
+    strbufPushAsciiWords(buf, w, last, 0, left);
+  } else {
+    strbufPushAsciiWords(buf, w, w, last, left);
   }
 }
 

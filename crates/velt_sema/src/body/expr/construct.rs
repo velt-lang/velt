@@ -203,7 +203,7 @@ impl FnCx<'_, '_> {
         }
         let kind = H::New {
             def: d,
-            type_args: ck.type_args,
+            type_args: ck.type_args.into(),
             args: ck.args,
         };
         let h = self.mk(kind, ck.ret, span);

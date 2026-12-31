@@ -5,6 +5,7 @@ import { LOCAL_FILE, Version } from "registry-core";
 import { GitSpec } from "../git/git_spec";
 import { LOCK_FILE } from "../lock/lockfile";
 import { objectKey } from "../manifest/edit";
+import { renamedNote } from "../manifest/official";
 import { VpmError } from "../vpm_error";
 import { ResolvedPackage } from "./resolution";
 import { Asked, Want } from "./want";
@@ -138,6 +139,10 @@ export function lockedElsewhere(name: string, version: Version, registry: string
 
 /** What the error for a package `name` that a registry doesn't have adds. */
 export function orLocal(name: string): string {
+  const renamed = renamedNote(name);
+  if (renamed != "") {
+    return renamed;
+  }
   return `; one on this machine can be named in ${LOCAL_FILE}: \`dependencies: { ${objectKey(name)}: { path: "<its folder>" } }\``;
 }
 

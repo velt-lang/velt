@@ -112,7 +112,19 @@ impl Containers {
                         );
                     flow::function(cx, g, &mut c, &conversions, (d, f), unseen);
                 }
+                Some(Def::Global(gd)) if !g.fn_fields.containers.is_empty() => {
+                    flow::global(cx, g, &mut c, &conversions, &gd.init)
+                }
                 Some(Def::Adt(_)) => flow::initializers(cx, g, &mut c, &conversions, d),
+                _ if !g.fn_fields.containers.is_empty() => match &cx.info[i] {
+                    DefInfo::Adt(_) => flow::initializers(cx, g, &mut c, &conversions, d),
+                    DefInfo::Global(gi) if !cx.scopes[gi.module].is_std => {
+                        if let Some(init) = &gi.init {
+                            flow::global(cx, g, &mut c, &conversions, init);
+                        }
+                    }
+                    _ => {}
+                },
                 _ => {}
             }
         }
