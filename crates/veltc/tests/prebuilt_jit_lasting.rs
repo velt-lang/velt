@@ -131,6 +131,12 @@ fn ticks(dev: &Dev, tag: &str) -> u64 {
     from + 5
 }
 
+/// The program of `tag` began anew after `mark`: it counts from one. (Not told by how far it has come: that
+/// is a matter of time.)
+fn begins(dev: &Dev, mark: Mark, tag: &str) {
+    (dev.wait_stdout(mark, &format!("{tag} 1 6"))).unwrap_or_else(|e| panic!("{e}"));
+}
+
 /// The tasks go on, in the library, while saves swap functions under them: one executor, whose state and thread-local
 /// values every version has. A version that restarts takes the library as well, and is what its sources give.
 #[test]
@@ -153,7 +159,7 @@ fn tasks_go_on_in_the_library_through_saves() {
     let main = TASKS.replace("sleep(20)", "sleep(10)");
     place.save(&main.replace("TAG1", "TAG5"));
     says(&dev, mark, "velt dev: restarted (");
-    assert!(ticks(&dev, "TAG5") < last);
+    begins(&dev, mark, "TAG5");
     says(&dev, mark, CHECKED);
     let mark = dev.mark();
     place.save(&main.replace("TAG1", "TAG6"));
@@ -284,7 +290,7 @@ fn the_version_that_is_kept_has_the_library() {
 fn an_edit_of_a_lasting_module_restarts() {
     let place = Place::linked(TASKS);
     let dev = place.start();
-    let last = ticks(&dev, "TAG1");
+    ticks(&dev, "TAG1");
     assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
     let writer = place.std.join("lang/hooks/out_native.velt");
     let text = std::fs::read_to_string(&writer).unwrap();
@@ -295,9 +301,7 @@ fn an_edit_of_a_lasting_module_restarts() {
         mark,
         "velt dev: restarted (a file of std's lasting modules changed)",
     );
-    dev.wait_stdout(mark, "TAG1 1 6")
-        .unwrap_or_else(|e| panic!("{e}"));
-    assert!(ticks(&dev, "TAG1") < last + 1000);
+    begins(&dev, mark, "TAG1");
     assert_eq!(count(&dev, UNLIKE), 0, "{}", dev.transcript());
 }
 
@@ -323,8 +327,7 @@ fn a_save_that_overtakes_such_an_edit_restarts_for_it() {
     // timing: the second save comes while the first is built, which takes a second.
     std::thread::sleep(Duration::from_millis(50));
     place.save(&TASKS.replace("TAG1", "TAG3"));
-    dev.wait_stdout(mark, "TAG3 1 6")
-        .unwrap_or_else(|e| panic!("{e}"));
+    begins(&dev, mark, "TAG3");
     says(&dev, mark, "velt dev: restarted (");
     let said = dev.stderr_since(mark);
     let restarts: Vec<_> = said.iter().filter(|l| l.contains("restarted")).collect();
