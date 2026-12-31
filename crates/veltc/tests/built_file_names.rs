@@ -8,6 +8,8 @@ use std::process::Output;
 
 mod no_window;
 mod test_dir;
+#[allow(dead_code)]
+mod wasm_tools;
 
 const LEVELS: &str = "export function nth(list: readonly number[], i: i64): number {
   return list[i];
@@ -133,6 +135,33 @@ fn a_built_program_names_no_folder_of_the_machine() {
             assert!(a == b, "{flags:?}: two checkouts, two programs");
         }
     }
+}
+
+/// So does a WebAssembly module: two checkouts give the same bytes, which name a package's file as the
+/// package's.
+#[test]
+fn a_built_module_names_no_folder_of_the_machine() {
+    let (target, runner) = ("wasm32-wasip1", "wasmtime");
+    if let Some(missing) = wasm_tools::missing_tools(target, runner) {
+        eprintln!("note: {missing} not available; skipping {target}");
+        return;
+    }
+    wasm_tools::build_runtime(&wasm_tools::root(), target);
+    let dir = test_dir::TestDir::new();
+    let modules = ["me", "another/place"].map(|place| {
+        let app = checkout(&dir.path().join(place));
+        let flags = ["build", "--release", "--target", target, "-o", "out.wasm"];
+        let o = velt(&flags, &app);
+        assert!(o.status.success(), "{}", stderr(&o));
+        let o = run(Path::new(runner), &["run", "out.wasm"], &app);
+        let thrown = "Uncaught Error: thrown at levels/src/lib.velt:6:5";
+        assert_eq!(stderr(&o), thrown);
+        std::fs::read(app.join("out.wasm")).unwrap()
+    });
+    let folder = dir.path().file_name().unwrap().to_str().unwrap();
+    assert_eq!(times(&modules[0], folder), 0);
+    assert_ne!(times(&modules[0], "levels/src/lib.velt"), 0);
+    assert!(modules[0] == modules[1], "two checkouts, two modules");
 }
 
 #[test]

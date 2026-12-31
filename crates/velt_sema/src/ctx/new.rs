@@ -250,6 +250,7 @@ impl<'m> Ctx<'m> {
             promise_forwarders: vec![],
             nested: vec![],
             nested_locals: FxHashMap::default(),
+            taken_names: Default::default(),
             decorator_uses: FxHashMap::default(),
             gpu: Default::default(),
             c_exports: vec![],

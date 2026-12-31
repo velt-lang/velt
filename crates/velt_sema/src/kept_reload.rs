@@ -23,7 +23,9 @@ use velt_common::Span;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Facts {
     pub modules: Vec<u64>,
-    pub rest: u64,
+    pub rest: Vec<u64>,
+    /// The files those have places of (`Span`), by number.
+    pub files: Vec<u32>,
 }
 
 /// Hashes what it is written (`Debug` output) without keeping it, but for the numbers of the
@@ -33,6 +35,9 @@ pub(crate) struct Facts {
 struct HashWrite {
     hash: std::collections::hash_map::DefaultHasher,
     at: InId,
+    file: InId,
+    /// The numbers written as `FileId(<number>)`.
+    files: Vec<u32>,
 }
 
 /// Where a [`HashWrite`] is in `NodeId(<number>)`, written in these four pieces.
@@ -47,8 +52,24 @@ enum InId {
 
 const ID: &str = "NodeId";
 
+impl HashWrite {
+    /// Notes the file of a place, which `Span` is written with.
+    fn note_file(&mut self, s: &str) {
+        self.file = match (&self.file, s) {
+            (_, "FileId") => InId::Name,
+            (InId::Name, "(") => InId::Number,
+            (InId::Number, n) => {
+                self.files.extend(n.parse::<u32>());
+                InId::Out
+            }
+            _ => InId::Out,
+        };
+    }
+}
+
 impl std::fmt::Write for HashWrite {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.note_file(s);
         match self.at {
             InId::Out if s == ID => self.at = InId::Name,
             InId::Out => self.hash.write(s.as_bytes()),
@@ -67,12 +88,17 @@ impl std::fmt::Write for HashWrite {
 
 /// The hash of `x`'s `Debug` output, without the numbers of the expressions in it.
 pub(crate) fn hash_of(x: &dyn Debug) -> u64 {
+    hash_and_files(x).0
+}
+
+/// [`hash_of`], and the files `x` has places of.
+fn hash_and_files(x: &dyn Debug) -> (u64, Vec<u32>) {
     let mut w = HashWrite::default();
     let _ = write!(w, "{x:?}");
     if w.at == InId::Name {
         w.hash.write(ID.as_bytes());
     }
-    w.hash.finish()
+    (w.hash.finish(), w.files)
 }
 
 /// The hash of a module's syntax tree, by its exact encoding (`velt_syntax::codec`), every field
@@ -114,15 +140,23 @@ pub(crate) struct ForReload {
     pub past_bodies: bool,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// The functions a pass over the unit's looks at, where it is asked of these alone (`crate::kept_block`):
+    /// each with the closures it makes.
+    pub only: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
 }
 
 impl Facts {
     pub(crate) fn of(modules: &[SourceModule], rest: &[&dyn Debug]) -> Facts {
+        let (rest, files): (Vec<_>, Vec<_>) = rest.iter().map(|x| hash_and_files(x)).unzip();
+        let mut files = files.concat();
+        files.sort_unstable();
+        files.dedup();
         Facts {
             modules: (crate::kept_scans::each("hash", modules, |_, m| hash_of_module(m)).iter())
                 .map(|h| **h)
                 .collect(),
-            rest: hash_of(&rest),
+            rest,
+            files,
         }
     }
 }
@@ -649,7 +683,7 @@ pub(crate) fn reanalyze(
 
 #[cfg(test)]
 mod tests {
-    use super::{hash_of, hash_of_module};
+    use super::{hash_and_files, hash_of, hash_of_module};
     use crate::SourceModule;
     use velt_syntax::ast::NodeId;
 
@@ -661,7 +695,14 @@ mod tests {
         assert_ne!(hash_of(&("NodeId", 1)), hash_of(&("NodeId", 2)));
         assert_ne!(hash_of(&"NodeId"), hash_of(&"NodeI"));
         assert_ne!(hash_of(&("NodeId", "(", 1)), hash_of(&("NodeId", "(", 2)));
+        let at = velt_common::Span {
+            file: velt_common::FileId(17),
+            ..Default::default()
+        };
+        let places = (NodeId(3), Some(at), "FileId", 4);
+        assert_eq!(hash_and_files(&places).1, [17]);
     }
+
     fn hash(src: &str) -> u64 {
         let file = velt_common::FileId(1);
         let (ast, diags) = velt_syntax::parse_file(file, src);
