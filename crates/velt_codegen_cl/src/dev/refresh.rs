@@ -111,6 +111,15 @@ impl DevSession {
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
         }
+        let changed_once = |name: &&String| {
+            let name = name.rsplit("::").next().unwrap_or(name);
+            edited.changed_once.iter().any(|n| n == name)
+        };
+        if let Some(name) = names.iter().find(changed_once) {
+            return Err(format!(
+                "`{name}` would be made again without what top-level statements did to it"
+            ));
+        }
         let unmade = again
             .iter()
             .zip(&names)
@@ -263,6 +272,9 @@ pub struct Edited {
     /// and methods that name any of these (`GAP`, `Theme`, `User.greet`): what may make
     /// another value than before. `None`: that isn't known.
     pub touched: Option<Vec<String>>,
+    /// The module-level variables that the running version's top-level statements changed, which won't do it
+    /// again to one that is made again.
+    pub changed_once: Vec<String>,
 }
 
 impl Edited {
@@ -271,6 +283,7 @@ impl Edited {
         Edited {
             functions: vec![],
             touched: Some(vec![]),
+            changed_once: vec![],
         }
     }
 
@@ -483,6 +496,7 @@ mod tests {
         let of = |touched: &[&str]| Edited {
             functions: vec!["ui/user::User.greet".into(), "main".into()],
             touched: Some(touched.iter().map(|t| t.to_string()).collect()),
+            changed_once: vec![],
         };
         let edited = of(&["GAP", "Theme", "User.greet", "User.name", "wide"]);
         for name in [

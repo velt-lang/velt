@@ -63,7 +63,9 @@ impl Bodies {
     /// Function `i`, for the one that compiles it; `None` where the program keeps it.
     pub(crate) fn take(&self, i: usize) -> Option<vir::Function> {
         let slot = self.0.get(i)?;
-        slot.lock().unwrap_or_else(PoisonError::into_inner).take()
+        let mut func = slot.lock().unwrap_or_else(PoisonError::into_inner).take()?;
+        func.unpack();
+        Some(func)
     }
 }
 
