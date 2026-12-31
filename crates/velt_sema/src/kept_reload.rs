@@ -114,6 +114,9 @@ pub(crate) struct ForReload {
     pub past_bodies: bool,
     /// The generated code demanded when the check was kept (`crate::kept::stash`).
     pub kept_demand: Option<Vec<(DefId, Vec<TyId>)>>,
+    /// The functions a pass over the unit's looks at, where it is asked of these alone (`crate::kept_block`):
+    /// each with the closures it makes.
+    pub only: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
 }
 
 impl Facts {
