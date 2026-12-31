@@ -189,8 +189,8 @@ fn fib_with_variables() -> Program {
         .unwrap();
     for (local, name, line) in [(0, "n", 1), (6, "s", 5)] {
         let l = &mut fib.locals[local];
-        l.name = Some(name.into());
-        l.debug = Some(Box::new(vir::LocalDebug {
+        l.set_name(Some(name.into()));
+        l.set_debug(Some(vir::LocalDebug {
             decl: SrcLoc {
                 file: 0,
                 line,

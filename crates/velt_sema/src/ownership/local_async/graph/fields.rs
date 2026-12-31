@@ -20,6 +20,7 @@ use super::super::{containers, from_std, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
 /// A store in a member of an `any`, `x.key = v`.
+#[derive(Clone, PartialEq)]
 pub(in crate::ownership::local_async) struct AnyStore {
     /// The key, if it is known.
     pub key: Option<String>,

@@ -126,6 +126,12 @@ pub(crate) fn cut_spans(text: &str) -> Option<(String, Vec<Span>)> {
     Some((out, spans))
 }
 
+/// What of a call's arguments is free.
+enum Taken {
+    All,
+    Numbers,
+}
+
 /// Lists the free literals (module docs) of a body and blanks them.
 struct Free<'a, 'm> {
     cx: &'a Ctx<'m>,
@@ -246,6 +252,25 @@ impl Free<'_, '_> {
         })
     }
 
+    /// Of a call that a table of methods answers (`kit.signal(0)`): what of its arguments, but for the object
+    /// itself, is free. Whichever method it is runs as any other's body does, as a function value's: what the
+    /// compiler does itself is in no table. A text may still be a key or a name to a method of std's.
+    fn by_table(&self, callee: &Callee, object: &Expr) -> Option<Taken> {
+        let module = match (callee, self.cx.ty.kind(object.ty)) {
+            (Callee::Virtual { .. }, _) => {
+                let (class, _) = self.cx.class_of(object.ty)?;
+                self.cx.adt(class)?.module
+            }
+            (Callee::Dyn { .. }, TyKind::Dyn(d, _)) => self.cx.iface(*d)?.module,
+            _ => return None,
+        };
+        let own = !self.cx.modules[module].is_std && !self.cx.is_generated_module(module);
+        Some(match own {
+            true => Taken::All,
+            false => Taken::Numbers,
+        })
+    }
+
     /// Does nothing in the compiler read the arguments of a call of `d`? Not true of std's
     /// functions, some of which are given keys, names and formats.
     fn own(&self, d: DefId) -> bool {
@@ -287,6 +312,20 @@ impl VisitMut for Free<'_, '_> {
                 self.take(rhs);
             }
             E::Assign { value, .. } | E::CompoundAssign { value, .. } => self.take(value),
+            // (One of a type parameter's methods is a direct call once the type is known.)
+            E::Call {
+                callee: callee @ (Callee::Virtual { .. } | Callee::Dyn { .. }),
+                args,
+            } => {
+                let Some((object, given)) = args.split_first_mut() else {
+                    return;
+                };
+                if let Some(free) = self.by_table(callee, object) {
+                    self.numbers = matches!(free, Taken::Numbers);
+                    given.iter_mut().for_each(|a| self.take(a));
+                    self.numbers = false;
+                }
+            }
             E::Call { callee, args } => {
                 self.numbers = matches!(callee, Callee::Def(d, _) if self.numbers(*d));
                 let free = match callee {

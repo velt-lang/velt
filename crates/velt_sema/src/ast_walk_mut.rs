@@ -16,24 +16,7 @@ pub(crate) trait MutWalk {
     }
 
     fn item(&mut self, item: &mut ast::Item) {
-        match &mut item.kind {
-            I::Function(f) => self.func(f),
-            I::Struct(t) | I::Class(t) => self.class(t),
-            I::Extend(e) => e.methods.iter_mut().for_each(|m| self.func(&mut m.decl)),
-            I::Interface(i) => {
-                for b in i.methods.iter_mut().filter_map(|m| m.body.as_mut()) {
-                    self.block(b);
-                }
-            }
-            I::Var(v) => {
-                if let Some(e) = &mut v.init {
-                    self.expr(e);
-                }
-            }
-            I::Augment(a) => a.items.iter_mut().for_each(|i| self.item(i)),
-            I::Namespace(n) => n.items.iter_mut().for_each(|i| self.item(i)),
-            I::Import(_) | I::Enum(_) | I::TypeAlias(_) | I::ExternFn(_) => {}
-        }
+        walk_item(self, item);
     }
 
     fn func(&mut self, f: &mut ast::FnDecl) {
@@ -57,70 +40,7 @@ pub(crate) trait MutWalk {
     }
 
     fn stmt(&mut self, s: &mut ast::Stmt) {
-        match &mut s.kind {
-            S::Var(v) => {
-                self.opt_expr(v.init.as_mut());
-                self.pattern(Some(&mut v.pattern));
-            }
-            S::Expr(e) | S::Throw(e) | S::Return(Some(e)) => self.expr(e),
-            S::If { cond, then, els } => {
-                self.expr(cond);
-                self.block(then);
-                if let Some(e) = els {
-                    self.stmt(e);
-                }
-            }
-            S::While { cond, body } | S::DoWhile { body, cond } => {
-                self.expr(cond);
-                self.block(body);
-            }
-            S::For {
-                init,
-                cond,
-                update,
-                body,
-            } => {
-                if let Some(i) = init {
-                    self.stmt(i);
-                }
-                self.opt_expr(cond.as_deref_mut());
-                self.opt_expr(update.as_deref_mut());
-                self.block(body);
-            }
-            S::ForOf { iter, body, .. } => {
-                self.expr(iter);
-                self.block(body);
-            }
-            S::Block(b) | S::Unsafe(b) => self.block(b),
-            S::Labeled { body, .. } => self.stmt(body),
-            S::Switch {
-                discriminant,
-                cases,
-            } => {
-                self.expr(discriminant);
-                for c in cases {
-                    self.opt_expr(c.test.as_mut());
-                    for s in &mut c.body {
-                        self.stmt(s);
-                    }
-                }
-            }
-            S::Try {
-                body,
-                catch,
-                finally,
-            } => {
-                self.block(body);
-                if let Some((_, c)) = catch {
-                    self.block(c);
-                }
-                if let Some(f) = finally {
-                    self.block(f);
-                }
-            }
-            S::Item(item) => self.item(item),
-            S::Return(None) | S::Break(_) | S::Continue(_) | S::Empty => {}
-        }
+        walk_stmt(self, s);
     }
 
     /// The defaults in a pattern (`{ a = e }`).
@@ -150,6 +70,94 @@ pub(crate) trait MutWalk {
             self.opt_expr(p.default.as_deref_mut());
             self.pattern(p.pattern.as_deref_mut());
         }
+    }
+}
+
+pub(crate) fn walk_item<W: MutWalk + ?Sized>(w: &mut W, item: &mut ast::Item) {
+    match &mut item.kind {
+        I::Function(f) => w.func(f),
+        I::Struct(t) | I::Class(t) => w.class(t),
+        I::Extend(e) => e.methods.iter_mut().for_each(|m| w.func(&mut m.decl)),
+        I::Interface(i) => {
+            for b in i.methods.iter_mut().filter_map(|m| m.body.as_mut()) {
+                w.block(b);
+            }
+        }
+        I::Var(v) => {
+            if let Some(e) = &mut v.init {
+                w.expr(e);
+            }
+        }
+        I::Augment(a) => a.items.iter_mut().for_each(|i| w.item(i)),
+        I::Namespace(n) => n.items.iter_mut().for_each(|i| w.item(i)),
+        I::Import(_) | I::Enum(_) | I::TypeAlias(_) | I::ExternFn(_) => {}
+    }
+}
+
+pub(crate) fn walk_stmt<W: MutWalk + ?Sized>(w: &mut W, s: &mut ast::Stmt) {
+    match &mut s.kind {
+        S::Var(v) => {
+            w.opt_expr(v.init.as_mut());
+            w.pattern(Some(&mut v.pattern));
+        }
+        S::Expr(e) | S::Throw(e) | S::Return(Some(e)) => w.expr(e),
+        S::If { cond, then, els } => {
+            w.expr(cond);
+            w.block(then);
+            if let Some(e) = els {
+                w.stmt(e);
+            }
+        }
+        S::While { cond, body } | S::DoWhile { body, cond } => {
+            w.expr(cond);
+            w.block(body);
+        }
+        S::For {
+            init,
+            cond,
+            update,
+            body,
+        } => {
+            if let Some(i) = init {
+                w.stmt(i);
+            }
+            w.opt_expr(cond.as_deref_mut());
+            w.opt_expr(update.as_deref_mut());
+            w.block(body);
+        }
+        S::ForOf { iter, body, .. } => {
+            w.expr(iter);
+            w.block(body);
+        }
+        S::Block(b) | S::Unsafe(b) => w.block(b),
+        S::Labeled { body, .. } => w.stmt(body),
+        S::Switch {
+            discriminant,
+            cases,
+        } => {
+            w.expr(discriminant);
+            for c in cases {
+                w.opt_expr(c.test.as_mut());
+                for s in &mut c.body {
+                    w.stmt(s);
+                }
+            }
+        }
+        S::Try {
+            body,
+            catch,
+            finally,
+        } => {
+            w.block(body);
+            if let Some((_, c)) = catch {
+                w.block(c);
+            }
+            if let Some(f) = finally {
+                w.block(f);
+            }
+        }
+        S::Item(item) => w.item(item),
+        S::Return(None) | S::Break(_) | S::Continue(_) | S::Empty => {}
     }
 }
 
