@@ -474,6 +474,88 @@ function main() {
     assert_eq!(taken(src, &edits), vec![true; edits.len()]);
 }
 
+/// So is what is given to a method that is called by its object's table: the first value of a signal, as a UI
+/// library hands `signal` on, whether as a method or as a member that holds a generic function.
+#[test]
+fn a_literal_given_to_a_method_of_an_object_is_a_literal_edit() {
+    let src = "function make<T>(value: T): { value: T } { return { value }; }
+interface Kit { signal<T>(value: T): { value: T }; named(name: string, size: number): string; }
+class Own implements Kit {
+  signal<T>(value: T): { value: T } { return { value }; }
+  named(name: string, size: number): string { return name.repeat(size); }
+}
+class Louder extends Own { override named(name: string, size: number): string { return super.named(name.toUpperCase(), size); } }
+type Given = { make: typeof make; kit: Kit };
+const setup = (run: (given: Given) => string): string => run({ make, kit: new Louder() });
+const App = setup(({ make, kit }) => {
+  const count = make(0);
+  const text = kit.signal(\"none\");
+  return `${count.value} ${text.value}`;
+});
+function drawn(kit: Kit, own: Own): string {
+  const open = kit.signal<i64>(0);
+  open.value += 2;
+  return `${open.value} ${kit.named(\"a\", 2)} ${own.named(\"b\", 1)}`;
+}
+function main() { console.log(App, drawn(new Own(), new Louder())); }
+";
+    let edits = [
+        ("make(0)", "make(5)"),
+        ("\"none\"", "\"length\""),
+        ("signal<i64>(0)", "signal<i64>(12)"),
+        ("named(\"a\", 2)", "named(\"key\", 3)"),
+        ("named(\"b\", 1)", "named(\"bb\", 0)"),
+    ];
+    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
+}
+
+/// Through the table of a class of std's, a text may be a key: it is compared. So is what a method of a type
+/// parameter is given, which is called directly once the type is known, and another object the method is of.
+#[test]
+fn a_key_given_to_a_method_of_std_s_class_is_no_literal_edit() {
+    let src = "class Loud extends Map<string, number> { override get(key: string): number | undefined { return key.length; } }
+interface At { at(i: number): number; }
+class Twice implements At { at(i: number): number { return i * 2; } }
+function read(m: Map<string, number>, n: Map<string, number>): string { return `${m.get(\"a\")} ${n.size}`; }
+function nth<T extends At>(xs: T): number { return xs.at(1); }
+function main() { const m = new Map<string, number>([[\"a\", 1], [\"b\", 2]]); console.log(read(m, new Loud()), read(new Loud(), m), nth(new Twice())); }
+";
+    let edits = [
+        ("m.get(\"a\")", "m.get(\"b\")"),
+        ("xs.at(1)", "xs.at(2)"),
+        ("m.get(", "n.get("),
+    ];
+    assert_eq!(taken(src, &edits), [false; 3]);
+}
+
+/// A value that is read before the program runs is named, with what reads it (`velt dev -v`).
+#[test]
+fn a_literal_that_is_not_free_is_named_with_its_reader() {
+    let src = "interface At { at(i: number): number; }
+class Twice implements At { at(i: number): number { return i * 2; } }
+function nth<T extends At>(xs: T): number { return xs.at(1); }
+function main() {
+  const o: any = { a: 1, b: 2 };
+  const count = 5;
+  console.log(\"x\".padStart(3, \"-\"), o[\"a\"], nth(new Twice()), count);
+}
+";
+    for (from, to, says) in [
+        ("\"-\"", "\"+\"", "\"+\" was \"-\": it is given to `"),
+        ("o[\"a\"]", "o[\"b\"]", "\"b\" was \"a\": "),
+        ("at(1)", "at(7)", "7 was 1: it is given to the method `at`"),
+    ] {
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        // (With one that is free changed beside it.)
+        let edited = src.replacen(from, to, 1).replace("count = 5", "count = 6");
+        let out = d.reload(&[("main.velt", &edited)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        let why = d.kept.as_ref().and_then(|k| k.more_than_literals());
+        let why = why.unwrap_or_default();
+        assert!(why.contains(says), "{to}: {why}");
+    }
+}
+
 /// A number given to one of std's functions is free, a text is not.
 #[test]
 fn a_number_given_to_a_function_of_std_is_a_literal_edit() {
