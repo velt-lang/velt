@@ -50,6 +50,21 @@ pub(super) struct Walked {
 }
 
 impl Walked {
+    /// Does it make no promise that rejects itself, nor say of one who may reject it?
+    pub(super) fn makes_none(&self) -> bool {
+        self.values.is_empty() && self.executors.is_empty() && !self.any && !self.reject_read
+    }
+
+    /// Does it have what `other` has but for the calls, whose functions are called by `name` there?
+    pub(super) fn same_but_calls(&self, other: &Walked, name: impl Fn(DefId) -> DefId) -> bool {
+        let executors = (self.executors.iter()).map(|&(t, d)| (t, d.map(&name)));
+        executors.eq(other.executors.iter().copied())
+            && self.values == other.values
+            && self.any == other.any
+            && (self.reject, self.reject_read) == (other.reject, other.reject_read)
+            && self.makers == other.makers
+    }
+
     pub(super) fn value(&mut self, types: &TyTable, t: TyId) {
         let t = held_in_the_end(types, t);
         if !self.values.contains(&t) {
@@ -177,6 +192,7 @@ impl Solver<'_, '_> {
         if p.types.one_error.is_none() {
             return;
         }
+        self.out.promising = None;
         // A proxy's trap gives whoever calls through it a promise from anywhere.
         if self.proxies {
             self.out.promises = None;
@@ -312,6 +328,22 @@ impl Solver<'_, '_> {
                 }
             }
         }
+        // A call hands its caller types in type parameters, and std's functions it alone reaches are read by it.
+        let mut open: Vec<Node> = (walked.iter().map(|(n, _)| *n))
+            .filter(|n| std_fn(n, |f| f.is_async))
+            .collect();
+        let mut reaching: FxHashSet<Node> = open.iter().copied().collect();
+        while let Some(n) = open.pop() {
+            for &i in callers.get(&n).into_iter().flatten() {
+                if reaching.insert(walked[i].0) {
+                    open.push(walked[i].0);
+                }
+            }
+        }
+        reaching.retain(|n| std_fn(n, |f| f.self_ty.is_none()) && !self.elsewhere(*n, &mut hooks));
+        let open = |t: &TyId| self.types.may_mention(*t, Mentions::PARAM);
+        reaching.extend((own.iter().filter(|(_, ts)| ts.iter().any(open))).map(|(n, _)| *n));
+        self.out.promising = Some(reaching);
         self.walked = walked;
         if !any.is_empty() {
             self.out.promises = None;
@@ -386,7 +418,7 @@ impl Solver<'_, '_> {
 }
 
 /// Whom a call is of, with the type arguments (`None`: the caller's own).
-fn callee(s: &Source) -> Option<(Node, Option<&[TyId]>)> {
+pub(super) fn callee(s: &Source) -> Option<(Node, Option<&[TyId]>)> {
     match s {
         Source::Fn(d, targs) => Some((Node::Fn(*d), Some(targs))),
         Source::Body(d) => Some((Node::Fn(*d), None)),

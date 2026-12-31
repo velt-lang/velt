@@ -109,8 +109,8 @@ fn what_throws_is_found_past_the_quiet_functions() {
     }
 }
 
-/// A reload whose bodies call and throw what they did keeps the answers; one that calls another
-/// that throws has them found again. (Whether a function throws is a part of its interface, which
+/// A reload whose bodies call and throw what they did keeps the answers, and so does one whose bodies that
+/// throw come to call another that does (can_throw/renamed.rs). (Whether a function throws is a part of its interface, which
 /// refuses the reload before that is asked.)
 #[test]
 fn an_edit_that_throws_as_before_is_not_solved_again() {
@@ -128,7 +128,7 @@ try { console.log(edited(1), same(1), calm(2), other(1)); } catch { console.log(
         ("n * 2", "same(n) * 2", 0, true),
         ("const a = over(n);", "const a = n;", 0, false),
         ("n * 2", "over(n) * 2", 0, false),
-        ("a = over(n);", "a = over(n) + other(n);", 1, true),
+        ("a = over(n);", "a = over(n) + other(n);", 0, true),
     ];
     let opts = crate::LowerOptions::default();
     let own = |p: &hir::Program| {

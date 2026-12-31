@@ -84,6 +84,7 @@ impl Cx<'_> {
         }
         #[cfg(test)]
         super::missing::solved();
+        self.throws_solved += 1;
         let start = std::time::Instant::now();
         let p = self.hir.program(o);
         let profiled = std::env::var_os("VELT_LOWER_PROFILE").is_some();

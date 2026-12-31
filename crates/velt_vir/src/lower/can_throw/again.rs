@@ -1,7 +1,7 @@
 //! Does an edit leave all that is found of what can throw as it was (kept.rs)? It does where the bodies
 //! whose code may be another have what they had: the errors, the calls that may throw, the functions made
 //! values and the promises. Those alone are read then, in the program before and in this one, and
-//! nothing is solved. A compiler with its checks on solves all the same, and compares.
+//! nothing is solved. Nor where what they have now leaves the answers what they were (renamed.rs). A compiler with its checks on solves all the same, and compares.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -11,6 +11,7 @@ use velt_sema::hir::{Def, DefId, Program, TyId, TyTable};
 
 use super::calm::Calm;
 use super::promises::Walked;
+use super::renamed::renamed;
 use super::settlers::Makers;
 use super::solve::{Node, Solver};
 use super::traps::Makes;
@@ -23,22 +24,22 @@ use crate::lower::Cx;
 /// What some bodies of a program have, and by what they were read.
 #[derive(PartialEq)]
 pub(in crate::lower) struct Reading {
-    sources: Vec<(Node, Vec<Source>)>,
-    walked: Vec<(Node, Walked)>,
-    made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
-    generated: Vec<(TyId, DefId)>,
-    fixed: FxHashSet<DefId>,
-    plain: FxHashSet<DefId>,
-    by_name: FxHashSet<DefId>,
-    closures: Vec<(DefId, TyId)>,
-    raw: Vec<TyId>,
-    makes: Makes,
+    pub(super) sources: Vec<(Node, Vec<Source>)>,
+    pub(super) walked: Vec<(Node, Walked)>,
+    pub(super) made: Vec<(TyId, DefId, Option<Vec<TyId>>)>,
+    pub(super) generated: Vec<(TyId, DefId)>,
+    pub(super) fixed: FxHashSet<DefId>,
+    pub(super) plain: FxHashSet<DefId>,
+    pub(super) by_name: FxHashSet<DefId>,
+    pub(super) closures: Vec<(DefId, TyId)>,
+    pub(super) raw: Vec<TyId>,
+    pub(super) makes: Makes,
     /// `asks_accessors`, `traps`, `proxies`.
-    says: [bool; 3],
-    views: scan::Views,
-    never_proxies: FxHashSet<DefId>,
-    loose_eq: Option<DefId>,
-    makers: Makers,
+    pub(super) says: [bool; 3],
+    pub(super) views: scan::Views,
+    pub(super) never_proxies: FxHashSet<DefId>,
+    pub(super) loose_eq: Option<DefId>,
+    pub(super) makers: Makers,
 }
 
 impl Reading {
@@ -149,19 +150,19 @@ impl Cx<'_> {
         self.read_some(old, &known, again, o)
     }
 
-    /// Have the bodies `again` what they had (`was`) in `old`, so that what can throw is what it was?
-    pub(in crate::lower) fn reads_as_before(
+    /// What can throw, where the bodies `again` have what they had (`was`) in `old`, or something else that
+    /// leaves the answers what they were (renamed.rs). `shared`: the closures functions of other files call.
+    pub(in crate::lower) fn answers_as_before(
         &mut self,
         (old, was): (Option<&Program>, Option<Reading>),
         again: &[DefId],
+        shared: &FxHashSet<DefId>,
         o: Overview<'_>,
-    ) -> bool {
-        let (Some(old), Some(was), Some(before)) = (old, was, self.can_throw.clone()) else {
-            return false;
-        };
+    ) -> Option<Rc<CanThrow>> {
+        let (old, was, before) = (old?, was?, self.can_throw.clone()?);
         let new = self.hir;
         if !same_tables(old, new.program(o)) {
-            return false;
+            return None;
         }
         // (They weren't read: what they have is nothing, as long as they have nothing now.)
         let calm = |d: &&DefId| before.calm.get(d.0 as usize) == Some(&true);
@@ -178,12 +179,15 @@ impl Cx<'_> {
             now.as_mut().is_some_and(|c| c.quiet(new.program(o), of))
         };
         if !calm.iter().all(still) {
-            return false;
+            return None;
         }
         self.known_calls();
-        let Some(known) = self.known_calls.clone() else {
-            return false;
-        };
-        self.read_some(new, &known, again, o) == Some(was)
+        let known = self.known_calls.clone()?;
+        let is = self.read_some(new, &known, again, o)?;
+        if is == was {
+            return Some(before);
+        }
+        let p = (new.program(o), &mut self.types);
+        renamed(&before, (&was, &is), p, shared).map(Rc::new)
     }
 }

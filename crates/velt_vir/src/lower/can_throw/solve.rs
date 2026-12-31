@@ -10,6 +10,7 @@ use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
 use super::array_views::ArrayTraps;
 use super::promises::Walked;
+use super::renamed::LAST;
 use super::settlers::{reject_param, Makers};
 use super::traps::Makes;
 use super::types::{alike, fill, Binds};
@@ -98,6 +99,8 @@ pub(super) struct Solver<'p, 't> {
     /// The function types asked about.
     values: FxHashSet<TyId>,
     pub(super) yes: FxHashSet<Node>,
+    /// The functions of `yes`, as they were found.
+    order: Vec<DefId>,
     work: Vec<Node>,
 }
 
@@ -151,6 +154,7 @@ impl<'p, 't> Solver<'p, 't> {
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
+            order: vec![],
             work: vec![],
         }
     }
@@ -705,6 +709,9 @@ impl<'p, 't> Solver<'p, 't> {
 
     pub(super) fn yes(&mut self, n: Node) {
         if self.yes.insert(n) {
+            if let Node::Fn(d) = n {
+                self.order.push(d);
+            }
             self.work.push(n);
         }
     }
@@ -743,6 +750,10 @@ impl<'p, 't> Solver<'p, 't> {
         });
         self.out.plain = plain;
         self.out.fns = vec![false; self.p.defs.len()];
+        self.out.found = vec![LAST; self.p.defs.len()];
+        for (at, d) in (0..).zip(&self.order) {
+            self.out.found[d.0 as usize] = at;
+        }
         for n in &self.yes {
             match n {
                 Node::Fn(d) => self.out.fns[d.0 as usize] = true,

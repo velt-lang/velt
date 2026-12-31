@@ -43,6 +43,7 @@ mod sized_numbers;
 mod std_methods;
 mod std_modules;
 mod tested;
+mod throws;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

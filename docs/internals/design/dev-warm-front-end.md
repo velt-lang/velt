@@ -525,6 +525,14 @@ an answer lowering keeps between functions changes. Each such answer has a rule
 | taken out and made again for the edited function alone | what only the edited files' functions name, such as an async function's promise wrapper |
 | kept | the rest, which depends only on declarations or on std |
 
+What can throw ([errors](errors.md)) is an answer about the whole program that each function is compiled for. It
+is not solved again where the bodies that may be others leave it what it was
+(`crates/velt_vir/src/lower/can_throw/again.rs`, `renamed.rs`): their closures, whose numbers are others with each
+check, are taken for the ones that are gone; a body that threw nothing must have come to nothing that throws, by
+the answers there were, and one that throws must have kept a reason, or have another that was found before it
+(two that throw because of each other are none). Values and promises are asked alike. Anything else is solved,
+and compared for what the code that stays was compiled for. A debug compiler solves each time and compares.
+
 The delta optimizer refuses when a helper inlined into callers, or a numrep parameter fact (std's
 functions have none), would change. An internal error on the warm lowering builds the save cold. Every
 refusal keeps a new lowering for the next save.
