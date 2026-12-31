@@ -9,9 +9,9 @@
 //! function the code makes names (an arrow, a function expression, a method, a function declared
 //! in a block; #1872): as in Node, that function sees the module's variable, which it may assign
 //! from another task (a request handler), and what the statements assign after making it, where
-//! a local of `main` would be captured as a copy. With an object that stays, its other names and the
-//! object literals holding it stay too, where such a function names them (#7147): one object on a
-//! worker, which gets a copy of the module and one of the function. When module state can't hold one that only
+//! a local of `main` would be captured as a copy. In a file that imports `installOnWorkers`, the other
+//! names of an object that stays and the object literals holding it stay too, where such a function names
+//! them (#7147): one object on a worker, which gets a copy of the module and one of the function. When module state can't hold one that only
 //! a function the code makes keeps there (a promise, a variable a `Mutex` `with` callback uses:
 //! types the parser can't see), sema checks the program again with it in `main`, where it was
 //! before (`velt_sema` `script_locals`). Sema initializes the
@@ -247,6 +247,7 @@ impl Parser<'_> {
                 v.kind == VarKind::Const && names.iter().any(|n| decorated.contains(n));
             keep[i] |= above || by_closure || by_decorator;
         }
+        let installs = imports(items, "installOnWorkers");
         loop {
             let mut changed = false;
             for (i, item) in items.iter().enumerate() {
@@ -261,9 +262,13 @@ impl Parser<'_> {
                     .any(|j| j != i && keep[j] && names.iter().any(|n| free[j].contains(n)));
                 // A closure's other name for an object that stays, or an object holding it: a worker gets a
                 // copy of the module, and one of the closure with what it captured. As a local of `main` this
-                // would be copied with the closure, and be another object there (#7147).
-                let beside =
-                    || captured.iter().any(|n| names.contains(n)) && holds_kept(items, &keep, v);
+                // would be copied with the closure, and be another object there (#7147). Not in a file that
+                // installs nothing: code reaches a local with fewer instructions.
+                let beside = || {
+                    installs
+                        && captured.iter().any(|n| names.contains(n))
+                        && holds_kept(items, &keep, v)
+                };
                 if used || beside() {
                     keep[i] = true;
                     changed = true;
@@ -434,6 +439,13 @@ fn fresh_object(e: &Expr) -> bool {
         ExprKind::Paren(e) | ExprKind::Cast { expr: e, .. } => fresh_object(e),
         _ => false,
     }
+}
+
+/// Does an import list of `items` have `name`?
+fn imports(items: &[Item], name: &str) -> bool {
+    items.iter().any(|it| {
+        matches!(&it.kind, ItemKind::Import(imp) if imp.names.iter().any(|n| n.name.name == name))
+    })
 }
 
 /// Is an object that variable `v` is another name of, or holds as it is made, one that a variable which stays
