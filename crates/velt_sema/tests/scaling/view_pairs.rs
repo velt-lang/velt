@@ -113,3 +113,25 @@ fn casts_that_add_a_field_ask_once_what_generic_code_casts_to() {
     assert!(few > 0, "nothing asked");
     assert!(many <= few + 2, "{few} walks for 5 types, {many} for 40");
 }
+
+/// The sources, the lists and who sees a cast's object ask which types are held as `any`, a walk over the
+/// whole program: one look at the views makes it once.
+#[test]
+fn a_look_at_the_views_asks_once_what_is_held_as_any() {
+    let _guard = super::serial();
+    let before = check_work();
+    ok_src(
+        "type L = { length: number; k?: number };\n\
+         type W = { a: string; n: number };\n\
+         function view<T>(t: T): void { const x: any = { t }; const l = x as { t: T; u?: number }; l.u = 1; console.log(x.u); }\n\
+         function list(a: any): void { const l = a as L; console.log(l.length, l); }\n\
+         function add(x: unknown): void { (x as { a?: string }).a = 's'; }\n\
+         function use(x: unknown): void { const w = x as W; w.n = 2; console.log(w.a); }\n\
+         const o = { n: 1, z: 1 }; add(o); use(o); list([1]); view(1); view('s'); console.log(o.n);\n",
+    );
+    let after = check_work();
+    let looks = after.view_looks - before.view_looks;
+    let walks = after.look_held_walks - before.look_held_walks;
+    assert!(walks > 0, "nothing asked");
+    assert!(walks <= looks, "{walks} walks in {looks} looks");
+}
