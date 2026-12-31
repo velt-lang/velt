@@ -11,7 +11,8 @@
 //! value, it needs no cell (#6408): its class is counted (`Capture::counted`), which is what holds
 //! the parts of it the outer run borrowed.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -107,6 +108,8 @@ pub(super) fn captures(cx: &mut Ctx, stores: &Stores, fns: &[DefId]) -> Again {
         cx,
         stores,
         given: OnceCell::new(),
+        calls: RefCell::default(),
+        fitting: RefCell::default(),
     };
     found.retain(|(d, l, _)| {
         let again = other.entry(*d);
@@ -159,7 +162,15 @@ struct World<'a, 'm> {
     cx: &'a Ctx<'m>,
     stores: &'a Stores,
     given: OnceCell<Given>,
+    /// What each body looked at runs ([`World::calls_of`]).
+    calls: RefCell<FxHashMap<DefId, Rc<BodyCalls>>>,
+    /// The function values a call through a value of each type may run ([`run_by_call`]).
+    fitting: RefCell<FxHashMap<TyId, Option<Rc<[DefId]>>>>,
 }
+
+/// The functions a body runs that are known where they are called, each once; `None` where it runs
+/// anything else too.
+type BodyCalls = Option<Vec<DefId>>;
 
 /// For each param of a named function that gets function values: those its calls give it, `None`
 /// where one gives another than a closure or function written there.
@@ -173,6 +184,35 @@ struct Given {
 }
 
 impl World<'_, '_> {
+    /// What `f`, the body of `at`, runs. Many closures reach the same functions: each body is read once.
+    fn calls_of(&self, at: DefId, f: &FnDef) -> Rc<BodyCalls> {
+        if let Some(known) = self.calls.borrow().get(&at) {
+            return known.clone();
+        }
+        crate::check_work::add_rerun_body();
+        let named = self.cx.fn_info(at).kind != FnKind::Closure;
+        let mut calls = Calls::of(self, at, f, named);
+        visit_ref::block(&f.body.block, &mut calls);
+        let Calls {
+            other, mut callees, ..
+        } = calls;
+        callees.sort_unstable();
+        callees.dedup();
+        let calls = Rc::new((!other).then_some(callees));
+        self.calls.borrow_mut().insert(at, calls.clone());
+        calls
+    }
+
+    /// The function values that a call of `e` may run, by its type; `None` where they are not all known.
+    fn fitting(&self, e: &Expr) -> Option<Rc<[DefId]>> {
+        if let Some(known) = self.fitting.borrow().get(&e.ty) {
+            return known.clone();
+        }
+        let fit: Option<Rc<[DefId]>> = run_by_call(self.cx, self.stores, e).map(Rc::from);
+        self.fitting.borrow_mut().insert(e.ty, fit.clone());
+        fit
+    }
+
     /// The function values variable `e` of `f` (the body of `at`) may hold, where it is a param,
     /// or a capture of one, of a function that is only called by name and never assigns it.
     fn param_values(&self, at: DefId, f: &FnDef, e: &Expr) -> Option<Vec<DefId>> {
@@ -271,12 +311,12 @@ fn runs(w: &World, from: Vec<DefId>, d: DefId) -> bool {
         else {
             return true;
         };
-        let mut calls = Calls::of(w, at, f, cx.fn_info(at).kind != FnKind::Closure);
-        visit_ref::block(&f.body.block, &mut calls);
-        if calls.other || calls.callees.contains(&d) {
-            return true;
+        match &*w.calls_of(at, f) {
+            Some(callees) if callees.binary_search(&d).is_err() => {
+                work.extend(callees.iter().filter(|c| seen.insert(**c)));
+            }
+            _ => return true,
         }
-        work.extend(calls.callees.into_iter().filter(|c| seen.insert(*c)));
     }
     false
 }
@@ -405,11 +445,11 @@ impl<'a, 'm> Calls<'a, 'm> {
     /// The function value `e` is run: what the calls of a function give its param `e`, or one of
     /// those of the program that fit its type.
     fn value(&mut self, e: &Expr) {
-        match run_by_call(self.cx, self.w.stores, e) {
-            Some(fit) => {
-                let given = self.w.param_values(self.at, self.f, e);
-                self.callees.extend(given.unwrap_or(fit));
-            }
+        match self.w.fitting(e) {
+            Some(fit) => match self.w.param_values(self.at, self.f, e) {
+                Some(given) => self.callees.extend(given),
+                None => self.callees.extend(fit.iter()),
+            },
             None => self.other = true,
         }
     }
