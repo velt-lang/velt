@@ -27,7 +27,7 @@
 //! variables, each a counted `[count][value]` block traced like a weak map box. Borrowed
 //! captures belong to the frame that made the closure and are not visited.
 
-use velt_sema::hir::{DefId, PassMode, TyId, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use crate::lower::boxing::{Boxing, CycleKey};
 use crate::lower::closure::closure_name;
@@ -74,7 +74,11 @@ impl Cx<'_> {
             return vec![];
         };
         let bx = b.unwrap_or(&self.boxing);
-        bx.env_traced.of(&key).cloned().unwrap_or_default()
+        let mut closures = bx.env_traced.of(&key).cloned().unwrap_or_default();
+        // While a reload lowers its functions, these are still those of the version before (kept.rs
+        // `trace_again` takes the new ones): the edit may have taken one out.
+        closures.retain(|(d, _)| !matches!(self.hir.def(*d), velt_sema::hir::Def::Absent));
+        closures
     }
 
     /// What the environment of closure `def` at `targs` owns: each capture that is copied or
@@ -84,6 +88,15 @@ impl Cx<'_> {
     /// the frame that made the closure. A `weak` variable's capture holds a slot, no edge.
     pub(in crate::lower) fn env_owned(&mut self, def: DefId, targs: &[TyId]) -> Vec<(TyId, bool)> {
         let f = self.fn_def(def);
+        self.owned_by(f, targs)
+    }
+
+    /// [`Self::env_owned`] of the closure `f`.
+    pub(in crate::lower) fn owned_by(
+        &mut self,
+        f: &hir::FnDef,
+        targs: &[TyId],
+    ) -> Vec<(TyId, bool)> {
         let caps: Vec<(TyId, bool)> = (f.captures.iter())
             .filter(|c| matches!(c.mode, PassMode::Copy | PassMode::Owned))
             .filter(|c| !f.body.locals[c.inner.0 as usize].weak)
@@ -248,6 +261,16 @@ impl Cx<'_> {
         }
         let mut closures = self.traced_closures(None, t);
         closures.retain(|(d, targs)| self.env_refers(*d, targs));
+        if self.jit {
+            // By name, as in `table_envs`: a save checked from the one before numbers an edited closure
+            // otherwise than a build from the start does, and both are to give the same code.
+            closures.sort_by_cached_key(|(d, targs)| {
+                (
+                    self.instance_symbol(&closure_name(self.hir, *d), targs),
+                    d.0,
+                )
+            });
+        }
         let closures: std::rc::Rc<[(DefId, Vec<TyId>)]> = closures.into();
         self.refs.closures.insert(t, closures.clone());
         closures

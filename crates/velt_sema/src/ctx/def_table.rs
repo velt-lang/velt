@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use super::slots::Slots;
 use crate::any_iface_sites::{Key, Scan};
+use crate::inst_sites::{Body, Converts};
 use crate::units::codec::away::Away;
 
 mod lent;
@@ -57,6 +58,10 @@ struct Kept {
     scans: Vec<Option<Rc<Scan>>>,
     /// The scan of every body that holds nothing.
     nothing: Rc<Scan>,
+    /// What each body says of instantiations, and what that depends on beside it
+    /// ([`DefTable::kept_sites`]).
+    sites: Vec<Option<Rc<Body>>>,
+    converts: Rc<Converts>,
 }
 
 /// EXPERIMENT (#2943 M2): the encoded entries of a table read from a unit, each decoded on its
@@ -317,8 +322,12 @@ impl<T> DefTable<T> {
     /// What was kept of entry `i` is no longer so.
     #[inline]
     fn written(&mut self, i: usize) {
-        if let Some(scan) = self.kept.get_mut().scans.get_mut(i) {
+        let kept = self.kept.get_mut();
+        if let Some(scan) = kept.scans.get_mut(i) {
             *scan = None;
+        }
+        if let Some(sites) = kept.sites.get_mut(i) {
+            *sites = None;
         }
     }
 
@@ -348,6 +357,38 @@ impl<T> DefTable<T> {
             scans.resize(self.items.len(), None);
         }
         scans[i] = Some(s.clone());
+        Some(s)
+    }
+
+    /// The sites kept from now on depend on `converts`: those of others are dropped.
+    pub(crate) fn kept_sites_for(&mut self, converts: &Converts) {
+        let kept = self.kept.get_mut();
+        if *kept.converts != *converts {
+            kept.sites.clear();
+            kept.converts = Rc::new(converts.clone());
+        }
+    }
+
+    /// What `scan` reads out of entry `i` (`inst_sites`), kept as [`Self::kept`] keeps a scan. A debug
+    /// compiler reads it again each time.
+    pub(crate) fn kept_sites(
+        &self,
+        i: usize,
+        scan: impl Fn(&T) -> Option<Body>,
+    ) -> Option<Rc<Body>> {
+        if let Some(Some(s)) = self.kept.borrow().sites.get(i) {
+            debug_assert!(
+                scan(self.at(i)).is_some_and(|now| now == **s),
+                "ICE: definition {i} says other instantiations than what was kept of it"
+            );
+            return Some(s.clone());
+        }
+        let s = Rc::new(scan(self.at(i))?);
+        let sites = &mut self.kept.borrow_mut().sites;
+        if sites.len() <= i {
+            sites.resize(self.items.len(), None);
+        }
+        sites[i] = Some(s.clone());
         Some(s)
     }
 
@@ -399,7 +440,7 @@ impl<T> DefTable<T> {
         if self.frozen_below > 0 {
             violation(Location::caller());
         }
-        self.kept.get_mut().scans.clear();
+        *self.kept.get_mut() = Kept::default();
         self.decode_all();
         self.items.all_mut().iter_mut()
     }

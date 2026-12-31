@@ -401,7 +401,7 @@ pub(crate) struct Frame {
     /// What may have cleared them since.
     pub clears: super::expr::path_clears::PathClears,
     /// The reads that give the value of a `return` whose type is the inferred result
-    /// (`cast_narrowed::given_as_is`).
+    /// (`cast_narrowed::given_as_is`) and calls forwarded by arrows (`forwarded_result`).
     pub result_spans: Vec<Span>,
     /// The tokens of tested paths of a nullable type: where tests ruled out every member, the
     /// `null` or `undefined` is left (`exhausted_union_local`).

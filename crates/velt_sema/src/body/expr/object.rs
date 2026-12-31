@@ -105,6 +105,21 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         let mut out: Vec<Option<hir::Expr>> = elems.iter().map(|_| None).collect();
+        let mut exp_elem = exp_elem;
+        if let Some((_, bound)) = self.void_bound_arg.filter(|(at, _)| *at == span) {
+            // Infer each result separately before choosing a common
+            // representation. Only arrays for a void bound come here.
+            let hint = self.void_bound_result(bound, super::fn_bounds::CallbackResult::Infer);
+            for (slot, e) in out.iter_mut().zip(elems) {
+                *slot = Some(self.expr(e, hint, Want::Move));
+            }
+            let mut tys = out.iter().flatten().map(|h| h.ty);
+            if let Some(first) = tys.next() {
+                if tys.any(|ty| self.callback_results_differ(first, ty)) {
+                    exp_elem = Some(self.common_callback(bound));
+                }
+            }
+        }
         let elem = match exp_elem {
             Some(e) => e,
             None => {

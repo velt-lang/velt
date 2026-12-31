@@ -204,8 +204,10 @@ impl Candidate {
     }
 }
 
-fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
+/// One file, maybe by two paths: below a link, as macOS has its temporary directory.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().ok();
+    a == b || real(a).is_some_and(|a| Some(a) == real(b))
 }
 
 /// The std root the std entries' files are in (`velt/fs` → `<root>/fs.velt`).

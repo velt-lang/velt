@@ -118,7 +118,7 @@ impl Cx<'_> {
     /// release it had before the collector, and a cycle stays allocated.
     pub(in crate::lower) fn collects_cycles(&self) -> bool {
         let index = velt_common::std_hooks::hook_index::cycle_adopt;
-        self.hir.hooks_demanded().contains(index)
+        self.demands(index)
     }
 
     /// Is `ty` a cycle-capable class the collector tracks from its allocation (std's cycles.velt):

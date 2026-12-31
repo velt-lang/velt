@@ -730,7 +730,7 @@ impl super::Cx<'_> {
         // `TypeError: the value is not a V`, so the build refuses and is built whole-program
         // (`crate::refusing`).
         let views = !self.hir.object_views().pairs().is_empty()
-            && (self.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::view_get);
+            && self.demands(velt_common::std_hooks::hook_index::view_get);
         if f.is_none() && views {
             crate::refusing::refuse("the `Proxy` class without `[PROXY_VIEW]`");
         }

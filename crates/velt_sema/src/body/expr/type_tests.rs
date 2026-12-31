@@ -456,7 +456,10 @@ impl FnCx<'_, '_> {
         }
         if let Some(d) = self.instanceof_class_quiet(ty) {
             if let ast::TypeExprKind::Named { path, .. } = &ty.kind {
-                self.cx.rec_item(path[0].span, Some(Item::Def(d)));
+                // In x instanceof globalThis.C it is C that denotes the class.
+                if let Some(name) = path.last() {
+                    self.cx.rec_item(name.span, Some(Item::Def(d)));
+                }
             }
             return Some(d);
         }
