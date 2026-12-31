@@ -121,3 +121,43 @@ pub(crate) fn plan_sources(plan: &[u32]) -> impl Iterator<Item = DefId> + '_ {
         PlanPart::Key(_) | PlanPart::Proxy { .. } => None,
     })
 }
+
+/// Where `plan` (after [`SPREAD_PLAN`]) has types: each source's, and those of the path to it. They are
+/// numbers of the program among other numbers, so whoever gives definitions other numbers, or compares
+/// two programs, has to go by this.
+pub fn plan_types(plan: &[u32]) -> Vec<usize> {
+    let mut out = vec![];
+    let mut at = 0;
+    while let Some(&m) = plan.get(at) {
+        at += match m {
+            PLAN_SOURCE => {
+                let Some(&steps) = plan.get(at + 3) else {
+                    break;
+                };
+                let end = at + 4 + 2 * steps as usize;
+                let Some(&count) = plan.get(end) else {
+                    break;
+                };
+                out.push(at + 1);
+                let steps = (at + 4..end).step_by(2);
+                out.extend(steps.filter(|&i| plan[i] != STEP_INDEX && plan[i] != STEP_SOME));
+                end + 1 + 2 * count as usize - at
+            }
+            PLAN_PROXY => match plan.get(at + 4) {
+                Some(&count) => 5 + count as usize,
+                None => break,
+            },
+            _ => 1,
+        };
+    }
+    out
+}
+
+/// The types of an order as a type's or a literal's entry has it (`hir::Program::key_orders`,
+/// `literal_orders`): those of a spread's plan, or none.
+pub fn order_types(order: &[u32]) -> Vec<usize> {
+    match order {
+        [SPREAD_PLAN, plan @ ..] => plan_types(plan).into_iter().map(|i| i + 1).collect(),
+        _ => vec![],
+    }
+}

@@ -20,11 +20,38 @@ pub struct SpreadLit {
     /// each source among them: where one's type may keep keys it lacks (`crate::extra_keys`),
     /// the new object takes those an object of it has (#5360). In an object made of another one
     /// (`copied`), that one. Empty in any other literal.
-    pub kept: Vec<u32>,
+    pub kept: Plan,
     /// Nothing between the reads of the sources and the end of the object (its fields' values, and
     /// those set after it) runs code of the program: the kept keys may be looked for last, in one
     /// test, as no write can come before it.
     pub quiet: bool,
+}
+
+/// The parts of a spread (`key_order::plan_parts`), whose types are numbers among the others.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Plan(pub Vec<u32>);
+
+impl std::ops::Deref for Plan {
+    type Target = [u32];
+
+    fn deref(&self) -> &[u32] {
+        &self.0
+    }
+}
+
+/// With its types as such, for who compares two programs by this (`interface/std_defs.rs`).
+impl std::fmt::Debug for Plan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let types = crate::key_order::plan_types(self);
+        let mut l = f.debug_list();
+        for (i, n) in self.iter().enumerate() {
+            match types.contains(&i) {
+                true => l.entry(&DefId(*n)),
+                false => l.entry(n),
+            };
+        }
+        l.finish()
+    }
 }
 
 impl Expr {
