@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::timings::pass;
 use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
@@ -49,18 +50,30 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
 }
 
 /// Put every closure and class `clone()` that changes what it holds in `Ctx::changes_held` (module
-/// docs).
+/// docs), by the answers a kept check gave where they hold ([`super::record_again`]).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.local_async = Default::default();
     add_object_changes(cx);
+    super::record_again::run(cx);
+}
+
+/// The closures and class `clone()`s that may change what they hold: those asked about.
+pub(super) struct Holders {
+    pub closures: Vec<DefId>,
+    /// With the type of what each clones.
+    pub clones: Vec<(DefId, TyId)>,
+}
+
+/// Those of the program; `None` where nothing asks for them.
+pub(super) fn holders(cx: &mut Ctx) -> Option<Holders> {
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
     // closures are looked at; a whole-program check looks only when it shares a function.
     let base = cx.unit_base;
     let by_units = cx.units_stage != crate::units::Stage::Both;
     if !by_units && !shares_a_function(cx) {
-        return;
+        return None;
     }
     // Of the closures only lowering reads it; a plain check keeps no more than std's unit. The
     // `clone()`s below then don't see what a closure in a field changes: of theirs the check itself
@@ -80,20 +93,25 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
             _ => None,
         })
         .collect();
-    // Only closures and library clone methods ask what their bodies change. A clone
-    // defined by the program counts as a change without inspecting its body.
-    if closures.is_empty() && clones.iter().all(|&(m, _)| !in_library(cx, m)) {
-        cx.changes_held.extend(clones.into_iter().map(|(m, _)| m));
-        return;
-    }
+    Some(Holders { closures, clones })
+}
+
+/// What the walks of closures ask, with what was found of the whole program.
+pub(super) fn asking(cx: &mut Ctx, closures: &[DefId]) -> Memo {
     crate::check_work::add_capture_setup();
-    let lits = super::WholeProgram::literals(cx);
-    let keyed = super::keyed::keyed_fields(cx, &lits, &closures);
-    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
+    let lits = pass("captures: function values", || {
+        super::WholeProgram::literals(cx)
+    });
+    let keyed = pass("captures: stores by key", || {
+        super::keyed::keyed_fields(cx, &lits, closures)
+    });
+    let fed = pass("captures: fields fed", || {
+        std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()))
+    });
     let fed_sites = std::rc::Rc::new(keyed);
     // One for all of them: only whether there is a change is asked, and they call into the same
     // functions.
-    let mut memo = Memo {
+    Memo {
         fed,
         fed_sites,
         lits,
@@ -101,37 +119,35 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         deep: true,
         checked: super::settled::checks(),
         ..Memo::default()
+    }
+}
+
+/// Does closure `c` change what it captured?
+pub(super) fn closure_changes(cx: &mut Ctx, c: DefId, memo: &mut Memo) -> bool {
+    velt_common::give_up::point();
+    let Some(f) = body(cx, c, memo) else {
+        return false;
     };
-    for c in closures {
-        velt_common::give_up::point();
-        let assigned = cx.try_fn(c).is_some_and(|i| i.assigns_capture);
-        let Some(f) = body(cx, c, &memo) else {
-            continue;
-        };
-        let roots: Roots = (f.captures.iter())
-            .filter(|k| !f.body.locals[k.inner.0 as usize].name.starts_with('#'))
-            .map(|k| {
-                let ty = f.body.locals[k.inner.0 as usize].ty;
-                (k.inner, (Root { local: k.inner, ty }, true))
-            })
-            .collect();
-        let mut found = vec![];
-        if !assigned {
-            let params = FxHashMap::default();
-            changes(cx, &f, &roots, &params, 0, &mut memo, &mut found);
-        }
-        if assigned || !found.is_empty() {
-            cx.changes_held.insert(c);
-        }
+    if cx.try_fn(c).is_some_and(|i| i.assigns_capture) {
+        return true;
     }
-    for (m, this) in clones {
-        let changes = !in_library(cx, m) || {
-            callee_changes(cx, m, 0, (true, this), 1, &mut memo).is_some()
-        };
-        if changes {
-            cx.changes_held.insert(m);
-        }
-    }
+    let roots: Roots = (f.captures.iter())
+        .filter(|k| !f.body.locals[k.inner.0 as usize].name.starts_with('#'))
+        .map(|k| {
+            let ty = f.body.locals[k.inner.0 as usize].ty;
+            (k.inner, (Root { local: k.inner, ty }, true))
+        })
+        .collect();
+    let mut found = vec![];
+    let params = FxHashMap::default();
+    changes(cx, &f, &roots, &params, 0, memo, &mut found);
+    !found.is_empty()
+}
+
+/// Does the class `clone()` `m`, of a value of type `this`, change it? One defined by the program
+/// counts as a change without a look at its body.
+pub(super) fn clone_changes(cx: &mut Ctx, (m, this): (DefId, TyId), memo: &mut Memo) -> bool {
+    !in_library(cx, m) || callee_changes(cx, m, 0, (true, this), 1, memo).is_some()
 }
 
 /// Records in `Ctx::closure_changes` the closures that change what they captured, for the report

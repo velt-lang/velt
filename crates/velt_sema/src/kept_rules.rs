@@ -142,6 +142,8 @@ pub(crate) struct Rules<'m> {
     block: Option<crate::kept_block::Block<'m>>,
     checks: OnceCell<Checks>,
     locks: OnceCell<Locks>,
+    /// Of `ownership::record_changed_captures`.
+    captures: OnceCell<crate::ownership::KeptCaptures>,
     /// On the way: what is below the callbacks of locks, and what else is kept of the lock checks.
     below_locks: RefCell<FxHashSet<DefId>>,
     /// Of the checks that go down the calls (`crate::kept_calls`), and how many types the kept context has.
@@ -226,6 +228,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         block: None,
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
+                        captures: OnceCell::new(),
                         below_locks: RefCell::default(),
                         calls: OnceCell::new(),
                         types,
@@ -489,6 +492,19 @@ impl<'m> Rules<'m> {
 
     pub(crate) fn calls_kept(&self) -> Option<&crate::kept_calls::Kept> {
         self.calls.get()
+    }
+
+    pub(crate) fn keep_captures(&self, kept: crate::ownership::KeptCaptures) {
+        _ = self.captures.set(kept);
+    }
+
+    pub(crate) fn captures(&self) -> Option<&crate::ownership::KeptCaptures> {
+        self.captures.get()
+    }
+
+    /// The functions outside every other that reach one of `other`, those that are other.
+    pub(crate) fn reached(&self, cx: &Ctx, other: &[DefId]) -> Option<FxHashSet<DefId>> {
+        self.checks.get().map(|c| c.reached(cx, other))
     }
 
     /// How many types the kept context has.

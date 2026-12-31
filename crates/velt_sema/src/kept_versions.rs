@@ -62,6 +62,8 @@ pub(crate) struct Versions {
     pub calls_over_all: Option<&'static str>,
     /// The same of those that look at one body at a time (`crate::kept_block`).
     pub block_over_all: Option<&'static str>,
+    /// Why the last reload asked every closure what it changes; `None`: only those the edit reaches.
+    pub captures_over_all: Option<&'static str>,
     /// Why the graph of the libraries' functions was made again (`ownership::Libraries`).
     pub libraries_walked: Option<&'static str>,
 }
@@ -77,6 +79,7 @@ impl Default for Versions {
             over_all: None,
             calls_over_all: None,
             block_over_all: None,
+            captures_over_all: None,
             libraries_walked: None,
         }
     }
@@ -114,6 +117,12 @@ impl crate::KeptCheck {
     /// looked at the functions asked again alone.
     pub fn block_over_the_whole_program(&self) -> Option<&'static str> {
         self.versions.borrow().block_over_all
+    }
+
+    /// Why the last [`KeptCheck::reload`] asked every closure of the program whether it changes what it
+    /// captured, if it did: `None`, only those the edit reaches. For tests.
+    pub fn captures_over_the_whole_program(&self) -> Option<&'static str> {
+        self.versions.borrow().captures_over_all
     }
 
     /// Why a check after the modes went over the whole program in that reload, though the modes
