@@ -124,7 +124,7 @@ impl Cx<'_> {
                     .starts_with(velt_common::std_modules::CANONICAL_PREFIX),
                 _ => false,
             });
-        let TyKind::Array(mut e) = self.raw_kind(t).clone() else {
+        let TyKind::Array(e) = self.raw_kind(t).clone() else {
             return;
         };
         if std {
@@ -133,9 +133,14 @@ impl Cx<'_> {
         self.facts.array_view_targets.insert(t);
         // Its elements' record members convert in std (union_record_view.rs).
         self.note_inner_records(e);
-        // The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude):
-        // an object among them may be a view too (any_view.rs), as when the program converts
-        // one itself.
+        self.note_row_objects(e);
+    }
+
+    /// The view converts its elements out of `any` (`arrayViewSyncAt`, in the prelude): an object
+    /// among them, of a view of a `t`, may be a view too (any_view.rs), as when the program
+    /// converts one itself.
+    pub(super) fn note_row_objects(&mut self, t: TyId) {
+        let mut e = t;
         while let TyKind::Array(x) = self.raw_kind(e).clone() {
             e = x;
         }
@@ -169,7 +174,12 @@ impl Cx<'_> {
     }
 
     /// The array types a value of `t` holds as itself, an option's payload or a union member.
-    fn inner_arrays(&mut self, t: TyId, out: &mut Vec<TyId>, seen: &mut FxHashSet<TyId>) {
+    pub(super) fn inner_arrays(
+        &mut self,
+        t: TyId,
+        out: &mut Vec<TyId>,
+        seen: &mut FxHashSet<TyId>,
+    ) {
         if !seen.insert(t) {
             return;
         }

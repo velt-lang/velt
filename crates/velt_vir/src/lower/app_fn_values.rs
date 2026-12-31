@@ -24,8 +24,9 @@ impl FnLower<'_, '_> {
     /// every other function, so each value the program takes of one is known.
     pub(super) fn own_fn_values(&mut self) {
         let live = self.cx.std_hook_live(velt_common::std_hook!(fn_prop_owned));
-        let demanded = (self.cx.hir.hooks_demanded())
-            .contains(velt_common::std_hooks::hook_index::fn_prop_owned);
+        let demanded = self
+            .cx
+            .demands(velt_common::std_hooks::hook_index::fn_prop_owned);
         if !self.cx.boxing.any_writes.get() || !demanded || live.is_none() {
             return;
         }

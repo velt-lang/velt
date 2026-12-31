@@ -403,6 +403,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The span of the operand of the `await` being checked, and of a guarded call there whose
     /// held arguments `await_expr` puts first (`expr/async_defaults.rs`).
     pub awaited_call: Option<Span>,
+    /// The array argument for a type parameter with a void function bound.
+    pub void_bound_arg: Option<(Span, TyId)>,
     pub split_await: Option<Span>,
     /// The call about to be checked is a weak operation of the prelude's `WeakMap`, `WeakSet`
     /// or `WeakRef`: its first argument is a weak key (`dynamic.rs` `weak_key_coerce`).
