@@ -58,7 +58,7 @@ impl Ctx<'_> {
             }
             match self.ty.kind(t).clone() {
                 TyKind::Adt(_, args) if self.declared_by_std(t) => {
-                    if self.object_class(t) && self.record_type_args(t).is_none() {
+                    if self.object_class(t) {
                         out.push(t);
                     }
                     todo.extend(args);

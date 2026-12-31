@@ -220,9 +220,10 @@ impl Ctx<'_> {
     }
 
     /// Likewise, or one of std's, which is seen so for a field alone that the program adds
-    /// (`Ctx::std_refused`).
+    /// (`Ctx::std_refused`). Not a record, whose keys are seen as fields in ways of their own
+    /// (`Ctx::view_record`).
     pub(crate) fn object_class(&self, t: TyId) -> bool {
-        self.class_of(t).is_some() && !self.has_type_params(t)
+        self.class_of(t).is_some() && self.record_type_args(t).is_none() && !self.has_type_params(t)
     }
 
     /// The classes from `t` to its last base.
