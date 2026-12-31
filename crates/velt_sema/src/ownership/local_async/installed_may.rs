@@ -10,7 +10,8 @@
 //! an error ([`super::spawned`]); here it is a warning, as what is found may be made: in a branch, or of a part no
 //! handler reads. What is followed is what a handler's own changes are found by ([`super::changes`]): other names, calls
 //! that are given the object, callbacks and methods. Only what stands after the install in the function that installs
-//! counts, while what was installed is still used below, not what a timer or a function made before it does later.
+//! counts, while what was installed is still used after it, below or as a loop comes round, not what a timer or a
+//! function made before it does later.
 //! What that function writes itself (`cfg.v = 2`) is judged by the other check alone, which knows when it is seen.
 //! A program's module variables are [`super::worker_late`]'s.
 
@@ -69,7 +70,8 @@ pub(super) fn warn_changes_after_install(cx: &mut Ctx, installing: Vec<DefId>) {
                             .is_some_and(|x| x.starts_with(['.', '[']))
                         && !body.closures.iter().any(|c| within(*span, *c));
                     let used_below = held.is_none_or(|h| {
-                        (body.reads.iter()).any(|(l, s)| *l == h && s.lo >= span.hi)
+                        let mut uses = body.reads.iter().filter(|(l, _)| *l == h);
+                        uses.any(|(_, s)| s.lo >= span.hi || body.again(*s, *span, at))
                     });
                     span.file == at.file && span.lo >= at.hi && !written_here && used_below
                 };
@@ -126,14 +128,29 @@ struct Install {
     held: Option<LocalId>,
 }
 
-/// Where a body reads each variable, and its closures.
+/// Where a body reads each variable, its closures and its loops.
 #[derive(Default)]
 struct Seen {
     reads: Vec<(LocalId, Span)>,
     closures: Vec<Span>,
+    loops: Vec<Span>,
+}
+
+impl Seen {
+    /// Does a loop come by `used` again after `change`, with what was installed at `at`, before it?
+    fn again(&self, used: Span, change: Span, at: Span) -> bool {
+        let both = |l: &Span| within(used, *l) && within(change, *l) && !within(at, *l);
+        self.loops.iter().any(both)
+    }
 }
 
 impl Visit for Seen {
+    fn stmt(&mut self, s: &Stmt) {
+        if matches!(s.kind, S::While { .. } | S::ForOf { .. }) {
+            self.loops.push(s.span);
+        }
+    }
+
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             E::Local(l, _) => self.reads.push((*l, e.span)),

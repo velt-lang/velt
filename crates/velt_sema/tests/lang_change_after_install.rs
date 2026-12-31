@@ -11,6 +11,10 @@ fn warned(body: &str) -> Vec<String> {
         "import {{ installOnWorkers }} from \"velt/task\";
 type Values = {{ v: number }};
 function set(c: Values): void {{ c.v = 2; }}
+class Row {{ name = \"a\"; }}
+class Data {{ rows: Row[] = [new Row()]; }}
+function rename(r: Row): void {{ r.name = \"b\"; }}
+function copy(d: Data): Data {{ return d.clone(); }}
 function read(c: Values): number {{ return c.v; }}
 async function run(): Promise<string> {{
   const cfg = {{ v: 1 }};
@@ -42,6 +46,8 @@ fn a_change_through_something_else_is_warned_of_once() {
         "const a: any = cfg; a.v = 2;",
         "setTimeout(() => { cfg.v = 2; }, 1);",
         "if (read(cfg) > 1) set(cfg);",
+        // Used above it, in a loop that comes round.
+        "for (let i = 0; i < 2; i++) { await inst.spawnOn(0, async (h) => await h(1)); set(cfg); }",
     ] {
         let said = warned(&format!("{INSTALL} {change} {USE}"));
         assert_eq!(said.len(), 1, "{change}: {said:?}");
@@ -57,6 +63,8 @@ fn what_no_worker_can_miss_is_not() {
         format!("{INSTALL} read(cfg); {USE}"),
         // No task is started any more.
         format!("{INSTALL} const r = await inst.spawnOn(0, async (h) => await h(1)); set(cfg); return r;"),
+        // Installed anew each time round.
+        format!("for (let i = 0; i < 2; i++) {{ {INSTALL} await inst.spawnOn(0, async (h) => await h(1)); set(cfg); }} return `x`;"),
         // The handler doesn't have it.
         format!("const inst = installOnWorkers(async (n: number) => `${{n}}`); set(cfg); {USE}"),
         // What a lock shares is one for all.
@@ -64,5 +72,34 @@ fn what_no_worker_can_miss_is_not() {
     ] {
         let said = warned(&body);
         assert!(said.is_empty(), "{body}: {said:?}");
+    }
+}
+
+/// Nothing of a deep copy is of what was installed, down to its elements; another copy has the same ones.
+#[test]
+fn a_part_of_a_deep_copy_is_not_of_the_object() {
+    let on = |change: &str| {
+        warned(&format!(
+            "const d = new Data(); const inst = installOnWorkers(async (n: number) => `${{d.rows.length}}`); {change} {USE}"
+        ))
+    };
+    for change in [
+        "const c = d.clone(); rename(c.rows[0]);",
+        "for (const r of d.clone().rows) rename(r);",
+        "rename(d.rows.clone()[0]);",
+        "rename(d.rows.map((r) => r.clone())[0]);",
+        "rename(copy(d).rows[0]);",
+    ] {
+        let said = on(change);
+        assert!(said.is_empty(), "{change}: {said:?}");
+    }
+    for change in [
+        "rename(d.rows.slice()[0]);",
+        "rename(d.rows.map((r) => r)[0]);",
+        "const c = d.clone(); c.rows = d.rows; rename(c.rows[0]);",
+        "const c = d.clone(); c.rows.push(d.rows[0]); rename(c.rows[1]);",
+    ] {
+        let said = on(change);
+        assert_eq!(said.len(), 1, "{change}: {said:?}");
     }
 }

@@ -64,6 +64,7 @@ mod changes;
 mod confined;
 mod containers;
 mod converts;
+mod deep_copies;
 mod dyn_fields;
 mod dynamic_classes;
 pub(crate) use dynamic_classes::dynamic_classes;

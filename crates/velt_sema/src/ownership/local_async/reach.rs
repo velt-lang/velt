@@ -14,6 +14,7 @@ use crate::hir::{
 use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::changes::{in_library, Memo, Root, Roots};
+use super::deep_copies::deep_copy;
 use super::fed::field_of;
 use super::fn_names::callee_name;
 use super::held_types::{can_hold, held_types, shares};
@@ -59,6 +60,11 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
             readers.entry(l).or_default().push(i);
         }
     }
+    // A deep copy holds nothing of the root until something of it is stored there.
+    let copies: Vec<LocalId> = (binds.iter())
+        .filter(|(_, from, bind)| matches!(bind, Bind::Whole) && deep_copy(cx, from))
+        .flat_map(|(locals, ..)| locals.iter().copied())
+        .collect();
     let mut work: Vec<LocalId> = taint.keys().copied().collect();
     while let Some(l) = work.pop() {
         let Some(is) = readers.get(&l) else { continue };
@@ -67,7 +73,8 @@ pub(super) fn reached_locals(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut 
             // Only a container of the body's own: what is stored into a parameter's value
             // (`this.app = a` in a constructor) is the caller's to see, by the parameter's mode.
             let param = |x: &LocalId| f.params.iter().any(|p| p.local == *x);
-            if matches!(bind, Bind::Held) && (!memo.held || locals.iter().any(param)) {
+            let holds = memo.held || locals.iter().any(|x| copies.contains(x));
+            if matches!(bind, Bind::Held) && (!holds || locals.iter().any(param)) {
                 continue;
             }
             // Nothing to learn when every local is reached already.
@@ -283,7 +290,7 @@ pub(super) fn bindings(p: &Pat) -> Vec<LocalId> {
 /// The root a value computed by `e` may reach (module docs), and whether it may be the captured
 /// value itself (`true`) or is a new value that may only hold it (`false`: `new Ctx(app)`, an
 /// object literal, `list.slice()`, a call of a function returning new values). `None` for a value
-/// that holds no reference, one behind a `shared`, `Atomic`, `Mutex` or resource, and a closure
+/// that holds no reference, a deep copy ([`deep_copy`]), one behind a `shared`, `Atomic`, `Mutex` or resource, and a closure
 /// that returns nothing it captured.
 /// A part of a new value (`ctx.app`, `copy[0]`) may be the captured value; an array or an
 /// object is no function, and only holds one that was captured (`app.routes` of `new App(f)`).
@@ -310,7 +317,7 @@ pub(super) fn reaches(
 
 /// [`reaches`], a function captured like any other value.
 fn reached(cx: &mut Ctx, e: &Expr, taint: &Roots, memo: &mut Memo) -> Option<(Root, bool)> {
-    if plain(cx, e.ty) || shares(cx, e.ty, memo) {
+    if plain(cx, e.ty) || shares(cx, e.ty, memo) || deep_copy(cx, e) {
         return None;
     }
     if let Some(x) = viewed_buffer(cx, e).or_else(|| buffer_of(cx, e)) {
