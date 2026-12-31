@@ -332,8 +332,8 @@ pub(crate) enum Glue {
     /// parameter's value, which an option or union unpacks into (shape/glue.rs).
     ToAny,
     ToAnyParam,
-    /// `(src, out)`: the `any` at `src` (taken) converted to the type at `out`, or the
-    /// `TypeError` (shape/glue.rs).
+    /// `(src, out, err)`: the `any` at `src` (taken) converted to the type at `out`, or `false` and the
+    /// `TypeError` at `err` (shape/glue.rs).
     FromAny,
     /// [`Glue::FromAny`] at a conversion that may make a view (any_view.rs `any_unbox_view`).
     FromAnyView,
@@ -384,13 +384,10 @@ impl Glue {
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
             Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
-            Glue::ToAny
-            | Glue::ToAnyParam
-            | Glue::AnyErrorInto
-            | Glue::FromAny
-            | Glue::FromAnyView
-            | Glue::FromAnyKept
-            | Glue::FromAnyViewKept => (vec![Ptr, Ptr], Unit),
+            Glue::ToAny | Glue::ToAnyParam | Glue::AnyErrorInto => (vec![Ptr, Ptr], Unit),
+            Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept | Glue::FromAnyViewKept => {
+                (vec![Ptr, Ptr, Ptr], Bool)
+            }
             Glue::ObjClone
             | Glue::KeptCopy
             | Glue::DynClone
@@ -643,7 +640,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Glue::ToAny | Glue::ToAnyParam => lw.glue_to_any_body(args[0], args[1], ty, g),
             Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept | Glue::FromAnyViewKept => {
-                lw.glue_from_any_body(args[0], args[1], (ty, g))
+                lw.glue_from_any_body([args[0], args[1], args[2]], (ty, g))
             }
         }
         let sym = format!("_G{}{}_{}", g.name(), g.kind(), lw.cx.type_symbol(ty));

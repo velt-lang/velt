@@ -503,7 +503,25 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "record_view.rs",
         "record_view_intrinsic",
         ".emit_thrown(",
-        Scan("I::RecordViewGet | I::RecordViewSet"),
+        Scan("I::RecordViewGet | I::RecordViewSync | I::RecordViewSet"),
+    ),
+    (
+        "record_view.rs",
+        "view_resync",
+        ".emit_thrown(",
+        Scan("I::RecordViewGet | I::RecordViewSync | I::RecordViewSet"),
+    ),
+    (
+        "shape/glue.rs",
+        "shape_any_to",
+        ".route_error(",
+        Scan("What is done with an `any` may run any code"),
+    ),
+    (
+        "spread_source.rs",
+        "spread_copy",
+        ".route_error(",
+        Scan("fn viewed"),
     ),
     (
         "record_view_caught.rs",
