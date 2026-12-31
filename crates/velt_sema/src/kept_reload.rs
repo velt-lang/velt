@@ -12,6 +12,7 @@ use velt_syntax::bodies::Owner;
 use crate::ctx::Ctx;
 use crate::defs::{DefInfo, FnSource, ThrowSrc};
 use crate::hir::{DefId, TyId, TyKind};
+use crate::kept_imports::{with_names_of, IMPORTS};
 use crate::source_answers::OfModule;
 use crate::SourceModule;
 use velt_common::Span;
@@ -143,6 +144,8 @@ pub(crate) struct ForReload {
     /// The functions a pass over the unit's looks at, where it is asked of these alone (`crate::kept_block`):
     /// each with the closures it makes.
     pub only: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
+    /// The types of the values the edited bodies converted to `any` before (`crate::kept_views`).
+    pub converted_before: rustc_hash::FxHashSet<TyId>,
 }
 
 impl Facts {
@@ -225,11 +228,7 @@ pub(crate) fn find_fn(cx: &Ctx, name: &str) -> Result<DefId, String> {
 /// The definition with the code named `name` ([`body_name`]) in the module at `module` (its
 /// canonical path): it, its module and where the code is there; an error when there is none or
 /// more than one of that name.
-pub(crate) fn find_code(
-    cx: &Ctx,
-    module: &str,
-    name: &str,
-) -> Result<(DefId, usize, (usize, Member)), String> {
+pub(crate) fn find_code(cx: &Ctx, module: &str, name: &str) -> Result<Found, String> {
     let m = (0..cx.modules.len())
         .find(|&m| cx.modules[m].path == module)
         .ok_or_else(|| format!("no module `{module}`"))?;
@@ -275,6 +274,38 @@ pub(crate) fn find_code(
         .find(|&d| is(d))
         .map(|d| (d, m, at))
         .ok_or_else(|| format!("`{name}` has no definition"))
+}
+
+/// Edited code: its definition, its module and where it is there ([`find_code`]).
+pub(crate) type Found = (DefId, usize, (usize, Member));
+
+/// Everything `edited` (module and name) of `cx`, found in its modules before any is swapped for that of
+/// `modules`: the bodies ([`find_code`]), and the index of each module with an edit, the names of its
+/// imports among them.
+pub(crate) fn find_edited(
+    cx: &Ctx,
+    modules: &[SourceModule],
+    edited: &[(String, String)],
+) -> Result<(Vec<Found>, Vec<usize>), String> {
+    let (mut found, mut of) = (vec![], vec![]);
+    for (module, name) in edited {
+        let m = match name == IMPORTS {
+            true => (cx.modules.iter().position(|m| m.path == *module))
+                .ok_or_else(|| format!("no module `{module}`"))?,
+            false => {
+                let code = find_code(cx, module, name)?;
+                found.push(code);
+                code.1
+            }
+        };
+        (modules.get(m))
+            .filter(|n| n.path == cx.modules[m].path)
+            .ok_or("the modules moved")?;
+        of.push(m);
+    }
+    of.sort_unstable();
+    of.dedup();
+    Ok((found, of))
 }
 
 /// The code at `at` among `m`'s items ([`find_code`]).
@@ -369,7 +400,9 @@ pub(crate) fn others_stay(
                 .map(|(_, m)| *m)
                 .collect();
             if here.is_empty() {
-                return hash_of(a) == hash_of(b);
+                // (An import's names are bound again: `kept_imports`.)
+                let named = || with_names_of(b, a).is_some_and(|b| hash_of(a) == hash_of(&b));
+                return hash_of(a) == hash_of(b) || named();
             }
             // The edited code as it was, in the new item: what is left to differ is
             // where the rest of the item is.
@@ -644,9 +677,10 @@ pub(crate) fn reanalyze(
     crate::analyze_after_phase(&mut cx);
     // Such a pass went on without it: a conversion a cold check writes with a function of the module
     // is a panic here.
-    if cx.std_missed {
+    if cx.std_missed || cx.load_refused() {
         return Err("a pass after the bodies needs a std module the kept check didn't have".into());
     }
+    cx.report_missing_hooks();
     let root_mod = cx.modules[root];
     let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
     crate::lock_copies::check(&mut cx, entry);
