@@ -1,0 +1,14 @@
+// A widening that adds a parameter that may be left out can't pass it on in a rest array, so the
+// value of a cast out of an `any` is refused there, with the place of the cast.
+type Press = (e?: string) => void;
+
+function taken<T>(given: any): () => T {
+  return given.model as () => T;
+}
+
+function press(p: Press): void {
+  p("x");
+  p();
+}
+
+press(taken<void>({ model: (e?: string) => console.log(e) }));
