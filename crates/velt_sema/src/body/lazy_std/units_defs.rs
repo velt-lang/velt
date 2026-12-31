@@ -14,6 +14,11 @@ use crate::hir::DefId;
 /// reads ([`super::walks`]), for a loop over every definition that asks before it reads one:
 /// reading a definition of std's unit decodes it. A list, so the loop may write `cx`.
 pub(crate) fn walked(cx: &Ctx, n: usize) -> Vec<usize> {
+    if cx.for_reload.only.is_some() {
+        let mut only = cx.unit_defs();
+        only.retain(|&i| i < n && super::walks(cx, DefId(i as u32)));
+        return only;
+    }
     // The walk's std definitions, listed in order with its memo (`units_live_set`): this list
     // and the definitions from the unit's base on, without asking the set of each definition.
     let listed = match (&cx.lazy.units_live_memo, &cx.units_walk.defs) {

@@ -120,6 +120,8 @@ pub(crate) struct Rules<'m> {
     /// The tables as the inference found them, where the short ways are compared ([`checks`]).
     tables: Vec<(&'static str, u64)>,
     modes: Kept<'m>,
+    /// Of the passes that look at one body at a time (`crate::kept_block`).
+    block: Option<crate::kept_block::Block<'m>>,
     checks: OnceCell<Checks>,
     locks: OnceCell<Locks>,
     /// On the way: what is below the callbacks of locks, and what else is kept of the lock checks.
@@ -202,6 +204,7 @@ pub(crate) fn infer_modes(cx: &mut Ctx) {
                         before,
                         tables,
                         modes,
+                        block: None,
                         checks: OnceCell::new(),
                         locks: OnceCell::new(),
                         below_locks: RefCell::default(),
@@ -449,6 +452,14 @@ fn tables(cx: &Ctx) -> Vec<(&'static str, u64)> {
 }
 
 impl<'m> Rules<'m> {
+    pub(crate) fn keep_block(&mut self, kept: crate::kept_block::Block<'m>) {
+        self.block = Some(kept);
+    }
+
+    pub(crate) fn block(&self) -> Option<&crate::kept_block::Block<'m>> {
+        self.block.as_ref()
+    }
+
     pub(crate) fn keep_calls(&self, kept: crate::kept_calls::Kept) {
         _ = self.calls.set(kept);
     }
