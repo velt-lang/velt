@@ -144,6 +144,9 @@ pub(crate) fn keeps(packages: bool) -> bool {
 
 /// The packages of the program can't be in a unit, for what one of them or the program is.
 pub(crate) fn refuse(why: String) {
+    if super::at::only_says() {
+        return eprintln!("velt-units: WHY packages: {why}");
+    }
     *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
 }
 

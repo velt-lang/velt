@@ -98,7 +98,9 @@ impl FnTypeSeeds {
                 "takes a promise out of a type parameter",
             ),
         ];
-        all.iter().find(|(is, _)| *is).map(|(_, what)| *what)
+        all.iter()
+            .filter(|(is, _)| *is)
+            .find_map(|(_, what)| crate::units::at::said(Some(*what)))
     }
 
     /// The seeds of a check that starts over without `any_calls_throw`

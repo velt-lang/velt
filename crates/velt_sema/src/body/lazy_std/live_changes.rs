@@ -79,6 +79,8 @@ impl Assumed {
             ),
             (*record_refusals, "has records that refuse a write"),
         ];
-        all.iter().find(|(is, _)| *is).map(|(_, what)| *what)
+        all.iter()
+            .filter(|(is, _)| *is)
+            .find_map(|(_, what)| crate::units::at::said(Some(*what)))
     }
 }

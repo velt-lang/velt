@@ -22,30 +22,42 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
     let found = assumed
         .changes_bodies()
         .or_else(|| cx.fn_sites.seeds.changes_bodies())
-        .or_else(|| (!cx.union_views.assumed.is_empty()).then_some("sees unions as others"));
+        .or_else(|| {
+            super::at::said((!cx.union_views.assumed.is_empty()).then_some("sees unions as others"))
+        });
     // The calls of `gpuCode` are numbered in the whole program, and its functions checked together.
-    let found = found
-        .or_else(|| (no_program && cx.gpu.used()).then_some("has functions for the graphics card"));
+    let found = found.or_else(|| {
+        super::at::said(
+            (no_program && cx.gpu.used()).then_some("has functions for the graphics card"),
+        )
+    });
     // Their types are found when the program's bodies are checked, which starts over with them: in a
     // finished unit such a field has none.
     let found = found.or_else(|| {
         let open = no_program && crate::field_inference::any_pending(cx);
-        open.then_some("has fields without a written type")
+        super::at::said(open.then_some("has fields without a written type"))
     });
     let found = found.or_else(|| {
-        (no_program && cx.added_keys.writes()).then_some("gives an object a key its type lacks")
+        super::at::said(
+            (no_program && cx.added_keys.writes())
+                .then_some("gives an object a key its type lacks"),
+        )
     });
     // Which keys a type lacks its objects have is told by the program's own code.
     let found = found.or_else(|| {
-        (no_program && cx.kept_lists.spreads()).then_some("spreads an object into an element")
+        super::at::said(
+            (no_program && cx.kept_lists.spreads()).then_some("spreads an object into an element"),
+        )
     });
     let found = found.or_else(|| {
-        (no_program && cx.whole.hides()).then_some("copies an object whose type hides keys")
+        super::at::said(
+            (no_program && cx.whole.hides()).then_some("copies an object whose type hides keys"),
+        )
     });
     if found.is_some() || no_program {
         return found;
     }
-    if cx.loads_adt("Proxy") {
+    if cx.loads_adt("Proxy") && super::at::said(Some("makes proxies")).is_some() {
         return Some("makes proxies");
     }
     // What a subclass changes for its base's code: the method, setter or default that runs, the
@@ -56,12 +68,13 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
         .filter_map(|i| crate::collect::base_class(cx, DefId(i as u32)))
         .filter_map(|b| cx.adt(b))
         .any(|a| cx.in_first_unit(a.module) && !cx.modules[a.module].is_std);
-    if extends {
+    if extends && super::at::said(Some("extends a package's class")).is_some() {
         return Some("extends a package's class");
     }
     // What its method does is not known where a package calls it: a borrow is held over the call, a
     // lock is taken around it.
-    if implements_what_packages_call(cx) {
+    let calls = "implements an interface a package calls through";
+    if implements_what_packages_call(cx) && super::at::said(Some(calls)).is_some() {
         return Some("implements an interface a package calls through");
     }
     // An object type and what extends it share a layout, which is found as they are declared
@@ -74,7 +87,7 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
     let extends = (cx.unit_base as usize..cx.info.len())
         .filter_map(|i| cx.iface(DefId(i as u32)))
         .any(|i| (i.parents.iter()).any(|p| p.iface.0 < cx.unit_base && of_package(p.iface)));
-    extends.then_some("extends a package's object type")
+    super::at::said(extends.then_some("extends a package's object type"))
 }
 
 /// Does the program implement an interface, a package's or std's, whose methods or fields the code of

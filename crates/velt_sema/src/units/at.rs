@@ -197,7 +197,24 @@ pub(crate) fn take_part(modules: BTreeSet<String>) {
 /// check inferred them, so the program could be refused, or accepted with a `catch` that knows
 /// too little. Goes with the errors change (#7066), after which no type has inferred errors.
 pub(crate) fn check_again(why: std::fmt::Arguments) {
+    if only_says() {
+        return eprintln!("velt-units: WHY program: {why}");
+    }
     ask_again(Again::ForTheProgram, why);
+}
+
+/// For measuring only (`VELT_UNITS_WHY`): every reason against a unit with packages is said and none is gone by.
+pub(crate) fn only_says() -> bool {
+    std::env::var_os("VELT_UNITS_WHY").is_some()
+}
+
+/// `what`, unless it is only said ([`only_says`]).
+pub(crate) fn said(what: Option<&'static str>) -> Option<&'static str> {
+    if let (Some(what), true) = (what, only_says()) {
+        eprintln!("velt-units: WHY {what}");
+        return None;
+    }
+    what
 }
 
 /// [`check_again`] for the errors the check found.
@@ -225,6 +242,9 @@ fn ask_again(again: Again, why: std::fmt::Arguments) {
 /// made again with the packages out of the unit ([`check_again`]), and no unit with them is kept.
 /// Says why.
 pub(crate) fn refuse_packages(why: std::fmt::Arguments) {
+    if only_says() {
+        return eprintln!("velt-units: WHY packages: {why}");
+    }
     super::made::refuse(why.to_string());
     check_again(why);
 }
