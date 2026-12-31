@@ -1,0 +1,66 @@
+// The upper bound: the same pages written by hand into one buffer.
+import { StringBuilder, escapeHtml } from "velt/text";
+import { scoreColor } from "./data";
+import type { SmallPageData, TableRow } from "./data";
+
+export function smallPage(b: StringBuilder, d: SmallPageData): void {
+  b.append("<div id=\"app\"><header><h1>");
+  b.append(escapeHtml(d.title));
+  b.append("</h1><nav>");
+  for (const l of d.navLinks) {
+    b.append("<a href=\"");
+    b.append(escapeHtml(l.href));
+    b.append("\">");
+    b.append(escapeHtml(l.label));
+    b.append("</a>");
+  }
+  b.append("</nav></header><main>");
+  for (const c of d.cards) {
+    b.append("<section class=\"card\"><h2>");
+    b.append(escapeHtml(c.title));
+    b.append("</h2><div class=\"card-body\">");
+    for (const p of c.paragraphs) {
+      b.append("<p>");
+      b.append(escapeHtml(p));
+      b.append("</p>");
+    }
+    b.append("</div></section>");
+  }
+  b.append("</main><footer><p>");
+  b.append(escapeHtml(d.footer));
+  b.append("</p></footer></div>");
+}
+
+export function table(b: StringBuilder, rows: TableRow[]): void {
+  b.append("<table class=\"data\"><tbody>");
+  for (const row of rows) {
+    b.append(row.active ? "<tr class=\"row active\"><td>" : "<tr class=\"row\"><td>");
+    b.appendNumber(row.id);
+    b.append("</td><td>");
+    b.append(escapeHtml(row.name));
+    b.append("</td><td>");
+    b.append(escapeHtml(row.email));
+    b.append("</td><td>");
+    b.append(escapeHtml(row.role));
+    b.append("</td><td><span style=\"color:");
+    b.append(scoreColor(row.score));
+    b.append(";\">");
+    b.append(row.score.toFixed(2));
+    b.append(row.active ? "</span></td><td>yes</td></tr>" : "</span></td><td>no</td></tr>");
+  }
+  b.append("</tbody></table>");
+}
+
+export function level(b: StringBuilder, depth: number, branching: number): void {
+  b.append("<div class=\"lvl lvl-");
+  b.appendNumber(depth);
+  b.append("\">");
+  if (depth <= 1) {
+    b.append("leaf");
+  } else {
+    for (let i = 0; i < branching; i++) {
+      level(b, depth - 1, branching);
+    }
+  }
+  b.append("</div>");
+}

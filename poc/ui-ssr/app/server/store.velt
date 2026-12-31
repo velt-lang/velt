@@ -1,0 +1,87 @@
+import type { Api, Book, NewBook, Review } from "../src/api";
+
+/** The catalog: one for all requests, on whatever core they run. */
+export class Catalog {
+  private books: Book[] = [];
+
+  constructor() {
+    this.put("The Left Hand of Darkness", "Ursula K. Le Guin", 1969);
+    this.put("Kindred", "Octavia E. Butler", 1979);
+    this.put("The Dispossessed", "Ursula K. Le Guin", 1974);
+    this.put("Solaris", "Stanisław Lem", 1961);
+  }
+
+  put(title: string, author: string, year: number): Book {
+    const book: Book = { id: this.books.length + 1, title, author, year, likes: 0 };
+    this.books.push(book);
+    return { ...book };
+  }
+
+  list(): Book[] {
+    return this.books.map((b) => ({ ...b }));
+  }
+
+  get(id: number): Book | null {
+    const book = this.books.find((b) => b.id === id);
+    return book === undefined ? null : { ...book };
+  }
+
+  like(id: number): number {
+    const book = this.books.find((b) => b.id === id);
+    if (book === undefined) {
+      return 0;
+    }
+    book.likes += 1;
+    return book.likes;
+  }
+}
+
+export type Shelf = Shared<RwLock<Catalog>>;
+
+/** What the pages ask, answered from the catalog. One per request. */
+export class LocalApi implements Api {
+  private shelf: Shelf;
+
+  constructor(shelf: Shelf) {
+    this.shelf = shelf;
+  }
+
+  async books(): Promise<Book[]> {
+    return this.shelf.read((c) => c.list());
+  }
+
+  async book(id: number): Promise<Book | null> {
+    return this.shelf.read((c) => c.get(id));
+  }
+
+  /** Slow on purpose: the page doesn't wait for it. */
+  async reviews(id: number): Promise<Review[]> {
+    await sleep(300);
+    return [
+      { who: "Ada", text: `Read book ${id} twice.` },
+      { who: "Grace", text: "Better than <the film>." },
+    ];
+  }
+
+  async like(id: number): Promise<number> {
+    return this.shelf.write((c) => c.like(id));
+  }
+
+  async add(book: NewBook): Promise<Book | string[]> {
+    const errors: string[] = [];
+    if (book.title.trim() === "") {
+      errors.push("title is required");
+    }
+    if (book.author.trim() === "") {
+      errors.push("author is required");
+    }
+    const year = Number(book.year);
+    if (!Number.isInteger(year) || year < 1000 || year > 2100) {
+      errors.push("year must be a whole number from 1000 to 2100");
+    }
+    if (errors.length > 0) {
+      return errors;
+    }
+    return this.shelf.write((c) => c.put(book.title.trim(), book.author.trim(), year));
+  }
+}

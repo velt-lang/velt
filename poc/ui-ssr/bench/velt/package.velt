@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "uibench",
+  version: "0.1.0",
+  entry: "src/main.velt",
+  dependencies: { ui: { path: "../../ui" }, app: { path: "../../app" } },
+  jsx: { importSource: "ui" },
+};

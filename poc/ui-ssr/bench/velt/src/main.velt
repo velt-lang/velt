@@ -1,0 +1,97 @@
+// main <ui|hand|cx> <shape> html | time <n> | count <n> | threads <tasks> <n>
+import { Cx, renderNow } from "ui/render";
+import { StringBuilder } from "velt/text";
+import { args } from "velt/process";
+import { bookRows, smallPageData, tableRows } from "./data";
+import type { Book, SmallPageData, TableRow } from "./data";
+import * as hand from "./hand";
+import { listByHand, listPage } from "./list";
+import * as page from "./shapes";
+
+class Inputs {
+  small: SmallPageData = smallPageData();
+  rows: TableRow[] = tableRows(1000);
+  books: Book[] = bookRows(100, 0);
+}
+
+async function page1(how: string, shape: string, inp: Inputs): Promise<string> {
+  return shape == "list" && how == "ui" ? await listPage(inp.books) : render(how, shape, inp);
+}
+
+function render(how: string, shape: string, inp: Inputs): string {
+  if (shape == "list") {
+    return listByHand(inp.books);
+  }
+  if (how == "hand") {
+    const b = new StringBuilder(4096);
+    if (shape == "small-page") {
+      hand.smallPage(b, inp.small);
+    } else if (shape == "large-table-1k") {
+      hand.table(b, inp.rows);
+    } else {
+      hand.level(b, 12, 3);
+    }
+    return b.take();
+  }
+  const cx = new Cx();
+  if (shape == "small-page") {
+    return renderNow(page.small(inp.small), cx);
+  }
+  if (shape == "large-table-1k") {
+    return renderNow(how == "cx" ? page.cxTable(inp.rows) : page.table(inp.rows), cx);
+  }
+  return renderNow(page.deep(), cx);
+}
+
+// `inp` comes from main: making it reads module constants, which would put the task under the
+// process-wide lock for the rest of its life.
+async function many(how: string, shape: string, n: number, inp: Inputs): Promise<number> {
+  let bytes = 0;
+  for (let i = 0; i < n; i++) {
+    bytes += (await page1(how, shape, inp)).length;
+  }
+  return bytes;
+}
+
+async function main() {
+  const [how, shape, mode] = args();
+  const inp = new Inputs();
+  if (mode == "html") {
+    process.stdout.write(await page1(how, shape, inp));
+    return;
+  }
+  const n = parseInt(args()[3], 10);
+  if (mode == "count") {
+    let bytes = 0;
+    for (let i = 0; i < n; i++) {
+      bytes += (await page1(how, shape, inp)).length;
+    }
+    console.log(bytes);
+    return;
+  }
+  if (mode == "threads") {
+    const each = parseInt(args()[4], 10);
+    const start = performance.now();
+    const runs: Promise<number>[] = [];
+    for (let i = 0; i < n; i++) {
+      runs.push(spawn(many(how, shape, each, new Inputs())));
+    }
+    for (const r of runs) {
+      await r;
+    }
+    const s = (performance.now() - start) / 1000;
+    console.log(`${how} ${shape} ${n} threads ${Math.round((n * each) / s)} renders/s`);
+    return;
+  }
+  for (let i = 0; i < n / 2; i++) {
+    await page1(how, shape, inp);
+  }
+  const times: f64[] = [];
+  for (let i = 0; i < n; i++) {
+    const t = performance.now();
+    await page1(how, shape, inp);
+    times.push(performance.now() - t);
+  }
+  times.sort((a, b) => a - b);
+  console.log(`${how} ${shape} median ${times[Math.trunc(n / 2)].toFixed(4)} best ${times[0].toFixed(4)} ms`);
+}

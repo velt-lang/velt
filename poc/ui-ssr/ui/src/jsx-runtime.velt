@@ -1,0 +1,169 @@
+// The JSX provider (docs/internals/contracts/jsx.md) of the server: host elements become strings
+// at compile time with the dynamic parts escaped in place; components become `Call`s.
+
+import { escapeHtml } from "velt/text";
+import type { IntrinsicElements as Html0, Style } from "velt/jsx";
+import type { ButtonAttrs, FormAttrs, HtmlAttrs, InputAttrs } from "velt/jsx/attrs";
+import type { AnchorAttrs } from "velt/jsx/attrs";
+import { Computed, Signal } from "./signal";
+import { Element, Html, List, Tree } from "./element";
+
+export { Element } from "./element";
+export type ElementChildrenAttribute = { children: Child };
+
+/** What a handler gets: the few things of an event that shared code may use. */
+export interface UiEvent {
+  readonly currentTarget: { value: string; checked: boolean };
+  preventDefault(): void;
+}
+export type Handler = (e: UiEvent) => void | Promise<void>;
+
+/** Text that is folded into the markup around it; signals and functions are read once. */
+export type Text =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | Signal<string>
+  | Signal<number>
+  | Computed<string>
+  | Computed<number>
+  | (() => string);
+export type Child = Element | Element[] | Text;
+export type AttrValue =
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | Handler
+  | Style
+  | Signal<string>
+  | Signal<boolean>
+  | Computed<string>
+  | Computed<boolean>;
+
+type Live = { class?: string | Computed<string>; hidden?: boolean | Computed<boolean> };
+type On = { onClick?: Handler; onInput?: Handler; onSubmit?: Handler };
+type With<A> = Omit<A, "class" | "hidden"> & Live & On;
+
+export type IntrinsicElements = Omit<Html0, "a" | "button" | "input" | "form" | "li" | "span"> & {
+  a: With<AnchorAttrs>;
+  button: Omit<With<ButtonAttrs>, "disabled"> & { disabled?: boolean | Signal<boolean> | Computed<boolean> };
+  input: With<InputAttrs> & { model?: Signal<string> };
+  form: With<FormAttrs>;
+  li: With<HtmlAttrs>;
+  span: With<HtmlAttrs>;
+};
+
+export const jsxVoidElements = "area base br col embed hr img input link meta source track wbr";
+
+export function jsxEscapeString(s: string): string {
+  return escapeHtml(s);
+}
+
+export function jsxEscape(v: Text): string {
+  if (typeof v === "string") {
+    return escapeHtml(v);
+  }
+  if (typeof v === "number") {
+    return `${v}`;
+  }
+  if (v == null || typeof v === "boolean") {
+    return "";
+  }
+  if (typeof v === "function") {
+    return escapeHtml(v());
+  }
+  const now = v.value;
+  return typeof now === "string" ? escapeHtml(now) : `${now}`;
+}
+
+export function jsxAttr(name: string, v: AttrValue): string {
+  if (typeof v === "string") {
+    return ` ${name}="${escapeHtml(v)}"`;
+  }
+  if (typeof v === "boolean") {
+    return v ? ` ${name}` : "";
+  }
+  if (typeof v === "number") {
+    return ` ${name}="${v}"`;
+  }
+  if (v == null || typeof v === "function") {
+    return "";
+  }
+  if (!(v instanceof Signal || v instanceof Computed)) {
+    return ` style="${escapeHtml(cssOf(v))}"`;
+  }
+  const now = v.value;
+  if (typeof now === "string") {
+    return ` ${name === "model" ? "value" : name}="${escapeHtml(now)}"`;
+  }
+  return now ? ` ${name}` : "";
+}
+
+function cssOf(style: Style): string {
+  let css = "";
+  for (const [name, value] of Object.entries(style)) {
+    const property = name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+    css += `${property}:${value};`;
+  }
+  return css;
+}
+
+export function jsxTemplate(strings: string[], slots: Element[]): Element {
+  return new Tree(strings, slots);
+}
+
+export function jsxTemplateString(html: string): Element {
+  return new Html(html);
+}
+
+export function jsxList(rows: string[]): string {
+  return rows.join("");
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Element,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  return component(props);
+}
+
+export function elementOf(c: Child): Element {
+  if (c instanceof Element) {
+    return c;
+  }
+  if (Array.isArray(c)) {
+    return new List(c);
+  }
+  return new Html(jsxEscape(c));
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  if (children.length === 1) {
+    return elementOf(children[0]);
+  }
+  return new List(children.map((c) => elementOf(c)));
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  let open = `<${tag}`;
+  for (let i = 0; i < names.length; i++) {
+    open += jsxAttr(names[i], values[i]);
+  }
+  open += ">";
+  if (` ${jsxVoidElements} `.includes(` ${tag} `)) {
+    return new Html(open);
+  }
+  return new Tree([open, `</${tag}>`], [Fragment(children, null)]);
+}

@@ -1,0 +1,81 @@
+// What JSX makes on the server: markup that is finished (`Html`), or finished markup around parts
+// that write themselves into the page's output (`Tree`, `Call`, the control components). An
+// element is written once, in document order, straight into the output of its request.
+
+import type { Cx } from "./cx";
+
+export abstract class Element {
+  abstract write(cx: Cx): void;
+}
+
+/** Finished markup. */
+export class Html extends Element {
+  html: string;
+
+  constructor(html: string) {
+    super();
+    this.html = html;
+  }
+
+  write(cx: Cx): void {
+    cx.out.append(this.html);
+  }
+}
+
+/** `strings[0] slots[0] strings[1] … strings[n]`. */
+export class Tree extends Element {
+  strings: string[];
+  slots: Element[];
+
+  constructor(strings: string[], slots: Element[]) {
+    super();
+    this.strings = strings;
+    this.slots = slots;
+  }
+
+  write(cx: Cx): void {
+    const n = this.slots.length;
+    for (let i = 0; i < n; i++) {
+      cx.out.append(this.strings[i]);
+      this.slots[i].write(cx);
+    }
+    cx.out.append(this.strings[n]);
+  }
+}
+
+/** Elements in order (an array child). */
+export class List extends Element {
+  items: Element[];
+
+  constructor(items: Element[]) {
+    super();
+    this.items = items;
+  }
+
+  write(cx: Cx): void {
+    for (const item of this.items) {
+      item.write(cx);
+    }
+  }
+}
+
+/** Content that asks its request for something: runs when the page gets to it, so it sees what the components above provide. */
+export class Call extends Element {
+  run: (cx: Cx) => Element;
+
+  constructor(run: (cx: Cx) => Element) {
+    super();
+    this.run = run;
+  }
+
+  write(cx: Cx): void {
+    const scope = cx.scope;
+    this.run(cx).write(cx);
+    cx.scope = scope;
+  }
+}
+
+/** The body of a component that needs its page's `Cx`: `return component((cx) => { … })`. */
+export function component(run: (cx: Cx) => Element): Element {
+  return new Call(run);
+}

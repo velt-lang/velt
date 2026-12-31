@@ -1,0 +1,7 @@
+import type { Package } from "velt/package";
+
+// The server half of the library. The browser half is ui/browser (TypeScript), with the same
+export const pkg: Package = {
+  name: "ui",
+  version: "0.0.1",
+};

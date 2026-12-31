@@ -1,0 +1,62 @@
+// The parts of a page that change shape: lists, conditions, data on its way.
+
+import { Computed, Signal } from "./signal";
+import { Call, Element, Html, List } from "./element";
+import { elementOf } from "./jsx-runtime";
+import type { Child } from "./jsx-runtime";
+import { Hole } from "./cx";
+import type { Cx, Loaded } from "./cx";
+
+/** One element per item; the browser keeps an item's element as long as `by` gives the same key. */
+export function For<T>(props: {
+  each: Computed<T[]> | Signal<T[]> | T[];
+  by: (item: T) => number | string;
+  children: (item: T) => Element;
+}): Element {
+  const each = props.each;
+  return new List((Array.isArray(each) ? each : each.value).map(props.children));
+}
+
+/** `children()` while `when` holds, else `else()`. */
+export function Show(props: {
+  when: Computed<boolean> | Signal<boolean>;
+  children: () => Element;
+  else?: () => Element;
+}): Element {
+  if (props.when.value) {
+    return props.children();
+  }
+  return props.else != null ? props.else() : new Html("");
+}
+
+/** The content for loaded data. With `pending` the page is sent at once and the content follows; without it the page waits. */
+export function Await<T>(props: {
+  of: Loaded<T>;
+  pending?: Child;
+  children: (value: T) => Element;
+}): Element {
+  return new Call((cx) => wait(props.of, props.pending, props.children, cx));
+}
+
+function wait<T>(of: Loaded<T>, pending: Child, children: (value: T) => Element, cx: Cx): Element {
+  const id = cx.nextHole++;
+  const late = pending != null && cx.stream;
+  cx.holes.push(
+    new Hole(
+      id,
+      of.key,
+      late,
+      async () => {
+        const value = await of.promise;
+        cx.data.push(`${JSON.stringify(of.key)}:${JSON.stringify(value)}`);
+        return children(value);
+      },
+      cx.scope,
+    ),
+  );
+  if (late) {
+    return new List([new Html(`<!--${id}-->`), elementOf(pending), new Html(`<!--/${id}-->`)]);
+  }
+  cx.parts.push(cx.out.take());
+  return new Html("");
+}

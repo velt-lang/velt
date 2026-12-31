@@ -1,0 +1,107 @@
+// Everything one render needs, in one object of its request: the output, what is provided, the
+// loaded data. No module variables, so requests render on every core without a lock.
+
+import { StringBuilder } from "velt/text";
+import type { Element } from "./element";
+
+/** One provided value; `outer` are those of the components above. */
+export class Scope {
+  readonly make: any;
+  readonly value: any;
+  readonly outer: Scope | null;
+
+  constructor(make: any, value: any, outer: Scope | null) {
+    this.make = make;
+    this.value = value;
+    this.outer = outer;
+  }
+}
+
+/** Data a component asked for, on its way or there. */
+export class Loaded<T> {
+  readonly key: string;
+  readonly promise: Promise<T>;
+  /** The value as it came; `undefined` until then. */
+  value: T | undefined = undefined;
+
+  constructor(key: string, promise: Promise<T>) {
+    this.key = key;
+    this.promise = promise;
+  }
+
+  /** Asks again (the browser's; a page is rendered once on the server). */
+  reload(): void {}
+}
+
+/** A place in the page whose data is still on its way. */
+export class Hole {
+  readonly id: number;
+  /** Of its data. */
+  readonly key: string;
+  /** Shown while the data loads; null: the page waits for the data. */
+  readonly late: boolean;
+  /** Waits for the data and gives the content. */
+  readonly ready: () => Promise<Element>;
+  readonly scope: Scope | null;
+
+  constructor(id: number, key: string, late: boolean, ready: () => Promise<Element>, scope: Scope | null) {
+    this.id = id;
+    this.key = key;
+    this.late = late;
+    this.ready = ready;
+    this.scope = scope;
+  }
+}
+
+export class Cx {
+  readonly out: StringBuilder = new StringBuilder(4096);
+  scope: Scope | null = null;
+  /** The page's own defaults, made on first use. */
+  private made: Scope | null = null;
+  title = "";
+  /** Whether late data may follow the page. */
+  stream = true;
+  holes: Hole[] = [];
+  /** Finished output before each waiting hole. */
+  parts: string[] = [];
+  nextHole = 0;
+  /** `"key":json` of each value that has come and isn't sent yet. */
+  data: string[] = [];
+
+  /**
+   * The nearest value a component above provided for `make`, else the page's own, which `make`
+   * makes on first use. The function is the key: `cx.use(likes)` with `function likes(): Likes`.
+   */
+  use<T>(make: () => T): T {
+    const found = find(this.scope, make) ?? find(this.made, make);
+    if (found !== null) {
+      return found.value as T;
+    }
+    const value = make();
+    this.made = new Scope(make, value, this.made);
+    return value;
+  }
+
+  /** Gives `value` to the components below the one that calls it. */
+  provide<T>(make: () => T, value: T): void {
+    this.scope = new Scope(make, value, this.scope);
+  }
+
+  /** Starts loading; the browser gets the value with the page and doesn't ask again. */
+  load<T>(key: string, start: () => Promise<T>): Loaded<T> {
+    return new Loaded<T>(key, start());
+  }
+
+  /** Browser only. */
+  mounted(run: () => void): void {}
+  effect(run: () => void): void {}
+}
+
+function find(from: Scope | null, make: any): Scope | null {
+  for (let s = from; s !== null; s = s.outer) {
+    if (s.make === make) {
+      return s;
+    }
+  }
+  return null;
+}

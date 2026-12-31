@@ -1,0 +1,50 @@
+import { readFile } from "velt/fs";
+import { serve } from "velt/net/http/server";
+import { Cx, pageResponse, shellOf } from "ui/render";
+import { App } from "../src/App";
+import { api, type NewBook } from "../src/api";
+import { router } from "../src/router";
+import { Catalog, LocalApi } from "./store";
+
+async function main() {
+  const root = process.env.APP_DIR ?? ".";
+  const script = await readFile(`${root}/dist/browser.js`);
+  const shell = shellOf(await readFile(`${root}/index.html`));
+  const shelf = shared(new RwLock(new Catalog()));
+
+  const server = await serve({ port: parseInt(process.env.PORT ?? "3000", 10) }, async (req): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    const server = new LocalApi(shelf);
+    if (path.startsWith("/api/")) {
+      return answer(server, req, path);
+    }
+    if (path === "/browser.js") {
+      return new Response(script, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+    }
+    const cx = new Cx();
+    cx.provide(api, server);
+    cx.use(router).path.value = path;
+    return await pageResponse(<App />, cx, shell);
+  });
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}
+
+/** The same calls over HTTP, for the browser. */
+async function answer(server: LocalApi, req: Request, path: string): Promise<Response> {
+  const [, , , id, what] = path.split("/");
+  const book = Number(id ?? "0");
+  if (id == null) {
+    if (req.method === "POST") {
+      const added = await server.add((await req.json()) as NewBook);
+      return Array.isArray(added) ? Response.json(added, { status: 400 }) : Response.json(added);
+    }
+    return Response.json(await server.books());
+  }
+  if (what === "reviews") {
+    return Response.json(await server.reviews(book));
+  }
+  if (what === "like") {
+    return Response.json(await server.like(book));
+  }
+  return Response.json(await server.book(book));
+}

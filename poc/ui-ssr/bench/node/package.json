@@ -1,0 +1,11 @@
+{
+  "name": "ui-ssr-bench",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@sigx/server-renderer": "1.1.4",
+    "esbuild": "0.28.2",
+    "sigx": "1.1.4",
+    "typescript": "5.9.3"
+  }
+}
