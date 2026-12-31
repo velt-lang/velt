@@ -8,6 +8,9 @@ use std::rc::Rc;
 use rustc_hash::FxHashMap;
 use velt_common::Span;
 
+mod calls;
+mod outside;
+
 use crate::hir::{
     AdtKind, Block, Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic as I, LocalId, Pat,
     PatKind, Program, Stmt, StmtKind as S, TyId, TyKind,
@@ -17,7 +20,7 @@ use crate::visit_ref::{self, Visit};
 
 use super::facts::{bare, changes, fn_name, is_named, of_std, root_local, Facts};
 use super::value::{Deps, Env, Kind, Val};
-use super::Promises;
+use super::{Again, Promises};
 
 /// How many functions down helpers are followed.
 const MAX_DEPTH: usize = 24;
@@ -32,9 +35,8 @@ pub(super) struct Eval<'a> {
     pub whole: BTreeSet<String>,
     pub values: Vec<(Span, Deps)>,
     stack: Vec<DefId>,
-    /// The values asked for that are being walked: what decides inside one, and what it writes
-    /// where TSX is written straight to its output, is what it depends on.
-    open: Vec<Deps>,
+    /// The type of the object the maker is given, whose fields change without a write to be seen.
+    given: Option<TyId>,
 }
 
 /// One run of a function.
@@ -63,7 +65,7 @@ impl<'a> Eval<'a> {
             whole: BTreeSet::new(),
             values: vec![],
             stack: vec![],
-            open: vec![],
+            given: None,
         }
     }
 
@@ -71,87 +73,6 @@ impl<'a> Eval<'a> {
         match self.p.defs.get(d.0 as usize) {
             Some(Def::Fn(f)) => Some(f),
             _ => None,
-        }
-    }
-
-    /// Walks the function that may run again: `maker` (written in the second), or the one it
-    /// returns. Where it stands, or `None` if there is none to find.
-    pub fn repeated(&mut self, (maker, outer): (DefId, DefId), result: bool) -> Option<Span> {
-        let around = self.outside(outer, None);
-        if !result {
-            let f = self.function(maker)?;
-            self.call(maker, Some(around), vec![]);
-            return Some(f.span);
-        }
-        let m = self.function(maker)?;
-        let inside = self.outside(maker, Some(&around));
-        let returned = returned(m)?;
-        let (k, env) = match &bare(returned).kind {
-            E::Closure(k) => (*k, Some(inside)),
-            E::FnRef(d, _) => (*d, None),
-            E::Local(l, _) => match inside.borrow().get(l).map(|v| v.kind.clone()) {
-                Some(Kind::Fn(k, env)) => (k, env),
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let f = self.function(k)?;
-        self.call(k, env, vec![]);
-        Some(f.span)
-    }
-
-    /// The variables of `d` as a function written in it finds them later: a constant is what it
-    /// is for ever, and stands at a path of its own name.
-    fn outside(&self, d: DefId, around: Option<&Env>) -> Env {
-        let env: Env = Rc::new(RefCell::new(FxHashMap::default()));
-        let Some(f) = self.function(d) else {
-            return env;
-        };
-        let first = f.params.get(f.captures.len()).map(|x| x.local);
-        for (i, l) in f.body.locals.iter().enumerate() {
-            let id = LocalId(i as u32);
-            let captured = f.captures.iter().find(|c| c.inner == id);
-            let kind = match (captured, around) {
-                (Some(c), Some(a)) => a.borrow().get(&c.outer).map(|v| v.kind.clone()),
-                _ => None,
-            };
-            let kind = kind.unwrap_or_else(|| {
-                if self.facts.is_assigned(self.p, d, id) {
-                    Kind::Assigned(l.name.clone())
-                } else if around.is_some() && Some(id) == first {
-                    Kind::Given("props".to_string())
-                } else {
-                    self.kind_at(l.ty, l.name.clone())
-                }
-            });
-            env.borrow_mut().insert(id, Val::of(kind));
-        }
-        // A function kept in a constant can be followed.
-        let mut lets = Lets(vec![]);
-        visit_ref::block(&f.body.block, &mut lets);
-        for (l, k) in lets.0 {
-            let mut vars = env.borrow_mut();
-            if !matches!(vars.get(&l).map(|v| &v.kind), Some(Kind::Assigned(_))) {
-                vars.insert(l, Val::of(Kind::Fn(k, Some(env.clone()))));
-            }
-        }
-        env
-    }
-
-    /// What a `t` from outside at `path` is.
-    fn kind_at(&self, t: TyId, path: String) -> Kind {
-        match self.p.types.kind(t) {
-            TyKind::Option(x, _) => self.kind_at(*x, path),
-            TyKind::Int(_)
-            | TyKind::Float(_)
-            | TyKind::Bool
-            | TyKind::Str
-            | TyKind::Unit
-            | TyKind::Never
-            | TyKind::Literal(_)
-            | TyKind::Symbol
-            | TyKind::Simd(_) => Kind::Plain,
-            _ => Kind::At(path),
         }
     }
 
@@ -174,16 +95,23 @@ impl<'a> Eval<'a> {
         if self.stack.len() >= MAX_DEPTH || self.stack.contains(&d) {
             let mut v = self.not_known(d, args);
             // What it captured may be read there too.
-            v.deps.unknown.insert(format!("`{}` calls itself", short(&f.name)));
+            v.deps
+                .unknown
+                .insert(format!("`{}` calls itself", short(&f.name)));
             self.effect(format!("`{}` calls itself", short(&f.name)));
             return v;
         }
         if f.is_async || f.is_generator {
-            self.effect(format!("calls `{}`, which is async or a generator", short(&f.name)));
+            self.effect(format!(
+                "calls `{}`, which is async or a generator",
+                short(&f.name)
+            ));
         }
         let env: Env = Rc::new(RefCell::new(FxHashMap::default()));
         for c in &f.captures {
-            let v = around.as_ref().and_then(|a| a.borrow().get(&c.outer).cloned());
+            let v = around
+                .as_ref()
+                .and_then(|a| a.borrow().get(&c.outer).cloned());
             let lost = || Val::of(Kind::Lost("a captured variable".to_string()));
             env.borrow_mut().insert(c.inner, v.unwrap_or_else(lost));
         }
@@ -230,7 +158,6 @@ impl<'a> Eval<'a> {
 
     /// Runs `body` under a condition: what it decides also decides what follows, if `body` may leave.
     fn under(&mut self, r: &mut Run, cond: &Deps, body: &mut dyn FnMut(&mut Self, &mut Run)) {
-        self.decides(cond);
         let before = r.path.clone();
         let left = std::mem::replace(&mut r.left, false);
         r.path.add(cond);
@@ -239,10 +166,6 @@ impl<'a> Eval<'a> {
             r.path = before;
         }
         r.left |= left;
-    }
-
-    fn decides(&mut self, deps: &Deps) {
-        self.open.iter_mut().for_each(|o| o.add(deps));
     }
 
     fn stmt(&mut self, r: &mut Run, s: &Stmt) {
@@ -414,6 +337,41 @@ impl<'a> Eval<'a> {
         }
     }
 
+    fn type_of_field(&self, t: TyId, name: &str) -> Option<TyId> {
+        let TyKind::Adt(d, _) = self.p.types.kind(t) else {
+            return None;
+        };
+        let Def::Adt(a) = self.p.def(*d) else {
+            return None;
+        };
+        a.fields.iter().find(|f| f.name == name).map(|f| f.ty)
+    }
+
+    /// May a `t` be the object the maker is given? Object types are structural: one of the same
+    /// fields, or of some of them.
+    fn is_given(&self, t: TyId) -> bool {
+        let Some(given) = self.given else {
+            return false;
+        };
+        let fields = |t: TyId| match self.p.types.kind(t) {
+            TyKind::Adt(d, _) => match self.p.def(*d) {
+                Def::Adt(a) if a.kind != AdtKind::Class => Some(&a.fields),
+                _ => None,
+            },
+            _ => None,
+        };
+        match self.p.types.kind(t) {
+            TyKind::Option(x, _) => self.is_given(*x),
+            _ if t == given => true,
+            _ => match (fields(t), fields(given)) {
+                (Some(some), Some(all)) => {
+                    (some.iter()).all(|f| all.iter().any(|g| g.name == f.name))
+                }
+                _ => false,
+            },
+        }
+    }
+
     fn is_place(&self, class: &str, member: &str) -> bool {
         (self.promises.places.iter())
             .any(|p| is_named(class, &p.class) && p.members.iter().any(|m| m == member))
@@ -434,7 +392,7 @@ impl<'a> Eval<'a> {
                 deps.unknown.insert(format!("a place by way of {why}"));
                 self.lost(ty, why)
             }
-            Kind::Plain | Kind::Fn(..) => {
+            Kind::Plain | Kind::Fn(..) | Kind::Handed(_) => {
                 deps.unknown.insert("a place of something else".to_string());
                 self.lost(ty, "something else")
             }
@@ -448,7 +406,10 @@ impl<'a> Eval<'a> {
         let changes = from_outside && self.facts.may_change(self.p, t, field);
         if changes {
             let of = field.map(|f| format!("`{f}` of ")).unwrap_or_default();
-            deps.loose.insert(format!("{of}a `{}`, which some code changes", self.type_name(t)));
+            deps.loose.insert(format!(
+                "{of}a `{}`, which some code changes",
+                self.type_name(t)
+            ));
         }
         changes
     }
@@ -481,7 +442,9 @@ impl<'a> Eval<'a> {
         match &base.kind {
             Kind::Fields(vs) => match vs.get(i as usize) {
                 Some(v) => return v.clone().with(&base.deps),
-                None => deps.unknown.extend(["a field that isn't there".to_string()]),
+                None => deps
+                    .unknown
+                    .extend(["a field that isn't there".to_string()]),
             },
             Kind::Given(p) => {
                 let at = format!("{p}.{name}");
@@ -489,9 +452,24 @@ impl<'a> Eval<'a> {
                 let kind = self.kind_at(ty, at);
                 return Val { deps, kind };
             }
+            Kind::Handed(given) if *given == name => {
+                return Val {
+                    deps,
+                    kind: Kind::Given("props".to_string()),
+                };
+            }
+            Kind::Handed(_) => {
+                let kind = self.kind_at(ty, name);
+                return Val { deps, kind };
+            }
             _ => {}
         }
-        let changes = self.looked_into(base, base_ty, Some(&name), &mut deps);
+        let mut changes = self.looked_into(base, base_ty, Some(&name), &mut deps);
+        if matches!(base.kind, Kind::At(_) | Kind::Lost(_)) && self.is_given(base_ty) {
+            deps.loose
+                .insert(format!("`{name}` of what it is given, by another way"));
+            changes = true;
+        }
         let kind = match &base.kind {
             Kind::At(p) if !changes => self.kind_at(ty, format!("{p}.{name}")),
             Kind::At(p) => self.lost(ty, &format!("`{p}.{name}`, which some code changes")),
@@ -514,29 +492,37 @@ impl<'a> Eval<'a> {
         Val { deps, kind }
     }
 
+    /// The value of `e`. What a value asked for depends on is what everything in its place in the
+    /// source depends on: the check may have made statements of it, with nothing left that stands
+    /// for the whole.
     fn expr(&mut self, r: &mut Run, e: &Expr) -> Val {
-        let key = (e.span.file.0, e.span.lo, e.span.hi);
-        let asked = self.asked.contains(&key);
-        if asked {
-            self.open.push(Deps::default());
-        }
         let v = self.value(r, e);
-        if asked {
-            let inside = self.open.pop().expect("one value a push");
-            let mut deps = v.deps.clone().with(&r.path).with(&inside);
-            // A list is what it holds, by whatever way it is handed on.
-            if matches!(self.p.types.kind(e.ty), TyKind::Array(_) | TyKind::Map(..)) {
-                self.looked_into(&v, e.ty, None, &mut deps);
-            }
+        let (file, lo, hi) = (e.span.file.0, e.span.lo, e.span.hi);
+        let around: Vec<(u32, u32, u32)> = (self.asked.range((file, 0, 0)..=(file, lo, u32::MAX)))
+            .filter(|(_, _, h)| *h >= hi && hi > lo)
+            .copied()
+            .collect();
+        if around.is_empty() {
+            return v;
+        }
+        let mut deps = v.deps.clone().with(&r.path);
+        // A list is what it holds, by whatever way it is handed on.
+        if matches!(self.p.types.kind(e.ty), TyKind::Array(_) | TyKind::Map(..)) {
+            self.looked_into(&v, e.ty, None, &mut deps);
+        }
+        for (_, l, h) in around {
+            let mut deps = deps.clone();
             // An object that is handed on is looked into by whoever gets it.
-            if let Kind::Lost(why) = &v.kind {
+            if let (Kind::Lost(why), true) = (&v.kind, (l, h) == (lo, hi)) {
                 if self.holds_place(e.ty, 6) {
-                    deps.unknown.insert(format!("a place in what comes by way of {why}"));
+                    deps.unknown
+                        .insert(format!("a place in what comes by way of {why}"));
                 }
             }
-            match self.values.iter_mut().find(|(s, _)| *s == e.span) {
+            let at = Span::new(e.span.file, l, h);
+            match self.values.iter_mut().find(|(s, _)| *s == at) {
                 Some((_, d)) => d.add(&deps),
-                None => self.values.push((e.span, deps)),
+                None => self.values.push((at, deps)),
             }
         }
         v
@@ -578,7 +564,8 @@ impl<'a> Eval<'a> {
                 let v = r.env.borrow().get(l).cloned().unwrap_or_else(Val::plain);
                 if let Kind::Assigned(name) = &v.kind {
                     let mut deps = v.deps.clone();
-                    deps.loose.insert(format!("`{name}`, which is assigned somewhere"));
+                    deps.loose
+                        .insert(format!("`{name}`, which is assigned somewhere"));
                     let kind = self.lost(e.ty, &format!("`{name}`, which is assigned"));
                     return Val { deps, kind };
                 }
@@ -588,7 +575,8 @@ impl<'a> Eval<'a> {
                 Def::Global(g) if g.c_const.is_some() || self.facts.is_written(*d) => {
                     let mut deps = Deps::default();
                     let name = short(&g.name);
-                    deps.loose.insert(format!("`{name}`, a variable of a module"));
+                    deps.loose
+                        .insert(format!("`{name}`, a variable of a module"));
                     let kind = self.lost(e.ty, &format!("`{name}`, a variable"));
                     Val { deps, kind }
                 }
@@ -765,243 +753,6 @@ impl<'a> Eval<'a> {
         };
         r.env.borrow_mut().insert(l, new);
     }
-
-    fn called(&mut self, r: &mut Run, e: &Expr, callee: &Callee, args: &[Expr]) -> Val {
-        let mut vs: Vec<Val> = args.iter().map(|x| self.expr(r, x)).collect();
-        let mut deps = Deps::default();
-        vs.iter().for_each(|v| deps.add(&v.deps));
-        match callee {
-            Callee::Def(d, _) => {
-                let name = fn_name(self.p, *d);
-                if let Some(member) = self.reads_place(*d, args) {
-                    return self.place(&vs[0], &member, e.ty);
-                }
-                if self.renders(name, args) {
-                    self.decides(&deps);
-                    // What it shows is written there; the pieces it is handed are ours.
-                    for v in &vs {
-                        if let Kind::Fn(k, env) = &v.kind {
-                            if self.has_asked(*k) && self.function(*k).is_some_and(|f| !f.is_async) {
-                                self.call(*k, env.clone(), vec![]);
-                            }
-                        }
-                    }
-                    return Val {
-                        deps,
-                        kind: Kind::Plain,
-                    };
-                }
-                if of_std(name) {
-                    return self.std_call(r, e, name, args, vs, deps);
-                }
-                let Some(f) = self.function(*d) else {
-                    self.effect(format!("calls `{}`", short(name)));
-                    return self.not_known(*d, vs);
-                };
-                if f.generics > 0 {
-                    // There, the types don't say any more what may change.
-                    for (v, a) in vs.iter_mut().zip(args) {
-                        let mut more = Deps::default();
-                        self.looked_into(v, a.ty, None, &mut more);
-                        v.deps.add(&more);
-                    }
-                }
-                let v = self.call(*d, None, vs);
-                self.lent(r, args, &deps);
-                v
-            }
-            Callee::Indirect(f) => {
-                let v = self.expr(r, f);
-                deps.add(&v.deps);
-                match v.kind {
-                    Kind::Fn(k, env) => {
-                        let out = self.call(k, env, vs).with(&v.deps);
-                        self.lent(r, args, &deps);
-                        out
-                    }
-                    _ => {
-                        deps.unknown.insert("a function that isn't known".to_string());
-                        self.effect("calls a function that isn't known");
-                        Val {
-                            deps,
-                            kind: self.lost(e.ty, "a function that isn't known"),
-                        }
-                    }
-                }
-            }
-            Callee::Intrinsic(i) => self.intrinsic(r, e, *i, args, vs, deps),
-            Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
-                deps.unknown.insert("a method that isn't known".to_string());
-                self.effect("calls a method that isn't known");
-                Val {
-                    deps,
-                    kind: self.lost(e.ty, "a method that isn't known"),
-                }
-            }
-        }
-    }
-
-    /// Arguments a call may change get what the others depend on.
-    fn lent(&mut self, r: &mut Run, args: &[Expr], deps: &Deps) {
-        for a in args.iter().filter(|a| changes(a)) {
-            let v = Val::plain().with(deps).with(&r.path);
-            self.write_into(r, a, &v);
-        }
-    }
-
-    fn write_into(&mut self, r: &mut Run, a: &Expr, v: &Val) {
-        match &a.kind {
-            // `xs.push(x)`: a part of `xs`, not the variable.
-            E::Local(l, _) => {
-                let f = self.function(r.def).expect("a function that runs");
-                let old = r.env.borrow().get(l).cloned().unwrap_or_else(Val::plain);
-                let captured = f.captures.iter().any(|c| c.inner == *l);
-                let own = matches!(old.kind, Kind::Fresh | Kind::Fields(_) | Kind::Plain);
-                if !own || captured {
-                    let name = &f.body.locals[l.0 as usize].name;
-                    self.effect(format!("changes what `{name}` holds"));
-                }
-                let kind = match old.kind {
-                    Kind::Fields(_) => Kind::Fresh,
-                    k => k,
-                };
-                let deps = old.deps.with(&v.deps);
-                r.env.borrow_mut().insert(*l, Val { deps, kind });
-            }
-            _ => self.write(r, a, v),
-        }
-    }
-
-    /// The member, if `d` is the getter of a place.
-    fn reads_place(&self, d: DefId, args: &[Expr]) -> Option<String> {
-        let f = self.function(d)?;
-        let TyKind::Adt(class, _) = self.p.types.kind(f.self_ty?) else {
-            return None;
-        };
-        let Def::Adt(a) = self.p.def(*class) else {
-            return None;
-        };
-        let member = f.name.rsplit('.').next()?;
-        let member = member.strip_prefix("get ").unwrap_or(member);
-        let member = member.split('#').next()?;
-        (args.len() == 1 && self.is_place(&a.name, member)).then(|| member.to_string())
-    }
-
-    /// Is `name` a function of a TSX runtime, a component written for one, or a write to the
-    /// output such a runtime gives (`jsxBuilder(out).append("<p>")`)?
-    fn renders(&self, name: &str, args: &[Expr]) -> bool {
-        let of_runtime = |name: &str| {
-            name.contains("jsx-runtime::")
-                || name.starts_with("std/jsx")
-                || name.contains("(JSX out)")
-        };
-        let to_output = |a: &Expr| {
-            matches!(&a.kind, E::Call { callee: Callee::Def(d, _), .. } if of_runtime(fn_name(self.p, *d)))
-        };
-        of_runtime(name)
-            || (name.contains("StringBuilder.append") && args.first().is_some_and(to_output))
-    }
-
-    /// Does a value asked for stand in `d`?
-    fn has_asked(&self, d: DefId) -> bool {
-        let Some(f) = self.function(d) else {
-            return false;
-        };
-        let file = f.span.file.0;
-        (self.asked.range((file, f.span.lo, 0)..=(file, f.span.hi, u32::MAX)))
-            .any(|(_, _, hi)| *hi <= f.span.hi)
-    }
-
-    /// A function of the standard library: it reads what it is given and calls the functions it
-    /// is given, unless it is one that does something.
-    fn std_call(
-        &mut self,
-        r: &mut Run,
-        e: &Expr,
-        name: &str,
-        args: &[Expr],
-        vs: Vec<Val>,
-        mut deps: Deps,
-    ) -> Val {
-        if !reads_only(name) {
-            self.effect(format!("calls `{}`", short(name)));
-        }
-        for (v, a) in vs.iter().zip(args) {
-            self.looked_into(v, a.ty, None, &mut deps);
-        }
-        let on = vs.first().cloned().unwrap_or_else(Val::plain);
-        let on_ty = args.first().map(|a| a.ty);
-        for v in &vs {
-            if let Kind::Fn(k, env) = &v.kind {
-                let given = self.function(*k).map(|f| {
-                    let own = f.params.iter().skip(f.captures.len());
-                    own.map(|x| x.ty).collect::<Vec<_>>()
-                });
-                let given = given.unwrap_or_default().into_iter().map(|t| {
-                    let mut x = match on_ty {
-                        Some(l) => self.element(&on, t, l),
-                        None => Val::of(self.lost(t, "the standard library")),
-                    };
-                    x.deps.add(&deps);
-                    x
-                });
-                let given = given.collect();
-                // It runs or doesn't by what it is run over.
-                let out = self.nested(r, *k, env.clone(), given);
-                deps.add(&out.deps);
-            }
-        }
-        self.lent(r, args, &deps);
-        let kind = match (&on.kind, on_ty) {
-            // `shown.filter(…)`, `list.slice(…)`: elements of the same.
-            (Kind::At(p), Some(l)) if e.ty == l => Kind::At(p.clone()),
-            _ => self.lost(e.ty, &format!("`{}`", short(name))),
-        };
-        Val { deps, kind }
-    }
-
-    /// Calls `k` where the code being walked may not run at all.
-    fn nested(&mut self, r: &Run, k: DefId, env: Option<Env>, args: Vec<Val>) -> Val {
-        let from = self.values.len();
-        let args: Vec<Val> = args.into_iter().map(|a| a.with(&r.path)).collect();
-        let mut around = Deps::default();
-        args.iter().for_each(|a| around.add(&a.deps));
-        let out = self.call(k, env, args);
-        for (_, d) in &mut self.values[from..] {
-            d.add(&around);
-        }
-        out
-    }
-
-    fn intrinsic(
-        &mut self,
-        r: &mut Run,
-        e: &Expr,
-        i: I,
-        args: &[Expr],
-        vs: Vec<Val>,
-        mut deps: Deps,
-    ) -> Val {
-        match i {
-            I::PerfNow | I::DateNow => {
-                deps.loose.insert("the clock".to_string());
-            }
-            _ if !quiet(i) => self.effect(format!("does `{i:?}`")),
-            _ => {}
-        }
-        // Another reference to the same object looks at nothing in it.
-        if i != I::Share {
-            for (v, a) in vs.iter().zip(args) {
-                self.looked_into(v, a.ty, None, &mut deps);
-            }
-        }
-        self.lent(r, args, &deps);
-        let kind = match (&i, vs.first()) {
-            (I::Share | I::Clone, Some(v)) => v.kind.clone(),
-            _ => self.lost(e.ty, &format!("`{i:?}`")),
-        };
-        Val { deps, kind }
-    }
 }
 
 impl Val {
@@ -1019,63 +770,4 @@ impl Val {
 /// The last part of a qualified name.
 fn short(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
-}
-
-/// The one value a function returns, if it is one.
-fn returned(f: &FnDef) -> Option<&Expr> {
-    if let Some(e) = &f.body.block.value {
-        return Some(e);
-    }
-    match &f.body.block.stmts.last()?.kind {
-        S::Return(Some(e)) => Some(e),
-        S::Expr(e) => Some(e),
-        _ => None,
-    }
-}
-
-struct Lets(Vec<(LocalId, DefId)>);
-
-impl Visit for Lets {
-    fn stmt(&mut self, s: &Stmt) {
-        if let S::Let {
-            local,
-            init: Some(e),
-        } = &s.kind
-        {
-            if let E::Closure(k) = bare(e).kind {
-                self.0.push((*local, k));
-            }
-        }
-    }
-}
-
-/// Modules of the standard library whose functions only work out something from what they are
-/// given. Any other's do something, as far as this knows.
-fn reads_only(name: &str) -> bool {
-    const PURE: [&str; 12] = [
-        "std/lang/string",
-        "std/lang/array",
-        "std/lang/number",
-        "std/lang/map",
-        "std/lang/set",
-        "std/lang/hooks/str",
-        "std/lang/equal",
-        "std/prelude/string",
-        "std/prelude/array",
-        "std/prelude/number",
-        "std/prelude/object",
-        "std/encoding/json",
-    ];
-    PURE.iter().any(|m| name.starts_with(m))
-}
-
-/// Intrinsics that only work out something from what they are given.
-fn quiet(i: I) -> bool {
-    let name = format!("{i:?}");
-    const LOUD: [&str; 20] = [
-        "Print", "Exit", "Uncaught", "Spawn", "Sleep", "Yield", "Shared", "Mutex", "RwLock",
-        "Lock", "Atomic", "Promise", "Module", "KeyWrite", "Freeze", "Drop", "Signal", "Thread",
-        "Extern", "Random",
-    ];
-    !LOUD.iter().any(|l| name.starts_with(l))
 }

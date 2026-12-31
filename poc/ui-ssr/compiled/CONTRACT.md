@@ -27,7 +27,7 @@ export function signal<T>(value: T): Signal<T>;
 /** 3 @later run: may run later than the call, if nobody can tell. */
 ```
 
-**A place is known by the function that made it, not by its type:** Solid's `count` is just `() => number`. Forms of 2: a field (`value`), all fields at any depth (`signal({ count: 0 })`), a pair of functions (`[count, setCount]`).
+**A place is known by the path to it** (section 8), and by its type or, where the type says nothing, by the function that made it: Solid's `count` is just `() => number`. Forms of 2: a field (`value`), all fields at any depth (`signal({ count: 0 })`), a pair of functions (`[count, setCount]`).
 
 **From which part comes the gain?** (list of 1,000, *by hand*, against our library's blocks) Direct updates and memory (943 → 184 to 329 KB): readings, so promises 1 and 2. Taking a page over (5.9 → 1.8 ms; 0.1 with *later*): 2 and 3. Keyed lists: 1; "this row is the same" is *still*. Texts and server markup: shapes, no promise. **A library's own source generator can't do these:** it sees types, not the bodies of functions. It fits calls to the server, routes and data formats.
 
@@ -112,8 +112,20 @@ A development build checks them, always, with the same output: after each round 
 
 Syntax TypeScript doesn't have (runes, `use:x={…}` worked out when compiling); handlers loaded one by one with what they captured (Qwik); styles taken out into files; React's rules, whose libraries stay with `jsx()` calls.
 
-## 8. The first piece, and its test
+## 8. The first piece: the analysis, as a study
 
-**The analysis alone, with no output:** for each function under promise 1 its readings; for each, the places it reads, or why that isn't known. All five need it.
+`crates/velt_sema/src/repeats` says, for each function under promise 1, which places each value in its TSX reads, or why that isn't known. Nothing in a build calls it, and without a promise it looks at nothing. Its test: `crates/velt_sema/tests/repeats`.
 
-The test comes first. A test library notes every read. Programs by hand and at random (helpers, early returns, conditions, places in lists, plain variables, fields written through another name): change something, then read everything again. **A reading whose value differs must have been named for that change, and each place really read must be on its list.** "Not known" is right but counted: a written number of the readings in `../b/app` and the examples must be known. Broken on purpose, each must turn it red: helpers not followed; the condition around a reading forgotten; `clicks` taken for a constant; a field written through an alias.
+| | functions | must run again as a whole | values | known |
+|---|---:|---:|---:|---:|
+| the book shop (`../b/app`) | 8 | 0 | 37 | 35 (95 %) |
+| the measured pages and the contract's program | 7 | 0 | 35 | 34 |
+
+Both sets are small and written by us. The three others read a `string[]`, which some code changes in place: arrays are told apart by type only.
+
+- **A place is known by its path**, not by the function that made it, as section 1 first said: `here.place.value` comes out of a store. What counts is that the way to it stays the same: a constant, then fields nobody writes. The type says which member is a place. Solid's pairs of functions would still need the maker; not tried.
+- **At random**: programs run in Node with every read noted. 12,000 functions, 79,000 values, 116,000 changes: nothing wrong was said of any. The generator then lacked a second way of writing TSX, and a fault was hiding there (`{open.value ? "Close" : "Open"}` came out as reading nothing); found by the second set, mended, and the random programs now run through both ways (600 functions).
+- **Broken on purpose** (helpers not followed, conditions forgotten, an early return forgotten, a plain variable taken for a constant, a field's writes forgotten, a list's changes forgotten): each turns the random test red.
+- By hand: 14 ways to write into an object, 8 to change a list, 10 ways to a place, 6 other names for the props.
+
+**Open:** intrinsics count as harmless unless listed (it should be the other way round); promises are given as names, no spelling is read; virtual and interface calls are never followed; arrays by where they come from; cost of the pass; nothing uses the result.

@@ -57,7 +57,10 @@ struct Gen {
 
 impl Gen {
     fn rnd(&mut self, n: usize) -> usize {
-        self.seed = self.seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.seed = self
+            .seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
         ((self.seed >> 33) as usize) % n
     }
 
@@ -89,10 +92,19 @@ impl Gen {
             1 => format!("({} ? {} : {})", self.cond(d), self.num(d), self.num(d)),
             2 => format!("{}.length", self.list(d)),
             3 => format!("{}.reduce((a, b) => a + b, 0)", self.list(d)),
-            4 => format!("{}.filter((x) => x % 2 === {}).length", self.list(d), self.rnd(2)),
+            4 => format!(
+                "{}.filter((x) => x % 2 === {}).length",
+                self.list(d),
+                self.rnd(2)
+            ),
             5 if self.signals.len() > 1 => {
                 let all = self.signals.clone();
-                format!("pick({}, {}, {}).value", self.one(&all), self.one(&all), self.cond(d))
+                format!(
+                    "pick({}, {}, {}).value",
+                    self.one(&all),
+                    self.one(&all),
+                    self.cond(d)
+                )
             }
             6 if !self.signals.is_empty() => {
                 let all = self.signals.clone();
@@ -116,7 +128,11 @@ impl Gen {
         match self.rnd(5) {
             0 => format!("`${{{}}}-${{{}}}`", self.num(depth), self.one(&texts)),
             1 if depth > 0 => {
-                format!("({} ? {} : \"no\")", self.cond(depth - 1), self.text(depth - 1))
+                format!(
+                    "({} ? {} : \"no\")",
+                    self.cond(depth - 1),
+                    self.text(depth - 1)
+                )
             }
             2 => format!("{}.join(\",\")", self.list(depth)),
             3 => format!("{}.toUpperCase()", self.one(&texts)),
@@ -198,10 +214,14 @@ impl Gen {
             }
             6 => {
                 let (r, f) = (self.name("r"), self.name("f"));
-                let _ = writeln!(self.decls, "  const {r} = {{ {f}: 1, in{f}: {{ sig{f}: signal(2) }} }};");
+                let _ = writeln!(
+                    self.decls,
+                    "  const {r} = {{ {f}: 1, in{f}: {{ sig{f}: signal(2) }} }};"
+                );
                 let place = format!("{r}.in{f}.sig{f}.value");
                 self.act(&place, format!("{place} += 1;"));
-                self.names.push((place.clone(), format!("{r}.in{f}.sig{f}")));
+                self.names
+                    .push((place.clone(), format!("{r}.in{f}.sig{f}")));
                 if self.rnd(2) == 0 {
                     // By another name.
                     let other = self.name("o");
@@ -227,10 +247,17 @@ impl Gen {
                     self.module,
                     "class {class} {{\n  readonly done = signal(0);\n  title: string;\n  constructor(title: string) {{\n    this.title = title;\n  }}\n}}"
                 );
-                let _ = writeln!(self.decls, "  const {xs} = [new {class}(\"a\"), new {class}(\"b\")];");
-                self.act(&format!("{xs}[].done.value"), format!("{xs}[1].done.value += 1;"));
+                let _ = writeln!(
+                    self.decls,
+                    "  const {xs} = [new {class}(\"a\"), new {class}(\"b\")];"
+                );
+                self.act(
+                    &format!("{xs}[].done.value"),
+                    format!("{xs}[1].done.value += 1;"),
+                );
                 for i in 0..2 {
-                    self.names.push((format!("{xs}[].done.value"), format!("{xs}[{i}].done")));
+                    self.names
+                        .push((format!("{xs}[].done.value"), format!("{xs}[{i}].done")));
                 }
                 match self.rnd(5) {
                     0 => self.act("", format!("{xs}[0].title += \"!\";")),
@@ -239,7 +266,8 @@ impl Gen {
                 }
                 let _ = writeln!(self.decls, "  // {xs}");
                 self.nums.push(format!("{xs}.length"));
-                self.objects.push((xs, vec!["done.value".into()], vec!["title".into()]));
+                self.objects
+                    .push((xs, vec!["done.value".into()], vec!["title".into()]));
             }
         }
     }
@@ -346,7 +374,11 @@ impl Gen {
                     Self::value(format!("o.{}", nums[0]))
                 )
             }
-            3 => format!("<i class={{{}}}>{{{}}}</i>", Self::value(self.text(1)), Self::value(self.num(2))),
+            3 => format!(
+                "<i class={{{}}}>{{{}}}</i>",
+                Self::value(self.text(1)),
+                Self::value(self.num(2))
+            ),
             _ => format!("{{{}}} ", Self::value(self.num(2))),
         }
     }
@@ -371,8 +403,9 @@ impl Gen {
         let acts: Vec<String> = (self.acts.iter())
             .map(|(p, code)| format!("[\"{p}\", () => {{ {code} }}]"))
             .collect();
-        let names: Vec<String> =
-            (self.names.iter()).map(|(p, s)| format!("[\"{p}\", {s}]")).collect();
+        let names: Vec<String> = (self.names.iter())
+            .map(|(p, s)| format!("[\"{p}\", {s}]"))
+            .collect();
         format!(
             "const C{c} = component<Props>((props) => {{\n{decls}  acts([{}]);\n#names([{}]);\n  return () => {{\n{stmts}    return <p class={{{class}}}>{children}</p>;\n  }};\n}});\n",
             acts.join(", "),
@@ -411,6 +444,8 @@ fn both(text: &str) -> (String, Vec<(u32, u32)>, String) {
     (check, at, run)
 }
 
+const WITH_LIB: &str = "// @jsxImportSource velt/jsx\nimport { acts, component, Signal, signal } from \"./lib\";                                  \n";
+const WITH_UI: &str = "// @jsxImportSource ./ui    \nimport { component, Signal, signal } from \"./ui/lib\"; import { acts } from \"./acts\";      \n";
 const PER_PROGRAM: usize = 10;
 
 fn program(seed: u64) -> (String, Vec<(u32, u32)>, String) {
@@ -432,10 +467,9 @@ fn program(seed: u64) -> (String, Vec<(u32, u32)>, String) {
         g.rnd(2);
     }
     let all: String = (0..PER_PROGRAM).map(|c| g.component(c)).collect();
-    let head = "// @jsxImportSource velt/jsx\nimport { acts, component, Signal, signal } from \"./lib\";\n\
-        type Props = { title: string; n: number; list: number[]; mark: Signal<number> };\n\
-        function dbl(s: Signal<number>): number {\n  return s.value * 2;\n}\n\
-        function pick(a: Signal<number>, b: Signal<number>, first: boolean): Signal<number> {\n  return first ? a : b;\n}\n";
+    let head = format!("{WITH_LIB}type Props = {{ title: string; n: number; list: number[]; mark: Signal<number> }};\n\
+        function dbl(s: Signal<number>): number {{\n  return s.value * 2;\n}}\n\
+        function pick(a: Signal<number>, b: Signal<number>, first: boolean): Signal<number> {{\n  return first ? a : b;\n}}\n");
     let names: Vec<String> = (0..PER_PROGRAM).map(|c| format!("C{c}")).collect();
     let (mut check, at, mut run) = both(&format!("{head}{}{all}", g.module));
     check += "function main() {}\n";
@@ -460,7 +494,11 @@ fn seen(out: &str) -> Seen {
                 let id = parts.next().expect("a number").parse().expect("a number");
                 let value = parts.next().unwrap_or("").to_string();
                 let read = parts.next().unwrap_or("");
-                let read = read.split(' ').filter(|r| !r.is_empty()).map(String::from).collect();
+                let read = read
+                    .split(' ')
+                    .filter(|r| !r.is_empty())
+                    .map(String::from)
+                    .collect();
                 let step = all.last_mut().and_then(|c| c.last_mut()).expect("a step");
                 step.1.push((id, value, read));
             }
@@ -491,7 +529,11 @@ fn faults(all: &[Repeated], at: &[(u32, u32)], seen: &Seen, count: &mut Count) -
         let deps = |id: usize| -> &Deps {
             // Without the parentheses around it, so the longest that stands there.
             let there = |s: &Span| at[id].0 <= s.lo && s.hi <= at[id].1;
-            let of = r.values.iter().filter(|(s, _)| there(s)).max_by_key(|(s, _)| s.hi - s.lo);
+            let of = r
+                .values
+                .iter()
+                .filter(|(s, _)| there(s))
+                .max_by_key(|(s, _)| s.hi - s.lo);
             &of.unwrap_or_else(|| panic!("value {id} of C{c}")).1
         };
         for (_, d) in &r.values {
@@ -519,7 +561,10 @@ fn faults(all: &[Repeated], at: &[(u32, u32)], seen: &Seen, count: &mut Count) -
                 if before != Some(value) {
                     count.changes += 1;
                     if d.loose.is_empty() && !d.places.contains(act) {
-                        out.push(format!("C{c} value {id} changed by `{act}`, not in {}", say(d)));
+                        out.push(format!(
+                            "C{c} value {id} changed by `{act}`, not in {}",
+                            say(d)
+                        ));
                     }
                 }
             }
@@ -527,7 +572,10 @@ fn faults(all: &[Repeated], at: &[(u32, u32)], seen: &Seen, count: &mut Count) -
                 let d = deps(*id);
                 let gone = !after.iter().any(|(i, ..)| i == id);
                 if gone && d.unknown.is_empty() && d.loose.is_empty() && !d.places.contains(act) {
-                    out.push(format!("C{c} value {id} gone by `{act}`, not in {}", say(d)));
+                    out.push(format!(
+                        "C{c} value {id} gone by `{act}`, not in {}",
+                        say(d)
+                    ));
                 }
             }
         }
@@ -548,27 +596,61 @@ fn programs_at_random() {
     std::fs::write(dir.join("lib.velt"), LIB).unwrap();
     let runner = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/repeats/run.mjs");
     let (mut count, mut bad) = (Count::default(), 0);
-    let promises = promises(&[("component", 0, true)], &[("Signal", &["value"])]);
+    let of_lib = promises(&[("component", 0, true)], &[("Signal", &["value"])]);
+    // The same programs with the study's library, whose TSX is written straight to its output.
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    for f in std::fs::read_dir(repo_root().join("poc/ui-ssr/b/ui/src"))
+        .unwrap()
+        .flatten()
+    {
+        std::fs::copy(f.path(), dir.join("ui").join(f.file_name())).unwrap();
+    }
+    std::fs::write(
+        dir.join("acts.velt"),
+        "// (Loads RegExp, for the literals.)\nexport function acts(all: [string, () => void][]): void {}\n",
+    )
+    .unwrap();
     for seed in from..from + programs {
         let (check, at, run) = program(seed);
         let file = dir.join(format!("p{seed}.tsx"));
         std::fs::write(&file, &run).unwrap();
-        let ran = Command::new("node").arg(&runner).arg(&node).arg(&file).output().expect("node");
+        let ran = Command::new("node")
+            .arg(&runner)
+            .arg(&node)
+            .arg(&file)
+            .output()
+            .expect("node");
         let err = String::from_utf8_lossy(&ran.stderr);
         assert!(ran.status.success(), "seed {seed}: {err}\n{run}");
+        let ran = seen(&String::from_utf8_lossy(&ran.stdout));
         let l = load_src_at(&dir.join("main.velt"), &check);
-        let all = repeated(&l, &promises);
-        let found = faults(&all, &at, &seen(&String::from_utf8_lossy(&ran.stdout)), &mut count);
+        let mut found = faults(&repeated(&l, &of_lib), &at, &ran, &mut count);
+        let (own, theirs) = (WITH_LIB, WITH_UI);
+        let written = check.replacen(own, theirs, 1);
+        assert_eq!(
+            written.len(),
+            check.len(),
+            "every value stands where it stood"
+        );
+        let l = load_src_at(&dir.join("main.velt"), &written);
+        found.extend(faults(&repeated(&l, &of_the_app()), &at, &ran, &mut count));
         if !found.is_empty() {
             bad += 1;
             if bad <= 3 {
                 let (lo, hi): (Vec<u32>, Vec<u32>) = at.iter().copied().unzip();
                 let id: usize = found[0].split(' ').nth(2).unwrap().parse().unwrap();
-                eprintln!("seed {seed}: {}\n  value: {}", found[0], &check[lo[id] as usize..hi[id] as usize]);
+                eprintln!(
+                    "seed {seed}: {}\n  value: {}",
+                    found[0],
+                    &check[lo[id] as usize..hi[id] as usize]
+                );
                 // The component it stands in.
                 let c = format!("const {} = ", found[0].split(' ').next().unwrap());
                 let from = check.find(&c).unwrap();
-                eprintln!("{}", &check[from..from + check[from..].find("\n});").unwrap()]);
+                eprintln!(
+                    "{}",
+                    &check[from..from + check[from..].find("\n});").unwrap()]
+                );
             }
         }
     }

@@ -43,6 +43,9 @@ pub struct Again {
     pub function: String,
     pub param: usize,
     pub result: bool,
+    /// Where the maker finds the object whose fields are places (what a component is given): its
+    /// first argument, or this field of it (`({ props }) => …`).
+    pub given: Option<String>,
 }
 
 /// Members of class `class` that are places.
@@ -92,9 +95,9 @@ pub fn analyse(p: &Program, promises: &Promises, asked: &[Span]) -> Vec<Repeated
     }
     let asked: BTreeSet<(u32, u32, u32)> = asked.iter().map(key).collect();
     let mut out: FxHashMap<(u32, u32, u32), Repeated> = FxHashMap::default();
-    for (maker, result) in found {
+    for (maker, again) in found {
         let mut e = Eval::new(p, promises, &facts, &asked);
-        let Some(span) = e.repeated(maker, result) else {
+        let Some(span) = e.repeated(maker, again) else {
             continue;
         };
         let made = out.entry(key(&span)).or_insert_with(|| Repeated {
@@ -135,16 +138,16 @@ fn key(s: &Span) -> (u32, u32, u32) {
     (s.file.0, s.lo, s.hi)
 }
 
-struct Calls<'a> {
+struct Calls<'a, 'b> {
     p: &'a Program,
     promises: &'a Promises,
     /// The function whose body is walked.
     within: DefId,
-    /// The functions given: the one written, the function it is written in, and `Again::result`.
-    found: &'a mut Vec<((DefId, DefId), bool)>,
+    /// The functions given: the one written, the function it is written in, and the promise.
+    found: &'b mut Vec<((DefId, DefId), &'a Again)>,
 }
 
-impl Visit for Calls<'_> {
+impl Visit for Calls<'_, '_> {
     fn expr(&mut self, e: &Expr) {
         let E::Call {
             callee: Callee::Def(d, _),
@@ -157,7 +160,7 @@ impl Visit for Calls<'_> {
         for a in &self.promises.again {
             if facts::is_named(name, &a.function) {
                 if let Some(E::Closure(k)) = args.get(a.param).map(|x| &facts::bare(x).kind) {
-                    self.found.push(((*k, self.within), a.result));
+                    self.found.push(((*k, self.within), a));
                 }
             }
         }

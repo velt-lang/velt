@@ -42,6 +42,8 @@ pub(super) enum Kind {
     At(String),
     /// The object the maker was given: each field is a place.
     Given(String),
+    /// The argument of the maker, with that object in this field.
+    Handed(String),
     /// Made in this run, by this run alone.
     Fresh,
     /// The same, with each field known.
@@ -84,6 +86,7 @@ impl Val {
             (Kind::Plain, Kind::Plain) => Kind::Plain,
             (Kind::At(a), Kind::At(b)) if a == b => Kind::At(a),
             (Kind::Given(a), Kind::Given(b)) if a == b => Kind::Given(a),
+            (Kind::Handed(a), Kind::Handed(b)) if a == b => Kind::Handed(a),
             (Kind::Fresh, Kind::Fresh | Kind::Plain) | (Kind::Plain, Kind::Fresh) => Kind::Fresh,
             (Kind::Fields(a), Kind::Fields(b)) if a.len() == b.len() => {
                 Kind::Fields(a.into_iter().zip(b).map(|(a, b)| a.or(b)).collect())

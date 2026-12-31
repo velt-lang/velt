@@ -116,7 +116,9 @@ impl Facts {
                     let mut v = Writes {
                         p,
                         making: making(f),
-                        this: maker.then(|| f.params.get(f.captures.len()).map(|x| x.local)).flatten(),
+                        this: maker
+                            .then(|| f.params.get(f.captures.len()).map(|x| x.local))
+                            .flatten(),
                         assigned: vec![],
                         changed: vec![],
                         fields: vec![],
@@ -158,7 +160,10 @@ impl Facts {
                     AdtKind::Class => names.extend(fields.iter().cloned()),
                     _ => {
                         let shape = a.fields.iter().map(|f| f.name.as_str()).collect();
-                        by_shape.entry(shape).or_default().extend(fields.iter().cloned());
+                        by_shape
+                            .entry(shape)
+                            .or_default()
+                            .extend(fields.iter().cloned());
                     }
                 }
             }
@@ -174,7 +179,12 @@ impl Facts {
                 }
                 _ => {
                     let shape: Vec<&str> = a.fields.iter().map(|f| f.name.as_str()).collect();
-                    by_shape.get(&shape).into_iter().flatten().cloned().collect()
+                    by_shape
+                        .get(&shape)
+                        .into_iter()
+                        .flatten()
+                        .cloned()
+                        .collect()
                 }
             };
             if !own.is_empty() {
@@ -269,7 +279,10 @@ impl Writes<'_> {
             self.made.insert(*d);
             return;
         }
-        let name = a.fields.get(index as usize).map_or(ANY, |f| f.name.as_str());
+        let name = a
+            .fields
+            .get(index as usize)
+            .map_or(ANY, |f| f.name.as_str());
         self.fields.push((*d, name.to_string()));
     }
 
@@ -381,16 +394,24 @@ fn making(f: &FnDef) -> FxHashSet<LocalId> {
     let within = |a: &Span, b: &Span| b.lo <= a.lo && a.hi <= b.hi;
     let mut out = FxHashSet::default();
     for (l, made) in &u.new {
-        let writes: Vec<&Span> = u.writes.iter().filter(|(x, _)| x == l).map(|(_, s)| s).collect();
-        let mut others = u.others.iter().filter(|(x, s)| {
-            x == l && !u.written_at.contains(&(*x, s.lo, s.hi))
-        });
+        let writes: Vec<&Span> = u
+            .writes
+            .iter()
+            .filter(|(x, _)| x == l)
+            .map(|(_, s)| s)
+            .collect();
+        let mut others = u
+            .others
+            .iter()
+            .filter(|(x, s)| x == l && !u.written_at.contains(&(*x, s.lo, s.hi)));
         // A function literal may have it too, by a number of its own.
         let captured = u.captured && !writes.is_empty();
         let early = others.any(|(_, s)| {
             writes.iter().any(|w| {
                 s.lo < w.hi
-                    || u.loops.iter().any(|x| within(s, x) && within(w, x) && !within(made, x))
+                    || u.loops
+                        .iter()
+                        .any(|x| within(s, x) && within(w, x) && !within(made, x))
             })
         });
         if !writes.is_empty() && !captured && !early {
