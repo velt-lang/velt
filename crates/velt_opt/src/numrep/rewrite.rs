@@ -27,12 +27,9 @@ pub(super) fn apply(func: &mut Function, plan: &Plan) -> bool {
         if let Some(t) = *to {
             map[i] = Some((Local(func.locals.len() as u32), t));
             // The narrowed local holds the variable from now on (debuggers read its type).
-            let name = func.locals[i].name.clone();
-            let debug = func.locals[i].debug.take();
-            func.locals.push(LocalDecl {
-                debug,
-                ..LocalDecl::new(t, name)
-            });
+            let name = func.locals[i].name().map(str::to_string);
+            let debug = func.locals[i].take_debug();
+            func.locals.push(LocalDecl::new(t, name).with_debug(debug));
         }
     }
     let mut rw = Rewriter {
