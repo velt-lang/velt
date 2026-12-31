@@ -310,7 +310,7 @@ impl FnCx<'_, '_> {
                 } else {
                     value.get()
                 };
-                hir::Lit::Int(v)
+                hir::Lit::Int(velt_common::U128::new(v))
             }
             (ast::Lit::Float { value, .. }, TyKind::Float(_)) => {
                 hir::Lit::Float(if l.negative { -value } else { *value })

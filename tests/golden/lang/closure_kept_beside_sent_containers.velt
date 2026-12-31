@@ -1,0 +1,31 @@
+// The only callback that crosses here is the one passed to add. The local one
+// has the same type and holds a resource through the functions of an object.
+import { channel } from "velt/sync";
+
+type Work = () => Promise<void>;
+class Token {
+  value = 42;
+  [Symbol.dispose](): void {}
+}
+class Parcel {
+  queue: Work[] = [];
+  byName = new Map<string, Work>();
+  add(f: Work): void {
+    this.queue.push(f);
+    this.byName.set("one", f);
+  }
+}
+
+async function main() {
+  const box = new Parcel();
+  box.add(async () => {});
+  console.log(channel<Parcel>(1).trySend(box));
+  const token = new Token();
+  const item = { read: (): number => token.value };
+  const jobs: Work[] = [async () => {
+    await null;
+    console.log(item.read());
+  }];
+  await jobs[0]!();
+}
+await main();

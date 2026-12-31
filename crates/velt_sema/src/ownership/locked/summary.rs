@@ -163,6 +163,7 @@ impl Summaries {
         loop {
             let mut changed = false;
             for &d in &fns {
+                velt_common::give_up::point();
                 if let (Some(&at), Some(cs)) = (last_run.get(&d), callees.get(&d)) {
                     if cs.iter().all(|g| changed_at.get(g).is_none_or(|&c| c < at)) {
                         continue;

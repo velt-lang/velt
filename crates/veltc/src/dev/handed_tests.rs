@@ -2,7 +2,7 @@ use velt_vir::vir::{Function, Linkage, Ty};
 
 use super::*;
 
-fn bytes(library: Option<&HookLibrary>) -> Vec<u8> {
+fn bytes(libraries: [Option<&HookLibrary>; 2]) -> Vec<u8> {
     starts();
     let mut program = Program::default();
     let main = Function::new("velt_main".into(), vec![], Ty::I32, Linkage::Export);
@@ -20,7 +20,7 @@ fn bytes(library: Option<&HookLibrary>) -> Vec<u8> {
         &program,
         (&seed, &velt_opt::DevParams::default()),
         &closures,
-        library,
+        libraries,
         &files,
         own,
         [&["file a\tb".into()], &["sqlite3".into()], &["h".into()]],
@@ -42,9 +42,18 @@ fn what_goes_with_a_version_comes_back() {
         symbols: vec!["x".into(), "y".into()],
         entries: vec!["file 1 2 3\t/std/c.velt".into()],
     };
-    for library in [None, Some(library)] {
-        let back = read(&bytes(library.as_ref())).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(back.library, library);
+    let other = HookLibrary {
+        key: "other".into(),
+        ..library.clone()
+    };
+    for libraries in [
+        [None, None],
+        [Some(&library), None],
+        [None, Some(&other)],
+        [Some(&library), Some(&other)],
+    ] {
+        let back = read(&bytes(libraries)).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!([back.library.as_ref(), back.lasting.as_ref()], libraries);
         assert_eq!(back.files.len(), 2);
         assert_eq!(back.files[0].contents, Some(u64::MAX));
         assert_eq!(back.files[1].contents, None);
@@ -62,7 +71,7 @@ fn what_goes_with_a_version_comes_back() {
 /// Cut anywhere, or with any one bit another way: it is refused before anything is made of it.
 #[test]
 fn a_version_that_is_not_whole_is_refused() {
-    let mut bytes = bytes(None);
+    let mut bytes = bytes([None, None]);
     for n in 0..bytes.len() {
         assert_ne!(why(&bytes[..n]), "it is read", "{n}");
     }
@@ -77,7 +86,7 @@ fn a_version_that_is_not_whole_is_refused() {
 
 #[test]
 fn a_version_of_another_compiler_is_refused() {
-    let bytes = bytes(None);
+    let bytes = bytes([None, None]);
     let mut c = Chunks(&bytes);
     assert_eq!(c.text().as_deref(), Some(compiler()));
     let mut other = vec![];

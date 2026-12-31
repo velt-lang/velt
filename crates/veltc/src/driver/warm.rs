@@ -14,8 +14,12 @@ use super::{
     VirFor,
 };
 
+/// The name of a "function" a change detection gives for a file whose code is what it was, where comments or
+/// blank lines between its definitions changed: only its lines are others.
+pub const PLACES: &str = "";
+
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
-/// function with its file, or why the edit needs the cold front end.
+/// function with its file ([`PLACES`] too), or why the edit needs the cold front end.
 type Located<'a> = dyn Fn(&Session) -> Result<Vec<(PathBuf, String)>, String> + 'a;
 
 /// A `velt dev` reload of an edit of function bodies alone (`edited`, named as sema names them),
@@ -125,6 +129,7 @@ fn warm_inner(
                     if sess.interfaces.is_some() && sess.running.is_some() {
                         sess.interfaces = sess.running.clone();
                     }
+                    sess.splice_values = Some(edit.values().to_vec());
                     return lower_warm(sess, opts, kept, *program, (files.clone(), None));
                 }
                 Err(why) => why,
@@ -191,7 +196,10 @@ fn warm_inner(
                 sess.warm_refused = Some(format!("{} is not a module", file.display()));
                 return Ok(None);
             };
-            named.push((m.path.clone(), name));
+            // (None: only the lines of the file are others.)
+            if name != PLACES {
+                named.push((m.path.clone(), name));
+            }
             if !edited_files.contains(&m.file) {
                 edited_files.push(m.file);
             }
@@ -270,7 +278,9 @@ fn align_numbers(
 pub(super) fn summarize(sess: &mut Session, checked: &hir::Program) {
     if (sess.interfaces.as_ref()).is_some_and(|s| **s == Default::default()) {
         let t = Instant::now();
-        sess.interfaces = Some(velt_sema::interface::Summary::of(checked).into());
+        let same = (sess.kept_lowering.as_ref()).and_then(|k| k.same_interfaces(checked));
+        let of = || velt_sema::interface::Summary::of(checked).into();
+        sess.interfaces = Some(same.unwrap_or_else(of));
         sess.record("interfaces", t);
     }
 }
@@ -427,7 +437,9 @@ pub fn between_saves(
             kept.pack(program, waiting);
         }
         // What the reload and the making of these freed: the process keeps running.
-        super::memory::give_back();
+        if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
+            super::memory::give_back();
+        }
     };
     // Without a thread the next reload does it.
     let _ = std::thread::scope(|s| {
@@ -450,9 +462,15 @@ pub(super) fn lower_kept(
     seeded: bool,
 ) -> Result<Option<(vir::Program, DevOpt)>, Vec<velt_common::Diagnostic>> {
     let ready = sess.dev_program.is_some() && sess.debug_kept.is_some();
+    let values = sess.splice_values.take();
     if let Some((files, kept)) = (sess.splice_files.take()).zip(sess.kept_lowering.take()) {
         if let Some(program) = hir.take_if(|_| ready) {
-            match kept.splice(program, sess.interfaces.clone(), &files, lower_opts) {
+            match kept.splice(
+                program,
+                sess.interfaces.clone(),
+                (&files, values.as_deref()),
+                lower_opts,
+            ) {
                 Ok((delta, kept)) => match apply(sess, delta) {
                     Ok((p, changed)) => {
                         sess.counted_seed = Some(kept.seed().clone());
@@ -570,7 +588,7 @@ enum Fast {
         Vec<(String, String)>,
     ),
     /// An edit of literals alone, and the files it is in.
-    Literals(velt_sema::LiteralEdit, Vec<velt_common::FileId>),
+    Literals(Box<velt_sema::LiteralEdit>, Vec<velt_common::FileId>),
     /// Not a reload the kept check takes: why.
     Refused(String),
     /// The program is to be loaded again (a file this way cannot parse as the load would).
@@ -639,7 +657,10 @@ fn reparsed(
         let Some((id, &m)) = found.and_then(|&id| Some((id, module_of.get(&id)?))) else {
             return Fast::Load;
         };
-        named.push((paths[m].to_string(), name));
+        // (None: only the lines of the file are others.)
+        if name != PLACES {
+            named.push((paths[m].to_string(), name));
+        }
         if !edited_files.contains(&id) {
             edited_files.push(id);
         }

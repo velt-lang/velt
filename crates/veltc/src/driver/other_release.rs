@@ -33,6 +33,10 @@ pub(super) fn of(opts: &BuildOptions) -> Vec<OtherRelease> {
                 (None, Now::Released) => {
                     format!("`{name}` {of}: write `tag: \"{velt}\"` for it in {file}, or run `{update}`")
                 }
+                (None, Now::Renamed(to)) => format!(
+                    "`{name}` of velt {tag} is now `{to}`: write that name for it in {file} and in \
+                     the imports, then run `{update}`"
+                ),
                 (None, Now::Moved(to)) => format!(
                     "`{name}` of velt {tag} has moved to {DATABASES} and is now `{to}`: take this \
                      entry out of {file}, run `{update}`, then `velt add {to}`, and import from \"{to}\""
