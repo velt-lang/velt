@@ -79,7 +79,7 @@ fn facts(cx: &Ctx, tables: &Tables, d: DefId, finest: bool) -> String {
     out
 }
 
-fn lines(cx: &Ctx, tables: &Tables) -> Lines {
+fn lines(cx: &Ctx, tables: &Tables, proxies: bool) -> Lines {
     let mut out = Lines::new();
     let fns: Vec<DefId> = cx.unit_fns();
     let mut through = Through(cx, FxHashSet::default());
@@ -154,7 +154,7 @@ fn lines(cx: &Ctx, tables: &Tables) -> Lines {
     out.insert("H fields replaced", fields);
     let mut flags = BTreeSet::new();
     flags.insert(tables.written.flags(cx));
-    flags.insert(format!("proxies {}", cx.program_constructs_proxies()));
+    flags.insert(format!("proxies {proxies}"));
     flags.insert(format!("undefined {}", cx.writes_undefined));
     flags.insert(format!(
         "by name {}",
@@ -182,7 +182,8 @@ pub(crate) fn say(cx: &Ctx) {
     }
     let mut copy = Box::new(cx.clone());
     let tables = Tables::found(&mut copy);
-    let now = lines(&copy, &tables);
+    let proxies = copy.program_constructs_proxies();
+    let now = lines(&copy, &tables, proxies);
     let mut first = FIRST.lock().unwrap();
     let Some(was) = &*first else {
         for (what, of) in &now {
