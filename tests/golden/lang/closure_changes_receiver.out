@@ -1,0 +1,11 @@
+direct 0 -> 1 a,b1
+x 1 -> 2 a,b1,b2
+x 2 -> 2 a,b1,b2
+x 2 -> 3 a,b1,b2,b3
+a,b1,b2,b3 then new
+4 new,b4
+x 0 -> 1 a,b1
+x 1 -> 2 a,b1,b2
+x10
+x21 one,two
+1

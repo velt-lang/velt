@@ -397,7 +397,7 @@ impl FnCx<'_, '_> {
             // (#2762). A getter returning no function is an error naming the fix.
             let f = self.method_call_at(recv.clone(), prop, &[], &[], None, span, true);
             if self.callable_value(f.ty) {
-                return self.call_value(f, args, span);
+                return self.call_value_with(f, type_args, args, exp, span);
             }
             self.cx.error(
                 Diagnostic::error(
@@ -408,7 +408,7 @@ impl FnCx<'_, '_> {
             );
         }
         if let Some(f) = self.field_called_as_typed(&recv, &r, prop, args, span) {
-            return self.call_value(f, args, span);
+            return self.call_value_with(f, type_args, args, exp, span);
         }
         match r {
             Resolved::Def {
