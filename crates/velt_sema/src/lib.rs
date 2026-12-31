@@ -250,6 +250,7 @@ mod struct_tuples;
 mod suggest;
 mod symbols;
 mod synth_ifaces;
+mod taken_names;
 mod thread_locals;
 mod throws;
 mod timings;
