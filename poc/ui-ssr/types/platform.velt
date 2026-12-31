@@ -1,0 +1,11 @@
+// 3. A renderer says what an element is; the framework's types follow (sigx: PlatformTypes).
+import type { PlatformElement } from "./ui/jsx-runtime";
+declare module "./ui/jsx-runtime" {
+  interface PlatformTypes {
+    element: { id: number };
+  }
+}
+function main() {
+  const el: PlatformElement = { id: 7 };
+  console.log(el.id + 1);
+}

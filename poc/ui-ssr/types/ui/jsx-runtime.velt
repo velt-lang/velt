@@ -1,0 +1,20 @@
+// The smallest runtime whose types other modules may add to.
+export { Element, jsx, Fragment, jsxComponent } from "velt/jsx/jsx-runtime";
+export type { Child, AttrValue } from "velt/jsx/jsx-runtime";
+import { Element as El } from "velt/jsx/jsx-runtime";
+import type { AttrValue as Value } from "velt/jsx/jsx-runtime";
+/** The tags: each renderer adds its own. */
+export interface IntrinsicElements {
+  b: { title?: string };
+}
+/** What every component takes besides its props. */
+export interface IntrinsicAttributes {
+  key?: string | number;
+}
+/** What the platform names: filled in by the renderer. */
+export interface PlatformTypes {}
+export type PlatformElement = PlatformTypes extends { element: infer E } ? E : unknown;
+export function jsxComponentAttributes<P>(component: (props: P) => El, props: P, key: string | null, name: string, names: string[], values: Value[]): El {
+  console.log(`${name}: ${names.join(",")}=${values[0]}`);
+  return component(props);
+}

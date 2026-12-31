@@ -132,9 +132,10 @@ Lines of the app's .tsx without blank lines and comments: A 237, B 225.
 | 200 components: `velt check`, ms, 3 runs | 508, 385, 350 | 388, 498, 351 |
 | `velt build --release`, ms | 2,606, 2,166, 2,398 | 5,406, 2,140, 2,169 |
 | the program, MB | 0.61 | 1.11 |
-| a text changed in `velt dev`, ms, median of 9 | 617 | 487 |
+| a text changed in `velt dev`, ms, median of 9 | 43 | 44 |
+| an element put in, ms | 553 | 597 |
 
-The save was 41 ms with `main`'s compiler and A's first library: a changed text then took a quick path. That path takes texts only in calls of the program's own functions, and written JSX gives them to std's `append`. It is to be opened for that before written JSX is used.
+A changed text takes a quick path in `velt dev`. Written JSX had lost it (617 and 487 ms), because the path takes texts only in calls of the program's own functions, and these texts go to std's `StringBuilder.append`. It takes that one too now (`kept_shape.rs`). An edit of the structure is checked with passes over the whole program: with `main`'s compiler and A's first library it takes 458 ms, a changed text 38. (That compiler is built with LTO, this branch's is not.)
 
 ## Missing
 

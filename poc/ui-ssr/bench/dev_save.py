@@ -1,4 +1,5 @@
-"""One save in `velt dev`: from writing the file until the server answers with the new page."""
+"""One save in `velt dev`: from writing the file until the server answers with the new page.
+usage: dev_save.py [app] [element]   (element: each save puts one more element in, not only a text)"""
 import os, re, signal, subprocess, sys, time, urllib.request
 app = os.path.join(os.path.dirname(os.path.abspath(__file__)), sys.argv[1] if len(sys.argv) > 1 else "../app")
 page = os.path.join(app, "src/pages/BookList.tsx"); keep = open(page).read()
@@ -25,8 +26,10 @@ try:
     times = []
     for i in range(9):
         time.sleep(1.5 if i else 4)
-        t = time.time(); open(page, "w").write(keep.replace("<h1>Books</h1>", f"<h1>Books {i}</h1>"))
-        times.append(until(f"<h1>Books {i}</h1>", t) * 1000)
+        new = "<h1>Books</h1>" + "".join(f"<i class=\"n{k}\">{{{k}}}</i>" for k in range(i + 1)) if "element" in sys.argv else f"<h1>Books {i}</h1>"
+        sign = f'<i class="n{i}">{i}</i>' if "element" in sys.argv else new
+        t = time.time(); open(page, "w").write(keep.replace("<h1>Books</h1>", new if "element" not in sys.argv else f"<>{new}</>"))
+        times.append(until(sign, t) * 1000)
     print("saves, ms:", " ".join(f"{x:.0f}" for x in times), f"median {sorted(times)[4]:.0f}")
     print("memory of velt dev and the server:", group_mb(dev.pid), "MB")
 finally:

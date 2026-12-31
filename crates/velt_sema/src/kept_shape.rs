@@ -246,6 +246,13 @@ impl Free<'_, '_> {
         })
     }
 
+    /// `StringBuilder.append`: std's, but a text it is given is no more than appended. Lowering
+    /// appends a literal in place (velt_vir `lower/strbuf.rs`), in the function that is lowered
+    /// again.
+    fn appends(&self, d: DefId) -> bool {
+        self.cx.fn_info(d).name == "std/text/string_builder::StringBuilder.append"
+    }
+
     /// Does nothing in the compiler read the arguments of a call of `d`? Not true of std's
     /// functions, some of which are given keys, names and formats.
     fn own(&self, d: DefId) -> bool {
@@ -288,10 +295,11 @@ impl VisitMut for Free<'_, '_> {
             }
             E::Assign { value, .. } | E::CompoundAssign { value, .. } => self.take(value),
             E::Call { callee, args } => {
-                self.numbers = matches!(callee, Callee::Def(d, _) if self.numbers(*d));
+                self.numbers =
+                    matches!(callee, Callee::Def(d, _) if self.numbers(*d) && !self.appends(*d));
                 let free = match callee {
                     _ if self.numbers => true,
-                    Callee::Def(d, _) => self.own(*d),
+                    Callee::Def(d, _) => self.own(*d) || self.appends(*d),
                     Callee::Intrinsic(i) => match i {
                         Intrinsic::StrConcat
                         | Intrinsic::ToString
