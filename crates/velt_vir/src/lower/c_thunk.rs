@@ -167,7 +167,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let (name, ret, span) = (fd.name.clone(), fd.ret, fd.span);
         let taken = fd.params.len() - fd.captures.len();
         let throws = cx.fn_throws(def, &[]);
-        let modes: Vec<hir::PassMode> = fd.params.iter().map(|p| p.mode).collect();
+        let modes = cx.passed_modes(def);
         let strs: Vec<usize> = (0..cparams.len())
             .filter(|&k| cx.is_c_str_or_null(cparams[k]))
             .collect();

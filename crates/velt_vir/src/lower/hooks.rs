@@ -79,7 +79,7 @@ impl FnLower<'_, '_> {
     ) -> (Place, TyId) {
         let ret = self.hook_result(m, cls);
         let targs = self.hook_targs(m, cls);
-        let modes: Vec<PassMode> = self.cx.fn_def(m).params.iter().map(|p| p.mode).collect();
+        let modes = self.cx.passed_modes(m);
         // A method that keeps `this` (`new BodyStream(this)`) takes it owned: give it a
         // reference of its own, as a call passing a borrowed value does.
         let obj = match modes.first() {

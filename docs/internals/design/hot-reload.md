@@ -124,7 +124,12 @@ a function's parameter, result and error types, and who keeps each argument; the
 module-level `let`. A named type inside another is compared once, at its own definition. The compiled
 layouts are not enough: an object is a pointer whatever its class and an array three words whatever
 its elements, so new code would read a `Count` as a `Text`. A save that changes who keeps an argument
-restarts the program, even when only a function body changed. This check is by the symbol of
+restarts the program, even when only a function body changed.
+In a file that is edited while the program runs few lines do that: there no function takes an argument over
+(velt_vir `lower/param_attrs/lent.rs`). The caller releases it after the call, and a function whose body keeps it takes a
+share of its own when it is called, so the first `list.push(p)` changes nothing for who calls it. It costs a count up
+and down a call. What can't be shared (a lock, a C struct), a function value and a param of a generic type are taken
+as in a build. The check is a build's: what it refuses `velt dev` refuses too. This check is by the symbol of
 each function that got code. A declaration alone can have provisional argument modes. If a
 name goes away and returns, a caller from before it went away may still reach its slot or use
 its values. The host keeps the earlier signature, fields, captures and counting choices by name.

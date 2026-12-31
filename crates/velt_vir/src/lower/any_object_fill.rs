@@ -517,9 +517,7 @@ impl FnLower<'_, '_> {
             let this = self.any_this(obj, src);
             return self.any_invoke(&r, this, vec![], out);
         };
-        let modes: Vec<hir::PassMode> = (self.cx.fn_def(def).params.iter())
-            .map(|p| p.mode)
-            .collect();
+        let modes = self.cx.passed_modes(def);
         let o = Operand::Copy(Place::local(obj));
         let vt = self.obj_vtable(o.clone(), src);
         let entry = self.dispatch(vt, i128::from(slot));
