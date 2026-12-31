@@ -7,7 +7,10 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
-use super::super::{call_local::fn_def, Copy, Seen};
+use super::super::{
+    call_local::{fn_def, inside},
+    Copy, Seen,
+};
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::hir::{
@@ -104,8 +107,13 @@ pub(super) fn missed(
         facts: FxHashMap::default(),
     };
     let mut out: Vec<Missed> = vec![];
-    for i in cx.defs_holding(spans.into_iter()) {
-        if !matches!(cx.defs.get(i), Some(Some(Def::Fn(_)))) {
+    for i in cx.defs_holding(spans.iter().copied()) {
+        // Only a body that such a copy is made in.
+        let Some(Some(Def::Fn(f))) = cx.defs.get(i) else {
+            continue;
+        };
+        let body = [f.body.block.span];
+        if body[0] != Span::DUMMY && !spans.iter().any(|&s| inside(s, &body)) {
             continue;
         }
         let f = DefId(i as u32);
