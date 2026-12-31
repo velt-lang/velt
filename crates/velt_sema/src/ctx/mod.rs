@@ -172,7 +172,7 @@ pub(crate) struct Ctx<'m> {
     /// then: the three only gain new keys, so it is made again when a length changes.
     pub(crate) erase_twins: crate::body::expr::readonly_nested::EraseTwins,
     pub(crate) without_readonly: crate::readonly::WithoutReadonly, // of `Ctx::without_readonly`
-    pub one_types: Option<FxHashMap<(TyId, TyId), bool>>, // `Ctx::one_type`, in the views' pass
+    pub(crate) one_types: Option<crate::view_refusal::LookKept>,   // in the views' pass
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,

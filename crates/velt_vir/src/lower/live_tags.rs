@@ -18,7 +18,7 @@
 //! velt_sema view_refusal/tested.rs), or one that it converts an `any` to in a program that makes proxies
 //! (`ObjectViews::proxied_tags`, #7464); any other is matched by its own tag.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{Pat, PatKind, TyId, TyKind};
 
 use super::operand::proj;
 use super::record;
@@ -35,6 +35,18 @@ pub(super) struct LiveTag {
     tag: Local,
     /// The error where none of them is.
     none: String,
+}
+
+/// Does `pat` tell the members of a union apart? A `match` that only asks whether there is a value
+/// (`slot != null`) has no use for the member, so it doesn't look at the object: `Map` and `Set` share
+/// a value they hold without a `get` of the program's, or an error, in between.
+pub(super) fn picks_member(pat: &Pat) -> bool {
+    match &pat.kind {
+        PatKind::Variant { .. } => true,
+        PatKind::Some(p) => picks_member(p),
+        PatKind::Or(ps) => ps.iter().any(picks_member),
+        _ => false,
+    }
 }
 
 impl FnLower<'_, '_> {

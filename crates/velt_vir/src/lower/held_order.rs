@@ -33,7 +33,7 @@ impl FnLower<'_, '_> {
         let Some(var) = self.info[local.0 as usize].vir else {
             return false;
         };
-        let name = self.locals[var.0 as usize].name.as_deref();
+        let name = self.locals[var.0 as usize].name();
         let stays = name == Some(KEPT_SOURCE);
         let alone = name == Some(ONLY_SOURCE);
         if !stays && !alone && name != Some(HELD_SOURCE) {

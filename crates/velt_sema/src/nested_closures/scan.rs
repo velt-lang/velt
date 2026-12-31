@@ -349,6 +349,21 @@ pub(crate) fn scan_fn(f: &ast::FnDecl) -> Scan {
     s
 }
 
+/// Does the function `f` use the `name` around it? [`Scan`] tells no scopes apart: what one block
+/// binds another may take from outside (`{ const v = 5; } return v;`).
+pub(crate) fn fn_takes(f: &ast::FnDecl, name: &str) -> bool {
+    let s = scan_fn(f);
+    let by_scope = || velt_syntax::scope::names_used_by(f).contains(name);
+    s.refs.contains(name) && (!s.binds.contains(name) || by_scope())
+}
+
+/// [`fn_takes`] for an arrow or a function expression.
+pub(crate) fn expr_takes(e: &ast::Expr, name: &str) -> bool {
+    let s = scan_expr(e);
+    let by_scope = || velt_syntax::scope::expr_uses(e, name);
+    s.refs.contains(name) && (!s.binds.contains(name) || by_scope())
+}
+
 pub(crate) fn scan_expr(e: &ast::Expr) -> Scan {
     let mut s = Scan::default();
     s.expr(e);

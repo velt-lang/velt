@@ -12,6 +12,7 @@
 //!   whole: the first problem empties the [`Reader`], and everything after it decodes as zeros. Damage can
 //!   still give another program (a bit of a number): the caller keeps a checksum.
 
+mod locals;
 mod packs;
 #[cfg(test)]
 mod tests;
@@ -398,10 +399,14 @@ impl Codec for f64 {
     }
 }
 
+fn enc_text(text: &str, w: &mut Writer) {
+    w.int(text.len() as u64);
+    w.out.extend(text.as_bytes());
+}
+
 impl Codec for String {
     fn enc(&self, w: &mut Writer) {
-        w.int(self.len() as u64);
-        w.out.extend(self.as_bytes());
+        enc_text(self, w);
     }
     fn dec(r: &mut Reader) -> Self {
         let n = r.length();
@@ -641,7 +646,6 @@ structs! {
     Program { aggs, funcs, externs, statics, files, debug_types }
     AggLayout { name, size, align, fields }
     ParamAttrs { noalias, readonly, frozen, nonnull, dereferenceable }
-    LocalDecl { ty, name, debug, lent, counts_live }
     BasicBlock { stmts, term }
     PtrCallee { target, params, ret }
     ExternFn { symbol, params, ret, noreturn, host, c_decl, variadic, c_abi }
