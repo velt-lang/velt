@@ -90,6 +90,37 @@ fn an_error_std_s_types_have_already_does_not_check_the_program_again() {
     assert_eq!(run(&src, "2"), (whole, 0));
 }
 
+const PROXY: &str = r#"const target: any = { a: 1 };
+const p: any = new Proxy(target, { get: (t: any, k: string | symbol): any => (k === "a" ? 2 : t[k]) });
+console.log(p.a);
+"#;
+
+const THROWN: &str = r#"function fails(value: any): void {
+  throw value;
+}
+
+try {
+  fails("text");
+} catch (e) {
+  console.log(String(e));
+}
+"#;
+
+/// A text that std asks of any value in a `catch` without a name: a program with a `Proxy` makes that throw
+/// what its handlers may. Which error it is, nothing reads. Nor is one with either alone checked again.
+#[test]
+fn a_thrown_value_beside_a_proxy_does_not_check_the_program_again() {
+    for (src, prints) in [
+        (format!("{PROXY}{THROWN}"), "2\ntext\n"),
+        (PROXY.to_string(), "2\n"),
+        (THROWN.to_string(), "text\n"),
+    ] {
+        let (whole, _) = run(&src, "off");
+        assert_eq!(whole.replace('\r', ""), prints);
+        assert_eq!(run(&src, "2"), (whole, 0), "{src}");
+    }
+}
+
 /// An error of a class of the program's own, below the one std's types have.
 #[test]
 fn an_error_of_the_program_s_own_class_comes_through_std() {
