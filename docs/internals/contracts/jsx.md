@@ -191,6 +191,11 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
   adapter passes another reference to the props: their objects and elements, a pending async
   element included, are shared, not copied. Any other function value is passed as it is
   (`crates/velt_sema/src/body/expr/jsx/component_call.rs`).
+- **A second parameter.** When `jsxComponent`'s `component` takes two parameters, `component: (props: P,
+  out: Out) => R`, a component may take the second one too, as that type or one it is assignable to
+  (a class it extends): what the provider calls it with beside its props, whatever that is. One that
+  takes only its props goes on as it is; one whose second parameter is another type is refused (TS2786).
+  With a type parameter `R` for the result, the provider takes components that return nothing as well.
 - `jsxAsyncComponent` is only needed by providers that support async components; without it,
   an async component is an error ("the JSX provider '<source>' does not support async
   components").
@@ -428,6 +433,74 @@ order) and prints what Node prints for it (its twin: `bench/sigx_precompile/twin
 `lang/jsx_sigx_precompile_calls` checks that the elements above stay `jsx()` calls, and
 `lang/errors/jsx_runtime_attributes_not_string` and `lang/errors/jsx_automatic_template_shape` the
 messages.
+
+## Writing to an output (optional exports)
+A runtime with the provider contract may ask for its JSX to be written to an output of its own, in
+source order, with no element made for it. It asks by exporting `jsxWriteChild`; the compiler knows
+nothing of what the output is (text, a list of numbers, calls of a drawing library). Without that
+export nothing in this section applies.
+
+| Export | Gets | |
+|---|---|---|
+| `Out` | a type, usually a class: the output | needed |
+| `jsxWriteText(out, text: string)` | a `string` child, and the text between tags, unescaped | needed |
+| `jsxWriteChild(out, child: Child)` | every other child: `null`, booleans, numbers, elements that are values, arrays | needed |
+| `jsxWritten(write: (out: Out) => void): Element` | what a function that only writes gives where JSX is a value, as an element | needed |
+| `jsxWriteAttr(out, name: string, value: AttrValue)` | an attribute of an intrinsic element | for intrinsic elements: without these they are values, made by `jsx` |
+| `jsxWriteMarkup(out, markup: string)` | their parts known at compile time, folded and escaped as in a template ("SSR precompile"): tags, attributes written `a="text"`, and text between tags, without a `'`. Never the value of an expression, not of a literal or a constant either | with it, this one |
+| `jsxWriteOpen(out, tag: string)`, `jsxWriteClose(out, tag: string)` | before an element's attributes, and after its children (every element is closed, a void one too) | or these two |
+| `jsxWriteKey(out, key: string \| number)` | a `key`, just before the element or component that has it | optional |
+
+They return `void`. A set with parts missing is an error, and so are `jsxTextSeparator` and
+`jsxSoleEmpty` beside them. An automatic runtime ("Automatic runtimes") can't ask.
+
+### Which functions write
+- **An arrow function given where `(…, out: Out) => void` is expected**, `Out` the one of the
+  runtime of the file it is in. One that doesn't name the output, `(props) => <li/>`, gives it
+  everything it returns. One that does, `(props, out) => …`, writes by hand: of what it returns only
+  JSX (and values that are or may be elements) is written. An `async` one doesn't write.
+- **A function used as a tag that returns JSX**, `function Row(props) { return <li/>; }`. It is
+  compiled twice where its module's runtime asks: as it is, and as a function that writes, which only
+  written JSX calls. Not one that is `async`, a generator or overloaded, whose props are optional or
+  have a default, that declares functions or types in its body, or that returns JSX from inside a
+  `try`.
+- **The function of a written list** (below).
+
+### What is written
+- `<C … />` is `C(props, out)` when `C` is a function of the second kind, or any value of a type
+  `(props: P, out: O) => void` or `(out: O) => void` (also an object with that call signature),
+  where `O` is `Out` or a type it is assignable to, such as a class it extends. The compiler looks at
+  the type alone. `jsxComponent` is not called: whatever goes around such a function is the business
+  of whoever made it.
+- `c ? <a/> : <b/>`, and `c && <a/>` with `c` a `boolean`, are an `if` (`false` goes to
+  `jsxWriteChild`), also with a list in them.
+- `xs.map((x, i) => <li/>)` of an array, also with a block body, is `xs.forEach` with the same
+  function, which writes.
+- Everything else is a value, made as without these exports, and goes to `jsxWriteChild`: JSX in a
+  variable, a prop or `children`, an element with a spread, an `async` component (through
+  `jsxAsyncComponent`), a component in a runtime with `IntrinsicAttributes`, another callback's JSX.
+- JSX returned from inside a `try` is a value too: caught there, a throw would leave half of it in
+  the output.
+
+A runtime's written output must be what its elements give for the same JSX; the compiler chooses
+between the two.
+
+### Order
+Everything runs in the order it is written, as TypeScript's `jsx()` calls run it: an element's
+attributes, its children, then its `key` (with `jsxWriteKey`, the `key` first). Each value is written before the next is
+evaluated. The one difference: a function used as a tag runs where it stands, before the children
+that follow it, as with a provider that calls components at once.
+- **After a throw** the output has what was written until then. A runtime that catches one, to show
+  something in its place, takes its own output back to where it was (a mark before, a cut after); the
+  golden's `guarded` does.
+- **Parts that wait.** A function that writes never waits. An `async` component is started where it
+  stands, and its element, which may not be done, goes to `jsxWriteChild` before the next part is
+  evaluated: so the next one starts without waiting for it, as in elements, and the places they have in
+  the output are the source's. What to do with the place until it is done is the runtime's choice.
+
+The goldens `lang/jsx_written_text` (a page as elements and written, with what ran),
+`lang/jsx_written_numbers` (an output that is no text), `lang/jsx_written_functions`,
+`lang/jsx_written_values` and `lang/jsx_written_async` show all of it; `lang/errors/jsx_written_*` the messages.
 
 ## Attributes of every component (optional exports)
 TypeScript checks a component element's attributes against `Props & JSX.IntrinsicAttributes`:

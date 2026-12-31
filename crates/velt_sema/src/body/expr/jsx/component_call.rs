@@ -16,6 +16,10 @@ use crate::hir::{self, ExprKind as H, TyId};
 
 /// Parameter name of the adapter closure.
 const PROPS_PARAM: &str = "props";
+/// And of what the runtime gives beside them.
+const SECOND_PARAM: &str = "out";
+/// The adapter's own variable for its props.
+const HELD_PROPS: &str = "(JSX props)";
 
 impl FnCx<'_, '_> {
     /// The component as a value of the runtime's component type `expected`; `None` after a
@@ -31,7 +35,8 @@ impl FnCx<'_, '_> {
             ComponentFn::Named {
                 callee,
                 takes_props,
-            } => Some(self.adapter(&callee, takes_props, expected, el)),
+                takes_out,
+            } => Some(self.adapter(&callee, (takes_props, takes_out), expected, el)),
             ComponentFn::Value(v) => match self.try_coerce(v, expected) {
                 Ok(v) => {
                     // A runtime that keeps the component owns it: a variable still used
@@ -53,50 +58,59 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `(props) => Name(props)` typed `expected`.
+    /// `(props) => Name(props)` typed `expected`, or `(props, out) => Name(props, out)`.
     fn adapter(
         &mut self,
         callee: &ast::Expr,
-        takes_props: bool,
+        (takes_props, takes_out): (bool, bool),
         expected: TyId,
         el: &ast::JsxElement,
     ) -> hir::Expr {
         let span = callee.span;
-        let param = ast::Ident {
-            name: PROPS_PARAM.to_string(),
-            span,
-        };
         // The argument has the element's span, so it is the only place the soft move names.
         let arg_span = el.span;
-        let args = if takes_props {
-            let arg = ast::Ident {
-                name: PROPS_PARAM.to_string(),
-                span: arg_span,
+        let mut args = if takes_props {
+            let name = match takes_out {
+                true => HELD_PROPS,
+                false => PROPS_PARAM,
             };
-            vec![synthetic(ast::ExprKind::Ident(arg), arg_span)]
+            vec![super::write::ident(name, arg_span)]
         } else {
             vec![]
         };
+        let name = |name: &str| ast::ArrowParam {
+            name: ast::Ident {
+                name: name.to_string(),
+                span,
+            },
+            pattern: None,
+            ty: None,
+            default: None,
+            optional: false,
+            rest: false,
+        };
+        let mut params = vec![name(PROPS_PARAM)];
+        if takes_out {
+            params.push(name(SECOND_PARAM));
+            args.push(super::write::ident(SECOND_PARAM, span));
+        }
         let call = ast::ExprKind::Call {
             callee: Box::new(callee.clone()),
             type_args: vec![],
             args,
             optional: false,
         };
+        let call = synthetic(call, span);
+        let body = match takes_props && takes_out {
+            true => held_props(call, span),
+            false => ast::ArrowBody::Expr(Box::new(call)),
+        };
         let arrow = ast::ExprKind::Arrow {
             type_params: vec![].into(),
-            params: vec![ast::ArrowParam {
-                name: param,
-                pattern: None,
-                ty: None,
-                default: None,
-                optional: false,
-                rest: false,
-            }]
-            .into(),
+            params: params.into(),
             ret: None,
             throws: None,
-            body: ast::ArrowBody::Expr(Box::new(synthetic(call, span))),
+            body,
             is_async: false,
         };
         let h = self.closure(&synthetic(arrow, span), Some(expected), false);
@@ -105,4 +119,30 @@ impl FnCx<'_, '_> {
         }
         h
     }
+}
+
+/// `{ const own = props; return call; }`: for all their types say, a function value's `props` and `out`
+/// may be one object, which a call that changes `out` would refuse (`ownership/exclusive`). What is
+/// held in a variable is shared.
+fn held_props(call: ast::Expr, span: velt_common::Span) -> ast::ArrowBody {
+    let name = HELD_PROPS.to_string();
+    let own = ast::VarDecl {
+        kind: ast::VarKind::Const,
+        pattern: ast::Pattern {
+            id: ast::NodeId(u32::MAX),
+            kind: ast::PatternKind::Ident(ast::Ident { name, span }),
+            span,
+        },
+        ty: None,
+        init: Some(super::write::ident(PROPS_PARAM, span)),
+        span,
+        c_const: false,
+        c_global: None,
+    };
+    let kinds = [
+        ast::StmtKind::Var(Box::new(own)),
+        ast::StmtKind::Return(Some(call)),
+    ];
+    let stmts = kinds.map(|kind| ast::Stmt { kind, span }).into();
+    ast::ArrowBody::Block(Box::new(ast::Block { stmts, span }))
 }

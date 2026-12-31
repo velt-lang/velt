@@ -1,0 +1,7 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "jsx-written-golden",
+  version: "0.1.0",
+  define: { __TITLE__: "\"<b> & 'title'\"", __COUNT__: "3" },
+};

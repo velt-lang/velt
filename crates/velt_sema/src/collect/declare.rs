@@ -39,6 +39,7 @@ pub(super) fn declare_all(cx: &mut Ctx, items: &mut ItemDefs) {
         super::imports::resolve_imports(cx, m);
         super::imports::bind_jsx_runtime(cx, m);
     }
+    super::jsx_written::declare(cx, ms.into_iter(), items);
     collect_prelude(cx);
 }
 
@@ -93,6 +94,7 @@ pub(super) fn declare_added(cx: &mut Ctx, ms: &[usize], items: &mut ItemDefs) {
             }
         }
     }
+    super::jsx_written::declare(cx, ms.iter().copied(), items);
 }
 
 /// Declare the items of generated modules `ms`: functions, constants and type aliases (what a

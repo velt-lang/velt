@@ -1,0 +1,6 @@
+import type { Element } from "../core";
+
+/** What `f` gives, as text. */
+export function view(f: () => Element): string {
+  return f().text();
+}

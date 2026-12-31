@@ -1,0 +1,38 @@
+// JSX written to an output of text (docs/internals/contracts/jsx.md "Writing to an output") shows
+// what the elements of the same page show, with everything evaluated in the same order.
+import { elements, log } from "./_jsx_write/core";
+import * as objects from "./_jsx_write_page_objects";
+import * as written from "./_jsx_write_page_out";
+
+function taken(): string {
+  const all = log.join(" ");
+  log.length = 0;
+  return all;
+}
+
+// What was shown without an element, by name: what is written is not made first.
+const without: string[] = [];
+
+async function main() {
+  const other = written.cases();
+  for (const [i, [name, show]] of objects.cases().entries()) {
+    const [a, ran] = [show(), taken()];
+    const made = elements.made;
+    const [b, ranToo] = [other[i][1](), taken()];
+    if (elements.made === made) {
+      without.push(name);
+    }
+    console.log(`${name}: ${a}${ran === "" ? "" : ` (${ran})`}`);
+    if (a !== b || ran !== ranToo) {
+      console.log(`  DIFFERENT: ${b} (${ranToo})`);
+    }
+  }
+  console.log(`without an element: ${without.join(", ")}`);
+  objects.yields();
+  const yielded = taken();
+  written.yields();
+  console.log(`yields: ${yielded}`, yielded === taken());
+  const [a, ran] = [await objects.waits(), taken()];
+  const [b, ranToo] = [await written.waits(), taken()];
+  console.log(`waits: ${a} (${ran})`, a === b && ran === ranToo);
+}

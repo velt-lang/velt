@@ -1,0 +1,13 @@
+/** @jsxImportSource ../../_jsx_write/pieces */
+// The value of a package's `define` is the program's, not markup (`jsx_written_markup`).
+import { Out } from "../../_jsx_write/core";
+
+declare const __TITLE__: string;
+declare const __COUNT__: number;
+
+function main() {
+  const out = new Out();
+  const draw: (out: Out) => void = () => <p title={__TITLE__} n={__COUNT__}>{__TITLE__}{__COUNT__} &lt;</p>;
+  draw(out);
+  console.log(out.parts.join("\n"));
+}

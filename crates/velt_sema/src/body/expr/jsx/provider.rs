@@ -9,6 +9,7 @@ use rustc_hash::FxHashMap;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::write::Writer;
 use crate::body::FnCx;
 use crate::collect::export_of;
 use crate::ctx::{Ctx, Item};
@@ -50,6 +51,8 @@ pub(crate) struct Provider {
     pub component: DefId,
     pub async_component: Option<DefId>,
     pub precompile: Option<Precompile>,
+    /// What it writes its JSX with (`write.rs`), when it asks for that.
+    pub writer: Option<Writer>,
     /// `jsxTextSeparator` (precompile only): markup written between adjacent text parts.
     pub text_separator: Option<String>,
     /// `jsxSoleEmpty` (precompile only): what a `null` or boolean sole child of an element
@@ -103,6 +106,8 @@ pub(crate) struct Runtimes {
     /// The first error behind each `None`: a trial's rollback can take it away, and then the `None`
     /// no longer stands (`FnCx::jsx_provider`).
     pub(crate) refusals: FxHashMap<usize, (String, Span)>,
+    /// The modules whose runtime asks for its JSX to be written (`collect/jsx_written.rs`).
+    pub(crate) writes: rustc_hash::FxHashSet<usize>,
 }
 
 impl FnCx<'_, '_> {
@@ -307,10 +312,12 @@ fn load(cx: &mut Ctx, m: usize, at: Span) -> Option<Provider> {
     )?
     .map(|list| list.split_whitespace().map(str::to_string).collect());
     let component_attrs = component_attrs(cx, t, &source, at)?;
+    let writer = super::write::writer(cx, t, &source, at)?;
     Some(Provider {
         component_attrs,
         async_component: function(cx, t, "jsxAsyncComponent"),
         precompile,
+        writer,
         text_separator,
         sole_empty,
         void_elements,
@@ -389,7 +396,7 @@ pub(super) fn function(cx: &Ctx, t: usize, name: &str) -> Option<DefId> {
 }
 
 /// The type exported as `name` by module `t` (a type alias, class, struct, interface or enum).
-fn type_export(cx: &mut Ctx, t: usize, name: &str, at: Span) -> Option<TyId> {
+pub(super) fn type_export(cx: &mut Ctx, t: usize, name: &str, at: Span) -> Option<TyId> {
     let item = export_of(cx, t, name)?;
     if let Item::Def(d) = item {
         if cx.try_fn(d).is_some() || cx.global(d).is_some() {

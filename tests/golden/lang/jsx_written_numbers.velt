@@ -1,0 +1,66 @@
+/** @jsxImportSource ./_jsx_write/numbers */
+// JSX written to an output that is no text, a list of numbers: tags, attributes, texts, children
+// and keys arrive one by one (docs/internals/contracts/jsx.md "Writing to an output"). The same
+// functions' elements, where JSX is a value, hold the same numbers.
+import { type Child, type Element, Out } from "./_jsx_write/numbers/jsx-runtime";
+
+function written(f: (out: Out) => void): string {
+  const out = new Out();
+  f(out);
+  return out.codes.join(" ");
+}
+
+function Line(props: { from: number; to: number; children?: Child }) {
+  return (
+    <line x={props.from} y={props.to}>
+      {props.children ?? null}
+    </line>
+  );
+}
+
+function Shape(props: { sizes: number[]; name: string }) {
+  if (props.sizes.length === 0) {
+    return <dot on />;
+  }
+  const last = <dot x={props.sizes.length} />;
+  return (
+    <box on={false}>
+      <>{props.name}, a shape</>
+      {props.sizes.map((s, i) => (
+        <Line key={`k${i}`} from={i} to={s} />
+      ))}
+      {props.sizes.map((s) => {
+        const half = s / 2;
+        return half > 2 ? <dot key={s} x={half} /> : <></>;
+      })}
+      {props.sizes.length > 2 && <dot />}
+      {last}
+      {last}
+      {props.sizes.length}
+      <Line from={7} to={8}>
+        {last}
+      </Line>
+    </box>
+  );
+}
+
+function show(name: string, value: Element, codes: string): void {
+  console.log(`${name}: ${codes}`);
+  if (codes !== value.codes.join(" ")) {
+    console.log(`  DIFFERENT: ${value.codes.join(" ")}`);
+  }
+}
+
+function main() {
+  show("empty", <Shape sizes={[]} name="" />, written(() => <Shape sizes={[]} name="" />));
+  show(
+    "two",
+    <Shape sizes={[3, 8]} name="two" />,
+    written(() => <Shape sizes={[3, 8]} name="two" />),
+  );
+  show(
+    "three",
+    <Shape sizes={[1, 2, 9]} name="it's" />,
+    written(() => <Shape sizes={[1, 2, 9]} name="it's" />),
+  );
+}
