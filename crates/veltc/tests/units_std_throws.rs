@@ -90,6 +90,41 @@ fn an_error_std_s_types_have_already_does_not_check_the_program_again() {
     assert_eq!(run(&src, "2"), (whole, 0));
 }
 
+/// A text that std asks of any value in a `catch` without a name, where a class of the program's has a
+/// `toString` that throws: which error it is, nothing reads.
+#[test]
+fn a_to_string_that_throws_does_not_check_the_program_again() {
+    let src = r#"class Shy {
+  constructor(public name: string) {}
+  toString(): string {
+    if (this.name === "") {
+      throw new RangeError("no name");
+    }
+    return this.name;
+  }
+}
+
+function fails(value: any): void {
+  throw value;
+}
+
+for (const name of ["a", ""]) {
+  try {
+    fails(new Shy(name));
+  } catch (e) {
+    console.log(e.message);
+    console.log(e instanceof Error);
+  }
+}
+"#;
+    let (whole, _) = run(src, "off");
+    assert_eq!(
+        whole.replace('\r', ""),
+        "a\ntrue\na value without a text\ntrue\n"
+    );
+    assert_eq!(run(src, "2"), (whole, 0));
+}
+
 /// An error of a class of the program's own, below the one std's types have.
 #[test]
 fn an_error_of_the_program_s_own_class_comes_through_std() {

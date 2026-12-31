@@ -214,6 +214,12 @@ impl FnCx<'_, '_> {
         // (With one error type for all also one without a variable: what it catches isn't known.)
         let common = crate::throws::common::common();
         let common = common.catch && (read || common.types);
+        // One of std's without a name too: nothing reads which error it is, and std's unit would give it the
+        // type of what std alone throws there, which a program whose `toString` throws makes another.
+        let unnamed = pat.is_none()
+            && crate::throws::common::common().types
+            && self.cx.scopes[self.module].is_std
+            && !self.catches_nothing(&srcs);
         let common = common
             && self.cx.common_module(self.module)
             // With one error type for all, velt_vir finds what throws (lower/can_throw/): a getter
@@ -222,7 +228,7 @@ impl FnCx<'_, '_> {
                 || !self.catches_nothing(&srcs)
                     && (!crate::throws::common::common().by_value
                         || self.cx.calls_by_value(&srcs)));
-        if common {
+        if common || unnamed {
             if let Some(t) = self.cx.common_error() {
                 let fault = self.catches_nothing(&srcs);
                 return self.handler(srcs, pat, blk, (t, fault), span);

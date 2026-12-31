@@ -70,8 +70,22 @@ impl Ctx<'_> {
             if self.join_errors(given, now) == given {
                 continue;
             }
-            self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
+            if self.fn_sites.found.std_catches.insert(d) {
+                self.fn_sites.grew = true;
+                self.say_grown(d, given, now);
+            }
         }
+    }
+
+    /// Says which of std's functions the program is checked again for, and why.
+    fn say_grown(&self, d: DefId, given: Option<TyId>, now: Option<TyId>) {
+        let errors = |t: Option<TyId>| t.map_or("nothing".to_string(), |t| self.display(t));
+        crate::units_say(format_args!(
+            "the program is checked again for `{}`: std's unit has {} thrown in it, the program {}",
+            self.fn_info(d).name,
+            errors(given),
+            errors(now)
+        ));
     }
 }
 
