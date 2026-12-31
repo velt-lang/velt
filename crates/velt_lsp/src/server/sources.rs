@@ -23,14 +23,16 @@ pub(super) struct Sources {
     entries: usize,
 }
 
-/// `path` without links. A file that isn't on disk, as one that isn't saved yet, is in its folder's real path.
+/// `path` without links. What isn't on disk, as a file that isn't saved yet, is where the nearest folder around
+/// it that is there really is.
 pub(super) fn real(path: &Path) -> PathBuf {
-    let in_folder = || {
-        let folder = path.parent()?.canonicalize().ok()?;
-        Some(folder.join(path.file_name()?))
-    };
-    let real = path.canonicalize().ok().or_else(in_folder);
-    real.unwrap_or_else(|| path.to_path_buf())
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) if folder != Path::new("") => real(folder).join(name),
+        _ => path.to_path_buf(),
+    }
 }
 
 impl Sources {

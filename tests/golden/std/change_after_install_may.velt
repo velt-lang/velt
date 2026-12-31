@@ -1,0 +1,78 @@
+// Changes that may come after an install on the workers, through something else than the variable (#7376): each
+// worker goes on with its copy, where Node has the one object and prints 2 each time. A warning, as the change may
+// also be one nobody misses. Below, the same forms where there is nothing to say.
+import { installOnWorkers } from "velt/task";
+
+type Handler = (n: number) => Promise<string>;
+type Values = { v: number };
+
+class Config {
+  v = 1;
+  set(n: number): void {
+    this.v = n;
+  }
+}
+
+function set(c: Values): void {
+  c.v = 2;
+}
+function read(c: Values): number {
+  return c.v;
+}
+const call = async (h: Handler): Promise<string> => await h(1);
+
+async function inAFunction(): Promise<string> {
+  const cfg = { v: 1 };
+  const inst = installOnWorkers(async (n: number) => `${cfg.v}`);
+  set(cfg);
+  return await inst.spawnOn(0, call);
+}
+async function inACallback(): Promise<string> {
+  const cfg = { v: 1 };
+  const inst = installOnWorkers(async (n: number) => `${cfg.v}`);
+  [cfg].forEach((c) => {
+    c.v = 2;
+  });
+  return await inst.spawnOn(0, call);
+}
+async function inALoop(): Promise<string> {
+  const cfg = { v: 1 };
+  const inst = installOnWorkers(async (n: number) => `${cfg.v}`);
+  for (const c of [cfg]) c.v = 2;
+  return await inst.spawnOn(0, call);
+}
+async function throughAny(): Promise<string> {
+  const cfg = { v: 1 };
+  const inst = installOnWorkers({ run: async (n: number) => `${cfg.v}` });
+  const a: any = cfg;
+  a.v = 2;
+  return await inst.spawnOn(0, async (o) => await o.run(1));
+}
+async function byABoundMethod(): Promise<string> {
+  const cfg = new Config();
+  const handler = async (n: number) => `${cfg.v}`;
+  const inst = installOnWorkers(handler);
+  const f = cfg.set.bind(cfg);
+  f(2);
+  return await inst.spawnOn(0, call);
+}
+
+async function nothingToSay(): Promise<string> {
+  const cfg = { v: 1 };
+  const other = { v: 1 };
+  set(cfg);
+  const inst = installOnWorkers(async (n: number) => `${cfg.v}`);
+  set(other);
+  const r = await inst.spawnOn(0, call);
+  const same = read(cfg);
+  const s = await inst.spawnOn(0, call);
+  // No task is started any more.
+  set(cfg);
+  [cfg].forEach((c) => {
+    c.v = 3;
+  });
+  return `${r} ${same} ${s} ${cfg.v} ${other.v}`;
+}
+
+console.log(await inAFunction(), await inACallback(), await inALoop(), await throughAny(), await byABoundMethod());
+console.log(await nothingToSay());

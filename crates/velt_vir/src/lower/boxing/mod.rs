@@ -56,7 +56,7 @@ pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
-pub(super) use seed::Names;
+pub(super) use seed::{Names, Started};
 pub(super) use tuples::calls_back;
 
 /// `Boxing::env_traced`: closure instances per cycle key.
@@ -328,6 +328,12 @@ impl Boxing {
     /// No type is known to be borrowed inside a counted object (`VELT_LOWER_LATE_INTERIOR`).
     pub(in crate::lower) fn forget_interior(&mut self) {
         self.interior = Set::default();
+    }
+
+    /// The types borrowed inside a counted object in `next` are so in this set too.
+    pub(in crate::lower) fn add_interior(&mut self, next: &Boxing) {
+        let new = self.new_interior(next);
+        self.interior.extend(new);
     }
 
     /// The types `next` has among those and this set lacks.

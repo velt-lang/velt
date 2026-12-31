@@ -211,7 +211,7 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let mut probe = self.error_expr(span);
         probe.ty = v1;
-        if k1 != k2 || v1 == v2 || self.try_coerce(probe, v2).is_err() {
+        if k1 != k2 || v1 == v2 || !self.would_convert(probe, v2) {
             return Err(h);
         }
         let copy = self.with_temp("<record>", h, span, span, |s, r| {

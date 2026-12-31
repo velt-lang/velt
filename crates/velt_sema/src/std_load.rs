@@ -208,6 +208,9 @@ pub struct Loads<'a> {
     /// Is a std module, with all it imports, still the one `known` was made from? Asked of
     /// modules the check has not loaded; `None`: not known of any.
     pub same: Option<&'a SameFn<'a>>,
+    /// The parts of std (`stdUsed`) the running versions of the program used, in a check for `velt dev`:
+    /// lowering builds their code for this version too.
+    pub std_before: &'a [String],
 }
 
 impl<'a> Loads<'a> {
