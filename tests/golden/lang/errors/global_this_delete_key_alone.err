@@ -1,0 +1,1 @@
+global_this_delete_key_alone.velt:5:3: error: `delete` of a property of `globalThis` with a key known only at run time is not supported yet

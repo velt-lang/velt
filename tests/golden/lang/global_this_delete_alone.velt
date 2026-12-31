@@ -1,0 +1,19 @@
+// A property of `globalThis` that the program only deletes, or deletes before any other use of it.
+type Host = { __DA__?: number; __DB__?: string; __DC__?: { n: number } };
+
+const KEY = "__DB__";
+delete (globalThis as Host).__DA__;
+delete (globalThis as Host)[KEY];
+console.log(delete (globalThis as Host)["__DC__"]);
+
+const host = globalThis as Host;
+delete host.__DC__;
+host.__DC__ = { n: 2 };
+console.log(host.__DC__?.n);
+
+function reset(): void {
+  delete (globalThis as Host).__DC__;
+}
+
+reset();
+console.log(host.__DC__);

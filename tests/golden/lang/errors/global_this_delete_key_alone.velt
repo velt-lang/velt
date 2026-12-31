@@ -1,0 +1,8 @@
+// `delete` with a key known only at run time, where the program uses the properties nowhere else.
+type Host = { __EA__?: number; __EB__?: number };
+
+function reset(k: keyof Host): void {
+  delete (globalThis as Host)[k];
+}
+
+reset("__EA__");
