@@ -250,6 +250,133 @@ main();
     is_right(&after);
 }
 
+/// A member of a workspace whose package has not been looked at imports the name: the rename in the other
+/// member, the only file that is open, would leave it behind.
+#[test]
+fn a_member_that_is_not_open_keeps_the_name() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let write = |file: &str, text: &str| {
+        let path = tmp.path().join(file);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("directory");
+        std::fs::write(path, text).expect(file);
+    };
+    let package = |name: &str, more: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{more} }};\n")
+    };
+    write(
+        "velt.workspace.velt",
+        "import type { Workspace } from \"velt/package\";\nexport const workspace: Workspace = { members: [\"core\", \"app\"] };\n",
+    );
+    let core = "export function alpha(): number { return 1; }\nexport function beta(): number { return 2; }\n";
+    write("core/package.velt", &package("core", ""));
+    write("core/src/lib.velt", core);
+    write(
+        "app/package.velt",
+        &package("app", ", dependencies: { core: \"workspace\" }"),
+    );
+    write(
+        "app/src/main.velt",
+        "import { alpha } from \"core\";\nconsole.log(alpha());\n",
+    );
+    let lib = url(&tmp.path().join("core/src/lib.velt"));
+    for folder in [json!({}), json!({ "rootUri": url(tmp.path()) })] {
+        let mut server = Server::start(tmp.path());
+        let mut init = json!({ "capabilities": {} });
+        if let Some(root) = folder.get("rootUri") {
+            init["rootUri"] = root.clone();
+        }
+        server.request(1, "initialize", init);
+        server.notify("initialized", json!({}));
+        let doc = json!({ "uri": lib, "languageId": "velt", "version": 1, "text": core });
+        server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+        let mut rename = |id: i64, needle: &str| {
+            let at = core.find(needle).expect(needle);
+            server.request(
+                id,
+                "textDocument/rename",
+                json!({ "textDocument": { "uri": lib }, "position": position(core, at), "newName": "gamma" }),
+            )
+        };
+        let refused = rename(2, "alpha");
+        let said = refused["error"]["message"].as_str().unwrap_or_default();
+        let main = Path::new("app").join("src").join("main.velt");
+        assert!(
+            said.contains(&*main.to_string_lossy()),
+            "{folder}: {refused:#}"
+        );
+        let given = rename(3, "beta");
+        assert!(given["result"]["changes"][&lib].is_array(), "{given:#}");
+        server.request(4, "shutdown", Value::Null);
+        server.notify("exit", Value::Null);
+    }
+}
+
+/// The rename of `alpha` in `lib` of `dir`, the only file that is open, by the editor that has `folder` open.
+#[cfg(unix)]
+fn alone(dir: &Path, folder: &str, lib: &str) -> Value {
+    let text = std::fs::read_to_string(dir.join(lib)).expect(lib);
+    let lib = url(&dir.join(lib));
+    let mut server = Server::start(dir);
+    let init = json!({ "capabilities": {}, "rootUri": url(&dir.join(folder)) });
+    server.request(1, "initialize", init);
+    server.notify("initialized", json!({}));
+    let doc = json!({ "uri": lib, "languageId": "velt", "version": 1, "text": text });
+    server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    let at = position(&text, text.find("alpha").expect("alpha"));
+    let params = json!({ "textDocument": { "uri": lib }, "position": at, "newName": "renamed" });
+    let answer = server.request(2, "textDocument/rename", params);
+    server.request(3, "shutdown", Value::Null);
+    server.notify("exit", Value::Null);
+    answer
+}
+
+/// A file that a link leads to, or to a folder it is in, has other names, and an importer may be in a
+/// folder that hides: the name stays.
+#[cfg(unix)]
+#[test]
+fn a_link_or_a_hidden_importer_keeps_the_name() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let dir = |name: &str| {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).expect("directory");
+        dir
+    };
+    let import = |spec: &str| format!("import {{ alpha }} from \"{spec}\";\nconsole.log(alpha);\n");
+    let write = |path: &Path, text: &str| std::fs::write(path, text).expect("a file");
+    let lib = "export const alpha = 1;\n";
+    let cases = [
+        ("file", "lib.velt", "`alias.velt`"),
+        ("ws", "linked/lib.velt", "`linked`"),
+        ("index", "src/index.velt", "`other`"),
+        ("hidden", "lib.velt", "`.example/use.velt`"),
+    ];
+    let file = dir("file");
+    write(&file.join("lib.velt"), lib);
+    let alias = file.join("alias.velt");
+    symlink("lib.velt", &alias).expect("a link");
+    write(&file.join("use.velt"), &import("./alias"));
+    let real = dir("real");
+    write(&real.join("lib.velt"), lib);
+    write(&real.join("use.velt"), &import("./lib"));
+    symlink("../real", dir("ws").join("linked")).expect("a link");
+    let index = dir("index");
+    write(&dir("index/src").join("index.velt"), lib);
+    symlink("src", index.join("other")).expect("a link");
+    write(&index.join("use.velt"), &import("./other"));
+    write(&dir("hidden").join("lib.velt"), lib);
+    write(&dir("hidden/.example").join("use.velt"), &import("../lib"));
+    for (folder, lib, why) in cases {
+        let answer = alone(tmp.path(), folder, &format!("{folder}/{lib}"));
+        let said = answer["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.contains(why), "{folder}: {answer:#}");
+    }
+    std::fs::remove_file(alias).expect("the link");
+    write(&file.join("use.velt"), &import("./other"));
+    let answer = alone(tmp.path(), "file", "file/lib.velt");
+    assert!(answer["result"]["changes"].is_object(), "{answer:#}");
+}
+
 /// A computed key, a folded index and a type bound can lose their written uses.
 #[test]
 fn names_in_computed_keys_and_type_arguments() {
