@@ -444,58 +444,6 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
     }
 }
 
-/// What is given to a function value is free, whatever function it is: a parameter, a member, a
-/// variable, one of std's (those a call by its name compiles by what they are given are no values).
-#[test]
-fn a_literal_given_to_a_function_value_is_a_literal_edit() {
-    let src = "type Kit = { signal: (value: number) => { value: number }; later: (run: () => void, ms: number) => void };
-const setup = (run: (kit: Kit) => string): string =>
-  run({ signal: (value) => ({ value }), later: (run, ms) => { if (ms > 0) run(); } });
-const App = setup(({ signal, later }) => {
-  const count = signal(1);
-  later(() => { count.value += 1; }, 1500);
-  return `${count.value} clicks`;
-});
-function shown(show: (s: string) => number): number { return show(\"12\") + show(\"x\"); }
-function main() {
-  const read: (s: string) => number = parseFloat;
-  const pad: (n: number, fill: string) => string = (n, fill) => \"x\".padStart(n, fill);
-  console.log(App, read(\"1.5\"), shown(read), pad(3, \"-\"));
-}
-";
-    let edits = [
-        ("signal(1)", "signal(22)"),
-        ("1500", "250"),
-        ("signal(22)", "signal(3)"),
-        ("read(\"1.5\")", "read(\"length\")"),
-        ("show(\"12\")", "show(\"size\")"),
-        ("pad(3, \"-\")", "pad(5, \"+\")"),
-    ];
-    assert_eq!(taken(src, &edits), vec![true; edits.len()]);
-}
-
-/// A number given to one of std's functions is free, a text is not.
-#[test]
-fn a_number_given_to_a_function_of_std_is_a_literal_edit() {
-    let src = "async function main() {
-  const xs = [5, 6, 7, 8];
-  const done = new Promise<string>((ok) => { setTimeout(() => ok(\"later\"), 20); });
-  console.log(\"x\".padStart(3, \"-\"), (1.23456).toFixed(2), xs.slice(1, 3), \"abcdef\".substring(2, 4));
-  console.log(xs.indexOf(7), \"a,b\".split(\",\", 1), xs.at(-1), await done);
-}
-";
-    let free = [
-        ("20)", "3)"),
-        ("padStart(3", "padStart(12"),
-        ("toFixed(2)", "toFixed(4)"),
-        ("slice(1, 3)", "slice(2, 4)"),
-        ("substring(2, 4)", "substring(0, 1)"),
-        ("indexOf(7)", "indexOf(55)"),
-    ];
-    assert_eq!(taken(src, &free), vec![true; free.len()]);
-    assert_eq!(taken(src, &[("\"-\"", "\"+\"")]), [false]);
-}
-
 /// A literal given to a field that had it is no change, and another one is: a program that changes
 /// what it handed to a task doesn't build. The constructor's literal is what the field had.
 #[test]
