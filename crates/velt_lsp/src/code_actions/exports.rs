@@ -45,9 +45,12 @@ pub fn imports_of(module: &Module) -> Vec<Import> {
 
 /// Does relative specifier `spec` in the file at `importer` name the module at `target`?
 pub fn names_module(importer: &Path, spec: &str, target: &Path) -> bool {
-    let Some(dir) = importer.parent().filter(|_| spec.starts_with('.')) else {
-        return false;
-    };
+    named_path(importer, spec).is_some_and(|path| is_path_of(&path, target))
+}
+
+/// The path that relative specifier `spec` in the file at `importer` names.
+pub fn named_path(importer: &Path, spec: &str) -> Option<PathBuf> {
+    let dir = importer.parent().filter(|_| spec.starts_with('.'))?;
     let mut base = PathBuf::new();
     for part in dir.join(spec).components() {
         match part {
@@ -58,8 +61,14 @@ pub fn names_module(importer: &Path, spec: &str, target: &Path) -> bool {
             part => base.push(part),
         }
     }
+    Some(base)
+}
+
+/// Is `path`, as an import names it, the module at `target`: with or without the extension, or the folder
+/// of an `index`?
+pub fn is_path_of(path: &Path, target: &Path) -> bool {
     let index = target.file_stem().is_some_and(|s| s == "index");
-    base == target || base == target.with_extension("") || (index && target.parent() == Some(&base))
+    path == target || path == target.with_extension("") || (index && target.parent() == Some(path))
 }
 
 /// The action for each `export default` with a name in the document's range `lo..hi`.
