@@ -6,6 +6,7 @@ use velt_vir::vir::Program;
 
 use super::ahead::{Ahead, Changed};
 use super::behind::{Behind, Ended, Whose};
+use super::late::{Late, Ready};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
 use crate::dev::kept_start::Keeper;
@@ -76,6 +77,8 @@ pub struct Carried {
     pub unlike: bool,
     /// The version the last save restarts into, for the process that will run it.
     pub handed: Option<Vec<u8>>,
+    /// The function values that go on with old code.
+    pub(super) stale: super::stale::Stale,
     /// The version that runs, for the next start.
     pub keeper: Keeper,
 }
@@ -88,7 +91,7 @@ const UNHEARD_EXIT: i32 = 70;
 const UNHEARD_ENV: &str = "VELT_DEV_UNHEARD";
 
 /// Tells the supervisor what the check found; is there one that heard it?
-fn tell(told: &Told) -> bool {
+pub(super) fn tell(told: &Told) -> bool {
     if std::env::var_os(UNHEARD_ENV).is_some() {
         return false;
     }
@@ -129,6 +132,7 @@ impl Carried {
             known: handed.is_none(),
             unlike: false,
             handed: None,
+            stale: Default::default(),
             keeper: Keeper::default(),
         };
         let Some((sess, own)) = built else {
@@ -314,6 +318,39 @@ impl Carried {
             ));
         }
         self.handed = Some(bytes);
+    }
+
+    /// Looks whether function values go on with old code (`stale`), and tells the supervisor; how long until
+    /// the next look, if there is one.
+    pub(super) fn look(
+        &mut self,
+        session: &mut Late,
+        flags: Report,
+    ) -> Option<std::time::Duration> {
+        self.stale.next_look()?;
+        let session = session.ready();
+        let told = self.stale.look(Instant::now(), |name| session.living(name));
+        if let Some(mut told) = told {
+            if let Told::Stale { reason, program } = &mut told {
+                crate::style::line(format_args!(
+                    "velt dev: {reason}: the program restarts with the new version"
+                ));
+                *program = self.running(flags);
+            }
+            tell(&told);
+        }
+        self.stale.next_look()
+    }
+
+    /// The version that runs, for the process that will run it after this one.
+    fn running(&mut self, flags: Report) -> Option<Vec<u8>> {
+        let (program, kept) = self.dev_program.take_if(|_| self.ahead.is_none())?;
+        let (seed, params) = (self.seed.clone(), self.params.clone());
+        let files = std::mem::take(&mut self.stale.files);
+        self.hands(flags, &program, seed.as_ref(), &params, &files);
+        self.stale.files = files;
+        self.dev_program = Some((program, kept));
+        self.handed.take()
     }
 
     /// What the next reload needs and can be made while nobody waits: after the program started

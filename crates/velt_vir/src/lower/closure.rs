@@ -33,6 +33,7 @@ mod fn_root;
 pub(super) mod fn_wrappers;
 mod kept_copy;
 mod lent_adapter;
+pub(super) mod living;
 mod made_method;
 mod rest_unwrap;
 pub(super) mod way_back;
@@ -300,6 +301,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
             }
+            match in_frame {
+                true => self.note_living_here(def),
+                false => self.note_made_uncounted(def),
+            }
             return self.rvalue_temp(
                 Ty::Agg(ca),
                 Rvalue::Aggregate(ca, vec![code, cint(0, Ty::Ptr)]),
@@ -462,6 +467,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         };
         self.assign(proj(&base, Proj::Field(2)), Rvalue::Use(transfer));
         self.fill_wrapper_header(def, &base);
+        match heap {
+            true => self.note_env_made(def),
+            false => self.note_living_here(def),
+        }
         let header = self.cx.env_header(def);
         for (k, c) in f.captures.iter().enumerate() {
             let mut c = *c;
@@ -629,6 +638,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.release_cell_ptr(p, ty);
             }
             lw.drop_weak_captures(&base, def);
+            lw.note_env_ended(def);
             lw.counted_free(Operand::Copy(Place::local(env)), Ty::Agg(ea));
         };
         let weak = lw.cx.boxing.weak_envs.get();
@@ -691,6 +701,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let ring = !matches!(lw.env_ring(def), WayBack::Never | WayBack::Props);
         let found = lw.return_env_copy(Operand::Copy(Place::local(env)), &src, way, drop.clone());
         let new = lw.counted_alloc(Ty::Agg(ea));
+        lw.note_env_made(def);
         if let Some(found) = found {
             lw.record_copy(found, Operand::Copy(Place::local(env)), new.clone());
         }
