@@ -1,0 +1,576 @@
+//! JSX written to an output (docs/internals/contracts/jsx.md "Writing to an output"): a runtime
+//! that exports a type `Out` and the `jsxWrite…` functions gets the JSX a function gives back as
+//! calls in source order, with no element made for it. [`super::write_fn`] says which functions
+//! write, this file what an element becomes:
+//! - `<a b={x}>{c}</a>`: its static parts as one `jsxWriteMarkup(out, "…")` where the runtime has
+//!   that, else `jsxWriteOpen(out, "a")` and `jsxWriteClose(out, "a")` around the rest;
+//!   `jsxWriteAttr(out, "b", x)`; a `string` child is `jsxWriteText(out, c)`;
+//! - `<C … />` of a function that writes: a call with the output ([`super::write_call`]);
+//! - `c ? a : b` and `c && a` (`c` a `boolean`): an `if`; `xs.map((x) => <…/>)` of an array:
+//!   `xs.forEach`, whose function writes the row;
+//! - anything else is a value, made as without these exports, and goes to `jsxWriteChild`.
+
+use velt_common::{Diagnostic, Span};
+use velt_syntax::ast;
+
+use super::attrs::Fixed;
+use super::children::{child_span, real_children};
+use super::component::synthetic;
+use super::escape::escape_html;
+use super::intrinsic_tag;
+use super::key::is_key;
+use super::precompile::precompilable;
+use super::provider::{function, type_export, Provider};
+use super::write_fn::{gives_jsx, OUT_PARAM};
+use crate::body::places::{is_place, place_root, set_place_mode};
+use crate::body::recheck::Mark;
+use crate::body::{FnCx, LocalKind, Want};
+use crate::collect::export_of;
+use crate::ctx::Ctx;
+use crate::defs::FnKind;
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, StmtKind as S, TyId, TyKind, UseMode};
+
+/// The export by which a runtime asks for its JSX to be written.
+pub(crate) const ASKS: &str = "jsxWriteChild";
+
+/// What a runtime with an output exports.
+#[derive(Clone, Copy)]
+pub(crate) struct Writer {
+    /// `JSX.Out`.
+    pub out: TyId,
+    text: DefId,
+    child: DefId,
+    /// What an intrinsic element is written with; without it, one is a value.
+    tags: Option<Tags>,
+    /// `jsxWriteKey(out, key)` (optional): the `key` of what is written next.
+    pub key: Option<DefId>,
+    /// `jsxWritten(write)`: what a function that only writes gives, as a value.
+    pub written: DefId,
+}
+
+#[derive(Clone, Copy)]
+struct Tags {
+    /// `jsxWriteAttr(out, name, value)`.
+    attr: DefId,
+    parts: Parts,
+}
+
+/// How the parts of an element known at compile time are written.
+#[derive(Clone, Copy)]
+enum Parts {
+    /// `jsxWriteMarkup(out, markup)`: in one string, as in a template (`precompile`).
+    Markup(DefId),
+    /// `jsxWriteOpen(out, tag)` and `jsxWriteClose(out, tag)`.
+    Tags(DefId, DefId),
+}
+
+/// The output exports of runtime module `t`: `Some(None)` when it doesn't ask, `None` once an
+/// incomplete set was reported.
+pub(super) fn writer(cx: &mut Ctx, t: usize, source: &str, at: Span) -> Option<Option<Writer>> {
+    let Some(child) = function(cx, t, ASKS) else {
+        return Some(None);
+    };
+    let find = |name| function(cx, t, name);
+    let (text, written) = (find("jsxWriteText"), find("jsxWritten"));
+    let markup = find("jsxWriteMarkup").map(Parts::Markup);
+    let around = (find("jsxWriteOpen"), find("jsxWriteClose"));
+    let (attr, key) = (find("jsxWriteAttr"), find("jsxWriteKey"));
+    let parts = match around {
+        _ if markup.is_some() => markup,
+        (Some(open), Some(close)) => Some(Parts::Tags(open, close)),
+        _ => None,
+    };
+    let tags = match (attr, parts) {
+        (Some(attr), Some(parts)) => Some(Some(Tags { attr, parts })),
+        (None, None) if around == (None, None) => Some(None),
+        _ => None,
+    };
+    let out = type_export(cx, t, "Out", at);
+    let (Some(out), Some(text), Some(written), Some(tags)) = (out, text, written, tags) else {
+        cx.error(
+            Diagnostic::error(
+                format!("the JSX provider '{source}' exports `{ASKS}` but not all that writing to an output needs"),
+                at,
+            )
+            .with_note("it needs a type `Out`, `jsxWriteText`, `jsxWriteChild` and `jsxWritten`; for intrinsic elements also `jsxWriteAttr`, and `jsxWriteMarkup` or both `jsxWriteOpen` and `jsxWriteClose` (docs/internals/contracts/jsx.md)"),
+        );
+        return None;
+    };
+    for name in ["jsxTextSeparator", "jsxSoleEmpty"] {
+        if export_of(cx, t, name).is_some() {
+            cx.error(Diagnostic::error(
+                format!("the JSX provider '{source}' exports `{name}`, which JSX written to an output doesn't have"),
+                at,
+            ));
+            return None;
+        }
+    }
+    Some(Some(Writer {
+        out,
+        text,
+        child,
+        tags,
+        key,
+        written,
+    }))
+}
+
+impl Writer {
+    /// `jsxWriteMarkup`, where the runtime has it.
+    fn markup(&self) -> Option<DefId> {
+        match self.tags?.parts {
+            Parts::Markup(d) => Some(d),
+            Parts::Tags(..) => None,
+        }
+    }
+}
+
+/// The statements that write, with the static markup not written yet.
+pub(super) struct Writing<'p> {
+    pub p: &'p Provider,
+    pub w: Writer,
+    markup: String,
+    pub stmts: Vec<hir::Stmt>,
+}
+
+impl<'p> Writing<'p> {
+    pub(super) fn new(p: &'p Provider, w: Writer) -> Self {
+        Writing {
+            p,
+            w,
+            markup: String::new(),
+            stmts: vec![],
+        }
+    }
+
+    pub(super) fn run(&mut self, h: hir::Expr) {
+        let span = h.span;
+        self.stmts.push(hir::Stmt {
+            kind: S::Expr(h),
+            span,
+        });
+    }
+}
+
+impl FnCx<'_, '_> {
+    /// Writes `e`, what a function gives or a child.
+    pub(super) fn write_value(&mut self, t: &mut Writing<'_>, e: &ast::Expr) {
+        match &e.kind {
+            ast::ExprKind::Paren(x) => self.write_value(t, x),
+            ast::ExprKind::Jsx(el) => self.write_element(t, el),
+            ast::ExprKind::Cond { cond, then, els } if may_write(e) => {
+                self.write_if(t, cond, then, els, e.span)
+            }
+            // `n && <b/>` of a number shows its 0: a value.
+            ast::ExprKind::Binary {
+                op: ast::BinaryOp::And,
+                lhs,
+                rhs,
+            } if may_write(rhs)
+                && self
+                    .checked_alone(lhs)
+                    .is_some_and(|h| h.ty == self.cx.ty.bool_) =>
+            {
+                let no = synthetic(ast::ExprKind::Lit(ast::Lit::Bool(false)), e.span);
+                self.write_if(t, lhs, rhs, &no, e.span)
+            }
+            _ => {
+                if !self.write_list(t, e) {
+                    let h = self.expr(e, Some(t.p.child), Want::Move);
+                    self.write_made(t, h);
+                }
+            }
+        }
+    }
+
+    /// Writes the value `h`; one of a call that gives nothing is only run.
+    pub(super) fn write_made(&mut self, t: &mut Writing<'_>, h: hir::Expr) {
+        let span = h.span;
+        if h.ty == self.cx.ty.unit {
+            self.end_markup(t, span);
+            return t.run(h);
+        }
+        if h.ty == self.cx.ty.str_ {
+            return self.write_call(t, t.w.text, "jsxWriteText", vec![h], span);
+        }
+        let h = self.as_child(t.p, h);
+        self.write_call(t, t.w.child, ASKS, vec![h], span);
+    }
+
+    /// Text between tags, folded into the markup; one with a `'` is the provider's to escape. (A value of the
+    /// program never is markup, not one known at compile time either: a literal may be a `define`'s.)
+    fn write_text(&mut self, t: &mut Writing<'_>, s: &str, span: Span) {
+        if t.w.markup().is_some() && !s.contains('\'') {
+            return t.markup.push_str(&escape_html(s));
+        }
+        let h = self.str_lit(s, span);
+        self.write_call(t, t.w.text, "jsxWriteText", vec![h], span);
+    }
+
+    /// `name(out, …args)`, after the markup before it.
+    fn write_call(
+        &mut self,
+        t: &mut Writing<'_>,
+        d: DefId,
+        name: &str,
+        mut args: Vec<hir::Expr>,
+        span: Span,
+    ) {
+        self.end_markup(t, span);
+        for h in &mut args {
+            if self.may_be_output(h) {
+                let held = std::mem::replace(h, self.error_expr(span));
+                *h = self.temp("part", held, &mut t.stmts);
+            } else if is_place(h) {
+                // Only read: a variable's element may be written again.
+                set_place_mode(h, UseMode::Borrow);
+            }
+        }
+        args.insert(0, self.output(&t.w, span));
+        let call = self.jsx_call(t.p, d, name, args, span);
+        t.run(call);
+    }
+
+    /// The output the function being checked writes to.
+    pub(super) fn output(&mut self, w: &Writer, span: Span) -> hir::Expr {
+        self.expr(&ident(OUT_PARAM, span), Some(w.out), Want::Borrow)
+    }
+
+    /// Writes the static markup so far, before something that is run.
+    pub(super) fn end_markup(&mut self, t: &mut Writing<'_>, span: Span) {
+        if t.markup.is_empty() {
+            return;
+        }
+        let d =
+            t.w.markup()
+                .expect("ICE: markup for a runtime that takes none");
+        let markup = std::mem::take(&mut t.markup);
+        let markup = self.str_lit(&markup, span);
+        self.write_call(t, d, "jsxWriteMarkup", vec![markup], span);
+    }
+
+    /// Statement `s`, whose [`shown`] expressions are written.
+    fn write_stmt(&mut self, t: &mut Writing<'_>, s: ast::StmtKind, span: Span) {
+        self.end_markup(t, span);
+        self.stmts_into(&[ast::Stmt { kind: s, span }], &mut t.stmts);
+    }
+
+    fn write_if(
+        &mut self,
+        t: &mut Writing<'_>,
+        cond: &ast::Expr,
+        then: &ast::Expr,
+        els: &ast::Expr,
+        span: Span,
+    ) {
+        let s = ast::StmtKind::If {
+            cond: Box::new(cond.clone()),
+            then: shown(then),
+            els: Some(Box::new(ast::Stmt {
+                kind: ast::StmtKind::Block(shown(els)),
+                span: els.span,
+            })),
+        };
+        self.write_stmt(t, s, span);
+    }
+
+    /// `xs.map((x) => <…/>)` of an array: `xs.forEach((x) => <…/>)`, whose function writes. It is
+    /// called for the same elements, in the same order, with the same arguments.
+    fn write_list(&mut self, t: &mut Writing<'_>, e: &ast::Expr) -> bool {
+        let Some((object, row)) = list_of(e) else {
+            return false;
+        };
+        // (Elsewhere such a child is a mistake the runtime's types tell of.)
+        let rows = self.cx.ty.array(t.p.element);
+        if !self.fits(rows, t.p.child) {
+            return false;
+        }
+        let of = match self.checked_alone(object) {
+            Some(h) if matches!(self.cx.ty.kind(h.ty), TyKind::Array(_)) => h,
+            _ => return false,
+        };
+        let mut each = e.clone();
+        if let ast::ExprKind::Call { callee, .. } = &mut each.kind {
+            if let ast::ExprKind::Member { prop, .. } = &mut callee.kind {
+                prop.name = "forEach".to_string();
+            }
+        }
+        self.end_markup(t, e.span);
+        if self.may_be_output(&of) {
+            let list = self.held_list(t, object);
+            if let ast::ExprKind::Call { callee, .. } = &mut each.kind {
+                if let ast::ExprKind::Member { object, .. } = &mut callee.kind {
+                    **object = list;
+                }
+            }
+        }
+        let outer = self.jsx_row.replace(row.span);
+        let h = self.expr(&each, None, Want::Move);
+        self.jsx_row = outer;
+        t.run(h);
+        true
+    }
+
+    /// `const list = props.items;` before a list, and the name to read it by, where a row may not
+    /// change what it is in ([`Self::may_be_output`]).
+    fn held_list(&mut self, t: &mut Writing<'_>, list: &ast::Expr) -> ast::Expr {
+        let name = ast::Ident {
+            name: self.made_up_name("list"),
+            span: list.span,
+        };
+        let read = ident(&name.name, name.span);
+        let h = self.expr(list, None, Want::Move);
+        let local = self.declare_local_mut(&name, h.ty, LocalKind::Let, false);
+        let init = Some(h);
+        t.stmts.push(hir::Stmt {
+            kind: S::Let { local, init },
+            span: list.span,
+        });
+        read
+    }
+
+    /// A name for a variable of the compiler's, another for each in a function. (Not by its place in the
+    /// text, which a save of what is before it moves.)
+    pub(super) fn made_up_name(&self, what: &str) -> String {
+        format!("<JSX {what} {}>", self.f.locals.len())
+    }
+
+    /// Is `h` part of a parameter that may be the output itself, for all that is known of a function
+    /// value's arguments (`ownership/exclusive`)? A call given both would refuse it: it is held in a
+    /// variable first, which shares it. (A text is, wherever it goes.)
+    fn may_be_output(&mut self, h: &hir::Expr) -> bool {
+        self.f.kind == FnKind::Closure
+            && h.ty != self.cx.ty.str_
+            && !self.cx.is_copy(h.ty)
+            && is_place(h)
+            && place_root(h)
+                .is_some_and(|l| self.f.kinds.get(l.0 as usize) == Some(&LocalKind::Param))
+    }
+
+    pub(super) fn write_element(&mut self, t: &mut Writing<'_>, el: &ast::JsxElement) {
+        let written = match &el.name {
+            None => {
+                self.jsx_key_before(t, el);
+                self.write_children(t, el);
+                self.jsx_key_after(t, el);
+                true
+            }
+            Some(name) => match intrinsic_tag(name) {
+                Some(tag) => self.write_intrinsic(t, el, &tag, name.span()),
+                None => self.write_component(t, el, name),
+            },
+        };
+        if !written {
+            let h = self.jsx_element(t.p, el);
+            self.write_made(t, h);
+        }
+    }
+
+    /// `jsxWriteKey(out, key)` before an element with a `key`, where the runtime has it.
+    pub(super) fn jsx_key_before(&mut self, t: &mut Writing<'_>, el: &ast::JsxElement) {
+        let (Some(d), Some(key)) = (t.w.key, el.attrs.iter().find(|a| is_key(a))) else {
+            return;
+        };
+        if let ast::JsxAttr::Named { value, span, .. } = key {
+            let (h, _) = self.attr_value(t.p, value, None, *span);
+            self.write_call(t, d, "jsxWriteKey", vec![h], *span);
+        }
+    }
+
+    /// Without `jsxWriteKey`: what a `key` calls is run, after the children as in `jsx(…, key)`.
+    fn jsx_key_after(&mut self, t: &mut Writing<'_>, el: &ast::JsxElement) {
+        if t.w.key.is_some() {
+            return;
+        }
+        let key = self.jsx_key(t.p, el);
+        if !only_reads(&key) {
+            self.end_markup(t, key.span);
+            t.run(key);
+        }
+    }
+
+    fn write_children(&mut self, t: &mut Writing<'_>, el: &ast::JsxElement) {
+        for c in real_children(&el.children) {
+            match c {
+                ast::JsxChild::Text { value, span } => self.write_text(t, value, *span),
+                ast::JsxChild::Expr { expr: Some(e), .. } => self.write_value(t, e),
+                ast::JsxChild::Element(el) => self.write_element(t, el),
+                _ => {
+                    let mut h = self.child_value(t.p, c, t.p.child);
+                    h.span = child_span(c);
+                    self.write_made(t, h);
+                }
+            }
+        }
+    }
+
+    /// `<tag …>…</tag>`; false (nothing checked) for one the runtime's `jsx` makes: one with a
+    /// spread, or one its template can't hold either (`precompile`).
+    fn write_intrinsic(
+        &mut self,
+        t: &mut Writing<'_>,
+        el: &ast::JsxElement,
+        tag: &str,
+        tag_span: Span,
+    ) -> bool {
+        let Some(Tags { attr, parts }) = t.w.tags else {
+            return false;
+        };
+        let spread = |a: &ast::JsxAttr| matches!(a, ast::JsxAttr::Spread { .. });
+        let fits = match parts {
+            // (A `key` is evaluated all the same.)
+            Parts::Markup(_) => {
+                let mut bare = el.clone();
+                bare.attrs.retain(|a| !is_key(a));
+                precompilable(t.p, &bare, tag)
+            }
+            Parts::Tags(..) => !el.attrs.iter().any(spread),
+        };
+        if !fits {
+            return false;
+        }
+        self.jsx_key_before(t, el);
+        self.intrinsic_type_args(el, tag);
+        self.void_children(t.p, el, tag);
+        let (mut lets, mut open) = (vec![], super::open_spread::Open::default());
+        let to = (&mut lets, &mut open);
+        let Some(attrs) = self.intrinsic_attrs(t.p, el, tag, tag_span, to) else {
+            self.jsx_loose(t.p, el);
+            return true;
+        };
+        let name = self.str_lit(tag, tag_span);
+        match parts {
+            Parts::Markup(_) => t.markup.push_str(&format!("<{tag}")),
+            Parts::Tags(open, _) => {
+                self.write_call(t, open, "jsxWriteOpen", vec![name.clone()], tag_span)
+            }
+        }
+        let folds = matches!(parts, Parts::Markup(_));
+        for a in attrs {
+            match a.fixed {
+                Some(Fixed::Text(s)) if folds && !s.contains('\'') => {
+                    let text = format!(" {}=\"{}\"", a.name, escape_html(&s));
+                    t.markup.push_str(&text);
+                }
+                Some(Fixed::Bare) if folds => t.markup.push_str(&format!(" {}", a.name)),
+                _ => {
+                    let span = a.value.span;
+                    let name = self.str_lit(&a.name, span);
+                    self.write_call(t, attr, "jsxWriteAttr", vec![name, a.value], span);
+                }
+            }
+        }
+        match parts {
+            Parts::Markup(_) => {
+                t.markup.push('>');
+                if !t.p.is_void(tag) {
+                    self.write_children(t, el);
+                    t.markup.push_str(&format!("</{tag}>"));
+                }
+            }
+            Parts::Tags(_, close) => {
+                self.write_children(t, el);
+                self.write_call(t, close, "jsxWriteClose", vec![name], el.span);
+            }
+        }
+        self.jsx_key_after(t, el);
+        true
+    }
+
+    /// `e`, checked to see what it is and then as if it had not been; `None` with an error of its own.
+    pub(super) fn checked_alone(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        let mark = Mark::here(self.cx);
+        // As for a list that is tried (`list_fold`).
+        let frames = (
+            self.f.clone(),
+            self.outer.clone(),
+            self.refused_reads.clone(),
+            self.literal.clone(),
+        );
+        let h = self.expr(e, None, Want::Borrow);
+        let ok = !mark.own_failed(self.cx);
+        mark.rollback_keeping_bodies(self.cx);
+        (self.f, self.outer, self.refused_reads, self.literal) = frames;
+        ok.then_some(h)
+    }
+}
+
+/// The array and the function of a list, `xs.map((x) => <…/>)`.
+fn list_of(e: &ast::Expr) -> Option<(&ast::Expr, &ast::Expr)> {
+    let ast::ExprKind::Call {
+        callee,
+        args,
+        optional: false,
+        type_args,
+    } = &e.kind
+    else {
+        return None;
+    };
+    let ast::ExprKind::Member {
+        object,
+        prop,
+        optional: false,
+    } = &callee.kind
+    else {
+        return None;
+    };
+    let [row] = args.as_slice() else { return None };
+    (prop.name == "map" && type_args.is_empty() && gives_jsx(row)).then_some((object, row))
+}
+
+/// Does `e` hold JSX that is written, itself or in a list?
+pub(super) fn may_write(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Jsx(_) => true,
+        ast::ExprKind::Paren(x) => may_write(x),
+        ast::ExprKind::Cond { then, els, .. } => may_write(then) || may_write(els),
+        ast::ExprKind::Binary {
+            op: ast::BinaryOp::And,
+            rhs,
+            ..
+        } => may_write(rhs),
+        _ => list_of(e).is_some(),
+    }
+}
+
+/// Is `h` a literal or a variable's or field's value, converted at most? Then nothing is lost
+/// when it is not evaluated.
+pub(super) fn only_reads(h: &hir::Expr) -> bool {
+    match &h.kind {
+        H::Lit(_) => true,
+        H::WrapSome(x) => only_reads(x),
+        H::Call {
+            callee: hir::Callee::Intrinsic(Intrinsic::ToString),
+            args,
+        } => args.iter().all(only_reads),
+        _ => is_place(h),
+    }
+}
+
+/// `{ e }` as a statement that writes `e` (`FnCx::expr_stmt`): the child of a fragment without a
+/// node of its own.
+fn shown(e: &ast::Expr) -> ast::Block {
+    let el = ast::JsxElement {
+        name: None,
+        type_args: vec![],
+        attrs: vec![],
+        children: vec![ast::JsxChild::Expr {
+            expr: Some(e.clone()),
+            span: e.span,
+        }],
+        closing_name: None,
+        span: e.span,
+    };
+    ast::Block {
+        stmts: vec![ast::Stmt {
+            kind: ast::StmtKind::Expr(synthetic(ast::ExprKind::Jsx(Box::new(el)), e.span)),
+            span: e.span,
+        }],
+        span: e.span,
+    }
+}
+
+pub(super) fn ident(name: &str, span: Span) -> ast::Expr {
+    let name = name.to_string();
+    synthetic(ast::ExprKind::Ident(ast::Ident { name, span }), span)
+}

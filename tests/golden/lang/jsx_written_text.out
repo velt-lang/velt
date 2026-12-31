@@ -1,0 +1,26 @@
+static: <div id="a" class="b &amp; c" on title="it&#39;s">x &lt; y, isn&#39;t it<br></div>
+attributes: <p id="i" n="0" class="c3"></p> (i)
+texts: <p><!><!><!>3&lt;lit&gt;&lt;dyn&gt;1.5</p> (<dyn>)
+conditions: <p><b>y</b><!>0<!></p> (t)
+rows: <ul><li id="u1" n="0">Ann &amp; Bo: <b>x</b><b>y</b></li><li id="u2" n="1">&#39;Cy&#39;: </li></ul>
+blocks: <ul><li>2<i>0</i>x<i>1</i>y</li><li>empty u2</li></ul>
+empty list: <ul></ul>
+lists in conditions: <ul><li>1</li><li>2</li><li>3</li><i>1</i><i>2</i><i>3</i></ul>
+texts of a list: <b>1</b><b>2</b><b>3</b>2,4,6
+spread: <div class="k" id="s" title="spread"><b>in</b>3</div>
+fragment: <b>1</b>2three
+twice: <div><b>two</b><b>two</b><div title="t"><b>two</b></div></div>
+children: <div title="title"><b>c1</b><p>textc2</p></div> (title Leaf c1 c2)
+generic: <p>2;4;</p><p>qr</p>
+returns: <p><!><i>none</i>one<b>3 of them</b><i>many</i></p>
+nested: <ul><li>A</li><li>B</li><li>a</li><li>b</li></ul>
+tree: <div>3<div>2<div>1<div>0<!></div></div></div></div>
+local: <i>local</i>
+careful: <p><i>caught</i>;<div>a<p>before fine after</p></div></p> (broken finally finally)
+try in a function: <p>again</p> (broken)
+order: <div id="1" title="2">3<b>4</b>5<b id="6">7</b><b>9</b>10</div> (1 2 3 4 Leaf 4 5 6 7 key 9 8 Leaf 9 10)
+reads: <div>old<b>new</b>new</div> (Leaf new)
+throws: thrown (a b)
+without an element: static, attributes, texts, conditions, rows, blocks, empty list, lists in conditions, texts of a list, fragment, twice, generic, tree, order, reads, throws
+yields: Leaf second <p>first<b>second</b></p>
+waits: <p><div id="w1"><b>w2</b>w3</div><div id="w1"><b>w2</b>w3</div></p> (w1 w2 Leaf w2 w3)
