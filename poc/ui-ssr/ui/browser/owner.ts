@@ -20,10 +20,19 @@ export class Owner {
   readonly depth: number;
   constructor(readonly outer: Owner | null) {
     this.depth = outer === null ? 0 : outer.depth + 1;
-    if (outer !== null) (outer.inner ??= new Set()).add(this);
+  }
+
+  /** Known to those above only when there is something to end. */
+  private linked = false;
+  private link(): void {
+    if (this.linked || this.outer === null) return;
+    this.linked = true;
+    (this.outer.inner ??= new Set()).add(this);
+    this.outer.link();
   }
 
   onEnd(run: () => void): void {
+    this.link();
     (this.ends ??= []).push(run);
   }
 

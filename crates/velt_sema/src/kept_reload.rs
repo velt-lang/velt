@@ -544,6 +544,10 @@ pub(crate) fn same_source<'c>(
         let crate::defs::DefInfo::Fn(f) = &cx.info[d.0 as usize] else {
             return None;
         };
+        // (A component's writing body: made anew beside it, `collect/jsx_written.rs`.)
+        if f.name.ends_with(crate::collect::jsx_written::OUT_PARAM) {
+            return None;
+        }
         let Some(crate::defs::FnSource::Decl(of)) = f.source.get() else {
             return None;
         };

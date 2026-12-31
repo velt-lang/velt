@@ -21,6 +21,15 @@ const Level = component<{ depth: number; leaf: Signal<string>; at: number }>((pr
   );
 });
 
+// Without setup a component may be a plain function.
+function Plain({ depth, leaf, at }: { depth: number; leaf: Signal<string>; at: number }) {
+  return (
+    <div class="level">
+      {depth === 0 ? (at === 700 ? <b>{leaf.value}</b> : <b>leaf</b>) : <><Plain depth={depth - 1} leaf={leaf} at={at * 2} /><Plain depth={depth - 1} leaf={leaf} at={at * 2 + 1} /></>}
+    </div>
+  );
+}
+
 const Form = component(() => {
   const fields = Array.from({ length: 10 }, (_, i) => signal(`value ${i}`));
   return () => (
@@ -56,6 +65,11 @@ window.bench = {
   tree(root) {
     const leaf = signal("leaf");
     mount(component(() => () => <Level depth={10} leaf={leaf} at={0} />), root, false);
+    return (s) => { leaf.value = s; };
+  },
+  plain(root) {
+    const leaf = signal("leaf");
+    mount(() => <Plain depth={10} leaf={leaf} at={0} />, root, false);
     return (s) => { leaf.value = s; };
   },
   form(root) { mount(Form, root, false); },

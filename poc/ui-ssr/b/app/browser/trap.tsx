@@ -1,5 +1,5 @@
 // Ordinary mistakes in model B; the development build must name each.
-import { component, mount, signal } from "ui";
+import { component, computed, first, mount, signal } from "ui";
 
 const Twice = component(() => {
   const count = signal(1);
@@ -13,4 +13,13 @@ const Writes = component(() => () => {
   other.value = n.value + 1; // written while rendering
   return <p>{other.value}</p>;
 });
-mount(component(() => () => <div><Twice /><NoKeys /><Writes /></div>), document.getElementById("app")!);
+// A computed made in setup follows the props; what setup took out of them does not, and is named.
+const given = signal(1);
+const Taken = component<{ size: number }>((props) => {
+  const { size } = props;
+  const twice = computed(() => props.size * 2);
+  const start = first(() => props.size); // meant: not named
+  return () => <p id="taken">{size}|{props.size}|{twice.value}|{start}</p>;
+});
+const Holder = component(() => () => <div><button id="more" onClick={() => { given.value += 1; }}>more</button><Taken size={given.value} /></div>);
+mount(component(() => () => <div><Twice /><NoKeys /><Writes /><Holder /></div>), document.getElementById("app")!);

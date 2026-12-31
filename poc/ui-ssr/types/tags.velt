@@ -1,0 +1,11 @@
+// @jsxImportSource ./ui
+// 1. A renderer's package adds its tags.
+import { renderToStringSync } from "velt/jsx";
+declare module "./ui/jsx-runtime" {
+  interface IntrinsicElements {
+    box: { width?: number };
+  }
+}
+function main() {
+  console.log(renderToStringSync(<box width={3}><b title="t">x</b></box>));
+}

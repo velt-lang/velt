@@ -58,6 +58,10 @@ async function once(model, n) {
     }
     root = fresh(); let set = await time("deep tree, 2,047 components", () => bench.tree(root));
     await time("one leaf of it", () => set("new")); check([...root.querySelectorAll("b")].some((b) => b.textContent === "new"), "leaf");
+    if (bench.plain) {
+      root = fresh(); set = await time("the same, plain functions", () => bench.plain(root));
+      await time("one leaf of that", () => set("new")); check([...root.querySelectorAll("b")].some((b) => b.textContent === "new"), "plain leaf");
+    }
     root = fresh(); bench.form(root); await settle();
     const input = root.querySelectorAll("input")[4];
     await time("a key in a form of 10 inputs", () => { input.value += "!"; input.dispatchEvent(new Event("input", { bubbles: true })); });

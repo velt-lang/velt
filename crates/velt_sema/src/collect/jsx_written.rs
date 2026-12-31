@@ -9,6 +9,7 @@ use velt_syntax::ast;
 use super::ItemDefs;
 use crate::body::expr::jsx::holds_jsx;
 use crate::ctx::Ctx;
+use crate::hir::DefId;
 
 /// The output's parameter where the source names none.
 pub(crate) const OUT_PARAM: &str = "(JSX out)";
@@ -23,28 +24,43 @@ pub(crate) fn written_name(name: &str) -> String {
 
 /// Declares the writing body of `item` of module `m`, if it is such a component.
 pub(super) fn declare<'m>(cx: &mut Ctx<'m>, m: usize, item: &'m ast::Item, items: &mut ItemDefs) {
-    if let ast::ItemKind::Var(v) = &item.kind {
-        if let Some(f) = made_component(cx, m, v) {
-            let item = Box::leak(Box::new(ast::Item {
-                kind: ast::ItemKind::Function(f),
-                exported: false,
-                span: item.span,
-            }));
-            super::declare::declare_item(cx, m, item, items);
-        }
+    let Some(f) = second(cx, m, item) else {
         return;
+    };
+    let item = Box::leak(Box::new(ast::Item {
+        kind: ast::ItemKind::Function(f),
+        exported: false,
+        span: item.span,
+    }));
+    super::declare::declare_item(cx, m, item, items);
+}
+
+/// The writing body of component `item`, edited, and the definition it is the code of
+/// (`crate::kept`).
+pub(crate) fn again(cx: &Ctx, m: usize, item: &ast::Item) -> Option<(DefId, &'static ast::FnDecl)> {
+    let f = second(cx, m, item)?;
+    let crate::ctx::Item::Def(d) = cx.scopes[m].items.get(&f.sig.name.name)? else {
+        return None;
+    };
+    Some((*d, Box::leak(Box::new(f))))
+}
+
+/// The writing body of `item` of module `m`, if it is such a component.
+fn second(cx: &Ctx, m: usize, item: &ast::Item) -> Option<ast::FnDecl> {
+    if let ast::ItemKind::Var(v) = &item.kind {
+        return made_component(cx, m, v);
     }
     let ast::ItemKind::Function(f) = &item.kind else {
-        return;
+        return None;
     };
     let s = &f.sig;
     let plain = !s.is_async && !s.is_generator && !s.is_unsafe && f.overloads.is_empty();
     let made = s.params.last().is_some_and(|p| p.name.name == OUT_PARAM);
     if !plain || made || s.params.len() > 1 || !s.name.name.starts_with(char::is_uppercase) {
-        return;
+        return None;
     }
     if !writes(cx, m) || !f.body.stmts.iter().any(returns_jsx) {
-        return;
+        return None;
     }
     let at = Span::new(s.name.span.file, s.name.span.lo, s.name.span.lo);
     let id = |name: &str| ast::Ident {
@@ -68,12 +84,7 @@ pub(super) fn declare<'m>(cx: &mut Ctx<'m>, m: usize, item: &'m ast::Item, items
         rest: false,
         span: at,
     });
-    let item = Box::leak(Box::new(ast::Item {
-        kind: ast::ItemKind::Function(f),
-        exported: false,
-        span: item.span,
-    }));
-    super::declare::declare_item(cx, m, item, items);
+    Some(f)
 }
 
 /// `const Row = component<P>((props, cx) => …)`, `component` imported from the module's JSX import

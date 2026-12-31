@@ -80,3 +80,14 @@ export const Level = component<{ depth: number; branching: number }>((props) => 
     </div>
   );
 });
+
+/** Level without setup: a plain function. */
+export function PlainLevel({ depth, branching }: { depth: number; branching: number }) {
+  return (
+    <div class={`lvl lvl-${depth}`}>
+      {depth <= 1
+        ? "leaf"
+        : Array.from({ length: branching }, () => <PlainLevel depth={depth - 1} branching={branching} />)}
+    </div>
+  );
+}

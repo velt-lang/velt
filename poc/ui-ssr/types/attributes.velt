@@ -1,0 +1,14 @@
+// @jsxImportSource ./ui
+// 2. A package adds an attribute to every component (sigx's islands: client:load).
+import { renderToStringSync } from "velt/jsx";
+declare module "./ui/jsx-runtime" {
+  interface IntrinsicAttributes {
+    "client:load"?: boolean;
+  }
+}
+function Card(props: { n: number }) {
+  return <b>{props.n}</b>;
+}
+function main() {
+  console.log(renderToStringSync(<Card client:load n={1} />));
+}

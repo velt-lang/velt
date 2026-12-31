@@ -7,6 +7,8 @@ export interface Bench {
   /** Makes the rows in an empty root, or takes over what is there. */
   rows(root: HTMLElement, n: number, hydrate: boolean): Ops;
   tree(root: HTMLElement): (text: string) => void;
+  /** The tree of plain functions, where that is another thing. */
+  plain?(root: HTMLElement): (text: string) => void;
   form(root: HTMLElement): void;
 }
 export interface Ops {
