@@ -127,3 +127,52 @@ fn a_conversion_that_is_kept_first_is_said() {
         &[("n += (a as L).length;", None), ("show(a as L);", SAID)],
     );
 }
+
+/// Nothing new is said here where the record's or the object's way through the functions is another: the cast
+/// is in a function of its own, and so is another write of the field.
+const WAYS: &str = "type V = { a: number }; type O = { a: number; d?: string }; type P = { a: number; b: string };
+function seen(r: Record<string, number>): V { return r as unknown as V; }
+function write(v: V): void { v.a = 5; }
+function fill(o: unknown): number { const f = o as O; f.d = \"d\"; return f.a; }
+function far(r: Record<string, number>, p: P): void { let n = 1; HERE; console.log(n, p.a); }
+function main() {
+  const r: Record<string, number> = { a: 1 }; const p: P = { a: 1, b: \"b\" }; const own: P = { a: 2, b: \"c\" };
+  write({ a: 1 }); console.log(seen(r).a, fill(own)); far(r, p); console.log(r.a, p.a, p);
+}";
+
+#[test]
+fn a_record_that_is_written_through_another_functions_cast_is_found() {
+    let records = Some("the records it casts, or what generic code does");
+    let edits = [
+        ("n += seen(r).a;", None),
+        ("const v = seen(r); v.a = 9;", records),
+    ];
+    each(WAYS, &edits);
+}
+
+#[test]
+fn an_object_that_is_cast_elsewhere_and_seen_here_is_found() {
+    let sees = Some("who sees an object it casts");
+    each(WAYS, &[("n += p.a;", None), ("n += fill(p);", sees)]);
+}
+
+/// Generic code converts types here that nobody writes down: a pass before the look makes them, after others
+/// that a reload makes for the edited function alone.
+const NEW_TYPES: &str = "type P = { a: number; b: string }; type V = { a: number };
+class Box<T> { constructor(public of: T) {} }
+function rows<T>(x: any): Box<T>[] { return x as Box<T>[]; }
+function hold<T>(x: T): any { const all: any = [new Box(x)]; return all; }
+function view(p: P): void { const v = p as unknown as V; v.a = 5; console.log(p.a, v.a, p.b); }
+async function later(xs: number[]): Promise<string[]> { return Promise.all(xs.map(async (x) => { await sleep(1); return `${x}`; })); }
+function fails(n: number): number { if (n > 90) throw new TypeError(\"no\"); return n; }
+function far(p: P): void { let n = 1; HERE; console.log(n, p.a); }
+async function main() {
+  const p: P = { a: 1, b: \"b\" }; view(p); far(p);
+  const held = hold(p); const r = rows<V>(held); r[0].of.a = 3;
+  try { console.log(fails(3), held[0].of.a, await later([1, 2]), await spawn(async () => [{ q: 1 }].length)); } catch (e) { console.log(e); }
+}";
+
+#[test]
+fn types_that_generic_code_converts_have_the_same_names() {
+    each(NEW_TYPES, &[("n = n * 2 - 1;", None), ("n += p.a;", None)]);
+}
