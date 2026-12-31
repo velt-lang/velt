@@ -62,7 +62,11 @@ fn slots(p: &Program, a: &AdtDef) -> Vec<String> {
         Def::Fn(f) => f.name.rsplit("::").next().unwrap_or_default().to_string(),
         _ => String::new(),
     };
-    a.vtable.iter().map(name).collect()
+    // (`Error.cause` has a slot only beside the class that overrides it: `OVERRIDDEN_ACROSS_STD`.)
+    let is_cause = |name: &String| name.ends_with("cause");
+    (a.vtable.iter().map(name))
+        .filter(|name| !is_cause(name))
+        .collect()
 }
 
 #[test]
@@ -90,6 +94,21 @@ fn a_class_of_std_s_has_the_same_table_whatever_is_loaded() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// With all of std loaded no class has a slot for the list alone: what is in it is overridden somewhere.
+#[test]
+fn the_list_has_no_method_that_nothing_overrides() {
+    let all = with_subclasses();
+    let (listed, needed) = (checked(&all, true), checked(&all, false));
+    let of = |p: &Program| -> BTreeMap<String, Vec<String>> {
+        (classes(p).map(|a| (a.name.clone(), slots(p, a)))).collect()
+    };
+    let needed = of(&needed);
+    let more: Vec<_> = (of(&listed).into_iter())
+        .filter(|(class, slots)| needed.get(class).is_some_and(|n| n != slots))
+        .collect();
+    assert!(more.is_empty(), "{more:#?}");
 }
 
 /// A built program has the slots it needs alone.

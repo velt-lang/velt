@@ -11,6 +11,10 @@ use crate::hir::DefId;
 /// The methods of std's classes that a class of another std module overrides, by their keys, in the class that
 /// introduces them. `a_class_of_std_s_has_the_same_table_whatever_is_loaded` (tests/std_slots.rs) compares it with
 /// std.
+///
+/// Not `Error`'s `cause`, which one class of tasks overrides: what a slot holds is compiled, and that of `cause`
+/// brings the class of an error's rarer values into a program that has no such error. The first save with one,
+/// which counts them, would restart it.
 pub const OVERRIDDEN_ACROSS_STD: &[(&str, &[&str])] = &[
     (
         "std/compress/brotli/position_table::PositionTable",
@@ -58,7 +62,7 @@ pub const OVERRIDDEN_ACROSS_STD: &[(&str, &[&str])] = &[
     ),
     (
         "std/prelude/errors::Error",
-        &["cause", "name", "set cause", "set name", "toString"],
+        &["name", "set name", "toString"],
     ),
 ];
 
