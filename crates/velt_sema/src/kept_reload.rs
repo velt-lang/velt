@@ -144,6 +144,8 @@ pub(crate) struct ForReload {
     /// The functions a pass over the unit's looks at, where it is asked of these alone (`crate::kept_block`):
     /// each with the closures it makes.
     pub only: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
+    /// The graph of the libraries' functions, on its way to the answers kept (`crate::kept_rules::Rules`).
+    pub libraries: std::cell::RefCell<Option<std::rc::Rc<crate::ownership::Libraries>>>,
     /// The types of the values the edited bodies converted to `any` before (`crate::kept_views`).
     pub converted_before: rustc_hash::FxHashSet<TyId>,
 }
