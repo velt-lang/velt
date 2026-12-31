@@ -341,7 +341,7 @@ pub(crate) fn check_generic_bodies(cx: &mut Ctx, uses: &[(DefId, Uses)]) {
     let mut s = Found::default();
     for (f, u) in uses {
         let (mut w, mut own) = (Walk::default(), vec![]);
-        for (t, span) in &u.types {
+        for (t, span) in u.types() {
             stored_types(cx, *t, &mut w, &mut own, 0);
             if std::mem::take(&mut w.cut) {
                 s.limits.push(*span);
