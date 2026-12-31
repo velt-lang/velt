@@ -57,6 +57,8 @@ struct Tags {
     /// Its `value` is a type parameter: it takes each value as it is, not as a `JSX.AttrValue`.
     any_value: bool,
     parts: Parts,
+    /// `jsxMarkupBuilder(out)` (optional, with `jsxWriteMarkup`): the `StringBuilder` markup goes to.
+    builder: Option<DefId>,
 }
 
 /// How the parts of an element known at compile time are written.
@@ -91,6 +93,7 @@ pub(super) fn writer(cx: &mut Ctx, t: usize, source: &str, at: Span) -> Option<O
                 attr,
                 any_value: value.is_some_and(|t| matches!(cx.ty.kind(t), TyKind::Param(_))),
                 parts,
+                builder: markup.and(find("jsxMarkupBuilder")),
             }))
         }
         (None, None) if around == (None, None) => Some(None),
@@ -294,6 +297,20 @@ impl FnCx<'_, '_> {
             t.w.markup()
                 .expect("ICE: markup for a runtime that takes none");
         let markup = std::mem::take(&mut t.markup);
+        // Under `velt dev` it stays a call of the runtime's own function: a save of the text alone is an
+        // edit of a literal then, which one of std's functions is given isn't (`kept_shape`).
+        let builder = t.w.tags.and_then(|t| t.builder);
+        if let Some(b) = builder.filter(|_| !self.cx.lazy.jit) {
+            let out = self.output(&t.w, span);
+            let builder = self.jsx_call(t.p, b, "jsxMarkupBuilder", vec![out], span);
+            let append = ast::Ident {
+                name: "append".to_string(),
+                span,
+            };
+            let markup = super::attrs::str_lit_ast(&markup, span);
+            let call = self.method_call_on(builder, &append, &[], &[markup], None, span);
+            return t.run(call);
+        }
         let markup = self.str_lit(&markup, span);
         self.write_call(t, d, "jsxWriteMarkup", vec![markup], span);
     }

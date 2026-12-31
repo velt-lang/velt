@@ -13,6 +13,10 @@ export function jsxWriteMarkup(out: Out, markup: string): void {
   out.text.append(markup);
 }
 
+export function jsxMarkupBuilder(out: Out): StringBuilder {
+  return out.text;
+}
+
 export function jsxWriteText(out: Out, text: string): void {
   out.text.append(escapeHtml(text));
 }

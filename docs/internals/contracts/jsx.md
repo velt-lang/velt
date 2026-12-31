@@ -449,6 +449,7 @@ export nothing in this section applies.
 | `jsxWritten(write: (out: Out) => void): Element` | what a function that only writes gives where JSX is a value, as an element | needed |
 | `jsxWriteAttr(out, name: string, value: AttrValue)` | an attribute of an intrinsic element; declared as `jsxWriteAttr<V>(out, name: string, value: V)`, each value as it is, a `string` as a `string` | for intrinsic elements: without these they are values, made by `jsx` |
 | `jsxWriteMarkup(out, markup: string)` | their parts known at compile time, folded and escaped as in a template ("SSR precompile"): tags, attributes written `a="text"`, and text between tags, without a `'`. Never the value of an expression, not of a literal or a constant either | with it, this one |
+| `jsxMarkupBuilder(out): StringBuilder` | nothing: it gives the `StringBuilder` of `velt/text` that `jsxWriteMarkup` appends to, and the same markup is appended there in place of that call, as fast as a program written by hand (`velt dev` makes the call) | optional, with `jsxWriteMarkup` |
 | `jsxWriteOpen(out, tag: string)`, `jsxWriteClose(out, tag: string)` | before an element's attributes, and after its children (every element is closed, a void one too) | or these two |
 | `jsxWriteKey(out, key: string \| number)` | a `key`, just before the element or component that has it | optional |
 
