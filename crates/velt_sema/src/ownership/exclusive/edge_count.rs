@@ -176,8 +176,13 @@ fn lines(cx: &Ctx, tables: &Tables, proxies: bool) -> Lines {
 }
 
 /// Says how what the program gives differs from the first reload's.
-pub(crate) fn say(cx: &Ctx) {
+pub(crate) fn say(cx: &Ctx, way: &str) {
     if std::env::var_os("VELT_SEMA_EDGE").is_none() {
+        return;
+    }
+    eprintln!("velt-sema: EDGE way: {way}");
+    if way == "cold" || way == "kept" {
+        *FIRST.lock().unwrap() = None;
         return;
     }
     let mut copy = Box::new(cx.clone());
