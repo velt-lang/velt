@@ -39,7 +39,7 @@ impl FnCx<'_, '_> {
         self.atomic_value_ty(t, class.span);
         let kind = H::AdtLit {
             def: d,
-            type_args: vec![t],
+            type_args: vec![t].into(),
             fields: ck.args,
             converted: Conversion::No,
             spread: None,
@@ -246,7 +246,11 @@ impl FnCx<'_, '_> {
 
     pub(super) fn u8_lit(&mut self, v: u8, span: Span) -> hir::Expr {
         let u8_ = self.cx.ty.intern(TyKind::Int(IntTy::U8));
-        self.mk(H::Lit(Lit::Int(u128::from(v))), u8_, span)
+        self.mk(
+            H::Lit(Lit::Int(velt_common::U128::new(u128::from(v)))),
+            u8_,
+            span,
+        )
     }
 }
 

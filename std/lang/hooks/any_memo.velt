@@ -11,9 +11,12 @@
 // stack and passes its address to the conversions it calls, so nothing is kept per thread, and a
 // conversion that panics leaves nothing behind but the table. An entry holds no reference: the
 // objects it names live as long as the conversion, the source in the value converted and the
-// target in what it builds.
+// target in what it builds. A look through an object (`velt_vir` `any_view/walk.rs`) converts a
+// field and drops what that built: it has the memo forget those targets (`anyMemoForget`), so the same
+// object in a later field is built again. What it looked through itself stays noted, as its own
+// target: that lives in the value converted, and is looked through once.
 
-import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
+import { addressLoad, addressStore, noInline, rawAlloc, rawFree } from "velt/lang/intrinsics";
 
 /** The table's first capacity, in entries (a power of two). */
 const FIRST_CAP: usize = 32;
@@ -22,8 +25,17 @@ const FIRST_CAP: usize = 32;
  * whatever order std is loaded in) and the object built, a word each.
  */
 const ENTRY: usize = 24;
-/** Bytes before the entries: the capacity and the length. */
-const HEAD: usize = 16;
+/**
+ * Bytes before the entries: the capacity; the entries in use; how many of them are forgotten (their object
+ * is 0); the log of the objects built, once something of them may be forgotten (`anyMemoBuilt`); its
+ * length; its capacity. The log is a block of its own, the source and the type of each. Where it is
+ * wanted and has no block yet, its place holds `WANTED`, as the memo's word does before the table is made.
+ */
+const HEAD: usize = 48;
+const WANTED: usize = 1;
+/** Bytes per entry of the log, and its first capacity. */
+const LOGGED: usize = 16;
+const FIRST_LOG: usize = 16;
 
 function load(a: usize): usize {
   // SAFETY: `a` is the memo's word, whose address its glue passed, or a word of its table.
@@ -48,6 +60,10 @@ function table(cap: usize): usize {
   const t = rawAlloc(HEAD + cap * ENTRY);
   store(t, cap);
   store(t + 8, 0);
+  store(t + 16, 0);
+  store(t + 24, 0);
+  store(t + 32, 0);
+  store(t + 40, 0);
   for (let i: usize = 0; i < cap; i++) {
     store(t + HEAD + i * ENTRY, 0);
   }
@@ -68,6 +84,39 @@ function put(t: usize, src: usize, ty: u64, made: usize): void {
   store(t + 8, load(t + 8) + 1);
 }
 
+/** Notes in the log of the table `t`, which is wanted, that an object was built from `src` as `ty`. */
+@noInline
+function logged(t: usize, src: usize, ty: u64): void {
+  const n = load(t + 32);
+  const cap = load(t + 40);
+  if (n == cap) {
+    const more = cap == 0 ? FIRST_LOG : cap * 2;
+    const log = rawAlloc(more * LOGGED);
+    for (let i: usize = 0; i < n * 2; i++) {
+      store(log + i * 8, load(load(t + 24) + i * 8));
+    }
+    freeLog(t);
+    store(t + 24, log);
+    store(t + 40, more);
+  }
+  const e = load(t + 24) + n * LOGGED;
+  store(e, src);
+  store(e + 8, ty as usize);
+  store(t + 32, n + 1);
+}
+
+/** Gives back the block of the log of the table `t`, if it has one. */
+function freeLog(t: usize): void {
+  const cap = load(t + 40);
+  if (cap != 0) {
+    // SAFETY: the log's block, of its capacity, made by `logged`; the caller puts another in its place, or
+    // gives the table back.
+    unsafe {
+      rawFree(load(t + 24), cap * LOGGED);
+    }
+  }
+}
+
 /**
  * What the conversion whose memo's word is at `memo` built from `src` as type `ty`, if it did;
  * else 0, with `made` recorded as that object. One call per object built: a value without a cycle
@@ -75,8 +124,10 @@ function put(t: usize, src: usize, ty: u64, made: usize): void {
  */
 export function anyMemoTake(memo: usize, src: usize, ty: u64, made: usize): usize {
   let t = load(memo);
-  if (t == 0) {
+  if (t <= WANTED) {
+    const log = t;
     t = table(FIRST_CAP);
+    store(t + 24, log);
     store(memo, t);
   }
   const cap = load(t);
@@ -88,21 +139,37 @@ export function anyMemoTake(memo: usize, src: usize, ty: u64, made: usize): usiz
       break;
     }
     if (s == src && load(e + 8) == (ty as usize)) {
-      return load(e + 16);
+      const built = load(e + 16);
+      if (built == 0) {
+        store(e + 16, made);
+        store(t + 16, load(t + 16) - 1);
+        if (made != src) {
+          logged(t, src, ty);
+        }
+      }
+      return built;
     }
     i = (i + 1) & (cap - 1);
   }
+  if (load(t + 24) != 0 && made != src) {
+    logged(t, src, ty);
+  }
   if ((load(t + 8) + 1) * 4 > cap * 3) {
-    // Past three quarters full: a table of twice the capacity, with every entry moved.
-    const bigger = table(cap * 2);
+    // Past three quarters full: a table with room for as many again, with every entry moved but the
+    // forgotten ones.
+    const live = load(t + 8) - load(t + 16);
+    const bigger = table(live * 2 > cap ? cap * 2 : cap);
     for (let k: usize = 0; k < cap; k++) {
       const e = t + HEAD + k * ENTRY;
       const s = load(e);
-      if (s != 0) {
+      if (s != 0 && load(e + 16) != 0) {
         put(bigger, s, load(e + 8) as u64, load(e + 16));
       }
     }
-    // SAFETY: the old table's block, of its capacity; its entries are in the new one.
+    for (let at: usize = 24; at < HEAD; at += 8) {
+      store(bigger + at, load(t + at));
+    }
+    // SAFETY: the old table's block, of its capacity; its entries are in the new one, and so is its log.
     unsafe {
       rawFree(t, HEAD + cap * ENTRY);
     }
@@ -118,12 +185,60 @@ export function anyMemoTake(memo: usize, src: usize, ty: u64, made: usize): usiz
   return 0;
 }
 
+/**
+ * How many objects the conversion whose memo's word is at `memo` has built, for `anyMemoForget`: of those
+ * built since this was first asked.
+ */
+export function anyMemoBuilt(memo: usize): usize {
+  const t = load(memo);
+  if (t <= WANTED) {
+    store(memo, WANTED);
+    return 0;
+  }
+  if (load(t + 24) == 0) {
+    store(t + 24, WANTED);
+  }
+  return load(t + 32);
+}
+
+/**
+ * Forgets the objects that the conversion whose memo's word is at `memo` built after the first `built`
+ * (`anyMemoBuilt`): what held them was dropped.
+ */
+export function anyMemoForget(memo: usize, built: usize): void {
+  const t = load(memo);
+  if (t > WANTED && load(t + 32) > built) {
+    forget(t, built);
+  }
+}
+
+@noInline
+function forget(t: usize, built: usize): void {
+  const cap = load(t);
+  for (let n = load(t + 32); n > built; n--) {
+    const of = load(t + 24) + (n - 1) * LOGGED;
+    const src = load(of);
+    const ty = load(of + 8);
+    let e = t + HEAD + home(src, ty as u64, cap) * ENTRY;
+    while (load(e) != src || load(e + 8) != ty) {
+      e += ENTRY;
+      if (e == t + HEAD + cap * ENTRY) {
+        e = t + HEAD;
+      }
+    }
+    store(e + 16, 0);
+  }
+  store(t + 16, load(t + 16) + load(t + 32) - built);
+  store(t + 32, built);
+}
+
 /** Gives back the table of the memo whose word is at `memo`, if the conversion made one. */
 export function anyMemoFree(memo: usize): void {
   const t = load(memo);
-  if (t == 0) {
+  if (t <= WANTED) {
     return;
   }
+  freeLog(t);
   // SAFETY: the table's block, of its capacity, made by `table` and given back once: the word
   // that held it is cleared.
   unsafe {

@@ -5,7 +5,8 @@
 //! changed nothing, changed the bodies of some functions and nothing else, or changed something
 //! else (a signature, a type, an import, a definition added or removed), which only the cold
 //! front end handles. Comparing source text is conservative: a comment or a blank line inside a
-//! body counts as a body edit, and one between definitions as another change.
+//! body counts as a body edit, and one inside a type or a parameter list as another change. One between
+//! definitions changes no code, but the lines of what is below it ([`PLACES`]).
 
 mod runs_once;
 mod touched;
@@ -15,6 +16,7 @@ pub use touched::touched;
 
 use std::path::{Path, PathBuf};
 
+use crate::driver::PLACES;
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -39,7 +41,7 @@ struct File {
     /// Its text, which a later snapshot of the same text reuses the parse of.
     src: String,
     defs: Vec<Def>,
-    /// The text between and around the definitions (comments, blank lines).
+    /// The text between and around the definitions, where it is more than comments and blanks.
     rest: String,
     /// The text of its top-level statements, which `rest` has too.
     script: Vec<String>,
@@ -80,6 +82,8 @@ struct Body {
 pub enum Edit {
     /// Nothing in the program's own files.
     None,
+    /// Only comments and blank lines between definitions.
+    Comments,
     /// Only these function bodies (`greet`, `User.greet`), in file order.
     Bodies(Vec<String>),
     /// Something else, the first such change said in words.
@@ -90,6 +94,7 @@ impl std::fmt::Display for Edit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Edit::None => write!(f, "no change to the program's code"),
+            Edit::Comments => write!(f, "comments and blank lines"),
             Edit::Bodies(names) => write!(f, "the bodies of {}", names.join(", ")),
             Edit::Other(why) => write!(f, "{why}"),
         }
@@ -193,11 +198,27 @@ fn own_dir(root: &Path) -> PathBuf {
 
 impl File {
     fn of(src: &str) -> File {
-        let (module, _) = velt_syntax::parse_file(FileId(0), src);
+        let (module, _, comments) = velt_syntax::parse_file_and_comments(FileId(0), src);
+        // The text of `from..to`, where it isn't all comments and blanks.
+        let code = |from: usize, to: usize| -> &str {
+            let first = comments.partition_point(|c| (c.start as usize) < from);
+            let mut at = from;
+            let mut blank = true;
+            for c in (comments[first..].iter()).take_while(|c| c.end as usize <= to) {
+                blank &= src[at..c.start as usize].trim().is_empty();
+                at = c.end as usize;
+            }
+            match blank && src[at..to].trim().is_empty() {
+                true => "",
+                false => &src[from..to],
+            }
+        };
         let mut file = File {
             src: src.to_string(),
             ..File::default()
         };
+        // A comment at the top may name the JSX runtime of the file.
+        file.made.extend(module.jsx_import_source.clone());
         let mut at = 0usize;
         // In source order, without the function the parser makes of the top-level statements
         // (`velt_syntax::is_script_main`, after the declarations and spanning them): the
@@ -233,12 +254,12 @@ impl File {
                 file.defs.clear();
                 return file;
             }
-            file.rest.push_str(&src[at..lo]);
+            file.rest.push_str(code(at, lo));
             file.rest.push('\u{0}');
             at = hi;
             file.defs.push(Def::of(src, item, i));
         }
-        file.rest.push_str(&src[at..]);
+        file.rest.push_str(code(at, src.len()));
         file
     }
 }
@@ -327,12 +348,16 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
     match located(old, new) {
         Err(why) => Edit::Other(why),
         Ok(changed) if changed.is_empty() => Edit::None,
-        Ok(changed) => Edit::Bodies(changed.into_iter().map(|(_, name)| name).collect()),
+        Ok(changed) if changed.iter().all(|(_, name)| name == PLACES) => Edit::Comments,
+        Ok(changed) => {
+            let names = changed.into_iter().map(|(_, name)| name);
+            Edit::Bodies(names.filter(|n| n != PLACES).collect())
+        }
     }
 }
 
-/// The function bodies changed from `old` to `new`, each with its file, in file order; why not
-/// when something else changed.
+/// The function bodies changed from `old` to `new`, each with its file, in file order, and [`PLACES`] of a
+/// file that is another without one; why not when something else changed.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
     if old.others != new.others {
         return Err("a file of a fetched package changed".into());
@@ -353,10 +378,11 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         };
         if a.rest != b.rest || a.made != b.made || a.defs.len() != b.defs.len() {
             return Err(format!(
-                "{}: a definition, comment or import outside the functions changed",
+                "{}: a definition or import outside the functions changed",
                 path.display()
             ));
         }
+        let before = changed.len();
         for (x, y) in a.defs.iter().zip(&b.defs) {
             if x.name != y.name || x.shape != y.shape || x.bodies.len() != y.bodies.len() {
                 return Err(format!("{}: `{}` changed", path.display(), y.name));
@@ -371,6 +397,9 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                     changed.push(edit);
                 }
             }
+        }
+        if changed.len() == before && a.src != b.src {
+            changed.push((path, PLACES.to_string()));
         }
     }
     Ok(changed)
@@ -613,9 +642,46 @@ const SPEED = 5;
         ));
         assert!(other(format!("{V1}\nfunction added() {{}}\n")));
         assert!(other(V1.replace("function twice", "function thrice")));
-        assert!(other(
-            V1.replace("class User {", "// a comment\nclass User {")
-        ));
+        // Code between definitions, whatever stands with it.
+        let script = |s: &str| format!("{V1}\n{s}");
+        for (a, b) in [
+            ("let n = 1;\nn;\n", "let n = 1;\nn; // it\n"),
+            ("f();\n", "f();\n\n"),
+        ] {
+            assert!(
+                matches!(edit(&script(a), &script(b)), Edit::Other(_)),
+                "{b}"
+            );
+        }
+        // A comment that says where a file's elements come from.
+        assert!(other(format!("// @jsxImportSource mine\n{V1}")));
+    }
+
+    #[test]
+    fn a_comment_between_definitions_changes_no_code() {
+        for (from, to) in [
+            ("class User {", "// a comment\nclass User {"),
+            ("class User {", "/* one\n   two */ class User {"),
+            ("function twice", "/** Doc. */\n\n\nfunction twice"),
+            ("import { helper }", "\n// The top.\nimport { helper }"),
+            ("helper());\n}\n", "helper());\n}\n// The end.\n"),
+        ] {
+            let after = V1.replace(from, to);
+            assert_eq!(edit(V1, &after), Edit::Comments, "{to}");
+            assert_eq!(edit(&after, V1), Edit::Comments, "{to}");
+            // Beside a body: that body.
+            let body = after.replace("return n * 2;", "return n * 3;");
+            assert_eq!(edit(V1, &body), Edit::Bodies(vec!["twice".into()]));
+        }
+        // A comment gone from between two, another come: still none of the code.
+        let (a, b) = (
+            V1.replace("class", "// x\nclass"),
+            V1.replace("function twice", "// y\nfunction twice"),
+        );
+        assert_eq!(edit(&a, &b), Edit::Comments);
+        // What looks like one is none.
+        let v = "function f() { return 1; }\n\"// no\";\nfunction g() { return 2; }\n";
+        assert!(matches!(edit(v, &v.replace("no", "yes")), Edit::Other(_)));
     }
 
     #[test]

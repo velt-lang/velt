@@ -762,10 +762,31 @@ async function main(fs) {
     process.stderr.write("usage: node velt_web.mjs <program.wasm> [args...]\n");
     process.exit(2);
   }
-  const code = await runVelt(fs.readFileSync(file), {
+  return runVelt(fs.readFileSync(file), {
     write: (stream, bytes) => fs.writeSync(stream, bytes),
   });
-  process.exit(code);
+}
+
+/**
+ * Ends node with the exit code `run` settles with: for a file named on node's command line. One that
+ * nothing can settle any more is told, with 13, node's code for an `await` left so at a module's top.
+ *
+ * There is none at the top of this file or of velt_threads.mjs, which every worker loads: node 22 dies
+ * ("Check failed: (location_) != nullptr") when a worker is stopped just as it goes on from the
+ * `await` of a module it imports.
+ */
+export function endNode(run) {
+  let waits = true;
+  process.exitCode = 13;
+  process.on("exit", (code) => {
+    if (waits && code === 13) {
+      node("node:fs").writeSync(2, "velt: the program ended while it still waited for something\n");
+    }
+  });
+  run.then((code) => {
+    waits = false;
+    process.exit(code);
+  });
 }
 
 // Node's modules come from `process.getBuiltinModule` (node 20.16 and newer), not an `import`, so
@@ -776,7 +797,7 @@ if (
   process.argv?.[1] &&
   import.meta.url === node("node:url").pathToFileURL(process.argv[1]).href
 ) {
-  await main(node("node:fs"));
+  endNode(main(node("node:fs")));
 } else if (typeof node !== "function" && globalThis.process?.argv?.[1]?.endsWith("velt_web.mjs")) {
   process.stderr.write("velt_web.mjs needs node 20.16 or newer (process.getBuiltinModule)\n");
   process.exit(2);

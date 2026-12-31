@@ -78,11 +78,13 @@ pub use cpu::{
     required_features, x86_features_from_macros, ARM_FEATURES, DEFAULT_X86_CPU, X86_FEATURES,
     X86_FEATURE_MACROS,
 };
-pub use dev::{reader, DevSession, Edited, FunctionRead, JitProgram, Reload, Whole};
+pub use dev::{
+    called_as, reader, Called, DevSession, Edited, FunctionRead, JitProgram, Reload, Rest, Whole,
+};
 pub use finished::Finished;
 pub use hook_libraries::{
-    hook_library_foreign_import, hook_library_open, load_hook_library, open_hook_library,
-    ForeignImport,
+    hook_library_foreign_import, hook_library_open, load_hook_library, load_lasting_library,
+    open_hook_library, ForeignImport,
 };
 pub use isa::has_thread_local_data;
 pub use kept::{

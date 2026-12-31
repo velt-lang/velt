@@ -18,6 +18,8 @@ use velt_common::FileId;
 use velt_sema::hir::{self, DefId, TyId};
 use velt_sema::interface::{Change, Summary};
 
+use super::boxing::told::News;
+use super::std_defs::StdDefs;
 use super::whole::Whole;
 use super::work_defs::work_def;
 use super::{Cx, Work};
@@ -136,6 +138,16 @@ impl KeptLowering {
         self
     }
 
+    /// The interfaces of `program`, the next version, where they plainly are those of the last.
+    pub fn same_interfaces(&self, program: &hir::Program) -> Option<Arc<Summary>> {
+        let (known, last) = (self.interfaces.as_ref()?, self.hir.as_deref()?);
+        let same = velt_sema::interface::plainly_same(last, program);
+        if same && verifies() && **known != Summary::of(program) {
+            super::ice("interfaces that plainly are the same differ");
+        }
+        same.then(|| known.clone())
+    }
+
     /// Drops the program the last splice replaced: the dev host calls this once it has answered
     /// the reload, when nobody waits for it.
     pub fn settle(&mut self) {
@@ -236,12 +248,19 @@ impl KeptLowering {
             return Err(("no lowering kept".into(), program));
         };
         // SAFETY: as in `lower`; the old program is dropped only once the context no longer
-        // borrows it (`std_fns`, `prelude_defs`, `names` and `hook_externs`, whose keys are its definitions'
+        // borrows it (`std_fns`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
         cx.types.left.stays_in(&program.types.left);
         cx.std_fns = std::cell::OnceCell::new();
-        cx.prelude_defs = std::cell::OnceCell::new();
+        if !literals {
+            cx.prelude_defs = std::cell::OnceCell::new();
+        }
+        debug_assert!(
+            (cx.prelude_defs.get())
+                .is_none_or(|kept| kept.same(&StdDefs::of(cx.hir, super::record::between()))),
+            "ICE: a save of literals names std's definitions otherwise"
+        );
         cx.names = std::cell::OnceCell::new();
         cx.name_numbers = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
@@ -336,10 +355,15 @@ pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
 
 /// Did a closure's interface change? Refuse the splice for any other interface change.
 fn changed_closures(
-    (old, was): (&hir::Program, &Summary),
-    (new, is): (&hir::Program, &Summary),
+    (old, was): (&hir::Program, &Arc<Summary>),
+    (new, is): (&hir::Program, &Arc<Summary>),
     files: &[FileId],
 ) -> Result<FxHashSet<String>, String> {
+    // The last version's, where the two plainly are the same (`KeptLowering::same_interfaces`).
+    if Arc::ptr_eq(was, is) {
+        debug_assert!(other_types(old, new).is_none() && new.defs.len() == old.defs.len());
+        return Ok(FxHashSet::default());
+    }
     if let Some(which) = other_types(old, new) {
         return Err(format!("the edit makes other types: {which}"));
     }
@@ -440,19 +464,20 @@ impl Cx<'_> {
         // Built from everything else: the function tables and the function releasing the
         // static atomics. (`velt_main` is not built again: what it depends on, whether a task
         // is pinned, is checked to stay as it was.)
-        let last = |w: &Work| {
+        let table = |w: &Work| {
             matches!(
                 w,
-                Work::StaticsDrop
-                    | Work::Glue(
-                        super::Glue::FnLength
-                            | super::Glue::FnName
-                            | super::Glue::FnTakesValue
-                            | super::Glue::ArrowCode(_),
-                        _
-                    )
+                Work::Glue(
+                    super::Glue::FnLength
+                        | super::Glue::FnName
+                        | super::Glue::FnKind
+                        | super::Glue::FnTakesValue
+                        | super::Glue::ArrowCode(_),
+                    _
+                )
             )
         };
+        let last = |w: &Work| matches!(w, Work::StaticsDrop) || table(w);
         let mut redo: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, id)| {
                 self.built_of(w).is_some_and(|d| {
@@ -469,10 +494,11 @@ impl Cx<'_> {
             .collect();
         redo.sort_by_key(|(id, _)| id.0);
         after.sort_by_key(|(id, _)| id.0);
-        for (id, _) in redo.iter().chain(&after) {
+        for (id, _) in &redo {
             self.funcs[id.0 as usize] = None;
             self.building.remove(id);
         }
+        let works = self.work_map.len();
         // `velt_main`, never built again, runs a synchronous `main` as a root task when the
         // program reaches tasks (entry.rs): an edit that first starts one needs it built again.
         let tasks = self.reaches_tasks();
@@ -480,16 +506,16 @@ impl Cx<'_> {
         // and the release of the static atomics is registered when the code uses one holding a
         // reference (module_state.rs, static_atomic.rs): both decided once per program.
         let (sched, statics) = (self.module_sched(), self.statics_used());
-        let counted = self.boxing.clone();
         let sites = self.facts.take_sites();
-        self.forget_gone();
-        let facts = (self.facts.clone(), self.funcs.len());
+        let (gone, owned) = self.forget_gone(old);
+        let told = self.told(owned);
+        let types = self.types.len();
         // A table may be another now, whose elements' code reads them where they stand; that code
         // is in one of `files` too.
         self.tables.retain(|d, _| !edited_constant(*d));
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
-        let same_callees = self.read_again(again, moved)?;
+        let same_callees = self.read_again(old, again, moved)?;
         let asked = self.forget_answers(files, literals, same_callees);
         self.built_log = Some(vec![]);
         self.need_loud_slots();
@@ -498,6 +524,15 @@ impl Cx<'_> {
         }
         self.drain_splice();
         self.build_iface_glues();
+        // The function tables list the functions that are values, with their names: the same with other
+        // values of literals, unless one is lowered now that was not.
+        if literals && self.work_map.len() == works {
+            after.retain(|(_, w)| !table(w));
+        }
+        for (id, _) in &after {
+            self.funcs[id.0 as usize] = None;
+            self.building.remove(id);
+        }
         for (id, work) in &after {
             self.build_now(*id, work);
         }
@@ -519,38 +554,31 @@ impl Cx<'_> {
         // facts after the edited functions are lowered again mean no other function would be
         // lowered otherwise (its counting, its parameter attributes, the glue it gets).
         let new_sites = self.facts.take_sites();
-        // The counted types are made of the facts, of declarations and types, and of what the bodies
-        // capture and hold in variables: where only values changed, the same facts give the same ones.
-        let as_counted = literals && self.told_nothing(&facts);
-        if let Some(what) = self.told_since(facts) {
+        let news = self.told_since(told);
+        if let News::ForOthers(what) = news {
             return Err(format!(
                 "the edit tells lowering something new of the program ({what})"
             ));
         }
         self.facts.keep_sites(&sites, files);
         self.facts.keep_sites(&new_sites, &[]);
-        if !as_counted || verifies() {
-            // What finding them writes here is what the last time left, too.
-            let left = as_counted.then(|| {
-                let shares = (self.share_from.clone(), self.shared_locks.clone());
-                (shares, (self.facts.clone(), self.funcs.len()))
-            });
+        // The counted types are closed over the facts, the declarations and types, and what the bodies
+        // capture and hold in variables.
+        let as_counted = matches!(news, News::Nothing)
+            && !gone
+            && self.types.len() == types
+            && (literals || old.is_some_and(|old| self.same_parts(old, files)));
+        if as_counted && verifies() {
+            self.check_closed();
+        }
+        if !as_counted {
             let mut next = self.close_boxing();
-            if let Some((shares, facts)) = left {
-                let same = shares.0 == self.share_from && shares.1 == self.shared_locks;
-                if !same || !self.told_nothing(&facts) {
-                    super::ice("the same facts leave something else when types are counted");
-                }
-            }
-            if next.looks_into_others(&counted) {
+            if next.looks_into_others(&self.boxing) {
                 self.trace_again(&next)?;
                 next = self.close_boxing();
             }
             if next != self.boxing {
-                let changes = counted.changes(&next);
-                if as_counted {
-                    super::ice(format_args!("the same facts count other types: {changes}"));
-                }
+                let changes = self.boxing.changes(&next);
                 return Err(format!("the edit counts other types: {changes}"));
             }
         }
@@ -606,6 +634,11 @@ impl Cx<'_> {
                 hir::Def::Fn(f) => !f.is_async && !f.is_generator,
                 _ => true,
             };
+            // What was lowered of one that is gone stays, as values of it do.
+            let gone = |d| matches!(self.hir.def(d), hir::Def::Absent);
+            if self.built_of(work).is_some_and(gone) {
+                continue;
+            }
             let glue = matches!(work, Work::Glue(..) | Work::EnvTrace(..));
             if !glue && !self.built_of(work).is_some_and(plain) {
                 return Err("the edit changes what an async function's callee stores".into());

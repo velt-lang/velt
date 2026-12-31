@@ -8,6 +8,7 @@
 //!   when told, and says what happened in lines of JSON.
 //! - [`listeners`]: the dev channel; the supervisor owns listening sockets and hands them to every
 //!   version, so a restart refuses no connection.
+//! - `kept_start`: the version that ran last, on disk, which the next start of an unchanged program runs.
 //! - [`versions`]: one executable per version in `--exe` mode, deleted once it has exited.
 //! - [`child`], [`watch`]: process control and change detection (OS notifications, polling as
 //!   the fallback), shared with `velt test --watch` ([`test_watch`]);
@@ -25,6 +26,7 @@ mod edits;
 mod fault;
 #[cfg(unix)]
 mod fault_unix;
+mod first_watch;
 mod handed;
 pub mod handover;
 mod host;
@@ -32,6 +34,7 @@ pub(crate) mod host_exports;
 mod interrupt;
 #[cfg(windows)]
 pub(crate) mod job;
+mod kept_start;
 mod listeners;
 mod local_files;
 mod native;
@@ -39,6 +42,7 @@ mod native;
 mod orphan;
 mod packages;
 pub(crate) mod process_statics;
+mod restart_behind;
 mod settle;
 mod supervisor;
 mod swap;

@@ -248,6 +248,9 @@ impl FnLower<'_, '_> {
         let kind = ThunkKind::Env(adapt);
         let thunk = self.cx.func(Work::Thunk(kind, def, targs.clone()));
         self.cx.note_fn_value(def, thunk);
+        if self.cx.is_closure_literal(def) {
+            self.note_made_uncounted(def);
+        }
         let a = self.cx.closure_agg();
         let env = match adapt {
             Some(_) => self.adapted_env(def, targs),

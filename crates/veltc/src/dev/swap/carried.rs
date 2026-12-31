@@ -5,9 +5,11 @@ use std::time::Instant;
 use velt_vir::vir::Program;
 
 use super::ahead::{Ahead, Changed};
-use super::behind::{Behind, Ended};
+use super::behind::{Behind, Ended, Whose};
+use super::late::{Late, Ready};
 use super::{warm_enabled, Report};
 use crate::dev::handover::ReadFile;
+use crate::dev::kept_start::Keeper;
 use crate::dev::told::Told;
 use crate::dev::{edits, handed};
 use crate::driver::{self, Session};
@@ -53,10 +55,18 @@ pub struct Carried {
     pub ahead: Ahead,
     /// std's hook library as the last cold check took it, which a warm version keeps.
     pub library: Option<driver::HookLibrary>,
+    /// Likewise the library of std's lasting modules.
+    pub lasting: Option<driver::HookLibrary>,
+    /// `kept` is of a build that had to compile in what this process has in that library
+    /// (`driver::lasting::refused`): a version that goes on from it restarts.
+    pub refused: bool,
     /// What the generators read at the last cold check, whose code a warm version keeps.
     pub generators: Vec<String>,
     /// The C libraries it named, likewise: a body that is edited names no other.
     pub c_libs: Vec<String>,
+    /// The C libraries the last version called, which are built and open. Their sources are what they were
+    /// at the start, or a save restarts the program before it is built (`serve_reloads`).
+    pub open_libs: Option<Vec<String>>,
     /// The C headers its constants came from, likewise.
     pub c_inputs: Vec<String>,
     /// Is anything known of the running program but its code? Not of one this process was handed, until
@@ -67,6 +77,12 @@ pub struct Carried {
     pub unlike: bool,
     /// The version the last save restarts into, for the process that will run it.
     pub handed: Option<Vec<u8>>,
+    /// The function values that go on with old code.
+    pub(super) stale: super::stale::Stale,
+    /// `Session::stand_for` of the version the process starts with, until its first swap.
+    pub(super) stand_for: Vec<(String, String)>,
+    /// The version that runs, for the next start.
+    pub keeper: Keeper,
 }
 
 /// What a process ends with whose program isn't what its sources give, where nobody hears of it. The supervisor
@@ -77,7 +93,7 @@ const UNHEARD_EXIT: i32 = 70;
 const UNHEARD_ENV: &str = "VELT_DEV_UNHEARD";
 
 /// Tells the supervisor what the check found; is there one that heard it?
-fn tell(told: &Told) -> bool {
+pub(super) fn tell(told: &Told) -> bool {
     if std::env::var_os(UNHEARD_ENV).is_some() {
         return false;
     }
@@ -109,19 +125,28 @@ impl Carried {
             c: false,
             ahead: Default::default(),
             library: handed.and_then(|h| h.library.clone()),
+            lasting: handed.and_then(|h| h.lasting.clone()),
+            refused: false,
             generators: vec![],
             c_libs: vec![],
+            open_libs: None,
             c_inputs: vec![],
             known: handed.is_none(),
             unlike: false,
             handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
+            keeper: Keeper::default(),
         };
         let Some((sess, own)) = built else {
             return carried;
         };
+        // (`own`: it was loaded.)
+        carried.open_libs = own.is_some().then(|| sess.c_libs.clone());
         carried.seed = sess.counted_seed.take();
         carried.params = sess.dev_params.clone();
         carried.closures = sess.closures.take().unwrap_or_default();
+        carried.stand_for = std::mem::take(&mut sess.stand_for);
         carried.interfaces = sess.interfaces.take();
         carried.dev_program = sess.dev_program.take().zip(sess.debug_kept.take());
         if let Some(own) = &own {
@@ -131,11 +156,71 @@ impl Carried {
         carried
     }
 
+    pub fn with(self, keeper: Keeper) -> Carried {
+        Carried { keeper, ..self }
+    }
+
+    /// Writes the version that runs for the next start, once that is due ([`Keeper::due`]).
+    pub(super) fn keep(&mut self, flags: Report) {
+        // One with std's hooks compiled in is not for the next start, which can take the libraries that are
+        // being linked. Where one never comes, this version is kept as it is.
+        let lasting = driver::lasting::next_has().filter(|_| self.lasting.is_none());
+        let linked = self.library.is_none() && driver::library_is_linked();
+        if (linked || lasting == Some(false)) && self.keeper.waits() {
+            return;
+        }
+        let mut keeper = std::mem::take(&mut self.keeper);
+        let version = |files: &[ReadFile]| {
+            if let Some(why) =
+                handed::refused().or(self.unlike.then_some("it is unlike its sources"))
+            {
+                return Err(why.to_string());
+            }
+            if self.library.is_none() && driver::library_waits() {
+                return Err("std's prebuilt hook library is there now, for the next".into());
+            }
+            if lasting == Some(true) {
+                return Err("the next start has std's lasting modules in their library".into());
+            }
+            let running = (self.dev_program.as_ref()).filter(|_| self.ahead.is_none());
+            let (Some((program, _)), Some(seed)) = (running, &self.seed) else {
+                return Err("it isn't held as it runs".into());
+            };
+            (self.written(program, (seed, &self.params), files))
+                .ok_or_else(|| "its definitions aren't known".into())
+        };
+        keeper.keep(version, flags.verbose);
+        self.keeper = keeper;
+    }
+
+    /// `program`, a version this process built, for another process.
+    fn written(
+        &self,
+        program: &Program,
+        with: (&velt_vir::CountedSeed, &velt_opt::DevParams),
+        files: &[ReadFile],
+    ) -> Option<Vec<u8>> {
+        let own = self.own.as_ref()?.own().cloned().collect();
+        let libraries = [&self.library, &self.lasting].map(Option::as_ref);
+        let read = [&self.generators, &self.c_libs, &self.c_inputs];
+        Some(handed::written(
+            program,
+            with,
+            &self.closures,
+            libraries,
+            files,
+            own,
+            read.map(Vec::as_slice),
+        ))
+    }
+
     /// Takes what the cold build `sess` keeps for the next version; `own`: the program's definitions.
     pub(super) fn takes_cold(&mut self, sess: &mut Session, own: &edits::Snapshot) {
         self.known = true;
         self.c = sess.has_c;
         self.library = driver::library_checked();
+        self.lasting = driver::lasting::library();
+        self.refused = driver::lasting::refused();
         self.generators = sess.generator_inputs.clone();
         self.c_libs = sess.c_libs.clone();
         // The previous version's kept check is dropped first, so the memory said is this one's.
@@ -175,8 +260,31 @@ impl Carried {
                     tell(&Told::Changed);
                 }
             }
+            Ended::Brought(functions, why, whose) => {
+                say(format_args!(
+                    "velt dev: the version handed over is brought to what its sources give, in {functions} functions: {why}"
+                ));
+                match whose {
+                    Whose::Std => {}
+                    Whose::Ran => {
+                        crate::style::warning(&format!("velt dev: {}", crate::dev::told::stays_as_it_ran()));
+                        crate::style::flush();
+                    }
+                    Whose::Own => {
+                        crate::style::error(&format!("velt dev: {}", crate::dev::told::mended(&why)));
+                        crate::style::flush();
+                    }
+                }
+            }
+            Ended::More(why) => {
+                // Nothing is known of it but its code, as before the check: the next save is built cold, and
+                // compared with what runs by the types that counts.
+                crate::style::error(&format!("velt dev: {}", crate::dev::told::goes_on(&why)));
+                crate::style::flush();
+            }
             Ended::Another(why) => {
                 self.unlike = true;
+                self.keeper.unlike();
                 // The supervisor stops this process, builds it again and says so. If it doesn't hear of it, the
                 // program doesn't run on either.
                 let line = format!("velt dev: {}; it ends", crate::dev::told::unlike(&why));
@@ -201,21 +309,11 @@ impl Carried {
         if !flags.hands_over(self) {
             return;
         }
-        let (Some(seed), Some(own)) = (seed, &self.own) else {
+        let start = Instant::now();
+        let bytes = seed.and_then(|seed| self.written(program, (seed, params), files));
+        let Some(bytes) = bytes else {
             return;
         };
-        let start = Instant::now();
-        let own = own.own().cloned().collect();
-        let library = self.library.as_ref();
-        let bytes = handed::written(
-            program,
-            (seed, params),
-            &self.closures,
-            library,
-            files,
-            own,
-            [&self.generators, &self.c_libs, &self.c_inputs],
-        );
         if flags.verbose {
             crate::style::line(format_args!(
                 "velt dev: handed over in {} bytes, written in {} ms",
@@ -224,6 +322,43 @@ impl Carried {
             ));
         }
         self.handed = Some(bytes);
+    }
+
+    /// Looks whether function values go on with old code (`stale`), and tells the supervisor; how long until
+    /// the next look, if there is one.
+    pub(super) fn look(
+        &mut self,
+        session: &mut Late,
+        flags: Report,
+    ) -> Option<std::time::Duration> {
+        self.stale.next_look()?;
+        let session = session.ready();
+        let told = (self.stale).look(
+            Instant::now(),
+            |name| session.living(name),
+            session.takes_part(),
+        );
+        if let Some(mut told) = told {
+            if let Told::Stale { reason, program } = &mut told {
+                crate::style::line(format_args!(
+                    "velt dev: {reason}: the program restarts with the new version"
+                ));
+                *program = self.running(flags);
+            }
+            tell(&told);
+        }
+        self.stale.next_look()
+    }
+
+    /// The version that runs, for the process that will run it after this one.
+    fn running(&mut self, flags: Report) -> Option<Vec<u8>> {
+        let (program, kept) = self.dev_program.take_if(|_| self.ahead.is_none())?;
+        let (seed, params) = (self.seed.clone(), self.params.clone());
+        let files = std::mem::take(&mut self.stale.files);
+        self.hands(flags, &program, seed.as_ref(), &params, &files);
+        self.stale.files = files;
+        self.dev_program = Some((program, kept));
+        self.handed.take()
     }
 
     /// What the next reload needs and can be made while nobody waits: after the program started

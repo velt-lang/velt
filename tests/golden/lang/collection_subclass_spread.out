@@ -1,0 +1,4 @@
+{ last: 3, first: 1, second: 2 }
+{ last: 'end', label: 'word' }
+{ last: undefined }
+{ value: 6, other: 'child' }

@@ -383,7 +383,11 @@ impl FnCx<'_, '_> {
             .iter()
             .filter(|e| !matches!(e.kind, ast::ExprKind::Spread(_)))
             .count();
-        let mut cap = self.mk(H::Lit(hir::Lit::Int(plain as u128)), usize_, span);
+        let mut cap = self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(plain as u128))),
+            usize_,
+            span,
+        );
         for (e, src) in elems.iter().zip(sources) {
             let Some(src) = src else {
                 continue;
@@ -398,14 +402,14 @@ impl FnCx<'_, '_> {
         }
         if late {
             let lit = |cx: &mut Self, n| cx.mk(H::Lit(hir::Lit::Int(n)), usize_, span);
-            let one = lit(self, 1);
+            let one = lit(self, velt_common::U128::new(1));
             let half = H::Binary {
                 op: BinOp::Shr,
                 lhs: Box::new(cap.clone()),
                 rhs: Box::new(one),
             };
             let half = self.mk(half, usize_, span);
-            let four = lit(self, 4);
+            let four = lit(self, velt_common::U128::new(4));
             for rhs in [half, four] {
                 let kind = H::Binary {
                     op: BinOp::Add,
@@ -550,13 +554,13 @@ impl FnCx<'_, '_> {
         hir::Stmt {
             kind: S::ForOf {
                 label: None,
-                binding,
-                iter: src,
-                body: hir::Block {
+                binding: Box::new(binding),
+                iter: Box::new(src),
+                body: Box::new(hir::Block {
                     stmts: vec![push],
                     value: None,
                     span,
-                },
+                }),
                 consume: false,
                 share_elems: false,
                 elems_stay: false,

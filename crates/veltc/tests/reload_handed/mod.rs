@@ -171,6 +171,34 @@ fn a_handler_that_was_taken_out_is_no_other_program() {
     case.was_right();
 }
 
+/// What a use of std counted stays counted in the running program when the use is taken out. The version that is
+/// handed over then is still the one its sources give, which have no type of that name.
+#[test]
+fn a_use_of_std_that_was_taken_out_is_no_other_program() {
+    let part = |more: &str| {
+        format!("export function part(): string {{\n  const out = [\"part1\"];\n  {more}\n  return out.join(\" \");\n}}\n")
+    };
+    let sort = "out.push(\"a\"); out.sort((a, b) => a < b ? -1 : 1);";
+    let any = "const a: any = { n: out[0] }; out.push(String(a.n));";
+    let map =
+        "const m = new Map<string, number>([[\"m\", 1]]); m.forEach((v, k) => { out.push(k); });";
+    for (use_it, prints) in [
+        (sort, "own1 a part1"),
+        (any, "own1 part1 part1"),
+        (map, "own1 part1 m"),
+    ] {
+        let case = Case::start(&program("", "one", ""), &[]);
+        let mark = case.save("part.velt", &part(use_it));
+        case.prints(mark, prints);
+        let mark = case.save("part.velt", &part(""));
+        case.prints(mark, "own1 part1");
+        let mark = case.save("main.velt", &program("", "two", ""));
+        case.prints(mark, "two");
+        case.says(mark, CHECKED);
+        case.was_right();
+    }
+}
+
 /// Closures the cycle collector looks into are in its list of types in the same order, whether the version was
 /// made from the one before or anew: one that comes between others, goes and comes again.
 #[test]
@@ -338,6 +366,70 @@ fn nothing_is_left_of_a_hand_over() {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
+    }
+}
+
+/// Uses of std that come and go: what the code taken out counted is no other program, and no version that runs
+/// loses its state for it (#7066).
+#[test]
+fn uses_of_std_that_come_and_go_stop_no_program() {
+    let main = |text: &str, body: &str| {
+        format!(
+            "function use(n: number): string {{
+  const out: string[] = [];
+  {body}
+  return out.join();
+}}
+async function main() {{
+  console.log(\"{text}\");
+  let count = 0;
+  while (true) {{ use(3); count += 1; if (count == 40) console.log(\"forty\"); await sleep(10); }}
+}}
+"
+        )
+    };
+    let map = "const m = new Map<string, number>([[\"k\", n]]); m.forEach((v, k) => { out.push(k + v); });";
+    let any = "const a: any = [n, \"b\"]; a.push(1); out.push(String(a.length) + a.map((x: any) => String(x)).join());";
+    let sorted = "const s = [n, 1]; s.sort((a, b) => a - b); out.push(String(s));";
+    let caught =
+        "try { throw new RangeError(\"far\"); } catch (e) { out.push((e as Error).name); }";
+    let case = Case::start(&main("start", ""), &[]);
+    for (text, body) in [
+        ("one", map),
+        ("two", ""),
+        ("three", any),
+        ("four", ""),
+        ("five", sorted),
+        ("six", caught),
+        ("seven", ""),
+        ("eight", any),
+        ("nine", ""),
+    ] {
+        let mark = case.save("main.velt", &main(text, body));
+        case.prints(mark, text);
+        case.says(mark, RESTARTED);
+        // (Checked, where it was handed over.)
+        if case.said(mark, RUNS) > 0 {
+            case.says(mark, "velt dev: the version handed over is ");
+        }
+        // The program that began then goes on.
+        case.dev
+            .wait_stdout(mark, "forty")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let starts = case.dev.stdout_since(mark);
+        assert_eq!(
+            starts.iter().filter(|l| *l == text).count(),
+            1,
+            "{text}: {starts:?}"
+        );
+        case.was_right();
+        // What the next save builds on is there.
+        let next = case.save(
+            "main.velt",
+            &main(text, &format!("{body} out.push(\"next\");")),
+        );
+        case.says(next, "velt dev: hot-swapped");
+        assert_eq!(case.said(next, "the cold front end"), 0, "{text}");
     }
 }
 
@@ -619,14 +711,8 @@ async function main() {{
         case.prints(mark, prints);
         let mark = case.save("main.velt", &main(plain, "one"));
         case.prints(mark, "part1 3");
-        // (A closure that is gone may still be called; an array that is gone restarts nothing.)
-        if body == held {
-            case.says(mark, "velt dev: hot-swapped");
-        } else {
-            case.says(mark, RESTARTED);
-            case.says(mark, CHECKED);
-            case.was_right();
-        }
+        // (Neither the closure, of which none is left, nor the array that is gone restarts anything.)
+        case.says(mark, "velt dev: hot-swapped");
         let mark = case.save("main.velt", &main(plain, "two"));
         case.prints(mark, "two");
         case.says(mark, CHECKED);

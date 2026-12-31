@@ -27,6 +27,9 @@ pub const HANDS_ENV: &str = "VELT_DEV_HANDS";
 /// Set for a host whose supervisor takes a version with an answer that restarts: `velt` may be replaced while
 /// `velt dev` runs, and a supervisor that knows of none would read it as the next line.
 pub const TAKES_ENV: &str = "VELT_DEV_TAKES";
+/// Set for a host whose supervisor restarts the program behind a swap that leaves old code in use
+/// (`dev/restart_behind.rs`). Without it such a save restarts at once.
+pub const BEHIND_ENV: &str = "VELT_DEV_BEHIND";
 /// Set for a process the supervisor has a version for.
 pub const HANDED_ENV: &str = "VELT_DEV_HANDED";
 
@@ -41,6 +44,8 @@ pub struct Handed {
     pub closures: ClosureNames,
     /// Where its calls of std's prebuilt hooks go; `None`: they are compiled in.
     pub library: Option<HookLibrary>,
+    /// Likewise std's lasting modules (`driver::lasting`).
+    pub lasting: Option<HookLibrary>,
     /// Every source file it was built from, with what was read of it.
     pub files: Vec<ReadFile>,
     /// The program's own files among them, by which an edit is told from another.
@@ -54,13 +59,40 @@ pub struct Handed {
 }
 
 impl Handed {
+    /// Opens std's hook libraries that the version calls, which this process's checks take from then on.
+    pub fn takes_library(&self) -> Result<(), String> {
+        driver::pin_library(self.library.clone())?;
+        driver::lasting::pin(self.lasting.clone())
+    }
+
     /// Is what its generators and the constants of its C headers were made from still so? (Its sources are
     /// the supervisor's to watch, and compared behind the program.)
     pub fn holds(&self) -> Result<(), String> {
-        let holds = driver::stamp::holds(&self.generators);
+        let holds =
+            driver::stamp::holds(&self.generators) && crate::native::c_inputs_hold(&self.c_inputs);
         (holds.then_some(())).ok_or("what a generator or a C header read changed".into())
     }
 }
+
+/// The variables a build reads besides Velt's own.
+///
+/// A C library is built by the process that loads it, before its program runs; but the constants of a C
+/// header are in the program that is handed over, and those are read with the compilers and the system's
+/// headers that these name.
+pub(super) const READS: [&str; 12] = [
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "SDKROOT",
+    "DEVELOPER_DIR",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "CARGO",
+    "RUSTC",
+    "CPATH",
+    "C_INCLUDE_PATH",
+    "INCLUDE",
+    "LIB",
+];
 
 /// What a process answers for as long as it is as it started: which compiler it is, and what its builds
 /// take from its surroundings. A program may change its directory and its environment, which are the
@@ -73,22 +105,9 @@ struct Surroundings {
 
 impl Surroundings {
     fn now() -> Surroundings {
-        // A C library is built by the process that loads it, before its program runs; but the constants of a
-        // C header are in the program that is handed over, and those are read with the compilers and the
-        // system's headers that these name.
-        const COUNT: [&str; 8] = [
-            "PATH",
-            "HOME",
-            "USERPROFILE",
-            "SDKROOT",
-            "DEVELOPER_DIR",
-            "MACOSX_DEPLOYMENT_TARGET",
-            "CARGO",
-            "RUSTC",
-        ];
         let counts = |name: &OsString| {
             let name = name.to_string_lossy().to_uppercase();
-            name.starts_with("VELT_") || COUNT.contains(&name.as_str())
+            name.starts_with("VELT_") || READS.contains(&name.as_str())
         };
         let mut env: Vec<_> = std::env::vars_os().filter(|(n, _)| counts(n)).collect();
         env.sort();
@@ -117,9 +136,14 @@ pub fn moved() -> bool {
     (STARTED.get()).is_none_or(|(_, then)| *then != Surroundings::now())
 }
 
+/// Are versions of a program run that another process built?
+pub fn on() -> bool {
+    !std::env::var(HANDS_ENV).is_ok_and(|v| v == "off" || v == "0")
+}
+
 /// Why this process hands no version of its program over, whatever the save; `None`: it does.
 pub fn refused() -> Option<&'static str> {
-    if std::env::var(HANDS_ENV).is_ok_and(|v| v == "off" || v == "0") {
+    if !on() {
         return Some("it is off");
     }
     moved().then_some("the program changed its directory or environment")
@@ -141,7 +165,7 @@ pub fn written(
     program: &Program,
     (seed, params): (&CountedSeed, &velt_opt::DevParams),
     closures: &ClosureNames,
-    library: Option<&HookLibrary>,
+    libraries: [Option<&HookLibrary>; 2],
     files: &[ReadFile],
     own: Vec<PathBuf>,
     [generators, c_libs, c_inputs]: [&[String]; 3],
@@ -151,18 +175,20 @@ pub fn written(
     chunks::put(out, &seed.written());
     chunks::put(out, &params.written());
     chunks::put(out, &closures.written());
-    chunks::list(out, library.into_iter(), |out, l| {
-        let HookLibrary {
-            key,
-            file,
-            symbols,
-            entries,
-        } = l;
-        text(out, key);
-        path(out, file);
-        chunks::list(out, symbols.iter(), |out, s| text(out, s));
-        chunks::list(out, entries.iter(), |out, s| text(out, s));
-    });
+    for library in libraries {
+        chunks::list(out, library.into_iter(), |out, l| {
+            let HookLibrary {
+                key,
+                file,
+                symbols,
+                entries,
+            } = l;
+            text(out, key);
+            path(out, file);
+            chunks::list(out, symbols.iter(), |out, s| text(out, s));
+            chunks::list(out, entries.iter(), |out, s| text(out, s));
+        });
+    }
     chunks::list(out, files.iter(), |out, f| {
         path(out, &f.path);
         chunks::list(out, f.contents.iter(), |out, h| chunks::number(out, *h));
@@ -171,7 +197,7 @@ pub fn written(
     for all in [generators, c_libs, c_inputs] {
         chunks::list(out, all.iter(), |out, s| text(out, s));
     }
-    chunks::put(out, &codec::encode(program));
+    chunks::put(out, &codec::encode_packed(program));
     let mut all = Vec::with_capacity(rest.len() + 128);
     text(&mut all, compiler());
     chunks::number(&mut all, contents_hash(&rest));
@@ -208,14 +234,18 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
     let seed = CountedSeed::read(c.bytes()?)?;
     let params = velt_opt::DevParams::read(c.bytes()?)?;
     let closures = ClosureNames::read(c.bytes()?)?;
-    let library = c.list(|c| {
-        Some(HookLibrary {
-            key: c.text()?,
-            file: path(c)?,
-            symbols: c.list(Chunks::text)?,
-            entries: c.list(Chunks::text)?,
-        })
-    })?;
+    let mut library = || {
+        let library = c.list(|c| {
+            Some(HookLibrary {
+                key: c.text()?,
+                file: path(c)?,
+                symbols: c.list(Chunks::text)?,
+                entries: c.list(Chunks::text)?,
+            })
+        });
+        library.map(|l| l.into_iter().next())
+    };
+    let (library, lasting) = (library()?, library()?);
     let files = c.list(|c| {
         Some(ReadFile {
             path: path(c)?,
@@ -226,13 +256,14 @@ fn parts(c: &mut Chunks) -> Option<Handed> {
         seed,
         params,
         closures,
-        library: library.into_iter().next(),
+        library,
+        lasting,
         files,
         own: c.list(path)?,
         generators: c.list(Chunks::text)?,
         c_libs: c.list(Chunks::text)?,
         c_inputs: c.list(Chunks::text)?,
-        program: codec::decode(c.bytes()?)?,
+        program: codec::decode_packed(c.bytes()?)?,
     })
 }
 
@@ -245,12 +276,12 @@ fn os_text(bytes: &[u8]) -> Option<OsString> {
     String::from_utf8(bytes.to_vec()).ok().map(OsString::from)
 }
 
-/// Takes the version the supervisor has for this process, ready to be loaded: std's hook library is open.
+/// Takes the version the supervisor has for this process, ready to be loaded: std's hook libraries are open.
 pub fn take(socket: &std::ffi::OsStr) -> Result<Handed, String> {
     let bytes = super::handover::program::ask(socket).map_err(|e| e.to_string())?;
     let handed = read(&bytes)?;
     drop(bytes);
-    driver::pin_library(handed.library.clone())?;
+    handed.takes_library()?;
     Ok(handed)
 }
 

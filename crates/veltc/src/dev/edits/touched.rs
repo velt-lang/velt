@@ -185,34 +185,37 @@ fn plain(name: &str) -> &str {
 /// the functions whose parameters do, and the functions that name one of all these.
 fn with_users(new: &Snapshot, mut names: HashSet<String>) -> Vec<String> {
     let named = |text: &str, names: &HashSet<String>| words(text).any(|(_, w)| names.contains(w));
-    loop {
-        let mut more = vec![];
-        for file in new.files.values() {
-            if !names.contains(STATEMENTS) && file.script.iter().any(|s| named(s, &names)) {
-                more.push(STATEMENTS.to_string());
-            }
-            for def in &file.defs {
-                if def.import {
-                    more.extend(renamed(&def.outline, &names));
-                    continue;
-                }
-                // A body that names one has only itself to do with it; what a function's parameters name, as a
-                // default, is in the code of its callers too.
-                let text = match def.is_function {
-                    true => &def.shape,
-                    false => &def.outline,
-                };
-                let mut own = declared(def);
-                own.retain(|n| !names.contains(n));
-                if !own.is_empty() && named(text, &names) {
-                    more.extend(own);
-                }
+    // Who names each word: a definition, or (`None`) the statements of a module. A body that names one has only
+    // itself to do with it; what a function's parameters name, as a default, is in the code of its callers too.
+    let mut by_word: HashMap<&str, Vec<Option<&Def>>> = HashMap::new();
+    for file in new.files.values() {
+        for text in &file.script {
+            note(&mut by_word, text, None);
+        }
+        for def in &file.defs {
+            let text = match def.is_function {
+                true => &def.shape,
+                false => &def.outline,
+            };
+            note(&mut by_word, text, Some(def));
+            if def.import && default_of(&def.outline).is_some() {
+                by_word.entry(DEFAULT).or_default().push(Some(def));
             }
         }
-        let before = names.len();
-        names.extend(more);
-        if names.len() == before {
-            break;
+    }
+    let mut todo: Vec<String> = names.iter().cloned().collect();
+    while let Some(name) = todo.pop() {
+        for of in by_word.get(&*name).into_iter().flatten() {
+            let more = match of {
+                None => vec![STATEMENTS.to_string()],
+                Some(def) if def.import => renamed(&def.outline, &name),
+                Some(def) => declared(def),
+            };
+            for name in more {
+                if names.insert(name.clone()) {
+                    todo.push(name);
+                }
+            }
         }
     }
     let mut out = vec![];
@@ -230,19 +233,35 @@ fn with_users(new: &Snapshot, mut names: HashSet<String>) -> Vec<String> {
     out
 }
 
-/// What an import or a list of exports calls one of `names` besides.
-fn renamed(shape: &str, names: &HashSet<String>) -> Vec<String> {
-    let words: Vec<&str> = words(shape).map(|(_, w)| w).collect();
-    let mut out: Vec<String> = (words.windows(3))
-        .filter(|w| w[1] == "as" && names.contains(w[0]))
-        .map(|w| w[2].to_string())
-        .collect();
-    let default = |w: &&&str| names.contains(DEFAULT) && !is_keyword(w);
-    if shape.starts_with("import ") && !shape[7..].trim_start().starts_with(['{', '*', '"']) {
-        out.extend(words.get(1).filter(default).map(|w| w.to_string()));
+/// Notes `of` for each word of `text`, once.
+fn note<'a>(
+    by_word: &mut HashMap<&'a str, Vec<Option<&'a Def>>>,
+    text: &'a str,
+    of: Option<&'a Def>,
+) {
+    for (_, word) in words(text) {
+        let all = by_word.entry(word).or_default();
+        let last = all.last().map(|last| last.map(std::ptr::from_ref));
+        if last != Some(of.map(std::ptr::from_ref)) {
+            all.push(of);
+        }
     }
-    out.retain(|n| !names.contains(n));
-    out
+}
+
+/// What an import or a list of exports calls `name` besides.
+fn renamed(shape: &str, name: &str) -> Vec<String> {
+    let words: Vec<&str> = words(shape).map(|(_, w)| w).collect();
+    let as_another = words.windows(3).filter(|w| w[1] == "as" && w[0] == name);
+    let default = default_of(shape).filter(|_| name == DEFAULT);
+    let names = as_another.map(|w| w[2]).chain(default);
+    names.map(String::from).collect()
+}
+
+/// What an import calls the default export of its module (`Size` of `import Size from "./size"`).
+fn default_of(shape: &str) -> Option<&str> {
+    let names = shape.strip_prefix("import ")?.trim_start();
+    let (_, first) = words(names).next().filter(|(at, _)| *at == 0)?;
+    (!is_keyword(first)).then_some(first)
 }
 
 #[cfg(test)]
@@ -387,5 +406,72 @@ const third = own();
         assert!(of(&[("main.velt", main)], &[("main.velt", &now)])
             .unwrap()
             .contains(&"<".to_string()));
+    }
+
+    /// What a save of a constant pays in a program of 500 files and 30,000 functions, one of a function's body,
+    /// and one of a constant that the next of 40 is made of, and so on.
+    /// `cargo test --release -p veltc --lib -- --ignored --nocapture touched_at_size`
+    #[test]
+    #[ignore = "a measurement"]
+    fn touched_at_size() {
+        let body =
+            "  let sum = 0;\n  for (const part of parts) { sum += part.length * scale(part); }\n  \
+                    return sum === 0 ? fallback : `${sum} of ${parts.length}`;\n";
+        let file = |f: usize, gap: u32, sum: &str| {
+            let mut out =
+                format!("import {{ GAP{f} as Space }} from \"./sizes\";\nconst GAP = {gap};\n");
+            for c in 0..40 {
+                let of = if c == 0 {
+                    "GAP".to_string()
+                } else {
+                    format!("C{f}x{}", c - 1)
+                };
+                out += &format!("const C{f}x{c} = {of} + {c};\n");
+            }
+            for n in 0..60 {
+                let body = if n == 0 {
+                    body.replace("sum = 0", sum)
+                } else {
+                    body.to_string()
+                };
+                out += &format!("export function f{f}x{n}(parts: string[]): string {{\n{body}}}\n");
+            }
+            out
+        };
+        let files = |gap: u32, sum: &str| -> Vec<(String, String)> {
+            (0..500)
+                .map(|f| match f {
+                    0 => ("f0.velt".into(), file(0, gap, sum)),
+                    _ => (format!("f{f}.velt"), file(f, 1, "sum = 0")),
+                })
+                .collect()
+        };
+        let shot = |files: &[(String, String)]| {
+            Snapshot::of(
+                files
+                    .iter()
+                    .map(|(p, s)| (Path::new(p.as_str()), s.as_str())),
+            )
+        };
+        let first = files(1, "sum = 0");
+        let old = shot(&first);
+        let next = |gap: u32, sum: &str| {
+            let mut new = old.clone();
+            new.replace(Path::new("f0.velt"), &file(0, gap, sum))
+                .unwrap();
+            new
+        };
+        let size: usize = first.iter().map(|(_, s)| s.len()).sum();
+        for (what, new) in [
+            ("a body", next(1, "sum = 1")),
+            ("a constant", next(2, "sum = 0")),
+        ] {
+            let start = std::time::Instant::now();
+            let found = touched(&old, &new).unwrap().len();
+            println!(
+                "{what}: {:?} for {size} bytes, {found} names",
+                start.elapsed()
+            );
+        }
     }
 }

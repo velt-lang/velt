@@ -173,9 +173,9 @@ impl FnCx<'_, '_> {
             return self.mk(H::Block(block(stmts)), unit, span);
         }
         let guarded = stmt(S::Try {
-            body: block(vec![stmt(S::Expr(hook))]),
+            body: Box::new(block(vec![stmt(S::Expr(hook))])),
             catch: None,
-            finally: Some(block(vec![stmt(S::Expr(drop))])),
+            finally: Some(Box::new(block(vec![stmt(S::Expr(drop))]))),
         });
         self.mk(H::Block(block(vec![held, guarded])), unit, span)
     }
@@ -220,9 +220,9 @@ impl FnCx<'_, '_> {
             span,
         };
         let guarded = stmt(S::Try {
-            body: block(vec![stmt(S::Expr(hook))]),
+            body: Box::new(block(vec![stmt(S::Expr(hook))])),
             catch: None,
-            finally: Some(block(vec![stmt(S::Expr(drop))])),
+            finally: Some(Box::new(block(vec![stmt(S::Expr(drop))]))),
         });
         let bool_ty = self.cx.ty.bool_;
         let unique = H::Call {
@@ -230,7 +230,7 @@ impl FnCx<'_, '_> {
             args: vec![recv],
         };
         let out = stmt(S::If {
-            cond: self.mk(unique, bool_ty, span),
+            cond: Box::new(self.mk(unique, bool_ty, span)),
             then: block(vec![guarded]),
             els: None,
         });
