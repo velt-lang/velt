@@ -201,12 +201,30 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    /// Within the braces of the collection at `vp` of type `ty` (std's `Map` or `Set`): the keys its type
-    /// lacks, which a view added, behind its entries: `empty` says that it has none.
-    pub(super) fn format_added(
+    /// [`Self::format_added`] behind the entries of a collection, of which it has none where `empty`.
+    pub(super) fn format_added_behind(
         &mut self,
         buf: &Operand,
         empty: Operand,
+        at: (&Place, TyId),
+        child: &Operand,
+    ) {
+        if self.cx.extras_slot(at.1).is_none() {
+            return;
+        }
+        let no = Operand::Const(Const::Bool(false), Ty::Bool);
+        let entries = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, empty, no));
+        let before = self.rvalue_temp(Ty::U32, Rvalue::Cast(entries, Ty::U32));
+        self.format_added(buf, (before, &[]), at, child);
+    }
+
+    /// In `console.log` of the object at `vp` of type `ty`, a `Map`, a `Set` or an error: the keys its type
+    /// lacks, which a view added, and those it has but for `shown`. `before`: what stands before them, as std's
+    /// hook has it.
+    pub(super) fn format_added(
+        &mut self,
+        buf: &Operand,
+        (before, shown): (Operand, &[String]),
         (vp, ty): (&Place, TyId),
         child: &Operand,
     ) {
@@ -217,18 +235,21 @@ impl FnLower<'_, '_> {
         self.branch(has, some, done);
         self.switch_to(some);
         self.push_scope(ScopeKind::Block);
-        let no = Operand::Const(Const::Bool(false), Ty::Bool);
-        let entries = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, empty, no));
         let e = Operand::Copy(Place::local(self.copy_to_temp(Operand::Copy(ep), Ty::Ptr)));
         let x = self.as_any(vp, ty);
         let xa = self.addr(x.clone());
+        let str_ = self.cx.str_ty();
+        let sa = self.cx.intern(TyKind::Array(str_));
+        let own = self.name_array(shown);
+        let own = self.array_arg(&own, sa);
         hooks::extra_inspect_added(
             self,
             Construct::ExtraKeys,
             ty::Str::arg(buf.clone()),
             ty::Any::arg(xa),
             ty::ExtraKeys::arg(e),
-            ty::Bool::arg(entries),
+            ty::Array::<ty::Str>::arg(own),
+            ty::U32::arg(before),
             ty::U32::arg(child.clone()),
         )
         .emit(self);

@@ -334,7 +334,7 @@ impl FnLower<'_, '_> {
                     lw.switch_to(all);
                     let how = (entries, None, None);
                     lw.format_map_entries(buf, &map, types, how, size.clone(), &child);
-                    lw.format_added(buf, empty.clone(), (obj, ty), &child);
+                    lw.format_added_behind(buf, empty.clone(), (obj, ty), &child);
                     lw.goto(after);
                     lw.switch_to(rest);
                 }
@@ -497,7 +497,7 @@ impl FnLower<'_, '_> {
                     lw.switch_to(after);
                 }
                 if name.is_some() {
-                    lw.format_added(buf, entry, (obj, ty), &child);
+                    lw.format_added_behind(buf, entry, (obj, ty), &child);
                 }
                 lw.push_text(buf, " }");
             })
