@@ -6,7 +6,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
+mod dev_takes_it;
 mod no_window;
+// Its HTTP and signal helpers serve tests/reload.rs.
+#[allow(dead_code)]
+mod reload_support;
 mod test_dir;
 #[allow(dead_code)]
 mod wasm_tools;
@@ -99,6 +103,8 @@ fn a_program_with_a_regex_calls_the_engine_s_object() {
         assert_eq!(err.contains(FOUND), object, "{args:?} {env:?}: {err}");
         assert!(!err.contains("debug-alloc:"), "{args:?} {env:?}: {err}");
     }
+    std::fs::rename(dir.join("a.velt"), dir.join("main.velt")).unwrap();
+    dev_takes_it::dev_takes_it(dir, |l| l.contains(FOUND), OUT);
 }
 
 #[test]
