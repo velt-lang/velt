@@ -128,24 +128,25 @@ fn a_conversion_that_is_kept_first_is_said() {
     );
 }
 
-/// Nothing new is said here where the record's or the object's way through the functions is another: the cast
-/// is in a function of its own, and so is another write of the field.
-const WAYS: &str = "type V = { a: number }; type O = { a: number; d?: string }; type P = { a: number; b: string };
-function seen(r: Record<string, number>): V { return r as unknown as V; }
+/// Each thing the edits below do another function does too, so that none is new: a cast of the record, though its
+/// result is read once there, and a write of the field; a cast of the object, though nothing else sees it there.
+const WAYS: &str = "class N { n = 1; } type V = { a: number }; type O = { at: { n: number } }; type P = { at: N; b: string };
+function once(r: Record<string, number>): number { return (r as unknown as V).a; }
 function write(v: V): void { v.a = 5; }
-function fill(o: unknown): number { const f = o as O; f.d = \"d\"; return f.a; }
-function far(r: Record<string, number>, p: P): void { let n = 1; HERE; console.log(n, p.a); }
+function fill(o: unknown): number { const f = o as O; f.at = { n: 5 }; return f.at.n; }
+function far(r: Record<string, number>, p: P): void { let n = 1; HERE; console.log(n, p.b); }
 function main() {
-  const r: Record<string, number> = { a: 1 }; const p: P = { a: 1, b: \"b\" }; const own: P = { a: 2, b: \"c\" };
-  write({ a: 1 }); console.log(seen(r).a, fill(own)); far(r, p); console.log(r.a, p.a, p);
+  const r: Record<string, number> = { a: 1 }; const p: P = { at: new N(), b: \"b\" };
+  const own: P = { at: new N(), b: \"c\" }; console.log(fill(own));
+  write({ a: 1 }); console.log(once(r)); far(r, p); console.log(r.a, p.at.n);
 }";
 
 #[test]
-fn a_record_that_is_written_through_another_functions_cast_is_found() {
+fn a_record_whose_cast_is_kept_and_written_first_is_found() {
     let records = Some("the records it casts, or what generic code does");
     let edits = [
-        ("n += seen(r).a;", None),
-        ("const v = seen(r); v.a = 9;", records),
+        ("n += (r as unknown as V).a;", None),
+        ("const v = r as unknown as V; v.a = 9;", records),
     ];
     each(WAYS, &edits);
 }
@@ -153,7 +154,7 @@ fn a_record_that_is_written_through_another_functions_cast_is_found() {
 #[test]
 fn an_object_that_is_cast_elsewhere_and_seen_here_is_found() {
     let sees = Some("who sees an object it casts");
-    each(WAYS, &[("n += p.a;", None), ("n += fill(p);", sees)]);
+    each(WAYS, &[("n += p.at.n;", None), ("n += fill(p);", sees)]);
 }
 
 /// Generic code converts types here that nobody writes down: a pass before the look makes them, after others
