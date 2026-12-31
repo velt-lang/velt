@@ -6,6 +6,7 @@ import { bookRows, smallPageData, tableRows } from "./data";
 import type { Book, SmallPageData, TableRow } from "./data";
 import * as hand from "./hand";
 import { listByHand, listPage } from "./list";
+import * as writer from "./writer";
 import * as page from "./shapes";
 
 class Inputs {
@@ -34,6 +35,9 @@ function render(how: string, shape: string, inp: Inputs): string {
     return b.take();
   }
   const cx = new Cx();
+  if (how == "writer") {
+    return renderNow(shape == "deep-tree" ? writer.Level({ depth: 12, branching: 3 }) : writer.Table({ rows: inp.rows }), cx);
+  }
   if (shape == "small-page") {
     return renderNow(page.small(inp.small), cx);
   }
@@ -49,6 +53,25 @@ async function many(how: string, shape: string, n: number, inp: Inputs): Promise
   let bytes = 0;
   for (let i = 0; i < n; i++) {
     bytes += (await page1(how, shape, inp)).length;
+  }
+  return bytes;
+}
+
+/** The same, all tasks reading one copy of the data. */
+async function manyShared(how: string, shape: string, n: number, inp: Shared<Inputs>): Promise<number> {
+  let bytes = 0;
+  for (let i = 0; i < n; i++) {
+    if (shape == "list" && how == "ui") {
+      bytes += (await listPage(inp.books)).length;
+    } else if (shape == "list") {
+      bytes += listByHand(inp.books).length;
+    } else if (how == "hand") {
+      const b = new StringBuilder(4096);
+      hand.table(b, inp.rows);
+      bytes += b.take().length;
+    } else {
+      bytes += renderNow(page.table(inp.rows), new Cx()).length;
+    }
   }
   return bytes;
 }
@@ -69,18 +92,19 @@ async function main() {
     console.log(bytes);
     return;
   }
-  if (mode == "threads") {
+  if (mode == "threads" || mode == "shared") {
     const each = parseInt(args()[4], 10);
     const start = performance.now();
+    const one = shared(new Inputs());
     const runs: Promise<number>[] = [];
     for (let i = 0; i < n; i++) {
-      runs.push(spawn(many(how, shape, each, new Inputs())));
+      runs.push(mode == "shared" ? spawn(manyShared(how, shape, each, one)) : spawn(many(how, shape, each, new Inputs())));
     }
     for (const r of runs) {
       await r;
     }
     const s = (performance.now() - start) / 1000;
-    console.log(`${how} ${shape} ${n} threads ${Math.round((n * each) / s)} renders/s`);
+    console.log(`${how} ${shape} ${mode} ${n} ${Math.round((n * each) / s)} renders/s`);
     return;
   }
   for (let i = 0; i < n / 2; i++) {

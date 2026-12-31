@@ -144,10 +144,16 @@ export function elementOf(c: Child): Element {
 }
 
 export function Fragment(children: Child[], key: string | null): Element {
+  // The children are this call's own: taken out, not shared.
   if (children.length === 1) {
-    return elementOf(children[0]);
+    return elementOf(children.pop());
   }
-  return new List(children.map((c) => elementOf(c)));
+  const items: Element[] = [];
+  children.reverse();
+  while (children.length > 0) {
+    items.push(elementOf(children.pop()));
+  }
+  return new List(items);
 }
 
 export function jsx(

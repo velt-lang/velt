@@ -1,6 +1,6 @@
 // Who ends what: each component and each region of the page owns the effects made in it.
 
-import { Effect, Signal, untracked } from "./signal";
+import { Effect, Signal, unread } from "./signal";
 
 /** What the server's page brought: loaded values, and the keys still on their way. */
 interface Page {
@@ -99,7 +99,7 @@ export class Cx {
     for (let o: Owner | null = this.own; o !== null; o = o.outer) {
       if (o.provided?.has(make)) return o.provided.get(make) as T;
     }
-    if (!defaults.has(make)) defaults.set(make, untracked(make));
+    if (!defaults.has(make)) defaults.set(make, unread(make));
     return defaults.get(make) as T;
   }
 

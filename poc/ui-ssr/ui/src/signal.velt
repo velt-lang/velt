@@ -8,18 +8,34 @@ export class Signal<T> {
   constructor(value: T) {
     this.value = value;
   }
+
+  /** The value of this moment, for a component's body. */
+  peek(): T {
+    return this.value;
+  }
 }
 
-/** A value made from signals. The server computes it where it is read. */
+/**
+ * A value made from signals. The server makes it once, at its first read: a page is rendered
+ * once, so a signal is set before anything is made from it.
+ */
 export class Computed<T> {
   private make: () => T;
+  private made: T[] = [];
 
   constructor(make: () => T) {
     this.make = make;
   }
 
   get value(): T {
-    return this.make();
+    if (this.made.length === 0) {
+      this.made.push(this.make());
+    }
+    return this.made[0];
+  }
+
+  peek(): T {
+    return this.value;
   }
 }
 

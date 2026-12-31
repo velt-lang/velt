@@ -25,7 +25,7 @@ export interface UiEvent {
   readonly currentTarget: { value: string; checked: boolean };
   preventDefault(): void;
 }
-type Handler = (e: UiEvent) => void | Promise<void>;
+type Handler = (e: UiEvent) => void;
 interface Attrs {
   children?: Child | Child[];
   class?: string | Live<string>;

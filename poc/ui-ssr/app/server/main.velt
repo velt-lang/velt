@@ -8,8 +8,9 @@ import { Catalog, LocalApi } from "./store";
 
 async function main() {
   const root = process.env.APP_DIR ?? ".";
-  const script = await readFile(`${root}/dist/browser.js`);
-  const shell = shellOf(await readFile(`${root}/index.html`));
+  // Shared, not captured as they are: each request gets its own copy of what is captured.
+  const script = shared(await readFile(`${root}/dist/browser.js`));
+  const shell = shared(shellOf(await readFile(`${root}/index.html`)));
   const shelf = shared(new RwLock(new Catalog()));
 
   const server = await serve({ port: parseInt(process.env.PORT ?? "3000", 10) }, async (req): Promise<Response> => {

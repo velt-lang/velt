@@ -6,7 +6,7 @@ import { bookRows, type Book } from "../velt/src/data";
 
 const useRouter = defineInjectable<{ go(path: string): void }>("Router");
 const useLikes = defineInjectable<{ count: number }>("Likes");
-const books = bookRows(100, 0);
+export const books = bookRows(100, 0);
 
 const Link = component<{ to: string }>(({ props, slots }) => {
   const router = useRouter();

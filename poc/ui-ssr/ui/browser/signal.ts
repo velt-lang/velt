@@ -20,10 +20,18 @@ function reading<T>(who: Reader | null, run: () => T): T {
   }
 }
 
-export const untracked = <T>(run: () => T): T => reading(null, run);
+declare const __DEV__: boolean;
+
+/** Reads while a page is built: a component's body runs once, so nothing would ever follow them. */
+const building: Reader = { sources: new Set(), stale() {} };
+
+export const unread = <T>(run: () => T): T => reading(null, run);
+export const build = <T>(run: () => T): T => reading(building, run);
 
 function track(readers: Set<Reader>): void {
-  if (reader !== null) {
+  if (reader === building) {
+    if (__DEV__) console.error(new Error("A signal's .value was read while the page is built, and the page will not follow it. In JSX write {count}, or {computed(() => …)}; for the value of this moment write count.peek()."));
+  } else if (reader !== null) {
     readers.add(reader);
     reader.sources.add(readers);
   }
@@ -40,6 +48,11 @@ export class Signal<T> {
 
   get value(): T {
     track(this.readers);
+    return this.now;
+  }
+
+  /** The value of this moment, for a component's body. */
+  peek(): T {
     return this.now;
   }
 
@@ -61,6 +74,11 @@ export class Computed<T> implements Reader {
     if (!this.fresh) return;
     this.fresh = false;
     for (const r of [...this.readers]) r.stale();
+  }
+
+  /** The value of this moment, for a component's body. */
+  peek(): T {
+    return reading(null, () => this.value);
   }
 
   get value(): T {

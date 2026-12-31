@@ -1,0 +1,64 @@
+// Two of the pages as a compiler could write them if a provider could ask for it: each piece of
+// JSX is one closure that writes into the page's output, in place of strings, arrays and nodes.
+// By hand here, to know what it would give (DESIGN.md "What Velt could add").
+import { component, type Element } from "ui";
+import { StringBuilder, escapeHtml } from "velt/text";
+import { Html } from "ui/element";
+import { scoreColor, type TableRow } from "./data";
+
+function text(out: StringBuilder, s: string): void {
+  out.append(escapeHtml(s));
+}
+
+function Row({ row }: { row: TableRow }): Element {
+  return component((cx) => {
+    const out = cx.out;
+    out.append("<tr class=\"");
+    text(out, row.active ? "row active" : "row");
+    out.append("\"><td>");
+    out.appendNumber(row.id);
+    out.append("</td><td>");
+    text(out, row.name);
+    out.append("</td><td>");
+    text(out, row.email);
+    out.append("</td><td>");
+    text(out, row.role);
+    out.append("</td><td><span style=\"");
+    text(out, `color:${scoreColor(row.score)};`);
+    out.append("\">");
+    text(out, row.score.toFixed(2));
+    out.append("</span></td><td>");
+    text(out, row.active ? "yes" : "no");
+    out.append("</td></tr>");
+    return new Html("");
+  });
+}
+
+export function Table({ rows }: { rows: TableRow[] }): Element {
+  return component((cx) => {
+    cx.out.append("<table class=\"data\"><tbody>");
+    for (const row of rows.map((row) => Row({ row }))) {
+      row.write(cx);
+    }
+    cx.out.append("</tbody></table>");
+    return new Html("");
+  });
+}
+
+export function Level({ depth, branching }: { depth: number; branching: number }): Element {
+  return component((cx) => {
+    const out = cx.out;
+    out.append("<div class=\"");
+    text(out, `lvl lvl-${depth}`);
+    out.append("\">");
+    if (depth <= 1) {
+      out.append("leaf");
+    } else {
+      for (const level of Array.from({ length: branching }, () => Level({ depth: depth - 1, branching }))) {
+        level.write(cx);
+      }
+    }
+    out.append("</div>");
+    return new Html("");
+  });
+}

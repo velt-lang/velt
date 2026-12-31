@@ -1,0 +1,17 @@
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const { chromium } = createRequire(import.meta.url)("playwright");
+const browser = await chromium.launch();
+const page = await browser.newPage();
+const said = [];
+page.on("console", (m) => said.push(m.text()));
+page.on("pageerror", (e) => said.push(String(e)));
+await page.setContent('<div id="app"><button>1|1|2|1</button></div>');
+await page.addScriptTag({ type: "module", content: readFileSync(new URL("../out/trap.js", import.meta.url), "utf8") });
+await page.click("button");
+await page.waitForFunction(() => document.querySelector("button").textContent === "1|2|4|1");
+assert.equal(said.length, 1);
+assert.match(said[0], /was read while the page is built/);
+console.log("trap: {count.value} is reported in development, {count}, computed and peek() are not");
+await browser.close();

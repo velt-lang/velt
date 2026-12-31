@@ -1,4 +1,4 @@
-import { computed, untracked, type Computed, type Signal } from "./signal";
+import { build, computed, type Computed, type Signal } from "./signal";
 import { arrived, Cx, effect, owner, page, type Loaded } from "./owner";
 import { Region, type Child, type Element } from "./jsx-runtime";
 import { Cursor, place, placeOwned, removePlaced, type Placed } from "./place";
@@ -14,7 +14,7 @@ export function For<T>(props: { each: Live<T[]> | T[]; by: (item: T) => number |
     let end: Text | null = null;
     effect(() => {
       const items = Array.isArray(each) ? each : each.value;
-      untracked(() => {
+      build(() => {
         const next = new Map<number | string, Placed>();
         const c = end === null ? at : new Cursor(start.parentNode!, start, false);
         const keys = new Set(items.map(by));
@@ -54,7 +54,7 @@ function swap(at: Cursor, pick: () => (() => Child) | null): void {
     const make = pick();
     if (make === shown && placed !== null) return;
     shown = make;
-    untracked(() => {
+    build(() => {
       if (placed !== null) removePlaced(placed);
       placed = placeOwned(make ?? (() => null), placed === null ? at : new Cursor(start.parentNode!, start, false));
     });
@@ -91,7 +91,7 @@ export function Await<T>(props: { of: Loaded<T>; pending?: Child; children: (val
     }
     // The server sent `pending` between two comments, or already put the late content there.
     at.prev = mark;
-    if (content.value !== null) {
+    if (content.peek() !== null) {
       swap(at, () => content.value ?? wait);
       at.prev = at.next;
       return;
@@ -122,8 +122,8 @@ export function takeLate(): void {
 }
 
 /** Makes the server's page alive. */
-export function hydrate(app: Element, root: HTMLElement, setup?: (cx: Cx) => void): void {
+export function hydrate(app: () => Element, root: HTMLElement, setup?: (cx: Cx) => void): void {
   setup?.(new Cx(owner));
-  place(app, new Cursor(root, null, true));
+  build(() => place(app(), new Cursor(root, null, true)));
   takeLate();
 }

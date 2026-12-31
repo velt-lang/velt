@@ -2,7 +2,7 @@
 // meets them in the order the server wrote them, so the HTML needs no marks. Text that the parser
 // joined is split again, and a region puts an empty text node before and after itself.
 
-import { Computed, Signal } from "./signal";
+import { build, Computed, Signal } from "./signal";
 import { Cx, effect, owned, Owner, owner } from "./owner";
 import { Call, Region, Tag, type Child } from "./jsx-runtime";
 

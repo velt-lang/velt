@@ -4,6 +4,6 @@ export const pkg: Package = {
   name: "uibench",
   version: "0.1.0",
   entry: "src/main.velt",
-  dependencies: { ui: { path: "../../ui" }, app: { path: "../../app" } },
+  dependencies: { ui: { path: "../../ui" }, app: { path: "../../app" }, "velt/net/http/server": { path: "../../../../packages/http-server" } },
   jsx: { importSource: "ui" },
 };

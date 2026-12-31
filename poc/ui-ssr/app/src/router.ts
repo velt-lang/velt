@@ -1,18 +1,13 @@
 import { computed, signal } from "ui";
 
-export type Page = "list" | "book" | "new" | "missing";
+export type Place = { page: "list" } | { page: "book"; id: number } | { page: "new" } | { page: "missing" };
 
 /** Where the page is. One per request on the server, one for the page in the browser. */
 export class Router {
   readonly path = signal("/books");
-  readonly page = computed(() => pageOf(this.path.value));
+  readonly place = computed(() => placeOf(this.path.value));
   /** Set in the browser: writes the address there. */
   onGo: ((path: string) => void) | null = null;
-
-  /** The number in `/books/<number>`. */
-  get id(): number {
-    return Number(this.path.value.split("/")[2] ?? "0");
-  }
 
   go(path: string): void {
     this.path.value = path;
@@ -20,14 +15,15 @@ export class Router {
   }
 }
 
-function pageOf(path: string): Page {
+function placeOf(path: string): Place {
   if (path === "/" || path === "/books") {
-    return "list";
+    return { page: "list" };
   }
   if (path === "/books/new") {
-    return "new";
+    return { page: "new" };
   }
-  return /^\/books\/\d+$/.test(path) ? "book" : "missing";
+  const book = /^\/books\/(\d+)$/.exec(path);
+  return book === null ? { page: "missing" } : { page: "book", id: Number(book[1]) };
 }
 
 export function router(): Router {
