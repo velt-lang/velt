@@ -236,6 +236,10 @@ impl Ctx<'_> {
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
     fn accepted_views(&mut self) -> Accepted {
+        self.with_types_kept(|cx| cx.accepted_in_look())
+    }
+
+    fn accepted_in_look(&mut self) -> Accepted {
         self.start_views();
         if let Some(kept) = self.kept_views() {
             return kept;
@@ -245,9 +249,9 @@ impl Ctx<'_> {
         #[cfg(debug_assertions)]
         if crate::check_work::views_compared() {
             let before = self.object_impls.views.clone();
-            let every = self.with_types_kept(|cx| cx.find_accepted(true, &mut noted));
+            let every = self.find_accepted(true, &mut noted);
             let after = std::mem::replace(&mut self.object_impls.views, before);
-            let found = self.with_types_kept(|cx| cx.find_accepted(false, &mut noted));
+            let found = self.find_accepted(false, &mut noted);
             // Their order says nothing: a pair two casts make may be found at the later one.
             let told = |found: &Accepted, v: &crate::object_view_demand::Views| {
                 let (mut pairs, all, mut extended) = found.clone();
@@ -267,7 +271,7 @@ impl Ctx<'_> {
             );
             return found;
         }
-        self.with_types_kept(|cx| cx.find_accepted(false, &mut noted))
+        self.find_accepted(false, &mut noted)
     }
 
     /// Before the look: what of a former one is gone, and what is only read is out of it.

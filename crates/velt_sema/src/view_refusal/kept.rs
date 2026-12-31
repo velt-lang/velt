@@ -108,7 +108,7 @@ pub(crate) fn keep(cx: &mut Ctx, from: usize) -> Option<Kept> {
     if !asked(cx) || crate::error_count(cx) > 0 {
         return None;
     }
-    cx.start_views();
+    cx.with_types_kept(|cx| cx.start_views());
     let (tables, types) = (tables(cx), types(cx, from));
     let at = cx.ty.table.len();
     let targets = cx.object_impls.views.targets.clone();
@@ -344,6 +344,7 @@ impl<'m> Ctx<'m> {
             }
         };
         if let Some(mut twin) = twin {
+            twin.one_types = None;
             let whole = twin.with_types_kept(|cx| cx.find_accepted(false, &mut Noted::default()));
             let (a, b) = (told(self, &found), told(&twin, &whole));
             assert!(
