@@ -359,7 +359,8 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   - The others are in the library a reload may replace.
 
   A start that finds no library links it in the background and compiles the modules in, so no
-  start waits for a linker; the next start opens it, or for the second kind the next reload. Their std
+  start waits for a linker; the next start opens it, or for the second kind the next reload. The objects are
+  looked for beside the parse of the program (`prebuilt_ahead.rs`). Their std
   files are watched. Anything that fails compiles the modules in (`-v` says why). In neither yet: the modules
   of TLS and of regular expressions (`prebuilt_jit.rs` `IN_NONE`).
 - **Carried by the toolchain.** A cached object's key names the machine (the compiler

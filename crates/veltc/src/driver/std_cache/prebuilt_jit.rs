@@ -236,6 +236,8 @@ pub(super) struct Library {
     verbose: bool,
     /// The modules whose objects the loaded library holds, once looked for.
     modules: OnceLock<Modules>,
+    /// The objects there are ([`Finder::looked`]).
+    looked: OnceLock<(Modules, Modules)>,
 }
 
 impl Library {
@@ -244,21 +246,17 @@ impl Library {
         Library {
             verbose,
             modules: OnceLock::new(),
+            looked: OnceLock::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_looked(&self) -> bool {
+        self.looked.get().is_some()
     }
 }
 
 impl Finder {
-    /// The finder of a check for `velt dev`'s JIT with `opts` (`verbose`: `-v`), `None` where it
-    /// uses no prebuilt objects: it looks up what a debug build would.
-    pub(crate) fn for_jit(opts: &BuildOptions, verbose: bool) -> Option<Finder> {
-        entries().clear();
-        lasting::begins();
-        let mut finder = Finder::new(opts, false)?;
-        finder.jit = Some(Library::new(verbose));
-        Some(finder)
-    }
-
     /// The object of module `module_entry` where `library` holds it, loading the library at the
     /// first lookup.
     pub(super) fn in_library(&self, library: &Library, module_entry: &str) -> Option<Found> {
@@ -273,7 +271,7 @@ impl Finder {
                     vec![]
                 })
             };
-            let (found, lasting) = self.qualifying();
+            let (found, lasting) = self.looked(library).clone();
             let mut all = or_say(self.lasting(lasting), "lasting modules");
             all.extend(or_say(self.library(found), "prebuilt hook modules"));
             all
@@ -740,6 +738,9 @@ pub(super) fn accessors(thread_locals: &[String]) -> Vec<String> {
     out
 }
 
+#[path = "prebuilt_ahead.rs"]
+mod ahead;
+pub(crate) use ahead::Ahead;
 #[path = "prebuilt_lasting.rs"]
 pub(crate) mod lasting;
 

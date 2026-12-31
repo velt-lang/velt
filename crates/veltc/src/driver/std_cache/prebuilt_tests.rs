@@ -465,3 +465,16 @@ fn a_module_lasts_for_what_its_object_holds() {
         ]
     );
 }
+
+/// The first check takes the finder that was at work beside the load, with what it found; one after it looks for
+/// itself.
+#[test]
+fn a_finder_at_work_goes_to_one_check() {
+    let opts = BuildOptions::default();
+    let ahead = jit::Ahead::begin(&opts, false);
+    let looked = || {
+        let finder = Finder::for_jit(&opts, false, Some(&ahead)).expect("std and a build cache");
+        finder.jit.expect("for the JIT").has_looked()
+    };
+    assert_eq!([looked(), looked()], [true, false]);
+}

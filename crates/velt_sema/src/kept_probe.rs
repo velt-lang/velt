@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use crate::kept_reload::Facts;
+use crate::nested_closures::ClosureGroup;
 use crate::SourceModule;
 
 thread_local! {
@@ -22,14 +23,46 @@ pub(crate) fn wants_facts(input: &[SourceModule]) -> bool {
 
 /// What the source rewrites and scans find of an edited program.
 pub(crate) struct Probed {
-    pub facts: Facts,
+    pub facts: std::sync::Arc<Facts>,
     /// The modules asked for, rewritten.
     pub modules: Vec<(usize, SourceModule)>,
+    /// The functions that call themselves or each other, with their code; `None`: as they were.
+    pub groups: Option<Vec<ClosureGroup>>,
+}
+
+#[cfg(debug_assertions)]
+impl Probed {
+    /// What is another in `other`, besides what the edited modules alone have: `None`, nothing.
+    pub(crate) fn differs(&self, other: &Probed) -> Option<String> {
+        let edited = |i: &usize| other.modules.iter().any(|(m, _)| m == i);
+        let (a, b) = (&self.facts, &other.facts);
+        if a.rest != b.rest || a.modules.len() != b.modules.len() {
+            let which = a.rest.iter().zip(&b.rest).position(|(a, b)| a != b);
+            return Some(format!("what they find of the program: {which:?}"));
+        }
+        let differs = |i: &usize| !edited(i) && a.modules[*i] != b.modules[*i];
+        if let Some(i) = (0..a.modules.len()).find(differs) {
+            return Some(format!("what they find of module {i}"));
+        }
+        let encoded = |m: &SourceModule| velt_syntax::encode_module(&m.ast, m.file);
+        let of = |(a, b): &(&(usize, SourceModule), &(usize, SourceModule))| {
+            a.0 != b.0 || encoded(&a.1) != encoded(&b.1)
+        };
+        let (a, b) = self.modules.iter().zip(&other.modules).find(of)?;
+        let items = a.1.ast.items.iter().zip(&b.1.ast.items);
+        let of = |(a, b): &(_, _)| format!("{a:?}") != format!("{b:?}");
+        let first = items.clone().find(of);
+        Some(format!("module {}: {first:?}", a.0))
+    }
 }
 
 /// Called by `check_timed` once the source rewrites and scans of `modules` are done: when a
 /// reload probes (`probe`), records what they found and stops the check.
-pub(crate) fn probed(facts: Option<&Facts>, modules: &[SourceModule]) -> bool {
+pub(crate) fn probed(
+    facts: Option<&std::sync::Arc<Facts>>,
+    modules: &[SourceModule],
+    groups: &[ClosureGroup],
+) -> bool {
     let Some(wanted) = PROBE.with(|p| p.borrow().clone()) else {
         return false;
     };
@@ -37,6 +70,7 @@ pub(crate) fn probed(facts: Option<&Facts>, modules: &[SourceModule]) -> bool {
     let found = facts.map(|facts| Probed {
         facts: facts.clone(),
         modules: wanted.into_iter().filter_map(rewritten).collect(),
+        groups: Some(groups.to_vec()),
     });
     PROBED.with(|p| *p.borrow_mut() = found);
     true

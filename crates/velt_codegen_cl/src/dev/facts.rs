@@ -71,6 +71,10 @@ pub(crate) struct Facts {
     /// The tables of each type, by contents: those that point at glue made for the type (what
     /// drops or prints a value of it), under its name in the glue's symbols.
     pub type_tables: FxHashMap<String, FxHashSet<Fingerprint>>,
+    /// The closures of this version, by their names in the source, that the one compared with it may
+    /// lack: those made before keep their code ([`super::DevSession::may_leave`]). None but while the
+    /// two are compared.
+    pub leaving: Vec<String>,
 }
 
 /// The module state of a version (module-level `let`s, velt_vir lower/module_state.rs): one
@@ -112,6 +116,7 @@ impl Facts {
             tables,
             repeated,
             type_tables: FxHashMap::default(),
+            leaving: vec![],
         };
         for data in &program.statics {
             for (_, target) in &data.relocs {

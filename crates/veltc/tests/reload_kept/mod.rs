@@ -220,7 +220,7 @@ fn a_local_file_changes_what_is_started() {
         text(place.cache.path().join("h")),
     );
     let elsewhere = text(place.dir.path().join("mine.velt"));
-    let start = |lib: &str, runs: bool, named: bool| {
+    let start = |lib: &str, named: bool| {
         let mut env = vec![
             ("VELT_BUILD_CACHE", cache.as_str()),
             ("VELT_HOME", home.as_str()),
@@ -231,25 +231,25 @@ fn a_local_file_changes_what_is_started() {
         env.extend(named.then_some(("VELT_LOCAL", elsewhere.as_str())));
         let dev = Dev::start_with_env(&place.dir.path().join("app"), &["-v"], &env);
         prints(&dev, Mark::default(), &format!("lib {lib}"));
-        assert_eq!(
-            count(&dev, RUNS),
-            usize::from(runs),
-            "{lib}: {}",
-            dev.transcript()
-        );
+        // Said after what is counted, on the same stream: what the program prints comes on another.
+        says(&dev, Mark::default(), STARTED);
         dev
     };
-    // Each start is run twice: the second has the version of the first, once the lockfile is settled.
+    // Built where its packages are others than the last start's, then kept, once the lockfile is settled, and run
+    // from there.
     let twice = |lib: &str, named: bool| {
-        drop(start(lib, false, named));
+        let dev = start(lib, named);
+        assert_eq!(count(&dev, RUNS), 0, "{lib}: {}", dev.transcript());
+        drop(dev);
         for lock in ["app/velt.lock.json", "app/package.velt"] {
             let text = std::fs::read_to_string(place.dir.path().join(lock)).unwrap();
             write(lock, &text);
         }
-        let dev = start(lib, false, named);
-        says(&dev, Mark::default(), KEPT);
-        drop(dev);
-        drop(start(lib, true, named));
+        // (The first may have kept its version already, if it ran for long enough.)
+        let kept = start(lib, named).wait_stderr_any(Mark::default(), &[KEPT, RUNS]);
+        kept.unwrap_or_else(|e| panic!("{e}"));
+        let dev = start(lib, named);
+        assert_eq!(count(&dev, RUNS), 1, "{lib}: {}", dev.transcript());
     };
     twice("one", false);
     local("app/package.local.velt", "../two");

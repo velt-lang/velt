@@ -6,7 +6,7 @@
 //! `opt`/`llc` with it on every host. Search order for the directory holding both tools:
 //! `$VELT_LLVM_BIN`, the active Rust toolchain's `lib/rustlib/<host>/bin`, `PATH`, then Homebrew's
 //! LLVM. A candidate counts only if `llc --version` reports LLVM 16+ with a `wasm32` target. The
-//! result is cached per process.
+//! result is cached per process. A program of several threads needs LLVM 19+.
 //!
 //! Without them (a release installed on a machine with no Rust, #2587), the IR goes to `zig cc`:
 //! the zig the toolchain downloads on first use for C headers and sources, whose clang has every
@@ -27,6 +27,11 @@ use crate::CodegenResult;
 /// Oldest LLVM whose IR parser accepts what the backend emits (see `clang`).
 const MIN_LLVM_MAJOR: u32 = 16;
 
+/// The oldest one for a program of several threads: older ones can't read `getelementptr inbounds nuw`
+/// (function/tls.rs), and LLVM 18's debug code fills the engine's stack before the program's own ends, so
+/// that the engine stops it and not the guard (`stack_guard`), which writes out what it printed.
+const MIN_THREADS_MAJOR: u32 = 19;
+
 /// `opt` and `llc` from one LLVM installation.
 #[derive(Clone, Debug)]
 pub struct LlvmTools {
@@ -34,6 +39,15 @@ pub struct LlvmTools {
     pub opt: PathBuf,
     /// The static compiler (IR → object file).
     pub llc: PathBuf,
+    /// Their LLVM's major version.
+    major: u32,
+}
+
+impl LlvmTools {
+    /// Can they compile a program for `target`?
+    fn compile(&self, target: &Target) -> bool {
+        !target.threads || self.major >= MIN_THREADS_MAJOR
+    }
 }
 
 /// Gives the path of the pinned zig, downloading it on first use: see [`set_zig`].
@@ -100,9 +114,8 @@ fn rust_toolchain_bin() -> Option<PathBuf> {
 fn usable(llc: &Path, opt: &Path) -> Option<LlvmTools> {
     let out = Command::new(llc).arg("--version").output().ok()?;
     let banner = String::from_utf8_lossy(&out.stdout);
-    let ok = out.status.success()
-        && llvm_major(&banner).is_some_and(|m| m >= MIN_LLVM_MAJOR)
-        && banner.contains("wasm32");
+    let major = llvm_major(&banner).filter(|m| *m >= MIN_LLVM_MAJOR)?;
+    let ok = out.status.success() && banner.contains("wasm32");
     let opt_runs = Command::new(opt)
         .arg("--version")
         .output()
@@ -110,6 +123,7 @@ fn usable(llc: &Path, opt: &Path) -> Option<LlvmTools> {
     (ok && opt_runs).then(|| LlvmTools {
         opt: opt.to_path_buf(),
         llc: llc.to_path_buf(),
+        major,
     })
 }
 
@@ -139,7 +153,8 @@ pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResul
 /// Compile `ir` to a WebAssembly object file: `llc` at the level `debug`, or for a release build
 /// (`None`) `opt -O3` (or `$VELT_LLVM_OPT`), then `llc`.
 fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> CodegenResult<Vec<u8>> {
-    let Some(tools) = find_wasm_tools() else {
+    let found = find_wasm_tools();
+    let Some(tools) = found.as_ref().filter(|t| t.compile(target)) else {
         let explicit = std::env::var_os("VELT_LLVM_BIN").is_some_and(|d| !d.is_empty());
         if let (false, Some(source)) = (explicit, ZIG.get()) {
             let zig = source().map_err(|e| {
@@ -150,6 +165,9 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
             })?;
             let level = debug.unwrap_or_else(crate::clang::opt_flag);
             return compile_with_zig(&zig, ir, target, level);
+        }
+        if let Some(old) = found {
+            bail!("{}", too_old(&old));
         }
         bail!(
             "WebAssembly targets need LLVM's `llc` and `opt` with the WebAssembly backend: run \
@@ -182,6 +200,16 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
         .args(target.threads.then_some(THREAD_FEATURES))
         .args(["-", "-o", "-"]);
     run_piped(cmd, &input, "llc")
+}
+
+/// What is wrong with tools too old for a program of several threads, and what helps.
+fn too_old(tools: &LlvmTools) -> String {
+    format!(
+        "a WebAssembly program of several threads needs LLVM {MIN_THREADS_MAJOR} or newer, and `{}` is LLVM {}: \
+         run `rustup component add llvm-tools`, or set $VELT_LLVM_BIN to the bin directory of a newer one",
+        tools.llc.display(),
+        tools.major
+    )
 }
 
 /// The features of a program of several threads: atomic instructions, without which LLVM lowers

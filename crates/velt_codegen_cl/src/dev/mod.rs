@@ -29,6 +29,7 @@ mod kept;
 pub(crate) mod late;
 pub(crate) mod notes;
 mod old_code;
+mod outdated;
 mod part;
 pub(crate) mod positions;
 mod refresh;
@@ -44,6 +45,7 @@ mod words;
 pub use alike::Whole;
 pub use facts::{reader, FunctionRead};
 pub use late::{called_as, Called, Rest};
+pub use refresh::Edited;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::time::Duration;
@@ -123,8 +125,10 @@ pub struct DevSession {
     /// ([`Self::memory_is`]).
     replaced_from: Option<usize>,
     memory: Option<usize>,
-    /// The functions whose own text the next version changes ([`Self::edited_are`]).
-    edited: Vec<String>,
+    /// What the user edited of the next version ([`Self::edited_are`]).
+    edited: Edited,
+    /// The next reload is no edit ([`Self::same_sources`]).
+    same_sources: bool,
     /// How long to wait after each function a reload puts in place ([`Self::pause_between`]).
     pause: Option<Duration>,
     /// The address of each table a version defined, by its contents (`Facts::tables`): a type's
@@ -136,6 +140,8 @@ pub struct DevSession {
     /// Per function, by key: the addresses of the positions its newest code names, in their order
     /// (`positions`).
     positions: FxHashMap<String, Vec<usize>>,
+    /// What the program may ask of the closures swaps left ([`outdated`]).
+    outdated: outdated::Outdated,
 }
 
 /// The module state of a version that is installed.
@@ -223,10 +229,12 @@ impl DevSession {
             inits: refresh::Inits::default(),
             replaced_from: None,
             memory: None,
-            edited: vec![],
+            edited: Edited::default(),
+            same_sources: false,
             pause: None,
             tables: FxHashMap::default(),
             positions: FxHashMap::default(),
+            outdated: Default::default(),
         }
     }
 
@@ -427,6 +435,8 @@ impl DevSession {
         timings: &mut Vec<(&'static str, Duration)>,
     ) -> Result<Reload, String> {
         let known = std::mem::take(&mut self.known);
+        // Said of this version alone, also where it isn't looked at.
+        let same_sources = std::mem::take(&mut self.same_sources);
         if changed.is_none() {
             velt_vir::verify_tables(program).map_err(invalid)?;
         }
@@ -465,7 +475,12 @@ impl DevSession {
         timings.push(("facts", start.elapsed()));
         let share = classify::shares_module_state(running, facts);
         let edits = classify::changed_functions(running, facts);
-        match classify::classify(running, facts) {
+        let same_sources = same_sources && (share || !classify::main_has_state(running, facts));
+        let decision = match same_sources {
+            true => classify::classify_same_sources(running, facts),
+            false => classify::classify(running, facts),
+        };
+        match decision {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
                 let state = match share {
@@ -480,6 +495,7 @@ impl DevSession {
                         Err(reason) => return Ok(Reload::Restart(reason)),
                     },
                 };
+                keys.retain(|k| !(same_sources && facts.main.contains(k)));
                 // State::New also covers programs without any module state.
                 let new_desc = facts.module_state.is_some() && !matches!(state, State::Kept);
                 // Nothing compiled (e.g. only comments changed): no new module either.

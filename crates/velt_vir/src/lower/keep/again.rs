@@ -140,9 +140,7 @@ impl<'h> Cx<'h> {
             ("imp", _) => return Some(().say()),
             ("dyn_members_known", _) => return Some(self.hir.dyn_members().is_some().say()),
             ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
-            ("hooks_demanded", _) => {
-                return Some(self.hir.hooks_demanded().contains(usize::unsay(of)?).say())
-            }
+            ("hooks_demanded", _) => return Some(self.demands(usize::unsay(of)?).say()),
             ("impls_of", Said::Def(d)) => {
                 let all = self.impls_of(*d);
                 return Some(Said::List(all.iter().map(|&i| Said::Imp(i)).collect()));
@@ -176,6 +174,9 @@ impl<'h> Cx<'h> {
             }
             ("declared_at", Said::Def(d)) => {
                 return Some(self.declared_at(*d)?.say());
+            }
+            ("literal_order", Said::At(at)) => {
+                return Some(crate::lower::key_order::say_order(&self.literal_entry(*at)));
             }
             ("entry", Said::Def(d)) => return Some(self.hir.is_entry(*d).say()),
             _ => {}
@@ -312,7 +313,6 @@ impl<'h> Cx<'h> {
             keeps_this: |d| DefId => cx.keeps_this(d);
             key_order: |d| DefId => cx.key_order(d);
             layout: |t| TyId => cx.value_agg(t);
-            literal_order: |at| velt_common::Span => cx.literal_entry(at);
             module_hook: |n| String => cx.lw().module_hook_live(&n);
             needs_drop: |t| TyId => cx.needs_drop(t);
             new_tags: |from, to| TyId, TyId => cx.lw().new_tags(from, to);
