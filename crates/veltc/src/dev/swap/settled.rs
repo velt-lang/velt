@@ -220,6 +220,8 @@ mod tests {
             dev_program: None,
             ahead: Default::default(),
             library: None,
+            lasting: crate::driver::lasting::library(),
+            refused: false,
             generators: vec![],
             c_libs: vec![],
             open_libs: None,
@@ -227,6 +229,7 @@ mod tests {
             known: true,
             unlike: false,
             handed: None,
+            keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };
         std::fs::write(&main, read).unwrap();
@@ -301,6 +304,8 @@ mod tests {
             dev_program: Some(first).zip(sess.debug_kept.take()),
             ahead: Default::default(),
             library: None,
+            lasting: crate::driver::lasting::library(),
+            refused: false,
             generators: vec![],
             c_libs: vec![],
             open_libs: None,
@@ -308,6 +313,7 @@ mod tests {
             known: true,
             unlike: false,
             handed: None,
+            keeper: Default::default(),
             closures: sess.closures.take().unwrap_or_default(),
         };
         (dir, opts, session, carried)

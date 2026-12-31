@@ -8,6 +8,8 @@ use std::fmt::Write;
 use std::path::Path;
 
 mod no_window;
+#[allow(dead_code)]
+mod reload_support;
 mod std_copy;
 mod test_dir;
 
@@ -101,6 +103,69 @@ fn a_program_and_the_object_share_each_kind_of_word() {
     run(dir, &std_root, Some("fill"));
     run(dir, &std_root, Some("fill"));
     assert_eq!(run(dir, &std_root, None), (out, SHARES));
+}
+
+/// The same under `velt dev`, whose library of lasting modules has the object: it defines the words, and the
+/// program's code, compiled in this process, takes them from there. So does a later version, whose words are set
+/// already.
+#[test]
+fn a_program_and_the_library_of_velt_dev_share_each_kind_of_word() {
+    use reload_support::{Dev, Mark};
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let (words, probe, program, out) = sources();
+    let std_root = std_copy::with_probe(dir, &probe);
+    let module = std_root.join(format!("{MODULE}.velt"));
+    let src = std::fs::read_to_string(&module).unwrap();
+    let import = "import { fnAddress } from \"velt/lang/intrinsics\";\n";
+    std::fs::write(&module, format!("{import}{src}{words}")).unwrap();
+    std::fs::write(dir.join("a.velt"), &program).unwrap();
+    for _ in 0..2 {
+        run(dir, &std_root, Some("fill"));
+    }
+    // Set by the program's side in the first version, and read by both in the second.
+    let stays = "  while (true) {\n    said(p);\n    await sleep(10);\n  }\n";
+    let said = "function said<T>(like: T): void { console.log(`v1 ${p.get_a64()} ${p.getHere_a64(like)}`); }\n";
+    let program = program
+        .replace(
+            "  server.close();\n",
+            &format!("  server.close();\n{stays}").replace("(p)", "(here)"),
+        )
+        .replace("class Here {}\n", &format!("class Here {{}}\n{said}"));
+    let file = dir.join("main.velt");
+    std::fs::write(&file, &program).unwrap();
+    let (std_s, cache) = (std_root.display().to_string(), dir.join("cache"));
+    let cache = cache.display().to_string();
+    let env = [
+        ("VELT_STD", std_s.as_str()),
+        ("VELT_BUILD_CACHE", cache.as_str()),
+        ("VELT_STD_OBJECT_STATS", "1"),
+    ];
+    let start = || Dev::start_with_env(dir, &["-v"], &env);
+    let first = start();
+    if SHARES {
+        let linked = "the library of std's lasting modules is linked and open";
+        (first.wait_stderr(Mark::default(), linked)).unwrap_or_else(|e| panic!("{e}"));
+    }
+    drop(first);
+    let dev = start();
+    let stays = |mark, line: &str| {
+        dev.wait_stdout(mark, line)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    stays(Mark::default(), "v1 1 1");
+    let printed = dev.stdout_since(Mark::default());
+    let printed: Vec<&str> = printed.iter().map(String::as_str).collect();
+    assert!(
+        printed.starts_with(&out.lines().collect::<Vec<_>>()),
+        "{printed:?}"
+    );
+    let said = dev.stderr_since(Mark::default());
+    let took = |l: &String| l.contains("std/lang/hooks/out_native: object found");
+    assert_eq!(said.iter().any(took), SHARES, "{said:?}");
+    let mark = dev.mark();
+    std::fs::write(&file, program.replace("v1 ", "v2 ")).unwrap();
+    stays(mark, "v2 1 1");
 }
 
 /// What `a.velt` prints, built with `VELT_PREBUILT_HOOKS` as `hooks`, and whether its own code
