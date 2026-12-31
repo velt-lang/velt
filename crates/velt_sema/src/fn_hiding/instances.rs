@@ -29,7 +29,8 @@ pub(crate) struct Sites(Option<Vec<(DefId, Uses)>>);
 
 impl Sites {
     /// Those `uses` that were found when the program had `defs` definitions: none that were made
-    /// since may be missing.
+    /// since may be missing. No pass between the two may add a conversion to a body or change a type in
+    /// one: that would not be seen here.
     pub(crate) fn found(cx: &Ctx, uses: Vec<(DefId, Uses)>, defs: usize) -> Self {
         Sites((cx.defs.len() == defs).then_some(uses))
     }

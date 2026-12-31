@@ -227,3 +227,23 @@ fn what_a_body_says_is_kept_until_it_is_written() {
     copy.kept_sites_for(&[((ty, ty, at), ty)].into_iter().collect());
     assert!(!Rc::ptr_eq(&said(&copy, 1), &second));
 }
+
+/// A pass that may write any definition leaves nothing kept of one.
+#[test]
+fn what_is_kept_of_the_definitions_goes_where_all_are_to_write() {
+    use crate::inst_sites::Body;
+    let mut t: DefTable<Option<crate::hir::Def>> = vec![None].into();
+    let said = |t: &DefTable<Option<crate::hir::Def>>| {
+        let scan = |d: &Option<crate::hir::Def>| {
+            let mut body = Body::default();
+            body.closures
+                .extend(d.as_ref().map(|_| crate::hir::DefId(0)));
+            Some(body)
+        };
+        t.kept_sites(0, scan).unwrap().closures.len()
+    };
+    assert_eq!(said(&t), 0);
+    t.present_mut()
+        .for_each(|(_, d)| *d = Some(crate::hir::Def::Absent));
+    assert_eq!(said(&t), 1);
+}
