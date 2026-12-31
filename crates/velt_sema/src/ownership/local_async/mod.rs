@@ -78,6 +78,7 @@ mod graph;
 mod held_types;
 mod hits;
 mod holds;
+mod installed_may;
 mod instances;
 mod keyed;
 mod labels;
