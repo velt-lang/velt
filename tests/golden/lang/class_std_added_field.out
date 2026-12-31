@@ -1,0 +1,25 @@
+event | event 2 | none 0 | true true false
+map | map 2 | none 0 | true true false
+my map | my map 2 | none 0 | true true false
+set | set 2 | none 0 | true true false
+url | url 2 | none 0 | true true false
+blob | blob 2 | none 0 | true true false
+error | error 2 | none 0 | true true false
+type error | type error 2 | none 0 | true true false
+my error | my error 2 | none 0 | true true false
+date | date 2 | none 0 | true true false
+regexp | regexp 2 | none 0 | true true false
+signal | signal 2 | none 0 | true true false
+params | params 2 | none 0 | true true false
+target | target 2 | none 0 | true true false
+handler 1 click x 2
+handler 2 from 1 2
+from 1 2 click
+2 k,z map 2 | none 0
+http://a.b/y url 2 "http://a.b/y"
+Map(2) { 'k' => 1, 'z' => 2, label: 'map', more: [ 1, 2 ] } Set(1) { 1, label: 'set', more: [ 1, 2 ] } Map(0) { label: 'empty', more: [ 1, 2 ] } Map(0) {} { map: Map(2) { 'k' => 1, 'z' => 2, label: 'map', more: [ 1, 2 ] } }
+{"label":"map","more":[1,2]} {"map":{"label":"map","more":[1,2]},"set":{"label":"set","more":[1,2]},"none":{}}
+{"map":{"label":"map","more":[1,2]},"plain":{},"keys":{}}
+Named(0) [Map] { own: 1, label: 'mine', more: [ 1, 2 ] } Named(0) [Map] { own: 1 } {"own":1,"label":"mine","more":[1,2]} {"label":"set","more":[1,2]}
+map label,more map true none 2 false
+true

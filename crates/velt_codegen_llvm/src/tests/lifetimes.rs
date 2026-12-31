@@ -59,7 +59,7 @@ fn a_packed_callee_s_out_pointer_is_known() {
     let b = callee.block();
     callee.ret(b, Operand::Const(Const::Unit, Unit));
     let mut callee = callee.finish();
-    callee.locals[0].name = Some("ret.out".into());
+    callee.locals[0].set_name(Some("ret.out".into()));
     let callee = pb.add(callee);
     let mut fb = FuncBuilder::export("velt_main", &[], I32);
     let (entry, first, end) = (fb.block(), fb.block(), fb.block());

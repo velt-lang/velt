@@ -98,6 +98,14 @@ impl<'a> FileNames<'a> {
         })
     }
 
+    /// Is the file loaded from `path`, not one of std's, the program's own or one of a package it uses by
+    /// path, whose author edits it?
+    pub(super) fn is_edited(&self, path: &Path) -> bool {
+        let file = vpm::relpath::absolute(path);
+        let placed = self.packages.and_then(|p| p.place_of(&file));
+        placed.is_none_or(|(at, _)| !at.is_fetched())
+    }
+
     fn is_own(&self, at: Placed) -> bool {
         matches!(at, Placed::Package(p) if p.root == self.own)
     }

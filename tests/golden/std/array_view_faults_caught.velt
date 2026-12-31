@@ -1,6 +1,6 @@
 // What the array of an `any` can't give its typed view, or a frozen one can't take, is caught by the
-// function that asks for it, in a program without a proxy. (Out of a function called there it ends the
-// program: array_view_element_uncaught, array_view_frozen_uncaught.)
+// function that asks for it, in a program without a proxy. (Out of a function called
+// there: array_view_element_caught, array_view_frozen_caught.)
 function some(v: any): any {
   return v;
 }

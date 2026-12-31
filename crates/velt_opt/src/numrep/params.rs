@@ -144,24 +144,40 @@ pub(crate) fn merge(funcs: &[Function], statics: &[StaticData], parts: &[Calls])
     out
 }
 
-/// What the symbols of std's functions start with.
-const OF_STD: &str = "_V3std";
+/// The packages a program uses, std among them: not the one that is built itself, nor files of none.
+/// Their functions are told by their symbols.
+#[derive(Clone, Debug, Default)]
+pub struct Libraries(Vec<String>);
+
+impl Libraries {
+    /// `names`: the packages' names, as their modules' paths start.
+    pub fn new<'a>(names: impl IntoIterator<Item = &'a str>) -> Libraries {
+        Libraries(names.into_iter().map(velt_vir::mangle::mangle).collect())
+    }
+
+    /// Is `symbol` a function of one of them? (`P`: in a module of the package, `N`: in its entry.)
+    fn have(&self, symbol: &str) -> bool {
+        let of = |package: &String| symbol.strip_prefix(package.as_str());
+        (self.0.iter().filter_map(of)).any(|rest| rest.starts_with(['P', 'N']))
+    }
+}
 
 /// [`merge`] for `velt dev`, whose facts stay the same over most edits: a call that passes another
 /// number (a text's length, a size) would have the callee optimized again, whose code as lowered
 /// is gone. A whole number is known by its sign and whether it fits 32 bits or a double, which is
 /// what loops and indexes narrow by; a flag by its value; any other number not at all.
 ///
-/// Nothing is said of std's functions: most of what a program passes one it passes in a line or two
-/// (the start of a `reduce`), so an everyday edit passes something else, while the code std's narrower
-/// parameters give is hardly any faster.
+/// Nothing is said of the functions of `libraries`: most of what a program passes one it passes in a line or
+/// two (the start of a `reduce`), so an everyday edit passes something else, while the code that narrower
+/// parameters give there is hardly any faster.
 pub(crate) fn merge_rounded(
     funcs: &[Function],
     statics: &[StaticData],
     parts: &[Calls],
+    libraries: &Libraries,
 ) -> ParamFacts {
     let mut out = merge(funcs, statics, parts);
-    out.retain(|symbol, _| !symbol.starts_with(OF_STD));
+    out.retain(|symbol, _| !libraries.have(symbol));
     for f in funcs {
         if let Some(facts) = out.get_mut(&f.symbol) {
             for (fact, ty) in facts.iter_mut().zip(&f.params) {
@@ -267,16 +283,26 @@ mod tests {
         assert_eq!((ok(&taken(0)), ok(&taken(1))), (Err(0), Ok(())));
     }
 
-    /// `velt dev` says of the program's own functions what every call passes, and nothing of std's.
+    /// `velt dev` says of the program's own functions what every call passes, and nothing of a library's.
     #[test]
-    fn std_s_functions_take_anything_under_velt_dev() {
+    fn a_library_s_functions_take_anything_under_velt_dev() {
         let of =
             |symbol: &str| Function::new(symbol.into(), vec![Ty::I64], Ty::Unit, Linkage::Internal);
-        let funcs = [of("_V3stdP7preludeN3pad"), of("_V4mainN3own")];
+        // (A folder of the program's own may start as a package is called.)
+        let names = [
+            "std/prelude::pad",
+            "ui-kit::entry",
+            "ui-kit/grid::fr",
+            "@a/b/c::d",
+            "main::own",
+            "ui-kits/grid::own",
+            "@a::own",
+        ];
+        let funcs = names.map(|name| of(&velt_vir::mangle::mangle(name)));
         let one = Some(Fact::int(1, 1));
         let calls = Calls {
             taken: vec![],
-            calls: vec![(0, vec![one]), (1, vec![one])],
+            calls: (0..names.len() as u32).map(|f| (f, vec![one])).collect(),
         };
         let known = |facts: ParamFacts| {
             let mut names: Vec<_> = facts.into_keys().collect();
@@ -284,8 +310,13 @@ mod tests {
             names
         };
         let parts = [calls];
-        assert_eq!(known(merge(&funcs, &[], &parts)).len(), 2);
-        assert_eq!(known(merge_rounded(&funcs, &[], &parts)), ["_V4mainN3own"]);
+        assert_eq!(known(merge(&funcs, &[], &parts)).len(), names.len());
+        let libraries = Libraries::new(["std", "ui-kit", "@a/b"]);
+        let own = known(merge_rounded(&funcs, &[], &parts, &libraries));
+        assert!(
+            own.len() == 3 && own.iter().all(|f| f.ends_with("N3own")),
+            "{own:?}"
+        );
     }
 
     /// Another number of the same sign and size gives the same fact, which holds both.
