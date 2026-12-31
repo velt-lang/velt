@@ -82,8 +82,22 @@ impl Place {
         }
         let mut found = vec![];
         files(self.cache.path(), &mut found);
+        // (The list of what it called lies beside it.)
+        found.retain(|f| f.extension().is_none());
         assert_eq!(found.len(), 1, "{found:?}");
         found.remove(0)
+    }
+
+    /// The list of the functions `dev` called, once it is written (2 s after its start).
+    fn list_of_calls(&self, dev: &Dev) -> PathBuf {
+        let calls = self.file().with_extension("calls");
+        // timing: a limit on a list that isn't written.
+        let limit = std::time::Instant::now() + Duration::from_secs(30);
+        while !calls.exists() {
+            assert!(std::time::Instant::now() < limit, "{}", dev.transcript());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        calls
     }
 
     /// The next start builds the program, for a reason with `why` in it, and it says `text`.
@@ -102,8 +116,14 @@ fn says(dev: &Dev, mark: Mark, line: &str) {
 }
 
 fn prints(dev: &Dev, mark: Mark, line: &str) {
-    dev.wait_stdout(mark, line)
-        .unwrap_or_else(|e| panic!("{e}"));
+    if dev.wait_stdout(mark, line).is_err() {
+        let (out, said) = (dev.stdout_since(mark), dev.stderr_since(Mark::default()));
+        let last = &out[out.len().saturating_sub(5)..];
+        panic!(
+            "no `{line}`, last {last:?}; `velt dev`:\n{}",
+            said.join("\n")
+        );
+    }
 }
 
 fn count(dev: &Dev, line: &str) -> usize {
@@ -317,6 +337,58 @@ fn a_version_unlike_its_sources_is_taken_away() {
     assert_eq!(count(&dev, RUNS), 0, "{}", dev.transcript());
 }
 
+/// The next start makes the code of what the last one called before the program runs, and the rest behind it. A
+/// function that nothing called yet is there when it is called, and a save is taken meanwhile and after it.
+#[test]
+fn code_that_was_not_called_is_made_behind_the_program() {
+    const MADE: &str = "functions behind the program in";
+    let place = Place::new();
+    // The program calls `other` once the test has written this file.
+    let gate = place.cache.path().join("gate");
+    let later = format!(
+        "import {{ existsSync }} from \"velt/fs\";\nexport function part(): string {{ return existsSync({gate:?}) ? other() : \"part1\"; }}\nfunction other(): string {{ return \"other1\"; }}\n"
+    );
+    place.save("part.velt", &later);
+    let dev = place.start(&[]);
+    says(&dev, Mark::default(), KEPT);
+    let calls = place.list_of_calls(&dev);
+    drop(dev);
+    for env in [&[][..], &[("VELT_DEV_LATE", "off")]] {
+        let dev = place.start(env);
+        assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
+        prints(&dev, Mark::default(), "part1");
+        std::fs::write(&gate, "").unwrap();
+        prints(&dev, Mark::default(), "other1");
+        says(&dev, Mark::default(), CHECKED);
+        assert_eq!(count(&dev, MADE), usize::from(env.is_empty()));
+        let mark = dev.mark();
+        place.save("part.velt", &later.replace("other1", "other2"));
+        says(&dev, mark, "velt dev: hot-swapped 1 ");
+        prints(&dev, mark, "other2");
+        says(&dev, mark, KEPT);
+        drop(dev);
+        std::fs::remove_file(&gate).unwrap();
+        // As it was, and kept as that.
+        place.save("part.velt", &later);
+        let dev = place.start(env);
+        says(&dev, Mark::default(), KEPT);
+    }
+    // A save as soon as the program runs.
+    let dev = place.start(&[]);
+    assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
+    let mark = dev.mark();
+    place.save("part.velt", &later.replace("part1", "part2"));
+    prints(&dev, mark, "part2");
+    // A damaged list is none.
+    drop(dev);
+    place.save("part.velt", &later);
+    drop(place.start(&[]));
+    std::fs::write(&calls, b"no list").unwrap();
+    let dev = place.start(&[]);
+    prints(&dev, Mark::default(), "part1");
+    assert_eq!(count(&dev, MADE), 0, "{}", dev.transcript());
+}
+
 /// Two at once, and many in a row, some ended before their version is checked.
 #[test]
 fn starts_at_once_and_in_a_row() {
@@ -337,5 +409,62 @@ fn starts_at_once_and_in_a_row() {
         let dev = place.start(&[]);
         prints(&dev, Mark::default(), "part2");
         assert_eq!(count(&dev, RUNS), 1, "start {n}: {}", dev.transcript());
+    }
+}
+
+/// Code that can't be made behind the program ends it, with the error, also where the program's own exit has
+/// something to do, and also where the thread that makes it panics.
+#[test]
+fn a_program_whose_code_cannot_be_made_ends() {
+    let place = Place::started();
+    let dev = place.start(&[]);
+    place.list_of_calls(&dev);
+    drop(dev);
+    for (how, why) in [
+        (
+            "fails",
+            "code generation failed: asked for by VELT_DEV_LATE",
+        ),
+        (
+            "panics",
+            "code generation failed: the compiler had an internal error",
+        ),
+    ] {
+        let dev = place.start(&[("VELT_DEV_LATE", how)]);
+        says(&dev, Mark::default(), why);
+        says(&dev, Mark::default(), "program exited with code 101");
+    }
+}
+
+/// The stop request comes right after a start whose code is still being made: its handler, which no start calls,
+/// is there, and the server ends as it does on one.
+#[cfg(unix)]
+#[test]
+fn a_stop_right_after_the_start_is_heard() {
+    let place = Place::new();
+    apply(
+        &root().join("tests/reload/hello_server/1"),
+        place.dir.path(),
+    );
+    // Its lockfile is written by a start, and is then as old as a file nobody works on.
+    drop(place.start(&[]));
+    let before = std::time::SystemTime::now() - Duration::from_secs(60);
+    for file in std::fs::read_dir(place.dir.path()).unwrap() {
+        let file = file.unwrap().path();
+        if file.is_file() {
+            let file = std::fs::File::options().write(true).open(&file).unwrap();
+            file.set_modified(before).unwrap();
+        }
+    }
+    let dev = place.start(&[]);
+    says(&dev, Mark::default(), KEPT);
+    place.list_of_calls(&dev);
+    drop(dev);
+    for _ in 0..5 {
+        let mut dev = place.start(&[]);
+        assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
+        dev.signal(libc::SIGTERM);
+        let ended = dev.wait_exit(Duration::from_secs(30));
+        assert_eq!(ended, Some(128 + libc::SIGTERM), "{}", dev.transcript());
     }
 }
