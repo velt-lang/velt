@@ -35,7 +35,8 @@ pub(super) fn check_classes(cx: &mut Ctx, from: u32) -> Vec<super::covariant::Pe
         base_first(cx, d, &mut seen, &mut order);
     }
     super::member_halves::check(cx, &adts);
-    let (overridden, overrides) = overridden_methods(cx, &adts);
+    let (mut overridden, overrides) = overridden_methods(cx, &adts);
+    super::std_slots::add(cx, &adts, &mut overridden);
     // The slots the program's overrides add to a finished unit's classes, kept beside them.
     super::program_slots::add(cx, &overridden, &overrides);
     let mut pending = vec![];
