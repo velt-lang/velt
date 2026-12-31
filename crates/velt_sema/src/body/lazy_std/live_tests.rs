@@ -672,6 +672,9 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Bus { on: () => void = () => {}; n = 0; }\nfunction main() { const b = new Bus(); const add = (): void => { b.n += 2; }; b.on = add.bind(null); b.on(); console.log(b.n); }",
         "class Bus { on: () => string = () => \"\"; n = 0; }\nfunction main() { const b = new Bus(); const add = (n: number, by: number): number => b.n + n + by; b.on = (add as any) as () => string; console.log(typeof b.on); }",
         "class Bus { on: any = null; n = 0; }\nfunction main() { const b = new Bus(); b.on = () => { b.n++; }; b.on(); console.log(b.n); }",
+        // A generic function, and one that another function holds.
+        "class Bus { same: (<T>(v: T) => T) | null = null; n = 0; }\nfunction main() { const b = new Bus(); b.same = <T>(v: T): T => { b.n++; return v; }; console.log(b.same(1)); }",
+        "class Bus { on: (() => number) | null = null; n = 0; }\nfunction main() { const b = new Bus(); const same = <T>(v: T): T => (b.n > 0 ? v : v); b.on = () => same(1); console.log(b.on()); }",
         // What an `any` holds is a class whose type argument is one: a record is a `Map`.
         "function main() { const m: Record<string, unknown> = {}; m[\"self\"] = m; console.log(1); }",
         "interface Meta { name?: string; [key: string]: unknown; }\nfunction main() { const m: Meta = { name: \"m\" }; m[\"self\"] = m; console.log(m.name); }",
@@ -687,6 +690,7 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class P { x: number = 1; name: string = \"p\"; tags: string[] = []; }\nfunction main() { const p = new P(); console.log(p.x, p.name, p.tags.length); }",
         "class View { onClick: () => void = () => {}; }\nfunction main() { new View().onClick(); }",
         "class Leaf { n = 1; }\nclass View { read: () => number = () => 0; }\nfunction main() { const l = new Leaf(); const v = new View(); v.read = () => l.n; console.log(v.read()); }",
+        "class Leaf { n = 1; }\nclass View { same: (<T>(v: T) => T) | null = null; }\nfunction main() { const l = new Leaf(); const v = new View(); v.same = <T>(x: T): T => (l.n > 0 ? x : x); console.log(v.same(1)); }",
         // A callback captures what holds callbacks, of a type it is no value of.
         "class Leaf { n = 1; }\nclass View { read: () => number = () => 0; }\nclass Router { routes: ((path: string) => string)[] = []; }\nfunction main() { const l = new Leaf(); const v = new View(); v.read = () => l.n; const r = new Router(); r.routes.push((path) => `${path} ${v.read()}`); for (const f of r.routes) console.log(f(\"a\")); }",
         "class Leaf { n = 1; }\nclass Bag { items: Leaf[] = []; first: Leaf | null = null; }\nclass Room { bags: Map<string, Bag> = new Map(); }\nfunction main() { console.log(new Room().bags.size); }",

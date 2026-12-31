@@ -52,6 +52,7 @@ impl Glue {
             Glue::WeakRetain => "weakretain",
             Glue::WeakRelease => "weakrelease",
             Glue::WeakBoxTrace => "weakboxtrace",
+            Glue::FnBoxTrace => "fnboxtrace",
             Glue::AnyTruthy => "anytruthy",
             Glue::AnySame => "anysame",
             Glue::AnyNumber => "anynumber",

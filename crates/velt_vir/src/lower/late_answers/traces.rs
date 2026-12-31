@@ -70,7 +70,7 @@ fn traces(work: &Work) -> bool {
         Work::EnvTrace(..) => true,
         Work::Glue(g, _) => matches!(
             g,
-            Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace
+            Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace | Glue::FnBoxTrace
         ),
         _ => false,
     }

@@ -218,6 +218,15 @@ instance with one owner, which the compiler does not count) is walked inline: it
 references are reported as its owner's, since the owner holds the only reference, so a closure
 that reaches a key through an uncounted object holding a function value is traced too.
 
+A generic closure has no key of its own, but its value does: it is filed under each generic function
+type a table was built for it at (`closures_by_key`). Such a value is an interface value whose data
+is a box holding the closure, as is a function held as `any` or `unknown`. The box is a counted
+block, so the glue visits it (`Glue::FnBoxTrace`) and goes on from it to the environment; an `any`
+table of a function type names that glue in its trace word, as the table of an object type does.
+A box that the reference leading to it is the only one of is walked in place, as an array is.
+With weak maps, or in a program with a lock set, a box belongs to its value alone and is walked in
+place.
+
 **Trace glue for class hierarchies and interface values**
 (`crates/velt_vir/src/lower/glue/trace_dyn.rs`). An object of a class with a vtable may be any class
 of its hierarchy, so the walk follows the fields of every built class of it

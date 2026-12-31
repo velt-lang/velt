@@ -12,6 +12,10 @@
 //! replaced) is left out: a leak at worst, never a free of something live, as the weak core
 //! requires of every trace glue (rt_abi.md "Weak references").
 //!
+//! A generic function value is an interface value whose data is a box with the closure in it, and so
+//! is a function held as `any` or `unknown`. The box is a counted block on the way, visited with
+//! `Glue::FnBoxTrace`, which goes on to the environment.
+//!
 //! A program that collects cycles looks the drop entry up in the collector's table instead
 //! (`Cx::table_envs`, std's `cycleEnvTrace`), a call where the glue comes to a function value:
 //! comparisons would be most of the time a collection of a page's handlers takes, and most of
@@ -67,14 +71,19 @@ impl Cx<'_> {
         b: Option<&Boxing>,
         t: TyId,
     ) -> Vec<(DefId, Vec<TyId>)> {
-        if !matches!(self.kind(t), TyKind::FnPtr { .. }) {
-            return vec![];
-        }
-        let Some(key) = self.cycle_key(t) else {
-            return vec![];
+        // A generic closure's own type, held as `unknown`: filed under the interfaces it is made for.
+        let (keys, own) = match self.kind(t) {
+            TyKind::Closure(d) => {
+                let ifaces = self.generic_ifaces(t).into_iter();
+                (ifaces.map(CycleKey::Generic).collect(), Some(d))
+            }
+            _ => (self.cycle_key(t).into_iter().collect::<Vec<_>>(), None),
         };
         let bx = b.unwrap_or(&self.boxing);
-        let mut closures = bx.env_traced.of(&key).cloned().unwrap_or_default();
+        let mut closures: Vec<_> = (keys.iter())
+            .flat_map(|key| bx.env_traced.of(key).cloned().unwrap_or_default())
+            .filter(|(d, _)| own.is_none_or(|own| own == *d))
+            .collect();
         // While a reload lowers its functions, these are still those of the version before (kept.rs
         // `trace_again` takes the new ones): the edit may have taken one out.
         closures.retain(|(d, _)| !matches!(self.hir.def(*d), velt_sema::hir::Def::Absent));
@@ -116,8 +125,24 @@ impl Cx<'_> {
         &self,
     ) -> rustc_hash::FxHashMap<CycleKey, Vec<(DefId, Vec<TyId>)>> {
         let mut out: rustc_hash::FxHashMap<CycleKey, Vec<(DefId, Vec<TyId>)>> = Default::default();
+        // A generic closure has no key of its own: a value holds it as each generic function type
+        // that a table was built for it at.
+        let mut generic: rustc_hash::FxHashMap<DefId, Vec<CycleKey>> = Default::default();
+        for &(iface, _, t) in self.facts.iface_impls.iter() {
+            if let TyKind::Closure(d) = self.kind(t) {
+                let keys = generic.entry(d).or_default();
+                let key = CycleKey::Generic(iface);
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
         for (key, def, targs) in self.facts.closure_envs.iter() {
-            if let Some(k) = key {
+            let keys = match key {
+                Some(k) => std::slice::from_ref(k),
+                None => generic.get(def).map_or(&[][..], |k| k.as_slice()),
+            };
+            for k in keys {
                 out.entry(k.clone())
                     .or_default()
                     .push((*def, targs.clone()));
@@ -131,7 +156,93 @@ impl Cx<'_> {
     }
 }
 
+impl Cx<'_> {
+    /// The generic function types that the closure type `of` implements.
+    pub(in crate::lower) fn generic_ifaces(&self, of: TyId) -> Vec<DefId> {
+        crate::lower::record::answer("generic_ifaces", of, |o| {
+            let of = self.hir.all_impls(o).iter().filter(|i| i.ty == of);
+            let mut out: Vec<DefId> = of.map(|i| i.iface).collect();
+            out.sort_by_key(|d| d.0);
+            out.dedup();
+            out
+        })
+    }
+
+    /// Does a value of type `t` lead to a closure's environment: a function value, a generic one, or a
+    /// generic closure as it is made?
+    pub(in crate::lower) fn holds_env(&self, t: TyId) -> bool {
+        matches!(self.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_))
+            || self.is_generic_fn_value(t)
+    }
+
+    /// Is the box of a function value that the trace glue looks into a counted block of its own, or
+    /// (`Cx::shared_dyn_box`) the value's alone?
+    pub(in crate::lower) fn counted_fn_box(&self) -> bool {
+        !self.weak_graph() && !self.has_lock_set()
+    }
+}
+
 impl<'c, 'h> FnLower<'c, 'h> {
+    /// The function value of type `t` in the box `data` (a dynamic value's, or a generic function
+    /// value's): the box is visited, or where it belongs to its value alone, the environment.
+    pub(in crate::lower) fn trace_fn_box(
+        &mut self,
+        data: Operand,
+        t: TyId,
+        tv: (vir::Local, vir::Local),
+    ) {
+        if self.cx.referring_closures(t).is_empty() {
+            return;
+        }
+        let done = self.new_block();
+        let nn = self.non_null(data.clone());
+        self.when(nn, done);
+        if self.cx.counted_fn_box() {
+            let glue = cfunc(self.cx.func(Work::Glue(Glue::FnBoxTrace, t)));
+            self.visit_fn_box(data, glue, tv);
+        } else {
+            self.trace_boxed_fn(data, t, tv);
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// The counted box `data` of a function, whose trace glue is `glue`: visited, or walked in place
+    /// where the reference that led here is its only one, as `trace_own_block` does.
+    pub(in crate::lower) fn visit_fn_box(
+        &mut self,
+        data: Operand,
+        glue: Operand,
+        tv: (vir::Local, vir::Local),
+    ) {
+        let count = Operand::Copy(self.count_place(data.clone()));
+        let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, count, cint(1, Ty::U64)));
+        let (inside, shared, done) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(own, inside, shared);
+        self.switch_to(inside);
+        let ctx = [tv.0, tv.1].map(|l| Operand::Copy(Place::local(l)));
+        let [visit, ctx] = ctx;
+        self.call_entry(
+            glue.clone(),
+            vec![data.clone(), visit, ctx],
+            vec![Ty::Ptr; 3],
+            Ty::Unit,
+        );
+        self.goto(done);
+        self.switch_to(shared);
+        self.visit_child(data, glue, tv);
+        self.goto(done);
+        self.switch_to(done);
+    }
+
+    /// Body of `Glue::FnBoxTrace`, and [`Self::trace_fn_box`] in place: the function value in the box
+    /// `data`.
+    pub(super) fn trace_boxed_fn(&mut self, data: Operand, t: TyId, tv: (vir::Local, vir::Local)) {
+        let value = Ty::Agg(self.cx.closure_agg());
+        let bp = self.operand_place(data, Ty::Ptr);
+        self.trace_fn_value(&proj(&bp, Proj::Deref(value)), t, tv);
+    }
+
     /// [`Work::EnvTrace`] (module docs).
     pub(in crate::lower) fn build_env_trace(
         cx: &'c mut Cx<'h>,
