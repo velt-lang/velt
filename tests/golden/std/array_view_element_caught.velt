@@ -1,0 +1,16 @@
+// An element an array of an `any` has, which its typed view cannot give: the read's error reaches the
+// `catch` around the call of the function that reads, as in Node (there of what is done with the string).
+const held: any = ["x", 2];
+const seen = held as u32[];
+
+function first(xs: u32[]): u32 {
+  return xs[0];
+}
+
+try {
+  console.log(seen.length);
+  console.log(first(seen));
+  console.log("went on");
+} catch (e) {
+  console.log("caught", String(e));
+}

@@ -13,6 +13,7 @@ use super::scan::{KnownCallee, Scan, Views};
 use super::settlers::{reject_param, Makers};
 use super::solve::{firsts, is_std, Solver};
 use super::traps::Makes;
+use super::which::arrays_are_stds_own;
 use super::{Closures, Source, Viewed};
 use crate::lower::known_calls::Calls;
 
@@ -70,7 +71,8 @@ impl Reader<'_> {
         w.never_proxies = Some(self.never_proxies);
         w.loose_eq = self.loose_eq;
         w.known = one_error.then_some(callee);
-        w.arrays = self.arrays;
+        let own = matches!(p.def(d), Def::Fn(f) if arrays_are_stds_own(&f.name));
+        w.arrays = self.arrays.filter(|_| !own);
         w.records = Some(self.records);
         w.walked = one_error.then(|| Walked {
             makers: self.makers,
