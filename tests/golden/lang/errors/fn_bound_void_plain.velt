@@ -1,5 +1,0 @@
-const a = () => 5;
-const b = () => {};
-const fs = [a, b];
-const x: any = fs[0]();
-console.log(x);
