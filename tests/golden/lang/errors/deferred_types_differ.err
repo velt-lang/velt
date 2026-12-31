@@ -1,0 +1,16 @@
+deferred_types_differ.velt:7:13: error: mismatched types
+  = note: expected T[K], found T[J]
+deferred_types_differ.velt:15:19: error: mismatched types
+  = note: expected T[K], found U[J]
+deferred_types_differ.velt:21:11: error: mismatched types
+  = note: expected { [P in keyof T]: T[P] }, found { [K in keyof T]?: T[K] }
+deferred_types_differ.velt:25:11: error: mismatched types
+  = note: expected { [P in keyof T]: T[P] }, found { [K in keyof T]: T }
+deferred_types_differ.velt:31:11: error: mismatched types
+  = note: expected T extends (infer E)[] ? E : T, found T extends (infer U)[] ? T : U2
+deferred_types_differ.velt:41:9: error: mismatched types
+  = note: expected On<T>, found Off<T>
+deferred_types_differ.velt:48:14: error: mismatched types
+  = note: expected { [K in keyof T]: T }, found { [K in keyof T]: U }
+deferred_types_differ.velt:54:15: error: mismatched types
+  = note: expected { [P in keyof T]: { [Q in keyof U]: T[P] } }, found { [K in keyof T]: { [K in keyof U]: U[K] } }

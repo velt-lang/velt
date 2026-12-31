@@ -2,27 +2,31 @@
 //! parameters (#350): `{ [K in keyof M]: Topic<M[K]> }` in a generic function's signature,
 //! `T[K]`, `keyof T`, `Partial<T>`. Such a form is the deferred `TyOp::Inline` over the
 //! definition's type parameters, evaluated again at every instantiation with the arguments
-//! known, as a generic alias's body is (`Ctx::alias_body`). Two forms written alike in one
-//! definition are one type, so `{} as { [K in keyof M]: V }` is the declared return type.
+//! known, as a generic alias's body is (`Ctx::alias_body`). Two forms that are one by position
+//! ([`super::positional`]) are one type over their own parameters: `{} as { [K in keyof M]: V }` is the
+//! declared return type, and `A[B]` of a generic function is the `T[K]` its caller has once `T` and `K`
+//! are put in.
 
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
 use velt_syntax::ast;
 
+use super::positional::{Numbers, Positional};
 use crate::ctx::Ctx;
 use crate::hir::{Mentions, TyId, TyKind, TyOp};
 use crate::resolve::TyEnv;
 
-/// One form, as written.
+/// The module of a form that is the same in each.
+const ANY_MODULE: usize = usize::MAX;
+
+/// One form, as written where it was found first.
 #[derive(Clone)]
 pub(crate) struct Form {
     module: usize,
     params: Vec<String>,
     this_ty: Option<TyId>,
     ty: ast::TypeExpr,
-    /// The form as shown in messages.
-    pub(crate) shown: String,
     /// The requirement of a read `x[k]` (`Intrinsic::KeyRead`): `T[K]` where `K` must be one
     /// key, never a value's type.
     read: bool,
@@ -44,9 +48,40 @@ pub(crate) struct Forms {
 }
 
 impl Forms {
+    fn add(&mut self, key: (usize, Vec<String>, String), form: Form) -> u32 {
+        let id = self.forms.len() as u32;
+        self.forms.push(form);
+        self.ids.insert(key, id);
+        id
+    }
+
     /// Form `i` as written.
     pub(crate) fn form_ty(&self, i: u32) -> &ast::TypeExpr {
         &self.forms[i as usize].ty
+    }
+
+    /// Form `i` as written with `args`, each as it is shown, in place of its parameters.
+    pub(crate) fn shown(&self, i: u32, args: &[String]) -> String {
+        let form = &self.forms[i as usize];
+        type_text(&form.with(args.iter().map(|a| Some(a.as_str()))))
+    }
+}
+
+impl Form {
+    /// The form with the type `args` names in place of each parameter (`None`: with that as it is).
+    fn with<'a>(&self, args: impl Iterator<Item = Option<&'a str>>) -> ast::TypeExpr {
+        let named = |name: &str| {
+            let span = self.ty.span;
+            let name = name.to_string();
+            let path = vec![ast::Ident { name, span }];
+            let args = vec![];
+            let kind = ast::TypeExprKind::Named { path, args };
+            ast::TypeExpr { kind, span }
+        };
+        let map: Vec<(String, ast::TypeExpr)> = (self.params.iter().zip(args))
+            .filter_map(|(p, a)| Some((p.clone(), named(a?))))
+            .collect();
+        crate::generic_arrows::subst_names(&self.ty, &map)
     }
 }
 
@@ -93,7 +128,7 @@ impl Ctx<'_> {
         }
         let TyOp::Alias(a) = o else {
             if let TyOp::Inline(i) = o {
-                return self.type_level.inline.forms[i as usize].shown.clone();
+                return self.type_level.inline.shown(i, &args);
             }
             return args.join(crate::generic_spread::op_sep(o));
         };
@@ -125,6 +160,18 @@ impl Ctx<'_> {
             TyOp::Inline(i) => {
                 let f = &self.type_level.inline.forms[i as usize];
                 let this = f.this_ty.map(|t| self.canon_digest(t));
+                if let (false, Some((module, form))) =
+                    (f.read, self.known_by_position(f.module, &f.ty, &f.params))
+                {
+                    let module = match module {
+                        ANY_MODULE => String::new(),
+                        m => self.qualify(m, ""),
+                    };
+                    return Some(crate::canon_key::fnv128(&format!(
+                        "by position {module:?} {}",
+                        form.text
+                    )));
+                }
                 let module = self.qualify(f.module, "");
                 let body = shape_key(&f.ty);
                 let (params, read, write) = (&f.params, f.read, f.write);
@@ -156,25 +203,26 @@ impl Ctx<'_> {
     fn closed_shape(&self, a: u32) -> Option<(usize, String)> {
         let info = &self.aliases[a as usize];
         let decl = info.decl;
-        let mut bound: Vec<&str> = decl.generics.iter().map(|g| g.name.name.as_str()).collect();
-        if !info.outer.is_empty() || !closed(&decl.ty, &mut bound) {
+        if !info.outer.is_empty() {
             return None;
         }
-        let named: Vec<(String, ast::TypeExpr)> = (decl.generics.iter().enumerate())
-            .map(|(i, g)| {
-                let kind = ast::TypeExprKind::Named {
-                    path: vec![ast::Ident {
-                        name: format!("#{i}"),
-                        span: g.name.span,
-                    }],
-                    args: vec![],
-                };
-                let span = g.name.span;
-                (g.name.name.clone(), ast::TypeExpr { kind, span })
-            })
-            .collect();
-        let body = crate::generic_arrows::subst_names(&decl.ty, &named);
-        Some((decl.generics.len(), shape_key(&body)))
+        let params: Vec<&str> = decl.generics.iter().map(|g| g.name.name.as_str()).collect();
+        let body = Positional::of(&decl.ty, &params, Numbers::Declared)?;
+        body.closed.then_some((params.len(), body.text))
+    }
+
+    /// How form `t` is known, written in module `module` with the type parameters `params`: by position,
+    /// in whatever module where it names nothing of its own, with the parameters it names.
+    fn known_by_position(
+        &self,
+        module: usize,
+        t: &ast::TypeExpr,
+        params: &[String],
+    ) -> Option<(usize, Positional)> {
+        let params: Vec<&str> = params.iter().map(String::as_str).collect();
+        let form = Positional::of(t, &params, Numbers::Named)?;
+        let module = if form.closed { ANY_MODULE } else { module };
+        Some((module, form))
     }
 
     /// Does `t` hold a deferred type (`TyKind::Op`)?
@@ -264,9 +312,25 @@ impl Ctx<'_> {
         op
     }
 
-    /// Form `f` as written.
-    pub(crate) fn inline_form_ast(&self, f: u32) -> ast::TypeExpr {
-        self.type_level.inline.forms[f as usize].ty.clone()
+    /// Form `f` at `args`, type parameters of the definition whose are `params`, as written there. `None`
+    /// where it can't be: at another type.
+    pub(crate) fn inline_form_in(
+        &self,
+        f: u32,
+        args: &[TyId],
+        params: &[String],
+    ) -> Option<ast::TypeExpr> {
+        let form = &self.type_level.inline.forms[f as usize];
+        let at = args.iter().map(|a| match self.ty.kind(*a) {
+            TyKind::Param(i) => params.get(*i as usize).map(String::as_str),
+            _ => None,
+        });
+        let written = form.with(at);
+        let own: Vec<&str> = form.params.iter().map(String::as_str).collect();
+        let here: Vec<&str> = params.iter().map(String::as_str).collect();
+        // (Not where a name the form binds would take the place of one.)
+        let text = |t, params: &[&str]| Some(Positional::of(t, params, Numbers::Named)?.text);
+        (text(&written, &here) == text(&form.ty, &own)).then_some(written)
     }
 
     /// The deferred form `t` of `env` (a read's requirement when `access` is, a write's when
@@ -280,6 +344,34 @@ impl Ctx<'_> {
         let all = named.contains(&"*")
             || (self.aliases.iter())
                 .any(|a| !a.outer.is_empty() && named.contains(&a.decl.name.name.as_str()));
+        // By its place, if nothing but its own text says what it is.
+        let by_position = match access.is_none() && !all {
+            true => self.known_by_position(env.module, t, &env.params),
+            false => None,
+        };
+        if let Some((module, form)) = by_position {
+            let key = (module, vec![], form.text);
+            let id = match self.type_level.inline.ids.get(&key) {
+                Some(&id) => id,
+                None => {
+                    let params = form.named.iter().map(|&i| env.params[i].clone()).collect();
+                    let new = Form {
+                        module: env.module,
+                        params,
+                        this_ty: None,
+                        ty: t.clone(),
+                        read: false,
+                        write: false,
+                    };
+                    self.type_level.inline.add(key, new)
+                }
+            };
+            let args = (form.named.iter()).map(|&i| self.ty.param(i as u32));
+            let args = args.collect();
+            let op = self.ty.intern(TyKind::Op(TyOp::Inline(id), args));
+            self.type_level.op_sites.entry(op).or_insert(t.span);
+            return op;
+        }
         let needs = |p: &String| all || named.contains(&p.as_str());
         // Without the parameters after the last one it names: `keyof M` in a class and in the
         // signature of its method `on<K extends keyof M>` are one form.
@@ -300,18 +392,15 @@ impl Ctx<'_> {
         let id = match self.type_level.inline.ids.get(&key) {
             Some(&id) => id,
             None => {
-                let id = self.type_level.inline.forms.len() as u32;
-                self.type_level.inline.forms.push(Form {
+                let new = Form {
                     module: env.module,
                     params: params.to_vec(),
                     this_ty: env.this_ty,
                     ty: t.clone(),
-                    shown: type_text(t),
                     read,
                     write,
-                });
-                self.type_level.inline.ids.insert(key, id);
-                id
+                };
+                self.type_level.inline.add(key, new)
             }
         };
         let args = (params.iter().enumerate())
@@ -402,65 +491,6 @@ impl Ctx<'_> {
             .with_note("the keys must name required fields (or pass one key, a string literal)"),
         );
         self.ty.error
-    }
-}
-
-/// Does `t` name only what `bound` holds and built-in types, in forms that mean the same in every
-/// module? `bound` is scoped: a mapped type's key in its value and `as` clause, an `infer` name in
-/// its pattern and true branch. A binder that shadows a name makes it `false`.
-fn closed<'t>(t: &'t ast::TypeExpr, bound: &mut Vec<&'t str>) -> bool {
-    use ast::TypeExprKind as K;
-    match &t.kind {
-        K::Named { path, args } => {
-            let [one] = &path[..] else { return false };
-            let name = one.name.as_str();
-            let known = bound.contains(&name)
-                || matches!(
-                    name,
-                    "string"
-                        | "number"
-                        | "boolean"
-                        | "bigint"
-                        | "symbol"
-                        | "any"
-                        | "unknown"
-                        | "never"
-                        | "object"
-                );
-            known && args.iter().all(|a| closed(a, bound))
-        }
-        K::Array(e) | K::KeyOf(e) => closed(e, bound),
-        K::Tuple { elems: ts, .. } | K::Union(ts) | K::Intersection(ts) => {
-            ts.iter().all(|x| closed(x, bound))
-        }
-        K::TemplateLiteral { types, .. } => types.iter().all(|x| closed(x, bound)),
-        K::Indexed { object, key } => closed(object, bound) && closed(key, bound),
-        K::Object(fs) => fs.iter().all(|f| closed(&f.ty, bound)),
-        K::Literal(_) | K::Null | K::Undefined | K::Void | K::Infer(_) => true,
-        K::Mapped(m) => {
-            if !closed(&m.source, bound) || bound.contains(&m.param.name.as_str()) {
-                return false;
-            }
-            bound.push(&m.param.name);
-            let ok = closed(&m.value, bound) && m.name.as_ref().is_none_or(|n| closed(n, bound));
-            bound.pop();
-            ok
-        }
-        K::Conditional(c) => {
-            if !closed(&c.check, bound) || !closed(&c.else_, bound) {
-                return false;
-            }
-            let names = super::infer_names_ref(&c.extends);
-            if names.iter().any(|n| bound.contains(n)) {
-                return false;
-            }
-            let at = bound.len();
-            bound.extend(names);
-            let ok = closed(&c.extends, bound) && closed(&c.then, bound);
-            bound.truncate(at);
-            ok
-        }
-        _ => false,
     }
 }
 
@@ -555,7 +585,10 @@ pub(crate) fn type_text(t: &ast::TypeExpr) -> String {
                 false => format!("{}<{}>", name.join("."), list(args, ", ")),
             }
         }
-        K::Array(e) => format!("{}[]", type_text(e)),
+        K::Array(e) => match e.kind {
+            K::Infer(_) | K::Union(_) | K::Intersection(_) => format!("({})[]", type_text(e)),
+            _ => format!("{}[]", type_text(e)),
+        },
         K::Union(ps) => list(ps, " | "),
         K::Intersection(ps) => list(ps, " & "),
         K::Indexed { object, key } => format!("{}[{}]", type_text(object), type_text(key)),
@@ -564,12 +597,25 @@ pub(crate) fn type_text(t: &ast::TypeExpr) -> String {
             ast::Lit::Str(s) => format!("{s:?}"),
             _ => "…".into(),
         },
-        K::Mapped(m) => format!(
-            "{{ [{} in {}]: {} }}",
-            m.param.name,
-            type_text(&m.source),
-            type_text(&m.value)
-        ),
+        K::Mapped(m) => {
+            use ast::MappedModifier as M;
+            let modifier = |m: &M, word: &str| match m {
+                M::Keep => String::new(),
+                M::Add => word.to_string(),
+                M::Remove => format!("-{word}"),
+            };
+            let name = m.name.as_ref();
+            format!(
+                "{{ {}[{} in {}{}]{}: {} }}",
+                modifier(&m.readonly, "readonly "),
+                m.param.name,
+                type_text(&m.source),
+                name.map_or(String::new(), |n| format!(" as {}", type_text(n))),
+                modifier(&m.optional, "?"),
+                type_text(&m.value)
+            )
+        }
+        K::Infer(id) => format!("infer {}", id.name),
         K::Conditional(c) => format!(
             "{} extends {} ? {} : {}",
             type_text(&c.check),
@@ -589,6 +635,6 @@ crate::units::codec::structs! {
         forms, ids, reads, written,
     }
     Form {
-        module, params, this_ty, ty, shown, read, write,
+        module, params, this_ty, ty, read, write,
     }
 }
