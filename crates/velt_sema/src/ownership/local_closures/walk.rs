@@ -5,7 +5,7 @@ use crate::hir::{Callee, Expr, ExprKind as E};
 pub(crate) use crate::visit_ref::{block, expr, stmt, Visit};
 
 /// The direct sub-expressions of `e` (a block's statements are left to the caller).
-pub(in crate::ownership) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+pub(crate) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     match &e.kind {
         E::Lit(_)
         | E::ConstArray(_)

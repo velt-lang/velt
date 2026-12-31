@@ -232,6 +232,7 @@ mod record_cast_views;
 mod record_interfaces;
 mod record_keys;
 pub mod record_traps;
+pub mod repeats;
 mod recursive_aliases;
 mod recursive_unions;
 mod replaced_holders;
