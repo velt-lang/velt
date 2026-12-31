@@ -25,7 +25,7 @@
 import { impliedType } from "velt/net/http/fetch/body";
 import { RequestSource } from "velt/net/http/fetch/source";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
-import { INSPECT } from "velt/lang/hooks/keys";
+import { INSPECT, RECORD_PUT } from "velt/lang/hooks/keys";
 import {
   isContentType,
   joinedValues,
@@ -352,7 +352,7 @@ export class Headers {
     for (let i: usize = implied ? 2 : 0; i < list.length; i += 2) {
       const n = list[i];
       if (out[n] == null) {
-        out[n.clone()] = joinedValues(list, n);
+        out[RECORD_PUT](n.clone(), joinedValues(list, n));
       }
     }
     if (implied && list.length >= 2) {
