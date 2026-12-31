@@ -1,0 +1,11 @@
+jsx_automatic_managed.velt:19:20: error: Type 'Part' is not assignable to type 'JSX.Element'.
+jsx_automatic_managed.velt:20:12: error: Property 'slot' is missing in type '{ n: f64 }' but required in type 'IntrinsicAttributes & LibraryManagedAttributes<({ slot: Part; n: f64; opt?: Part }) => JSX.Element, { slot: Part; n: f64; opt?: Part }>'.
+jsx_automatic_managed.velt:21:35: error: Property 'zz' does not exist on type 'IntrinsicAttributes & LibraryManagedAttributes<({ slot: Part; n: f64; opt?: Part }) => JSX.Element, { slot: Part; n: f64; opt?: Part }>'. Did you mean 'n'?
+jsx_automatic_managed.velt:22:40: error: Type 'Part' is not assignable to type 'JSX.Element | undefined'.
+jsx_automatic_managed.velt:23:20: error: Type 'Part' is not assignable to type 'JSX.Element'.
+jsx_automatic_managed.velt:24:32: error: Type 'Part' is not assignable to type 'JSX.Element'.
+jsx_automatic_managed.velt:30:25: error: mismatched types
+jsx_automatic_managed.velt:34:15: error: Type 'Part' is not assignable to type 'JSX.Element | undefined'.
+jsx_automatic_managed.velt:36:18: error: Type 'Part' is not assignable to type 'JSX.Element'.
+jsx_automatic_managed.velt:37:40: error: Type 'string' is not assignable to type 'boolean | undefined'.
+jsx_automatic_managed.velt:38:40: error: Type 'f64' is not assignable to type 'string | undefined'.

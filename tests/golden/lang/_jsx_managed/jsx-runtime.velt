@@ -1,0 +1,56 @@
+// A target's runtime over a general `Part`: `LibraryManagedAttributes` makes each `Part` in a component's
+// props this target's own `Element`.
+export interface Part {
+  target: string;
+}
+
+type Own<X> = X extends Part ? JSX.Element : X;
+
+export declare namespace JSX {
+  interface Element {
+    target: "dom";
+    html: string;
+  }
+
+  interface IntrinsicElements {
+    box: { a?: number; children?: any };
+  }
+
+  interface ElementChildrenAttribute {
+    children: {};
+  }
+
+  interface IntrinsicAttributes {
+    key?: string;
+    load?: boolean;
+  }
+
+  type LibraryManagedAttributes<C, P> = { [K in keyof P]: Own<P[K]> };
+}
+
+function show(x: any): string {
+  return x === undefined || x === null
+    ? ""
+    : Array.isArray(x) ? x.map(show).join("") : typeof x === "object" ? x.html : String(x);
+}
+
+export function jsx(type: any, props: { [k: string]: any }, key?: string): JSX.Element {
+  if (typeof type === "string") {
+    return {
+      target: "dom",
+      html:
+        "<" +
+        type +
+        (props.a !== undefined ? " a=" + props.a : "") +
+        ">" +
+        show(props.children) +
+        "</" +
+        type +
+        ">",
+    };
+  }
+  return type(props);
+}
+
+export const jsxs = jsx;
+export const Fragment = "f";

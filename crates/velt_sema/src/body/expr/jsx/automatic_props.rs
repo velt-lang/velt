@@ -218,15 +218,11 @@ impl FnCx<'_, '_> {
             self.missing_declared(&decl, &given, name_span);
         }
         let inferred = slots.clone();
-        // A type parameter no prop gives a value is its default, or `unknown` without one, as in
-        // TypeScript.
-        let unknown = self.cx.any.map(|defs| TyKind::Dyn(defs.unknown, vec![]));
-        if let Some(u) = unknown.map(|k| self.cx.ty.intern(k)) {
-            (slots.iter_mut().enumerate())
-                .filter(|(k, s)| s.is_none() && params.defaults.get(*k).is_none_or(Option::is_none))
-                .for_each(|(_, s)| *s = Some(u));
-        }
+        // A type parameter no prop gives a value is its default, or without one what it extends,
+        // or `unknown`, as in TypeScript.
+        self.uninferred_props(params, &mut slots);
         let type_args = self.solve_props_slots(params, tag, el.span, &slots);
+        self.managed_at(&mut decl, &type_args);
         if let Some((at, stmts)) = key {
             parts.push((at, Part::Stmts(stmts)));
         }
@@ -742,32 +738,6 @@ impl FnCx<'_, '_> {
             }
         }
         ok
-    }
-
-    /// TS2741 for every required attribute that was not given.
-    pub(super) fn missing_declared(
-        &mut self,
-        decl: &Declared,
-        given: &[(String, TyId)],
-        span: Span,
-    ) {
-        let shown: Vec<String> = given
-            .iter()
-            .map(|(n, t)| format!("{}: {}", crate::types::display_key(n), self.cx.display(*t)))
-            .collect();
-        let shown = match shown.is_empty() {
-            true => "{}".to_string(),
-            false => format!("{{ {} }}", shown.join("; ")),
-        };
-        for d in decl.fields.iter().filter(|d| d.required) {
-            if !given.iter().any(|(n, _)| *n == d.name) {
-                let (name, of) = (&d.name, &decl.shown);
-                self.cx.err(
-                    format!("Property '{name}' is missing in type '{shown}' but required in type '{of}'."),
-                    span,
-                );
-            }
-        }
     }
 }
 

@@ -5,6 +5,8 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::automatic::Automatic;
+use super::component::{Component, TypeParams};
+use super::managed::Managed;
 use crate::body::FnCx;
 use crate::hir::{DefId, TyId, TyKind};
 use crate::ide::record::Target;
@@ -29,9 +31,22 @@ pub(super) struct Declared {
     pub patterns: Vec<(String, TyId)>,
     /// How the type is shown in messages.
     pub shown: String,
+    /// The mapping that gave them, to make again once the component's type arguments are known.
+    pub managed: Option<Managed>,
 }
 
 impl Declared {
+    /// No attributes: each is one too many.
+    pub(super) fn empty(shown: String) -> Declared {
+        Declared {
+            fields: vec![],
+            rest: None,
+            patterns: vec![],
+            shown,
+            managed: None,
+        }
+    }
+
     /// The attribute `name` by a template-literal index signature of the type: a field of its
     /// own from here on, so the value is checked and contextually typed like a declared one.
     pub(super) fn pattern_field(&mut self, name: &str) -> Option<usize> {
@@ -56,6 +71,7 @@ impl FnCx<'_, '_> {
             rest: self.any_ty(),
             patterns: vec![],
             shown: "{}".to_string(),
+            managed: None,
         }
     }
 
@@ -108,29 +124,34 @@ impl FnCx<'_, '_> {
         None
     }
 
-    /// The attributes of a component with props type `props`: its fields and those of
-    /// `JSX.IntrinsicAttributes` (without `key`, which goes apart). `None` once reported.
+    /// The attributes of component `c`: the fields of its props, as the runtime's
+    /// `JSX.LibraryManagedAttributes` gives them, and those of `JSX.IntrinsicAttributes` (without
+    /// `key`, which goes apart). `None` once reported.
     pub(super) fn component_props_decl(
         &mut self,
         a: &Automatic,
-        props: TyId,
-        slot_names: &[String],
+        c: &Component,
         tag: &str,
         span: Span,
     ) -> Option<Declared> {
-        let shown = self.cx.display_in(props, slot_names);
-        let shown = match a.attributes.is_empty() {
-            true => shown,
-            false => format!("IntrinsicAttributes & {shown}"),
+        let decl = match self.managed_props(a, c, span).ok()? {
+            Some(decl) => Some(decl),
+            None => {
+                let shown = self.cx.display_in(c.props, &c.type_params.names);
+                self.declared_of(c.props, shown)
+            }
         };
-        let Some(mut decl) = self.declared_of(props, shown) else {
-            let shown = self.cx.display(props);
+        let Some(mut decl) = decl else {
+            let shown = self.cx.display(c.props);
             self.cx.err(
                 format!("the props of component <{tag}> must have an object type, found `{shown}`"),
                 span,
             );
             return None;
         };
+        if !a.attributes.is_empty() {
+            decl.shown = format!("IntrinsicAttributes & {}", decl.shown);
+        }
         for t in a.attributes.clone() {
             let Some(common) = self.declared_of(t, String::new()) else {
                 continue;
@@ -172,6 +193,7 @@ impl FnCx<'_, '_> {
                 rest,
                 patterns: vec![],
                 shown,
+                managed: None,
             });
         }
         if let Some((base, tag)) = self.cx.record_view(core) {
@@ -182,6 +204,7 @@ impl FnCx<'_, '_> {
                 rest,
                 patterns: named.patterns,
                 shown,
+                managed: None,
             });
         }
         if let Some((k, v)) = self.record_args(core) {
@@ -191,6 +214,7 @@ impl FnCx<'_, '_> {
                     rest: Some(v),
                     patterns: vec![],
                     shown,
+                    managed: None,
                 });
             }
         }
@@ -222,6 +246,7 @@ impl FnCx<'_, '_> {
             rest: None,
             patterns,
             shown,
+            managed: None,
         })
     }
 
@@ -283,5 +308,48 @@ impl FnCx<'_, '_> {
             out.push((m.name, self.cx.subst(ty, &args)));
         }
         Some((d, out))
+    }
+
+    /// TS2741 for every required attribute that was not given.
+    pub(super) fn missing_declared(
+        &mut self,
+        decl: &Declared,
+        given: &[(String, TyId)],
+        span: Span,
+    ) {
+        let shown: Vec<String> = given
+            .iter()
+            .map(|(n, t)| format!("{}: {}", crate::types::display_key(n), self.cx.display(*t)))
+            .collect();
+        let shown = match shown.is_empty() {
+            true => "{}".to_string(),
+            false => format!("{{ {} }}", shown.join("; ")),
+        };
+        for d in decl.fields.iter().filter(|d| d.required) {
+            if !given.iter().any(|(n, _)| *n == d.name) {
+                let (name, of) = (&d.name, &decl.shown);
+                self.cx.err(
+                    format!("Property '{name}' is missing in type '{shown}' but required in type '{of}'."),
+                    span,
+                );
+            }
+        }
+    }
+
+    /// What type parameter `k` of a component extends, where that names no type parameter.
+    pub(super) fn param_bound(&self, params: &TypeParams, k: usize) -> Option<TyId> {
+        let bound = params.bounds.get(k).copied().flatten()?;
+        (!self.cx.has_type_params(bound)).then_some(bound)
+    }
+
+    /// Fills the `slots` no prop gave a type, but for those with a default.
+    pub(super) fn uninferred_props(&mut self, params: &TypeParams, slots: &mut [Option<TyId>]) {
+        let unknown = self.cx.any.map(|defs| TyKind::Dyn(defs.unknown, vec![]));
+        let unknown = unknown.map(|k| self.cx.ty.intern(k));
+        for (k, slot) in slots.iter_mut().enumerate() {
+            if slot.is_none() && params.defaults.get(k).is_none_or(Option::is_none) {
+                *slot = self.param_bound(params, k).or(unknown);
+            }
+        }
     }
 }

@@ -306,7 +306,8 @@ The typed lint rules need the checker's IDE analysis: the language server has it
 
 ## Limitations
 
-- Class components, `ref` and TypeScript's `JSX.LibraryManagedAttributes` are not supported.
+- Class components and `ref` are not supported, nor `JSX.LibraryManagedAttributes` of a
+  provider-contract runtime (an automatic runtime's is).
 - A runtime with TypeScript's automatic exports compiles through `jsx` and `jsxs` even when it also
   exports Deno's precompile functions (Preact, Hono); only a provider-contract runtime is
   precompiled.

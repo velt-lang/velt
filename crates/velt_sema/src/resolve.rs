@@ -494,7 +494,7 @@ impl Ctx<'_> {
     }
 
     /// The type an item named `name` denotes with the resolved type arguments `args`.
-    fn item_type_args(
+    pub(crate) fn item_type_args(
         &mut self,
         item: Item,
         name: &str,

@@ -1,0 +1,55 @@
+// @jsxImportSource ./_jsx_managed
+
+// `JSX.LibraryManagedAttributes`: a component says `Part` for what it takes in a slot, and this
+// target's runtime makes that its own `Element` where the component is a tag.
+
+import type { JSX, Part } from "./_jsx_managed/jsx-runtime";
+
+function html(p: Part | undefined): string {
+  return p === undefined ? "none" : p.target + ":" + (p as any).html;
+}
+
+function F(p: { slot: Part; n: number; opt?: Part }): JSX.Element {
+  console.log("F", html(p.slot), p.n, html(p.opt));
+  return <box a={p.n} />;
+}
+
+function G<T>(p: { slot: Part; v: T; f: (x: T) => string }): JSX.Element {
+  console.log("G", html(p.slot), p.f(p.v));
+  return <box />;
+}
+
+function B<T extends Part>(p: { it?: T; n: number }): JSX.Element {
+  console.log("B", p.it?.target, p.n);
+  return <box />;
+}
+
+const H = (p: { children?: Part }): JSX.Element => {
+  console.log("H", html(p.children));
+  return <box />;
+};
+type Slots<P> = ((props: P) => JSX.Element) & { setup: string };
+
+function component<P>(f: (p: P) => JSX.Element): Slots<P> {
+  return Object.assign(f, { setup: "s" });
+}
+
+const C = component((p: { head: Part; title: string }) => {
+  console.log("C", html(p.head), p.title);
+  return <box />;
+});
+const E1 = <F slot={<box a={1} />} n={1} />;
+const E2 = <F slot={<box />} n={2} opt={<box a={3} />} load />;
+const E3 = <G slot={<box a={4} />} v={41} f={(x) => (x + 1).toFixed(1)} />;
+const E4 = (
+  <H>
+    <box a={5} />
+  </H>
+);
+const E5 = <C head={<box a={6} />} title="t" />;
+const E6 = <B it={<box a={7} />} n={1} />;
+const sp = { slot: <box a={8} />, n: 3 };
+const E7 = <F {...sp} n={4} />;
+const E8 = <G<string> slot={<box />} v="s" f={(x) => x.toUpperCase()} />;
+const E9 = <B n={9} />;
+console.log([E1, E2, E3, E4, E5, E6, E7, E8, E9].map((e) => e.html).join(" "));

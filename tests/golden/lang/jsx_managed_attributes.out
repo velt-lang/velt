@@ -1,0 +1,10 @@
+F dom:<box a=1></box> 1 none
+F dom:<box></box> 2 dom:<box a=3></box>
+G dom:<box a=4></box> 42.0
+H dom:<box a=5></box>
+C dom:<box a=6></box> t
+B dom 1
+F dom:<box a=8></box> 4 none
+G dom:<box></box> S
+B undefined 9
+<box a=1></box> <box a=2></box> <box></box> <box></box> <box></box> <box></box> <box a=4></box> <box></box> <box></box>

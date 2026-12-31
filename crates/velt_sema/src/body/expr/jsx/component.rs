@@ -33,6 +33,8 @@ pub(super) enum ComponentFn {
 pub(super) struct TypeParams {
     pub names: Vec<String>,
     pub defaults: Vec<Option<TyId>>,
+    /// What each extends (`T extends X`), where that is one type.
+    pub bounds: Vec<Option<TyId>>,
 }
 
 /// A resolved component.
@@ -441,6 +443,19 @@ impl FnCx<'_, '_> {
             Some(p) => p.ty,
             None => self.cx.anon_type(&[], self.module),
         };
+        let bounds = (0..c.slot_names.len()).map(|k| {
+            let one = match c.bounds.get(k).map(Vec::as_slice) {
+                // An interface of fields only is an object type (`Ctx::field_only`).
+                Some([b]) => Some(match self.cx.field_only.get(&b.iface) {
+                    Some(object) => TyKind::Adt(*object, b.args.clone()),
+                    None => TyKind::Dyn(b.iface, b.args.clone()),
+                }),
+                _ => None,
+            };
+            let written = c.constraints.get(k).copied().flatten();
+            written.or_else(|| one.map(|b| self.cx.ty.intern(b)))
+        });
+        let bounds = bounds.collect();
         Some(Component {
             func: ComponentFn::Named {
                 callee,
@@ -451,6 +466,7 @@ impl FnCx<'_, '_> {
             type_params: TypeParams {
                 names: c.slot_names,
                 defaults: c.defaults,
+                bounds,
             },
             is_async: self.cx.ty.promise_payload(c.ret).is_some(),
             identity,

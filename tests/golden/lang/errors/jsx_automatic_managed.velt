@@ -1,0 +1,39 @@
+// @jsxImportSource ../_jsx_managed
+
+// What a tag may be given by a runtime's `JSX.LibraryManagedAttributes`: what `tsc` refuses, and a
+// direct call at the end, which it does not map.
+
+import type { JSX, Part } from "../_jsx_managed/jsx-runtime";
+
+const foreign: Part = { target: "tui" };
+
+function F(p: { slot: Part; n: number; opt?: Part }): JSX.Element {
+  return <box />;
+}
+
+function G<T>(p: { slot: Part; v: T; f: (x: T) => void }): JSX.Element {
+  return <box />;
+}
+
+const H = (p: { children?: Part }): JSX.Element => <box />;
+const a = <F slot={foreign} n={1} />;
+const b = <F n={1} />;
+const c = <F slot={<box />} n={1} zz={2} />;
+const d = <F slot={<box />} n={1} opt={foreign} />;
+const e = <G slot={foreign} v={1} f={(x) => {}} />;
+const f = <G slot={<box />} v={foreign} f={(x) => {}} />;
+const g = (
+  <G
+    slot={<box />}
+    v={1}
+    f={(x) => {
+      const s: string = x;
+    }}
+  />
+);
+const h = <H>{foreign}</H>;
+const sp = { slot: foreign, n: 2 };
+const i = <F {...sp} />;
+const j = <F slot={<box />} n={1} load="x" />;
+const k = <F slot={<box />} n={1} key={2} />;
+const direct = F({ slot: foreign, n: 1 });

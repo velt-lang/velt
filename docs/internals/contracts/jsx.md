@@ -77,8 +77,8 @@ element is one call, as `tsc` emits it (`crates/velt_sema/src/body/expr/jsx/auto
   named object type without an index signature is refused, with a message: the props hold whatever
   the element was given, spread fields included, and a Velt object has a fixed shape, so such a call
   could not hold them.
-- **Types.** `JSX.Element`, `JSX.ElementType`, `JSX.IntrinsicElements`, `JSX.IntrinsicAttributes`
-  and `JSX.ElementChildrenAttribute`, as `tsc` finds them: a `namespace JSX` the runtime exports is
+- **Types.** `JSX.Element`, `JSX.ElementType`, `JSX.IntrinsicElements`, `JSX.IntrinsicAttributes`,
+  `JSX.LibraryManagedAttributes` and `JSX.ElementChildrenAttribute`, as `tsc` finds them: a `namespace JSX` the runtime exports is
   the only one read. Without one, a `declare global { namespace JSX { … } }` of any module of the
   program; declarations of `IntrinsicElements` and `IntrinsicAttributes` in several modules all
   count, for the JSX itself (two renderers, or a user's own tags). A type path written in a program,
@@ -103,6 +103,23 @@ element is one call, as `tsc` emits it (`crates/velt_sema/src/body/expr/jsx/auto
   field is the one checked, and an attribute a later spread field always replaces is TS2783;
   `children` both as an attribute and in the body is TS2710 when `ElementChildrenAttribute` is
   declared. A spread child must be an array (TS2609), or an `any`, converted as `x as any[]` is.
+- **`JSX.LibraryManagedAttributes<C, P>`** maps the props of a component where it is a tag, as in
+  `tsc` (`managed.rs`): `C` is `typeof` the component, `P` its props, and
+  `JSX.IntrinsicAttributes` is added to what it gives. Missing, unknown and wrong attributes,
+  children and contextual types all go by the mapped type; a direct call of the component does not,
+  nor does an intrinsic element. A renderer can so say that a slot declared as a general `Part`
+  takes its own elements only. A type with fewer than two parameters is not applied, and props of
+  type `any` stay as they are. An optional prop's `P[K]` holds `undefined`, so a mapping that
+  looks at each prop must distribute over it, in a type of its own:
+
+  ```ts ignore
+  type Own<X> = X extends Part ? Element : X;
+  type LibraryManagedAttributes<C, P> = { [K in keyof P]: Own<P[K]> };
+  ```
+
+  The props of a generic component are mapped with its type parameters open, for what the
+  attributes infer, and again at the inferred type arguments, for the check. It changes no
+  generated code: the props object is made for the factory's `props` parameter either way.
 - **Props object.** A new object per element, built in one function (`automatic_props.rs`,
   `element_props`): the attributes and spread sources in source order, then `children` (the key is
   always `children`, as `tsc` emits it; one child is the child itself, several or a spread child an
@@ -129,7 +146,7 @@ element is one call, as `tsc` emits it (`crates/velt_sema/src/body/expr/jsx/auto
 The goldens `lang/jsx_automatic_runtime` (sigx's shape), `lang/jsx_react_shape`,
 `lang/jsx_vue_shape`, `lang/jsx_hono_shape` (with Preact's and Hono's exports),
 `lang/jsx_only_jsxs`, `lang/jsx_props_object`, `lang/jsx_generic_factory`, `lang/jsx_typed_factory`,
-`lang/jsx_sigx_signatures` and `lang/jsx_tag_any` print what Node prints for the same program
+`lang/jsx_sigx_signatures`, `lang/jsx_tag_any` and `lang/jsx_managed_attributes` print what Node prints for the same program
 through esbuild's automatic transform; `lang/errors/jsx_automatic_*` check the messages.
 
 ## Compatibility rule
@@ -545,6 +562,7 @@ provider-contract runtime's `IntrinsicElements` is its own export, the one defin
 is a complete provider (used by `lang/jsx_extend_intrinsic`).
 
 ## Known compatibility gaps (each is a compile error, never a behavior difference)
-- Class components, `ref`, and TS's `JSX.LibraryManagedAttributes` are not supported.
+- Class components and `ref` are not supported. `JSX.LibraryManagedAttributes` is read for an
+  automatic runtime (above); a provider-contract runtime has no namespace `JSX` and maps no props.
   `JSX.IntrinsicAttributes` is supported (above).
 
