@@ -313,6 +313,11 @@ fn a_member_that_is_not_open_is_changed_too() {
 /// The rename of `alpha` in `lib` of `dir`, the only file that is open, by the editor that has `folder` open.
 #[cfg(unix)]
 fn alone(dir: &Path, folder: &str, lib: &str) -> Value {
+    beside(dir, folder, lib, &[])
+}
+
+/// As [`alone`], with the files `open` open too.
+fn beside(dir: &Path, folder: &str, lib: &str, open: &[&str]) -> Value {
     let text = std::fs::read_to_string(dir.join(lib)).expect(lib);
     let lib = url(&dir.join(lib));
     let mut server = Server::start(dir);
@@ -321,6 +326,12 @@ fn alone(dir: &Path, folder: &str, lib: &str) -> Value {
     server.notify("initialized", json!({}));
     let doc = json!({ "uri": lib, "languageId": "velt", "version": 1, "text": text });
     server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    for name in open {
+        let text = std::fs::read_to_string(dir.join(name)).expect(name);
+        let uri = url(&dir.join(name));
+        let doc = json!({ "uri": uri, "languageId": "velt", "version": 1, "text": text });
+        server.notify("textDocument/didOpen", json!({ "textDocument": doc }));
+    }
     let at = position(&text, text.find("alpha").expect("alpha"));
     let params = json!({ "textDocument": { "uri": lib }, "position": at, "newName": "renamed" });
     let answer = server.request(2, "textDocument/rename", params);
@@ -404,6 +415,92 @@ fn a_link_or_a_hidden_importer_keeps_the_name() {
 }
 
 /// A computed key, a folded index and a type bound can lose their written uses.
+/// Another project beside the workspace's folder imports the name from a package in it: known because a file
+/// of it is open, or because a link leads there. It isn't changed, and the rename says so.
+#[cfg(unix)]
+#[test]
+fn a_file_outside_the_folders_is_not_changed() {
+    use std::os::unix::fs::symlink;
+    let write = |path: std::path::PathBuf, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("directory");
+        std::fs::write(path, text).expect("a file");
+    };
+    let package = |name: &str, more: &str| {
+        format!("import type {{ Package }} from \"velt/package\";\nexport const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\"{more} }};\n")
+    };
+    let user = "import { alpha } from \"core\";\nconsole.log(alpha);\n";
+    let made = |link: Option<&str>| {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let at = |name: &str| tmp.path().join(name);
+        write(at("ws/core/package.velt"), &package("core", ""));
+        write(at("ws/core/src/lib.velt"), "export const alpha = 1;\n");
+        for (name, core) in [("ext", "../ws/core"), ("ws/app", "../core")] {
+            let depends = format!(", dependencies: {{ core: {{ path: \"{core}\" }} }}");
+            let name_of = name.rsplit('/').next().expect("a name");
+            write(at(name).join("package.velt"), &package(name_of, &depends));
+            write(at(name).join("src/main.velt"), user);
+        }
+        if let Some(link) = link {
+            let link = at("ws").join(link);
+            std::fs::create_dir_all(link.parent().expect("a folder")).expect("directory");
+            symlink("../../ext", link).expect("a link");
+        }
+        tmp
+    };
+    let lib = "ws/core/src/lib.velt";
+    let open: &[&str] = &["ext/src/main.velt"];
+    for (link, open) in [
+        (None, open),
+        (Some("vendor/ext"), &[]),
+        (Some("node_modules/ext"), &[]),
+    ] {
+        let tmp = made(link);
+        let answer = beside(tmp.path(), "ws", lib, open);
+        let said = answer["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.contains("ext/src/main.velt"), "{link:?}: {answer}");
+    }
+    // Without it, the package of the workspace that imports the name is changed.
+    let tmp = made(None);
+    let answer = alone(tmp.path(), "ws", lib);
+    let changes = answer["result"]["changes"].as_object();
+    assert_eq!(changes.map(|c| c.len()), Some(2), "{answer}");
+}
+
+/// A file that hands the name on is changed as well, so it has to be in the folder, and written by the user.
+#[test]
+fn a_relay_that_is_not_the_users_keeps_the_name() {
+    for relay in ["target", "node_modules/x", "../ext/src", "src"] {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let write = |name: &str, text: &str| {
+            let path = tmp.path().join("ws").join(name);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("directory");
+            std::fs::write(path, text).expect("a file");
+        };
+        let up = match relay {
+            "../ext/src" => "../../ws/lib",
+            "node_modules/x" => "../../lib",
+            _ => "../lib",
+        };
+        write("lib.velt", "export const alpha = 1;\n");
+        write(
+            &format!("{relay}/relay.velt"),
+            &format!("export {{ alpha as b }} from \"{up}\";\n"),
+        );
+        let user = format!("import {{ alpha }} from \"./lib\";\nimport {{ b }} from \"./{relay}/relay\";\nconsole.log(alpha, b);\n");
+        write("a.velt", &user);
+        // From where it is declared, and from the program that has them all.
+        for from in ["ws/lib.velt", "ws/a.velt"] {
+            let answer = alone(tmp.path(), "ws", from);
+            let said = answer["error"]["message"].as_str().unwrap_or_default();
+            let changes = answer["result"]["changes"].as_object();
+            match relay {
+                "src" => assert_eq!(changes.map(|c| c.len()), Some(3), "{answer}"),
+                _ => assert!(said.contains("relay.velt"), "{relay}, {from}: {answer}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn names_in_computed_keys_and_type_arguments() {
     let src = r#"const KEY = Symbol("n");

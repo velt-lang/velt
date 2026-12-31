@@ -6,7 +6,10 @@
 //! each of the programs is checked for itself: right in every one, or refused.
 //!
 //! The package that declares the name, and the others of its workspace, are the importers' dependencies. They
-//! are the user's own too, and are changed.
+//! are the user's own too, and are changed. But a file is changed only if it is in a folder the editor has
+//! open, by its real path: another is another project's, whatever link leads there and though it be open
+//! itself. A rename that would have to change such a file is refused; so is one in what a build or an
+//! installation has written.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -51,17 +54,44 @@ impl std::ops::Deref for Checked<'_> {
     }
 }
 
-/// The packages whose files a rename changes: the one that declares the name, and its workspace's.
+/// The packages that are the user's own, the one that declares the name and its workspace's, and where a
+/// rename changes files.
 struct Own {
     package: Option<PathBuf>,
     workspace: Option<PathBuf>,
+    /// The editor's folders, by their real paths; without any, that workspace, or else the package, or else
+    /// the folder of the module.
+    folders: Vec<PathBuf>,
 }
 
 impl Own {
-    fn of(module: &Path) -> Own {
+    fn of(module: &Path, roots: &[PathBuf]) -> Own {
         let package = package_of(module);
         let workspace = package.as_deref().and_then(vpm::workspace::find_root);
-        Own { package, workspace }
+        let whole = workspace.as_deref().or(package.as_deref());
+        let folders = match roots {
+            [] => whole.or(module.parent()).into_iter().map(real).collect(),
+            _ => roots.iter().map(|r| real(r)).collect(),
+        };
+        Own {
+            package,
+            workspace,
+            folders,
+        }
+    }
+
+    /// May the file at `path` be changed? Not what a build or an installation has written, either.
+    fn has(&self, path: &Path) -> bool {
+        let path = real(path);
+        let is_written = |below: &Path| {
+            let mut dirs = below.iter();
+            dirs.any(|dir| SKIPPED_DIRS.iter().any(|s| dir == *s))
+        };
+        let mut below = self
+            .folders
+            .iter()
+            .filter_map(|f| path.strip_prefix(f).ok());
+        below.any(|below| !is_written(below))
     }
 
     /// Makes the modules of these packages modules of the program itself.
@@ -101,7 +131,7 @@ impl Server<'_> {
         let (edits, declared) = rename::rename(analysis, offset(analysis, pos), new)?;
         let old = analysis.snippet(declared).to_string();
         let module = real(&analysis.sm.get(declared.file).path);
-        let own = Own::of(&module);
+        let own = Own::of(&module, &self.roots);
         let mut files: BTreeMap<PathBuf, Changed> = BTreeMap::new();
         let mut programs = vec![];
         let mut lost: Vec<(PathBuf, String)> = vec![];
@@ -111,7 +141,7 @@ impl Server<'_> {
             edits,
         });
         while let Some(program) = next.take() {
-            self.add(&mut files, &program, &old)?;
+            self.add(&mut files, &program, &own, &old)?;
             for name in rename::exports_lost(&program.analysis, &program.edits) {
                 if !lost.contains(&name) {
                     lost.push(name);
@@ -177,11 +207,7 @@ impl Server<'_> {
         old: &str,
     ) -> Result<Program<'static>, String> {
         let left = || self.left_behind(old, &[path.to_path_buf()]);
-        // What a build or an installation has written is not for an edit.
-        if Path::new(&self.shown(path))
-            .iter()
-            .any(|dir| SKIPPED_DIRS.iter().any(|s| dir == *s))
-        {
+        if !own.has(path) {
             return Err(left());
         }
         let mut analysis = analysis::check(self.loader, path, &self.docs.overlay());
@@ -205,6 +231,7 @@ impl Server<'_> {
         &self,
         files: &mut BTreeMap<PathBuf, Changed>,
         program: &Program,
+        own: &Own,
         old: &str,
     ) -> Result<(), String> {
         let sm = &program.analysis.sm;
@@ -218,6 +245,15 @@ impl Server<'_> {
                 .map(|(at, text)| (at.lo, at.hi, text.clone()))
                 .collect();
             changes.sort();
+            // The document itself is the user's wherever it is; and with no folder open, what its own program
+            // has.
+            let is_shown = match program.analysis {
+                Checked::Shown(a) => a.file() == module.file || self.roots.is_empty(),
+                Checked::Made(_) => false,
+            };
+            if !is_shown && !changes.is_empty() && !own.has(&file.path) {
+                return Err(self.left_behind(old, std::slice::from_ref(&file.path)));
+            }
             let known = files.entry(real(&file.path)).or_insert_with(|| Changed {
                 path: file.path.clone(),
                 text: file.text().to_string(),
