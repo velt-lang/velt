@@ -14,6 +14,12 @@ fn whole_after(main: &str, from: &str, to: &str) -> Option<String> {
     d.whole.clone()
 }
 
+/// All was lowered again because a type is counted that wasn't, or shared where none of it was, and for nothing else.
+fn counted(whole: Option<String>) {
+    let counts = |why: &String| why.contains("counts other types") || why.contains("(shares)");
+    assert!(whole.as_ref().is_some_and(counts), "{whole:?}");
+}
+
 /// A component's text that was only copied has a method called on it: the first borrow of a string through
 /// these props. It counts nothing that wasn't, so no other function is lowered again.
 #[test]
@@ -49,8 +55,11 @@ function main() {
   console.log(use(one, all[1]), all.length, sum(new Leaf(), one.set()));
 }
 ";
-    let whole = whole_after(main, "a.set() + b.set()", "a.set() + sum(a.leaf, b.set())");
-    assert!(whole.is_some());
+    counted(whole_after(
+        main,
+        "a.set() + b.set()",
+        "a.set() + sum(a.leaf, b.set())",
+    ));
 }
 
 /// The same of a part moved out of a value, in a program that compares objects of a type: alone where the part's
@@ -85,5 +94,30 @@ function main() {
 }
 ";
     let to = "const q = made(k).part; const p = q.s.length;";
-    assert!(whole_after(new, "const p = made(k).k;", to).is_some());
+    counted(whole_after(new, "const p = made(k).k;", to));
+}
+
+/// A borrow through a type that isn't counted waits: the save that brings it lowers its body alone, and a later
+/// one that shares the type's objects, and so counts it, lowers all with it.
+#[test]
+fn a_borrow_through_a_type_counted_by_a_later_save_is_found_then() {
+    let first = "type Props = { says: string; size: number };
+type Other = { title: string };
+const heading = (props: Props): string => `<${props.size}>${props.says}`;
+const other = (props: Other): string => props.title.toUpperCase().toLowerCase() + props.title.slice(1);
+function grown(a: Props, b: Props): number { a.size += 1; a.says += \"!\"; return b.size; }
+function run(): number { const one: Props = { says: \"o\", size: 1 }; const two: Props = { says: \"t\", size: 1 }; return grown(one, two) + one.size; }
+function main() { console.log(run(), heading({ says: \"b\", size: 1 }), other({ title: \"T\" })); }
+";
+    let borrowed = first.replacen("${props.says}", "${props.says.toUpperCase()}", 1);
+    let two = "const two: Props = { says: \"t\", size: 1 }";
+    let shared = borrowed.replacen(two, "const two = one", 1);
+    assert!(shared != borrowed && borrowed != first);
+    let mut d = Differential::start(&[("main.velt", first)]).expect("the program builds");
+    let out = d.reload(&[("main.velt", borrowed.as_str())]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    assert_eq!(d.whole, None);
+    let out = d.reload(&[("main.velt", shared.as_str())]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    counted(d.whole.clone());
 }
