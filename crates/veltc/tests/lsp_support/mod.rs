@@ -140,7 +140,9 @@ impl Server {
 pub fn position(text: &str, at: usize) -> Value {
     let before = &text[..at];
     let start = before.rfind('\n').map_or(0, |i| i + 1);
-    json!({ "line": before.matches('\n').count(), "character": at - start })
+    // A character counts as in UTF-16.
+    let character = before[start..].encode_utf16().count();
+    json!({ "line": before.matches('\n').count(), "character": character })
 }
 
 /// `text` with `edits` made.
@@ -148,7 +150,15 @@ pub fn applied(text: &str, edits: &Value) -> String {
     let offset = |p: &Value| {
         let line = p["line"].as_u64().unwrap() as usize;
         let before: usize = text.split_inclusive('\n').take(line).map(str::len).sum();
-        before + p["character"].as_u64().unwrap() as usize
+        let mut left = p["character"].as_u64().unwrap() as usize;
+        let mut chars = text[before..].chars();
+        let mut at = before;
+        while left > 0 {
+            let c = chars.next().expect("a place in the text");
+            left -= c.len_utf16().min(left);
+            at += c.len_utf8();
+        }
+        at
     };
     let mut edits: Vec<(usize, usize, String)> = (edits.as_array().into_iter().flatten())
         .map(|e| {
