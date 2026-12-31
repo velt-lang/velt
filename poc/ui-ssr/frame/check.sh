@@ -5,7 +5,7 @@ velt check right/main.velt || bad=1
 velt run right/target.velt | diff - right/target.txt || bad=1
 declare -A why=([server_on_page]="expected ServerOut, found WebOut" [page_on_server]="expected WebOut, found ServerOut" [phone_in_window]="expected PhoneOut, found NativeOut"
   [request_everywhere]='no field `request`' [wrong_prop]="expected f64, found string" [children_not_declared]='no field `children`' [slot_value]="expected f64, found string"
-  [model_type]="expected Model<string> | () => string, found Signal<f64>" [element_of_other]="found Node")
+  [model_type]="expected Model<string> | () => string, found Signal<f64>" [element_of_other]="found Node" [placed_in_page]="found Placed")
 for f in wrong/*.velt; do n=$(basename $f .velt); velt check $f 2>&1 | grep -qF "${why[$n]}" || { echo "$f: not refused with: ${why[$n]}"; bad=1; }; done
 cp ../web/browser/jsx-runtime.d.ts /tmp/tags.d.ts; python3 ../html/for_tsc.py; cmp -s /tmp/tags.d.ts ../web/browser/jsx-runtime.d.ts || { echo "the tags for tsc were older than html/src/lib.velt: written anew"; bad=1; }
 ../../bench/node/node_modules/.bin/tsc -p both || bad=1

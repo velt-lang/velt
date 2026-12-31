@@ -12,6 +12,26 @@ export abstract class Part {
   abstract write(out: Out): void;
 }
 
-/** What may stand between tags. `null`, `undefined`, `true` and `false` show nothing but keep their place. */
-export type Child = Part | Part[] | string | number | boolean | null | undefined;
+/** What an element in a table keeps alive while something names it: the table's own. */
+export abstract class Held {}
+
+/**
+ * An element that lies in a table of its target instead of being an object, for a target that may not allocate for each tag. A
+ * target without such a table never makes one, and throws, naming itself, when it is given one.
+ */
+export struct Placed {
+  readonly id: i32;
+  /** Tells it from a later one in the same row. */
+  readonly turn: i32;
+  readonly held: Held | null;
+}
+
+/** What JSX gives in a target with a table. */
+export type Here = Placed | string | i64 | f64 | boolean | null | undefined;
+
+/**
+ * What may stand between tags: lists too, and lists in them. `null`, `undefined`, `true` and `false` show nothing but keep
+ * their place, in a list as well. (`Here[]` by itself: what a `map` gives in a target with a table isn't taken for a `Child[]`.)
+ */
+export type Child = Part | Part[] | Child[] | Here | Here[];
 export type Key = string | number;

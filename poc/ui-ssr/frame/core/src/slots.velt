@@ -1,0 +1,17 @@
+import type { Child } from "./element";
+
+/** A tag's slots, with what stands between the tags as "default". */
+export function slotsOf(tag: any): any {
+  const all: any = {};
+  const named: any = tag.slots;
+  if (named !== undefined) {
+    for (const name of Object.keys(named)) {
+      all[name] = named[name];
+    }
+  }
+  if (tag.children !== undefined) {
+    // (A function whose result is an `any` isn't taken for a slot.)
+    all.default = (): Child => (tag as { children?: Child }).children;
+  }
+  return all;
+}

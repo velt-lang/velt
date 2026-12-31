@@ -11,7 +11,7 @@ export class ServerOut extends Out {
   readonly gone: AbortSignal;
 
   constructor(request: Request, gone: AbortSignal) {
-    super(new Last());
+    super(new Last(null));
     this.request = request;
     this.gone = gone;
   }

@@ -1,4 +1,4 @@
-import type { Part } from "./element";
+import type { Child } from "./element";
 
 /**
  * Around all that the component which asks for it shows, but not its own setup. It takes what is thrown there in a
@@ -11,7 +11,7 @@ export type ErrorScopeOptions = {
    * anew, with new state, after the handler that calls it. On a server `retry` does nothing.
    * What fails in the fallback is for the scope further out.
    */
-  fallback?: (error: Error, retry: () => void) => Part;
+  fallback?: (error: Error, retry: () => void) => Child;
   /** Hears of every error, also after the first. What it throws is logged. */
   onError?: (error: Error) => void;
 };

@@ -1,5 +1,5 @@
 import { Signal } from "velvet/reactive";
-import type { Part } from "./element";
+import type { Child } from "./element";
 
 /** What tells one load from another: a text, or parts. Null: nothing to load yet. */
 export type DataKey = string | (string | number | boolean | null)[] | null;
@@ -84,7 +84,7 @@ export class AsyncState<T> extends Load {
   refresh(): void {
     throw new Error("stub: lane core");
   }
-  match<R = Part>(arms: MatchArms<T, R>): R | undefined {
+  match<R = Child>(arms: MatchArms<T, R>): R | undefined {
     throw new Error("stub: lane core");
   }
 

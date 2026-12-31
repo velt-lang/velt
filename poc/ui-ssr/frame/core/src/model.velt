@@ -21,7 +21,8 @@ export class View<A, B> implements Model<B> {
     return this.get(this.of.peek());
   }
   set value(b: B) {
-    this.of.value = this.set(b, this.of.value);
+    // Not followed: an effect that writes through a view doesn't run again for it.
+    this.of.value = this.set(b, this.of.peek());
   }
 }
 

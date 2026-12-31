@@ -14,7 +14,7 @@ class Likes {
     this.count = count;
   }
 }
-const likes = defineInjectable("likes", (cx) => new Likes(cx.signal(0)));
+const likes = defineInjectable("likes", ({ signal }) => new Likes(signal(0)));
 
 /** For every target: all the names of the core's context. */
 const Everywhere = component<{ title: string } & Define.Slot<"row", number> & Define.Slot<"default"> & Define.Expose<{ size: number }>>(

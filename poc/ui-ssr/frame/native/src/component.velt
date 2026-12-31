@@ -1,5 +1,5 @@
 // A window's component: the core's context, and the window.
-import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, propsOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, propsOf, provideOf, signalOf, useDataOf, watchOf } from "velvet/core/target";
 import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
 import type { ExposedOf, Props, Slots, Tag } from "velvet/core";
 import { Made, Out } from "velvet/core";
@@ -37,7 +37,7 @@ export struct NativeContextOf<T, S, X> {
 
   // The core's names, as its own Context has them.
   get slots(): S {
-    return slotsOf(this.props) as S;
+    return this.out.slots(this.props) as S;
   }
   get signal(): SignalFn {
     return signalOf(this.out);

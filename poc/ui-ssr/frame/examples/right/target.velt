@@ -7,7 +7,7 @@ class Lines extends Out {
   readonly lines: string[] = [];
 
   constructor() {
-    super(new Last());
+    super(new Last(null));
   }
   get follows(): null {
     return null;
@@ -20,10 +20,12 @@ class Lines extends Out {
       c.write(this);
     } else if (Array.isArray(c)) {
       for (const one of c) {
-        one.write(this);
+        this.child(one);
       }
     } else if (typeof c === "string" || typeof c === "number") {
       this.text(`${c}`);
+    } else if (typeof c === "object" && c !== null) {
+      throw new Error(`Lines: element ${c.id} lies in another target's table`);
     }
   }
   key(key: Key): void {}
@@ -67,6 +69,8 @@ const Form = component(({ signal }) => {
   return (out) => {
     Input({ model: name }, out);
     out.text(form.name);
+    out.child(["a", "b"]);
+    out.child([1, 2].map((n) => n > 1 && `row ${n}`));
   };
 });
 

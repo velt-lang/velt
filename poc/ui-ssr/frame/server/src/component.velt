@@ -1,5 +1,5 @@
 // A server's component: the core's context, and the request it is for.
-import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, propsOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, propsOf, provideOf, signalOf, useDataOf, watchOf } from "velvet/core/target";
 import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
 import type { ExposedOf, Props, Slots, Tag } from "velvet/core";
 import type { ResponseHead, ServerOut } from "./out";
@@ -21,7 +21,7 @@ export struct ServerContextOf<T, S, X> {
 
   // The core's names, as its own Context has them.
   get slots(): S {
-    return slotsOf(this.props) as S;
+    return this.out.slots(this.props) as S;
   }
   get signal(): SignalFn {
     return signalOf(this.out);

@@ -12,7 +12,7 @@ export class WebOut extends Out {
   readonly root: PageElement;
 
   constructor(root: PageElement) {
-    super(new Last());
+    super(new Last(followed));
     this.root = root;
   }
 

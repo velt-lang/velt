@@ -1,0 +1,7 @@
+// error: a table's element in a server's tag
+import { Placed } from "velvet/core";
+import type { Child } from "velvet/server/jsx-runtime";
+function div(c: Child): void {}
+function main() {
+  div({ id: 1, turn: 0, held: null } as Placed);
+}

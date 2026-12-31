@@ -1,28 +1,26 @@
 // `Out`: where a component writes what it shows, and whose it is. A target has a class of its own that
 // extends this one, and makes one for each request (a server) or for each window, page or terminal.
 
-import { Computed, effect, onCleanup, signal as signalFor, untrack } from "velvet/reactive";
-import type { SignalOf } from "velvet/reactive";
+import { effect, untrack } from "velvet/reactive";
 import { AsyncState, keyText } from "./data";
 import type { FetchContext, Keyed, Load } from "./data";
 import type { Child, Key } from "./element";
 import type { ErrorScopeOptions } from "./errors";
-import { watchOf } from "./given";
-import type { WatchFn } from "./given";
-import { Last, Offer } from "./inject";
-import type { Injectable } from "./inject";
+import { Offer } from "./inject";
+import type { Injectable, Last } from "./inject";
+import { Whose } from "./whose";
 import type { Made } from "./component";
+import { slotsOf } from "./slots";
 
-export type Hook = () => void | Promise<void>;
+/** What it gives is looked at: the error of a promise is for the error scope, as one thrown at once is. */
+export type Hook = () => unknown;
 
 /** When a hook runs: see the getters of `Context`. */
 export type Moment = "created" | "mounted" | "updated" | "unmounted" | "sleep" | "wake";
 
-export abstract class Out {
-  // What a target writes itself: ten members, none with a type parameter.
+export abstract class Out extends Whose {
+  // What a target writes itself: nine members and `follows`, none with a type parameter.
 
-  /** Null where everything is shown once: nothing is followed, effects never run. Else `followed` of "velvet/reactive/objects". */
-  abstract get follows(): ((it: any) => any) | null;
   /** A text; the target escapes it. */
   abstract text(s: string): void;
   abstract child(c: Child): void;
@@ -47,45 +45,28 @@ export abstract class Out {
    */
   abstract writes(read: () => any): ((value: any) => void) | null;
 
+  /** What `slots` in a setup is; a target that stays reads the tag's newest slots when one is called. */
+  slots(tag: any): any {
+    return slotsOf(tag);
+  }
+
   // The same for all.
 
   /** What is provided here, by the nearest first. */
   offers: Offer | null = null;
-  /** A server makes one for each request; all windows of an app have the same. */
   readonly last: Last;
 
   constructor(last: Last) {
+    super();
     this.last = last;
   }
 
-  signal<T>(value: T): SignalOf<T> {
-    return signalFor(value, this.follows);
-  }
-  computed<T>(make: () => T): Computed<T> {
-    return new Computed<T>(make, this.follows !== null);
-  }
-  effect(run: (onCleanup: (end: () => void) => void) => void): void {
-    if (this.follows !== null) {
-      effect(() => run((end) => onCleanup(end)));
-    }
-  }
-  get watch(): WatchFn {
-    return watchOf(this);
-  }
   provide<T>(what: Injectable<T>, value: T): void {
     this.offers = new Offer(what, value, this.offers);
   }
   inject<T>(what: Injectable<T>): T {
-    const found = Offer.find(this.offers, what) ?? Offer.find(this.last.made, what);
-    if (found !== null) {
-      return found.value as T;
-    }
-    if (what.make === null) {
-      throw new Error(`inject: nothing around this component provides "${what.name}"`);
-    }
-    const value = what.make(this);
-    this.last.made = new Offer(what, value, this.last.made);
-    return value;
+    const found = Offer.find(this.offers, what);
+    return found === null ? this.last.inject(what) : (found.value as T);
   }
   /** `load` itself isn't followed, only `key` is. */
   useData<T>(key: Keyed, load: (context: FetchContext) => Promise<T>, late: bool): AsyncState<T> {

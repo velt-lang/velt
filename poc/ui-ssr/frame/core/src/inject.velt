@@ -1,25 +1,54 @@
+import { root, untrack } from "velvet/reactive";
+import type { Owner } from "velvet/reactive";
 import type { Load } from "./data";
-import type { Out } from "./out";
+import { computedOf, effectOf, signalOf, watchOf } from "./given";
+import type { ComputedFn, EffectFn, InjectFn, SignalFn, WatchFn } from "./given";
+import { Whose } from "./whose";
+
+/**
+ * What a store is made with, taken apart or whole: `({ signal }) => new Likes(signal(0))`. Nothing of a component, a window or a
+ * request is in it; `inject` finds other stores, never what a component provides, or a store would depend on who asked first.
+ */
+export struct StoreContext {
+  readonly last: Last;
+
+  get signal(): SignalFn {
+    return signalOf(this.last);
+  }
+  get computed(): ComputedFn {
+    return computedOf(this.last);
+  }
+  get effect(): EffectFn {
+    return effectOf(this.last);
+  }
+  get watch(): WatchFn {
+    return watchOf(this.last);
+  }
+  get inject(): InjectFn {
+    const { last } = this;
+    return <V>(what: Injectable<V>): V => last.inject(what);
+  }
+}
 
 /** Names something that components find through those around them. */
 export class Injectable<T> {
   /** For messages. */
   readonly name: string;
   /** The value when no component around provides one: made at the first `inject`, once for each `Last`. */
-  readonly make: ((out: Out) => T) | null;
+  readonly make: ((context: StoreContext) => T) | null;
 
-  constructor(name: string, make: ((out: Out) => T) | null) {
+  constructor(name: string, make: ((context: StoreContext) => T) | null) {
     this.name = name;
     this.make = make;
   }
 }
 
 /**
- * `const likes = defineInjectable("likes", (cx) => new Likes(cx.signal(0)))`, at the top of a module; in a setup
- * `inject(likes)`. A store so made is a request's own on a server, a window's elsewhere: never the program's.
+ * `const likes = defineInjectable("likes", ({ signal }) => new Likes(signal(0)))`, at the top of a module; in a setup
+ * `inject(likes)`. A store so made is the request's on a server, the whole app's elsewhere, and outlives who asked first.
  * Without `make` a component around must provide it, else `inject` throws and names it.
  */
-export function defineInjectable<T>(name: string, make?: (out: Out) => T): Injectable<T> {
+export function defineInjectable<T>(name: string, make?: (context: StoreContext) => T): Injectable<T> {
   return new Injectable<T>(name, make ?? null);
 }
 
@@ -45,8 +74,49 @@ export class Offer {
   }
 }
 
-/** The values of last resort, and the loads under way by key: what outlives the component that asked first. */
-export class Last {
-  made: Offer | null = null;
+/**
+ * What outlives the component that asked first: the values of last resort, and the loads under way by key. A server makes one for
+ * each request; elsewhere there is one for the app, and all its windows have it. What is made for a store belongs to it
+ * and ends with it, after all components.
+ */
+export class Last extends Whose {
   readonly loads: Map<string, Load> = new Map<string, Load>();
+  private readonly objects: ((it: any) => any) | null;
+  private readonly own: Owner | null;
+  private made: Offer | null = null;
+
+  /** `follows`: as the target's `Out` has it. */
+  constructor(follows: ((it: any) => any) | null) {
+    super();
+    this.objects = follows;
+    this.own = follows === null ? null : root();
+  }
+  get follows(): ((it: any) => any) | null {
+    return this.objects;
+  }
+
+  inject<T>(what: Injectable<T>): T {
+    const found = Offer.find(this.made, what);
+    if (found !== null) {
+      return found.value as T;
+    }
+    const { make, name } = what;
+    if (make === null) {
+      throw new Error(`inject: nothing around this component provides "${name}"`);
+    }
+    const values: T[] = [];
+    const run = (): void => {
+      values.push(make({ last: this }));
+    };
+    if (this.own === null) {
+      run();
+    } else {
+      this.own.within(() => untrack(run));
+    }
+    this.made = new Offer(what, values[0], this.made);
+    return values[0];
+  }
+  end(): void {
+    this.own?.end();
+  }
 }

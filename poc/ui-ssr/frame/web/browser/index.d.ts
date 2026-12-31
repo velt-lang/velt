@@ -2,18 +2,22 @@
 // core/src/*.velt, where they are explained. tests/ holds a file that both check.
 
 export interface Model<T> { value: T; peek(): T }
-export declare class Signal<T> implements Model<T> { value: T; peek(): T }
+export declare class Signal<T> implements Model<T> { constructor(value: T); value: T; peek(): T }
 export declare class Computed<T> { readonly value: T }
 type Prim = string | number | boolean | bigint | symbol | null | undefined;
-/** An object literal as itself, followed at any depth; anything else in a `Signal`. */
+/**
+ * An object literal as itself, followed at any depth; a list, a text, a number … in a `Signal`. An object of a class goes in
+ * as a field, `signal({ cart })`: tsc can't tell its type from a literal's. The field is
+ * followed, not what is in the cart: that is the cart's own signals.
+ */
 export type SignalOf<T> = [T] extends [Prim | readonly any[] | ((...a: any[]) => any) | Map<any, any> | Set<any> | Date] ? Signal<Wide<T>> : T;
 type Wide<T> = T extends string ? string : T extends number ? number : T extends boolean ? boolean : T;
 
 /** What JSX gives. */
 export interface Part { readonly __part: true }
-export type Child = Part | Part[] | string | number | boolean | null | undefined;
+export type Child = Part | Child[] | string | number | boolean | null | undefined;
 export type Key = string | number;
-export type Hook = () => void | Promise<void>;
+export type Hook = () => unknown;
 export declare class Ref<T> { current: T | null }
 export declare function ref<T>(): Ref<T>;
 
@@ -39,7 +43,7 @@ export interface AsyncState<T> {
   readonly value: T | undefined;
   readonly error: Error | null;
   refresh(): void;
-  match<R = Part>(arms: { idle?: () => R; pending?: () => R; error?: (error: Error, retry: () => void) => R; ready: (value: T) => R }): R | undefined;
+  match<R = Child>(arms: { idle?: () => R; pending?: () => R; error?: (error: Error, retry: () => void) => R; ready: (value: T) => R }): R | undefined;
 }
 export declare class Injectable<T> { readonly name: string }
 export interface StoreContext {
@@ -61,7 +65,7 @@ export interface Context<P> extends StoreContext {
   onSleep(run: () => void): void;
   onWake(run: () => void): void;
   provide<T>(what: Injectable<T>, value: T): void;
-  errorScope(options: { fallback?: (error: Error, retry: () => void) => Part; onError?: (error: Error) => void }): void;
+  errorScope(options: { fallback?: (error: Error, retry: () => void) => Child; onError?: (error: Error) => void }): void;
   useData<T>(key: Keyed, load: (context: { signal: AbortSignal }) => Promise<T>, options?: { late?: boolean }): AsyncState<T>;
   expose(api: ExposedOf<P>): void;
 }

@@ -1,3 +1,4 @@
 // What a target needs beside the core's own names, to give its context: "velvet/core/target".
-export { propsOf, slotsOf } from "./component";
+export { propsOf } from "./component";
+export { slotsOf } from "./slots";
 export * from "./given";

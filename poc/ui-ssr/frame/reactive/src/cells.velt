@@ -16,7 +16,11 @@ export class Signal<T> implements Model<T> {
   /** Its number in the graph, once something has read it. */
   private id: i32 = -1;
 
-  constructor(now: T, followed: bool) {
+  /**
+   * For files of a window or a page alone. One that a server runs too takes `signal`, which knows whose it is: a followed
+   * signal takes the lock of the program there.
+   */
+  constructor(now: T, followed: bool = true) {
     this.now = now;
     this.followed = followed;
   }
@@ -72,6 +76,7 @@ export class Computed<T> {
 
   private again(): bool {
     const had = this.made;
+    const hadFailed = this.failed !== null;
     try {
       this.made = [this.make()];
       this.failed = null;
@@ -79,12 +84,14 @@ export class Computed<T> {
       this.failed = e instanceof Error ? e : new Error(`${e}`);
       return true;
     }
-    return had.length === 0 || !Object.is(had[0], this.made[0]);
+    // After an error the same value is news for those who saw the error.
+    return hadFailed || had.length === 0 || !Object.is(had[0], this.made[0]);
   }
 }
 
 /**
- * What `signal(value)` gives: an object literal as itself, with its fields followed at any depth
+ * What `signal(value)` gives. For literals and plain values: an object of a class goes in as a field, `signal({ cart })` and
+ * `s.cart` (the field is followed, not what is in the cart: that is the cart's own signals), since tsc can't tell its type from a literal's and Velt can't tell it from a struct's. An object literal is given back as itself, with its fields followed at any depth
  * (`form.name = "x"`, `form.rows.push(row)`), anything else in a `Signal`, as `.value`.
  *
  * A change made in place is always shown. How many readers run for it is NOT promised: a page tells by

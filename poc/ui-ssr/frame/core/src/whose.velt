@@ -1,0 +1,20 @@
+import { Computed, effect, onCleanup, signal as signalFor } from "velvet/reactive";
+import type { SignalOf } from "velvet/reactive";
+
+/** What makes state: it knows whether anyone follows it. An `Out` is one, for its components, and a `Last`, for the app's stores. */
+export abstract class Whose {
+  /** Null where everything is shown once: nothing is followed, effects never run. Else `followed` of "velvet/reactive/objects". */
+  abstract get follows(): ((it: any) => any) | null;
+
+  signal<T>(value: T): SignalOf<T> {
+    return signalFor(value, this.follows);
+  }
+  computed<T>(make: () => T): Computed<T> {
+    return new Computed<T>(make, this.follows !== null);
+  }
+  effect(run: (onCleanup: (end: () => void) => void) => void): void {
+    if (this.follows !== null) {
+      effect(() => run((end) => onCleanup(end)));
+    }
+  }
+}

@@ -7,6 +7,7 @@ import type { AsyncState, FetchContext, Keyed } from "./data";
 import type { ErrorScopeOptions } from "./errors";
 import type { Injectable } from "./inject";
 import type { Hook, Moment, Out } from "./out";
+import type { Whose } from "./whose";
 
 export type SignalFn = <V>(value: V) => SignalOf<V>;
 export type ComputedFn = <V>(make: () => V) => Computed<V>;
@@ -22,16 +23,16 @@ export type UseDataFn = <V>(
   options?: { late?: boolean },
 ) => AsyncState<V>;
 
-export function signalOf(out: Out): SignalFn {
+export function signalOf(out: Whose): SignalFn {
   return <V>(value: V): SignalOf<V> => out.signal(value);
 }
-export function computedOf(out: Out): ComputedFn {
+export function computedOf(out: Whose): ComputedFn {
   return <V>(make: () => V): Computed<V> => out.computed(make);
 }
-export function effectOf(out: Out): EffectFn {
+export function effectOf(out: Whose): EffectFn {
   return (run) => out.effect(run);
 }
-export function watchOf(out: Out): WatchFn {
+export function watchOf(out: Whose): WatchFn {
   return <V>(source: () => V, run: (now: V, before: V) => void): void => {
     const last: V[] = [];
     out.effect(() => {

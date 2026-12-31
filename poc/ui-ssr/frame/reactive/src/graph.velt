@@ -22,6 +22,10 @@ export abstract class Owner {
 export function owner(): Owner {
   throw new Error("stub: lane reactive");
 }
+/** An owner that belongs to nothing: it lasts until its `end()`. */
+export function root(): Owner {
+  throw new Error("stub: lane reactive");
+}
 /** Runs `run` when what is made now ends, or before the effect it is called in runs again. */
 export function onCleanup(run: () => void): void {
   throw new Error("stub: lane reactive");

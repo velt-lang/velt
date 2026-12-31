@@ -67,7 +67,7 @@ export struct ContextOf<T, S, X> {
 
   /** `slots.default?.()`, `slots.row?.(book)`, in the render. One that isn't given is `undefined`. */
   get slots(): S {
-    return slotsOf(this.props) as S;
+    return this.out.slots(this.props) as S;
   }
   /** State of this component: made in setup, it lasts as long as something holds it. */
   get signal(): <V>(value: V) => SignalOf<V> {
@@ -161,20 +161,6 @@ export function propsOf<P>(tag: Tag<P>, out: Out): Props<P> {
   const all: any = { ...given };
   all.model = modelOf<ModelIn<P>>(given.model as () => ModelIn<P>, out);
   return all as Props<P>;
-}
-
-export function slotsOf(tag: any): any {
-  const all: any = {};
-  const named: any = tag.slots;
-  if (named !== undefined) {
-    for (const name of Object.keys(named)) {
-      all[name] = named[name];
-    }
-  }
-  if (tag.children !== undefined) {
-    all.default = (): any => tag.children;
-  }
-  return all;
 }
 
 /** A component of the core in its place, whatever its props: what `Out.component` is given. */
