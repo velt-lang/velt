@@ -10,14 +10,6 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    pub(super) fn callback_results_differ(&self, a: TyId, b: TyId) -> bool {
-        matches!(
-            (self.cx.ty.kind(a), self.cx.ty.kind(b)),
-            (TyKind::FnPtr { ret: x, .. }, TyKind::FnPtr { ret: y, .. })
-                if x != y && !self.cx.ty.is_bottom(*x) && !self.cx.ty.is_bottom(*y)
-        )
-    }
-
     /// Element type of an array literal whose first element is of the non-nullable type
     /// `first`: the nullable type of the first element that is a `first | null` (or `first |
     /// undefined`), else `first`. Checks the elements into `out`.
@@ -255,30 +247,6 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// Is this the callback a call like `keep(cb)` gave back? Only
-    /// these results have a common void bound. An unrelated array
-    /// of functions must not start discarding results.
-    fn returns_bound_callback(&self, h: &hir::Expr) -> bool {
-        let hir::ExprKind::Call {
-            callee: hir::Callee::Def(d, _),
-            ..
-        } = &h.kind
-        else {
-            return false;
-        };
-        let crate::defs::DefInfo::Fn(f) = &self.cx.info[d.0 as usize] else {
-            return false;
-        };
-        let TyKind::Param(k) = *self.cx.ty.kind(f.ret) else {
-            return false;
-        };
-        let Some(Some(bound)) = f.generics.constraints.get(k as usize) else {
-            return false;
-        };
-        matches!(self.cx.ty.kind(*bound), TyKind::FnPtr { ret, rest: false, .. }
-            if *ret == self.cx.ty.unit)
-    }
-
     /// [`Self::common_fn_rejection`] of functions not returning a promise: the first one's
     /// type throwing the union of what the elements throw.
     fn common_fn_throws(
@@ -296,7 +264,6 @@ impl FnCx<'_, '_> {
         else {
             return first;
         };
-        let mut result = ret;
         let mut errors = vec![];
         for (i, e) in elems.iter().enumerate() {
             if out[i].is_none() {
@@ -310,24 +277,11 @@ impl FnCx<'_, '_> {
                     ret: v,
                     throws: x,
                     rest: r,
-                } if p == params && r == rest => {
-                    // A callback that returns a value converts to one
-                    // whose result is ignored, never the other way round.
-                    if v != result {
-                        if v != self.cx.ty.unit && result != self.cx.ty.unit {
-                            return first;
-                        }
-                        result = self.cx.ty.unit;
-                    }
-                    errors.push(x);
-                }
+                } if p == params && v == ret && r == rest => errors.push(x),
                 _ => return first,
             }
         }
-        if result != ret && !out.iter().flatten().all(|h| self.returns_bound_callback(h)) {
-            return first;
-        }
-        if result == ret && errors.iter().all(|x| *x == first_throws) {
+        if errors.iter().all(|x| *x == first_throws) {
             return first;
         }
         let never = self.cx.ty.never;
@@ -335,7 +289,7 @@ impl FnCx<'_, '_> {
         let throws = self.cx.error_union(&errors).unwrap_or(never);
         self.cx.ty.intern(TyKind::FnPtr {
             params,
-            ret: result,
+            ret,
             throws,
             rest,
         })
