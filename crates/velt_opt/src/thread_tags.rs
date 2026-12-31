@@ -100,7 +100,7 @@ fn tag_test(func: &Function, usage: &Usage, b: BlockId) -> Option<TagTest> {
     {
         let (e, eq, k) = compared(rv)?;
         let tests = c.proj.is_empty() && is_local(cond, c.local) && read_once(c.local);
-        let name = func.locals[e.0 as usize].name.as_deref();
+        let name = func.locals[e.0 as usize].name();
         let error = name.is_some_and(|n| [TAKEN, RETURNED].contains(&n));
         return (tests && error && usage.is_register(e)).then(|| TagTest {
             place: Place::local(e),

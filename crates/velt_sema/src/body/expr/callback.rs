@@ -332,7 +332,11 @@ impl FnCx<'_, '_> {
             let closure = self.local_closure_const(&id.name);
             return Callee::Value(self.callback_value(arg), closure);
         }
-        Callee::Value(self.callback_value(arg), None)
+        // (What the callee passes is the wrapper's to know, not that of an arrow in `arg`.)
+        let index = self.std_callback.take();
+        let value = self.callback_value(arg);
+        self.std_callback = index;
+        Callee::Value(value, None)
     }
 
     /// The function value `arg` names, read once for a wrapper: a variable still used
