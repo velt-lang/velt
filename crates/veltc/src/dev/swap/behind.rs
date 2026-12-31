@@ -393,6 +393,8 @@ fn takes(
     carried.seed = Some(built.seed);
     carried.params = sess.dev_params.clone();
     carried.closures = built.closures;
+    // The process started with that version, and no build of it here.
+    carried.stand_for = std::mem::take(&mut sess.stand_for);
     if carried.kept_lowering.is_some() {
         carried.dev_program = sess.debug_kept.take().map(|kept| (built.program, kept));
     }

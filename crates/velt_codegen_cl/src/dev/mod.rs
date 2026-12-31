@@ -29,6 +29,7 @@ mod kept;
 pub(crate) mod late;
 pub(crate) mod notes;
 mod old_code;
+mod outdated;
 mod part;
 pub(crate) mod positions;
 mod refresh;
@@ -138,6 +139,8 @@ pub struct DevSession {
     /// Per function, by key: the addresses of the positions its newest code names, in their order
     /// (`positions`).
     positions: FxHashMap<String, Vec<usize>>,
+    /// What the program may ask of the closures swaps left ([`outdated`]).
+    outdated: outdated::Outdated,
 }
 
 /// The module state of a version that is installed.
@@ -230,6 +233,7 @@ impl DevSession {
             pause: None,
             tables: FxHashMap::default(),
             positions: FxHashMap::default(),
+            outdated: Default::default(),
         }
     }
 

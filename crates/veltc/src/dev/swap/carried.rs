@@ -79,6 +79,8 @@ pub struct Carried {
     pub handed: Option<Vec<u8>>,
     /// The function values that go on with old code.
     pub(super) stale: super::stale::Stale,
+    /// `Session::stand_for` of the version the process starts with, until its first swap.
+    pub(super) stand_for: Vec<(String, String)>,
     /// The version that runs, for the next start.
     pub keeper: Keeper,
 }
@@ -133,6 +135,7 @@ impl Carried {
             unlike: false,
             handed: None,
             stale: Default::default(),
+            stand_for: vec![],
             keeper: Keeper::default(),
         };
         let Some((sess, own)) = built else {
@@ -143,6 +146,7 @@ impl Carried {
         carried.seed = sess.counted_seed.take();
         carried.params = sess.dev_params.clone();
         carried.closures = sess.closures.take().unwrap_or_default();
+        carried.stand_for = std::mem::take(&mut sess.stand_for);
         carried.interfaces = sess.interfaces.take();
         carried.dev_program = sess.dev_program.take().zip(sess.debug_kept.take());
         if let Some(own) = &own {
@@ -329,7 +333,11 @@ impl Carried {
     ) -> Option<std::time::Duration> {
         self.stale.next_look()?;
         let session = session.ready();
-        let told = self.stale.look(Instant::now(), |name| session.living(name));
+        let told = (self.stale).look(
+            Instant::now(),
+            |name| session.living(name),
+            session.takes_part(),
+        );
         if let Some(mut told) = told {
             if let Told::Stale { reason, program } = &mut told {
                 crate::style::line(format_args!(
