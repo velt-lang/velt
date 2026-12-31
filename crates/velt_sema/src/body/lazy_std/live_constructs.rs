@@ -160,6 +160,8 @@ pub(crate) struct Assumed {
     pub(in super::super) record_conversion: bool,
     /// Code running on the executor, and module state, that those passes reached.
     pub(in super::super) tasks: bool,
+    /// The jobs they ask the executor for by name ([`super::Walk::jobs`]).
+    pub(in super::super) jobs: u32,
     pub(in super::super) module_state: bool,
     /// A promise type that those passes reached ([`super::live::Live::has_promises`]).
     pub(in super::super) promises: bool,
@@ -244,6 +246,7 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
         || assumed.constructs | late.constructs != assumed.constructs
         || late.record_conversion && !assumed.record_conversion
         || late.tasks && !assumed.tasks
+        || late.jobs & !assumed.jobs != 0
         || late.module_state && !assumed.module_state
         || late.promises && !assumed.promises
         || late.host_text && !assumed.host_text;
@@ -251,6 +254,7 @@ pub(crate) fn too_late(cx: &mut Ctx, assumed: &mut Assumed) -> bool {
     assumed.host_text |= late.host_text;
     assumed.record_conversion |= late.record_conversion;
     assumed.tasks |= late.tasks;
+    assumed.jobs |= late.jobs;
     assumed.module_state |= late.module_state;
     assumed.promises |= late.promises;
     assumed.defs.extend(new_defs);
@@ -579,7 +583,7 @@ crate::units::codec::structs! {
     Assumed {
         frozen, record_views, record_lost, records_built, record_stopped, left_out, made_ifaces, made_rounds, made_off, static_tables, kept_literals, literal_unions, field_types,
         strict_catches, no_fn_keeps,
-        constructs, defs, record_conversion, tasks, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
+        constructs, defs, record_conversion, tasks, jobs, hooks, own, module_state, promises, host_text, views, view_extends, added_classes, view_tests, no_views,
         no_fills, fills_late, literal_views, deleted, widened, record_refusals,
     }
 }

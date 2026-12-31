@@ -172,7 +172,8 @@ pub(crate) fn units_unreached_hooks(cx: &mut Ctx) -> FxHashSet<DefId> {
         super::MODULE_HOOKS,
         super::share_off::SHARE_OFF_HOOKS,
     ];
-    let mut out: FxHashSet<DefId> = (lists.iter().flat_map(|l| l.iter()))
+    let jobs = super::SCHED_JOBS.iter().map(|j| &j.1);
+    let mut out: FxHashSet<DefId> = (lists.iter().flat_map(|l| l.iter()).chain(jobs))
         .filter_map(|name| match cx.std_def(name) {
             Some(Item::Def(d)) if !live.contains(&d) => Some(d),
             _ => None,

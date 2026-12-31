@@ -95,6 +95,7 @@ impl Walk {
             host_text,
             constructs,
             tasks,
+            jobs,
             module_state,
             stub_calls,
             std_noted,
@@ -131,6 +132,7 @@ impl Walk {
         self.host_text |= host_text;
         self.constructs |= constructs;
         self.tasks |= tasks;
+        self.jobs |= jobs;
         self.module_state |= module_state;
         self.stub_calls.extend(stub_calls);
         self.std_noted.extend(std_noted.iter().cloned());

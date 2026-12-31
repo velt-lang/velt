@@ -21,6 +21,9 @@ const NEXT = new ThreadLocal<u64>(0);
  * or a task outside every isolate: `main` and the tasks it spawns).
  */
 export function isolated(): usize {
+  if (!stdUsed("isolates")) {
+    return 0;
+  }
   const e = t.here();
   if (e === 0) {
     return 0;
@@ -52,7 +55,7 @@ export function copyingAt(on: usize): usize {
 
 /** Is this thread making a worker's copy of module state (`copying`)? */
 export function isCopying(): bool {
-  return COPYING.get() !== 0;
+  return stdUsed("isolates") && COPYING.get() !== 0;
 }
 
 /**
@@ -121,7 +124,7 @@ export function leave(e: usize): void {
 /** `enter` when the flags `fl` of a poll's task `k` say it is in an isolate (`ISOLATED`). */
 @inline("always")
 export function enterIf(e: usize, k: usize, fl: u32): void {
-  if ((fl & isoF.ISOLATED) !== 0) {
+  if (stdUsed("isolates") && (fl & isoF.ISOLATED) !== 0) {
     enter(e, k);
   }
 }
@@ -129,7 +132,7 @@ export function enterIf(e: usize, k: usize, fl: u32): void {
 /** `leave` when the ended poll's task flags `fl` say its task is in an isolate. */
 @inline("always")
 export function leaveIf(e: usize, fl: u32): void {
-  if ((fl & isoF.ISOLATED) !== 0) {
+  if (stdUsed("isolates") && (fl & isoF.ISOLATED) !== 0) {
     leave(e);
   }
 }

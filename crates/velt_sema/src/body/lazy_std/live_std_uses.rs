@@ -71,14 +71,13 @@ pub(super) fn walk_since(cx: &mut Ctx) {
     }
 }
 
-/// The block after condition `cond` is checked next: when it is one of std's that only a program
-/// throwing a value that is no `Error` compiles ([`THROWN_MADE`]), and nothing noted that yet, the
-/// functions it calls stay unchecked ([`in_unnoted`]). The walk checks them when it walks the block,
-/// which is once the name is noted. What to give [`leave_unnoted`] after the block.
+/// The block after condition `cond`, or what follows it after `&&`, is checked next: when it is one
+/// of std's that waits for a name (`stdUsed(name)`, [`super::walk::std_guard`]) nothing noted yet,
+/// the functions it calls stay unchecked ([`in_unnoted`]). The walk checks them when it walks the
+/// code, a block once its name is noted. What to give [`leave_unnoted`] after it.
 pub(crate) fn enter_unnoted(cx: &mut Ctx, cond: &hir::Expr) -> Option<DefId> {
     let before = cx.lazy.unnoted;
-    let waits = super::walk::std_guard(cond) == Some(THROWN_MADE)
-        && !cx.lazy.live.std_noted.contains(THROWN_MADE);
+    let waits = super::walk::std_guard(cond).is_some_and(|n| !cx.lazy.live.std_noted.contains(n));
     if waits {
         cx.lazy.unnoted = cx.checking.last().copied();
     }
