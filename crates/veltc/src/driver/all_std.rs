@@ -247,7 +247,9 @@ pub(crate) fn load(
     let next = std::mem::take(&mut sess.next_load);
     load.parsed = next.parsed.into();
     load.stop_above = next.stop_above;
-    load.counts = Some(super::units_pay::counts);
+    let packages = super::units_pay::packages::find(opts);
+    load.apart = packages.as_ref().map(|p| p.apart.clone());
+    sess.packages = packages.into();
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;

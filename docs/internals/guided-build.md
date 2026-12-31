@@ -15,7 +15,7 @@ nothing of what the compiler does. An ordinary `cargo build --release` and CI do
   unit of std with their packages (`packages` in the list). That one is made in the foreground there:
   what `velt` makes in the background is off, since it would still count while the counts are merged,
   and run beside what is timed. The unit with packages takes those of a path too
-  (`VELT_UNITS_PACKAGES=all`), where a user's has the listed ones of the package store.
+  (`VELT_UNITS_PACKAGES=all`), where a user's has the fetched ones.
 - `scripts/package.sh --profile <file>` and `package.ps1 -ProfileData <file>` package the compiler
   built with that profile, and everything else as without it. The runtime that programs link is
   never part of it.

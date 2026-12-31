@@ -333,12 +333,14 @@ pub use type_walk::Walked;
 pub use types::is_built_in_type_name;
 pub use units::at::{units_auto, units_on_disk, units_say, units_shipped};
 pub use units::at::{
-    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, UnitPackages,
+    units_packages_asked, units_with_packages, Again as UnitPackagesAgain, Fit as PackagesFit,
+    UnitPackages,
 };
 pub use units::codec::content::{Aside, Contents, Near};
 pub use units::made::{
-    have_packages_unit, have_unit, make_only_with_packages, makes_only_packages, refused_packages,
-    take_missed as take_missed_unit, take_missed_packages, MissedUnit, ProgramsMiss,
+    have_packages_unit, have_unit, make_only_with_packages, makes_another, makes_only_packages,
+    refused_packages, take_missed as take_missed_unit, take_missed_packages, MissedUnit,
+    ProgramsMiss, Refused as RefusedPackages,
 };
 pub use units::over::units_over_wanted;
 pub use units::{
