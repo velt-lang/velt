@@ -24,7 +24,7 @@ use super::records::{self, Put};
 use super::{field_key, FieldKey, Graph, Node, Walk, Why, STORED};
 
 /// What the graph knows of the fields of a function type.
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(in crate::ownership::local_async) struct FnFields {
     /// The [`Node::FnField`] of each field the program stores in or reads.
     nodes: FxHashMap<FieldKey, usize>,
@@ -724,7 +724,7 @@ impl Graph {
 /// A literal with getters has its own interface. A read calls the
 /// closure in the getter's slot. Join its return to the read once all
 /// bodies have been walked, whichever of them comes first.
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct Getters {
     pub(super) results: FxHashMap<(DefId, u32), usize>,
     pub(super) reads: Vec<((DefId, u32), super::To)>,
