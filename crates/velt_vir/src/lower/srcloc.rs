@@ -52,6 +52,8 @@ pub(super) struct LocMap {
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
+    /// Those edited while the program runs (`LowerOptions::edited_files`), per `FileId`; none: empty.
+    pub(super) edited: Rc<[bool]>,
     /// Each file as the source map has it: the path the names above are made of, the text its lines
     /// are of, and the spare blanks in it, which its columns leave out.
     of: Vec<SourceFile>,
@@ -130,6 +132,7 @@ impl LocMap {
         let mut files = vec![];
         let mut line_starts = vec![];
         let mut std_files = vec![];
+        let mut edited = vec![];
         let mut shown = vec![];
         let mut of = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
@@ -168,7 +171,8 @@ impl LocMap {
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
-            std_files.push(in_std.is_some() || generated_std);
+            let in_std_file = in_std.is_some() || generated_std;
+            std_files.push(in_std_file);
             let name = match in_std {
                 Some(std) => FileName {
                     shown: std,
@@ -177,6 +181,9 @@ impl LocMap {
                 None => named.name(&f.path, path, opts),
             };
             let debug = name.debug.filter(|_| !opts.debug_as_shown);
+            if let Some(is) = opts.edited_files {
+                edited.push(!in_std_file && is(&f.path));
+            }
             files.push(debug.unwrap_or_else(|| name.shown.clone()));
             shown.push(name.shown);
         }
@@ -185,6 +192,7 @@ impl LocMap {
             shown,
             line_starts,
             std_files,
+            edited: edited.into(),
             of,
         }
     }
@@ -224,6 +232,7 @@ impl LocMap {
         self.files == new.files
             && self.shown == new.shown
             && self.std_files == new.std_files
+            && self.edited == new.edited
             && (self.of.iter().zip(&new.of))
                 .all(|(a, b)| format!("{:?}", a.room()) == format!("{:?}", b.room()))
             && (self.line_starts.iter().zip(&new.line_starts))

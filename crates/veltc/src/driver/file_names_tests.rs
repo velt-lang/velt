@@ -96,3 +96,11 @@ fn a_file_far_from_the_program_is_called_by_its_folder() {
         .join("other/me/lib/x.velt");
     assert_eq!(shown(&opts, &far).unwrap(), "lib/x.velt");
 }
+
+#[test]
+fn a_file_of_a_fetched_package_is_not_edited() {
+    let opts = build(at("ws/app/src/main.velt"), NamesFor::Anyone, Some(graph()));
+    let names = FileNames::of(&opts);
+    let edited = FILES.map(|f| names.is_edited(&at(f)));
+    assert_eq!(edited, [true, true, false, false, true]);
+}
