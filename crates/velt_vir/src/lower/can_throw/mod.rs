@@ -153,9 +153,11 @@ pub(super) struct CanThrow {
     traps: bool,
     /// Does a proxy run code of the program at all?
     trapped: bool,
-    /// Does the program make proxies, beside the views of its objects? An `any` holds none of those: a view
-    /// converted to one is its object again (any_view.rs).
-    makes_proxies: bool,
+    /// May an `any` hold a proxy? Only one the program makes: a view converted to an `any` is its object
+    /// again (any_view.rs).
+    proxy_in_any: bool,
+    /// May the trap of such a one throw, or a getter behind it?
+    trap_in_any: bool,
     /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
@@ -224,7 +226,8 @@ impl CanThrow {
             views,
             traps,
             trapped,
-            makes_proxies,
+            proxy_in_any,
+            trap_in_any,
             held,
             texts,
             bodies,
@@ -251,7 +254,8 @@ impl CanThrow {
             views,
             traps,
             trapped,
-            makes_proxies,
+            proxy_in_any,
+            trap_in_any,
             held,
             texts,
             runs_traps,
@@ -262,7 +266,8 @@ impl CanThrow {
             &other.views,
             &other.traps,
             &other.trapped,
-            &other.makes_proxies,
+            &other.proxy_in_any,
+            &other.trap_in_any,
             &other.held,
             &other.texts,
             &other.runs_traps,

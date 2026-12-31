@@ -376,10 +376,15 @@ impl Cx<'_> {
             || record::answer("proxy_traps", (), |o| self.can_throw(o).trapped)
     }
 
-    /// May an `any` hold a proxy, whose trap throws what a caller's `catch` takes?
-    pub(in crate::lower) fn any_proxies(&mut self) -> bool {
-        self.hir.types().one_error.is_none()
-            || record::answer("any_proxies", (), |o| self.can_throw(o).makes_proxies)
+    /// May an `any` hold a proxy, and may its trap throw what a caller's `catch` takes?
+    pub(in crate::lower) fn any_proxies(&mut self) -> (bool, bool) {
+        if self.hir.types().one_error.is_none() {
+            return (true, true);
+        }
+        record::answer("any_proxies", (), |o| {
+            let c = self.can_throw(o);
+            (c.proxy_in_any, c.trap_in_any)
+        })
     }
 
     /// Does velt_sema count what a trap throws (`Program::proxy_field_errors`), or may an accessor

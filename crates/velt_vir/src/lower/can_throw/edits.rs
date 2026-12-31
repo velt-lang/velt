@@ -148,7 +148,7 @@ impl CanThrow {
             ("a proxy's code", self.trapped == new.trapped),
             (
                 "proxies in an `any`",
-                self.makes_proxies == new.makes_proxies,
+                (self.proxy_in_any, self.trap_in_any) == (new.proxy_in_any, new.trap_in_any),
             ),
             ("members of an `any`", self.held == new.held),
             ("texts", self.texts == new.texts),

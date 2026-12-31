@@ -723,7 +723,8 @@ impl<'p, 't> Solver<'p, 't> {
             );
         }
         self.finish_traps();
-        self.out.makes_proxies = self.makes.any;
+        self.out.proxy_in_any = self.makes.any;
+        self.out.trap_in_any = self.makes.any && self.yes.contains(&Node::Getter);
         if self.yes.contains(&Node::Getter) {
             self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
         }
