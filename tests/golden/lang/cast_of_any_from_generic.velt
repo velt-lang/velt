@@ -1,0 +1,43 @@
+// A value that becomes an `any` only in generic code of the program: a cast sees the object it is (#8220).
+type Named = { name: string };
+interface Sized { more: number }
+
+function read(v: any): string {
+  const s = v as Named;
+  s.name = s.name + "!";
+  return s.name;
+}
+function size(v: unknown): number {
+  return (v as Sized).more;
+}
+
+function pass<T>(t: T): string {
+  return read(t);
+}
+function through<T>(t: T): string {
+  return pass(t);
+}
+const o = { name: "g", more: 6 };
+console.log(pass(o), o.name);
+const p = { name: "p", list: [1, 2] };
+console.log(through(p), p.name, p.list.length);
+
+class Box<T> {
+  constructor(public v: T) {}
+  told(): string { return read(this.v); }
+}
+const b = new Box({ name: "k", deep: true });
+console.log(b.told(), b.v.name, b.v.deep);
+
+class Own { name = "own"; more = 2; }
+function closing<T>(t: T): () => number {
+  return () => size(t);
+}
+const own = new Own();
+console.log(closing(own)(), closing({ more: 7, name: "x" })());
+
+function first<T>(ts: T[]): string {
+  return read(ts[0]);
+}
+const all = [{ name: "a", at: 1 }, { name: "b", at: 2 }];
+console.log(first(all), all[0].name, all[1].name);
