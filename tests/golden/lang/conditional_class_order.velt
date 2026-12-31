@@ -1,0 +1,11 @@
+type Has<T> = T extends { run(): void } ? "yes" : "no";
+class A { run(): void {} }
+class Before { state: Has<A> = "yes"; }
+class After { state: Has<B> = "yes"; }
+class B { run(): void {} }
+class Later { accept(x: Has<C>): string { return x; } }
+class C { run(): void {} }
+const a: Has<A> = "yes";
+const b: Has<B> = "yes";
+const c: Has<C> = "yes";
+console.log(a, b, c, new Before().state, new After().state, new Later().accept("yes"));
