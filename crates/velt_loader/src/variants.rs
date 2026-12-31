@@ -28,6 +28,7 @@ use velt_syntax::ast::{self, ItemKind};
 use super::signature::{item_name, name_span, signature};
 
 use super::conditional::Resolved;
+use super::for_js;
 use super::Loader;
 
 /// The result of [`Loader::star_exports`] before it is shared: see [`StarResult`].
@@ -110,6 +111,7 @@ impl Loader<'_, '_> {
             if apis.iter().any(|(t, _)| *t == v.target) {
                 continue;
             }
+            self.variant_page = v.condition == vpm::imports::BROWSER;
             // Every variant's problems are reported; the comparison needs them all.
             match self.api(r, &v.target, &file) {
                 Some(api) => apis.push((&v.target, api)),
@@ -548,7 +550,8 @@ impl Loader<'_, '_> {
             .read(file)
             .map_err(|e| (format!("cannot be read: {e}"), false))?;
         let id = self.sm.add(file, src);
-        let (module, diags) = velt_syntax::parse_file(id, self.sm.get(id).text());
+        let page = self.variant_page;
+        let (module, diags) = for_js::parse_variant(id, self.sm.get(id).text(), page);
         let failed = diags.iter().any(Diagnostic::is_error);
         self.diags.extend(diags);
         if failed {

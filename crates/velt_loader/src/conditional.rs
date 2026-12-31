@@ -50,6 +50,9 @@ pub(super) fn build_conditions(
 
 /// The conditions of the build `opts` loads for.
 pub(super) fn load_conditions(opts: &super::LoadOptions) -> Vec<String> {
+    if opts.for_js {
+        return vec![imports::BROWSER.to_string(), DEFAULT.to_string()];
+    }
     build_conditions(
         opts.target.as_deref(),
         opts.host_condition.as_deref(),

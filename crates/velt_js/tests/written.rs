@@ -4,6 +4,7 @@
 
 use velt_common::FileId;
 use velt_js::{written, How, Tsx, Written};
+use velt_syntax::ast::Lit;
 use velt_syntax::{parse_with, ParseOptions};
 
 fn write(source: &str, tsx: Tsx) -> Result<Written, Vec<String>> {
@@ -224,6 +225,37 @@ fn what_only_javascript_has() {
         "#!/usr/bin/env node\nlet a: 1;",
         "#!/usr/bin/env node\nlet a ;",
     );
+}
+
+#[test]
+fn import_meta_stands_as_it_is() {
+    strips(
+        "f(a ? import.meta : b, import.meta.url as string);",
+        "f(a ? import.meta : b, import.meta.url );",
+    );
+}
+
+#[test]
+fn a_defined_name_is_its_value() {
+    let defines = [
+        ("__DEV__", Lit::Bool(false)),
+        ("__NAME__", Lit::Str("a\"b".into())),
+    ];
+    let defines = defines.map(|(n, l)| (n.to_string(), l)).into();
+    let source = "f(__DEV__, { __NAME__ }, (__DEV__) => __DEV__, true, null, undefined);";
+    let options = ParseOptions {
+        defines: Some(&defines),
+        ..Default::default()
+    };
+    let module = parse_with(FileId(0), source, &options).module;
+    let how = How {
+        tsx: Tsx::Calls(""),
+        specifier: &|s| s.to_string(),
+    };
+    let out = written(&module, source, &how).expect("JavaScript").text;
+    let expected =
+        "f(false, { __NAME__: \"a\\\"b\" }, (__DEV__) => __DEV__, true, null, undefined);";
+    assert_eq!(out, expected);
 }
 
 const PAGE: &str = "import { Row } from \"./row\";
