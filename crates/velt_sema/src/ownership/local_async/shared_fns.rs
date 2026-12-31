@@ -99,20 +99,32 @@ pub(super) fn closures(cx: &mut Ctx) -> InShared {
     let below = types::subclass_map(cx);
     let mut found = FxHashSet::default();
     let mut seen = FxHashSet::default();
-    let mut work = shared;
-    while let Some(t) = work.pop() {
+    let mut work: Vec<(TyId, String)> = shared
+        .into_iter()
+        .map(|t| (t, format!("shared:{}", cx.display(t))))
+        .collect();
+    let mut whys = std::collections::BTreeMap::<String, usize>::new();
+    while let Some((t, from)) = work.pop() {
         if !seen.insert(t) {
             continue;
         }
         let parts = match cx.ty.kind(t).clone() {
-            TyKind::Param(_) | TyKind::Dyn(..) => return InShared::Any,
+            TyKind::Param(_) | TyKind::Dyn(..) => {
+                *whys
+                    .entry(format!("{} <- {}", cx.display(t), from))
+                    .or_default() += 1;
+                continue;
+            }
             TyKind::Shared(_) => continue,
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
                 for &c in &with_captures {
                     // One whose literal isn't found may be of any type.
                     let may = |lits: &Vec<TyId>| lits.iter().any(|l| types::may_be(cx, *l, t));
                     if code.closures.get(&c).is_none_or(may) && found.insert(c) {
-                        work.extend(captured(cx, c));
+                        {
+                            let n = format!("{} [{}]", cx.fn_info(c).name, cx.display(t));
+                            work.extend(captured(cx, c).into_iter().map(|k| (k, n.clone())));
+                        }
                     }
                 }
                 continue;
@@ -121,19 +133,36 @@ pub(super) fn closures(cx: &mut Ctx) -> InShared {
             TyKind::Adt(d, _) if crate::names_cause::holds_no_cause(cx, d) => continue,
             TyKind::Adt(d, args) => {
                 if !says_all(cx, d, views) {
-                    return InShared::Any;
+                    *whys
+                        .entry(format!("class {} <- {}", cx.display(t), from))
+                        .or_default() += 1;
+                    continue;
                 }
                 let subs = below.get(&d).map(Vec::as_slice).unwrap_or(&[]);
                 match is_std(cx, d) {
                     // What a class that extends it adds isn't followed.
-                    true if !subs.is_empty() => return InShared::Any,
+                    true if !subs.is_empty() => {
+                        *whys
+                            .entry(format!("sub {} <- {}", cx.display(t), from))
+                            .or_default() += 1;
+                        continue;
+                    }
                     true => args,
                     false => types::adt_parts_below(cx, d, &args, subs),
                 }
             }
             k => cx.parts_of(k),
         };
-        work.extend(parts);
+        work.extend(parts.into_iter().map(|p| (p, from.clone())));
+    }
+    eprintln!(
+        "WHY views {views} sees {} closures {} found {}",
+        cx.sees_through_objects(),
+        with_captures.len(),
+        found.len()
+    );
+    for (w, _) in &whys {
+        eprintln!("WHY {w}");
     }
     InShared::Only(found)
 }
