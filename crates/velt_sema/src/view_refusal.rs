@@ -352,8 +352,9 @@ impl Ctx<'_> {
         };
         let converted: FxHashSet<TyId> = sources.iter().copied().collect();
         pairs.retain(|&p| !self.std_refused(p, (&uses, &mut known)));
+        let functions = self.function_pairs(&casts);
         if pairs.is_empty() && !given {
-            return (vec![], true, vec![]);
+            return (functions, true, vec![]);
         }
         if sources.is_empty() {
             uses = self.view_uses();
@@ -465,6 +466,7 @@ impl Ctx<'_> {
             }
         }
         crate::timings::record("views: pairs judged", began.elapsed());
+        out.extend(functions);
         let extended = timings::pass("views: extended", || {
             self.extended_by(&out, &uses, &mut known)
         });

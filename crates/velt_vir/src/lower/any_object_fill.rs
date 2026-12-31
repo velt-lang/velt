@@ -19,6 +19,7 @@ use velt_sema::hir::{self, TyId};
 
 use super::any::{TAG_FUNCTION, TAG_OBJECT, TAG_STRING};
 use super::any_cast_lacks::Getter;
+use super::any_has::{HAS_YES, SLOT_HAS};
 use super::any_view::walk::ConvertedBy;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
@@ -156,11 +157,11 @@ impl FnLower<'_, '_> {
                     match getters.iter().find(|(n, _)| n == name) {
                         Some(&(_, g)) => self.fill_getter(&data, s, (name, g), &tmp),
                         None => {
-                            self.direct_glue(Glue::AnyGet, s, vec![data.clone(), ka, ta]);
+                            self.direct_glue(Glue::AnyGet, s, vec![data.clone(), ka.clone(), ta]);
                         }
                     }
                 }
-                None => self.any_get_name(&data, &desc, name, (ka, ta)),
+                None => self.any_get_name(&data, &desc, name, (ka.clone(), ta)),
             }
             if !optional {
                 let mut v = self.any_unbox_member(&tmp, fty);
@@ -195,10 +196,13 @@ impl FnLower<'_, '_> {
                 None => self.none_value(fty),
             };
             self.assign(val.clone(), Rvalue::Use(none));
-            self.assign(
-                flag.clone(),
-                Rvalue::Use(Operand::Const(Const::Bool(false), Ty::Bool)),
-            );
+            // A key that holds `undefined` is one of the object's all the same (#7512).
+            let keyed = self.cx.presence_slot(ty, i as u32).is_some() && !strings;
+            let is = match keyed {
+                true => self.converted_has((&data, &desc, src.map(|s| s.0)), &ka),
+                false => Operand::Const(Const::Bool(false), Ty::Bool),
+            };
+            self.assign(flag.clone(), Rvalue::Use(is));
             self.goto(join);
             self.switch_to(present);
             let v = match self.cx.cell_field(ty, i as u32) {
@@ -525,6 +529,25 @@ impl FnLower<'_, '_> {
         let entry = self.dispatch(vt, i128::from(slot));
         let v = self.call_ptr(entry, o, &[], Some(&modes), (r.ret, None, None));
         self.any_box_result(v, &r, out);
+    }
+
+    /// Has the object `data` of the table `desc` that is converted, or of the type `src` where that is
+    /// known, the key at `key`? What its glue can't tell counts as no.
+    fn converted_has(
+        &mut self,
+        (data, desc, src): (&Operand, &Operand, Option<TyId>),
+        key: &Operand,
+    ) -> Operand {
+        let args = vec![data.clone(), key.clone(), cint(0, Ty::Ptr)];
+        let st = match src {
+            Some(s) => self.direct_glue(Glue::AnyHas, s, args),
+            None => {
+                self.cx.note_any_has();
+                self.any_slot(desc.clone(), SLOT_HAS, args, vec![Ty::Ptr; 3])
+            }
+        };
+        let yes = cint(HAS_YES, Ty::U8);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, yes))
     }
 
     /// Call the glue `g` of the type `src` directly, not through an `any`'s descriptor; its

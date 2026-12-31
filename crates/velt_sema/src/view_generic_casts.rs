@@ -245,7 +245,7 @@ impl Ctx<'_> {
 
     /// The pairs of `sources` and the types dynamic values are given to without a cast
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
-    /// none at a type with functions in it, and none where the program deletes a key that the object always
+    /// none at a type with functions in it no field of which is written (#6877), and none where the program deletes a key that the object always
     /// has, or writes one it lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
     /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
     pub(crate) fn given_pairs(
@@ -295,12 +295,15 @@ impl Ctx<'_> {
             .collect();
         let mut out = vec![];
         for t in given {
-            if self.declared_by_std(t) || self.runs_own_code(t, &mut own) {
+            let written = self.holds_written(t, &writes, &mut told);
+            // One with code of its own only where the program writes a field of it: a view of such an
+            // object costs more than the copy, which nobody tells from it otherwise.
+            if self.declared_by_std(t) || !written && self.runs_own_code(t, &mut own) {
                 continue;
             }
             // May the keys written through an `any` be the object's?
             let held = (deletes || !dynamic.is_empty()) && held(self, t);
-            let looked = looked.contains(&t) || self.holds_written(t, &writes, &mut told);
+            let looked = looked.contains(&t) || written;
             let taken = |of: &Option<(TyId, bool, bool)>| {
                 let (s, tells, keeps) = (*of)?;
                 (s != t && (looked || tells) && (keeps || !held)).then_some((s, t))
