@@ -353,8 +353,8 @@ function main() { console.log(f(), g()); }
     refused(&edit(src, "n = 5;", "n = 7;"), "a declaration in the body");
 }
 
-/// So is a function declared in an edited body: one left as and where it was reloads warm, an edit
-/// in it, or one that moves it, refuses.
+/// So is a function declared in an edited body: an edit in it refuses, one before or after it, which leaves it
+/// where it was, reloads warm.
 #[test]
 fn an_edit_of_a_function_declared_in_a_body_refuses() {
     let src = "function f(): number {
@@ -367,10 +367,8 @@ function main() { console.log(f()); }
     let out = edit(src, "add(by) * 2", "add(by) * 2 + 3");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
     refused(&edit(src, "n + 1;", "n + 7;"), "a declaration in the body");
-    refused(
-        &edit(src, "by = 1;", "by = 100;"),
-        "a declaration in the body",
-    );
+    let out = edit(src, "by = 1;", "by = 100;");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// What the first check kept by an expression's place is not read for what is there now: a call
