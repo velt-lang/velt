@@ -132,7 +132,15 @@ fn check_renaming(
         let lifted = lifted
             .as_ref()
             .map(|l| (&l.local_fns, &l.all_fns, &l.unsafe_fns));
-        let closures = closures.as_ref().map(|c| (&c.diags, &c.kept, &c.groups));
+        // (The members' code is the edited function's: a reload gives it the new one.)
+        let of = |g: &nested_closures::ClosureGroup| {
+            let places = (g.name_spans.clone(), g.arrow_spans.clone());
+            (g.names.clone(), places, g.captures.clone())
+        };
+        let closures = (closures.as_ref()).map(|c| {
+            let groups: Vec<_> = c.groups.iter().map(of).collect();
+            (&c.diags, &c.kept, groups)
+        });
         let rest: [&dyn std::fmt::Debug; 16] = [
             &null_proto,
             &ctor_reads,
@@ -153,7 +161,8 @@ fn check_renaming(
         ];
         std::sync::Arc::new(kept_reload::Facts::of(modules, &rest))
     });
-    if kept_probe::probed(facts.as_deref(), modules) {
+    let groups = closures.as_ref().map_or(&[][..], |c| &c.groups);
+    if kept_probe::probed(facts.as_ref(), modules, groups) {
         return ((None, vec![]), Default::default());
     }
     let answers = facts

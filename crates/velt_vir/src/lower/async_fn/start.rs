@@ -32,6 +32,7 @@ impl FnLower<'_, '_> {
         callee: &hir::Callee,
         args: &[hir::Expr],
         ty: TyId,
+        used: bool,
     ) -> Operand {
         let lazy = std::mem::take(&mut self.lazy_call);
         if let (hir::Callee::Intrinsic(hir::Intrinsic::PromiseWiden), [p]) = (callee, args) {
@@ -40,7 +41,7 @@ impl FnLower<'_, '_> {
         if let (hir::Callee::Intrinsic(hir::Intrinsic::PromiseSame), [q, p]) = (callee, args) {
             return self.promise_same(q, p, ty, !lazy);
         }
-        let v = self.call_expr(callee, args, ty);
+        let v = self.call_expr(callee, args, ty, used);
         if lazy || self.dead() {
             return v;
         }

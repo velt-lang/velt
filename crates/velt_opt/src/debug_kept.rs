@@ -248,7 +248,7 @@ fn debug_passes<R: Send>(
 
 /// The debug pipeline over what is `new` in `program`, whose other functions are as the last run over it
 /// ([`optimize_debug_kept`]) left them. Refused, and the changed functions are left half done, when that would
-/// change what the run makes of another function: a changed function is (or was) a helper the others inline, or
+/// change what the run makes of another function: a changed function they call is (or was) a helper they inline, or
 /// its calls pass a parameter what the callee's code doesn't expect. Looks at what is new alone.
 pub fn optimize_debug_delta(
     program: &mut vir::Program,
@@ -258,18 +258,25 @@ pub fn optimize_debug_delta(
     running: &mut crate::DevParams,
 ) -> Result<(), String> {
     let changed = &new.functions[..];
+    let had = kept.symbols.len();
+    let mut helpers = vec![];
     for &i in changed {
         let was = kept.helpers.get(i).copied().unwrap_or(false);
-        if was || is_inlined(&program.funcs, &kept.helpers, i) {
+        if !was && !is_inlined(&program.funcs, &kept.helpers, i) {
+            continue;
+        }
+        // One that is new has no callers but the changed functions, which take it in below.
+        if i < had {
             return Err(format!(
                 "`{}` is inlined into its callers",
                 program.funcs[i].symbol
             ));
         }
+        helpers.push(i);
     }
     debug_assert!(
-        debug_inlined_at(&program.funcs, &kept.helpers, changed).is_empty(),
-        "ICE: a changed function is a helper after all"
+        debug_inlined_at(&program.funcs, &kept.helpers, changed) == helpers,
+        "ICE: other functions are helpers than thought"
     );
     // The facts are kept by symbol: each function that was there has its own still.
     let same = |program: &vir::Program, kept: &DebugKept| {
@@ -280,7 +287,10 @@ pub fn optimize_debug_delta(
     }
     debug_assert!(same(program, kept), "ICE: another symbol, and nobody told");
     kept.helpers.resize(program.funcs.len(), false);
-    let had = kept.symbols.len();
+    for i in helpers {
+        kept.helpers[i] = true;
+        kept.helper_bodies.insert(i, program.funcs[i].clone());
+    }
     (kept.symbols).extend(program.funcs.iter().skip(had).map(symbol_hash));
     let params = kept.env.params.clone();
     let expects = |program: &vir::Program, id: u32| {

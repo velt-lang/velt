@@ -92,16 +92,7 @@ fn hash_of(facts: &[Fact]) -> u64 {
 /// What mentions `d`'s type parameters is about `d`, and which closures it makes is its own.
 /// (Not its signature: a reload that changes one is refused before, `crate::kept_reload`.)
 fn facts(cx: &Ctx, d: DefId, u: &Uses, known: &mut Known) -> Vec<Fact> {
-    let Uses {
-        types,
-        calls,
-        guards,
-        closures,
-        closure_guards,
-        converts,
-        dyn_calls: _, // Made of `types`, by the classes of the program.
-        param_calls,
-    } = u;
+    // (All of `Uses` but `dyn_calls`, which are made of its types, by the classes of the program.)
     let mut n = Names::new(cx, known);
     let mut out = vec![];
     let mut say = |about: About, what: &dyn Fn(&mut Names, &mut DefaultHasher)| {
@@ -111,25 +102,25 @@ fn facts(cx: &Ctx, d: DefId, u: &Uses, known: &mut Known) -> Vec<Fact> {
     };
     let within = |ts: &[TyId]| (ts.iter().any(|t| cx.ty.mentions_param(*t))).then_some(d);
     let whose = |n: &mut Names, ts: &[TyId]| within(ts).map(|d| n.def(d));
-    for (t, _) in types {
+    for (t, _) in u.types() {
         say(About::Typed, &|n, s| {
             (0u8, whose(n, &[*t]), n.ty(*t)).hash(s)
         });
     }
-    for (from, to, _) in converts {
+    for (from, to, _) in &u.converts {
         say(About::Typed, &|n, s| {
             (1u8, whose(n, &[*from, *to]), n.ty(*from), n.ty(*to)).hash(s)
         });
     }
-    for ((callee, targs, _), guard) in calls.iter().zip(guards) {
+    for ((callee, targs, _), guard) in u.calls() {
         say(About::Called, &|n, s| {
             (0u8, whose(n, targs), n.def(*callee), n.tys(targs), guard).hash(s)
         });
     }
-    for (c, guard) in closures.iter().zip(closure_guards) {
+    for (c, guard) in u.closures.iter().zip(&u.closure_guards) {
         say(About::Made, &|n, s| (n.def(d), n.def(*c), guard).hash(s));
     }
-    for (call, _) in param_calls {
+    for (call, _) in &u.param_calls {
         let ParamCall {
             recv,
             iface,

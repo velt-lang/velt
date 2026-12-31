@@ -49,7 +49,7 @@ impl FnLower<'_, '_> {
         ) {
             return self.mutex_call(r, args);
         }
-        if !self.cx.hir.hooks_demanded().contains(hook_index::lk_mode) {
+        if !self.cx.demands(hook_index::lk_mode) {
             return self.rw_without_lock(r, args, dest);
         }
         let c = Construct::RwLock;

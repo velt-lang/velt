@@ -157,19 +157,24 @@ function main() { console.log(describe<Row>(), JSON.stringify(JSON.parse<Row>(`{
     let generated = |p: &std::path::Path| p.starts_with(crate::generate::GENERATED_DIR);
     let wrote = sess.sm.files().filter(|(_, f)| generated(&f.path)).count();
     assert!(wrote >= 2, "the library's code and JSON's: {wrote}");
-    let current = || {
+    // What isn't as it was read: files, and what the generators read, each by itself.
+    let others = || {
         let files = crate::dev::read_files_ahead(&sess);
-        files.iter().all(|f| f.is_current())
+        let files = files.iter().filter(|f| !f.is_current());
+        let mut others: Vec<String> = files.map(|f| f.path.display().to_string()).collect();
+        let one = |line: &&String| !driver::stamp::holds(std::slice::from_ref(line));
+        others.extend(sess.generator_inputs.iter().filter(one).cloned());
+        others
     };
-    assert!(current(), "nothing changed");
+    assert_eq!(others(), Vec::<String>::new(), "nothing changed");
     for (file, text) in [
         ("row.velt", row),
         ("_generators/gen.velt", LIBRARY[1].1),
         ("_generators/index.velt", LIBRARY[0].1),
     ] {
         write(dir.path(), &[(file, &format!("{text}\n// edited\n"))]);
-        assert!(!current(), "{file} was edited");
+        assert!(!others().is_empty(), "{file} was edited");
         write(dir.path(), &[(file, text)]);
-        assert!(current(), "{file} is as it was");
+        assert_eq!(others(), Vec::<String>::new(), "{file} is as it was");
     }
 }

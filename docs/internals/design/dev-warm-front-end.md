@@ -75,8 +75,10 @@ A save takes the cold front end when:
   where it is a function or a static atomic. The value of a constant that is an object or a call
   others don't read: they call the function that makes it (hot-reload.md "Module state"). Of any other
   constant they hold copies, and are checked again with it ("A. Change detection" below);
-- walking the live code again makes anything new live or demands a std module: the kept check
-  loads no std and checks no std body late;
+- the edit is the first to need a std module that can't be added to a check that has begun (one with a
+  class that extends another, as those of `JSON` and regular expressions have). Any other is loaded for
+  the reload, and what the edited code is the first to reach of std is checked ("The first use of a
+  part of std" below);
 - the edited bodies report any diagnostic (warnings included, which the cold build then shows),
   or the reload needs another round of the throws sets, the sharing retry, or generated code the
   kept check did not generate;
@@ -215,12 +217,18 @@ constructors, and the initializer of a module-level variable or a static field: 
 object or a call (`const CARD = { gap: 5 }`, `const App = component(() => { … })`) or has no function
 literal in it (`const GAP = 18`), of any other the function literals in it. A save
 changed nothing, changed some bodies and nothing else, or changed something else (a signature, a
-type, an import, a definition added or removed), which takes the cold front end. With an edited constant
+type, an import of another module, a definition added or removed), which takes the cold front end. With an edited constant
 whose value the code that uses it holds a copy of (a literal, a list, what is computed of these) go
 all bodies that name it or a constant computed of it, as if edited too (`edits/users.rs`): the check
 wrote the value into them or decided by it (`case GAP:`), and lowering stored it with them. They are
 found by name in the text, so one with a variable of its own of that name is checked for nothing and
-none is missed; named outside a body, the constant's edit takes the cold front end. Comparing source text is
+none is missed; named outside a body, the constant's edit takes the cold front end. An import that names more or fewer
+things of the same module (`import { Button, Switch } from "./ui"`) is an edit too (`edits/import_names.rs`): the
+module is loaded, so the reload binds the names in the file's scope again (velt_sema
+`kept_imports.rs`) and checks the bodies that name them, found by name in the text as well. The cold front end
+takes an import line more or fewer, another path, an import for the module's effects, one that was for types
+alone and is no longer (the modules' order may change), a namespace, a name that hides a global, and one named
+outside a body or in a list of exports. Comparing source text is
 conservative: a comment inside a body counts as a body edit, and one inside a type or a parameter list
 as another change. A comment or a blank line between two definitions changes no code: the file's functions
 get their new lines (below), and no body is checked again. A reload checks again the bodies changed since the kept check and those changed
@@ -231,7 +239,7 @@ text again, but the running version has the edit. `velt dev -v` reports what a s
 other definition where it was. A build that keeps its check therefore gives the program's own files
 room (`velt_common::Room`, made by velt_loader's `EditRoom`): 4,096 blanks at the end of each body,
 before the closing brace, or after an arrow's expression or an initializer (256 after a constant's that
-is a literal or the like), and 512 before each top-level definition and at the end of the file, for a comment there. The source map holds the text with the
+is a literal or the like, and after an import's names), and 512 before each top-level definition and at the end of the file, for a comment there. The source map holds the text with the
 blanks, which is what is parsed. A reload fits the new text into the kept build's room: each body's
 blanks shrink or grow by the edit's change in length, those before a definition by that of the comments above it, so what follows keeps its offset, and no kept
 position is ever changed. Lines and columns leave the blanks out (`SourceMap::line_col`, lowering's
@@ -243,15 +251,40 @@ where it is used). The expressions' numbers (`ast::NodeId`), which an added expr
 left out when definitions are compared. A body or a comment that outgrows its room takes the cold front end,
 which makes new room.
 
+Each line of code in a body has 32 blanks before it as well (`velt_syntax::bodies::starts`), so an edit moves
+nothing after it in the same body either: the next lines' blanks take up what it adds, line by line, and the
+body's own what is left. The check keeps places within a body too (a key that is a name, a nested function), and
+whoever keeps one more has nothing to do for it. `Room::refit` tells the lines an edit adds or takes away from
+those that stay by the text between them. Only a place in the edited line, or one so near after it that the blanks
+between don't reach, moves: such a save takes the cold front end, once.
+
 **B. Interface summaries** (`crates/velt_sema/src/interface/`). A hash per function of what other
 code observes, and one per kind of program-wide fact a body can change, computed from the checked
 HIR by structure and name (never by `TyId`, `DefId` or `Span`, which move when a body changes) and
 compared between versions. After a body edit, `velt dev -v` says whether everything but the
-edited functions and their closures kept its interface. A body edit that makes lazy std check
-more definitions (the first `new Map` in a program) changes the program's reached std, the
-declarations std's bodies assign, implementations and flags; such an edit takes the cold front
-end. Facts sema keeps out of the HIR (which functions return fresh values) are not in the
-summaries.
+edited functions and their closures kept its interface. What a fact says of single definitions is
+kept apart from what it says of the program, so a comparison tells three things: the fact says
+something of definitions only one version has (a type the edit made, a part of std it is the first to
+reach); it says something else of std's definitions or of types without a name, which no code of the
+program declares (a class of std's whose fields newly reached code assigns); or it says something else of
+what the program declares. The last alone sends the save to the cold front end. Facts sema keeps out
+of the HIR (which functions return fresh values) are not in the summaries.
+
+*The first use of a part of std.* An edited body may name, or need, what no code of the program did.
+- *Loading.* The kept check keeps the load's state, and a reload has a loader that goes on from it
+  (`velt_sema::Late`): a std module the edited code demands is loaded and added as in a first check, and
+  so is a global (`std/prelude/global/`) that it is the first to name (velt_loader
+  `globals/in_reload.rs`). What was loaded stays with the kept check; the next reload adds it again
+  without reading a file.
+- *Lowering.* A kept function was lowered by the answers it got: that std has no such function here,
+  that the program doesn't need a hook, that nobody assigns a type's objects. Lowering notes those
+  questions (velt_vir `lower/not_there.rs`), and a splice compares the answers. Where one is another
+  now, or a fact changed that no note covers (implementations, the tables of extra keys), the program is
+  lowered whole; `velt dev --timings` says why.
+- *Numbers.* Lowering makes types of its own, numbered after the program's. A type the edit brings is
+  numbered after those (`kept_numbers.rs`), so the kept ones keep theirs.
+- *Module state.* A module with a module-level `let`, or a constant that is made when the program
+  starts, changes the state every version shares: the save is checked cold, as one that adds a `let`.
 
 **C. A kept checking context** (`velt_sema`, used by the dev host only). The checked `Ctx` is
 consumed and changed by the finishing steps (`crates/velt_sema/src/program.rs`: layouts merged,
@@ -277,7 +310,7 @@ before them.
   `unsafe`, and its one caller says why the vectors are the checked ones. All the `unsafe` (the
   clone's lifetime erased, its drop first, `Send`, `adopt`) is in that one module.
   `borrows_only_what_it_owns` checks that every module the clone reads lies in a buffer the kept
-  check owns. The clone shares no generator and loads no std. A check in which generators
+  check owns. The clone shares no generator. A check in which generators
   ran is kept too, so the first edit after a start is warm; where their code needs a check of its
   own (`needs_rewrite`), the last check is the one kept. A script whose variables `script_locals`
   moved into `main` (another copy of the modules) keeps nothing.
@@ -314,6 +347,15 @@ before them.
   first write on, and a write of the shared part stops the compiler.
   A pass that only reads a function is lent
   it where it is (`DefTable::lend`), so a function nobody wrote since is known to be the kept one.
+
+- *C4b, passes over one body at a time* (`crates/velt_sema/src/kept_block.rs`). Soft moves, what may be moved, the
+  uses after a move, and the shares and cells that come of them each read one function with its closures. Where
+  the modes were asked of a few functions (C4), these passes look at those alone (`ForReload::only`, which
+  `unit_fns`, `unit_defs` and `walked` go by), and every other function is put as it was after them in the kept
+  check. Compared before: what functions throw, which is inferred in between, and the types and implementations. A
+  check where these passes keep a constant keeps no answers of them. What is kept of the bodies is written out (`DefTable::written_out`): 14 MB in
+  the largest app. What is written after them is written over it, so C5 has only the edited functions to look
+  for. A debug compiler, or `VELT_RELOAD_CHECK=1`, runs them over the whole program beside it and compares.
 
 - *C5, checks asked of what reaches an edit* (`crates/velt_sema/src/kept_checks.rs`). The clone of
   C4 goes on through the passes to the last check, and what three checks found is kept. In a reload,
@@ -494,7 +536,10 @@ diagnostics (`crates/veltc/src/dev/swap/compare.rs`). Where they differ `velt de
 on with the cold one. The reload goldens run in this mode and fail on such a line. One difference is
 no fault: what a check found the whole program to need only grows in a kept check (std's `Construct`s,
 such as a `%o`; the types frozen or read through views), so after an edit takes the last use away the
-code still allows for it, as in a program that has the use elsewhere.
+code still allows for it, as in a program that has the use elsewhere. The counted types are the same: the
+code may take a string for one that is shared, which it no longer is. The check behind a version that was
+handed over (`dev/swap/behind.rs`) therefore leaves out what the running version says of types and functions
+its sources don't have (`CountedSeed::unlike`); it names anything else.
 
 The random edits also run without the interface guard (`VELT_WARM_GUARD=off`), which is stricter than
 `velt dev`. One edit is known to need the guard: a body with an object literal that has methods makes

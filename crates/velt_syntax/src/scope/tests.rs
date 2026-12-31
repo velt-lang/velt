@@ -1,4 +1,4 @@
-use super::{free_in_expr, free_values};
+use super::{free_in_expr, free_values, taken_from_around};
 use crate::parse_ts_file;
 use velt_common::FileId;
 
@@ -123,4 +123,65 @@ const v = new Set<typeof k>();";
     assert_eq!(places, [(at("k]"), at("k:")), (at("k>"), at("k ="))]);
     // The editor's extra lookups do not add free names to a build.
     assert!(free("const x = { [__DEV__]: 1 }; new Set<typeof __DEV__>();").is_empty());
+}
+
+/// The variables that nested declarations use from around them, each with those declarations.
+#[test]
+fn variables_taken_by_nested_declarations() {
+    let taken = |body: &str| -> Vec<String> {
+        let src = format!("const a = 0;\nfunction outer(a: number) {{ {body} }}\n");
+        let (module, diags) = parse_ts_file(FileId(0), &src);
+        assert!(diags.is_empty(), "{diags:?}");
+        let list = taken_from_around(&module);
+        (list.iter())
+            .map(|t| {
+                let by: Vec<&str> = t.by.iter().map(|id| &id.name[..]).collect();
+                format!("{} {}", t.name, by.join("."))
+            })
+            .collect()
+    };
+    for (body, uses) in [
+        ("function f() { return a; }", &["a f"][..]),
+        (
+            "class C { x = a; constructor() { a; } m() { return { a }; } }",
+            &["a C", "a C", "a C"],
+        ),
+        (
+            "function f() { class C { m(n = a) { return n; } } }",
+            &["a f.C"],
+        ),
+        (
+            "function f() { const b = 1; class C { m() { return b; } } }",
+            &["b C"],
+        ),
+        (
+            "const b = 1; if (a) { function f<T>(x: T) { return () => b; } }",
+            &["b f"],
+        ),
+        (
+            "for (const b of [1]) { function f() { return b; } }",
+            &["b f"],
+        ),
+        ("try {} catch (b) { function f() { return b; } }", &["b f"]),
+        ("const C = a; function f() { return new C(); }", &["C f"]),
+        ("class C { m() { return { [a]: 1 }; } }", &["a C"]),
+        (
+            "class C { [a] = 1; static [a] = 2; [a]() {} [Symbol.iterator]() {} }",
+            &["a C", "a C", "a C"],
+        ),
+        ("enum E { b = a }", &["a E"]),
+        ("enum E { a = 1, b = a + 1 }", &[]),
+        // Not a nested declaration's, a nearer one, a declaration, a neighbour's, the module's.
+        ("const f = () => a; return { m() { return a; } };", &[]),
+        ("function f(a: number) { return a; }", &[]),
+        ("function f() { const a = 1; return a; }", &[]),
+        (
+            "function b() {} class D {} function f() { b(); return new D(); }",
+            &[],
+        ),
+        ("{ const b = 1; } { function f() { return b; } }", &[]),
+        ("function f(x: typeof a) { return outer; }", &[]),
+    ] {
+        assert_eq!(taken(body), uses, "{body}");
+    }
 }

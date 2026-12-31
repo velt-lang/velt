@@ -780,7 +780,7 @@ fn std_string_tag(s: &FnCx<'_, '_>, d: DefId, name: &str) -> Option<&'static str
 /// keys an object has that its type lacks (std/lang/hooks/extra_keys.velt, #5360). A
 /// dispatch over the classes a dynamic value may hold leaves them out, so it is the same whether
 /// their modules were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 9] = [
+const NEVER_DYNAMIC: [&str; 10] = [
     // A view converts to `any` as its original array. The marker of a class object's rest
     // parameter is never made. Use the definitions, since a program can use either short name.
     velt_common::std_hook!(array_view),
@@ -792,4 +792,5 @@ const NEVER_DYNAMIC: [&str; 9] = [
     velt_common::std_hooks::FN_PROP_DEFINE,
     velt_common::std_hook!(extra_keys),
     velt_common::std_hooks::ANY_WALK,
+    velt_common::std_hooks::ISOLATE_MAKING,
 ];
