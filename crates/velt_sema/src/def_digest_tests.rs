@@ -392,3 +392,47 @@ fn a_class_without_code_has_no_place() {
     assert!(own_in(SRC.trim_start(), "Point").place.is_none());
     assert!(own_in(SRC.trim_start(), "count").place.is_some());
 }
+
+/// The type a spread takes its keys from counts by its name: not by its number, which another program
+/// gives to another.
+#[test]
+fn a_spreads_sources_are_types() {
+    const SRC: &str = "interface C { s: string; }
+interface D { s: string; }
+function copy(a: C): C { return { ...a, s: \"b\" }; }
+function other(d: D): string { return d.s; }
+console.log(copy({ s: \"a\" }).s, other({ s: \"c\" }));
+";
+    // `copy` where its literal takes its keys from `from`: the digest, and that type's number.
+    let of = |more: &str, from: &str| {
+        let mut p = programs::ok_src(&format!("{more}{SRC}"));
+        let by_name = |n: &str| {
+            let at = (p.defs.iter()).position(|d| name(d).rsplit("::").next() == Some(n));
+            DefId(at.unwrap_or_else(|| panic!("no `{n}`")) as u32)
+        };
+        let (d, from) = (by_name("copy"), by_name(from));
+        let Some(Def::Fn(f)) = p.defs.get_mut(d.0 as usize) else {
+            panic!("`copy` is a function")
+        };
+        let mut plans = 0;
+        crate::visit::exprs_mut(&mut f.body.block, &mut |e| {
+            if let hir::ExprKind::AdtLit { spread, .. } = &mut e.kind {
+                let plan = vec![crate::key_order::PLAN_SOURCE, from.0, 0, 0, 0];
+                spread.get_or_insert_default().kept = hir::spread_lit::Plan(plan);
+                plans += 1;
+            }
+        });
+        assert_eq!(plans, 1);
+        let mut digest = None;
+        on_sema_stack(|| digest = digests(&p).own(d).map(|o| o.digest));
+        (digest.expect("a digest"), from)
+    };
+    let more = "class More { a = 1; }\nfunction more() {}\n";
+    let (was, now) = (of("", "C"), of(more, "C"));
+    assert_ne!(
+        was.1, now.1,
+        "the program with more gives it another number"
+    );
+    assert_eq!(was.0, now.0);
+    assert_ne!(was.0, of("", "D").0);
+}
