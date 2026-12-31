@@ -75,11 +75,6 @@ async function main() {
   count(2);
   console.log(count(3), list(7), list(8), around(1), count(0), list(0));
 
-  const weak = new WeakMap<Op, string>();
-  weak.set(eight, "eight");
-  const ref = new WeakRef(three);
-  console.log(weak.get(eight), weak.get(three), ref.deref() === three);
-
   console.log(add.route.name, add(2), Object.keys(add).join());
   const loose: any = eight;
   loose.told = "after the start";

@@ -8,7 +8,9 @@
 //! and leave such an environment alone, so a constant's function costs nothing at any other function.
 //!
 //! An environment lasts if everything it captured does: values without a count or with an atomic one,
-//! and functions whose environments last. What a closure captured is known to its own code alone, so
+//! functions whose environments last, and objects that lie where they are held (no code assigns a field
+//! of such a type) of these. A constant may hold such an object too: a function with fields
+//! (`Object.assign(call, { route })`), a table of functions (`{ add, all }`). What a closure captured is known to its own code alone, so
 //! its drop entry is asked: called with the count [`ASK`], it makes what it captured last, then itself,
 //! and answers with the count [`LASTS`]. Any other drop entry (one the runtime made, one with
 //! properties, a closure with a captured variable that changes) counts down or does nothing, and so
@@ -26,7 +28,7 @@ use super::fixed::unshared;
 use super::Access;
 use crate::lower::operand::proj;
 use crate::lower::whole::Whole;
-use crate::lower::{cfunc, cint, record, unit, Cx, FnLower, Work};
+use crate::lower::{cfunc, cint, ice, record, unit, Cx, FnLower, Work};
 use crate::vir::{self, BinOp, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The count of an environment asked to last. No object has as many references.
@@ -52,7 +54,8 @@ impl Cx<'_> {
                     let made = record::table(|_| slots_made(hir, &assigned));
                     (made.into_iter())
                         .filter(|(_, t)| {
-                            matches!(self.raw_kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_))
+                            let mut fns = vec![];
+                            self.lasting_parts(*t, &mut vec![], &mut fns) && !fns.is_empty()
                         })
                         .map(|(slot, _)| slot)
                         .collect()
@@ -61,6 +64,33 @@ impl Cx<'_> {
             self.may_last = Some(found);
         }
         self.may_last.get_or_insert_default()
+    }
+
+    /// Can a value of type `t` last? Then `fns` has the ways to the functions in it: the fields from
+    /// `at` on, each with the type of the value it is a field of.
+    fn lasting_parts(
+        &mut self,
+        t: TyId,
+        at: &mut Vec<(TyId, u32)>,
+        fns: &mut Vec<Vec<(TyId, u32)>>,
+    ) -> bool {
+        if self.counts_atomically(t, 0) {
+            return true;
+        }
+        if matches!(self.raw_kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
+            fns.push(at.clone());
+            return true;
+        }
+        // As deep as programs write tables of functions.
+        let Some(parts) = self.value_parts(t).filter(|_| at.len() < 4) else {
+            return false;
+        };
+        (0..).zip(parts).all(|(i, part)| {
+            at.push((t, i));
+            let lasts = self.lasting_parts(part, at, fns);
+            at.pop();
+            lasts
+        })
     }
 }
 
@@ -86,8 +116,24 @@ fn slots_made(hir: Whole<'_>, assigned: &FxHashSet<DefId>) -> Vec<(u32, TyId)> {
 }
 
 impl FnLower<'_, '_> {
-    fn holds_fn(&mut self, t: TyId) -> bool {
-        matches!(self.cx.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_))
+    /// The functions in the value of type `t` at `place`, which can last.
+    fn functions_in(&mut self, place: &Place, t: TyId) -> Vec<Place> {
+        let mut fns = vec![];
+        self.cx.lasting_parts(t, &mut vec![], &mut fns);
+        (fns.into_iter())
+            .map(|way| {
+                (way.into_iter()).fold(place.clone(), |at, (t, i)| {
+                    self.unguarded_field_place(&at, t, i)
+                })
+            })
+            .collect()
+    }
+
+    /// The type slot `slot` has in the block.
+    fn slot_type(&mut self, slot: u32) -> TyId {
+        let state = self.cx.module_state_ty();
+        let state = state.unwrap_or_else(|| ice("module state slot without module state"));
+        self.cx.member_ty(state, slot)
     }
 
     /// The block, to read slot `slot`: with the lock only if the function in it doesn't last.
@@ -97,9 +143,15 @@ impl FnLower<'_, '_> {
         let fixed = self.cx.func(Work::ModuleAccess(Access::Fixed));
         self.call(vir::Callee::Func(fixed), args(), Some(block.clone()), false);
         let at = self.slot_in(Operand::Copy(block.clone()), slot);
-        let lasts = self.lasts(&at);
+        let t = self.slot_type(slot);
         let (lock, done) = (self.new_block(), self.new_block());
-        self.branch(lasts, done, lock);
+        for f in self.functions_in(&at, t) {
+            let lasts = self.lasts(&f);
+            let next = self.new_block();
+            self.branch(lasts, next, lock);
+            self.switch_to(next);
+        }
+        self.goto(done);
         self.switch_to(lock);
         let state = self.cx.func(Work::ModuleAccess(Access::State));
         self.call(vir::Callee::Func(state), args(), Some(block.clone()), false);
@@ -148,7 +200,10 @@ impl FnLower<'_, '_> {
         let done = self.new_block();
         self.when(Operand::Copy(Place::local(lasting)), done);
         let at = self.slot_in(Operand::Copy(Place::local(state)), slot);
-        self.ask_to_last(&at);
+        let t = self.slot_type(slot);
+        for f in self.functions_in(&at, t) {
+            self.ask_to_last(&f);
+        }
         self.goto(done);
         self.switch_to(done);
     }
@@ -209,12 +264,12 @@ impl FnLower<'_, '_> {
         if !self.cell_captures(def).is_empty() || !self.weak_env_captures(def).is_empty() {
             return;
         }
-        let mut fns = vec![];
-        for (field, mode, ty) in caps {
-            match self.holds_fn(ty) {
-                true if mode == PassMode::Owned => fns.push(field),
-                _ if self.cx.counts_atomically(ty, 0) => {}
-                _ => return,
+        for &(_, mode, ty) in &caps {
+            let mut fns = vec![];
+            if !self.cx.lasting_parts(ty, &mut vec![], &mut fns)
+                || !fns.is_empty() && mode != PassMode::Owned
+            {
+                return;
             }
         }
         let env = Operand::Copy(Place::local(env));
@@ -234,9 +289,11 @@ impl FnLower<'_, '_> {
         let ea = self.cx.env_agg(def, targs);
         let ep = self.operand_place(env.clone(), Ty::Ptr);
         let base = proj(&ep, Proj::Deref(Ty::Agg(ea)));
-        for field in fns {
-            let last = self.ask_to_last(&proj(&base, Proj::Field(field)));
-            self.when(last, end);
+        for (field, _, ty) in caps {
+            for f in self.functions_in(&proj(&base, Proj::Field(field)), ty) {
+                let last = self.ask_to_last(&f);
+                self.when(last, end);
+            }
         }
         let (word, _) = self.cx.size_align(Ty::Ptr);
         for i in 0..3 {

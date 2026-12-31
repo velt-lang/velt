@@ -36,6 +36,7 @@ use velt_sema::hir::{self, ExprKind as E, TyKind};
 
 use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::Access;
+use crate::lower::boxing::ShareKind;
 use crate::lower::whole::Whole;
 use crate::lower::{cint, record, Cx, FnLower, Work};
 use crate::vir::{self, Local, Operand, Place, Rvalue, Terminator, Ty};
@@ -156,16 +157,19 @@ impl<'h> FnLower<'_, 'h> {
 
 impl Cx<'_> {
     /// Has a value of type `t` no count, or only atomic ones?
-    pub(super) fn counts_atomically(&self, t: hir::TyId, depth: u32) -> bool {
-        match self.raw_kind(t) {
+    pub(super) fn counts_atomically(&mut self, t: hir::TyId, depth: u32) -> bool {
+        if let Some(parts) = self.value_parts(t) {
+            return depth < 4 && (parts.into_iter()).all(|p| self.counts_atomically(p, depth + 1));
+        }
+        match *self.raw_kind(t) {
             TyKind::Int(_)
             | TyKind::Float(_)
             | TyKind::Bool
             | TyKind::Str
             | TyKind::Literal(_)
             | TyKind::Shared(_) => true,
-            TyKind::Option(x, _) => self.counts_atomically(*x, depth),
-            TyKind::Adt(d, args) if args.is_empty() && depth < 4 => match self.hir.def(*d) {
+            TyKind::Option(x, _) => self.counts_atomically(x, depth),
+            TyKind::Adt(d, ref args) if args.is_empty() && depth < 4 => match self.hir.def(d) {
                 hir::Def::Enum(e) => (e.variants.iter())
                     .flat_map(|v| &v.payload)
                     .all(|p| self.counts_atomically(*p, depth + 1)),
@@ -173,6 +177,28 @@ impl Cx<'_> {
             },
             _ => false,
         }
+    }
+
+    /// The types of the fields of `t`, an object type whose values lie where they are held (`{ name:
+    /// string }`): no field of one is ever assigned, or its values would be counted objects.
+    pub(super) fn value_parts(&mut self, t: hir::TyId) -> Option<Vec<hir::TyId>> {
+        let TyKind::Adt(d, _) = *self.raw_kind(t) else {
+            return None;
+        };
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return None;
+        };
+        // A struct may be changed where it lies.
+        if a.is_copy || a.kind != hir::AdtKind::Anon && a.kind != hir::AdtKind::Struct {
+            return None;
+        }
+        if !matches!(self.share_kind(t), ShareKind::Value | ShareKind::Plain) {
+            return None;
+        }
+        let parts = self.fields_of(t).to_vec();
+        let plain = (0..parts.len() as u32)
+            .all(|i| self.cell_field(t, i).is_none() && self.weak_field(t, i).is_none());
+        plain.then_some(parts)
     }
 
     /// Is closure `d`, which captures nothing, made once by an initializer of the module state (module
