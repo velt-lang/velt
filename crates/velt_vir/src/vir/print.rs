@@ -100,7 +100,7 @@ impl fmt::Display for Program {
                 } else {
                     String::new()
                 };
-                match &l.name {
+                match l.name() {
                     Some(n) => writeln!(f, "  {kind} _{li}: {}{attrs} // {n}", l.ty)?,
                     None => writeln!(f, "  {kind} _{li}: {}{attrs}", l.ty)?,
                 }

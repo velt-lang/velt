@@ -337,6 +337,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   cannot be pinned is a miss.
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
   CPU where the toolchain has none, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
+  Of several builds at once one makes an object, and the others go on without it (`prebuilt_fill.rs`).
   `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm --all` also fills the objects
   of `--release --cpu native` and those WebAssembly builds link (below), for wasm32-wasip1 and
   wasm32-unknown-unknown; a build that misses one compiles the module's code into the program.
@@ -360,8 +361,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   A start that finds no library links it in the background and compiles the modules in, so no
   start waits for a linker; the next start opens it, or for the second kind the next reload. The objects are
   looked for beside the parse of the program (`prebuilt_ahead.rs`). Their std
-  files are watched. Anything that fails compiles the modules in (`-v` says why). In neither yet: the modules
-  of TLS and of regular expressions (`prebuilt_jit.rs` `IN_NONE`).
+  files are watched. Anything that fails compiles the modules in (`-v` says why).
 - **Carried by the toolchain.** A cached object's key names the machine (the compiler
   executable's size and time, the absolute std root, each file's size and time), so it cannot be
   handed to another one, and a build before the warm-up, without clang, in CI or with the cache

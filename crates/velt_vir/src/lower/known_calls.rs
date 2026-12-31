@@ -5,7 +5,7 @@
 //! (`xs.map((x) => …)`, callee_stores.rs). A `let`, a field, an element or a value chosen at run
 //! time may hold any function.
 
-use std::cell::RefCell;
+use std::cell::{Cell, Ref, RefCell};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{FileId, Span};
@@ -39,6 +39,8 @@ impl Say for Held {
 /// a reload of `velt dev` asks about few.
 pub(super) struct KnownCalls {
     found: RefCell<Found>,
+    /// Was every function looked through but for the calm ones ([`KnownCalls::look_everywhere`])?
+    everywhere: Cell<bool>,
     /// The module constants that hold one closure.
     constants: FxHashMap<DefId, DefId>,
     /// The address of the program they were found in, which alone they are asked of.
@@ -80,8 +82,7 @@ impl KnownCalls {
         let known = found.by_expr.get(&key(e)).copied();
         known.or_else(|| match &e.kind {
             K::Local(l, _) => found.vars.get(&(at_address(of?), *l)).copied(),
-            K::Global(d) => self.constants.get(d).copied().map(Held::Closure),
-            _ => None,
+            _ => constant(&self.constants, e),
         })
     }
 
@@ -141,6 +142,16 @@ impl KnownCalls {
             !left.is_empty()
         });
         self.walk(hir, fns, &mut found);
+        self.everywhere.set(true);
+    }
+
+    /// All that is known, for whoever reads it on several threads; `None` where not every function was
+    /// looked through yet.
+    pub(super) fn all(&self) -> Option<All<'_>> {
+        self.everywhere.get().then(|| All {
+            found: self.found.borrow(),
+            constants: &self.constants,
+        })
     }
 
     fn walk(&self, hir: Whole<'_>, fns: Vec<DefId>, found: &mut Found) {
@@ -187,9 +198,51 @@ impl KnownCalls {
         }
         KnownCalls {
             found: RefCell::new(found),
+            everywhere: Cell::new(false),
             constants,
             program: address(hir),
         }
+    }
+}
+
+/// What [`KnownCalls::all`] gives.
+pub(super) struct All<'k> {
+    found: Ref<'k, Found>,
+    constants: &'k FxHashMap<DefId, DefId>,
+}
+
+impl All<'_> {
+    pub(super) fn calls(&self) -> Calls<'_> {
+        Calls {
+            found: &self.found,
+            constants: self.constants,
+        }
+    }
+}
+
+/// [`KnownCalls`] of which every function was looked through.
+#[derive(Clone, Copy)]
+pub(super) struct Calls<'k> {
+    found: &'k Found,
+    constants: &'k FxHashMap<DefId, DefId>,
+}
+
+impl Calls<'_> {
+    /// As [`KnownCalls::closure`].
+    pub(super) fn closure(self, e: &hir::Expr) -> Option<DefId> {
+        let known = self.found.by_expr.get(&key(e)).copied();
+        match known.or_else(|| constant(self.constants, e))? {
+            Held::Closure(d) => Some(d),
+            Held::Param(_) => None,
+        }
+    }
+}
+
+/// The closure that the module constant `e` holds.
+fn constant(constants: &FxHashMap<DefId, DefId>, e: &hir::Expr) -> Option<Held> {
+    match &e.kind {
+        K::Global(d) => constants.get(d).copied().map(Held::Closure),
+        _ => None,
     }
 }
 
