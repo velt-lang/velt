@@ -30,7 +30,7 @@ impl Ctx<'_> {
         let (lit, negative) = match l {
             V::Str(s) => (Lit::Str(s.clone()), false),
             V::Bool(b) => (Lit::Bool(*b), false),
-            V::Int(_, n) => (Lit::Int(n.unsigned_abs()), *n < 0),
+            V::Int(_, n) => (Lit::Int(velt_common::U128::new(n.unsigned_abs())), *n < 0),
             V::Float(_, bits) => {
                 let f = f64::from_bits(*bits);
                 (Lit::Float(f.abs()), f.is_sign_negative())

@@ -376,9 +376,9 @@ impl FnCx<'_, '_> {
         Self::push(
             out,
             S::If {
-                cond: c,
+                cond: Box::new(c),
                 then: t,
-                els: e,
+                els: e.map(Box::new),
             },
             span,
         );
@@ -535,7 +535,14 @@ impl FnCx<'_, '_> {
         let pat = self.pattern(pattern, init.ty, ctx);
         let mut again = self.std_number_bindings(&pat, &init, false);
         self.flat_bindings(&pat, None, &mut again);
-        Self::push(out, S::LetPat { pat, init }, span);
+        Self::push(
+            out,
+            S::LetPat {
+                pat: Box::new(pat),
+                init: Box::new(init),
+            },
+            span,
+        );
         out.extend(again);
         if let Some((_, nested)) = split {
             self.nested_decls(v.kind, nested, out);

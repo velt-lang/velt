@@ -2,7 +2,7 @@
 // value for that: what a function or a promise may throw says nothing of what it holds. Each
 // request here makes a `Renderer`, gives it the captured `names` and changes its `Runtime`, which
 // is the request's own. Prints what Node prints.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 type Names = { names: string[] };
 

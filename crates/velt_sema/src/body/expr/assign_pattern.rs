@@ -635,12 +635,14 @@ impl FnCx<'_, '_> {
             let at = step.place.span;
             let mut read = expr_of(ast::ExprKind::Ident(ident(&step.name, at)), at);
             // A default where the value is never `undefined` (a tuple's element, a field that is
-            // not optional) never applies, as in a declaration.
+            // not optional) never applies, as in a declaration. A group of a match or an `s[i]` is a
+            // `string` that may be missing.
             let default = step.default.as_ref().filter(|_| {
                 let l = self.lookup_local(&step.name, at);
                 l.is_some_and(|l| {
                     let t = self.f.locals[l.0 as usize].ty;
-                    self.cx.dynamic(t).is_some()
+                    self.f.may_be_undefined(l)
+                        || self.cx.dynamic(t).is_some()
                         || self.cx.ty.nothing_of(t).is_some_and(|n| n.has_undefined())
                 })
             });

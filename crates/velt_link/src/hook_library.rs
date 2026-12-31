@@ -239,8 +239,9 @@ fn dll_args(
     args
 }
 
-/// The `velt_hook_*` entry points `objects` define, and the accessors of thread-local values
-/// (`velt_tls_get_*`, `velt_tls_set_*`), which a Windows DLL exports by name. A file
+/// The `velt_hook_*` entry points `objects` define, the accessors of thread-local values
+/// (`velt_tls_get_*`, `velt_tls_set_*`), and what a library of lasting modules has besides (functions of std,
+/// `velt_obj_*`, and words of state), which a Windows DLL exports by name. A file
 /// that isn't an object is left to the linker, which says what is wrong with it.
 fn hook_entries(objects: &[PathBuf]) -> Result<Vec<String>, String> {
     use object::{Object, ObjectSymbol};
@@ -252,7 +253,14 @@ fn hook_entries(objects: &[PathBuf]) -> Result<Vec<String>, String> {
         };
         for symbol in file.symbols() {
             let Ok(name) = symbol.name() else { continue };
-            let exported = ["velt_hook_", "velt_tls_get_", "velt_tls_set_"];
+            let exported = [
+                "velt_hook_",
+                "velt_tls_get_",
+                "velt_tls_set_",
+                "velt_obj_",
+                "velt_word_",
+                "velt_process_",
+            ];
             if exported.iter().any(|p| name.starts_with(p))
                 && symbol.is_definition()
                 && symbol.is_global()

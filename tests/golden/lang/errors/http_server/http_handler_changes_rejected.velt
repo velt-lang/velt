@@ -2,7 +2,7 @@
 // array or an object in another: whoever takes the error out and changes that changes the request's
 // copy, where Node changes the shared object, so each is an error. The promise's type says nothing of
 // it. The objects around the promise are the request's own: `job.tries` may change.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Box {
   n: number = 0;
