@@ -1,4 +1,4 @@
-// web (internal): `cors()`, the Fetch standard's CORS protocol as a plain middleware.
+// http-router (internal): `cors()`, the Fetch standard's CORS protocol as a plain middleware.
 
 import { Handler, Middleware } from "../types";
 
