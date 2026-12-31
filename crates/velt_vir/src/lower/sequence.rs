@@ -715,7 +715,7 @@ impl FnLower<'_, '_> {
         if !p.proj.is_empty() {
             return true;
         }
-        let named = self.locals[p.local.0 as usize].name.is_some();
+        let named = self.locals[p.local.0 as usize].name().is_some();
         if !named || !later.locals {
             return false;
         }

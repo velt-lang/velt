@@ -61,17 +61,14 @@ fn split_once(aggs: &[AggLayout], func: &mut Function) -> bool {
     sorted.sort_by_key(|(l, _)| l.0);
     for (&a, cand) in sorted {
         let layout = &aggs[cand.agg.0 as usize];
-        let base = func.locals[a.0 as usize].name.clone();
+        let base = func.locals[a.0 as usize].name().map(str::to_string);
         let mut locals = Vec::with_capacity(layout.fields.len());
         for (f, &(ty, _)) in layout.fields.iter().enumerate() {
             let l = Local(func.locals.len() as u32);
             let name = base.as_ref().map(|n| format!("{n}.{f}"));
             // A field of the variable is not the variable: no debug description (only release
             // builds split locals, and they describe none).
-            func.locals.push(LocalDecl {
-                debug: None,
-                ..LocalDecl::new(ty, name)
-            });
+            func.locals.push(LocalDecl::new(ty, name));
             if cand.partial {
                 entry_inits.push(Stmt::Assign(Place::local(l), Rvalue::Use(zero(ty))));
             }
