@@ -355,7 +355,7 @@ the time of the code alone, not of the front end.
   anything of the running version is touched the two are compared by content
   (`velt_codegen_cl/src/dev/alike.rs`): the code of every function that is reached, with the tables it uses,
   its lines, the counted types, the closures' numbers and the
-  hook library. It ends in one of five ways:
+  hook library. It ends in one of six ways:
   - the *same*: the next save goes on from it;
   - *other sources* were read: a file was saved meanwhile, and the host tells the supervisor, in case its
     watcher was not there yet, which builds them once until the next save. A program that isn't the same
@@ -365,6 +365,13 @@ the time of the code alone, not of the front end.
   - *not asked*: the program has changed its directory or the variables the compiler reads, which are the
     ones of its own process. It is asked before the build and after it, as the program runs meanwhile;
     `-v` says so, and the next save is built;
+  - *more than its sources give*: it counts more types (one that only code taken out by now had stays counted
+    while the program runs), or a function of std's or of the compiler's is called the same and has more code (a
+    case for a class of a std module that is loaded and not used any more). Its values and its code agree, so
+    it runs on. A line says so, with what differs, to be reported; the next save is built from nothing and
+    compared with what runs. Nothing it lacks, nothing laid out, called or counted otherwise, and no other
+    function of the program's own passes for more (velt_vir `CountedSeed::beyond`, velt_codegen_cl
+    `Whole::has_only_more_than`). With `VELT_DEV_VERIFY=1` it is a fault like the next.
   - *another program of the same sources*: a fault of the compiler's. That version doesn't run on: the
     supervisor drops it, says so, always, and stops the program before it builds, as that may fail; from
     then on this `velt dev` hands nothing over. Where the supervisor doesn't answer that it heard, the
@@ -377,6 +384,53 @@ the time of the code alone, not of the front end.
   program's constants come from, and what its generators read, are as they were: if not, it builds.
 - **Not handed over**: a program that changed its directory or the variables the compiler
   reads, `velt dev --control`, and with `VELT_DEV_HANDS=off`.
+
+**A version kept on disk** (`crates/veltc/src/dev/kept_start.rs`). The version that runs is written for the next
+start of `velt dev`, which runs it when nothing changed: the front end's work, most of a start, is not done again.
+The bytes are those of a version that is handed over, with each function's body as `Function::pack` keeps it, so
+none is read before its code is made; and from there on all is as above, the check behind the program too.
+
+- **When it is written**: behind the program, as soon as a version that this process built runs; after a save once
+  nobody has saved for 30 s; and once a version that was handed over is checked. On a thread of its own, which on
+  Linux stands back for others.
+- **How**: into a file beside its place, which is then renamed. A process that is killed leaves the old file, the
+  new one or none. The version has a checksum, and so has what stands before it. A file that isn't whole is
+  removed.
+- **Where**: in the build cache (`dev-start`), one file for a program, named by its input. All of them take a
+  quarter of the cache's limit at most; the oldest go first.
+- **When it is run**: its key is this start's (the compiler, std's place and import map, the packages as they are resolved, the options, the directory,
+  the `VELT_*` variables but `VELT_DEV_*`, and those a C compiler reads); what the build looked at is as it was
+  (where imports were looked for, manifests, lockfiles, the workspace, std's files by size and time, what generators
+  and C headers were read: a build's stamp); and every source file holds what was read of it.
+- **An edited program is built**, as ever: the version before the edit is never shown.
+- **Its warnings** are written with it and said again.
+- **Not kept**: a version with std's hooks compiled in while their library is being linked (the next start has it);
+  one whose manifest, lockfile or workspace had changed less than 2 s before its start, as after an install (the
+  packages may be those from before; the next start's is kept);
+  what is not handed over either (above). `VELT_DEV_KEEP=off` keeps none and runs none; `-v` says what was kept, and
+  why a version that is there isn't run.
+
+**Code made behind the program** (`crates/velt_codegen_cl/src/dev/late.rs`, `entry_stubs.rs`). A start of a
+large program calls about a tenth of its functions. A process that runs a version it didn't build itself (handed
+over, or kept on disk) makes the code of those before the program starts, and the others' while it runs.
+
+- **Which ones**: those the last start called. A slot of the version a process starts with points at a stub first,
+  which notes the call and puts the function's code there, so only the first call goes through it. The list is
+  written beside the version kept on disk, 2 s and 6 s after a start. It only gives an order: it needn't be of the
+  same program, and without one all code is made first. The functions no slot stands for (above, "pinned") and
+  those that reach the module state always go first. So do std's handlers of signals and faults and the exit's flush of
+  standard output, with what they call: they may run anywhere, and must never wait.
+- **A call of a function without code** waits: its slot points at a stub that keeps the arguments, asks for the
+  function and blocks its thread until it is there. It goes before the others, with up to 256 it names, called or
+  as closures. What is new to a program (a click on a page nobody opened) calls hundreds of such functions one
+  after the other, so for 50 ms after one nothing else is begun. `-v` says how many calls waited, and the longest.
+- **In pieces** of about 40,000 statements, each a module of its own. The first defines all of the program's
+  statics, and the others name them by address, so a type has one table, as when all code is made at once.
+- **Beside the check of the version**, on one core less than there are. A save needs both; what a reload compares
+  with is gathered once all code is there.
+- **It can't fail quietly**: where code can't be made the process ends at once with the error (exit code 101),
+  without what an exit runs.
+- `VELT_DEV_LATE=off` makes all code first.
 
 Where nothing is handed over a restart runs the front end twice, once in the running host to decide, once in
 the new one. There the next host may start beside the

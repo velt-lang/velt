@@ -291,7 +291,7 @@ fn negative_case_values_are_twos_complement() {
     let lits: Vec<u128> = common::hir_walk::pats(func(&p, "f"))
         .iter()
         .filter_map(|x| match &x.kind {
-            velt_sema::hir::PatKind::Lit(velt_sema::hir::Lit::Int(v)) => Some(*v),
+            velt_sema::hir::PatKind::Lit(velt_sema::hir::Lit::Int(v)) => Some(v.get()),
             _ => None,
         })
         .collect();

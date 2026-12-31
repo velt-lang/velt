@@ -1,7 +1,7 @@
 // An edit that changes a type restarts the program, also where the compiled layout stays the same
 // (#5220): `kept` and `held` have values of the version before, whose fields the new code would
 // read as something else. The first edit changes no type, and swaps.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class Text {
   words: string[] = ["text"];

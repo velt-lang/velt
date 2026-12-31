@@ -3,7 +3,7 @@
 // them; the innermost `next` reads `req`. Each middleware awaits `next()` and sets a header.
 // bench/http/middleware/run.sh measures it (instructions per request, peak RSS, a 100k soak).
 
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { args } from "velt/process";
 
 type Next = () => Promise<Response>;

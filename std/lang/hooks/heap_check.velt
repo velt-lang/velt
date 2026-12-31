@@ -182,7 +182,7 @@ function checkedFree(s: usize, user: usize, size: usize, align: usize): void {
   // SAFETY: the header in front of a block of this allocator's (what the checks are about).
   const magic = unsafe { addressLoad<u64>(user - b.HEADER) };
   if (magic != b.LIVE) {
-    if (magic == b.FREED) {
+    if (magic == b.FREED || magic == b.COUNTED) {
       fail(s, "double free", user, size);
     }
     const what =
@@ -200,10 +200,6 @@ function checkedFree(s: usize, user: usize, size: usize, align: usize): void {
   }
   if (!b.allAre(user + size, b.CANARY, b.TAIL)) {
     fail(s, "buffer overflow: the bytes after the block were overwritten", user, size);
-  }
-  // SAFETY: as above.
-  unsafe {
-    addressStore<u64>(user - b.HEADER, b.FREED);
   }
   b.poisonFill(user, q.poison(s), size);
   // At exit the block is left alone: the quarantine's lock may belong to a thread the system
@@ -235,7 +231,8 @@ function countChecked(s: usize, at: usize): void {
   // SAFETY: the count of a buffer the caller holds a reference to, or (the bug reported) the
   // poison of the freed block it was.
   const word = unsafe { addressLoad<u64>(at) };
-  if (word == q.poison(s)) {
+  // (A string's own is never 0: `poisonFill` leaves that.)
+  if (word == 0 || word == q.poison(s)) {
     freedString(s, word as usize);
   }
 }

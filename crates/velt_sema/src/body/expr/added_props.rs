@@ -243,7 +243,11 @@ impl FnCx<'_, '_> {
         let mut call_args = vec![held, key, v, g];
         call_args.extend(flags);
         let i64_ = self.cx.ty.i64;
-        call_args.push(self.mk(H::Lit(hir::Lit::Int(given)), i64_, at));
+        call_args.push(self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(given))),
+            i64_,
+            at,
+        ));
         let call = H::Call {
             callee: hir::Callee::Def(f, vec![]),
             args: call_args,

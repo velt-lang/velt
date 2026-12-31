@@ -283,7 +283,18 @@ impl Ctx<'_> {
             return true;
         }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
-        nothing && self.holds_literals_of(h, v)
+        nothing && (self.holds_literals_of(h, v) || self.holds_number(h, v))
+    }
+
+    /// Is `of` the type `number`, and each value of `t`, a number of a size, one it holds exactly?
+    fn holds_number(&self, of: TyId, t: TyId) -> bool {
+        use crate::hir::IntTy::*;
+        of == self.ty.f64
+            && match self.ty.kind(t) {
+                TyKind::Float(_) => true,
+                TyKind::Int(i) => matches!(i, I8 | I16 | I32 | U8 | U16 | U32),
+                _ => false,
+            }
     }
 
     /// Is `t` a literal type, or a union of them, whose values all are of the type `of`: a primitive
