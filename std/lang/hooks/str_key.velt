@@ -10,8 +10,9 @@
 // string of at most 8 bytes from its first word; a longer string's hash calls `strHash`.
 //
 // The hash: 8-byte little-endian words of the UTF-8, the last one zero-padded, each mixed in by a
-// multiply, a xor and a rotation, then murmur3's `fmix64`. It uses a fixed seed, so LLVM works out
-// that of a literal key. Who knows it can choose keys that all have one hash (the names in a
+// multiply, a xor and a rotation, then murmur3's `fmix64`. It uses a fixed seed, so velt_opt
+// (`literal_hash.rs`, which must agree bit for bit too) works out that of a literal key where the
+// `Map` method is inlined. Who knows it can choose keys that all have one hash (the names in a
 // request's JSON or form): a map whose keys pile up hashes them by `strHashBySecret` instead, with a
 // secret of its own (std/lang/map/spread.velt). `Map.getUtf8` hashes a key's bytes in an array with
 // the same words (std/lang/map/utf8_key.velt), and LLVM's inline copy must agree bit for bit
