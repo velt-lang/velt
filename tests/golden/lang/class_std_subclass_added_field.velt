@@ -1,0 +1,86 @@
+// A field added to an object of a class that extends one of std's: each has room for it, whichever class the
+// program names, also one of the program's with fields of its own, and one that extends that.
+
+interface L { label?: string }
+
+class Own extends Error {
+  code = 7;
+  more = "m";
+}
+class Further extends Own {
+  last = [1, 2];
+}
+
+function make(i: number): Error {
+  switch (i % 7) {
+    case 0: return new RangeError("r" + i);
+    case 1: return new TypeError("t" + i);
+    case 2: return new Own("o" + i);
+    case 3: return new Further("f" + i);
+    case 4: return new SyntaxError("s" + i);
+    case 5: {
+      const c = new AbortController();
+      c.abort();
+      return c.signal.reason as Error;
+    }
+    default: return new Error("e" + i);
+  }
+}
+
+const held: any[] = [];
+for (let i = 0; i < 49; i++) {
+  try {
+    throw make(i);
+  } catch (e) {
+    (e as any as L).label = "a" + i;
+    held.push(e);
+  }
+}
+console.log(held.map((e) => (e as L).label + ":" + (e as Error).message).join());
+let sum = 0;
+for (const e of held) {
+  if (e instanceof Further) sum += e.last.length;
+  if (e instanceof Own) sum += e.code + e.more.length;
+}
+console.log(sum, Object.keys(held[2]).join(), Object.keys(held[0]).join());
+
+// Another array beside such an object keeps what it holds.
+const a: any = ["x"];
+const names = a as string[];
+names.push("y");
+try {
+  throw new RangeError("r");
+} catch (e) {
+  (e as any as L).label = "a";
+  console.log((e as any as L).label, (e as Error).message, a.length);
+}
+
+class Counted extends Map<string, number> {
+  reads = 1;
+}
+class Known extends Set<string> {
+  name = "known";
+}
+class Source extends EventTarget {
+  id = 3;
+}
+const all: any[] = [];
+for (let i = 0; i < 20; i++) {
+  const m: Map<string, number> = i % 2 ? new Counted() : new Map<string, number>();
+  m.set("k" + i, i);
+  const s: Set<string> = i % 2 ? new Known() : new Set<string>();
+  s.add("v" + i);
+  const e: EventTarget = i % 2 ? new Source() : new EventTarget();
+  const b: Blob = i % 2 ? new File(["f" + i], "name") : new Blob(["b"]);
+  for (const x of [m, s, e, b] as any[]) all.push(x);
+}
+for (let i = 0; i < all.length; i++) (all[i] as L).label = "b" + i;
+console.log(all.map((x) => (x as L).label).join());
+let reads = 0;
+for (const x of all) {
+  if (x instanceof Counted) reads += x.reads + x.size;
+  if (x instanceof Known) reads += x.name.length;
+  if (x instanceof Source) reads += x.id;
+  if (x instanceof File) reads += x.name.length + x.size;
+}
+console.log(reads);
