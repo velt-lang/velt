@@ -146,7 +146,7 @@ try { console.log(edited(1), same(1), calm(2), other(1)); } catch { console.log(
         let Ok((_, _, kept)) = crate::KeptLowering::lower(before, &opts) else {
             panic!("not lowered");
         };
-        let (out, solved) = solved_in(|| kept.splice(after, None, &[file], &opts));
+        let (out, solved) = solved_in(|| kept.splice(after, None, (&[file], None), &opts));
         let why = out.err().map(|e| e.0);
         assert_eq!((solved, why.is_none()), (solves, keeps), "{to}: {why:?}");
     }
