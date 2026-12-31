@@ -312,7 +312,7 @@ impl FnCx<'_, '_> {
             return true;
         };
         let probe = self.mk(hir::ExprKind::Lit(hir::Lit::Unit), from, Span::DUMMY);
-        self.try_coerce(probe, to).is_ok()
+        self.would_convert(probe, to)
     }
 
     /// The component tag `name` denotes. With an `automatic` runtime, as in TypeScript, a tag of
