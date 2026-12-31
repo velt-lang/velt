@@ -151,6 +151,17 @@ impl Ctx<'_> {
         (prelude.is_none() && builtin).then_some(None)
     }
 
+    /// The full name of the item declared in a function body that the type `name` of `module` means at
+    /// `at`, if it means one.
+    pub(crate) fn nested_type_name(&self, module: usize, name: &str, at: Span) -> Option<&str> {
+        let file = self.modules[module].file;
+        (self.nested.iter())
+            .filter(|n| n.module == module && n.name == name && at.file == file)
+            .filter(|n| n.lo <= at.lo && at.hi <= n.hi && self.meaning(n.item) != Meaning::Value)
+            .min_by_key(|n| n.hi - n.lo)
+            .map(|n| n.qual.as_str())
+    }
+
     /// Name lookup in a type position of `module` at `at`: the type meaning of the innermost
     /// nested item or module-level name that has one, then the prelude's. A value (a function,
     /// a variable) does not hide a type of the same name further out, as in TypeScript; when no

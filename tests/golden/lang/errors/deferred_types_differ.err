@@ -14,3 +14,5 @@ deferred_types_differ.velt:48:14: error: mismatched types
   = note: expected { [K in keyof T]: T }, found { [K in keyof T]: U }
 deferred_types_differ.velt:54:15: error: mismatched types
   = note: expected { [P in keyof T]: { [Q in keyof U]: T[P] } }, found { [K in keyof T]: { [K in keyof U]: U[K] } }
+deferred_types_differ.velt:61:11: error: mismatched types
+  = note: expected { [K in keyof P]: P[K] }, found string

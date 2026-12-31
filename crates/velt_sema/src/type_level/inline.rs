@@ -63,7 +63,9 @@ impl Forms {
     /// Form `i` as written with `args`, each as it is shown, in place of its parameters.
     pub(crate) fn shown(&self, i: u32, args: &[String]) -> String {
         let form = &self.forms[i as usize];
-        type_text(&form.with(args.iter().map(|a| Some(a.as_str()))))
+        let slots: Vec<String> = (0..args.len()).map(super::shown::slot).collect();
+        let text = type_text(&form.with(slots.iter().map(|a| Some(a.as_str()))));
+        super::shown::fill(&text, &bound_in(&form.ty), args)
     }
 }
 
@@ -154,7 +156,8 @@ impl Ctx<'_> {
                         .collect();
                     let module = self.qualify(info.module, "");
                     let body = shape_key(&info.decl.ty);
-                    format!("{module:?} {:?} {own:?} {body}", info.outer)
+                    let bodies = self.declared_in_bodies(info.module, &info.decl.ty, &own);
+                    format!("{module:?} {:?} {own:?} {body}{bodies}", info.outer)
                 }
             },
             TyOp::Inline(i) => {
@@ -173,9 +176,11 @@ impl Ctx<'_> {
                     )));
                 }
                 let module = self.qualify(f.module, "");
+                let own: Vec<&str> = f.params.iter().map(String::as_str).collect();
+                let bodies = self.declared_in_bodies(f.module, &f.ty, &own);
                 let body = shape_key(&f.ty);
                 let (params, read, write) = (&f.params, f.read, f.write);
-                format!("in {module:?} {params:?} {this:?} {read} {write} {body}")
+                format!("in {module:?} {params:?} {this:?} {read} {write} {body}{bodies}")
             }
             _ => return None,
         };
@@ -220,9 +225,38 @@ impl Ctx<'_> {
         params: &[String],
     ) -> Option<(usize, Positional)> {
         let params: Vec<&str> = params.iter().map(String::as_str).collect();
-        let form = Positional::of(t, &params, Numbers::Named)?;
+        let mut form = Positional::of(t, &params, Numbers::Named)?;
         let module = if form.closed { ANY_MODULE } else { module };
+        if !form.closed {
+            form.text
+                .push_str(&self.declared_in_bodies(module, t, &params));
+        }
         Some((module, form))
+    }
+
+    /// The full names of the types declared in function bodies that form `t` names, written in `module`
+    /// with the type parameters `params`: two functions may each declare a `Row`, so its name says no
+    /// more than which text it is.
+    fn declared_in_bodies(&self, module: usize, t: &ast::TypeExpr, params: &[&str]) -> String {
+        if !self.nested.iter().any(|n| n.module == module) {
+            return String::new();
+        }
+        let mut found = String::new();
+        let mut look = |t: &ast::TypeExpr| {
+            let ast::TypeExprKind::Named { path, .. } = &t.kind else {
+                return;
+            };
+            let [one] = &path[..] else { return };
+            if params.contains(&one.name.as_str()) {
+                return;
+            }
+            if let Some(q) = self.nested_type_name(module, &one.name, t.span) {
+                found.push_str(" where ");
+                found.push_str(q);
+            }
+        };
+        each_type(t, &mut look);
+        found
     }
 
     /// Does `t` hold a deferred type (`TyKind::Op`)?
@@ -384,10 +418,15 @@ impl Ctx<'_> {
         // alike in one definition are one type.
         let (read, write) = (access.is_some(), access == Some(true));
         let site = access.map(|w| (w, t.span));
+        let here: Vec<&str> = params.iter().map(String::as_str).collect();
         let key = (
             env.module,
             params.to_vec(),
-            format!("{site:?}{}", shape_key(t)),
+            format!(
+                "{site:?}{}{}",
+                shape_key(t),
+                self.declared_in_bodies(env.module, t, &here)
+            ),
         );
         let id = match self.type_level.inline.ids.get(&key) {
             Some(&id) => id,
@@ -553,6 +592,29 @@ pub(crate) fn names_in<'t>(t: &'t ast::TypeExpr, out: &mut Vec<&'t str>) {
         K::Query(_) | K::Callable { .. } => out.push("*"),
         _ => {}
     }
+}
+
+/// `t` and each type in it.
+fn each_type<'t>(t: &'t ast::TypeExpr, look: &mut impl FnMut(&'t ast::TypeExpr)) {
+    use velt_syntax::visit::{walk_type_expr, Visit};
+    struct Each<'f, F>(&'f mut F);
+    impl<'t, F: FnMut(&'t ast::TypeExpr)> Visit<'t> for Each<'_, F> {
+        fn ty(&mut self, t: &'t ast::TypeExpr) {
+            (self.0)(t);
+        }
+    }
+    walk_type_expr(t, &mut Each(look));
+}
+
+/// The names `t` binds itself: the keys of its mapped types, and `infer X`.
+fn bound_in(t: &ast::TypeExpr) -> Vec<&str> {
+    let mut out = vec![];
+    each_type(t, &mut |t| match &t.kind {
+        ast::TypeExprKind::Mapped(m) => out.push(m.param.name.as_str()),
+        ast::TypeExprKind::Infer(n) => out.push(n.name.as_str()),
+        _ => {}
+    });
+    out
 }
 
 /// `t` as written, without its positions: forms written alike have one key.

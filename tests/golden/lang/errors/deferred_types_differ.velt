@@ -53,3 +53,10 @@ function outer<A, B>(o: { [P in keyof A]: { [Q in keyof B]: A[P] } }): void {}
 function inner<T, U>(o: { [K in keyof T]: { [K in keyof U]: U[K] } }): void {
   outer<T, U>(o);
 }
+
+// The caller's parameter has the letter the type binds itself.
+function each<K extends object>(o: { [P in keyof K]: K[P] }): void {}
+
+function clash<P extends object>(q: string): void {
+  each<P>(q);
+}
