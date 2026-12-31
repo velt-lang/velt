@@ -298,8 +298,18 @@ impl FnLower<'_, '_> {
             Rvalue::Binary(BinOp::Eq, size.clone(), cint(0, size_t)),
         );
         let (empty_bb, full_bb, done) = (self.new_block(), self.new_block(), self.new_block());
+        let added = self.has_extras(obj, ty);
         if own.is_empty() {
-            self.branch(empty.clone(), empty_bb, full_bb);
+            match added.clone() {
+                // One with a key that a view added isn't empty.
+                Some(added) => {
+                    let look = self.new_block();
+                    self.branch(empty.clone(), look, full_bb);
+                    self.switch_to(look);
+                    self.branch(added, full_bb, empty_bb);
+                }
+                None => self.branch(empty.clone(), empty_bb, full_bb),
+            }
             self.switch_to(empty_bb);
             self.push_text(buf, &format!("{name}0{tag}{{}}"));
             self.goto(done);
@@ -315,6 +325,19 @@ impl FnLower<'_, '_> {
                 lw.push_text(buf, tag);
                 lw.push_text(buf, "{ ");
                 let types = (map_ty, kt, vt);
+                let mut end = None;
+                if let Some(added) = added {
+                    let after = *end.insert(lw.new_block());
+                    // Those the type lacks among its own fields, which come first.
+                    let (all, rest) = (lw.new_block(), lw.new_block());
+                    lw.branch(added, all, rest);
+                    lw.switch_to(all);
+                    let how = (entries, None, None);
+                    lw.format_map_entries(buf, &map, types, how, size.clone(), &child);
+                    lw.format_added_behind(buf, empty.clone(), (obj, ty), &child);
+                    lw.goto(after);
+                    lw.switch_to(rest);
+                }
                 if own.is_empty() {
                     lw.format_map_entries(buf, &map, types, (entries, None, None), size, &child);
                 } else {
@@ -332,6 +355,10 @@ impl FnLower<'_, '_> {
                         let fp = lw.field_place(obj, ty, *index);
                         lw.format_nested(buf, &fp, *t, &child);
                     }
+                }
+                if let Some(end) = end {
+                    lw.goto(end);
+                    lw.switch_to(end);
                 }
                 lw.push_text(buf, " }");
             })
@@ -400,7 +427,16 @@ impl FnLower<'_, '_> {
             empty = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, empty, none));
         }
         let (empty_bb, full_bb, done) = (self.new_block(), self.new_block(), self.new_block());
-        self.branch(empty, empty_bb, full_bb);
+        // One with a key that a view added isn't empty.
+        let entry = empty.clone();
+        if let Some(added) = name.and_then(|_| self.has_extras(obj, ty)) {
+            let look = self.new_block();
+            self.branch(empty, look, full_bb);
+            self.switch_to(look);
+            self.branch(added, full_bb, empty_bb);
+        } else {
+            self.branch(empty, empty_bb, full_bb);
+        }
         self.switch_to(empty_bb);
         let shown = name.map_or("{}".into(), |n| format!("{n}(0) {{}}"));
         self.push_text(buf, &format!("{prefix}{shown}"));
@@ -459,6 +495,9 @@ impl FnLower<'_, '_> {
                     lw.format_map_entries(buf, &sym_map, types, how, n, &child);
                     lw.goto(after);
                     lw.switch_to(after);
+                }
+                if name.is_some() {
+                    lw.format_added_behind(buf, entry, (obj, ty), &child);
                 }
                 lw.push_text(buf, " }");
             })

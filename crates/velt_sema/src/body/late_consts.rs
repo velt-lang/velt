@@ -56,18 +56,12 @@ fn flag_name(name: &str) -> String {
 
 /// Does a closure (arrow, function expression, object literal method) in `e` name `name`?
 pub(super) fn closure_uses(e: &ast::Expr, name: &str) -> bool {
-    use crate::nested_closures::scan::{scan_expr, scan_fn};
+    use crate::nested_closures::scan::{expr_takes, fn_takes};
     let found = match &e.kind {
-        ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => {
-            let s = scan_expr(e);
-            s.refs.contains(name) && !s.binds.contains(name)
-        }
+        ast::ExprKind::Arrow { .. } | ast::ExprKind::Function(_) => expr_takes(e, name),
         ast::ExprKind::Object(props) | ast::ExprKind::StructLit { props, .. } => {
             props.iter().any(|p| match p {
-                ast::ObjectProp::Method(d) => {
-                    let s = scan_fn(d);
-                    s.refs.contains(name) && !s.binds.contains(name)
-                }
+                ast::ObjectProp::Method(d) => fn_takes(d, name),
                 _ => false,
             })
         }

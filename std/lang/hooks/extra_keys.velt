@@ -479,7 +479,7 @@ function addSymbols(to: string[], names: string[]) {
 }
 
 /** The description of the symbol whose key is `key`: `d` of `\u{FFFF}Symbol(d)` or `… #2`. */
-function symbolText(key: string): string {
+export function symbolText(key: string): string {
   let end = strByteLen(key) as u64;
   while (end > 0 && strByteAt(key, end - 1) !== 0x29) {
     end--;

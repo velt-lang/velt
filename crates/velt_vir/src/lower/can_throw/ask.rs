@@ -167,12 +167,15 @@ impl Cx<'_> {
     }
 
     /// `f` of the functions that throw nothing whatever else the program has (calm.rs), where there are
-    /// any.
+    /// any: not where a read of an array or a record may be one of a view, which may throw.
     pub(super) fn with_calm<T>(
         &mut self,
         o: Overview<'_>,
         f: impl FnOnce(&mut Calm) -> T,
     ) -> Option<T> {
+        if !(self.standing.arrays.is_empty() && self.standing.records.is_empty()) {
+            return None;
+        }
         let p = self.hir.program(o);
         let missed = &self.counted_missed;
         let calm = (self.calm).get_or_insert_with(|| Calm::new(p, missed).map(Box::new));

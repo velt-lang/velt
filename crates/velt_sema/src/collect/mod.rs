@@ -75,6 +75,8 @@ pub(crate) mod shapes;
 mod short_overrides;
 pub(crate) mod sigs;
 pub(crate) mod static_this;
+mod std_slots;
+pub use std_slots::OVERRIDDEN_ACROSS_STD;
 mod unsafe_methods;
 mod vector_extends;
 

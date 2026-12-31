@@ -49,6 +49,8 @@ pub(crate) struct RecState {
     pub(crate) orphans: rustc_hash::FxHashSet<DefId>,
     /// The definitions literals of bodies checked again are made in (`made_again.rs`).
     pub(super) again: super::made_again::MadeAgain,
+    /// The closures those bodies made, for their checks to make again (`recheck::reuse_closure`).
+    pub(super) offered: Vec<DefId>,
     /// Where their additions stood (`recheck_places.rs`).
     pub(super) places: super::recheck::ListPlaces,
 }

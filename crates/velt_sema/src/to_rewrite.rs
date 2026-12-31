@@ -18,6 +18,8 @@ use crate::SourceModule;
 /// What was found in one module. `false` is certain.
 #[derive(Default)]
 pub(crate) struct Look {
+    /// A function expression that uses its own name (`own_names`).
+    pub own_name: bool,
     /// An assignment or update whose target is asserted (`asserted_targets`).
     pub asserted_target: bool,
     /// A signature without a body that has a parameter initializer (`call_sigs::check`).
@@ -172,6 +174,10 @@ impl<'a> Visit<'a> for Finds<'a> {
                 self.look.defined_prop |= props.iter().any(
                     |p| matches!(p, ast::ObjectProp::KeyValue(k, _) if k.name.starts_with('[')),
                 );
+            }
+            E::Function(f) => {
+                self.look.own_name =
+                    self.look.own_name || velt_syntax::scope::own_name_of(f).is_some();
             }
             E::Arrow { params, .. } => {
                 for p in params {
