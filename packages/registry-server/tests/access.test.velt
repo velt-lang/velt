@@ -282,6 +282,20 @@ describe("an administrator", () => {
   });
 });
 
+describe("a segment that starts with a digit", () => {
+  it("is a part of a package's name, never a version", async () => {
+    const { registry, alice } = await registryWithLib();
+    expect((await registry.publish("acme/3d", "1.0.0", alice)).status).toBe(201);
+    expect((await registry.publish("acme/3d/64bit", "2.0.0", alice)).status).toBe(201);
+    expect((await registry.call("GET", "acme/3d/1.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "acme/3d/64bit/2.0.0")).status).toBe(200);
+    expect((await registry.call("GET", "acme/3d/owners")).text).toBe("alice\n");
+    expect((await registry.publish("acme/3", "1.0.0", alice)).status).toBe(400);
+    expect((await registry.publish("3d", "1.0.0", alice)).status).toBe(400);
+    registry.close();
+  });
+});
+
 describe("a root", () => {
   it("is its first publisher's, who decides who adds to it", async () => {
     const { registry, alice, bob } = await registryWithLib();
