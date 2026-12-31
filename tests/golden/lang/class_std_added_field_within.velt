@@ -1,0 +1,23 @@
+// check: no leaks
+// A field that the program adds to an object of a class of std's through an array, a union or a field of the
+// type it casts to stays on it.
+interface Labelled {
+  label?: string;
+}
+type Box = { it: Labelled; n: number };
+
+const events = [new Event("a"), new Event("b")];
+(events as any as Labelled[])[0].label = "in an array";
+console.log((events as any as Labelled[]).map((e) => e.label ?? "none").join(), events[0].type);
+
+const map: any = new Map<string, number>([["k", 1]]);
+const one = map as Labelled | string;
+if (typeof one !== "string") one.label = "of a union";
+const two = map as Labelled | string;
+console.log(typeof two !== "string" ? two.label : "text", map.size);
+
+const box = { it: new URL("http://a.b/"), n: 1 };
+(box as any as Box).it.label = "in a field";
+(box as any as Box).n = 2;
+console.log((box as any as Box).it.label, box.n, box.it.href);
+console.log((box.it as any as Labelled).label);

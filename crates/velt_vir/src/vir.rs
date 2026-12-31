@@ -95,6 +95,7 @@ mod externs;
 mod host;
 mod int;
 mod intrinsic;
+mod local;
 mod packed;
 mod path;
 mod place;
@@ -105,6 +106,7 @@ pub use externs::{CAbi, CParam, CRet, ExternFn};
 pub use host::{HostImport, HostValue, MANIFEST_SECTION};
 pub use int::Int;
 pub use intrinsic::Intrinsic;
+pub use local::LocalDecl;
 pub use packed::{CallNotes, ConstArgs, Packed, Packer};
 pub use path::ProjPath;
 pub use place::{Extent, SrcLoc};
@@ -432,34 +434,6 @@ impl Function {
     /// First known location in the function (its declaration line, roughly).
     pub fn first_loc(&self) -> Option<SrcLoc> {
         self.locs.iter().flatten().find_map(|l| *l)
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct LocalDecl {
-    pub ty: Ty,
-    /// Source name for debugging, if any.
-    pub name: Option<String>,
-    /// The source variable this local holds, for debuggers (invariant 10).
-    pub debug: Option<Box<LocalDebug>>,
-    /// A pointer to a counted object it holds no reference of: the object it was read from keeps
-    /// it alive (invariant 15).
-    pub lent: bool,
-    /// The address of the count word of an object that is alive wherever this is used to count it
-    /// up: the count it reads then is at least 1 (invariant 16).
-    pub counts_live: bool,
-}
-
-impl LocalDecl {
-    /// A local of type `ty`, named `name` in the source (`None` for temporaries).
-    pub fn new(ty: Ty, name: Option<String>) -> Self {
-        LocalDecl {
-            ty,
-            name,
-            debug: None,
-            lent: false,
-            counts_live: false,
-        }
     }
 }
 

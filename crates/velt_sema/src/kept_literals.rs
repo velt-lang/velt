@@ -8,7 +8,8 @@
 //! again.
 //!
 //! **Which literals.** Strings and numbers whose value only the running program sees: an operand,
-//! an argument of the program's own functions or of a function value, a value assigned, returned,
+//! an argument of the program's own functions, of a function value or of a method called by its table
+//! (a number whatever it is a method of, a text if its type is no std's), a value assigned, returned,
 //! stored in an object or array, or printed; and a number given to a function of std's
 //! (`setTimeout(run, 100)`). Not one the check or a pass may look at: a key (`o["x"]`, `"x" in o`),
 //! an index, a pattern, a format, a text given to a function of std's. Such a literal, and everything
@@ -281,16 +282,15 @@ fn between(
         };
         let was = a;
         let (mut a, mut b) = (shape(was, false)?, shape(f, false)?);
+        let free: Vec<Span> = a.lits.iter().map(|(at, _)| *at).collect();
         if a.text != b.text {
             // What differs then is what is said.
             (a, b) = (shape(was, true)?, shape(f, true)?);
         }
         if a.text != b.text {
-            return Err(format!(
-                "`{}`: {}",
-                name(*d),
-                first_difference(&a.text, &b.text)
-            ));
+            let which = crate::kept_unfree::unfree(cx, was, f, &free);
+            let which = which.unwrap_or_else(|| first_difference(&a.text, &b.text));
+            return Err(format!("`{}`: {which}", name(*d)));
         }
         if a.spans.len() != b.spans.len()
             || a.lits.len() != b.lits.len()

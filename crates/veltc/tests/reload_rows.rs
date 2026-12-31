@@ -49,6 +49,7 @@ fn started(dir: &TestDir) -> Dev {
 
 /// No save after `mark` was lowered whole, built cold, or unlike the cold build.
 fn from_what_was_kept(dev: &Dev, mark: Mark) {
+    dev.wait_outcome(mark);
     let said = dev.stderr_since(mark);
     let whole = ["lowered all ", "the cold front end", "is not the cold one"];
     let bad = said.iter().find(|l| whole.iter().any(|w| l.contains(w)));
@@ -218,6 +219,7 @@ fn an_edit_in_a_closure_lowers_what_it_changed() {
     dev.wait_stdout(mark, "a507")
         .unwrap_or_else(|e| panic!("one more: {e}"));
     // (It is lowered whole for what else is new; not for what may throw.)
+    dev.wait_outcome(mark);
     let said = dev.stderr_since(mark);
     let bad = said.iter().find(|l| l.contains("what can throw"));
     assert!(bad.is_none(), "{bad:?}");
@@ -298,6 +300,7 @@ fn a_constants_function_that_throws_now_is_caught_in_another_file() {
         save(&dir.path().join("lib.velt"), &edited);
         dev.wait_stdout(mark, shown)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
+        dev.wait_outcome(mark);
         let said = dev.stderr_since(mark);
         let why = said.iter().any(|l| l.contains("what can throw"));
         assert!(why || name == "steps", "{name}: {}", dev.transcript());
@@ -337,6 +340,7 @@ fn the_first_proxy_an_edit_makes_is_heard_of() {
         save(&main, &with(made));
         dev.wait_stdout(mark, shown)
             .unwrap_or_else(|e| panic!("{made}: {e}"));
+        dev.wait_outcome(mark);
         let said = dev.stderr_since(mark);
         let bad = said.iter().find(|l| l.contains("is not the cold one"));
         assert!(bad.is_none(), "{bad:?}");
@@ -372,6 +376,7 @@ fn the_first_tag_an_edit_writes_is_heard_of() {
         save(&main, &with(write));
         dev.wait_stdout(mark, shown)
             .unwrap_or_else(|e| panic!("{write}: {e}"));
+        dev.wait_outcome(mark);
         let said = dev.stderr_since(mark);
         let bad = said.iter().find(|l| l.contains("is not the cold one"));
         assert!(bad.is_none(), "{bad:?}");

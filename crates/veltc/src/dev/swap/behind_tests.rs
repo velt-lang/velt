@@ -36,6 +36,8 @@ fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Hande
     };
     let mut sess = cold_session(FLAGS, &Default::default(), &Default::default());
     let mut program = driver::compile_for_jit(&mut sess, &opts).expect("it builds");
+    // `change` finds the code it changes in the bodies.
+    program.unpack();
     change(&mut program);
     let own = Snapshot::of_build(&sess, &opts.input);
     let bytes = handed::written(
@@ -184,6 +186,7 @@ fn a_version_is_brought_to_what_its_sources_give() {
     std::fs::write(dir.path().join("main.velt"), SOURCE).unwrap();
     let (_, plain) = handed(dir.path(), |_| ());
     let mut called = plain.program.clone();
+    called.unpack();
     let takes = |f: &&mut velt_vir::vir::Function| !f.params.is_empty();
     let f = called.funcs.iter_mut().find(takes);
     f.expect("a function that takes something").params.pop();

@@ -348,6 +348,14 @@ before them.
   A pass that only reads a function is lent
   it where it is (`DefTable::lend`), so a function nobody wrote since is known to be the kept one.
 
+- *C4a, the graph of the libraries* (`crates/velt_sema/src/ownership/local_async/graph/build.rs`). Which async
+  closures stay on their task is found on a graph of where values flow, before the modes. Every check walks the
+  libraries' functions first, then the program's own; the kept check has the graph as it is in between
+  (`Libraries`), and a reload walks the program's own functions on a copy of it. It stands while the same functions
+  of the libraries run, the implementations and the functions used as values are the same, and the passes before
+  wrote of the libraries' definitions what they wrote then. All after the walk is done over the whole graph, so
+  nothing of an answer is kept. A debug compiler makes the libraries' graph anew and compares every field.
+
 - *C4b, passes over one body at a time* (`crates/velt_sema/src/kept_block.rs`). Soft moves, what may be moved, the
   uses after a move, and the shares and cells that come of them each read one function with its closures. Where
   the modes were asked of a few functions (C4), these passes look at those alone (`ForReload::only`, which
@@ -412,8 +420,9 @@ making anew what lowering knows of the whole program.
 
 A literal counts only where its value goes to the running program and nowhere else: an operand, a
 value assigned, returned, stored or printed, an argument of one of the program's own functions or
-classes or of a function value (`const count = signal(1)`), a number given to a function of std's
-(`setTimeout(run, 100)`), a member of a union. A text between tags is one like a text in quotes.
+classes or of a function value (`const count = signal(1)`), an argument of a method that the object's
+table answers (an interface's, one with an override; a number alone where the object is std's), a number
+given to a function of std's (`setTimeout(run, 100)`), a member of a union. A text between tags is one like a text in quotes.
 Not a key, an index, a pattern, a format, or a text given to one of std's functions; and one whose type
 changes with it (a literal type) makes another body. The bodies are compared by their whole text,
 without the free literals and positions, so whatever else differs takes the way above; `velt dev -v`
@@ -525,9 +534,9 @@ an answer lowering keeps between functions changes. Each such answer has a rule
 | taken out and made again for the edited function alone | what only the edited files' functions name, such as an async function's promise wrapper |
 | kept | the rest, which depends only on declarations or on std |
 
-The delta optimizer refuses when a helper inlined into callers, or a numrep parameter fact (std's
-functions have none), would change. An internal error on the warm lowering builds the save cold. Every
-refusal keeps a new lowering for the next save.
+The delta optimizer refuses when a helper inlined into callers, or a numrep parameter fact (a package's
+functions, std's too, have none), would change. An internal error on the warm lowering builds the save
+cold. Every refusal keeps a new lowering for the next save.
 
 ### Testing
 

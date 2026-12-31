@@ -133,6 +133,12 @@ A new method, class or function and
 another default value change no type. When in doubt it restarts: that
 is always right, a swap is only faster.
 
+A method has a slot in its class's table only where a loaded class overrides it. Std's classes would so have
+another table with each std module that extends them (`TextEncoder` brings in the views of bytes, which extend
+`ViewBytes`), though the program says nothing of them. Under `velt dev` they have the slots for all of std's
+overrides from the start (velt_sema `collect/std_slots.rs`, a list its test compares with std). A built program
+has the slots it needs alone.
+
 **One table per type.** What an `any` or an interface value holds is told by the address of its
 type's table, and a value one version's code made reaches another's: a request that waited during
 the edit calls new code, and new code's result goes back to it. So a version doesn't define a table
@@ -238,6 +244,12 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
      shows it too. A literal is written where it is used, and `main` using an edited one restarts.
    - A module-level `let` whose initializer reads a value that is made again starts again too, also
      when the program has assigned it since.
+   - Not one that top-level statements changed: `w += 1;`, inside an `if` or a loop too, or a call of its method for
+     what that does (`routes.push(home);`, `app.get(a).get(b);`). They ran at the start and won't again, so the program restarts, which
+     runs them all in order (veltc `dev/edits/written.rs`, by the source). What a function did to a variable is
+     the program's state, though a top-level statement called it, and so is what `main()` did, which runs once as
+     they do: `function main() { all.push(9); }` is not seen, nor is a change through another name of the value
+     (`const it = all; it.push(1);`), or by a call whose value is taken (`const n = all.push(1);`).
    - A replaced value is not dropped: code that runs since before the save may hold it uncounted,
      as nothing assigns a module `const`. So that this is bounded, a save that would replace one
      when the process has grown by 512 MB since the first was replaced restarts it (`reclaiming the
@@ -560,6 +572,8 @@ slot. `velt build` and `velt run` never use them.
 
 - The cycle collector's list of types (`Cx::cycle_table`) is the one `main` gave at the start: a type
   that a save adds isn't on it, and a cycle through a value of it is freed only after a restart.
+- A cycle through a closure that a save takes out is not collected in the running program, as the new code no
+  longer looks into that closure's environment. Such a closure counts as old code in use, so the program restarts.
 - Code that is already running keeps running old code: a future in flight (by design), `main`'s
   remaining body, an endless loop inside one async function. The functions they call do swap.
 - Editing an async function that `main` awaits directly, outside a loop, restarts (`main changed`):
