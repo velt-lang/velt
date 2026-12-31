@@ -10,8 +10,24 @@ import { listen, TcpStream } from "velt/net";
 import { args } from "velt/process";
 import { workerCount } from "velt/task";
 
-async function rendered(d: shared<Data>, name: string): Promise<string> {
+// "heavy": the table made 100 times over, some 5 ms of work, answered with the last one.
+function made(d: Data, name: string): string {
+  if (name == "heavy") {
+    for (let i = 0; i < 99; i++) {
+      page("table", d, 1, PLACE);
+    }
+    return page("table", d, 1, PLACE);
+  }
   return page(name, d, 1, PLACE);
+}
+
+function nameOf(ask: string): string {
+  const end = ask.indexOf(" ", 5);
+  return ask.slice(5, end);
+}
+
+async function rendered(d: shared<Data>, name: string): Promise<string> {
+  return made(d, name);
 }
 
 async function connection(conn: TcpStream, d: shared<Data>, apart: bool): Promise<void> {
@@ -21,9 +37,8 @@ async function connection(conn: TcpStream, d: shared<Data>, apart: bool): Promis
       if (ask.length == 0) {
         break;
       }
-      const name =
-        ask.startsWith("GET /small ") ? "small" : ask.startsWith("GET /table ") ? "table" : "tree";
-      const html = apart ? await spawn(rendered(d, name)) : page(name, d, 1, PLACE);
+      const name = nameOf(ask);
+      const html = apart ? await spawn(rendered(d, name)) : made(d, name);
       const head = `HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${html.length}\r\n\r\n`;
       conn.writeLater(head);
       conn.writeLater(html);

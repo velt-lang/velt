@@ -7,7 +7,8 @@ gives two of them one real core, and both then run at half speed with all their 
 row has some in which every thread had a core of its own.
 
 rows.py <dir with scale, machine, ssr-cores> <rounds> <ms> <row>...
-A row is `page/data/way` of render/scale.velt, `rust/page` or `machine/kind`. Every round runs each
+A row is `page/data/way` of render/scale.velt, `store/kind/reads per write` of store/store.velt,
+`rust/page` or `machine/kind`. Every round runs each
 row at each thread count once. Reads the CPU time the host took away (steal) over the whole run.
 """
 import os
@@ -25,6 +26,8 @@ def command(row, n):
         return [f"{where}/ssr-cores", "scale", p[1], str(n), ms], {}
     if p[0] == "machine":
         return [f"{where}/machine", p[1], str(n), ms], {}
+    if p[0] == "store":
+        return [f"{where}/store", p[1], p[2], ms], {"VELT_THREADS": str(n)}
     exe = p[3] if len(p) > 3 else "scale"
     return [f"{where}/{exe}", p[0], p[1], p[2], ms], {"VELT_THREADS": str(n)}
 

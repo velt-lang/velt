@@ -1,9 +1,10 @@
 // A store that every request reads (three rows, a small page) and some requests write (one row's
 // sum). Requests a second over all workers.
-//   store <lock|rwlock|atom|atomlist|atomrows|isolate|frozen> <reads per write; 0: no writes> <ms>
+//   store <lock|rwlock|atom|atomload|atomlist|atomrows|isolate|frozen> <reads per write; 0: no writes> <ms>
 // lock      shared<Mutex<Data>>, the page rendered inside `with`
 // rwlock    shared<RwLock<Data>>, the page rendered inside `read`
 // atom      an `Atom` of the whole data; a write clones all of it and puts the copy in place
+// atomload  as atom, each request holding the snapshot with a count of its own
 // atomlist  an `Atom` of a list of `shared<Row>`; a write copies the list, not the rows
 // atomrows  an `Atom` per row; a write replaces that row
 // isolate   each worker has data of its own; a write is sent to every worker on its channel
@@ -17,6 +18,23 @@ import { workerCount } from "velt/task";
 
 class Gate {
   ready: Atomic<u32> = new Atomic<u32>(0);
+}
+
+// An `Atom` is kept in a field of a shared object.
+class Whole {
+  atom: Atom<Data>;
+
+  constructor(atom: Atom<Data>) {
+    this.atom = atom;
+  }
+}
+
+class Lists {
+  atom: Atom<List>;
+
+  constructor(atom: Atom<List>) {
+    this.atom = atom;
+  }
 }
 
 class Rows {
@@ -123,12 +141,12 @@ async function byRwLock(p: Plan, m: shared<RwLock<Data>>): Promise<f64> {
   );
 }
 
-async function byAtom(p: Plan, a: shared<Atom<Data>>): Promise<f64> {
+async function byAtom(p: Plan, a: shared<Whole>): Promise<f64> {
   return run(
     p,
-    (n) => a.read((d) => sized(d, n)),
+    (n) => a.atom.read((d) => sized(d, n)),
     (id, cents) => {
-      a.update((d) => {
+      a.atom.update((d) => {
         const next = copied(d);
         next.rows[id].cents = cents;
         return shared(next);
@@ -137,15 +155,34 @@ async function byAtom(p: Plan, a: shared<Atom<Data>>): Promise<f64> {
   );
 }
 
-async function byAtomList(p: Plan, a: shared<Atom<List>>): Promise<f64> {
+// As `byAtom`, the snapshot held as a reference of its own: one count a request, as a render needs
+// that waits for something half-way (a `read` callback can't wait).
+async function byAtomLoad(p: Plan, a: shared<Whole>): Promise<f64> {
   return run(
     p,
-    (n) => a.read(
+    (n) => {
+      const d = a.atom.load();
+      return sized(d, n);
+    },
+    (id, cents) => {
+      a.atom.update((d) => {
+        const next = copied(d);
+        next.rows[id].cents = cents;
+        return shared(next);
+      });
+    },
+  );
+}
+
+async function byAtomList(p: Plan, a: shared<Lists>): Promise<f64> {
+  return run(
+    p,
+    (n) => a.atom.read(
       (d) =>
         smallOf(d.rows[n], d.rows[(n + 1) % 1000], d.rows[(n + 2) % 1000], n, PLACE).length as i64,
     ),
     (id, cents) => {
-      a.update((d) => {
+      a.atom.update((d) => {
         const next = new List();
         for (const r of d.rows) {
           next.rows.push(r);
@@ -204,14 +241,14 @@ async function main() {
   const plan = (i: i64) => new Plan(gate, every, parseFloat(a[2]), workers as u32, i);
   const lock = shared(new Mutex(makeData()));
   const rw = shared(new RwLock(makeData()));
-  const atom = shared(Atom.create(shared(makeData())));
+  const atom = shared(new Whole(Atom.create(shared(makeData()))));
   const rows = new Rows();
   const list = new List();
   for (const r of makeData().rows) {
     rows.rows.push(Atom.create(shared(changed(r, r.cents))));
     list.rows.push(shared(changed(r, r.cents)));
   }
-  const lists = shared(Atom.create(shared(list)));
+  const lists = shared(new Lists(Atom.create(shared(list))));
   const all = shared(rows);
   const frozen = shared(makeData());
   const inboxes: Channel<Write>[] = [];
@@ -227,6 +264,8 @@ async function main() {
       tasks.push(spawn(byRwLock(p, rw), { worker: i }));
     } else if (a[0] == "atom") {
       tasks.push(spawn(byAtom(p, atom), { worker: i }));
+    } else if (a[0] == "atomload") {
+      tasks.push(spawn(byAtomLoad(p, atom), { worker: i }));
     } else if (a[0] == "atomlist") {
       tasks.push(spawn(byAtomList(p, lists), { worker: i }));
     } else if (a[0] == "atomrows") {

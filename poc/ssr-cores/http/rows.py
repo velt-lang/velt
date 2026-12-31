@@ -5,7 +5,8 @@ rows.py <dir with the programs> <rounds> <ms> <connections> <server cores> <path
 Lists are comma lists. The first <workers> of the server's cores are the server's (`0,1,2`); the
 other cores of the machine are the generator's. A path `/small+/table:50` asks for /table once in
 50 requests. Runs are interleaved: every round starts each server once at each worker count.
-Rows: requests/s median (range); p50, p99 and p99.9 in us; the server's CPU time a request (user
+The server's busiest threads are kept on a core each, for every server alike (render/pin.velt).
+Rows: requests/s best (median, lowest); p50, p99 and p99.9 in us (medians); the server's CPU time a request (user
 and system, us); the generator's share of its cores.
 """
 import json
@@ -48,6 +49,19 @@ def cpu(pid):
     return user / TICK, system / TICK
 
 
+def spread(pid, w):
+    """Gives each of the w busiest threads (a Node process's, with a cluster) a core of its own."""
+    todo, threads = [pid], []
+    while todo:
+        p = todo.pop()
+        for t in os.listdir(f"/proc/{p}/task"):
+            todo += [int(c) for c in open(f"/proc/{p}/task/{t}/children").read().split()]
+            f = open(f"/proc/{p}/task/{t}/stat").read().rsplit(")", 1)[1].split()
+            threads.append((int(f[11]) + int(f[12]), int(t)))
+    for i, (_, t) in enumerate(sorted(threads, reverse=True)[:w]):
+        os.sched_setaffinity(t, {int(cores[i])})
+
+
 def wait(port, proc):
     for _ in range(200):
         try:
@@ -67,6 +81,7 @@ def body(port, path):
 pages = {}
 for p in ["small", "table", "tree"]:
     pages[f"/{p}"] = subprocess.run(["node", f"{here}/node/pages.mjs", "print", p], capture_output=True, check=True).stdout[:-1]
+pages["/heavy"] = pages["/table"]
 pages["/plain"] = b"Hello, World!"
 got = {}
 for r in range(rounds):
@@ -81,17 +96,18 @@ for r in range(rounds):
             try:
                 wait(port, proc)
                 time.sleep(0.15 * w if s.startswith("node") else 0.02)
+                load = ["taskset", "-c", ",".join(others), f"{where}/load", port, str(len(others)), conns]
+                subprocess.run([*load, "250", "/small"], capture_output=True, check=True)
+                spread(proc.pid, w)
                 for path in paths:
                     main, _, heavy = path.partition("+")
                     heavy, _, every = heavy.partition(":")
                     for p in [main, heavy] if heavy else [main]:
                         if body(port, p) != pages[p]:
                             sys.exit(f"{s} {p}: other bytes than Node's page")
-                    load = ["taskset", "-c", ",".join(others), f"{where}/load", port, str(len(others)), conns, str(ms), main]
-                    if heavy:
-                        load += [heavy, every]
+                    asks = [*load, str(ms), main, *([heavy, every] if heavy else [])]
                     before, own = cpu(proc.pid), os.times()
-                    out = subprocess.run(load, capture_output=True, text=True)
+                    out = subprocess.run(asks, capture_output=True, text=True)
                     after, own2 = cpu(proc.pid), os.times()
                     if out.returncode != 0:
                         sys.exit(f"{s} {path}: {out.stderr}")
@@ -112,6 +128,7 @@ for path in paths:
         for w in workers:
             f = got[path, s, w]
             m = [statistics.median(x[k] for x in f) for k in range(9)]
-            low, high = min(x[0] for x in f), max(x[0] for x in f)
-            print(f"| {path} | {s} | {w} | {m[0]:,.0f} ({low:,.0f}–{high:,.0f}) | " + " | ".join(f"{x:,.0f}" for x in m[1:6])
+            best = max(f)
+            low = min(x[0] for x in f)
+            print(f"| {path} | {s} | {w} | {best[0]:,.0f} ({m[0]:,.0f}, {low:,.0f}) | " + " | ".join(f"{x:,.0f}" for x in m[1:6])
                   + f" | {m[6]:.1f} | {m[7]:.1f} | {m[8]:.0f}% |")

@@ -1,0 +1,21 @@
+// As `server <port> fast shared place`, with the data in a module variable, as a Node app has it:
+//   module <port>
+// Every request that reads it takes the lock that guards a program's module state.
+import { page, PLACE } from "../render/pages.velt";
+import { Data, makeData } from "../render/data.velt";
+import { HttpRequest, HttpResponse, serveHttp } from "velt/net/http/server";
+import { args } from "velt/process";
+
+let data: Data = makeData();
+
+async function main() {
+  await serveHttp({ port: parseInt(args()[0], 10) }, async (
+    req: HttpRequest,
+    res: HttpResponse,
+  ) => {
+    const name = req.pathIs("/small") ? "small" : req.pathIs("/table") ? "table" : "tree";
+    res.header("content-type", "text/html; charset=utf-8");
+    res.send(page(name, data, 1, PLACE));
+  });
+  console.log("ready");
+}

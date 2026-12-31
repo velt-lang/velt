@@ -2,11 +2,14 @@
 //   load <port> <threads> <connections> <ms> <path> [<heavy path> <every>]
 // With a heavy path, one request in <every> asks for it (spread over the connections by a seeded
 // generator). Every answer's body length must be that of the first one of its path.
+// LOAD_RATE=<requests/s>: instead of asking again at once, requests are due at random times (Poisson,
+// each connection its share of the rate) and latency counts from when a request was due.
 // Prints: requests/s, p50, p99, p99.9 of the path in us, and the same latencies of the heavy one.
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <math.h>
 #include <netinet/tcp.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -20,8 +23,8 @@
 #define BUF (512 * 1024)
 #define STEPS 200000 // 5 us each: up to one second
 typedef struct {
-  int fd, heavy;
-  double sent;
+  int fd, heavy, busy;
+  double sent, due;
   size_t have, need; // need: head + body, 0 until the head is whole
   char head[4096];
   uint64_t seed;
@@ -30,7 +33,7 @@ static int port, conns, threads, every, ms;
 static char request[2][256];
 static size_t request_len[2];
 static size_t length_of[2];
-static double begin, warm;
+static double begin, warm, rate;
 static uint32_t hist[2][STEPS];
 static long total;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -47,9 +50,16 @@ static void ask(Conn *c) {
   c->seed = c->seed * 6364136223846793005ull + 1442695040888963407ull;
   c->heavy = every > 0 && (c->seed >> 33) % every == 0;
   c->have = c->need = 0;
-  c->sent = now();
+  c->busy = 1;
+  c->sent = rate > 0 ? c->due : now();
   size_t n = request_len[c->heavy];
   if (write(c->fd, request[c->heavy], n) != (ssize_t)n) die("write");
+}
+// When the connection's next request is due.
+static void later(Conn *c) {
+  c->seed = c->seed * 6364136223846793005ull + 1442695040888963407ull;
+  c->busy = 0;
+  c->due += -log(((c->seed >> 11) + 1) / 9007199254740993.0) * conns / rate * 1e6;
 }
 static void *run(void *arg) {
   long id = (long)arg;
@@ -70,12 +80,21 @@ static void *run(void *arg) {
     struct epoll_event e = {.events = EPOLLIN, .data.ptr = &cs[i]};
     epoll_ctl(ep, EPOLL_CTL_ADD, cs[i].fd, &e);
   }
-  for (int i = 0; i < mine; i++) ask(&cs[i]);
+  for (int i = 0; i < mine; i++) {
+    cs[i].due = begin;
+    if (rate > 0) later(&cs[i]);
+    else ask(&cs[i]);
+  }
   long done = 0;
   struct epoll_event es[256];
   double end = begin + ms * 1e3;
   for (;;) {
-    int n = epoll_wait(ep, es, 256, 100);
+    if (rate > 0) {
+      double t = now();
+      for (int i = 0; i < mine; i++)
+        if (!cs[i].busy && cs[i].due <= t) ask(&cs[i]);
+    }
+    int n = epoll_wait(ep, es, 256, rate > 0 ? 0 : 100);
     if (now() >= end) break;
     for (int k = 0; k < n; k++) {
       Conn *c = es[k].data.ptr;
@@ -108,7 +127,8 @@ static void *run(void *arg) {
             h[c->heavy][at < STEPS ? at : STEPS - 1]++;
             done++;
           }
-          ask(c);
+          if (rate > 0) later(c);
+          else ask(c);
           break;
         }
         if (r < BUF) break;
@@ -133,6 +153,7 @@ int main(int argc, char **argv) {
   if (argc < 6) return 2;
   port = atoi(argv[1]), threads = atoi(argv[2]), conns = atoi(argv[3]), ms = atoi(argv[4]);
   every = argc > 7 ? atoi(argv[7]) : 0;
+  rate = getenv("LOAD_RATE") ? atof(getenv("LOAD_RATE")) : 0;
   for (int k = 0; k < (every ? 2 : 1); k++)
     request_len[k] = sprintf(request[k], "GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", argv[5 + k]);
   begin = now();
