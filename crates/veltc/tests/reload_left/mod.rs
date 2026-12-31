@@ -228,6 +228,13 @@ const all = [made()];"
         let mark = dev.mark();
         save(&path, waits_between(&go, &after, call, false));
         ok(dev.wait_stderr(mark, OTHERWISE).map(drop));
+        let said = dev.stderr_since(mark);
+        assert!(
+            !said
+                .iter()
+                .any(|l| l.contains(OTHERWISE) && l.contains("_G")),
+            "{said:?}"
+        );
         until_it_waits(&dev, &go);
         std::fs::write(&go, "").unwrap();
         ok(dev.wait_stdout(mark, &format!("first {prints}")));

@@ -138,7 +138,10 @@ pub(crate) fn ambiguous(key: &str) -> String {
 }
 
 pub(crate) fn other_signature(key: &str) -> String {
-    format!("the signature of {} changed", roles::display(key))
+    format!(
+        "the signature of {} changed",
+        roles::display(roles::within(key))
+    )
 }
 
 pub(crate) fn closures_shifted(parent: &str) -> String {
