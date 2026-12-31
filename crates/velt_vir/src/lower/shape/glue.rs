@@ -223,7 +223,7 @@ impl FnLower<'_, '_> {
                 fields: vec![field],
             },
         });
-        self.locals[param.0 as usize].debug = Some(Box::new(vir::LocalDebug {
+        self.locals[param.0 as usize].set_debug(Some(vir::LocalDebug {
             decl,
             end: None,
             ty,
