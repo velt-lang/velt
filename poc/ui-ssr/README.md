@@ -12,7 +12,7 @@ app/build.sh && checks/run.sh        # the app, then Chromium against it
 
 Release velt of 437bbfc29c, a cloud machine with 4 virtual cores, Node 22.24, sigx 1.1.4 from npm in its production build. The markup is compared byte for byte before anything is timed (`bench/html_same.sh`; sigx's comments taken out).
 
-**One render**, ms, median of the runs' medians and best of all (`bench/time.sh`; the list 5 runs of the final build, the rest 5 runs of the first milestone's)
+**One render**, ms, median of the runs' medians and best of all (`bench/time.sh`, 5 runs; list and small-page of the final build, table and deep-tree of the first milestone)
 
 | | by hand in Velt | this library | sigx on Node | faster than sigx |
 |---|---:|---:|---:|---:|
