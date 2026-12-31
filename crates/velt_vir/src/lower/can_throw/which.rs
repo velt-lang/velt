@@ -73,17 +73,18 @@ impl Solver<'_, '_> {
     }
 }
 
-/// Is the function `name` one of std's `Map` that handles no array but the map's own (its keys, values
-/// and slots, std/prelude/map.velt), which std alone makes and fills: none is a view? The constructor
-/// reads the entries it is given.
-pub(super) fn maps_own_arrays(name: &str) -> bool {
-    const TABLE: [&str; 5] = [
-        velt_common::std_item!(lang_map_table, ""),
-        velt_common::std_item!(lang_map_spread, ""),
-        velt_common::std_item!(lang_map_order, ""),
+/// Is the function `name` one of std's that handles no array but those in which a `Map`, a `Set` or a
+/// record keeps what it holds (std/prelude/map.velt, std/lang/hooks/record_shaped.velt)? std alone makes and
+/// fills them, so none is a view. `Map`'s constructor reads the entries it is given.
+pub(super) fn arrays_are_stds_own(name: &str) -> bool {
+    const FILES: [&str; 6] = [
         velt_common::std_item!(lang_map_live, ""),
+        velt_common::std_item!(lang_map_order, ""),
+        velt_common::std_item!(lang_map_spread, ""),
+        velt_common::std_item!(lang_map_table, ""),
         velt_common::std_item!(lang_map_visit, ""),
+        velt_common::std_item!(lang_hooks_record_shaped, ""),
     ];
     let method = name.strip_prefix(velt_common::std_item!(prelude_map, "Map."));
-    method.is_some_and(|m| m != "constructor") || TABLE.iter().any(|t| name.starts_with(t))
+    method.is_some_and(|m| m != "constructor") || FILES.iter().any(|f| name.starts_with(f))
 }
