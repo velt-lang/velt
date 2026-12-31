@@ -3,9 +3,9 @@
 //! TypeScript reads it on the union (#5142).
 //!
 //! `length` and an element read the member's own array, in a match on the member the union
-//! holds (no array is made: an indexed loop stays linear). The methods that don't change the
-//! array, `for...of` and spreads read the read-only array of the union of the members' element
-//! types, which they walk once anyway. A write or a method that changes it is refused as on any
+//! holds (no array is made: an indexed loop stays linear), and `for...of` is such a loop
+//! (`for_tuple.rs`). The methods that don't change the array, `for await` and spreads read the
+//! read-only array of the union of the members' element types, which they walk once anyway. A write or a method that changes it is refused as on any
 //! read-only array, and `includes`, `indexOf` and `lastIndexOf`, whose parameter TypeScript
 //! types as the intersection of the element types, are refused where those differ.
 //!
@@ -37,6 +37,11 @@ impl FnCx<'_, '_> {
         match self.array_union_view(obj, span) {
             Ok(h) | Err(h) => h,
         }
+    }
+
+    /// Does a loop over `obj` read its array members' own elements (module docs)?
+    pub(crate) fn reads_array_union(&mut self, obj: &hir::Expr) -> bool {
+        self.cx.union_view(obj.ty).is_none() && self.array_union_elems(obj).is_some()
     }
 
     /// `obj` as that read-only array; `Err` gives `obj` back when it is no such union (or

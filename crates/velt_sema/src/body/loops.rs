@@ -228,6 +228,9 @@ impl FnCx<'_, '_> {
         let (frozen, first) = (frozen_source(self.cx, &it), self.f.locals.len());
         let root = source_root(self.cx, &it);
         self.note_loop_misses(p.pattern.span, iter);
+        if self.reads_array_union(&it) {
+            return self.for_of_array_union(it, p, out);
+        }
         if !self.for_of_map(iter, &it, p, out) && !self.for_of_entries(iter, &it, p, out) {
             self.for_of(it, p, out)
         }
@@ -467,8 +470,6 @@ impl FnCx<'_, '_> {
         let it = self.record_present_iter(it, iter, "");
         let it = self.unbrand(it);
         let it = self.widen_str_literals(it);
-        // `for (const x of xs)` over a `number[] | string[]` (#5142).
-        let it = self.array_union_read(it, crate::body::Want::Borrow, iter.span);
         // `for (const x of s)` over a `shared<T>`: the value inside (#36), whatever it iterates
         // (an array, a string, a `Map`, a `Set`, a typed array).
         let it = match *self.cx.ty.kind(it.ty) {
