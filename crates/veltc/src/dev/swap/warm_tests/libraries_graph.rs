@@ -108,3 +108,31 @@ export const read = shared(() => 7 as i64);
         assert_eq!(kept.libraries_walked_again(), None, "{to}");
     }
 }
+
+/// A constant of the program's module with a closure in it, in a program with a proxy that refuses a write in a
+/// `try`: the function of std that throws there is left out of the walk, with what it alone calls (`twins.rs`).
+#[test]
+fn an_edit_of_a_module_constant_is_none_of_the_libraries() {
+    let src = "const page = { show: (n: number): string => `at ${n}`, wide: 2 };
+const refuses: any = new Proxy({ x: 0 } as any, { set: () => false });
+function put(a: any, k: string): string { try { a[k] = 1; return \"put\"; } catch (e) { return \"refused\"; } }
+async function main() {
+  await sleep(1);
+  console.log(page.show(page.wide), put(refuses, \"x\"), put({ x: 0 }, \"x\"));
+}
+";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let mut now = src.to_string();
+    for (from, to) in [
+        ("`at ${n}`", "`at ${n + 1}`"),
+        ("`at ${n + 1}`", "`${n}`"),
+        ("a[k] = 1;", "a[k] = k;"),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("main.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        let kept = d.kept.as_ref().expect("kept");
+        assert_eq!(kept.libraries_walked_again(), None, "{to}");
+    }
+}

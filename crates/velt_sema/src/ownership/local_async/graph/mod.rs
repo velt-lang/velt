@@ -33,6 +33,7 @@ mod dynamic;
 mod fields;
 mod fn_fields;
 mod intrinsic;
+mod listed;
 mod outside;
 mod records;
 mod spawned;
@@ -48,6 +49,7 @@ pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::{inspects_only, is_param, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};
 pub(super) use fn_fields::{finish as finish_fn_fields, fn_field_key, FnFields};
+pub(super) use listed::Listed;
 pub(super) use untyped::UntypedCall;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]

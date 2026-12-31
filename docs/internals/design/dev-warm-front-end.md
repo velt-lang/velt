@@ -355,6 +355,8 @@ before them.
   of the libraries run, the implementations and the functions used as values are the same, and the passes before
   wrote of the libraries' definitions what they wrote then. All after the walk is done over the whole graph, so
   nothing of an answer is kept. A debug compiler makes the libraries' graph anew and compares every field.
+  Which functions there are to walk is found from whom each body names (`graph/listed.rs`), kept of the libraries'
+  bodies too, and compared the same way.
 
 - *C4b, passes over one body at a time* (`crates/velt_sema/src/kept_block.rs`). Soft moves, what may be moved, the
   uses after a move, and the shares and cells that come of them each read one function with its closures. Where
