@@ -501,6 +501,10 @@ fn attempt(
                     whole = sess.warm_refused.take().unwrap_or_default();
                     crate::style::line(format_args!("velt dev: the cold front end: {whole}"));
                 }
+                // Memory is highest in a cold check, which needs none of what is still being found.
+                if let Some(kept) = &carried.kept {
+                    kept.stop_finding();
+                }
                 // The cold build starts from a fresh session (its files, diagnostics); its timings
                 // say what the warm front end took until it gave up.
                 let before = sess.before;

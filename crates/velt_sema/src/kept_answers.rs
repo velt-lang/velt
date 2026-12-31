@@ -31,6 +31,8 @@ enum Stage {
     Asked,
     On(Work),
     Found(Answers, Took),
+    /// It panicked, and would again: left be.
+    Failed,
 }
 
 /// How long the finding of the answers ran, and how often it stood still for a save.
@@ -139,18 +141,25 @@ impl Finding {
     /// Finds what the passes over `kept` answer, unless that is done: begins, or goes on where it stood,
     /// and comes back when all is found or when somebody waits (`waiting`). `pause`: where a new one stands.
     pub(crate) fn go_on(&self, kept: &Ctx<'static>, waiting: &Waiting, pause: Pause) {
-        if waiting.load(std::sync::atomic::Ordering::Relaxed) {
-            return;
+        if !waiting.load(std::sync::atomic::Ordering::Relaxed) {
+            self.go_on_or(|| Work::start(kept.clone(), waiting, pause));
         }
+    }
+
+    fn go_on_or(&self, start: impl FnOnce() -> Option<Work>) {
         let mut stage = self.0.borrow_mut();
-        let mut work = match std::mem::take(&mut *stage) {
-            Stage::Asked => match Work::start(kept.clone(), waiting, pause) {
+        // (What stays when one of these panics.)
+        let mut work = match std::mem::replace(&mut *stage, Stage::Failed) {
+            Stage::Asked => match start() {
                 Some(work) => work,
-                None => return,
+                None => {
+                    *stage = Stage::Asked;
+                    return;
+                }
             },
             Stage::On(work) => work,
-            found @ Stage::Found(..) => {
-                *stage = found;
+            done => {
+                *stage = done;
                 return;
             }
         };
@@ -158,5 +167,40 @@ impl Finding {
             Some(answers) => Stage::Found(answers, work.took),
             None => Stage::On(work),
         };
+    }
+
+    /// Ends one that stands still, with all it holds. The next [`Self::go_on`] begins anew.
+    pub(crate) fn stop(&self) {
+        let mut stage = self.0.borrow_mut();
+        if matches!(*stage, Stage::On(_)) {
+            *stage = Stage::Asked;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_finding_that_panics_is_not_begun_again() {
+        let finding = Finding::default();
+        let (mut begun, mut failed) = (0, vec![]);
+        for _ in 0..3 {
+            let run = std::panic::AssertUnwindSafe(|| {
+                finding.go_on_or(|| {
+                    begun += 1;
+                    let pause = Arc::new(Pause::default());
+                    pause.left();
+                    Some(Work {
+                        pause,
+                        thread: Some(std::thread::spawn(|| panic!("a pass"))),
+                        took: Took::default(),
+                    })
+                })
+            });
+            failed.push(std::panic::catch_unwind(run).is_err());
+        }
+        assert_eq!((begun, failed), (1, vec![true, false, false]));
     }
 }

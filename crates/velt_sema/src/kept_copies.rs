@@ -129,6 +129,13 @@ impl crate::KeptCheck {
         }
     }
 
+    /// Ends the finding of the answers where it stands still, for the memory it holds: the program is
+    /// checked cold now, and that gives another kept check. If it doesn't, for an error in the program,
+    /// the next [`Self::prepare`] begins anew.
+    pub fn stop_finding(&self) {
+        self.copies.answers.stop();
+    }
+
     /// Were the answers of the passes found ([`Self::prepare`]), for the next reload to go by, and how
     /// long did that take?
     pub fn has_answers(&self) -> Option<Took> {

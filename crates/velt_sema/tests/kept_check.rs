@@ -440,6 +440,25 @@ fn a_kept_check_goes_while_its_answers_are_found() {
     }
 }
 
+/// A cold check ends the finding of the answers where it stands; after one that failed the kept check
+/// is still there, and they are found anew.
+#[test]
+fn the_finding_of_the_answers_ends_for_a_cold_check() {
+    let nobody = Default::default();
+    let (_, kept) = program_and_kept(BODIES);
+    kept.stop_finding();
+    for _ in 0..20 {
+        kept.prepare_standing_at(&nobody, Pause::at_each_place(4999));
+    }
+    kept.stop_finding();
+    assert!(kept.has_answers().is_none());
+    kept.prepare(&nobody);
+    let found = |kept: &KeptCheck| kept.has_answers().map(|took| took.stood);
+    assert_eq!(found(&kept), Some(0), "begun anew");
+    kept.stop_finding();
+    assert_eq!(found(&kept), Some(0), "what is found stays");
+}
+
 /// [`assert_warm_reload_matches_spans`] from the kept check of `base`.
 fn assert_warm_reload_from(base: &str, edited: &str, functions: &[&str], spans: bool) {
     let (_, kept) = program_and_kept(base);
