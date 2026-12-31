@@ -175,47 +175,6 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `new (x as any).part(v)`, after `new`, in a module only written as JavaScript: a call of what
-    /// stands before the arguments ([`crate::ParseOptions::for_js`]).
-    fn new_of_expr(&mut self) -> PResult<ExprKind> {
-        let lo = self.cur_lo();
-        let mut callee = self.parse_primary()?;
-        loop {
-            let object = Box::new(callee);
-            let kind = if self.eat(Tok::Dot) {
-                ExprKind::Member {
-                    object,
-                    prop: self.parse_ident()?,
-                    optional: false,
-                }
-            } else if self.eat(Tok::LBracket) {
-                let index = Box::new(self.allow_in(|p| p.parse_expr())?);
-                self.expect(Tok::RBracket)?;
-                ExprKind::Index {
-                    object,
-                    index,
-                    more: vec![],
-                    optional: false,
-                }
-            } else {
-                callee = *object;
-                break;
-            };
-            let span = self.span_from(lo);
-            callee = self.mk_expr(kind, span);
-        }
-        let args = match self.at(Tok::LParen) {
-            true => self.parse_args()?,
-            false => vec![],
-        };
-        Ok(ExprKind::Call {
-            callee: Box::new(callee),
-            type_args: vec![],
-            args,
-            optional: false,
-        })
-    }
-
     /// `super` is contextual (not in the keyword list); it is only meaningful as `super(args)` or
     /// `super.method` (or `super[Symbol.split]`, a symbol-keyed method), so anything else is
     /// reported here rather than as an unknown name later.

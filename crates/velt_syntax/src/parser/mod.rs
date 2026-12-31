@@ -19,6 +19,7 @@ pub(crate) mod default_types;
 mod expr;
 mod field_types;
 mod fn_exprs;
+mod for_js;
 mod for_loop;
 mod import_meta;
 mod import_types;
