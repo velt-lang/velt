@@ -53,7 +53,7 @@ impl Home {
 /// Why a value crosses: the boundary, where (in the program when the boundary is in a library, std
 /// or a package it depends on: the call into it), and the type that carries it there when the value
 /// is reached through the heap.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) struct Why {
     pub span: Span,
     pub boundary: Boundary,

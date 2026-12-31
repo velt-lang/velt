@@ -281,3 +281,18 @@ fn a_build_by_units_that_makes_views_stays_by_units() {
 fn a_key_added_through_a_record_is_the_object_s_by_units() {
     run_by_units(&["lang/record_view_refused_typed"]);
 }
+
+/// Whether an `Error` is held as what was thrown, by nobody's code, is asked of the program's walk
+/// (velt_sema `view_refusal/added.rs` `std_sources`): with all of std live in its unit, every program
+/// that writes a field through a cast had one, and a wrong value was refused at another place. And a
+/// field added to an object of a class of std's stays on it by units too.
+#[test]
+fn what_std_holds_as_any_is_the_program_s_by_units() {
+    run_by_units(&[
+        "lang/any_view_wrong_value",
+        "lang/class_std_added_field",
+        "lang/class_std_added_field_sent",
+        "lang/class_std_added_field_thrown",
+        "lang/class_std_added_field_within",
+    ]);
+}

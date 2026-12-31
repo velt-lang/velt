@@ -88,7 +88,7 @@ fn shape(program: &Program, f: &Function) -> Option<Shape> {
         && f.ret == Ty::Unit
         && !f.blocks.is_empty();
     let out = Local(f.params.len().checked_sub(1)? as u32);
-    let named = f.locals[out.0 as usize].name.as_deref() == Some(OUT);
+    let named = f.locals[out.0 as usize].name() == Some(OUT);
     if !plain || !named || *f.params.last()? != Ty::Ptr {
         return None;
     }
@@ -200,7 +200,7 @@ fn return_error(f: &mut Function) {
     let error = Local(f.locals.len() as u32);
     f.locals
         .push(LocalDecl::new(Ty::U64, Some(RETURNED.into())));
-    f.locals[out.0 as usize].name = None;
+    f.locals[out.0 as usize].set_name(None);
     f.params.pop();
     f.param_attrs.truncate(f.params.len());
     f.ret = Ty::U64;
