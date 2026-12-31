@@ -319,14 +319,23 @@ impl Carried {
     /// What the next reload needs and can be made while nobody waits: after the program started
     /// and after each reload was answered.
     /// `waiting`: a save came meanwhile.
-    pub(super) fn prepare(&mut self, waiting: &velt_sema::Waiting) {
+    pub(super) fn prepare(&mut self, waiting: &velt_sema::Waiting, verbose: bool) {
+        let found = |c: &Carried| c.kept.as_ref()?.has_answers();
         if self.warm {
+            let had = found(self).is_some();
             driver::between_saves(
                 self.kept.as_mut(),
                 self.kept_lowering.as_mut(),
                 self.dev_program.as_mut(),
                 waiting,
             );
+            if let Some(took) = found(self).filter(|_| verbose && !had) {
+                crate::style::line(format_args!(
+                    "velt dev: the next saves check what they change alone (found in {} ms, around {} saves)",
+                    took.time.as_millis(),
+                    took.stood
+                ));
+            }
         }
     }
 
