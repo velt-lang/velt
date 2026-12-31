@@ -1,8 +1,8 @@
 import { Signal } from "../../../ui/browser/signal";
 import { Cx as Base, owned, page, take, waiting } from "../../../ui/browser/owner";
 
-/** What to do when the late content with this number is in the page. */
-export const late = new Map<string, () => void>();
+/** What to do when the late content with this number is in the page; null: its place has gone from the page. */
+export const late = new Map<string, (() => void) | null>();
 
 /** A load: `value` is there when the render function runs (`cx.load`), or `undefined` until it comes (`cx.loadLate`). */
 export class Loaded<T> {

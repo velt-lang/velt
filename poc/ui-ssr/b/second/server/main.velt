@@ -2,6 +2,22 @@ import { readFile } from "velt/fs";
 import { serve } from "velt/net/http/server";
 import { Cx, pageResponse, shellOf } from "ui/render";
 import { Page } from "../src/pages";
+import { shelves, type Shelves } from "../src/shelves";
+
+/** For the checks: a shelf that is empty in the page has books when the browser asks for it. */
+class LocalShelves implements Shelves {
+  private byHttp: boolean;
+
+  constructor(byHttp: boolean) {
+    this.byHttp = byHttp;
+  }
+
+  async read(name: string): Promise<string[]> {
+    const ms = name === "empty-soon" ? 200 : name === "slower" ? 300 : name === "good" ? 400 : 5;
+    await sleep(ms);
+    return name.startsWith("empty") && !this.byHttp ? [] : [`${name} <1>`, "Kindred"];
+  }
+}
 
 async function main() {
   const script = shared(await readFile("dist/browser.js"));
@@ -11,7 +27,12 @@ async function main() {
     if (path === "/browser.js") {
       return new Response(script, { headers: { "content-type": "text/javascript; charset=utf-8" } });
     }
-    return await pageResponse(<Page path={path} />, new Cx(), shell);
+    if (path.startsWith("/api/")) {
+      return Response.json(await new LocalShelves(true).read(path.slice(5)));
+    }
+    const cx = new Cx();
+    cx.provide(shelves, new LocalShelves(false));
+    return await pageResponse(<Page path={path} />, cx, shell);
   });
   console.log(`listening on http://127.0.0.1:${server.port}`);
 }

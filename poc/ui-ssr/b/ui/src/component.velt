@@ -55,7 +55,7 @@ function waiting(render: (cx: Cx) => void, cx: Cx): void {
         }
       });
     };
-    cx.holes.push(new Hole(id, keysOf(needed), false, ready, cx.scope));
+    cx.holes.push(new Hole(id, keysOf(needed), false, ready, cx.scope, cx.catches));
     cx.parts.push(cx.out);
     cx.out = new StringBuilder(1024);
     return;
@@ -66,7 +66,7 @@ function waiting(render: (cx: Cx) => void, cx: Cx): void {
     }
     return new Call(render);
   };
-  cx.holes.push(new Hole(id, keysOf(late), cx.stream, ready, cx.scope));
+  cx.holes.push(new Hole(id, keysOf(late), cx.stream, ready, cx.scope, cx.catches));
   if (!cx.stream) {
     cx.parts.push(cx.out);
     cx.out = new StringBuilder(1024);

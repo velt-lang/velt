@@ -28,11 +28,14 @@ export function hydrate(app: (props: {}) => Element, root: HTMLElement, setup?: 
   const put = page.late;
   if (put === undefined) return;
   page.late = (id) => {
-    put(id);
-    const then = late.get(String(id));
-    late.delete(String(id));
+    const key = String(id), then = late.get(key);
+    late.delete(key);
+    if (then === null) document.getElementById(`ui${id}`)?.remove();
+    else put(id);
+    // An error scope makes what is in it anew, which takes the values that came.
+    if (key.startsWith("e")) then?.();
     arrived();
-    then?.();
+    if (!key.startsWith("e")) then?.();
   };
 }
 

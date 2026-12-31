@@ -33,6 +33,8 @@ const Row = component<{ book: Book }>((props, cx) => {
 
 **Server.** Setup, then the render function once, straight into the output. `cx.load` holds back the component's place until the data is there; with `cx.loadLate` it is rendered now with `undefined` and again when the data has come.
 
+**Errors.** What fails in an `ErrorScope` is left out whole and its fallback stands there. A component that needs its data may fail when it has come: the scope then waits as a whole, in the page. One that comes later may fail when the page is sent already: the fallback is sent for all of the scope, and the browser puts it in and takes it over. "Again" makes the scope's content anew and asks for the data again.
+
 **No constant is read.** `const Row = component(…)` is a computed module constant, which would put every request under one lock. The compiler (study, `collect/jsx_written.rs`) makes a function of it beside the constant, so JSX never reads the constant.
 
 ## Server: A and B
@@ -180,7 +182,5 @@ Lines of the app's .tsx without blank lines and comments: A 237, B 225.
 A changed text takes a quick path in `velt dev`. Written JSX had lost it (617 and 487 ms), because the path takes texts only in calls of the program's own functions, and these texts go to std's `StringBuilder.append`. It takes that one too now (`kept_shape.rs`). An edit of the structure is checked with passes over the whole program: with `main`'s compiler and A's first library it takes 458 ms, a changed text 38. (That compiler is built with LTO, this branch's is not.)
 
 ## Missing
-
-On the server, an error scope around a component that waits for data: what that component throws when the data has come fails the page.
 
 Spreads on elements in the browser's transform. `untrack(…)` is needed for `signal(props.book.likes)` too, else the development build names it when the book is replaced; that may be one word too many.

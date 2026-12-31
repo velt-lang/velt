@@ -148,6 +148,45 @@ const checks = {
     await p.click("#dot");
     assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll("circle")].map((c) => c instanceof SVGCircleElement && c.getBBox().x)), [1, 11, 21]);
   },
+  // An error after the data has come: in what the page waited for (a) and in what came after the page (b).
+  async loads() {
+    const seen = { a: "empty-now is empty Again", b: "empty-soon is empty Again" };
+    for (const order of ["script first", "content first"]) {
+      const page = await browser.newPage();
+      page.setDefaultTimeout(4000);
+      page.on("console", (m) => said.push(`${order}: ${m.text()}`));
+      page.on("pageerror", (e) => said.push(`${order}: ${e}`));
+      const asked = [];
+      page.on("request", (r) => r.url().includes("/api/") && asked.push(r.url().split("/api/")[1]));
+      if (order === "content first") await page.route("**/browser.js", async (r) => { await new Promise((d) => setTimeout(d, 700)); await r.continue(); });
+      const script = page.waitForResponse("**/browser.js");
+      await page.goto(`${base}/loads`, { waitUntil: "commit" });
+      await page.waitForSelector("footer");
+      // The page itself: (a) has failed already, (b) and (c) wait.
+      assert.equal((await page.locator("#a").textContent()).trim(), seen.a);
+      assert.equal(await page.locator(".needed").count(), 0);
+      assert.deepEqual(await text(page, ".wait"), ["empty-soon …", "slower …", "good …"]);
+      await page.evaluate(() => { window.end = document.querySelector("footer"); });
+      await page.waitForSelector(".later");
+      await script;
+      await page.waitForTimeout(100);
+      assert.equal((await page.locator("#b").textContent()).trim(), seen.b);
+      assert.deepEqual(await text(page, ".later"), ["good <1>"]);
+      assert.deepEqual(await text(page, "h2"), []);
+      assert.ok(await page.evaluate(() => end === document.querySelector("footer") && document.querySelectorAll("template").length === 0), "the rest of the page stays");
+      assert.deepEqual(asked, []);
+      await page.click("#a button");
+      await page.waitForSelector(".needed >> nth=1");
+      assert.deepEqual(await text(page, ".needed"), ["empty-now <1>", "beside <1>"]);
+      await page.click("#b button");
+      await page.waitForSelector(".later >> nth=2");
+      assert.deepEqual(await text(page, ".later"), ["empty-soon <1>", "slower <1>", "good <1>"]);
+      assert.deepEqual(await text(page, "h2"), ["Needed", "Later"]);
+      assert.equal(await page.locator(".failed").count(), 0);
+      assert.ok(asked.includes("empty-now") && asked.includes("empty-soon"), `${asked}`);
+      await page.close();
+    }
+  },
 };
 let bad = 0;
 for (const [name, check] of Object.entries(checks)) {

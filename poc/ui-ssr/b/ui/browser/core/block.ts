@@ -302,6 +302,8 @@ class ChildPart extends Part {
   private effect: Effect;
   private own: Owner;
   private r: R;
+  /** Of the late content that is waited for. */
+  private mark: string | null = null;
 
   constructor(v: Child, private at: Cursor) {
     super();
@@ -332,6 +334,7 @@ class ChildPart extends Part {
       at.skip();
       if (!cx.late.every((l) => l.there)) {
         // The late content is in the page now: taken over as the rest was.
+        this.mark = id;
         late.set(id, () => {
           this.inner!.end();
           this.inner = null;
@@ -372,10 +375,15 @@ class ChildPart extends Part {
   }
 
   end(): void {
+    gone(this.mark);
     if (this.c.setup !== undefined) this.own.end();
     this.effect.end();
     this.inner!.end();
   }
+}
+
+function gone(mark: string | null): void {
+  if (mark !== null && late.has(mark)) late.set(mark, null);
 }
 
 /** A component of the library with a part of its own. */
@@ -409,13 +417,30 @@ export class ErrorPart extends Part {
   private inner!: Part;
   private failed = false;
   private r: R;
+  private mark: string | null = null;
 
   constructor(private v: Child, at: Cursor) {
     super();
     this.r = at.r;
     this.key = v.key;
     this.own = new Owner(owner);
-    this.inner = this.place(at);
+    this.inner = this.take(at);
+  }
+
+  /** Where something in it is late, the server put marks around it: the fallback may come there. */
+  private take(at: Cursor): Part {
+    const id = at.mark;
+    if (id === null || !id.startsWith("e")) return this.place(at);
+    const mark = at.skip(), { r } = at;
+    this.mark = id;
+    late.set(id, () => {
+      this.inner.end();
+      this.own.end();
+      this.inner = build(() => this.place(new Cursor(r, r.parent(mark), r.next(mark), true)));
+    });
+    const made = this.place(at);
+    if (at.mark === `/${id}`) at.skip();
+    return made;
   }
 
   private place(at: Cursor): Part {
@@ -505,6 +530,7 @@ export class ErrorPart extends Part {
     return true;
   }
   end(): void {
+    gone(this.mark);
     this.inner.end();
     this.own.end();
   }

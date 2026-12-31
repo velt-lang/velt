@@ -4,7 +4,7 @@ Every ability in the public API of signalxjs/core's fourteen packages (6cd03ff).
 
 Short answer to "can we make full reactive apps with slots and everything": the way components, lists, forms, shared stores, data and streaming work is there. So do objects and arrays changed in place, slots of all three kinds, dialogs through a portal, error scopes and every kind of input: `b/second` is a small app of them. Lazy pages are not built; for them the compiler lacks `import()`. Nothing so far needed a change of the model.
 
-Names: where sigx and [Velvet](https://github.com/velt-lang/velvet) (docs/epics/E6-components.md, the same model on a GPU, already working) have a name for the same thing, it is to be taken: see "Names" at the end.
+Names: where sigx and a native UI library (written in Velt, the same model on a GPU, already working) have a name for the same thing, it is to be taken: see "Names" at the end.
 
 Tests are in `checks/`, run with `MODEL=b checks/run.sh`; `second` is `checks/second.sh` (by page: `slots`, `nested`, `inputs`, `dialogs`, `shared`), `terminal` is `checks/terminal.sh`.
 
@@ -48,7 +48,7 @@ Tests are in `checks/`, run with `MODEL=b checks/run.sh`; `second` is `checks/se
 | `compound(Tabs, { Tab })` | by design in the browser | `<Tabs.Tab />`; on the server not tried |
 | `lazy(() => import(…))` | to build (guess: 60 lines) | see "Lazy pages" |
 | `Defer` | to build (guess: 20 lines) | with `lazy`: what is shown until the part is there |
-| error boundary (`errorComponent`, `ErrorScope`) | works, `ErrorScope` | in setup and render, on the server and later, with a way to try again: `dialogs`. An error in a handler does not reach it, nor, on the server, one thrown by a component that had to wait for its data: the page fails then. A load that fails: `failed` |
+| error boundary (`errorComponent`, `ErrorScope`) | works, `ErrorScope` | in setup and render, on the server and later, with a way to try again: `dialogs`. Also what a component throws after its data has come, in the page or later in the same answer: `loads`. An error in a handler does not reach it. A load that fails: `failed` |
 | `defineApp`, plugins, app hooks | otherwise | `hydrate(App, root, (cx) => …)` provides what a plugin would |
 | `getCurrentInstance` | otherwise | `cx` is given; there is no "current" |
 | custom directives `use:x` | to build (guess: 15 lines) | on `ref` |
@@ -153,7 +153,7 @@ A renderer is a package; the components know none. `b/README.md` has the parts a
 | terminal | works | `b/terminal`, native, 120 lines with the tags' layout, the focus and the keys, on `b/core`; `terminal` |
 | one component package under all three | works | `b/shared`, no tag in it: `shared`, `terminal` |
 | two in one program | works in the browser (`bench/browser/b_two.tsx`) | natively by design: `Live<N, R>` is compiled for each |
-| Velvet on the GPU | not tried | it has its own core and nodes in tables; it says no text templates |
+| a native UI library on the GPU | not tried | it has its own core and nodes in tables; it says no text templates |
 | Lynx, three.js | not tried | |
 
 **One compiled component, two renderers?** In the browser's script, yes: a component is a template of names and an array of values, and only the renderer gives a tag a meaning. Natively, a component without tags is compiled once and runs under each renderer. One with tags is compiled for the JSX import source of its file: for `ui` it writes text and holds no template, which is where the server's speed comes from. A component that has tags and is to be both written by a server and kept alive natively is made twice.
@@ -198,7 +198,7 @@ Store, router and static pages live in other repositories of sigx. Here the shar
 
 ## Names
 
-| sigx and Velvet | here now | |
+| sigx and the native library | here now | |
 |---|---|---|
 | `component(({ props, signal, onMounted }) => …)` | `component((props, cx) => …)` | to decide. A package for every renderer has to take `signal` from what it is given (`cx.signal`): natively the renderer decides whether anyone follows it, and an imported one could only learn that from a variable of the module, under a lock. One parameter costs an object or closures for each component on the server; not measured |
 | `slots.default?.()`, `slots.row?.(x)`, `Define.Slot` | `props.children`, a function prop | to decide. Theirs says in the type that it is a slot, and an absent one is `undefined` |
@@ -210,17 +210,17 @@ Store, router and static pages live in other repositories of sigx. Here the shar
 
 ## One rule for when effects run
 
-**After the running code has ended, once, parents first. When that is, the renderer's clock says**: a microtask for a page, the next frame for Velvet, the end of a key's handler in the terminal; a server has none. A `computed` is right whenever it is read, in the handler too. The contract for any library has the same words (its section 2).
+**After the running code has ended, once, parents first. When that is, the renderer's clock says**: a microtask for a page, the next frame for a native UI library, the end of a key's handler in the terminal; a server has none. A `computed` is right whenever it is read, in the handler too. The contract for any library has the same words (its section 2).
 
 One difference to keep in mind: after an `await` in a handler, a page has shown what was written before it; with frames it may not have.
 
-## A core shared by the web library and Velvet
+## A core shared with a native UI library
 
 What it would hold: signals, `computed`, effects with a scheduler that is given; the component's life (setup once, render function, props as one object, `onMounted`, `onUnmounted`); provide and inject; `errorScope`; `useData`, `useAction`; slots and their types.
 
 What stands against it:
-- Velvet's own answer is one contract, not one core: it runs in its order, once a frame, with the layout before `onMounted`, and keeps nodes in tables that are used again.
-- Objects changed in place: Velvet compares what props hold twice a picture and sees every change; here an object is looked at only when it is another one.
+- The native library's own answer is one contract, not one core: it runs in its order, once a frame, with the layout before `onMounted`, and keeps nodes in tables that are used again.
+- Objects changed in place: that library compares what props hold twice a picture and sees every change; here an object is looked at only when it is another one.
 - The server wants no core at all: it runs setup and the render function once and keeps nothing. Every idea in the core has to be free there.
 
 What could be shared soon: signals and `computed`, with the scheduler given. No decision here.
