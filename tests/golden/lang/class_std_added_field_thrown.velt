@@ -1,0 +1,28 @@
+// check: no leaks
+// A field that the program adds to a thrown error stays on it, wherever the program gets that as an `any`:
+// from a `catch`, from `Promise.allSettled` and in a handler of a rejection.
+interface L {
+  label?: string;
+}
+
+const get = (v: any): string => (v as L).label ?? "none";
+
+async function main() {
+  try {
+    throw new Error("a");
+  } catch (e: any) {
+    (e as L).label = "caught";
+    console.log(get(e));
+  }
+  const [r] = await Promise.allSettled([Promise.reject(new Error("b"))]);
+  if (r.status === "rejected") {
+    (r.reason as L).label = "settled";
+    console.log(get(r.reason));
+  }
+  await Promise.reject(new Error("c")).catch((e: any) => {
+    (e as L).label = "handler";
+    console.log(get(e));
+  });
+}
+
+await main();
