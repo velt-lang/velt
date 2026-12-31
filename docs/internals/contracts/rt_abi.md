@@ -1352,7 +1352,9 @@ record or a map) or the program writes another key through `any` (`any_iface_sit
 where a value's types grow without end, past the bounds of the calls through `any`, any key counts
 as possible and every such type as a target). So are the types of the objects a write through a view
 adds a field to (#5791, velt_sema `view_refusal.rs` `extended_by`), an object literal whose methods use
-`this` among them, though its hidden type is a class. Never a program's class, a function with
+`this` among them, though its hidden type is a class, and of those a write names (`extra_keys/named.rs`):
+`(o as any).k = v`, and one through a constant made of the object where it is declared and seen as `any`
+or as a record (`const o: any = { a: 1 }; o.b = 2`, #8084). Never a program's class, a function with
 properties or a type std declares. In a program with proxies a proxiable type is one only when records fill objects: its
 conversions make views. Each object of such a type has one more field after its presence flags and
 its order word (after the fields of a literal that is a class), a pointer whose low three bits say what it points to (velt_vir
