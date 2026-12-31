@@ -62,6 +62,7 @@ static HELD_PARTS: AtomicU64 = AtomicU64::new(0);
 static PRINTED_STEPS: AtomicU64 = AtomicU64::new(0);
 static LOCK_STEPS: AtomicU64 = AtomicU64::new(0);
 static FLOW_BODIES: AtomicU64 = AtomicU64::new(0);
+static RERUN_BODIES: AtomicU64 = AtomicU64::new(0);
 static CROSSING_CHECKS: AtomicU64 = AtomicU64::new(0);
 static CAPTURE_SETUPS: AtomicU64 = AtomicU64::new(0);
 static WRITTEN_DEFS: AtomicU64 = AtomicU64::new(0);
@@ -151,6 +152,12 @@ pub(crate) fn add_capture_setup() {
 /// The flow of object values in one more body was worked out (`copy_flow`).
 pub(crate) fn add_flow_body() {
     add(&FLOW_BODIES, 1);
+}
+
+/// One more body was read for what it runs, to tell whether a closure may be called again while it
+/// runs (`ownership::exclusive::reentrant`).
+pub(crate) fn add_rerun_body() {
+    add(&RERUN_BODIES, 1);
 }
 
 /// Adds `n` types looked at by a type search.
@@ -477,6 +484,9 @@ pub struct CheckWork {
     pub lock_steps: u64,
     /// Bodies whose flow of object values was worked out, as a copy got there (`copy_flow`).
     pub flow_bodies: u64,
+    /// Bodies read for what they run, to tell whether a closure may be called again while it runs
+    /// (`ownership::exclusive::reentrant`).
+    pub rerun_bodies: u64,
     /// Rounds in which the closures that cross to other threads were checked for what they change
     /// (`ownership::check_crossing_changes`).
     pub crossing_checks: u64,
@@ -537,6 +547,7 @@ pub fn check_work() -> CheckWork {
         printed_steps: PRINTED_STEPS.load(Ordering::Relaxed),
         lock_steps: LOCK_STEPS.load(Ordering::Relaxed),
         flow_bodies: FLOW_BODIES.load(Ordering::Relaxed),
+        rerun_bodies: RERUN_BODIES.load(Ordering::Relaxed),
         crossing_checks: CROSSING_CHECKS.load(Ordering::Relaxed),
         capture_setups: CAPTURE_SETUPS.load(Ordering::Relaxed),
         written_defs: WRITTEN_DEFS.load(Ordering::Relaxed),

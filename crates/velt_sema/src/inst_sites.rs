@@ -11,9 +11,9 @@
 //!   (`s.area<string>(…)`, `s: S`, `S extends Sh`): which method runs is only known once `S`
 //!   is ([`ParamCall`]).
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 
-use velt_common::Span;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -22,44 +22,8 @@ use crate::hir::{AdtKind, Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind}
 use crate::types::collect_params;
 use crate::types::Types;
 
-/// The types one function body (or one type's field initializers) mentions, and the
-/// definitions it instantiates.
-#[derive(Clone, Default)]
-pub(crate) struct Uses {
-    /// Every type mentioned (expressions, locals, type arguments), with its first span.
-    pub types: Vec<(TyId, Span)>,
-    pub calls: Vec<(DefId, Vec<TyId>, Span)>,
-    /// The guard bits of each of `calls` ([`carry_guard`]).
-    pub guards: Vec<u64>,
-    pub closures: Vec<DefId>,
-    /// The guard bits of each of `closures`, where the closure is made.
-    pub closure_guards: Vec<u64>,
-    /// The conversions to an interface value or a dynamic type: `ToDyn` of any value, and an
-    /// `Upcast` whose operand is already an interface value (to `any` or a wider interface; a
-    /// `ToDyn` made that interface value). The type converted, the type it converts to, and
-    /// the span.
-    pub converts: Vec<(TyId, TyId, Span)>,
-    /// The methods the class types among `types` dispatch dynamically to, with those types'
-    /// arguments and the span of the type (filled by the pass: `dispatch::Dispatch`).
-    pub dyn_calls: Vec<(DefId, Vec<TyId>, Span)>,
-    pub param_calls: Vec<(ParamCall, Span)>,
-}
-
-impl Uses {
-    /// The defs whose requirements this unit's requirements are made of (those of param calls
-    /// are found during the visits: [`resolve_param_calls`]).
-    pub(crate) fn reads(&self) -> impl Iterator<Item = DefId> + '_ {
-        let calls = self.calls.iter().map(|(d, _, _)| *d);
-        let dyn_calls = self.dyn_calls.iter().map(|(d, _, _)| *d);
-        calls.chain(self.closures.iter().copied()).chain(dyn_calls)
-    }
-
-    /// The work of one visit, for [`crate::dispatch::instantiation_work`].
-    pub(crate) fn size(&self) -> u64 {
-        let n = self.types.len() + self.calls.len() + self.closures.len();
-        (n + self.dyn_calls.len() + self.param_calls.len()) as u64
-    }
-}
+mod body;
+pub(crate) use body::{Body, Converts, Uses};
 
 /// The [`Uses`] of every function body (with its parameter and result types if `signature`),
 /// in definition order, followed by those of the field initializers of each struct and class (a
@@ -108,55 +72,46 @@ fn collect_with(
     // In a check by units, std's code the program has (`lazy_std::walks`): the rest instantiates
     // nothing for the program, as std lazy std doesn't load.
     crate::body::lazy_std::prepare_walk(cx);
+    let mut converts = cx.type_level.converts.clone();
+    converts.extend(cx.type_level.inline.reads.iter().map(|(&k, &v)| (k, v)));
+    // A check that is kept keeps what each body says, for its reloads and for its own next collection.
+    let keeps = cx.body_records.is_some();
+    if keeps {
+        cx.defs.kept_sites_for(&converts);
+    }
     let walks = |d: DefId| crate::body::lazy_std::walks(cx, d);
     // Those asked for by name may be of std's code that only a package's code the program doesn't
     // reach calls (`generated::demand`).
     let wanted = |d: DefId| only.map_or_else(|| walks(d), |u| u.contains(&d));
-    type News = Vec<(DefId, Vec<TyId>, Span, u64)>;
-    let mut out: Vec<(DefId, Uses, News)> = vec![];
-    let mut converts = cx.type_level.converts.clone();
-    converts.extend(cx.type_level.inline.reads.iter().map(|(&k, &v)| (k, v)));
     let tys = &cx.ty;
+    let read = |f: &crate::hir::FnDef| Body::of(tys, &f.body, keeps || types, &converts);
+    let mut out: Vec<(DefId, Uses)> = vec![];
     // Asked before the definition is read: reading one of a unit's decodes it.
     for i in (from..cx.defs.len()).filter(|&i| wanted(DefId(i as u32))) {
         velt_common::give_up::point();
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
+        let body = match keeps {
+            true => cx.defs.kept_sites(i, |d| match d {
+                Some(Def::Fn(f)) => Some(read(f)),
+                _ => None,
+            }),
+            false => match &cx.defs[i] {
+                Some(Def::Fn(f)) => Some(Rc::new(read(f))),
+                _ => None,
+            },
         };
-        let mut u = Uses::default();
-        let mut news = vec![];
-        let mut seen: FxHashSet<TyId> = FxHashSet::default();
-        let guards = guards_of(tys, &f.body.block);
-        if signature && types {
+        let Some(body) = body else { continue };
+        let mut u = Uses::of(body, types);
+        if let (true, Some(Def::Fn(f))) = (signature && types, &cx.defs[i]) {
             let span = f.body.block.span;
-            for t in f.params.iter().map(|p| p.ty).chain([f.ret]) {
-                if seen.insert(t) {
-                    u.types.push((t, span));
-                }
-            }
+            u.sign(f.params.iter().map(|p| p.ty).chain([f.ret]), span);
         }
-        for l in f.body.locals.iter().filter(|_| types) {
-            if seen.insert(l.ty) {
-                u.types.push((l.ty, l.span));
-            }
-        }
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-            let guard = guards.get(&(e as *const Expr)).copied().unwrap_or(0);
-            add_site(tys, &mut u, &mut news, &mut seen, e, guard, types);
-            if !converts.is_empty() {
-                convert_site(&mut u, &mut seen, e, &converts);
-            }
-        });
-        out.push((DefId(i as u32), u, news));
+        out.push((DefId(i as u32), u));
     }
-    let mut inits: FxHashMap<DefId, (Uses, News, FxHashSet<TyId>)> = FxHashMap::default();
+    let mut inits: FxHashMap<DefId, (Body, FxHashSet<TyId>)> = FxHashMap::default();
     let keep = |d: DefId| d.0 as usize >= from && wanted(d);
     for_each_init_of(&cx.ty, &cx.info, globals, &keep, &mut |tys, d, e| {
-        let (u, news, seen) = inits.entry(d).or_default();
-        add_site(tys, u, news, seen, e, 0, types);
-        if !converts.is_empty() {
-            convert_site(u, seen, e, &converts);
-        }
+        let (body, seen) = inits.entry(d).or_default();
+        body.add(tys, types.then_some(seen), e, 0, &converts);
     });
     // A module constant's initializer: lowering evaluates it where it is read
     // (`hir::GlobalDef::init`), in whichever function reads it, so it is a unit of its own.
@@ -167,122 +122,22 @@ fn collect_with(
         let Some(init) = g.init.as_ref() else {
             continue;
         };
-        let (u, news, seen) = inits.entry(DefId(i as u32)).or_default();
+        let (body, seen) = inits.entry(DefId(i as u32)).or_default();
         crate::visit_ref::exprs_in(init, &mut |e: &Expr| {
-            add_site(&cx.ty, u, news, seen, e, 0, types);
-            if !converts.is_empty() {
-                convert_site(u, seen, e, &converts);
-            }
+            body.add(&cx.ty, types.then_some(&mut *seen), e, 0, &converts)
         });
     }
     let mut inits: Vec<_> = inits.into_iter().collect();
     inits.sort_by_key(|(d, _)| *d);
-    out.extend(inits.into_iter().map(|(d, (u, news, _))| (d, u, news)));
-    out.into_iter()
-        .map(|(d, mut u, news)| {
-            for (c, targs, span, guard) in news {
-                for (callee, args) in constructed(cx, c, targs) {
-                    u.calls.push((callee, args, span));
-                    u.guards.push(guard);
-                }
-            }
-            (d, u)
-        })
-        .collect()
-}
-
-/// Records the requirement (`TyOp::Convert`) of conversion `e` (an `Upcast` between two types
-/// whose fields are known only per instantiation, `crate::generic_spread`) as a type `e`
-/// mentions, so each instantiation reduces it.
-fn convert_site(
-    u: &mut Uses,
-    seen: &mut FxHashSet<TyId>,
-    e: &Expr,
-    converts: &FxHashMap<(TyId, TyId, Span), TyId>,
-) {
-    use crate::hir::{ExprKind as H, Intrinsic};
-    let mut note = |key: (TyId, TyId, Span)| {
-        if let Some(&op) = converts.get(&key) {
-            if seen.insert(op) {
-                u.types.push((op, e.span));
-            }
-        }
-    };
-    let key = match &e.kind {
-        H::Upcast(inner) => Some((inner.ty, e.ty, e.span)),
-        // A value of a generic body boxed as a dynamic type (`never_call_requirement`).
-        H::ToDyn { expr, .. } => Some((expr.ty, e.ty, e.span)),
-        H::Call {
-            callee: crate::hir::Callee::Intrinsic(Intrinsic::KeyRead | Intrinsic::KeyWrite),
-            args,
-        } => Some((args[0].ty, args[1].ty, e.span)),
-        H::Call {
-            callee: crate::hir::Callee::Intrinsic(Intrinsic::SpreadObject),
-            args,
-        } => {
-            // Of an `Object.assign`: what its sources must not be (`object_assign_new`).
-            if let Some(first) = args.first() {
-                note((first.ty, first.ty, e.span));
-            }
-            Some((e.ty, e.ty, e.span))
-        }
-        // A member of an intersection's part (`crate::part_access`).
-        H::Call {
-            callee: Callee::ParamMethod { .. },
-            args,
-        } => args.first().map(|recv| (recv.ty, e.ty, e.span)),
-        _ => None,
-    };
-    if let Some(key) = key {
-        note(key);
+    out.extend(
+        inits
+            .into_iter()
+            .map(|(d, (b, _))| (d, Uses::of(Rc::new(b), types))),
+    );
+    for (_, u) in &mut out {
+        u.construct(cx);
     }
-}
-
-/// Records what expression `e` mentions and instantiates in `u` (`news`: the types it
-/// constructs, resolved by [`constructed`] afterwards; `guard`: its guard bits).
-fn add_site(
-    tys: &Types,
-    u: &mut Uses,
-    news: &mut Vec<(DefId, Vec<TyId>, Span, u64)>,
-    seen: &mut FxHashSet<TyId>,
-    e: &Expr,
-    guard: u64,
-    types: bool,
-) {
-    if types && seen.insert(e.ty) {
-        u.types.push((e.ty, e.span));
-    }
-    let mut mention = |u: &mut Uses, ts: &[TyId]| {
-        for t in ts.iter().filter(|_| types) {
-            if seen.insert(*t) {
-                u.types.push((*t, e.span));
-            }
-        }
-    };
-    match site(tys, e) {
-        Some(Site::Call(d, targs)) => {
-            mention(u, &targs);
-            u.calls.push((d, targs, e.span));
-            u.guards.push(guard);
-        }
-        Some(Site::Closure(c)) => {
-            u.closures.push(c);
-            u.closure_guards.push(guard);
-        }
-        Some(Site::New(d, targs)) => news.push((d, targs, e.span, guard)),
-        Some(Site::Param(p)) => {
-            mention(u, &p.margs);
-            u.param_calls.push((p, e.span));
-        }
-        None => {}
-    }
-    match &e.kind {
-        E::ToDyn { expr, .. } => u.converts.push((expr.ty, e.ty, e.span)),
-        E::Upcast(inner) if matches!(tys.kind(inner.ty), TyKind::Dyn(..)) => {
-            u.converts.push((inner.ty, e.ty, e.span))
-        }
-        _ => {}
-    }
+    out
 }
 
 /// One instantiation site.

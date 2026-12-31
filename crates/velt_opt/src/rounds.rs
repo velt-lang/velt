@@ -58,6 +58,9 @@ pub(crate) fn speed_round(
         dead_funcs::drop_bodies(program, &live);
     }
     drop(away);
+    if puts_away {
+        t.time("put away", || crate::away::all(program));
+    }
     let funcs = (program.funcs.iter_mut().zip(live)).filter(|(f, l)| *l && f.has_body());
     let (aggs, statics) = (&program.aggs, &program.statics);
     let vtables = std::sync::atomic::AtomicBool::new(false);
