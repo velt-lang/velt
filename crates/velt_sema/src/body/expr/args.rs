@@ -61,6 +61,7 @@ impl FnCx<'_, '_> {
         // method's) never sees this one's.
         let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
+        let ordered = std::mem::take(&mut self.order_defaults);
         let signature_result = self.signature_result_hint.take();
         let receiver = std::mem::take(&mut self.f32_receiver);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
@@ -230,9 +231,12 @@ impl FnCx<'_, '_> {
         self.join_args(c, &type_args, &checked, &receiver);
         let before = self.cx.diags.len();
         let mut hargs = vec![];
-        let mut pre = guarded.then(|| self.f.tries.push(vec![])).map(|()| vec![]);
+        let ordered = ordered && self.default_sees_args(c, &checked);
+        let mut pre = (guarded || ordered)
+            .then(|| self.f.tries.push(vec![]))
+            .map(|()| vec![]);
         for (h, p) in checked.into_iter().zip(&c.params) {
-            let defaulted = pre.is_some() && self.defaulted_arg(&h, p);
+            let defaulted = pre.is_some() && self.defaulted_arg(&h, p, ordered);
             let h = self.hoist_arg(h, p, (true, defaulted), &mut pre);
             let outer = self.cx.type_level.use_site.replace(h.span);
             let target = self.cx.subst(p.ty, &type_args);

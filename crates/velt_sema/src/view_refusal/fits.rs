@@ -114,7 +114,8 @@ impl Ctx<'_> {
         };
         // Each value of the view's type is one of the object's: `"a" | "b"` of a `string`. So is a
         // generator, whatever it throws.
-        if self.holds_literals_of(h, w) || self.one_generator(h, w) {
+        // So may a tag be where the object's field is an `any` or a `string | number` (#7892).
+        if self.may_hold_literals(h, w) || self.one_generator(h, w) {
             return Some(match self.view_writes(have) {
                 true => Fit::Checked(None),
                 false => Fit::Read,

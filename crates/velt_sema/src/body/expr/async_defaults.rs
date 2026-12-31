@@ -16,6 +16,12 @@
 //! [`FnCx::default_guard`]). A default that can't throw (a literal, a name, `[]`, `x + 1`) is
 //! placed as before, and a call that places none is unchanged. A generator's defaults run at
 //! the call in JavaScript too, so generators are left out.
+//!
+//! **The order.** An argument that is `undefined` takes its default where it is passed, before the arguments
+//! after it run. Where the program can tell (`f(a(), b())`, and the default of the first calls something or
+//! reads what `b` may change), a call of any function holds its arguments the same way, and the defaults come
+//! after them all (#7193, [`FnCx::default_sees_args`]). A default that is a literal can't tell, nor can one with
+//! no argument after it that changes anything: those calls are as they were.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -162,11 +168,36 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `h`, the argument for parameter `p`, one whose default may throw and may run: `h`
-    /// may be `undefined`?
-    pub(super) fn defaulted_arg(&self, h: &hir::Expr, p: &ParamSig) -> bool {
-        let may_undefined = self.cx.dynamic(h.ty).is_some()
-            || (self.cx.ty.nothing_of(h.ty)).is_some_and(|n| n.has_undefined());
-        may_undefined && self.default_may_throw(p)
+    /// may be `undefined`? `ordered`: any default counts.
+    pub(super) fn defaulted_arg(&mut self, h: &hir::Expr, p: &ParamSig, ordered: bool) -> bool {
+        self.may_be_undefined(h) && (self.default_may_throw(p) || ordered && p.default.is_some())
+    }
+
+    fn may_be_undefined(&mut self, h: &hir::Expr) -> bool {
+        h.ty == self.cx.ty.undefined()
+            || self.cx.dynamic(h.ty).is_some()
+            || (self.cx.ty.nothing_of(h.ty)).is_some_and(|n| n.has_undefined())
+    }
+
+    /// The call about to be checked passes its guard on ([`Self::guarded_call`]); `is_async`: it is one of an
+    /// async function.
+    pub(super) fn holds_args(&mut self, is_async: bool) {
+        self.guard_async_defaults = is_async;
+        self.order_defaults = !self.cx.scopes[self.module].is_std;
+    }
+
+    /// Can the program tell that a default of the call of `c` runs before one of the arguments `args`: one
+    /// that isn't constant, of an argument that may be `undefined`, with an argument after it that may change
+    /// something?
+    pub(super) fn default_sees_args(&mut self, c: &Callable, args: &[hir::Expr]) -> bool {
+        let changes = |s: &mut Self, h: &hir::Expr| !pure(h) && s.changes_something(h);
+        let Some(last) = (0..args.len()).rev().find(|&i| changes(self, &args[i])) else {
+            return false;
+        };
+        (args[..last].iter().zip(&c.params)).any(|(h, p)| {
+            let default = p.default.as_ref();
+            default.is_some_and(|d| self.may_be_undefined(h) && !constant(d))
+        })
     }
 
     /// Argument `h` for parameter `p` of a guarded call (`pre` is `Some`), held in a temporary
@@ -468,6 +499,16 @@ fn pure(h: &hir::Expr) -> bool {
     match &h.kind {
         H::Lit(_) | H::Local(..) | H::Global(_) => true,
         H::Field { base, .. } => pure(base),
+        _ => false,
+    }
+}
+
+/// Is the default `d` a literal, or a new list of them: the same whenever it is made?
+fn constant(d: &hir::Expr) -> bool {
+    match &d.kind {
+        H::WrapSome(x) | H::Cast(x) | H::ToDyn { expr: x, .. } => constant(x),
+        H::ArrayLit(xs) => xs.iter().all(constant),
+        H::Lit(_) | H::ConstArray(_) => true,
         _ => false,
     }
 }
