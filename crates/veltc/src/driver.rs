@@ -652,8 +652,8 @@ fn lower_checked(
             velt_opt::debug_delta_heap_calls(&mut program, &changed.functions);
             sess.dev_changed = Some(changed);
         }
-        Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, &mut program)?,
-        None if kept => warm::optimize_kept(sess, &mut program)?,
+        Some(warm::DevOpt::Whole) => warm::optimize_kept(sess, opts, &mut program)?,
+        None if kept => warm::optimize_kept(sess, opts, &mut program)?,
         None => std_cache::stage::optimize(sess, opts, &target, std_use, &mut program)?,
     }
     if let Some(kept) = &mut sess.kept_lowering {
