@@ -304,3 +304,53 @@ fn a_clone_made_before_is_called_again() {
     });
     assert!(calls_clone, "the later call goes to the first clone");
 }
+
+/// A function with many sites: its lists have room for what was added and no more, though they grew by an
+/// entry at a time.
+#[test]
+fn what_is_added_leaves_no_spare_room() {
+    let (mut p, drop, user) = program(&Shape::default());
+    let func = &mut p.funcs[user];
+    let slot = (func.blocks.iter())
+        .find_map(|b| match &b.term {
+            Terminator::Call { args, .. } => Some(args.clone()),
+            _ => None,
+        })
+        .unwrap();
+    for _ in 0..41 {
+        let next = BlockId(func.blocks.len() as u32 + 1);
+        func.blocks.push(BasicBlock {
+            stmts: vec![],
+            term: Terminator::Call {
+                callee: Callee::Func(drop),
+                args: slot.clone(),
+                dest: None,
+                next,
+                unwind: None,
+            },
+        });
+    }
+    let end = Terminator::Return(Operand::Const(Const::Unit, Ty::Unit));
+    func.blocks.push(BasicBlock {
+        stmts: vec![],
+        term: end,
+    });
+    func.locs = vec![vec![None]; func.blocks.len()];
+    for (b, locs) in func.blocks.iter().zip(&mut func.locs) {
+        locs.resize(b.stmts.len() + 1, None);
+    }
+    func.trim();
+    let before = func.blocks.len();
+    assert!(run(&mut p));
+    let func = &p.funcs[user];
+    assert_eq!(func.blocks.len(), before + 42);
+    assert_eq!(func.blocks.capacity(), func.blocks.len());
+    assert_eq!(func.locals.capacity(), func.locals.len());
+    assert_eq!(func.locs.capacity(), func.locs.len());
+    for (b, locs) in func.blocks.iter().zip(&func.locs) {
+        assert_eq!(
+            (b.stmts.capacity(), locs.capacity()),
+            (b.stmts.len(), locs.len())
+        );
+    }
+}
