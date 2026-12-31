@@ -725,3 +725,33 @@ console.log(fill().length);
     assert_eq!(out.len(), 3);
     assert!(matches!(out[0], Reload::Warm), "nothing moves: {out:?}");
 }
+
+/// The key of a property of `globalThis` may be a constant of another module: its text names something, though
+/// nothing beside it says so (velt_sema `kept_alike.rs`).
+#[test]
+fn a_text_that_is_a_key_of_globals_in_another_module_is_found_in_an_edit() {
+    for key in [
+        "Symbol.for(\"a b\")",
+        "Symbol.for(`a b`)",
+        "\"a b\" satisfies string",
+        "\"a b\"",
+        "`a b`",
+    ] {
+        let keys = format!("export const K = {key};\nexport const other = \"not a key\";\n");
+        let main = "import { K, other } from \"./keys\";
+function f(): void { (globalThis as Record<symbol | string, number | undefined>)[K] = 1; }
+f();
+console.log(other);
+";
+        let mut d = Differential::start(&[("main.velt", main), ("keys.velt", &keys)])
+            .expect("the program builds");
+        for (from, to) in [
+            ("a b", "a b more"),
+            ("not a key", "no key at all"),
+            ("", ""),
+        ] {
+            // (Refused, or as a cold build's: this compiler compares.)
+            d.reload(&[("keys.velt", &keys.replacen(from, to, 1))]);
+        }
+    }
+}
