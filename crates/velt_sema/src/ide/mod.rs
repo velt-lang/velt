@@ -119,6 +119,7 @@ fn check_on_current_thread(
         // The editor asks what a body holds: it checks them.
         known: None,
         same: None,
+        std_before: &[],
     });
     // `VELT_SEMA_TIMINGS`: as a check of a build says.
     crate::timings::start();

@@ -219,7 +219,8 @@ fn warm_inner(
             sess.warm_refused = Some(UNSAFE_CODE.into());
             return Ok(None);
         }
-        let checked = match kept.reload(&loaded.modules, loaded.root, &edited, sema_opts) {
+        let with = (sema_opts, &sess.std_before()[..]);
+        let checked = match kept.reload(&loaded.modules, loaded.root, &edited, with) {
             Ok((p, diags)) => {
                 // What the cold front end would report: the warnings of the code the edit left
                 // alone, printed again on every reload.
@@ -688,6 +689,7 @@ fn reparsed(
     };
     let had = sess.sm.files().count();
     let own = super::std_cache::prebuilt_library_files(&kept.library_files);
+    let std_before = sess.std_before();
     let out = {
         let shared = later.as_mut().map(|l| {
             let base = (&mut l.state, modules);
@@ -712,7 +714,8 @@ fn reparsed(
             run: &serve,
             globals: &globals,
         });
-        kept.reload_reparsed(replaced, root, &named, (sema_opts, load), literals)
+        let with = (sema_opts, load, &std_before[..]);
+        kept.reload_reparsed(replaced, root, &named, with, literals)
     };
     // The kept check has them from here on, whatever came of this reload.
     let new: Vec<_> = sess.sm.files().skip(had).collect();

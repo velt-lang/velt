@@ -309,7 +309,7 @@ fn a_reload_from_the_copy_made_ahead_gives_the_same_program() {
         let l = load_src(&BODIES.replace(from, to));
         let names = [("main".to_string(), name.to_string())];
         let reload = || {
-            let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+            let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
             canonical(r.unwrap_or_else(|e| panic!("{e}")).0)
         };
         let copied_then = reload();
@@ -334,7 +334,7 @@ fn a_save_that_comes_meanwhile_stops_the_making_of_the_answers() {
     let asked = |waits: bool| {
         kept.prepare(&std::sync::Arc::new(waits.into()));
         assert!(kept.is_prepared());
-        let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+        let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
         r.unwrap_or_else(|e| panic!("{e}"));
         kept.over_the_whole_program()
     };
@@ -389,7 +389,7 @@ fn found_around_saves(base: &str, edit: (&str, &str), function: &str) {
     let l = load_src(&base.replace(edit.0, edit.1));
     let names = [("main".to_string(), function.to_string())];
     let reload = |kept: &KeptCheck| {
-        let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+        let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
         let program = canonical(r.unwrap_or_else(|e| panic!("{e}")).0);
         (program, kept.over_the_whole_program())
     };
@@ -468,7 +468,7 @@ fn assert_warm_reload_from(base: &str, edited: &str, functions: &[&str], spans: 
         .map(|s| ("main".to_string(), s.to_string()))
         .collect();
     let (warm, _) = kept
-        .reload(&l.modules, l.root, &names, CheckOptions::default())
+        .reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]))
         .unwrap_or_else(|e| panic!("{e}"));
     // A closure the edit adds, and the types only it uses, get other ids in the reload (made
     // last) than in the cold check (made in order): named by what they are.
@@ -582,8 +582,8 @@ fn a_reload_of_a_longer_edit_moving_later_definitions_is_refused() {
     let (_, kept) = program_and_kept(BODIES);
     let l = load_src(&edited);
     let names = [("main".to_string(), "parse".to_string())];
-    let why =
-        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    let why = (kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])))
+        .expect_err("refused");
     assert!(why.contains("moves other definitions"), "{why}");
 }
 
@@ -602,7 +602,7 @@ fn a_reload_of_an_edit_changing_an_inferred_result_falls_back_or_matches() {
     let (_, kept) = program_and_kept(BODIES);
     let l = load_src(&edited);
     let names = vec![("main".to_string(), "total".to_string())];
-    if let Ok((warm, _)) = kept.reload(&l.modules, l.root, &names, CheckOptions::default()) {
+    if let Ok((warm, _)) = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])) {
         let (cold, _) = program_and_kept(&edited);
         assert_eq!(canonical(cold), canonical(warm));
     }
@@ -619,7 +619,7 @@ fn a_reload_of_an_unknown_function_is_refused() {
     ] {
         let names = vec![(m.to_string(), f.to_string())];
         assert!(kept
-            .reload(&l.modules, l.root, &names, CheckOptions::default())
+            .reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]))
             .is_err());
     }
 }
@@ -715,8 +715,8 @@ fn a_reload_of_an_edit_adding_a_wrapper_s_cast_is_refused() {
     let (_, kept) = program_and_kept(base);
     let l = load_src(&edited);
     let names = vec![("main".to_string(), "same".to_string())];
-    let e =
-        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    let e = (kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])))
+        .expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
 }
 
@@ -730,8 +730,8 @@ fn a_reload_of_an_edit_giving_back_an_any_as_a_wrapper_is_refused() {
     let (_, kept) = program_and_kept(base);
     let l = load_src(&edited);
     let names = vec![("main".to_string(), "same".to_string())];
-    let e =
-        (kept.reload(&l.modules, l.root, &names, CheckOptions::default())).expect_err("refused");
+    let e = (kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[])))
+        .expect_err("refused");
     assert!(e.contains("returns or throws"), "{e}");
 }
 
@@ -754,7 +754,7 @@ fn a_reload_of_an_edit_bringing_the_first_view_is_refused() {
     let l = load_src(&views);
     let names = vec![("main".to_string(), "other".to_string())];
     // For the std code views need, or the answer about views itself, whichever is looked at first.
-    let reload = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    let reload = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
     assert!(
         reload.is_err(),
         "a reload over a body checked without views"
@@ -782,7 +782,7 @@ fn a_reload_of_an_edit_writing_the_first_string_tag_is_refused() {
     let reload = |line: &str| {
         let l = load_src(&base(line));
         let names = vec![("main".to_string(), "made".to_string())];
-        kept.reload(&l.modules, l.root, &names, CheckOptions::default())
+        kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]))
             .map(|_| ())
     };
     assert_eq!(reload("o.another = 1;"), Ok(()));

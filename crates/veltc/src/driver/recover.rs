@@ -151,6 +151,7 @@ fn check_recovering_once(
         entry_facts,
         known: None,
         same: None,
+        std_before: &[],
     });
     // The recovered trees can hold shapes no clean parse produces: a type checker failure on
     // them costs these findings only, never the syntax errors already reported.

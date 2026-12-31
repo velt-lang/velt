@@ -338,6 +338,9 @@ impl KeptLowering {
                     self.seed.refresh_closures(cx, &closures_changed);
                 }
                 self.seed.refresh_passing(cx, &built);
+                if let Some(program) = self.hir.as_deref() {
+                    self.seed.uses_std(program, None);
+                }
                 let delta = cx.delta(built.into_iter());
                 for (i, f) in &delta.funcs {
                     self.places.insert(*i, f);

@@ -136,6 +136,10 @@ pub(crate) struct ForReload {
     /// The std modules the driver served for the check, which the kept check owns: a pass after the
     /// bodies that asks for one gets it, as it did in the check.
     pub served: Option<&'static crate::StdLoads>,
+    /// The parts of std that the versions before this one used ([`crate::Loads::std_before`]).
+    pub std_before: std::sync::Arc<rustc_hash::FxHashSet<String>>,
+    /// Those of them that came after the kept check, whose blocks of std's code are still to be walked.
+    pub std_since: Vec<String>,
     /// The bodies are checked again: what a pass asks for is given from `served`. (A body that asks
     /// for a module it didn't need before is refused, `body::lazy_std::reach_again`.)
     pub past_bodies: bool,

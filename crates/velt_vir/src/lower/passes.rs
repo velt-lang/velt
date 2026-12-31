@@ -187,7 +187,7 @@ fn start_after(
         }
         false => cx.start(next),
     };
-    (start.started, start.for_build) = (last.is_some() && !borrowed, true);
+    (start.started, start.for_build) = (boxing::Started(last.is_some() && !borrowed), true);
     start.asks = asks;
     start.note_glue(cx.traces.made);
     Some(start)
@@ -548,9 +548,10 @@ fn lower_passes<'h>(
                 Want::Seed => {
                     let asks = cx.asks();
                     let mut version = cx.seed(&next);
+                    version.uses_std(hir, opts.counted_seed);
                     version.outgrown =
                         last.is_some_and(|s| s.outgrown || boxing::outgrown(&s.asks, &asks));
-                    version.asks = asks;
+                    (version.asks, version.started) = (asks, boxing::Started(last.is_some()));
                     // The versions of a running program keep what one of them has left.
                     let start = (!version.outgrown).then(|| start_after(&mut cx, &next, last));
                     Seeds {
