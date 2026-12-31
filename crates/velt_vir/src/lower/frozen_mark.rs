@@ -56,7 +56,7 @@ impl super::Cx<'_> {
             return false;
         }
         let t = self.ph_rep(t);
-        matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable().contains(d))
+        matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.marked(crate::lower::std_defs::not_there::Mark::Freezable, *d))
             && self.boxed(t)
     }
 
@@ -158,7 +158,10 @@ impl FnLower<'_, '_> {
         let o = crate::lower::record::never_kept("the types that keep a frozen mark");
         let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs(o).len() as u32)
             .map(hir::DefId)
-            .filter(|d| self.cx.hir.freezable().contains(d))
+            .filter(|d| {
+                self.cx
+                    .marked(crate::lower::std_defs::not_there::Mark::Freezable, *d)
+            })
             .collect();
         let done = self.new_block();
         for d in defs {

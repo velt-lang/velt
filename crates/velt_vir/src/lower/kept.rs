@@ -16,7 +16,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashSet;
 use velt_common::FileId;
 use velt_sema::hir::{self, DefId, TyId};
-use velt_sema::interface::{Change, Summary};
+use velt_sema::interface::Summary;
 
 use super::boxing::told::News;
 use super::std_defs::StdDefs;
@@ -36,6 +36,11 @@ pub(super) use answers::About;
 mod places;
 use places::Places;
 pub(super) use places::{files_of, InFile};
+
+#[path = "kept_changes.rs"]
+mod changes;
+use changes::changed_closures;
+pub use changes::other_types;
 
 #[path = "delta.rs"]
 mod delta;
@@ -195,6 +200,14 @@ impl KeptLowering {
             .unwrap_or_else(|| super::ice("a kept lowering without its program"))
     }
 
+    /// The types of [`Self::hir`], and after them those lowering made.
+    pub fn types(&self) -> &hir::TyTable {
+        match &self.cx {
+            Some(cx) => &cx.types,
+            None => &self.hir().types,
+        }
+    }
+
     /// Takes the checked program out to `edit` it in place, which changes nothing but the values
     /// of literals and positions; [`Self::splice`] then takes it back without comparing it with
     /// what it was. `Err`: `edit`'s, which left it alone.
@@ -255,6 +268,7 @@ impl KeptLowering {
         // borrows it (`std_fns`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
+        cx.types.add_after(&program.types);
         cx.types.left.stays_in(&program.types.left);
         cx.std_fns = std::cell::OnceCell::new();
         if !literals {
@@ -270,6 +284,7 @@ impl KeptLowering {
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
         cx.hook_externs = std::cell::OnceCell::new();
+        let there = (self.hir.as_deref()).map_or(vec![], |old| cx.there_now(old));
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
         let moved = (self.hir.as_deref()).map_or(vec![], |old| reread::moved(old, &program));
@@ -280,6 +295,16 @@ impl KeptLowering {
             let new = || super::srcloc::LocMap::new(sm, opts);
             had.map_or_else(new, |l| l.again(sm, opts)).into()
         });
+        if let Some(name) = there.first() {
+            // Who asked may have told others: the program is lowered whole.
+            self.cx = None;
+            let program = self.hir.take().unwrap_or_else(|| super::ice("no program"));
+            let more = there.len() - 1;
+            return Err((
+                format!("the edit changes `{name}` and {more} more that code asked about"),
+                program,
+            ));
+        }
         // (Where values are made is said of all functions of a file: that report has them all lowered.)
         let only = match (values, &cx.locs, before, self.hir.as_deref()) {
             (Some(values), Some(now), Some(before), Some(program)) if !cx.report_sites => {
@@ -337,83 +362,6 @@ fn with_shaders(old: &hir::Program, new: &hir::Program, files: &[FileId]) -> Vec
     all.sort_unstable_by_key(|f| f.0);
     all.dedup();
     all
-}
-
-/// The first type whose number stands for another type in `new` than in `old`, or that only one of
-/// them has, if there is one.
-pub fn other_types(old: &hir::Program, new: &hir::Program) -> Option<String> {
-    let (a, b) = (&old.types, &new.types);
-    let kind = |p: &hir::Program, i: usize| {
-        if i >= p.types.len() {
-            return "none".to_string();
-        }
-        let kind = p.types.kind(hir::TyId(i as u32));
-        let def = match kind {
-            hir::TyKind::Adt(d, _) | hir::TyKind::Dyn(d, _) => p.defs.get(d.0 as usize),
-            _ => None,
-        };
-        let name = match def {
-            Some(hir::Def::Adt(a)) => format!("`{}` ", a.name),
-            Some(hir::Def::Enum(e)) => format!("`{}` ", e.name),
-            Some(hir::Def::Interface(n)) => format!("`{}` ", n.name),
-            _ => String::new(),
-        };
-        name + &format!("{kind:?}").chars().take(200).collect::<String>()
-    };
-    let differs = |&i: &usize| {
-        i >= a.len() || i >= b.len() || {
-            let i = hir::TyId(i as u32);
-            a.kind(i) != b.kind(i)
-        }
-    };
-    let i = (0..a.len().max(b.len())).find(differs)?;
-    Some(format!(
-        "type {i} of {} was {} and is {} (of {})",
-        a.len(),
-        kind(old, i),
-        kind(new, i),
-        b.len()
-    ))
-}
-
-/// Did a closure's interface change? Refuse the splice for any other interface change.
-fn changed_closures(
-    (old, was): (&hir::Program, &Arc<Summary>),
-    (new, is): (&hir::Program, &Arc<Summary>),
-    files: &[FileId],
-) -> Result<FxHashSet<String>, String> {
-    // The last version's, where the two plainly are the same (`KeptLowering::same_interfaces`).
-    if Arc::ptr_eq(was, is) {
-        debug_assert!(other_types(old, new).is_none() && new.defs.len() == old.defs.len());
-        return Ok(FxHashSet::default());
-    }
-    if let Some(which) = other_types(old, new) {
-        return Err(format!("the edit makes other types: {which}"));
-    }
-    if new.defs.len() < old.defs.len() {
-        return Err("the edit has fewer definitions".into());
-    }
-    // A closure of a function in an edited file is lowered again with it, whatever its
-    // interface; any other interface is everyone's.
-    let own: FxHashSet<&str> = (new.defs.iter())
-        .filter_map(|d| match d {
-            hir::Def::Fn(f) if files.contains(&f.span.file) => Some(f.name.as_str()),
-            hir::Def::Global(g) if files.contains(&g.span.file) => Some(g.name.as_str()),
-            _ => None,
-        })
-        .collect();
-    let closure_of_own =
-        |name: &str| (name.find("::{closure#")).is_some_and(|at| own.contains(&name[..at]));
-    let mut closures = FxHashSet::default();
-    for change in was.changes(is) {
-        match change {
-            Change::Fn(name) if closure_of_own(&name) => {
-                closures.insert(name);
-            }
-            other => return Err(format!("the edit changes the interface of {other}")),
-        }
-    }
-    Ok(closures)
 }
 
 impl Cx<'_> {
@@ -518,7 +466,7 @@ impl Cx<'_> {
             self.funcs[id.0 as usize] = None;
             self.building.remove(id);
         }
-        let works = self.work_map.len();
+        let (works, functions) = (self.work_map.len(), self.funcs.len());
         // `velt_main`, never built again, runs a synchronous `main` as a root task when the
         // program reaches tasks (entry.rs): an edit that first starts one needs it built again.
         let tasks = self.reaches_tasks();
@@ -601,6 +549,9 @@ impl Cx<'_> {
                 let changes = self.boxing.changes(&next);
                 return Err(format!("the edit counts other types: {changes}"));
             }
+        }
+        if let Some(name) = self.is_there_twice(functions) {
+            return Err(format!("`{name}` is in the program again"));
         }
         self.unfreeze_module_reach();
         self.version_deferred();
@@ -700,6 +651,18 @@ impl Cx<'_> {
         self.cycle_table_fill();
         self.drain_splice();
         Ok(())
+    }
+
+    /// A function lowered since there were `before` whose symbol one before it has: a part of std that was taken
+    /// out, whose definitions have other numbers as it comes back. What was lowered of it first is still there.
+    fn is_there_twice(&self, before: usize) -> Option<String> {
+        let (old, new) = self.funcs.split_at(before);
+        let new: FxHashSet<&str> = (new.iter().flatten()).map(|f| f.symbol.as_str()).collect();
+        if new.is_empty() {
+            return None;
+        }
+        let mut old = old.iter().flatten().map(|f| f.symbol.as_str());
+        old.find(|s| new.contains(s)).map(crate::mangle::demangle)
     }
 
     /// The functions `which` as a [`Delta`], with the program's tables.

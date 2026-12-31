@@ -31,6 +31,7 @@ pub(crate) fn check_again(
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
+    crate::kept_views::note(cx, defs);
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
         return Err(format!("`{}` was not recorded", name(cx, d)));
     }
@@ -57,23 +58,27 @@ pub(crate) fn check_again(
         }
     }
     crate::body::pure_init::as_asked(cx, &pure)?;
-    match cx.recheck_refused() {
-        Some(why) => Err(why),
-        None => Ok(from),
-    }
+    refused(cx)?;
+    Ok(from)
 }
 
-/// Walks what the bodies of `defs`, checked again ([`check_again`]), reach of std. `Err` when they make std code
-/// live that wasn't checked or loaded.
-pub(crate) fn reaches_as_before(cx: &mut Ctx, defs: &[DefId]) -> Result<(), String> {
-    let reached = crate::body::lazy_std::reach_again(cx, defs);
+/// Why the reload can't go on from the bodies checked again, or from what they reach.
+fn refused(cx: &mut Ctx) -> Result<(), String> {
     if let Some(why) = cx.recheck_refused() {
         return Err(why);
     }
-    match reached {
-        true => Err("the edit reaches std code the kept check did not check or load".into()),
-        false => Ok(()),
+    if cx.load_refused() || cx.std_missed {
+        return Err("the edit needs a std module that changes what was checked without it".into());
     }
+    Ok(())
+}
+
+/// Walks what the bodies of `defs`, checked again ([`check_again`]), reach of std; what of it wasn't loaded or
+/// checked is now. Is that more than the kept check has? `Err` when it can't be loaded late.
+pub(crate) fn reaches_more(cx: &mut Ctx, defs: &[DefId]) -> Result<bool, String> {
+    let more = crate::body::lazy_std::reach_again(cx, defs);
+    refused(cx)?;
+    Ok(more)
 }
 
 /// May the text `s` be the name of a member, a module or a function, or a format of `console.log`?

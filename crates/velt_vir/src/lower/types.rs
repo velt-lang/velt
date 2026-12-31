@@ -724,6 +724,11 @@ pub(super) struct AnonShapes {
 }
 
 impl AnonShapes {
+    /// Is there a type for the shape `key` that sema had no definition for?
+    pub(super) fn stands_for(&self, key: &Vec<ShapeField>) -> bool {
+        self.reps.contains_key(key)
+    }
+
     /// A copy, but of `ops`: sema's types, which no question changes.
     fn without_ops(&self) -> AnonShapes {
         AnonShapes {
