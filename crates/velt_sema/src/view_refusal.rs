@@ -382,9 +382,6 @@ impl Ctx<'_> {
             let i = next;
             next += 1;
             let (s, t) = (self.view_core(s), self.view_core(t));
-            if self.std_refused((s, t), (&uses, &mut known)) {
-                continue;
-            }
             let getter = i < getters.len();
             if s == t || found.contains(&(s, t)) || !getter && self.one_type(s, t) {
                 continue;
@@ -401,7 +398,7 @@ impl Ctx<'_> {
                 || array
                 || self.view_object(s)
                 || self.literal_struct(s)
-                || self.object_class(s);
+                || self.object_class(s) && !self.std_refused((s, t), (&uses, &mut known));
             // The index names no pair that a cast can't make: asked of those that come here another way.
             let mut unmade = |cx: &mut Self, known: &mut Known| match every {
                 true => unmade.contains(&(s, t)),
@@ -499,8 +496,9 @@ impl Ctx<'_> {
         if known.unfit.contains(&asked) {
             return false;
         }
-        let fits = !self.std_refused((from, to), (uses, &mut *known))
-            && self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
+        // (Not of what else std declares, such as an `any` or an array: as fits.rs tells.)
+        let refused = self.object_class(from) && self.std_refused((from, to), (uses, &mut *known));
+        let fits = !refused && self.fields_view_as((from, to), (uses, &mut *known, wide), seen);
         if !fits {
             known.unfit.insert(asked);
         }
