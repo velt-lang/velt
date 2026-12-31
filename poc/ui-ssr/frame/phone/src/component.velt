@@ -1,0 +1,107 @@
+// What a phone has besides a window. A component of velvet/native runs here too: PhoneOut extends NativeOut.
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
+import type { ExposedOf, Slots, Tag } from "velvet/core";
+import { Made, Out } from "velvet/core";
+import { PhoneOut } from "./out";
+import type { SafeArea } from "./out";
+import type { Window } from "velvet/native";
+
+/** Kept as the core's own components are; its setup is given this target's context. */
+class MadeHere<P> extends Made {
+  private readonly run: (context: PhoneContext<P>) => (out: PhoneOut) => void;
+  private readonly own: Tag<P>;
+
+  constructor(run: (context: PhoneContext<P>) => (out: PhoneOut) => void, own: Tag<P>) {
+    super();
+    this.run = run;
+    this.own = own;
+  }
+  get setup(): any {
+    return this.run;
+  }
+  get props(): any {
+    return this.own;
+  }
+  start(out: Out, props?: any): (out: Out) => void {
+    const here = out as PhoneOut;
+    const render = this.run({ props: props === undefined ? this.own : (props as Tag<P>), out: here });
+    return (out) => render(out as PhoneOut);
+  }
+}
+
+export struct PhoneContextOf<T, S, X> {
+  readonly props: T;
+  readonly out: PhoneOut;
+  get window(): Window {
+    return this.out.window;
+  }
+  /** What the system covers at each side; it changes when the phone is turned. */
+  get safeArea(): SafeArea {
+    return this.out.safeArea;
+  }
+  /** Back was asked for: `run` answers whether it did something with it. The last asked for is asked first. */
+  get onBack(): (run: () => boolean) => void {
+    const { out } = this;
+    return (run) => out.back(run);
+  }
+
+  // The core's names, as its own Context has them.
+  get slots(): S {
+    return slotsOf(this.props) as S;
+  }
+  get signal(): SignalFn {
+    return signalOf(this.out);
+  }
+  get computed(): ComputedFn {
+    return computedOf(this.out);
+  }
+  get effect(): EffectFn {
+    return effectOf(this.out);
+  }
+  get watch(): WatchFn {
+    return watchOf(this.out);
+  }
+  get onCreated(): HookFn {
+    return hookOf(this.out, "created");
+  }
+  get onMounted(): HookFn {
+    return hookOf(this.out, "mounted");
+  }
+  get onUpdated(): HookFn {
+    return hookOf(this.out, "updated");
+  }
+  get onUnmounted(): HookFn {
+    return hookOf(this.out, "unmounted");
+  }
+  get onSleep(): HookFn {
+    return hookOf(this.out, "sleep");
+  }
+  get onWake(): HookFn {
+    return hookOf(this.out, "wake");
+  }
+  get provide(): ProvideFn {
+    return provideOf(this.out);
+  }
+  get inject(): InjectFn {
+    return injectOf(this.out);
+  }
+  get errorScope(): ErrorScopeFn {
+    return errorScopeOf(this.out);
+  }
+  get useData(): UseDataFn {
+    return useDataOf(this.out);
+  }
+  get expose(): (api: X) => void {
+    const { out } = this;
+    return (api) => out.expose(api);
+  }
+}
+export type PhoneContext<P> = PhoneContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+
+/** For phones alone. */
+export function component<P = {}>(setup: (context: PhoneContext<P>) => (out: PhoneOut) => void): (props: Tag<P>, out: PhoneOut) => void {
+  return (props: Tag<P>, out: PhoneOut) => {
+    out.component(new MadeHere<P>(setup, props));
+  };
+}

@@ -1,0 +1,46 @@
+import { Last, Made, Out } from "velvet/core";
+import type { Child, ErrorScopeOptions, Hook, Key, Load, Moment } from "velvet/core";
+import { followed } from "velvet/reactive/objects";
+/** An element of the page: in a browser `HTMLElement` itself. */
+export interface PageElement {
+  readonly tagName: string;
+  focus(): void;
+}
+
+/** One page. */
+export class WebOut extends Out {
+  readonly root: PageElement;
+
+  constructor(root: PageElement) {
+    super(new Last());
+    this.root = root;
+  }
+
+  get follows(): (it: any) => any {
+    return followed;
+  }
+  text(s: string): void {
+    throw new Error("stub: lane web");
+  }
+  child(c: Child): void {
+    throw new Error("stub: lane web");
+  }
+  key(key: Key): void {
+    throw new Error("stub: lane web");
+  }
+  component(c: Made): void {
+    throw new Error("stub: lane web");
+  }
+  hook(moment: Moment, run: Hook): void {
+    throw new Error("stub: lane web");
+  }
+  errorScope(options: ErrorScopeOptions): void {
+    throw new Error("stub: lane web");
+  }
+  load(load: Load): void {
+    throw new Error("stub: lane web");
+  }
+  expose(api: any): void {
+    throw new Error("stub: lane web");
+  }
+}

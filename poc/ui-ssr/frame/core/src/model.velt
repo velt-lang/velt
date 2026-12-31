@@ -1,0 +1,38 @@
+// A value seen another way, for inputs: `model={trimmed(name)}`.
+
+import type { Model } from "velvet/reactive";
+
+export class View<A, B> implements Model<B> {
+  private readonly of: Model<A>;
+  private readonly get: (a: A) => B;
+  private readonly set: (b: B, old: A) => A;
+
+  constructor(of: Model<A>, get: (a: A) => B, set: (b: B, old: A) => A) {
+    this.of = of;
+    this.get = get;
+    this.set = set;
+  }
+  get value(): B {
+    return this.get(this.of.value);
+  }
+  peek(): B {
+    return this.get(this.of.peek());
+  }
+  set value(b: B) {
+    this.of.value = this.set(b, this.of.value);
+  }
+}
+
+/** `get` for the input, `set` for the signal. */
+export function view<A, B>(of: Model<A>, get: (a: A) => B, set: (b: B, old: A) => A): Model<B> {
+  return new View<A, B>(of, get, set);
+}
+
+export function trimmed(of: Model<string>): Model<string> {
+  return view(of, (s) => s, (s) => s.trim());
+}
+
+/** A number typed as text; what is no number leaves the old one. */
+export function numeric(of: Model<number>): Model<string> {
+  return view(of, (n) => `${n}`, (s, old) => (s.trim() === "" || Number.isNaN(Number(s)) ? old : Number(s)));
+}

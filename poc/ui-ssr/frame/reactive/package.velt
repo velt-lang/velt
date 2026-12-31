@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// Values that can be followed. No variable of a module in it.
+export const pkg: Package = {
+  name: "velvet/reactive",
+  version: "0.0.1",
+  dependencies: {  },
+};

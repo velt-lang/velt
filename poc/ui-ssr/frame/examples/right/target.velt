@@ -1,0 +1,65 @@
+// A whole target by somebody else: text with a line for each text, shown once. 45 lines.
+
+import { component, defineInjectable, Define, Last, Made, Out, Part } from "velvet/core";
+import type { Child, ErrorScopeOptions, Hook, Key, Load, Moment, Signal } from "velvet/core";
+
+class Lines extends Out {
+  readonly lines: string[] = [];
+
+  constructor() {
+    super(new Last());
+  }
+  get follows(): null {
+    return null;
+  }
+  text(s: string): void {
+    this.lines.push(s);
+  }
+  child(c: Child): void {
+    if (c instanceof Part) {
+      c.write(this);
+    } else if (Array.isArray(c)) {
+      for (const one of c) {
+        one.write(this);
+      }
+    } else if (typeof c === "string" || typeof c === "number") {
+      this.text(`${c}`);
+    }
+  }
+  key(key: Key): void {}
+  component(c: Made): void {
+    const { offers } = this;
+    c.start(this)(this);
+    this.offers = offers;
+  }
+  hook(moment: Moment, run: Hook): void {}
+  errorScope(options: ErrorScopeOptions): void {}
+  load(load: Load): void {}
+  expose(api: any): void {}
+}
+
+const depth = defineInjectable<number>("depth", () => 0);
+const Tree = component<{ name: string; below: string[] } & Define.Slot<"leaf", string> & Define.Slot<"default">>(({ props, slots, signal, computed, provide, inject }) => {
+  const at = inject(depth);
+  provide(depth, at + 1);
+  const n = signal(at);
+  const state = signal({ seen: ["a"] });
+  const twice = computed(() => n.value * 2 + state.seen.length);
+  return (out) => {
+    n.value += 1;
+    state.seen.push("b");
+    out.text(`${props.name} at ${at}, twice ${twice.value}`);
+    out.child(slots.leaf?.(props.name) ?? "no leaf");
+    out.child(slots.default?.());
+    if (props.below.length > 0) {
+      Tree({ name: props.below[0], below: props.below.slice(1), slots: { leaf: (s) => `leaf of ${s}` } }, out);
+    }
+  };
+});
+
+function main() {
+  const out = new Lines();
+  Tree({ name: "top", below: ["mid", "low"], children: "a child" }, out);
+  Tree({ name: "beside", below: [] }, out);
+  console.log(out.lines.join("\n"));
+}

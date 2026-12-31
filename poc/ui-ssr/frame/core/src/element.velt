@@ -1,0 +1,17 @@
+// What can be shown.
+
+import type { Out } from "./out";
+
+/**
+ * Something to show. Each target's JSX gives a class of its own that extends this one, and so is what a
+ * component of the core gives (`Made`). A target's own tags take only `its class | Made`, so a tag of another
+ * target in them is a type error; the core's components take any `Part`.
+ */
+export abstract class Part {
+  /** May be called again, or never: it holds nothing that is used up. */
+  abstract write(out: Out): void;
+}
+
+/** What may stand between tags. `null`, `undefined`, `true` and `false` show nothing but keep their place. */
+export type Child = Part | Part[] | string | number | boolean | null | undefined;
+export type Key = string | number;

@@ -1,0 +1,7 @@
+// error: model
+import { component, Define } from "velvet/core";
+const A = component<Define.Model<string>>(({ props, signal }) => {
+  const n = signal(1);
+  return (out) => A({ model: n }, out);
+});
+function main() {}

@@ -1,0 +1,96 @@
+// A window's component: the core's context, and the window.
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
+import type { ExposedOf, Slots, Tag } from "velvet/core";
+import { Made, Out } from "velvet/core";
+import { NativeOut, Window } from "./out";
+
+/** Kept as the core's own components are; its setup is given this target's context. */
+class MadeHere<P> extends Made {
+  private readonly run: (context: NativeContext<P>) => (out: NativeOut) => void;
+  private readonly own: Tag<P>;
+
+  constructor(run: (context: NativeContext<P>) => (out: NativeOut) => void, own: Tag<P>) {
+    super();
+    this.run = run;
+    this.own = own;
+  }
+  get setup(): any {
+    return this.run;
+  }
+  get props(): any {
+    return this.own;
+  }
+  start(out: Out, props?: any): (out: Out) => void {
+    const here = out as NativeOut;
+    const render = this.run({ props: props === undefined ? this.own : (props as Tag<P>), out: here });
+    return (out) => render(out as NativeOut);
+  }
+}
+
+export struct NativeContextOf<T, S, X> {
+  readonly props: T;
+  readonly out: NativeOut;
+  get window(): Window {
+    return this.out.window;
+  }
+
+  // The core's names, as its own Context has them.
+  get slots(): S {
+    return slotsOf(this.props) as S;
+  }
+  get signal(): SignalFn {
+    return signalOf(this.out);
+  }
+  get computed(): ComputedFn {
+    return computedOf(this.out);
+  }
+  get effect(): EffectFn {
+    return effectOf(this.out);
+  }
+  get watch(): WatchFn {
+    return watchOf(this.out);
+  }
+  get onCreated(): HookFn {
+    return hookOf(this.out, "created");
+  }
+  get onMounted(): HookFn {
+    return hookOf(this.out, "mounted");
+  }
+  get onUpdated(): HookFn {
+    return hookOf(this.out, "updated");
+  }
+  get onUnmounted(): HookFn {
+    return hookOf(this.out, "unmounted");
+  }
+  get onSleep(): HookFn {
+    return hookOf(this.out, "sleep");
+  }
+  get onWake(): HookFn {
+    return hookOf(this.out, "wake");
+  }
+  get provide(): ProvideFn {
+    return provideOf(this.out);
+  }
+  get inject(): InjectFn {
+    return injectOf(this.out);
+  }
+  get errorScope(): ErrorScopeFn {
+    return errorScopeOf(this.out);
+  }
+  get useData(): UseDataFn {
+    return useDataOf(this.out);
+  }
+  get expose(): (api: X) => void {
+    const { out } = this;
+    return (api) => out.expose(api);
+  }
+}
+export type NativeContext<P> = NativeContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+
+/** For windows alone, on every system that has them. */
+export function component<P = {}>(setup: (context: NativeContext<P>) => (out: NativeOut) => void): (props: Tag<P>, out: NativeOut) => void {
+  return (props: Tag<P>, out: NativeOut) => {
+    out.component(new MadeHere<P>(setup, props));
+  };
+}

@@ -1,0 +1,198 @@
+// `component`, and what its setup is given.
+
+import type { Computed, Model as ModelOf, SignalOf } from "velvet/reactive";
+import type { AsyncState, DataKey, FetchContext } from "./data";
+import { Part } from "./element";
+import type { Child } from "./element";
+import type { ErrorScopeOptions } from "./errors";
+import type { Injectable } from "./inject";
+import type { EffectFn } from "./given";
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, useDataOf, watchOf } from "./given";
+import type { Hook, Out } from "./out";
+import type { Ref } from "./ref";
+
+/**
+ * What a component takes beside its props, declared with them:
+ *
+ *     component<{ title: string } & Define.Slot<"default"> & Define.Slot<"row", Book>>(({ props, slots }) => …)
+ *     <List title="Books" slots={{ row: (b) => <b>{b.title}</b> }}>text</List>
+ */
+export namespace Define {
+  /** `slots.row?.(value)`. What stands between the tags is the slot "default". */
+  export type Slot<N extends string, V = void> = {
+    __slots?: { [K in N]?: [V] extends [void] ? () => Child : (value: V) => Child };
+  };
+  /** What the component gives to a `ref` on its tag, with `expose`. */
+  export type Expose<T> = { __exposed?: T };
+  /** A value the component shows and changes: `props.model.value`; on the tag a signal, `model={name}`. */
+  export type Model<T> = { model: ModelOf<T> };
+}
+
+export type SlotsOf<P> = P extends { __slots?: infer S } ? NonNullable<S> : {};
+export type ExposedOf<P> = P extends { __exposed?: infer T } ? NonNullable<T> : never;
+type Declares = "__slots" | "__exposed";
+type OwnOf<P> = { [K in keyof P as K extends Declares ? never : K]: P[K] };
+
+/**
+ * What may stand on the component's tag. It is `P` itself unless `P` declares a slot or something exposed:
+ * a tag is never given extras that the component doesn't have, as each costs every use of it.
+ */
+export type Tag<P> = "__slots" extends keyof P
+  ? OwnOf<P> & { slots?: SlotsOf<P>; children?: Child } & RefOf<P>
+  : "__exposed" extends keyof P ? OwnOf<P> & RefOf<P> : P;
+type RefOf<P> = "__exposed" extends keyof P ? { ref?: Ref<ExposedOf<P>> } : {};
+
+export type Slots<P> = { default?: () => Child } & SlotsOf<P>;
+
+/**
+ * What a setup is given: taken apart, `({ props, signal, onMounted }) => …`, or whole. The names are getters, so
+ * that a component costs only what it takes out.
+ */
+export struct ContextOf<T, S, X> {
+  /**
+   * One object for the component's whole life; its fields are what the parent gave last. Read them where they
+   * are used, in the render, a `computed`, an effect or a handler. What setup takes out of it keeps its first
+   * value; a development build says so when that field changes. A new function in an `on…` prop is no reason to
+   * render: the newest is called.
+   */
+  readonly props: T;
+  readonly out: Out;
+
+  /** `slots.default?.()`, `slots.row?.(book)`, in the render. One that isn't given is `undefined`. */
+  get slots(): S {
+    return slotsOf(this.props) as S;
+  }
+  /** State of this component: made in setup, it lasts as long as something holds it. */
+  get signal(): <V>(value: V) => SignalOf<V> {
+    return signalOf(this.out);
+  }
+  get computed(): <V>(make: () => V) => Computed<V> {
+    return computedOf(this.out);
+  }
+  /**
+   * Never on a server. Elsewhere at once, and again after what it read has changed, until the component ends:
+   * before the component's own render. `effect((onCleanup) => …)`: what is given to it runs before the next time, and at the end.
+   */
+  get effect(): EffectFn {
+    return effectOf(this.out);
+  }
+  /** Never on a server. `run` is called when what `source` gives is another value, not at first. */
+  get watch(): <V>(source: () => V, run: (now: V, before: V) => void) => void {
+    return watchOf(this.out);
+  }
+  /** After setup, before the first render; the only hook that a server runs. */
+  get onCreated(): (run: Hook) => void {
+    return hookOf(this.out, "created");
+  }
+  /**
+   * Once in the component's life, when what it shows is in its place and has its size, before a user sees it.
+   * Those of a turn run in the order they were asked for: parents first. Not again when an app wakes.
+   */
+  get onMounted(): (run: Hook) => void {
+    return hookOf(this.out, "mounted");
+  }
+  /** After each render of this component but the first, when its own elements are changed, before the components in it that
+   * were there render again. (New ones have rendered by then.) */
+  get onUpdated(): (run: Hook) => void {
+    return hookOf(this.out, "updated");
+  }
+  /**
+   * When the component ends, before what it shows is taken away: those further in first, then its own, the last asked for
+   * first. Not when the program ends.
+   */
+  get onUnmounted(): (run: Hook) => void {
+    return hookOf(this.out, "unmounted");
+  }
+  /**
+   * The app isn't seen any more: a hidden page, a phone's app in the background. It may be ended after this
+   * WITHOUT A WORD, so what has to last is written here. Nothing is ended or shown anew by itself.
+   */
+  get onSleep(): (run: Hook) => void {
+    return hookOf(this.out, "sleep");
+  }
+  /** It is seen again. (One that was ended starts from nothing: setup and onMounted run, not this.) */
+  get onWake(): (run: Hook) => void {
+    return hookOf(this.out, "wake");
+  }
+  /** Gives `value` to `inject` in the components below this one. */
+  get provide(): <V>(what: Injectable<V>, value: V) => void {
+    return provideOf(this.out);
+  }
+  /** The nearest value provided around this component, else the one of last resort. */
+  get inject(): <V>(what: Injectable<V>) => V {
+    return injectOf(this.out);
+  }
+  get errorScope(): (options: ErrorScopeOptions) => void {
+    return errorScopeOf(this.out);
+  }
+  /** The page waits for it, on a server. `{ late: true }`: the page is sent before it, and it comes after. */
+  get useData(): <V>(key: DataKey, load: (context: FetchContext) => Promise<V>, options?: { late?: boolean }) => AsyncState<V> {
+    return useDataOf(this.out);
+  }
+  get expose(): (api: X) => void {
+    const { out } = this;
+    return (api) => out.expose(api);
+  }
+}
+export type Context<P> = ContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+
+export function slotsOf(tag: any): any {
+  const all: any = {};
+  const named: any = tag.slots;
+  if (named !== undefined) {
+    for (const name of Object.keys(named)) {
+      all[name] = named[name];
+    }
+  }
+  if (tag.children !== undefined) {
+    all.default = (): any => tag.children;
+  }
+  return all;
+}
+
+/** A component of the core in its place, whatever its props: what `Out.component` is given. */
+export abstract class Made extends Part {
+  /** The same function for each use of the same component. */
+  abstract get setup(): any;
+  /** The props of this use, for a target that compares them. */
+  abstract get props(): any;
+  /** Runs the setup; the result writes what the component shows now. `props`: what setup is given in place of its own. */
+  abstract start(out: Out, props?: any): (out: Out) => void;
+
+  write(out: Out): void {
+    out.component(this);
+  }
+}
+
+class MadeOf<P> extends Made {
+  private readonly run: (context: Context<P>) => (out: Out) => void;
+  private readonly own: Tag<P>;
+
+  constructor(run: (context: Context<P>) => (out: Out) => void, own: Tag<P>) {
+    super();
+    this.run = run;
+    this.own = own;
+  }
+  get setup(): any {
+    return this.run;
+  }
+  get props(): any {
+    return this.own;
+  }
+  start(out: Out, props?: any): (out: Out) => void {
+    return this.run({ props: props === undefined ? this.own : (props as Tag<P>), out });
+  }
+}
+
+/**
+ * A component for every target: its file's JSX has no tags (`jsxImportSource core`), only components and slots.
+ * `setup` runs once for each place it stands in and gives the render function, which runs again when something it
+ * read has changed (on a server once).
+ *
+ * A target has a `component` of its own beside this one, whose context has all of this one's names and more.
+ */
+export function component<P = {}>(setup: (context: Context<P>) => (out: Out) => void): (props: Tag<P>, out: Out) => void {
+  return (props: Tag<P>, out: Out) => {
+    out.component(new MadeOf<P>(setup, props));
+  };
+}

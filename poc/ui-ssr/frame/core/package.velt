@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+// Components for any target. No tag, no variable of a module.
+export const pkg: Package = {
+  name: "velvet/core",
+  version: "0.0.1",
+  dependencies: { "velvet/reactive": { path: "../reactive" } },
+  jsx: { importSource: "./src" },
+};

@@ -1,0 +1,117 @@
+// Signals and computed values. `followed` false: plain fields, for a program that shows everything once.
+
+import { changed, follow, upToDate, work } from "./graph";
+
+/** A value to be shown and changed. A signal is one, and so is what a component gets for `model`. */
+export interface Model<T> {
+  value: T;
+  /** The value, without following it. */
+  peek(): T;
+}
+
+/** Reading `value` follows it; writing another value (`Object.is`) tells those who do. */
+export class Signal<T> implements Model<T> {
+  private now: T;
+  private readonly followed: bool;
+  /** Its number in the graph, once something has read it. */
+  private id: i32 = -1;
+
+  constructor(now: T, followed: bool) {
+    this.now = now;
+    this.followed = followed;
+  }
+
+  get value(): T {
+    if (this.followed) {
+      this.id = follow(this.id);
+    }
+    return this.now;
+  }
+
+  set value(next: T) {
+    if (!Object.is(this.now, next)) {
+      this.now = next;
+      if (this.id >= 0) {
+        changed(this.id);
+      }
+    }
+  }
+
+  peek(): T {
+    return this.now;
+  }
+}
+
+/**
+ * A value made from others. It is right whenever it is read, in the handler too, and made again only when one of
+ * them has changed. What `make` throws is thrown at every read, until then.
+ */
+export class Computed<T> {
+  private readonly make: () => T;
+  private made: T[] = [];
+  private failed: Error | null = null;
+  private readonly id: i32;
+
+  /** Not followed: made at the first read, once. */
+  constructor(make: () => T, followed: bool) {
+    this.make = make;
+    this.id = followed ? work(() => this.again()) : -1;
+  }
+
+  get value(): T {
+    if (this.id >= 0) {
+      upToDate(this.id);
+    } else if (this.made.length === 0) {
+      this.made = [this.make()];
+    }
+    if (this.failed !== null) {
+      throw this.failed;
+    }
+    return this.made[0];
+  }
+
+  private again(): bool {
+    const had = this.made;
+    try {
+      this.made = [this.make()];
+      this.failed = null;
+    } catch (e) {
+      this.failed = e instanceof Error ? e : new Error(`${e}`);
+      return true;
+    }
+    return had.length === 0 || !Object.is(had[0], this.made[0]);
+  }
+}
+
+/**
+ * What `signal(value)` gives: an object literal as itself, with its fields followed at any depth
+ * (`form.name = "x"`, `form.rows.push(row)`), anything else in a `Signal`, as `.value`.
+ *
+ * A change made in place is always shown. How many readers run for it is NOT promised: a page tells by
+ * field, a native window by object.
+ */
+export type SignalOf<T> = [T] extends [string] ? Signal<T>
+  : [T] extends [object]
+    ? T extends any[] ? Signal<T> : [Readonly<T>] extends [T] ? (string extends keyof T ? Signal<T> : T) : Signal<T>
+    : Signal<T>;
+
+/** For `isLiteral`: null when `signal` puts a `T` into a `Signal`. */
+type Itself<T> = [T] extends [string] ? null
+  : [T] extends [object]
+    ? T extends any[] ? null : [Readonly<T>] extends [T] ? (string extends keyof T ? null : undefined) : null
+    : null;
+
+function isLiteral<T>(): bool {
+  const itself: any = undefined as Itself<T>;
+  return itself === undefined;
+}
+
+/** `follows`: gives an object literal with its fields followed (objects.velt); null: nothing is followed. */
+export function signal<T>(value: T, follows: ((it: any) => any) | null): SignalOf<T> {
+  if (isLiteral<T>()) {
+    const it: any = value;
+    return (follows === null ? it : follows(it)) as SignalOf<T>;
+  }
+  const made: any = new Signal<T>(value, follows !== null);
+  return made as SignalOf<T>;
+}

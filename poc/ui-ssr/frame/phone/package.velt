@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// A native target with what a phone has besides: a stand-in, as the test that a target can be added to another.
+export const pkg: Package = {
+  name: "velvet/phone",
+  version: "0.0.1",
+  dependencies: { "velvet/reactive": { path: "../reactive" }, "velvet/core": { path: "../core" }, "velvet/native": { path: "../native" } },
+};

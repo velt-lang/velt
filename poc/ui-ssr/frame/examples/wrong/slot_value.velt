@@ -1,0 +1,4 @@
+// error: slot
+import { component, Define } from "velvet/core";
+const A = component<{ id: number } & Define.Slot<"row", number>>(({ slots }) => (out) => out.child(slots.row?.("x") ?? ""));
+function main() {}

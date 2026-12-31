@@ -1,0 +1,17 @@
+import type { Part } from "./element";
+
+/**
+ * Around all that the component which asks for it shows, but not its own setup. It takes what is thrown there in a
+ * setup, a render, an effect, a hook, a cleanup, a handler (also after its `await`), and on a server by
+ * what comes later.
+ */
+export type ErrorScopeOptions = {
+  /**
+   * Shown instead of ALL that was in the scope; what the failed part had begun is ended. `retry` makes it
+   * anew, with new state, after the handler that calls it. On a server `retry` does nothing.
+   * What fails in the fallback is for the scope further out.
+   */
+  fallback?: (error: Error, retry: () => void) => Part;
+  /** Hears of every error, also after the first. What it throws is logged. */
+  onError?: (error: Error) => void;
+};

@@ -1,0 +1,64 @@
+// The names of a context as functions of its `Out`: a target's own context uses them as the core's does
+// (a struct can't extend another, so each context lists them, one line for each).
+
+import { untrack } from "velvet/reactive";
+import type { Computed, SignalOf } from "velvet/reactive";
+import type { AsyncState, DataKey, FetchContext } from "./data";
+import type { ErrorScopeOptions } from "./errors";
+import type { Injectable } from "./inject";
+import type { Hook, Moment, Out } from "./out";
+
+export type SignalFn = <V>(value: V) => SignalOf<V>;
+export type ComputedFn = <V>(make: () => V) => Computed<V>;
+export type EffectFn = (run: (onCleanup: (end: () => void) => void) => void) => void;
+export type WatchFn = <V>(source: () => V, run: (now: V, before: V) => void) => void;
+export type HookFn = (run: Hook) => void;
+export type ProvideFn = <V>(what: Injectable<V>, value: V) => void;
+export type InjectFn = <V>(what: Injectable<V>) => V;
+export type ErrorScopeFn = (options: ErrorScopeOptions) => void;
+export type UseDataFn = <V>(
+  key: DataKey,
+  load: (context: FetchContext) => Promise<V>,
+  options?: { late?: boolean },
+) => AsyncState<V>;
+
+export function signalOf(out: Out): SignalFn {
+  return <V>(value: V): SignalOf<V> => out.signal(value);
+}
+export function computedOf(out: Out): ComputedFn {
+  return <V>(make: () => V): Computed<V> => out.computed(make);
+}
+export function effectOf(out: Out): EffectFn {
+  return (run) => out.effect(run);
+}
+export function watchOf(out: Out): WatchFn {
+  return <V>(source: () => V, run: (now: V, before: V) => void): void => {
+    const last: V[] = [];
+    out.effect(() => {
+      const now = source();
+      if (last.length === 0) {
+        last.push(now);
+      } else if (!Object.is(last[0], now)) {
+        const before = last[0];
+        last[0] = now;
+        untrack(() => run(now, before));
+      }
+    });
+  };
+}
+export function hookOf(out: Out, moment: Moment): HookFn {
+  return (run) => out.hook(moment, run);
+}
+export function provideOf(out: Out): ProvideFn {
+  return <V>(what: Injectable<V>, value: V): void => out.provide(what, value);
+}
+export function injectOf(out: Out): InjectFn {
+  return <V>(what: Injectable<V>): V => out.inject(what);
+}
+export function errorScopeOf(out: Out): ErrorScopeFn {
+  return (options) => out.errorScope(options);
+}
+export function useDataOf(out: Out): UseDataFn {
+  return <V>(key: DataKey, load: (context: FetchContext) => Promise<V>, options?: { late?: boolean }): AsyncState<V> =>
+    out.useData(key, load, options?.late ?? false);
+}

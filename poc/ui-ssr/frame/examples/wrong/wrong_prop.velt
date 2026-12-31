@@ -1,0 +1,12 @@
+// error: prop
+import { component } from "velvet/core";
+import { component as serverComponent, ServerOut } from "velvet/server";
+import { component as webComponent, WebOut } from "velvet/web";
+import { component as nativeComponent, NativeOut } from "velvet/native";
+import { component as phoneComponent, PhoneOut } from "velvet/phone";
+
+const A = component<{ id: number }>(({ props }) => (out) => out.text(`${props.id}`));
+function server(out: ServerOut): void {
+  A({ id: "1" }, out);
+}
+function main() {}

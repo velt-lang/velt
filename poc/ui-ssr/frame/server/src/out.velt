@@ -1,0 +1,60 @@
+import { Last, Made, Out } from "velvet/core";
+import type { Child, ErrorScopeOptions, Hook, Key, Load, Moment } from "velvet/core";
+import { StringBuilder } from "velt/text";
+
+/** One request's page: a new one for each, on whatever thread. Nothing in it is shared with another. */
+export class ServerOut extends Out {
+  readonly html: StringBuilder = new StringBuilder(16384);
+  readonly request: Request;
+  readonly response: ResponseHead = new ResponseHead();
+  /** Aborted when the browser has gone, or the page is sent. */
+  readonly gone: AbortSignal;
+
+  constructor(request: Request, gone: AbortSignal) {
+    super(new Last());
+    this.request = request;
+    this.gone = gone;
+  }
+
+  get follows(): null {
+    return null;
+  }
+  text(s: string): void {
+    throw new Error("stub: lane server");
+  }
+  child(c: Child): void {
+    throw new Error("stub: lane server");
+  }
+  /** A server has no use for it. */
+  key(key: Key): void {}
+  component(c: Made): void {
+    const { offers } = this;
+    c.start(this)(this);
+    this.offers = offers;
+  }
+  hook(moment: Moment, run: Hook): void {
+    throw new Error("stub: lane server");
+  }
+  errorScope(options: ErrorScopeOptions): void {
+    throw new Error("stub: lane server");
+  }
+  load(load: Load): void {
+    throw new Error("stub: lane server");
+  }
+  expose(api: any): void {}
+}
+
+/** What goes before the page: to be set before the first part of it is sent, else it throws. */
+export class ResponseHead {
+  status = 200;
+  title = "";
+  readonly headers: Headers = new Headers();
+  /** `<meta name content>`; the same name again replaces it. */
+  meta(name: string, content: string): void {
+    throw new Error("stub: lane server");
+  }
+  /** Ends the page here: nothing of it is sent. */
+  redirect(to: string, status: number = 303): void {
+    throw new Error("stub: lane server");
+  }
+}

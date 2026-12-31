@@ -1,0 +1,4 @@
+export { component } from "./component";
+export type { PhoneContext } from "./component";
+export { PhoneOut } from "./out";
+export type { SafeArea } from "./out";

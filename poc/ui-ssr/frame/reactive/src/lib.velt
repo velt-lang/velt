@@ -1,0 +1,4 @@
+// `followed` is asked for by itself, "velvet/reactive/objects", by targets that keep what they show.
+export { Computed, signal, Signal } from "./cells";
+export type { Model, SignalOf } from "./cells";
+export { clock, effect, flush, onCleanup, Owner, owner, untrack } from "./graph";

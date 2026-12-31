@@ -1,0 +1,86 @@
+import { Signal } from "velvet/reactive";
+import type { Part } from "./element";
+
+/** What tells one load from another: a text, or parts. Null: nothing to load yet. */
+export type DataKey = string | (string | number | boolean | null)[] | null;
+export type FetchContext = {
+  /** Aborted when nobody wants the answer any more: another key, the component's end, the request's end. */
+  signal: AbortSignal;
+};
+export type AsyncStateName = "idle" | "pending" | "ready" | "refreshing" | "errored";
+
+export type MatchArms<T, R> = {
+  idle?: () => R;
+  pending?: () => R;
+  /** Without it a failed load is thrown in the render, for the error scope. */
+  error?: (error: Error, retry: () => void) => R;
+  ready: (value: T) => R;
+};
+
+export function keyText(key: DataKey): string {
+  return key === null ? "" : typeof key === "string" ? key : JSON.stringify(key);
+}
+
+/** A load, whatever it gives, for a target. */
+export abstract class Load {
+  readonly key: string;
+  /** The page is sent before it. */
+  readonly late: bool;
+
+  constructor(key: string, late: bool) {
+    this.key = key;
+    this.late = late;
+  }
+  /** Asks; done when the state has the answer or the error. Never rejects. */
+  abstract run(signal: AbortSignal): Promise<void>;
+  /** For the page's script: the answer as JSON, null when it failed. */
+  abstract sent(): string | null;
+  /** The other way: what the server sent. */
+  abstract take(json: string | null): void;
+}
+
+/** A value that is waited for. What the server loaded is in the page; the browser doesn't ask for it again. */
+export class AsyncState<T> extends Load {
+  private readonly ask: (context: FetchContext) => Promise<T>;
+  private readonly steps: Signal<number>;
+  private name: AsyncStateName = "idle";
+  private last: T | undefined = undefined;
+  private failed: Error | null = null;
+
+  constructor(key: string, ask: (context: FetchContext) => Promise<T>, late: bool, followed: bool) {
+    super(key, late);
+    this.ask = ask;
+    this.steps = new Signal<number>(0, followed);
+  }
+
+  get state(): AsyncStateName {
+    const _ = this.steps.value;
+    return this.name;
+  }
+  /** The last answer for this key; with a new key none, and `state` is "pending". */
+  get value(): T | undefined {
+    const _ = this.steps.value;
+    return this.last;
+  }
+  get error(): Error | null {
+    const _ = this.steps.value;
+    return this.failed;
+  }
+  /** Asks again; the old value stays until the answer is there. */
+  refresh(): void {
+    throw new Error("stub: lane core");
+  }
+  match<R = Part>(arms: MatchArms<T, R>): R | undefined {
+    throw new Error("stub: lane core");
+  }
+
+  run(signal: AbortSignal): Promise<void> {
+    throw new Error("stub: lane core");
+  }
+  sent(): string | null {
+    throw new Error("stub: lane core");
+  }
+  take(json: string | null): void {
+    throw new Error("stub: lane core");
+  }
+}

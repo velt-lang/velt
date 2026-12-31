@@ -1,0 +1,63 @@
+// The tags of HTML for a server and a page. A server escapes what is given here; a page sets it.
+
+import type { Model, Ref, Signal } from "velvet/core";
+
+/** What a handler is given: the few things of an event that a file for both may use. A page's own has all of it. */
+export interface UiEvent {
+  readonly currentTarget: { value: string; checked: boolean };
+  readonly key: string;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+/** What it throws, also after an `await`, is for the error scope around its component. */
+export type Handler = (e: UiEvent) => void | Promise<void>;
+export type Style = Record<string, string | number>;
+
+/** One of these stands on every tag. An attribute that is `null`, `undefined` or `false` is left out. */
+export interface Attributes {
+  key?: string | number;
+  id?: string;
+  class?: string;
+  title?: string;
+  hidden?: boolean;
+  style?: Style | string;
+  role?: string;
+  tabIndex?: number;
+  ref?: Ref<any>;
+  onClick?: Handler;
+  onKeyDown?: Handler;
+  onFocus?: Handler;
+  onBlur?: Handler;
+}
+/** `model`: two ways between the input and a signal, or a view of one (`trimmed`, `numeric`). What was typed before the page came alive is kept. */
+export interface InputAttributes extends Attributes {
+  name?: string;
+  type?: string;
+  placeholder?: string;
+  disabled?: boolean;
+  /** A text; for a checkbox true or false. */
+  model?: Signal<string> | Signal<boolean> | Model<string>;
+  /** Of a radio button: the text that `model` has when it is chosen. */
+  value?: string;
+  onInput?: Handler;
+  onChange?: Handler;
+}
+
+/** `C`: what may stand between the tags in the target. A target's `IntrinsicElements` extends this and adds the rest. */
+export interface Tags<C> {
+  div: Attributes & { children?: C };
+  main: Attributes & { children?: C };
+  p: Attributes & { children?: C };
+  h1: Attributes & { children?: C };
+  b: Attributes & { children?: C };
+  ul: Attributes & { children?: C };
+  li: Attributes & { children?: C };
+  a: Attributes & { href?: string; children?: C };
+  button: Attributes & { type?: "button" | "submit"; disabled?: boolean; children?: C };
+  label: Attributes & { for?: string; children?: C };
+  form: Attributes & { onSubmit?: Handler; children?: C };
+  input: InputAttributes;
+  textarea: InputAttributes;
+  select: InputAttributes & { children?: C };
+  option: { value: string; children?: C };
+}

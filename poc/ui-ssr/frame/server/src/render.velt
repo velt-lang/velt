@@ -1,0 +1,20 @@
+import { ServerOut } from "./out";
+
+/** The document around a page: `</title>` and `<!--app-->` mark where the title and the content go. */
+export interface Shell {
+  html: string;
+}
+
+/**
+ * The answer with the page. What `useData` needs is waited for; with `late` data the page is sent first and each
+ * late part after it, in the same answer. An error that no scope takes: before anything is sent, status 500
+ * and `onError`; later, that part stays as it was, and `onError`. What went wrong is never written into the page.
+ */
+export async function pageResponse(app: (out: ServerOut) => void, out: ServerOut, shell: Shell, onError?: (error: Error) => void): Promise<Response> {
+  throw new Error("stub: lane server");
+}
+
+/** The page as one text, late data waited for too: for static pages, mail and tests. */
+export async function pageText(app: (out: ServerOut) => void, out: ServerOut): Promise<string> {
+  throw new Error("stub: lane server");
+}

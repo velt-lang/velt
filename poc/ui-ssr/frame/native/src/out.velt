@@ -1,0 +1,45 @@
+import { Last, Made, Out } from "velvet/core";
+import type { Child, ErrorScopeOptions, Hook, Key, Load, Moment } from "velvet/core";
+import { followed } from "velvet/reactive/objects";
+/** Stands for the real one. */
+export class Window {
+  title = "";
+}
+
+/** One window. All windows of an app are given the same `last`. */
+export class NativeOut extends Out {
+  readonly window: Window;
+
+  constructor(window: Window, last: Last) {
+    super(last);
+    this.window = window;
+  }
+
+  get follows(): (it: any) => any {
+    return followed;
+  }
+  text(s: string): void {
+    throw new Error("stub: lane native");
+  }
+  child(c: Child): void {
+    throw new Error("stub: lane native");
+  }
+  key(key: Key): void {
+    throw new Error("stub: lane native");
+  }
+  component(c: Made): void {
+    throw new Error("stub: lane native");
+  }
+  hook(moment: Moment, run: Hook): void {
+    throw new Error("stub: lane native");
+  }
+  errorScope(options: ErrorScopeOptions): void {
+    throw new Error("stub: lane native");
+  }
+  load(load: Load): void {
+    throw new Error("stub: lane native");
+  }
+  expose(api: any): void {
+    throw new Error("stub: lane native");
+  }
+}

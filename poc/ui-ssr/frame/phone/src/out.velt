@@ -1,0 +1,11 @@
+import { NativeOut } from "velvet/native";
+
+export type SafeArea = { top: number; right: number; bottom: number; left: number };
+
+export class PhoneOut extends NativeOut {
+  safeArea: SafeArea = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  back(run: () => boolean): void {
+    throw new Error("stub: lane phone");
+  }
+}

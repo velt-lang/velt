@@ -1,0 +1,98 @@
+// A page's component: the core's context, and the page. (The code that runs in a browser is TypeScript with these names.)
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
+import type { ExposedOf, Slots, Tag } from "velvet/core";
+import { Made, Out } from "velvet/core";
+import { WebOut } from "./out";
+import type { PageElement } from "./out";
+
+/** Kept as the core's own components are; its setup is given this target's context. */
+class MadeHere<P> extends Made {
+  private readonly run: (context: WebContext<P>) => (out: WebOut) => void;
+  private readonly own: Tag<P>;
+
+  constructor(run: (context: WebContext<P>) => (out: WebOut) => void, own: Tag<P>) {
+    super();
+    this.run = run;
+    this.own = own;
+  }
+  get setup(): any {
+    return this.run;
+  }
+  get props(): any {
+    return this.own;
+  }
+  start(out: Out, props?: any): (out: Out) => void {
+    const here = out as WebOut;
+    const render = this.run({ props: props === undefined ? this.own : (props as Tag<P>), out: here });
+    return (out) => render(out as WebOut);
+  }
+}
+
+export struct WebContextOf<T, S, X> {
+  readonly props: T;
+  readonly out: WebOut;
+  /** The element the page was started in. */
+  get root(): PageElement {
+    return this.out.root;
+  }
+
+  // The core's names, as its own Context has them.
+  get slots(): S {
+    return slotsOf(this.props) as S;
+  }
+  get signal(): SignalFn {
+    return signalOf(this.out);
+  }
+  get computed(): ComputedFn {
+    return computedOf(this.out);
+  }
+  get effect(): EffectFn {
+    return effectOf(this.out);
+  }
+  get watch(): WatchFn {
+    return watchOf(this.out);
+  }
+  get onCreated(): HookFn {
+    return hookOf(this.out, "created");
+  }
+  get onMounted(): HookFn {
+    return hookOf(this.out, "mounted");
+  }
+  get onUpdated(): HookFn {
+    return hookOf(this.out, "updated");
+  }
+  get onUnmounted(): HookFn {
+    return hookOf(this.out, "unmounted");
+  }
+  get onSleep(): HookFn {
+    return hookOf(this.out, "sleep");
+  }
+  get onWake(): HookFn {
+    return hookOf(this.out, "wake");
+  }
+  get provide(): ProvideFn {
+    return provideOf(this.out);
+  }
+  get inject(): InjectFn {
+    return injectOf(this.out);
+  }
+  get errorScope(): ErrorScopeFn {
+    return errorScopeOf(this.out);
+  }
+  get useData(): UseDataFn {
+    return useDataOf(this.out);
+  }
+  get expose(): (api: X) => void {
+    const { out } = this;
+    return (api) => out.expose(api);
+  }
+}
+export type WebContext<P> = WebContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+
+/** For a page alone. */
+export function component<P = {}>(setup: (context: WebContext<P>) => (out: WebOut) => void): (props: Tag<P>, out: WebOut) => void {
+  return (props: Tag<P>, out: WebOut) => {
+    out.component(new MadeHere<P>(setup, props));
+  };
+}

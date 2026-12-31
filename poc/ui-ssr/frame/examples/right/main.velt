@@ -1,0 +1,90 @@
+// Each of these compiles. (Without JSX: tags that are called with an `Out` need the compiler that writes JSX.)
+
+import { component, defineInjectable, Define, Last, Part, trimmed } from "velvet/core";
+import type { Signal } from "velvet/core";
+import { component as nativeComponent, NativeOut, Window } from "velvet/native";
+import { component as phoneComponent, PhoneOut } from "velvet/phone";
+import { component as serverComponent, ServerOut } from "velvet/server";
+import { component as webComponent, WebOut } from "velvet/web";
+
+class Likes {
+  readonly count: Signal<number>;
+  constructor(count: Signal<number>) {
+    this.count = count;
+  }
+}
+const likes = defineInjectable("likes", (cx) => new Likes(cx.signal(0)));
+
+/** For every target: all the names of the core's context. */
+const Everywhere = component<{ title: string } & Define.Slot<"row", number> & Define.Slot<"default"> & Define.Expose<{ size: number }>>(
+  ({ props, slots, signal, computed, effect, watch, onMounted, onUnmounted, onSleep, onWake, provide, inject, errorScope, useData, expose }) => {
+    const n = signal(1);
+    const form = signal({ name: "Ada", tags: ["a"] });
+    const text = signal("x");
+    const twice = computed(() => n.value * 2);
+    const all = inject(likes);
+    provide(likes, all);
+    effect((onCleanup) => {
+      onCleanup(() => {});
+    });
+    watch(() => n.value, (now, before) => {
+      all.count.value += now - before;
+    });
+    onMounted(async () => {});
+    onUnmounted(() => {});
+    onSleep(() => {});
+    onWake(() => {});
+    expose({ size: 3 });
+    const name = trimmed(text);
+    return (out) => {
+      out.text(`${props.title} ${twice.value} ${form.name} ${form.tags.length} ${name.value} ${all.count.value}`);
+      out.child(slots.row?.(n.value) ?? "no row");
+      out.child(slots.default?.() ?? "nothing");
+    };
+  },
+);
+
+const OnServer = serverComponent<{ id: number }>(({ props, signal, request, response }) => {
+  const n = signal(props.id);
+  response.status = 404;
+  return (out) => {
+    out.html.append(`<p>${n.value} ${request.url}</p>`);
+  };
+});
+const InPage = webComponent<{ id: number }>(({ props, onMounted, root }) => {
+  onMounted(() => root.focus());
+  return (out) => out.text(`${props.id}`);
+});
+const InWindow = nativeComponent<{ id: number }>(({ props, window }) => {
+  window.title = `${props.id}`;
+  return (out) => out.text(window.title);
+});
+const OnPhone = phoneComponent<{ id: number }>(({ props, safeArea, onBack, window }) => {
+  onBack(() => false);
+  return (out) => out.text(`${safeArea.top} ${window.title} ${props.id}`);
+});
+
+function server(out: ServerOut): void {
+  Everywhere({ title: "s", slots: { row: (n) => `${n}` }, children: "text" }, out);
+  OnServer({ id: 1 }, out);
+}
+function web(out: WebOut): void {
+  Everywhere({ title: "p" }, out);
+  InPage({ id: 1 }, out);
+}
+function native(out: NativeOut): void {
+  Everywhere({ title: "n" }, out);
+  InWindow({ id: 1 }, out);
+}
+/** A phone's app may use what is made for windows. */
+function phone(out: PhoneOut): void {
+  Everywhere({ title: "f" }, out);
+  InWindow({ id: 1 }, out);
+  OnPhone({ id: 1 }, out);
+}
+
+function main() {
+  const out = new ServerOut(new Request("http://a/b"), new AbortController().signal);
+  OnServer({ id: 3 }, out);
+  console.log(out.html.take(), out.response.status);
+}

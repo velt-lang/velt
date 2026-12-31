@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// A window: a stand-in with the few types that the examples need; the real one is written elsewhere.
+export const pkg: Package = {
+  name: "velvet/native",
+  version: "0.0.1",
+  dependencies: { "velvet/reactive": { path: "../reactive" }, "velvet/core": { path: "../core" } },
+};

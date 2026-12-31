@@ -1,0 +1,12 @@
+// error: page
+import { component } from "velvet/core";
+import { component as serverComponent, ServerOut } from "velvet/server";
+import { component as webComponent, WebOut } from "velvet/web";
+import { component as nativeComponent, NativeOut } from "velvet/native";
+import { component as phoneComponent, PhoneOut } from "velvet/phone";
+
+const InPage = webComponent<{ id: number }>(({ root }) => (out) => out.text(root.tagName));
+function server(out: ServerOut): void {
+  InPage({ id: 1 }, out);
+}
+function main() {}

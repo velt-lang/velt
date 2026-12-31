@@ -1,0 +1,6 @@
+// The door for targets that keep what they show: "velvet/reactive/objects". A server doesn't import it.
+
+/** `it`, an object literal, with its fields followed at any depth. Following it again gives the same. */
+export function followed(it: any): any {
+  throw new Error("stub: lane reactive");
+}

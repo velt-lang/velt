@@ -1,0 +1,82 @@
+// A server's component: the core's context, and the request it is for.
+import { computedOf, effectOf, errorScopeOf, hookOf, injectOf, provideOf, signalOf, slotsOf, useDataOf, watchOf } from "velvet/core/target";
+import type { ComputedFn, EffectFn, ErrorScopeFn, HookFn, InjectFn, ProvideFn, SignalFn, UseDataFn, WatchFn } from "velvet/core/target";
+import type { ExposedOf, Slots, Tag } from "velvet/core";
+import type { ResponseHead, ServerOut } from "./out";
+
+export struct ServerContextOf<T, S, X> {
+  readonly props: T;
+  readonly out: ServerOut;
+  get request(): Request {
+    return this.out.request;
+  }
+  /** Status, title, headers: before the first part of the page is sent. */
+  get response(): ResponseHead {
+    return this.out.response;
+  }
+  /** Aborted when the browser has gone. */
+  get gone(): AbortSignal {
+    return this.out.gone;
+  }
+
+  // The core's names, as its own Context has them.
+  get slots(): S {
+    return slotsOf(this.props) as S;
+  }
+  get signal(): SignalFn {
+    return signalOf(this.out);
+  }
+  get computed(): ComputedFn {
+    return computedOf(this.out);
+  }
+  get effect(): EffectFn {
+    return effectOf(this.out);
+  }
+  get watch(): WatchFn {
+    return watchOf(this.out);
+  }
+  get onCreated(): HookFn {
+    return hookOf(this.out, "created");
+  }
+  get onMounted(): HookFn {
+    return hookOf(this.out, "mounted");
+  }
+  get onUpdated(): HookFn {
+    return hookOf(this.out, "updated");
+  }
+  get onUnmounted(): HookFn {
+    return hookOf(this.out, "unmounted");
+  }
+  get onSleep(): HookFn {
+    return hookOf(this.out, "sleep");
+  }
+  get onWake(): HookFn {
+    return hookOf(this.out, "wake");
+  }
+  get provide(): ProvideFn {
+    return provideOf(this.out);
+  }
+  get inject(): InjectFn {
+    return injectOf(this.out);
+  }
+  get errorScope(): ErrorScopeFn {
+    return errorScopeOf(this.out);
+  }
+  get useData(): UseDataFn {
+    return useDataOf(this.out);
+  }
+  get expose(): (api: X) => void {
+    const { out } = this;
+    return (api) => out.expose(api);
+  }
+}
+export type ServerContext<P> = ServerContextOf<Tag<P>, Slots<P>, ExposedOf<P>>;
+
+/** For a server alone: elsewhere its tag is a type error. Its JSX has HTML's tags and is written directly. */
+export function component<P = {}>(setup: (context: ServerContext<P>) => (out: ServerOut) => void): (props: Tag<P>, out: ServerOut) => void {
+  return (props: Tag<P>, out: ServerOut) => {
+    const { offers } = out;
+    setup({ props, out })(out);
+    out.offers = offers;
+  };
+}

@@ -1,0 +1,4 @@
+export { component } from "./component";
+export type { WebContext } from "./component";
+export { WebOut } from "./out";
+export type { PageElement } from "./out";

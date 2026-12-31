@@ -1,0 +1,12 @@
+// error: phone
+import { component } from "velvet/core";
+import { component as serverComponent, ServerOut } from "velvet/server";
+import { component as webComponent, WebOut } from "velvet/web";
+import { component as nativeComponent, NativeOut } from "velvet/native";
+import { component as phoneComponent, PhoneOut } from "velvet/phone";
+
+const OnPhone = phoneComponent<{ id: number }>(({ safeArea }) => (out) => out.text(`${safeArea.top}`));
+function native(out: NativeOut): void {
+  OnPhone({ id: 1 }, out);
+}
+function main() {}

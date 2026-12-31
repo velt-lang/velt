@@ -1,0 +1,9 @@
+import type { Package } from "velt/package";
+
+// HTML as text, whole or in parts, for one request each.
+export const pkg: Package = {
+  name: "velvet/server",
+  version: "0.0.1",
+  dependencies: { "velvet/reactive": { path: "../reactive" }, "velvet/core": { path: "../core" }, "velvet/html": { path: "../html" } },
+  jsx: { importSource: "./src" },
+};

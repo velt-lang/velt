@@ -1,0 +1,62 @@
+// Who follows what, and what waits to run, for the ONE thread that a window, a page or a terminal is drawn on. It
+// is a variable of the module, touched only by signals that are followed: a server's never are, so its
+// requests don't meet here. (Velt refuses a followed or unfollowed signal under a server's lock all the same.)
+// Nothing here or in cells.velt may import objects.velt: one `new Proxy` in a program changes how all its
+// objects are read.
+//
+// WHEN: after the running code has ended, once, parents first. The target's clock says when that is.
+// - What an effect changes itself doesn't run it again.
+// - What still finds something new after 100 rounds is an error, thrown by the flush.
+
+/** What signals, effects and cleanups made now belong to: they end with it. */
+export abstract class Owner {
+  abstract get active(): bool;
+  /** Runs `run` as if it were called there. For what goes on after an `await`. */
+  abstract within(run: () => void): void;
+  /** Ends all that was made in it: what is further in first, then its own, the last made first. A cleanup that throws stops none of the others. */
+  abstract end(): void;
+}
+
+/** An owner of its own, that ends with the one here. */
+export function owner(): Owner {
+  throw new Error("stub: lane reactive");
+}
+/** Runs `run` when what is made now ends, or before the effect it is called in runs again. */
+export function onCleanup(run: () => void): void {
+  throw new Error("stub: lane reactive");
+}
+/** Runs `run` now, and again when something it read has changed, until its owner ends. */
+export function effect(run: () => void): void {
+  throw new Error("stub: lane reactive");
+}
+/** What `read` reads isn't followed. */
+export function untrack<T>(read: () => T): T {
+  throw new Error("stub: lane reactive");
+}
+/** `later` is given `flush` when the first thing starts to wait, and calls it once. */
+export function clock(later: (flush: () => void) => void): void {
+  throw new Error("stub: lane reactive");
+}
+/** Runs what waits, now. Its first error that nobody took is thrown when all have run. */
+export function flush(): void {
+  throw new Error("stub: lane reactive");
+}
+
+// For cells.velt.
+
+/** What runs now follows the place with this number from here on; the number, given at the first time. */
+export function follow(id: i32): i32 {
+  throw new Error("stub: lane reactive");
+}
+/** What follows the place runs after the code that runs now. */
+export function changed(id: i32): void {
+  throw new Error("stub: lane reactive");
+}
+/** A value made from others: `run` works it out and says whether it differs from before. */
+export function work(run: () => bool): i32 {
+  throw new Error("stub: lane reactive");
+}
+/** Works it out if something has changed; what runs now follows it. */
+export function upToDate(id: i32): void {
+  throw new Error("stub: lane reactive");
+}

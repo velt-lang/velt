@@ -1,0 +1,16 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "examples",
+  version: "0.0.1",
+  entry: "right/main.velt",
+  dependencies: {
+    "velvet/reactive": { path: "../reactive" },
+    "velvet/core": { path: "../core" },
+    "velvet/html": { path: "../html" },
+    "velvet/server": { path: "../server" },
+    "velvet/web": { path: "../web" },
+    "velvet/native": { path: "../native" },
+    "velvet/phone": { path: "../phone" },
+  },
+};

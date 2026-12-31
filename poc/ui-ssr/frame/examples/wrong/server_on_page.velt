@@ -1,0 +1,12 @@
+// error: server
+import { component } from "velvet/core";
+import { component as serverComponent, ServerOut } from "velvet/server";
+import { component as webComponent, WebOut } from "velvet/web";
+import { component as nativeComponent, NativeOut } from "velvet/native";
+import { component as phoneComponent, PhoneOut } from "velvet/phone";
+
+const OnServer = serverComponent<{ id: number }>(({ request }) => (out) => out.html.append(request.url));
+function page(out: WebOut): void {
+  OnServer({ id: 1 }, out);
+}
+function main() {}

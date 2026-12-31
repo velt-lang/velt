@@ -1,0 +1,68 @@
+// JSX for components without tags. (`IntrinsicElements` is empty: a tag is an error here.)
+// It needs the compiler that writes JSX to an `Out` and calls a tag's `(props, out) => void` with it.
+
+import { StringBuilder } from "velt/text";
+import { Part } from "./element";
+import type { Child, Key } from "./element";
+import type { Out } from "./out";
+
+export type { Child } from "./element";
+export type Element = Part;
+export { Out } from "./out";
+export type AttrValue = string | number | boolean | null | undefined;
+export type ElementChildrenAttribute = { children: Child };
+/** Beside what a component declares: `key`, on any tag. */
+export interface IntrinsicAttributes {
+  key?: Key;
+}
+export interface IntrinsicElements {}
+
+/** JSX as a value: written when the page gets to it. */
+class Written extends Part {
+  private readonly run: (out: Out) => void;
+
+  constructor(run: (out: Out) => void) {
+    super();
+    this.run = run;
+  }
+  write(out: Out): void {
+    this.run(out);
+  }
+}
+
+export function jsxWritten(run: (out: Out) => void): Element {
+  return new Written(run);
+}
+export function jsxWriteText(out: Out, s: string): void {
+  out.text(s);
+}
+export function jsxWriteChild(out: Out, c: Child): void {
+  out.child(c);
+}
+export function jsxWriteKey(out: Out, key: Key): void {
+  out.key(key);
+}
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Written((out) => {
+    for (const c of children) {
+      out.child(c);
+    }
+  });
+}
+export function jsxComponent<P>(component: (props: P, out: Out) => void, props: P, key: string | null, name: string): Element {
+  return new Written((out) => {
+    if (key !== null) {
+      out.key(key);
+    }
+    component(props, out);
+  });
+}
+
+// The contract asks for these too; without tags nothing calls them.
+export function jsx(tag: string, names: string[], values: AttrValue[], children: Child[], key: string | null): Element {
+  throw new Error(`<${tag}>: a component of the core has no tags`);
+}
+export function jsxWriteAttr(out: Out, name: string, value: AttrValue): void {}
+export function jsxBuilder(out: Out): StringBuilder {
+  return new StringBuilder(1);
+}

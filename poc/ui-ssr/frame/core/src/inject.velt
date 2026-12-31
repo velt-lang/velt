@@ -1,0 +1,52 @@
+import type { Load } from "./data";
+import type { Out } from "./out";
+
+/** Names something that components find through those around them. */
+export class Injectable<T> {
+  /** For messages. */
+  readonly name: string;
+  /** The value when no component around provides one: made at the first `inject`, once for each `Last`. */
+  readonly make: ((out: Out) => T) | null;
+
+  constructor(name: string, make: ((out: Out) => T) | null) {
+    this.name = name;
+    this.make = make;
+  }
+}
+
+/**
+ * `const likes = defineInjectable("likes", (cx) => new Likes(cx.signal(0)))`, at the top of a module; in a setup
+ * `inject(likes)`. A store so made is a request's own on a server, a window's elsewhere: never the program's.
+ * Without `make` a component around must provide it, else `inject` throws and names it.
+ */
+export function defineInjectable<T>(name: string, make?: (out: Out) => T): Injectable<T> {
+  return new Injectable<T>(name, make ?? null);
+}
+
+/** One provided value; `outer` are those provided further out. */
+export class Offer {
+  readonly what: any;
+  readonly value: any;
+  readonly outer: Offer | null;
+
+  constructor(what: any, value: any, outer: Offer | null) {
+    this.what = what;
+    this.value = value;
+    this.outer = outer;
+  }
+
+  static find(from: Offer | null, what: any): Offer | null {
+    for (let o = from; o !== null; o = o.outer) {
+      if (o.what === what) {
+        return o;
+      }
+    }
+    return null;
+  }
+}
+
+/** The values of last resort, and the loads under way by key: what outlives the component that asked first. */
+export class Last {
+  made: Offer | null = null;
+  readonly loads: Map<string, Load> = new Map<string, Load>();
+}
