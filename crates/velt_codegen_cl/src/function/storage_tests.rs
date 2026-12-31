@@ -10,20 +10,18 @@ use super::fields::Split;
 use super::{allocate_locals, even_out_slots, Storage};
 
 fn described(ty: Ty) -> LocalDecl {
-    LocalDecl {
-        debug: Some(Box::new(LocalDebug {
-            decl: SrcLoc {
-                file: 0,
-                line: 1,
-                col: 1,
-            },
-            end: None,
-            ty: DebugTyId(0),
-            by_ref: false,
-            param: false,
-        })),
-        ..LocalDecl::new(ty, Some("x".into()))
-    }
+    let debug = LocalDebug {
+        decl: SrcLoc {
+            file: 0,
+            line: 1,
+            col: 1,
+        },
+        end: None,
+        ty: DebugTyId(0),
+        by_ref: false,
+        param: false,
+    };
+    LocalDecl::new(ty, Some("x".into())).with_debug(Some(debug))
 }
 
 #[test]
