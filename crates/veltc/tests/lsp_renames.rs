@@ -311,7 +311,6 @@ fn a_member_that_is_not_open_is_changed_too() {
 }
 
 /// The rename of `alpha` in `lib` of `dir`, the only file that is open, by the editor that has `folder` open.
-#[cfg(unix)]
 fn alone(dir: &Path, folder: &str, lib: &str) -> Value {
     beside(dir, folder, lib, &[])
 }
@@ -414,7 +413,6 @@ fn a_link_or_a_hidden_importer_keeps_the_name() {
     assert!(answer["result"]["changes"].is_object(), "{answer:#}");
 }
 
-/// A computed key, a folded index and a type bound can lose their written uses.
 /// Another project beside the workspace's folder imports the name from a package in it: known because a file
 /// of it is open, or because a link leads there. It isn't changed, and the rename says so.
 #[cfg(unix)]
@@ -501,6 +499,7 @@ fn a_relay_that_is_not_the_users_keeps_the_name() {
     }
 }
 
+/// A computed key, a folded index and a type bound can lose their written uses.
 #[test]
 fn names_in_computed_keys_and_type_arguments() {
     let src = r#"const KEY = Symbol("n");
