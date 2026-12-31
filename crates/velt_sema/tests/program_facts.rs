@@ -58,6 +58,62 @@ fn putting_a_function_in_shared_changes_the_program_not_the_closures() {
     assert!(!plain.changes_held.contains(&d1));
 }
 
+/// Of the closures that change what they captured, those are found that may get into `shared(...)`:
+/// of a type it holds, or captured by one. A program that shares one function of a type of its own
+/// asked it of every closure (#7066).
+#[test]
+fn only_closures_that_may_be_shared_are_asked_what_they_change() {
+    // `counter`'s closure is no `Work`. `calls` makes one that captured what `sum` gives.
+    let made = "class Only { id = 0; }\n\
+         type Work = (x: number, only: Only) => number;\n\
+         function counter(): () => void { let n = 0; return () => { n += 1; }; }\n\
+         function sum(): (x: number) => number { let s = 0; return (x) => { s += x; return s; }; }\n\
+         function work(): Work { let k = 0; return (x) => { k += x; return k; }; }\n\
+         function calls(f: (x: number) => number): Work { return (x) => f(x); }\n";
+    let held = |rest: &str| {
+        let p = ok_src(&format!("{made}{rest}"));
+        ["counter", "sum", "work"].map(|f| {
+            let (d, _) = function(&p, &format!("{f}::{{closure#0}}"));
+            p.changes_held.contains(&d)
+        })
+    };
+    let uses = "counter()(); console.log(sum()(1), work()(1, new Only()));";
+    // A `Work`, and through `calls` one of the type of `sum`'s.
+    assert_eq!(
+        held(&format!(
+            "function main() {{ const s = shared(work()); {uses} console.log(s == null); }}"
+        )),
+        [false, true, true]
+    );
+    // An object that may hold any function.
+    assert_eq!(
+        held(&format!(
+            "interface Runs {{ run(): void }}\n\
+             class Runner implements Runs {{ f: () => void; constructor(f: () => void) {{ this.f = f; }} \
+             run(): void {{ this.f(); }} }}\n\
+             function runs(r: Runs): Work {{ return (x) => {{ r.run(); return x; }}; }}\n\
+             function main() {{ const s = shared(runs(new Runner(counter()))); {uses} \
+             console.log(s == null); }}"
+        )),
+        [true, true, true]
+    );
+    // A module constant's.
+    assert_eq!(
+        held(&format!(
+            "const s = shared(counter());\nfunction main() {{ {uses} console.log(s == null); }}"
+        )),
+        [true, false, false]
+    );
+    // One of no type of theirs.
+    assert_eq!(
+        held(&format!(
+            "function main() {{ const s = shared((a: string, b: string) => a + b); {uses} \
+             console.log(s == null); }}"
+        )),
+        [false, false, false]
+    );
+}
+
 /// Which closures change what they captured is kept from one to the next. `near` calls the function
 /// that changes it, in a closure within a closure; `deep`, asked first, reaches it through so many
 /// others that the walk ends on the way: that it found no change says nothing about `near`.

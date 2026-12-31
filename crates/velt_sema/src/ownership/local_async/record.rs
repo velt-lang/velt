@@ -8,11 +8,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
-use crate::visit;
+use crate::hir::{Def, DefId, TyId, TyKind};
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::settled::body;
+use super::shared_fns::{self, InShared};
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
 /// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
@@ -56,10 +56,15 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     add_object_changes(cx);
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
-    // closures are looked at; a whole-program check looks only when it shares a function.
+    // closures are looked at; a whole-program check looks only when it shares a function, and at the
+    // closures that may be shared (`shared_fns`).
     let base = cx.unit_base;
     let by_units = cx.units_stage != crate::units::Stage::Both;
-    if !by_units && !shares_a_function(cx) {
+    let held = match by_units {
+        true => InShared::Any,
+        false => shared_fns::closures(cx),
+    };
+    if matches!(held, InShared::NoFn) {
         return;
     }
     // Of the closures only lowering reads it; a plain check keeps no more than std's unit. The
@@ -70,6 +75,7 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         .filter(|_| read)
         .map(DefId)
         .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if !f.captures.is_empty()))
+        .filter(|d| held.has(*d))
         .collect();
     let clones: Vec<(DefId, TyId)> = (base..cx.defs.len() as u32)
         .map(DefId)
@@ -82,8 +88,11 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         .collect();
     // Only closures and library clone methods ask what their bodies change. A clone
     // defined by the program counts as a change without inspecting its body.
-    if closures.is_empty() && clones.iter().all(|&(m, _)| !in_library(cx, m)) {
-        cx.changes_held.extend(clones.into_iter().map(|(m, _)| m));
+    // Where no closure in `shared(...)` captured anything, no `clone()` runs for a call of one.
+    let own = |m: DefId| !in_library(cx, m);
+    if held.is_empty() || closures.is_empty() && clones.iter().all(|&(m, _)| own(m)) {
+        let own: Vec<DefId> = clones.iter().map(|c| c.0).filter(|m| own(*m)).collect();
+        cx.changes_held.extend(own);
         return;
     }
     crate::check_work::add_capture_setup();
@@ -213,28 +222,8 @@ fn add_object_changes(cx: &mut Ctx) {
     cx.closure_changes = all;
 }
 
-/// Does the program put a value that may hold a function in `shared(...)`, outside a lock?
-fn shares_a_function(cx: &mut Ctx) -> bool {
-    let mut tys: Vec<TyId> = vec![];
-    for def in cx.defs.iter() {
-        let Some(Def::Fn(f)) = def else {
-            continue;
-        };
-        visit::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Call {
-                callee: crate::hir::Callee::Intrinsic(crate::hir::Intrinsic::SharedNew),
-                args,
-            } = &e.kind
-            {
-                tys.extend(args.iter().map(|a| a.ty));
-            }
-        });
-    }
-    let mut seen = FxHashSet::default();
-    tys.into_iter().any(|t| may_hold_fn(cx, t, &mut seen))
-}
-
-fn may_hold_fn(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+/// May a value of type `t` hold a function, outside a lock?
+pub(super) fn may_hold_fn(cx: &mut Ctx, t: TyId, seen: &mut FxHashSet<TyId>) -> bool {
     if !seen.insert(t) {
         return false;
     }
