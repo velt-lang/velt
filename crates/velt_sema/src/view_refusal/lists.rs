@@ -39,6 +39,10 @@ pub(super) struct Sites {
 }
 
 impl Sites {
+    pub(super) fn told(&self) -> (&[TyId], &[TyId]) {
+        (&self.kept, &self.all)
+    }
+
     /// Is each value the program converts to `t` only read?
     pub(super) fn only_read(&self, t: TyId) -> bool {
         self.all.contains(&t) && !self.kept.contains(&t)

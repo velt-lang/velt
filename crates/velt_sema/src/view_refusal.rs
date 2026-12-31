@@ -69,6 +69,7 @@ use crate::timings;
 
 mod added;
 mod assumed;
+mod dump;
 pub(crate) mod early;
 pub(crate) mod early_fills;
 mod elsewhere;
@@ -342,6 +343,7 @@ impl Ctx<'_> {
             self.generic_cast_views()
         }));
         cast.iter().for_each(|p| _ = unmade.remove(p));
+        self.dump_views((&casts, &sources), &sites, &uses, &cast);
         pairs.extend(cast.iter().copied());
         let written: FxHashSet<(TyId, TyId)> = cast.into_iter().collect();
         let cast_to: FxHashSet<TyId> = match casting {
