@@ -39,16 +39,36 @@ pub(crate) enum Decision {
 
 /// Compare the running version `old` with `new`.
 pub(crate) fn classify(old: &Facts, new: &Facts) -> Decision {
-    let checks = [
+    let of_an_edit: [Check; 2] = [main_change, removed_entry_point];
+    decide(old, new, &of_an_edit)
+}
+
+/// [`classify`] where `new` is no edit, but what the sources of `old` give: `main` goes on as it is, whatever
+/// `new` has for it, and so does a function that only `old` has, for the values that may still call it.
+pub(crate) fn classify_same_sources(old: &Facts, new: &Facts) -> Decision {
+    decide(old, new, &[])
+}
+
+/// Does the `main` of either use the modules' state? Left as it runs beside a version with a state of its own, it
+/// would go on with the old one's.
+pub(crate) fn main_has_state(old: &Facts, new: &Facts) -> bool {
+    [old, new].iter().any(|f| {
+        let mut users = f.module_state.iter().flat_map(|m| &m.users);
+        users.any(|u| f.main.contains(u))
+    })
+}
+
+type Check = fn(&Facts, &Facts) -> Option<String>;
+
+fn decide(old: &Facts, new: &Facts, of_an_edit: &[Check]) -> Decision {
+    let first: [Check; 5] = [
         ambiguous_change,
         layout_change,
         table_change,
         module_state_change,
         signature_change,
-        main_change,
-        removed_entry_point,
-        shifted_closures,
     ];
+    let checks = (first.iter().chain(of_an_edit)).chain(&[shifted_closures as Check]);
     for check in checks {
         if let Some(reason) = check(old, new) {
             return Decision::Restart(reason);
@@ -190,10 +210,16 @@ fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 /// What is said where a function whose address `old` takes is `gone` from the version after it: of
-/// one of the program's rather than of one made for it.
+/// one of the program's rather than of one made for it. A closure that captures something else now is
+/// another one from then on: a value of the one before runs its old code, which knows its environment
+/// (`Facts::leaving`).
 pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String> {
     let key = (old.address_taken.iter().map(String::as_str))
         .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
+        .filter(|k| {
+            let name = roles::display(roles::within(k));
+            !old.leaving.iter().any(|of| name.starts_with(of.as_str()))
+        })
         .min_by_key(|k| (k.starts_with("_G"), *k))?;
     let name = roles::display(roles::within(key));
     Some(format!(

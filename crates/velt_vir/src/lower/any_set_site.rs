@@ -34,7 +34,7 @@ impl super::Cx<'_> {
     /// (`Construct::Refusals`)?
     pub(super) fn write_refusals(&self) -> bool {
         let index = velt_common::std_hooks::hook_index::write_refused;
-        self.hir.hooks_demanded().contains(index)
+        self.demands(index)
     }
 }
 

@@ -362,7 +362,7 @@ impl FnLower<'_, '_> {
         let Some((d, te)) = self.type_error_def() else {
             return false;
         };
-        if self.cx.hir.unchecked().contains(&d) || !self.takes_error(to, te) {
+        if !self.cx.has_code(d) || !self.takes_error(to, te) {
             return false;
         }
         let tag = self.any_tag_of(Operand::Copy(proj(src, Proj::Field(1))));
@@ -429,7 +429,7 @@ impl FnLower<'_, '_> {
     fn type_error_reason(&mut self, to: TyId) -> Option<(TyId, TyId)> {
         let e2 = self.cx.promise_error(to)?;
         let (d, te) = self.type_error_def()?;
-        if self.cx.hir.unchecked().contains(&d) {
+        if !self.cx.has_code(d) {
             return None;
         }
         self.takes_error(e2, te).then_some((te, e2))

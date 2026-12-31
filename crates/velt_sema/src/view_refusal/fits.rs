@@ -35,6 +35,7 @@ impl Ctx<'_> {
                     }
                     let fit = match self.view_fit((h, o), (w, optional)) {
                         Some(fit) => fit,
+                        None if self.gives_nothing(from, &name, h) => Fit::Unwritten(None),
                         // A field that always is there and may hold `undefined`
                         // (`constructor(public p?: T)`) is as one that may be absent. What holds
                         // anything is tested at each read, `undefined` too.
@@ -73,6 +74,14 @@ impl Ctx<'_> {
             out.push((name, h, fit));
         }
         shared.then_some(out)
+    }
+
+    /// Is `name` of `from` a getter alone that returns nothing: one that always throws, or whose result
+    /// is `undefined`? Read as a field of any type, it throws its own error, or the read does; a copy
+    /// would run it where nothing reads the field.
+    fn gives_nothing(&mut self, from: TyId, name: &str, returned: TyId) -> bool {
+        matches!(self.ty.kind(returned), TyKind::Never | TyKind::Unit)
+            && self.getter_alone(from, name)
     }
 
     /// How a view's field of type `want` fits the object's, of type `have`, if it does.

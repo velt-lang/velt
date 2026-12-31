@@ -451,7 +451,7 @@ impl FnLower<'_, '_> {
         };
         let full = format!("{}.{name}", self.cx.adt_def(d).name);
         let def = self.cx.method_named(&full)?;
-        if self.cx.hir.unchecked().contains(&def) {
+        if !self.cx.has_code(def) {
             return None;
         }
         let ret = self.cx.fn_def(def).ret;

@@ -1,0 +1,51 @@
+// The rows of a list that a generic function casts are the program's own objects, in whatever way the
+// function says it: a write to one keeps the fields its type lacks.
+type W = { id: number; note: string };
+type Row = { id: number };
+
+function made(): W[] {
+  return [{ id: 1, note: "a" }];
+}
+
+function fromParam<S, T>(v: S): T {
+  return v as any as T;
+}
+function fromLocal<S, T>(v: S): T {
+  const x: any = v;
+  return x as T;
+}
+function cast<T>(v: any): T {
+  return v as T;
+}
+function rowsOf<T>(v: any): T[] {
+  return v as T[];
+}
+function entriesOf<T>(v: any): Record<string, T> {
+  return v as Record<string, T>;
+}
+class Box<T> {
+  v: any;
+  constructor(v: any) {
+    this.v = v;
+  }
+  all(): T[] {
+    return this.v as T[];
+  }
+}
+
+const a = made();
+fromParam<W[], Row[]>(a)[0]!.id = 2;
+const b = made();
+fromLocal<W[], Row[]>(b)[0]!.id = 3;
+const c = made();
+const either = cast<Row[] | { k: string }>(c);
+if (Array.isArray(either)) {
+  either[0]!.id = 4;
+}
+const d = made();
+rowsOf<Row>(d)[0]!.id = 5;
+const e: Record<string, W> = { x: { id: 1, note: "a" } };
+entriesOf<Row>(e)["x"]!.id = 6;
+const f = made();
+new Box<Row>(f).all()[0]!.id = 7;
+console.log(JSON.stringify([a, b, c, d, e, f]));

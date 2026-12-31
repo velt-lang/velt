@@ -1,3 +1,3 @@
 action: restart
-reason: the captures of main::{closure#0} changed
+reason: main changed (it already ran)
 get /: hello world
