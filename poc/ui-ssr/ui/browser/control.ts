@@ -1,5 +1,5 @@
 import { computed, untracked, type Computed, type Signal } from "./signal";
-import { arrived, effect, page, type Loaded } from "./owner";
+import { arrived, Cx, effect, owner, page, type Loaded } from "./owner";
 import { Region, type Child, type Element } from "./jsx-runtime";
 import { Cursor, place, placeOwned, removePlaced, type Placed } from "./place";
 
@@ -66,6 +66,15 @@ export function Show(props: { when: Live<boolean>; children: () => Element; else
   return new Region((at) => swap(at, () => (props.when.value ? props.children : (props.else ?? null))));
 }
 
+/** `children(value)`, made anew when the value changes. */
+export function Match<T>(props: { on: Live<T>; children: (value: T) => Element }): Element {
+  const content = computed(() => {
+    const value = props.on.value;
+    return () => props.children(value);
+  });
+  return new Region((at) => swap(at, () => content.value));
+}
+
 /** The content for loaded data, `pending` until it is there. */
 export function Await<T>(props: { of: Loaded<T>; pending?: Child; children: (value: T) => Element }): Element {
   const { of, pending, children } = props;
@@ -113,7 +122,8 @@ export function takeLate(): void {
 }
 
 /** Makes the server's page alive. */
-export function hydrate(app: Element, root: HTMLElement): void {
+export function hydrate(app: Element, root: HTMLElement, setup?: (cx: Cx) => void): void {
+  setup?.(new Cx(owner));
   place(app, new Cursor(root, null, true));
   takeLate();
 }

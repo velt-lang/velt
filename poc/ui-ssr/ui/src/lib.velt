@@ -1,5 +1,5 @@
 export { signal, computed, Signal, Computed } from "./signal";
 export { Cx, Loaded } from "./cx";
-export { For, Show, Await } from "./control";
+export { For, Show, Match, Await } from "./control";
 export { Element, component } from "./element";
 export type { Child, UiEvent } from "./jsx-runtime";

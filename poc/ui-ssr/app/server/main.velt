@@ -31,9 +31,10 @@ async function main() {
 
 /** The same calls over HTTP, for the browser. */
 async function answer(server: LocalApi, req: Request, path: string): Promise<Response> {
-  const [, , , id, what] = path.split("/");
-  const book = Number(id ?? "0");
-  if (id == null) {
+  const parts = path.split("/");
+  const book = parts.length > 3 ? Number(parts[3]) : 0;
+  const what = parts.length > 4 ? parts[4] : "";
+  if (book === 0) {
     if (req.method === "POST") {
       const added = await server.add((await req.json()) as NewBook);
       return Array.isArray(added) ? Response.json(added, { status: 400 }) : Response.json(added);

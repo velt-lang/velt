@@ -59,6 +59,7 @@ export function arrived(): void {
 function take(key: string): unknown {
   const value = page.data[key];
   delete page.data[key];
+  delete page.wait?.[key];
   return value;
 }
 
@@ -69,7 +70,6 @@ export class Loaded<T> {
     if (key in page.data) {
       this.now.value = take(key) as T;
     } else if (page.wait !== undefined && key in page.wait) {
-      delete page.wait[key];
       waiting.set(key, (v) => (this.now.value = v));
     } else {
       this.reload();

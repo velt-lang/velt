@@ -1,13 +1,14 @@
-import { component, computed, Show } from "ui";
+import { component, Match } from "ui";
 import { likes } from "./likes";
+import { BookDetail } from "./pages/BookDetail";
 import { BookList } from "./pages/BookList";
+import { NewBook } from "./pages/NewBook";
 import { Link } from "./parts";
 import { router } from "./router";
 
 export function App() {
   return component((cx) => {
-    const { path } = cx.use(router);
-    const list = computed(() => path.value === "/books" || path.value === "/");
+    const here = cx.use(router);
     return (
       <>
         <header>
@@ -19,7 +20,20 @@ export function App() {
           <span class="liked">Likes this visit: {cx.use(likes).count}</span>
         </header>
         <main>
-          <Show when={list}>{() => <BookList />}</Show>
+          <Match on={here.path}>
+            {() => {
+              switch (here.page.value) {
+                case "list":
+                  return <BookList />;
+                case "book":
+                  return <BookDetail id={here.id} />;
+                case "new":
+                  return <NewBook />;
+                default:
+                  return <p class="error">Page not found.</p>;
+              }
+            }}
+          </Match>
         </main>
       </>
     );

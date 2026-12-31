@@ -1,0 +1,25 @@
+// The form: what the server refuses is shown, and a book that is right gets its page.
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+const { chromium } = createRequire(import.meta.url)("playwright");
+const browser = await chromium.launch();
+const page = await browser.newPage();
+page.setDefaultTimeout(8000);
+const said = [];
+page.on("console", (m) => said.push(m.text()));
+page.on("pageerror", (e) => said.push(String(e)));
+await page.goto(`${process.argv[2]}/books/new`);
+await page.click("text=Add >> nth=-1");
+await page.waitForSelector(".error li:nth-child(3)");
+await page.fill("[name=title]", "Ubik & <co>");
+await page.fill("[name=author]", "Philip K. Dick");
+await page.fill("[name=year]", "1969");
+await page.click("button[type=submit]");
+await page.waitForSelector("h1:text('Ubik & <co>')");
+assert.match(new URL(page.url()).pathname, /^\/books\/\d+$/);
+await page.reload();
+assert.equal(await page.locator("h1").textContent(), "Ubik & <co>");
+await page.waitForSelector(".reviews");
+assert.deepEqual(said.filter((s) => !s.includes("400")), []);
+console.log("form: refused with 3 reasons, then added; its page is the same from the server");
+await browser.close();

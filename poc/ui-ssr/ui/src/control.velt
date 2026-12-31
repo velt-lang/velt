@@ -29,6 +29,14 @@ export function Show(props: {
   return props.else != null ? props.else() : new Html("");
 }
 
+/** `children(value)`, made anew when the value changes. */
+export function Match<T>(props: {
+  on: Computed<T> | Signal<T>;
+  children: (value: T) => Element;
+}): Element {
+  return props.children(props.on.value);
+}
+
 /** The content for loaded data. With `pending` the page is sent at once and the content follows; without it the page waits. */
 export function Await<T>(props: {
   of: Loaded<T>;
