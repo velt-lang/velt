@@ -28,6 +28,7 @@ pub struct Behind {
     pub params: velt_opt::DevParams,
     pub closures: Arc<velt_sema::ClosureNames>,
     pub library: Option<HookLibrary>,
+    pub lasting: Option<HookLibrary>,
     own: Vec<PathBuf>,
     generators: Vec<String>,
     c_libs: Vec<String>,
@@ -47,6 +48,7 @@ impl Behind {
             params,
             closures,
             library,
+            lasting,
             files,
             own,
             generators,
@@ -59,6 +61,7 @@ impl Behind {
             params,
             closures: Arc::new(closures),
             library,
+            lasting,
             own,
             generators,
             c_libs,
@@ -121,7 +124,8 @@ impl Behind {
         if !crate::native::c_inputs_hold(&self.c_inputs) {
             return Some("a C header changed".into());
         }
-        let entries = self.library.iter().flat_map(|l| &l.entries).cloned();
+        let libraries = self.library.iter().chain(&self.lasting);
+        let entries = libraries.flat_map(|l| &l.entries).cloned();
         driver::library_file_changed(&entries.collect::<Vec<_>>())
             .map(|f| format!("{} changed", f.display()))
     }
@@ -270,7 +274,9 @@ fn same(
     let Some(closures) = closures.filter(|c| c.has_those_of(&carried.closures)) else {
         return Err(otherwise("its closures have other numbers"));
     };
-    if driver::library_checked() != behind.library {
+    if (driver::library_checked(), driver::lasting::library())
+        != (behind.library.clone(), behind.lasting.clone())
+    {
         return Err(otherwise("std's hooks are elsewhere"));
     }
     if sess.c_libs != behind.c_libs {
