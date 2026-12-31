@@ -125,7 +125,7 @@ impl crate::KeptCheck {
                 // nothing runs in one between two reloads; what is kept of the passes above, which read
                 // every definition back, holds no reference to one.
                 unsafe { before.defs.put_away() };
-                if let Some(rules) = self.copies.rules() {
+                if let Some(rules) = self.copies.answers.found() {
                     // SAFETY: as above.
                     rules.block().iter().for_each(|b| unsafe { b.put_away() });
                 }
