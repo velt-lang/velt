@@ -138,7 +138,7 @@ impl Parts {
             stops_unwind,
             called_by_name,
             c_abi,
-            // (The builds that come here put no body away.)
+            // (One that was put away has been taken out: the group it is compiled in does that.)
             packed: _,
         } = func;
         let flags = [

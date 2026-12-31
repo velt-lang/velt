@@ -64,8 +64,10 @@ pub(in crate::driver) fn serve(
     if made.as_ref().is_some_and(HashSet::is_empty) {
         return vec![];
     }
-    // From here on all bodies are read.
-    program.unpack();
+    match &made {
+        Some(made) if !stats() => select::unpack_named(program, made, DEPTH),
+        _ => program.unpack(),
+    }
     let helpers = velt_opt::debug_inlined(&program.funcs);
     let user_sites = select::user_sites(program);
     let rule = select::Rule::Debug {
@@ -82,10 +84,12 @@ pub(in crate::driver) fn serve(
         );
     }
     let inputs = key::Inputs::debug(&cg.target);
-    let mut candidates = select::candidates(program, &names, rule);
-    if let Some(made) = &made {
-        candidates.retain(|&i| made.contains(&program.funcs[i].symbol));
-    }
+    let candidates: Vec<usize> = match &made {
+        Some(made) => (select::named(program, made).into_iter())
+            .filter(|&i| select::serves(program, &names, rule, i))
+            .collect(),
+        None => select::candidates(program, &names, rule),
+    };
     let keys = keys_of(program, &canon, &inputs, &candidates);
     drop(canon);
     let mut found: Vec<(usize, PathBuf)> = vec![];
