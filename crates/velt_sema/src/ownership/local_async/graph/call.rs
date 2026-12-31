@@ -27,6 +27,7 @@ impl Walk<'_, '_> {
             return false;
         };
         let one = [
+            velt_common::std_key!(record_put),
             velt_common::std_key!(record_set),
             velt_common::std_key!(record_set_keyed),
             velt_common::std_key!(record_set_sym),
