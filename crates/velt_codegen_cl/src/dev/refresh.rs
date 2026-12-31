@@ -303,11 +303,17 @@ impl Edited {
 const STD: &str = "_V3std";
 
 /// What the source calls the function `shown` (`ui/user::User.greet`), whatever closure of it that is;
-/// of a method of a type with type arguments, the type (`Box` of `Box<i64>.get`).
+/// of a method of a type with type arguments, the type (`Box` of `Box<i64>.get`). What has no name in the source is
+/// called by the compiler (`ui/user::<destructured 6>`, the value a pattern takes apart).
 fn source_name(shown: &str) -> &str {
     let name = shown.split("::{closure#").next().unwrap_or(shown);
-    name.split('<').next().unwrap_or(name)
+    let mut args = name.match_indices('<');
+    let first = args.find(|(at, _)| !name[*at..].starts_with(TAKEN_APART));
+    first.map_or(name, |(at, _)| &name[..at])
 }
+
+/// How the name begins of a value that a pattern takes apart.
+const TAKEN_APART: &str = "<destructured ";
 
 /// Is the function with this key one of `functions` (`greet`, `ui/user::User.greet`), or in one?
 pub(crate) fn is_of(key: &str, functions: &[String]) -> bool {
@@ -508,6 +514,8 @@ mod tests {
             assert!(!edited.changes(&key(name)), "{name}");
         }
         assert!(!of(&[]).changes(&key("wide")));
+        let taken_apart = key("ui/user::<destructured 6>::{closure#0}");
+        assert!(of(&["<"]).changes(&taken_apart) && !of(&["b"]).changes(&taken_apart));
         assert!(of(&["<"]).touches("<main.velt>") && !of(&["x"]).touches("<main.velt>"));
         // Not known what: std's own differ for themselves all the same.
         let unknown = Edited::default();

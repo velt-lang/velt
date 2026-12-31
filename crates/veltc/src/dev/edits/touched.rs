@@ -163,7 +163,8 @@ fn is_keyword(word: &str) -> bool {
     .contains(&word)
 }
 
-/// The names `def` declares: for a pattern, every word of it.
+/// The names `def` declares: for a pattern, every word of it, and what the values it takes apart are kept as
+/// (`<destructured …>`), which is called as the statements are.
 fn declared(def: &Def) -> Vec<String> {
     let name = head(&def.name);
     if !name.starts_with('#') {
@@ -177,7 +178,7 @@ fn declared(def: &Def) -> Vec<String> {
     let names = words(pattern).filter(|(_, w)| !is_keyword(w));
     let names = names.map(|(_, w)| w.to_string());
     match is_pattern {
-        true => names.collect(),
+        true => names.chain([STATEMENTS.to_string()]).collect(),
         false => names.take(1).collect(),
     }
 }
