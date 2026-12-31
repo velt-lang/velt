@@ -481,6 +481,7 @@ fn attempt(
             edited = velt_codegen_cl::Edited {
                 functions: super::edits::functions(before, &own, &opts.input),
                 touched: super::edits::touched(before, &own),
+                changed_once: before.changed_once(),
             };
         }
         if let (true, Some(before)) = (verbose, &carried.own) {
