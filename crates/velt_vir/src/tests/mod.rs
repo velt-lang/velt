@@ -36,6 +36,7 @@ mod drop_chain;
 mod drop_glue_size;
 mod drop_struct_fields;
 mod drops;
+mod edited_values;
 mod error_exits;
 mod fingerprint;
 mod for_of_consume;
