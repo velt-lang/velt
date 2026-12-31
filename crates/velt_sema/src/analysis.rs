@@ -275,6 +275,28 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     });
 }
 
+/// The passes that look at one body at a time, each at what the one before left (`crate::kept_block`).
+fn one_body_passes(cx: &mut ctx::Ctx) {
+    timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
+    timings::pass("ownership::validate_moves", || {
+        ownership::validate_moves(cx)
+    });
+    let moved = timings::pass("moves::check_all", || moves::check_all(cx));
+    timings::pass("ownership::clone_reused", || {
+        ownership::clone_reused(cx, &moved.reused);
+    });
+    timings::pass("atomic_copies::check", || atomic_copies::check(cx));
+    timings::pass("thread_locals::check", || thread_locals::check(cx));
+    timings::pass("ownership::box_cells", || {
+        ownership::box_cells(cx, &moved.boxed);
+        for (d, going) in moved.going {
+            if let Some(hir::Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+                f.let_go = going.settled(&f.body.locals);
+            }
+        }
+    });
+}
+
 /// The passes from `demote_local_closures` on: the ones whose errors may come from a held
 /// closure or `const me = this` borrowing ([`retry_sharing`]). The instantiation sites it found, and
 /// how many definitions there were then; `None` when the program is checked again anyway, or they were not
@@ -331,24 +353,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
         });
     });
     timings::pass("ownership::check_leases", || ownership::check_leases(cx));
-    timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
-    timings::pass("ownership::validate_moves", || {
-        ownership::validate_moves(cx)
-    });
-    let moved = timings::pass("moves::check_all", || moves::check_all(cx));
-    timings::pass("ownership::clone_reused", || {
-        ownership::clone_reused(cx, &moved.reused);
-    });
-    timings::pass("atomic_copies::check", || atomic_copies::check(cx));
-    timings::pass("thread_locals::check", || thread_locals::check(cx));
-    timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed);
-        for (d, going) in moved.going {
-            if let Some(hir::Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
-                f.let_go = going.settled(&f.body.locals);
-            }
-        }
-    });
+    kept_block::run(cx, one_body_passes);
     timings::pass("ownership::check_exclusive", || {
         kept_rules::check_exclusive(cx)
     });
