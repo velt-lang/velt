@@ -1,7 +1,7 @@
-//! The merge queue's and the merge trains' test shards: per OS one job builds the unit and
+//! The merge queue's, the merge trains' and the after-merge gate's test shards: per OS one job builds the unit and
 //! integration tests, and the shards run them from its archive (.github/workflows/queue-tests.yml,
 //! `--part nextest` with `--archive` and `VELT_TEST_SHARD=<i>/<n>`). What isn't a nextest test runs
-//! beside them in one job per OS (ci.yml's `queue`, `--part lint,steps`: clippy, the doctests,
+//! beside them in one job per OS (ci.yml's `queue`, main-gate.yml's `check`, `--part lint,steps`: clippy, the doctests,
 //! `velt fmt`, std-lint, the VS Code extension, the smoke test).
 
 /// How many jobs run the tests on each OS. A train ends with its longest job, and these counts
@@ -48,16 +48,20 @@ pub const UNIT_APART: &[(&str, usize)] = &[("windows-latest", 2), ("macos-latest
 /// (never a silent skip of its tests). `queue_unit_shards` has those of [`UNIT_APART`] alike: the test
 /// shards of an OS without an entry there run its unit tests.
 pub fn github_line(oses: &[&str], subset: bool) -> String {
+    let (tests, units) = shards(oses, subset);
+    format!("queue_test_shards={tests}\nqueue_unit_shards={units}\n")
+}
+
+/// The test shards and the unit tests' jobs of each of `oses`, the two lists of [`github_line`].
+/// The after-merge gate takes them too ([`crate::main_plan`]).
+pub fn shards(oses: &[&str], subset: bool) -> (String, String) {
     let table = if subset {
         SUBSET_TEST_SHARDS
     } else {
         TEST_SHARDS
     };
-    format!(
-        "queue_test_shards={}\nqueue_unit_shards={}\n",
-        crate::os::shards_json(table, oses),
-        crate::os::shards_json(UNIT_APART, oses)
-    )
+    let json = |table| crate::os::shards_json(table, oses);
+    (json(table), json(UNIT_APART))
 }
 
 #[cfg(test)]
