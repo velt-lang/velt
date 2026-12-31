@@ -224,8 +224,8 @@ fn link_dir() -> Result<Pinned, String> {
         .map_err(|e| format!("no directory of its own in {}: {e}", temp.display()))
 }
 
-/// Modules (table entries) and their objects.
-type Modules = Vec<(&'static str, Found)>;
+/// Modules (table entries) and their objects, which are shared: the lists of one are long.
+type Modules = Vec<(&'static str, Arc<Found>)>;
 
 /// A JIT finder's library ([`Finder::for_jit`]).
 pub(super) struct Library {
@@ -275,7 +275,7 @@ impl Finder {
         });
         (modules.iter())
             .find(|(m, _)| *m == module_entry)
-            .map(|(_, f)| f.clone())
+            .map(|(_, f)| Found::clone(f))
     }
 
     /// Load the library of the modules `found` (module docs) from the cache. One the cache lacks is
@@ -391,7 +391,7 @@ impl Finder {
             .collect();
         modules.sort_unstable();
         modules.dedup();
-        let found = |m| Some((m, self.find(m).ok()?));
+        let found = |m| Some((m, Arc::new(self.find(m).ok()?)));
         let found: Modules = modules.into_iter().filter_map(found).collect();
         let which = lasting::which(&found);
         let (lasting, mut found): (Modules, Modules) =
