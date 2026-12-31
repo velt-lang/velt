@@ -674,7 +674,7 @@ fn attempt(
 }
 
 mod ahead;
-mod behind;
+pub(super) mod behind;
 mod carried;
 mod compare;
 mod late;
