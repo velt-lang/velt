@@ -18,7 +18,7 @@ use super::any_ready::Ready;
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{BinOp, BlockId, Callee, Operand, Place, Proj, Rvalue, Ty};
+use crate::vir::{BinOp, BlockId, Callee, Const, Operand, Place, Proj, Rvalue, Ty};
 
 /// The hook for a `Record<string, any>`.
 const TO_RECORD_ANY: &str = velt_common::std_hook!(any_to_record_any);
@@ -96,7 +96,7 @@ impl FnLower<'_, '_> {
         &mut self,
         def: DefId,
         targs: Vec<TyId>,
-        argv: Vec<Operand>,
+        mut argv: Vec<Operand>,
     ) -> Operand {
         let f = match self.panic_loc() {
             None if self.cx.tracks_caller(def) => self.cx.func(super::Work::Tracked(
@@ -104,7 +104,15 @@ impl FnLower<'_, '_> {
                 targs.clone(),
                 super::srcloc::UNKNOWN_LOC,
             )),
-            _ => self.cx.func_for_direct(def, targs.clone(), self.mode),
+            // One body may be every instance's of a shape (shape/mod.rs), given the dictionary of these
+            // types after the arguments.
+            _ => match self.cx.shared_call(def, &targs, self.mode) {
+                Some((f, dict)) => {
+                    argv.push(Operand::Const(Const::Static(dict), Ty::Ptr));
+                    f
+                }
+                None => self.cx.func_for_direct(def, targs.clone(), self.mode),
+            },
         };
         let (ret, throws) = self.cx.call_sig(def, &targs);
         let r = Ready {

@@ -369,7 +369,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
                 opts.host = Some(host);
             }
             config_cpu = project.as_ref().and_then(Project::build_cpu);
-            threads = super::wasm::thread_target(args, project.as_ref())?;
+            threads = super::wasm::thread_target(args, project.as_ref(), opts.host.as_ref())?;
             say_local_release(args.release, project.as_ref());
             opts.packages = project.map(|p| p.graph);
             opts.input = file.clone();
@@ -399,7 +399,7 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
             }
             opts.input = project.entry()?;
             config_cpu = project.build_cpu();
-            threads = super::wasm::thread_target(args, Some(&project))?;
+            threads = super::wasm::thread_target(args, Some(&project), opts.host.as_ref())?;
             say_local_release(args.release, Some(&project));
             if let (Some(host), Emit::Exe) = (&opts.host, args.emit) {
                 let base = project.target_dir();
