@@ -547,6 +547,7 @@ fn apply(
 /// (`DevSession::load_timed` and `reload_timed` check all of it).
 pub(super) fn optimize_kept(
     sess: &mut Session,
+    opts: &BuildOptions,
     program: &mut vir::Program,
 ) -> Result<(), BuildError> {
     let t = Instant::now();
@@ -555,6 +556,7 @@ pub(super) fn optimize_kept(
         program,
         &mut passes,
         &mut sess.dev_params,
+        &libraries(opts),
         velt_codegen_cl::reader,
     );
     let (kept, read) = kept.map_err(|errs| super::verify_stage::wrong(&errs))?;
@@ -574,6 +576,15 @@ pub(super) fn optimize_kept(
             errs.join("\n  ")
         ))
     })
+}
+
+/// The packages `opts`' program is built with, but for the one its input is a file of.
+fn libraries(opts: &BuildOptions) -> velt_opt::Libraries {
+    let packages = opts.packages.as_ref();
+    let own = packages.and_then(|p| p.package_of(&opts.input));
+    let used = packages.map_or(&[][..], |p| p.packages()).iter();
+    let used = used.filter(|p| own.is_none_or(|own| own.root != p.root));
+    velt_opt::Libraries::new(std::iter::once("std").chain(used.map(|p| p.name.as_str())))
 }
 
 /// The edit breaks a rule of unsafe code (`native::check_trust`): the cold front end reports it.
