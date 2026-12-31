@@ -138,7 +138,10 @@ impl<'m> FnCx<'_, 'm> {
     /// What a function that writes returns, written: `e` as one statement; `None` when this
     /// function doesn't write.
     pub(crate) fn written_result(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
-        let out = self.f.jsx_out.clone()?;
+        // A component's second body has it as a parameter of its own.
+        let own = |f: &crate::body::Frame| f.scopes.first()?.names.get(OUT_PARAM).copied();
+        let out =
+            (self.f.jsx_out.clone()).or_else(|| own(&self.f).map(|_| OUT_PARAM.to_string()))?;
         let p = self.jsx_provider(e.span)?;
         let w = p.writer?;
         let mut t = Writing {

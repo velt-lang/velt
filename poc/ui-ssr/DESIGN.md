@@ -95,7 +95,26 @@ The middle column is written by hand in `bench/velt/src/writer.velt`. In time it
 
 Handlers cost 7 % of the list page: their closures are made on the server and dropped. A provider that could say "attributes `on…` are not evaluated" would save it.
 
-Texts of data that all cores share: each text shown is counted, and the count is one all cores write. The table page at 4 threads makes 2.5 times the pages of 1 thread with shared data, 2.8 times with data of its own. Writing straight to the output removes this too.
+## JSX written straight to the output: built as a study
+
+On this branch the compiler can do it for any runtime that offers it ([jsx.md](../../docs/internals/contracts/jsx.md) "Writing to the output"); `ui/src/jsx-runtime.velt` does. The app's files did not change.
+
+| instructions a render | by hand | before | written |
+|---|---:|---:|---:|
+| list page, 100 books | 0.330 M | 1.146 M | 0.812 M |
+| small-page | 9.0 k | 24.4 k | 15.5 k |
+| large-table-1k | 2.10 M | 4.46 M | 2.83 M |
+| deep-tree | 52.9 M | 604 M | 56.3 M |
+
+- The list stays at 2.5 times. About 0.095 M of it is the filter, which the page by hand doesn't do. By hand, exactly as the lowering would leave it (`bench/velt/src/lowered.velt`), the list is 0.61 M. The 0.2 M between are the bodies in `component((cx) => …)`: each is still a closure in an object, and its props go through a value. With `cx` as a second parameter they would be plain calls.
+- Shared data at 4 threads: list 21,165 before and 28,955 pages a second, table 6,628 and 8,989 (run once).
+- 200 components used only in written JSX: the program 0.61 MB, before 1.70 MB. Each also used as a value: 2.10 MB, before 1.98 MB. The check is about 0.1 s longer (0.28 and 0.37 s, the same compiler with the library before and after).
+- The same markup, byte for byte, on the four pages, and on seven cases made to be difficult (`bench/velt/src/same.tsx`). Order: written JSX runs in source order, as TypeScript does. Today's templates run the texts of an element before the components in it.
+- JSX runtimes that don't offer it: the same code before and after, all 104 JSX goldens and the JSX benchmark (`bench/same_code.sh`).
+- A component that throws halfway: the page is a 500 with nothing of it; content that was waited for or late is cut back whole and shows the error form (`checks/halfway.mjs`).
+- Missing: a note that says which JSX is not written and why; an element with a spread or a `key` in it is a value; the compiler's own tests.
+
+Texts of data that all cores share: each text shown is counted, and the count is one all cores write. The table page at 4 threads makes 2.5 times the pages of 1 thread with shared data, 2.8 times with data of its own. Written, a text is appended where it is, without a count.
 
 ## Beside .NET
 
