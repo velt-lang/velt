@@ -51,7 +51,7 @@ where
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
-    let token = velt_common::give_up::token();
+    let token = velt_common::give_up::shared_token();
     let work = || {
         let mut done = vec![];
         loop {
@@ -75,7 +75,7 @@ where
             })
             .collect();
         // The checking thread works too (and alone when no worker could be started).
-        parts.push(work());
+        parts.push(velt_common::give_up::go_on(token.clone(), work));
         for handle in spawned {
             match handle.join() {
                 Ok(part) => parts.push(part),

@@ -12,6 +12,7 @@ use crate::driver::{self, BuildOptions, Session};
 use super::warm_harness::{mutate, mutate_in_place, Rng};
 
 mod bodies;
+mod borrows;
 mod c_constants;
 mod checks;
 mod closures;
@@ -29,6 +30,7 @@ mod literals;
 mod made_items;
 mod modes;
 mod numbers;
+mod one_body;
 mod plain;
 mod plain_tuples;
 mod proxies;
@@ -438,6 +440,8 @@ function twice(n: number): number { return n * 2; }
             known: true,
             unlike: false,
             handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
             keeper: Default::default(),
             closures: Default::default(),
         };
@@ -447,6 +451,7 @@ function twice(n: number): number { return n * 2; }
             verbose: true,
             details: false,
             hands: false,
+            behind: true,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(
@@ -617,8 +622,9 @@ export function peek(): number { note(); return 0; }
     assert_eq!(reasons[0], "", "{reasons:?}");
 }
 
-/// A closure that captures something more gets another environment: the splice lowers the
-/// program whole (once it lowered the closure against the old environment, an internal error).
+/// A closure that captures something more is another one, with an environment of its own. One that captures an
+/// array, which none did before, says something new of the program: it is lowered whole (once the splice
+/// lowered the closure against the old environment, an internal error).
 #[test]
 fn an_edit_changing_a_closures_captures_lowers_whole() {
     let src = "function main() { console.log(run()); }
@@ -632,9 +638,8 @@ function run(): number {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("() => a;", "() => a + b[1];"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    // (What a closure captures are params of its function too, which are compared first.)
     let whole = d.whole.clone().unwrap_or_default();
-    assert!(whole.contains("which params"), "{whole:?}");
+    assert!(whole.contains("(captures)"), "{whole:?}");
 }
 
 /// A function that only returns a CPU check is a check the build answers (cpu_checks.rs), and its

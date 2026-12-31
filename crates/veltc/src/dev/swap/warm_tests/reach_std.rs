@@ -88,6 +88,50 @@ fn a_function_of_std_that_goes_with_its_last_use_has_no_answers() {
     }
 }
 
+/// What the text says decides what is live of std too: it is asked in such a save, also where the last version
+/// was the first to reach something, and a text that names nothing is still a value alone, but where the edited
+/// code holds a type of what it was the first to use.
+#[test]
+fn a_text_changed_after_a_first_use_of_std() {
+    let src = SRC
+        .replace(
+            "const shown",
+            "const deep = { a: { b: { c: { d: 1 } } } };\nconst shown",
+        )
+        .replace(
+            "// here",
+            "// here\n    console.log(\"it is %s, a text\", deep);",
+        );
+    let with = |line: &str, text: &str| {
+        src.replace("// here", line)
+            .replace("it is %s, a text", text)
+    };
+    for (line, plain) in [(POWER, true), (MAP_METHOD, false)] {
+        let mut d =
+            Differential::start(&[("main.velt", src.as_str()), ("other.velt", OTHER)]).unwrap();
+        for (text, value) in [
+            ("it is %s, a text", false),
+            ("it is %s, another text", false),
+            ("it is some text", false),
+            ("it is some other text", true),
+            ("it is %o, a text", false),
+            ("it is %o, another text", false),
+            ("it is some other text", false),
+            ("it is a text", true),
+        ] {
+            let before = d.literals;
+            let out = d.reload(&[("main.velt", &with(line, text))]);
+            assert!(matches!(out, Reload::Warm), "{line}, {text}: {out:?}");
+            let why = (d.kept.as_ref()).and_then(|k| k.more_than_literals());
+            assert_eq!(
+                d.literals > before,
+                value && plain,
+                "{line}, {text}: {why:?}"
+            );
+        }
+    }
+}
+
 /// A module that can't be added to a check that has begun: the save is checked cold.
 #[test]
 fn a_module_whose_classes_extend_others_is_loaded_by_a_cold_check() {

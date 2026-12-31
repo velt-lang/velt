@@ -4,7 +4,7 @@
 mod before;
 
 pub(super) use before::summarize;
-use before::{align_numbers, other_interfaces};
+use before::{align_numbers, other_interfaces, stand_for};
 
 use std::path::{Path, PathBuf};
 
@@ -250,6 +250,7 @@ pub(super) fn number_closures(sess: &mut Session, checked: &mut hir::Program) {
                 .renumber(checked, &sess.sm, sess.closures_in_place)
                 .into(),
         );
+        sess.stand_for = stand_for(checked);
         sess.record("closures", t);
     }
 }

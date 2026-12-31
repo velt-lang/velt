@@ -152,7 +152,7 @@ impl FnCx<'_, '_> {
             true => Some(crate::key_order::claimable(&kept, n as u32)),
             false => None,
         };
-        (spread.sources, spread.kept, spread.quiet) = (of_plan, kept, quiet);
+        (spread.sources, spread.kept, spread.quiet) = (of_plan, hir::spread_lit::Plan(kept), quiet);
         if let (Some(claimed), H::Local(l, _)) = (claimed, &lit.kind) {
             let set = self.spread_claims(*l, lit.ty, claimed, span);
             lets.push(set);

@@ -11,7 +11,10 @@
 
 mod import_names;
 mod runs_once;
+mod touched;
 mod users;
+
+pub use touched::touched;
 
 use std::path::{Path, PathBuf};
 
@@ -58,8 +61,12 @@ struct Def {
     /// Its bodies by name (`greet`, `User.greet`, `User.constructor`, `const App` for each
     /// function literal in a variable's initializer).
     bodies: Vec<Body>,
+    /// Its text without the bodies of functions (`velt_syntax::bodies::outline`); empty for a
+    /// function, whose shape says that.
+    outline: String,
     /// It is an import or a list of exports.
     import: bool,
+    is_function: bool,
     /// The names an import has in braces.
     names: Option<import_names::Names>,
 }
@@ -70,6 +77,8 @@ struct Body {
     text: String,
     /// `velt_syntax::bodies::Body::copied`.
     copied: bool,
+    /// It is a constant's or a static field's initializer, or a function literal in it.
+    of_value: bool,
 }
 
 /// What a save changed.
@@ -297,9 +306,20 @@ impl Def {
             },
             _ => format!("#{index}"),
         };
-        let mut bodies: Vec<(String, Span, bool)> = (velt_syntax::bodies::bodies(src, item).iter())
-            .map(|b| (velt_sema::body_name(&name, b.of), b.span, b.copied))
-            .collect();
+        let of_value = |b: &velt_syntax::bodies::Body| {
+            use velt_syntax::bodies::Owner;
+            matches!(b.of, Owner::Variable(_) | Owner::Static(_))
+        };
+        let mut bodies: Vec<(String, Span, (bool, bool))> =
+            (velt_syntax::bodies::bodies(src, item).iter())
+                .map(|b| {
+                    (
+                        velt_sema::body_name(&name, b.of),
+                        b.span,
+                        (b.copied, of_value(b)),
+                    )
+                })
+                .collect();
         // Bodies the parser recovered without a span, or out of the item: none of them.
         let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
         bodies.retain(|(_, s, _)| lo <= s.lo as usize && s.lo <= s.hi && s.hi as usize <= hi);
@@ -307,7 +327,7 @@ impl Def {
         let mut shape = String::new();
         let mut at = lo;
         let mut texts = vec![];
-        for (name, s, copied) in bodies {
+        for (name, s, (copied, of_value)) in bodies {
             let (blo, bhi) = (s.lo as usize, s.hi as usize);
             if blo < at {
                 continue;
@@ -318,6 +338,7 @@ impl Def {
                 name,
                 text: src[blo..bhi].to_string(),
                 copied,
+                of_value,
             });
             at = bhi;
         }
@@ -326,7 +347,12 @@ impl Def {
             name,
             shape,
             bodies: texts,
+            outline: match &item.kind {
+                ast::ItemKind::Function(_) => String::new(),
+                _ => velt_syntax::bodies::outline(src, item),
+            },
             import: matches!(item.kind, ast::ItemKind::Import(_)),
+            is_function: matches!(item.kind, ast::ItemKind::Function(_)),
             names: import_names::Names::of(src, item),
         }
     }

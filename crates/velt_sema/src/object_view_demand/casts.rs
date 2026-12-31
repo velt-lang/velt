@@ -4,7 +4,7 @@
 use velt_common::Span;
 
 use crate::body::FnCx;
-use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyId, TyKind};
+use crate::hir::{self, Callee, ExprKind as H, Intrinsic, TyKind};
 use crate::record_cast_views::made_dynamic;
 
 /// How a dynamic value gets to an object type (`FnCx::note_view_cast`).
@@ -91,7 +91,7 @@ impl FnCx<'_, '_> {
         // view converts one at a time (std/lang/hooks/array_view.velt): a view of each object, as
         // one converted by itself.
         let mut rows = vec![];
-        self.element_types(h.ty, &mut rows);
+        self.cx.element_types(h.ty, &mut rows);
         if !rows.is_empty() {
             for row in rows {
                 // A union's object members, which the glue tells apart by their literal fields
@@ -99,6 +99,8 @@ impl FnCx<'_, '_> {
                 let members = self.cx.union_members(row).unwrap_or_else(|| vec![row]);
                 for m in members {
                     self.cx.note_element_target(m);
+                    // `v as T[]`: rows of what the calls say (`Ctx::instantiated_view_targets`).
+                    self.cx.object_impls.views.generic |= self.cx.has_type_params(m);
                 }
             }
             return;
@@ -164,29 +166,5 @@ impl FnCx<'_, '_> {
         let views = &mut self.cx.object_impls.views;
         views.casts.push(value.span);
         views.element_casts.push(value.span);
-    }
-
-    /// The types of the elements of `t`, an array, a tuple or a record (or an optional one), and
-    /// of those of its elements that are one themselves; none for another type.
-    fn element_types(&self, t: TyId, out: &mut Vec<TyId>) {
-        let core = |t: TyId| self.cx.present(t);
-        let mut work = vec![core(t)];
-        // A type may hold itself (`interface Tree { [k: string]: Tree }`).
-        let mut seen: Vec<TyId> = vec![];
-        while let Some(t) = work.pop() {
-            if seen.contains(&t) {
-                continue;
-            }
-            seen.push(t);
-            match self.cx.ty.kind(t) {
-                TyKind::Array(e) => work.push(core(*e)),
-                TyKind::Tuple(es) => work.extend(es.iter().map(|&e| core(e))),
-                _ => match self.record_args(t) {
-                    Some((_, v)) => work.push(core(v)),
-                    None if seen.len() > 1 => out.push(t),
-                    None => {}
-                },
-            }
-        }
     }
 }
