@@ -23,6 +23,7 @@ import { Turns } from "velt/net/tls/turns";
 export class TlsStream implements ByteStream {
   private e: TlsEngine;
   private reads: Turns;
+  private closed: bool = false;
 
   /** The stream of a connection whose handshake is done (std only: `startTls`). */
   constructor(engine: TlsEngine) {
@@ -39,9 +40,11 @@ export class TlsStream implements ByteStream {
       }
       const have = this.e.available();
       const n = max == 0 || (max as usize) > have ? have : (max as usize);
-      return this.e.take(n);
+      const out = this.e.take(n);
+      this.e.r.rest();
+      return out;
     } finally {
-      this.reads.done();
+      this.readDone();
     }
   }
 
@@ -61,9 +64,10 @@ export class TlsStream implements ByteStream {
       const have = this.e.available();
       const n = have < buf.len ? have : buf.len;
       this.e.takeInto(buf.buf.bytes, buf.off, n);
+      this.e.r.rest();
       return n as number;
     } finally {
-      this.reads.done();
+      this.readDone();
     }
   }
 
@@ -100,12 +104,14 @@ export class TlsStream implements ByteStream {
       return null;
     }
     if (found != DATA) {
+      this.e.r.rest();
       return 0;
     }
     const have = this.e.available();
     const room = (to - from) as usize;
     const n = have < room ? have : room;
     this.e.takeInto(bytes, base + (from as usize), n);
+    this.e.r.rest();
     return n as number;
   }
 
@@ -224,9 +230,21 @@ export class TlsStream implements ByteStream {
     await this.e.shutdown();
   }
 
+  // A read is over: that of a stream closed meanwhile was the last to use its buffer.
+  private readDone() {
+    this.reads.done();
+    if (this.closed && !this.reads.busy) {
+      this.e.end();
+    }
+  }
+
   /** Closes the underlying stream at once (no close_notify). */
   close() {
+    this.closed = true;
     this.e.close();
+    if (!this.reads.busy) {
+      this.e.end();
+    }
   }
 
   /** Closes the connection at the end of its scope. */

@@ -34,7 +34,17 @@ export const CLOSED: usize = 72;
 export const DATA: usize = 80;
 /** How many of them the connection took, for the engine's next operation. */
 export const TAKEN: usize = 88;
-const BYTES: usize = 96;
+/** Not 0 when what arrived is on the thread's stage (std/net/tls/lent_buffer.velt), not at `WANT`. */
+export const STAGED: usize = 96;
+/**
+ * Not 0 when the engine has something of its own after an operation: a part of a record, records,
+ * data, the end or a failure. Else what it said of `DATA` was all, and the socket's next bytes may go
+ * onto the stage.
+ */
+export const HOLDS: usize = 104;
+/** Not 0 when the socket is another TLS stream, which uses the stage itself: `HOLDS` is never 0 then. */
+export const CARRIED: usize = 112;
+const BYTES: usize = 120;
 
 /** An operation's result (std/net/tls/engine_handle.velt): it is done. */
 export const DONE: i64 = 0;
@@ -71,13 +81,22 @@ export function newBlock(): usize {
 
 /** Frees block `h`, whose slot is empty. */
 export function freeBlock(h: usize) {
-  const room = load(h, OUT_ROOM);
-  // SAFETY: the blocks `rawAlloc` gave, which nothing uses any more.
+  freeOut(h);
+  // SAFETY: the block `rawAlloc` gave, which nothing uses any more.
   unsafe {
-    if (room > 0) {
+    rawFree(h, BYTES);
+  }
+}
+
+/** Frees the room for what is to be sent first, which the connection has: `append` makes it anew. */
+export function freeOut(h: usize) {
+  const room = load(h, OUT_ROOM);
+  if (room > 0) {
+    // SAFETY: the buffer `rawAlloc` gave, which nothing uses any more.
+    unsafe {
       rawFree(load(h, OUT), room);
     }
-    rawFree(h, BYTES);
+    store(h, OUT_ROOM, 0);
   }
 }
 

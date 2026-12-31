@@ -14,6 +14,8 @@ import {
   serverReady,
 } from "velt/net/tls/engine_server";
 import * as b from "velt/net/tls/handle_block";
+import { giveBack, lend, READING } from "velt/net/tls/lent_buffer";
+import { BUFFER } from "velt/net/tls/record_reader";
 
 // A throwaway CA and the certificate it signed for "localhost" (P-256), as the goldens' (tests/golden/std/_tls.velt).
 const TEST_CA =
@@ -200,5 +202,233 @@ describe("a TLS engine behind a handle", () => {
     expect(eng.errorCode(h)).toBe("EINVAL");
     expect(eng.errorText(h).startsWith("connectTls: `serverName` is needed")).toBe(true);
     eng.free(h);
+  });
+});
+
+// `drive` as a connection runs it that gives its buffers back before each wait: `eng.rest` whenever
+// the engine asks for more, and the next operation starts anew.
+function driveResting(x: End, most: usize, op: (h: u64, got: i64) => i64): i64 {
+  let r = op(x.h, 0);
+  while (r == b.MORE) {
+    const got = x.give(most);
+    if (got == 0) {
+      eng.rest(x.h);
+      return r;
+    }
+    r = op(x.h, got);
+    if (r == b.MORE) {
+      eng.rest(x.h);
+      r = op(x.h, 0);
+    }
+  }
+  return r;
+}
+
+// The bytes `x` finds in its inbox, given back to the pool at every wait and after every read.
+function readResting(x: End, most: usize): u8[] {
+  let out: u8[] = [];
+  while (true) {
+    const n = driveResting(x, most, eng.fill);
+    if (n <= 0) {
+      return out;
+    }
+    const part = Buffer.alloc(n as usize);
+    // SAFETY: both ranges are there for the call, one of them an array made for it.
+    unsafe {
+      addressCopy(bytesAt(part, 0), b.load(x.h as usize, b.DATA), n as usize);
+    }
+    b.store(x.h as usize, b.TAKEN, n as usize);
+    out = out.concat(part);
+    eng.rest(x.h);
+  }
+}
+
+// The bytes in the inbox of `x`, which reach it over the stage while it has nothing of its own, at most
+// `most` at a time, and are taken `take` at a time.
+function readStaged(x: End, stage: usize, most: usize, take: usize): u8[] {
+  const h = x.h as usize;
+  const out: u8[] = [];
+  let holds = true;
+  while (true) {
+    let got: i64 = 0;
+    b.store(h, b.STAGED, 0);
+    if (!holds) {
+      if (x.inbox.length == 0) {
+        return out;
+      }
+      const n = x.inbox.length < most ? x.inbox.length : most;
+      // SAFETY: the stage has room for `BUFFER` bytes, and `most` is no more.
+      unsafe {
+        addressCopy(stage, bytesAt(x.inbox, 0), n);
+      }
+      x.inbox = x.inbox.slice(n as i64);
+      got = n as i64;
+      b.store(h, b.STAGED, 1);
+    }
+    const staged = got > 0;
+    let r = eng.fill(x.h, got);
+    holds = b.load(h, b.HOLDS) != 0;
+    if (r > 0 && b.load(h, b.WANT_LEN) > 0) {
+      // Where it says the next bytes may go is room for as many: they are written.
+      expect(staged).toBe(false);
+      for (let i: usize = 0; i < b.load(h, b.WANT_LEN); i++) {
+        if (b.load(h, b.DATA) > b.load(h, b.WANT) + i || b.load(h, b.DATA) + (r as usize) <= b.load(h, b.WANT) + i) {
+          b.store(b.load(h, b.WANT) + (i & ~(7 as usize)), 0, b.load(b.load(h, b.WANT) + (i & ~(7 as usize)), 0));
+        }
+      }
+    }
+    if (r == b.MORE && holds) {
+      // A part of a record: the rest of it goes where the engine wants it.
+      if (staged) {
+        r = eng.fill(x.h, 0);
+      }
+      const more = x.give(most);
+      if (more == 0) {
+        return out;
+      }
+      b.store(h, b.STAGED, 0);
+      r = eng.fill(x.h, more);
+      holds = b.load(h, b.HOLDS) != 0;
+      if (r > 0) {
+        takeSome(out, x, r as usize);
+        b.store(h, b.TAKEN, r as usize);
+        holds = eng.rest(x.h);
+      }
+      continue;
+    }
+    if (r > 0) {
+      const n = (r as usize) < take ? (r as usize) : take;
+      takeSome(out, x, n);
+      if (staged && n < (r as usize)) {
+        eng.keep(x.h, b.load(h, b.DATA) + n, (r as usize) - n);
+        holds = true;
+      } else if (!staged) {
+        b.store(h, b.TAKEN, n);
+        holds = eng.rest(x.h);
+      }
+    }
+  }
+}
+
+function takeSome(out: u8[], x: End, n: usize) {
+  const part = Buffer.alloc(n);
+  // SAFETY: both ranges are there for the call, one of them an array made for it.
+  unsafe {
+    addressCopy(bytesAt(part, 0), b.load(x.h as usize, b.DATA), n);
+  }
+  for (const v of part) {
+    out.push(v);
+  }
+}
+
+// Whether this thread's spare buffer for reading, given back last, is clear.
+function spareIsClear(): bool {
+  const spare = lend(READING, BUFFER);
+  let clear = true;
+  for (const v of spare) {
+    clear = clear && v == 0;
+  }
+  giveBack(READING, spare);
+  return clear;
+}
+
+describe("a TLS engine that gives its buffers back while it waits", () => {
+  it("loses nothing, wherever a record is cut", () => {
+    const server = newServer(TEST_CERT, TEST_KEY, "");
+    const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
+    expect([rc, rs]).toEqual([b.DONE, b.DONE]);
+    for (const most of [1, 5, 6, 1023, 1024, 1025, 16406, 100000] as usize[]) {
+      for (const size of [1, 100, 1002, 1003, 3000, 40000] as usize[]) {
+        if (most < 1000 && size > 3000) {
+          continue;
+        }
+        const data = Buffer.alloc(size);
+        for (let i: usize = 0; i < size; i++) {
+          data[i] = (i * 13 + size + 1) as u8;
+        }
+        write(c, s, data);
+        eng.rest(c.h);
+        expect(readResting(s, most)).toEqual(data);
+        // And the other way, by a connection that rested in between.
+        write(s, c, data);
+        eng.rest(s.h);
+        expect(readResting(c, most)).toEqual(data);
+      }
+    }
+    expect(spareIsClear()).toBe(true);
+    eng.free(c.h);
+    eng.free(s.h);
+    freeServer(server);
+  });
+
+  it("says that a record or data is left which the socket won't announce", () => {
+    const server = newServer(TEST_CERT, TEST_KEY, "");
+    const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
+    read(c, s, 4096);
+    write(c, s, [1, 2, 3]);
+    write(c, s, [4, 5]);
+    // Both records arrive at once; the first is taken.
+    expect(drive(s, c, 4096, eng.fill)).toBe(3);
+    expect(eng.rest(s.h)).toBe(true);
+    b.store(s.h as usize, b.TAKEN, 1);
+    // Two of its bytes are left, then only the second record, then nothing.
+    expect(eng.rest(s.h)).toBe(true);
+    expect(eng.fill(s.h, 0)).toBe(2);
+    b.store(s.h as usize, b.TAKEN, 2);
+    expect(eng.rest(s.h)).toBe(true);
+    expect(spareIsClear()).toBe(true);
+    expect(eng.fill(s.h, 0)).toBe(2);
+    b.store(s.h as usize, b.TAKEN, 2);
+    expect(eng.rest(s.h)).toBe(false);
+    // The end is told by itself as well.
+    eng.shut(c.h);
+    s.inbox = s.inbox.concat(c.take());
+    expect(drive(s, c, 4096, eng.fill)).toBe(0);
+    expect(eng.rest(s.h)).toBe(true);
+    eng.free(c.h);
+    eng.free(s.h);
+    freeServer(server);
+  });
+
+  it("opens what arrives on the thread's stage, and keeps what is left of it", () => {
+    const server = newServer(TEST_CERT, TEST_KEY, "");
+    const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
+    read(c, s, 4096);
+    const stage = eng.stage();
+    for (const most of [1, 5, 6, 700, 1025, 5000, BUFFER] as usize[]) {
+      for (const take of [1, 100, 100000] as usize[]) {
+        const sent: u8[] = [];
+        for (const size of [1, 40, 3000, 16384] as usize[]) {
+          if ((most < 700 || take == 1) && size > 40) {
+            continue;
+          }
+          const data = Buffer.alloc(size);
+          for (let i: usize = 0; i < size; i++) {
+            data[i] = (i * 5 + size + most) as u8;
+            sent.push(data[i]);
+          }
+          write(c, s, data);
+        }
+        expect(readStaged(s, stage, most, take)).toEqual(sent);
+      }
+    }
+    // (The stage is the taker's to clear: fd_conn.velt.)
+    expect(spareIsClear()).toBe(true);
+    eng.free(c.h);
+    eng.free(s.h);
+    freeServer(server);
+  });
+
+  it("clears what a connection that ends had not taken", () => {
+    const server = newServer(TEST_CERT, TEST_KEY, "");
+    const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
+    const data = Buffer.alloc(5000);
+    data.fill(7);
+    write(c, s, data);
+    expect(drive(s, c, 100000, eng.fill)).toBe(5000);
+    eng.free(s.h);
+    expect(spareIsClear()).toBe(true);
+    eng.free(c.h);
+    freeServer(server);
   });
 });

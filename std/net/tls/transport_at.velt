@@ -4,10 +4,16 @@
 
 import { IoResult } from "velt/native/result";
 import * as fio from "velt/net/fd_io";
+import { mayRead } from "velt/net/fd_ready";
 import * as fs from "velt/net/fd_socket";
 import { isTls } from "velt/net/tls/fd_hook";
 import * as ops from "velt/net/tls/fd_ops";
 import { status } from "velt/net/tls/fd_reactor";
+
+/** Whether a `readAt` may find something: false when the socket is known to have nothing new. */
+export function mayReadAt(under: u64): bool {
+  return isTls(under) || mayRead(under);
+}
 
 /** Reads up to `n` bytes to `p` now: the count, 0 at the end, -1 when nothing has arrived. */
 export function readAt(under: u64, p: usize, n: usize): IoResult<i64> {

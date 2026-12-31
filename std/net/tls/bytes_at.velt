@@ -2,12 +2,23 @@
 // (std/net/tls/engine_handle.velt) and its connection hand to each other in place.
 
 import { Ptr } from "velt/ffi/ptr";
+import * as m from "velt/lang/hooks/sched_mem";
 
 /**
  * The address of `data`'s first byte (`memset` of nothing returns its destination): a stand-in
  * until `declare c` can take a pointer into an array (#2187).
  */
 declare c("c") function memset$bytes(dst: u8[], c: i32, n: usize): Ptr<u8>;
+
+declare c("c") function memset$at(dst: Ptr<u8> | null, c: i32, n: usize): Ptr<u8> | null;
+
+/** Zeros over the `n` bytes at the address `p`, which are the caller's to write. */
+export function clear(p: usize, n: usize) {
+  // SAFETY: the caller's bytes, which nothing else uses meanwhile.
+  unsafe {
+    memset$at(m.ptr(p), 0, n);
+  }
+}
 
 /** The address of byte `at` of `data` (which has it), good while `data` lives and doesn't grow. */
 export function bytesAt(data: u8[], at: usize): usize {

@@ -7,21 +7,22 @@
 // An operation that needs bytes from the socket returns `MORE`: the block says where they belong
 // (std/net/tls/handle_block.velt `WANT`), and the same operation is called again with how many
 // arrived there (`ENDED_NOW` at the end of the stream; 0 on the first call). After every operation
-// there may be something to send (`OUT`, then `BATCH`), good until the next one.
+// there may be something to send (`OUT`, then `BATCH`), good until the next one. `rest` ends a run of
+// them.
 // A connection is made by std/net/tls/engine_client.velt or engine_server.velt.
 
 import { addressArray, inline } from "velt/lang/intrinsics";
 import * as b from "velt/net/tls/handle_block";
 import { HeldEngine, letGo, withHeld } from "velt/net/tls/held_engine";
+import { stageAt } from "velt/net/tls/lent_buffer";
 import { BUFFER } from "velt/net/tls/record_reader";
 import { DATA, ENDED, NOTHING_YET, TlsEngine } from "velt/net/tls/tls_engine";
 
 // Runs `f` on the engine of `h`, `got` bytes having arrived; its failure becomes `FAILED`. `f` is given
 // `h` as well, which makes its type another than that of the function `withHeld` runs: whether a call
 // of a function value throws is known by the value's type, and none of the functions here may.
-function run(h: u64, got: i64, f: (x: HeldEngine, h: u64) => i64 throws Error): i64 {
+function run(h: u64, f: (x: HeldEngine, h: u64) => i64 throws Error): i64 {
   b.sent(h as usize);
-  b.arrived(h as usize, got);
   return withHeld(h, (x) => {
     try {
       return f(x, h);
@@ -32,16 +33,43 @@ function run(h: u64, got: i64, f: (x: HeldEngine, h: u64) => i64 throws Error): 
   });
 }
 
-// (The functions below that are given to `run` name `h` whether they use it or not: see there.)
+// `run` for an operation that reads: `got` bytes have arrived (`ENDED_NOW`: the end), on the stage or
+// where the engine wanted them. Of what is on the stage, `hands` says, the caller takes the data found.
+function runReading(
+  h: u64,
+  got: i64,
+  hands: bool,
+  f: (x: HeldEngine, h: u64) => i64 throws Error,
+): i64 {
+  b.sent(h as usize);
+  const staged = got > 0 && b.load(h as usize, b.STAGED) != 0;
+  b.arrived(h as usize, staged ? 0 : got);
+  return withHeld(h, (x) => {
+    if (staged) {
+      x.engine?.r.stage(got as usize);
+    }
+    let r = b.FAILED;
+    try {
+      r = f(x, h);
+    } catch (e) {
+      x.fail(e);
+    }
+    const holds = r == b.FAILED || x.engine == null || b.load(h as usize, b.CARRIED) != 0;
+    b.store(h as usize, b.HOLDS, x.engine?.r.leave(hands && r > 0, holds) ?? true ? 1 : 0);
+    return r;
+  });
+}
+
+// (The functions below that are given to these name `h` whether they use it or not: see there.)
 
 /** Runs the handshake as far as what arrived allows: DONE, MORE or FAILED. */
 export function step(h: u64, got: i64): i64 {
-  return run(h, got, (x, h) => (x.settled() ? b.DONE : b.MORE));
+  return runReading(h, got, false, (x, h) => (x.settled() ? b.DONE : b.MORE));
 }
 
 /** Whether a read finds something now, once the handshake is done: 1 when it does, MORE or FAILED. */
 export function ready(h: u64, got: i64): i64 {
-  return run(h, got, (x, h) => {
+  return runReading(h, got, false, (x, h) => {
     const e = taken(h, x);
     return e.hasBuffered() || e.tryFill() != NOTHING_YET ? (1 as i64) : b.MORE;
   });
@@ -52,9 +80,12 @@ export function ready(h: u64, got: i64): i64 {
  * `DATA` (the caller sets `TAKEN` to how many it took), 0 at the end of the stream; MORE or FAILED.
  * Where the socket's next bytes belong once all are taken is in `WANT` already, unless `WANT_LEN` is
  * 0: a caller that took all may read them there first and then call `fill` with how many came.
+ *
+ * Bytes that arrived on the thread's stage (`STAGED`) are opened there, and `DATA` lies there: the
+ * caller takes it at once and clears it, and gives back what it doesn't take (`keep`).
  */
 export function fill(h: u64, got: i64): i64 {
-  return run(h, got, (x, h) => {
+  return runReading(h, got, true, (x, h) => {
     const e = taken(h, x);
     const found = e.tryFill();
     if (found != DATA) {
@@ -85,7 +116,7 @@ function taken(h: u64, x: HeldEngine): TlsEngine {
  * something else has to go first, which is there to be sent: then call it again.
  */
 export function seal(h: u64, p: usize, n: usize): i64 {
-  return run(h, 0, (x, h) => {
+  return run(h, (x, h) => {
     const e = x.engine!;
     // SAFETY: the caller's bytes, borrowed for the call and only read.
     const bytes = unsafe { addressArray<u8>(p, n) };
@@ -98,9 +129,40 @@ export function seal(h: u64, p: usize, n: usize): i64 {
   });
 }
 
+/** The `n` bytes at `p`, which `fill` gave from the stage, stay with the engine: the next to hand over. */
+export function keep(h: u64, p: usize, n: usize) {
+  withHeld(h, (x) => {
+    // SAFETY: the caller's bytes, borrowed for the call and only read.
+    x.engine?.r.putBack(unsafe { addressArray<u8>(p, n) });
+  });
+  b.store(h as usize, b.HOLDS, 1);
+}
+
+/** The address of this thread's stage, `BUFFER` bytes, for bytes that arrive (`STAGED`). */
+export function stage(): usize {
+  return stageAt(BUFFER);
+}
+
+/**
+ * Gives back the buffers of the connection that hold nothing (std/net/tls/lent_buffer.velt), once it
+ * has sent what there was and taken the bytes it wants, before it waits: nothing the block says holds
+ * any more, so the next operation is asked for with 0 bytes. Whether the engine still has something of
+ * its own (`HOLDS`).
+ */
+export function rest(h: u64): bool {
+  return withHeld(h, (x) => {
+    if (x.engine == null) {
+      return true;
+    }
+    const e = taken(h, x);
+    e.rest();
+    return e.r.holds() || e.out.failure != null;
+  });
+}
+
 /** Ends what this side sends with close_notify, once the handshake is done: DONE or FAILED. */
 export function shut(h: u64): i64 {
-  return run(h, 0, (x, h) => {
+  return run(h, (x, h) => {
     const e = x.engine;
     if (e != null && x.code == "" && x.server == null && x.client == null) {
       e.out.shutdownNow();

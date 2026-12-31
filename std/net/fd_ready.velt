@@ -45,6 +45,21 @@ export function readReady(s: usize): bool {
   }
 }
 
+/**
+ * May a read of handle `h` find something now? Its source's readiness, without a system call: false
+ * once a read found the socket drained, until its next event. True for a closed or failed one too, for
+ * the read to report it.
+ */
+export function mayRead(h: u64): bool {
+  const s = tb.enter(h);
+  if (s === 0) {
+    return true;
+  }
+  const may = wt.satisfied(s, io.K_READ, 0);
+  tb.leave(s);
+  return may;
+}
+
 /** The size from which a read on a reactor that asks for events again peeks first (`readyNow`). */
 const PEEK_FROM: u64 = 16384;
 

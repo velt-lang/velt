@@ -1,0 +1,8 @@
+// velt/net (internal): the sizes of a TLS record (RFC 8446 §5.2), apart from the code that opens them.
+
+/** The most content a record carries. */
+export const MAX_PLAIN: usize = 16384;
+/** The most a protected record has after its header. */
+export const MAX_CIPHER: usize = 16384 + 256;
+/** The size of a buffer to read in: room for two whole records, so one can be completed behind another. */
+export const BUFFER: usize = 2 * (5 + 16384 + 256);

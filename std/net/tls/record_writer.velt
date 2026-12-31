@@ -6,6 +6,9 @@
 // KeyUpdate and close_notify wait their turn the same way. `writeLater` and `tryWrite` don't wait,
 // so they refuse to run during a turn.
 //
+// The buffer the records are sealed in is lent (lent_buffer.velt) from the first of them until the
+// transport has them (`rest`).
+//
 // The functions here and in record_reader.velt say what they throw. A transport can be a
 // `TlsStream` itself, so they are recursive, and what a recursive function throws is known only
 // once it is checked: left out, every program with a TLS connection would be checked twice
@@ -32,6 +35,7 @@ import { transportError } from "velt/net/tls/transport_error";
 import { Turns } from "velt/net/tls/turns";
 import { arrayMove } from "velt/lang/intrinsics/array";
 import { bytesAt } from "velt/net/tls/bytes_at";
+import { giveBack, inSpare, lend, SEALING } from "velt/net/tls/lent_buffer";
 import { keyUsedUp, noHandshake, onlyWaits } from "velt/net/tls/writer_errors";
 
 // Records sealed per transport write, and the room each takes.
@@ -58,11 +62,13 @@ export class RecordWriter {
   writeLimit: u64;
   /** TLS 1.2 was negotiated: no KeyUpdate. */
   tls12: bool = false;
-  private buf: u8[];
+  // The lent buffer, or empty.
+  private buf: u8[] = [];
   // How much of its input the last `seal` took.
   private sealedPlain: usize = 0;
   /** The size of the records `sealNext` sealed (at `sealedAt()`). */
   sealed: usize = 0;
+  private at: usize = 0;
   /** What `queue` puts out while the client's handshake waits between its steps (`flush`). */
   private held: u8[][] | null = null;
   /** Whose turn it is to write. */
@@ -79,10 +85,28 @@ export class RecordWriter {
     this.t = t;
     this.direct = direct;
     this.writeLimit = KEY_RECORDS;
-    // Not zeroed: only what a record is sealed into is ever written out, and the pages a
-    // handshake-only connection never fills are never touched.
-    this.buf = Buffer.allocUnsafe(BATCH * RECORD);
     this.turns = new Turns();
+  }
+
+  /** Gives the buffer back: the transport has the records in it. Not during a `write`. */
+  rest() {
+    if (this.buf.length == 0 || this.turns.busy) {
+      return;
+    }
+    this.letGo();
+  }
+
+  // Sealed records hold nothing to clear; one that failed on the way may.
+  private letGo() {
+    const lent = this.buf;
+    if (lent.length == 0) {
+      return;
+    }
+    this.buf = [];
+    if (this.failure != null) {
+      lent.fill(0);
+    }
+    giveBack(SEALING, lent);
   }
 
   /** Writes `bytes[from..to]` as application data, after the writes called before. */
@@ -115,6 +139,7 @@ export class RecordWriter {
       // The sealed records are gone and the sequence has moved on: nothing after them would open.
       throw await this.failed(e);
     } finally {
+      this.letGo();
       this.turns.done();
     }
   }
@@ -128,6 +153,9 @@ export class RecordWriter {
     to: usize,
   ): usize throws CryptoError | TlsFailure {
     const limit = this.writeLimit;
+    if (this.buf.length == 0) {
+      this.buf = lend(SEALING, BATCH * RECORD);
+    }
     const buf = this.buf;
     let off = from;
     let n: usize = 0;
@@ -152,7 +180,7 @@ export class RecordWriter {
     let off = from;
     try {
       if (off >= to) {
-        return t.writeBytesLater(this.buf, 0, 0);
+        return t.writeBytesLater([], 0, 0);
       }
       let left: i64 = 0;
       while (off < to) {
@@ -167,12 +195,15 @@ export class RecordWriter {
       return left;
     } catch (e) {
       throw this.failedNow(e);
+    } finally {
+      this.letGo();
     }
   }
 
   /**
    * Seals the first records of `bytes`, for a caller that moves them itself: how many of the bytes
-   * that took, the `sealed` bytes of records at `sealedAt()` until the next call. 0 when a KeyUpdate
+   * that took, the `sealed` bytes of records at `sealedAt()`, for the caller to move at once: the
+   * buffer has gone back and is this thread's next connection's. 0 when a KeyUpdate
    * was queued on the transport instead, which goes first: call it again. Not during a `write`.
    */
   sealNext(bytes: u8[]): usize throws IoError {
@@ -183,16 +214,28 @@ export class RecordWriter {
         this.nextWriter();
         return 0;
       }
+      let kept = this.buf.length > 0;
+      if (!kept && inSpare(SEALING, BATCH * RECORD, bytesAt(bytes, 0))) {
+        // The records of a TLS connection this one carries: it keeps a buffer of its own for them.
+        kept = true;
+        this.buf = Buffer.allocUnsafe(BATCH * RECORD);
+      }
       this.sealed = this.seal(writer, bytes, 0, bytes.length);
+      this.at = bytesAt(this.buf, 0);
+      if (!kept) {
+        this.letGo();
+      }
       return this.sealedPlain;
     } catch (e) {
-      throw this.failedNow(e);
+      const err = this.failedNow(e);
+      this.letGo();
+      throw err;
     }
   }
 
   /** Where `sealNext`'s records are. */
   sealedAt(): usize {
-    return bytesAt(this.buf, 0);
+    return this.at;
   }
 
   /**
@@ -229,6 +272,8 @@ export class RecordWriter {
       }
     } catch (e) {
       throw this.failedNow(e);
+    } finally {
+      this.letGo();
     }
     return (to - from) as i64;
   }

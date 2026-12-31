@@ -17,17 +17,31 @@ import { arrayReserve, arraySetLen } from "velt/lang/intrinsics/array";
 import { ioError } from "velt/native/error";
 import { tcpClose } from "#net-tcp";
 import { incompleteTail } from "velt/net/fd_utf8";
+import { isTls } from "velt/net/tls/fd_hook";
 import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
-import { bytesAt } from "velt/net/tls/bytes_at";
+import { bytesAt, clear } from "velt/net/tls/bytes_at";
 import { READY, TlsSession, WAIT } from "velt/net/tls/fd_session";
 import * as b from "velt/net/tls/handle_block";
-import { readAt, writeAt, writeLaterAt } from "velt/net/tls/transport_at";
+import { BUFFER } from "velt/net/tls/record_size";
+import { mayReadAt, readAt, writeAt, writeLaterAt } from "velt/net/tls/transport_at";
 import { transportError } from "velt/net/tls/transport_error";
 
 // The operations of the engine that `run` runs.
 const STEP: i32 = 0;
 const LOOK: i32 = 1;
 const FILL: i32 = 2;
+
+// The address of this thread's stage in the engine's object, once asked for.
+const STAGE = new ThreadLocal<u64>(0);
+
+function stageHere(): usize {
+  let at = STAGE.get() as usize;
+  if (at == 0) {
+    at = hookCall("tls_stage");
+    STAGE.set(at as u64);
+  }
+  return at;
+}
 
 /** A TLS stream over the reactor socket `fd`. */
 export class FdTlsConn implements TlsSession {
@@ -44,6 +58,11 @@ export class FdTlsConn implements TlsSession {
   // may be half done, so nothing more goes through this engine. (A panic in the engine's prebuilt
   // object ends the process.)
   private inside: bool = false;
+  // Whether the engine has something of its own (`HOLDS`): it is asked before the socket is read. Else
+  // the socket's next bytes go onto the thread's stage.
+  private busy: bool = true;
+  // Whether the data the engine found last is on the stage.
+  private staged: bool = false;
   // Plaintext written before the write keys, sealed once they are there.
   private pending: u8[] = [];
   // A UTF-8 character cut off at the end of the last `readString` chunk.
@@ -60,6 +79,7 @@ export class FdTlsConn implements TlsSession {
   constructor(fd: u64, e: u64, deadline: number) {
     this.fd = fd;
     this.e = e;
+    b.store(e as usize, b.CARRIED, isTls(fd) ? 1 : 0);
     this.due = deadline;
   }
 
@@ -92,6 +112,7 @@ export class FdTlsConn implements TlsSession {
     let left: i64 = 0;
     if (first > 0) {
       left = this.sendAt(b.load(h, b.OUT), first, now);
+      b.freeOut(h);
     }
     if (n > 0) {
       left = this.sendAt(b.load(h, b.BATCH), n, now);
@@ -129,19 +150,38 @@ export class FdTlsConn implements TlsSession {
     const h = this.e as usize;
     let got: i64 = 0;
     while (true) {
+      this.staged = false;
+      if (!this.busy) {
+        const read = readAt(this.fd, stageHere(), BUFFER);
+        if (read.code !== 0) {
+          throw this.lost(ioError(read.code, read.message));
+        }
+        if (read.value < 0) {
+          return b.MORE;
+        }
+        got = read.value == 0 ? b.ENDED_NOW : read.value;
+        this.staged = got > 0;
+      }
       if (!this.wants) {
+        b.store(h, b.STAGED, this.staged ? 1 : 0);
         this.enter();
         const r =
           op == FILL
             ? hookCall("tls_fill", this.e, got)
             : op == STEP ? hookCall("tls_step", this.e, got) : hookCall("tls_ready", this.e, got);
         this.inside = false;
+        this.busy = b.load(h, b.HOLDS) != 0;
+        got = 0;
         if (r == b.FAILED) {
           throw this.failed();
         }
         this.send(false);
         if (r != b.MORE) {
           return r;
+        }
+        // Out of bytes on the stage: the socket may have more, for there or for the engine's own.
+        if (this.staged || !this.busy) {
+          continue;
         }
       }
       const read = readAt(this.fd, b.load(h, b.WANT), b.load(h, b.WANT_LEN));
@@ -150,10 +190,19 @@ export class FdTlsConn implements TlsSession {
         throw this.lost(ioError(read.code, read.message));
       }
       if (this.wants) {
+        this.rest();
         return b.MORE;
       }
       got = read.value == 0 ? b.ENDED_NOW : read.value;
     }
+  }
+
+  // Before a wait: the engine gives back the buffers it has nothing in, so it is asked again where the
+  // next bytes belong.
+  private rest() {
+    const h = this.e as usize;
+    this.busy = hookCall("tls_rest", this.e) || b.load(h, b.CARRIED) != 0;
+    this.wants = false;
   }
 
   // The engine failed: its alert goes now as far as the socket takes it, which closes next.
@@ -239,12 +288,26 @@ export class FdTlsConn implements TlsSession {
   // Copies `n` of the `have` bytes `run(FILL)` just found to `p`.
   private take(p: usize, n: usize, have: i64) {
     const h = this.e as usize;
+    const data = b.load(h, b.DATA);
     // SAFETY: the engine has at least `n` bytes at `DATA`, and the caller room for them at `p`.
     unsafe {
-      addressCopy(p, b.load(h, b.DATA), n);
+      addressCopy(p, data, n);
+    }
+    if (this.staged) {
+      this.staged = false;
+      if ((n as i64) < have) {
+        hookCall("tls_keep", this.e, data + n, (have as usize) - n);
+        this.busy = true;
+      }
+      clear(data, have as usize);
+      return;
     }
     b.store(h, b.TAKEN, n);
     this.wants = (n as i64) == have && b.load(h, b.WANT_LEN) > 0;
+    // All is taken and the socket has nothing more: maybe nobody reads for long.
+    if (this.wants && !mayReadAt(this.fd)) {
+      this.rest();
+    }
   }
 
   /** Reads up to `room` bytes to `p` now: the count, 0 at the end, -1 for nothing yet. */

@@ -305,6 +305,18 @@ export class TlsEngine {
     return r.available() > 0 || r.ended || this.out.failure != null || r.hasRecord();
   }
 
+  /** Before a wait, or after the last use for now: gives back the buffers with nothing in them. */
+  rest() {
+    this.r.rest();
+    this.out.rest();
+  }
+
+  /** The connection is over: its buffers go back. Not during a `fill`. */
+  end() {
+    this.r.end();
+    this.out.rest();
+  }
+
   /** Application data buffered by `fill`. */
   available(): usize {
     return this.r.available();

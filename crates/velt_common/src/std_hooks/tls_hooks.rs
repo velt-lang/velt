@@ -25,6 +25,9 @@ macro_rules! with_tls_hooks {
             tls_ready => net_tls_engine_handle, "ready", sig((u64, i64) -> i64), prebuilt;
             tls_fill => net_tls_engine_handle, "fill", sig((u64, i64) -> i64), prebuilt;
             tls_seal => net_tls_engine_handle, "seal", sig((u64, usize, usize) -> i64), prebuilt;
+            tls_keep => net_tls_engine_handle, "keep", sig((u64, usize, usize) -> void), prebuilt;
+            tls_stage => net_tls_engine_handle, "stage", sig(() -> usize), prebuilt;
+            tls_rest => net_tls_engine_handle, "rest", sig((u64) -> bool), prebuilt;
             tls_shut => net_tls_engine_handle, "shut", sig((u64) -> i64), prebuilt;
             tls_alpn => net_tls_engine_handle, "alpn", sig((u64) -> string), prebuilt;
             tls_error_code => net_tls_engine_handle, "errorCode", sig((u64) -> string), prebuilt;

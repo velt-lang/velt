@@ -94,6 +94,9 @@ export function withHeld<R>(h: u64, f: (x: HeldEngine) => R): R {
 
 /** Drops the engine of handle `h` and frees its block. */
 export function letGo(h: u64) {
+  withHeld(h, (x) => {
+    x.engine?.end();
+  });
   // SAFETY: the handle's owner calls this once, last.
   const gone = unsafe { slotTake<Slot>((h as usize) + b.SLOT) };
   b.freeBlock(h as usize);

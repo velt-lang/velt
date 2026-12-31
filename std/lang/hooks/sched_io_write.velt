@@ -24,8 +24,13 @@ import * as m from "./sched_mem";
 import * as tb from "./sched_io_table";
 import * as wa from "./sched_io_waiter";
 
-/** The most of a sent buffer's capacity kept for the next poll's bytes. */
+/** The most of a sent buffer's capacity kept for the next bytes queued. */
 const KEEP: usize = 64 * 1024;
+
+// A sent buffer isn't kept by its source, which may wait for long, but by the thread, for whichever
+// source queues bytes next: its address (0: none) and its capacity.
+const SPARE = new ThreadLocal<u64>(0);
+const SPARE_CAP = new ThreadLocal<u64>(0);
 
 /** Appends the `n` bytes at `p` to source `s`'s buffer. */
 export function append(s: usize, p: usize, n: usize): void {
@@ -60,6 +65,13 @@ function reserve(s: usize, n: usize): void {
   if (len + n <= cap) {
     memmove(buf, buf + off, len);
     m.st(s + io.S_OFF, 0);
+    return;
+  }
+  if (cap === 0 && SPARE.get() !== 0 && (SPARE_CAP.get() as usize) >= n) {
+    m.st(s + io.S_BUF, SPARE.get() as usize);
+    m.st(s + io.S_OFF, 0);
+    m.st(s + io.S_CAP, SPARE_CAP.get() as usize);
+    SPARE.set(0);
     return;
   }
   let next = cap === 0 ? 4096 : cap * 2;
@@ -181,11 +193,17 @@ export function flushNow(s: usize): void {
   flush(s);
 }
 
-/** Source `s` has nothing more to send: a big buffer given back, a pending shutdown or close. */
+/** Source `s` has nothing more to send: its buffer given back, a pending shutdown or close. */
 @inline("always")
 function settled(s: usize): void {
-  if (m.ld(s + io.S_CAP) > KEEP) {
-    m.release(m.ld(s + io.S_BUF), m.ld(s + io.S_CAP));
+  const cap = m.ld(s + io.S_CAP);
+  if (cap !== 0) {
+    if (cap <= KEEP && SPARE.get() === 0) {
+      SPARE.set(m.ld(s + io.S_BUF) as u64);
+      SPARE_CAP.set(cap as u64);
+    } else {
+      m.release(m.ld(s + io.S_BUF), cap);
+    }
     m.st(s + io.S_BUF, 0);
     m.st(s + io.S_CAP, 0);
   }

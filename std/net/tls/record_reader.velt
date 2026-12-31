@@ -1,9 +1,9 @@
 // velt/net (internal): `RecordReader`, the reading half of the TLS record layer (RFC 8446 §5,
 // and TLS 1.2's, RFC 5246 §6.2):
-// records read with `readInto` into one reused buffer, framed, decrypted in place, alerts
+// records read with `readInto` into one buffer, framed, decrypted in place, alerts
 // handled, and application data handed out from where it was decrypted. Framing and opening a
 // record allocate nothing; each transport read allocates its view of the buffer (3 blocks, all
-// freed).
+// freed). The buffer is lent (lent_buffer.velt): `rest` gives it back once nothing is left in it.
 
 import { CryptoError } from "velt/crypto/errors";
 import { u8View } from "velt/lang/typed_array/u8_view";
@@ -18,10 +18,12 @@ import {
   TlsFailure,
   UNEXPECTED_MESSAGE,
 } from "velt/net/tls/alert";
+import { BUFFER, MAX_CIPHER, MAX_PLAIN } from "velt/net/tls/record_size";
 import { HEADER, RecordCipher } from "velt/net/tls/record_cipher";
 import { transportError } from "velt/net/tls/transport_error";
 import { arrayMove } from "velt/lang/intrinsics/array";
-import { bytesAt } from "velt/net/tls/bytes_at";
+import { bytesAt, clear } from "velt/net/tls/bytes_at";
+import { giveBack, leaveStage, lend, READING, takeStage } from "velt/net/tls/lent_buffer";
 
 /** The content type change_cipher_spec. */
 export const CHANGE_CIPHER_SPEC: u8 = 20;
@@ -36,18 +38,24 @@ export const END: u8 = 0;
 /** Not a content type (none fits in a byte): no whole record has been read yet. */
 export const MORE: u16 = 256;
 
-/** The most content a record carries. */
-export const MAX_PLAIN: usize = 16384;
-const MAX_CIPHER: usize = 16384 + 256;
-/** The size of the buffer: room for two whole records, so one can be completed behind another. */
-export const BUFFER: usize = 2 * (5 + 16384 + 256);
+export { BUFFER, MAX_PLAIN };
+// The most unread bytes a connection that waits keeps in a block of its own instead of the buffer, and
+// the room it waits with where the transport only reads with a wait.
+const SMALL: usize = 1024;
 
 /** Reads and opens the records of one connection. */
 export class RecordReader {
   // The transport, for the reads that wait: null behind a handle, which has none.
   private t: ByteStream | null;
-  /** The buffer; the last record's content is `buf[cstart..cend]`. */
+  /**
+   * The lent buffer, or while the connection rests what it has of a record, at most `SMALL` bytes (often
+   * none). The last record's content is `buf[cstart..cend]`.
+   */
   buf: u8[];
+  // The end of what was read into the lent buffer: up to here it may hold plaintext.
+  private used: usize = 0;
+  // Whether `buf` is the thread's stage.
+  private staged: bool = false;
   cstart: usize;
   cend: usize;
   private rstart: usize;
@@ -68,9 +76,7 @@ export class RecordReader {
 
   constructor(t: ByteStream | null) {
     this.t = t;
-    // Not zeroed: only bytes read from the stream are ever looked at, and the pages a
-    // handshake-only connection never fills are never touched.
-    this.buf = Buffer.allocUnsafe(BUFFER);
+    this.buf = [];
     this.cstart = 0;
     this.cend = 0;
     this.rstart = 0;
@@ -82,6 +88,113 @@ export class RecordReader {
     this.ended = false;
     this.peer = "server";
     this.failure = null;
+  }
+
+  /**
+   * Goes on with the `n` bytes the transport has put on the thread's stage, until `unstage`: for a
+   * reader at rest with nothing unread. `size` is the stage's.
+   */
+  stage(n: usize) {
+    if (this.rend != this.rstart || this.pstart != this.pend) {
+      panic("ICE: TLS: bytes on the stage out of turn");
+    }
+    this.buf = takeStage(BUFFER);
+    this.staged = true;
+    this.rstart = 0;
+    this.rend = n;
+    this.cstart = 0;
+    this.cend = 0;
+    this.pstart = 0;
+    this.pend = 0;
+  }
+
+  /**
+   * Leaves the stage, if it is there, with the unread records, and with `keep` the application data
+   * not handed out; without it that data is the caller's, who takes it from the stage and clears it.
+   */
+  unstage(keep: bool) {
+    if (!this.staged) {
+      return;
+    }
+    this.staged = false;
+    const stage = this.buf;
+    const from = this.pstart;
+    const unread = this.rend - this.rstart;
+    const data: usize = keep ? this.pend - from : 0;
+    this.buf = [];
+    if (data == 0 && unread <= SMALL) {
+      this.buf = unread == 0 ? [] : stage.slice(this.rstart as i64, this.rend as i64);
+    } else {
+      this.buf = lend(READING, BUFFER);
+      arrayMove(this.buf, 0, stage, from, data);
+      arrayMove(this.buf, data, stage, this.rstart, unread);
+      clear(bytesAt(stage, from), data);
+    }
+    this.pstart = 0;
+    this.pend = data;
+    this.rstart = data;
+    this.rend = data + unread;
+    this.used = this.rend;
+    leaveStage(stage);
+  }
+
+  /** `data` that `unstage` left to the caller, who takes less: it is the next to hand out. */
+  putBack(data: u8[]) {
+    const n = data.length;
+    const unread = this.rend - this.rstart;
+    const buf = lend(READING, BUFFER);
+    arrayMove(buf, 0, data, 0, n);
+    arrayMove(buf, n, this.buf, this.rstart, unread);
+    const was = this.buf;
+    this.wipeSmall();
+    this.buf = buf;
+    if (was.length == BUFFER) {
+      clear(bytesAt(was, 0), this.used);
+      giveBack(READING, was);
+    }
+    this.pstart = 0;
+    this.pend = n;
+    this.rstart = n;
+    this.rend = n + unread;
+    this.used = this.rend;
+  }
+
+  /**
+   * After an operation: off the stage, the data there with the caller if `handed`, and at rest unless
+   * something is left or the caller `keeps` the buffer. Whether either is so.
+   */
+  leave(handed: bool, keeps: bool): bool {
+    if (this.staged) {
+      this.unstage(!handed);
+    }
+    if (keeps || this.holds()) {
+      return true;
+    }
+    if (this.buf.length == BUFFER) {
+      this.rest();
+    } else if (this.buf.length != 0) {
+      this.wipeSmall();
+      this.buf = [];
+    }
+    return false;
+  }
+
+  /** Whether there is a record, a part of one, data not handed out, the end or a failure. */
+  holds(): bool {
+    return (
+      this.rend != this.rstart || this.pend != this.pstart || this.ended || this.failure != null
+    );
+  }
+
+  /**
+   * The connection is over: the lent buffer goes back without what is in it. Not while a `readMore`
+   * waits, whose transport writes there.
+   */
+  end() {
+    this.pstart = this.pend;
+    this.rstart = this.rend;
+    this.rest();
+    this.wipeSmall();
   }
 
   /** Application data not yet handed out. */
@@ -107,11 +220,19 @@ export class RecordReader {
   }
 
   /**
-   * Where `tryMore` puts what the transport has next once that data is dropped, or 0 when part of
-   * another record was read behind it.
+   * Where `tryMore` puts what the transport has next once that data is dropped, `BUFFER` bytes; or 0
+   * when part of another record was read behind it, or it isn't in a lent buffer of the reader's.
    */
   nextAt(): usize {
-    return this.rstart == this.rend ? bytesAt(this.buf, 0) : 0;
+    const lent = this.buf.length == BUFFER && !this.staged;
+    return lent && this.rstart == this.rend ? bytesAt(this.buf, 0) : 0;
+  }
+
+  // Zeros over a small block of the reader's before it goes: records may have been opened in it.
+  private wipeSmall() {
+    if (this.buf.length != 0 && this.buf.length < BUFFER) {
+      clear(bytesAt(this.buf, 0), this.buf.length);
+    }
   }
 
   /** Drops `n` bytes of it (at most `available()`), which the caller copied from `dataAt()`. */
@@ -228,12 +349,46 @@ export class RecordReader {
    * its end.
    */
   tryMore(t: DirectStream): number | null {
+    // The stage has all there was.
+    if (this.staged) {
+      return 0;
+    }
     this.makeRoom();
     const got = t.tryRead(this.buf, this.rend as number, BUFFER as number);
     if (got != null) {
-      this.rend += got as usize;
+      this.arrived(got as usize);
     }
     return got;
+  }
+
+  // `n` more bytes are behind the unread ones.
+  private arrived(n: usize) {
+    this.rend += n;
+    if (this.rend > this.used) {
+      this.used = this.rend;
+    }
+  }
+
+  /**
+   * Gives the buffer back, cleared, when there is no application data in it and at most the start of a
+   * small record, which moves to a block of its own: before a wait. What reads next takes one again.
+   */
+  rest() {
+    const n = this.rend - this.rstart;
+    if (this.buf.length < BUFFER || this.staged || this.pstart != this.pend || n > SMALL) {
+      return;
+    }
+    const lent = this.buf;
+    this.buf = n == 0 ? [] : lent.slice(this.rstart as i64, this.rend as i64);
+    this.rstart = 0;
+    this.rend = n;
+    this.cstart = 0;
+    this.cend = 0;
+    this.pstart = 0;
+    this.pend = 0;
+    clear(bytesAt(lent, 0), this.used);
+    this.used = 0;
+    giveBack(READING, lent);
   }
 
   // The content type of the record at buf[at..at + 5 + len], its content decrypted in place.
@@ -318,19 +473,44 @@ export class RecordReader {
 
   /** Reads more of the transport behind the unread records: false at its end. */
   async readMore(): Promise<bool> throws IoError {
-    this.makeRoom();
+    // The wait is with a small block, which is all most messages take: a record that doesn't fit reads
+    // on in a lent buffer.
+    this.rest();
+    this.waitingRoom();
     // `u8View`, not `subarray`, whose `extend` of `Array` can't load in the middle of a check.
     let got: number | null;
     try {
-      got = await this.t!.readInto(u8View(this.buf, this.rend, BUFFER - this.rend));
+      got = await this.t!.readInto(u8View(this.buf, this.rend, this.buf.length - this.rend));
     } catch (e: unknown) {
       throw transportError(e);
     }
     if (got == null) {
       return false;
     }
-    this.rend += got as usize;
+    this.arrived(got as usize);
     return true;
+  }
+
+  // Room to read into behind the unread records: of a block of `SMALL` bytes while they leave some.
+  private waitingRoom() {
+    const n = this.rend - this.rstart;
+    if (this.buf.length >= BUFFER || n >= SMALL) {
+      this.makeRoom();
+      return;
+    }
+    if (this.buf.length == SMALL && n == 0) {
+      this.rstart = 0;
+      this.rend = 0;
+      this.pstart = 0;
+      this.pend = 0;
+      return;
+    }
+    const room = Buffer.allocUnsafe(SMALL);
+    arrayMove(room, 0, this.buf, this.rstart, n);
+    this.wipeSmall();
+    this.buf = room;
+    this.rstart = 0;
+    this.rend = n;
   }
 
   /**
@@ -346,12 +526,24 @@ export class RecordReader {
     for (let i: usize = 0; i < n; i++) {
       this.buf[this.rend + i] = b[start + i];
     }
-    this.rend += n;
+    this.arrived(n);
     return true;
   }
 
-  // Moves the unread records to the front. Only when no application data is waiting.
+  // Moves the unread records to the front, of a lent buffer from here on. Only when no application data
+  // is waiting (there is none outside a lent buffer: `rest`).
   private makeRoom() {
+    if (this.buf.length < BUFFER) {
+      const lent = lend(READING, BUFFER);
+      const n = this.rend - this.rstart;
+      arrayMove(lent, 0, this.buf, this.rstart, n);
+      this.wipeSmall();
+      this.buf = lent;
+      this.rstart = 0;
+      this.rend = n;
+      this.used = n;
+      return;
+    }
     if (this.rstart > 0 && this.pstart == this.pend) {
       const n = this.rend - this.rstart;
       for (let i: usize = 0; i < n; i++) {
