@@ -34,6 +34,7 @@ use velt_common::{FileId, Span};
 
 use crate::ast;
 
+pub(crate) use alike::places;
 pub use alike::{alike, Alike, Value};
 
 /// The version of the encoding: the first bytes of every encoded module.

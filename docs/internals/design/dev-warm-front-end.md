@@ -251,6 +251,13 @@ where it is used). The expressions' numbers (`ast::NodeId`), which an added expr
 left out when definitions are compared. A body or a comment that outgrows its room takes the cold front end,
 which makes new room.
 
+Each line of code in a body has 32 blanks before it as well (`velt_syntax::bodies::starts`), so an edit moves
+nothing after it in the same body either: the next lines' blanks take up what it adds, line by line, and the
+body's own what is left. The check keeps places within a body too (a key that is a name, a nested function), and
+whoever keeps one more has nothing to do for it. `Room::refit` tells the lines an edit adds or takes away from
+those that stay by the text between them. Only a place in the edited line, or one so near after it that the blanks
+between don't reach, moves: such a save takes the cold front end, once.
+
 **B. Interface summaries** (`crates/velt_sema/src/interface/`). A hash per function of what other
 code observes, and one per kind of program-wide fact a body can change, computed from the checked
 HIR by structure and name (never by `TyId`, `DefId` or `Span`, which move when a body changes) and

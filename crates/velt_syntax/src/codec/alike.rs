@@ -155,6 +155,22 @@ pub fn alike(old: &ast::Module, new: &ast::Module, file: FileId) -> Option<Alike
     Some(out)
 }
 
+/// Where everything in `m`, parsed from the file `file`, starts, and where it ends: each offset once, in order.
+pub(crate) fn places(m: &ast::Module, file: FileId) -> [Vec<u32>; 2] {
+    let mut w = writer(file, Only::Parts(vec![], vec![]));
+    m.enc(&mut w);
+    let Some(Only::Parts(spans, _)) = w.only else {
+        return [vec![], vec![]];
+    };
+    let own = (spans.iter()).filter(|s| s.file == file && s.lo < s.hi);
+    let (mut starts, mut ends): (Vec<u32>, Vec<u32>) = own.map(|s| (s.lo, s.hi)).unzip();
+    for places in [&mut starts, &mut ends] {
+        places.sort_unstable();
+        places.dedup();
+    }
+    [starts, ends]
+}
+
 fn writer(file: FileId, only: Only<'_>) -> Writer<'_> {
     Writer {
         out: Vec::with_capacity(4096),
