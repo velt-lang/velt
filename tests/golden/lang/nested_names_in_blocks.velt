@@ -1,0 +1,92 @@
+// A nested function or arrow that declares a name in one of its blocks and uses the one around it elsewhere
+// (expected output from `node`): its own name, a parameter, one that hides the module's.
+function named(n: number): number {
+  return 100 + n;
+}
+
+function x(): (n: number) => number {
+  function named(n: number): number {
+    if (n > 0) {
+      const named = 5;
+      return named;
+    }
+    return n < 0 ? named(1) : 0;
+  }
+  return named;
+}
+
+console.log(x()(-1));
+
+function y(k: number): number {
+  function named(n: number): number {
+    if (n > 0) {
+      const named = 5;
+      return named;
+    }
+    return n < 0 ? named(1) : k;
+  }
+  return named(-1);
+}
+
+console.log(y(3));
+
+function z(v: number): number {
+  function g(b: boolean): number {
+    if (b) {
+      const v = 5;
+      return v;
+    }
+    return v;
+  }
+  return g(false);
+}
+
+console.log(z(3));
+const w = 100;
+
+function zz(w: number): number {
+  function g(b: boolean): number {
+    if (b) {
+      const w = 5;
+      return w;
+    }
+    return w;
+  }
+  return g(false);
+}
+
+console.log(zz(3), w);
+
+function arrow(): number {
+  const named = (n: number): number => {
+    if (n > 0) {
+      const named = 5;
+      return named;
+    }
+    return n < 0 ? named(1) : 0;
+  };
+  return named(-1);
+}
+
+console.log(arrow());
+const o = {
+  named(n: number): number {
+    return n;
+  },
+};
+
+function method(): number {
+  const o = {
+    next(n: number): number {
+      for (const o of [1]) {
+        if (n > 0) {
+          return o;
+        }
+      }
+      return o.next(1);
+    },
+  };
+  return o.next(0);
+}
+
+console.log(method(), o.named(2));
