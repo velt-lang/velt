@@ -14,7 +14,7 @@ use crate::defs::DefInfo;
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::graph::{Graph, Home, Node, CROSSES, STORED};
+use super::graph::{Edges, Graph, Home, Node, CROSSES, STORED};
 use super::{as_error, instances, outermost, types, Propagation};
 
 /// A call through a function value.
@@ -268,32 +268,9 @@ fn crossing_method_args(cx: &Ctx, g: &Graph, p: &mut Propagation) -> bool {
 /// variable changes the enclosing function's (a cell, `crate::moves`). A function's result is a
 /// sink unless the graph follows it to every caller ([`results_followed`]).
 pub(super) fn forward(cx: &Ctx, g: &Graph) -> Forward {
-    let mut edges = vec![vec![]; g.nodes.len()];
-    for (m, srcs) in g.srcs.iter().enumerate() {
-        for &(s, _) in srcs {
-            edges[s].push(m);
-        }
-    }
-    for caps in g.captures.values() {
-        for &i in caps {
-            for &(o, _) in &g.srcs[i] {
-                edges[i].push(o);
-            }
-        }
-    }
-    let mut sink = vec![false; g.nodes.len()];
-    for &(n, _, _) in &g.seeds {
-        sink[n] = true;
-    }
-    for &n in &g.held.escapes {
-        sink[n] = true;
-    }
-    for (n, node) in g.nodes.iter().enumerate() {
-        if let Node::Ret(d) = *node {
-            sink[n] |= !results_followed(cx, g, d);
-        }
-    }
-    Forward { edges, sink }
+    let mut fwd = Forward::of(cx, g);
+    fwd.seeded(g);
+    fwd
 }
 
 /// Does every caller of `d` read its result through its `Node::Ret`? Only for a function
@@ -309,8 +286,40 @@ fn results_followed(cx: &Ctx, g: &Graph, d: DefId) -> bool {
 
 /// The graph's edges forward ([`forward`]), and the nodes whose values reach a sink directly.
 pub(super) struct Forward {
-    edges: Vec<Vec<usize>>,
+    pub edges: Edges,
+    /// But for the graph's seeds.
+    always: Vec<bool>,
     sink: Vec<bool>,
+}
+
+impl Forward {
+    /// Without the graph's seeds as sinks ([`Self::seeded`]).
+    pub fn of(cx: &Ctx, g: &Graph) -> Forward {
+        let mut always = vec![false; g.nodes.len()];
+        for &n in &g.held.escapes {
+            always[n] = true;
+        }
+        for (n, node) in g.nodes.iter().enumerate() {
+            if let Node::Ret(d) = *node {
+                always[n] |= !results_followed(cx, g, d);
+            }
+        }
+        Forward {
+            edges: Edges::of(g),
+            always,
+            sink: vec![],
+        }
+    }
+
+    /// The sinks with the seeds `g` has now.
+    pub fn seeded(&mut self, g: &Graph) {
+        // (The nodes made while calls are wired are parameters: no sinks but as seeds.)
+        self.sink.clone_from(&self.always);
+        self.sink.resize(g.nodes.len(), false);
+        for &(n, _, _) in &g.seeds {
+            self.sink[n] = true;
+        }
+    }
 }
 
 /// The nodes the value of closure literal node `n` may flow into (`n` included), if they are
@@ -337,7 +346,7 @@ pub(super) fn held_in_locals(g: &Graph, fwd: &Forward, n: usize) -> Option<FxHas
         if fwd.sink[m] || unfollowed {
             return None;
         }
-        work.extend(fwd.edges[m].iter().copied().filter(|x| !seen.contains(x)));
+        work.extend(fwd.edges.from(m).filter(|x| !seen.contains(x)));
     }
     Some(seen)
 }

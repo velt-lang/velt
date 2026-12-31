@@ -14,7 +14,8 @@ use rustc_hash::FxHashSet;
 use crate::ctx::Ctx;
 use crate::hir::Def;
 
-use super::{Graph, Node, STORED};
+use super::super::call_sites::Forward;
+use super::{Edges, Graph, Node, STORED};
 
 /// Wires the calls through function values whose callee is traced (`Graph::wired`), and leaves
 /// `Graph::untraced` computed for the wired graph.
@@ -44,8 +45,9 @@ pub(super) fn wire(cx: &Ctx, g: &mut Graph) {
         }
     }
     store_library_results(cx, g, &caps_into);
+    let mut fwd = Forward::of(cx, g);
     loop {
-        g.untraced = super::dynamic::untraced_nodes(cx, g);
+        g.untraced = super::dynamic::untraced_nodes(cx, g, &fwd.edges);
         let new: Vec<usize> = (0..g.indirect.len())
             .filter(|&ci| !g.wired[ci] && !g.untraced[g.indirect[ci].callee])
             .collect();
@@ -53,9 +55,9 @@ pub(super) fn wire(cx: &Ctx, g: &mut Graph) {
             break;
         }
         for ci in new {
-            connect(cx, g, &mut caps_into, ci);
+            connect(cx, g, (&mut caps_into, &mut fwd.edges), ci);
         }
-        mark_forced(cx, g);
+        mark_forced(cx, g, &mut fwd);
     }
     // A closure taken as wired in one round may reach a call no round wired once more arguments
     // are followed, which leaves a call wired whose callee is no longer traced: such a call goes
@@ -77,8 +79,14 @@ pub(super) fn wire(cx: &Ctx, g: &mut Graph) {
                 }
             }
         }
-        mark_forced(cx, g);
-        g.untraced = super::dynamic::untraced_nodes(cx, g);
+        mark_forced(cx, g, &mut fwd);
+        g.untraced = super::dynamic::untraced_nodes(cx, g, &fwd.edges);
+    }
+    if crate::kept_rules::checks() {
+        assert!(
+            fwd.edges.are_of(g),
+            "ICE: the graph has other edges than were followed"
+        );
     }
 }
 
@@ -111,7 +119,12 @@ fn store_library_results(cx: &Ctx, g: &mut Graph, caps_into: &[Vec<usize>]) {
 
 /// Wires call `ci`: each argument flows into the matching parameter of each closure literal
 /// whose value flows into its callee, and isn't taken as stored any more.
-fn connect(cx: &Ctx, g: &mut Graph, caps_into: &mut Vec<Vec<usize>>, ci: usize) {
+fn connect(
+    cx: &Ctx,
+    g: &mut Graph,
+    (caps_into, edges): (&mut Vec<Vec<usize>>, &mut Edges),
+    ci: usize,
+) {
     g.wired[ci] = true;
     let lits = lits_into(g, caps_into, g.indirect[ci].callee);
     let (args, span, home) = {
@@ -135,6 +148,7 @@ fn connect(cx: &Ctx, g: &mut Graph, caps_into: &mut Vec<Vec<usize>>, ci: usize) 
                 caps_into.resize(g.nodes.len(), vec![]);
             }
             g.srcs[p].push((a, Some((span, home))));
+            edges.add(a, p);
         }
     }
     // What the callee keeps, the graph now sees it keep: no longer taken as stored.
@@ -145,14 +159,14 @@ fn connect(cx: &Ctx, g: &mut Graph, caps_into: &mut Vec<Vec<usize>>, ci: usize) 
 
 /// A closure that a call the graph doesn't wire may reach has parameters of unknown origin,
 /// whatever the wired calls pass it (`Graph::forced`).
-fn mark_forced(cx: &Ctx, g: &mut Graph) {
-    let fwd = super::super::call_sites::forward(cx, g);
+fn mark_forced(cx: &Ctx, g: &mut Graph, fwd: &mut Forward) {
+    fwd.seeded(g);
     for (n, node) in g.nodes.iter().enumerate() {
         let Node::Lit(c) = *node else { continue };
         let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
             continue;
         };
-        let wired = super::super::call_sites::held_in_locals(g, &fwd, n)
+        let wired = super::super::call_sites::held_in_locals(g, fwd, n)
             .is_some_and(|seen| seen.iter().all(|&m| !unwired_callee(g, m)));
         for p in f.params.iter().skip(f.captures.len()) {
             if let Some(&i) = g.ids.get(&Node::Local(c, p.local)) {
