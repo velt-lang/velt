@@ -402,6 +402,17 @@ before them.
   throws is another. The JSON types' check, which runs between them, isn't left out: it notes places that the
   check of object copies reads.
 
+- *C7, the views of objects* (`crates/velt_sema/src/view_refusal/kept.rs`). Which casts of an `any` make a view
+  is looked for by type over the whole program: what it converts to `any` and from one, which fields it writes,
+  deletes or tests. The kept check's answer is taken where the calls and types are the same (C6), the tables the
+  look reads are (`tables`), and the edited functions say nothing for the first time and nothing for the last
+  (`says.rs`, counted as in C6). A field that another function writes too is no news. Types that the passes
+  before made have other numbers in a reload, which runs some of them over the edited functions alone: they are
+  compared by what they are made of (`names.rs`). Taken again in every reload: which conversions are only read,
+  the casts of records and of generic code, and who sees the object of a cast, as they follow a value from
+  function to function. No answer is kept where the look adds to what it reads. A debug compiler, or
+  `VELT_RELOAD_CHECK=1`, looks beside it over the whole program and compares.
+
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again
 (C3), they are compared with the running version's, as that version's check left them. When they

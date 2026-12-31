@@ -25,7 +25,7 @@ use super::Accepted;
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId};
-use crate::kept_rules::{checks, Asked, Rules};
+use crate::kept_rules::{checks, Asked};
 use crate::object_view_demand::Views;
 use crate::record_cast_views::UnseenCasts;
 use crate::units::codec::content_of;
