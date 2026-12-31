@@ -64,6 +64,8 @@ pub(in crate::driver) fn serve(
     if made.as_ref().is_some_and(HashSet::is_empty) {
         return vec![];
     }
+    // From here on all bodies are read.
+    program.unpack();
     let helpers = velt_opt::debug_inlined(&program.funcs);
     let user_sites = select::user_sites(program);
     let rule = select::Rule::Debug {
