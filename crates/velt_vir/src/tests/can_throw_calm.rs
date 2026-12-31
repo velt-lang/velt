@@ -109,6 +109,16 @@ fn what_throws_is_found_past_the_quiet_functions() {
     }
 }
 
+/// The bodies are read on several threads, and what they had is what one thread reads (compared where they
+/// are read, in every test of this crate that solves a program).
+#[test]
+fn bodies_are_read_the_same_on_several_threads() {
+    let before = crate::lower::BESIDE.get();
+    lower_src(SRC);
+    let read = crate::lower::BESIDE.get() - before;
+    assert!(read > 20, "{read} bodies were compared");
+}
+
 /// A reload whose bodies call and throw what they did keeps the answers; one that calls another
 /// that throws has them found again. (Whether a function throws is a part of its interface, which
 /// refuses the reload before that is asked.)
