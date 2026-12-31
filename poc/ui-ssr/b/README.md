@@ -138,6 +138,21 @@ Scripts, gzip: the book shop A 4.6 KB, B 6.9 KB. This table's page A 3.6, B 5.9,
 
 No difference that can be told from noise; the script is 0.5 KB larger, gzip (6.9 and 7.4).
 
+## Setup with one object, `({ props, signal, slots }) => …`
+
+Instructions on the server, against `(props, cx) => …`:
+
+| | list | small page | table | deep tree |
+|---|---:|---:|---:|---:|
+| `(props, cx)` | 0.760 M | 16.8 k | 2.86 M | 91.8 M |
+| an object of 3 names | 0.791 | 17.5 | 3.06 | 125.8 |
+| of 6 names, two of them made for it | 0.829 | 18.2 | 3.24 | 182.2 |
+| a struct with 6 fields | 0.809 | 17.8 | 3.14 | 155.9 |
+| a struct whose names are getters | 0.793 | 17.1 | 3.00 | 105.4 |
+| the same as a class | 0.793 | 17.5 | 3.06 | 121.3 |
+
+The compiler takes none of them apart. In the browser, 10,000 rows, the object of 6: first show 58.2 and 61.1 ms, hydrate 56.4 and 58.3, 13 and 10 % more memory.
+
 ## Tried and taken out: live holes and a list form (B2)
 
 Commit cb6eae2448 has both. A *live hole* is an expression such as `{count.value}` that the library runs by itself, without the render function. The list form makes nothing for a row whose item is the same object.

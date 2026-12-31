@@ -15,18 +15,18 @@ export interface Model<T> {
 }
 
 const ATTR = 2, MODEL = 4, ANY = 0;
-const area = template(["textarea", {}, [["name", 0], ["class", 1], ["model", 2]], []], [ATTR, ATTR, MODEL]);
+const area = /* @__PURE__ */ template(["textarea", {}, [["name", 0], ["class", 1], ["model", 2]], []], [ATTR, ATTR, MODEL]);
 export const TextArea = (p: Named & { model: Model<string> }): Element => block(area, [p.name, p.class, p.model]) as any;
 
-const radio = template(["input", { type: "radio" }, [["name", 0], ["class", 1], ["value", 2], ["model", 3]], []], [ATTR, ATTR, ATTR, MODEL]);
+const radio = /* @__PURE__ */ template(["input", { type: "radio" }, [["name", 0], ["class", 1], ["value", 2], ["model", 3]], []], [ATTR, ATTR, ATTR, MODEL]);
 export const Radio = (p: Named & { model: Model<string>; value: string }): Element => block(radio, [p.name, p.class, p.value, p.model]) as any;
 
-const tick = template(["input", { type: "checkbox" }, [["name", 0], ["class", 1], ["value", 2], ["model", 3]], []], [ATTR, ATTR, ATTR, MODEL]);
+const tick = /* @__PURE__ */ template(["input", { type: "checkbox" }, [["name", 0], ["class", 1], ["value", 2], ["model", 3]], []], [ATTR, ATTR, ATTR, MODEL]);
 /** One of several ticks that fill a list. (A tick for true or false is `<input type="checkbox" model={…} />`.) */
 export const Tick = (p: Named & { model: Model<string[]>; value: string }): Element => block(tick, [p.name, p.class, p.value, p.model]) as any;
 
-const select = template(["select", {}, [["name", 1], ["class", 2], ["model", 3]], [0]], [ANY, ATTR, ATTR, MODEL]);
-const option = template(["option", {}, [["value", 0]], [1]], [ATTR, ANY]);
+const select = /* @__PURE__ */ template(["select", {}, [["name", 1], ["class", 2], ["model", 3]], [0]], [ANY, ATTR, ATTR, MODEL]);
+const option = /* @__PURE__ */ template(["option", {}, [["value", 0]], [1]], [ATTR, ANY]);
 /** One choice of a list. */
 export const Select = (p: Named & { model: Model<string>; options: { value: string; label: string }[] }): Element =>
   block(select, [p.options.map((o) => block(option, [o.value, o.label], o.value)), p.name, p.class, p.model]) as any;
@@ -52,7 +52,7 @@ class PortalPart extends ElsewherePart {
   }
 }
 /** `children` where the page's layout doesn't matter to it: at the end of the body. The server writes nothing. */
-export const Portal: (p: { children: Child }) => Element = builtIn(PortalPart) as any;
+export const Portal: (p: { children: Child }) => Element = /* @__PURE__ */ builtIn(PortalPart) as any;
 
 /** What fails in `children`, now or when it changes, shows `fallback` in its place. */
-export const ErrorScope: (p: { fallback: (message: string, retry: () => void) => Element; children: Child }) => Element = builtIn(ErrorPart) as any;
+export const ErrorScope: (p: { fallback: (message: string, retry: () => void) => Element; children: Child }) => Element = /* @__PURE__ */ builtIn(ErrorPart) as any;

@@ -10,7 +10,7 @@ import { likes, Likes } from "app/likes";
 import { router } from "app/router";
 import { bookRows, tableRows, type Book, type TableRow } from "./data";
 import { listByHand } from "./list";
-import { Table } from "./pages";
+import { table } from "./shapes";
 
 class Data {
   books: Book[] = bookRows(100, 0);
@@ -122,7 +122,7 @@ async function main() {
       });
     }
     if (path === "/table") {
-      return await pageResponse(<Table rows={data.rows} />, cx, shell);
+      return await pageResponse(table(data.rows), cx, shell);
     }
     if (path.startsWith("/test/fails/")) {
       return await pageResponse(<Failing where={path.slice(12)} />, cx, shell);

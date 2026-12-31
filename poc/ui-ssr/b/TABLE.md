@@ -33,13 +33,24 @@ These spread by up to a third from round to round; a difference under 20 % says 
 | list, 28 KB: requests/s | 8,717 | 9,318 | 30,695 | 32,084 |
 | p99, ms | 8.7 | 7.7 | 35 | 36 |
 | memory after it, MB | 16.7 | 13.8 | 18.2 | 16.6 |
-| table, 179 KB: requests/s | 1,954 | 2,672 | 6,648 | 8,886 |
-| p99, ms | 37 | 26 | 138 | 142 |
-| memory after it, MB | 13.7 | 8.4 | 22.0 | 12.0 |
+| table, 179 KB: requests/s | 2,748 | 2,699 | 9,007 | 8,851 |
+| p99, ms | 28 | 29 | 115 | 119 |
+| memory after it, MB | 7.8 | 8.3 | 10.5 | 12.6 |
 
-A renders the table as fast as B but answers a quarter fewer requests with it. Why was not looked into.
+The table's four rows are from a second run (5 rounds, servers 14fc1d10027c and 4281ce9fe670). In the first A answered a quarter fewer requests: its server gave `<Table …/>` as a value, which is built as strings, where the other benchmarks and B write it. That was the bench's fault (4.7 M instructions a request against 3.2), not the library's; but an app can fall into it too, and nothing says so.
 
-**The deep tree.** It was 1.72 times A and is 1.63 (1.59 in ms). What is left is 134 instructions for each component, by profile: 53 to ask the allocator for the render function's closure and give it back, 81 to fill, call and drop it. None of it is in the library: the closure is the model. A component without setup can be a plain function and costs what it costs in A. For the others Velt could put a closure that doesn't outlive the function that calls it on the stack; that would be a general ability, and is not measured. In a page with content the share is small: the list is faster in B.
+**The deep tree.** It was 1.72 times A and is 1.63 (1.59 in ms). What is left is 134 instructions for each component, by profile: 53 to ask the allocator for the render function's closure and give it back, 81 to fill, call and drop it. None of it is in the library: the closure is the model. A component without setup can be a plain function and costs what it costs in A. For the others Velt could put a closure that doesn't outlive the function that calls it on the stack; that would be a general ability. The smallest program that shows it, instructions a call:
+
+```ts
+function setup(depth: number, at: number): () => number {
+  return () => (depth <= 1 ? at % 7 : sum(depth - 1, at * 2) + sum(depth - 1, at * 2 + 1));
+}
+function sum(depth: number, at: number): number {
+  return setup(depth, at)();   // 107; with the body of setup written here as `const show = () => …; return show();` 24.5, as without a closure
+}
+```
+
+ In a page with content the share is small: the list is faster in B.
 
 ## Browser
 
@@ -65,7 +76,7 @@ A renders the table as fast as B but answers a quarter fewer requests with it. W
 
 A like in one row takes the same with 1,000 and 10,000 rows, but for 0.2 ms.
 
-Script, gzip: this bench A 3.8 KB, B 7.5 (sigx 14.7); the shop A 4.8, B 8.5. B's holds more than A's: error scopes, late data in them, taking a failed part over, any renderer.
+Script, gzip: this bench A 3.8 KB, B 7.5 (sigx 14.7); the shop A 4.8, B 7.7 (8.5 before an app could leave out the inputs, the portal and the error scope it doesn't use). What B's holds beyond A's: the blocks and their comparing, props that are followed, any renderer (about 0.5).
 
 ## Building and saving
 
