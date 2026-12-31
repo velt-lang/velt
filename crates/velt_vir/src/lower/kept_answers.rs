@@ -402,7 +402,9 @@ impl Cx<'_> {
     fn same_whole(&mut self, was: Whole, files: &Edited) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
-        if was.refs.differs(&self.refs) {
+        let mut refs = was.refs;
+        refs.forget(|d| matches!(hir.def(d), velt_sema::hir::Def::Absent));
+        if refs.differs(&self.refs) {
             return differs("whether a value refers to counted objects");
         }
         if let Some(was) = was.captured_types {

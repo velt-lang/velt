@@ -7,8 +7,9 @@
 //!
 //! Which one an edited closure was has to be certain: it has the name of a constant or variable that no
 //! other in the function has, or it is the only one edited, added or taken out where it stands, in the
-//! closure around it, or literals alone were edited in all of them. Where it isn't, it is a new one, and the one before is gone: the program restarts, which is always right,
-//! where a value made before the edit would else run the code of a closure it never was.
+//! closure around it, or literals alone were edited in all of them. Where it isn't, it is a new one, and the one before is gone, as is one that
+//! captures something else now, whose values have another environment: those go on with their old code
+//! ([`LeftClosure`]), as they would else run the code of a closure they never were.
 //!
 //! Everything but [`FnDef::name`] refers to a closure by its definition, so its name is all there is
 //! to change.
@@ -21,7 +22,7 @@ use std::hash::{Hash, Hasher};
 
 use rustc_hash::{FxHashMap, FxHasher};
 use velt_common::chunks::{self, Chunks};
-use velt_common::{FileId, SourceFile, SourceMap};
+use velt_common::{FileId, SourceFile, SourceMap, Span};
 
 use crate::hir::{Def, Program};
 
@@ -37,12 +38,34 @@ struct Family {
     closures: Vec<Closure>,
     /// The first number no version has used.
     next: u32,
+    /// The closures of the version before that are others now, as they capture something else.
+    left: Vec<LeftClosure>,
     /// The version these are of has the function. One that it lacks is kept for a version that has it again,
     /// as values the running program made before may still call its closures.
     here: bool,
 }
 
+/// A closure of the version before that this one lacks: it captures something else now, which makes it a
+/// new one with a number of its own, or it is gone. Values of it keep the code and the environment they
+/// have; the function around it makes new ones of the other, or none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftClosure {
+    /// The name it had (`Page::{closure#3}`).
+    pub was: String,
+    /// What the one in its place is declared as, if it is.
+    pub declared: Option<String>,
+    /// Where the one in its place is. `None`: it is gone.
+    pub span: Option<Span>,
+}
+
 impl ClosureNames {
+    /// The closures of the version before that this one has others for, in the order of the source.
+    pub fn left(&self) -> Vec<&LeftClosure> {
+        let mut all: Vec<_> = self.0.values().flat_map(|f| &f.left).collect();
+        all.sort_unstable_by_key(|l| (l.span.map(|s| (s.file.0, s.lo)), &l.was));
+        all
+    }
+
     /// These names for another process of the same executable, which starts with this version
     /// ([`ClosureNames::read`]): no value of an earlier one is there, so nothing goes along of closures this
     /// version lacks, and the first free number is the one after its own.
@@ -53,6 +76,7 @@ impl ClosureNames {
             let Family {
                 closures,
                 next: _,
+                left: _,
                 here: _,
             } = family;
             chunks::put(out, name.as_bytes());
@@ -99,6 +123,7 @@ impl ClosureNames {
             let family = Family {
                 closures,
                 next: next.unwrap_or(0),
+                left: vec![],
                 here: true,
             };
             Some((name, family))
@@ -118,7 +143,7 @@ struct Closure {
     text: u64,
     /// A hash of its source text without the literals in it ([`without_literals`]).
     shape: u64,
-    /// A hash of what it captures: names and ways.
+    /// A hash of what it captures: names, ways, and how its environment holds them.
     captures: u64,
     /// A hash of the name it is declared as (`const tick = () => …`).
     name: Option<u64>,
@@ -248,7 +273,9 @@ fn closures(
                 let local = f.body.locals.get(c.inner.0 as usize);
                 // (A hidden local has the place it is made for in its name: `<chain@1204>`.)
                 let name = local.map(|l| l.name.split('@').next());
-                (name, format!("{:?}", c.mode))
+                // How the environment holds it: a variable two closures change is a cell.
+                let held = local.map(|l| (l.boxed, l.weak));
+                (name, format!("{:?}", c.mode), held, c.counted)
             })
             .collect();
         let text = written(file, f.span.lo, f.span.hi);
@@ -291,6 +318,15 @@ impl ClosureNames {
         numbers(self) == numbers(other)
     }
 
+    /// Has each function of this version, which a build of the sources of `running` gave, its closures by the numbers
+    /// they have there? One that this lacks says nothing: a version made of others by saves goes on having functions
+    /// of std that nothing calls any more. (Whether the code is the same is asked of the functions.)
+    pub fn are_of(&self, running: &ClosureNames) -> bool {
+        let numbers = |f: &Family| f.closures.iter().map(|c| c.number).collect::<Vec<_>>();
+        (self.0.iter().filter(|(_, family)| family.here))
+            .all(|(name, family)| running.0.get(name).map(numbers) == Some(numbers(family)))
+    }
+
     /// Those of `p`, the version after this one, whose edit changed literals of `files` alone and
     /// left every closure the name of the one in its place. `None`: a closure is another one's by
     /// its text (two that differ in a literal changed places), so its name isn't its own.
@@ -301,6 +337,7 @@ impl ClosureNames {
         files: &[FileId],
     ) -> Option<ClosureNames> {
         let mut now = self.clone();
+        now.0.values_mut().for_each(|f| f.left.clear());
         for (parent, all) in closures(p, sm, |f| files.contains(&f)) {
             let family = now.0.get_mut(&parent)?;
             let all: Vec<Closure> = all.into_iter().map(|(_, c)| c).collect();
@@ -317,7 +354,10 @@ impl ClosureNames {
     /// place, as [`ClosureNames::with_literals`] has it.
     pub fn renumber(&self, p: &mut Program, sm: &SourceMap, in_place: bool) -> ClosureNames {
         let mut now = self.clone();
-        now.0.values_mut().for_each(|f| f.here = false);
+        now.0.values_mut().for_each(|f| {
+            f.here = false;
+            f.left.clear();
+        });
         // Outer closures first: the ones in them start with their names.
         let mut families: Vec<_> = closures(p, sm, |_| true).into_iter().collect();
         families.sort_unstable_by_key(|(parent, _)| (parent.matches(MARK).count(), parent.clone()));
@@ -329,17 +369,33 @@ impl ClosureNames {
             let old = was.map_or(&[][..], |f| &f.closures);
             let new: Vec<Closure> = all.iter().map(|(_, c)| *c).collect();
             let mut next = was.map_or(0, |f| f.next);
+            let mut left = vec![];
             let numbers = match was {
                 None => new.iter().map(|c| c.number).collect(),
                 Some(_) if old.len() == new.len() && (in_place || literals_alone(old, &new)) => {
                     old.iter().map(|c| c.number).collect()
                 }
-                Some(_) if distinct(&new) => numbers(old, &new, &mut next),
+                Some(_) if distinct(&new) => numbers(old, &new, (&mut next, &mut left)),
                 Some(_) => shared(old, &new, &mut next),
             };
+            let left = (left.into_iter())
+                .map(|(i, j): (usize, Option<usize>)| {
+                    let span = j.and_then(|j| match p.defs.get(all[j].0) {
+                        Some(Def::Fn(f)) => Some(f.span),
+                        _ => None,
+                    });
+                    let before = span.and_then(|s| sm.get(s.file).text().get(..s.lo as usize));
+                    LeftClosure {
+                        was: format!("{name}{MARK}{}}}", old[i].number),
+                        declared: before.and_then(declared).map(String::from),
+                        span,
+                    }
+                })
+                .collect();
             let mut family = Family {
                 closures: vec![],
                 next,
+                left,
                 here: true,
             };
             for (&(def, closure), number) in all.iter().zip(numbers) {
@@ -354,6 +410,20 @@ impl ClosureNames {
                 }
             }
             now.0.insert(name, family);
+        }
+        // Those of a function that makes none any more.
+        for (name, family) in now.0.iter_mut() {
+            if !family.here && self.0.get(name).is_some_and(|f| f.here) {
+                // None of them has its number again: values made before may keep it for good.
+                let gone = std::mem::take(&mut family.closures)
+                    .into_iter()
+                    .map(|c| LeftClosure {
+                        was: format!("{name}{MARK}{}}}", c.number),
+                        declared: None,
+                        span: None,
+                    });
+                family.left = gone.collect();
+            }
         }
         now
     }
@@ -392,15 +462,33 @@ fn changed_places(old: &[Closure], new: &[Closure]) -> bool {
 const TABLE: usize = 1 << 20;
 
 /// The number of each of the closures `new`, where the version before had `old`: that of the one it
-/// was ([`pairs`]), else an unused one. `next`: the first of those.
-fn numbers(old: &[Closure], new: &[Closure], next: &mut u32) -> Vec<u32> {
-    let number = |was: Option<usize>| {
-        was.map(|i| old[i].number).unwrap_or_else(|| {
-            *next += 1;
-            *next - 1
-        })
-    };
-    pairs(old, new).into_iter().map(number).collect()
+/// was ([`pairs`]), else an unused one. `next`: the first of those. One that captures something else now
+/// has another environment than the values made before, so it is a new one: those keep their code.
+/// `left`: which of `old` have no number in `new`, with the one in their place.
+fn numbers(
+    old: &[Closure],
+    new: &[Closure],
+    (next, left): (&mut u32, &mut Vec<(usize, Option<usize>)>),
+) -> Vec<u32> {
+    let pairs = pairs(old, new);
+    let mut place: Vec<Option<usize>> = vec![None; old.len()];
+    let mut numbers = vec![];
+    let mut stays = vec![false; old.len()];
+    for (j, was) in pairs.into_iter().enumerate() {
+        if let Some(i) = was {
+            place[i] = Some(j);
+            stays[i] = old[i].captures == new[j].captures;
+        }
+        numbers.push(match was.filter(|&i| stays[i]) {
+            Some(i) => old[i].number,
+            None => {
+                *next += 1;
+                *next - 1
+            }
+        });
+    }
+    left.extend((place.into_iter().enumerate()).filter(|(i, _)| !stays[*i]));
+    numbers
 }
 
 /// Which of `old` each of the closures `new` was: the one of the same text, first in the longest row
@@ -474,8 +562,7 @@ fn pairs(old: &[Closure], new: &[Closure]) -> Vec<Option<usize>> {
 /// Finds which of `old` those of the closures `new` were that no text and no name told: the only one
 /// left between two others that stayed, of those directly in the same closure (or in none), where
 /// it is the only one there in the new version too. The closures around one are seen to before it:
-/// an edit of a closure is one of all those around it. (One edited to capture something else
-/// restarts the program all the same, which says why by this name.)
+/// an edit of a closure is one of all those around it.
 fn edited_in_place(
     old: &[Closure],
     new: &[Closure],
@@ -555,238 +642,4 @@ impl Within {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Closures by a letter for the text and a digit for what they capture, after the name of one that
-    /// has one: `n=a1`. Those in brackets are in the one before them, whose text has theirs in it:
-    /// `a1 [ b1 c1 ]`.
-    fn row(of: &str, first: u32) -> Vec<Closure> {
-        let words: Vec<&str> = of.split_whitespace().collect();
-        let mut out: Vec<Closure> = vec![];
-        for (at, word) in words.iter().enumerate() {
-            if matches!(*word, "[" | "]") {
-                continue;
-            }
-            let (name, c) = (word.split_once('=')).map_or((None, *word), |(n, c)| (Some(n), c));
-            let mut end = at + 1;
-            if words.get(end) == Some(&"[") {
-                let mut open = 0;
-                end += (words[end..].iter())
-                    .take_while(|w| {
-                        open += i32::from(**w == "[") - i32::from(**w == "]");
-                        open > 0
-                    })
-                    .count();
-            }
-            out.push(Closure {
-                number: first + out.len() as u32,
-                at: at as u32,
-                end: end as u32,
-                text: hash((&c[..1], &words[at + 1..end])),
-                shape: hash(c[..1].to_lowercase()),
-                captures: hash(&c[1..]),
-                name: name.map(hash),
-            });
-        }
-        out
-    }
-
-    fn numbered(old: &str, new: &str) -> Vec<u32> {
-        let old = row(old, 0);
-        let mut next = old.len() as u32;
-        numbers(&old, &row(new, 0), &mut next)
-    }
-
-    #[test]
-    fn closures_left_alone_keep_their_numbers() {
-        assert_eq!(numbered("a1 b2 c1", "a1 b2 c1"), [0, 1, 2]);
-        assert_eq!(numbered("a1 b2 c1", "z0 a1 b2 c1"), [3, 0, 1, 2]);
-        assert_eq!(numbered("a1 b2 c1", "a1 c1"), [0, 2]);
-        assert_eq!(numbered("a1 b2 c1", "a1 z2 y9 c1"), [0, 3, 4, 2]);
-        assert_eq!(numbered("a1 b1", "b1 a1"), [1, 0]);
-        assert_eq!(numbered("a1 b2", "z1 b2 a1"), [2, 1, 0]);
-        assert_eq!(numbered("", "a1 b2"), [0, 1]);
-        // Edited to be like the one after it, or before it.
-        assert_eq!(numbered("b1 a1", "a1 a1"), [0, 1]);
-        assert_eq!(numbered("a1 b1", "a1 a1"), [0, 1]);
-    }
-
-    #[test]
-    fn an_edited_closure_is_the_one_it_was() {
-        assert_eq!(numbered("a1", "e2"), [0]);
-        assert_eq!(numbered("a1 b1 c1", "a1 e1 c1 z1"), [0, 1, 2, 3]);
-        assert_eq!(numbered("a1 b1 c1", "e1 b1 f1"), [0, 1, 2]);
-        // By its name, wherever it is and whatever else changed.
-        assert_eq!(numbered("t=a1", "c=n1 t=e1"), [1, 0]);
-        assert_eq!(numbered("t=a1 u=b1", "u=f1 z1 t=e1"), [1, 2, 0]);
-        // The one beside it is the only other one there then.
-        assert_eq!(numbered("t=a1 b1", "t=e1 f1"), [0, 1]);
-    }
-
-    /// An edit of a closure in others is one of those as well: each is the only one where it stands.
-    #[test]
-    fn an_edited_closure_in_others_is_the_one_it_was() {
-        assert_eq!(numbered("a1 [ b1 ]", "a1 [ e1 ]"), [0, 1]);
-        assert_eq!(
-            numbered("a1 [ b1 [ c1 d1 ] ]", "a1 [ b1 [ c1 e1 ] ]"),
-            [0, 1, 2, 3]
-        );
-        assert_eq!(
-            numbered("a1 [ b1 c1 ] d1", "a1 [ n1 b1 c1 ] d1"),
-            [0, 4, 1, 2, 3]
-        );
-        assert_eq!(numbered("a1 [ b1 c1 ]", "a1 [ b1 ]"), [0, 1]);
-        assert_eq!(
-            numbered("t=a1 [ b1 ] c1 [ d1 ]", "n1 t=a1 [ e1 ] c1 [ d1 ]"),
-            [4, 0, 1, 2, 3]
-        );
-        // Two edited in one, or two around them.
-        assert_eq!(numbered("a1 [ b1 c1 ]", "a1 [ e1 f1 ]"), [0, 3, 4]);
-        assert_eq!(
-            numbered("a1 [ b1 ] c1 [ d1 ]", "a1 [ e1 ] c1 [ f1 ]"),
-            [4, 5, 6, 7]
-        );
-        // One taken out of a closure and one written in another.
-        assert_eq!(
-            numbered("a1 [ b1 ] m1 c1 [ d1 ]", "a1 m1 c1 [ d1 e1 ]"),
-            [0, 2, 3, 4, 5]
-        );
-    }
-
-    /// Nothing says which of two an edited closure was: neither is taken for it, whatever they
-    /// capture.
-    #[test]
-    fn a_closure_that_may_be_another_one_is_new() {
-        assert_eq!(numbered("a1", "n1 e1"), [1, 2]);
-        assert_eq!(numbered("a1 b2", "a1 n7 e2"), [0, 2, 3]);
-        assert_eq!(numbered("a1 b1", "e1"), [2]);
-        assert_eq!(numbered("a1 b1", "c1 f1"), [2, 3]);
-        assert_eq!(numbered("a1 b1", "c1 e1 f1"), [2, 3, 4]);
-        // Declared as something else, or no more.
-        assert_eq!(numbered("t=a1", "u=e1"), [1]);
-        assert_eq!(numbered("t=a1", "e1"), [1]);
-        // Two have the name.
-        assert_eq!(numbered("t=a1 t=b1", "t=e1 t=f1"), [2, 3]);
-        // One taken out here and one added there are two.
-        assert_eq!(numbered("a1 b1", "b1 e1"), [1, 2]);
-    }
-
-    /// Two closures of one number get unused ones where one is edited, and share them still.
-    #[test]
-    fn closures_that_share_a_number_are_new_after_an_edit() {
-        let of = |text: &str| -> Vec<Closure> {
-            let numbers = [0, 0, 1];
-            (row(text, 0).into_iter().zip(numbers))
-                .map(|(c, number)| Closure { number, ..c })
-                .collect()
-        };
-        let mut next = 2;
-        assert_eq!(
-            shared(&of("a1 b1 c1"), &of("a1 b1 c1"), &mut next),
-            [0, 0, 1]
-        );
-        assert_eq!(
-            shared(&of("a1 b1 c1"), &of("a1 z1 c1"), &mut next),
-            [2, 2, 3]
-        );
-        assert_eq!(next, 4);
-    }
-
-    /// Literals alone changed, so each is the one in its place, but where one is now what another was.
-    #[test]
-    fn closures_with_other_literals_change_places() {
-        let places = |old: &str, new: &str| changed_places(&row(old, 0), &row(new, 0));
-        assert!(!places("a1 b1", "c1 d1"));
-        assert!(!places("a1 a1", "a1 b1"));
-        assert!(places("a1 b1", "b1 a1"));
-        assert!(places("a1 b1", "b1 c1"));
-    }
-
-    /// Whether or not the check says so. (A capital is the letter with other literals.)
-    #[test]
-    fn closures_edited_in_literals_alone_are_those_in_their_places() {
-        let alone = |old: &str, new: &str| literals_alone(&row(old, 0), &row(new, 0));
-        assert!(alone("a1 b1", "A1 B1"));
-        assert!(alone("a1 a1", "A1 a1"));
-        assert!(!alone("a1 b1", "A1 c1"));
-        assert!(!alone("a1 b1", "A1 B2"));
-        // Each would be what the other one was.
-        assert!(!alone("a1 A1", "A1 a1"));
-    }
-
-    #[test]
-    fn a_text_is_compared_without_its_literals() {
-        let same = |a: &str, b: &str| {
-            let (a, b) = (without_literals(a), without_literals(b));
-            assert!(a.is_some() && b.is_some(), "{a:?} {b:?}");
-            a == b
-        };
-        assert!(same("() => f(\"a\", 1)", "() => f(\"b, 2\", 20.5e3)"));
-        assert!(same("f('it\\'s')", "f('')"));
-        assert!(same("`a ${n + 1} b`", "`c { ${n + 2}`"));
-        assert!(same("`${{ a: `x${1}` }}y`", "`${{ a: `z${2}` }}`"));
-        assert!(!same("`a ${n}`", "`a ${m}`"));
-        assert!(!same("f(\"a\")", "g(\"a\")"));
-        assert!(!same("f(x1)", "f(x2)"));
-        assert!(!same("`${a}`", "`${a}${a}`"));
-        for none in [
-            "a / b",
-            "<p>it's</p>",
-            "x.match(/'/)",
-            "// it's",
-            "\"a",
-            "`a",
-        ] {
-            assert_eq!(without_literals(none), None, "{none}");
-        }
-    }
-
-    /// Thousands of closures that all changed are told by text and name, without a table.
-    #[test]
-    fn thousands_of_edited_closures_are_numbered() {
-        let all = |version: u32| -> Vec<Closure> {
-            (0..5000)
-                .map(|i| Closure {
-                    number: i,
-                    at: 2 * i,
-                    end: 2 * i + 1,
-                    text: hash((i, version)),
-                    shape: hash((i, version)),
-                    captures: 0,
-                    name: (i % 4 == 0).then(|| hash(i)),
-                })
-                .collect()
-        };
-        let mut next = 5000;
-        let numbers = numbers(&all(0), &all(1), &mut next);
-        for (i, &number) in numbers.iter().enumerate() {
-            assert!(if i % 4 == 0 {
-                number == i as u32
-            } else {
-                number >= 5000
-            });
-        }
-    }
-
-    #[test]
-    fn a_closure_has_the_name_it_is_declared_as() {
-        assert_eq!(declared("f(); const tick = "), Some("tick"));
-        assert_eq!(declared("{\n  export const tick = async "), Some("tick"));
-        assert_eq!(declared("let t$: () => void ="), Some("t$"));
-        assert_eq!(declared("  tick = "), None);
-        assert_eq!(declared("const [a, b] = "), None);
-        assert_eq!(declared("const same = a == "), None);
-        assert_eq!(declared("const tick = wrap("), None);
-        assert_eq!(declared("on(\"x\", "), None);
-    }
-
-    #[test]
-    fn a_name_is_split_at_its_last_closure() {
-        assert_eq!(
-            split("f::{closure#2}::{closure#0}"),
-            Some(("f::{closure#2}", 0))
-        );
-        assert_eq!(split("f"), None);
-    }
-}
+mod tests;
