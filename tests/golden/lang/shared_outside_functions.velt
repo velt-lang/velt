@@ -1,0 +1,36 @@
+// Functions in a `shared(...)` that a module constant or a field holds: ones that only read what they captured,
+// and ones that change what is shared itself.
+type F = () => i64;
+
+function reads(k: i64): F {
+  const held = [k];
+  return () => held[0] + k;
+}
+
+function counts(): F {
+  const n = shared(new Atomic<i64>(0));
+  return () => {
+    n.add(1);
+    return n.load();
+  };
+}
+
+const r = shared(reads(4));
+const c = shared(counts());
+
+class Has {
+  static readonly r = shared(reads(5));
+  static readonly c = shared(counts());
+  own = shared(counts());
+}
+
+async function calls(f: shared<F>): Promise<i64> {
+  return f();
+}
+
+async function main() {
+  const [sr, sc, own] = [Has.r, Has.c, new Has().own];
+  console.log(r(), sr());
+  console.log(c(), c(), sc(), sc(), own(), own());
+  console.log(await spawn(calls(c.clone())), c());
+}
