@@ -42,7 +42,7 @@ mod wire;
 use super::call_sites::{Held, Indirect};
 pub(super) use super::why::{Boundary, Home, Why};
 pub(super) use build::build;
-pub(crate) use build::Libraries;
+pub(crate) use build::{libraries_left, Libraries};
 pub(super) use dynamic::untraced_input;
 pub(super) use dynamic::{inspects_only, is_param, DynConv};
 pub(super) use fields::{field_key, untraced_field, untraced_value, AnyStore, FieldKey, Read};

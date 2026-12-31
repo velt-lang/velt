@@ -24,6 +24,7 @@ mod found;
 mod generators;
 mod key_orders;
 mod lazy_return;
+mod libraries_graph;
 mod literals;
 mod made_items;
 mod modes;

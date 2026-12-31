@@ -1,0 +1,69 @@
+//! The graph of the libraries' functions that a save goes on from (velt_sema `ownership/local_async/graph/build.rs`).
+//! `Differential` compares each version with a cold build; a debug compiler compares the graph with one made anew.
+
+use super::differential::Differential;
+
+/// The program's closures go to std and back, on this task and to others.
+const SRC: &str = "class Item { constructor(public name: string, public on: () => void) {} }
+let seen = 0;
+function kept(): Map<string, () => void> { const m = new Map<string, () => void>(); m.set(\"a\", () => { seen += 1; }); return m; }
+function twice(n: number): number { return n * 2; }
+async function later(xs: number[]): Promise<number> {
+  const got = await Promise.all(xs.map(async (x) => { await sleep(1); return twice(x); }));
+  return got.length;
+}
+async function main() {
+  const m = kept();
+  const on = m.get(\"a\");
+  if (on !== undefined) on();
+  const i = new Item(\"i\", () => { seen += 1; });
+  i.on();
+  const p = spawn(async () => twice(4));
+  console.log(seen, await later([1, 2]), await p, i.name);
+}
+";
+
+/// Why the libraries were walked again in a save that makes `from` of [`SRC`] `to`.
+fn walked(from: &str, to: &str) -> Option<&'static str> {
+    assert!(SRC.contains(from), "{from}");
+    let mut d = Differential::start(&[("main.velt", SRC)]).expect("the program builds");
+    // (Whether the running program takes the version or starts anew is not asked here.)
+    d.reload(&[("main.velt", &SRC.replacen(from, to, 1))]);
+    d.kept.as_ref().expect("kept").libraries_walked_again()
+}
+
+#[test]
+fn a_save_goes_on_from_the_graph_of_the_libraries() {
+    let edits = [
+        ("return n * 2;", "return n + n;"),
+        // Another way for a closure through std, and one that crosses.
+        (
+            "if (on !== undefined) on();",
+            "if (on !== undefined) { m.set(\"b\", on); on(); }",
+        ),
+        ("await sleep(1); return twice(x);", "return twice(x) + 1;"),
+        ("return n * 2;", "const k = n; return k + n;"),
+    ];
+    for (from, to) in edits {
+        assert_eq!(walked(from, to), None, "{to}");
+    }
+}
+
+/// What the walk of the libraries goes by beside their code: which of it runs, and what is used as a value.
+#[test]
+fn what_the_libraries_are_walked_by_has_them_walked_again() {
+    let edits = [
+        // Nothing called `map` of a list of numbers before.
+        (
+            "return [n].map((x) => x * 2)[0];",
+            "other functions of the libraries run",
+        ),
+        (
+            "const f = Number; return f(\"3\") * n;",
+            "other implementations or function values",
+        ),
+    ];
+    for (to, why) in edits {
+        assert_eq!(walked("return n * 2;", to), Some(why), "{to}");
+    }
+}

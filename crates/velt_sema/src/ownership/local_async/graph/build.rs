@@ -3,6 +3,7 @@
 //! ([`Libraries`]). A check that `velt dev` keeps has that one, and a save, which edits the program's functions
 //! alone, goes on from a copy of it: the libraries are most of what there is to walk.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use super::{twins, Graph, Home, To, Walk, STORED};
@@ -11,6 +12,18 @@ use crate::defs::BodyState;
 use crate::hir::{Def, DefId};
 use crate::kept_checks::surroundings;
 use crate::kept_rules::{checks, differing, written, Written};
+
+thread_local! {
+    /// Why this thread's last check walked the libraries' functions; `None`: it didn't.
+    static LEFT: Cell<Option<&'static str>> = const { Cell::new(Some(NONE_KEPT)) };
+}
+
+const NONE_KEPT: &str = "no graph is kept";
+
+/// Why this thread's last check walked the libraries' functions, once: `None`, it went on from their graph.
+pub(crate) fn libraries_left() -> Option<&'static str> {
+    LEFT.replace(Some(NONE_KEPT))
+}
 
 /// The graph of the libraries' functions, and what it was made of.
 pub(crate) struct Libraries {
@@ -99,8 +112,9 @@ fn is_own(cx: &Ctx, d: DefId) -> bool {
 impl Libraries {
     /// Why a save can't go on from it: something its walk read is another.
     fn stands(&self, cx: &Ctx, now: &Bodies) -> Result<(), &'static str> {
-        if cx.defs.len() != self.definitions || cx.ty.table.len() < self.types {
-            return Err("other definitions or types");
+        // (What an edit adds comes after all there was.)
+        if cx.defs.len() < self.definitions || cx.ty.table.len() < self.types {
+            return Err("definitions or types are gone");
         }
         if (self.no_rest, &self.walked, &self.skipped)
             != (now.no_rest, &now.libraries, &now.skipped)
@@ -130,6 +144,7 @@ pub(in crate::ownership::local_async) fn build(cx: &Ctx) -> Graph {
     let mut g = match kept {
         Some((Ok(()), l)) => {
             crate::timings::say(|| "kept: the graph of the libraries".to_string());
+            LEFT.set(None);
             let g = l.graph.clone();
             if checks() {
                 let whole = libraries(cx, &bodies);
@@ -141,6 +156,7 @@ pub(in crate::ownership::local_async) fn build(cx: &Ctx) -> Graph {
         }
         other => {
             if let Some((Err(why), _)) = other {
+                LEFT.set(Some(why));
                 crate::timings::say(|| format!("the graph of the libraries made again: {why}"));
             }
             libraries(cx, &bodies)
