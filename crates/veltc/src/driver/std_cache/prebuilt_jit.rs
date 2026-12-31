@@ -114,9 +114,6 @@ fn wanted() -> std::sync::MutexGuard<'static, Option<(Key, bool)>> {
 const REPLACED: &str = "std's prebuilt hook library";
 const LASTING: &str = "the library of std's lasting modules";
 
-/// The modules no library has yet: a program compiles in what it uses of them.
-pub(super) const IN_NONE: [&str; 2] = [prebuilt::TLS, prebuilt::REGEX];
-
 /// Is the library there whose modules the last check compiled in only because it wasn't?
 pub(crate) fn waits() -> bool {
     matches!(*wanted(), Some((_, true)))
@@ -227,8 +224,8 @@ fn link_dir() -> Result<Pinned, String> {
         .map_err(|e| format!("no directory of its own in {}: {e}", temp.display()))
 }
 
-/// Modules (table entries) and their objects.
-type Modules = Vec<(&'static str, Found)>;
+/// Modules (table entries) and their objects, which are shared: the lists of one are long.
+type Modules = Vec<(&'static str, Arc<Found>)>;
 
 /// A JIT finder's library ([`Finder::for_jit`]).
 pub(super) struct Library {
@@ -278,7 +275,7 @@ impl Finder {
         });
         (modules.iter())
             .find(|(m, _)| *m == module_entry)
-            .map(|(_, f)| f.clone())
+            .map(|(_, f)| Found::clone(f))
     }
 
     /// Load the library of the modules `found` (module docs) from the cache. One the cache lacks is
@@ -391,11 +388,10 @@ impl Finder {
         let mut modules: Vec<&'static str> = (HOOKS.iter())
             .filter(|h| h.prebuilt)
             .map(|h| h.module_entry)
-            .filter(|m| !IN_NONE.contains(m))
             .collect();
         modules.sort_unstable();
         modules.dedup();
-        let found = |m| Some((m, self.find(m).ok()?));
+        let found = |m| Some((m, Arc::new(self.find(m).ok()?)));
         let found: Modules = modules.into_iter().filter_map(found).collect();
         let which = lasting::which(&found);
         let (lasting, mut found): (Modules, Modules) =
