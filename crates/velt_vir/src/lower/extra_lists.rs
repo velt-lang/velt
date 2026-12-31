@@ -152,8 +152,11 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops.
+    /// The object at `vp` of type `ty` as an `any` of its own, which the caller drops. One of a class goes in
+    /// as its topmost base with room for such keys, whose glue hands it to its own class's
+    /// (any_subclass.rs): each subclass would have a whole `any` table otherwise.
     fn as_any(&mut self, vp: &Place, ty: TyId) -> Place {
+        let ty = self.cx.top_keeping(ty);
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let out = Place::local(self.temp(avt));
