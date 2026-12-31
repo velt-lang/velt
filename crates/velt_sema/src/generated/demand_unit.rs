@@ -35,11 +35,7 @@ pub(crate) fn keep(cx: &mut Ctx) {
     let mut uses = collect_from(cx, false, 0, true);
     let mut dispatch = Dispatch::default();
     for (_, u) in &mut uses {
-        for (t, span) in &u.types {
-            let targets = dispatch.targets(cx, *t).into_iter();
-            u.dyn_calls
-                .extend(targets.map(|(m, args)| (m, args, *span)));
-        }
+        u.dispatch(cx, &mut dispatch);
     }
     let generated = cx.unit_sums.generated_fns.clone();
     let adding = adding(&uses, generated, |d| hands_on(cx, d));
@@ -202,24 +198,16 @@ mod tests {
     const AT: Span = Span::DUMMY;
 
     fn calls(d: u32) -> Uses {
-        Uses {
-            calls: vec![(DefId(d), vec![], AT)],
-            ..Uses::default()
-        }
+        Uses::for_test(vec![(DefId(d), vec![], AT)], vec![])
     }
 
     /// What leads to generated function 0 by each way there is; those from 20 on have no type
     /// parameters.
     #[test]
     fn what_leads_to_a_generated_function_adds() {
-        let closure = Uses {
-            closures: vec![DefId(2)],
-            ..Uses::default()
-        };
-        let mentions = Uses {
-            dyn_calls: vec![(DefId(3), vec![], AT)],
-            ..Uses::default()
-        };
+        let closure = Uses::for_test(vec![], vec![DefId(2)]);
+        let mut mentions = Uses::default();
+        mentions.dyn_calls.push((DefId(3), vec![], AT));
         let uses = [
             (DefId(1), calls(0)),
             (DefId(2), calls(1)),
