@@ -21,7 +21,7 @@ class Template {
   /** For each hole, the way to its node (its element, or the text that stands for it). */
   private ways: number[][] = [];
   readonly names: string[] = [];
-  constructor(readonly spec: Spec, readonly kinds: number[], readonly live: readonly number[]) {
+  constructor(readonly spec: Spec, readonly kinds: number[]) {
     this.still = new Block(this, [], undefined);
     this.name(spec);
   }
@@ -81,18 +81,9 @@ export class Block {
 export class Child {
   constructor(readonly c: (props: any) => any, readonly props: Record<string, unknown>, readonly key: Key) {}
 }
-export const template = (spec: Spec, kinds: number[], live: number[] = none): Template => new Template(spec, kinds, live);
-const none: number[] = [];
+export const template = (spec: Spec, kinds: number[]): Template => new Template(spec, kinds);
 export const block = (t: Template, values: unknown[], key?: Key): Block => new Block(t, values, key);
 export const child = (c: any, props: Record<string, unknown>, key?: Key): Child => new Child(c, props, key);
-
-/** A list whose rows are made one by one, when they are needed (transform.mjs `each`). */
-class Each {
-  constructor(readonly items: readonly any[], readonly keyOf: (x: any) => Key, readonly rowOf: (x: any) => unknown, readonly deps: unknown[]) {}
-}
-export function each(items: any, keyOf: (x: any) => Key, rowOf: (x: any) => unknown, deps: unknown[]): unknown {
-  return Array.isArray(items) ? new Each(items, keyOf, rowOf, deps) : items.map(rowOf);
-}
 
 /** Something in the page: it has at least one node. */
 interface Part extends Row {
@@ -148,32 +139,8 @@ class BlockPart implements Part {
     this.key = b.key;
     this.values = b.values;
     this.holes = new Array(b.values.length);
-    if (b.t.live.length > 0) this.start(b);
     if (at.hydrate) this.take(b.t.spec, at, true);
     else this.make(at);
-  }
-
-  /** The live holes: each value is read by an effect of its own, which shows it again. */
-  private lives: Effect[] | null = null;
-  private start(b: Block): void {
-    this.values = b.values.slice();
-    this.reads = b.values;
-    this.lives = b.t.live.map((i) => {
-      let shown = false;
-      return new Effect(() => {
-        const v = (this.reads![i] as () => unknown)();
-        if (shown && v !== this.values[i]) this.set(i, v);
-        this.values[i] = v;
-        shown = true;
-      }, owner.depth + 1, true);
-    });
-  }
-  private reads: unknown[] | null = null;
-
-  private set(i: number, v: unknown): void {
-    const kind = this.t.kinds[i];
-    if (kind <= TEXT) this.holes[i] = build(() => patched(this.holes[i], v));
-    else setAttr(this.holes[i], this.t.names[i], v);
   }
 
   get first(): Node {
@@ -267,7 +234,6 @@ class BlockPart implements Part {
     if (!(v instanceof Block) || v.t !== this.t || v.key !== this.key) return false;
     const old = this.values, now = v.values, { kinds, names } = this.t;
     if (old === now) return true;
-    if (this.lives !== null) return this.again(now);
     this.values = now;
     for (let i = 0; i < now.length; i++) {
       const v = now[i];
@@ -280,23 +246,7 @@ class BlockPart implements Part {
     return true;
   }
 
-  private again(now: unknown[]): boolean {
-    this.reads = now;
-    const { live, kinds } = this.t;
-    let k = 0;
-    for (let i = 0; i < now.length; i++) {
-      if (live[k] === i) this.lives![k++].go();
-      else if (now[i] !== this.values[i]) {
-        if (kinds[i] === HANDLER) this.holes[i].f = now[i];
-        else if (kinds[i] !== MODEL) this.set(i, now[i]);
-        this.values[i] = now[i];
-      }
-    }
-    return true;
-  }
-
   end(): void {
-    if (this.lives !== null) for (const e of this.lives) e.end();
     const { kinds } = this.t;
     for (let i = 0; i < kinds.length; i++) if (kinds[i] === 0) this.holes[i].end();
   }
@@ -401,7 +351,6 @@ class ChildPart implements Part {
   }
 
   patch(v: unknown): boolean {
-    if (v instanceof Stands) return v.row === this;
     if (!(v instanceof Child) || v.c !== this.c || v.key !== this.key) return false;
     const { props } = this, old = props.now, now = v.props;
     let same = true;
@@ -429,8 +378,8 @@ class ChildPart implements Part {
 class ListPart implements Part {
   key: Key = undefined;
   private rows: Part[];
-  constructor(private old: unknown[] | Each, at: Cursor) {
-    const v = old instanceof Each ? old.items.map(old.rowOf) : old;
+  constructor(private old: unknown[], at: Cursor) {
+    const v = old;
     this.rows = v.map((x) => part(x, at));
     if (this.rows.length === 0) this.rows.push(new TextPart(at.put(new Text("")), null));
     check(v);
@@ -445,43 +394,9 @@ class ListPart implements Part {
 
   patch(v: unknown): boolean {
     if (v === this.old) return true;
-    if (v instanceof Each) return this.old instanceof Each && this.patchEach(v, this.old);
-    if (!Array.isArray(v) || this.old instanceof Each) return false;
+    if (!Array.isArray(v)) return false;
     this.old = v;
     check(v);
-    return this.to(v);
-  }
-
-  /** Rows whose item is the same object stand as they are, and only the others are made. */
-  private patchEach(v: Each, was: Each): boolean {
-    this.old = v;
-    let same = v.deps.length === was.deps.length;
-    for (let i = 0; same && i < v.deps.length; i++) same = v.deps[i] === was.deps[i];
-    const a = was.items, b = v.items, rows = this.rows;
-    if (same && a.length === b.length && b.length > 0) {
-      // The usual change: some items are others, all rows stay in place.
-      let moved = false;
-      for (let i = 0; i < b.length; i++) {
-        if (a[i] === b[i]) continue;
-        if (rows[i].key !== v.keyOf(b[i]) || !rows[i].patch(v.rowOf(b[i]))) { moved = true; break; }
-      }
-      if (!moved) return true;
-    }
-    // A row that stands is told apart by itself: nothing is made for it.
-    const kept = new Map<Key, number>();
-    let first = 0;
-    while (same && first < a.length && first < b.length && a[first] === b[first]) first++;
-    for (let i = first; i < a.length; i++) kept.set(rows[i].key, i);
-    const next: unknown[] = new Array(b.length);
-    for (let i = 0; i < b.length; i++) {
-      const at = i < first ? i : same ? kept.get(v.keyOf(b[i])) : undefined;
-      next[i] = at !== undefined && a[at] === b[i] ? new Stands(rows[at]) : v.rowOf(b[i]);
-    }
-    check(next);
-    return this.to(next);
-  }
-
-  private to(v: unknown[]): boolean {
     const old = this.rows;
     // The usual cases first: the same rows, more or fewer at the end.
     let same = 0;
@@ -541,14 +456,7 @@ class ListPart implements Part {
   }
 }
 
-/** A row of an `Each` that needs nothing. */
-class Stands {
-  readonly key: Key;
-  constructor(readonly row: Part) {
-    this.key = row.key;
-  }
-}
-const keyOf = (v: unknown): Key => (v instanceof Child || v instanceof Block || v instanceof Stands ? v.key : undefined);
+const keyOf = (v: unknown): Key => (v instanceof Child || v instanceof Block ? v.key : undefined);
 
 function check(v: unknown[]): void {
   if (!__DEV__) return;
@@ -567,7 +475,7 @@ function check(v: unknown[]): void {
 export function part(v: unknown, at: Cursor): Part {
   if (v instanceof Block) return new BlockPart(v, at);
   if (v instanceof Child) return new ChildPart(v, at);
-  if (Array.isArray(v) || v instanceof Each) return new ListPart(v, at);
+  if (Array.isArray(v)) return new ListPart(v, at);
   return new TextPart(at.text(textOf(v)), v);
 }
 

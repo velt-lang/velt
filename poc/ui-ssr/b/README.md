@@ -16,7 +16,7 @@ const Row = component<{ book: Book }>((props, cx) => {
 
 **Blocks (B1).** Each JSX place is one template, made once and cloned, and an array of the values of its holes. A render that runs again gives a new array; hole by hole, a value that is the same is passed over. No nodes are made or compared. A component is entered only when one of its props is another value. A list matches rows by key and moves as few as it can.
 
-**Props** are one object whose fields the parent's render changes. What setup takes out of it keeps its first value.
+**Props** are one object for the component's whole life; its fields are what the parent's last render gave. The render function runs when one changes, and a `computed` or an effect made in setup that reads `props.x` is told too. What setup takes out (`const { size } = props`) keeps its first value. When such a prop then changes, the development build says which prop of which component it is. Where the first value is meant, `first(() => props.size)` says so.
 
 **Server.** Setup, then the render function once, straight into the output. `cx.load` holds back the component's place until the data is there; with `cx.loadLate` it is rendered now with `undefined` and again when the data has come.
 
@@ -46,47 +46,72 @@ HTTP, list page, two runs: 1 thread A 6,710 and 6,785/s, B 9,867 and 10,114/s; 4
 
 deep-tree is 265,720 components that do nothing but nest; each costs B one closure, its render function (about 150 instructions). That is of the model. A component without setup may be a plain function in B too, and then costs what it costs in A.
 
+Deep tree with plain functions in B (no setup): 56.3 M instructions, A's figure, and the same HTML.
+
 ## Browser: A, B and sigx 1.1.4
 
-`bench/browser/run.mjs 7 1000 10000`: Chromium, script time until the page has changed (painting not counted), median of 7, the three in turn; KB are what the action allocates.
+`bench/browser/run.mjs 9`: Chromium, script time until the page has changed (painting not counted), median of 9, each action once in a new page, so with cold code; the models in turn; KB are what the action allocates. sigx at 10,000 rows is from an earlier run (7 rounds, sigx first, then B, then A).
 
 | 1,000 rows | A ms | KB | B ms | KB | sigx ms | KB |
 |---|---:|---:|---:|---:|---:|---:|
-| first show | 9.7 | 3,307 | 9.9 | 2,063 | 20.3 | 6,975 |
-| hydrate | 6.5 | 3,166 | 7.0 | 2,768 | | |
-| like in one row (again) | 0.5 (0.2) | 17 (1) | 0.4 (0.2) | 19 (1) | 1.4 (0.4) | 39 (2) |
-| a signal every row reads | 1.4 | 226 | 2.1 | 570 | 9.2 | 1,270 |
-| filter, first and second key | 3.5, 1.9 | 441, 299 | 4.0, 1.9 | 320, 573 | 10.1, 5.9 | 1,514, 721 |
-| every 10th row changed | 0.4 | 40 | 0.8 | 360 | 6.1 | 1,688 |
-| swap two rows | 0.9 | 176 | 1.3 | 329 | 4.6 | 1,485 |
-| add 1,000 | 10.9 | 3,588 | 7.0 | 2,199 | 21.0 | 8,370 |
-| clear | 8.4 | 1,357 | 7.3 | 577 | 19.8 | 2,173 |
-| deep tree, 2,047 components | 3.3 | 975 | 8.7 | 3,018 | 15.6 | 8,021 |
-| one leaf of it | 0.2 | 1 | 0.1 | 1 | 0.2 | 1 |
-| a key in a form of 10 inputs | 0.2 | 2 | 0.4 | 3 | 0.4 | 9 |
+| first show | 8.6 | 3,063 | 8.4 | 2,209 | 18.1 | 6,975 |
+| hydrate | 5.4 | 3,040 | 6.5 | 2,729 | | |
+| like in one row (again) | 0.3 (0.1) | 18 (1) | 0.4 (0.1) | 19 (1) | 1.0 (0.3) | 39 (2) |
+| a signal every row reads | 1.5 | 261 | 2.3 | 605 | 8.6 | 1,285 |
+| filter, first and second key | 3.5, 1.8 | 373, 261 | 3.7, 1.9 | 275, 151 | 9.1, 5.5 | 1,237, 724 |
+| every 10th row changed | 0.4 | 46 | 0.9 | 441 | 5.3 | 1,688 |
+| swap two rows | 0.6 | 176 | 0.9 | 128 | 4.4 | 1,488 |
+| add 1,000 | 8.6 | 3,332 | 6.0 | 2,314 | 19.9 | 8,370 |
+| clear | 7.1 | 1,030 | 6.2 | 400 | 17.0 | 2,173 |
+| deep tree, 2,047 components | 3.1 | 976 | 6.8 | 3,200 | 14.4 | 8,021 |
+| the same as plain functions | 3.1 | 976 | 5.1 | 2,684 | | |
+| one leaf of it | 0.1 | 1 | 0.2 | 1 | 0.1 | 1 |
+| a key in a form of 10 inputs | 0.2 | 2 | 0.3 | 3 | 0.3 | 9 |
 
 | 10,000 rows | A ms | KB | B ms | KB | sigx ms | KB |
 |---|---:|---:|---:|---:|---:|---:|
-| first show | 81 | 30,169 | 55 | 16,951 | 177 | 68,343 |
-| hydrate | 69 | 30,614 | 57 | 21,259 | | |
-| like in one row (again) | 0.6 (0.2) | 17 (1) | 0.6 (0.3) | 19 (1) | 1.6 (0.4) | 49 (2) |
-| a signal every row reads | 15 | 2,306 | 21 | 5,412 | 84 | 12,096 |
-| filter, first and second key | 34, 18 | 4,558, 2,382 | 34, 19 | 3,070, 1,625 | 104, 65 | 11,049, 6,617 |
-| every 10th row changed | 4.0 | 326 | 8.2 | 893 | 62 | 16,554 |
-| swap two rows | 5.4 | 2,160 | 9.1 | 2,117 | 51 | 14,906 |
-| add 1,000 | 15 | 6,154 | 8.8 | 2,439 | 63 | 22,977 |
-| clear | 63 | 5,631 | 54 | 2,283 | 138 | 6,348 |
+| first show | 73 | 28,112 | 53 | 18,023 | 172 | 68,368 |
+| hydrate | 63 | 29,376 | 53 | 20,868 | | |
+| like in one row (again) | 0.5 (0.3) | 18 (1) | 0.6 (0.2) | 19 (1) | 1.8 (0.4) | 128 (2) |
+| a signal every row reads | 13.2 | 2,636 | 18.8 | 5,682 | 81 | 12,097 |
+| filter, first and second key | 28, 15 | 3,885, 2,139 | 26, 14 | 2,696, 1,337 | 100, 64 | 11,036, 6,612 |
+| every 10th row changed | 3.4 | 358 | 6.4 | 933 | 57 | 16,554 |
+| swap two rows | 4.4 | 2,173 | 6.1 | 1,226 | 48 | 14,906 |
+| add 1,000 | 13.0 | 6,045 | 8.4 | 2,442 | 66 | 22,975 |
+| clear | 42 | 3,775 | 38 | 1,038 | 133 | 6,352 |
 
-A like takes the same time at 1,000 and 10,000 rows. sigx's hydration was not measured.
+How sigx's page is written (`bench/browser/sigx.tsx`): its own JSX and `component`, its production build, a component for each row with a signal of its own, keys on the rows, and the rows replaced as a new array in one `signal`, as its README shows lists. No other way was tried, so a faster one may exist. Its hydration was not measured.
 
-Scripts, gzip: the book shop A 4.6 KB, B 6.1 KB. This table's page A 3.5, B 5.1, sigx 14.7 KB.
+Scripts, gzip: the book shop A 4.6 KB, B 6.9 KB. This table's page A 3.6, B 5.9, sigx 14.7 KB.
 
 **Where B loses to A, and why**
 
-- *A signal every row reads* (1.4 times): every row's render function runs, A sets one text in each. Of the model; live holes (B2) take it away.
-- *Every 10th row, swap* (1.7 to 2 times at 10,000): the list's render function goes over all rows, compares each row's props and matches keys. A changes only the signals. But A's app had to make the title a signal for that: A keeps a row by its key and never looks at a new object. With the data B is given, A's rows would show the old title. A list as a hole of its own kind lowers it.
-- *Deep tree, first show* (2.6 times): each component has an object, an owner and an effect also when it reads no signal. Of this first version, in part.
-- *The script* is 1.5 KB larger.
+- *A signal every row reads* (1.4 times): every row's render function runs, A sets one text in each. Most of both is the page's own work, setting 10,000 texts.
+- *Every 10th row* (1.9 times). Of 7 ms once warm, about 2 go over the list (making 10,000 small objects, comparing their props), about 2 are the texts, and the rest is 1,000 render functions. A's app had to make the title a signal for its figure: A keeps a row by its key and never looks at a new object. With the data B is given, A's rows would show the old title.
+- *Swap* (1.4 times) is cold code: from the second swap on B takes 1.5 ms and A 2.4 (mean of the last ten of 20).
+- *Deep tree, first show* (2.2 times, 1.6 as plain functions). An object and an effect for each component. Warm it is 3.9 against 3 ms.
+- *The script* is 2.3 KB larger.
+
+## Tried and taken out: live holes and a list form (B2)
+
+Commit cb6eae2448 has both. A *live hole* is an expression such as `{count.value}` that the library runs by itself, without the render function. The list form makes nothing for a row whose item is the same object.
+
+| 10,000 rows, one run in turn | A | B1 | B2 |
+|---|---:|---:|---:|
+| first show, ms (KB) | 93 (28,193) | 61 (18,137) | 72 (23,144) |
+| a signal every row reads | 25.4 | 24.5 | 24.2 |
+| every 10th row changed | 5.0 | 10.0 | 9.5 |
+| swap two rows | 5.1 | 8.9 | 10.3 |
+
+That run was on a noisy machine. Repeated in one page, a live hole took 24 ms for B1's 30 and A's 20 on the second row. So there is something to gain, but every live hole is an effect of its own, which costs at the first show and in memory. And without types it can be wrong:
+
+```tsx
+let clicks = 0;
+const count = signal(0);
+return () => <p onClick={() => { clicks++; count.value++; }}>{count.value} {clicks}</p>;
+```
+
+With `{count.value}` live nothing makes the render function run, and `{clicks}` stays 0. A hole may be live only when all the rest of its render function reads nothing but signals, props and values that never change, which a compiler with types can know. Compiled updates without an effect for each hole would be the way, not this.
 
 ## Ordinary mistakes
 
@@ -96,10 +121,21 @@ Scripts, gzip: the book shop A 4.6 KB, B 6.1 KB. This table's page A 3.5, B 5.1,
 | a new object for the same row | the row shows the old one, not reported | the row shows the new one |
 | a missing key | not possible: `For` asks for `by` (type error) | rows by position; one that moves is made anew and loses its state; reported in development |
 | a signal written while rendering | the body runs once: harmless | may run in circles; reported in development |
-| a prop taken out in setup | the same: the body runs once | keeps its first value, not reported yet |
+| a prop taken out in setup | the same: the body runs once | keeps its first value; reported in development when that prop changes |
 
 Lines of the app's .tsx without blank lines and comments: A 237, B 225.
 
+## Building and saving
+
+| | A | B |
+|---|---:|---:|
+| 200 components: `velt check`, ms, 3 runs | 508, 385, 350 | 388, 498, 351 |
+| `velt build --release`, ms | 2,606, 2,166, 2,398 | 5,406, 2,140, 2,169 |
+| the program, MB | 0.61 | 1.11 |
+| a text changed in `velt dev`, ms, median of 9 | 617 | 487 |
+
+The save was 41 ms with `main`'s compiler and A's first library: a changed text then took a quick path. That path takes texts only in calls of the program's own functions, and written JSX gives them to std's `append`. It is to be opened for that before written JSX is used.
+
 ## Missing
 
-Live holes (B2) and the list as a hole of its own; a `computed` or effect made in setup does not follow a change of `props`; spreads on elements in the browser's transform; `velt dev`'s save and the program of 200 components for B are not measured yet.
+Spreads on elements in the browser's transform. `first(…)` is needed for `signal(props.book.likes)` too, else the development build names it when the book is replaced; that may be one word too many.
