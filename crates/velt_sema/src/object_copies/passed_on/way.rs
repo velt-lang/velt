@@ -238,24 +238,60 @@ impl Visit for Assigned<'_> {
     }
 }
 
-/// May what `visit` walks leave the function?
-#[derive(Default)]
-struct Leaves(bool);
+/// May what is walked leave the function, or never come to its end (a call of type `never`)?
+struct Leaves {
+    never: TyId,
+    found: bool,
+}
 
 impl Visit for Leaves {
     fn stmt(&mut self, s: &Stmt) {
-        self.0 |= matches!(s.kind, S::Return(_) | S::Break(_) | S::Continue(_));
+        self.found |= matches!(s.kind, S::Return(_) | S::Break(_) | S::Continue(_));
     }
 
     fn expr(&mut self, e: &Expr) {
-        self.0 |= matches!(e.kind, E::Throw(_));
+        self.found |= matches!(e.kind, E::Throw(_))
+            || e.ty == self.never && matches!(e.kind, E::Call { .. });
     }
 }
 
-fn leaves(s: &Stmt) -> bool {
-    let mut l = Leaves::default();
+fn leaves(cx: &Ctx, s: &Stmt) -> bool {
+    let mut l = Leaves {
+        never: cx.ty.never,
+        found: false,
+    };
     visit_ref::stmt(s, &mut l);
-    l.0
+    l.found
+}
+
+/// The fields the program takes away or sets to `undefined`, with the type they are written at
+/// (`delete o.a`, `o.a = undefined`): an object of that type may lack one that its type has.
+pub(super) fn taken_away(cx: &Ctx) -> Vec<(String, TyId)> {
+    struct Taken<'a>(&'a Ctx<'a>, Vec<(String, TyId)>);
+    impl Visit for Taken<'_> {
+        fn expr(&mut self, e: &Expr) {
+            let E::Assign { place, value } = &e.kind else {
+                return;
+            };
+            let E::Field { base, index, .. } = &place.kind else {
+                return;
+            };
+            let TyKind::Adt(d, _) = self.0.ty.kind(base.ty) else {
+                return;
+            };
+            let field = (self.0.adt(*d)).and_then(|a| a.fields.get(*index as usize));
+            if let Some(f) = field.filter(|_| absent(value)) {
+                self.1.push((f.name.clone(), base.ty));
+            }
+        }
+    }
+    let mut taken = Taken(cx, vec![]);
+    for d in (0..cx.defs.len()).filter_map(|i| cx.defs.get(i)) {
+        if let Some(Def::Fn(f)) = d {
+            visit_ref::block(&f.body.block, &mut taken);
+        }
+    }
+    taken.1
 }
 
 /// Reads the [`Facts`] of a function.
@@ -517,7 +553,7 @@ impl Read<'_, '_> {
             S::Try { body, .. } => _ = self.block(body),
             _ => {}
         }
-        !leaves(s)
+        !leaves(self.way.cx, s)
     }
 
     /// `e`, which runs: what of it runs with it.

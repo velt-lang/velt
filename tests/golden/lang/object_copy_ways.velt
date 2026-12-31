@@ -98,3 +98,46 @@ function all(w: B): void {
 
 const without: A = { b: 4 };
 all(without);
+
+// The field was taken away first, or is written as `undefined`. (Types of their own: it is asked by type.)
+type D = { d?: number; b?: number };
+type E = { b?: number; d?: number };
+
+function given(w: B): void {
+  const o: E = w;
+  console.log(o.d, o.b);
+}
+
+const taken: D = { d: 5, b: 1 };
+delete taken.d;
+given(taken);
+
+type F = { f?: number; b?: number };
+type G = { b?: number; f?: number };
+
+function handed(w: B): void {
+  const o: G = w;
+  console.log(o.f, o.b);
+}
+
+const cleared: F = { f: 5, b: 1 };
+const other = cleared;
+other["f"] = undefined;
+handed(cleared);
+
+// What follows a call that never returns doesn't run.
+function stop(): never {
+  throw new Error("stopped");
+}
+
+function stops(w: B): void {
+  stop();
+  const o: C = w;
+  console.log(o.a);
+}
+
+try {
+  stops({ a: 5, b: 1 } as A);
+} catch (e) {
+  console.log((e as Error).message);
+}

@@ -7,7 +7,8 @@
 //! parameter it is given to, and on from there, only over what runs each time the function does. It is an
 //! error where the program reads the field of what the last copy made, prints it, serializes it or lists its
 //! keys. Where the way can't be followed (into a field, an array, a branch), nothing is said: the types alone
-//! can't tell whether the values meet.
+//! can't tell whether the values meet. Nor where the program takes the field away from an object of the first
+//! type, or writes it on the way.
 
 use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
@@ -41,12 +42,20 @@ pub(super) fn check(
             lost[i].retain(|f| later.contains(f));
         }
     }
-    for m in way::missed(cx, copies, (&lost, views), seen) {
+    let missed = way::missed(cx, copies, (&lost, views), seen);
+    if missed.is_empty() {
+        return;
+    }
+    let taken = way::taken_away(cx);
+    for m in missed {
         let written = |cx: &mut Ctx, w: &Write| {
             let of = |cx: &mut Ctx, t: TyId| w.ty.is_none_or(|w| one_type(cx, w, t, None));
             (w.name == m.field || w.name.is_empty()) && m.held.iter().any(|&t| of(cx, t))
         };
-        if !flagged[m.first] && !writes.iter().any(|w| written(cx, w)) {
+        // The object may not have the field any more when it sets out.
+        let from = copies[m.first].from;
+        let gone = (taken.iter()).any(|(f, t)| *f == m.field && one_type(cx, *t, from, None));
+        if !flagged[m.first] && !gone && !writes.iter().any(|w| written(cx, w)) {
             flagged[m.first] = true;
             report(cx, &copies[m.first], &copies[m.last], &m);
         }
