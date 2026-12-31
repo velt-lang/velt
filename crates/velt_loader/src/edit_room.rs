@@ -1,15 +1,16 @@
 //! Room for edits in a program's own files and those of the packages it uses by path, for
 //! `velt dev` ([`LoadOptions::edit_room`], docs/internals/design/dev-warm-front-end.md "Room for edits"): blanks at the end of
 //! each body of a top-level declaration (`velt_syntax::bodies`, [`velt_common::Room`]), so that
-//! a body's new length moves nothing after it, and before each such declaration, so that a comment
-//! or a blank line above it doesn't either.
+//! a body's new length moves nothing after it, before each such declaration, so that a comment
+//! or a blank line above it doesn't either, and before each line of code in a body, so that the edit of one leaves
+//! the others of its body where they are too.
 //!
 //! [`LoadOptions::edit_room`]: crate::LoadOptions::edit_room
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use velt_common::{FileId, Room, SourceMap};
+use velt_common::{End, FileId, Room, SourceMap};
 use velt_syntax::ast::{self, ItemKind};
 
 /// The blanks each body gets: about a hundred lines more than it had when its check was kept.
@@ -20,6 +21,9 @@ const PER_VALUE: u32 = 256;
 /// Those before a top-level definition, for a comment above it: some eight lines more. A file has many
 /// definitions, and what stands between them grows little.
 const PER_GAP: u32 = 512;
+/// Those before a line of code in a body, for what is added to the line before it. What they can't take, the next
+/// lines do.
+const PER_LINE: u32 = 32;
 /// The blanks a file gets at most: with more bodies than fit, each gets less.
 const PER_FILE: u32 = 16 << 20;
 
@@ -45,14 +49,18 @@ impl EditRoom {
     pub fn add(&self, sm: &mut SourceMap, path: &Path, src: String) -> FileId {
         let made = match self.kept.get(path) {
             Some(room) => {
-                let (ends, _): (Vec<u32>, Vec<u32>) = ends(path, &src).into_iter().unzip();
+                let (ends, _): (Vec<End>, Vec<u32>) = ends(path, &src).into_iter().unzip();
                 room.refit(&src, &ends)
             }
             // A file of a kept build without room gets none, or everything in it would move.
             None if !self.kept.is_empty() => None,
             None => {
-                let (ends, sizes): (Vec<u32>, Vec<u32>) = ends(path, &src).into_iter().unzip();
-                let most = PER_FILE / (ends.len() as u32).max(1);
+                let (ends, sizes): (Vec<End>, Vec<u32>) = ends(path, &src).into_iter().unzip();
+                // (The lines take little each and are many: the bodies share what is left.)
+                let is_line = |e: &&End| matches!(e, End::Line(_));
+                let lines = ends.iter().filter(is_line).count() as u32;
+                let left = PER_FILE.saturating_sub(lines.saturating_mul(PER_LINE));
+                let most = (left / (ends.len() as u32 - lines).max(1)).max(PER_LINE);
                 Room::open(&src, &ends, |i| sizes[i].min(most))
             }
         };
@@ -76,28 +84,54 @@ pub fn is_edited_here(path: &Path) -> bool {
 }
 
 /// Where `src` has room, in order, and how many blanks each place gets: at the end of each body, before
-/// each top-level definition, and at the end of the file.
-fn ends(path: &Path, src: &str) -> Vec<(u32, u32)> {
+/// each top-level definition, before each line of code of a body, and at the end of the file.
+fn ends(path: &Path, src: &str) -> Vec<(End, u32)> {
     let opts = vpm::sources::parse_options(path);
     let module = velt_syntax::parse_with(FileId(0), src, &opts).module;
     // The top-level statements have no body of their own.
     let script = |i: &&ast::Item| matches!(&i.kind, ItemKind::Function(f) if velt_syntax::is_script_main(&f.sig.name));
     let mut items: Vec<&ast::Item> = module.items.iter().filter(|i| !script(i)).collect();
     items.sort_by_key(|i| i.span.lo);
-    let mut out = vec![];
+    let (mut out, mut all) = (vec![], vec![]);
     let mut at = 0;
     for item in items {
         // (Not one the parser made of text inside another.)
         if item.span.lo >= at && item.span.hi > item.span.lo {
-            out.push((item.span.lo, PER_GAP));
+            out.push((End::Firm(item.span.lo), PER_GAP));
             at = item.span.hi;
         }
-        let bodies = velt_syntax::bodies::bodies(src, item).into_iter();
-        out.extend(bodies.map(|b| (b.room_at, if b.copied { PER_VALUE } else { PER_BODY })));
+        let bodies = velt_syntax::bodies::bodies(src, item);
+        out.extend((bodies.iter()).map(|b| {
+            let blanks = if b.copied { PER_VALUE } else { PER_BODY };
+            (End::Firm(b.room_at), blanks)
+        }));
+        all.extend(bodies);
     }
+    let starts = velt_syntax::bodies::starts(src, &module, &all).into_iter();
+    out.extend(starts.map(|at| (End::Line(at), PER_LINE)));
     // (The module ends with its text.)
-    out.push((src.len() as u32, PER_GAP));
-    out.sort_unstable();
-    out.dedup_by_key(|b| b.0);
+    out.push((End::Firm(src.len() as u32), PER_GAP));
+    // (A firm one before a line's at the same place.)
+    out.sort_unstable_by_key(|&(end, _)| (end.at(), end));
+    out.dedup_by_key(|b| b.0.at());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// However many lines a file has, a body has its own room at its end.
+    #[test]
+    fn many_lines_leave_a_body_its_room() {
+        let lines = "  f();\n".repeat(6000);
+        let src = format!("function f(): void {{\n{lines}}}\n");
+        let mut sm = SourceMap::new();
+        let id = EditRoom::default().add(&mut sm, Path::new("a.velt"), src.clone());
+        let file = sm.get(id);
+        assert_eq!(file.written(), src);
+        let sizes: Vec<u32> = (file.room().gaps(0, u32::MAX)).map(|g| g.1).collect();
+        assert_eq!(sizes.iter().filter(|s| **s == PER_LINE).count(), 6000);
+        assert_eq!(sizes.iter().filter(|s| **s == PER_BODY).count(), 1);
+    }
 }

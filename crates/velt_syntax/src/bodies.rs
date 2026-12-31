@@ -193,6 +193,62 @@ fn literals<'a>(src: &str, of: Owner<'a>, e: &'a ast::Expr, out: &mut Vec<Body<'
     }
 }
 
+/// Where blanks change nothing in the bodies `of` of the module `m`, parsed from `src`, in source order: before a line
+/// that begins with a part of the code, an operator before one or the brackets that end one (none in a text over
+/// several lines or a comment does), and before a statement
+/// that follows another one or a brace on its line.
+pub fn starts(src: &str, m: &ast::Module, of: &[Body]) -> Vec<u32> {
+    struct Statements(rustc_hash::FxHashSet<u32>);
+    impl<'a> Visit<'a> for Statements {
+        fn stmt(&mut self, s: &'a ast::Stmt) {
+            self.0.insert(s.span.lo);
+        }
+    }
+    let mut found = Statements(Default::default());
+    crate::visit::walk_module(m, &mut found);
+    let mut inside: Vec<(u32, u32)> = of.iter().map(|b| (b.span.lo, b.room_at)).collect();
+    inside.sort_unstable();
+    let [code, ends] = crate::codec::places(m, m.span.file);
+    // The line `at` is in, up to it: where its first character is, and it from there on.
+    let lead = |at: u32| {
+        let before = src.get(..at as usize)?;
+        let line = &before[before.rfind('\n').map_or(0, |n| n + 1)..];
+        let lead = line.trim_start_matches([' ', '\t']);
+        Some((at - lead.len() as u32, lead))
+    };
+    let of_code = code.into_iter().filter_map(|at| {
+        let (first, lead) = lead(at)?;
+        // A line may begin with what leads to the first part of the code in it: `.map(`, `&& a`, `: b`.
+        // (In a template that is `${`, and what is before it is text.)
+        if lead.chars().all(|c| " .?:&|+-=<>,()[]!".contains(c)) {
+            return Some(first);
+        }
+        let before = src.get(..at as usize)?.trim_end_matches([' ', '\t']);
+        (before.ends_with(['{', '}', ';']) && found.0.contains(&at)).then_some(at)
+    });
+    // `});`, `/>`, `</view>`
+    let of_ends = ends.into_iter().filter_map(|end| {
+        let (first, lead) = lead(end - 1)?;
+        let rest = match src.as_bytes().get(end as usize - 1)? {
+            b'}' | b')' | b']' => lead.trim_start_matches([' ', '}', ')', ']', ',', ';']),
+            b'>' if lead == "/" => "",
+            b'>' => lead
+                .strip_prefix("</")?
+                .trim_start_matches(|c: char| c.is_alphanumeric() || "_.-:".contains(c)),
+            _ => return None,
+        };
+        rest.is_empty().then_some(first)
+    });
+    let mut starts: Vec<u32> = of_code.chain(of_ends).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts.retain(|&at| {
+        let next = inside.partition_point(|b| b.0 < at);
+        next > 0 && at < inside[next - 1].1
+    });
+    starts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,6 +273,49 @@ enum E { A = 7 }
         ];
         let found: Vec<String> = module.items.iter().map(|i| outline(src, i)).collect();
         assert_eq!(found, lines);
+    }
+
+    #[test]
+    fn where_the_code_in_bodies_starts() {
+        let src = "function f(): void { a(); if (b) c(); else { d(); }
+  const e = () => { g(); };
+  /* no
+  part */ z(
+    1,
+    `one
+  two ${
+    three} `);
+}
+export const w = wrap(() => { h(`x${(() => { i(); return 1; })()}`); });
+export const page = card(
+  <view a=\"5\"
+    on={() => { k(); }}>
+    six
+    <b>7</b>
+    {eight}
+  </view>,
+  9
+    .fixed()
+    + `
+    - ${ten}`);
+j();
+";
+        let opts = crate::ParseOptions::default();
+        let parsed = crate::parse_with(FileId(0), src, &opts);
+        let m = &parsed.module;
+        let all: Vec<Body> = m.items.iter().flat_map(|i| bodies(src, i)).collect();
+        let mut found = String::new();
+        for at in starts(src, m, &all) {
+            let rest = &src[at as usize..];
+            found.push_str(rest.split(['(', ' ', '\n', ',', '}', ']']).next().unwrap());
+            found.push(' ');
+        }
+        assert_eq!(
+            found,
+            "a if d const g 1 `one three h i return <view on={ k <b>7</b> {eight </view> 9 .fixed + ",
+            "{:?}",
+            parsed.diags
+        );
     }
 
     #[test]

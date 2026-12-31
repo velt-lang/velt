@@ -30,6 +30,7 @@ mod made_items;
 mod modes;
 mod numbers;
 mod one_body;
+mod places;
 mod plain;
 mod plain_tuples;
 mod proxies;
