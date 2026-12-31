@@ -57,16 +57,21 @@ pub(super) fn note_given(
     if cx.lazy.own_record {
         return;
     }
+    let own = given_to_own(cx, given);
+    cx.lazy.own_record = gives_record(cx, types, &own, asked);
+}
+
+/// Those of the type arguments `given` that the program's own generic functions and classes get.
+pub(super) fn given_to_own(cx: &Ctx, given: &[(Option<DefId>, TyId)]) -> Vec<TyId> {
     let std = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
         DefInfo::Fn(f) => cx.modules[f.module].is_std,
         DefInfo::Adt(a) => cx.modules[a.module].is_std,
         _ => false,
     };
-    let own: Vec<TyId> = (given.iter())
+    (given.iter())
         .filter(|(to, _)| to.is_none_or(|d| !std(cx, d)))
         .map(|&(_, t)| t)
-        .collect();
-    cx.lazy.own_record = gives_record(cx, types, &own, asked);
+        .collect()
 }
 
 /// Does the program's own code give one of its own generic functions or classes a type whose
@@ -93,13 +98,23 @@ pub(crate) fn may_view_record(cx: &mut Ctx, generic: bool, held: Vec<TyId>) -> b
 }
 
 /// May a type parameter of the program's own code be a type whose values reach a record with
-/// string keys ([`reaches_record`]): does this code give one as a type argument (`targs`), or have
-/// a value of a class that extends one given it (`class Rows extends Table<Record<string,
-/// number>>`), or of an interface given it, or of a class that implements one, whose default methods
-/// run with it (#7134)? Only the program's own code gives its generic functions, classes and
-/// interfaces their types.
+/// string keys ([`reaches_record`], [`gives`])?
 fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHashSet<TyId>) -> bool {
-    if targs.iter().any(|&t| reaches_record(cx, t, asked)) {
+    gives(cx, types, targs, &mut |cx, t| reaches_record(cx, t, asked))
+}
+
+/// May a type parameter of the program's own code be a type that `is`: does this code give one as a
+/// type argument (`targs`), or have a value of a class that extends one given it (`class Rows extends
+/// Table<Record<string, number>>`), or of an interface given it, or of a class that implements one,
+/// whose default methods run with it (#7134)? Only the program's own code gives its generic functions,
+/// classes and interfaces their types.
+pub(super) fn gives(
+    cx: &mut Ctx,
+    types: &[TyId],
+    targs: &[TyId],
+    is: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
+) -> bool {
+    if targs.iter().any(|&t| is(cx, t)) {
         return true;
     }
     for &t in types {
@@ -108,7 +123,7 @@ fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHash
                 iface: *d,
                 args: args.clone(),
             };
-            if default_methods_given_record(cx, bound, asked) {
+            if default_methods_given(cx, bound, is) {
                 return true;
             }
         }
@@ -119,12 +134,12 @@ fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHash
             };
             let base = a.base;
             for b in a.implements.clone() {
-                if default_methods_given_record(cx, b, asked) {
+                if default_methods_given(cx, b, is) {
                     return true;
                 }
             }
             let given = base.map(|b| crate::types::children(cx.ty.kind(b)));
-            if (given.into_iter().flatten()).any(|g| reaches_record(cx, g, asked)) {
+            if (given.into_iter().flatten()).any(|g| is(cx, g)) {
                 return true;
             }
             class = base.and_then(|b| cx.class_of(b)).map(|(d, _)| d);
@@ -133,14 +148,18 @@ fn gives_record(cx: &mut Ctx, types: &[TyId], targs: &[TyId], asked: &mut FxHash
     false
 }
 
-/// Is a type parameter of the program's interface of `b` given a type whose values reach a record
-/// with string keys, where the interface has a method with a default body? (One that extends an
-/// interface given a record has that one's default methods with the record in them.)
-fn default_methods_given_record(cx: &mut Ctx, b: Bound, asked: &mut FxHashSet<TyId>) -> bool {
+/// Is a type parameter of the program's interface of `b` given a type that `is`, where the interface
+/// has a method with a default body? (One that extends an interface given it has that one's default
+/// methods with the type in them.)
+fn default_methods_given(
+    cx: &mut Ctx,
+    b: Bound,
+    is: &mut dyn FnMut(&mut Ctx, TyId) -> bool,
+) -> bool {
     let runs = cx.iface(b.iface).is_some_and(|i| {
         !cx.modules[i.module].is_std && i.methods.iter().any(|m| m.default.is_some())
     });
-    runs && b.args.into_iter().any(|t| reaches_record(cx, t, asked))
+    runs && b.args.into_iter().any(|t| is(cx, t))
 }
 
 /// Does a value of type `t` held in an `any` reach a record with string keys, which a write or a
