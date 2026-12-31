@@ -31,7 +31,7 @@ fn returns(cast: &str, body: &str, edited: bool) -> [vir::Ty; 2] {
         ..Default::default()
     };
     let v = crate::lower_with(&p, &opts);
-    ["pair", "plain"].map(|f| user_fn(&v, f).ret.clone())
+    ["pair", "plain"].map(|f| user_fn(&v, f).ret)
 }
 
 #[test]
