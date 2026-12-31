@@ -89,3 +89,10 @@ const own = function* w(n: number): Generator<number, void, undefined> {
   }
   if (n > 0) yield* new C().m();
 };
+
+export function member(v: number): number {
+  enum E {
+    A = v,
+  }
+  return E.A;
+}

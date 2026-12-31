@@ -307,11 +307,20 @@ impl<'a, 'w> Walker<'a, 'w> {
                 .for_each(|m| self.function(&m.decl, None)),
             ItemKind::Enum(e) => {
                 self.decorators(&e.decorators);
-                for v in &e.variants {
-                    if let Some(d) = &v.discriminant {
-                        self.expr(d);
-                    }
+                // A member's value names the enum's members (`B = A + 1`). [`uses`] knows of no
+                // declaration of theirs.
+                let mut names = vec![];
+                if self.uses.is_none() {
+                    e.variants
+                        .iter()
+                        .for_each(|v| self.bind(&v.name, &mut names));
                 }
+                self.enter(names);
+                e.variants
+                    .iter()
+                    .filter_map(|v| v.discriminant.as_ref())
+                    .for_each(|d| self.expr(d));
+                self.scopes.pop();
             }
             ItemKind::Var(v) => self.var(v),
             ItemKind::TypeAlias(a) => self.ty(&a.ty),

@@ -67,3 +67,19 @@ function captures(v: number): string {
   return `${arrow()} ${object.m()} ${plain()}`;
 }
 console.log(captures(7), v);
+
+// A member of an enum, in the values of the enum's others.
+function enums(A: number): string {
+  const Low = 7;
+  enum E {
+    A = 1,
+    B = A + 1,
+    C = A | B,
+  }
+  enum Shift {
+    Low = 1,
+    High = Low << 2,
+  }
+  return `${E.B} ${E.C} ${Shift.High} ${A} ${Low}`;
+}
+console.log(enums(10));
