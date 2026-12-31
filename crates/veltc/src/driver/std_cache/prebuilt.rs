@@ -374,62 +374,6 @@ impl Finder {
         found.sort_by_key(|(m, _)| *m);
         found
     }
-
-    /// `VELT_STD_OBJECT_FILL` (`velt cache warm`) or `VELT_PREBUILT_HOOKS=fill`, where clang is
-    /// there: compile the objects of the modules this build looked for and missed, and store
-    /// them. Each failure is said with `VELT_STD_OBJECT_STATS`; the build goes on either way.
-    /// Not for the JIT, whose misses include the modules its library leaves out ([`jit`]).
-    pub(crate) fn fill(&self) {
-        if self.jit.is_some() {
-            return;
-        }
-        let asked = std::env::var("VELT_PREBUILT_HOOKS").is_ok_and(|v| v == "fill");
-        let clang = || velt_codegen_llvm::find_clang().is_some();
-        if !(super::serve::fill() || asked && clang()) {
-            return;
-        }
-        let missed: Vec<&'static str> = {
-            let seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            let mut missed: Vec<_> = (seen.iter())
-                .filter(|(_, f)| f.is_none())
-                .map(|(m, _)| *m)
-                .collect();
-            missed.sort_unstable();
-            missed
-        };
-        for module_entry in missed {
-            if let Err(why) = self.fill_one(module_entry) {
-                if super::stats() {
-                    crate::style::line(format_args!(
-                        "velt: prebuilt hooks: no object of `{module_entry}`: {why}"
-                    ));
-                }
-            }
-        }
-    }
-
-    fn fill_one(&self, module_entry: &str) -> Result<(), String> {
-        let cache = self.cache.ok_or("the build cache is off")?;
-        let cpu = self.cpu.as_deref();
-        let (root, target) = (&self.std_root, &self.target);
-        let built = super::prebuilt_object::build(module_entry, root, target, cpu, self.heap)?;
-        let key = self.lookup_key(module_entry);
-        let object_key = object_key(&key, &built.files);
-        let stored = super::compile::store_kind(cache, KIND, &object_key, &built.object);
-        if stored.is_none() {
-            return Err("its object could not be stored".into());
-        }
-        let manifest = Manifest {
-            object: object_key.hex(),
-            entries: built.entries,
-            files: built.files,
-            tls: built.tls,
-            statics: built.statics,
-            held: built.held,
-        };
-        let path = self.manifest_path(&key);
-        write_atomically(&path, &manifest.render()).map_err(|e| format!("{}: {e}", path.display()))
-    }
 }
 
 /// The cached object `cached` taken out of the cache's reach for this build: a hard link to it
@@ -775,6 +719,8 @@ pub(super) mod entries;
 #[path = "prebuilt_own_dir.rs"]
 mod own_dir;
 
+#[path = "prebuilt_fill.rs"]
+mod fill;
 #[path = "prebuilt_manifest.rs"]
 mod manifest;
 use manifest::Manifest;

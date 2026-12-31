@@ -337,6 +337,7 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   cannot be pinned is a miss.
 - **Filled** by `velt cache warm`, which compiles every prebuilt module's object for the default
   CPU where the toolchain has none, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
+  Of several builds at once one makes an object, and the others go on without it (`prebuilt_fill.rs`).
   `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm --all` also fills the objects
   of `--release --cpu native` and those WebAssembly builds link (below), for wasm32-wasip1 and
   wasm32-unknown-unknown; a build that misses one compiles the module's code into the program.
