@@ -472,7 +472,7 @@ impl DevSession {
             }
         };
         let facts = &next.facts;
-        timings.push(("facts", start.elapsed()));
+        timings.push(("facts, whole", start.elapsed()));
         let share = classify::shares_module_state(running, facts);
         let edits = classify::changed_functions(running, facts);
         let same_sources = same_sources && (share || !classify::main_has_state(running, facts));

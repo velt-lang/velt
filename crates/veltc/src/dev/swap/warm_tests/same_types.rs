@@ -4,10 +4,11 @@
 
 use super::*;
 
-/// Checks each of the program's own functions again, unedited, one at a time (at most
-/// `VELT_WARM_EDITS`, spread over the program; 40), and prints the first type of each reload that
-/// isn't the cold check's: `VELT_WARM_PROGRAM=<main.velt> cargo test -p veltc --lib
-/// unedited_bodies_of_a_program -- --ignored --nocapture`.
+/// Checks each of the program's own functions and constants again, unedited, one at a time (at most
+/// `VELT_WARM_EDITS`, spread over the program; 40), and prints what is first another in each body than
+/// in the check's own, or the first type of the program that is: `VELT_WARM_PROGRAM=<main.velt>`
+/// (or several, as in `PATH`) `cargo test -p veltc --lib unedited_bodies_of_a_program -- --ignored
+/// --nocapture`.
 #[test]
 #[ignore = "a tool: needs VELT_WARM_PROGRAM"]
 fn unedited_bodies_of_a_program_come_to_the_same_types() {
@@ -15,13 +16,24 @@ fn unedited_bodies_of_a_program_come_to_the_same_types() {
     let most: usize = (std::env::var("VELT_WARM_EDITS").ok())
         .and_then(|n| n.parse().ok())
         .unwrap_or(40);
-    let different = differences(Path::new(&input), most);
-    assert!(different.is_empty(), "{}", different.join("\n"));
+    let mut all = vec![];
+    for input in std::env::split_paths(&input) {
+        // (One that is no program says so.)
+        let found = std::panic::catch_unwind(|| differences(&input, most)).unwrap_or_default();
+        all.extend(
+            found
+                .into_iter()
+                .map(|d| format!("{}: {d}", input.display())),
+        );
+    }
+    assert!(all.is_empty(), "{}", all.join("\n"));
 }
 
 /// Programs a function of which came to other types when checked again: its entries went to the
 /// ends of the lists the passes walk, its conversions got new numbers, or asking what it throws
-/// made an error union before the passes'.
+/// made an error union before the passes'. In the last two what the JSX runtime
+/// takes was tested once for the program, in the function checked first, which kept the test's
+/// variables: no value of it was free to change at its first save.
 #[test]
 fn unedited_bodies_of_goldens_come_to_the_same_types() {
     for name in [
@@ -32,6 +44,8 @@ fn unedited_bodies_of_goldens_come_to_the_same_types() {
         "lang/iface_accessor_throws_converted.velt",
         "lang/record_shaped_closures.velt",
         "lang/union_generic_typeof_view.velt",
+        "lang/jsx_intrinsic_attributes_order.velt",
+        "lang/jsx_intrinsic_attributes_spread.velt",
     ] {
         let input = format!("{}/../../tests/golden/{name}", env!("CARGO_MANIFEST_DIR"));
         let different = differences(Path::new(&input), 3);
@@ -64,7 +78,7 @@ fn differences(input: &Path, most: usize) -> Vec<String> {
     let kept = sess.kept.take().expect("the check is kept");
     let lowering = sess.kept_lowering.take().expect("the lowering is kept");
     let cold = lowering.hir();
-    let names = kept.own_functions();
+    let names = kept.own_code();
     // As a warm reload asks for it (`driver/warm.rs`).
     let warm_opts = velt_sema::CheckOptions {
         require_main: true,
@@ -79,14 +93,14 @@ fn differences(input: &Path, most: usize) -> Vec<String> {
                 refused += 1;
                 eprintln!("{name}: refused: {why}");
             }
-            Ok(warm) => match velt_vir::other_types(cold, &warm) {
+            Ok((warm, body)) => match body.or_else(|| velt_vir::other_types(cold, &warm)) {
                 Some(why) => out.push(format!("{name}: {why}")),
                 None => same += 1,
             },
         }
     }
     eprintln!(
-        "{}: {} functions, {same} the same, {refused} refused, {} with other types",
+        "{}: {} bodies, {same} the same, {refused} refused, {} with other types",
         input.display(),
         names.len(),
         out.len()

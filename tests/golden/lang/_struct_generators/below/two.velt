@@ -1,0 +1,2 @@
+export declare generated("../index") function other<R>(v: R): i64;
+export declare generated("../index") function twice<R>(v: R): string;
