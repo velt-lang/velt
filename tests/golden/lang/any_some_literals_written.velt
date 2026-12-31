@@ -1,0 +1,14 @@
+// check: no leaks
+// An object whose own type can't hold what the program writes at the type with some literals: the write is
+// taken, as before (#8084).
+type Size = { v: number; size: number | "auto" };
+const typed: { v: number; size: string } = { v: 1, size: "auto" };
+const t: any = typed;
+const q = t as Size;
+q.size = 5;
+console.log(q.size, q.v);
+class C { v = 1; size: string = "auto"; }
+const j: any = new C();
+const r = j as Size;
+r.size = 6;
+console.log(r.size);
