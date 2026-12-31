@@ -15,6 +15,7 @@
 //             host: new URL("./host.mjs", import.meta.url),  // its default export, called on
 //             data: { canvas }, transfer: [canvas],          // worker 0 with `data`, gives the
 //           });                                              // host functions by import module
+//           // Its second argument is a promise of the program, as `loadVelt` gives it, before `main`.
 // Node:     node velt_threads.mjs app.wasm
 //
 // Sharing memory needs a page that is cross-origin isolated (the headers
@@ -277,9 +278,11 @@ async function workerMain(message, post, begun) {
     "velt:clock": { now: () => since + clock.now(), date: clock.date },
     "velt:env": env,
   };
+  let started;
+  const running = new Promise((resolve) => (started = resolve));
   if (main && message.host) {
     const { default: host } = await import(message.host);
-    Object.assign(provided, typeof host === "function" ? await host(message.data ?? {}) : host);
+    Object.assign(provided, typeof host === "function" ? await host(message.data ?? {}, running) : host);
   }
   const say = write ?? ((_, bytes) => console.error(new TextDecoder().decode(bytes).trimEnd()));
   const imports = main ? provided : onWorkerZero(module, provided, say);
@@ -313,6 +316,9 @@ async function workerMain(message, post, begun) {
     // address zero leave room for that, so the guard trips before the write.
     velt_stack_low.value = STACK_SPARE;
     post({ loaded: true });
+    // What the host's module does with the program comes before `main`.
+    started(rt);
+    await running;
     return enter(() => rt.exports.velt_start());
   }
   const begin = await begun;
