@@ -592,6 +592,9 @@ impl Cx<'_> {
         if !self.missed.is_empty() {
             return Err("a function throws that was found not to".into());
         }
+        if let Some(name) = self.made_otherwise() {
+            return Err(format!("the edit changes how `{name}` gives its result"));
+        }
         let built = self.built_log.take().unwrap_or_default();
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
     }
