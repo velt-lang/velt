@@ -23,7 +23,7 @@ impl FnLower<'_, '_> {
         if !self.cx.holds_word(t) {
             return None;
         }
-        if let Some(&a) = self.cx.lay.c_twins.get(&t) {
+        if let Some(a) = self.cx.lay.c_twins.get(&t) {
             return Some(a);
         }
         let tys: Vec<Ty> = (self.c_fields(t).into_iter())

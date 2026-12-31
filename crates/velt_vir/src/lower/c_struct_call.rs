@@ -371,7 +371,7 @@ impl FnLower<'_, '_> {
     /// The aggregate of `words`, laid out in order: what a struct crosses in (eightbytes, or an
     /// AAPCS64 HFA's fields), covering it whole.
     pub(super) fn words_agg(&mut self, words: &[Ty]) -> AggId {
-        if let Some(&a) = self.cx.lay.c_words.get(words) {
+        if let Some(a) = self.cx.lay.c_words.get(words) {
             return a;
         }
         let a = self.cx.new_agg("c struct words".into(), words);

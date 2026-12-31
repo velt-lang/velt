@@ -39,7 +39,7 @@ impl Cx<'_> {
     }
 
     fn find_widen_agg(&mut self, to: TyId) -> AggId {
-        if let Some(&a) = self.lay.widen_boxes.get(&to) {
+        if let Some(a) = self.lay.widen_boxes.get(&to) {
             return a;
         }
         let slot = self.promise_slot(to);

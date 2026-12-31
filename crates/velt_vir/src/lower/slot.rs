@@ -112,7 +112,7 @@ impl FnLower<'_, '_> {
         if i128::from(align) <= RAW_ALIGN {
             return None;
         }
-        if let Some(&v) = self.cx.lay.raw_views.get(&a) {
+        if let Some(v) = self.cx.lay.raw_views.get(&a) {
             return Some(v);
         }
         let name = format!("{} bytes", self.cx.aggs[a.0 as usize].name);

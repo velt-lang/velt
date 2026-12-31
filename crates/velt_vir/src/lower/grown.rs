@@ -10,7 +10,7 @@ use std::ops::{Deref, Index, IndexMut};
 
 use rustc_hash::FxHashMap;
 
-use crate::vir::{AggLayout, ExternFn, ExternId, StaticData, StaticId};
+use crate::vir::{AggId, AggLayout, ExternFn, ExternId, StaticData, StaticId};
 
 /// What has a number of its own kind.
 pub(in crate::lower) trait Entry {
@@ -32,6 +32,14 @@ impl Entry for ExternFn {
 
     fn id(number: u32) -> ExternId {
         ExternId(number)
+    }
+}
+
+impl Entry for AggLayout {
+    type Id = AggId;
+
+    fn id(number: u32) -> AggId {
+        AggId(number)
     }
 }
 
@@ -129,12 +137,6 @@ impl<T: Clone> Grown<T> {
     pub(in crate::lower) fn all_mut(&mut self) -> &mut [T] {
         self.touched.extend(0..self.told as u32);
         &mut self.all
-    }
-}
-
-impl Grown<AggLayout> {
-    pub(in crate::lower) fn push(&mut self, layout: AggLayout) {
-        self.all.push(layout);
     }
 }
 
