@@ -340,6 +340,31 @@ fn store_stand_in(
     write_atomically(&finder.manifest_path(&key), &manifest.render()).unwrap();
 }
 
+/// Of several builds that miss an object one makes it: another doesn't wait, one that comes when it is there makes
+/// none, and where the directory can't be locked each makes its own.
+#[test]
+fn one_build_makes_an_object() {
+    let tmp = tempfile::tempdir().unwrap();
+    let hook = prebuilt::of_symbol("velt_hook_prebuilt_probe_text").unwrap();
+    let module = HOOKS[hook].module_entry;
+    let (one, other) = (finder(tmp.path()), finder(tmp.path()));
+    let made = one.unless_made(module, || {
+        assert_eq!(other.unless_made(module, || "twice"), None);
+        "once"
+    });
+    assert_eq!(made, Some("once"));
+    // It made none: the next one tries.
+    assert_eq!(other.unless_made(module, || "again"), Some("again"));
+    store_stand_in(&one, tmp.path(), hook, [vec![], vec![], vec![]]);
+    assert_eq!(other.unless_made(module, || "anew"), None);
+
+    let mut nowhere = finder(tmp.path());
+    let file = tmp.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    nowhere.manifests = file.join("hooks");
+    assert_eq!(nowhere.unless_made(module, || "its own"), Some("its own"));
+}
+
 /// `velt dev`'s finder (`prebuilt_jit.rs`): a library the cache lacks is a miss for this check
 /// (it is linked in the background), one that can't be linked (here, not an object at all) says
 /// why. A module that keeps thread-local values is in it (the library defines them, with both
