@@ -39,7 +39,10 @@ fn handed(dir: &Path, change: impl FnOnce(&mut Program)) -> (BuildOptions, Hande
             &sess.dev_params,
         ),
         &sess.closures.clone().expect("the closures' numbers"),
-        driver::library_checked().as_ref(),
+        [
+            driver::library_checked().as_ref(),
+            driver::lasting::library().as_ref(),
+        ],
         &crate::dev::read_files(&sess),
         own.own().cloned().collect(),
         [&sess.generator_inputs, &sess.c_libs, &[]],

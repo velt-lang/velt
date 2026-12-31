@@ -420,6 +420,8 @@ function twice(n: number): number { return n * 2; }
             dev_program: None,
             ahead: Default::default(),
             library: None,
+            lasting: crate::driver::lasting::library(),
+            refused: false,
             generators: vec![],
             c_libs: vec![],
             open_libs: None,
