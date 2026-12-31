@@ -15,6 +15,7 @@ import { areExtensions, isFieldLine } from "./chunk_line";
 import { BODY_BUFFERED, BODY_CHUNKED, BODY_LENGTH, BODY_NONE, Head } from "./head";
 import { Parser } from "./parser";
 import { setBytes } from "../bytes";
+import { readableWithin } from "../timed_wait";
 
 const CR: u8 = 13;
 
@@ -324,7 +325,7 @@ export class BodyReader {
         // The idle timeout, but no later than the request's deadline.
         const left = this.deadline - Date.now();
         const wait = left < this.idle ? left : this.idle;
-        const input = wait > 0 && (await this.conn.readableWithin(wait as number));
+        const input = wait > 0 && (await readableWithin(this.conn, wait as number));
         this.still(turn);
         if (!input) {
           this.late = true;

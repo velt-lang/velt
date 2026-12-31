@@ -6,7 +6,7 @@
 // (or that deadline is earlier than the one it was armed for).
 
 import { TcpStream } from "velt/net";
-import { AbortController, AbortSignal } from "velt/task";
+import { AbortController, AbortSignal, workerCount } from "velt/task";
 
 /// No deadline (`Date.now()` never reaches it).
 export const NO_DEADLINE: i64 = 9007199254740991;
@@ -80,14 +80,10 @@ export class ReadDeadline {
         // Not `AbortSignal.timeout`, which nothing can cancel.
         const left = deadline - now;
         const ms = left < LONGEST ? left : LONGEST;
-        const h = setTimeout(
-          () => {
-            w.abort();
-          },
-          ms,
-        );
-        // As `AbortSignal.timeout`'s: it doesn't keep the process alive, the socket's wait does.
-        h.unref();
+        // A timer's callback belongs to the task that set it, and an unref'd one keeps that task on
+        // its worker for good once it is due: not the connection's, which may leave a worker that is
+        // busy (timed_wait.velt).
+        const h = workerCount() == 1 ? aborting(w, ms) : await spawn(abortingApart(w, ms));
         this.handle = h;
         t = w.signal;
         this.timer = t;
@@ -107,4 +103,22 @@ export class ReadDeadline {
     }
     return false;
   }
+}
+
+/** A timer that aborts `w` in `ms` milliseconds. */
+function aborting(w: AbortController, ms: i64): Timer {
+  const h = setTimeout(
+    () => {
+      w.abort();
+    },
+    ms,
+  );
+  // As `AbortSignal.timeout`'s: it doesn't keep the process alive, the socket's wait does.
+  h.unref();
+  return h;
+}
+
+/** `aborting` on the task this is spawned as, which ends with the timer. */
+async function abortingApart(w: AbortController, ms: i64): Promise<Timer> {
+  return aborting(w, ms);
 }
