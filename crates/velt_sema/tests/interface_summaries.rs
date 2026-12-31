@@ -292,7 +292,7 @@ fn reading_import_meta_adds_to_the_module_state() {
     let before = format!("function f() {{ console.log(1); }}\n{main}");
     let after = format!("function f() {{ console.log(import.meta.url.length > 0); }}\n{main}");
     let found = changes(&before, &after);
-    assert!(found.contains(&Change::Fact("module state")), "{found:?}");
+    assert!(found.contains(&Change::News("module state")), "{found:?}");
     // `std/lang/import_meta` is loaded only for the second version: its functions are part of
     // the reached std, not listed one by one.
     assert!(found.contains(&Change::Fact("reached std")), "{found:?}");

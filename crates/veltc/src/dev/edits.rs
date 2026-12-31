@@ -10,6 +10,7 @@
 //! below it ([`PLACES`]).
 
 mod import_names;
+mod more;
 mod runs_once;
 mod touched;
 mod users;
@@ -19,7 +20,7 @@ pub use touched::touched;
 
 use std::path::{Path, PathBuf};
 
-use crate::driver::PLACES;
+use crate::driver::{MORE, PLACES};
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -238,34 +239,30 @@ impl File {
         };
         // A comment at the top may name the JSX runtime of the file.
         file.made.extend(module.jsx_import_source.clone());
-        let mut at = 0usize;
+        let (mut at, mut unnamed) = (0usize, 0);
         // In source order, without the function the parser makes of the top-level statements
         // (`velt_syntax::is_script_main`, after the declarations and spanning them): the
         // statements are text outside the definitions, any edit of which the cold front end
         // takes.
         let script = |item: &ast::Item| matches!(&item.kind, ast::ItemKind::Function(f) if velt_syntax::is_script_main(&f.sig.name));
-        let mut items: Vec<(usize, &ast::Item)> = (module.items.iter().enumerate())
-            .filter(|(_, item)| !script(item))
-            .collect();
-        items.sort_by_key(|(_, item)| item.span.lo);
+        let mut items: Vec<&ast::Item> =
+            (module.items.iter()).filter(|item| !script(item)).collect();
+        items.sort_by_key(|item| item.span.lo);
         // `const A = 1, B = 2;` is an item for each, the first with all of the statement for its text: that ends
         // where the next one starts.
         let mut parts: Vec<(usize, ast::Item)> = vec![];
-        let starts: Vec<u32> = items.iter().map(|(_, item)| item.span.lo).collect();
-        for (k, (i, item)) in items.iter().enumerate() {
-            let next = starts.get(k + 1).copied().filter(|&lo| lo < item.span.hi);
-            if let (ast::ItemKind::Var(v), Some(lo)) = (&item.kind, next) {
-                if v.span.hi <= lo {
-                    let mut part = (*item).clone();
-                    part.span.hi = lo;
-                    parts.push((*i, part));
+        for (k, pair) in items.windows(2).enumerate() {
+            let (item, next) = (pair[0], pair[1].span.lo);
+            if let ast::ItemKind::Var(v) = &item.kind {
+                if next < item.span.hi && v.span.hi <= next {
+                    let mut part = item.clone();
+                    part.span.hi = next;
+                    parts.push((k, part));
                 }
             }
         }
-        for (i, item) in &mut items {
-            if let Some((_, part)) = parts.iter().find(|(p, _)| p == i) {
-                *item = part;
-            }
+        for (k, part) in &parts {
+            items[*k] = part;
         }
         for item in module.items.iter().filter(|item| script(item)) {
             if let ast::ItemKind::Function(f) = &item.kind {
@@ -276,7 +273,7 @@ impl File {
                 file.changes = written::by(&module, &f.body);
             }
         }
-        for (i, item) in items {
+        for item in items {
             let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
             // One the parser made of text inside another: the constant `import.meta` reads, the list
             // of `export default function f`. Or its own import, empty at the start of the file.
@@ -297,7 +294,7 @@ impl File {
             file.rest.push_str(code(at, lo));
             file.rest.push('\u{0}');
             at = hi;
-            file.defs.push(Def::of(src, item, i));
+            file.defs.push(Def::of(src, item, &mut unnamed));
         }
         file.rest.push_str(code(at, src.len()));
         file
@@ -322,15 +319,22 @@ fn made(item: &ast::Item) -> Option<String> {
 }
 
 impl Def {
-    fn of(src: &str, item: &ast::Item, index: usize) -> Def {
+    /// `unnamed`: how many without a name were before it.
+    fn of(src: &str, item: &ast::Item, unnamed: &mut usize) -> Def {
+        let mut nth = || {
+            *unnamed += 1;
+            format!("#{unnamed}")
+        };
         let name = match &item.kind {
             ast::ItemKind::Function(f) => f.sig.name.name.clone(),
             ast::ItemKind::Class(t) | ast::ItemKind::Struct(t) => t.name.name.clone(),
             ast::ItemKind::Var(ast::VarDecl { pattern, .. }) => match &pattern.kind {
                 ast::PatternKind::Ident(id) => format!("const {}", id.name),
-                _ => format!("#{index}"),
+                _ => nth(),
             },
-            _ => format!("#{index}"),
+            ast::ItemKind::Interface(i) => format!("type {}", i.name.name),
+            ast::ItemKind::TypeAlias(t) => format!("type {}", t.name.name),
+            _ => nth(),
         };
         let of_value = |b: &velt_syntax::bodies::Body| {
             use velt_syntax::bodies::Owner;
@@ -391,14 +395,18 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
         Ok(changed) if changed.is_empty() => Edit::None,
         Ok(changed) if changed.iter().all(|(_, name)| name == PLACES) => Edit::Comments,
         Ok(changed) => {
-            let names = changed.into_iter().map(|(_, name)| name);
-            Edit::Bodies(names.filter(|n| n != PLACES).collect())
+            let names = changed
+                .iter()
+                .map(|(_, name)| name.trim_start_matches(MORE));
+            let names = names.filter(|n| *n != PLACES).map(str::to_string);
+            Edit::Bodies(names.collect())
         }
     }
 }
 
-/// The function bodies changed from `old` to `new`, each with its file, in file order, and [`PLACES`] of a
-/// file that is another without one; why not when something else changed. Where the names of a file's
+/// The function bodies changed from `old` to `new`, each with its file, in file order, the functions more
+/// ([`MORE`] before their names) after a file's others, and [`PLACES`] of a file that is another without
+/// either; why not when something else changed. Where the names of a file's
 /// imports changed, `velt_sema::IMPORTS` with the file, and the bodies that name them.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
     if old.others != new.others {
@@ -418,16 +426,17 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         let (Some(a), Some(b)) = (old.files.get(&path), new.files.get(&path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
-        if a.rest != b.rest || a.made != b.made || a.defs.len() != b.defs.len() {
+        let paired = more::paired(a, b).filter(|_| a.made == b.made);
+        let Some((pairs, more)) = paired else {
             return Err(format!(
                 "{}: a definition or import outside the functions changed",
                 path.display()
             ));
-        }
+        };
         // The names imported otherwise, where an import differs.
         let mut imported: Option<Vec<String>> = None;
         let before = changed.len();
-        for (x, y) in a.defs.iter().zip(&b.defs) {
+        for (x, y) in pairs {
             if x.shape != y.shape {
                 if let Some(names) = import_names::changed(x, y) {
                     imported.get_or_insert_default().extend(names);
@@ -458,6 +467,10 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                 }
             }
         }
+        changed.extend(
+            more.iter()
+                .map(|d| (path.clone(), format!("{MORE}{}", d.name))),
+        );
         if changed.len() == before && a.src != b.src {
             changed.push((path, PLACES.to_string()));
         }
@@ -528,13 +541,20 @@ pub fn located_since(
     new: &Snapshot,
 ) -> Result<Vec<(PathBuf, String)>, String> {
     let mut found = located(base, new)?;
+    more::has_no_name_used(base, &found)?;
     if let Some(last) = last {
-        for edit in located(last, new)? {
+        let (last, more) = last.without_more(base);
+        for edit in located(&last, new)?.into_iter().chain(more) {
             if !found.contains(&edit) {
                 found.push(edit);
             }
         }
     }
+    // One that is new to the kept check is all new.
+    let new_ones: Vec<(PathBuf, String)> = (found.iter())
+        .filter_map(|(p, n)| Some((p.clone(), n.strip_prefix(MORE)?.to_string())))
+        .collect();
+    found.retain(|e| !new_ones.contains(e));
     let before: Vec<&Snapshot> = [base].into_iter().chain(last).collect();
     users::with_users(&before, new, found)
 }

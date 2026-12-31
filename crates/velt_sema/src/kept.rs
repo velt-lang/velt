@@ -38,10 +38,11 @@ use crate::kept_again::{check_again, reaches_more};
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded};
+use crate::kept_more::More;
 use crate::kept_owned::{place, Ends, Late, Loader, Owned, Place};
 use crate::kept_probe::{probe, Probed};
 use crate::kept_reload::{
-    code_at, find_edited, find_fn, others_stay, same_at, same_nested_items, same_source, Code,
+    code_at, find_edited, others_stay, same_at, same_nested_items, same_source, Code,
 };
 use crate::kept_versions::{Version, Versions};
 use crate::std_load::StdLoads;
@@ -333,49 +334,6 @@ impl KeptCheck {
             .all(|m| inside(*m as *const SourceModule as usize))
     }
 
-    /// The program again, with the bodies of the functions named `names` checked again (as
-    /// they were: the fast path's reload of an edit, before it has edits), from the context kept
-    /// after the bodies' check: those bodies' first checks undone (`recheck::forget`), checked
-    /// again, and the passes after the bodies' check run (`crate::reanalyze`). `Err` says why a
-    /// reload would take the cold check instead. With the program: what is another in the bodies than in the kept
-    /// check, if anything is, for which no first edit of theirs would be one of literals alone ([`Versions::edit`]).
-    pub fn reload_unchanged(
-        &self,
-        names: &[String],
-        opts: crate::CheckOptions,
-    ) -> Result<(Box<crate::hir::Program>, Option<String>), String> {
-        struct Shared<'a>(&'a Ctx<'static>, &'a Assumed);
-        // SAFETY: the clone is made, used and dropped on sema's thread while this thread waits
-        // for it; nothing else uses the kept context meanwhile (`&self`), so the `Rc`s it
-        // shares with the clone are never touched from two threads at once.
-        unsafe impl Sync for Shared<'_> {}
-        impl Shared<'_> {
-            // A method, so that the closure captures the wrapper, not the field.
-            fn get(&self) -> (&Ctx<'static>, &Assumed) {
-                (self.0, self.1)
-            }
-        }
-        let Some(before) = self.owned.before() else {
-            return Err("no context kept from before the passes".into());
-        };
-        let shared = Shared(before, &self.owned.assumed);
-        crate::generating::on_sema_thread(|_| {
-            let (kept, assumed) = shared.get();
-            let mut cx: Ctx<'static> = kept.clone();
-            let defs = (names.iter())
-                .map(|name| find_fn(&cx, name))
-                .collect::<Result<Vec<_>, String>>()?;
-            crate::timings::start();
-            let from = check_again(&mut cx, &defs, |_, _| Ok(()))?;
-            let other = kept_literals::bodies(&cx, defs.iter().copied()).and_then(|again| {
-                let (was, gpu) = (Version::default(), GpuCode::of(kept));
-                Versions::edit(kept, &cx, &was, &again, &gpu).err()
-            });
-            reaches_more(&mut cx, &defs)?;
-            finish(cx, opts, from, assumed.clone()).map(|(p, _)| (p, other))
-        })
-    }
-
     /// The parsed module `index` the check was given, if it is kept.
     pub fn parsed_module(&self, index: usize) -> Option<&SourceModule> {
         self.owned.input.as_deref()?.get(index)
@@ -516,13 +474,20 @@ impl KeptCheck {
                 }
                 cx.js_api_with_loaded(kept.modules.len())?;
             }
-            let (found, edited_modules) = find_edited(&cx, modules, edited)?;
+            let (more_fns, edited) = More::of(&cx, edited)?;
+            let (found, mut edited_modules) = find_edited(&cx, modules, &edited)?;
+            edited_modules.extend(more_fns.modules());
+            edited_modules.sort_unstable();
+            edited_modules.dedup();
             // What the source rewrites and scans find of the program: the same as the kept
             // check's, but for the edited modules' own trees, which are checked as the rewrites
             // leave them, as the kept context's were.
             // Where only texts and numbers that name nothing are others, they find the same, if it
             // has no place in an edited file, which the edit moves.
             let known = crate::timings::pass("kept: alike", || {
+                if !more_fns.is_empty() {
+                    return None;
+                }
                 let placed = &cx.for_reload.source_facts.as_ref()?.files;
                 let globals = !cx.global_props.is_empty();
                 let made = |&m: &usize| {
@@ -565,11 +530,12 @@ impl KeptCheck {
                     "ICE: the rewrites make another program of an edited value: {differs:?}"
                 );
             }
-            let (Some(kept_facts), Some(answer)) =
+            let (Some(kept_facts), Some(mut answer)) =
                 (&cx.for_reload.source_facts, known.or_else(ask))
             else {
                 return Err("the source rewrites and scans were not kept".into());
             };
+            more_fns.put_last(&mut answer.modules);
             probed = answer;
             let facts = &probed.facts;
             if facts.rest != kept_facts.rest || facts.modules.len() != kept_facts.modules.len() {
@@ -619,6 +585,7 @@ impl KeptCheck {
                     }
                 }
             }
+            let mut swapped = vec![];
             for (m, new) in &probed.modules {
                 // The module is the edited one from here on: what a body's check reads of its
                 // module (the names its function literals take, `ast::Module::fn_names`) is the
@@ -628,11 +595,16 @@ impl KeptCheck {
                 // until this closure returns, and is dropped before `probed`, which is not
                 // changed from here on.
                 let old = cx.modules[*m];
+                swapped.push((*m, old));
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
                 cx.movers_edited(old, new);
-                crate::kept_imports::bind_again(&mut cx, *m, old)?;
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);
+            }
+            // (Declared first: an import may name one that is new in its module.)
+            let more_fns = more_fns.declare(&mut cx, &swapped)?;
+            for (m, old) in swapped {
+                crate::kept_imports::bind_again(&mut cx, m, old)?;
             }
             // (The program's own come first, `ctx.set_closure_groups`.)
             for (had, now) in (cx.closure_groups.iter_mut()).zip(probed.groups.iter().flatten()) {
@@ -650,9 +622,10 @@ impl KeptCheck {
                     return Err("the edit changes which array literals hold any value".into());
                 }
             }
+            let more_defs = crate::kept_more::collect(&mut cx, more_fns)?;
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let again = std::time::Instant::now();
-            let from = check_again(&mut cx, &ids, |cx, def| {
+            let from = check_again(&mut cx, &ids, &more_defs, |cx, def| {
                 match (defs.iter().find(|d| d.0 == def)).map(|d| d.1) {
                     // SAFETY: as for the module above, in both.
                     Some(Code::Fn(decl)) => cx
@@ -668,6 +641,8 @@ impl KeptCheck {
                 Ok(())
             })?;
             crate::timings::record("kept: bodies again", again.elapsed());
+            // From here on a new function is an edited one.
+            let ids: Vec<DefId> = ids.into_iter().chain(more_defs).collect();
             let next = kept_literals::bodies(&cx, ids.iter().copied());
             let mut why = None;
             // (Those the check of the bodies asked for. What the walk of what they reach loads comes after, and
@@ -779,7 +754,7 @@ impl KeptCheck {
 
 /// The passes after the bodies' check, on a context whose edited bodies were checked again;
 /// any diagnostic past the first `from` refuses the reload. The program and its diagnostics.
-fn finish(
+pub(crate) fn finish(
     cx: Ctx<'static>,
     opts: crate::CheckOptions,
     from: usize,

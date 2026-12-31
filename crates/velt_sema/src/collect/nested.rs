@@ -47,20 +47,32 @@ enum Found<'m> {
 pub(super) fn declare_nested(cx: &mut Ctx, defs: &mut Vec<DefId>, ms: &[usize]) {
     let mut used = FxHashSet::default();
     for &m in ms {
-        let module = &cx.modules[m];
-        for item in &module.ast.items {
-            let Some(name) = item_name(item) else {
-                continue;
-            };
-            let qual = cx.qualify(m, name);
-            let class = match (&item.kind, cx.scopes[m].items.get(name)) {
-                (ast::ItemKind::Struct(_) | ast::ItemKind::Class(_), Some(Item::Def(d))) => {
-                    Some(*d)
-                }
-                _ => None,
-            };
-            item_bodies(cx, m, item, &qual, (&[], &[]), class, defs, &mut used);
-        }
+        declare_nested_in(cx, defs, (m, 0), &mut used);
+    }
+}
+
+/// [`declare_nested`] of the items of module `m` from `from` on.
+pub(super) fn declare_nested_from(cx: &mut Ctx, defs: &mut Vec<DefId>, m: usize, from: usize) {
+    declare_nested_in(cx, defs, (m, from), &mut FxHashSet::default());
+}
+
+fn declare_nested_in(
+    cx: &mut Ctx,
+    defs: &mut Vec<DefId>,
+    (m, from): (usize, usize),
+    used: &mut FxHashSet<String>,
+) {
+    let module = &cx.modules[m];
+    for item in &module.ast.items[from..] {
+        let Some(name) = item_name(item) else {
+            continue;
+        };
+        let qual = cx.qualify(m, name);
+        let class = match (&item.kind, cx.scopes[m].items.get(name)) {
+            (ast::ItemKind::Struct(_) | ast::ItemKind::Class(_), Some(Item::Def(d))) => Some(*d),
+            _ => None,
+        };
+        item_bodies(cx, m, item, &qual, (&[], &[]), class, defs, used);
     }
 }
 
