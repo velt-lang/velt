@@ -5,6 +5,7 @@ mod expressions;
 mod importers;
 mod inner;
 mod keys;
+mod type_parameters;
 
 use lsp_types::Url;
 use serde_json::{json, Value};

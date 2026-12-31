@@ -151,7 +151,7 @@ function main() {{ far(new P()); near(new P(), new Q()); }}"
     // Refused.
     let l = load_src(&src.replace(&n, &padded("p.x = \"a\";")));
     let names = [("main".to_string(), "far".to_string())];
-    let refused = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+    let refused = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
     assert!(refused.is_err());
     assert_eq!(near("p.x = 3;").as_deref(), WRITTEN);
     assert_eq!(near("k += 2;"), None);

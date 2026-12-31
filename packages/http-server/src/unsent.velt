@@ -4,6 +4,7 @@
 
 import { IoError } from "velt/io";
 import { TcpStream } from "velt/net";
+import { drainedWithin } from "./timed_wait";
 
 /// How long a client may take nothing of a response by default (nginx's `send_timeout`; Node's
 /// `server.timeout` is off).
@@ -19,7 +20,7 @@ export async function taken(conn: TcpStream, max: number, limit: number) {
     await conn.drained(max);
     return;
   }
-  if (!(await conn.drainedWithin(max, limit))) {
+  if (!(await drainedWithin(conn, max, limit))) {
     conn.abort();
     throw new IoError("ETIMEDOUT", "the client did not read its response in time");
   }
