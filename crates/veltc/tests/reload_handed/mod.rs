@@ -433,6 +433,48 @@ async function main() {{
     }
 }
 
+/// What a use of std left over counts a type that no version without it does, so the version built from nothing
+/// can't be swapped in: the one that runs goes on, and nobody is told of a fault.
+#[test]
+fn a_version_with_left_overs_goes_on_without_a_word() {
+    let main = |text: &str, body: &str| {
+        format!(
+            "class State {{ a: any = {{ n: 6, s: \"st\" }}; xs: any[] = [1, \"two\", null, {{ t: 1 }}]; }}
+function use(n: number, z: State): string {{
+  const out: string[] = [String(z.xs.length), String(z.a.n)];
+  {body}
+  return out.join();
+}}
+async function main() {{
+  const z = new State();
+  console.log(\"{text}\");
+  while (true) {{ console.log(use(3, z)); await sleep(10); }}
+}}
+"
+        )
+    };
+    let weak = "const w = new WeakMap<object, number>(); const k = {}; w.set(k, n); out.push(String(w.get(k)));";
+    for args in [&[][..], &["-v"]] {
+        let case = Case::start_with(&main("start", ""), args, &[]);
+        let mark = case.save("main.velt", &main("one", weak));
+        case.prints(mark, "4,6,3");
+        if !args.is_empty() {
+            case.says(mark, "velt dev: the version handed over is ");
+        }
+        let mark = case.save("main.velt", &main("two", ""));
+        case.prints(mark, "4,6");
+        if !args.is_empty() {
+            case.says(
+                mark,
+                "velt dev: the version handed over is more than its sources give",
+            );
+        }
+        let mark = case.save("main.velt", &main("two", "out.push(String(n + 4));"));
+        case.prints(mark, "4,6,7");
+        case.was_right();
+    }
+}
+
 /// A version that isn't what its sources give, which no program should have: it is said, also without `-v`, and
 /// the program starts again from a build at once. Nothing is handed over any more.
 #[test]
