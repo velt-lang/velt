@@ -12,7 +12,7 @@ use super::args::Callable;
 use super::object_builtins::strip_parens;
 use crate::body::FnCx;
 use crate::defs::Bound;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{LitValue, TyId, TyKind};
 
 /// An argument of a call: its parameter's type, its own type and its span.
 pub(super) type ArgSite = (TyId, TyId, Span);
@@ -227,20 +227,42 @@ impl FnCx<'_, '_> {
         self.cx.satisfies(t, &b, &in_scope)
     }
 
-    /// The slot of `pty` when it is a type parameter an earlier argument fixed to string
-    /// literal types (`K extends keyof T`).
-    pub(super) fn literal_slot(&mut self, pty: TyId, slots: &[Option<TyId>]) -> Option<usize> {
+    /// Is `t` a string or number literal type, or a union of them?
+    fn is_literals(&mut self, t: TyId) -> bool {
+        let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        members.into_iter().all(|m| {
+            let value = self.cx.lit_value(m);
+            value.is_some_and(|v| !matches!(v, LitValue::Bool(_)))
+        })
+    }
+
+    /// The slot of `pty` when it is a type parameter an earlier argument fixed to literal types,
+    /// to which this one adds its own, as in TypeScript: one that keeps them by what it extends
+    /// (`K extends keyof T`, `bound`), or by the literal types the expected result gives it
+    /// (`context`: `const s: "a" | "b" = last("a", "b")`). And that type of the expected result.
+    pub(super) fn literal_slot(
+        &mut self,
+        pty: TyId,
+        slots: &[Option<TyId>],
+        (bound, context): (&[Option<TyId>], &[Option<TyId>]),
+    ) -> Option<(usize, Option<TyId>)> {
         let TyKind::Param(k) = *self.cx.ty.kind(pty) else {
             return None;
         };
-        let t = (*slots.get(k as usize)?)?;
-        self.string_literals(t).map(|_| k as usize)
+        let k = k as usize;
+        if !self.is_literals((*slots.get(k)?)?) {
+            return None;
+        }
+        let expected = context.get(k).copied().flatten();
+        let expected = expected.filter(|t| self.is_literals(*t));
+        let kept = expected.is_some() || bound.get(k).is_some_and(Option::is_some);
+        kept.then_some((k, expected))
     }
 
-    /// Slot `k` (string literal types) with the string literal types `t` added.
+    /// Slot `k` (literal types) with the literal types `t` added.
     pub(super) fn add_literal_key(&mut self, k: usize, t: TyId, slots: &mut [Option<TyId>]) {
         let Some(prev) = slots[k] else { return };
-        if prev == t || self.string_literals(t).is_none() {
+        if prev == t || !self.is_literals(t) {
             return;
         }
         slots[k] = Some(self.cx.union_of(&[prev, t], false, Span::DUMMY));

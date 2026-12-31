@@ -153,8 +153,11 @@ impl Ctx<'_> {
                 Some(as_) => self.match_iface_args(&ps, &as_, slots),
                 None => false,
             },
+            (TyKind::Option(p, pn), TyKind::Option(a, an)) => {
+                let actual = self.beside_named_nothing((p, pn), (a, an), slots);
+                self.match_ty(p, actual, slots)
+            }
             (TyKind::Array(p), TyKind::Array(a))
-            | (TyKind::Option(p, _), TyKind::Option(a, _))
             | (TyKind::Shared(p), TyKind::Shared(a))
             | (TyKind::Ptr(p), TyKind::Ptr(a)) => self.match_ty(p, a, slots),
             (TyKind::Promise(p, pe), TyKind::Promise(a, ae)) => {

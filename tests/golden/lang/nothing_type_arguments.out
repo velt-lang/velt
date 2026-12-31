@@ -1,0 +1,9 @@
+x
+null
+undefined
+[ 'deep', [ 'deep', null ] ]
+[ 's' ] s 1
+[ null ] null 1
+[] undefined 0
+[ 4 ] [ null ]
+f g undefined

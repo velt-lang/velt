@@ -1,7 +1,7 @@
 //! Matching a type against a generic union (`Ctx::match_ty`): `Opt<T>`, `T | E`, `R | Promise<R>`.
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{Nothing, TyId, TyKind};
 use crate::infer::Matching;
 
 impl Ctx<'_> {
@@ -141,6 +141,29 @@ impl Ctx<'_> {
             }
         }
         false
+    }
+
+    /// What `p` of `p | pn` is matched against where the actual type is `a | an`: `a`, and for the
+    /// bare type parameter of a `T | undefined`, as in TypeScript, `a | null` where `an` has it
+    /// (`string | null | undefined` gives `T = string | null`). For a `T | null` it stays `a`: a
+    /// `T` that may be `undefined` is refused where a function keeps a `T | null`.
+    pub(super) fn beside_named_nothing(
+        &mut self,
+        (p, pn): (TyId, Nothing),
+        (a, an): (TyId, Nothing),
+        slots: &[Option<TyId>],
+    ) -> TyId {
+        let TyKind::Param(k) = *self.ty.kind(p) else {
+            return a;
+        };
+        if pn != Nothing::Undefined || !an.has_null() {
+            return a;
+        }
+        let with = self.ty.intern(TyKind::Option(a, Nothing::Null));
+        match slots.get(k as usize) {
+            Some(Some(t)) if *t != with => a,
+            _ => with,
+        }
     }
 
     /// `T | E` against a union `A | E`: the members of `actual` that `pat` names itself (`E`)

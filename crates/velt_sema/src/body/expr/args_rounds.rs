@@ -92,11 +92,12 @@ impl FnCx<'_, '_> {
             // A parameter of a type parameter that keeps literal keys (`K extends keyof T`)
             // already fixed by an earlier key: this one adds to it (`"x" | "y"`), as in TS.
             let keys = self
-                .literal_slot(p.ty, slots)
-                .filter(|&k| !given[k] && c.constraints.get(k).is_some_and(Option::is_some));
-            if let Some(k) = keys {
-                known[k] = None;
+                .literal_slot(p.ty, slots, (&c.constraints, context))
+                .filter(|&(k, _)| !given[k]);
+            if let Some((k, expected)) = keys {
+                known[k] = expected;
             }
+            let keys = keys.map(|(k, _)| k);
             for k in self.infer_union_error(&args[i], p.ty, &known, slots) {
                 known[k] = slots[k];
             }

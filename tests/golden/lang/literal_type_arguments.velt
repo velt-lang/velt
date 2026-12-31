@@ -1,0 +1,35 @@
+// Literal arguments of one type parameter: each adds its own type, as in TypeScript, where the type
+// parameter keeps them (by what it extends, or by the expected type).
+
+function last<const T extends string>(a: T, b: T): T {
+  return b;
+}
+
+function pick<T extends string>(first: boolean, a: T, b: T): T {
+  return first ? a : b;
+}
+
+function either<T>(a: T, b: T): T {
+  return b;
+}
+
+function level<T extends 1 | 2 | 3>(a: T, b: T): T {
+  return a < b ? b : a;
+}
+
+function some<T extends string>(a: T, b?: T): T[] {
+  return b === undefined ? [a] : [a, b];
+}
+
+const title: "title" | "year" = last("title", "year");
+const three: "a" | "b" | "c" = pick(true, last("a", "b"), "c");
+const open: "x" | "y" = either("x", "y");
+const wide: "x" | "y" | "z" = either("x", "y");
+const same: "x" | "y" = either("y", "y");
+const num: 1 | 2 = level(2, 1);
+const count: 5 | 6 = either(5, 6);
+const text: string = last("p", "q");
+const list: ("m" | "n")[] = some("m", "n");
+const plain = last("k", "l");
+const again: "k" | "l" = plain;
+console.log(title, three, open, wide, same, num, count, text, list, plain, again);

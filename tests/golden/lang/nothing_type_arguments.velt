@@ -1,0 +1,53 @@
+// `T | undefined` against `string | null | undefined`: `T` is `string | null`, as in TypeScript,
+// for an argument and for the expected type of a call.
+
+type Tree = string | null | Tree[];
+type Arms<R> = { ready: (x: string) => R; error?: () => R };
+
+class State {
+  constructor(private text: string) {}
+  match<R = Tree>(arms: Arms<R>): R | undefined {
+    return this.text === "none" ? undefined : arms.ready(this.text);
+  }
+}
+
+const empty = (): Tree => null;
+
+function show(t: Tree | undefined): void {
+  console.log(t);
+}
+
+show(new State("x").match({ ready: (x) => (x === "" ? empty() : x) }));
+show(new State("").match({ ready: (x) => (x === "" ? empty() : x) }));
+show(new State("none").match({ ready: (x) => (x === "" ? empty() : x) }));
+show(new State("deep").match({ ready: (x) => [x, [x, null]] }));
+
+function listed<T>(x: T | undefined): T[] {
+  return x === undefined ? [] : [x];
+}
+
+function maybe<T>(x?: T): T | undefined {
+  return x;
+}
+
+for (const v of ["s", null, undefined] as (string | null | undefined)[]) {
+  const a: (string | null)[] = listed(v);
+  const c: string | null | undefined = maybe(v);
+  console.log(a, c, listed(v).length);
+}
+
+const n: number | null = 4;
+console.log(listed(n), listed<number | null>(null));
+
+function first<T>(xs: T[]): T | undefined {
+  return xs[0];
+}
+
+function firstOrNull<T>(xs: T[]): T | null {
+  return xs.length === 0 ? null : xs[0];
+}
+
+const f: string | null | undefined = first(["f"]);
+const g: string | null | undefined = firstOrNull(["g"]);
+const none: string | null | undefined = first([]);
+console.log(f, g, none);
