@@ -412,3 +412,48 @@ function main() {
         }
     }
 }
+
+/// Two closures of one function, of different types, that the collector may come through: the first is taken out,
+/// and the second is at its place then. What was known of the first by its number says nothing of the second, in
+/// this version and in those after it, with the first back.
+#[test]
+fn a_closure_at_the_place_of_one_taken_out_is_known_as_itself() {
+    let program = |first: &str, second: &str| {
+        format!(
+            "class Node {{
+  next: Node | null = null;
+  count: (() => number) | null = null;
+  name: ((s: string) => string) | null = null;
+}}
+function ring(n: number): Node {{
+  const a = new Node();
+  const text = `t${{n}}`;
+  a.next = a;
+  {first}
+  {second}
+  return a;
+}}
+function main() {{
+  const all = [ring(1), ring(2)];
+  console.log(all.map((a) => `${{a.count?.() ?? 0}} ${{a.name?.(\"x\") ?? \"none\"}} ${{a.next === a}}`).join());
+}}
+"
+        )
+    };
+    let first = "a.count = () => (a.next === a ? n : 0);";
+    let second = "a.name = (s) => s + text;";
+    let holds = "a.name = (s) => s + text + (a.next === a);";
+    let mut d =
+        Differential::start(&[("main.velt", &program(first, second))]).expect("the program builds");
+    for (first, second) in [
+        ("", second),
+        ("", holds),
+        (first, holds),
+        ("", second),
+        (first, ""),
+        (first, second),
+    ] {
+        let out = d.reload(&[("main.velt", &program(first, second))]);
+        assert!(matches!(out, Reload::Warm), "{first} {second}: {out:?}");
+    }
+}

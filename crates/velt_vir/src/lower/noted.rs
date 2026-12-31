@@ -37,17 +37,35 @@ impl Noted {
 
 impl Cx<'_> {
     /// Function `fid` is built: what the pass asks of it later is noted, and in a program that has
-    /// more than [`super::LowerOptions::packs_after`] its body is put away, so that the bodies of a
-    /// large one are never in memory all at once.
+    /// [`super::LowerOptions::packs_after`] its body is put away, and those before it, so that the bodies
+    /// of a large one are never in memory all at once.
     pub(super) fn built(&mut self, fid: FuncId, mut func: Function) {
         let i = fid.0 as usize;
         self.noted.remove(&fid);
-        if self.packs_after.is_some_and(|n| self.packed >= n) {
+        if self.puts_away() {
             self.noted.insert(fid, Noted::of(&func));
             func.pack_noting();
         }
         self.packed += 1;
         self.funcs[i] = Some(func);
+        if self.packs_after == Some(self.packed) {
+            self.put_away_all();
+        }
+    }
+
+    /// Whether the next function built is put away.
+    pub(super) fn puts_away(&self) -> bool {
+        self.packs_after.is_some_and(|n| self.packed >= n)
+    }
+
+    /// The bodies built so far, put away: the program is a large one after all.
+    fn put_away_all(&mut self) {
+        for (i, func) in self.funcs.iter_mut().enumerate() {
+            if let Some(func) = func.as_mut().filter(|f| !f.blocks.is_empty()) {
+                self.noted.insert(FuncId(i as u32), Noted::of(func));
+                func.pack_noting();
+            }
+        }
     }
 
     /// What is noted of function `fid`, built already.

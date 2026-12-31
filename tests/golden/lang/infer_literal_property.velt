@@ -1,0 +1,38 @@
+// A call's type arguments from the properties of an object literal (#7462): a type only a property gives, and the
+// errors of several functions in one literal, whichever of them throws.
+interface G<T> {
+  n(): number;
+  one: T;
+}
+function g<T>(s: G<T>): T {
+  return s.one;
+}
+type H<T> = { n: () => number; one: T };
+function h<T>(s: H<T>): T {
+  return s.one;
+}
+class Mine extends Error {}
+async function good(): Promise<string> {
+  return "good";
+}
+async function fails(): Promise<string> {
+  throw new Mine("mine");
+}
+async function both(o: { f: () => Promise<string>; g: () => Promise<string> }): Promise<string> {
+  return (await o.f()) + (await o.g());
+}
+async function show(o: { f: () => Promise<string>; g: () => Promise<string> }): Promise<string> {
+  try {
+    return await both(o);
+  } catch (e) {
+    return `${e instanceof Mine} ${e.message}`;
+  }
+}
+
+console.log(g({ n: () => 1, one: 5 }) + 1, g({ n: () => 1, one: "s" }).length, g({ one: [1, 2], n: () => 2 }).length);
+console.log(h({ n: () => 1, one: 5 }) + 1, h({ n: () => 1, one: { a: 1 } }).a);
+console.log(await show({ f: good, g: good }));
+console.log(await show({ f: good, g: fails }));
+console.log(await show({ f: fails, g: good }));
+console.log(await show({ f: good, g: () => fails() }));
+console.log(await show({ f: () => fails(), g: fails }));
