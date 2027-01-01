@@ -159,7 +159,7 @@ fn directory_of(
 /// also when `dir` is a link to it.
 fn built_into(dir: &Path, manifest: &Manifest, target: Option<&str>) -> Option<PathBuf> {
     let target = target?;
-    if !manifest.has_c_sources() || velt_toolchain::zig::build_target(target).is_none() {
+    if !manifest.has_c_sources() || crate::native::c_build::compiler_target(target).is_none() {
         return None;
     }
     Some(real(dir).join("target").join("velt-native").join(target))

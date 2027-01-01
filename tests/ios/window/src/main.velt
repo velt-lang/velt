@@ -1,0 +1,71 @@
+// An app for iOS with one window of one colour. UIKit's loop owns the first thread, in
+// `ForeignLoop.run`, and the program goes on inside it: a timer, a promise, and a task on another
+// worker. The window is orange at the start, and green once all three came through, which
+// scripts/ios-app.py reads from a screenshot.
+
+import { export as cExport, Ptr } from "velt/ffi";
+import { ForeignLoop, ForeignLoopWake, firstThread, isFirstThread } from "velt/task";
+
+declare c("window") function window_run(): i32;
+declare c("window") function window_wake_fn(): Ptr<void>;
+declare c("window") function window_color(red: i32, green: i32, blue: i32): void;
+
+/** The loop's turn for Velt (native/window.m). */
+@cExport("window_turn")
+function turn(): i64 {
+  return ForeignLoop.runReady();
+}
+
+function paint(red: i32, green: i32, blue: i32): void {
+  // SAFETY: on the first thread, where the tasks that call this are pinned.
+  unsafe {
+    window_color(red, green, blue);
+  }
+}
+
+function after(ms: number): Promise<void> {
+  return new Promise<void>((done) => setTimeout(done, ms));
+}
+
+/** Work for another worker: the sum of the numbers below `n`. */
+async function sum(n: i64): Promise<i64> {
+  let total: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    total += i;
+    if (i % 1000000 === 0) {
+      await Promise.resolve();
+    }
+  }
+  return total;
+}
+
+async function work(): Promise<void> {
+  const began = performance.now();
+  for (let tick = 1; tick <= 5; tick++) {
+    await after(100);
+    console.log(`tick ${tick}`, isFirstThread());
+  }
+  const late = performance.now() - began;
+  console.log("timers in time", late >= 495 && late < 5000);
+  console.log("promise", await Promise.all([1, 2, 3].map(async (n: number) => n * 2)));
+  console.log("another worker", await spawn(sum(30000000), { worker: 1 }));
+  paint(0, 160, 60);
+  console.log("green", isFirstThread());
+}
+
+async function main() {
+  await spawn(
+    (async () => {
+      paint(255, 120, 0);
+    })(),
+    { on: firstThread },
+  );
+  const working = spawn(work(), { on: firstThread });
+  // SAFETY: `wake` only signals a run loop source, which any thread may.
+  const wake = ForeignLoopWake.callback(unsafe { window_wake_fn() }, null);
+  // SAFETY: on the first thread; its callbacks reach Velt through `window_turn` alone.
+  const code = await spawn(ForeignLoop.run(() => unsafe { window_run() }, wake), {
+    on: firstThread,
+  });
+  console.log("the loop ended", code);
+}
