@@ -36,7 +36,7 @@ for mode in "" --release; do
   name=velt-log${mode#-}
   "$velt" build $mode --target $triple trial/log.velt -o log-android
   "$adb" push log-android $on/$name
-  "$adb" logcat -c
+  "$adb" logcat -c || sleep 2 # the entries have a name of their own besides
   "$adb" shell "$on/$name > /dev/null 2> /dev/null; echo code \$?"
   sleep 2
   "$adb" logcat -d -v brief | grep -a LOG > log.txt || true
