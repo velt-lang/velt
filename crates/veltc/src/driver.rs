@@ -532,10 +532,10 @@ fn lower_checked(
         // The JIT's program calls it where `velt dev`'s library of lasting modules has it.
         executor_object: match dest {
             VirFor::Jit => lasting::has(std_hooks::prebuilt::EXECUTOR),
-            _ => std_hooks::prebuilt::executor_object(
-                velt_codegen_llvm::is_wasm(&target),
-                opts.release,
-            ),
+            _ => {
+                let wasm = velt_codegen_llvm::is_wasm(&target);
+                !opts.emit.library() && std_hooks::prebuilt::executor_object(wasm, opts.release)
+            }
         },
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),

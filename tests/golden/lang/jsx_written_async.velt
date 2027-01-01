@@ -1,0 +1,46 @@
+/** @jsxImportSource ./_jsx_write/waits */
+// Components that wait, in JSX written to an output (docs/internals/contracts/jsx.md "Writing to
+// an output"): each starts where it stands, without waiting for the one before it, and has its place
+// in the output. And a function that writes to a class this file's output extends.
+import * as core from "./_jsx_write/core";
+import { type Child, type Element, log, say } from "./_jsx_write/core";
+import { Out } from "./_jsx_write/waits/jsx-runtime";
+
+async function Slow(props: { n: string; turns: number }): Promise<Element> {
+  say(`start ${props.n}`);
+  for (let i = 0; i < props.turns; i++) {
+    await Promise.resolve();
+  }
+  say(`end ${props.n}`);
+  return <b>{props.n}</b>;
+}
+
+function Shared(props: { n: number }, out: core.Out): void {
+  say(`shared ${props.n}`);
+  out.add(`#${props.n}`);
+}
+
+function Page(props: { more: boolean }) {
+  return (
+    <div>
+      <Slow n="one" turns={6} />
+      <Shared n={1} />
+      {["two", "three"].map((n) => (
+        <p>
+          <Slow n={n} turns={n.length - 2} />
+        </p>
+      ))}
+      {props.more && <Slow n="four" turns={1} />}
+      <Shared n={2} />
+    </div>
+  );
+}
+
+async function main() {
+  const out = new Out();
+  const draw: (out: Out) => void = () => <Page more={true} />;
+  draw(out);
+  say("written");
+  console.log(await out.whole());
+  console.log(log.join("\n"));
+}
