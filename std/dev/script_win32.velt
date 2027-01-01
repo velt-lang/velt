@@ -1,0 +1,65 @@
+// velt/dev (internal): the connection on which `velt dev`'s supervisor says when a page's script
+// changed (std/dev/script.velt), on Windows: its named pipe (`VELT_DEV_SOCKET`, std/dev/pipe_win32.velt). All of
+// it runs on the one thread that waits there.
+
+import { Ptr } from "velt/ffi/ptr";
+import { wideOf } from "velt/ffi/wide";
+import { addressLoad, addressStore } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import { CloseHandle, openPipe, ReadFile, WriteFile } from "velt/dev/pipe_win32";
+import { getEnv } from "#env-sys";
+
+/** Connects and asks to be told; -1 when the supervisor can't be reached. */
+export function open(): i64 {
+  const name = getEnv("VELT_DEV_SOCKET");
+  const wide = name == undefined ? null : wideOf(name);
+  const pipe = wide == null ? null : openPipe(wide, 0);
+  if (pipe === null) {
+    return -1;
+  }
+  const c = Ptr.addressOf(pipe) as i64;
+  if (!say(c, "watch-script\n")) {
+    close(c);
+    return -1;
+  }
+  return c;
+}
+
+/** The next byte; -1 when the supervisor is gone. */
+export function next(c: i64): i32 {
+  const b = m.lastingZeroed(8);
+  const n = m.ptrTo<u32>(b + 4);
+  // SAFETY: the open pipe, room for one byte, and for the count after it.
+  const ok = unsafe { ReadFile(m.ptrTo<void>(c as usize), m.ptrTo<void>(b), 1, n, null) };
+  // SAFETY: the byte just read.
+  const byte = ok !== 0 && m.ld32(b + 4) === 1 ? unsafe { addressLoad<u8>(b) } as i32 : -1;
+  m.lastingRelease(b);
+  return byte;
+}
+
+export function close(c: i64): void {
+  // SAFETY: the connection's own pipe, used by nothing after this.
+  unsafe {
+    CloseHandle(m.ptrTo<void>(c as usize));
+  }
+}
+
+/** Sends ASCII `line`. */
+function say(c: i64, line: string): bool {
+  const b = m.lastingZeroed(8);
+  const n = m.ptrTo<u32>(b + 4);
+  let i: i64 = 0;
+  while (i < (line.length as i64)) {
+    // SAFETY: the block's first byte.
+    unsafe {
+      addressStore<u8>(b, line.charCodeAt(i) as u8);
+    }
+    // SAFETY: the open pipe, that byte, and room for the count after it.
+    if (unsafe { WriteFile(m.ptrTo<void>(c as usize), m.ptrTo<void>(b), 1, n, null) } === 0) {
+      break;
+    }
+    i++;
+  }
+  m.lastingRelease(b);
+  return i === (line.length as i64);
+}

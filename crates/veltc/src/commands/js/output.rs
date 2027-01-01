@@ -37,15 +37,11 @@ pub(super) fn write(page: &Page, dir: &Path) -> Result<(), BuildError> {
     for old in before.iter().filter(|n| !written.contains(*n)) {
         let _ = std::fs::remove_file(dir.join(old));
     }
-    let imports = page.files.iter().flat_map(|f| &f.imports);
-    let external: BTreeSet<&String> = (imports.filter(|(_, to)| to.is_none()))
-        .map(|(spec, _)| spec)
-        .collect();
     let json = serde_json::json!({
         "entry": names.first(),
         "files": list,
         "maps": written.iter().filter(|n| n.ends_with(".map")).collect::<Vec<_>>(),
-        "external": external,
+        "external": page.external(),
     });
     let file = dir.join(LIST);
     let text = serde_json::to_string_pretty(&json).unwrap_or_default() + "\n";
