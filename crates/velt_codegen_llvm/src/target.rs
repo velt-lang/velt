@@ -15,7 +15,7 @@ use crate::CodegenResult;
 pub(crate) enum Os {
     /// COFF, MSVC ABI.
     Windows,
-    /// Mach-O.
+    /// Mach-O: macOS, and iOS ([`Target::is_ios`]).
     Darwin,
     /// ELF.
     Linux,
@@ -94,7 +94,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
     }
     let os = match System::of(&triple) {
         Some(System::Windows) => Some(Os::Windows),
-        Some(System::MacOs) => Some(Os::Darwin),
+        Some(System::MacOs | System::Ios { .. }) => Some(Os::Darwin),
         Some(System::Linux | System::Android) => Some(Os::Linux),
         _ => None,
     };
@@ -117,6 +117,12 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
              apple-darwin, unknown-linux-gnu; wasm32-wasip1, wasm32-unknown-unknown)"
         )),
     }
+}
+
+/// `triple` as clang takes it ([`velt_common::target::clang_triple`]).
+pub(crate) fn clang_triple(triple: &str) -> String {
+    use velt_common::target;
+    target::clang_triple(triple, &target::ios_oldest())
 }
 
 /// The half-precision instructions of every CPU of a target with no `--cpu`: Apple arm64's have
@@ -185,7 +191,7 @@ impl Target {
     /// and the Cranelift backend: 11.0 on arm64, 10.12 on x86_64.
     pub fn deployment_target_arg(&self) -> Option<&'static str> {
         let os_part = self.triple.split('-').nth(2).unwrap_or_default();
-        if self.os != Os::Darwin || os_part.chars().any(|c| c.is_ascii_digit()) {
+        if self.os != Os::Darwin || self.is_ios() || os_part.chars().any(|c| c.is_ascii_digit()) {
             return None;
         }
         Some(if self.triple.starts_with("x86_64") {
@@ -199,6 +205,18 @@ impl Target {
     /// that had none, and emulates it with calls no library of a program has.
     pub fn thread_data_arg(&self) -> Option<&'static str> {
         (System::of(&self.triple) == Some(System::Android)).then_some("-fno-emulated-tls")
+    }
+
+    /// Whether the program is one for iOS. The simulator's run on a Mac's processor, so they have
+    /// all that macOS' have.
+    fn is_ios(&self) -> bool {
+        matches!(System::of(&self.triple), Some(System::Ios { .. }))
+    }
+
+    /// The triple clang compiles for, with the oldest system for iOS
+    /// ([`Target::deployment_target_arg`] is macOS's).
+    pub fn clang_triple(&self) -> String {
+        clang_triple(&self.triple)
     }
 
     /// Whether code for this target must be position independent (PIE executables).
@@ -404,6 +422,7 @@ mod tests {
             "aarch64-pc-windows-msvc",
             "x86_64-apple-darwin",
             "aarch64-apple-darwin",
+            "aarch64-apple-ios-sim",
             "x86_64-unknown-linux-gnu",
             "aarch64-unknown-linux-gnu",
         ] {
@@ -456,6 +475,10 @@ mod tests {
         assert_eq!(android("aarch64-linux-android"), Some("-fno-emulated-tls"));
         assert_eq!(android("aarch64-unknown-linux-gnu"), None);
         assert_eq!(arg("aarch64-apple-macosx14.0"), None);
+        let simulator = normalize("aarch64-apple-ios-sim").unwrap();
+        assert_eq!(simulator.deployment_target_arg(), None);
+        assert_eq!(simulator.clang_triple(), "arm64-apple-ios17.4-simulator");
+        assert!(simulator.os == Os::Darwin && simulator.has_dotprod());
         assert_eq!(arg("aarch64-unknown-linux-gnu"), None);
     }
 
@@ -468,7 +491,7 @@ mod tests {
             "wasm64-unknown-unknown",
             "x86_64-unknown-freebsd",
             "aarch64-apple-ios",
-            "aarch64-apple-ios-sim",
+            "x86_64-apple-ios",
             "aarch64-apple-tvos",
             "x86_64-unknown-linux-ohos",
         ] {

@@ -36,7 +36,7 @@ pub(crate) fn compile_cached(
     };
     let mut args: Vec<String> = vec![if optimize { opt_flag() } else { "-O0" }.into()];
     args.extend(["-c", "-x", "ir", "-Wno-override-module"].map(String::from));
-    args.push(format!("--target={}", target.triple));
+    args.push(format!("--target={}", target.clang_triple()));
     args.extend(target.cpu_arg());
     args.extend(target.deployment_target_arg().map(String::from));
     args.extend(target.thread_data_arg().map(String::from));
@@ -211,7 +211,7 @@ pub(crate) fn cpu_macros(
 ) -> CodegenResult<String> {
     let mut cmd = clang.command();
     cmd.args(["-dM", "-E", "-x", "c"])
-        .arg(format!("--target={triple}"))
+        .arg(format!("--target={}", crate::target::clang_triple(triple)))
         .arg(format!("{flag}={cpu}"))
         .arg("-")
         .stdin(Stdio::null())

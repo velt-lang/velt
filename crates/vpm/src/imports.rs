@@ -41,7 +41,7 @@ pub const CONDITIONS: &[&str] = &[
 
 /// The conditions of a system that has a more general one's too, and that one: an iOS build takes
 /// the `ios` variant where there is one, else the `darwin` one.
-const REFINED: &[(&str, &str)] = &[("ios", "darwin"), ("android", "linux")];
+pub(crate) const REFINED: &[(&str, &str)] = &[("ios", "darwin"), ("android", "linux")];
 
 /// The condition in `earlier` (the ones written before `condition`) that every build with
 /// `condition` has too, so that its variant is never chosen: only for the systems of [`REFINED`].

@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::{linker_override, native, LinkRequest, TargetOs};
+use crate::{ios, linker_override, native, LinkRequest, TargetOs};
 
 /// How the error starts when there is no MSVC linker (see [`crate::with_bundled_reason`]).
 pub(crate) const NO_MSVC_LINKER: &str = "could not find the MSVC linker";
@@ -91,7 +91,8 @@ pub(crate) fn platform(os: TargetOs) -> &'static Platform {
     match os {
         TargetOs::Windows => &WINDOWS,
         TargetOs::Linux => &LINUX,
-        TargetOs::MacOs => &MACOS,
+        // Xcode's clang links libSystem for both.
+        TargetOs::MacOs | TargetOs::Ios => &MACOS,
     }
 }
 
@@ -101,6 +102,10 @@ pub(crate) fn find_system_linker(target: &str) -> Result<PathBuf, String> {
         TargetOs::from_triple(target).ok_or_else(|| format!("unsupported target `{target}`"))?;
     let cmd = match os {
         TargetOs::Windows => msvc_linker(target)?,
+        TargetOs::Ios => {
+            crate::refuse_link_here(target)?;
+            ios::linker(target)
+        }
         TargetOs::Linux | TargetOs::MacOs => {
             let cmd = unix_linker();
             if linker_override().is_none()
@@ -149,6 +154,9 @@ pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Result<Vec<OsString>
         let requested = std::env::var("MACOSX_DEPLOYMENT_TARGET").ok();
         let version = macos_min_version(req.target, requested.as_deref());
         args.push(format!("-mmacosx-version-min={version}").into());
+    }
+    if os == TargetOs::Ios {
+        args.extend(ios::target_args(req.target));
     }
     let extra = if req.release {
         p.release_args
@@ -214,11 +222,16 @@ pub(crate) fn macos_min_version(target: &str, requested: Option<&str>) -> String
     } else {
         ((11, 0, 0), "11.0")
     };
-    let version = requested
+    newer_version(requested, floor)
+        .unwrap_or(floor_text)
+        .to_string()
+}
+
+/// `requested`, a deployment target of the environment, where it is a version above `floor`.
+pub(crate) fn newer_version(requested: Option<&str>, floor: (u32, u32, u32)) -> Option<&str> {
+    requested
         .map(str::trim)
         .filter(|v| parse_macos_version(v).is_some_and(|v| v > floor))
-        .unwrap_or(floor_text);
-    version.to_string()
 }
 
 /// `major[.minor[.patch]]`.

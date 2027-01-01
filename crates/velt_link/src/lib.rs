@@ -36,6 +36,7 @@ mod fast_ld;
 mod hook_library;
 mod host;
 mod host_libs;
+mod ios;
 pub mod kit;
 mod library;
 mod lld;
@@ -85,6 +86,8 @@ pub enum TargetOs {
     Windows,
     /// Apple `cc`/`ld64`.
     MacOs,
+    /// Xcode's clang ([`ios`]).
+    Ios,
     /// GNU/Linux `cc`.
     Linux,
 }
@@ -98,7 +101,8 @@ impl TargetOs {
             System::MacOs => Some(TargetOs::MacOs),
             // The objects and the linker are Linux's; the kit says what differs (`kit::KitKind`).
             System::Linux | System::Android => Some(TargetOs::Linux),
-            System::Ios { .. } | System::Wasi | System::Web => None,
+            System::Ios { .. } => Some(TargetOs::Ios),
+            System::Wasi | System::Web => None,
         }
     }
 
@@ -121,6 +125,15 @@ pub fn runtime_lib_name(target: &str) -> &'static str {
     platform(os).runtime_lib_name
 }
 
+/// Why no program for `target` can be linked on this machine, whatever is installed: one for iOS off
+/// a Mac. Asked before a build, which would compile the whole program first.
+pub fn refuse_link_here(target: &str) -> Result<(), String> {
+    match TargetOs::from_triple(target) {
+        Some(TargetOs::Ios) => ios::refusal(target, TargetOs::host()).map_or(Ok(()), Err),
+        _ => Ok(()),
+    }
+}
+
 /// CONTRACT: produce an executable. Error string should include the linker's stderr.
 pub fn link(req: &LinkRequest) -> Result<(), String> {
     if let Some(flavor) = wasm::WasmFlavor::from_triple(req.target) {
@@ -129,9 +142,10 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
     let os = TargetOs::from_triple(req.target)
         .ok_or_else(|| format!("unsupported target `{}`", req.target))?;
     let choice = bundled::choose(bundled::Request::from_env(), || bundled::find(req.target))?;
+    refuse_link_here(req.target)?;
     // Android is a Linux to `TargetOs`, and this machine's `cc` would take its own C library for it.
     let other = os != TargetOs::host() || System::of(req.target) == Some(System::Android);
-    if other && !matches!(choice, bundled::Choice::Bundled(_)) {
+    if os != TargetOs::Ios && other && !matches!(choice, bundled::Choice::Bundled(_)) {
         return Err(format!(
             "cross-OS linking needs the bundled linker and a link kit for `{}`, and this toolchain \
              has none ({})",
@@ -186,6 +200,11 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
                 coff_run::run_coff_linker(cmd, args, req.output)?;
             }
             native::place_dlls(req.native, req.output)
+        }
+        TargetOs::Ios => {
+            let mut cmd = ios::linker(req.target);
+            cmd.args(unix_args(req, os)?);
+            run_linker(cmd)
         }
         TargetOs::Linux | TargetOs::MacOs => {
             let args = unix_args(req, os)?;
@@ -531,8 +550,6 @@ mod tests {
         );
         for none in [
             "wasm32-unknown-unknown",
-            "aarch64-apple-ios",
-            "aarch64-apple-ios-sim",
             "aarch64-apple-tvos",
             "x86_64-unknown-linux-ohos",
         ] {
@@ -550,6 +567,34 @@ mod tests {
             .unwrap_err()
             .contains("unsupported target"));
         assert_eq!(runtime_lib_name("wasm32-wasip1"), "libvelt_support.a");
+    }
+
+    #[test]
+    fn ios_is_linked_as_itself() {
+        let target = "aarch64-apple-ios-sim";
+        assert_eq!(TargetOs::from_triple(target), Some(TargetOs::Ios));
+        assert_eq!(runtime_lib_name(target), "libvelt_support.a");
+        let objects = [PathBuf::from("p.o")];
+        let libs = ["-framework", "UIKit", "-lSystem"].map(String::from);
+        let args = unix_args(
+            &LinkRequest {
+                target,
+                objects: &objects,
+                runtime_lib: Path::new("libvelt_support.a"),
+                output: Path::new("out"),
+                release: false,
+                native: &[],
+                c_libs: &libs,
+                library: None,
+            },
+            TargetOs::Ios,
+        )
+        .unwrap();
+        let args: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        assert!(args[1].starts_with("arm64-apple-ios") && args[1].ends_with("-simulator"));
+        assert!(!args.iter().any(|a| a.contains("macosx")), "{args:?}");
+        let end = ["-framework", "UIKit", "libvelt_support.a", "-o", "out"];
+        assert_eq!(args[args.len() - end.len()..], end);
     }
 
     #[test]

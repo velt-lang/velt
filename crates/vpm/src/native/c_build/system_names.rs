@@ -61,7 +61,7 @@ fn system_link(target: &str, link: &str) -> Option<Vec<String>> {
         None => (vec![format!("-l{link}")], false),
     };
     if target.contains("apple") {
-        let sdk = apple_sdk::find().ok()?;
+        let sdk = apple_sdk::find(target).ok()?;
         let dir = match frameworks {
             true => format!("-F{}/System/Library/Frameworks", sdk.display()),
             false => format!("-L{}/usr/lib", sdk.display()),

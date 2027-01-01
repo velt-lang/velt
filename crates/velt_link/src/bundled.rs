@@ -101,7 +101,10 @@ pub(crate) fn find_in(
     dirs: &[PathBuf],
     lld: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<Bundled, String> {
-    if kit::KitKind::for_target(target).is_none() {
+    if matches!(
+        kit::KitKind::for_target(target),
+        None | Some(kit::KitKind::Ios)
+    ) {
         return Err(format!("the bundled linker does not support `{target}`"));
     }
     let kit = kit::find_in(&kit::kit_dirs(dirs, target), target)?;

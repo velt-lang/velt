@@ -227,6 +227,36 @@ needs, with those they re-export, are first copied without such targets (`macos_
 A native package's library that needs another system library or framework fails to link with
 the bundled linker; `VELT_LINKER=system` links it with Xcode's tools.
 
+## iOS (`aarch64-apple-ios-sim`)
+
+Programs for the iOS simulator of a Mac with Apple silicon; the device (`aarch64-apple-ios`) is not
+built for yet. A Mac with Xcode links them, and no other machine (`velt_link::refuse_link_here`;
+`--emit obj` works everywhere): a program for a phone calls UIKit, and its stubs, the simulator and
+the signing are Xcode's. There is no link kit that stands in for the SDK, and nothing of it is
+copied.
+
+- **The linker** is Xcode's clang, `xcrun --sdk iphonesimulator clang -target
+  arm64-apple-ios17.4-simulator` (`ios.rs`), or `$VELT_LINKER` with the same arguments after the
+  SDK's.
+- **The target pack** (`lib/targets/aarch64-apple-ios-sim/`) is the runtime library and the stamp
+  (`KitKind::Ios`). From a checkout, on a Mac: `rustup target add aarch64-apple-ios-sim`, `cargo build
+  -p velt_support --target aarch64-apple-ios-sim`, then `velt-kit build --target
+  aarch64-apple-ios-sim --runtime target/aarch64-apple-ios-sim/debug/libvelt_support.a --out
+  target/lib/targets/aarch64-apple-ios-sim`. Releases have none yet.
+- **The oldest system** is iOS 17.4 (`velt_common::target::IOS_OLDEST`), the first with
+  [`os_sync_wait_on_address`](https://developer.apple.com/documentation/os/os_sync_wait_on_address),
+  the public one of the calls a sleeping worker waits with, or `$IPHONEOS_DEPLOYMENT_TARGET` when it
+  is newer. clang is told it in the triple, which also has to say `-simulator`: it takes the `-sim`
+  of Rust's triple for a device.
+- **std** uses its macOS files (`darwin`) but where `std/imports.velt` names an `ios` one: no child
+  process starts (`ENOTSUP`), and `platform()` is `"ios"`.
+- **Running one:** `xcrun simctl spawn booted <program>` starts it in the booted simulator, without an
+  app around it. `scripts/ios-sim.py` runs goldens this way.
+- **An app** is a directory with the program and an Info.plist: `scripts/ios-app.py` makes one, runs
+  it in the simulator and keeps its screen. `tests/ios/window` is a program for it: UIKit's loop on
+  the first thread in `ForeignLoop.run`, with one window, and the executor's turns from a run loop
+  source and timer.
+
 ## Refreshing the lists
 
 | List | Command | Where |

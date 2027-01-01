@@ -325,7 +325,13 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
         "deps: native/a.c native/inc/a.h ./native/inc/a.h {}\n",
         string_h.display()
     );
-    check_reads(&root, (&zig, None, None), "native/a.c", &ok).unwrap();
+    check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &ok,
+    )
+    .unwrap();
     for read in [
         "inc/more.h",
         "native/../inc/more.h",
@@ -334,7 +340,7 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     ] {
         let e = check_reads(
             &root,
-            (&zig, None, None),
+            (zig.parent().unwrap(), None, None),
             "native/a.c",
             &format!("deps: native/a.c {read}\n"),
         )
@@ -346,7 +352,13 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
     }
     let absolute = tmp.path().join("outside.h");
     let list = format!("deps: native/a.c {}\n", absolute.display());
-    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &list).is_err());
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &list
+    )
+    .is_err());
     // The macOS SDK's headers, where the library compiles against it.
     let sdk = tmp.path().join("MacOSX.sdk");
     std::fs::create_dir_all(sdk.join("usr/include")).unwrap();
@@ -355,8 +367,20 @@ fn a_compile_reads_only_native_and_zig_s_headers() {
         "deps: native/a.c {}\n",
         sdk.join("usr/include/objc.h").display()
     );
-    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &list).is_err());
-    check_reads(&root, (&zig, Some(&sdk), None), "native/a.c", &list).unwrap();
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &list
+    )
+    .is_err());
+    check_reads(
+        &root,
+        (zig.parent().unwrap(), Some(&sdk), None),
+        "native/a.c",
+        &list,
+    )
+    .unwrap();
 }
 
 /// Only an Apple target's library with Objective-C or a framework compiles against the SDK,
@@ -433,9 +457,27 @@ fn a_compile_reads_velt_h_and_its_key_covers_it() {
     std::fs::write(&zig, "").unwrap();
     let reads = |file: &str| format!("deps: native/a.c {}\n", include.join(file).display());
     let with = Some(include.as_path());
-    check_reads(&root, (&zig, None, with), "native/a.c", &reads(VELT_H)).unwrap();
-    assert!(check_reads(&root, (&zig, None, None), "native/a.c", &reads(VELT_H)).is_err());
-    assert!(check_reads(&root, (&zig, None, with), "native/a.c", &reads("other.h")).is_err());
+    check_reads(
+        &root,
+        (zig.parent().unwrap(), None, with),
+        "native/a.c",
+        &reads(VELT_H),
+    )
+    .unwrap();
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, None),
+        "native/a.c",
+        &reads(VELT_H)
+    )
+    .is_err());
+    assert!(check_reads(
+        &root,
+        (zig.parent().unwrap(), None, with),
+        "native/a.c",
+        &reads("other.h")
+    )
+    .is_err());
     let manifest = Manifest::parse(MANIFEST).unwrap();
     let key_with = |velt_h: Option<&Path>| {
         full_key(&CBuildRequest {
@@ -573,7 +615,7 @@ fn a_bundle_is_kept_for_the_sources_it_was_built_from() {
 
 #[test]
 fn what_steers_zig_is_kept_from_it() {
-    let steers = |name: &str| super::steers(name.as_ref());
+    let steers = |name: &str| super::tool::steers(name.as_ref());
     for name in [
         "CPATH",
         "Include",
