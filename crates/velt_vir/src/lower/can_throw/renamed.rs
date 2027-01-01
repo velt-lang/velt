@@ -292,9 +292,12 @@ impl Told<'_> {
             | Source::Viewed(t)
             | Source::TextOf(t)
             | Source::Refused(t) => open(t),
-            Source::Always | Source::Body(_) | Source::Getter | Source::Text | Source::Slot(..) => {
-                false
-            }
+            Source::Always
+            | Source::Body(_)
+            | Source::Getter
+            | Source::View
+            | Source::Text
+            | Source::Slot(..) => false,
         }
     }
 
