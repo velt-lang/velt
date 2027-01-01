@@ -65,6 +65,7 @@ impl<'m> Ctx<'m> {
             fills_early: Default::default(),
             views_early: Default::default(),
             added_keys: Default::default(),
+            keys_given: Default::default(),
             takes_never: false,
             unit_glue: FxHashSet::default(),
             unit_sums: Default::default(),

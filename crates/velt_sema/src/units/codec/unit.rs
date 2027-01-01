@@ -144,6 +144,7 @@ unit_fields! {
         // (`Ctx::keep_of_packages`), and what their declarations have that std's have not.
         ctor_this_calls, param_field_writes, any_generator_casts, protected_names, method_filled,
         union_written, write_refusals, refusals_caught, refusal_and_catch, kept_lists, whole,
+        keys_given,
     ],
     // Saved in part (`special`).
     special: [sigq, type_level, gen],

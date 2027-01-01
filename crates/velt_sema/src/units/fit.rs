@@ -33,7 +33,8 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
         open.then_some("has fields without a written type")
     });
     let found = found.or_else(|| {
-        (no_program && cx.added_keys.writes()).then_some("gives an object a key its type lacks")
+        (no_program && crate::extra_keys::named::asks_the_program(cx))
+            .then_some("gives an object a key its type lacks")
     });
     // Which keys a type lacks its objects have is told by the program's own code.
     let found = found.or_else(|| {

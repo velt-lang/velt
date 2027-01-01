@@ -71,6 +71,58 @@ console.log(JSON.stringify(fill(o, ["one", "three"])), JSON.stringify(fill({}, [
     assert_eq!(again.out, ran.out);
 }
 
+/// A package gives the program's objects keys, through constants that name the object and through a
+/// type parameter: it is checked ahead of the program all the same, and the objects keep the keys.
+#[test]
+fn a_package_that_gives_named_objects_keys_is_checked_ahead() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(
+        dir,
+        "a",
+        "n",
+        r#"import { mark, put, tag } from "lib";
+const row = { n: 1 };
+const other = { name: "x" };
+console.log(put(row, "late"), (row as any).late, JSON.stringify(row));
+console.log(tag(other, "seen"), (other as any).seen, JSON.stringify(other));
+const last = { n: 2 };
+mark(last);
+console.log(JSON.stringify(last));
+"#,
+    );
+    std::fs::write(
+        dir.join("lib/src/lib.velt"),
+        r#"export interface Row {
+  n: number;
+}
+export function put(o: Row, k: string): string {
+  const c: any = o;
+  c[k] = 7;
+  return Object.keys(c).join();
+}
+export function tag<T>(o: T, k: string): string {
+  (o as any)[k] = true;
+  return Object.keys(o as any).join();
+}
+export function mark(o: Row): void {
+  const c: any = o;
+  c.marked = "yes";
+}
+"#,
+    )
+    .unwrap();
+    let ran = same(dir, ALL);
+    assert!(ran.ok, "{}", ran.said);
+    let all = "n,late 7 {\"n\":1,\"late\":7}\nname,seen true {\"name\":\"x\",\"seen\":true}\n\
+               {\"n\":2,\"marked\":\"yes\"}\n";
+    assert_eq!(ran.out, all);
+    assert!(left_out(&ran).is_empty(), "{}", ran.said);
+    let again = run(dir, ALL);
+    assert!(again.ok && again.loaded > 0, "{}", again.said);
+    assert_eq!(again.out, ran.out);
+}
+
 #[test]
 fn the_unit_with_the_packages_serves_edits_of_the_program_alone() {
     let dir = test_dir::TestDir::new();

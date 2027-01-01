@@ -29,10 +29,6 @@ pub(crate) struct AddedKeys {
     /// A cast between object types was taken for a view that adds a required field
     /// (`FnCx::adding_object_cast`): without a view in the program it is an error.
     pub hoped_view: bool,
-    /// The type of the object, one of an object type or an interface, and the key.
-    known: FxHashSet<(TyId, String)>,
-    /// Those of an object whose type has type parameters, and the definition written in.
-    generic: FxHashSet<(DefId, TyId, String)>,
     /// The casts whose value a member is assigned to (`(x as J).k = v`), with the type of the value
     /// cast once it is checked.
     casts: FxHashMap<Span, Option<TyId>>,
@@ -54,6 +50,21 @@ pub(crate) struct AddedKeys {
     held: FxHashSet<TyId>,
     /// The object types without fields among them.
     empty: Vec<TyId>,
+}
+
+/// The keys (empty: one known when the program runs) such writes give. A unit keeps those of its
+/// packages (`crate::units`): the program's check answers with them which objects get one.
+#[derive(Clone, Default)]
+pub(crate) struct KeysGiven {
+    /// The type of the object, one of an object type or an interface, and the key.
+    known: FxHashSet<(TyId, String)>,
+    /// Those of an object whose type has type parameters, and the definition written in.
+    generic: FxHashSet<(DefId, TyId, String)>,
+}
+
+// The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
+crate::units::codec::structs! {
+    KeysGiven { known, generic }
 }
 
 /// `const x = o as T`, of a constant `o` that is seen as `any`.
@@ -102,12 +113,6 @@ impl AddedKeys {
         {
             (casts(object).into_iter()).for_each(|at| _ = self.casts.insert(at, None));
         }
-    }
-
-    /// Does a body noted here make such a write? Which objects of the program get the key is known
-    /// with the program: a package that does isn't checked before it, in std's unit (`units::fit`).
-    pub(crate) fn writes(&self) -> bool {
-        !self.known.is_empty() || !self.generic.is_empty()
     }
 
     /// The walk of live code reached a function of the program's own that writes through an `any`.
@@ -307,10 +312,10 @@ impl Ctx<'_> {
         for t in parts(self, t) {
             if self.has_type_params(t) && !matches!(self.ty.kind(t), TyKind::Adt(..)) {
                 if let Some(d) = body {
-                    self.added_keys.generic.insert((d, t, key.to_string()));
+                    self.keys_given.generic.insert((d, t, key.to_string()));
                 }
             } else if may_get(self, t, key) {
-                self.added_keys.known.insert((t, key.to_string()));
+                self.keys_given.known.insert((t, key.to_string()));
             }
         }
     }
@@ -349,7 +354,7 @@ fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
 
 /// May such a write give an object of the program's a key, as far as is known now?
 pub(crate) fn any(cx: &Ctx) -> bool {
-    let writes = &cx.added_keys;
+    let writes = &cx.keys_given;
     !writes.generic.is_empty()
         || !empty_filled(cx).is_empty()
         || (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
@@ -362,15 +367,24 @@ pub(crate) fn any(cx: &Ctx) -> bool {
 /// with some, is the type of, not known when the round started? What lists or tests the keys of
 /// such a value asks the object only where that is known (`FnCx::may_gain_keys`).
 pub(crate) fn grown(cx: &Ctx, assumed: &mut Assumed) -> bool {
-    let writes = &cx.added_keys;
     let asks = !assumed.view_extends
-        && (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
+        && (cx.keys_given.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
             TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
             TyKind::Adt(d, _) => cx.literal_structs.contains(&d),
             _ => false,
         });
     assumed.view_extends |= asks;
     asks
+}
+
+/// Is a body noted here checked otherwise for what the program's objects get ([`grown`]), which a
+/// package's can't know before there is a program?
+pub(crate) fn asks_the_program(cx: &Ctx) -> bool {
+    (cx.keys_given.known.iter()).any(|(t, _)| match *cx.ty.kind(*t) {
+        TyKind::Dyn(..) => true,
+        TyKind::Adt(d, _) => cx.literal_structs.contains(&d),
+        _ => false,
+    })
 }
 
 /// The object types implementing `iface`, or one extending it, that such a write of `key` reaches.
@@ -383,8 +397,8 @@ fn implementers<'c>(cx: &'c Ctx, iface: DefId, key: &'c str) -> impl Iterator<It
 
 /// The types of the objects such writes may give a key, once every body is checked.
 pub(super) fn objects(cx: &mut Ctx) -> Vec<TyId> {
-    let mut writes: Vec<(TyId, String)> = cx.added_keys.known.iter().cloned().collect();
-    let generic: Vec<_> = cx.added_keys.generic.iter().cloned().collect();
+    let mut writes: Vec<(TyId, String)> = cx.keys_given.known.iter().cloned().collect();
+    let generic: Vec<_> = cx.keys_given.generic.iter().cloned().collect();
     let sites = generic.iter().map(|(d, t, _)| (*d, *t)).collect();
     for (i, t) in instantiated_types(cx, sites) {
         for t in parts(cx, t) {
