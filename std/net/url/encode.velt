@@ -8,7 +8,7 @@
 // public API throws (std/url owns the error class), so this module has no dependency on it.
 
 import { maximalSequence } from "velt/encoding/utf8_valid";
-import { arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
+import { arrayWithCapacity, noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { replaceLoneSurrogates } from "velt/lang/bytes/text";
 import { storedBytes, strictShortText } from "velt/lang/bytes/utf8_text";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
@@ -153,8 +153,23 @@ function uriReserved(c: i64): bool {
     c == 35;
 }
 
+// Kept by `encodeURIComponent`, or by `encodeURI` (`keepReserved`).
+function uriKept(c: i64, keepReserved: bool): bool {
+  return uriUnreserved(c) || (keepReserved && uriReserved(c));
+}
+
 /** `s` percent-encoded with WHATWG set `set`; `FORM` also turns spaces into `+`. */
 export function encodeSet(s: string, set: i64): string {
+  // Most texts need nothing: a look at the stored bytes before any copy. (A byte of a character
+  // beyond ASCII is in every set.)
+  const n = strByteLen(s) as u64;
+  let at: u64 = 0;
+  while (at < n && !inSetCode(strByteAt(s, at) as i64, set)) {
+    at++;
+  }
+  if (at == n) {
+    return s.clone();
+  }
   const b = bytesOf(s);
   let first: usize = 0;
   while (first < b.length && !inSet(b[first], set)) {
@@ -181,6 +196,16 @@ export function encodeSet(s: string, set: i64): string {
  * `URIError` (a lone surrogate, which has no UTF-8).
  */
 export function encodeUri(s: string, keepReserved: bool): string | null {
+  // Most texts need nothing: a look at the stored bytes before any copy. (No byte of a character
+  // beyond ASCII is kept.)
+  const n = strByteLen(s) as u64;
+  let at: u64 = 0;
+  while (at < n && uriKept(strByteAt(s, at) as i64, keepReserved)) {
+    at++;
+  }
+  if (at == n) {
+    return s.clone();
+  }
   if (!strIsWellFormed(s)) {
     return null;
   }
@@ -188,7 +213,7 @@ export function encodeUri(s: string, keepReserved: bool): string | null {
   const out: u8[] = arrayWithCapacity(b.length + 16);
   for (let i: usize = 0; i < b.length; i++) {
     const c = b[i] as i64;
-    if (uriUnreserved(c) || (keepReserved && uriReserved(c))) {
+    if (uriKept(c, keepReserved)) {
       out.push(b[i]);
     } else {
       pushEscape(out, b[i]);

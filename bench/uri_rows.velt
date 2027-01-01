@@ -1,0 +1,100 @@
+// Percent-encoding of texts that need none and of texts that do, for instruction counts: the row
+// is the first argument.
+function repeated(unit: string, times: number): string {
+  let out = "";
+  for (let i = 0; i < times; i++) {
+    out += unit;
+  }
+  return out;
+}
+
+function component(texts: string[], rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    n += encodeURIComponent(texts[i % texts.length]).length;
+  }
+  return n;
+}
+
+function whole(texts: string[], rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    n += encodeURI(texts[i % texts.length]).length;
+  }
+  return n;
+}
+
+function query(pairs: [string, string][], rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    const params = new URLSearchParams();
+    for (const [name, value] of pairs) {
+      params.append(name, value);
+    }
+    n += params.toString().length;
+  }
+  return n;
+}
+
+function parsed(texts: string[], rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    n += new URL(texts[i % texts.length]).href.length;
+  }
+  return n;
+}
+
+function joined(lists: string[][], rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    n += lists[i % lists.length].join("/").length;
+  }
+  return n;
+}
+
+function main() {
+  const row = process.argv[2] ?? "";
+  const long = repeated("abcdefghij", 20);
+  const rows: Record<string, () => number> = {
+    // Nothing to encode.
+    component_short: () => component(["17", "products", "about", "4"], 400000),
+    component_long: () => component([long], 100000),
+    uri_path: () => whole(["/products/17/about", "/a/b?c=d&e=f#g"], 400000),
+    query_plain: () => query(
+      [
+        ["page", "2"],
+        ["sort", "name"],
+      ],
+      100000,
+    ),
+    url_plain: () => parsed(["https://example.com/products/17?page=2#top"], 100000),
+    // Something to encode: what the look first is not for.
+    component_space: () => component(["a b", "x&y", "50%"], 400000),
+    component_long_last: () => component([long + " "], 100000),
+    component_beyond_ascii: () => component(["smörgås", "日本語", "a😀b"], 200000),
+    uri_space: () => whole(["/a b/c", "/x y?q=1 2"], 400000),
+    query_signs: () => query(
+      [
+        ["q", "a b&c"],
+        ["r", "ä"],
+      ],
+      100000,
+    ),
+    url_signs: () => parsed(["https://example.com/a b/ä?q=a b#x y"], 100000),
+    // Lists of one and two texts joined.
+    join_one: () => joined([["products"], ["17"]], 400000),
+    join_two: () => joined(
+      [
+        ["products", "17"],
+        ["about", "us"],
+      ],
+      400000,
+    ),
+  };
+  const run = rows[row];
+  if (run === undefined) {
+    console.log(`rows: ${Object.keys(rows).join(" ")}`);
+    return;
+  }
+  console.log(row, run());
+}
