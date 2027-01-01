@@ -4,17 +4,31 @@
 
 import { clz64, ctz64 } from "velt/lang/intrinsics/bits";
 import {
+  addressCopy,
   addressStore,
   inline,
   noInline,
   share,
+  strbufPushAsciiWord,
   strByteAt,
   strByteLen,
+  strDataAddress,
   strLen,
   strLoadPartialU8x16,
   strLoadU8x16,
+  strStoreWords,
+  strWord0,
+  strWord1,
+  strWord2,
 } from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { appendBytes } from "velt/lang/string/append";
+import { isOnly, LONE_UNKNOWN } from "velt/lang/string/buffer_alloc";
+import { countUnits } from "velt/lang/string/builder_push";
+import { loneOf } from "velt/lang/string/text_parts";
+import { SLICE } from "velt/lang/string/value_bits";
 import { writtenBuffer, writtenText } from "velt/lang/string/written_text";
+import { StringBuilder } from "velt/text/string_builder";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_or(a: u8x16, b: u8x16): u8x16;
@@ -33,6 +47,8 @@ const GT: u8 = 0x3e;
 const QUOTE: u8 = 0x22;
 // Bytes a store may write past the text's end: a block of 16 starting at its last byte.
 const SLACK: usize = 16;
+// The longest text stored block by block as it is looked at (`appendHtml`).
+const SHORT: usize = 64;
 
 // The lanes of `v` to escape. `&` and `'` differ in one bit, as do `<` and `>`, so three
 // comparisons cover the five bytes.
@@ -67,6 +83,7 @@ function firstLane(m: mask8x16): usize {
 
 // The first byte of `s` (`n` bytes) from `from` to escape, or `n`. The last bytes are a partial
 // block, zero in the lanes past them (zero is not a byte to escape).
+@inline("always")
 function nextSpecial(s: string, from: usize, n: usize): usize {
   let i = from;
   while (i + 16 <= n) {
@@ -110,7 +127,16 @@ function escapeFrom(s: string, first: usize, n: usize, hexApos: bool): string {
     storeBlock(data + i, block(s, i, n));
     i += 16;
   }
-  i = first;
+  writeEscaped(s, first, n, data, hexApos);
+  // Each entity is one code unit's byte grown to ASCII bytes, as many units as bytes.
+  return writtenText(data, cap, len, units + extra, ascii);
+}
+
+// `s` (`n` bytes) from `first`, a byte to escape, written from `data + first` on, as `escapeFrom`
+// says; the bytes before it are there.
+@inline("always")
+function writeEscaped(s: string, first: usize, n: usize, data: usize, hexApos: bool) {
+  let i = first;
   let o = first;
   while (i < n) {
     o = writeEntity(data, o, strByteAt(s, i as u64), hexApos);
@@ -127,8 +153,6 @@ function escapeFrom(s: string, first: usize, n: usize, hexApos: bool): string {
       run = k == 16;
     }
   }
-  // Each entity is one code unit's byte grown to ASCII bytes, as many units as bytes.
-  return writtenText(data, cap, len, units + extra, ascii);
 }
 
 // The bytes the entities add to `s` (`n` bytes) from `first`: 3 for each byte to escape, one more
@@ -241,4 +265,127 @@ export function escapeHtmlHexApos(s: string): string {
     return share(s);
   }
   return escapeFromHex(s, first, n);
+}
+
+/**
+ * Appends `text` to `out` with the characters `escapeHtml` replaces replaced: the same as
+ * `out.append(escapeHtml(text))`, in one pass and with no string made in between.
+ */
+@noInline
+export function appendHtml(out: StringBuilder, text: string): void {
+  appendInto(out.buf, text);
+}
+
+@inline("always")
+function appendInto(buf: Mut<string>, text: string): void {
+  const n = strByteLen(text);
+  const cap = strWord2(buf);
+  // A plain heap buffer (its capacity, from 1 to below the slice bit) that nothing else holds, with
+  // room for the text and the slack of its last block: a short text's blocks are stored past the
+  // builder's text as they are looked at, and the builder is made longer once all are there. A
+  // longer one is copied at once, which costs less than a store for each block.
+  // (That nothing else holds it is for std code that may share a builder's buffer: a string taken
+  // with `toString()` knows its own length and never reads past it, and copies before it grows.)
+  if (cap != 0 && cap < SLICE) {
+    const w1 = strWord1(buf);
+    const len = (w1 & 0xffffffff) as usize;
+    const data = strWord0(buf) as usize;
+    const units = strLen(text);
+    if (len + n + SLACK <= (cap as usize) && fits(text, n, units, w1) && isOnly(data)) {
+      const end = data + len;
+      const first = n <= SHORT ? storedUpTo(text, n, end) : copiedUpTo(text, n, end);
+      if (first < n) {
+        appendEscaped(buf, text, first, n);
+        return;
+      }
+      // SAFETY: the same buffer and capacity, `n` bytes and `units` units longer, written above.
+      unsafe {
+        strStoreWords(buf, data as u64, w1 + (((units as u64) << 32) | (n as u64)), cap);
+      }
+      return;
+    }
+  }
+  appendRuns(buf, text, n);
+}
+
+// Stores `text` (`n` bytes) at `at` block by block up to one with a byte to escape: where that is, or
+// `n`.
+@inline("always")
+function storedUpTo(text: string, n: usize, at: usize): usize {
+  let i: usize = 0;
+  while (i < n) {
+    const v = block(text, i, n);
+    storeBlock(at + i, v);
+    const m = marks(v);
+    if (velt_simd_mask8x16_any(m)) {
+      return i + firstLane(m);
+    }
+    i += 16;
+  }
+  return n;
+}
+
+// As `storedUpTo`, the text looked at first and then copied up to there.
+@noInline
+function copiedUpTo(text: string, n: usize, at: usize): usize {
+  const first = nextSpecial(text, 0, n);
+  // SAFETY: the builder's only reference, with room for `n` bytes past its text; `text` keeps its
+  // own.
+  unsafe {
+    addressCopy(at, strDataAddress(text), first);
+  }
+  return first;
+}
+
+// May `text` (`n` bytes, `units` units) be written past the text of a heap buffer whose second
+// word is `w1`? ASCII may; other text where the buffer has a header (its text isn't ASCII) and
+// `text` has no lone surrogate, which could join the one before it and is counted there.
+@inline("always")
+function fits(text: string, n: usize, units: usize, w1: u64): bool {
+  return units == n || ((w1 >> 32) != (w1 & 0xffffffff) && loneOf(text) == 0);
+}
+
+// `appendHtml` of a text whose first byte to escape is at `first`, into a buffer as it says there,
+// which has the bytes before it past its text already.
+@noInline
+function appendEscaped(buf: Mut<string>, text: string, first: usize, n: usize): void {
+  const extra = extraBytes(text, first, n, false);
+  const data = strWord0(buf) as usize;
+  const w1 = strWord1(buf);
+  const cap = strWord2(buf);
+  const len = (w1 & 0xffffffff) as usize;
+  if (len + n + extra + SLACK > (cap as usize)) {
+    appendRuns(buf, text, n);
+    return;
+  }
+  writeEscaped(text, first, n, data + len, false);
+  const grow = (((strLen(text) + extra) as u64) << 32) | ((n + extra) as u64);
+  // SAFETY: the same buffer and capacity, longer by what was just written: an entity is ASCII
+  // and takes the place of one unit.
+  unsafe {
+    strStoreWords(buf, data as u64, w1 + grow, cap);
+  }
+}
+
+// `appendHtml` into any other builder: the runs of plain text as an append writes them, which
+// makes room, and an entity after each.
+@noInline
+function appendRuns(buf: Mut<string>, text: string, n: usize): void {
+  const at = strDataAddress(text);
+  const ascii = strLen(text) == n;
+  const lone: u64 = ascii || loneOf(text) == 0 ? 0 : LONE_UNKNOWN;
+  let i: usize = 0;
+  while (i < n) {
+    const end = nextSpecial(text, i, n);
+    const run = end - i;
+    const units = ascii ? run : countUnits(at + i, run);
+    // (An ASCII run has none, and the buffer it goes into no place to note one.)
+    appendBytes(buf, at + i, run, units, units == run ? 0 : lone);
+    if (end == n) {
+      return;
+    }
+    const word = entityWord(strByteAt(text, end as u64), false);
+    strbufPushAsciiWord(buf, word, 8 - (clz64(word) >> 3));
+    i = end + 1;
+  }
 }
