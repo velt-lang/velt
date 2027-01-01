@@ -97,11 +97,11 @@ fn a_component_more_is_written_as_any() {
     let list = "export const List";
     for (more, tag) in [
         (
-            "function Cell(props: { n: number }) {\n  const m = props.n + 1;\n  return <td class=\"cell\">{m}</td>;\n}",
+            "function Cell(props: { n: number }) {\n  const m = props.n + 1;\n  return <li class=\"cell\">{m}</li>;\n}",
             "<Cell n={i} />",
         ),
         (
-            "function Kept(props: { n: number }) {\n  const m = props.n + 1;\n  const td = <td>{m}</td>;\n  return td;\n}",
+            "function Kept(props: { n: number }) {\n  const m = props.n + 1;\n  const li = <li>{m}</li>;\n  return li;\n}",
             "<Kept n={i} />",
         ),
         ("function plus(n: number) { return n + 1; }", "<i>{plus(i)}</i>"),
