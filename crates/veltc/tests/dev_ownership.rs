@@ -1,4 +1,5 @@
-//! A save that changes who keeps an argument restarts the program.
+//! A save after which a function keeps its argument, or no longer, goes on: also for a caller that waits with the
+//! argument in hand. Without the kept lowering, and where the functions are others, it restarts.
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
@@ -59,11 +60,7 @@ fn save(keep: bool) {
     )
     .unwrap();
     let log = dev.stderr_since(mark).join("\n");
-    assert!(
-        log.contains("velt dev: restarted (the signature of "),
-        "{log}"
-    );
-    dev.wait_stdout(mark, "entered").unwrap();
+    assert!(log.contains("velt dev: hot-swapped"), "{log}");
     writeln!(input, "continue").unwrap();
     let expected = if keep {
         "answer -1 7 13"

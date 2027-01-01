@@ -223,6 +223,7 @@ impl FnLower<'_, '_> {
             .filter(|(_, p)| f.body.locals[p.local.0 as usize].mutable)
             .fold(0u64, |m, (i, _)| m | 1 << i);
         let changed = std::mem::replace(&mut self.changed_args, changed);
+        self.cx.lent_args = self.cx.lent_mask(def, argv.len());
         argv.extend(self.lower_args(args, &modes, how, Some(def), tables >> argv.len()));
         self.changed_args = changed;
         argv.extend(loc_arg);
@@ -363,6 +364,7 @@ impl FnLower<'_, '_> {
         let mut recv = self.proxy_recv.take();
         let kept = std::mem::take(&mut self.kept_args);
         let changed = std::mem::take(&mut self.changed_args);
+        let lent_args = std::mem::take(&mut self.cx.lent_args);
         // Owned arguments evaluated before a later one that may throw: dropped on that path
         // until the call takes them (`pending_owned`).
         let mut pending: Vec<Place> = vec![];
@@ -536,6 +538,7 @@ impl FnLower<'_, '_> {
                 matches!(vt, Ty::Agg(_)).then_some((i, reg, vt))
             })
             .collect();
+        let lent = super::param_attrs::lent_args(lent_args, args, (&argv, &starts));
         let mut reads = vec![];
         for (i, reg, vt) in &pointed {
             // Read in argument order, when the callee would have read them.
@@ -552,6 +555,7 @@ impl FnLower<'_, '_> {
         for p in pending {
             self.take_temp(&p);
         }
+        self.own_lent_args(lent);
         if let (Some(r), Some(v)) = (recv, argv.first()) {
             self.proxy_recv_lowered(r, &v.clone());
         }
@@ -560,26 +564,13 @@ impl FnLower<'_, '_> {
         argv
     }
 
+    /// The arguments of a call with the borrow ABI; `spawned` gets those of one that starts a task.
     /// Borrow-ABI arguments: every aggregate by pointer, the caller keeps ownership (a value
     /// moved into the call is dropped by the caller after it). `modes` (when the callee's param
     /// modes are known): Copy aggregates read out of a place are copied first when another
     /// argument (or the receiver: `receiver_mut`) is borrowed mutably, so no pointer argument
     /// aliases a `noalias` one. `transfer` (the call starts a spawned task): each argument is a
     /// copy for the task (transfer.rs).
-    /// The aggregate `a` for a `Copy` parameter, which only reads it: a share of a counted tuple
-    /// in it is this scope's.
-    fn copy_arg(&mut self, a: &hir::Expr) -> Operand {
-        let v = self.consume_read(a);
-        match self.dead() || !self.needs_drop(a.ty) {
-            true => v,
-            false => {
-                let ty = self.sub(a.ty);
-                self.own_value(v, ty)
-            }
-        }
-    }
-
-    /// The arguments of a call with the borrow ABI; `spawned` gets those of one that starts a task.
     pub(super) fn borrow_args(
         &mut self,
         args: &[hir::Expr],

@@ -1,7 +1,8 @@
 // A version that starts counting a class (#2653): the running version's objects of it carry no
 // count, which the new code would read and free them by, so `velt dev` restarts instead of
 // swapping. Step 1 hands each `Node` over (not counted); step 2 keeps using one after storing it
-// twice (counted).
+// twice (counted). (Not through a function of its own: one that keeps its argument takes a
+// share of it, and the class is counted from the start.)
 import { serve } from "velt/net/http/server";
 
 class Node {
@@ -10,10 +11,6 @@ class Node {
 }
 
 let saved: Node[] = [];
-
-function put(n: Node) {
-  saved.push(n);
-}
 
 function take(): Node | undefined {
   return saved.shift();
@@ -32,7 +29,7 @@ function handle(path: string): string {
     const a = new Node();
     a.v = 1;
     a.tag = "v1";
-    put(a);
+    saved.push(a);
     return `made ${saved.length}`;
   }
   if (path == "/read") {

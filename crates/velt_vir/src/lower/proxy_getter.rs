@@ -48,13 +48,13 @@ impl FnLower<'_, '_> {
         let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(v));
         // One that keeps or gives back its object (`return this`) takes it owned.
         let this = self.sub(recv.ty);
-        let owned = self.cx.fn_def(def).params[0].mode == PassMode::Owned;
+        let owned = self.cx.passed_modes(def)[0] == PassMode::Owned;
         let own = |lw: &mut Self| match owned {
             true => lw.share_value(obj.clone(), this),
             false => obj.clone(),
         };
         if let Some(value) = args.get(1) {
-            let mode = self.cx.fn_def(def).params[1].mode;
+            let mode = self.cx.passed_modes(def)[1];
             return self.proxy_setter_write(&obj, (name, value, mode), |lw, value| {
                 let pre = std::iter::once(own(lw)).chain(value.into_iter().map(|v| v.0));
                 lw.call_def(def, targs, pre.collect(), &[])
