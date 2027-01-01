@@ -8,6 +8,7 @@
 
 #import <UIKit/UIKit.h>
 #include <crt_externs.h>
+#include <stdio.h>
 
 #include "native/window.h"
 
@@ -32,6 +33,7 @@ void window_color(int32_t red, int32_t green, int32_t blue) {
     window.rootViewController = [[UIViewController new] autorelease];
     window.rootViewController.view.backgroundColor = color;
     [window makeKeyAndVisible];
+    fputs("the window is there\n", stderr);
 }
 @end
 
