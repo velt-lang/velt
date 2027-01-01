@@ -113,6 +113,15 @@ fn check(bytes: &[u8], triple: &str) {
             "{triple}: {align}"
         );
     }
+    // What is read-only once the program is loaded ends with a page, or with its segment: the loader
+    // protects whole pages.
+    let relro = of(elf::PT_GNU_RELRO).next().unwrap();
+    let end = relro.p_vaddr(e) + relro.p_memsz(e);
+    let ends = |p: &elf::ProgramHeader64<Endianness>| p.p_vaddr(e) + p.p_memsz(e) == end;
+    assert!(
+        end % u64::from(android::MAX_PAGE_SIZE) == 0 || of(elf::PT_LOAD).any(ends),
+        "{triple}: {end:#x}"
+    );
     let loader = of(elf::PT_INTERP).next().unwrap().data(e, bytes).unwrap();
     assert_eq!(loader.strip_suffix(b"\0"), Some(android::LOADER.as_bytes()));
     // bionic's own slots behind the thread pointer, on arm64.

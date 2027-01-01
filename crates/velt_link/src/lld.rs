@@ -115,10 +115,10 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
 fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     let mut args = elf_common_args(req);
     args.extend(["-pie", "--dynamic-linker", android::LOADER].map(OsString::from));
-    args.extend([
-        "-z".into(),
-        format!("max-page-size={}", android::MAX_PAGE_SIZE).into(),
-    ]);
+    for size in ["max-page-size", "common-page-size"] {
+        let value = format!("{size}={}", android::MAX_PAGE_SIZE);
+        args.extend(["-z".into(), value.into()]);
+    }
     // The loader binds every symbol at the start whatever this says: with it, the table is
     // read-only afterwards.
     args.extend(["-z", "now"].map(OsString::from));
@@ -436,6 +436,7 @@ mod tests {
         for item in [
             "-pie",
             "max-page-size=16384",
+            "common-page-size=16384",
             "nocopyreloc",
             "--eh-frame-hdr",
         ] {
