@@ -97,13 +97,23 @@ pub(super) fn run(
     ro: &ReadOnly,
     away: &mut Away,
 ) -> bool {
-    let Some(slots) = specs.slots.clone() else {
+    let Some(mut slots) = specs.slots.take() else {
         return false;
     };
     let made = slots.made(program);
-    if made.is_empty() {
-        return false;
-    }
+    let changed = !made.is_empty() && change(program, specs, ro, away, (&slots, &made));
+    specs.slots = Some(slots);
+    changed
+}
+
+/// [`run`] with what the slots hold.
+fn change(
+    program: &mut Program,
+    specs: &mut Specializations,
+    ro: &ReadOnly,
+    away: &mut Away,
+    (slots, made): (&Slots, &FxHashMap<u32, Made>),
+) -> bool {
     let mut changed = false;
     for fi in 0..program.funcs.len() {
         let func = &program.funcs[fi];
@@ -114,7 +124,7 @@ pub(super) fn run(
             continue;
         }
         let whole = func.whole();
-        let Some(reads) = Reads::of(&whole, &slots, &made) else {
+        let Some(reads) = Reads::of(&whole, slots, made) else {
             continue;
         };
         // One that was put away is taken out for the changes, and put away again.
@@ -125,8 +135,8 @@ pub(super) fn run(
             }
             Cow::Borrowed(_) => false,
         };
-        let mut did = reads.rewrite(&mut program.funcs[fi], &slots, &made);
-        did |= reads.redirect(program, fi, specs, ro, (&slots, &made));
+        let mut did = reads.rewrite(&mut program.funcs[fi], slots, made);
+        did |= reads.redirect(program, fi, specs, ro, (slots, made));
         if was_away {
             away.put(program, FuncId(fi as u32));
         }

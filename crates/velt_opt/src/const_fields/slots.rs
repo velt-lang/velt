@@ -40,6 +40,7 @@
 //! This file finds what the slots hold; `slot_reads` changes the functions that read them.
 
 use std::cell::OnceCell;
+use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{
@@ -74,9 +75,19 @@ pub(crate) struct Slots {
     pub(super) block: AggId,
     /// The slots that a function other than the state's own may change.
     written: FxHashSet<u32>,
+    /// What the initializers said when they were last read, with their sizes then: read again
+    /// only when a round has changed one (an older reading is of the same program, so it holds).
+    read: Option<Read>,
 }
 
+/// The initializers' sizes when they were read, and what they said.
+type Read = (Vec<Size>, Rc<FxHashMap<u32, Made>>);
+
+/// Blocks, statements and locals of a function: another one after a round that changed it.
+type Size = (usize, u64, usize);
+
 /// What an initializer put into a slot.
+#[derive(Clone)]
 pub(super) struct Made {
     /// The type of a function value.
     pub(super) closure: AggId,
@@ -171,11 +182,37 @@ impl Slots {
             inits,
             block,
             written,
+            read: None,
         })
     }
 
     /// What the initializers put into the slots, as far as it is known.
-    pub(super) fn made(&self, program: &Program) -> FxHashMap<u32, Made> {
+    pub(super) fn made(&mut self, program: &Program) -> Rc<FxHashMap<u32, Made>> {
+        let size = |f: &FuncId| {
+            let func = &program.funcs[f.0 as usize];
+            (
+                func.blocks.len(),
+                crate::inline::cost(func),
+                func.locals.len(),
+            )
+        };
+        let sizes: Vec<Size> = self.inits.iter().map(size).collect();
+        // One that is put away reads as empty: read it.
+        let packed = self
+            .inits
+            .iter()
+            .any(|f| program.funcs[f.0 as usize].is_packed());
+        match &self.read {
+            Some((then, made)) if *then == sizes && !packed => made.clone(),
+            _ => {
+                let made = Rc::new(self.read_inits(program));
+                self.read = Some((sizes, made.clone()));
+                made
+            }
+        }
+    }
+
+    fn read_inits(&self, program: &Program) -> FxHashMap<u32, Made> {
         // Per slot: how often it is stored into, and what the one store says.
         let mut stores: FxHashMap<u32, (u32, Option<Made>)> = FxHashMap::default();
         let mut unknown = FxHashSet::default();
