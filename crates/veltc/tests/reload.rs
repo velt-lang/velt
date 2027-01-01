@@ -515,6 +515,7 @@ reload_goldens! {
     type_changes
     view_shapes
     views_beside_literals
+    worker_copies
 }
 
 /// The names of the cases in tests/reload, sorted.

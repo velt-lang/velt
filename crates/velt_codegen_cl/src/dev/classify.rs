@@ -125,12 +125,18 @@ fn table_change(old: &Facts, new: &Facts) -> Option<String> {
     (names.first()).map(|name| format!("the table of {} changed", roles::display_type(name)))
 }
 
+/// Why an edit of what module-level variables start with restarts a program with isolates.
+pub(super) const COPIED: &str = "workers have copies of the module state that the edit changes";
+
 /// `module state gained a slot`, … when the state tuple's layout changed ([`layout_change`]
 /// leaves it out).
 fn module_state_change(old: &Facts, new: &Facts) -> Option<String> {
     let (old, new) = (old.module_state.as_ref()?, new.module_state.as_ref()?);
     if old.takes(new).is_some() {
         return None;
+    }
+    if (old.copied() || new.copied()) && old.key != new.key {
+        return Some(COPIED.to_string());
     }
     let (before, after) = (old.layout.as_ref()?, new.layout.as_ref()?);
     // (A slot less may leave its place: velt_sema `closure_names/slots.rs`. Other names in the same layout are other

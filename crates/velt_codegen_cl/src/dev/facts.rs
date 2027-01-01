@@ -114,6 +114,11 @@ struct Block {
 }
 
 impl ModuleState {
+    /// May a worker have a copy of it? The copies stay as they are, and are read by the version they were made for.
+    pub fn copied(&self) -> bool {
+        self.block.copied
+    }
+
     /// The names of its slots, in the order of initialization.
     pub fn names(&self) -> impl PartialEq + '_ {
         self.block.names.values().collect::<Vec<_>>()
@@ -488,13 +493,16 @@ fn module_state(
 }
 
 /// The std hooks that code passes the module state's descriptor to ([`module_state`]).
-pub(crate) struct StateHooks([String; 4]);
+pub(crate) struct StateHooks([String; 6]);
 
 impl StateHooks {
     pub fn new() -> StateHooks {
         StateHooks([
             velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state)),
             velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_block)),
+            // (Of a program whose workers have copies of it.)
+            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state_iso)),
+            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_block_iso)),
             velt_vir::mangle::mangle(velt_common::std_hook!(module_state)),
             velt_vir::mangle::mangle(velt_common::std_hook!(module_block)),
         ])
