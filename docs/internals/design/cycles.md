@@ -688,11 +688,12 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | tracked objects, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
 | an object that two captured variables hold, both captured by its own closures, where nothing else on the cycle can hold one (`const a = new A(() => a.n + b.n); const b = a`) | the count of one cell looks like a holder outside |
 | closures and the variables they capture alone (`let f = () => f()`), without a tracked object, or with objects that only those variables hold (`let p: P \| null = null; p = { call: () => p!.n }`) | as for arrays: no collection starts from them |
-| a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
+| a class whose dispose is also called explicitly or may keep `this`, as one does that makes a closure over it, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any`, in a program where any object may be a weak map's key (`WeakMap<object, V>`) | every type an `any` holds is weakly held there, so none of its classes is tracked |
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
 | objects of object types only, in a program that makes no tracked class and copies no closure, where what the collection would free may run code of the program: a callback of the same type captures something with a dispose | no place to run it at: a literal is none, so it waits for the task's end |
-| a promise | its frame is not traced |
+| a promise, also one in a list, whose value or callback leads back to what holds it (`ps.push(Promise.resolve(() => ps.length))`) | its frame is not traced (#8464) |
+| a list of a type that a `WeakRef` refers to anywhere in the program (`WeakRef<F[]>`) | not tracked: what refers to it weakly has its count word |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | objects a `Mutex` or an `RwLock` holds when their cycle is dropped | they are in no set, as another task may change them next |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
