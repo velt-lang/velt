@@ -244,7 +244,7 @@ impl FnCx<'_, '_> {
                     self.cx.ty.str_,
                     self.cx.ty.bool_,
                 ];
-                (is_place(&h) && shown.contains(&t)).then(|| cond.clone())
+                (reads_again(&h) && shown.contains(&t)).then(|| cond.clone())
             }
         }
     }
@@ -653,7 +653,29 @@ pub(super) fn only_reads(h: &hir::Expr) -> bool {
             callee: hir::Callee::Intrinsic(Intrinsic::ToString),
             args,
         } => args.iter().all(only_reads),
-        _ => is_place(h),
+        _ => reads_again(h),
+    }
+}
+
+/// Is `h` a variable, or a field or element of one by way of such, whose reading calls nothing? (Not
+/// `items[next()]` or `make().field`.) Read twice, or not at all, it is the same.
+fn reads_again(h: &hir::Expr) -> bool {
+    match &h.kind {
+        H::Local(..) | H::Global(_) => true,
+        H::Field { base, .. } | H::UnwrapSome(base, _) | H::UnwrapVariant { expr: base, .. } => {
+            reads_again(base)
+        }
+        H::Downcast(x) => reads_again(x),
+        H::Index { base, index, .. } => reads_again(base) && index_reads(index),
+        _ => false,
+    }
+}
+
+fn index_reads(i: &hir::Expr) -> bool {
+    match &i.kind {
+        H::Lit(_) => true,
+        H::Cast(x) => index_reads(x),
+        _ => reads_again(i),
     }
 }
 
