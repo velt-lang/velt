@@ -545,14 +545,21 @@ impl FnCx<'_, '_> {
             }
         }
         let folds = matches!(parts, Parts::Markup(_));
+        // What of the opening tag the source says (`write_raw.rs`), and whether that is all of it.
+        let (mut opens, mut fixed) = (format!("<{tag}"), true);
         for a in attrs {
             match a.fixed {
                 Some(Fixed::Text(s)) if folds && !s.contains('\'') => {
                     let text = format!(" {}=\"{}\"", a.name, escape_html(&s));
+                    opens.push_str(&text);
                     t.markup.push_str(&text);
                 }
-                Some(Fixed::Bare) if folds => t.markup.push_str(&format!(" {}", a.name)),
+                Some(Fixed::Bare) if folds => {
+                    opens.push_str(&format!(" {}", a.name));
+                    t.markup.push_str(&format!(" {}", a.name));
+                }
                 _ => {
+                    fixed = false;
                     let span = a.value.span;
                     let name = self.str_lit(&a.name, span);
                     let value = a.own.unwrap_or(a.value);
@@ -563,7 +570,12 @@ impl FnCx<'_, '_> {
         match parts {
             Parts::Markup(_) => {
                 t.markup.push('>');
-                if !t.p.is_void(tag) {
+                opens.push('>');
+                let raw = t.p.raw_children.as_ref().filter(|r| r.has(tag));
+                if let Some(raw) = raw {
+                    self.write_raw_children(t, raw, el, (tag, &opens, fixed));
+                    t.markup.push_str(&format!("</{tag}>"));
+                } else if !t.p.is_void(tag) {
                     self.write_children(t, el);
                     t.markup.push_str(&format!("</{tag}>"));
                 }

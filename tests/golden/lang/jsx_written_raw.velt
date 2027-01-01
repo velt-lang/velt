@@ -1,0 +1,104 @@
+/** @jsxImportSource ./_jsx_write/raw */
+// A runtime names the tags whose children are no markup (`RawChildren`, here `script` and `style`): in
+// a written element with such a tag, each child that is not text of the source goes to
+// `jsxWriteRaw(out, tag, open, fixed, child)` as one value, where any other tag's goes to
+// `jsxWriteText` or `jsxWriteChild`. `open` is the markup the element opens with as far as the source
+// says it, and `fixed` whether that is all of it (docs/internals/contracts/jsx.md).
+import { type Child, Out } from "./_jsx_write/core";
+import { say } from "./_jsx_write/core";
+
+const CODE = "if (a < b && c) { go('</script>') }";
+const COUNT = 3;
+
+function show(name: string, draw: (out: Out) => void): void {
+  const out = new Out();
+  draw(out);
+  console.log(`${name}:`);
+  for (const piece of out.parts) {
+    console.log(`  ${piece}`);
+  }
+}
+
+function Page(props: { code: string; children: Child }) {
+  return (
+    <p>
+      <script type="module">{props.code}</script>
+      {props.children}
+    </p>
+  );
+}
+
+function Hold(props: { children: Child }) {
+  return <b>{props.children}</b>;
+}
+
+function main() {
+  const local = "a > b";
+  const kind: string = COUNT > 2 ? "text/css" : "none";
+  show("values", () => (
+    <script>
+      {CODE}
+      {local}
+      {`${local} ${COUNT}`}
+      {COUNT}
+      {COUNT > 2}
+      {null}
+    </script>
+  ));
+  show("beside another tag", () => (
+    <p>
+      {CODE}
+      <style>{local}</style>
+      <pre>{local}</pre>
+      {COUNT}
+    </p>
+  ));
+  show("text of the source", () => (
+    <style>
+      p &lt; b &amp; c {local} it's {local}
+    </style>
+  ));
+  show("the opening tag", () => (
+    <>
+      <script type="module" on id="a &amp; b">{local}</script>
+      <script type={kind} id="s">{local}</script>
+      <style title={local} on={COUNT > 5}>{local}{COUNT}</style>
+      <script title="it's">{local}</script>
+    </>
+  ));
+  show("no children", () => (
+    <>
+      <script type="module" />
+      <style></style>
+      <script>only text</script>
+    </>
+  ));
+  show("a condition is one value", () => (
+    <script>
+      {COUNT > 2 ? local : CODE}
+      {COUNT > 5 && local}
+      {COUNT > 5 ? null : COUNT}
+    </script>
+  ));
+  show("in a component", () => <Page code={CODE}>after</Page>);
+  show("order", () => (
+    <script type={say("type")} id="o">
+      {say("first")}
+      {say(2)}
+    </script>
+  ));
+  const held = <style id="held">{local}{COUNT}</style>;
+  show("an element that is a value", () => <p>{held}</p>);
+  show("between a component's tags", () => (
+    <Hold>
+      <script>{CODE}</script>
+    </Hold>
+  ));
+  show("in a list", () => (
+    <p>
+      {[local, CODE].map((code) => (
+        <script>{code}</script>
+      ))}
+    </p>
+  ));
+}
