@@ -23,6 +23,8 @@ const FED: Option<&str> = Some("the fields it gives what isn't new");
 const BY_KEY: Option<&str> = Some("what it stores by key");
 /// The lock checks ask for the whole program first, and nothing after them goes by what is kept.
 const LOCKS: Option<&str> = Some("no answers are kept");
+const CONVERTED: Option<&str> = Some("what it converts to `any` or another type");
+const THROWN: Option<&str> = Some("what it throws or gives as a cause");
 const MADE: Option<&str> = Some("what the functions it makes capture");
 
 /// A closure whose own code is as it was begins to change what it captured, and no longer does, by what the
@@ -91,6 +93,25 @@ function far(p: P): void {{ let n = p.x; HERE; console.log(n); }}
 function main() {{ const p = new P(); const f = () => {{ far(p); }}; f(); show(new Q()); {SHARED} }}"
         ),
         &[("show(p);", LOCKS), ("n += 3;", None)],
+    );
+}
+
+/// The lock checks don't go by the first array of any values, nor by what an error has for a cause.
+#[test]
+fn a_type_held_as_any_or_as_a_cause_is_told() {
+    each(
+        &format!(
+            "class P {{ x = 1; }} class Q {{ y = 1; }}
+function show(a: any): void {{ console.log(typeof a); }}
+function far(p: P, q: Q): void {{ let n = p.x; if (n > 9) {{ throw new Error(\"a\"); }} HERE; console.log(n); }}
+function other(p: P, n: number): void {{ if (n > 9) {{ throw new Error(\"o\", {{ cause: p }}); }} }}
+function main() {{ const p = new P(); const q = new Q(); const f = () => {{ try {{ far(p, q); other(p, 1); }} catch (e) {{ show(q); }} }}; f(); {SHARED} }}"
+        ),
+        &[
+            ("const o: any[] = [p];", CONVERTED),
+            ("show(q);", None),
+            ("throw new Error(\"c\", { cause: q });", THROWN),
+        ],
     );
 }
 
