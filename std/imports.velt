@@ -413,6 +413,7 @@ export const imports: Imports = {
   "#net-calls": {
     win32: "./net/calls_win32.velt",
     js: "./net/calls_js.velt",
+    android: "./net/calls_android.velt",
     default: "./net/calls_posix.velt",
   },
   /**

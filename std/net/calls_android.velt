@@ -1,0 +1,43 @@
+// velt/net (internal): the C library's socket functions on Android (`#net-calls`): every POSIX
+// system's, but for `bcopy`, which bionic has only as a macro.
+
+import { Ptr } from "velt/ffi/ptr";
+import { StrBytes } from "velt/ffi/str_bytes";
+
+export {
+  GAI_OS_ERROR,
+  addrinfo,
+  bind,
+  close$io,
+  close$net,
+  connect$net,
+  freeaddrinfo,
+  gai_strerror,
+  getpeername,
+  getsockname,
+  getsockopt,
+  inet_ntop,
+  listen,
+  read$net,
+  recv$net,
+  recvfrom$net,
+  send$io,
+  sendto$net,
+  setsockopt,
+  shutdown$io,
+  shutdown$net,
+  sockaddr,
+  socket,
+  strerror,
+  sysconf$net,
+} from "./calls_posix";
+
+declare c("c") function memmove$text(dst: Ptr<u8> | null, src: StrBytes, n: usize): Ptr<u8> | null;
+
+/** Copies a string's bytes to an address. */
+export function bcopy$text(src: StrBytes, dst: Ptr<u8> | null, n: usize): void {
+  // SAFETY: the caller's destination holds `n` bytes, the string as many.
+  unsafe {
+    memmove$text(dst, src, n);
+  }
+}

@@ -225,8 +225,6 @@ mod tests {
             "aarch64-apple-ios",
             "aarch64-apple-ios-sim",
             "aarch64-apple-tvos",
-            "aarch64-linux-android",
-            "x86_64-linux-android",
             "x86_64-unknown-linux-ohos",
         ] {
             let err = make_isa(target, None, false, false)
@@ -234,7 +232,9 @@ mod tests {
                 .unwrap_or_default();
             assert!(err.contains("unsupported target"), "{target}: {err}");
         }
-        assert!(make_isa("aarch64-unknown-linux-musl", None, false, false).is_ok());
+        for target in ["aarch64-unknown-linux-musl", "aarch64-linux-android"] {
+            assert!(make_isa(target, None, false, false).is_ok(), "{target}");
+        }
     }
 
     /// The start-up code of an object keeps the object's thread-local storage: on Windows too,

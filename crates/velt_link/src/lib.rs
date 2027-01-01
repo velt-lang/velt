@@ -93,8 +93,9 @@ impl TargetOs {
         match System::of(target)? {
             System::Windows => Some(TargetOs::Windows),
             System::MacOs => Some(TargetOs::MacOs),
-            System::Linux => Some(TargetOs::Linux),
-            System::Ios { .. } | System::Android | System::Wasi | System::Web => None,
+            // The objects and the linker are Linux's; the kit says what differs (`kit::KitKind`).
+            System::Linux | System::Android => Some(TargetOs::Linux),
+            System::Ios { .. } | System::Wasi | System::Web => None,
         }
     }
 
@@ -126,7 +127,7 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
         .ok_or_else(|| format!("unsupported target `{}`", req.target))?;
     let choice = bundled::choose(bundled::Request::from_env(), || bundled::find(req.target))?;
     // Android is a Linux to `TargetOs`, and this machine's `cc` would take its own C library for it.
-    let other = os != TargetOs::host() || req.target.contains("android");
+    let other = os != TargetOs::host() || System::of(req.target) == Some(System::Android);
     if other && !matches!(choice, bundled::Choice::Bundled(_)) {
         return Err(format!(
             "cross-OS linking needs the bundled linker and a link kit for `{}`, and this toolchain \
@@ -534,12 +535,15 @@ mod tests {
             TargetOs::from_triple("x86_64-unknown-linux-gnu"),
             Some(TargetOs::Linux)
         );
+        assert_eq!(
+            TargetOs::from_triple("aarch64-linux-android"),
+            Some(TargetOs::Linux)
+        );
         for none in [
             "wasm32-unknown-unknown",
             "aarch64-apple-ios",
             "aarch64-apple-ios-sim",
             "aarch64-apple-tvos",
-            "aarch64-linux-android",
             "x86_64-unknown-linux-ohos",
         ] {
             assert_eq!(TargetOs::from_triple(none), None, "{none}");

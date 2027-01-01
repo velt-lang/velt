@@ -119,9 +119,8 @@ fn a_target_it_does_not_build_for_is_refused() {
         &["check", "--target", "bogus-triple"][..],
         &["check", "--std", "--target", "riscv64gc-unknown-linux-gnu"],
         &["check", "--target", "aarch64-apple-ios"],
-        &["check", "--target", "aarch64-linux-android"],
         &["build", "--target", "aarch64-apple-ios-sim"],
-        &["build", "--target", "aarch64-linux-android"],
+        &["check", "--target", "armv7-linux-androideabi"],
     ] {
         let o = velt(dir, args);
         let err = String::from_utf8_lossy(&o.stderr);
@@ -155,6 +154,32 @@ fn std_variants_a_file_program_reaches_check_on_every_target() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "{target:?}: {err}");
     }
+}
+
+/// std checks for Android, whose variants no other test on this machine reads; and a program for it
+/// needs the link kit, as this machine's linker would take its own C library.
+#[test]
+fn android_has_its_std_and_needs_its_kit() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    for target in ["aarch64-linux-android", "x86_64-linux-android"] {
+        let o = velt(dir, &["check", "--std", "--target", target]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    write(
+        dir,
+        "main.velt",
+        "function main() {\n  console.log(1);\n}\n",
+    );
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--target", "aarch64-linux-android"])
+        .current_dir(dir)
+        .env("VELT_HOME", dir.join(".home"))
+        .env("VELT_LINKER", "system")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && err.contains("link kit"), "{err}");
 }
 
 /// `velt check --std` checks every std file for the target given, those no build of that target
