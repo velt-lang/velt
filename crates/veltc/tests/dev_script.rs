@@ -427,7 +427,7 @@ fn a_long_list_of_errors_is_told() {
     }
     page.save("src/mark.ts", &text);
     let list = page.once(|l| l["error"].is_string());
-    let error = list["error"].as_str().unwrap();
+    let error = list["error"].as_str().unwrap().replace('\\', "/");
     assert!(error.len() > 70_000, "{}", error.len());
     assert!(error.contains("src/mark.ts:1501:"), "{error}");
 }
