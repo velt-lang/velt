@@ -153,3 +153,45 @@ fn an_object_type_made_after_it_was_held_has_its_table() {
         assert_eq!(has, [true, true], "{make}");
     }
 }
+
+/// An object made at one type and seen at another, whose table code then puts it into an `any`
+/// with: as one whose functions take `never`, as one it extends in an array of those, as one whose
+/// fields are `readonly`.
+#[test]
+fn an_object_seen_at_a_type_nobody_makes_has_its_table() {
+    for (src, want) in [
+        (
+            "interface Arms<T> { idle?: () => string; ready?: (v: T) => string }
+interface Match<T> { run(arms: Arms<T>): string }
+let seen: any = null;
+const NONE: Match<never> = { run(arms) { seen = [arms]; return \"none\"; } };
+const text: Match<string> = NONE;
+text.run({ idle: () => \"idle\", ready: (v) => v });
+console.log(seen[0].idle(), Object.keys(seen[0]).join());
+",
+            "idle idle,ready\n",
+        ),
+        (
+            "interface Base { a: number }
+interface Ext extends Base { b?: string }
+function first(xs: Base[]): any { return xs[0]; }
+const xs: Ext[] = [{ a: 1, b: \"x\" }];
+const v: any = first(xs);
+console.log(v.a, Object.keys(v).join());
+",
+            "1 a,b\n",
+        ),
+        (
+            "interface Item { readonly id: number; readonly tags: readonly string[] }
+function see(i: Item): any { return i; }
+const w: { id: number; tags: string[] } = { id: 1, tags: [\"a\"] };
+const v: any = see(w);
+console.log(v.id, v.tags.length);
+",
+            "1 1\n",
+        ),
+    ] {
+        let (_, out) = slots(src, &[]);
+        assert_eq!(out, want, "{src}");
+    }
+}

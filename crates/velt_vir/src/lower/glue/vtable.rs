@@ -150,7 +150,7 @@ impl Cx<'_> {
     /// of which was allocated? (One stored in place is made wherever its fields are written.)
     /// Std's objects are also made by code that is not lowered with the program, a type of C's by
     /// C, and a later `velt dev` version may make one of any type.
-    fn unmade(&mut self, ty: TyId) -> bool {
+    pub(in crate::lower) fn unmade(&mut self, ty: TyId) -> bool {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return false;
         };

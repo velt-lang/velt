@@ -99,7 +99,7 @@ impl FnLower<'_, '_> {
                 lw.goto(done);
             })
         });
-        let new = self.counted_alloc_of(payload, t);
+        let new = self.counted_alloc_copy(payload, t);
         if let Some(found) = found {
             self.record_copy(found, p.clone(), new.clone());
         }
