@@ -13,8 +13,10 @@
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 mod fixed;
+mod lasting;
 mod reassigned;
 mod unread;
+pub(super) use lasting::MayLast;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
 
@@ -40,6 +42,12 @@ pub(super) enum Access {
     /// `State` for a slot nothing changes once it is initialized (module_state/fixed.rs): without the
     /// module lock then.
     Fixed,
+    /// `() -> bool`: whether functions in module state are made to last (module_state/lasting.rs).
+    Lasting,
+    /// `(env: ptr) -> bool`: asks a function's environment to last; whether it does.
+    AskToLast,
+    /// `(env: ptr, drop: ptr)`: environment `env` lasts from now on, if `drop` is its drop entry.
+    Last,
     /// `() -> ptr`: the block, allocated and initialized on the first access, unchecked.
     Block,
     /// `(state: ptr, n: u64)`: slots up to `n` may be read from now on.
@@ -380,6 +388,9 @@ impl FnLower<'_, '_> {
 
     /// The place of module state slot `slot` of the current task.
     pub(super) fn module_slot(&mut self, slot: u32) -> Place {
+        if let Some(functions) = self.cx.may_last(slot) {
+            return self.lasting_slot(slot, &functions);
+        }
         let block = self.module_block(slot);
         self.slot_in(block, slot)
     }
@@ -465,7 +476,11 @@ impl FnLower<'_, '_> {
                     let args = vec![Operand::Copy(Place::local(state))];
                     lw.call(vir::Callee::Func(f), args, None, false);
                 }
-                false => lw.init_slot(d, i as u32, state),
+                false => {
+                    if let Some(at) = lw.init_slot(d, i as u32, state) {
+                        lw.make_last(i as u32, &at);
+                    }
+                }
             }
             if !lw.dead() {
                 // Slots up to this one may be read from now on.
@@ -732,6 +747,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 ("_Gmodule_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit)
             }
             Access::Fixed => lw.fixed_access_body(),
+            Access::Lasting => lw.lasting_access_body(),
+            Access::AskToLast => lw.ask_to_last_body(),
+            Access::Last => lw.last_body(),
             Access::Touch | Access::With | Access::WithEnd => lw.module_lock_body(a),
         };
         lw.scopes.clear();
