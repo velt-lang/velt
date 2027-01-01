@@ -14,6 +14,7 @@ mod wasm_tools;
 use reload_support::{Dev, Mark};
 
 const LINKED: &str = "the library of std's lasting modules is linked and open";
+const REPLACED_LINKED: &str = "std's prebuilt hook library is linked and open";
 const TAKEN: &str = "prebuilt hooks: std/lang/hooks/out_native: object found";
 const CHECKED: &str = "velt dev: the version handed over is checked";
 const UNLIKE: &str = "did not match its sources";
@@ -222,6 +223,47 @@ function said(n: i64): string { return [n].map((k) => `TAG1 ${k} 6`).join(); }
     ticks(&dev, "TAG2");
     dev.wait_outcome(mark);
     assert_eq!(count(&dev, "cold front end"), 0, "{}", dev.transcript());
+}
+
+/// The objects of more modules come into the cache after the start, as another build makes them: what the process has
+/// of either library stays, and the save is swapped in. No file changed, so nothing is to be made anew.
+#[test]
+fn objects_that_come_after_the_start_are_for_the_next() {
+    // One that is lasting for the thread-local values it shares with the executor, and one that isn't.
+    for entry in [
+        "entry velt_hook_string_char_code_at ",
+        "entry velt_hook_string_repeat ",
+    ] {
+        let place = Place::new(TASKS);
+        let hooks = std::fs::read_dir(place.app.join("cache/warm/hooks")).unwrap();
+        let has = |p: &PathBuf| {
+            let text = std::fs::read(p).unwrap_or_default();
+            String::from_utf8_lossy(&text)
+                .lines()
+                .any(|l| l.starts_with(entry))
+        };
+        let object = (hooks.map(|e| e.unwrap().path()).find(has)).expect("the module's object");
+        let aside = place.app.join("aside");
+        std::fs::rename(&object, &aside).unwrap();
+        let first = place.start();
+        says(&first, Mark::default(), LINKED);
+        says(&first, Mark::default(), REPLACED_LINKED);
+        drop(first);
+        let dev = place.start();
+        let last = ticks(&dev, "TAG1");
+        assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+        std::fs::rename(&aside, &object).unwrap();
+        let mark = dev.mark();
+        // (A class more: the whole program is checked again, which looks for the objects.)
+        place.save(&format!(
+            "class More {{ n = 1; }}\n{}",
+            TASKS.replace("TAG1", "TAG2")
+        ));
+        says(&dev, mark, "velt dev: hot-swapped ");
+        assert!(ticks(&dev, "TAG2") > last, "{}", dev.transcript());
+        assert_eq!(count(&dev, TAKEN), 2, "{}", dev.transcript());
+        assert_eq!(count(&dev, "restarted"), 0, "{}", dev.transcript());
+    }
 }
 
 /// The library is there only after the process began: its modules stay compiled in, also in what a restart hands
