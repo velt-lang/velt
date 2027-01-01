@@ -1,4 +1,4 @@
-// web: a small router and middleware on http-server, over the Fetch types (README.md).
+// http-router: a small router and middleware on http-server, over the Fetch types (README.md).
 
 export { App, Around, OnError, Route } from "./app";
 export { Context } from "./context";
