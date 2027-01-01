@@ -370,6 +370,16 @@ pub(crate) fn scan_expr(e: &ast::Expr) -> Scan {
     s
 }
 
+/// What `e` reads, where [`Scan::held`] are the names it reads other than to call them.
+pub(super) fn reads_of(e: &ast::Expr) -> Scan {
+    let mut s = Scan {
+        every_read: true,
+        ..Scan::default()
+    };
+    s.expr(e);
+    s
+}
+
 /// The names `stmts` hold as function values where their identity can be seen
 /// ([`Scan::held`]).
 pub(super) fn held_in(stmts: &[ast::Stmt]) -> FxHashSet<String> {

@@ -40,6 +40,8 @@ pub(crate) struct Look {
     pub assigned_param: bool,
     /// A function declared in a body (`nested_closures`).
     pub nested_fn: bool,
+    /// A constant that is a function naming itself (`nested_closures`).
+    pub self_const: bool,
     /// A function, class, enum or interface declared in a body (`taken_names`).
     pub nested_item: bool,
 }
@@ -147,6 +149,7 @@ impl<'a> Visit<'a> for Finds<'a> {
             self.look.fn_constant |= matches!(init, Some(E::Arrow { .. } | E::Function(_)))
                 || matches!(&v.ty, Some(t) if matches!(t.kind, T::GenericFunction { .. }));
             self.types.extend(crate::generic_arrows::named_by(v));
+            self.look.self_const = self.look.self_const || crate::nested_closures::names_itself(v);
         }
     }
 

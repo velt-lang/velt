@@ -21,6 +21,7 @@ pub(super) fn all() -> Look {
         init_this: true,
         assigned_param: true,
         nested_fn: true,
+        self_const: true,
         nested_item: true,
     }
 }
