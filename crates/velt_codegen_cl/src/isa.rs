@@ -17,7 +17,9 @@
 
 use cranelift_codegen::isa::{self, OwnedTargetIsa, TargetIsa};
 use cranelift_codegen::settings::{self, Configurable, TlsModel};
-use target_lexicon::{Architecture, BinaryFormat, DeploymentTarget, OperatingSystem, Triple};
+use target_lexicon::{
+    Architecture, BinaryFormat, DeploymentTarget, Environment, OperatingSystem, Triple,
+};
 
 use crate::{cpu, CodegenResult};
 
@@ -179,6 +181,10 @@ fn check_supported(triple: &Triple) -> CodegenResult<()> {
             | OperatingSystem::Linux
             | OperatingSystem::Darwin(_)
             | OperatingSystem::MacOSX(_)
+    ) && !matches!(
+        // Android is `linux` in a triple, with a C library and a loader of its own.
+        triple.environment,
+        Environment::Android | Environment::Androideabi
     );
     let format_ok = matches!(
         triple.binary_format,
