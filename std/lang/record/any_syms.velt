@@ -7,6 +7,7 @@
 import {
   RECORD_DELETE_SYM,
   RECORD_GET_SYM,
+  RECORD_PUT,
   RECORD_SET_SYM,
   RECORD_SYMBOL_ENTRIES,
 } from "velt/lang/hooks/keys";
@@ -16,9 +17,18 @@ export function anyRec_symGet<V>(r: Record<string, V>, args: any[]): any {
   return r[RECORD_GET_SYM](args[0] as symbol);
 }
 
-/** `Reflect.set(r, s, v)` or `r[s] = v` through `any` of a record with a symbol `s`. */
+/**
+ * `Reflect.set(r, s, v)` or `r[s] = v` through `any` of a record with a symbol `s`. With a text for
+ * the key, the entry it names is defined, whatever the key is (`Reflect.defineProperty(r, "__proto__",
+ * { value, ... })`, which a write doesn't add: `[RECORD_PUT]`).
+ */
 export function anyRec_symSet<V>(r: Record<string, V>, args: any[]): any {
-  r[RECORD_SET_SYM](args[0] as symbol, args[1] as V);
+  const key = args[0];
+  if (typeof key === "string") {
+    r[RECORD_PUT](key, args[1] as V);
+    return true;
+  }
+  r[RECORD_SET_SYM](key as symbol, args[1] as V);
   return true;
 }
 
