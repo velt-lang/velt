@@ -4,6 +4,7 @@
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::kept_reload::{same_signature, signature};
+use crate::kept_self_consts::{leads_back, names};
 
 /// The passes after the bodies' check, on a context whose edited bodies were checked again;
 /// any diagnostic past the first `from` refuses the reload. The program and its diagnostics.
@@ -47,6 +48,7 @@ pub(crate) fn check_again(
     }
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
+    let named: Vec<_> = defs.iter().map(|&d| (d, names(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
     crate::kept_views::note(cx, defs);
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
@@ -72,6 +74,11 @@ pub(crate) fn check_again(
                 "the edit changes what other code sees of `{}`: its type, what it returns or throws",
                 name(cx, d)
             ));
+        }
+    }
+    for (d, named) in named {
+        if let Some(why) = leads_back(cx, d, &named) {
+            return Err(why);
         }
     }
     crate::body::pure_init::as_asked(cx, &pure)?;
