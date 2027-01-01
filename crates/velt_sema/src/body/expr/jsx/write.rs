@@ -54,7 +54,8 @@ pub(crate) struct Writer {
 struct Tags {
     /// `jsxWriteAttr(out, name, value)`.
     attr: DefId,
-    /// Its `value` is a type parameter: it takes each value as it is, not as a `JSX.AttrValue`.
+    /// Its `value` is a type parameter: it takes a text, number, boolean or function as it is, not as a
+    /// `JSX.AttrValue`.
     any_value: bool,
     parts: Parts,
 }
@@ -509,10 +510,7 @@ impl FnCx<'_, '_> {
                 _ => {
                     let span = a.value.span;
                     let name = self.str_lit(&a.name, span);
-                    let value = match a.own {
-                        Some(own) if self.cx.dynamic(own.ty).is_none() => own,
-                        _ => a.value,
-                    };
+                    let value = a.own.unwrap_or(a.value);
                     self.write_call(t, attr, "jsxWriteAttr", vec![name, value], span);
                 }
             }

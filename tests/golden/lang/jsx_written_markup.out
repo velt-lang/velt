@@ -34,8 +34,25 @@ types:
   m <p
   a title other some
   a n number 3
-  a on other false
+  a on boolean false
   m ></p>
+narrow types:
+  m <p
+  a id string ltr
+  a title string <i>
+  a n number 2.5
+  m  class="c"></p>
+narrow numbers:
+  m <div><b
+  a n number 1
+  m ></b><b
+  a n number 250
+  m ></b><b
+  a n number 0.5
+  m ></b><b
+  a n number 1
+  a title string a
+  m ></b></div>
 props:
   m <p
   a title string <c> & 'd'
