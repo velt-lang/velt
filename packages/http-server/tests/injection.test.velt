@@ -189,6 +189,21 @@ describe("a body the client did not send right", () => {
   });
 });
 
+describe("a received header", () => {
+  it("can be given on, whatever its characters are", async () => {
+    const server = await serve({ port: 0 }, (req: Request): Response => {
+      const h = new Headers();
+      h.set("x-id", req.headers.get("x-id") ?? "");
+      return new Response("a", { headers: h });
+    });
+    for (const id of ["\u20ac5", "\u00e9", "\u{1f511}", "plain"]) {
+      const r = await fetch(`http://127.0.0.1:${server.port}/`, { headers: { "x-id": id } });
+      expect(`${r.status} ${r.headers.get("x-id")} ${await r.text()}`).toBe(`200 ${id} a`);
+    }
+    server.close();
+  });
+});
+
 describe("a received request's URL", () => {
   it("is what was sent, in a clone and a copy of the request too", async () => {
     const server = await serve({ port: 0 }, (req: Request): Response => {

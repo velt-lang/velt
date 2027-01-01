@@ -1,7 +1,8 @@
 // velt/net/http (internal): what `Headers` takes, as in Node: a name that is a token, and a value without
-// NUL and line ends within it, both of characters up to U+00FF. Checked 16 bytes at a time: a
-// name of letters, digits and `-` and a value of ASCII without control characters are seen in a few
-// instructions, and anything else is looked at by character.
+// NUL and line ends within it. Checked 16 bytes at a time: a name of letters, digits and `-` and a
+// value of ASCII without control characters are seen in a few instructions, and anything else is
+// looked at by character. Node takes no character above U+00FF in a value either, as it reads a
+// received one byte by byte; here it is read as UTF-8, and what was received can be passed on.
 
 import { strByteLen, strLoadPartialU8x16, strLoadU8x16 } from "velt/lang/intrinsics";
 import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
@@ -95,7 +96,6 @@ function plainValue(s: string): bool {
 @noInline
 function checkSlowly(method: string, name: string, value: string) throws TypeError {
   checkWide(name);
-  checkWide(value);
   let token = name.length > 0;
   for (let i: i64 = 0; i < (name.length as i64); i++) {
     token = token && isTchar(name.charCodeAt(i) as i64);
@@ -110,7 +110,7 @@ function checkSlowly(method: string, name: string, value: string) throws TypeErr
 }
 
 // Node's error for a character that is no byte.
-function checkWide(s: string) throws TypeError {
+export function checkWide(s: string) throws TypeError {
   for (let i: i64 = 0; i < (s.length as i64); i++) {
     const c = s.charCodeAt(i) as i64;
     if (c > 255) {

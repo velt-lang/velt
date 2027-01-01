@@ -2,6 +2,7 @@
 // it (response.velt).
 
 import { cold, noInline } from "velt/lang/intrinsics/decorators";
+import { checkWide } from "velt/net/http/fetch/header_valid";
 
 /** `status` as JavaScript takes one: an `unsigned short`, so modulo 65536 (`65736` is 200). */
 export function asStatus(status: i64): i64 {
@@ -32,4 +33,16 @@ export function refused(status: i64): RangeError | TypeError {
   return status < 200 || status > 599
     ? new RangeError('init["status"] must be in the range of 200 to 599, inclusive.')
     : new TypeError(`Response constructor: Invalid response status code ${status}`);
+}
+
+/** Node's error for a status text that `isReason` refuses. */
+@cold
+@noInline
+export function badReason(text: string): TypeError {
+  try {
+    checkWide(text);
+  } catch (e) {
+    return e as TypeError;
+  }
+  return new TypeError("Invalid statusText");
 }

@@ -211,6 +211,21 @@ describe("a request", () => {
     expect(heads.tryReceive()).toBe(null);
   });
 
+  it("has an absolute URL", () => {
+    // The text in the middle is what std makes a received request with: only that very one counts.
+    const mark = ["the URL a server received", " with its request"].join("");
+    for (const url of ["", "\0", "a", "/a", "//a", "http://", mark, "http://a:b@c/"]) {
+      let made = "made";
+      try {
+        made = new Request(url).url;
+      } catch (e) {
+        made = e.name;
+      }
+      expect(`${JSON.stringify(url)} ${made}`).toBe(`${JSON.stringify(url)} TypeError`);
+    }
+    expect(new Request("http://a.test/b/../c").url).toBe("http://a.test/c");
+  });
+
   it("has none of the methods the standard forbids", async () => {
     for (const method of ["CONNECT", "connect", "TRACE", "Track"]) {
       expect(await result(url, { method })).toBe(`'${method}' HTTP method is unsupported.`);
@@ -233,10 +248,11 @@ describe("a request", () => {
       );
     }
     expect(await result(url, { headers: { "x\r\ny": "a" } })).toContain("invalid header name");
-    // Characters whose low bytes are CR and LF.
-    expect(await result(url, { headers: { "x-a": "a\u010d\u010ab" } })).toContain("at index 1");
+    // Characters whose low bytes are CR and LF: UTF-8 has neither. (Node refuses them.)
+    expect(await result(url, { headers: { "x-a": "a\u010d\u010ab" } })).toBe("200 next");
     expect(await result(`${url}a\r\nx: y?q\r\nz`)).toBe("200 next");
     expect(await result(`${url}a%0d%0ab`)).toBe("200 next");
+    expect((await heads.receive()) ?? "").toContain("\r\nx-a: a\u010d\u010ab\r\n");
     expect(((await heads.receive()) ?? "").split("\r\n")[0]).toBe("GET /ax:%20y?qz HTTP/1.1");
     expect(((await heads.receive()) ?? "").split("\r\n")[0]).toBe("GET /a%0d%0ab HTTP/1.1");
     expect(heads.tryReceive()).toBe(null);

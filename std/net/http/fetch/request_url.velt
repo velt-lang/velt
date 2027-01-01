@@ -1,7 +1,23 @@
 // velt/net/http (internal): the URL of a request or a redirect, as the Fetch standard has it: absolute,
 // in its WHATWG serialization, and for a request without a user name or password.
 
+import { strWord0, strWord1 } from "velt/lang/intrinsics";
 import { URL } from "velt/net/url";
+
+// What a request a server received is made with in place of a URL. Named in this file only, whose code
+// is compiled as one, so that it is one text in memory.
+const RECEIVED = "the URL a server received with its request";
+
+/** That text, for `new Request` (request.velt `ofSource`). */
+export function receivedMark(): string {
+  return RECEIVED;
+}
+
+/** Is `input` that text itself? Where it is in memory tells: no text a program got or made is there. */
+export function isReceived(input: string): bool {
+  const own: string = RECEIVED;
+  return strWord0(input) == strWord0(own) && strWord1(input) == strWord1(own);
+}
 
 /** The serialization of the absolute URL `input`; Node's `TypeError` for anything else. */
 export function absoluteUrl(input: string): string throws TypeError {

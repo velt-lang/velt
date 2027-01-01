@@ -29,7 +29,13 @@ import { Fetched } from "#http-transport";
 import { ResponseParts } from "velt/net/http/fetch/parts";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { absoluteUrl } from "velt/net/http/fetch/request_url";
-import { asStatus, isReason, refused, takes } from "velt/net/http/fetch/response_init_check";
+import {
+  asStatus,
+  badReason,
+  isReason,
+  refused,
+  takes,
+} from "velt/net/http/fetch/response_init_check";
 import { Remote } from "velt/net/http/fetch/response_remote";
 import { BodyCell } from "velt/net/http/fetch/response_cell";
 import {
@@ -75,7 +81,7 @@ export class Response {
       const reason = init.statusText;
       if (reason != null) {
         if (!isReason(reason)) {
-          throw new TypeError("Invalid statusText");
+          throw badReason(reason);
         }
         this.headReason = reason;
       }
@@ -150,7 +156,7 @@ export class Response {
     const reason = init.statusText;
     if (reason != null) {
       if (!isReason(reason)) {
-        throw new TypeError("Invalid statusText");
+        throw badReason(reason);
       }
       this.headReason = reason;
     }
