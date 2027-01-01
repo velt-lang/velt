@@ -158,7 +158,7 @@ impl Cx<'_> {
                 | TyKind::Op(..) => return true,
                 TyKind::Array(e) => work.push(e),
                 TyKind::Adt(_, args) => {
-                    if self.is_class(t) && self.cycle_class(t) || self.is_generator_obj(t) {
+                    if self.cycle_class(t) || self.is_generator_obj(t) {
                         return true;
                     }
                     // What a class of std's keeps elsewhere for its type arguments (a weak map).

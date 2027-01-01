@@ -23,6 +23,7 @@ impl PartialEq for ClosedCycles {
                 .map(|c| {
                     let CycleCapable {
                         walked,
+                        objects,
                         runs_code,
                         any_walked,
                         in_cells,
@@ -34,7 +35,14 @@ impl PartialEq for ClosedCycles {
                         ifaces: _,
                         dynamics: _,
                     } = c;
-                    (walked.clone(), in_cells.clone(), *runs_code, *any_walked)
+                    let objects = objects.clone();
+                    (
+                        walked.clone(),
+                        objects,
+                        in_cells.clone(),
+                        *runs_code,
+                        *any_walked,
+                    )
                 })
                 // Not computed: what every reader takes for a set with nothing in it.
                 .unwrap_or_default()
@@ -49,17 +57,19 @@ impl Cx<'_> {
     /// Of the cycle-capable blocks `out`, the classes the collector tracks, with those the version
     /// before had, and whether dropping one may run code of the program.
     pub(super) fn close_walked(&mut self, g: &Graph, out: &mut CycleCapable) {
-        (out.walked, out.any_walked) = self.walked_roots(g, &out.roots);
+        (out.walked, out.any_walked, out.objects) = self.walked_roots(g, &out.roots, &out.tys);
         if let Some(c) = &self.boxing.cycles.0 {
             out.seeded = c.seeded.clone();
         }
         out.walked.extend(out.seeded.0.iter().copied());
         out.any_walked |= out.seeded.1;
+        out.objects.extend(out.seeded.2.iter().copied());
         out.runs_code = g.nodes.iter().any(|n| match n {
             Node::Ty(t) => match self.kind(*t) {
                 TyKind::Adt(d, _) if self.is_class(*t) => {
                     out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
                 }
+                TyKind::Adt(..) => out.objects.contains(t) && self.drops_dispose(*t),
                 _ => false,
             },
             _ => false,
@@ -69,16 +79,20 @@ impl Cx<'_> {
     /// The class hierarchies of `roots` (the cycle-capable ones, their types in `g`) with a class
     /// on a cycle of the references its objects' trace glue reports, at least one of which may be
     /// written once its holder is known ([`Link::later`]): the others lead to older objects. And
-    /// whether one of those cycles goes through a dynamic value.
+    /// whether one of those cycles goes through a dynamic value. And the object types of `tys`, the
+    /// cycle-capable blocks of no class, on such a cycle.
     pub(super) fn walked_roots(
         &mut self,
         g: &Graph,
         roots: &FxHashSet<DefId>,
-    ) -> (FxHashSet<DefId>, bool) {
+        tys: &FxHashSet<TyId>,
+    ) -> (FxHashSet<DefId>, bool, FxHashSet<TyId>) {
         let mut starts: Vec<TyId> = vec![];
         for n in &g.nodes {
             if let Node::Ty(t) = *n {
-                if self.counted(t) && self.root_in(t, roots).is_some() {
+                if self.counted(t)
+                    && (self.root_in(t, roots).is_some() || tys.contains(&t) && self.object_type(t))
+                {
                     starts.push(t);
                 }
             }
@@ -113,16 +127,27 @@ impl Cx<'_> {
             .collect();
         let mut walked = FxHashSet::default();
         let mut any = false;
+        let mut objects = FxHashSet::default();
         for (_, comp) in (comps.into_iter().enumerate()).filter(|(c, _)| closed.contains(c)) {
             for i in comp {
                 match nodes[i] {
+                    RefNode::Ty(t) if self.counted(t) && self.object_type(t) => {
+                        objects.insert(t);
+                    }
                     RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
                     RefNode::Ty(_) | RefNode::Below(..) => {}
                     RefNode::Held => any = true,
                 }
             }
         }
-        (walked, any)
+        (walked, any, objects)
+    }
+
+    /// Is `t` an object type of the program's, whose objects the collector may track? Not std's own: nearly
+    /// every program has some, and none makes a cycle by itself.
+    fn object_type(&self, t: TyId) -> bool {
+        matches!(self.kind(t), TyKind::Adt(d, _)
+            if matches!(self.hir.def(d), Def::Adt(a) if a.kind != AdtKind::Class && !velt_common::std_modules::is_std(&a.name)))
     }
 
     /// Does a collection trace the objects of the counted type `t`: no class of a hierarchy it leaves

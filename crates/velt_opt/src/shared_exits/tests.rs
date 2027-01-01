@@ -17,12 +17,14 @@ struct Shape {
     calls: usize,
     /// A store before the test.
     store: bool,
-    /// A call in the arm that counts down.
-    down_calls: bool,
+    /// The calls in the arm that counts down.
+    down_calls: usize,
     /// The arm that frees goes back to the test.
     loops: bool,
     /// The count less one is stored in another word than the one read.
     elsewhere: bool,
+    /// A tracked object's: the count is the low bits of the word, which is stored first.
+    tracked: bool,
 }
 
 impl Default for Shape {
@@ -33,14 +35,16 @@ impl Default for Shape {
             less: 1,
             calls: MIN_CALLS,
             store: false,
-            down_calls: false,
+            down_calls: 0,
             loops: false,
             elsewhere: false,
+            tracked: false,
         }
     }
 }
 
-/// `p = *slot; at = p - 8; n = *at; if n == 1 { free(p); … } else { *at = n - 1 }`.
+/// `p = *slot; at = p - 8; n = *at; if n == 1 { free(p); … } else { *at = n - 1 }`; `tracked`:
+/// `m = n - 1; if (m & BITS) == 0 { free(p); … } else { *at = m; … }`.
 fn program(s: &Shape) -> (Program, usize) {
     let mut pb = ProgramBuilder::new();
     let free = pb.ext("velt_heap_free", &[Ty::Ptr], Ty::Unit, false);
@@ -62,7 +66,23 @@ fn program(s: &Shape) -> (Program, usize) {
         bin(BinOp::PtrAdd, copy_local(p), int(-8, Ty::I64)),
     );
     fb.assign(entry, n, Rvalue::Use(copy_place(count())));
-    fb.assign(entry, one, bin(s.op, copy_local(n), int(s.one, Ty::U64)));
+    if s.tracked {
+        let k = fb.local(Ty::U64);
+        fb.assign(
+            entry,
+            m,
+            bin(BinOp::Sub, copy_local(n), int(s.less, Ty::U64)),
+        );
+        let bits = int((1 << 34) - 1, Ty::U64);
+        fb.assign(entry, k, bin(BinOp::BitAnd, copy_local(m), bits));
+        fb.assign(
+            entry,
+            one,
+            bin(s.op, copy_local(k), int(s.one - 1, Ty::U64)),
+        );
+    } else {
+        fb.assign(entry, one, bin(s.op, copy_local(n), int(s.one, Ty::U64)));
+    }
     match s.op {
         BinOp::Eq => fb.branch(entry, one, last, down),
         _ => fb.branch(entry, one, down, last),
@@ -73,16 +93,25 @@ fn program(s: &Shape) -> (Program, usize) {
     }
     fb.goto(b, if s.loops { entry } else { done });
     let mut b = down;
-    if s.down_calls {
-        b = fb.call(b, Callee::Extern(free), vec![copy_local(p)], None);
-    }
-    fb.assign(b, m, bin(BinOp::Sub, copy_local(n), int(s.less, Ty::U64)));
     let to = if s.elsewhere {
         deref(p, Ty::U64)
     } else {
         count()
     };
+    let calls = |fb: &mut FuncBuilder, mut b| {
+        for _ in 0..s.down_calls {
+            b = fb.call(b, Callee::Extern(free), vec![copy_local(p)], None);
+        }
+        b
+    };
+    if !s.tracked {
+        b = calls(&mut fb, b);
+        fb.assign(b, m, bin(BinOp::Sub, copy_local(n), int(s.less, Ty::U64)));
+    }
     fb.push(b, Stmt::Assign(to, Rvalue::Use(copy_local(m))));
+    if s.tracked {
+        b = calls(&mut fb, b);
+    }
     fb.goto(b, done);
     fb.ret(done, unit());
     let drop = pb.add(fb.finish());
@@ -107,7 +136,8 @@ fn splits(s: &Shape) -> bool {
         matches!(&b.term, Terminator::Call { callee: Callee::Func(d), args, .. }
             if d.0 as usize == last && *args == [copy_local(Local(0))])
     });
-    assert_eq!((to_last.count(), count_calls(f)), (1, 1), "one call, of it");
+    let calls = (to_last.count(), count_calls(f));
+    assert_eq!(calls, (1, 1 + s.down_calls), "one call of it");
     let stores = |g: &Function| {
         (g.blocks.iter().flat_map(|b| &b.stmts))
             .filter(|s| matches!(s, Stmt::Assign(p, _) if matches!(p.proj[..], [Proj::Deref(_)])))
@@ -128,6 +158,45 @@ fn a_glue_that_counts_down_frees_in_a_function_of_its_own() {
         op: BinOp::Ne,
         ..Shape::default()
     }));
+}
+
+#[test]
+fn a_tracked_object_s_glue_frees_in_a_function_of_its_own() {
+    let tracked = || Shape {
+        tracked: true,
+        ..Shape::default()
+    };
+    assert!(splits(&tracked()));
+    assert!(splits(&Shape {
+        op: BinOp::Ne,
+        down_calls: 1,
+        ..tracked()
+    }));
+    let shapes = [
+        Shape {
+            one: 2,
+            ..tracked()
+        },
+        Shape {
+            less: 2,
+            ..tracked()
+        },
+        Shape {
+            down_calls: 2,
+            ..tracked()
+        },
+        Shape {
+            elsewhere: true,
+            ..tracked()
+        },
+        Shape {
+            loops: true,
+            ..tracked()
+        },
+    ];
+    for (i, s) in shapes.iter().enumerate() {
+        assert!(!splits(s), "shape {i}");
+    }
 }
 
 #[test]
@@ -156,7 +225,7 @@ fn what_does_not_only_count_down_stays_whole() {
         },
         // A candidate for the cycle collector is noted there.
         Shape {
-            down_calls: true,
+            down_calls: 1,
             ..Shape::default()
         },
         // The word read keeps its count.

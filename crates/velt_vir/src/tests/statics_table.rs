@@ -116,6 +116,36 @@ fn main_calls<'a>(v: &'a vir::Program, name: &str) -> Vec<&'a [Operand]> {
         .collect()
 }
 
+/// The end of a program collects where the program can tell: a ring holds something with a dispose, be it
+/// of a class or of object types alone. (A leak-checked build, which a debug `velt` makes, always does.)
+#[test]
+fn the_end_collects_a_ring_that_holds_something_with_a_dispose() {
+    fn object(held: &str) -> String {
+        format!(
+            "class Res {{ n = 1; {held} }}\n\
+             type Props = {{ res: Res; on?: () => number }};\n\
+             function main() {{\n  const p: Props = {{ res: new Res() }};\n  p.on = () => p.res.n;\n  \
+             console.log(p.on());\n}}\n"
+        )
+    }
+    fn class(held: &str) -> String {
+        format!(
+            "class Res {{ n = 1; {held} }}\n\
+             class View {{ res = new Res(); on: () => number = () => 0; }}\n\
+             function main() {{\n  const v = new View();\n  v.on = () => v.res.n;\n  \
+             console.log(v.on());\n}}\n"
+        )
+    }
+    let dispose = "[Symbol.dispose](): void { console.log(this.n); }";
+    for source in [object as fn(&str) -> String, class] {
+        for (held, collects) in [(dispose, 1), ("", 0)] {
+            let v = lower_source(&source(held), false, false);
+            let calls = main_calls(&v, "cyclesExit").len();
+            assert_eq!(calls, collects, "{}", source(held));
+        }
+    }
+}
+
 /// Whether static `id` is a statics table whose release slot holds `_Gstatics_drop`.
 fn holds_release(v: &vir::Program, id: vir::StaticId) -> bool {
     let s = &v.statics[id.0 as usize];

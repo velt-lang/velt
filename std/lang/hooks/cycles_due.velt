@@ -16,6 +16,11 @@ import { hookCall, inline, noInline } from "velt/lang/intrinsics";
  */
 export const STATE = new ThreadLocal<u64>(0);
 export const DUE: u64 = 1;
+/**
+ * 1 after a collection at a literal left garbage whose end may run code of the program: `DUE` stays, for the
+ * next of the other places, and a literal starts no more until a set reached its threshold anew.
+ */
+export const KEPT = new ThreadLocal<u64>(0);
 /** An object joined the set of the callback itself (cycles_callback.velt). */
 export const JOINED: u64 = 2;
 /** The callback may reach tracked objects that are not behind its lock. */
@@ -36,6 +41,17 @@ const AT: u64 = 2;
 export function cycleSafepoint(): void {
   if (STATE.get() === DUE) {
     hookCall("cycle_collect_due");
+  }
+}
+
+/**
+ * `cycleSafepoint` before an object literal, where a collection may run no code of the program: garbage
+ * whose end may run a dispose waits for the next of the other places.
+ */
+@inline("always")
+export function cycleSafepointKeeping(): void {
+  if (STATE.get() === DUE && KEPT.get() === 0) {
+    hookCall("cycle_collect_keeping");
   }
 }
 

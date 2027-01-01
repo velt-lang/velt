@@ -1,0 +1,50 @@
+// check: no leaks
+// A callback of the type that the others have holds something with a dispose, so a collection at a literal
+// leaves them all. The next `new` of a class on a cycle collects what was left, and runs the disposes, though
+// far fewer objects joined since than a collection waits for.
+import { cycles } from "velt/mem";
+
+type Props = { n: number; on?: () => number };
+type Held = { file: File2; on?: () => number };
+
+let gone = 0;
+
+class File2 {
+  constructor(public n: number) {}
+  [Symbol.dispose](): void {
+    gone += this.n;
+  }
+}
+
+class Node2 {
+  me: Node2 | null = null;
+}
+
+function props(i: number): number {
+  const p: Props = { n: i };
+  p.on = () => p.n;
+  return p.on();
+}
+
+function held(): number {
+  const h: Held = { file: new File2(1) };
+  h.on = () => h.file.n;
+  return h.on();
+}
+
+function main() {
+  let sum = 0;
+  for (let i = 0; i < 40000; i++) {
+    sum += props(i) + held();
+    if (i % 1000 === 0) {
+      const t = new Node2();
+      t.me = t;
+    }
+  }
+  const s = cycles.stats();
+  console.log(sum, s.freed > 50000, gone > 25000);
+  cycles.collect();
+  console.log(gone);
+}
+
+main();
