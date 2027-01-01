@@ -19,7 +19,7 @@ function save(s: Storage, k: string): void { s.setItem(k, "v"); }
 save(sessionStorage, "k");
 console.log(sessionStorage.getItem("k"), sessionStorage instanceof Storage, navigator instanceof Navigator);
 // The platform as Node names it on each OS Velt runs on.
-console.log(["MacIntel", "Win32", "Linux x86_64", "Linux arm64"].includes(navigator.platform), typeof navigator.userAgent);
+console.log(["MacIntel", "Win32", "Linux x86_64", "Linux arm64", "Android x86_64", "Android arm64"].includes(navigator.platform), typeof navigator.userAgent);
 // Keys in Node's order (by their UTF-16LE bytes), and `key(i)` converting `i` as Web IDL does.
 sessionStorage.clear();
 for (const k of ["b", "B", "é", "a", "10", "9", "Z", "😀", "ｚ"]) sessionStorage.setItem(k, "1");

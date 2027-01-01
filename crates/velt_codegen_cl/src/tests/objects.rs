@@ -318,17 +318,6 @@ fn errors_are_reported_not_panics() {
         },
     );
     assert!(bad_target.unwrap_err().contains("unsupported target"));
-    for target in ["aarch64-linux-android", "x86_64-linux-android"] {
-        let android = emit_object(
-            &tp.program,
-            &CodegenOptions {
-                target: target.into(),
-                optimize: false,
-                cpu: None,
-            },
-        );
-        assert!(android.unwrap_err().contains("unsupported target"));
-    }
     let garbage = emit_object(
         &tp.program,
         &CodegenOptions {

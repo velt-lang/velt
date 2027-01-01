@@ -2,3 +2,6 @@
 
 /** Node's `process.platform` name of Linux. */
 export const PLATFORM: string = "linux";
+
+/** `os.tmpdir()` with no variable set (std/os/tmpdir.velt's POSIX one). */
+export const TMP_DEFAULT: string = "/tmp";

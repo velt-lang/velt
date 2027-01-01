@@ -39,6 +39,7 @@ pub(crate) fn compile_cached(
     args.push(format!("--target={}", target.triple));
     args.extend(target.cpu_arg());
     args.extend(target.deployment_target_arg().map(String::from));
+    args.extend(target.thread_data_arg().map(String::from));
     if target.pic() {
         args.push("-fPIC".into());
     }

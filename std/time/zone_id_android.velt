@@ -1,0 +1,56 @@
+// velt/time (internal): the zone id of local time on Android (`#zone-id`), for `Date`'s zone name
+// (zone_name.velt): `TZ`, else the system property `persist.sys.timezone`, which the device's
+// settings write and bionic's `localtime_r` reads. There is no /etc/localtime.
+
+import { addressLoad, arrayDataAddress } from "velt/lang/intrinsics";
+
+declare c("c") function __system_property_get(name: readonly u8[], value: u8[]): i32;
+
+/** `persist.sys.timezone` and its NUL. */
+const PROPERTY: u8[] = [
+  112,
+  101,
+  114,
+  115,
+  105,
+  115,
+  116,
+  46,
+  115,
+  121,
+  115,
+  46,
+  116,
+  105,
+  109,
+  101,
+  122,
+  111,
+  110,
+  101,
+  0,
+];
+/** `PROP_VALUE_MAX`: the most a property's value takes, with its NUL. */
+const ROOM = 92;
+
+/** Whether local time follows `tz`: always. */
+export function tzHonoured(tz: string): bool {
+  return true;
+}
+
+/** Whether local time reads `TZ` only once per process: no, each call does. */
+export function tzReadOnce(): bool {
+  return false;
+}
+
+/** The system zone's id, `UTC` on a device that has none set (bionic's answer too). */
+export function systemZoneId(): string | null {
+  const value: u8[] = new Array<u8>(ROOM).fill(0);
+  // SAFETY: a NUL-terminated name, and room for the longest value; C keeps neither.
+  const n = unsafe { __system_property_get(PROPERTY, value) };
+  let id = "";
+  for (let i: i32 = 0; i < n; i++) {
+    id += String.fromCharCode(value[i as i64] as f64);
+  }
+  return id.length == 0 ? "UTC" : id;
+}

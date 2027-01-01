@@ -8,6 +8,7 @@
 // `struct epoll_event` is packed on x86-64 (12 bytes, data at 4) and natural elsewhere (16, data
 // at 8): the block records which at `open`.
 
+import { errnoAddress, mayOpenPidfd, SC_NPROCESSORS_ONLN as ONLINE_CORES } from "#c-library";
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { Ptr } from "velt/ffi/ptr";
 import { ARCH } from "#os-arch";
@@ -35,8 +36,10 @@ export const MONOTONIC: i32 = 1;
 export const SEND_FLAGS: i32 = 0x4000;
 /** `socket`'s extra type flags: `SOCK_NONBLOCK | SOCK_CLOEXEC`. */
 export const SOCKET_FLAGS: i32 = 0x80800;
+
 /** `sysconf`'s name of the online cores (`_SC_NPROCESSORS_ONLN`; 0: none). */
-export const SC_NPROCESSORS_ONLN: i32 = 84;
+export const SC_NPROCESSORS_ONLN: i32 = ONLINE_CORES;
+
 /** `pthread_attr_setdetachstate`'s detached state (`PTHREAD_CREATE_DETACHED`; 0: no pthreads). */
 export const PTHREAD_CREATE_DETACHED: i32 = 1;
 
@@ -89,9 +92,6 @@ declare c("c") function epoll_wait(
 declare c("c") function eventfd(initval: u32, flags: i32): i32;
 declare c("c") function read$io(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
 declare c("c") function write$io(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
-// The signature the compiler calls it with for `{ errno: true }` (velt_vir c_abi.rs): one C
-// symbol has one signature in a program.
-declare c("c") function __errno_location(): Ptr<i32>;
 // `fcntl` is variadic: its `int` argument goes as C's `...` (`CVarArgs`), where each architecture
 // reads it.
 declare c("c") function fcntl$io(fd: i32, cmd: i32, ...args: CVarArgs): i32;
@@ -104,8 +104,7 @@ declare c("c") function accept4(
 
 /** The calling thread's `errno`. */
 export function errno(): i32 {
-  // SAFETY: `__errno_location` returns the thread's errno slot.
-  return m.ld32(Ptr.addressOf(unsafe { __errno_location() })) as i32;
+  return m.ld32(Ptr.addressOf(errnoAddress())) as i32;
 }
 
 /** A new reactor: its block, or 0 when the OS refused an epoll or eventfd. */
@@ -177,9 +176,12 @@ const PIDFD_OPEN: i64 = 434;
 
 /**
  * A pidfd of child `pid` (readable once it has exited), close-on-exec as every pidfd is; -1
- * with `errno` set when the kernel has none (before 5.3).
+ * with `errno` set when the kernel has none (before 5.3), or where a process may not ask.
  */
 export function exitFd(pid: i32): i32 {
+  if (!mayOpenPidfd()) {
+    return -1;
+  }
   // SAFETY: pidfd_open takes a process id and flags 0; the result is checked.
   return unsafe { syscall(PIDFD_OPEN, pid as i64, 0 as i64) } as i32;
 }

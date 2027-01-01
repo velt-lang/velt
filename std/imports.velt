@@ -31,6 +31,12 @@ export const imports: Imports = {
     js: "./lang/random/os_js.velt",
   },
   /**
+   * What differs between the C libraries of Linux's kernel: the function that gives `errno`'s
+   * address, `sysconf`'s names, `copy_file_range`, and what a process may ask the kernel. Only files for that kernel
+   * import it (some are their own name's default): glibc and musl agree, Android's bionic has its own.
+   */
+  "#c-library": { android: "./ffi/c_library/android.velt", default: "./ffi/c_library/linux.velt" },
+  /**
    * Where the calling thread's C `errno` is (velt/ffi's `errno` and `setErrno`): each C library
    * gives its address through a function of its own; a target without one has none.
    */
@@ -260,6 +266,7 @@ export const imports: Imports = {
    */
   "#sched-signal": {
     darwin: "./lang/hooks/signal_darwin.velt",
+    android: "./lang/hooks/signal_android.velt",
     linux: "./lang/hooks/signal_linux.velt",
     default: "./lang/hooks/signal_none.velt",
   },
@@ -352,21 +359,13 @@ export const imports: Imports = {
    */
   "#spawn-open": {
     darwin: "./process/child/spawn_open_darwin.velt",
+    android: "./process/child/spawn_open_android.velt",
     default: "./process/child/spawn_open_linux.velt",
-  },
-  /**
-   * Whether a child that is a script without a `#!` line (ENOEXEC) runs through `/bin/sh`, as Node
-   * runs it on Linux with glibc (its `execvp`; musl's has no such rule, and Velt has no musl
-   * condition), not on macOS (libuv's `posix_spawn`): spawn_posix.velt, which starts the children
-   * of `spawn`, `exec` and `execSync`.
-   */
-  "#script-shell": {
-    linux: "./process/child/script_shell_linux.velt",
-    default: "./process/child/script_shell_none.velt",
   },
   /** The OS's socket constants and layouts for the reactor's sockets (std/net/sys_*.velt). */
   "#net-sys": {
     darwin: "./net/sys_darwin.velt",
+    android: "./net/sys_android.velt",
     linux: "./net/sys_linux.velt",
     win32: "./net/sys_win32.velt",
     default: "./net/sys_none.velt",
@@ -615,6 +614,7 @@ export const imports: Imports = {
    */
   "#os-platform": {
     darwin: "./os/platform_darwin.velt",
+    android: "./os/platform_android.velt",
     linux: "./os/platform_linux.velt",
     win32: "./os/platform_win32.velt",
     default: "./os/platform_wasm.velt",
@@ -760,15 +760,8 @@ export const imports: Imports = {
    */
   "#zone-id": {
     win32: "./time/zone_id_win32.velt",
+    android: "./time/zone_id_android.velt",
     native: "./time/zone_id_posix.velt",
     default: "./time/zone_id_none.velt",
-  },
-  /**
-   * `O_CLOEXEC` for zone_id_posix.velt's `open`, which differs between macOS and Linux (without
-   * velt/os, which a program printing a date need not load).
-   */
-  "#zone-cloexec": {
-    darwin: "./time/zone_cloexec_darwin.velt",
-    default: "./time/zone_cloexec_linux.velt",
   },
 };

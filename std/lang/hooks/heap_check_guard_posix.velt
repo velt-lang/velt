@@ -55,7 +55,7 @@ export function reserve(s: usize, size: usize): usize {
   st(s + GUARD_START, start);
   const ours = s + ACTIONS + 2 * sg.ACTION_SIZE;
   // SAFETY: `onFault` has the C signature of a handler that takes the signal's information.
-  st(ours, unsafe { exportedAddress(onFault) });
+  st(ours + sg.HANDLER_AT, unsafe { exportedAddress(onFault) });
   // SAFETY: a `struct sigaction` of the state block's, zeroed: an empty mask.
   unsafe {
     addressStore<i32>(ours + sg.FLAGS_AT, sg.SA_SIGINFO | sg.SA_ONSTACK);

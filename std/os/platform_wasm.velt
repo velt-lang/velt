@@ -2,3 +2,6 @@
 
 /** The platform of a WebAssembly build: "wasi". */
 export const PLATFORM: string = "wasi";
+
+/** `os.tmpdir()` with no variable set (std/os/tmpdir.velt's POSIX one). */
+export const TMP_DEFAULT: string = "/tmp";

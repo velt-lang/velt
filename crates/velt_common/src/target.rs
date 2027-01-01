@@ -109,7 +109,7 @@ fn system_word(part: &str) -> Option<&'static str> {
 /// unsupported processor are refused where the triple is read.
 pub fn refusal(triple: &str) -> Option<String> {
     let system = System::of(triple)?;
-    matches!(system, System::Ios { .. } | System::Android).then(|| {
+    matches!(system, System::Ios { .. }).then(|| {
         format!(
             "unsupported target `{triple}`: velt does not build for {}",
             system.name()
@@ -172,7 +172,6 @@ mod tests {
                 "aarch64-apple-ios-sim",
                 "does not build for the iOS simulator",
             ),
-            ("aarch64-linux-android", "does not build for Android"),
         ] {
             let why = refusal(triple).unwrap_or_default();
             assert!(why.contains(name) && why.contains(triple), "{why}");

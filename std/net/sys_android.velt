@@ -1,0 +1,32 @@
+// velt/net (internal): the OS's socket constants and layouts on Android (`#net-sys`): Linux's, but
+// for `struct addrinfo`, whose canonical name comes before the address (bionic's <netdb.h>).
+
+export {
+  ACKED_AT,
+  ACKED_LEFT,
+  ACKED_LEVEL,
+  ACKED_NAME,
+  AF_INET6,
+  CMSG_DATA,
+  CMSG_LEVEL,
+  CMSG_TYPE,
+  MSG_CMSG_CLOEXEC,
+  REUSEPORT_SPREADS,
+  SC_OPEN_MAX,
+  SOCK_CLOEXEC,
+  SOL_SOCKET,
+  SO_BROADCAST,
+  SO_ERROR,
+  SO_REUSEADDR,
+  SO_REUSEPORT,
+  SUN_PATH_AT,
+  SUN_PATH_MAX,
+  beforeConnect,
+  codeOf,
+  familyOf,
+  noDescriptors,
+  unixAddress,
+} from "./sys_linux";
+
+/** Where `struct addrinfo` has its address. */
+export const AI_ADDR: usize = 32;

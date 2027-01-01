@@ -149,8 +149,8 @@ function reportBusErrors(): void {
   const act = m.zeroed(sg.ACTION_SIZE);
   // SAFETY: a `struct sigaction` at `act` for the action there is now; nothing is installed.
   const asked = unsafe { sigaction$mapped(sg.SIGBUS, null, m.ptrTo<void>(act)) };
-  // The handler is the first word: 0 is `SIG_DFL`.
-  if (asked !== 0 || m.ld(act) !== 0) {
+  // A handler of 0 is `SIG_DFL`.
+  if (asked !== 0 || m.ld(act + sg.HANDLER_AT) !== 0) {
     m.release(act, sg.ACTION_SIZE);
     if (asked !== 0) {
       INSTALLED.store(0, "release");
@@ -172,7 +172,7 @@ function reportBusErrors(): void {
   }
   // SAFETY: `onBusError` has the C signature of a handler that takes the signal's information,
   // `void f(int, siginfo_t *, void *)`.
-  m.st(act, unsafe { exportedAddress(onBusError) });
+  m.st(act + sg.HANDLER_AT, unsafe { exportedAddress(onBusError) });
   m.st32(act + sg.FLAGS_AT, sg.SA_SIGINFO as u32);
   // An empty mask: the zeroed `sigset_t`. SAFETY: a `struct sigaction` at `act`.
   const rc = unsafe { sigaction$mapped(sg.SIGBUS, m.ptrTo<void>(act), null) };

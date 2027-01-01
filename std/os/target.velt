@@ -4,7 +4,7 @@ import { ARCH } from "#os-arch";
 import { PLATFORM } from "#os-platform";
 
 /**
- * "darwin", "linux" or "win32" (Node's `process.platform` names); "wasi" in a WebAssembly
+ * "darwin", "linux", "android" or "win32" (Node's `process.platform` names); "wasi" in a WebAssembly
  * build, which Node has no name for.
  */
 export function platform(): string {

@@ -42,7 +42,7 @@ function failure(program: string, opts: ExecOptions): string {
   }
 }
 
-const LINUX = platform() == "linux";
+const LINUX = (platform() == "linux" || platform() == "android");
 
 /** Writes an executable script at `path`. */
 function writeScript(path: string, text: string) {

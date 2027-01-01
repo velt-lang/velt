@@ -74,8 +74,16 @@ export declare c("c") function shutdown$io(fd: i32, how: i32): i32;
 export declare c("c") function sysconf$net(name: i32): i64;
 /** A pipe's read (a child process's: std/process/child/child_sched.velt). */
 export declare c("c") function read$net(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function memmove$text(dst: Ptr<u8> | null, src: StrBytes, n: usize): Ptr<u8> | null;
+
 /** Copies a string's bytes to an address. */
-export declare c("c") function bcopy$text(src: StrBytes, dst: Ptr<u8> | null, n: usize): void;
+export function bcopy$text(src: StrBytes, dst: Ptr<u8> | null, n: usize): void {
+  // SAFETY: the caller's destination holds `n` bytes, the string as many.
+  unsafe {
+    memmove$text(dst, src, n);
+  }
+}
+
 export declare c("c") function freeaddrinfo(ai: Ptr<addrinfo> | null): void;
 
 /**

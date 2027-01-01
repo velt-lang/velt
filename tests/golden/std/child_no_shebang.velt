@@ -10,7 +10,7 @@ import { exec, execSync, spawn, SpawnError } from "velt/process/child";
 import * as fs from "velt/fs";
 import { platform, tmpdir } from "velt/os";
 
-const LINUX = platform() == "linux";
+const LINUX = (platform() == "linux" || platform() == "android");
 
 /** `text` with the test directory written as <dir>. */
 function hide(text: string, dir: string): string {

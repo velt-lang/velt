@@ -19,7 +19,7 @@ use super::{check_library, decl_of, zig_target, LibraryHeaders};
 /// (std/os/machine_win32.velt: `<windows.h>`, and `<winternl.h>` for `NtQuerySystemInformation`);
 /// `<unwind.h>` has the Itanium unwinder's
 /// `_Unwind_RaiseException` (std/lang/hooks/unwind_itanium.velt); the socket headers
-/// (`<sys/socket.h>`, `<netdb.h>`, `<arpa/inet.h>`, and `<strings.h>` for `bcopy`) have velt/net's
+/// (`<sys/socket.h>`, `<netdb.h>`, `<arpa/inet.h>`) have velt/net's
 /// calls (std/net/calls_posix.velt); `<dirent.h>` has velt/fs's directories (std/fs/fd/dirs.velt),
 /// and `<stdio.h>` its `rename` (std/fs/paths/posix.velt).
 /// On Windows `<winternl.h>` has ntdll's `NtCreateFile` and `RtlNtStatusToDosError`
@@ -113,14 +113,16 @@ fn std_defines(target: &str) -> Vec<(String, String)> {
 /// (heap_mimalloc.velt, heap_check_bytes.velt, heap_check_state.velt: `mi_*` has no C library
 /// header) and out_atexit.velt (`__cxa_atexit`, the C++ ABI's, in no C header). A file no target
 /// reaches is not listed, as it would check nothing (`std_c_files_never_met` fails the check).
+/// Android's variants (`*_android.velt`) are not listed either: zig, whose headers these are, has none of
+/// bionic's.
 /// A file leaves the list only when it no longer declares C functions or no build reaches it.
 const CHECKED: &[&str] = &[
     "dev/handover_posix.velt",
     "dev/handover_win32.velt",
     "dev/pipe_win32.velt",
     "dev/stop_win32.velt",
+    "ffi/c_library/linux.velt",
     "ffi/errno_darwin.velt",
-    "ffi/errno_linux.velt",
     "ffi/read.velt",
     "fs/fd/darwin.velt",
     "fs/fd/dirs.velt",

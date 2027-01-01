@@ -1,0 +1,49 @@
+// The first program for an Android device (`adb push` to /data/local/tmp, `adb shell`): it prints what
+// hello.out has, writes no file and opens no connection.
+import { arch, platform } from "velt/os";
+
+class Shape {
+  constructor(readonly name: string, readonly side: f64) {}
+  area(): f64 {
+    return this.side * this.side;
+  }
+}
+
+async function square(n: i64): Promise<i64> {
+  await sleep(5);
+  return n * n;
+}
+
+function busy(from: i64, to: i64): i64 {
+  let sum: i64 = 0;
+  for (let i = from; i < to; i++) {
+    sum += i % 7;
+  }
+  return sum;
+}
+
+async function main() {
+  console.log(`hello from ${platform()} ${arch()}`);
+  const squares: Promise<i64>[] = [];
+  for (let i: i64 = 1; i <= 10; i++) {
+    squares.push(square(i));
+  }
+  console.log("timers:", (await Promise.all(squares)).reduce((a, b) => a + b, 0));
+  const parts: Promise<i64>[] = [];
+  for (let k: i64 = 0; k < 4; k++) {
+    parts.push(spawn(async () => busy(k * 250000, (k + 1) * 250000)));
+  }
+  console.log("workers:", (await Promise.all(parts)).reduce((a, b) => a + b, 0));
+  console.log(
+    "objects:",
+    [new Shape("a", 2), new Shape("b", 3)].map((s) => s.name + s.area()).join(" "),
+  );
+  try {
+    throw new RangeError("thrown");
+  } catch (e) {
+    console.log("caught:", (e as Error).message);
+  }
+  console.log("date:", new Date(0).toISOString());
+  console.log("random:", Math.random() < 1);
+  console.log("done");
+}
