@@ -1,0 +1,118 @@
+// Values of object types put into an `any` where the program makes objects of only some of them:
+// a type nobody makes has no `any` table (the props of a part that is a value of the program and
+// is never shown), and one that is made anywhere, by a literal, a spread, a rest, `JSON.parse`,
+// a cast of an `any`, generic code, a closure or an `async` function, before or after the code
+// that holds it, reads and prints as in Node.
+type Toasts = { all: string[]; shown: number };
+function part<P>(name: string): (p: P) => string {
+  return (p: P): string => {
+    const given: any = p;
+    return `${name}: ${Object.keys(given).join(",")}`;
+  };
+}
+const Shown = part<{ title: string }>("shown");
+const Unshown = part<{ toasts: Toasts; at: number }>("unshown");
+const Later = part<{ late: boolean; text: string }>("later");
+// A call through an `any` makes the props from its argument: only `Later` is held so.
+const parts: any[] = [Later];
+const kept = [Unshown];
+function same(a: any, b: any): boolean {
+  return a === b;
+}
+
+type Named = { name: string };
+type Point = { x: number; y: number };
+type Wide = { x: number; y: number; z: number };
+type Opt = { a?: number; b?: string };
+type Row = { id: number; title: string; tags: string[] };
+type Never = { never: number; gone: string };
+type Inner = { deep: number };
+type Outer = { inner: Inner; list: Inner[] };
+type Rest = { a: number; b: number; c: number };
+
+const all: any[] = [];
+function show(v: any): string {
+  return `${JSON.stringify(v)} ${Object.keys(v).join(",")}`;
+}
+function hold<T>(t: T): any {
+  return t;
+}
+function never(n: Never): any {
+  return n;
+}
+function lit<T>(v: T): { v: T; n: number } {
+  return { v, n: 1 };
+}
+function narrow(w: Wide): Point {
+  return { x: w.x, y: w.y };
+}
+function opt(n: number): Opt {
+  return n > 0 ? { a: n } : { b: "b" };
+}
+function fromAny(v: any): Row {
+  return v as Row;
+}
+function rest(r: Rest): any {
+  const { a, ...others } = r;
+  return others;
+}
+function spread(p: Point): any {
+  return { ...p, z: 3 };
+}
+function update(p: Point): Point {
+  return { ...p, y: 9 };
+}
+class Holder {
+  at: Point = { x: 7, y: 8 };
+  get here(): any {
+    return this.at;
+  }
+}
+const makers: Record<string, () => any> = {
+  named: () => ({ name: "made" }),
+};
+async function later(): Promise<Named> {
+  await Promise.resolve();
+  return { name: "later" };
+}
+
+async function main(): Promise<void> {
+  const parsed = JSON.parse<Row[]>('[{"id":1,"title":"t","tags":["a"]}]');
+  all.push(parsed[0]);
+  all.push(JSON.parse<Outer>('{"inner":{"deep":1},"list":[{"deep":2}]}').list[0]);
+  const cast = fromAny(JSON.parse('{"id":2,"title":"u","tags":[]}'));
+  all.push(hold(cast));
+  all.push(hold(narrow({ x: 1, y: 2, z: 3 })));
+  all.push(hold(lit("s")));
+  all.push(hold(lit(5)));
+  all.push(hold(lit({ name: "in" })));
+  all.push(hold(opt(1)), hold(opt(0)));
+  all.push(rest({ a: 1, b: 2, c: 3 }));
+  all.push(spread({ x: 1, y: 2 }));
+  all.push(hold(update({ x: 1, y: 2 })));
+  all.push(new Holder().here);
+  all.push(makers["named"]());
+  all.push(hold(await later()));
+  const rows: Row[] = [1, 2].map((id) => ({ id, title: `r${id}`, tags: [] }));
+  for (const r of rows) {
+    all.push(r);
+  }
+  const copy: Point = structuredClone({ x: 4, y: 5 });
+  all.push(hold(copy));
+  all.push(hold(Object.assign({ name: "a" }, { extra: 1 })));
+  const entries: [string, Named][] = [["k", { name: "entry" }]];
+  const m = new Map<string, Named>(entries);
+  all.push(m.get("k"));
+  all.push(hold([{ deep: 9 }][0]));
+  for (const v of all) {
+    console.log(show(v));
+  }
+  const back = all[0] as Row;
+  back.title = "changed";
+  console.log(all[0].title, all[3].x, all[3].y, typeof never, all.length);
+  const one: any = { title: "one" };
+  console.log(Shown({ title: "hello" }), parts.length, kept.length, same(one, one), same(one, { title: "one" }));
+  console.log(parts[0]({ late: true, text: "t" }), Later({ ...{ late: false, text: "u" } }));
+}
+
+main();

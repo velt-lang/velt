@@ -98,3 +98,58 @@ for (const x of all) { console.log(x.v, x instanceof Box); }
         "1 true\ns true\nNamed { name: 'named' } true\n[ 1, 2 ] true\n"
     );
 }
+
+/// The `any` slots of the object type whose spelling holds `field`.
+fn object_slots(src: &str, fields: &[&str]) -> (Vec<bool>, String) {
+    let p = super::std_src::check_src(src);
+    let v = super::lower_ok(&p);
+    let has = |field: &str| {
+        let named = format!("_20{field}_3a_20");
+        (v.funcs.iter()).any(|f| f.symbol.starts_with("_Ganykeys_") && f.symbol.contains(&named))
+    };
+    let out = super::run(&p);
+    assert_eq!((out.stderr.as_str(), out.code), ("", 0));
+    (fields.iter().map(|f| has(f)).collect(), out.stdout)
+}
+
+/// A part takes its props as an `any`. `Unshown` is a value of the program, so its code is
+/// lowered; `shown` shows it or doesn't.
+fn parts(shown: &str) -> String {
+    format!(
+        "type Toasts = {{ all: string[]; shown: number }};
+function part<P>(name: string): (p: P) => string {{
+  return (p: P): string => {{ const given: any = p; return `${{name}}: ${{Object.keys(given).join(\",\")}}`; }};
+}}
+const Shown = part<{{ title: string }}>(\"shown\");
+const Unshown = part<{{ toasts: Toasts; at: number }}>(\"unshown\");
+function same(a: any, b: any): boolean {{ return a === b; }}
+const all = [Unshown];
+const one: any = {{ title: \"one\" }};
+console.log(Shown({{ title: \"hello\" }}), all.length, same(one, one));
+{shown}
+"
+    )
+}
+
+/// Nobody makes the props of `Unshown`: the program has none of their helpers.
+#[test]
+fn an_object_type_nobody_makes_has_no_any_glue() {
+    let (has, out) = object_slots(&parts(""), &["toasts", "title"]);
+    assert_eq!(out, "shown: title 1 true\n");
+    assert_eq!(has, [false, true]);
+}
+
+/// The code that holds the props of `Unshown` is lowered before the code that makes them: by a
+/// literal, by a spread, and in a function that is called later.
+#[test]
+fn an_object_type_made_after_it_was_held_has_its_table() {
+    for make in [
+        "console.log(all[0]({ toasts: { all: [], shown: 0 }, at: 1 }));",
+        "const from = { toasts: { all: [\"a\"], shown: 1 }, at: 2 };\nconsole.log(all[0]({ ...from }));",
+        "function show(at: number): string { return Unshown({ toasts: { all: [], shown: 0 }, at }); }\nconsole.log(show(3));",
+    ] {
+        let (has, out) = object_slots(&parts(make), &["toasts", "title"]);
+        assert_eq!(out, "shown: title 1 true\nunshown: toasts,at\n", "{make}");
+        assert_eq!(has, [true, true], "{make}");
+    }
+}

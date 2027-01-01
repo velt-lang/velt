@@ -126,9 +126,10 @@ impl Cx<'_> {
         }
     }
 
-    /// The table for `key` (built once). The `any` table of a class of the program of which the
-    /// pass has allocated no object yet is its mark ([`Self::table_mark`]), and becomes the table
-    /// where one is allocated ([`Self::note_made`]): a value of a class nobody makes is in no `any`.
+    /// The table for `key` (built once). The `any` table of a class of the program, or of an object
+    /// type of its whose values are boxes, of which the pass has allocated none yet is its mark
+    /// ([`Self::table_mark`]), and becomes the table where one is allocated ([`Self::note_made`]):
+    /// a value of a type nobody makes is in no `any`.
     pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
         if let VtableKey::Impl(index, ty) = key {
             if self.is_any_impl(index) {
@@ -145,25 +146,28 @@ impl Cx<'_> {
     }
 
     /// Is `ty` a class of the program that no code lowered so far in this pass allocates an object
-    /// of, nor of a class that extends it? Std's objects are also made by code that is not lowered
-    /// with the program, a type of C's by C, and a later `velt dev` version may make one of any class.
+    /// of, nor of a class that extends it, or an object type of its whose values are boxes, none
+    /// of which was allocated? (One stored in place is made wherever its fields are written.)
+    /// Std's objects are also made by code that is not lowered with the program, a type of C's by
+    /// C, and a later `velt dev` version may make one of any type.
     fn unmade(&mut self, ty: TyId) -> bool {
         let TyKind::Adt(d, _) = self.kind(ty) else {
             return false;
         };
         let def = self.adt_def(d);
         let own = !def.c_type && !velt_common::std_modules::is_std(&def.name);
-        own && self.is_class(ty)
+        own && (self.is_class(ty) || self.boxed(ty))
             && !self.glue_slots.keep_all
             && !self.lay.made.contains(&ty)
             && !self.lay.made_defs.contains(&d)
             && !self.mentions_ph(ty)
     }
 
-    /// Code allocates an object of class `ty`: the `any` tables that were asked for of it and of
-    /// its bases, which a value of each may now be held with, are built.
+    /// Code allocates an object of class `ty`, or the box of one of object type `ty`: the `any`
+    /// tables that were asked for of it and of its bases, which a value of each may now be held
+    /// with, are built.
     pub(in crate::lower) fn note_made(&mut self, ty: TyId) {
-        if self.lay.made.contains(&ty) {
+        if self.lay.made.contains(&ty) || !matches!(self.kind(ty), TyKind::Adt(..)) {
             return;
         }
         let Some(any) = self.hir.any_impl() else {

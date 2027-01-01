@@ -45,6 +45,7 @@ impl FnLower<'_, '_> {
             return v;
         }
         let payload = self.cx.payload_ty(t);
+        self.cx.note_made(t);
         let p = self.counted_alloc_of(payload, t);
         let pp = self.operand_place(p.clone(), Ty::Ptr);
         self.assign(proj(&pp, Proj::Deref(payload)), Rvalue::Use(v));

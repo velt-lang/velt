@@ -379,6 +379,9 @@ impl FnLower<'_, '_> {
             Ty::U64,
         );
         let payload = self.cx.payload_ty(ty);
+        if !self.dead() {
+            self.cx.note_made(ty);
+        }
         let b = self.counted_alloc_of(payload, ty);
         let made = self.as_usize(b.clone());
         let found = hooks::any_memo_take(

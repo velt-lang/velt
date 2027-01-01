@@ -196,6 +196,7 @@ impl FnLower<'_, '_> {
         let ops = self.stored_fields(ty, ops);
         let sparse = (ops.iter()).any(|o| matches!(o, Operand::Const(Const::Unit, _)));
         if framed && self.cx.boxed(ty) {
+            self.cx.note_made(ty);
             return self.frame_box(ty, a, |lw, at| match sparse {
                 true => lw.sparse_agg(at, a, ops),
                 false => lw.assign(at.clone(), Rvalue::Aggregate(a, ops)),
@@ -205,6 +206,7 @@ impl FnLower<'_, '_> {
         // megabytes for an array of a thousand shapes. The optimizer takes one on the stack apart,
         // and writes only what is read of it.
         if sparse && self.cx.boxed(ty) && self.cx.calls_for_size() {
+            self.cx.note_made(ty);
             let p = self.counted_alloc_of(Ty::Agg(a), ty);
             let at = self.operand_place(p.clone(), Ty::Ptr);
             self.sparse_agg(&proj(&at, Proj::Deref(Ty::Agg(a))), a, ops);
