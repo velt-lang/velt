@@ -2,9 +2,9 @@
 //! instantiations.
 
 use crate::ctx::Ctx;
-use crate::hir::TyId;
+use crate::hir::{TyId, TyKind};
 
-use super::graph::{Graph, Why};
+use super::graph::{Graph, Node, Why};
 use super::instances::{class_insts, instances, method_class};
 use super::{as_error, outermost, types, Propagation};
 
@@ -43,6 +43,49 @@ pub(super) fn resolve_hits(cx: &mut Ctx, g: &Graph, p: &mut Propagation, done: &
         }
         for t in instances(cx, g, f, ty) {
             push_instance(cx, p, t, w);
+        }
+    }
+    for (f, ty, w) in std::mem::take(&mut p.generic) {
+        // A dispatched call may make more of it than the calls by name show (above).
+        let dispatched = (g.dispatched)
+            .binary_search_by_key(&outermost(g, f).0, |d| d.0)
+            .is_ok();
+        let types = match dispatched {
+            true => vec![ty],
+            false => instances(cx, g, f, ty),
+        };
+        // Where a call doesn't tell, the type as it is written, whose parameters match anything.
+        match types.iter().any(|&t| types::mentions_param(cx, t)) {
+            true => p.roots.push((ty, w)),
+            false => p.roots.extend(types.into_iter().map(|t| (t, w))),
+        }
+    }
+}
+
+impl Propagation {
+    /// The type of crossing node `n`, which is no function of known origin, crosses with it.
+    ///
+    /// A local of a generic type holds what its function is called with, and nothing in one the
+    /// program never calls: a package's function for the program's callbacks, which makes a closure that C
+    /// calls and keeps `fn: (...args: P) => R` in it, took every closure of every package
+    /// across, called or not.
+    pub(super) fn cross_type(&mut self, cx: &Ctx, g: &Graph, n: usize, w: Why) {
+        let ty = g.tys[n];
+        let generic = match g.nodes[n] {
+            Node::Lit(_) => return,
+            Node::Local(d, _) | Node::Ret(d) if g.wild.binary_search(&n).is_ok() => d,
+            _ => return self.roots.push((ty, w)),
+        };
+        // Only a value of unknown origin (a read, or what one fed) or fed by std (`Graph::std_fed`):
+        // one the program's own flow feeds, such as a parameter of a function it calls, crosses
+        // where its values come from instead.
+        if g.unknown[n] || g.std_fed.binary_search(&n).is_ok() {
+            self.hits.push((generic, ty, w));
+        }
+        // A bare type parameter says nothing of what it holds: that crosses where it comes from.
+        match cx.ty.kind(ty) {
+            TyKind::Param(_) => self.roots.push((ty, w)),
+            _ => self.generic.push((generic, ty, w)),
         }
     }
 }
