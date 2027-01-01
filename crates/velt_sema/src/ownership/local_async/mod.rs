@@ -54,6 +54,7 @@
 //! (`Program::closure_changes`, record.rs) is reported where it crosses, when the task that made it
 //! still holds it or the variable (glue/closure_left.rs).
 
+mod all_calls;
 mod as_error;
 mod body_parts;
 mod call_sites;
@@ -500,6 +501,9 @@ struct Propagation {
     /// function, the type and why, to resolve through the function's instantiations
     /// ([`resolve_hits`]).
     hits: Vec<(DefId, TyId, Why)>,
+    /// The type of each crossing local of a generic type, by its function ([`hits`]).
+    generic: Vec<(DefId, TyId, Why)>,
+    all_calls: all_calls::AllCalls,
     /// The class `Error`, in a program that has it (`as_error`).
     error_ty: Option<TyId>,
     /// Why a crossing value of a dynamic type crosses: what the program made dynamic crosses with
@@ -566,6 +570,8 @@ impl Propagation {
             roots: g.roots.clone(),
             wild: vec![],
             hits: g.generic_roots.clone(),
+            generic: vec![],
+            all_calls: Default::default(),
             error_ty: None,
             dynamic,
             thrown,
@@ -738,19 +744,8 @@ impl Propagation {
                 }
             }
         }
-        // Only a value of unknown origin (a read, or what one fed) or fed by std (`Graph::std_fed`):
-        // one the program's own flow feeds, such as a parameter of a function it calls, crosses
-        // where its values come from instead.
-        if let (true, Node::Local(d, _) | Node::Ret(d)) = (
-            rooted
-                && (g.unknown[n] || g.std_fed.binary_search(&n).is_ok())
-                && g.wild.binary_search(&n).is_ok(),
-            g.nodes[n],
-        ) {
-            self.hits.push((d, ty, w));
-        }
-        if rooted && !matches!(g.nodes[n], Node::Lit(_)) {
-            self.roots.push((ty, w));
+        if rooted {
+            self.cross_type(cx, g, n, w);
         }
         if let (CROSSES, Node::Dyn(k)) = (f, g.nodes[n]) {
             let d = g.dynamic[k as usize];

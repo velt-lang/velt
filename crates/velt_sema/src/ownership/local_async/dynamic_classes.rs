@@ -37,6 +37,13 @@ pub(crate) struct Held {
     told: bool,
 }
 
+impl Held {
+    /// The classes, where they are all there may be.
+    pub(super) fn all(self) -> Option<FxHashSet<DefId>> {
+        self.told.then_some(self.classes)
+    }
+}
+
 /// [`MadeWith`] of the program, from a graph of its code made for it.
 pub(crate) fn made_with(cx: &mut Ctx) -> MadeWith {
     crate::body::lazy_std::prepare_walk(cx);
@@ -85,7 +92,7 @@ pub(super) fn classes(
 /// The classes of which an object may be in a dynamic value: made one, held in one, or taken or
 /// given by a function or a method called on one. `None` where any may be: a value of a type
 /// parameter no call tells is made dynamic.
-fn in_dynamic_values(
+pub(super) fn in_dynamic_values(
     cx: &mut Ctx,
     g: &Graph,
     below: &FxHashMap<DefId, Vec<DefId>>,

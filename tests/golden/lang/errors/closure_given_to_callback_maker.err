@@ -1,0 +1,1 @@
+closure_given_to_callback_maker.velt:41:3: error: cannot assign to `word` after a stored closure captured it
