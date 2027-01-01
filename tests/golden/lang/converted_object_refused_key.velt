@@ -1,0 +1,62 @@
+// check: no leaks
+// A key known at run time of an object converted from an `any`, which reads what its type lacks from the
+// object it was: a key that one refuses is an error a `catch` takes, not the end of the program.
+type A = { a: number };
+
+class Counter {
+  a = 1;
+  b = 2;
+  next(): number {
+    return this.a + this.b;
+  }
+}
+
+const uses: [string, (r: any, k: string) => any][] = [
+  ["read", (r, k) => r[k]],
+  ["call", (r, k) => r[k]()],
+  ["update", (r, k) => (r[k] += 1)],
+  ["write", (r, k) => (r[k] = 1)],
+  [
+    "destructured",
+    (r, k) => {
+      const { [k]: v } = r;
+      return v;
+    },
+  ],
+  ["Reflect.get", (r, k) => Reflect.get(r, k)],
+];
+
+const makes: [string, () => any][] = [
+  ["parsed", () => JSON.parse('{"a":1,"b":{"c":2}}')],
+  ["instance", () => new Counter()],
+];
+
+/** The object as an `A`, as a program takes it from outside, and back. */
+function converted(v: any): any {
+  const r = v as A;
+  return r as any;
+}
+
+const names = JSON.parse('["constructor","toString","valueOf","next"]') as string[];
+for (const [use, run] of uses) {
+  for (const [what, make] of makes) {
+    let n = 0;
+    for (const k of names) {
+      try {
+        run(converted(make()), k);
+      } catch (e) {
+        if (!(e instanceof TypeError)) {
+          throw e;
+        }
+      }
+      n++;
+    }
+    console.log(use, what, n);
+  }
+}
+
+// What the object has is read as before, and what it lacks is `undefined`.
+const r = converted(JSON.parse('{"a":1,"b":{"c":2},"u":null}'));
+for (const k of JSON.parse('["a","b","u","none","length"]') as string[]) {
+  console.log(k, JSON.stringify([r[k]]), r[k] === undefined);
+}

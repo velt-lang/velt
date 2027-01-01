@@ -525,9 +525,16 @@ impl FnLower<'_, '_> {
         let Some(e) = self.extras_of(data, ty) else {
             return;
         };
+        // (What the source refuses, this slot does: extra_refused.rs.)
+        self.any_nothing_into(hir::Nothing::Undefined, out);
         let absent = self.extras_ask(e, key, Some(out));
+        let refuse = |lw: &mut Self| lw.ret_status(super::any_member::ST_UNSUPPORTED);
+        if self.cx.boxing.any_has.get() {
+            self.refused_source(out, refuse);
+        }
         self.ret_status(super::any_member::ST_OK);
         self.switch_to(absent);
+        self.refused_source(out, refuse);
     }
 
     /// In the `AnyHas` slot body of object type `ty`, after its members: `yes` when the object
@@ -670,6 +677,10 @@ impl FnLower<'_, '_> {
         self.extras_value(at, key, &held);
         self.goto(call);
         self.switch_to(call);
+        self.refused_source(&held, |lw| {
+            lw.any_drop_args(argv, 0, argc);
+            lw.ret_status(super::any_member::ST_UNSUPPORTED);
+        });
         self.call_held((held, any), (data, argv, argc, out), ty);
         self.switch_to(absent);
     }
