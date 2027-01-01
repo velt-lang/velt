@@ -28,6 +28,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use velt_common::target::System;
+
 pub mod bundled;
 mod coff_run;
 mod fast_ld;
@@ -85,20 +87,14 @@ pub enum TargetOs {
 }
 
 impl TargetOs {
-    /// Classify a target triple (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, ...). Android's
-    /// (`aarch64-linux-android`) is none of them: its C library and its loader are not glibc's.
+    /// Classify a target triple (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, ...); `None`
+    /// for a system without a link of its own here, which is not linked as a relative of it.
     pub fn from_triple(target: &str) -> Option<TargetOs> {
-        if target.contains("android") {
-            None
-        } else if target.contains("windows") {
-            Some(TargetOs::Windows)
-        } else if target.contains("apple") || target.contains("darwin") || target.contains("macos")
-        {
-            Some(TargetOs::MacOs)
-        } else if target.contains("linux") {
-            Some(TargetOs::Linux)
-        } else {
-            None
+        match System::of(target)? {
+            System::Windows => Some(TargetOs::Windows),
+            System::MacOs => Some(TargetOs::MacOs),
+            System::Linux => Some(TargetOs::Linux),
+            System::Ios { .. } | System::Android | System::Wasi | System::Web => None,
         }
     }
 
@@ -520,9 +516,16 @@ mod tests {
             TargetOs::from_triple("x86_64-unknown-linux-gnu"),
             Some(TargetOs::Linux)
         );
-        assert_eq!(TargetOs::from_triple("wasm32-unknown-unknown"), None);
-        assert_eq!(TargetOs::from_triple("aarch64-linux-android"), None);
-        assert_eq!(TargetOs::from_triple("x86_64-unknown-linux-android"), None);
+        for none in [
+            "wasm32-unknown-unknown",
+            "aarch64-apple-ios",
+            "aarch64-apple-ios-sim",
+            "aarch64-apple-tvos",
+            "aarch64-linux-android",
+            "x86_64-unknown-linux-ohos",
+        ] {
+            assert_eq!(TargetOs::from_triple(none), None, "{none}");
+        }
         assert_eq!(
             runtime_lib_name("x86_64-pc-windows-msvc"),
             "velt_support.lib"

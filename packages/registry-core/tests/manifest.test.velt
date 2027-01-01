@@ -75,6 +75,16 @@ describe("readManifest", () => {
     expect(
       refusal(`${HEAD}{ name: "a", version: "1.0.0", dependencies: { b: ">>1" } };`),
     ).toContain("invalid version requirement");
+    const io = (
+      variants: string,
+    ): string => `${HEAD}{ name: "a", version: "1.0.0", imports: { "#io": { ${variants} } } };`;
+    expect(refusal(io(`darwin: "./src/a.velt", ios: "./src/b.velt"`))).toContain(
+      "`ios` comes after `darwin`, which every `ios` build has",
+    );
+    expect(refusal(io(`native: "./src/a.velt", android: "./src/b.velt"`))).toContain(
+      "`android` comes after `native`",
+    );
+    expect(readManifest(io(`ios: "./src/a.velt", darwin: "./src/b.velt"`)).imports.size).toBe(1);
     expect(refusal(`${HEAD}{ name: "a", version: "1.0.0", nme: "x" };`)).toContain(
       "unknown key `nme`",
     );

@@ -7,6 +7,8 @@ import {
   anyChar,
   componentsNormal,
   isControl,
+  isDigitAscii,
+  isLowerAscii,
   isWhitespace,
   isWordChar,
   trim,
@@ -28,18 +30,6 @@ export const NATIVE_TARGETS: string[] = [
   "aarch64-pc-windows-msvc",
 ];
 
-/** The built-in conditions of conditional imports; `default` matches every build. */
-export const CONDITIONS: string[] = [
-  "native",
-  "darwin",
-  "linux",
-  "win32",
-  "wasm",
-  "wasi",
-  "js",
-  "default",
-];
-
 /** Files a `--host` build writes itself (crates/vpm/src/host.rs `BUILD_FILES`, kept in step). */
 const BUILD_FILES: string[] = [
   "program.wasm",
@@ -53,14 +43,6 @@ const BUILD_FILES: string[] = [
   "hosts",
   ".velt-host",
 ];
-
-function isLowerAscii(c: string): bool {
-  return c.length == 1 && c >= "a" && c <= "z";
-}
-
-function isDigitAscii(c: string): bool {
-  return c.length == 1 && c >= "0" && c <= "9";
-}
 
 function asciiLower(s: string): string {
   let out = "";
@@ -320,26 +302,6 @@ export function checkHostModuleName(name: string): string | null {
   return null;
 }
 
-/** A host's own condition: a lowercase letter, then lowercase letters, digits and `-`. */
-export function conditionSpelling(c: string): bool {
-  let first = true;
-  let ok = c.length > 0;
-  for (const ch of c) {
-    ok = ok && (isLowerAscii(ch) || (!first && (isDigitAscii(ch) || ch == "-")));
-    first = false;
-  }
-  return ok;
-}
-
-export function checkHostCondition(condition: string): string | null {
-  if (CONDITIONS.includes(condition)) {
-    return `\`${condition}\` is a built-in condition, which the target sets: name the host's own`;
-  }
-  return conditionSpelling(condition)
-    ? null
-    : `\`${condition}\`: a host's condition is a lowercase letter, then lowercase letters, digits and \`-\``;
-}
-
 /** A conditional import's name: `#` and `/`-separated words of ASCII letters, digits, `_`, `-`. */
 export function checkImportKey(key: string): string | null {
   const name = key.startsWith("#") ? key.slice(1) : null;
@@ -353,12 +315,6 @@ export function checkImportKey(key: string): string | null {
   return key.includes("*")
     ? `\`${key}\`: patterns (\`#name/*\`) are not supported: list each name (\`#io/file\`)`
     : `\`${key}\` is not a conditional import: write \`#\` and a name (\`#transport\`, \`#io/file\`)`;
-}
-
-export function checkCondition(condition: string): string | null {
-  return CONDITIONS.includes(condition) || conditionSpelling(condition)
-    ? null
-    : `\`${condition}\` is not a condition: the built-in ones are ${CONDITIONS.join(", ")}, and a host package's is lowercase letters, digits and \`-\``;
 }
 
 export function checkImportTarget(target: string): string | null {

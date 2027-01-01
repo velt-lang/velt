@@ -19,6 +19,8 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
+use velt_common::target::System;
+
 /// The standard library's map, in the std root: `export const imports: Imports = { … }`, its
 /// variants `./`-relative to the std root.
 pub const STD_IMPORTS_FILE: &str = "imports.velt";
@@ -27,17 +29,31 @@ pub const STD_IMPORTS_FILE: &str = "imports.velt";
 pub const DEFAULT: &str = "default";
 
 /// The built-in conditions, which the target sets. `native` and `wasm` split the targets;
-/// `darwin`, `linux` and `win32` (Node's `process.platform` names) refine `native`, and so do
+/// `darwin`, `linux` and `win32` (Node's `process.platform` names) refine `native`; `ios` refines
+/// `darwin` and `android` refines `linux` ([`REFINED`]), whose files mostly serve both; and so do
 /// `x64` and `arm64` (Node's `process.arch` names), the processor; `wasi` (`wasm32-wasip1`) and
 /// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`; [`BROWSER`] is `velt build --js`'s. A variant may also name a host package's condition (`crate::host`), which only
 /// a `--host` build for that package has, as Node's custom conditions.
 pub const CONDITIONS: &[&str] = &[
-    "native", "darwin", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js", BROWSER, DEFAULT,
+    "native", "ios", "darwin", "android", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js",
+    BROWSER, DEFAULT,
 ];
 
 /// The condition of the modules written as JavaScript for a page (`velt build --js`), which no
 /// target sets: `js` is a program compiled to WebAssembly, that runs on a server too.
 pub const BROWSER: &str = "browser";
+
+/// The conditions of a system that has a more general one's too, and that one: an iOS build takes
+/// the `ios` variant where there is one, else the `darwin` one.
+const REFINED: &[(&str, &str)] = &[("ios", "darwin"), ("android", "linux")];
+
+/// The condition in `earlier` (the ones written before `condition`) that every build with
+/// `condition` has too, so that its variant is never chosen: only for the systems of [`REFINED`].
+pub(crate) fn hidden_by<'a>(condition: &str, earlier: &[&'a str]) -> Option<&'a str> {
+    let (_, general) = REFINED.iter().find(|(c, _)| *c == condition)?;
+    let hides = |c: &&&str| **c == "native" || *c == general;
+    earlier.iter().find(hides).copied()
+}
 
 /// The condition of a native build, whose tasks the executor in Velt runs (#2649): only the
 /// standard library's map names it (its sockets on the Velt reactor), and the loader adds it
@@ -109,13 +125,14 @@ pub fn conditions(triple: &str, host: Option<&str>) -> Vec<String> {
         }
     } else {
         out.push("native");
-        if triple.contains("-darwin") || triple.contains("-apple-") {
-            out.push("darwin");
-        } else if triple.contains("-linux") {
-            out.push("linux");
-        } else if triple.contains("-windows") {
-            out.push("win32");
-        }
+        out.extend_from_slice(match System::of(triple) {
+            Some(System::MacOs) => &["darwin"],
+            Some(System::Ios { .. }) => &["ios", "darwin"],
+            Some(System::Linux) => &["linux"],
+            Some(System::Android) => &["android", "linux"],
+            Some(System::Windows) => &["win32"],
+            Some(System::Wasi | System::Web) | None => &[],
+        });
         if triple.starts_with("x86_64") {
             out.push("x64");
         } else if triple.starts_with("aarch64") || triple.starts_with("arm64") {
@@ -139,6 +156,8 @@ const REPRESENTATIVE_TARGETS: &[&str] = &[
     "x86_64-pc-windows-msvc",
     "wasm32-wasip1",
     "wasm32-unknown-unknown",
+    "aarch64-apple-ios",
+    "aarch64-linux-android",
 ];
 
 /// A target whose build uses the file `target` (a variant's `./`-relative path) for some `#name`
@@ -332,6 +351,21 @@ mod tests {
             conditions("x86_64-apple-darwin", None),
             ["native", "darwin", "x64", "default"]
         );
+        for ios in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {
+            assert_eq!(
+                conditions(ios, None),
+                ["native", "ios", "darwin", "arm64", "default"]
+            );
+        }
+        assert_eq!(
+            conditions("x86_64-linux-android", None),
+            ["native", "android", "linux", "x64", "default"]
+        );
+        // Another system of Apple's has no macOS files.
+        assert_eq!(
+            conditions("aarch64-apple-tvos", None),
+            ["native", "arm64", "default"]
+        );
         assert_eq!(
             conditions("x86_64-unknown-linux-gnu", None),
             ["native", "linux", "x64", "default"]
@@ -419,12 +453,28 @@ mod tests {
     }
 
     #[test]
+    fn a_system_takes_its_own_variant_else_its_relatives() {
+        let both = variants(&[("ios", "./src/i.velt"), ("darwin", "./src/d.velt")]);
+        let one = variants(&[("darwin", "./src/d.velt"), ("default", "./src/o.velt")]);
+        let pick = |v: &[Variant], t: &str| select(v, &conditions(t, None)).unwrap().target.clone();
+        assert_eq!(pick(&both, "aarch64-apple-ios"), "./src/i.velt");
+        assert_eq!(pick(&both, "aarch64-apple-darwin"), "./src/d.velt");
+        assert_eq!(pick(&one, "aarch64-apple-ios"), "./src/d.velt");
+        assert_eq!(pick(&one, "aarch64-linux-android"), "./src/o.velt");
+        assert_eq!(hidden_by("ios", &["linux", "darwin"]), Some("darwin"));
+        assert_eq!(hidden_by("android", &["native"]), Some("native"));
+        assert_eq!(hidden_by("ios", &["linux", "arm64"]), None);
+        assert_eq!(hidden_by("darwin", &["native", "ios"]), None);
+    }
+
+    #[test]
     fn a_variant_the_host_does_not_use_gets_a_target_that_does() {
         let map = ImportMap::from([(
             "#io".to_string(),
             variants(&[
                 ("js", "./src/io/js.velt"),
                 ("win32", "./src/io/win.velt"),
+                ("ios", "./src/io/ios.velt"),
                 ("default", "./src/io/native.velt"),
             ]),
         )]);
@@ -436,6 +486,10 @@ mod tests {
         assert_eq!(
             target_selecting(&map, "./src/io/win.velt", host),
             Some("x86_64-pc-windows-msvc")
+        );
+        assert_eq!(
+            target_selecting(&map, "./src/io/ios.velt", host),
+            Some("aarch64-apple-ios")
         );
         assert_eq!(target_selecting(&map, "./src/io/native.velt", host), None);
         assert_eq!(target_selecting(&map, "./src/other.velt", host), None);
@@ -477,7 +531,7 @@ mod tests {
             .unwrap_err()
             .contains("only the built-in"));
         let err = check_condition("No_de", true).unwrap_err();
-        assert!(err.contains("native, darwin"), "{err}");
+        assert!(err.contains("native, ios, darwin"), "{err}");
         assert!(check_target("./src/a/b.velt", true).is_ok());
         assert!(check_target("./net/x.velt", false).is_ok());
         for (bad, why) in [
