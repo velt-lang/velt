@@ -129,8 +129,8 @@ const First = made<{ first: number }>((p) => p.first);
     ] {
         for place in ["let seen", "function main"] {
             let found = series(&src, place, (more, n), edit);
-            // (Its props were the one type that this view was of: with them goes what the program's objects answer.)
-            let goes = ["gone: the edit changes the program's type tables"];
+            // (Its props were the one type whose objects `made` gives to an `any`: with them goes what those answer.)
+            let goes = ["gone: the edit changes the program's extra keys"];
             if more.contains("made<Props>") && found == goes {
                 continue;
             }
@@ -168,6 +168,10 @@ function main() { const two = view({ a: 1, b: \"b\" }); console.log(two); }
             .replace("log(two", &format!("log({call}, two"));
         let out = d.reload(&[("main.velt", &next)]);
         assert!(matches!(out, Reload::Warm), "{more}: {out:?}");
+        // (A call of one that may run code of its own changes what is said of `main`.)
+        let whole = d.whole.as_deref();
+        let of_main = Some("the edit changes the interface of main");
+        assert!(whole.is_none() || whole == of_main, "{more}: {whole:?}");
     }
 }
 
@@ -295,6 +299,21 @@ fn one_that_is_gone_and_still_named_is_cold() {
         d.reload(&[("main.velt", main), ("side.velt", gone)])
     }));
     assert!(!matches!(out, Ok(Reload::Warm)), "{out:?}");
+}
+
+/// What a file keeps to itself no other can name, whatever it imports of it.
+#[test]
+fn one_of_a_files_own_is_taken_out_warm() {
+    let side = "export function a(n: number): number { return n; }\nfunction own(n: number): number { return n + 1; }\n";
+    let main = "import * as side from \"./side\";\nfunction main() { console.log(side.a(1)); }\n";
+    let first = side.lines().next().expect("a line");
+    for (own, warm) in [("function own", true), ("export function own", false)] {
+        let side = side.replace("function own", own);
+        let mut d =
+            Differential::start(&[("main.velt", main), ("side.velt", &side)]).expect("builds");
+        let out = d.reload(&[("side.velt", first)]);
+        assert_eq!(matches!(out, Reload::Warm), warm, "{own}: {out:?}");
+    }
 }
 
 /// One that another file imports with the same save, then no longer.

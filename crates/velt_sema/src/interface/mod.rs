@@ -77,11 +77,20 @@ pub const MODULE_STATE: &str = "module state";
 /// The fact of which types implement which interfaces, and by what.
 pub const IMPLEMENTATIONS: &str = "implementations";
 
+/// The fact of what the types that wait for their type arguments (`hir::Program::type_ops`) reduce to.
+pub const DEFERRED: &str = "deferred types";
+
 /// The fact of which orders the program's literals write the keys of a type in.
 pub const KEY_ORDERS: &str = "key orders";
 
+/// The fact of which types' objects keep the keys that their type lacks, and of what objects they are made.
+pub const EXTRA_KEYS: &str = "extra keys";
+
+/// The fact of which objects the program views as another type (`hir::Program::object_views`).
+pub const VIEWS: &str = "object views";
+
 /// What is said of the functions made for the types [`SHAPES`] tells of.
-const SHAPE_FNS: &str = "object types' functions";
+pub const SHAPE_FNS: &str = "object types' functions";
 
 /// The fact of which functions of std a program has the code of.
 const REACHED_STD: &str = "reached std";
@@ -110,6 +119,12 @@ impl Change {
     /// Does it say which types no code names the program has? A definition that comes or goes has its own.
     pub fn is_of_shapes(&self) -> bool {
         *self == Change::Fact(SHAPES)
+    }
+
+    /// Is it of which types there are that wait for their arguments ([`DEFERRED`])? What one reduces to goes by
+    /// the type alone, so more or fewer of them say nothing of code that has the others.
+    pub fn is_of_deferred(&self) -> bool {
+        matches!(self, Change::News(DEFERRED) | Change::Fact(DEFERRED))
     }
 
     /// Is it the interface of a closure of one of `fns` (`main`, `User.greet`, without their module)?

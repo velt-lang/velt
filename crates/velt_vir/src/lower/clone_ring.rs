@@ -7,6 +7,7 @@
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
+use super::kept::About;
 use super::record::Overview;
 use super::whole::Whole;
 use super::Cx;
@@ -51,7 +52,27 @@ impl Led {
 impl Cx<'_> {
     /// May a value of `t` hold itself through what a function in it captured (module docs)?
     pub(super) fn clone_rings(&mut self, t: TyId) -> bool {
-        super::record::answer("clone_rings", t, |o| self.find_clone_rings(t, o))
+        let may = super::record::answer("clone_rings", t, |o| self.find_clone_rings(t, o));
+        if self.glue_slots.keep_all {
+            self.note_reader(About::Rings(t));
+            self.rings.entry(t).or_insert(may);
+        }
+        may
+    }
+
+    /// The types asked about whose answer is another, now that closures capture other types.
+    pub(super) fn other_rings(&mut self, o: Overview<'_>) -> Vec<About> {
+        let mut asked: Vec<(TyId, bool)> = self.rings.iter().map(|(t, may)| (*t, *may)).collect();
+        asked.sort_unstable();
+        let mut out = vec![];
+        for (t, was) in asked {
+            let may = self.find_clone_rings(t, o);
+            if may != was {
+                self.rings.insert(t, may);
+                out.push(About::Rings(t));
+            }
+        }
+        out
     }
 
     fn find_clone_rings(&mut self, t: TyId, o: Overview<'_>) -> bool {

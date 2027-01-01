@@ -1,5 +1,7 @@
 //! What a pass of the lowering changed in the counted types (`VELT_LOWER_PROFILE`).
 
+use velt_sema::hir::TyId;
+
 use super::Boxing;
 
 impl Boxing {
@@ -91,4 +93,67 @@ impl Boxing {
         );
         out.join(", ")
     }
+
+    /// In what `next` is this with more types in its sets, all of them `new`: of which no function lowered before
+    /// could have asked anything. `None`: otherwise. Not where a set had none: that is asked of all. The closures
+    /// that the trace glue looks into are not compared.
+    pub(in crate::lower) fn grew_by_new(
+        &self,
+        next: &Boxing,
+        is_new: impl Fn(TyId) -> bool,
+    ) -> Option<Grew> {
+        let o = crate::lower::record::between();
+        let mut with = self.clone();
+        with.env_traced.clone_from(&next.env_traced);
+        let mut counted = false;
+        macro_rules! more {
+            ($($f:ident)*) => {$(
+                for &x in next.$f.all(o) {
+                    if !with.$f.peek(&x) {
+                        if self.$f.all(o).next().is_none() || !is_new(x) {
+                            return None;
+                        }
+                        with.$f.extend([x]);
+                        counted = true;
+                    }
+                }
+            )*};
+        }
+        // (None of these says how a value of the type is laid out, which was asked already.)
+        more!(interior transferred dyn_types proxy_types);
+        let targets = with.proxy_traced != next.proxy_traced;
+        with.proxy_traced.clone_from(&next.proxy_traced);
+        (with == *next).then_some(match (counted, targets) {
+            (true, _) => Grew::Counted,
+            (false, true) => Grew::ProxyTargets,
+            (false, false) => Grew::Nothing,
+        })
+    }
+
+    /// Is `next` from here on, but for the closures that the trace glue looks into.
+    pub(in crate::lower) fn take_but_traced(&mut self, next: &Boxing) {
+        let traced = std::mem::replace(self, next.clone()).env_traced;
+        self.env_traced = traced;
+    }
+
+    /// May values of some object type be proxies?
+    pub(in crate::lower) fn has_proxy_types(&self) -> bool {
+        (self.proxy_types.all(crate::lower::record::between()).next()).is_some()
+    }
+
+    /// Counts the object type `t`, whose values may be given to another task, and with `proxies` be one.
+    pub(in crate::lower) fn count(&mut self, t: TyId, proxies: bool) {
+        self.boxes.insert(t);
+        self.transferred.insert(t);
+        if proxies {
+            self.proxy_types.insert(t);
+        }
+    }
+}
+
+/// See [`Boxing::grew_by_new`].
+pub(in crate::lower) enum Grew {
+    Nothing,
+    ProxyTargets,
+    Counted,
 }

@@ -550,9 +550,28 @@ The splice is refused, and the program lowered whole (still from the warm check)
 table differs; an interface other than that of a closure of an edited file changes; lowering
 learns a new fact (`boxing::Facts` only grow, so equal facts mean no other function lowers
 differently; a closure more is none where values of its function type could already run code when they are given
-up and refer to counted objects, or it brings neither); the counted types change (which closures the trace glue
+up and refer to counted objects, or it brings neither; nor is what only the closing of the counted types reads,
+`boxing/told.rs`, which is compared after it); the counted types change (which closures the trace glue
 looks into may: that glue is lowered again); a task becomes pinned; lowering reports a diagnostic; or
-an answer lowering keeps between functions changes. Each such answer has a rule
+an answer lowering keeps between functions changes.
+
+*Types that came with the save* (a component with props of its own). No function of before can have asked about
+one, so what the program says of it is no change for them, but where a function asks about all there are:
+- which objects are viewed at a type (`lower/kept_views.rs`), what an object that keeps keys its type lacks is made
+  of (`lower/extra_order.rs`), which types an `any` holds, whether a value may hold itself by what closures capture
+  (`lower/clone_ring.rs`): who asked is known (`About`) and lowered again where the answer is another;
+- what the values of a function type throw: the answers given are asked again (`can_throw/edits.rs`), not the list
+  they are made of;
+- whether the values of the type are counted says how they are laid out, and is known only once all is lowered. So
+  an object type that came with a definition more is counted from the start (`Cx::count_new`). That is more counting
+  than a build from nothing may ask for, which no program can observe, and the next version goes on from it, as from
+  any seed (`boxing/seed.rs`).
+
+The pointer of an object that keeps keys its type lacks holds the number of the type it was made of. Under `velt dev`
+the numbers are the running version's, new types come after them, and a version that gives one to another type
+restarts (`CountedSeed::representation_change`).
+
+Each kept answer has a rule
 (`crates/velt_vir/src/lower/kept_answers.rs`):
 
 | Rule | Answers |

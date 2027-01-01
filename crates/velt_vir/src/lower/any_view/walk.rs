@@ -79,6 +79,8 @@ impl Cx<'_> {
             return vec![];
         }
         record::answer("walked_fields", ty, |o| {
+            let at = self.canon(ty);
+            self.note_reader(crate::lower::kept::About::Views(at));
             if self.walked.is_none() {
                 let mut of = WalkedFields::default();
                 for (s, t, field) in self.hir.object_views().walked().all(o) {
@@ -92,7 +94,14 @@ impl Cx<'_> {
             }
             let (ty, walked) = (self.canon(ty), self.walked.as_ref());
             let of = walked.and_then(|w| w.get(&ty)).into_iter().flatten();
-            of.map(|(s, f)| (*s, f.clone())).collect()
+            let mut of: Vec<(TyId, Vec<(String, u32)>)> =
+                of.map(|(s, f)| (*s, f.clone())).collect();
+            // (In an order that no check's numbers change, as `view_sources`.)
+            if self.jit {
+                of.iter_mut().for_each(|(_, fields)| fields.sort_unstable());
+                of.sort_by_cached_key(|(s, _)| self.type_key(*s));
+            }
+            of
         })
     }
 

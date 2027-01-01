@@ -162,9 +162,11 @@ pub(super) fn given_again(
     Some(now)
 }
 
-/// Have the two the same paths?
-pub(super) fn same_paths(a: &Uses, b: &Uses) -> bool {
-    a.len() == b.len() && a.keys().all(|path| b.contains_key(path))
+/// Have the two the same paths, but for variables that only one of the programs has (`own`), which no other
+/// code names?
+pub(super) fn same_paths(a: &Uses, b: &Uses, own: impl Fn(hir::DefId) -> bool) -> bool {
+    let within = |a: &Uses, b: &Uses| a.keys().all(|p| b.contains_key(p) || own(p.0));
+    within(a, b) && within(b, a)
 }
 
 /// Counts in `uses` those of `def`'s code ([`other_uses`]).

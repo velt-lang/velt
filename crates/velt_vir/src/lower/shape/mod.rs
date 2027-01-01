@@ -387,9 +387,11 @@ impl Cx<'_> {
     /// Before shared instance `fid` is lowered: it is the current one. `false` for any other
     /// function.
     pub(super) fn start_shared(&mut self, fid: FuncId) -> bool {
-        if !self.shapes.insts.contains_key(&fid) {
+        let Some(inst) = self.shapes.insts.get_mut(&fid) else {
             return false;
-        }
+        };
+        // (One that a reload builds again gets its parameter again.)
+        inst.param = None;
         // The entries it asks its dictionaries for are appended in the order asked for.
         record::own("a shared body");
         self.shapes.current.push(fid);

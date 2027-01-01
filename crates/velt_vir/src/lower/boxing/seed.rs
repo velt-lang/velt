@@ -178,6 +178,10 @@ pub struct Counted {
     /// The names of the module state's slots a version of `velt dev` had, where it left some out
     /// (module_state/unread.rs): the next version has them too. Not compared.
     pub(in crate::lower) slots: BTreeSet<String>,
+    /// The types that objects with extra keys are made of, in a version of `velt dev`, in order, and those that
+    /// have a number in a pointer to one (extra_order.rs). The second is compared.
+    pub(in crate::lower) sources: Vec<String>,
+    pub(in crate::lower) tagged: Vec<String>,
     /// The type arguments of calls of generic function values, in `velt dev` (lists.rs). Not compared:
     /// the tables they are in are.
     lists: Vec<lists::SlotLists>,
@@ -386,6 +390,7 @@ impl Cx<'_> {
         all.known = self.known_names();
         all.shapes = self.shapes();
         all.slots = self.needed_slots();
+        [all.sources, all.tagged] = self.extra_names();
         seed
     }
 

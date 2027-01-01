@@ -1,11 +1,12 @@
 //! What makes the values of a running program unfit for its next version.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use rustc_hash::FxHashSet;
 use velt_sema::hir::Def;
 
-use super::{record, CountedSeed, Cx, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
+use super::{record, Counted, CountedSeed, Cx, DEF_SETS, FLAGS, TYPE_SETS, UNSEEDED_SETS};
 
 impl CountedSeed {
     /// Storage kept for earlier names, charged once against the old code
@@ -51,6 +52,32 @@ impl CountedSeed {
                 self.shapes.1.insert(key.into(), shape);
             }
         });
+    }
+
+    /// Counts also what `now` does, the seed of the same program once a save counted types more. What this has of
+    /// versions before stays.
+    pub(in crate::lower) fn count_as(&mut self, now: CountedSeed) {
+        fn join(was: &mut Vec<BTreeSet<String>>, now: &[BTreeSet<String>]) {
+            was.resize_with(was.len().max(now.len()), BTreeSet::new);
+            for (was, now) in was.iter_mut().zip(now) {
+                was.extend(now.iter().cloned());
+            }
+        }
+        join(&mut self.types, &now.types);
+        join(&mut self.defs, &now.defs);
+        join(&mut self.unseeded_types, &now.unseeded_types);
+        join(&mut self.unseeded_defs, &now.unseeded_defs);
+        let Counted {
+            made,
+            proxies,
+            keeping,
+            known,
+            ..
+        } = &*now;
+        self.made.clone_from(made);
+        self.proxies.clone_from(proxies);
+        self.keeping.extend(keeping.iter().cloned());
+        self.known.extend(known.clone());
     }
 
     /// Takes in the types and variables that `cx`'s program declares, after an edit that added some. Those that are
@@ -214,6 +241,9 @@ impl CountedSeed {
         if let Some(what) = self.choice_change(running) {
             return Some(what);
         }
+        if let Some(what) = running.tag_change(self) {
+            return Some(what);
+        }
         let shapes = &running.shapes.0;
         if let Some(name) = (self.shapes.0.iter()).find(|(n, of)| shapes.get(*n) != Some(of)) {
             return Some(format!("{} is made otherwise", shown_name(name.0)));
@@ -292,7 +322,10 @@ impl CountedSeed {
             }
             more = more.or(Some(what));
         }
-        if let Some(what) = self.flag_change(sources) {
+        if let Some(what) = self
+            .flag_change(sources)
+            .or_else(|| sources.tag_change(self))
+        {
             return Err(what);
         }
         for (name, shape) in &sources.shapes.0 {
@@ -332,6 +365,17 @@ impl CountedSeed {
         (self.membership_change(next))
             .or_else(|| self.choice_change(next))
             .or_else(|| self.shape_change(next))
+            .or_else(|| self.tag_change(next))
+    }
+
+    /// A type whose objects live objects point to by its number has another one, or none.
+    fn tag_change(&self, next: &Self) -> Option<String> {
+        let moved = |(i, name): &(usize, &String)| next.tagged.get(*i) != Some(name);
+        let (_, name) = self.tagged.iter().enumerate().find(moved)?;
+        Some(format!(
+            "what an object made of {} points to changed",
+            shown_name(name)
+        ))
     }
 
     fn choice_change(&self, next: &Self) -> Option<String> {

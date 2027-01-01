@@ -15,10 +15,14 @@ pub(super) struct HeldTypes(Vec<(String, TyId)>);
 
 impl Cx<'_> {
     /// Does some `any` value made so far hold a `t`?
-    pub(super) fn held_as_any(&self, t: TyId) -> bool {
+    pub(super) fn held_as_any(&mut self, t: TyId) -> bool {
         // So far: which functions were built before this one.
         super::record::own("what any values hold so far");
-        self.facts.dyn_types.contains(&t)
+        let held = self.facts.dyn_types.contains(&t);
+        if !held {
+            self.note_reader(super::kept::About::Held(t));
+        }
+        held
     }
 
     /// The types `any` values hold so far, in an order that only the program decides.

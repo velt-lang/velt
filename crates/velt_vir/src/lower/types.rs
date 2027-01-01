@@ -729,6 +729,11 @@ impl AnonShapes {
         self.reps.contains_key(key)
     }
 
+    /// What the types of sema's that wait for their arguments reduce to is read again: a reload's program has more.
+    pub(super) fn forget_ops(&mut self) {
+        self.ops = None;
+    }
+
     /// A copy, but of `ops`: sema's types, which no question changes.
     fn without_ops(&self) -> AnonShapes {
         AnonShapes {

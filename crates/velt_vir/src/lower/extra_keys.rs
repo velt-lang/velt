@@ -103,12 +103,14 @@ impl Cx<'_> {
     /// `names`, tells by their table, and whether one can have a key `ty` lacks, now or later: a
     /// record, an object that keeps extra keys itself, or one whose type has another field.
     pub(super) fn extra_sources(&mut self, ty: TyId, names: &[String]) -> Vec<(TyId, bool)> {
-        super::record::answer("extra_sources", (ty, names), |o| {
+        let told = super::record::answer("extra_sources", (ty, names), |o| {
             self.find_extra_sources(ty, names, o)
-        })
+        });
+        self.keep_sources(ty, names, &told);
+        told
     }
 
-    fn find_extra_sources(
+    pub(super) fn find_extra_sources(
         &mut self,
         ty: TyId,
         names: &[String],
@@ -118,9 +120,8 @@ impl Cx<'_> {
         let to = self.canon(ty);
         let hir = self.hir;
         let mut out: Vec<(TyId, bool)> = vec![];
-        for &s in hir.extra_sources().all(o) {
-            let s = self.canon(s);
-            if s == to || out.iter().any(|(o, _)| *o == s) {
+        for &(s, _) in self.ordered_sources(o).iter() {
+            if s == to {
                 continue;
             }
             let TyKind::Adt(d, args) = self.kind(s) else {

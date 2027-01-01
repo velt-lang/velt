@@ -215,6 +215,9 @@ impl Cx<'_> {
         if !is_proxy {
             return vec![];
         }
+        if b.is_none() {
+            self.note_reader(crate::lower::kept::About::ProxyTraced);
+        }
         record::answer("proxy_traced_as", t, |o| {
             let traced = &b.unwrap_or(&self.boxing).proxy_traced;
             let cands: Vec<TyId> = traced.all(o).copied().collect();

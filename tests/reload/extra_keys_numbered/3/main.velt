@@ -1,0 +1,35 @@
+// Objects that keep keys their type lacks point to the object they were made of, whose type is told by a number
+// (#7066): a save that has one more such type, before or after the one there is, leaves the objects what they were.
+import { serve } from "velt/net/http/server";
+
+function two(): void {
+  const u: any = { z: 1, n: 7, other: "o" };
+  kept.push(u as P);
+}
+
+enum Kind { A, B }
+
+function one(): void {
+  const u: any = { a: 1, n: 5, other: "o" };
+  kept.push(u as P);
+}
+
+type P = { n: number };
+const kept: P[] = [];
+
+function add(n: number): void {
+  const u: any = { n, more: "m" };
+  kept.push(u as P);
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    if (path === "/add") add(kept.length);
+    if (path === "/one") one();
+    if (path === "/two") two();
+    return new Response(JSON.stringify(kept));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

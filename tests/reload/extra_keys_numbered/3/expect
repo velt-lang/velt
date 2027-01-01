@@ -1,0 +1,4 @@
+action: swap
+jit get /all: [{"n":0,"more":"m"},{"a":1,"n":5,"other":"o"}]
+jit get /two: [{"n":0,"more":"m"},{"a":1,"n":5,"other":"o"},{"z":1,"n":7,"other":"o"}]
+exe get /two: [{"z":1,"n":7,"other":"o"}]

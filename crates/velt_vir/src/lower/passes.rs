@@ -336,6 +336,9 @@ fn lower_passes<'h>(
         }
         // `VELT_LOWER_ALL_SLOTS`: constants nothing reads stay in too (tests compare both).
         let leaves = (!keep || cx.jit) && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none();
+        if let Some(seed) = opts.counted_seed.filter(|_| cx.jit) {
+            cx.extra_order.after(seed);
+        }
         match leaves_out {
             _ if !leaves => {}
             true => {

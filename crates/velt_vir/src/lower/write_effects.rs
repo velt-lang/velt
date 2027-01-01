@@ -217,17 +217,22 @@ pub(super) struct FnWrites {
 impl FnWrites {
     /// The answers that are others than `was` gave of the program before, each a function's
     /// ([`Cx::fn_writes_of`](super::Cx::fn_writes_of)); `None` when one is about the whole program.
-    /// What `was` never looked at ([`Fixed::given`]) none of them rests on.
+    /// What `was` never looked at ([`Fixed::given`]) none of them rests on. That program had `defs` definitions.
     pub(super) fn changed(
         &self,
         was: &FnWrites,
         hir: Whole<'_>,
+        defs: usize,
     ) -> Option<Vec<(hir::DefId, bool)>> {
+        let own = |d: hir::DefId| d.0 as usize >= defs || matches!(hir.def(d), hir::Def::Absent);
+        let others = |a: &FxHashSet<hir::DefId>, b: &FxHashSet<hir::DefId>| {
+            a.symmetric_difference(b).any(|&d| !own(d))
+        };
         let whole = self.places.hooks == was.places.hooks
             && self.variables.hooks == was.variables.hooks
             && self.places.own_hooks == was.places.own_hooks
-            && self.fixed.assigned == was.fixed.assigned
-            && (was.fixed.given.get()).is_none_or(|g| same_paths(g, self.fixed.given(hir)));
+            && !others(&self.fixed.assigned, &was.fixed.assigned)
+            && (was.fixed.given.get()).is_none_or(|g| same_paths(g, self.fixed.given(hir), own));
         if !whole {
             return None;
         }
@@ -400,7 +405,7 @@ impl FnWrites {
             .zip(old)
             .and_then(|(was, old)| given_again(was, (old, hir, o), again));
         if let Some(now) = &given {
-            same &= (self.fixed.given.get()).is_some_and(|was| same_paths(was, now));
+            same &= (self.fixed.given.get()).is_some_and(|was| same_paths(was, now, |_| false));
         }
         if same {
             if let Some(now) = given {

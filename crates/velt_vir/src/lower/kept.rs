@@ -43,6 +43,8 @@ mod askers;
 
 #[path = "kept_impls.rs"]
 mod impls;
+#[path = "kept_views.rs"]
+mod views;
 
 #[path = "kept_changes.rs"]
 mod changes;
@@ -275,6 +277,7 @@ impl KeptLowering {
         // borrows it (`std_fns`, `names` and `hook_externs`, whose keys are its definitions'
         // names, are the only other borrows, cleared here).
         cx.hir = Whole::new(unsafe { &*(program.as_ref() as *const hir::Program) });
+        cx.known_types = cx.types.len();
         cx.types.add_after(&program.types);
         cx.types.left.stays_in(&program.types.left);
         cx.std_fns = std::cell::OnceCell::new();
@@ -290,7 +293,12 @@ impl KeptLowering {
         cx.name_numbers = std::cell::OnceCell::new();
         // Keyed by this program's types and definitions.
         cx.fn_views = None;
+        cx.anon.forget_ops();
         cx.hook_externs = std::cell::OnceCell::new();
+        // Before anything is asked of them.
+        if (self.hir.as_deref()).is_some_and(|old| old.defs.len() < program.defs.len()) {
+            cx.count_new();
+        }
         let there = (self.hir.as_deref()).map_or(vec![], |old| cx.there_now(old));
         let again =
             (self.hir.as_deref()).map_or(vec![], |old| reread::others(old, &program, files));
@@ -338,6 +346,15 @@ impl KeptLowering {
                 let slots = cx.needed_slots();
                 if self.seed.slots != slots {
                     self.seed.slots = slots;
+                }
+                if std::mem::take(&mut cx.counts_more) {
+                    let now = cx.boxing.clone();
+                    let now = cx.seed(&now);
+                    self.seed.count_as(now);
+                }
+                let [sources, tagged] = cx.extra_names();
+                if self.seed.sources != sources || self.seed.tagged != tagged {
+                    (self.seed.sources, self.seed.tagged) = (sources, tagged);
                 }
                 // A closure in an edited file can be lowered in place. Its new code
                 // must still agree with callers and captures from the running version.
@@ -442,7 +459,9 @@ impl Cx<'_> {
                 }
             }
             let p = self.hir.program(between);
-            if let Some(of) = before.other_answers(&now, p, again, &shared, &reached) {
+            if let Some(of) =
+                before.other_answers(&now, (p, &mut self.types), again, &shared, &reached)
+            {
                 return Err(format!("the edit changes what can throw ({of})"));
             }
             // What was found of a closure's number is another closure's now. (One the edit removed
@@ -516,10 +535,15 @@ impl Cx<'_> {
         // when they were lowered: answered again, and compared below.
         let same_callees = self.read_again(old, again, moved)?;
         let more = match old {
-            Some(old) => self.more_impls(old)?,
+            Some(old) => {
+                let impls = self.more_impls(old)?.into_iter().map(About::Impls);
+                let impls: Vec<About> = impls.collect();
+                [impls, self.other_views(old)?, self.other_extras(old)?].concat()
+            }
             None => vec![],
         };
-        let asked = self.forget_answers(files, literals, same_callees, more);
+        let had = old.map_or(usize::MAX, |old| old.defs.len());
+        let asked = self.forget_answers(files, literals, same_callees, (more, had));
         self.built_log = Some(vec![]);
         self.need_loud_slots();
         for (id, work) in &redo {
@@ -552,7 +576,9 @@ impl Cx<'_> {
         }
         let readers = self.same_answers(asked)?;
         self.build_readers_again(readers)?;
-        let others = self.reached_otherwise(more_state);
+        let others = self.askers_of_held(&told)?;
+        self.build_readers_again(others)?;
+        let others = self.reached_otherwise(more_state || self.told_of_reach(&told));
         self.build_readers_again(others)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
@@ -578,6 +604,7 @@ impl Cx<'_> {
         }
         if !as_counted {
             let mut next = self.close_boxing();
+            next = self.grown(next)?;
             if next.looks_into_others(&self.boxing) {
                 self.trace_again(&next)?;
                 next = self.close_boxing();

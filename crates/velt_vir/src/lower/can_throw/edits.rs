@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{Def, DefId, Program, TyId};
+use velt_sema::hir::{Def, DefId, Program, TyId, TyTable};
 
 use super::super::Cx;
 use super::{CanThrow, Made};
@@ -85,7 +85,7 @@ impl CanThrow {
     pub(in crate::lower) fn other_answers(
         &self,
         new: &CanThrow,
-        p: &Program,
+        (p, types): (&Program, &mut TyTable),
         again: &[DefId],
         shared: &FxHashSet<DefId>,
         reached: &[DefId],
@@ -112,15 +112,18 @@ impl CanThrow {
                 .all(|&d| self.closures.contains_key(&d) || !known(d) || own(d));
         let same_by = (self.by.iter()).all(|(d, t)| own(*d) || new.by.get(d) == Some(t))
             && (new.by.keys()).all(|&d| self.by.contains_key(&d) || !known(d) || own(d));
-        let said = |of: &'_ CanThrow| -> BTreeSet<String> {
+        // Of a generator function that is asked about its own steps too, or of all that are made values.
+        let said = |of: &'_ CanThrow, all: bool| -> BTreeSet<String> {
             let says = |m: &'_ Made| -> Option<String> {
                 let its = (m.generator && !own(m.of)).then_some(m.of);
                 let says: Says<'_> = (m.ty, m.throws, &m.by, its);
-                let nothing = !m.throws && m.by.is_empty() && its.is_none();
-                (!nothing).then(|| format!("{says:?}"))
+                let nothing = !m.throws && m.by.is_empty() || !all;
+                (!nothing || its.is_some()).then(|| format!("{says:?}"))
             };
             of.made.iter().filter_map(says).collect()
         };
+        let same_values = said(self, true) == said(new, true)
+            || said(self, false) == said(new, false) && self.same_values(new, p, types);
         let other = (0..self.fns.len())
             .find(|&i| self.fns.get(i) != new.fns.get(i) && !own(DefId(i as u32)));
         if let Some(i) = other {
@@ -153,7 +156,7 @@ impl CanThrow {
                 "closures",
                 same_closures && same_but_own(&self.by_name, &new.by_name),
             ),
-            ("function values", said(self) == said(new)),
+            ("function values", same_values),
             ("values of the hooks", same_set(&self.raw, &new.raw)),
             (
                 "promises",
@@ -163,8 +166,24 @@ impl CanThrow {
                 },
             ),
         ];
-        let (of, _) = same.into_iter().find(|(_, same)| !same)?;
-        Some(of.to_string())
+        let others = same.into_iter().filter(|(_, same)| !same);
+        let others: Vec<&str> = others.map(|(of, _)| of).collect();
+        (!others.is_empty()).then(|| others.join(", "))
+    }
+
+    /// Is every answer given of the values of a type (`CanThrow::value`) `new`'s too? More functions are made
+    /// values: what other code was compiled for is what it asked of the types it has.
+    fn same_values(&self, new: &CanThrow, p: &Program, types: &mut TyTable) -> bool {
+        let mut asked: Vec<(TyId, bool)> = self
+            .values
+            .borrow()
+            .iter()
+            .map(|(t, yes)| (*t, *yes))
+            .collect();
+        asked.sort_unstable();
+        asked
+            .into_iter()
+            .all(|(t, was)| new.value(p, types, t) == was)
     }
 }
 

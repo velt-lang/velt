@@ -226,6 +226,7 @@ mod extra_keys;
 mod extra_lists;
 mod extra_members;
 mod extra_names;
+mod extra_order;
 mod extra_spread;
 mod extra_tags;
 mod fn_rest_tuple;

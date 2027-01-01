@@ -94,6 +94,11 @@ impl<T: Eq + Hash> Set<T> {
         yes
     }
 
+    /// Whether it has `t`, not told as a question of a function: none that is kept follows it.
+    pub(super) fn peek(&self, t: &T) -> bool {
+        self.0.contains(t)
+    }
+
     /// Every element, in no order (module docs).
     pub(super) fn all(&self, _: Overview<'_>) -> std::collections::hash_set::Iter<'_, T> {
         self.0.iter()

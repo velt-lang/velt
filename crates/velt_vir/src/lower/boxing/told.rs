@@ -1,8 +1,9 @@
 //! The facts' fields by name, for what a function told (record.rs).
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_sema::hir::{self, DefId, TyId};
+use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use super::super::kept::About;
 use super::super::tell::{Note, Notes, Table};
 use super::super::{ice, Cx};
 use super::{CycleKey, Facts};
@@ -158,6 +159,9 @@ pub(in crate::lower) struct Told {
     tuple_writes: Table<FuncId, Vec<TyId>>,
     read_params: Table<FuncId, Vec<TyId>>,
     closure_envs: Notes<(Option<CycleKey>, DefId, Vec<TyId>)>,
+    dyn_types: Notes<TyId>,
+    dyn_held: Notes<TyId>,
+    iface_impls: Notes<(DefId, u32, TyId)>,
     /// What those owned that the program no longer has ([`Cx::forget_gone`]): the functions there were are lowered
     /// for them.
     gone: EnvParts,
@@ -165,14 +169,50 @@ pub(in crate::lower) struct Told {
     all: Facts,
 }
 
-/// The facts that only the closing of the counted types reads.
-const FOR_COUNTING: [&str; 5] = [
+/// The facts that only the closing of the counted types reads, which are compared after it, and the diagnostics
+/// made at the end of each splice.
+const FOR_COUNTING: [&str; 29] = [
     "projections",
     "parts_out",
     "shares",
     "transfers",
     "tuple_copies",
+    "identity",
+    "identity_borrows",
+    "upcasts",
+    "instances_asked",
+    "object_types",
+    "dyn_to_any",
+    "fns_asked",
+    "set_fns",
+    "weak_seeds",
+    "weak_ref_seeds",
+    "proxy_targets",
+    "proxy_casts",
+    "proxy_reads",
+    "proxied",
+    "array_view_targets",
+    "record_view_targets",
+    "tuple_view_targets",
+    "tuple_view_sources",
+    "item_views",
+    "frozen_arrays",
+    "fn_compared_keys",
+    "generic_any_keys",
+    "fn_edges",
+    "fresh_made",
 ];
+
+/// Those that are read besides to find what module state can reach (module_reach.rs), which is found again.
+const FOR_REACH: [&str; 3] = ["captures", "vtable_types", "dyn_types"];
+
+/// Those that say besides what values of any dynamic type and of an interface may hold: whether giving one up can
+/// run the program's code (glue/drop_code.rs).
+const HELD: [&str; 2] = ["dyn_held", "iface_impls"];
+
+fn for_counting(field: &str) -> bool {
+    FOR_COUNTING.contains(&field) || FOR_REACH.contains(&field) || HELD.contains(&field)
+}
 
 /// What was told since.
 pub(in crate::lower) enum News {
@@ -226,6 +266,9 @@ impl Cx<'_> {
             tuple_writes: self.facts.fn_tuple_writes.clone(),
             read_params: self.facts.fn_read_params.clone(),
             closure_envs: self.facts.closure_envs.clone(),
+            dyn_types: self.facts.dyn_types.clone(),
+            dyn_held: self.facts.dyn_held.clone(),
+            iface_impls: self.facts.iface_impls.clone(),
             #[cfg(debug_assertions)]
             all: self.facts.clone(),
         }
@@ -254,12 +297,15 @@ impl Cx<'_> {
             match now {
                 now if now == was => {}
                 ("closure_envs", _) => envs = true,
-                (field, _) if FOR_COUNTING.contains(field) => counting = true,
+                (field, _) if for_counting(field) => counting = true,
                 (field, _) => return News::ForOthers(field),
             }
         }
         #[cfg(debug_assertions)]
         self.assert_as_told(&before, (envs, counting));
+        if self.more_held(&before) {
+            return News::ForOthers("what dynamic values hold");
+        }
         if !envs {
             return match same_tuples && !counting {
                 true => News::Nothing,
@@ -283,6 +329,10 @@ impl Cx<'_> {
         let mut news = false;
         for (key, parts) in is {
             let had = was.get(&key).cloned().unwrap_or_default();
+            // (No function of before asked about the values of a type that came with the save.)
+            if had.is_empty() && self.only_new_types_have(key.as_ref()) {
+                continue;
+            }
             let new: Vec<_> = parts.difference(&had).copied().collect();
             for part in new {
                 let (runs, refers) = self.says_of_owner(part);
@@ -299,6 +349,78 @@ impl Cx<'_> {
         }
     }
 
+    /// Are the function types of `key` all such as came with the save (`Cx::known_types`)?
+    fn only_new_types_have(&mut self, key: Option<&CycleKey>) -> bool {
+        let Some(key) = key else { return false };
+        (0..self.known_types as u32).map(TyId).all(|t| {
+            if self.mentions_ph(t) {
+                return true;
+            }
+            let function = matches!(self.raw_kind(t), TyKind::FnPtr { .. } | TyKind::Dyn(..));
+            !function || self.cycle_key(t).as_ref() != Some(key)
+        })
+    }
+
+    /// May giving up an `any`, or a value of some interface, run the program's code by what such values hold since
+    /// `before`, and could not by what they held then?
+    fn more_held(&mut self, before: &Told) -> bool {
+        // By interface (`None`: any dynamic type), what is new and what was there.
+        let mut held: FxHashMap<Option<DefId>, [Vec<TyId>; 2]> = FxHashMap::default();
+        for &t in &self.facts.dyn_held {
+            let was = usize::from(before.dyn_held.contains(&t));
+            held.entry(None).or_default()[was].push(t);
+        }
+        for i in &self.facts.iface_impls {
+            let was = usize::from(before.iface_impls.contains(i));
+            held.entry(Some(i.0)).or_default()[was].push(i.2);
+        }
+        let (new, was): (Vec<_>, Vec<_>) = (held.into_values())
+            .filter(|[new, _]| !new.is_empty())
+            .map(|[new, was]| (new, was))
+            .unzip();
+        let runs: Vec<bool> = (new.iter())
+            .map(|new| !self.drops_run_code(new).is_empty())
+            .collect();
+        if !runs.contains(&true) {
+            return false;
+        }
+        // (What was there may hold a dynamic value itself: asked of what those held then.)
+        let now = (
+            std::mem::replace(&mut self.facts.dyn_held, before.dyn_held.clone()),
+            std::mem::replace(&mut self.facts.iface_impls, before.iface_impls.clone()),
+            std::mem::replace(&mut self.facts.closure_envs, before.closure_envs.clone()),
+        );
+        let ran = was.iter().map(|was| !self.drops_run_code(was).is_empty());
+        let more = runs.into_iter().zip(ran).any(|(now, was)| now && !was);
+        (
+            self.facts.dyn_held,
+            self.facts.iface_impls,
+            self.facts.closure_envs,
+        ) = now;
+        more
+    }
+
+    /// Was something told since that says what module state can reach?
+    pub(in crate::lower) fn told_of_reach(&self, before: &Told) -> bool {
+        let now = self.facts.sizes();
+        let mut both = now.iter().zip(&before.sizes);
+        both.any(|(now, was)| now != was && FOR_REACH.contains(&now.0))
+    }
+
+    /// The functions that were told of a type that no `any` holds it, where one does since `before`
+    /// (`Cx::held_as_any`); `Err`: what others are made of was. (What lists all such types is built last,
+    /// `Cx::build_iface_glues`.)
+    pub(in crate::lower) fn askers_of_held(&self, before: &Told) -> Result<Vec<FuncId>, String> {
+        let held = self.facts.dyn_types.iter();
+        let new = held.filter(|t| !before.dyn_types.contains(*t));
+        let readers = new.filter_map(|t| self.readers.get(&About::Held(*t)));
+        let of: Option<Vec<FuncId>> = readers.flatten().copied().collect();
+        let mut of = of.ok_or("the edit changes what is held as `any`")?;
+        of.sort_unstable();
+        of.dedup();
+        Ok(of)
+    }
+
     /// The facts that hold as much as `before` are the same, but for the closures' environments (`envs`) and
     /// those of [`FOR_COUNTING`] (`counting`).
     #[cfg(debug_assertions)]
@@ -309,7 +431,7 @@ impl Cx<'_> {
                 $(
                     let per_function = ["fn_tuple_writes", "fn_read_params"].contains(&stringify!($field));
                     let grew = envs && stringify!($field) == "closure_envs"
-                        || counting && FOR_COUNTING.contains(&stringify!($field));
+                        || counting && for_counting(stringify!($field));
                     assert!(
                         per_function || grew || *$field == before.all.$field,
                         "ICE: `{}` holds as much as before and other facts",

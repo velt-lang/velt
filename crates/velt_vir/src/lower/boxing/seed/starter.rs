@@ -239,6 +239,8 @@ impl CountedSeed {
             keeping: BTreeSet::new(),
             std_uses: BTreeSet::new(),
             slots: BTreeSet::new(),
+            sources: vec![],
+            tagged: vec![],
             lists: vec![],
             known: Default::default(),
             shapes: Default::default(),

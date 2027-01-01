@@ -280,6 +280,13 @@ impl Differential {
             assert!(counted.is_ok(), "{files:?}: {counted:?}");
             let whole = |p: &Program| velt_codegen_cl::Whole::of(p);
             let unlike = whole(&program).unlike(&whole(&built));
+            if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP").filter(|_| !unlike.is_empty()) {
+                let dir = std::path::PathBuf::from(dir);
+                for (name, p) in [("warm", &program), ("cold", &built)] {
+                    let text = p.whole().to_string();
+                    std::fs::write(dir.join(format!("{name}.unlike.vir")), text).expect("written");
+                }
+            }
             assert!(unlike.is_empty(), "{files:?}: {unlike:?}");
         }
         let program = program.whole().into_owned();

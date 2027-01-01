@@ -60,10 +60,16 @@ pub(super) fn has_no_name_used(
 ) -> Result<(), String> {
     for (path, name) in found {
         if let Some(gone) = name.strip_prefix(GONE) {
+            // (What a file keeps to itself no other can name: one that lists it among its exports names it there.)
+            let was = base
+                .files
+                .get(path)
+                .and_then(|f| f.defs.iter().find(|d| d.name == gone));
+            let exported = was.is_none_or(|d| d.shape.starts_with("export "));
             let name = gone.rsplit(' ').next().unwrap_or(gone);
             let elsewhere = |(p, f): (&PathBuf, &Arc<File>)| match p == path {
                 true => f.names(name),
-                false => f.may_import(name),
+                false => exported && f.may_import(name),
             };
             if new.files.iter().any(elsewhere) {
                 return Err(format!("`{name}` is gone, and still named"));

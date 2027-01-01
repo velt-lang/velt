@@ -8,7 +8,7 @@
 //! until the set is stable. Programs that share nothing lower once, with today's
 //! representation everywhere.
 
-mod changes;
+pub(in crate::lower) mod changes;
 mod cycles;
 mod cycles_keys;
 mod cycles_lint;
