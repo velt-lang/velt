@@ -380,7 +380,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             let large = away::worth_it(budget.program);
             let drops = away::drops(budget.program);
             let mut specs = const_fields::Specializations::default();
-            t.time("const_fields", || specs.note_slots(program, budget.program));
+            t.time("const_fields", || specs.note_slots(program));
             for round in 0..MAX_ROUNDS {
                 let done = speed_round(
                     program,

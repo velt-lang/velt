@@ -11,7 +11,7 @@
 //! Clones are memoized by (function, param, known fields) for the whole optimization run,
 //! so later rounds reuse them instead of cloning clones.
 
-use velt_vir::vir::{Callee, FuncId, Linkage, Local, Operand, Program, Terminator};
+use velt_vir::vir::{Callee, FuncId, Function, Linkage, Local, Operand, Program, Terminator};
 
 use super::fields::{rewrite, Facts, Known};
 use super::readonly::{is_bare, ReadOnly};
@@ -24,13 +24,19 @@ const MAX_CLONE_COST: u64 = 6_000;
 /// Clones made per optimization run at most.
 const MAX_CLONES: usize = 64;
 /// What the copies made for an environment's functions ([`Specializations::clone_env`]) may add
-/// to a program in all, by [`cost`]: this share of its size (one in so many), and no less than
-/// [`ENV_CLONES_FLOOR`]. A small wrapper has a copy for each of many functions it is made with, a
-/// large one for few: 40 copies of a wrapper of 190 made a small program 12 % larger and 20 %
-/// slower to build, for nothing, as such a wrapper's time is its own work and not its two calls.
+/// to a program in all, by [`cost`]: this share (one in so many) of the code that is not std's,
+/// and no less than [`ENV_CLONES_FLOOR`]. Not of the whole program: std's part of a release build
+/// comes from the build cache, so what a copy costs to build is measured against the rest. A
+/// small wrapper has a copy for each of several functions it is made with, a large one for few:
+/// 40 copies of a wrapper of 190 made a small program 12 % larger and 20 % slower to build, for
+/// nothing, as such a wrapper's time is its own work and not its two calls; and 60 copies of a
+/// small one, each inlined where it is called, gave the backend a fifth more to do.
 const ENV_CLONES_SHARE: u64 = 50;
 /// ...and in a small program this much.
-const ENV_CLONES_FLOOR: u64 = 1_000;
+const ENV_CLONES_FLOOR: u64 = 200;
+/// How std's functions' names begin (velt_vir `mangle`: the module path `std/…`), and glue's.
+const STD: &str = "_V3std";
+const GLUE: &str = "_G";
 
 /// Clones made so far in this optimization run.
 #[derive(Default)]
@@ -60,10 +66,14 @@ impl Specializations {
             .map(|(original, .., clone)| (*original, *clone))
     }
 
-    /// Looks through the program's module state, before the first round changes anything. `size`:
-    /// the program's, by [`cost`].
-    pub(crate) fn note_slots(&mut self, program: &Program, size: u64) {
+    /// Looks through the program's module state, before the first round changes anything.
+    pub(crate) fn note_slots(&mut self, program: &Program) {
         self.slots = Slots::find(program);
+        if self.slots.is_none() {
+            return;
+        }
+        let own = |f: &&Function| !f.symbol.starts_with(STD) && !f.symbol.starts_with(GLUE);
+        let size: u64 = program.funcs.iter().filter(own).map(cost).sum();
         self.env_room = (size / ENV_CLONES_SHARE).max(ENV_CLONES_FLOOR);
     }
 
