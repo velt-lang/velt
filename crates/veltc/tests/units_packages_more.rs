@@ -434,7 +434,8 @@ fn an_error_in_a_package_s_body_is_told_once() {
 
 /// A function of a package that the program doesn't reach is checked all the same, so what it calls
 /// as a method counts (`units::has_code`): here a `run` no code reached calls, for which a list of
-/// functions read by a key is refused.
+/// functions is refused where the class's own `run` may be one: a key that isn't written reads a member of
+/// an `any` that holds a `Counter`. Without that read the list is none of the class's (#8408).
 #[test]
 fn what_an_unreached_function_of_a_package_calls_counts() {
     let app = r#"import { named } from "lib";
@@ -461,7 +462,13 @@ console.log(new Counter().run());
 
     let calls = "export interface Runs { run(): number }\n\
                  export function started(r: Runs): number { return r.run(); }\n";
-    for (helper, refused) in [("", false), (calls, true)] {
+    let read = "const held: any = new Counter();\nconst part: string = \"count\";\nconsole.log(held[part]);\n";
+    let keyed = format!("{app}{read}");
+    for (app, helper, refused) in [
+        (&*keyed, "", false),
+        (&keyed, calls, true),
+        (app, calls, false),
+    ] {
         let dir = test_dir::TestDir::new();
         let helper = format!("export function helper(n: number): number {{ return n; }}\n{helper}");
         write(dir.path(), "lib", "n", app);
