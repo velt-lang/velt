@@ -179,7 +179,7 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
     if debug.is_none() {
         let mut cmd = Command::new(&tools.opt);
         cmd.args([
-            crate::clang::opt_flag(),
+            opt_level(crate::clang::opt_flag()),
             &format!("-mtriple={}", target.triple),
             "-",
             "-o",
@@ -200,6 +200,17 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
         .args(target.threads.then_some(THREAD_FEATURES))
         .args(["-", "-o", "-"]);
     run_piped(cmd, &input, "llc")
+}
+
+/// `opt`'s spelling of clang's level `flag`: the ones for size have no `-O` flag of their own in
+/// newer LLVMs ("The optimization level "Os" is no longer supported"), and every one since 16
+/// takes them as a pipeline.
+fn opt_level(flag: &'static str) -> &'static str {
+    match flag {
+        "-Os" => "-passes=default<Os>",
+        "-Oz" => "-passes=default<Oz>",
+        other => other,
+    }
 }
 
 /// What is wrong with tools too old for a program of several threads, and what helps.
