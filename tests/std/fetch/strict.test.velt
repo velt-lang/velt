@@ -224,11 +224,23 @@ describe("a request", () => {
       expect(`${JSON.stringify(url)} ${made}`).toBe(`${JSON.stringify(url)} TypeError`);
     }
     expect(new Request("http://a.test/b/../c").url).toBe("http://a.test/c");
-    // (Node gives the host as `xn--bcher-kva.example`.)
-    const outside = "http://b\u00fccher.example/\u00fc";
-    expect(new Request(outside).url).toBe(outside);
-    expect(Response.redirect(outside).headers.get("location")).toBe(outside);
-    expect(() => new Request("http://a:b@b\u00fccher.example/")).toThrow("URL");
+    // The rest of a URL is written the same after a host outside ASCII (Node gives `xn--bcher-kva.example`).
+    for (const host of ["a.test", "b\u00fccher.example"]) {
+      const url = `  http://${host}:80/a b/../\u00fc\r\nx-added: 1\u0000\u007f\t?q \r\n#h `;
+      const clean = `http://${host}/%C3%BCx-added:%201%00%7F?q%20#h`;
+      expect(new Request(url).url).toBe(clean);
+      expect(Response.redirect(url).headers.get("location")).toBe(clean);
+    }
+    for (const bad of [
+      "a:b@b\u00fccher.example",
+      "b\u00fc cher",
+      "b\u00fc\u0000",
+      "b\u00fc%0d",
+      "b\u00fc\u0085",
+    ]) {
+      expect(() => new Request(`http://${bad}/`)).toThrow("URL");
+      expect(() => Response.redirect(`http://${bad}/`)).toThrow("URL");
+    }
   });
 
   it("has none of the methods the standard forbids", async () => {

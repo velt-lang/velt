@@ -23,20 +23,22 @@ export function isReceived(input: string): bool {
 
 /**
  * The serialization of the absolute URL `input`; Node's `TypeError` for anything else. A URL whose host
- * has letters outside ASCII (`http://bücher.example/`) stays as it was given: `velt/net/url` doesn't parse
- * one yet, while it is a URL to Node.
+ * has letters outside ASCII (`http://bücher.example/`) keeps it, and is written like any other URL
+ * after it: `velt/net/url` doesn't parse such a host yet, while Node gives it as `xn--…`.
  */
 export function absoluteUrl(input: string): string throws TypeError {
-  return parsed(input)?.href ?? input;
+  const u = URL.parse(input);
+  return u == null ? besideHost(input) : u.href;
 }
 
 /** As `absoluteUrl`, for a request: no credentials in it. */
 export function requestUrl(input: string): string throws TypeError {
-  const u = parsed(input);
-  if (u != null) {
-    refuseCredentials(u, input);
+  const u = URL.parse(input);
+  if (u == null) {
+    return besideHost(input);
   }
-  return u?.href ?? input;
+  refuseCredentials(u, input);
+  return u.href;
 }
 
 /** Node's `TypeError` for a URL with credentials, `input` as it was given. */
@@ -48,30 +50,47 @@ export function refuseCredentials(u: URL, input: string) throws TypeError {
   }
 }
 
-// Null for a URL that has such a host.
-function parsed(input: string): URL | null throws TypeError {
-  const u = URL.parse(input);
-  if (u == null && !hostOutsideAscii(input)) {
+// The serialization of `input`, which the parser refused, where that is for its host being outside ASCII.
+// The rest is parsed after another host, so line ends are gone and control characters and blanks escaped
+// in it as in any URL.
+function besideHost(input: string): string throws TypeError {
+  const clean = input.replaceAll("\t", "").replaceAll("\n", "").replaceAll("\r", "").trim();
+  const start = schemeLength(clean);
+  const end = start == 0 ? 0 : hostEnd(clean, start);
+  const u = end == 0 ? null : URL.parse(`${clean.slice(0, start)}${PLACE}${clean.slice(end)}`);
+  if (u == null) {
     throw new TypeError(`Failed to parse URL from ${input}`);
   }
-  return u;
+  const href = u.href;
+  const at = href.indexOf(PLACE);
+  return `${href.slice(0, at)}${clean.slice(start, end)}${href.slice(at + (PLACE.length as i64))}`;
 }
 
-// Does the host of the `http:` or `https:` URL `input` have a character outside ASCII, and no user name
-// before it?
-function hostOutsideAscii(input: string): bool {
-  const lower = input.slice(0, 8).toLowerCase();
-  const start: i64 = lower.startsWith("http://") ? 7 : lower == "https://" ? 8 : -1;
-  let found = false;
-  for (let i = start; start >= 0 && i < (input.length as i64); i++) {
-    const c = input.charCodeAt(i) as i64;
-    if (c == 47 || c == 63 || c == 35 || c == 92) {
-      break; // `/`, `?`, `#` and `\`
+// The host in the place of one outside ASCII while the rest is parsed.
+const PLACE = "host.invalid";
+
+// How long `http://` or `https://` at the start of `url` is, in any case; 0 without one.
+function schemeLength(url: string): i64 {
+  const start = url.slice(0, 8).toLowerCase();
+  return start == "https://" ? 8 : start.startsWith("http://") ? 7 : 0;
+}
+
+// Where the host that starts at `start` of `url` ends, when it has letters outside ASCII and nothing that
+// no host has (a control character, a blank, `%`, a user name's `@`, …); 0 for any other.
+function hostEnd(url: string, start: i64): i64 {
+  let outside = false;
+  let i = start;
+  while (i < (url.length as i64)) {
+    const c = url.charCodeAt(i) as i64;
+    if (c == 47 || c == 63 || c == 35 || c == 92 || c == 58) {
+      break; // `/`, `?`, `#`, `\` and the port's `:`
     }
-    if (c <= 32 || c == 64) {
-      return false; // A space or a control character, and `@`.
+    const letter = (c | 32) >= 97 && (c | 32) <= 122;
+    if (c <= 160 && !letter && !(c >= 48 && c <= 57) && c != 45 && c != 46 && c != 95) {
+      return 0;
     }
-    found = found || c > 127;
+    outside = outside || c > 160;
+    i++;
   }
-  return found;
+  return outside ? i : 0;
 }

@@ -3,6 +3,7 @@
 // field of a Server-Sent Event. Over HTTP/1.1 and HTTP/2, whose fields hold no line end either.
 import { HttpRequest, HttpResponse, serve, serveHttp } from "../src/lib";
 import { BodyStream, setCookie } from "velt/net/http";
+import { utf8Encode } from "velt/encoding";
 import { connect } from "velt/net";
 import { describe, expect, it } from "velt/test";
 import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
@@ -199,6 +200,31 @@ describe("a received header", () => {
     for (const id of ["\u20ac5", "\u00e9", "\u{1f511}", "plain"]) {
       const r = await fetch(`http://127.0.0.1:${server.port}/`, { headers: { "x-id": id } });
       expect(`${r.status} ${r.headers.get("x-id")} ${await r.text()}`).toBe(`200 ${id} a`);
+    }
+    server.close();
+  });
+});
+
+describe("a redirect to what a client sent", () => {
+  it("adds no line to the response, whatever the host is", async () => {
+    const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+      return Response.redirect(await req.text());
+    });
+    for (const host of ["a.test", "b\u00fccher.example"]) {
+      const c = await connect(`127.0.0.1:${server.port}`);
+      const body = `http://${host}/a\r\nx-added: 1\r\n\r\nb\u0000 c`;
+      const length = utf8Encode(body).length;
+      await c.write(
+        `POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: ${length}\r\n\r\n${body}`,
+      );
+      let text = "";
+      for (let piece = await c.readString(); piece != ""; piece = await c.readString()) {
+        text += piece;
+      }
+      c.close();
+      expect(text.split("\r\n")[0]).toBe("HTTP/1.1 302 Found");
+      expect(text).toContain(`\r\nlocation: http://${host}/ax-added:%201b%00%20c\r\n`);
+      expect(text.toLowerCase().includes("\nx-added")).toBe(false);
     }
     server.close();
   });
