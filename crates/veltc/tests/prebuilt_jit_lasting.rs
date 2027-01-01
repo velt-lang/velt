@@ -266,6 +266,59 @@ fn objects_that_come_after_the_start_are_for_the_next() {
     }
 }
 
+/// A function given away, which a save leaves in use: the program restarts behind, with the version handed over.
+const GIVEN: &str = r#"const registry: (() => string)[] = [];
+let said = "";
+function setup(n: number, m: number): void {
+  const own = () => { said = `one ${n}`; return said; };
+  registry.push(own);
+}
+const setups = [setup];
+async function main() {
+  setups[0](1, 2);
+  while (true) {
+    console.log("runs " + registry[0]());
+    await sleep(10);
+  }
+}
+"#;
+
+/// A process that is handed its version keeps to that version's hook library, though the cache has the objects of
+/// more modules by then and a library of them all, as other builds made them meanwhile: the check behind the program
+/// builds what was handed over.
+#[test]
+fn a_version_handed_over_is_checked_with_its_library() {
+    let place = Place::new(GIVEN);
+    let hooks = std::fs::read_dir(place.app.join("cache/warm/hooks")).unwrap();
+    let has = |p: &PathBuf| {
+        let text = std::fs::read(p).unwrap_or_default();
+        String::from_utf8_lossy(&text)
+            .lines()
+            .any(|l| l.starts_with("entry velt_hook_string_repeat "))
+    };
+    let object = (hooks.map(|e| e.unwrap().path()).find(has)).expect("the module's object");
+    let aside = place.app.join("aside");
+    // The library of all modules, and the one without this module.
+    for without in [false, true] {
+        if without {
+            std::fs::rename(&object, &aside).unwrap();
+        }
+        let first = place.start();
+        says(&first, Mark::default(), REPLACED_LINKED);
+    }
+    let dev = place.start();
+    (dev.wait_stdout(Mark::default(), "runs one 1")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(count(&dev, "are compiled in"), 0, "{}", dev.transcript());
+    let mark = dev.mark();
+    place.save(&GIVEN.replace("`one ${n}`", "`two ${n} ${m}`"));
+    says(&dev, mark, "velt dev: hot-swapped ");
+    // (The restart is made ready when the old function has been in use for a second.)
+    std::fs::rename(&aside, &object).unwrap();
+    says(&dev, mark, "velt dev: restarted (");
+    says(&dev, mark, CHECKED);
+    assert_eq!(count(&dev, UNLIKE), 0, "{}", dev.transcript());
+}
+
 /// The library is there only after the process began: its modules stay compiled in, also in what a restart hands
 /// over, and no save restarts the program for it.
 #[test]
