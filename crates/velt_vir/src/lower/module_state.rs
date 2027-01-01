@@ -712,16 +712,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let process = a == Access::Process;
                 let b = lw.state_through(Operand::Copy(Place::local(slot)), process);
                 lw.terminate(Terminator::Return(b));
-                let name = match process {
-                    true => "_Gmodule_state_process",
-                    false => "_Gmodule_state",
-                };
+                let name = super::MODULE_ACCESS[usize::from(process)];
                 (name, vec![Ty::U64], Ty::Ptr)
             }
             Access::Block => {
                 let b = lw.block_through();
                 lw.terminate(Terminator::Return(b));
-                ("_Gmodule_block", vec![], Ty::Ptr)
+                (super::MODULE_ACCESS[2], vec![], Ty::Ptr)
             }
             Access::Ready => {
                 let state = lw.new_local(Ty::Ptr, Some("state".into()));
