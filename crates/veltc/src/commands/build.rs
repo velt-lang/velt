@@ -130,7 +130,8 @@ fn runnable_here(target: &str) -> Result<(), String> {
              `velt build --target {target}` and run it on that system",
             velt_link::host_triple()
         )),
-        None => Err(format!("unsupported target `{target}`")),
+        None => Err(velt_common::target::refusal(target)
+            .unwrap_or_else(|| format!("unsupported target `{target}`"))),
     }
 }
 

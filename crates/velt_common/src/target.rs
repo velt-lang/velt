@@ -111,7 +111,7 @@ pub fn refusal(triple: &str) -> Option<String> {
     let system = System::of(triple)?;
     matches!(system, System::Ios { .. } | System::Android).then(|| {
         format!(
-            "unsupported target `{triple}`: velt doesn't build programs for {} yet",
+            "unsupported target `{triple}`: velt does not build for {}",
             system.name()
         )
     })
@@ -167,9 +167,12 @@ mod tests {
     #[test]
     fn known_systems_without_support_are_refused_by_name() {
         for (triple, name) in [
-            ("aarch64-apple-ios", "for iOS yet"),
-            ("aarch64-apple-ios-sim", "for the iOS simulator yet"),
-            ("aarch64-linux-android", "for Android yet"),
+            ("aarch64-apple-ios", "does not build for iOS"),
+            (
+                "aarch64-apple-ios-sim",
+                "does not build for the iOS simulator",
+            ),
+            ("aarch64-linux-android", "does not build for Android"),
         ] {
             let why = refusal(triple).unwrap_or_default();
             assert!(why.contains(name) && why.contains(triple), "{why}");

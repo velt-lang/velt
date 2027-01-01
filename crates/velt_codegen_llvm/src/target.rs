@@ -458,6 +458,7 @@ mod tests {
             "aarch64-apple-ios-sim",
             "aarch64-apple-tvos",
             "aarch64-linux-android",
+            "x86_64-unknown-linux-android29",
             "x86_64-unknown-linux-ohos",
         ] {
             assert!(
