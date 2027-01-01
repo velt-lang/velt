@@ -271,7 +271,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let watched = lw.cx.hir.closure_changes().get(&def).is_some();
         for (field, ty) in lw.cell_captures(def) {
             let cell = Operand::Copy(proj(&base, Proj::Field(field)));
-            if lw.cx.refers(ty) {
+            if lw.cx.cycle_cell(ty) || lw.cx.refers(ty) {
                 let glue = cfunc(lw.cx.func(Work::Glue(Glue::WeakBoxTrace, ty)));
                 lw.visit_child(cell, glue, tv);
             } else if watched {
@@ -353,12 +353,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
 impl Cx<'_> {
     /// Does the environment of closure `def` at `targs` own a counted object the trace glue
-    /// visits? One that owns none can't be on a path back to a key, so it isn't visited, but for
+    /// visits, a tracked cell too? One that owns none can't be on a path back to a key, so it isn't visited, but for
     /// one that changes what it captured (glue/closure_left.rs).
     pub(in crate::lower) fn env_refers(&mut self, def: DefId, targs: &[TyId]) -> bool {
         let owned = self.env_owned(def, targs);
         self.hir.closure_changes().get(&def).is_some()
-            || owned.into_iter().any(|(t, _)| self.refers(t))
+            || (owned.into_iter()).any(|(t, cell)| cell && self.cycle_cell(t) || self.refers(t))
     }
 
     /// The closures a function value of type `t` may hold whose environment the trace glue
