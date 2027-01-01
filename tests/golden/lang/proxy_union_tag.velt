@@ -1,0 +1,69 @@
+// The tag of a union that a proxy was cast to is what its `get` trap answers at each read (#7464), whether or
+// not the program writes a tag anywhere.
+type On = { st: "on"; n: number };
+type Off = { st: "off"; n: number };
+type S = On | Off;
+
+const raw: any = { st: "off", n: 1 };
+let calls = 0;
+let ans: string = "on";
+const u: S = new Proxy(raw, {
+  get(t: any, k: any): any {
+    if (k === "st") {
+      calls++;
+      if (ans === "x") throw new Error("trap");
+      return ans;
+    }
+    return t[k];
+  },
+}) as S;
+
+calls = 0;
+console.log(u.st, u.st === "on", calls);
+ans = "off";
+calls = 0;
+console.log(u.st, calls);
+calls = 0;
+switch (u.st) {
+  case "on": console.log("on"); break;
+  default: console.log("d", calls);
+}
+
+function told(s: S): string {
+  switch (s.st) {
+    case "on": return "on" + s.n;
+    case "off": return "off" + s.n;
+    default: return "none";
+  }
+}
+console.log(told(u));
+ans = "on";
+console.log(told(u), [u, u].map(told).join());
+ans = "other";
+console.log(told(u), u.st === "on", u.st === "off");
+ans = "x";
+try {
+  console.log(u.st);
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+try {
+  console.log(told(u));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+
+// One in a function, of an object made there, and one whose target has no such fields.
+function make(first: string): S {
+  let st = first;
+  return new Proxy({} as any, {
+    get(_t: any, k: any): any {
+      const now = st;
+      if (k === "st") st = st === "on" ? "off" : "on";
+      return k === "n" ? 5 : now;
+    },
+  }) as S;
+}
+const turns = make("on");
+const [a, b] = [turns.st === "on", turns.st === "on"];
+console.log(a !== b, turns.n);
