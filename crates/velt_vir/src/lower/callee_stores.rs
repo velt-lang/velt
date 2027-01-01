@@ -60,6 +60,8 @@ pub(super) struct Stores {
     closures: bool,
     /// It runs code that isn't known, which may write what loose code does (loose.rs).
     unknown: bool,
+    /// It may run a `dispose` of std's (`Scan::ends`).
+    ends: bool,
     /// The arguments of its own it calls, by position.
     params: u64,
 }
@@ -72,7 +74,7 @@ impl Say for Stores {
         Said::List(vec![
             names.say(),
             flags.say(),
-            (self.arrays, self.unknown).say(),
+            (self.arrays, self.unknown, self.ends).say(),
         ])
     }
 }
@@ -87,15 +89,19 @@ impl Stores {
     }
 
     pub(super) fn arrays(&self) -> bool {
-        self.arrays || self.unknown
+        self.arrays || self.unknown || self.ends
     }
 
     pub(super) fn closures(&self) -> bool {
-        self.closures || self.unknown
+        self.closures || self.unknown || self.ends
     }
 
     pub(super) fn unknown(&self) -> bool {
         self.unknown
+    }
+
+    pub(super) fn ends(&self) -> bool {
+        self.ends
     }
 
     /// Add what a callee writes; its arguments are the call's to tell.
@@ -107,6 +113,7 @@ impl Stores {
         self.arrays |= other.arrays;
         self.closures |= other.closures;
         self.unknown |= other.unknown;
+        self.ends |= other.ends;
         before != flags(self)
     }
 }
@@ -367,7 +374,7 @@ impl Cx<'_> {
             let made = !taken(i) && matches!(self.raw_kind(l.ty), TyKind::FnPtr { .. });
             if !made && !lent.contains(&(i as u32)) {
                 let t = self.subst(l.ty, &s.targs);
-                s.unknown |= self.drops_dispose(t);
+                self.note_drop(t, &mut s);
             }
         }
         self.scan_block(&f.body.block, &mut s);
@@ -388,6 +395,7 @@ impl Cx<'_> {
                 arrays: s.arrays,
                 closures: s.closures,
                 unknown: s.unknown,
+                ends: s.ends,
                 params: s.params,
             },
             calls,
