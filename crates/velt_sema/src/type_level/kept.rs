@@ -77,6 +77,36 @@ impl Kept {
 }
 
 impl Ctx<'_> {
+    /// Runs `f`, which reduces deferred types, and forgets the errors of that, each reduction that
+    /// reported one, and those `f` gives unless they were reduced before: such a type is as if
+    /// nobody had asked for it.
+    pub(super) fn reduce_or_forget(&mut self, f: impl FnOnce(&mut Self) -> Vec<TyId>) {
+        let before = self.diags.len();
+        let old: rustc_hash::FxHashSet<TyId> = self.type_level.kept.of.keys().copied().collect();
+        let had: rustc_hash::FxHashSet<TyId> = self.type_level.reduced.keys().copied().collect();
+        let mut forget = f(self);
+        self.diags.truncate(before);
+        let level = &mut self.type_level;
+        forget.extend(level.kept.of.keys().filter(|t| !old.contains(t)));
+        level.kept.of.retain(|t, _| old.contains(t));
+        for t in forget.into_iter().filter(|t| !had.contains(t)) {
+            level.reduced.remove(&t);
+        }
+    }
+
+    /// What deferred type `t` reduces to, unless that reports an error or is one.
+    pub(super) fn reduces(&mut self, t: TyId) -> Option<TyId> {
+        let before = self.diags.len();
+        // (One that failed at a site is not reported there again.)
+        let sites = self.type_level.failed_sites.len();
+        let known = (sites > 0).then(|| self.type_level.failed_sites.clone());
+        let r = self.reduce_op(t);
+        if self.type_level.failed_sites.len() > sites {
+            self.type_level.failed_sites = known.unwrap_or_default();
+        }
+        (self.diags.len() == before && !self.ty.has_error(r)).then_some(r)
+    }
+
     /// Keeps the errors reduction `t` reported, those from `before` on in the diagnostics. One
     /// a nested reduction already keeps (or reported again) keeps its id: both report it.
     pub(super) fn keep_reduction_errors(&mut self, t: TyId, before: usize) {

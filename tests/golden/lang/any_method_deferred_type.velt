@@ -1,0 +1,58 @@
+// Methods and getters called through `any` whose class makes instances of a generic class, and the
+// field initializer of that one has a conditional type of its type parameter.
+type Item<T> = T extends (infer U)[] ? U : never;
+
+function none<U>(): number {
+  const list: ([U] extends [string] ? string : number)[] = [];
+  return list.length;
+}
+
+class Held<U> {
+  readonly size: number = none<U>();
+  constructor(readonly value: U) {}
+}
+
+class Plain<U> {
+  readonly size: number = none<U>();
+}
+
+class Cell<T> {
+  constructor(private readonly value: T) {}
+  get item(): number {
+    return new Plain<Item<T>>().size;
+  }
+  held(): string {
+    const h = new Held<T>(this.value);
+    return `${typeof h.value} ${h.size}`;
+  }
+}
+
+class Named<T> extends Cell<T> {
+  name(): number {
+    return new Plain<T>().size;
+  }
+}
+
+function cell<T>(v: T): any {
+  return new Cell<T>(v);
+}
+
+function read(c: any): string {
+  return `${c.item} ${c.held()}`;
+}
+
+function main() {
+  console.log(read(cell(1)));
+  console.log(read(cell("a")));
+  console.log(read(cell([1, 2])));
+  console.log(read(cell(["a"])));
+  console.log(read(cell({ age: 3 })));
+  const named: any = new Named<string>("n");
+  console.log(read(named), named.name());
+  const list: any[] = [new Cell<boolean>(true), new Named<{ k: string }>({ k: "v" })];
+  console.log(list.map((c) => c.held()).join());
+  const inside: any = { of: new Map<string, Cell<string[]>>([["x", new Cell(["y"])]]) };
+  console.log(read(inside.of.get("x")), list[1].name());
+}
+
+main();
