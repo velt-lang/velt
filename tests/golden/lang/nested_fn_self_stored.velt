@@ -98,6 +98,7 @@ function inner(k: number): Same {
 
 // The name it uses is the module's, though a block beside it has one of its own: it captures nothing.
 const apart = 3;
+
 function beside(): Same {
   for (let n = 0; n < 1; n++) {
     const apart = n;
@@ -201,6 +202,38 @@ async function sent(k: number): Promise<number> {
   return await spawn(async () => f(3));
 }
 
+/** Called by its name here, and by nothing but the value it stored after that. */
+function stored(k: number): number {
+  const list: (() => number)[] = [];
+  const held: { f: (() => number) | null } = { f: null };
+  function h(): number {
+    list.push(h);
+    held.f = h;
+    return k + list.length;
+  }
+  const sum = h() + list[0]() * 10 + held.f!() * 100;
+  // (What the lists hold holds them.)
+  list.length = 0;
+  held.f = null;
+  return sum;
+}
+
+/** Two that store each other. */
+function storedPair(k: number): number {
+  const list: (() => number)[] = [];
+  function a(): number {
+    list.push(b);
+    return k;
+  }
+  function b(): number {
+    list.push(a);
+    return k + 1;
+  }
+  const sum = a() + list[0]() * 10 + list[1]() * 100;
+  list.length = 0;
+  return sum;
+}
+
 async function main() {
   const made: [string, (k: number) => Same][] = [
     ["arrow", arrow],
@@ -234,6 +267,7 @@ async function main() {
   }
   console.log(sum, pair(1));
   console.log(await timed(3), await sent(4));
+  console.log(stored(1), storedPair(1));
 
   const set = new Set<Same>();
   const f = arrow(1);
