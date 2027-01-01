@@ -154,6 +154,10 @@ pub(crate) struct ForReload {
     pub converted_before: rustc_hash::FxHashSet<TyId>,
     /// This check is a reload whose program says the calls and types the kept one says (`crate::kept_calls`).
     pub same_calls: bool,
+    /// What the bodies asked about the types there are, when the check keeps itself.
+    pub types_asked: std::cell::RefCell<std::collections::BTreeSet<crate::units::asked::Question>>,
+    /// How many definitions and implementations the kept check has.
+    pub had: (u32, usize),
 }
 
 impl Facts {
