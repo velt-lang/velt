@@ -13,9 +13,6 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, PassMode, TyId, TyKind};
 use crate::infer::UntoldSlots;
 
-/// What the expected result says of the type parameters in the callee's (`super::arrow_result_core`).
-type RetCore<'a> = (Option<(usize, TyId)>, &'a [(u32, TyId)]);
-
 impl FnCx<'_, '_> {
     /// Check `args` (typed ones first, then context-typed literals, then arrows), binding
     /// type parameters from each; results in parameter order. With `collect`, an iterable
@@ -27,7 +24,7 @@ impl FnCx<'_, '_> {
         slots: &mut [Option<TyId>],
         (context, open): (&[Option<TyId>], &UntoldSlots),
         args: &[ast::Expr],
-        (collect, system, (ret_core, wider), c_fn): (bool, bool, RetCore, CCall),
+        (collect, system, ret_core, c_fn): (bool, bool, Option<(usize, TyId)>, CCall),
     ) -> Vec<hir::Expr> {
         let order = self.arg_order(c, args, slots);
         // Slots fixed before any argument (explicit type arguments, the receiver's).
@@ -108,7 +105,6 @@ impl FnCx<'_, '_> {
             self.rest_tuple_slot(&args[i], p.ty, &mut known);
             let owned = p.mode == PassMode::Owned;
             self.arrow_result_core((&args[i], p.ty, owned), ret_core, slots, &mut known);
-            self.arrow_gives_nothing((&args[i], p.ty, owned), wider, slots, &mut known);
             let outer = self.cx.type_level.use_site.replace(args[i].span);
             let open = tuple_shaped(&args[i]) && self.cx.has_tuple_rest_field(p.ty);
             let shut = std::mem::replace(&mut self.cx.type_level.open_rest, open);

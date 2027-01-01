@@ -186,7 +186,9 @@ mod written_type;
 mod written_values;
 mod yield_infer;
 
-use self::expr::{open_union_args::UntoldCall, trial_memo::NamedLocal};
+use self::expr::{
+    arrow_result_core::WiderCall, open_union_args::UntoldCall, trial_memo::NamedLocal,
+};
 use rustc_hash::FxHashMap;
 
 use velt_common::Span;
@@ -356,6 +358,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The calls whose expected union its order didn't fit, and whether leaving its type
     /// parameters open did (`expr/open_union_args.rs`).
     pub untold_calls: FxHashMap<Span, Vec<(UntoldCall, bool)>>,
+    /// Calls an arrow among whose arguments had to give nothing too, or did not fit either way
+    /// (`expr/arrow_result_core.rs`).
+    pub wider_calls: FxHashMap<Span, Vec<(WiderCall, bool)>>,
     pub trial_closures: FxHashMap<(Span, Option<TyId>, Vec<NamedLocal>), TyId>,
     pub arrow_trials: FxHashMap<(Span, Vec<NamedLocal>), TyId>,
     /// The type of each `Promise.all`-like call's tuple form (by its argument) checked without

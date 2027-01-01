@@ -17,7 +17,14 @@ impl Ctx<'_> {
         (a, m): (TyId, Nothing),
     ) -> TyId {
         let TyKind::Param(k) = *self.ty.kind(p) else {
-            return a;
+            // `R | Promise<R> | undefined`: the `null` is the bare `R`'s.
+            let members = self.union_members(p).unwrap_or_default();
+            let takes = (members.iter()).any(|m| matches!(self.ty.kind(*m), TyKind::Param(_)));
+            let null = n == Nothing::Undefined && m.has_null();
+            return match takes && null && matches!(self.matching_context, Matching::No) {
+                true => self.ty.option_of(a, Nothing::Null),
+                false => a,
+            };
         };
         let may = match n.has_null() {
             true => m.has_null().then_some(Nothing::Null),

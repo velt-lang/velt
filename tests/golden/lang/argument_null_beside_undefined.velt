@@ -50,3 +50,24 @@ class Sig<T> {
 const s = new Sig<string | null>(null);
 const z: string | null | undefined = s.or((t) => t);
 console.log(z, s.or((t) => t));
+
+// Beside other members of the union too.
+async function w<R>(v: R | Promise<R> | undefined): Promise<R | undefined> {
+  return await v;
+}
+
+function one<R>(v: R | R[] | undefined, d: R): R {
+  return v === undefined ? d : Array.isArray(v) ? v[0] : v;
+}
+
+function later(n: number): Promise<string | null> | null | undefined {
+  return n === 0 ? Promise.resolve(null) : n === 1 ? undefined : n === 2 ? null : Promise.resolve("p");
+}
+
+async function waits(): Promise<void> {
+  for (const n of [0, 1, 2, 3]) {
+    console.log(await w(un(n)), await w(later(n)), one(un(n), "d"));
+  }
+}
+
+void waits();

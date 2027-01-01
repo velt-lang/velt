@@ -89,6 +89,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             null_flag_read: false,
             trial_answers: FxHashMap::default(),
             untold_calls: FxHashMap::default(),
+            wider_calls: FxHashMap::default(),
             trial_closures: FxHashMap::default(),
             arrow_trials: FxHashMap::default(),
             tuple_trials: FxHashMap::default(),

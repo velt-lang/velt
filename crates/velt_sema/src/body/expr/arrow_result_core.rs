@@ -14,8 +14,18 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::args::{as_arrow, Callable};
-use crate::body::{FnCx, Want};
-use crate::hir::{TyId, TyKind};
+use super::trial_memo::NamedLocal;
+use crate::body::recheck::Mark;
+use crate::body::FnCx;
+use crate::hir::{self, TyId, TyKind};
+
+/// What is known of a callee's type parameters.
+type Slots = Vec<Option<TyId>>;
+
+/// One check of a call whose arrows may have to give nothing too: what is known of its type parameters,
+/// what the context says of them and the wider of it, its parameters' types (an overload has others),
+/// and the locals its arguments name.
+pub(crate) type WiderCall = ([Slots; 3], Vec<TyId>, Vec<NamedLocal>);
 
 impl FnCx<'_, '_> {
     /// `T` and `R` of a call to `c` expected as `exp`: its result is the bare type parameter
@@ -80,39 +90,93 @@ impl FnCx<'_, '_> {
         differ.chain(noted).collect()
     }
 
-    /// For an argument with an arrow (itself, or in a literal) for a parameter of type `p_ty`: each of
-    /// `wider` still unknown takes that type, which holds nothing too, when the argument doesn't check
-    /// with the type known.
-    pub(super) fn arrow_gives_nothing(
+    /// The arguments of a call, checked by `check` with the slots `context` gives; where that reports an
+    /// error and an arrow among them may have to give nothing too, with the types of `wider` in their
+    /// place, when only that fits. `context` is then the one used. (A call is remembered only when its
+    /// first check failed, so that one in an arm isn't tried in every check of those around it.)
+    pub(super) fn args_giving_nothing(
         &mut self,
-        (arg, p_ty, owned): (&ast::Expr, TyId, bool),
-        wider: &[(u32, TyId)],
-        slots: &[Option<TyId>],
-        known: &mut [Option<TyId>],
-    ) {
-        for &(k, whole) in wider {
-            let at = k as usize;
-            let narrow = known.get(at).copied().flatten();
-            if slots[at].is_some() || narrow.is_none_or(|t| t == whole) {
-                continue;
-            }
-            let mut named = vec![];
-            crate::types::collect_params(&self.cx.ty, p_ty, &mut named);
-            if !named.contains(&k) || !holds_arrow(arg) {
-                continue;
-            }
-            let expected = self.cx.subst_known(p_ty, known);
-            // Remembered: a call in the arrow is asked the same in every check of this one.
-            let fits = self.remembered_trial(arg, expected, |s| match as_arrow(arg) {
-                Some(a) if matches!(s.cx.ty.kind(expected), TyKind::FnPtr { .. }) => {
-                    s.closure(a, Some(expected), owned).ty
+        (c, args): (&Callable, &[ast::Expr]),
+        span: Span,
+        (wider, slots, context): (&[(u32, TyId)], &mut Slots, &mut Slots),
+        check: impl Fn(&mut Self, &mut Slots, &mut Slots) -> Vec<hir::Expr>,
+    ) -> Vec<hir::Expr> {
+        let Some(whole) = self.wider_context((c, args), wider, slots, context) else {
+            return check(self, slots, context);
+        };
+        let (given, narrow) = (slots.clone(), context.clone());
+        let this = |s: &mut Self| -> WiderCall {
+            let named = args.iter().flat_map(|a| s.named_local_types(a));
+            let known = [given.clone(), narrow.clone(), whole.clone()];
+            (
+                known,
+                c.params.iter().map(|p| p.ty).collect(),
+                named.collect(),
+            )
+        };
+        if self.wider_calls.contains_key(&span) {
+            let this = this(self);
+            let before = self.wider_calls[&span].iter().find(|(k, _)| *k == this);
+            if let Some(&(_, wide)) = before {
+                if wide {
+                    *context = whole;
                 }
-                _ => s.expr(arg, Some(expected), Want::Move).ty,
-            });
-            if fits.is_none() {
-                known[at] = Some(whole);
+                return check(self, slots, context);
             }
         }
+        let (mark, temps) = (Mark::here(self.cx), self.call_temps.len());
+        let hint = self.immediate_hint;
+        for by in [&narrow, &whole] {
+            context.clone_from(by);
+            let frames = self.trial_frames();
+            let checked = check(self, slots, context);
+            let fits = !mark.own_errors(self.cx);
+            if fits && *by == narrow {
+                return checked;
+            }
+            if fits {
+                let this = this(self);
+                (self.wider_calls.entry(span).or_default()).push((this, true));
+                return checked;
+            }
+            mark.rollback_keeping_bodies(self.cx);
+            self.call_temps.truncate(temps);
+            self.restore_trial_frames(frames);
+            self.immediate_hint = hint;
+            slots.clone_from(&given);
+            self.wrapper_calls.retain(|k, _| k.0 != span);
+        }
+        let this = this(self);
+        (self.wider_calls.entry(span).or_default()).push((this, false));
+        *context = narrow;
+        check(self, slots, context)
+    }
+
+    /// `context` with the types of `wider` for the slots that are still unknown and that an argument with
+    /// an arrow names; `None` where there is none.
+    fn wider_context(
+        &self,
+        (c, args): (&Callable, &[ast::Expr]),
+        wider: &[(u32, TyId)],
+        slots: &[Option<TyId>],
+        context: &[Option<TyId>],
+    ) -> Option<Slots> {
+        if wider.is_empty() {
+            return None;
+        }
+        let mut named = vec![];
+        for (_, p) in args.iter().zip(&c.params).filter(|(a, _)| holds_arrow(a)) {
+            crate::types::collect_params(&self.cx.ty, p.ty, &mut named);
+        }
+        let (mut any, mut whole) = (false, context.to_vec());
+        for &(k, t) in wider.iter().filter(|(k, _)| named.contains(k)) {
+            let at = k as usize;
+            if slots[at].is_none() && context[at].is_some_and(|narrow| narrow != t) {
+                whole[at] = Some(t);
+                any = true;
+            }
+        }
+        any.then_some(whole)
     }
 }
 

@@ -175,22 +175,19 @@ impl FnCx<'_, '_> {
         }
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
-        let flags = (collect, system, (ret_core, &wider[..]), c_fn);
+        let flags = (collect, system, ret_core, c_fn);
         let at = (span, exp.zip(whole));
-        let checked = self.args_told_apart(
-            (c, args),
-            at,
-            &mut slots,
-            &mut context,
-            untold,
-            |s, ts, by| {
-                s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
-                    s.beside_f32s(&receiver, |s| {
-                        s.args_in_rounds((c, span), slots, by, args, flags)
-                    })
+        let rounds = |s: &mut Self, ts: &mut _, by: (&[Option<TyId>], &_)| {
+            s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
+                s.beside_f32s(&receiver, |s| {
+                    s.args_in_rounds((c, span), slots, by, args, flags)
                 })
-            },
-        );
+            })
+        };
+        let taking = (&wider[..], &mut slots, &mut context);
+        let checked = self.args_giving_nothing((c, args), span, taking, |s, slots, context| {
+            s.args_told_apart((c, args), at, slots, context, untold.clone(), rounds)
+        });
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;
