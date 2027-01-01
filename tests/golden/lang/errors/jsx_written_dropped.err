@@ -1,0 +1,5 @@
+jsx_written_dropped.velt:17:14: error: this JSX is dropped: it writes to `Out`, and what is wanted here writes to another `Out`
+the file's JSX comes from "../_jsx_write/waits"; import the tags (`jsxImportSource`) and what takes them from one package
+jsx_written_dropped.velt:20:12: error: this JSX is dropped: it writes to `Out`, and what is wanted here writes to another `Out`
+jsx_written_dropped.velt:22:15: error: this JSX is dropped: it writes to `Out`, and nothing is wanted here
+jsx_written_dropped.velt:23:3: error: this JSX is dropped: it writes to `Out`, and nothing is wanted here
