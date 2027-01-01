@@ -59,6 +59,9 @@ impl FnCx<'_, '_> {
         el: &ast::JsxElement,
         name: &ast::JsxName,
     ) -> hir::Expr {
+        if let Some(h) = self.written_as_value(p, el, name) {
+            return h;
+        }
         let tag = name.to_source();
         let resolved = self.component(name, &tag, false).and_then(|c| {
             let rt = self.component_runtime_fn(p, &c, &tag, name.span())?;
@@ -466,7 +469,7 @@ impl FnCx<'_, '_> {
     }
 }
 /// The expression a component tag names: `Card` or `ui.Card`.
-fn callee_ast(name: &ast::JsxName) -> ast::Expr {
+pub(super) fn callee_ast(name: &ast::JsxName) -> ast::Expr {
     match name {
         ast::JsxName::Ident(id) => synthetic(ast::ExprKind::Ident(id.clone()), id.span),
         ast::JsxName::Member(parts) => {

@@ -587,6 +587,8 @@ pub(crate) struct FnCx<'a, 'm> {
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
     pub jsx_list_folded: bool,
+    /// The function of the list being written: it writes its rows (`expr/jsx/write.rs`).
+    pub jsx_row: Option<Span>,
     /// A list is being checked for a fold: lists inside it are not tried (each try may check
     /// its rows twice).
     pub jsx_list_trial: bool,
