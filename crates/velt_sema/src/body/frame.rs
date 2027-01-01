@@ -41,6 +41,9 @@ pub(crate) struct Frame {
     /// (a tuple with a spread of a type parameter a call is inferring, `[X, ...?]`, #943), which
     /// a returned array literal is checked against.
     pub ret_shape: Option<TyId>,
+    /// The result type the context gives a closure but for what functions in it throw: what a returned
+    /// arrow takes its parameters from (`expr::closure_sig::result_shape`).
+    pub ret_of_arrows: Option<TyId>,
     /// Where a closure's result goes (`returns::ReturnSite`).
     pub return_site: returns::ReturnSite,
     pub returns: returns::Returns,
@@ -519,6 +522,7 @@ impl Frame {
             next_turns: None,
             ret,
             ret_shape: None,
+            ret_of_arrows: None,
             return_site: Default::default(),
             returns: Default::default(),
             captures: vec![],

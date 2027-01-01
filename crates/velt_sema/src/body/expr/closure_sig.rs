@@ -4,6 +4,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::arrow_defaults::context_sensitive;
 use crate::body::{FnCx, Frame};
 use crate::hir::{self, DefId, TyId, TyKind};
 use crate::throws::common::{asks_open, common};
@@ -45,9 +46,12 @@ impl FnCx<'_, '_> {
 
     /// The type a returned `e` is checked against while the result type is inferred
     /// (`Frame::ret_shape`): a tuple still being inferred only for a literal, which takes its
-    /// shape from it.
+    /// shape from it. One of which only what functions throw is open (`run(() => [(x) => x + 1])`, where
+    /// an array of functions is expected) is for a value with an arrow that takes its parameters from it.
     pub(crate) fn result_shape(&mut self, e: &ast::Expr) -> Option<TyId> {
-        let shape = self.f.ret_shape?;
+        let Some(shape) = self.f.ret_shape else {
+            return self.f.ret_of_arrows.filter(|_| gives_arrow(e));
+        };
         (gives_literal(e) || !self.open_tuple_in(shape, 0)).then_some(shape)
     }
 
@@ -470,5 +474,15 @@ fn gives_literal(e: &ast::Expr) -> bool {
         ast::ExprKind::Paren(x) => gives_literal(x),
         ast::ExprKind::Cond { then, els, .. } => gives_literal(then) || gives_literal(els),
         _ => false,
+    }
+}
+
+/// Is `e` an arrow that takes its parameters from what is expected, or a literal with one, or does it
+/// choose between values of which one is?
+pub(super) fn gives_arrow(e: &ast::Expr) -> bool {
+    match &e.kind {
+        ast::ExprKind::Paren(x) => gives_arrow(x),
+        ast::ExprKind::Cond { then, els, .. } => gives_arrow(then) || gives_arrow(els),
+        _ => context_sensitive(e),
     }
 }
