@@ -1,0 +1,45 @@
+/** @jsxImportSource ./_jsx_second */
+// Components that take what the runtime gives beside the props: its `jsxComponent` says what that
+// is. A component of another package takes a class it extends, and a plain one goes on as it is.
+import { component, Out } from "./_jsx_second/core";
+import { type Child, Tree } from "./_jsx_second/jsx-runtime";
+
+const Shared = component((props: { name: string }, out) => {
+  out.add(`shared ${props.name};`);
+});
+
+function Declared(props: { n: number; children: Child }, out: Out): void {
+  out.add(`declared ${props.n};`);
+}
+
+function Own(props: { n: number }, out: Tree): Tree {
+  out.add("own;");
+  return <row n={props.n} />;
+}
+
+function Plain(props: { children: Child }) {
+  return <row>{props.children}</row>;
+}
+
+function None() {
+  return <row n={0} />;
+}
+
+const local = <P>(draw: (props: P, out: Tree) => void) => draw;
+
+function main() {
+  const Local = local((props: { n: number }, out) => out.add(`local ${props.n};`));
+  const Value = (props: { n: number }) => <row n={props.n} />;
+  const el = (
+    <Plain>
+      <Shared name="a" />
+      <Declared n={1}>
+        <None />
+      </Declared>
+      <Own n={2} />
+      <Local n={3} />
+      <Value n={4} />
+    </Plain>
+  );
+  console.log(el.text());
+}
