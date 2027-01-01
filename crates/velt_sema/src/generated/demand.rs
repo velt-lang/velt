@@ -642,8 +642,8 @@ fn runs_by_name(cx: &Ctx, d: DefId) -> bool {
         && crate::glue_reach::members_by_name(cx)
 }
 
-/// Adds the instances that the methods run by name need to `found`, where nothing can keep them from being
-/// generated: whether a dynamic value runs one isn't known.
+/// Adds the instances that the methods of the program's dynamic values need to `found`, where nothing can
+/// keep them from being generated: whether the program calls one by name isn't known.
 fn add_named(
     cx: &mut Ctx,
     uses: &[(DefId, crate::inst_sites::Uses)],
@@ -651,13 +651,14 @@ fn add_named(
     found: &mut Vec<Instance>,
     sites: &mut FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
 ) {
-    let needing = needs.keys().copied().filter(|d| runs_by_name(cx, *d));
-    let needing = needing.collect();
-    let Some(calls) = crate::named_calls::NamedCalls::of(cx, uses, needing) else {
+    if !needs.keys().any(|d| runs_by_name(cx, *d)) {
         return;
-    };
+    }
     let mut plain = FxHashSet::default();
-    calls.each(cx, |cx, m, args| {
+    crate::named_calls::each_converted(cx, uses, |cx, m, args| {
+        if !runs_by_name(cx, m) {
+            return;
+        }
         for (g, gt, need) in needs.get(&m).into_iter().flatten() {
             let gt: Option<Vec<TyId>> = gt.iter().map(|t| instantiate(cx, *t, args)).collect();
             let Some(gt) = gt.filter(|gt| !sites.contains_key(&(*g, gt.clone()))) else {

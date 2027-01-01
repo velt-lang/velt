@@ -46,6 +46,20 @@ function cell<T>(v: T): any {
   return new Cell<T>(v);
 }
 
+// Made dynamic in a method and in a closure of a class that no dynamic value holds.
+class Maker<T> {
+  constructor(private readonly v: T) {}
+  cell(): any {
+    return new Cell<T>(this.v);
+  }
+  cells(): any[] {
+    return [this.v].map((v) => {
+      const c: any = new Cell<T[]>([v]);
+      return c;
+    });
+  }
+}
+
 function main() {
   const n: any = new Cell<number>(4);
   console.log(n.text(), n.size, n.same(4), n.same(5));
@@ -61,4 +75,10 @@ function main() {
   // One whose value has no JSON form, with no method called that writes it.
   const f: any = new Cell<() => number>(() => 1);
   console.log(f.kind());
+  const maker = new Maker<string>("a");
+  console.log(maker.cell().text(), maker.cells()[0].text());
+  const held: unknown[] = [new Cell<boolean>(true)];
+  console.log((held[0] as any).text());
+  const byKey = new Map<string, any>([["k", new Cell<[number, string]>([1, "z"])]]);
+  console.log(byKey.get("k").text());
 }

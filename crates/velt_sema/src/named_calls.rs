@@ -6,7 +6,7 @@
 //! something.
 //!
 //! Which of these types a dynamic value ever holds isn't asked: what is found here may run nowhere,
-//! so it must refuse no program.
+//! so it must refuse no program. [`each_converted`] asks it, for what costs more than a look.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -209,4 +209,101 @@ impl Types {
             }
         });
     }
+}
+
+/// Calls `f` once with each method, and its class's type arguments, of the values the program makes
+/// dynamic ones: those its own code converts, what they hold, and what such a method gives back, as a
+/// call by name does. A conversion in a generic function is of what its callers give.
+pub(crate) fn each_converted(
+    cx: &mut Ctx,
+    uses: &[(DefId, Uses)],
+    mut f: impl FnMut(&mut Ctx, DefId, &[TyId]),
+) {
+    if !members_by_name(cx) {
+        return;
+    }
+    let mut found: Vec<(TyId, u32)> = vec![];
+    let mut known: FxHashSet<TyId> = FxHashSet::default();
+    let converted = converted(cx, uses, &mut |t| {
+        if known.insert(t) {
+            found.push((t, 0));
+        }
+    });
+    let mut reach = Reach::default();
+    let mut seen: FxHashSet<Target> = FxHashSet::default();
+    let mut next = 0;
+    while let Some(&(t, steps)) = found.get(next).filter(|_| next < MAX_TYPES) {
+        velt_common::give_up::point();
+        next += 1;
+        for (m, args) in reach.dynamic(cx, t).methods {
+            if !seen.insert((m, args.clone())) {
+                continue;
+            }
+            f(cx, m, &args);
+            if steps == MAX_STEPS {
+                continue;
+            }
+            let ret = cx.try_fn(m).map(|f| f.ret);
+            let made = converted.get(&m).into_iter().flatten().copied();
+            for t in ret.into_iter().chain(made) {
+                let Some(t) = instantiate(cx, t, &args) else {
+                    continue;
+                };
+                if !cx.ty.mentions_param(t) && known.insert(t) {
+                    found.push((t, steps + 1));
+                }
+            }
+        }
+    }
+}
+
+/// The types of the values each unit of the program's own code makes dynamic ones, in terms of its type
+/// parameters, with those of what it calls. Calls `concrete` with those without one.
+fn converted(
+    cx: &mut Ctx,
+    uses: &[(DefId, Uses)],
+    concrete: &mut impl FnMut(TyId),
+) -> FxHashMap<DefId, Vec<TyId>> {
+    let of_std = |cx: &Ctx, d: DefId| match cx.try_fn(d) {
+        Some(f) => cx.scopes[f.module].is_std,
+        None => cx.declared_in_std(d),
+    };
+    let units: Vec<&(DefId, Uses)> = (uses.iter()).filter(|(f, _)| !of_std(cx, *f)).collect();
+    let reads = (units.iter().enumerate()).flat_map(|(i, (_, u))| u.reads().map(move |d| (i, d)));
+    let mut rounds = Rounds::new(units.len(), reads);
+    let mut out: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+    while let Some(i) = rounds.pop() {
+        velt_common::give_up::point();
+        let (f, u) = units[i];
+        let mut found: Vec<TyId> = u.converts.iter().map(|(from, ..)| *from).collect();
+        for ((d, args, _), _) in u.calls() {
+            for &t in out.get(d).into_iter().flatten() {
+                found.push(cx.subst(t, args));
+            }
+        }
+        for c in &u.closures {
+            found.extend(out.get(c).into_iter().flatten().copied());
+        }
+        for (m, args, _) in &u.dyn_calls {
+            for &t in out.get(m).into_iter().flatten() {
+                found.extend(instantiate(cx, t, args));
+            }
+        }
+        let mut grew = false;
+        for t in found {
+            if !cx.ty.mentions_param(t) {
+                concrete(t);
+                continue;
+            }
+            let own = out.entry(*f).or_default();
+            if !own.contains(&t) {
+                own.push(t);
+                grew = true;
+            }
+        }
+        if grew {
+            rounds.changed(*f);
+        }
+    }
+    out
 }
