@@ -140,21 +140,16 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
 /// that does). A plain one of the program where anything `leaves` its task: also one the analysis saw
 /// cross (`flags`), which it may not have refused; what the program gives its own `spawn` runs on a copy
 /// as documented, which the run time tells apart. Else only where an async closure changes something
-/// through it. Where anything leaves its task also each closure not seen to cross that captures
-/// something, for [`add_object_changes`].
-pub(super) fn record_closure_changes(
-    cx: &mut Ctx,
-    g: &super::graph::Graph,
-    flags: &[u8],
-    leaves: bool,
-) {
-    let mut closures: Vec<(DefId, bool)> = (g.nodes.iter().zip(flags))
-        .filter_map(|(n, f)| match n {
-            super::graph::Node::Lit(c) => Some((*c, f & super::CROSSES != 0)),
+/// through it. Where anything leaves its task also each closure that captures something, for
+/// [`add_object_changes`].
+pub(super) fn record_closure_changes(cx: &mut Ctx, g: &super::graph::Graph, leaves: bool) {
+    let mut closures: Vec<DefId> = (g.nodes.iter())
+        .filter_map(|n| match n {
+            super::graph::Node::Lit(c) => Some(*c),
             _ => None,
         })
         .collect();
-    closures.extend(g.skipped.iter().map(|&c| (c, false)));
+    closures.extend(&g.skipped);
     let is_async = |cx: &Ctx, c: DefId| match &cx.defs[c.0 as usize] {
         // (A call of a generator function runs nothing yet, and the generator changes the variable on the task
         // that made it, as a plain closure would.)
@@ -162,7 +157,7 @@ pub(super) fn record_closure_changes(
         _ => None,
     };
     let mut through = FxHashSet::default();
-    for &(c, _) in &closures {
+    for &c in &closures {
         if is_async(cx, c) == Some(true) {
             let info = cx.fn_info(c);
             if info.mutated_captures.is_empty() && info.mutated_through.is_empty() {
@@ -176,13 +171,13 @@ pub(super) fn record_closure_changes(
     if through.is_empty() && !leaves {
         return;
     }
-    for &(c, crosses) in &closures {
+    for &c in &closures {
         let plain = is_async(cx, c) == Some(false);
         if !plain && (is_async(cx, c).is_none() || cx.closure_changes.contains_key(&c)) {
             continue;
         }
         let own = &cx.fn_info(c).mutated_captures;
-        let alone = leaves && (!crosses || plain && !own.is_empty()) && !in_library(cx, c);
+        let alone = leaves && !in_library(cx, c);
         if alone || own.iter().any(|m| through.contains(m)) {
             let own = own.clone();
             cx.closure_changes.insert(c, (alone, own));

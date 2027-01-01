@@ -42,6 +42,7 @@ mod body;
 mod flow;
 mod handed_over;
 mod literal_edit;
+mod own_method;
 mod report;
 mod sent;
 pub(super) use sent::check_sent;
@@ -57,6 +58,7 @@ use uses::Uses;
 pub(crate) use handed_over::check_changes_after_handover;
 pub(super) use handed_over::{installed_value, one_object};
 pub(crate) use literal_edit::literals_tell;
+pub(super) use own_method::own_method;
 
 /// Of so many calls in one body it is asked what is lost: each goes through the whole body. Only
 /// generated code has more.
@@ -301,7 +303,8 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
         let mut used = None;
         let mut parts = vec![];
         for p in &x.parts {
-            let Some((changed, whole)) = part_of(cx, &x, ty, p) else {
+            let by_type = part_of(cx, &x, ty, p);
+            let Some((changed, whole)) = by_type.or_else(|| uses.named_part(cx, &x, ty, p)) else {
                 continue;
             };
             // Given by another name, the value may not be `root`'s any more.
@@ -432,14 +435,17 @@ impl Search<'_, '_, '_> {
     fn literal(&self, g: &Expr) -> Option<DefId> {
         match &unshared(g).kind {
             E::Closure(c) => Some(*c),
-            E::Local(l, _) => {
-                let mut init = None;
-                walk::block(&self.f.body.block, &mut InitOf(*l, &mut init));
-                match init.map(|e| e.kind) {
-                    Some(E::Closure(c)) if !self.f.body.locals[l.0 as usize].mutable => Some(c),
-                    _ => None,
-                }
-            }
+            E::Local(l, _) => self.held_closure(*l),
+            _ => None,
+        }
+    }
+
+    /// The closure literal `const` `l` holds.
+    fn held_closure(&self, l: LocalId) -> Option<DefId> {
+        let mut init = None;
+        walk::block(&self.f.body.block, &mut InitOf(l, &mut init));
+        match init.map(|e| e.kind) {
+            Some(E::Closure(c)) if !self.f.body.locals[l.0 as usize].mutable => Some(c),
             _ => None,
         }
     }
@@ -553,10 +559,41 @@ impl Search<'_, '_, '_> {
         first.filter(|c| !c.parts.is_empty())
     }
 
-    /// The changes the async closure `c`, run by the task, makes to what it captured.
+    /// The changes the async closure `c`, run by the task, makes to what it captured, and those a
+    /// closure it captured and calls makes through an interface: no such value is watched when it goes
+    /// to another task (velt_vir `glue/closure_left.rs`).
     fn closure(&mut self, c: DefId) {
+        self.changes_of(c, false);
+        let Some(Def::Fn(k)) = &self.cx.defs[c.0 as usize] else {
+            return;
+        };
+        let caps: Vec<_> = (k.captures.iter().map(|x| (x.outer, x.inner)))
+            .filter(|x| {
+                matches!(
+                    self.cx.ty.kind(k.body.locals[x.1 .0 as usize].ty),
+                    TyKind::FnPtr { .. }
+                )
+            })
+            .collect();
+        for (outer, inner) in caps {
+            let flow = self.touched.flow(self.cx, c);
+            if flow.is_some_and(|f| f.calls(inner)) {
+                if let Some(g) = self.held_closure(outer) {
+                    self.changes_of(g, true);
+                }
+            }
+        }
+    }
+
+    /// The changes closure `c` makes to what it captured; `seen_as`: to interface values alone.
+    fn changes_of(&mut self, c: DefId, seen_as: bool) {
         let caps: Vec<LocalId> = match &self.cx.defs[c.0 as usize] {
-            Some(Def::Fn(k)) => k.captures.iter().map(|x| x.inner).collect(),
+            Some(Def::Fn(k)) => (k.captures.iter().map(|x| x.inner))
+                .filter(|l| {
+                    let ty = k.body.locals[l.0 as usize].ty;
+                    !seen_as || matches!(self.cx.ty.kind(ty), TyKind::Dyn(..))
+                })
+                .collect(),
             _ => return,
         };
         let early = !self.touched.late(self.cx, c);

@@ -1,0 +1,8 @@
+arrow a closure that changes captured `k`
+bound a closure that changes captured `k`
+array a closure that changes captured `k`
+field a closure that changes captured `k`
+listener a closure that changes captured `k`
+not used again 2
+only read 2
+through its own object 1

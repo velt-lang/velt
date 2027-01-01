@@ -11,6 +11,7 @@ use crate::hir::{
 use super::super::super::changes::in_library;
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
+use super::super::own_method::puts_back;
 use super::super::touched::{
     changes_it, changes_length, container, element, element_params, given, is_method, object,
     Given, Into, ELEMENT,
@@ -717,6 +718,9 @@ impl Build<'_, '_> {
         let Some((v, mut fields)) = of else {
             return;
         };
+        if i == 0 && puts_back(self.cx, &self.flow, callee, args, (v, &fields)) {
+            return;
+        }
         if let Some(adds) = changes_it(self.cx, callee).filter(|_| i == 0) {
             if changes_length(self.cx, callee, args) {
                 self.flow.lengths.insert(self.span);
@@ -767,7 +771,9 @@ impl Build<'_, '_> {
             }
         };
         fields.extend(more.map(str::to_string));
-        let method = i == 0 && into.is_some_and(|(d, _)| is_method(self.cx, d));
+        // (An object literal's own method is a function in a field, called with the object first.)
+        let own = matches!(callee, Callee::Indirect(_));
+        let method = i == 0 && into.is_some_and(|(d, _)| own || is_method(self.cx, d));
         self.read_by(v, fields, into, method);
         self.noted(unshared(a), more, into);
     }

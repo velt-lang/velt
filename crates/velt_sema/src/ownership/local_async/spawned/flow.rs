@@ -241,6 +241,24 @@ impl Flow {
         None
     }
 
+    /// `fields` of local `name`, which is declared as `of` or a part of it, as fields of that.
+    pub fn named_by(&self, name: Whose, of: Whose, fields: &[String]) -> Option<Vec<String>> {
+        let Whose::Local(l) = name else { return None };
+        Some(self.part_of(l, of)?.iter().chain(fields).cloned().collect())
+    }
+
+    /// The fields of `of` that local `l` is declared as.
+    pub fn part_of(&self, l: LocalId, of: Whose) -> Option<&[String]> {
+        let part = self.parts.get(&l).filter(|(v, _)| *v == of);
+        part.map(|(_, fields)| fields.as_slice())
+    }
+
+    /// Is the function in local `l` called on every way through the body (`f()`)?
+    pub fn calls(&self, l: LocalId) -> bool {
+        let of = |(f, fields, _): &&(LocalId, Vec<String>, Node)| *f == l && fields.is_empty();
+        self.called.iter().filter(of).any(|x| self.runs(x.2))
+    }
+
     /// May `fields` of `v` be set again after the call at `at`?
     pub fn set_after(&self, v: Whose, at: Span, fields: &[String], ask: Ask) -> bool {
         let Some(c) = self.calls.get(&at) else {
@@ -523,6 +541,12 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => place(cx, x),
+        E::Call { .. } => {
+            let (base, name) = super::own_method::field_read(cx, unshared(e))?;
+            let (v, mut fields) = place(cx, base)?;
+            fields.push(name);
+            Some((v, fields))
+        }
         _ => None,
     }
 }

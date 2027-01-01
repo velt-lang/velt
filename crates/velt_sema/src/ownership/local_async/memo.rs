@@ -101,6 +101,11 @@ impl WholeProgram {
             .clone()
     }
 
+    /// [`WholeProgram::literals`], where something asked for them before.
+    pub(super) fn known_literals(cx: &Ctx) -> Option<Rc<Literals>> {
+        cx.local_async.lits.get().cloned()
+    }
+
     /// The fields fed by `keyed` or by a store the code writes; `None`: any may be. Asked as
     /// [`WholeProgram::literals`] is.
     pub(super) fn fed(

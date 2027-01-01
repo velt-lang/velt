@@ -1,0 +1,109 @@
+// The task changes an object through a method that the call doesn't name by its class: an object
+// literal's own method, or one of an interface that one class implements. The change is made to the
+// task's copy and lost, so it is an error as `captured.add(1)` is (spawn_changes_used_value).
+interface Tally {
+  count: number;
+  bump(): void;
+}
+
+interface Sink {
+  take(v: number): void;
+}
+
+class Last implements Sink {
+  last = 0;
+  take(v: number): void {
+    this.last = v;
+  }
+}
+
+function run(t: Tally): Promise<void> {
+  return spawn(async () => {
+    t.bump();
+  });
+}
+
+function feed(s: Sink): Promise<void> {
+  const give = () => s.take(3);
+  return spawn(async () => {
+    give();
+  });
+}
+
+async function main(): Promise<void> {
+  const own = {
+    count: 0,
+    bump() {
+      this.count += 1;
+    },
+  };
+  await spawn(async () => {
+    own.bump();
+  });
+  console.log(own.count);
+
+  const text = {
+    name: "first",
+    rename() {
+      this.name = "changed";
+    },
+  };
+  await spawn(async () => {
+    text.rename();
+  });
+  console.log(text.name);
+
+  const list = {
+    xs: [] as number[],
+    add(x: number) {
+      this.xs.push(x);
+    },
+  };
+  await spawn(async () => {
+    list.add(1);
+  });
+  console.log(list.xs.length);
+
+  const deep = {
+    part: { n: 0, m: 4 },
+    bump() {
+      this.part.n += 1;
+    },
+  };
+  await spawn(async () => {
+    deep.bump();
+  });
+  console.log(deep.part.n);
+
+  const typed: Tally = {
+    count: 0,
+    bump() {
+      this.count += 1;
+    },
+  };
+  await run(typed);
+  console.log(typed.count);
+
+  // The object by its own name, read after a change through the interface.
+  const sink = new Last();
+  const seen: Sink = sink;
+  await spawn(async () => {
+    seen.take(5);
+  });
+  console.log(sink.last);
+
+  // Through a closure the task calls.
+  const called = new Last();
+  const as: Sink = called;
+  const give = () => as.take(5);
+  await spawn(async () => {
+    give();
+  });
+  console.log(called.last);
+
+  const handed = new Last();
+  await feed(handed);
+  console.log(handed.last);
+}
+
+main();

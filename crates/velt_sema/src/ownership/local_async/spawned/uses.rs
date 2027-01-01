@@ -9,7 +9,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S, TyId,
+    AdtKind, Callee, Def, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, Stmt, StmtKind as S,
+    TyId, TyKind,
 };
 use crate::ownership::local_closures::walk::{self, Visit};
 
@@ -17,8 +18,8 @@ use super::super::changes::{Memo, Root, Roots};
 use super::super::reach::{is_part, plain, reached_locals, reaches};
 use super::body::{declared, locals_of, Used};
 use super::flow::{meet, touch, Ask, Flow, Place, Read, Spawned};
-use super::touched::{element, Changed, Into, Touched};
-use super::{unshared, Whose};
+use super::touched::{element, Changed, Into, Touched, ELEMENT};
+use super::{unshared, Lost, Whose};
 
 /// Of so many values changed in one body it is asked whether they are read out of what holds them:
 /// each asks for a walk of the body.
@@ -91,6 +92,35 @@ impl Uses {
             Read::Later => Used::After,
             Read::Again => Used::NextTurn,
         })
+    }
+
+    /// The part `p` of what the task of `x` is given, by a `const` that is the value `x.root` is, or a
+    /// part of it, under another type (`const s: Sink = k;`), as one of `x.root`, of type `ty`; and
+    /// [`super::part_of`]'s other answer.
+    pub fn named_part(
+        &self,
+        cx: &mut Ctx,
+        x: &Lost,
+        ty: TyId,
+        p: &[String],
+    ) -> Option<(Changed, bool)> {
+        let (name, before) = x.given.as_ref()?;
+        // A declared `struct` is copied into the other name.
+        let same = match cx.ty.kind(ty) {
+            TyKind::Adt(d, _) => {
+                (cx.adt(*d)).is_some_and(|a| a.kind != AdtKind::Struct || a.decl.get().is_none())
+            }
+            _ => false,
+        };
+        if !same || !matches!(cx.ty.kind(x.ty), TyKind::Dyn(..)) {
+            return None;
+        }
+        let on: Vec<String> = before.iter().chain(p).cloned().collect();
+        let fields = self.flow.named_by(*name, x.root, &on)?;
+        let whole = !fields[..fields.len() - p.len()]
+            .iter()
+            .any(|f| f == ELEMENT);
+        Some((Changed::new(cx, ty, fields), whole))
     }
 
     /// Is local `l` given another value somewhere? What holds the first one, and who gave it to a

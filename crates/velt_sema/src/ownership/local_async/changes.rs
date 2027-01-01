@@ -503,6 +503,21 @@ fn call_changes(
                 TyKind::FnPtr { params, .. } => (params.clone(), Read::Typed),
                 _ => (args.iter().map(|a| a.ty).collect(), Read::Untyped),
             };
+            // An object literal's own method: the one function its field holds.
+            if let Some((g, name)) = super::spawned::own_method(cx, callee, args) {
+                let via = match i {
+                    0 => format!("{base}.{name}(…)"),
+                    _ => via,
+                };
+                return follow(
+                    cx,
+                    &[(g, 0)],
+                    (i, direct, root_ty),
+                    (base, via),
+                    depth,
+                    memo,
+                );
+            }
             let lits = memo.lits.clone();
             match super::targets::value_targets(cx, &lits, &want, read, 0) {
                 None => (!memo.exact).then(|| (base.to_string(), via)),
@@ -540,7 +555,7 @@ fn call_changes(
         // `app`); the library's are not looked into, and a call whose methods are not all known
         // here changes it.
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
-            if mutable || !direct || mode.is_none() =>
+            if mutable || !direct || mode.is_none() || memo.exact =>
         {
             let recv = args.first().map(|r| r.ty);
             if mutable && direct && !super::targets::may_change(cx, callee, recv, i) {
@@ -548,7 +563,8 @@ fn call_changes(
             }
             let via = format!("{base}.…(…)");
             let lits = memo.lits.clone();
-            // A receiver computed from the value has no mode to go by: followed too.
+            // A receiver computed from the value has no mode to go by: followed too, as is every one
+            // for a change that is known (the mode leaves out what an object literal's own method does).
             let computed = direct && !mutable;
             let all = (!direct || computed)
                 .then(|| super::targets::method_targets(cx, &lits, callee, args))
