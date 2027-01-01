@@ -178,21 +178,72 @@ fn tasks_that_read_a_function_a_call_made_run_beside_each_other() {
     meets(line, "add(3)", "21");
 }
 
-/// One whose captured variable changes, or holds a list, takes the lock: the changes of all tasks are
-/// kept, and two tasks never run in it at once.
+/// Each of these keeps something a call changes: the lock lets one task in at a time. Two tasks that could
+/// be in one at once would both say `met`.
 #[test]
-fn a_function_with_a_changing_capture_is_read_with_the_lock() {
+fn a_function_with_something_that_changes_is_read_with_the_lock() {
+    let each = [
+        ("let n = 0; return () => ++n;", "a variable"),
+        ("return () => ++from;", "a parameter"),
+        ("let n: number | null = null; return () => (n = (n ?? 0) + 1);", "one that may be null"),
+        ("let on = false; let n = 0; return () => { on = !on; return on ? 1 : n; };", "a boolean"),
+        ("let n = 0; const step = (by: number): number => (n += by); return () => step(1);", "by a closure it has"),
+        ("let n = 0; return () => { const up = () => { n++; }; up(); return n; };", "by a closure it makes"),
+        ("let n = 0; return () => { [n] = [n + 1]; return n; };", "by taking a list apart"),
+        ("let n = 0; return () => { for (n of [1, 2]) {} return n; };", "by a loop"),
+        ("let n = 0; return () => { n ||= 3; return n; };", "if it is zero"),
+        ("let f = (): number => 1; return () => { const g = f; f = () => 2; return g(); };", "a function"),
+        ("let last = ``; return () => { last += `and more to be on the heap`; return last.length; };", "a text"),
+        ("const o = { n: 0 }; return () => ++o.n;", "an object"),
+        ("const o = { a: { n: 0 }, b: 1 }; return () => ++o.a.n;", "an object in one"),
+        ("const o: [number, number] = [0, 1]; return () => ++o[0];", "a tuple"),
+        ("const o = { n: 0, up() { return ++this.n; } }; return () => o.up();", "an object by its method"),
+        ("const all: number[] = []; return () => all.push(1);", "a list"),
+        ("const all = new Map<number, number>(); return () => all.set(1, 2).size;", "a map"),
+    ];
+    let alone = |declared: &str, used: &str, what: &str| {
+        let source = MEET
+            .replace("DECLARED", declared)
+            .replace("USE", used)
+            .replace("10_000", "300");
+        let out = said(&source, &[]);
+        assert!(out.contains("alone"), "{what}: {out}");
+    };
+    for (body, what) in each {
+        let make = format!("const make = (from: number): (() => number) => {{ {body} }};\n");
+        alone(&format!("{make}const f = make(0);"), "f()", what);
+    }
+    let counter = "const counter = (): (() => number) => { let n = 0; return () => ++n; };\n\
+                   const wrap = (g: () => number): (() => number) => () => g();\n";
+    alone(
+        &format!("{counter}const f = wrap(counter());"),
+        "f()",
+        "behind another",
+    );
+    alone(
+        &format!("{counter}const t = {{ f: counter(), k: 1 }};"),
+        "t.f()",
+        "in a table",
+    );
+}
+
+/// The changes two tasks make at once are all kept.
+#[test]
+fn no_change_of_a_function_s_own_variable_is_lost() {
     let source = "const counter = (): (() => number) => {\n  let n = 0;\n  return () => ++n;\n};\n\
-                  const listed = (): ((n: number) => number) => {\n  const all: number[] = [];\n  \
-                  return (n) => all.push(n);\n};\n\
-                  const count = counter();\nconst list = listed();\n\
-                  async function work() {\n  for (let i = 0; i < 1000; i++) {\n    \
-                  for (let k = 0; k < 100; k++) {\n      count();\n      list(k);\n    }\n    \
+                  const texts = (): ((s: string) => number) => {\n  let last = \"\";\n  return (s) => {\n    \
+                  last = s + last.slice(0, 40) + \"-and-more-to-be-on-the-heap\";\n    \
+                  return last.length;\n  };\n};\nconst count = counter();\nconst text = texts();\n\
+                  async function counts() {\n  for (let i = 0; i < 1000; i++) {\n    \
+                  for (let k = 0; k < 100; k++) {\n      count();\n    }\n    await null;\n  }\n}\n\
+                  async function keeps(w: number) {\n  for (let i = 0; i < 300; i++) {\n    \
+                  for (let k = 0; k < 100; k++) {\n      text(`a text of task ${w}, number ${k}`);\n    }\n    \
                   await null;\n  }\n}\n\
                   async function main() {\n  \
-                  await Promise.all([spawn(work(), { worker: 0 }), spawn(work(), { worker: 1 })]);\n  \
-                  console.log(count(), list(0));\n}\nmain();\n";
-    assert_eq!(said(source, &[]), "200001 200001");
+                  await Promise.all([spawn(counts(), { worker: 0 }), spawn(counts(), { worker: 1 })]);\n  \
+                  await Promise.all([spawn(keeps(1), { worker: 0 }), spawn(keeps(2), { worker: 1 })]);\n  \
+                  console.log(count(), text(\"\"));\n}\nmain();\n";
+    assert_eq!(said(source, &[]), "200001 67");
 }
 
 /// With the leak counters on the constants are dropped at the end, and nothing is left.

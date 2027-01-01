@@ -16,6 +16,7 @@ mod fixed;
 mod lasting;
 mod reassigned;
 mod unread;
+pub(super) use lasting::MayLast;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
 
@@ -325,9 +326,6 @@ impl FnLower<'_, '_> {
         // program, before the access functions decide.
         self.cx.module_desc();
         self.cx.note_slot(slot);
-        if self.cx.may_last(slot) {
-            return self.lasting_block(slot);
-        }
         let access = match self.cx.process_slot(slot) {
             true => Access::Process,
             false if self.fixed_by_type(slot) => Access::Fixed,
@@ -386,6 +384,9 @@ impl FnLower<'_, '_> {
 
     /// The place of module state slot `slot` of the current task.
     pub(super) fn module_slot(&mut self, slot: u32) -> Place {
+        if let Some(functions) = self.cx.may_last(slot) {
+            return self.lasting_slot(slot, &functions);
+        }
         let block = self.module_block(slot);
         self.slot_in(block, slot)
     }
