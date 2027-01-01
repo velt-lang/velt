@@ -459,8 +459,11 @@ impl super::Cx<'_> {
         for (key, id) in &self.lay.vtables {
             role(*id, "table", key.say());
         }
+        // A mark stands for the `any` table that another program makes of its type: code that compares with
+        // either is the same. What needs the table itself told so (`Cx::vtable_compared`).
+        let any = self.hir.any_impl().unwrap_or(0);
         for (t, id) in &self.lay.marks {
-            role(*id, "table mark", t.say());
+            role(*id, "table", super::glue::VtableKey::Impl(any, *t).say());
         }
         for ((i, t, slot), id) in &self.lay.slot_tables {
             role(

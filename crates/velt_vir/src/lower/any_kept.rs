@@ -155,15 +155,12 @@ impl FnLower<'_, '_> {
     /// that keeps its numbers.
     pub(super) fn part_unkept(&mut self, p: &Place, t: TyId) {
         let sources = self.unkept_parts(t);
-        if sources.is_empty() {
+        if sources.is_empty() || self.cx.hir.any_impl().is_none() {
             return;
         }
-        let Some(imp) = self.cx.hir.any_impl() else {
-            return;
-        };
         for s in sources {
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
-            let own = self.vtable_addr(super::glue::VtableKey::Impl(imp, s));
+            let own = self.table_mark_addr(s);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, own));
             let (stop, next) = (self.new_block(), self.new_block());
             self.branch(is, stop, next);
