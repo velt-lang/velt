@@ -1,4 +1,4 @@
-// velt/lang/hooks (internal): `#stdout-await` on WebAssembly (out_await.velt on native targets):
+// velt/lang/hooks (internal): `#out-wait` on WebAssembly (out_await.velt on native targets):
 // its one thread has no other thread's output to wait for, nor a C library's thread to wait on.
 
 /** No other thread writes: nothing to wait for. */
