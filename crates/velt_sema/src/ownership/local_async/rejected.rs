@@ -25,7 +25,7 @@ pub(super) fn can_reject(cx: &mut Ctx, part: TyId, root: TyId, memo: &Memo) -> b
 
 /// The types of what the errors of the program hold: the fields its classes add to `Error`'s, the
 /// causes it gives, and the values it throws that are no `Error`; `None` where one may be anything.
-fn thrown_parts(cx: &Ctx) -> Option<std::rc::Rc<[TyId]>> {
+pub(super) fn thrown_parts(cx: &Ctx) -> Option<std::rc::Rc<[TyId]>> {
     let error = cx.prelude_adt("Error")?;
     let mut out = crate::values_thrown::values_thrown(cx)?.clone();
     for &d in cx.adt_defs().iter() {
