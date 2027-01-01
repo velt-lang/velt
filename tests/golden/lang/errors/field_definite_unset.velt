@@ -1,0 +1,8 @@
+// `x!: T` that nothing sets: a value of the class would have no `x`.
+class Clock {
+  now!: number;
+  set(n: number) {
+    this.now = n;
+  }
+}
+console.log(new Clock().now);
