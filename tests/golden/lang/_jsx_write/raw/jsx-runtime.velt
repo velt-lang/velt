@@ -1,0 +1,69 @@
+// A runtime that writes markup and names tags whose children are no markup (`RawChildren`): their
+// children come to `jsxWriteRaw`, text of the source too. The output tells how each piece
+// came: `m` markup, `t` text, `a` an attribute, `c` a child, `r` a child that is no markup.
+import { type AttrValue, type Child, childText, Element, Out } from "../core";
+
+export { Element, Fragment, jsx, jsxComponent, Out } from "../core";
+export type { AttrValue, Child, ElementChildrenAttribute, Text } from "../core";
+
+type Attrs = {
+  id?: string;
+  type?: string;
+  title?: string | null;
+  on?: boolean;
+  children?: Child;
+};
+export type IntrinsicElements = {
+  p: Attrs;
+  b: Attrs;
+  pre: Attrs;
+  script: Attrs;
+  style: Attrs;
+  link: Attrs;
+};
+
+export type RawChildren = "script" | "style" | "link";
+/** What a child of such a tag may be. */
+export type Raw = string | number | boolean | null | undefined;
+
+export function jsxWriteMarkup(out: Out, markup: string): void {
+  out.add(`m ${markup}`);
+}
+
+export function jsxWriteText(out: Out, text: string): void {
+  out.add(`t ${text}`);
+}
+
+export function jsxWriteAttr<V>(out: Out, name: string, value: V): void {
+  out.add(`a ${name} ${value}`);
+}
+
+export function jsxWriteChild(out: Out, child: Child): void {
+  out.add(`c ${childText(child)}`);
+}
+
+export function jsxWritten(write: (out: Out) => void): Element {
+  return new Element("", write);
+}
+
+/**
+ * `text` with no `<` that could begin the end of the tag, whatever the next piece begins with: one
+ * before a `/` or a `!`, or at the end of the text, is written as an escape.
+ */
+function safe(tag: string, text: string): string {
+  const lt = tag === "style" ? "\\3c " : "\\u003c";
+  const inside = text.split("</").join(`${lt}/`).split("<!").join(`${lt}!`);
+  return inside.endsWith("<") ? inside.slice(0, -1) + lt : inside;
+}
+
+export function jsxWriteRaw(
+  out: Out,
+  tag: string,
+  open: string,
+  fixed: boolean,
+  child: Raw,
+  source: boolean,
+): void {
+  const from = source ? " source" : "";
+  out.add(`r ${tag} [${open}] ${fixed ? "fixed" : "open"}${from} ${safe(tag, `${child}`)}`);
+}

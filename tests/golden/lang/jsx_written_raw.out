@@ -1,0 +1,136 @@
+values:
+  m <script>
+  r script [<script>] fixed if (a < b && c) { go('\u003c/script>') }
+  r script [<script>] fixed a > b
+  r script [<script>] fixed a > b 3
+  r script [<script>] fixed 3
+  r script [<script>] fixed true
+  r script [<script>] fixed null
+  m </script>
+beside another tag:
+  m <p>
+  t if (a < b && c) { go('</script>') }
+  m <style>
+  r style [<style>] fixed a > b
+  m </style><pre>
+  t a > b
+  m </pre>
+  c 3
+  m </p>
+text of the source:
+  m <style>
+  r style [<style>] fixed source p < b & c 
+  r style [<style>] fixed a > b
+  r style [<style>] fixed source  it's 
+  r style [<style>] fixed a > b
+  m </style>
+text of the source is never escaped:
+  m <script>
+  r script [<script>] fixed source var s = "x"; go(s);
+  m </script><script>
+  r script [<script>] fixed source var s = 'x'; go(s);
+  m </script><script>
+  r script [<script>] fixed source a && b
+  m </script><script>
+  r script [<script>] fixed source a && b || 'c'
+  m </script><script>
+  r script [<script>] fixed source a && b || 'c'
+  m </script><pre>a &amp;&amp; &quot;b&quot;</pre>
+pieces that join to the end of the tag:
+  m <script>
+  r script [<script>] fixed source \u003c/scr
+  r script [<script>] fixed source ipt><script>alert(1)
+  m </script><script>
+  r script [<script>] fixed source \u003c
+  r script [<script>] fixed source /script>
+  m </script><script>
+  r script [<script>] fixed source \u003c/script>
+  m </script><script>
+  r script [<script>] fixed source \u003c
+  r script [<script>] fixed source !--
+  r script [<script>] fixed source <script>
+  m </script><style>
+  r style [<style>] fixed source a \3c 
+  r style [<style>] fixed source /style>
+  m </style><script title="&lt;/script&gt;">
+  r script [<script title="&lt;/script&gt;">] fixed source \u003c/script>
+  m </script><script
+  a title </script>
+  m >
+  r script [<script>] open source \u003c/script>
+  m </script>
+the opening tag:
+  m <script type="module" on id="a &amp; b">
+  r script [<script type="module" on id="a &amp; b">] fixed a > b
+  m </script><script
+  a type text/css
+  m  id="s">
+  r script [<script id="s">] open a > b
+  m </script><style
+  a title a > b
+  a on false
+  m >
+  r style [<style>] open a > b
+  r style [<style>] open 3
+  m </style><script
+  a title it's
+  m >
+  r script [<script>] open a > b
+  m </script>
+no children:
+  m <script type="module"></script><style></style><script>
+  r script [<script>] fixed source only text
+  m </script>
+what is text of the source:
+  m <script>
+  r script [<script>] fixed source between tags 
+  r script [<script>] fixed source in quotes
+  r script [<script>] fixed source  
+  r script [<script>] fixed source in parentheses
+  r script [<script>] fixed source a template
+        of two lines
+  r script [<script>] fixed if (a < b && c) { go('\u003c/script>') }
+  r script [<script>] fixed a > b
+  r script [<script>] fixed a > b
+  r script [<script>] fixed ab
+  r script [<script>] fixed one
+  r script [<script>] fixed 3
+  m </script>
+a tag that is never closed:
+  m <p><link id="l"></p>
+a condition is one value:
+  m <script>
+  r script [<script>] fixed a > b
+  r script [<script>] fixed false
+  r script [<script>] fixed 3
+  m </script>
+in a component:
+  m <p><script type="module">
+  r script [<script type="module">] fixed if (a < b && c) { go('\u003c/script>') }
+  m </script>
+  c after
+  m </p>
+order:
+  m <script
+  a type type
+  m  id="o">
+  r script [<script id="o">] open first
+  r script [<script id="o">] open 2
+  m </script>
+an element that is a value:
+  m <p>
+  c m <style id="held">r style [<style id="held">] fixed a > br style [<style id="held">] fixed 3m </style>
+  m </p>
+between a component's tags:
+  m <b>
+  c m <script>r script [<script>] fixed if (a < b && c) { go('\u003c/script>') }m </script>
+  m </b>
+in a list:
+  m <p>
+  m <script>
+  r script [<script>] fixed a > b
+  m </script>
+  m <script>
+  r script [<script>] fixed if (a < b && c) { go('\u003c/script>') }
+  m </script>
+  m </p>

@@ -161,6 +161,56 @@ function main() { console.log(page(1)); }
     }
 }
 
+const RAW: &str = "/** @jsxImportSource ./_jsx_write/raw */
+import { Out } from \"./_jsx_write/core\";
+function draw(f: (out: Out) => void): string {
+  const out = new Out();
+  f(out);
+  return out.parts.join(\"|\");
+}
+export function page(code: string, n: number): string {
+  return draw(() => <p>Page<script type=\"module\">run: {code}</script><b>end</b></p>);
+}
+";
+
+/// Inside a tag whose children are no markup (`jsxWriteRaw`): its text, its opening tag, which every
+/// call of the function is given, a child more, another and one less are each taken from the kept check.
+#[test]
+fn edits_inside_a_tag_whose_children_are_no_markup_reload_warm() {
+    let main = "import { page } from \"./page\";
+function main() { console.log(page(\"a < b\", 2)); }
+";
+    let (core, runtime) = (
+        golden("_jsx_write/core"),
+        golden("_jsx_write/raw/jsx-runtime"),
+    );
+    let mut d = Differential::start(&[
+        ("main.velt", main),
+        ("page.velt", RAW),
+        ("_jsx_write/core.velt", &core),
+        ("_jsx_write/raw/jsx-runtime.velt", &runtime),
+    ])
+    .expect("the program builds");
+    let mut now = RAW.to_string();
+    for (from, to) in [
+        ("run: ", "it runs: "),
+        ("type=\"module\"", "type=\"text/plain\" id=\"s\""),
+        ("{code}</script>", "{code}{n}</script>"),
+        ("{code}{n}", "{n > 1 ? code : n}"),
+        ("type=\"text/plain\"", "type={code}"),
+        ("it runs: {n > 1 ? code : n}", ""),
+        (
+            "<script type={code} id=\"s\"></script>",
+            "<pre>{code}</pre>",
+        ),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let out = d.reload(&[("page.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+    }
+}
+
 /// A function whose JSX could not be written gets a second definition, or loses it: a cold build.
 #[test]
 fn an_edit_that_gives_or_takes_a_written_definition_refuses() {

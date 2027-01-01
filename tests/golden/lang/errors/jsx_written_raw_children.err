@@ -1,0 +1,6 @@
+jsx_written_raw_children.velt:15:7: error: an element can't be a child of <script>, whose children are no markup
+the JSX provider '../_jsx_write/raw' names <script> in `RawChildren`, and its `jsxWriteRaw` takes a child of type `boolean | string | f64 | null | undefined`: write a value of that type here
+jsx_written_raw_children.velt:16:7: error: `jsxWriteRaw` of the JSX provider '../_jsx_write/raw' does not accept this: parameter `child` has type `boolean | string | f64 | null | undefined`, found `{ x: f64 }`
+JSX runtimes implement the signatures in docs/internals/contracts/jsx.md
+jsx_written_raw_children.velt:19:21: error: `jsxWriteRaw` of the JSX provider '../_jsx_write/raw' does not accept this: parameter `child` has type `boolean | string | f64 | null | undefined`, found `f64[]`
+JSX runtimes implement the signatures in docs/internals/contracts/jsx.md

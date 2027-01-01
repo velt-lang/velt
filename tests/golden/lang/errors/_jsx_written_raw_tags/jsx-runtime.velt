@@ -1,0 +1,24 @@
+// `RawChildren` in a runtime that is told of tags one by one, and writes no markup.
+export { Element, Fragment, jsx, jsxComponent, Out } from "../../_jsx_write/core";
+export type { AttrValue, Child, IntrinsicElements } from "../../_jsx_write/core";
+export {
+  jsxWriteAttr,
+  jsxWriteChild,
+  jsxWriteText,
+  jsxWritten,
+} from "../../_jsx_write/out/jsx-runtime";
+import { Out } from "../../_jsx_write/core";
+
+export type RawChildren = "p";
+
+export function jsxWriteOpen(out: Out, tag: string): void {
+  out.add(`<${tag}`);
+}
+
+export function jsxWriteClose(out: Out, tag: string): void {
+  out.add(`</${tag}>`);
+}
+
+export function jsxWriteRaw(out: Out, tag: string, open: string, fixed: boolean, child: string): void {
+  out.add(child);
+}
