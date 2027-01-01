@@ -8,9 +8,16 @@
 // public API throws (std/url owns the error class), so this module has no dependency on it.
 
 import { maximalSequence } from "velt/encoding/utf8_valid";
-import { arrayWithCapacity, noInline, strByteLen } from "velt/lang/intrinsics";
+import {
+  arrayMove,
+  arraySetLen,
+  arrayWithCapacity,
+  noInline,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
 import { replaceLoneSurrogates } from "velt/lang/bytes/text";
-import { storedBytes, strictShortText } from "velt/lang/bytes/utf8_text";
+import { asciiText, storedBytes, strictShortText } from "velt/lang/bytes/utf8_text";
 import { strIsWellFormed } from "velt/lang/string/well_formed";
 
 /**
@@ -133,38 +140,58 @@ export function isAlnum(c: i64): bool {
   return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 }
 
-// Kept by `encodeURIComponent`: alphanumerics and `- _ . ! ~ * ' ( )`.
-function uriUnreserved(c: i64): bool {
-  return isAlnum(c) || c == 45 || c == 95 || c == 46 || c == 33 || c == 126 || (c >= 39 && c <= 42);
+// Kept by `encodeURIComponent`: alphanumerics and `- _ . ! ~ * ' ( )`. A bit for each code, those below
+// 64 and those from 64 on.
+const COMPONENT_LOW: u64 = 0x03ff678200000000;
+const COMPONENT_HIGH: u64 = 0x47fffffe87fffffe;
+
+// Kept by `encodeURI`: the same and `; , / ? : @ & = + $ #`.
+const URI_LOW: u64 = 0xafffffda00000000;
+const URI_HIGH: u64 = 0x47fffffe87ffffff;
+
+// What `decodeURI` leaves escaped: the signs that only `encodeURI` keeps.
+const RESERVED_LOW: u64 = 0xac00985800000000;
+const RESERVED_HIGH: u64 = 0x0000000000000001;
+
+/** Is the bit of byte `b` set in the two halves `low` and `high`? Of a byte beyond ASCII it isn't. */
+function keptIn(b: u8, low: u64, high: u64): bool {
+  return b < 128 && (((b < 64 ? low : high) >> ((b & 63) as u64)) & 1) != 0;
 }
 
-// Kept by `encodeURI` besides the unreserved characters: `; , / ? : @ & = + $ #`.
-function uriReserved(c: i64): bool {
-  return c == 59 ||
-    c == 44 ||
-    c == 47 ||
-    c == 63 ||
-    c == 58 ||
-    c == 64 ||
-    c == 38 ||
-    c == 61 ||
-    c == 43 ||
-    c == 36 ||
-    c == 35;
+/** The first `n` bytes of `b`, which need nothing, copied at once, with room for the rest of `b` and some escapes. */
+function startOf(b: u8[], n: usize): u8[] {
+  const out: u8[] = arrayWithCapacity(b.length + 16);
+  arraySetLen(out, n);
+  arrayMove(out, 0, b, 0, n);
+  return out;
+}
+
+/**
+ * The encoded bytes `out`, which are ASCII, as a text. A short result is read through first, as if it had to
+ * be checked: a copy of whole words right behind the writes of single bytes waits for each of them, which
+ * takes longer than the look.
+ */
+function encoded(out: u8[]): string {
+  return out.length < 32 ? strictUtf8(out) ?? "" : asciiText(out);
 }
 
 /** `s` percent-encoded with WHATWG set `set`; `FORM` also turns spaces into `+`. */
 export function encodeSet(s: string, set: i64): string {
-  const b = bytesOf(s);
-  let first: usize = 0;
-  while (first < b.length && !inSet(b[first], set)) {
-    first++;
+  // Most texts need nothing: a look at the stored bytes before any copy. (A byte of a character
+  // beyond ASCII is in every set.)
+  const n = strByteLen(s) as u64;
+  let at: u64 = 0;
+  while (at < n && !inSetCode(strByteAt(s, at) as i64, set)) {
+    at++;
   }
-  if (first == b.length) {
+  if (at == n) {
     return s.clone();
   }
-  const out: u8[] = arrayWithCapacity(b.length + 16);
-  for (let i: usize = 0; i < b.length; i++) {
+  const b = bytesOf(s);
+  // (A copy of a few bytes costs more than writing them one by one.)
+  const from: usize = at < 16 ? 0 : at as usize;
+  const out = startOf(b, from);
+  for (let i = from; i < b.length; i++) {
     if (!inSet(b[i], set)) {
       out.push(b[i]);
     } else if (set == FORM && b[i] == SPACE) {
@@ -173,7 +200,7 @@ export function encodeSet(s: string, set: i64): string {
       pushEscape(out, b[i]);
     }
   }
-  return strictUtf8(out) ?? "";
+  return encoded(out);
 }
 
 /**
@@ -181,20 +208,33 @@ export function encodeSet(s: string, set: i64): string {
  * `URIError` (a lone surrogate, which has no UTF-8).
  */
 export function encodeUri(s: string, keepReserved: bool): string | null {
+  // Most texts need nothing: a look at the stored bytes before any copy. (No byte of a character
+  // beyond ASCII is kept.)
+  const low = keepReserved ? URI_LOW : COMPONENT_LOW;
+  const high = keepReserved ? URI_HIGH : COMPONENT_HIGH;
+  const n = strByteLen(s) as u64;
+  let at: u64 = 0;
+  while (at < n && keptIn(strByteAt(s, at), low, high)) {
+    at++;
+  }
+  if (at == n) {
+    return s.clone();
+  }
   if (!strIsWellFormed(s)) {
     return null;
   }
   const b = bytesOf(s);
-  const out: u8[] = arrayWithCapacity(b.length + 16);
-  for (let i: usize = 0; i < b.length; i++) {
-    const c = b[i] as i64;
-    if (uriUnreserved(c) || (keepReserved && uriReserved(c))) {
+  // (A copy of a few bytes costs more than writing them one by one.)
+  const from: usize = at < 16 ? 0 : at as usize;
+  const out = startOf(b, from);
+  for (let i = from; i < b.length; i++) {
+    if (keptIn(b[i], low, high)) {
       out.push(b[i]);
     } else {
       pushEscape(out, b[i]);
     }
   }
-  return strictUtf8(out) ?? "";
+  return encoded(out);
 }
 
 // Appends `%XX` (uppercase hex) for byte `b`.
@@ -277,7 +317,7 @@ export function decodeUri(s: string, keepReserved: bool): string | null {
     if (e < 0) {
       return null;
     }
-    if (keepReserved && uriReserved(e)) {
+    if (keepReserved && keptIn(e as u8, RESERVED_LOW, RESERVED_HIGH)) {
       out.push(b[i]);
       out.push(b[i + 1]);
       out.push(b[i + 2]);
