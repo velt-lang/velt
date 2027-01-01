@@ -197,6 +197,7 @@ fn a_module_with_something_else_is_not_cut() {
             "define internal void @third",
             "define available_externally void @third",
         ),
+        ("\n@open = ", "\n@0 = private constant i32 7\n@open = "),
         // An alias that another part calls.
         ("i32 @outer(ptr @text", "i32 @also(ptr @text"),
     ] {

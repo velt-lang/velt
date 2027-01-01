@@ -14,8 +14,8 @@
 //! - declarations, metadata, attribute groups and types go to every part that names them.
 //!
 //! A module with something else in it (debug info, inline assembly of a module, a function's
-//! address of a block in a global) is not cut. Where the cuts are depends on the module alone,
-//! never on the machine, so a program's bytes are the same everywhere.
+//! address of a block in a global, a definition without a name) is not cut. Where the cuts are depends
+//! on the module alone, never on the machine, so a program's bytes are the same everywhere.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -103,7 +103,7 @@ impl<'a> Parts<'a> {
                     continue;
                 }
                 Some(b'@') => {
-                    let name = name_at(line)?;
+                    let name = own_name(line)?;
                     let words = line[name.len()..].strip_prefix(" = ")?;
                     (global_kind(words)?, name)
                 }
@@ -111,10 +111,10 @@ impl<'a> Parts<'a> {
                     if line.starts_with("define available_externally ") || !line.ends_with('{') {
                         return None;
                     }
-                    (Kind::Function, name_at(&line[function_name(line)?..])?)
+                    (Kind::Function, own_name(&line[function_name(line)?..])?)
                 }
                 Some(b'd') if line.starts_with("declare ") => {
-                    (Kind::Declared, name_at(&line[function_name(line)?..])?)
+                    (Kind::Declared, own_name(&line[function_name(line)?..])?)
                 }
                 Some(b'!') => {
                     if line[1..].starts_with(|c: char| c.is_ascii_digit()) {
@@ -371,6 +371,12 @@ fn name_at(text: &str) -> Option<&str> {
         _ => 1 + bytes[1..].iter().take_while(|&&b| in_name(b)).count(),
     };
     (end > 1).then(|| &text[..end])
+}
+
+/// [`name_at`] of a definition or declaration; `None` for one without a name (`@0`), which another
+/// part couldn't name: LLVM numbers those by their order in the module.
+fn own_name(text: &str) -> Option<&str> {
+    name_at(text).filter(|n| !n[1..].bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn in_name(b: u8) -> bool {

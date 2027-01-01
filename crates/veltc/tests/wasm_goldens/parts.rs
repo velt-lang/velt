@@ -45,6 +45,8 @@ async function main() {
             .arg(format!("{name}.wasm"))
             .env_remove("VELT_CODEGEN_UNITS")
             .env_remove("VELT_CODEGEN_GROUPS")
+            // The same program whatever the build cache holds of std.
+            .env("VELT_PREBUILT_HOOKS", "0")
             .env(variable.0, variable.1)
             .current_dir(&work)
             .output()
