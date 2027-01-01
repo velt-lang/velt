@@ -31,7 +31,15 @@ import {
   vtruncate,
 } from "./weak_mem";
 import { BLOCK, D_DISPOSE, D_TRACE, descOf, sortTable } from "./cycles_table";
-import { anyFree, disposes, freeGarbage, gather, resurrected } from "./cycles_garbage";
+import {
+  anyFree,
+  disposes,
+  FREE,
+  freeGarbage,
+  gather,
+  ONLY_KEPT,
+  resurrected,
+} from "./cycles_garbage";
 import { noteCollection } from "./cycles_stats";
 import { pin } from "./cycles_walks";
 import {
@@ -63,7 +71,10 @@ const C_SEEN: usize = 48;
 const SEEN: usize = 0x70;
 /** How many more objects in no set may join (`collectBounded`). */
 const C_ROOM: usize = 176;
-/** 1 where an object with a dispose counts as referenced from outside (`run`'s `keeps`). */
+/**
+ * 1 where an object with a dispose counts as referenced from outside (`run`'s `keeps`), 2 once one without
+ * such a reference was met.
+ */
 const C_KEEPS: usize = 184;
 /**
  * An object with more references left than this is referenced from outside as far as this search can
@@ -221,6 +232,7 @@ function run(set: usize, compacted: usize, room: usize, state: usize, keeps: boo
     }
     freeGarbage(dead);
   }
+  const kept: usize = ld(c + C_KEEPS) === 2 ? 1 : 0;
   const freed = vlen(dead) / 2;
   if (dead !== 0) {
     free(dead);
@@ -229,6 +241,7 @@ function run(set: usize, compacted: usize, room: usize, state: usize, keeps: boo
     dropState(c);
   }
   noteCollection(1, freed);
+  st(set + ts.TS_KEPT, kept);
   const left = held - freed;
   ts.settle(set, left, 0);
   st(set + ts.TS_BUSY, 0);
@@ -262,9 +275,13 @@ function findLive(c: usize, set: usize): bool {
     ch = s === ld(set + ts.TS_END) ? 0 : ld(ch + ts.CH_NEXT);
     s = ch === 0 ? 0 : ch + ts.CH_SLOTS;
   }
-  if (ld(c + C_KEEPS) !== 0 && !anyFree(set)) {
-    dropBlocks(c + C_BLOCKS);
-    return false;
+  if (ld(c + C_KEEPS) !== 0) {
+    const free = anyFree(set);
+    if (free !== FREE) {
+      st(c + C_KEEPS, free === ONLY_KEPT ? 2 : 1);
+      dropBlocks(c + C_BLOCKS);
+      return false;
+    }
   }
   // 2. Those still referenced are live, and so is everything they reach.
   st(c + C_MODE, MARK);
@@ -276,7 +293,11 @@ function findLive(c: usize, set: usize): bool {
     const lim = ts.limitOf(ch, end);
     for (s = ch + ts.CH_SLOTS; s !== lim; s += ts.SLOT) {
       const r = ts.slotRefs(s);
-      const held = r !== 0 || (keeps && disposes(s));
+      let held = r !== 0;
+      if (!held && keeps && disposes(s)) {
+        held = true;
+        st(c + C_KEEPS, 2);
+      }
       if (held && r !== ts.REFS_LIVE) {
         ts.setSlotRefs(s, ts.REFS_LIVE);
         // Not traced above either: what it refers to still counts that reference.

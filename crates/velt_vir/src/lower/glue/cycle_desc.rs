@@ -158,8 +158,8 @@ impl FnLower<'_, '_> {
 
     /// At the program's normal end: std's `cyclesExit`, where the end can tell that cyclic
     /// garbage is still allocated: a leak-checked build (`LowerOptions::heap_checks`), or a
-    /// cycle-capable class with a dispose. Otherwise the process exits with it, as Node runs no
-    /// finalizers at exit (cycles.md "The collector").
+    /// tracked object whose end, or that of one it holds, the program sees. Otherwise the process exits
+    /// with it, as Node runs no finalizers at exit (cycles.md "The collector").
     pub(in crate::lower) fn cycles_exit(&mut self) {
         if self.dead() {
             return;
@@ -167,9 +167,12 @@ impl FnLower<'_, '_> {
         if !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return;
         }
-        let roots = self.cycle_roots();
-        let disposes = roots.iter().any(|&d| self.cx.dispose_of(d).is_some());
-        if self.cx.heap_checks || disposes {
+        let (roots, mut objects) = (self.cycle_roots(), vec![]);
+        if let Some(c) = &self.cx.boxing.cycles.0 {
+            objects.extend(c.objects.iter().copied());
+        }
+        objects.sort_unstable();
+        if self.cx.heap_checks || self.cx.end_of_any_is_seen(&roots, &objects) {
             hooks::cycles_exit(self, Construct::Cycles).emit(self);
         }
     }

@@ -531,6 +531,8 @@ An object literal of a tracked type asks too, as its type may have no class and 
 Sema doesn't take a literal for code of the program, so where a collection may run some
 (`Cx::collections_run_code`) it asks with `cycleSafepointKeeping`: garbage whose end may run code of the
 program (its descriptor says) and what that holds count as live, and wait for one of the other places.
+Such a collection leaves a mark (`KEPT`, and `TS_KEPT` of its set): the next of the other places collects
+what was left whatever joined since, and literals start no more until the set reached its threshold anew.
 While a drop runs code of the program (a dispose, the `finally` of a dropped generator), which may
 itself allocate, collections are held off (`cycleHold`; an unwind pad lets go after a panic).
 std's own `new`s are no safe points: its hooks allocate where the compiler takes them as running no
@@ -544,8 +546,9 @@ release has no such rule, one more reason why it never collects.
 
 It also runs when the task ends (until
 it frees nothing; what is left stays allocated, in no set). At exit, the process collects only
-when `VELT_RC_STATS` is set (leak-checked tests must balance) or when a cycle-capable type has a
-`[Symbol.dispose]()` the program can observe; otherwise it exits with its sets as they are, as
+when `VELT_RC_STATS` is set (leak-checked tests must balance) or when a tracked object, or one it
+holds, may have a `[Symbol.dispose]()` the program can observe (`Cx::end_of_any_is_seen`); otherwise
+it exits with its sets as they are, as
 Node runs no finalizers at exit.
 
 1. Compact the set (drop the emptied slots), and take each object's count.
