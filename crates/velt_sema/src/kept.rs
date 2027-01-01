@@ -149,6 +149,7 @@ pub(crate) fn offer(
             b.loads = None;
             b.gen.generate = None;
             b.note_late_classes(&assumed);
+            b.for_reload.had = (b.info.len() as u32, b.impls.len());
             crate::kept_copies::share(&mut b);
             b
         }

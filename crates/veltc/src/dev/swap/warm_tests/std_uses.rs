@@ -57,3 +57,23 @@ fn the_first_date_in_an_any_and_the_last() {
         "{out:?}"
     );
 }
+
+/// A text of an `any` tells the classes of the program apart. An edit that is the first to need a class of std has it
+/// checked whole: the code of that text is std's, which no edit checks again.
+#[test]
+fn a_class_of_std_more_is_known_where_classes_are_matched() {
+    let src = "function held(n: number): any { return n; }
+function text(a: any): string { return `${a}`; }
+function main() { const z: any = { q: 1 }; console.log(z, `${z}`, text(held(1))); }
+";
+    for value in [
+        "new Set<number>([n])",
+        "new WeakMap<object, number>()",
+        "new Map<string, number>([[\"a\", n]])",
+        "new URL(\"http://a.b/c\")",
+    ] {
+        let first = src.replace("return n;", &format!("return {value};"));
+        // (Each is compared with a cold build, where it is taken from the kept check.)
+        reloads(src, &[first, src.replace("return n;", "return n + 1;")]);
+    }
+}

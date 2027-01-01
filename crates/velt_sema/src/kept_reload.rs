@@ -152,6 +152,10 @@ pub(crate) struct ForReload {
     pub libraries: std::cell::RefCell<Option<std::rc::Rc<crate::ownership::Libraries>>>,
     /// The types of the values the edited bodies converted to `any` before (`crate::kept_views`).
     pub converted_before: rustc_hash::FxHashSet<TyId>,
+    /// What the bodies asked about the types there are, when the check keeps itself.
+    pub types_asked: std::cell::RefCell<std::collections::BTreeSet<crate::units::asked::Question>>,
+    /// How many definitions and implementations the kept check has.
+    pub had: (u32, usize),
 }
 
 impl Facts {
