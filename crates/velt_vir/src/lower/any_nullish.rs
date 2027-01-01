@@ -57,7 +57,8 @@ impl FnLower<'_, '_> {
                     (ka, Some(ks))
                 }
             };
-            if let (Some(v), true) = (setting, self.throws_type_error_text()) {
+            let thrown = self.refusing_an_any(|lw| lw.throws_type_error_text());
+            if let (Some(v), true) = (setting, thrown) {
                 let any = self.cx.any_ty();
                 self.drop_glue(v.clone(), any);
             }
