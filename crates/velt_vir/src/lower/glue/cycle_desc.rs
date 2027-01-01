@@ -336,11 +336,13 @@ impl super::super::Cx<'_> {
         blocks.sort_by_cached_key(|&t| (self.type_key(t), t.0));
         let mut fns: Vec<TyId> = (leads.iter())
             .filter_map(|n| match *n {
-                Node::Ty(t) if matches!(self.kind(t), TyKind::FnPtr { .. }) => Some(t),
+                Node::Ty(t) if self.holds_env(t) => Some(t),
                 _ => None,
             })
             .collect();
         fns.sort_by_cached_key(|&t| (self.type_key(t), t.0));
+        // The boxes of those held as `any`, and of generic ones.
+        let boxes = fns.clone();
         let (mut envs, mut cells) = (vec![], vec![]);
         let mut met = FxHashSet::default();
         for t in fns {
@@ -367,6 +369,7 @@ impl super::super::Cx<'_> {
         let envs = envs.into_iter().map(|(d, targs)| Work::EnvTrace(d, targs));
         let glue = |g: Glue, tys: Vec<TyId>| tys.into_iter().map(move |t| Work::Glue(g, t));
         (glue(Glue::Trace, blocks).chain(glue(Glue::WeakBoxTrace, cells)))
+            .chain(boxes.into_iter().map(|t| Work::Glue(Glue::FnBoxTrace, t)))
             .chain(envs)
             .filter_map(|w| self.func_made(w))
             .collect()

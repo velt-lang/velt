@@ -223,7 +223,8 @@ fn is_class(cx: &Ctx, d: DefId) -> bool {
 
 /// What values may be that their type doesn't say.
 struct Implementers {
-    /// The program's live types that implement each interface: what a value of it may hold. Not
+    /// The program's live types that implement each interface, and the closures that are values of each
+    /// generic function type: what a value of it may hold. Not
     /// std's own: nearly every program has iterators that hold iterators, which make no cycle by
     /// themselves.
     of: FxHashMap<DefId, Vec<TyId>>,
@@ -237,8 +238,14 @@ impl Implementers {
     fn new(cx: &Ctx) -> Implementers {
         let mut of: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
         for imp in &cx.impls {
-            let TyKind::Adt(d, _) = cx.ty.kind(imp.ty) else {
-                continue;
+            let d = match cx.ty.kind(imp.ty) {
+                TyKind::Adt(d, _) => d,
+                // A value of a generic function type is one of its closures.
+                TyKind::Closure(d) if cx.lazy.live.captured.contains_key(d) => {
+                    of.entry(imp.iface).or_default().push(imp.ty);
+                    continue;
+                }
+                _ => continue,
             };
             let own = cx.adt(*d).is_some_and(|a| !cx.modules[a.module].is_std);
             if own && cx.lazy.live.adts.contains(d) {
