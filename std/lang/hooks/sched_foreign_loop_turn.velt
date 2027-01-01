@@ -52,7 +52,7 @@ export function runReady(): i64 {
   fl.turnBegin();
   pk.resumed(e);
   while (!fl.wentBack()) {
-    if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
+    if (t.modeOf(e) === 0 && m.ld(e + t.E_LAZY) === 0) {
       loop.turnSolo(e);
     } else if (m.ld(e + t.E_LAZY) !== 0 && loop.alone(e)) {
       // A lazy worker 0's step (sched.velt `schedBlockOn`): false once the monitor made its queue

@@ -195,7 +195,7 @@ export function liveUp(g: usize, e: usize): void {
     } else {
       m.inc(g + t.E_LIVE_X);
     }
-  } else if (m.ld32(g + t.E_MODE) !== 0) {
+  } else if (t.modeOf(g) !== 0) {
     m.inc(g + t.E_LIVE);
   } else {
     m.st(g + t.E_LIVE, m.ld(g + t.E_LIVE) + 1);
@@ -213,7 +213,7 @@ export function liveDown(g: usize, e: usize): usize {
     }
     return m.dec(g + t.E_LIVE_X) + m.loadRelaxed(g + t.E_LIVE);
   }
-  if (m.ld32(g + t.E_MODE) !== 0) {
+  if (t.modeOf(g) !== 0) {
     return m.dec(g + t.E_LIVE);
   }
   const n = m.ld(g + t.E_LIVE);

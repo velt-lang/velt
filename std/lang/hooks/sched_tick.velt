@@ -136,7 +136,7 @@ function ioTick(e: usize, b: usize, round: bool): void {
     sp.reclaim(e, offered);
   }
   if (m.load(e + t.E_INBOX) !== 0) {
-    const mode = m.ld32(e + t.E_MODE);
+    const mode = t.modeOf(e);
     q.lock(e, mode);
     q.takeInbox(e);
     q.unlock(e, mode);
@@ -160,7 +160,7 @@ function ioTick(e: usize, b: usize, round: bool): void {
   m.st32(e + t.E_DISPATCH, 0);
   if (m.ld(e + t.E_SPAWNED) !== 0 && m.ld(e + t.E_IHEAD) !== 0) {
     // What the turn woke runs after the tasks spawned before it (#4455).
-    const mode = m.ld32(e + t.E_MODE);
+    const mode = t.modeOf(e);
     q.lock(e, mode);
     sf.spawnsFirst(e);
     q.unlock(e, mode);
@@ -192,7 +192,7 @@ function reactorLook(e: usize, mode: u32): void {
   }
   m.st32(e + t.E_DISPATCH, 0);
   if (m.ld(e + t.E_SPAWNED) !== 0 && m.ld(e + t.E_IHEAD) !== 0) {
-    const qm = m.ld32(e + t.E_MODE);
+    const qm = t.modeOf(e);
     q.lock(e, qm);
     sf.spawnsFirst(e);
     q.unlock(e, qm);
@@ -249,7 +249,7 @@ function fairLook(e: usize): void {
   m.st(e + t.E_FAIR_AT, now);
   m.st(e + t.E_FAIR_TURNS, 0);
   m.st(e + t.E_FAIR_TICK, m.ld(e + t.E_PROGRESS));
-  const mode = m.ld32(e + t.E_MODE);
+  const mode = t.modeOf(e);
   q.lock(e, mode);
   q.tick(e, mode);
   q.unlock(e, mode);
@@ -266,7 +266,7 @@ function fairLook(e: usize): void {
  * tasks (the clock is read then, or for the spread's window: `E_NOW`).
  */
 export function turned(e: usize): void {
-  const mode = m.ld32(e + t.E_MODE);
+  const mode = t.modeOf(e);
   if ((mode & t.M_SPREAD) === 0 && (m.ld(e + t.E_HEAD) === 0 || m.ld(e + t.E_IHEAD) === 0)) {
     if (m.ld(e + t.E_HEAD) === 0) {
       m.st(e + t.E_FAIR_DUE, 0);

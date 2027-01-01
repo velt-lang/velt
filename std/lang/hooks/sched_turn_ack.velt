@@ -165,7 +165,7 @@ export function ack(w: usize, g: usize): bool {
       m.inc(t.main() + t.E_TURN_RACED);
     }
   }
-  const mode = m.ld32(w + t.E_MODE);
+  const mode = t.modeOf(w);
   const debug = wk.counting();
   q.lock(w, mode);
   q.takeInbox(w);

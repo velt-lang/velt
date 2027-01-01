@@ -2,7 +2,7 @@
 // reactor when it has nothing to run (sched_loop.velt `idle`): worker 0 decides the program's end
 // there (sched_end.velt), and a spare asked to retire answers as it leaves (sched_relax.velt).
 
-import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import { inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as end from "./sched_end";
 import * as ex from "./sched_exit";
@@ -125,10 +125,10 @@ export function park(e: usize): void {
   if (io.anyDue(b)) {
     w.flushDue(b);
   }
-  const mode = m.ld32(e + t.E_MODE);
+  const mode = t.modeOf(e);
   // Several workers: a task woken from another one may come within microseconds (sched_spin.velt).
   const spins = mode !== 0 && mode !== t.M_LAZY;
-  if (spins && sn.spin(e)) {
+  if (stdUsed("spawns") && spins && sn.spin(e)) {
     if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
       // A request's push ends the spin as a task's does (sched_sleep_move.velt `send`): served
       // now, as below, not after another spin.
@@ -173,7 +173,7 @@ export function park(e: usize): void {
     if (timers) {
       tookWork(e);
     }
-    if ((mode & t.M_MONITOR) !== 0 || m.ld(e + t.E_LAZY) !== 0) {
+    if (stdUsed("spawns") && ((mode & t.M_MONITOR) !== 0 || m.ld(e + t.E_LAZY) !== 0)) {
       // The monitor may have seen every worker parked meanwhile and gone to sleep.
       mon.kick(m.ld(e + t.E_MAIN));
     }
@@ -199,13 +199,13 @@ export function park(e: usize): void {
       // Back in the foreign loop, the park word up: `resumed` ends this park at `runReady()`.
       return;
     }
-  } else if (ld.on(e)) {
+  } else if (stdUsed("spawns") && ld.on(e)) {
     ld.park(e, b, timeout);
   } else {
     io.park(b, timeout, e + t.E_PARK, e + t.E_UNPARKS);
   }
   m.store32(e + t.E_PARK, 0);
-  if (timed) {
+  if (stdUsed("spawns") && timed) {
     // A task from another worker may turn the spin back on (not its own timers and sockets; the
     // wait counts every way out of it in `E_UNPARKS`, so that count can't tell).
     sn.woke(e, at);
@@ -223,7 +223,7 @@ export function park(e: usize): void {
   }
   m.st32(e + t.E_DISPATCH, 0);
   tick.turned(e);
-  if (mode !== 0) {
+  if (stdUsed("spawns") && mode !== 0) {
     const g = m.ld(e + t.E_MAIN);
     if ((mode & t.M_SPREAD) !== 0) {
       sp.slept(e, m.ld(e + t.E_NOW) - asleep);
@@ -237,7 +237,7 @@ export function park(e: usize): void {
       // A test holds worker 0 here, as an OS slow to run it (`VELT_SCHED_HANDLE_PAUSE=wake`).
       dbg.handlePause(3);
     }
-  } else if (m.ld(e + t.E_LAZY) !== 0) {
+  } else if (stdUsed("spawns") && m.ld(e + t.E_LAZY) !== 0) {
     // A lazy worker 0 awake again: its polls need watching (sched_monitor.velt `lazyDuties`).
     mon.kick(e);
   }
@@ -334,7 +334,7 @@ export function timersTick(e: usize, round: bool): void {
     const waited = round && dl.waitUnlocked();
     order.tick(e);
     if (waited && m.load(e + t.E_INBOX) !== 0) {
-      const mode = m.ld32(e + t.E_MODE);
+      const mode = t.modeOf(e);
       q.lock(e, mode);
       q.takeInbox(e);
       q.unlock(e, mode);
@@ -387,8 +387,10 @@ function woke(e: usize): void {
  */
 @inline("always")
 function retiring(e: usize): void {
-  if ((m.load32(e + t.E_RETIRED) & t.R_AWAY) !== 0) {
-    rx.retiredLook(e);
+  if (stdUsed("spawns")) {
+    if ((m.load32(e + t.E_RETIRED) & t.R_AWAY) !== 0) {
+      rx.retiredLook(e);
+    }
   }
 }
 
@@ -436,14 +438,14 @@ export function resumed(e: usize): void {
   }
   m.st32(e + t.E_DISPATCH, 0);
   tick.turned(e);
-  const mode = m.ld32(e + t.E_MODE);
-  if (mode !== 0) {
+  const mode = t.modeOf(e);
+  if (stdUsed("spawns") && mode !== 0) {
     // Asleep is not stalled: the monitor counts from now.
     m.st(e + t.E_PROGRESS, m.load(e + t.E_TICKS));
     if ((mode & t.M_MONITOR) !== 0) {
       mon.kick(e);
     }
-  } else if (m.ld(e + t.E_LAZY) !== 0) {
+  } else if (stdUsed("spawns") && m.ld(e + t.E_LAZY) !== 0) {
     mon.kick(e);
   }
 }

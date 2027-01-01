@@ -1,10 +1,13 @@
 // velt/task (internal): the worker count and this task's worker on the executor in Velt, every
 // target's (#3905): its workers, not the runtime's, whose executor never starts.
 
+import { noteStdUse } from "velt/lang/intrinsics";
 import { schedCurrentWorker, schedWorkerCount } from "velt/lang/hooks/sched";
 
 /** How many workers run tasks. */
 export function count(): u64 {
+  // As many as the process may use, also where nothing spawns (sched_workers.velt `startAlone`).
+  noteStdUse("spawns");
   return schedWorkerCount();
 }
 

@@ -527,7 +527,13 @@ pub(super) fn walk_expr(ty: &crate::types::Types, e: &hir::Expr, w: &mut Walk) {
         E::Call {
             callee: Callee::Intrinsic(i),
             ..
-        } if crate::transfer_starts::intrinsic(*i) => w.constructs |= transfer_bit(*i),
+        } if crate::transfer_starts::intrinsic(*i) => {
+            w.constructs |= transfer_bit(*i);
+            if matches!(i, I::Spawn | I::SpawnHandled) {
+                w.tasks = true;
+                w.jobs |= super::super::sched_lists::job_bit(super::super::sched_lists::SPAWN);
+            }
+        }
         // A yield or a sleep is a leaf of the executor (velt_vir `sched_job`: `schedYieldFut`,
         // `schedSleep`), even kept as a promise in code that is not async.
         E::Call {

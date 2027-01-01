@@ -134,7 +134,7 @@ function spawnedInPoll(e: usize): void {
   if (m.ld(e + t.E_IHEAD) === 0) {
     return;
   }
-  const mode = m.load32Relaxed(e + t.E_MODE);
+  const mode = t.modeSeen(e);
   q.lock(e, mode);
   spawnsFirst(e);
   q.unlock(e, mode);

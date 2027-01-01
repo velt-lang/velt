@@ -283,7 +283,7 @@ export function stealFrom(e: usize, w: usize): bool {
 /** Worker `e` queues chain `k`, an offer it took after `leaving` gave `moving` (`stealFrom`). */
 @inline("always")
 export function stolen(e: usize, k: usize, moving: usize): void {
-  const mode = m.ld32(e + t.E_MODE);
+  const mode = t.modeOf(e);
   q.lock(e, mode);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
@@ -359,7 +359,7 @@ export function borrowFrom(e: usize, w: usize): bool {
 /** Worker `e` queues chain `k`, input it borrowed after `leaving` gave `moving` (`borrowFrom`). */
 @inline("always")
 export function borrowed(e: usize, k: usize, moving: usize): void {
-  const mode = m.ld32(e + t.E_MODE);
+  const mode = t.modeOf(e);
   q.lock(e, mode);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);

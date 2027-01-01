@@ -11,7 +11,6 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_export_enter),
     velt_common::std_hook!(sched_export_exit),
     velt_common::std_hook!(sched_block_on),
-    velt_common::std_hook!(sched_spawn),
     velt_common::std_hook!(sched_yield),
     velt_common::std_hook!(sched_yield_fut),
     velt_common::std_hook!(sched_yield_ready),
@@ -36,8 +35,6 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_all_hand),
     velt_common::std_hook!(sched_await_ready),
     velt_common::std_hook!(sched_tla_at),
-    velt_common::std_hook!(sched_spawn_fut),
-    velt_common::std_hook!(sched_pinned),
     velt_common::std_hook!(sched_all),
     velt_common::std_hook!(sched_race),
     velt_common::std_hook!(sched_exit),
@@ -53,7 +50,7 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
 ];
 
 /// What std's code asks the executor for by name, with the hook lowering calls for it (velt_vir
-/// `lower/sched.rs`): the externs it serves (velt_common `SCHED_EXTERNS`) and `sleep`. Each hook is
+/// `lower/sched.rs`): the externs it serves (velt_common `SCHED_EXTERNS`), `sleep` and `spawn`. Each hook is
 /// checked once live code asks for its job ([`sched_job_hooks`]), so a program that only
 /// awaits has no timer's code checked.
 pub(super) const SCHED_JOBS: &[(&str, &str)] = &[
@@ -115,14 +112,23 @@ pub(super) const SCHED_JOBS: &[(&str, &str)] = &[
     ),
     ("velt_sched_task_id", velt_common::std_hook!(sched_task_id)),
     (SLEEP, velt_common::std_hook!(sched_sleep)),
+    (SPAWN, velt_common::std_hook!(sched_spawn)),
+    (SPAWN, velt_common::std_hook!(sched_spawn_fut)),
+    (SPAWN, velt_common::std_hook!(sched_pinned)),
 ];
 
 /// `sleep` in [`SCHED_JOBS`], an intrinsic and no extern.
 pub(super) const SLEEP: &str = "sleep";
 
-/// The bit of job `name` in a set of [`SCHED_JOBS`]; 0 for what is none.
+/// `spawn` in [`SCHED_JOBS`], an intrinsic: three hooks. The first two note the use "spawns", without
+/// which the executor is its one thread (std/lang/hooks/sched_workers.velt `startAlone`).
+pub(super) const SPAWN: &str = "spawn";
+
+/// The bits of job `name` in a set of [`SCHED_JOBS`], one for each hook; 0 for what is none.
 pub(super) fn job_bit(name: &str) -> u32 {
-    (SCHED_JOBS.iter().position(|j| j.0 == name)).map_or(0, |i| 1 << i)
+    (SCHED_JOBS.iter().enumerate())
+        .filter(|(_, j)| j.0 == name)
+        .fold(0, |bits, (i, _)| bits | 1 << i)
 }
 
 /// Adds the hooks of the jobs live code asks the executor for ([`SCHED_JOBS`]) to `found`, each the

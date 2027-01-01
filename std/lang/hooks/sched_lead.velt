@@ -184,7 +184,7 @@ function lead(e: usize, ms: i64): void {
  */
 @noInline
 export function helped(e: usize, g: usize): void {
-  const mode = m.load32Relaxed(e + t.E_MODE);
+  const mode = t.modeSeen(e);
   q.lock(e, mode);
   const queued = q.len(e);
   q.unlock(e, mode);
@@ -363,7 +363,7 @@ export function takes(w: usize, h: usize, k: usize): bool {
     return false;
   }
   m.st(w + E_LENT, lent + 1);
-  const mode = m.load32Relaxed(w + t.E_MODE);
+  const mode = t.modeSeen(w);
   q.lock(w, mode);
   q.pushIo(w, k);
   q.unlock(w, mode);

@@ -324,7 +324,7 @@ function keeps(e: usize): bool {
 export function handOn(e: usize, g: usize): void {
   // The turn's work (sched_turn_ack.velt).
   const moving = ta.leaving();
-  const mode = m.ld32(e + t.E_MODE);
+  const mode = t.modeOf(e);
   q.lock(e, mode);
   let k = tq.takeAll(e);
   q.unlock(e, mode);
@@ -375,7 +375,7 @@ export function relax(g: usize): bool {
       return false;
     }
   }
-  const mode = m.ld32(g + t.E_MODE);
+  const mode = t.modeOf(g);
   q.lock(g, mode);
   const next = m.ld(g + t.E_NEXT);
   if (next !== 0) {

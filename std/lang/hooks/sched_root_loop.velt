@@ -2,6 +2,7 @@
 // (sched.velt `schedBlockOn`, `schedFinish`), over the steps sched_root.velt shares with a JS
 // host's turns. Kept apart from sched_root.velt, which a JS host loads without these loops.
 
+import { inline, stdUsed } from "velt/lang/intrinsics";
 import * as loop from "./sched_loop";
 import * as m from "./sched_mem";
 import * as mk from "./sched_make";
@@ -9,17 +10,26 @@ import * as mod from "./sched_module";
 import * as rt from "./sched_root";
 import * as t from "./sched_task";
 
+/** Is worker 0 (`e`) the only thread at the executor, for good? */
+@inline("always")
+function alone(e: usize): bool {
+  if (stdUsed("spawns")) {
+    return t.modeOf(e) === 0 && m.ld(e + t.E_LAZY) === 0;
+  }
+  return true;
+}
+
 /**
  * `velt_main`'s root on executor `e`: runs it, and every task it wakes, until it is done.
  */
 export function blockOn(e: usize, poll: usize, state: usize): void {
   const k = rt.rootBegin(e, poll, state);
-  if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
+  if (alone(e)) {
     // The only thread at the executor: the root runs here.
     while (!t.rootLeft(k, false)) {
       loop.turnSolo(e);
     }
-  } else {
+  } else if (stdUsed("spawns")) {
     // The root may run on another worker (the monitor moves it from a stalled worker 0), which
     // wakes this one once it is done.
     while (!t.rootLeft(k, true)) {
@@ -58,12 +68,12 @@ export function finish(code: i32): void {
   // The blocking pool's jobs count too (sched_blocking.velt): a job's waiter resumes at its give,
   // so `main` may have returned while the pool's thread still drops the job's closure and what it
   // captured. A park waits for them (their keep-alive references), and a job's end wakes worker 0.
-  if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
+  if (alone(e)) {
     // Tasks spawned by threads that aren't workers count too (`E_LIVE_F`, sched_foreign.velt).
     while (rt.soloLive(e)) {
       loop.turnSolo(e);
     }
-  } else {
+  } else if (stdUsed("spawns")) {
     while (mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0) {
       if (m.ld(e + t.E_LAZY) !== 0 && loop.alone(e)) {
         while (mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0) {

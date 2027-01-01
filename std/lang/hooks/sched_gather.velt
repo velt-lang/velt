@@ -22,6 +22,7 @@
 //   else queued, and gathering them ran spectral-norm's main_mt on about two cores instead of
 //   six (#4090).
 
+import { stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
 import * as mon from "./sched_monitor";
 import * as sc from "./sched_sleep_carry";
@@ -34,18 +35,21 @@ const MIN_TAKES: usize = 16;
 
 /** Does worker `e` hand the tasks of its inbox to worker 0 (`g`)? */
 export function gathers(e: usize, g: usize): bool {
-  if ((m.ld32(e + t.E_MODE) & t.M_SPREAD) === 0) {
-    return false;
+  if (stdUsed("spawns")) {
+    if ((t.modeOf(e) & t.M_SPREAD) === 0) {
+      return false;
+    }
+    if (m.ld(e + t.E_IDLE_RUN) < MIN_TAKES) {
+      return false;
+    }
+    // Not to a lazy worker 0 (a spare's tasks are the ones a rescue took off it), nor to one in a
+    // poll the monitor finds stalled: they would wait for that poll, which may wait for them.
+    if (m.load(g + t.E_LAZY) !== 0 || mon.stalled(g, m.load(g + t.E_TICKS))) {
+      return false;
+    }
+    return m.load(g + t.E_QUEUED) < sp.BORROW_MIN;
   }
-  if (m.ld(e + t.E_IDLE_RUN) < MIN_TAKES) {
-    return false;
-  }
-  // Not to a lazy worker 0 (a spare's tasks are the ones a rescue took off it), nor to one in a
-  // poll the monitor finds stalled: they would wait for that poll, which may wait for them.
-  if (m.load(g + t.E_LAZY) !== 0 || mon.stalled(g, m.load(g + t.E_TICKS))) {
-    return false;
-  }
-  return m.load(g + t.E_QUEUED) < sp.BORROW_MIN;
+  return false;
 }
 
 /**

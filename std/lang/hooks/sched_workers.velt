@@ -5,7 +5,7 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
-import { exportedAddress, inline, noInline, strByteAt } from "velt/lang/intrinsics";
+import { exportedAddress, inline, noInline, noteStdUse, stdUsed, strByteAt } from "velt/lang/intrinsics";
 import * as park from "#sched-park";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
@@ -141,7 +141,31 @@ function startOn(e: usize): void {
     dbg.handlePauseSetup();
   }
   t.install(e);
-  startWorkers(e);
+  if (stdUsed("spawns")) {
+    startWorkers(e);
+  } else {
+    startAlone(e);
+  }
+}
+
+/**
+ * Worker 0 (`e`) alone, as `startWorkers` leaves it with `VELT_THREADS=1`: for a program that never
+ * spawns (`noteStdUse("spawns")`), whose promises all run in the task that made them, and which
+ * carries none of the other workers' code.
+ */
+function startAlone(e: usize): void {
+  const ws = m.lastingZeroed(8);
+  m.st(ws, e);
+  m.st(e + t.E_WORKERS, ws);
+  m.st(e + t.E_COUNT, 1);
+  setUp(e, e, 0);
+  m.st32(e + t.E_SOLO, 1);
+  mk.joinTable(e, mk.JT_SOLO);
+  setHeldWord(e + t.E_HELD, e + t.E_TICK);
+  m.st(e + t.E_HELP, sp.HELP);
+  m.st(e + t.E_W_START, sp.now());
+  m.swap(e + t.E_STARTED, 1);
+  dbg.start(e);
 }
 
 /**
@@ -451,28 +475,31 @@ export function startThread(w: usize): bool {
  */
 @cExport("std_sched_worker")
 function workerMain(arg: Ptr<u8> | null): Ptr<u8> | null {
-  const w = m.addr(arg);
-  // Its thread runs: away no longer (`startOne`), before it can park, take the mark for a spare's
-  // retirement and hand what is pinned to it to worker 0 (sched_relax.velt `retiredLook`).
-  m.cas32(w + t.E_RETIRED, t.R_AWAY, 0);
-  nameThreadN("velt-worker-", m.ld(w + t.E_INDEX));
-  if (m.ld(w + t.E_INDEX) >= m.ld(m.ld(w + t.E_MAIN) + t.E_COUNT)) {
-    dbg.handlePause(6);
-  }
-  m.st(w + t.E_CPU, r.threadClock() as usize);
-  t.installWorker(w);
-  io.installHere(m.ld(w + t.E_IO));
-  initOutput();
-  setHeldWord(w + t.E_HELD, w + t.E_TICK);
-  // Awake: its first turn may take work no wake brought (an offer it steals, input it borrows).
-  wk.awake(w);
-  if ((m.ld32(w + t.E_MODE) & t.M_MONITOR) !== 0) {
-    // The monitor may sleep, every park word read up while this thread had not run: it watches
-    // this worker's polls from now on, as after a park (sched_park.velt `park`).
-    mon.kick(m.ld(w + t.E_MAIN));
-  }
-  while (true) {
-    loop.turn(w);
+  if (stdUsed("spawns")) {
+    const w = m.addr(arg);
+    // Its thread runs: away no longer (`startOne`), before it can park, take the mark for a spare's
+    // retirement and hand what is pinned to it to worker 0 (sched_relax.velt `retiredLook`).
+    m.cas32(w + t.E_RETIRED, t.R_AWAY, 0);
+    nameThreadN("velt-worker-", m.ld(w + t.E_INDEX));
+    if (m.ld(w + t.E_INDEX) >= m.ld(m.ld(w + t.E_MAIN) + t.E_COUNT)) {
+      dbg.handlePause(6);
+    }
+    m.st(w + t.E_CPU, r.threadClock() as usize);
+    t.installWorker(w);
+    io.installHere(m.ld(w + t.E_IO));
+    initOutput();
+    setHeldWord(w + t.E_HELD, w + t.E_TICK);
+    // Awake: its first turn may take work no wake brought (an offer it steals, input it borrows).
+    wk.awake(w);
+    if ((t.modeOf(w) & t.M_MONITOR) !== 0) {
+      // The monitor may sleep, every park word read up while this thread had not run: it watches
+      // this worker's polls from now on, as after a park (sched_park.velt `park`).
+      mon.kick(m.ld(w + t.E_MAIN));
+    }
+    while (true) {
+      loop.turn(w);
+    }
+    return null;
   }
   return null;
 }

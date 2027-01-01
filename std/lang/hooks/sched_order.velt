@@ -116,7 +116,7 @@ function lower(b: usize, e: usize, h: usize, cur: usize, k: u32): bool {
   if (w !== 0 && w <= at) {
     return false;
   }
-  if ((k & lk.LK_ON) !== 0 && cur !== 0 && m.ld32(e + t.E_MODE) !== 0) {
+  if ((k & lk.LK_ON) !== 0 && cur !== 0 && t.modeOf(e) !== 0) {
     m.or32(cur + t.T_SKIPPED, t.SK_SKIPPED);
     return false;
   }
