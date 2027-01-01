@@ -43,6 +43,7 @@ impl FnCx<'_, '_> {
         };
         let c = self.fn_callable(ctor, "the base class constructor".into(), span);
         let slots = ctor_args.iter().map(|t| Some(*t)).collect();
+        self.holds_args(false);
         let ck = self.check_call(&c, slots, args, None, span);
         // What the base constructor makes of the class's own type parameters (#6841).
         for p in &c.params {
@@ -66,7 +67,8 @@ impl FnCx<'_, '_> {
             callee: Callee::Def(ctor, ck.type_args),
             args: all,
         };
-        self.mk(kind, self.cx.ty.unit, span)
+        let call = self.mk(kind, self.cx.ty.unit, span);
+        self.guarded_call(call, ck.guard)
     }
 
     /// The error for a `super(args)` that is not a root-level statement of a derived class's
@@ -117,6 +119,7 @@ impl FnCx<'_, '_> {
     pub(super) fn super_method_call(
         &mut self,
         prop: &ast::Ident,
+        type_args: &[ast::TypeExpr],
         args: &[ast::Expr],
         exp: Option<TyId>,
         span: Span,
@@ -125,7 +128,7 @@ impl FnCx<'_, '_> {
             // In a static method: the base class's static, with `this` unchanged.
             let base = self.cx.adt(declaring).and_then(|a| a.base);
             if let Some((bd, _)) = base.and_then(|b| self.cx.class_of(b)) {
-                return self.static_call_as(bd, this, prop, &[], args, exp, span);
+                return self.static_call_as(bd, this, prop, type_args, args, exp, span);
             }
         }
         let Some(base) = self.this_base() else {
@@ -149,7 +152,7 @@ impl FnCx<'_, '_> {
             {
                 let recv = self.this_expr(Want::Borrow, span);
                 self.cx.note_place(|p| p.super_calls.push(span));
-                return self.def_method_call(recv, def, slots, recv_ty, &[], args, exp, span);
+                return self.def_method_call(recv, def, slots, recv_ty, type_args, args, exp, span);
             }
         }
         let Some(found) = found.filter(|f| !f.is_static()) else {
@@ -198,7 +201,7 @@ impl FnCx<'_, '_> {
             .collect();
         let recv_ty = found.recv_ty(self.cx);
         self.cx.note_place(|p| p.super_calls.push(span));
-        self.def_method_call(recv, def, slots, recv_ty, &[], args, exp, span)
+        self.def_method_call(recv, def, slots, recv_ty, type_args, args, exp, span)
     }
 
     /// Is this code in a derived class's constructor (or a closure in one) before its
@@ -223,7 +226,7 @@ impl FnCx<'_, '_> {
             return self.super_static_read(prop, span);
         }
         self.base_getter(&prop.name)?;
-        Some(self.super_method_call(prop, &[], None, span))
+        Some(self.super_method_call(prop, &[], &[], None, span))
     }
 
     /// Has the base class a getter `name`?
@@ -241,13 +244,14 @@ impl FnCx<'_, '_> {
     pub(super) fn super_call(
         &mut self,
         prop: &ast::Ident,
+        type_args: &[ast::TypeExpr],
         args: &[ast::Expr],
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
         match self.super_property(prop, span) {
-            Some(f) => self.getter_called(f, prop, args, span),
-            None => self.super_method_call(prop, args, exp, span),
+            Some(f) => self.getter_called(f, prop, type_args, args, exp, span),
+            None => self.super_method_call(prop, type_args, args, exp, span),
         }
     }
 
@@ -256,11 +260,13 @@ impl FnCx<'_, '_> {
         &mut self,
         f: hir::Expr,
         prop: &ast::Ident,
+        type_args: &[ast::TypeExpr],
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
         if self.callable_value(f.ty) || self.cx.ty.is_bottom(f.ty) {
-            return self.call_value(f, args, span);
+            return self.call_value_with(f, type_args, args, exp, span);
         }
         self.cx.err(
             format!("`{}` is a getter, not a method", prop.name),
@@ -360,7 +366,7 @@ impl FnCx<'_, '_> {
             }
         };
         if !as_value {
-            return Some(self.super_method_call(&key, &[value], None, span));
+            return Some(self.super_method_call(&key, &[], &[value], None, span));
         }
         let mut stmts = vec![];
         let h = match self.setter_param_ty(base, &prop.name) {
@@ -368,7 +374,7 @@ impl FnCx<'_, '_> {
             None => self.expr(&value, None, Want::Move),
         };
         let given = self.temp_ident("#super", h, &mut stmts);
-        let set = self.super_method_call(&key, std::slice::from_ref(&given), None, span);
+        let set = self.super_method_call(&key, &[], std::slice::from_ref(&given), None, span);
         stmts.push(hir::Stmt {
             kind: hir::StmtKind::Expr(set),
             span,

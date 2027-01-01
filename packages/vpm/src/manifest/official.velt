@@ -1,4 +1,4 @@
-// vpm (internal): the official packages' names before they were import paths. The compiler has the
+// vpm (internal): the official packages' names before, most of them from when they were no import paths. The compiler has the
 // same table (crates/vpm/src/manifest/names.rs).
 
 /** The name now of the official package that was `name`, or null. */
@@ -18,14 +18,15 @@ export function renamedPackage(name: string): string | null {
       return "velt/db/redis";
     case "sqlite":
       return "velt/db/sqlite";
+    case "velt/web":
     case "web":
-      return "velt/web";
+      return "velt/net/http/router";
     default:
       return null;
   }
 }
 
-/** The directory in velt's `packages` of the official package `name`: what it was called before. */
+/** The directory in velt's `packages` of the official package `name`. */
 export function directoryOf(name: string): string {
   switch (name) {
     case "velt/cloudflare":
@@ -34,13 +35,18 @@ export function directoryOf(name: string): string {
       return "host-cloudflare";
     case "velt/gui":
       return "gui";
+    case "velt/net/http/router":
+      return "http-router";
     case "velt/net/http/server":
       return "http-server";
-    case "velt/web":
-      return "web";
     default:
       return name;
   }
+}
+
+/** The directory now of the package that an older release had in `directory`. */
+export function directoryNow(directory: string): string {
+  return directory == "web" ? "http-router" : directory;
 }
 
 /** What an error about a package `name` that isn't in a registry adds: its new name, if it has one. */

@@ -18,6 +18,7 @@ import {
   PROXY_KEYS,
   PROXY_OWN_KEYS,
   PROXY_TARGET,
+  RECORD_PUT,
   THIS_FN_APPLY,
 } from "velt/lang/hooks/keys";
 import { SymbolConstructor } from "velt/lang/symbol";
@@ -235,7 +236,7 @@ export function proxyJson(p: Proxy, self: any): any {
   }
   const out: Record<string, any> = {};
   for (const k of p[PROXY_KEYS]()) {
-    out[k] = p[PROXY_GET](k, self);
+    out[RECORD_PUT](k, p[PROXY_GET](k, self));
   }
   return out;
 }

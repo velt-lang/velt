@@ -52,6 +52,22 @@ fn saved(d: &mut Differential, text: &str) -> Result<Option<String>, String> {
     }
 }
 
+/// The size of a collection is a number in the program's code, also where the save loads the collection's module.
+const SIZES: [&str; 3] = [
+    "const q = new Set<number>([n, 5, 6]); shown.push(String(q.size / 2));",
+    "const m = new Map<string, number>([[s, n]]); shown.push(String(m.size / 2));",
+    "const q = new Set<number>([n, 5, 6]); console.log(q.size);",
+];
+
+#[test]
+fn a_size_from_a_part_of_std_a_save_loads_is_a_number() {
+    for line in SIZES {
+        let mut d = started();
+        let first = saved(&mut d, &with(line));
+        assert!(first.is_ok(), "{line}: {first:?}");
+    }
+}
+
 #[test]
 fn the_first_use_of_a_part_of_std_is_no_cold_check() {
     for line in [NUMBER, MAP, MAP_METHOD, ASYNC, SORT, DATE] {
@@ -165,4 +181,36 @@ fn many_saves_that_reach_std_give_what_a_cold_build_gives() {
         }
     }
     assert!(warm > 25, "{warm} of 50 warm");
+}
+
+/// `reads` holds an element it tested as what the test left, unless `advance` may put another there.
+const HELD: &str = "const shown: string[] = [];
+class Tokens {
+  all: (string | null)[] = [\"a\", null];
+  n = 0;
+  advance(): void { this.n++; }
+  reads(): void {
+    if (this.all[0] !== null) { this.advance(); const v = this.all[0]; shown.push(v.toUpperCase()); }
+  }
+}
+const t = new Tokens();
+try { t.reads(); } catch (e) { shown.push(\"caught\"); }
+console.log(shown.join());
+";
+
+/// The body that holds the element is one the save leaves alone.
+#[test]
+fn a_save_that_moves_elements_gives_what_a_cold_build_gives() {
+    for (advance, warm) in [
+        ("this.n += 2;", true),
+        ("const more = 2; this.n = this.n * more;", true),
+        ("this.n++; this.all.shift();", false),
+        ("this.n++; this.all[0] = null;", false),
+        ("this.n++; this.all = [null];", false),
+    ] {
+        let mut d = Differential::start(&[("main.velt", HELD)]).expect("it builds");
+        let text = HELD.replacen("this.n++;", advance, 1);
+        let first = saved(&mut d, &text);
+        assert_eq!(first.is_ok(), warm, "{advance}: {first:?}");
+    }
 }
