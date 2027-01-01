@@ -186,7 +186,7 @@ macro_rules! with_any_hooks {
             /// The elements of the array, or the values of the object, a view's write is given.
             record_view_items => lang_hooks_any_record, "recordViewItems", sig((&any) -> [any]), lowered;
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
-            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void), lowered;
+            record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void throws TypeError), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
             record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
             /// At a conversion to a typed view whose `TypeError` a `catch` takes: each source value
@@ -267,6 +267,8 @@ macro_rules! with_any_hooks {
             key_type_error => lang_hooks_class_object, "keyTypeError", sig((&string, &string, &string) -> any throws TypeError), lowered;
             /// Node's `TypeError` of a message known when the program is compiled, thrown (`velt_vir` `any_not_fn.rs`).
             text_type_error => lang_hooks_class_object, "textTypeError", sig((move string) -> any throws TypeError), lowered;
+            /// Node's `TypeError` of `key in v` where `v` is no object, thrown (`velt_vir` `any_proto_key.rs`).
+            in_type_error => lang_hooks_class_object, "inTypeError", sig((&string, &any) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
             any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any);
             /// `r.constructor` of an `any` holding a record.
@@ -305,7 +307,7 @@ macro_rules! with_any_hooks {
             any_set_sym_fault => lang_hooks_any_sym, "anySetSymFault", sig((&any, &string, symbol, move any) -> void throws TypeError);
             any_delete_sym_fault => lang_hooks_any_sym, "anyDeleteSymFault", sig((&any, move string, symbol) -> bool throws TypeError);
             /// `delete o[KEY]`, strict code, in a program that defines properties (`dynamic_delete.rs`).
-            any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string);
+            any_delete_sym_checked => lang_hooks_any_sym, "anyDeleteSymChecked", sig((&any, move string, symbol) -> string throws TypeError);
         }
     };
 }

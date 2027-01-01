@@ -60,10 +60,10 @@ macro_rules! with_object_hooks {
             /// `v.constructor.name` of an instance whose constructor Velt doesn't name: an error.
             any_ctor_name_unsupported => lang_hooks_any_object, "anyCtorNameUnsupported", sig((&string) -> string);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy (`velt_sema` `proxy.rs`).
-            any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool);
+            any_delete_member => lang_hooks_any_object, "anyDeleteMember", sig((&any, &any) -> bool throws TypeError);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code: `""`, or the
             /// message of Node's `TypeError` the site throws (`velt_sema` `proxy.rs`).
-            any_delete_checked => lang_hooks_any_object, "anyDeleteChecked", sig((&any, &any) -> string);
+            any_delete_checked => lang_hooks_any_object, "anyDeleteChecked", sig((&any, &any) -> string throws TypeError);
             /// `delete o.k` / `delete o[k]` of an `any` that is no proxy, strict code, in a program that
             /// defines no properties: Node's `TypeError` as a runtime fault (`text_faults.rs`).
             any_delete_fault => lang_hooks_any_object, "anyDeleteFault", sig((&any, &any) -> bool throws TypeError);

@@ -23,7 +23,7 @@ macro_rules! with_proxy_record_hooks {
             /// `r[k] = v`.
             record_set_key_proxy => lang_hooks_proxy_record, "recordSetKeyProxy", sig(<A>(&mut Record(string, A), move union(string, symbol), move A) -> void);
             /// `delete r[k]`.
-            record_delete_key_proxy => lang_hooks_proxy_record, "recordDeleteKeyProxy", sig(<A>(&mut Record(string, A), &union(string, symbol)) -> bool);
+            record_delete_key_proxy => lang_hooks_proxy_record, "recordDeleteKeyProxy", sig(<A>(&mut Record(string, A), &union(string, symbol)) -> bool throws TypeError);
             /// `Object.hasOwn(r, k)`.
             record_has_key_proxy => lang_hooks_proxy_record, "recordHasKeyProxy", sig(<A>(&Record(string, A), &union(string, symbol)) -> bool);
             /// `k in r`.

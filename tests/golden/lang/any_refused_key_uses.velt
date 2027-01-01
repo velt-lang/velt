@@ -1,0 +1,78 @@
+// check: no leaks
+// A key known at run time that a value held as `any` refuses, in each way a program uses one: each is an
+// error a `catch` takes, in the function itself or in one that calls it.
+class P {
+  n = 1;
+  twice(): number {
+    return this.n * 2;
+  }
+}
+
+const uses: [string, (o: any, k: string) => any][] = [
+  ["write", (o, k) => (o[k] = 7)],
+  ["update", (o, k) => (o[k] += 1)],
+  ["call", (o, k) => o[k]()],
+  ["optional", (o, k) => o?.[k]],
+  [
+    "destructured",
+    (o, k) => {
+      const { [k]: v } = o;
+      return v;
+    },
+  ],
+  ["in", (o, k) => k in o],
+  ["delete", (o, k) => delete o[k]],
+  ["Reflect.get", (o, k) => Reflect.get(o, k)],
+  ["Reflect.set", (o, k) => Reflect.set(o, k, 7)],
+  ["Reflect.has", (o, k) => Reflect.has(o, k)],
+];
+
+const values: [string, () => any][] = [
+  ["instance", () => new P()],
+  ["object", () => ({ n: 1 })],
+  ["parsed", () => JSON.parse('{"n":1}')],
+  ["array", () => [1, 2]],
+  ["text", () => "text"],
+  ["number", () => 5],
+];
+
+const names = JSON.parse('["constructor","toString","twice"]') as string[];
+for (const [use, run] of uses) {
+  for (const [what, make] of values) {
+    const said: string[] = [];
+    for (const k of names) {
+      try {
+        said.push(typeof run(make(), k));
+      } catch (e) {
+        said.push((e as Error).name);
+      }
+    }
+    console.log(use, what, said.join(" "));
+  }
+}
+
+function has(o: any, k: string): string {
+  try {
+    return String(k in o);
+  } catch (e) {
+    return String(e);
+  }
+}
+
+for (const v of ["some text", 5, true, null, undefined] as any[]) {
+  console.log(has(v, names[0]!));
+}
+
+// A key that is no text, and an element of what has none.
+const odd = JSON.parse('[true,null,{"a":1},1]') as any[];
+for (const k of odd) {
+  const said: string[] = [];
+  for (const [, run] of uses) {
+    try {
+      said.push(typeof run(new P(), k));
+    } catch (e) {
+      said.push((e as Error).name);
+    }
+  }
+  console.log(JSON.stringify(k), said.join(" "));
+}

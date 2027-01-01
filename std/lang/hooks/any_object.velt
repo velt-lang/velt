@@ -338,9 +338,9 @@ export function anyCtorNameUnsupported(name: string): string {
  * (a proxy's `deleteProperty` trap: velt/lang/hooks/proxy): `anyDeletePlain`, and Node's `TypeError`
  * when the property cannot go.
  */
-export function anyDeleteMember(o: any, k: any): boolean {
+export function anyDeleteMember(o: any, k: any): boolean throws TypeError {
   if (o === null || o === undefined) {
-    panic("TypeError: Cannot convert undefined or null to object");
+    throw new TypeError("Cannot convert undefined or null to object");
   }
   if (typeof o === "string") {
     // A string's characters and `length` are fixed; it has no other own properties.
@@ -364,7 +364,7 @@ export function anyDeleteMember(o: any, k: any): boolean {
  * the message of Node's `TypeError`, which the delete site throws (velt_sema `proxy.rs`
  * `dynamic_delete`), where the program's `catch` takes it.
  */
-export function anyDeleteChecked(o: any, k: any): string {
+export function anyDeleteChecked(o: any, k: any): string throws TypeError {
   return anyDeleteMember(o, k) ? "" : anyDeleteRefused(o, k);
 }
 
@@ -432,14 +432,14 @@ function heldName(o: any): string {
  * is removed and an optional field made absent; a key `o` does not have is `true` and an array's
  * `length` `false`. Other properties are fixed by their types, which Velt cannot remove yet.
  */
-export function anyDeletePlain(o: any, key: any): boolean {
+export function anyDeletePlain(o: any, key: any): boolean throws TypeError {
   if (typeof key === "symbol") {
-    panic(
-      "TypeError: deleting a symbol-keyed property of this value through `any` is not supported yet (#823)",
+    throw new TypeError(
+      "deleting a symbol-keyed property of this value through `any` is not supported yet (#823)",
     );
   }
   if (typeof key !== "string" && typeof key !== "number") {
-    panic("TypeError: this property key is not supported through a proxy yet (#823)");
+    throw new TypeError("this property key is not supported through a proxy yet (#823)");
   }
   const k = typeof key === "string" ? (key as string) : `${key as number}`;
   // Velt's arrays have no holes: an element past the end is not there, and one inside would
@@ -452,8 +452,8 @@ export function anyDeletePlain(o: any, key: any): boolean {
       if (i >= n) {
         return true;
       }
-      panic(
-        `TypeError: deleting element ${i} of an array of ${n} through \`any\` is not supported yet (#823): Velt's arrays have no holes`,
+      throw new TypeError(
+        `deleting element ${i} of an array of ${n} through \`any\` is not supported yet (#823): Velt's arrays have no holes`,
       );
     }
   }

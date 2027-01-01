@@ -1,0 +1,47 @@
+// check: no leaks
+// What `o[k]` of an `any` can't read yet, a name every object inherits or a method, is an error that the
+// `catch` of the function that reads it takes, or that of one that calls it, as is such a write and the
+// read of a proxy's `get` trap by `Reflect.get`. `k` may be any text at run time.
+class P {
+  n = 1;
+  twice(): number {
+    return this.n * 2;
+  }
+}
+
+function said(f: () => any): string {
+  try {
+    return typeof f();
+  } catch (e) {
+    return `${e instanceof TypeError} ${(e as Error).message}`;
+  }
+}
+
+function read(o: any, key: string): any {
+  return o[key];
+}
+
+async function later(o: any, key: string): Promise<any> {
+  await null;
+  return read(o, key);
+}
+
+const keys = JSON.parse('["constructor","toString","hasOwnProperty","__proto__","n"]') as string[];
+const rec: Record<string, number> = { n: 1 };
+for (const o of [new P(), { n: 1 }, rec, [1], "text", 5] as any[]) {
+  for (const key of keys) {
+    console.log(key, said(() => read(o, key)));
+  }
+}
+
+const p: any = new Proxy({ n: 1 } as any, { get: (t: any, k: any) => Reflect.get(t, k) });
+const q: any = new Proxy(new P() as any, {});
+for (const key of ["hasOwnProperty", "n"]) {
+  console.log(key, said(() => p[key]), said(() => q[key]), said(() => Reflect.get({ n: 1 }, key)));
+}
+
+try {
+  console.log(await later(new P(), "toLocaleString"));
+} catch (e) {
+  console.log("later", (e as Error).message);
+}

@@ -710,12 +710,12 @@ with_proxied_hooks! {
     json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
-    any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool);
+    any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool throws TypeError);
     /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the
     /// message of Node's `TypeError` the site throws (`proxy.rs`).
-    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, &any) -> string);
+    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, &any) -> string throws TypeError);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
-    any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool);
+    any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool throws TypeError);
     /// `Object.entries(o)` of an `any` that may be a proxy.
     any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)]);
     /// Whether `for (const k in o)` of an `any` visits `k` at its turn (`for_in_proxy.rs`).

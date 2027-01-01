@@ -228,12 +228,19 @@ impl FnLower<'_, '_> {
         }
         match key {
             Some(k) => {
-                self.throw_proto_key(before, k, after);
-                self.panic_with_key(before, k, after);
+                self.throw_refused_key(before, k, after);
+                if !self.dead() {
+                    self.panic_with_key(before, k, after);
+                }
             }
-            None => self.panic_msg(&format!("{before}{after}")),
+            None => {
+                let before = before.trim_start_matches("TypeError: ");
+                self.refuse_any(&format!("{before}{after}"));
+            }
         }
-        self.terminate(Terminator::Unreachable);
+        if !self.dead() {
+            self.terminate(Terminator::Unreachable);
+        }
         self.switch_to(good);
     }
 

@@ -93,7 +93,7 @@ export class Reflect {
     if (inherited != null) {
       return inherited;
     }
-    return target[key];
+    return stdUsed("constructorKey") && key === "constructor" ? target.constructor : target[key];
   }
 
   /** `target[key] = value`; whether it was written: `false` where a frozen object refuses it. */
@@ -267,7 +267,7 @@ export class Reflect {
     if (typeof key === "symbol" && target instanceof Record) {
       return target[RECORD_SYM_DELETE](key) as boolean;
     }
-    return anyDeletePlain(target, proxyKey(key));
+    return anyDeletePlain(target, key);
   }
 
   /**

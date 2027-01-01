@@ -81,14 +81,16 @@ impl FnLower<'_, '_> {
             let (kept, other) = (self.new_block(), self.new_block());
             self.branch(fixed, kept, other);
             self.switch_to(kept);
-            self.panic_with_key("TypeError: cannot delete '", &ka, FIXED_AFTER);
-            self.terminate(Terminator::Unreachable);
+            self.throw_refused_key("cannot delete '", &ka, FIXED_AFTER);
+            if !self.dead() {
+                self.panic_with_key("TypeError: cannot delete '", &ka, FIXED_AFTER);
+                self.terminate(Terminator::Unreachable);
+            }
             self.switch_to(other);
         }
-        self.panic_msg(
-            "TypeError: deleting a property of this value through `any` is not supported yet (#823)",
+        self.refuse_any(
+            "deleting a property of this value through `any` is not supported yet (#823)",
         );
-        self.terminate(Terminator::Unreachable);
         self.switch_to(ok);
         self.rvalue_temp(
             Ty::Bool,

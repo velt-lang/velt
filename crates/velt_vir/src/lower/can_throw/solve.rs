@@ -88,7 +88,7 @@ pub(super) struct Solver<'p, 't> {
     pub(super) calm: Vec<bool>,
     /// Does the program have std's `Proxy`?
     pub(super) proxies: bool,
-    /// And a handler that may have a trap (`has_trap`)?
+    /// And does it make one, or a view, which std's code reads for it?
     pub(super) trapped: bool,
     /// The proxies the program makes itself. (A module whose bodies aren't read here has to say so for
     /// them.)

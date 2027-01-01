@@ -134,8 +134,8 @@ export function anyText(v: any, at: string): string {
       return "a function";
     }
     // JavaScript writes the function's source text, which a compiled function doesn't keep.
-    panic(
-      `TypeError: \`String\` of a function through \`any\` is not supported yet (#924) at ${at}`,
+    throw new TypeError(
+      `\`String\` of a function through \`any\` is not supported yet (#924) at ${at}`,
     );
   }
   if (Array.isArray(v)) {

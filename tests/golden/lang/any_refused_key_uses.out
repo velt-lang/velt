@@ -1,0 +1,69 @@
+write instance TypeError TypeError TypeError
+write object TypeError TypeError TypeError
+write parsed number number number
+write array TypeError TypeError TypeError
+write text TypeError TypeError TypeError
+write number TypeError TypeError TypeError
+update instance TypeError TypeError TypeError
+update object TypeError TypeError TypeError
+update parsed TypeError TypeError number
+update array TypeError TypeError TypeError
+update text TypeError TypeError TypeError
+update number TypeError TypeError TypeError
+call instance TypeError TypeError TypeError
+call object TypeError TypeError TypeError
+call parsed TypeError TypeError TypeError
+call array TypeError TypeError TypeError
+call text TypeError TypeError TypeError
+call number TypeError TypeError TypeError
+optional instance TypeError TypeError TypeError
+optional object TypeError TypeError undefined
+optional parsed TypeError TypeError undefined
+optional array TypeError TypeError undefined
+optional text TypeError TypeError undefined
+optional number TypeError TypeError undefined
+destructured instance TypeError TypeError TypeError
+destructured object TypeError TypeError undefined
+destructured parsed TypeError TypeError undefined
+destructured array TypeError TypeError undefined
+destructured text TypeError TypeError undefined
+destructured number TypeError TypeError undefined
+in instance boolean boolean boolean
+in object boolean boolean boolean
+in parsed boolean boolean boolean
+in array boolean boolean boolean
+in text TypeError TypeError TypeError
+in number TypeError TypeError TypeError
+delete instance boolean boolean boolean
+delete object boolean boolean boolean
+delete parsed boolean boolean boolean
+delete array TypeError TypeError TypeError
+delete text boolean boolean boolean
+delete number boolean boolean boolean
+Reflect.get instance TypeError TypeError TypeError
+Reflect.get object TypeError object undefined
+Reflect.get parsed TypeError object undefined
+Reflect.get array function object undefined
+Reflect.get text TypeError TypeError undefined
+Reflect.get number TypeError TypeError undefined
+Reflect.set instance TypeError TypeError TypeError
+Reflect.set object TypeError TypeError TypeError
+Reflect.set parsed boolean boolean boolean
+Reflect.set array TypeError TypeError TypeError
+Reflect.set text TypeError TypeError TypeError
+Reflect.set number TypeError TypeError TypeError
+Reflect.has instance boolean boolean boolean
+Reflect.has object boolean boolean boolean
+Reflect.has parsed boolean boolean boolean
+Reflect.has array boolean boolean boolean
+Reflect.has text TypeError TypeError TypeError
+Reflect.has number TypeError TypeError TypeError
+TypeError: Cannot use 'in' operator to search for 'constructor' in some text
+TypeError: Cannot use 'in' operator to search for 'constructor' in 5
+TypeError: Cannot use 'in' operator to search for 'constructor' in true
+TypeError: Cannot use 'in' operator to search for 'constructor' in null
+TypeError: Cannot use 'in' operator to search for 'constructor' in undefined
+true TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+null TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+{"a":1} TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError
+1 TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError TypeError

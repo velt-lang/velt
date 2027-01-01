@@ -171,7 +171,19 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     (
         "any_proto_key.rs",
-        "throw_proto_key",
+        "refuse_any",
+        ".throw_type_error(",
+        OF_ANY,
+    ),
+    (
+        "any_proto_key.rs",
+        "throw_in_primitive",
+        ".call_type_error(",
+        OF_ANY,
+    ),
+    (
+        "any_proto_key.rs",
+        "throw_refused_key",
         ".throw_type_error_key(",
         OF_ANY,
     ),

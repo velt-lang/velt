@@ -109,7 +109,12 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
-        self.static_call_as(d, d, prop, type_args, args, exp, span)
+        let h = self.static_call_as(d, d, prop, type_args, args, exp, span);
+        let reflect = self.cx.prelude_adt("Reflect") == Some(d);
+        match reflect && crate::source_scans::gets_constructor(&prop.name, args) {
+            true => self.noting_std_use("constructorKey", h),
+            false => h,
+        }
     }
 
     /// `C.f(args)`, the static method `f` that class `d` declares or inherits, run with `this`

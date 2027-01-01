@@ -27,7 +27,7 @@ use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_AGG};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 pub(super) const SLOT_KEYS: i128 = 13;
 
@@ -47,8 +47,7 @@ impl FnLower<'_, '_> {
         let (bad, ok) = (self.new_block(), self.new_block());
         self.branch(nil, bad, ok);
         self.switch_to(bad);
-        self.panic_msg("TypeError: Cannot convert undefined or null to object");
-        self.terminate(Terminator::Unreachable);
+        self.refuse_any("Cannot convert undefined or null to object");
         self.switch_to(ok);
         let vt = self.cx.ty(sa);
         let out = self.temp(vt);
@@ -70,10 +69,7 @@ impl FnLower<'_, '_> {
         let (no, yes) = (self.new_block(), self.new_block());
         self.branch(unsupported, no, yes);
         self.switch_to(no);
-        self.panic_msg(
-            "TypeError: `Object.keys` through `any` is not supported for this value yet (#924)",
-        );
-        self.terminate(Terminator::Unreachable);
+        self.refuse_any("`Object.keys` through `any` is not supported for this value yet (#924)");
         self.switch_to(yes);
         self.proxy_join(done);
         self.owned_result(Some(out), sa)

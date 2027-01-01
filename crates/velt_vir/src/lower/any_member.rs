@@ -569,10 +569,7 @@ impl FnLower<'_, '_> {
             self.any_index_at(&data, &desc, num, oa);
             self.goto(done);
             self.switch_to(bad);
-            self.panic_msg(
-                "TypeError: a key of this type is not supported through `any` yet (#924)",
-            );
-            self.terminate(Terminator::Unreachable);
+            self.refuse_any("a key of this type is not supported through `any` yet (#924)");
             self.switch_to(done);
         } else {
             let kp = self.place_of(kv, kt);

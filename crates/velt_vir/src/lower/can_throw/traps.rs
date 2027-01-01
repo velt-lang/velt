@@ -1,6 +1,6 @@
 //! What std's or lowering's own code runs for whoever asks (`run_by_std`): getters, what writes a
-//! text, and a proxy's traps. With an empty handler alone no read of a proxy throws, though std's
-//! own code that runs the traps of any handler may (`has_trap`).
+//! text, and a proxy's traps. With an empty handler alone no read of a proxy's field throws (`has_trap`),
+//! though std's own code may, which reads any key of its target (any_proto_key.rs).
 
 use velt_common::std_hooks::{hook_index, HOOKS};
 use velt_sema::hir::{self, Callee, Def, DefId, Expr, ExprKind, Intrinsic, LocalId, TyId, TyKind};
@@ -91,8 +91,8 @@ impl Scan<'_, '_> {
 impl Solver<'_, '_> {
     /// May a handler of the program have a trap: does it make a function of the type of one, or a
     /// proxy of a handler that is an `any`? (std's own functions of those types run them.) `named`: one
-    /// of these alone, any where empty.
-    pub(super) fn has_trap(&mut self, named: &[&str]) -> bool {
+    /// of these alone.
+    fn has_trap(&mut self, named: &[&str]) -> bool {
         if self.makes.by_std {
             return true;
         }
@@ -116,8 +116,7 @@ impl Solver<'_, '_> {
             return true;
         };
         let binds: Binds = args.iter().map(|&t| Some(t)).collect();
-        let named = |n: &str| named.is_empty() || named.contains(&n);
-        for f in traps.iter().filter(|f| named(&f.name)) {
+        for f in traps.iter().filter(|f| named.contains(&f.name.as_str())) {
             let mut t = fill(self.types, f.ty, &binds);
             while let TyKind::Option(x, _) = *self.types.kind(t) {
                 t = x;
@@ -159,7 +158,8 @@ impl Solver<'_, '_> {
             return;
         }
         // (std's views of the program's objects are proxies too, with their accessors for traps.)
-        self.trapped = self.proxies && (!self.views.is_empty() || self.has_trap(&[]));
+        let made = self.makes.any || self.makes.by_std;
+        self.trapped = self.proxies && (!self.views.is_empty() || made);
         for (d, ms) in self.p.dyn_members.iter().flatten() {
             // A proxy's methods run its traps.
             let proxy = matches!(self.p.def(*d), Def::Adt(a) if a.name == PRELUDE_PROXY);

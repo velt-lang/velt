@@ -145,15 +145,13 @@ impl FnLower<'_, '_> {
             self.assign(kslot.clone(), Rvalue::Use(ksa));
             self.goto(done);
             self.switch_to(bad);
-            self.panic_msg(
-                "TypeError: a key of this type is not supported through `any` yet (#924)",
-            );
-            self.terminate(Terminator::Unreachable);
+            self.refuse_any("a key of this type is not supported through `any` yet (#924)");
             self.switch_to(done);
             Operand::Copy(kslot)
         } else {
             self.addr(kp)
         };
+        self.throw_in_primitive((&data, &desc), &ka);
         self.any_in_nullish_check(&desc, &ka);
         let done = self.proxy_branch(
             velt_common::std_key!(proxy_has),
@@ -175,8 +173,7 @@ impl FnLower<'_, '_> {
         let (no, ok) = (self.new_block(), self.new_block());
         self.branch(bad, no, ok);
         self.switch_to(no);
-        self.panic_msg("TypeError: `in` through `any` is not supported for this value yet (#823)");
-        self.terminate(Terminator::Unreachable);
+        self.refuse_any("`in` through `any` is not supported for this value yet (#823)");
         self.switch_to(ok);
         let st = match string {
             true => st,
