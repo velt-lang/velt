@@ -1,0 +1,10 @@
+// What module_fn_const_early.velt imports, and what imports it back: this module is initialized
+// first, while the other's constants are not there yet.
+import { early } from "./module_fn_const_early";
+
+export function ask(): number {
+  return early(1);
+}
+console.log("the imported module starts");
+export const first: number = ask();
+console.log("never", first);

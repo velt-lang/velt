@@ -30,7 +30,8 @@
 //! objects hold no code that does, docs/internals/design/std-object.md "State of its own"). A slot none of
 //! them writes is written by the initializers alone, and is known when they store into it once, a
 //! closure with constant code. Running an initializer again (`velt test`, a library's start) stores
-//! the same.
+//! the same. What counts is the stores, not the word: a `let` that nothing assigns is such a slot
+//! too.
 //!
 //! The initializers are tidied where they stand before they are read (`tidy`): the work the rounds'
 //! own passes would do on them later, done once and early.
