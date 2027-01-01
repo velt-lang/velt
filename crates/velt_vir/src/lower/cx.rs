@@ -362,6 +362,8 @@ pub(super) struct Cx<'h> {
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// What of it was kept while something is asked (types/asking.rs).
+    pub(super) asked: types::asking::Asked,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
     /// What things are called when functions ask about them, once asked for (names.rs).

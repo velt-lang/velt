@@ -15,6 +15,8 @@
 //!   future (`VeltFut*`, result at +16; rt_abi_async.md), dropped through its header (`f->drop(f)`);
 //! - function values and closures → `{ code: ptr, env: ptr }`; interface values → `{ data, vtable }`.
 
+pub(super) mod asking;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
@@ -128,7 +130,6 @@ impl<'h> Cx<'h> {
         if self.is_ph(t) {
             return t;
         }
-        let mark = self.unreduced.len();
         let c = |cx: &mut Self, x: TyId| cx.find_canon(x);
         let k = match self.kind(t) {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| c(self, a)).collect()),
@@ -142,9 +143,7 @@ impl<'h> Cx<'h> {
                     let r = self.reduce_op(op);
                     self.find_canon(r)
                 };
-                if self.unreduced.len() == mark {
-                    self.anon.memo.insert(t, out);
-                }
+                self.keep_canon(t, out);
                 return out;
             }
             TyKind::Array(e) => TyKind::Array(c(self, e)),
@@ -188,7 +187,7 @@ impl<'h> Cx<'h> {
                 }
             }
             _ => {
-                self.anon.memo.insert(t, t);
+                self.keep_canon(t, t);
                 return t;
             }
         };
@@ -218,19 +217,13 @@ impl<'h> Cx<'h> {
                     .collect();
                 out = match self.concrete_anon(&key) {
                     Some(dc) => self.intern(TyKind::Adt(dc, vec![])),
-                    None if self.unreduced.len() > mark => out,
-                    None => *self.anon.reps.entry(key).or_insert(out),
+                    None => self.type_of_shape(key, out),
                 };
             } else if let Some(u) = self.canon_union(d, &args) {
                 out = u;
             }
         }
-        // A type with a part that can't be reduced is asked for again each time: by code that has it,
-        // that is an error, which one that only asked (`asking`) may have taken back.
-        match self.unreduced.len() > mark {
-            true => self.anon.memo.forget(t),
-            false => self.anon.memo.insert(t, out),
-        }
+        self.keep_canon(t, out);
         out
     }
 
@@ -323,16 +316,6 @@ impl<'h> Cx<'h> {
                 self.intern(TyKind::Unit)
             }
         }
-    }
-
-    /// `look`, which only asks: for a table of the program or about a type, not for code. A type it
-    /// can't reduce is no error (`Cx::unreduced`). [`Self::canon`] keeps nothing it makes of such a
-    /// type, so that code which has the type gets its error, and no other code does.
-    pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
-        let mark = self.unreduced.len();
-        let out = look(self);
-        self.unreduced.truncate(mark);
-        out
     }
 
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
@@ -717,7 +700,7 @@ pub(super) type ShapeField = (String, TyId, bool, bool);
 pub(super) struct AnonShapes {
     pub(super) memo: super::ty_memo::TyMemo,
     /// The type of each shape that sema has no concrete def for.
-    reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
+    pub(super) reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
     /// The same for unions, by sorted member list.
     pub(super) union_reps: FxHashMap<Vec<TyId>, TyId>,
     /// Anonymous defs that reach themselves through fields (`Cx::reaches_itself`).
