@@ -42,6 +42,15 @@ const WAYS: &[(&str, &str)] = &[
 "#,
     ),
     (
+        "a worker named",
+        r#"async function main() {
+  const t = spawn(sets(), { worker: 1 });
+  waits();
+  await t;
+}
+"#,
+    ),
+    (
         "a method called through an `any`",
         r#"class Starter {
   go(): void {
@@ -131,7 +140,11 @@ async function main() {
 
 /// What `src` prints, built for release and run with four workers; a run that hangs is ended.
 fn printed(way: &str, src: &str) -> String {
-    let dir = test_dir::TestDir::new();
+    printed_in(&test_dir::TestDir::new(), way, src)
+}
+
+/// [`printed`] of a program in `dir`.
+fn printed_in(dir: &test_dir::TestDir, way: &str, src: &str) -> String {
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .args(["build", "--release", "main.velt", "-o", "main.out"])
@@ -169,6 +182,49 @@ fn every_way_to_a_spawn_brings_the_other_workers() {
     for (way, main) in WAYS {
         assert_eq!(printed(way, &format!("{main}{MEET}")), "met\n", "{way}");
     }
+}
+
+/// The program's own code has no `spawn`: a package's has.
+#[test]
+fn a_package_s_spawn_brings_the_other_workers() {
+    let dir = test_dir::TestDir::new();
+    let file = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+    std::fs::create_dir_all(dir.path().join("starter/src")).unwrap();
+    file(
+        "package.velt",
+        r#"import type { Package } from "velt/package";
+export const pkg: Package = {
+  name: "app",
+  version: "0.1.0",
+  dependencies: { starter: { path: "starter" } },
+};
+"#,
+    );
+    file(
+        "starter/package.velt",
+        r#"import type { Package } from "velt/package";
+export const pkg: Package = { name: "starter", version: "0.1.0" };
+"#,
+    );
+    file(
+        "starter/src/lib.velt",
+        &format!("{MEET}export function meets(): void {{\n  spawn(sets());\n  waits();\n}}\n"),
+    );
+    let src = "import { meets } from \"starter\";\nasync function main() {\n  meets();\n}\n";
+    assert_eq!(printed_in(&dir, "a package's code", src), "met\n");
+}
+
+/// A value installed on the workers: its task runs on worker 1 while `main` has the first.
+#[test]
+fn an_install_brings_the_other_workers() {
+    let src = r#"import { currentWorker, installOnWorkers } from "velt/task";
+async function main() {
+  const inst = installOnWorkers((): number => 7);
+  const at = await inst.spawnOn(1, async (f: () => number): Promise<number> => f() + Number(currentWorker()));
+  console.log(at);
+}
+"#;
+    assert_eq!(printed("installOnWorkers", src), "8\n");
 }
 
 #[test]
