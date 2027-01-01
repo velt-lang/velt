@@ -11,7 +11,7 @@ use super::any_member::{ST_OK, ST_UNSUPPORTED};
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
 use super::FnLower;
-use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
+use crate::vir::{self, BinOp, Const, Operand, Place, Proj, Rvalue, Ty, STR_AGG};
 
 /// The slot of `Glue::AnyGetNamed`.
 pub(super) const SLOT_GET_NAMED: i128 = 21;
@@ -29,9 +29,26 @@ impl FnLower<'_, '_> {
         name: &str,
         (key, out): (Operand, Operand),
     ) {
+        let key = self.name_key(name).unwrap_or(key);
         let outer = std::mem::replace(&mut self.other_key, !OBJECT_PROTO.contains(&name));
         self.any_get_str(data, desc, key, out);
         self.other_key = outer;
+    }
+
+    /// The address of the constant name `name`, as a string that holds its text itself, as the keys
+    /// of a record that was parsed do: its hash and a comparison with it read one value, and the
+    /// place that reads hands over an address. `None`: a name that has no room in one.
+    pub(super) fn name_key(&mut self, name: &str) -> Option<Operand> {
+        const ROOM: usize = 23;
+        if !name.is_ascii() || name.is_empty() || name.len() > ROOM {
+            return None;
+        }
+        // rt_abi.md "Strings": the text, then its length and the bit of this form.
+        let mut words = [0u8; ROOM + 1];
+        words[..name.len()].copy_from_slice(name.as_bytes());
+        words[ROOM] = 0x80 | name.len() as u8;
+        let id = self.cx.static_bytes(words.to_vec(), 8);
+        Some(Operand::Const(Const::Static(id), Ty::Ptr))
     }
 
     /// The answer to a read that `SLOT_GET` answered with `st`: slot 21's where it is `ST_NAMED`.

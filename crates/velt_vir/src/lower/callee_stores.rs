@@ -60,6 +60,8 @@ pub(super) struct Stores {
     closures: bool,
     /// It runs code that isn't known, which may write what loose code does (loose.rs).
     unknown: bool,
+    /// It may run a `dispose` of std's (`Scan::ends`).
+    ends: bool,
     /// The arguments of its own it calls, by position.
     params: u64,
 }
@@ -72,7 +74,7 @@ impl Say for Stores {
         Said::List(vec![
             names.say(),
             flags.say(),
-            (self.arrays, self.unknown).say(),
+            (self.arrays, self.unknown, self.ends).say(),
         ])
     }
 }
@@ -87,26 +89,34 @@ impl Stores {
     }
 
     pub(super) fn arrays(&self) -> bool {
-        self.arrays || self.unknown
+        self.arrays || self.unknown || self.ends
     }
 
     pub(super) fn closures(&self) -> bool {
-        self.closures || self.unknown
+        self.closures || self.unknown || self.ends
     }
 
     pub(super) fn unknown(&self) -> bool {
         self.unknown
     }
 
+    pub(super) fn ends(&self) -> bool {
+        self.ends
+    }
+
     /// Add what a callee writes; its arguments are the call's to tell.
     fn add(&mut self, other: &Stores) -> bool {
-        let flags = |s: &Stores| (s.names.len(), s.tuples, s.arrays, s.closures, s.unknown);
+        let flags = |s: &Stores| {
+            let may = (s.tuples, s.arrays, s.closures, s.unknown, s.ends);
+            (s.names.len(), may)
+        };
         let before = flags(self);
         self.names.extend(other.names.iter().cloned());
         self.tuples |= other.tuples;
         self.arrays |= other.arrays;
         self.closures |= other.closures;
         self.unknown |= other.unknown;
+        self.ends |= other.ends;
         before != flags(self)
     }
 }
@@ -367,7 +377,7 @@ impl Cx<'_> {
             let made = !taken(i) && matches!(self.raw_kind(l.ty), TyKind::FnPtr { .. });
             if !made && !lent.contains(&(i as u32)) {
                 let t = self.subst(l.ty, &s.targs);
-                s.unknown |= self.drops_dispose(t);
+                self.note_drop(t, &mut s);
             }
         }
         self.scan_block(&f.body.block, &mut s);
@@ -388,6 +398,7 @@ impl Cx<'_> {
                 arrays: s.arrays,
                 closures: s.closures,
                 unknown: s.unknown,
+                ends: s.ends,
                 params: s.params,
             },
             calls,
@@ -412,5 +423,35 @@ impl Cx<'_> {
             let params = self.value_params.get_or_insert_with(of);
             params.of_args(def, args)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Stores;
+
+    /// What a callee adds to a caller looked at before it has the caller's callers looked at again
+    /// (`reach`), whatever it is: each thing a function may do counts as a change, once.
+    #[test]
+    fn each_thing_a_callee_adds_is_a_change() {
+        let one = |set: fn(&mut Stores)| {
+            let mut s = Stores::default();
+            set(&mut s);
+            s
+        };
+        let things = [
+            one(|s| s.names.extend(["field".to_string()])),
+            one(|s| s.tuples = true),
+            one(|s| s.arrays = true),
+            one(|s| s.closures = true),
+            one(|s| s.unknown = true),
+            one(|s| s.ends = true),
+        ];
+        for (i, thing) in things.iter().enumerate() {
+            let mut caller = Stores::default();
+            assert!(caller.add(thing), "thing {i}");
+            assert!(!caller.add(thing), "thing {i}, again");
+            assert!(caller == *thing, "thing {i}");
+        }
     }
 }

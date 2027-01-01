@@ -1,0 +1,70 @@
+// check: no leaks
+// A `dispose` that runs while a record, a map or a field is read, written or compared, and takes the
+// entries away or gives the field another value: what is being read stays whole. (Node runs no `dispose`
+// when a value is let go.)
+class Ends {
+  constructor(readonly run: () => void) {}
+  [Symbol.dispose](): void {
+    this.run();
+  }
+}
+class Holder {
+  rows: Record<string, any> = {};
+  part: { text: string } = { text: "a first text that is long enough for the heap" };
+  any: any = null;
+  reset(): void {
+    this.rows = { fresh: "the rows are others now, a text on the heap" };
+    this.part = { text: "a second text that is long enough for the heap" };
+  }
+}
+let log: string[] = [];
+
+function replaced(): void {
+  const h = new Holder();
+  h.rows["a"] = { text: "a value that is long enough for the heap" };
+  h.rows["b"] = new Ends(() => h.reset());
+  const rows = h.rows;
+  rows["b"] = rows["a"];
+  log.push(Object.keys(h.rows).join(), rows["b"].text, h.part.text);
+}
+
+function whileRead(): void {
+  const h = new Holder();
+  h.any = new Ends(() => h.reset());
+  const part = h.part;
+  h.any = null;
+  log.push(part.text, h.part.text);
+}
+
+function inMap(): void {
+  const m = new Map<string, any>();
+  const text = "a text in the map that is long enough for the heap";
+  m.set("x", text);
+  m.set("gone", new Ends(() => m.clear()));
+  m.set("gone", 1);
+  log.push(String(m.size), String(m.get("x")), String(m.get("gone")));
+}
+
+function popped(h: Holder): any {
+  const last = h.rows["last"];
+  h.any = last;
+  return h.rows["a"];
+}
+
+function lastOne(): void {
+  const h = new Holder();
+  h.rows["a"] = { text: "the one that is read, long enough for the heap" };
+  h.rows["last"] = new Ends(() => {
+    h.rows = {};
+  });
+  popped(h);
+  delete h.rows["last"];
+  h.any = null;
+  log.push(String(popped(h)), Object.keys(h.rows).join());
+}
+
+replaced();
+whileRead();
+inMap();
+lastOne();
+for (const line of log) console.log(line);
