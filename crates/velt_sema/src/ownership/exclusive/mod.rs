@@ -53,6 +53,7 @@ mod cursor_params;
 mod elems_stay;
 mod fitting;
 mod groups;
+mod held_lock;
 pub(crate) mod intrinsic_code;
 mod iteration;
 mod keeps;
@@ -271,7 +272,7 @@ fn share_capture(cx: &mut Ctx, c: DefId, outer: LocalId, counted: bool) {
         for cap in f.captures.iter_mut().filter(|cap| cap.outer == outer) {
             match cap.mode {
                 PassMode::Owned => cap.share = true,
-                PassMode::Borrow if counted => {
+                PassMode::Borrow | PassMode::BorrowMut if counted => {
                     cap.mode = PassMode::Owned;
                     cap.share = true;
                 }
@@ -418,6 +419,10 @@ impl Checker<'_, '_> {
                 u.access = Access::Unique;
             }
         }
+        if mutex_with && behind_shared {
+            let first = usize::from(held.is_some());
+            held_lock::hold(&col, args, &mut uses, first);
+        }
         if key_only && held.is_none() && uses.len() == 2 {
             drop_key_through_receiver(&mut uses);
         }
@@ -480,6 +485,10 @@ impl Checker<'_, '_> {
                     && u.text != w.text
                     && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
         };
+        // An intrinsic works on its operand in place: a closure may not put another there meanwhile.
+        let in_place = matches!(callee, Some(Callee::Intrinsic(_)));
+        let instance =
+            |l: LocalId| !in_place && (self.cx.class_of(self.locals[l.0 as usize].ty)).is_some();
         let mut conflict = first_conflict(&uses, &skip);
         let mut changed_shares = vec![];
         if let Some(d) = &conflict {
@@ -492,10 +501,22 @@ impl Checker<'_, '_> {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
                         // The closure may call the interface value's own methods, which change it
-                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517).
-                        let inside = kept || !by_reference(outer);
+                        // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517), and a class instance's.
+                        let inside = kept || !by_reference(outer) || instance(outer);
                         changed_shares.push((c, outer, Some(d.clone()), inside, true));
                     }
+                    uses = tried;
+                    conflict = None;
+                }
+            }
+        }
+        if let Some(d) = conflict.as_ref().filter(|_| !system) {
+            // A closure argument that changes a class instance shares it as well.
+            let mut tried = uses.clone();
+            if let Some(caps) = changed::share_changing_captures(&mut tried, instance) {
+                if first_conflict(&tried, &skip).is_none() {
+                    let shares = caps.into_iter();
+                    changed_shares.extend(shares.map(|(c, l)| (c, l, Some(d.clone()), true, true)));
                     uses = tried;
                     conflict = None;
                 }

@@ -342,10 +342,10 @@ another argument lends the callee to change shares it, as a `const` bound to it 
 before it returns: the closure sees what the callee changed by then, as in JavaScript. And a
 closure in an object argument, or in another closure, may change a class instance that another
 argument lends the callee to read (`box.match({ ready: () => box.bump() })`): the instance is
-counted then. So may it when the argument is a part of the instance (`walk(c.xs, { f: () => c.reset()
-})`), an array too: the callee keeps the one it was given. Not an array variable that the closure
-itself captures and changes, which the callee may be walking, and not yet a closure that is itself
-the argument (`box.run(() => box.bump())`): bind the instance to a `const` for it.
+counted then. So may one that is itself the argument (`box.run(() => box.bump())`), also where the
+callee changes the instance too, and one beside a part of the instance (`walk(c.xs, { f: () =>
+c.reset() })`), an array too: the callee keeps the one it was given. Not an array variable that the
+closure itself captures and changes, which the callee may be walking: bind it to a `const` for that.
 
 ### Extern ABI
 
