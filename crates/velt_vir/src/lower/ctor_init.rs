@@ -316,6 +316,9 @@ impl FnLower<'_, '_> {
             format!("E{}_", lw.cx.number_of(super::program::Numbered::Type, e.0))
         });
         let sym = format!("_Ginit_{tag}{}", lw.cx.type_symbol(ty));
-        lw.finish(sym, params, abi.ret)
+        let attrs = lw.cx.sized_out(params.len(), abi.out);
+        let mut init = lw.finish(sym, params, abi.ret);
+        init.param_attrs = attrs;
+        init
     }
 }
