@@ -572,6 +572,7 @@ impl FnLower<'_, '_> {
         let key = self.addr(kp.clone());
         let out = self.addr(got.clone());
         let st = self.any_slot(desc, SLOT_GET, vec![data, key, out], vec![Ty::Ptr; 3]);
+        let st = self.any_get_status(st);
         let ok = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_OK, Ty::U8));
         let ok = self.rvalue_temp(Ty::Bool, ok);
         self.branch(ok, done, slow);

@@ -28,8 +28,10 @@ pub(super) struct Walked {
     ruled: FxHashSet<Pair>,
     /// The fields that may hold what the view's don't, by pair.
     unsure: FxHashMap<Pair, Vec<Field>>,
-    /// The fields that hold an object of a pair.
-    held: Vec<(Pair, String, Pair)>,
+    /// The fields that hold an object of a pair, by the place of their names in `names`: a look notes
+    /// thousands of them, of which few are found.
+    held: Vec<(Pair, (u32, u32), Pair)>,
+    names: String,
     /// Writes are tested in this look ([`super::tested::Tested::on`]) by one of the rules.
     pub(super) tests: bool,
     /// The pairs that only one of the rules asks about.
@@ -45,6 +47,7 @@ impl Walked {
         self.ruled.clear();
         self.unsure.clear();
         self.held.clear();
+        self.names.clear();
         self.tests = false;
     }
 
@@ -54,7 +57,10 @@ impl Walked {
     }
 
     pub(super) fn holds(&mut self, pair: Pair, name: &str, part: Pair) {
-        self.held.push((pair, name.to_string(), part));
+        let from = self.names.len() as u32;
+        self.names.push_str(name);
+        self.held
+            .push((pair, (from, self.names.len() as u32), part));
     }
 
     /// Those of `seen`, the pairs that fit with `top`, that are new are found. Is `top`?
@@ -64,6 +70,11 @@ impl Walked {
         }
         let mut new = std::mem::take(&mut self.ruled);
         new.retain(|p| seen.contains(p));
+        if new.is_empty() {
+            self.held.clear();
+            self.plain.extend(seen);
+            return false;
+        }
         self.held
             .retain(|(p, _, part)| seen.contains(p) && seen.contains(part));
         // Each pair that holds one, once.
@@ -85,8 +96,9 @@ impl Walked {
             self.found
                 .extend(own.into_iter().map(|field| (pair.0, pair.1, field)));
         }
-        for (pair, name, part) in self.held.drain(..) {
+        for (pair, (from, to), part) in self.held.drain(..) {
             if new.contains(&pair) && new.contains(&part) {
+                let name = self.names[from as usize..to as usize].to_string();
                 self.found.push((pair.0, pair.1, (name, 0)));
             }
         }
