@@ -1,0 +1,38 @@
+// velt/lang/hooks (internal): memory straight from the system, a part of the `#heap-os` variant of macOS and
+// Linux, for a large block that is used for a moment and must leave nothing behind (the memory of a
+// password hash, velt/crypto). mimalloc keeps what is freed to it for the next allocation, and of the
+// threads that ask it to give memory back at once it lets one do so, the others none.
+
+import { Ptr } from "velt/ffi/ptr";
+import * as sg from "#sched-signal";
+
+declare c("c") function mmap$pages(
+  addr: Ptr<u8> | null,
+  len: usize,
+  prot: i32,
+  flags: i32,
+  fd: i32,
+  offset: i64,
+): Ptr<u8> | null;
+declare c("c") function munmap$pages(addr: Ptr<u8> | null, len: usize): i32;
+
+/** `PROT_READ | PROT_WRITE`, `MAP_PRIVATE` and `MAP_FAILED`, the same on both. */
+const PROT: i32 = 3;
+const MAP_PRIVATE: i32 = 2;
+const MAP_FAILED: usize = 0xffffffffffffffff;
+
+/** The address of `bytes` (> 0) zeroed bytes, or 0 where the system has none; `givePages` ends them. */
+export function takePages(bytes: usize): usize {
+  // SAFETY: maps fresh memory of its own.
+  const p = unsafe { mmap$pages(null, bytes, PROT, MAP_PRIVATE | sg.MAP_ANON, -1, 0) };
+  const at = Ptr.addressOf(p);
+  return at == MAP_FAILED ? 0 : at;
+}
+
+/** Ends the `bytes` at `at`, which `takePages(bytes)` gave and nothing uses after. */
+export function givePages(at: usize, bytes: usize): void {
+  // SAFETY: a whole mapping of `takePages`, which nothing uses any more.
+  unsafe {
+    munmap$pages(Ptr.orNull<u8>(at), bytes);
+  }
+}

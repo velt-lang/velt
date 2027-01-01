@@ -1,0 +1,45 @@
+// velt/crypto (internal): the memory an Argon2 hash fills: blocks of 128 words, the system's own pages
+// (`#heap-os`) and not the allocator's, so that a server that checked passwords keeps none of it.
+
+import { givePages, takePages } from "#heap-os";
+import { addressArray, addressStore, noInline } from "velt/lang/intrinsics";
+
+@noInline
+function rangeFault(): never {
+  panic("ICE: an Argon2 block past its memory");
+}
+
+/** `count` words, 0 at first, until `end`. */
+export class Memory {
+  /** The words, to read and for `fillBlock`, which stores vectors; `set` writes one. */
+  readonly words: u64[];
+  private readonly at: usize;
+  private readonly bytes: usize;
+
+  constructor(count: usize) {
+    this.bytes = 8 * count;
+    this.at = takePages(this.bytes);
+    if (this.at == 0) {
+      panic("out of memory");
+    }
+    // SAFETY: `count` words of this object's own, aligned as pages are, which stay until its end;
+    // the array owns none of them, doesn't leave the hash and is never grown.
+    this.words = unsafe { addressArray<u64>(this.at, count) };
+  }
+
+  /** Writes word `i`. */
+  set(i: usize, x: u64) {
+    if (i >= this.words.length) {
+      rangeFault();
+    }
+    // SAFETY: a word of these, aligned; only the hash that made them reads and writes them.
+    unsafe {
+      addressStore<u64>(this.at + 8 * i, x);
+    }
+  }
+
+  /** Gives the memory back to the system. Nothing may use the words after. */
+  end() {
+    givePages(this.at, this.bytes);
+  }
+}
