@@ -16,7 +16,7 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
-import { appendLean } from "velt/lang/string/append";
+import { appendLean } from "velt/lang/string/append_lean";
 import { adoptBuilder, finishBuilder, newBuilder } from "velt/lang/string/builder";
 import { pushByte, pushLiteral, pushWords } from "velt/lang/string/builder_push";
 import { concat } from "velt/lang/string/concat";

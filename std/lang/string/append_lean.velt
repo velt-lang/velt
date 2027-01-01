@@ -1,0 +1,106 @@
+// velt/lang/string (internal): the front of `s += t` (the `str_append` hook, std/lang/hooks/
+// str_core.velt): what is common is written here with nothing called on the way, so that the hook
+// saves no registers; everything else is append.velt's `append`, out of line.
+
+import {
+  inline,
+  noInline,
+  strDataAddress,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import type { Mut } from "velt/lang/intrinsics/modes";
+import { append, appendWide } from "velt/lang/string/append";
+import { writeAscii, writeUnique } from "velt/lang/string/append_write";
+import { isOnly } from "velt/lang/string/buffer_alloc";
+import { appendInline } from "velt/lang/string/text_parts";
+import { INLINE, INLINE_LONE, INLINE_MAX, INLINE_WIDE, SLICE } from "velt/lang/string/value_bits";
+
+/**
+ * `s += t` for the hook (std/lang/hooks/str_core.velt `strAppend`): ASCII text going into the unique
+ * heap buffer of `s` with room is written here, with nothing called on the way and a piece of up to
+ * 16 bytes copied in place, so the hook saves no registers; everything else is `append`, which
+ * the hook jumps to. What `append` does first, read in the order that needs the fewest values.
+ */
+@inline("always")
+export function appendLean(s: Mut<string>, t: string): void {
+  const w2 = strWord2(s);
+  const tw2 = strWord2(t);
+  // A plain heap string (`w2`, its capacity, from 1 to below the slice bit).
+  if (w2 != 0 && w2 < SLICE) {
+    const w1 = strWord1(s);
+    const data = strWord0(s) as usize;
+    if ((tw2 & INLINE) == 0) {
+      // A static or heap piece: its bytes and units in its second word, equal when it is ASCII.
+      const tw1 = strWord1(t);
+      const n = (tw1 & 0xffffffff) as usize;
+      if ((w1 & 0xffffffff) + (n as u64) <= w2 && isOnly(data)) {
+        if ((tw1 >> 32) == (tw1 & 0xffffffff)) {
+          writeAscii(s, data, w1, w2, strWord0(t) as usize, n);
+          return;
+        }
+        // Other text into a buffer that has a header already.
+        if ((w1 >> 32) != (w1 & 0xffffffff)) {
+          appendWide(s, t, n, (tw1 >> 32) as usize);
+          return;
+        }
+      }
+    } else {
+      // An inline piece: its length in its tag, its text in its own bytes.
+      const n = ((tw2 >> 56) & 0x1f) as usize;
+      if ((w1 & 0xffffffff) + (n as u64) <= w2 && isOnly(data)) {
+        if ((tw2 & INLINE_WIDE) == 0) {
+          writeAscii(s, data, w1, w2, strDataAddress(t), n);
+          return;
+        }
+        // Other text into a buffer that has a header already.
+        if ((w1 >> 32) != (w1 & 0xffffffff)) {
+          appendShortWide(s, t, n);
+          return;
+        }
+      }
+    }
+  } else if ((w2 & (INLINE | INLINE_WIDE)) == INLINE && (tw2 & (INLINE | INLINE_WIDE)) == INLINE) {
+    // A short ASCII text taking another that is in its value too, of up to 16 bytes (copied with
+    // nothing called), while the two fit in the value.
+    const len = ((w2 >> 56) & 0x1f) as usize;
+    const n = ((tw2 >> 56) & 0x1f) as usize;
+    if (n <= 16 && len + n <= (INLINE_MAX as usize)) {
+      appendInline(s, len, strDataAddress(t), n, len + n, 0);
+      return;
+    }
+  }
+  append(s, t);
+}
+
+/**
+ * `appendLean` of an inline piece `t` of `n` bytes that is not ASCII, into the unique heap buffer of
+ * `s`, which has a header and room: out of line, so that `appendLean` holds nothing across the copy's
+ * call. A piece whose flag says it may hold lone surrogates (text put together at run time has it)
+ * holds none where none of its bytes is `ED`, a lone surrogate's first byte: then it joins nothing
+ * and is written as it is; else the long way counts it.
+ */
+@noInline
+function appendShortWide(s: Mut<string>, t: string, n: usize): void {
+  const tw2 = strWord2(t);
+  if ((tw2 & INLINE_LONE) != 0) {
+    // The value's 22 bytes of text; its tag and unit count are no text.
+    const plain =
+      noEdWord(strWord0(t)) && noEdWord(strWord1(t)) && noEdWord(tw2 & 0x0000ffffffffffff);
+    if (!plain) {
+      append(s, t);
+      return;
+    }
+  }
+  const w1 = strWord1(s);
+  const units = ((tw2 >> 48) & 0xff) as usize;
+  const data = strWord0(s) as usize;
+  writeUnique(s, data, (w1 & 0xffffffff) as usize, w1, strWord2(s), strDataAddress(t), n, units);
+}
+
+/** Is no byte of `w` `ED`? */
+function noEdWord(w: u64): bool {
+  const x = w ^ 0xedededededededed;
+  return ((x - 0x0101010101010101) & ~x & 0x8080808080808080) == 0;
+}
