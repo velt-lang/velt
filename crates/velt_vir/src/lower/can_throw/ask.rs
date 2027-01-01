@@ -496,8 +496,15 @@ impl Cx<'_> {
 
     /// Does a value of the type `t` for `targs` throw? Its canonical type says (types.rs).
     fn made_type_throws(&mut self, t: TyId, targs: &[TyId]) -> bool {
-        // The type is asked about, not used here: what may hold both nothings is for the function to
-        // say whose code uses it, also where one it calls does (`(V | null)[]` of a record's order).
+        // The type is asked about, not used here. What can't be reduced is no error then: an `any` of
+        // a class asks about all its methods, also one that nothing calls, whose types velt_sema
+        // wasn't asked for (`(keyof T) & string` at `void`).
+        self.asking(|cx| cx.find_made_type_throws(t, targs))
+    }
+
+    fn find_made_type_throws(&mut self, t: TyId, targs: &[TyId]) -> bool {
+        // What may hold both nothings is for the function to say whose code uses it, also where one
+        // it calls does (`(V | null)[]` of a record's order).
         let clashes = self.nothing_clashes.len();
         if let Some((d, of)) = generated::instance(|d| self.hir.def(d), &self.types, t) {
             let of: Vec<TyId> = of.to_vec().iter().map(|&t| self.subst(t, targs)).collect();

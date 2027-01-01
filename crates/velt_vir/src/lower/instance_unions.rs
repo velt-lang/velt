@@ -41,6 +41,7 @@ impl Cx<'_> {
                 return Some(self.intern(TyKind::Adt(twin, vec![])));
             }
         }
+        let mark = self.unreduced.len();
         let named = payloads.len();
         let has_view = named != e.variants.len();
         let mut given: Vec<TyId> = vec![];
@@ -103,6 +104,9 @@ impl Cx<'_> {
             }
         }
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
+        if self.unreduced.len() > mark {
+            return Some(t);
+        }
         Some(*self.anon.union_reps.entry(members).or_insert(t))
     }
 

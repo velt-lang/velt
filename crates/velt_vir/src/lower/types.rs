@@ -128,6 +128,7 @@ impl<'h> Cx<'h> {
         if self.is_ph(t) {
             return t;
         }
+        let mark = self.unreduced.len();
         let c = |cx: &mut Self, x: TyId| cx.find_canon(x);
         let k = match self.kind(t) {
             TyKind::Adt(d, args) => TyKind::Adt(d, args.iter().map(|&a| c(self, a)).collect()),
@@ -141,7 +142,9 @@ impl<'h> Cx<'h> {
                     let r = self.reduce_op(op);
                     self.find_canon(r)
                 };
-                self.anon.memo.insert(t, out);
+                if self.unreduced.len() == mark {
+                    self.anon.memo.insert(t, out);
+                }
                 return out;
             }
             TyKind::Array(e) => TyKind::Array(c(self, e)),
@@ -215,13 +218,19 @@ impl<'h> Cx<'h> {
                     .collect();
                 out = match self.concrete_anon(&key) {
                     Some(dc) => self.intern(TyKind::Adt(dc, vec![])),
+                    None if self.unreduced.len() > mark => out,
                     None => *self.anon.reps.entry(key).or_insert(out),
                 };
             } else if let Some(u) = self.canon_union(d, &args) {
                 out = u;
             }
         }
-        self.anon.memo.insert(t, out);
+        // A type with a part that can't be reduced is asked for again each time: by code that has it,
+        // that is an error, which one that only asked (`asking`) may have taken back.
+        match self.unreduced.len() > mark {
+            true => self.anon.memo.forget(t),
+            false => self.anon.memo.insert(t, out),
+        }
         out
     }
 
@@ -316,17 +325,13 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// `look`, which only asks: for a whole table of the program, not for code. A type it can't
-    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it and the
-    /// shapes with it, so that code which has the type gets its error, and no other code does.
+    /// `look`, which only asks: for a table of the program or about a type, not for code. A type it
+    /// can't reduce is no error (`Cx::unreduced`). [`Self::canon`] keeps nothing it makes of such a
+    /// type, so that code which has the type gets its error, and no other code does.
     pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
-        let (mark, known) = (self.unreduced.len(), self.anon.without_ops());
+        let mark = self.unreduced.len();
         let out = look(self);
-        if self.unreduced.len() > mark {
-            self.unreduced.truncate(mark);
-            let ops = self.anon.ops.take();
-            self.anon = AnonShapes { ops, ..known };
-        }
+        self.unreduced.truncate(mark);
         out
     }
 
@@ -727,18 +732,6 @@ impl AnonShapes {
     /// Is there a type for the shape `key` that sema had no definition for?
     pub(super) fn stands_for(&self, key: &Vec<ShapeField>) -> bool {
         self.reps.contains_key(key)
-    }
-
-    /// A copy, but of `ops`: sema's types, which no question changes.
-    fn without_ops(&self) -> AnonShapes {
-        AnonShapes {
-            memo: self.memo.clone(),
-            reps: self.reps.clone(),
-            union_reps: self.union_reps.clone(),
-            recursive: self.recursive.clone(),
-            recursive_shapes: self.recursive_shapes.clone(),
-            ops: None,
-        }
     }
 }
 

@@ -29,6 +29,7 @@ impl Cx<'_> {
             // Itself while its fields are made canonical.
             self.anon.memo.insert_new(t, t);
         }
+        let mark = self.unreduced.len();
         let fields = a.fields.iter();
         let key: Vec<ShapeField> = fields
             .map(|f| {
@@ -36,6 +37,13 @@ impl Cx<'_> {
                 (f.name.clone(), self.canon(ty), f.optional, f.presence)
             })
             .collect();
+        if self.unreduced.len() > mark {
+            // Nothing is kept of a type that can't be reduced (`Cx::canon`).
+            if recursive {
+                self.anon.memo.forget(t);
+            }
+            return recursive.then_some(t);
+        }
         match recursive {
             true => Some(*self.anon.recursive_shapes.entry(key).or_insert(t)),
             false => self.anon.recursive_shapes.get(&key).copied(),

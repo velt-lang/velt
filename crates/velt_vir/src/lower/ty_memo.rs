@@ -23,6 +23,13 @@ impl TyMemo {
         self.0[at] = answer;
     }
 
+    /// Without an answer for `t`, as if it had never had one.
+    pub(super) fn forget(&mut self, t: TyId) {
+        if let Some(answer) = self.0.get_mut(t.0 as usize) {
+            *answer = NONE;
+        }
+    }
+
     /// Every answer of `other`, over those here.
     pub(super) fn insert_all(&mut self, other: TyMemo) {
         for (i, answer) in other.0.into_iter().enumerate() {
