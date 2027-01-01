@@ -27,6 +27,7 @@ mod found;
 mod generators;
 mod generic_sources;
 mod imports;
+mod jsx_written;
 mod key_orders;
 mod lazy_return;
 mod libraries_graph;

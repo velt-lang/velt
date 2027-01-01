@@ -1,0 +1,19 @@
+// A write of `__proto__` with a value that is no object adds no key; each kind of value once, typed and as an `any`.
+class C { n = 1; }
+enum E { A = 1, B = 2 }
+type P = { a: number };
+const K = "__pro" + ["to__"].join("");
+function put(v: any): number { const r: Record<string, any> = {}; r[K] = v; return Object.keys(r).length; }
+function typed<V>(v: V): number { const r: Record<string, V> = {}; r[K] = v; return Object.keys(r).length; }
+let n = 0;
+const none = () => 1; const caught = () => { n++; }; function named(): void {}
+const p: P = { a: 1 }; const maybe: P | null = n > 0 ? p : null; const either: string | P = n > 0 ? p : "s"; const other: string | P = n > 0 ? "s" : p;
+console.log("text", put("x"), typed("x"), put(""), typed(""));
+console.log("number", put(1), typed(1), put(0), typed(NaN), put(BigInt(1)), typed(BigInt(1)), put(E.A), typed(E.B));
+console.log("bool", put(true), typed(false));
+console.log("symbol", put(Symbol("s")), typed(Symbol("s")));
+console.log("nothing", put(undefined), typed<string | undefined>(undefined), typed<number | undefined>(1));
+console.log("union", typed<string | P>(either), typed<string | number>(3));
+// (In JavaScript an object becomes the prototype. That is not supported: here it is a key.)
+const objects = [put(p), typed(p), put([1]), typed([1]), put([]), put({}), put(none), typed(none), put(caught), typed(caught), put(named), typed(named), put(new C()), typed(new C()), put(new Date(0)), put(new Map<string, number>()), typed(new Set([1])), put(/a/), typed<string | P>(other), put(C), put(new Error("e")), put(Promise.resolve(1))];
+console.log("objects", objects.join(""));

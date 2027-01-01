@@ -140,11 +140,11 @@ fn a_program_serves_the_socket_the_supervisor_hands_over() {
             #[cfg(target_os = "linux")]
             inherited.extend(inherited_sockets(handover::peer_pid(&stream).unwrap()));
             match handover::read_request(&stream).unwrap() {
-                Request::Listen(addr) if addr == REFUSED => {
+                Request::Listen(addr, 0) if addr == REFUSED => {
                     handover::reply_err(&stream, REFUSAL).unwrap();
                     asked.push(addr);
                 }
-                Request::Listen(addr) => {
+                Request::Listen(addr, 0) => {
                     handover::reply_ok(&stream, &listener).unwrap();
                     asked.push(addr);
                 }
