@@ -189,7 +189,7 @@ function outgoing(
   }
   const body = bodyParts(b);
   if (method == "GET" || method == "HEAD") {
-    throw new IoError("EINVAL", "Request with GET/HEAD method cannot have body.");
+    throw new TypeError("Request with GET/HEAD method cannot have body.");
   }
   let headers: string[] = [];
   const ct = sourceType(b) ?? impliedType(body.implied);

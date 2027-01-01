@@ -20,6 +20,7 @@ import { BodyStream } from "velt/net/http/fetch/body_stream";
 import { Headers } from "velt/net/http/fetch/headers";
 import { tee } from "velt/net/http/fetch/tee";
 import { RequestSource } from "velt/net/http/fetch/source";
+import { refuseCredentials, requestUrl } from "velt/net/http/fetch/request_url";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { Extra } from "velt/net/http/fetch/request_extra";
 import { Sending } from "velt/net/http/fetch/request_sending";
@@ -32,6 +33,9 @@ import {
   streamed,
 } from "velt/net/http/fetch/request_body";
 import { normalizeMethod, RequestInit, RequestRedirect } from "velt/net/http/fetch/request_init";
+
+// What a received request is made with in place of a URL (`ofSource`): no URL a program has.
+const RECEIVED = "\0";
 
 export class Request {
   // Null until `headers` is first read.
@@ -46,12 +50,12 @@ export class Request {
   #extra: Extra | null = null;
 
   /**
-   * Throws `IoError` "EINVAL" (JS: `TypeError`) for a GET or HEAD request with a body, and
+   * Throws `TypeError` for a GET or HEAD request with a body, and
    * for a `Request` input whose body was already used when `init` gives no body of its own.
    */
   constructor(input: string | URL | Request, init?: RequestInit) throws IoError {
     if (typeof input == "string") {
-      this.#target = input;
+      this.#target = input == RECEIVED ? null : requestUrl(input);
     } else {
       this.from(input, init != null && init.body != null);
     }
@@ -64,6 +68,7 @@ export class Request {
   // every received request runs).
   private from(input: URL | Request, newBody: bool) throws IoError {
     if (input instanceof URL) {
+      refuseCredentials(input, input.href);
       this.#target = input.href;
     } else {
       this.copy(input, newBody);
@@ -99,7 +104,7 @@ export class Request {
     }
     const verb = this.method;
     if (verb == "GET" || verb == "HEAD") {
-      throw new IoError("EINVAL", "Request with GET/HEAD method cannot have body.");
+      throw new TypeError("Request with GET/HEAD method cannot have body.");
     }
     const ct = sourceType(init.body ?? null) ?? impliedType(body.implied);
     if (ct != null && !this.headers.has("content-type")) {
@@ -109,8 +114,7 @@ export class Request {
 
   // A request a server received (`serverRequest`, source.velt).
   private static ofSource(received: RequestSource): Request {
-    const r = new Request("");
-    r.#target = null;
+    const r = new Request(RECEIVED);
     r.#received = received;
     return r;
   }
@@ -128,8 +132,7 @@ export class Request {
     }
     // Before `hasBody()`: a received body that was read has none left, but is still used.
     if (input.bodyUsed) {
-      throw new IoError(
-        "EINVAL",
+      throw new TypeError(
         "Cannot construct a Request with a Request object that has already been used.",
       );
     }
@@ -164,12 +167,12 @@ export class Request {
 
   /**
    * A copy of the request whose body can be read on its own: a streamed or received body is
-   * teed, each chunk going to both. Throws `IoError` "EINVAL" (JS: `TypeError`) when the body
+   * teed, each chunk going to both. Throws `TypeError` when the body
    * was already read.
    */
   clone(): Request throws IoError {
     if (this.bodyUsed) {
-      throw new IoError("EINVAL", "unusable");
+      throw new TypeError("unusable");
     }
     const r = new Request(this.url);
     r.#verb = this.method;
@@ -390,7 +393,7 @@ export class Request {
 
   private claim() throws IoError {
     if (this.bodyUsed) {
-      throw new IoError("EINVAL", "Body is unusable: Body has already been read");
+      throw new TypeError("Body is unusable: Body has already been read");
     }
     if (!this.hasBody()) {
       return;

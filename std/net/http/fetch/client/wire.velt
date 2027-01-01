@@ -168,10 +168,10 @@ export function encode(
       continue;
     }
     if (!validName(name)) {
-      throw new IoError("EINVAL", `invalid header name "${name}"`);
+      throw new TypeError(`invalid header name "${name}"`);
     }
     if (!validValue(value)) {
-      throw new IoError("EINVAL", `invalid value of header ${name}`);
+      throw new TypeError(`invalid value of header ${name}`);
     }
     w.put(name);
     w.put(": ");

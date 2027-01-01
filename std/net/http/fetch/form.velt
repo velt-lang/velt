@@ -245,20 +245,19 @@ function lines(s: string): string {
   return s.replaceAll("\r\n", "\n").replaceAll("\r", "\n").replaceAll("\n", "\r\n");
 }
 
-function notForm(): IoError {
-  return new IoError(
-    "EINVAL",
+function notForm(): TypeError {
+  return new TypeError(
     `Content-Type was not one of "multipart/form-data" or "application/x-www-form-urlencoded".`,
   );
 }
 
-function malformed(): IoError {
-  return new IoError("EINVAL", "Failed to parse body as FormData.");
+function malformed(): TypeError {
+  return new TypeError("Failed to parse body as FormData.");
 }
 
 /**
  * The form a body of `contentType` holds (std only: `formData()`): `multipart/form-data` or
- * `application/x-www-form-urlencoded`, else `IoError` "EINVAL" (JS: `TypeError`).
+ * `application/x-www-form-urlencoded`, else `TypeError`.
  */
 export function parseForm(bytes: u8[], contentType: string | null): FormData throws IoError {
   const ct = contentType ?? "";

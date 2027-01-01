@@ -1,0 +1,33 @@
+// velt/net/http (internal): the URL of a request or a redirect, as the Fetch standard has it: absolute,
+// in its WHATWG serialization, and for a request without a user name or password.
+
+import { URL } from "velt/net/url";
+
+/** The serialization of the absolute URL `input`; Node's `TypeError` for anything else. */
+export function absoluteUrl(input: string): string throws TypeError {
+  return parsed(input).href;
+}
+
+/** As `absoluteUrl`, for a request: no credentials in it. */
+export function requestUrl(input: string): string throws TypeError {
+  const u = parsed(input);
+  refuseCredentials(u, input);
+  return u.href;
+}
+
+/** Node's `TypeError` for a URL with credentials, `input` as it was given. */
+export function refuseCredentials(u: URL, input: string) throws TypeError {
+  if (u.username != "" || u.password != "") {
+    throw new TypeError(
+      `Request cannot be constructed from a URL that includes credentials: ${input}`,
+    );
+  }
+}
+
+function parsed(input: string): URL throws TypeError {
+  const u = URL.parse(input);
+  if (u == null) {
+    throw new TypeError(`Failed to parse URL from ${input}`);
+  }
+  return u;
+}
