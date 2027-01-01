@@ -283,6 +283,25 @@ pub(in crate::dev) enum Whose {
     Own,
 }
 
+/// The program's entry, by its symbol.
+const ENTRY: &str = "velt_main";
+
+/// Whose code the functions `unlike` are, the last of it, whose functions are put first; `ran`: those a program
+/// starts with.
+fn whose(unlike: &mut [String], ran: impl Fn(&str) -> bool) -> Whose {
+    // (`velt.`: helpers the compiler makes, as around an allocation. No name of the program's has a dot.)
+    let of_std = |s: &str| ["_V3std", "_G", "velt."].iter().any(|of| s.starts_with(of));
+    // The entry names what runs at the program's start and end, std's among it: that alone makes it another.
+    let std_ran = unlike.iter().any(|s| of_std(s) && ran(s));
+    let of = |symbol: &String| match symbol.as_str() {
+        s if of_std(s) || (std_ran && s == ENTRY) => Whose::Std,
+        s if ran(s) => Whose::Ran,
+        _ => Whose::Own,
+    };
+    unlike.sort_by_key(|symbol| std::cmp::Reverse(of(symbol)));
+    unlike.first().map_or(Whose::Std, of)
+}
+
 /// What the check built of the sources.
 struct Built {
     program: Program,
@@ -341,13 +360,8 @@ fn compared(
             closures,
         });
     }
-    let unlike = unlike.unwrap_or_default();
-    let whose = |symbol: &String| match symbol {
-        s if session.already_ran(s) => Whose::Ran,
-        s if s.starts_with("_V3std") || s.starts_with("_G") => Whose::Std,
-        _ => Whose::Own,
-    };
-    let whose = unlike.iter().map(whose).max().unwrap_or(Whose::Std);
+    let mut unlike = unlike.unwrap_or_default();
+    let whose = whose(&mut unlike, |symbol| session.already_ran(symbol));
     let mut why = match unlike.len() {
         0 => "the same code".to_string(),
         1..=5 => format!("other code in {}", unlike.join(", ")),
