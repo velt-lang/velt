@@ -10,7 +10,7 @@ use super::key::is_key;
 use super::open_spread::Open;
 use super::provider::Provider;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, DefId, ExprKind as H, TyId};
+use crate::hir::{self, DefId, ExprKind as H, FloatTy, TyId, TyKind};
 use crate::ide::record::Target;
 
 /// An intrinsic attribute as the runtime receives it.
@@ -18,7 +18,8 @@ pub(super) struct Attr {
     pub name: String,
     /// The value converted to `JSX.AttrValue`.
     pub value: hir::Expr,
-    /// The value as it is, for a runtime that takes one of any type (`Writer::any_value`).
+    /// The value as a `string`, `number`, `boolean` or function, for a runtime that takes one of any type
+    /// (`Writer::any_value`); `None` for any other value, which it gets as `JSX.AttrValue`.
     pub own: Option<hir::Expr>,
     /// The value when it is known at compile time (the precompile lowering writes it out).
     pub fixed: Option<Fixed>,
@@ -106,7 +107,7 @@ impl FnCx<'_, '_> {
                     let exp = fty.unwrap_or(p.attr_value);
                     let (h, fixed) = self.attr_value(p, value, Some(exp), *span);
                     let written = h.ty;
-                    let own = (p.writer.is_some_and(|w| w.any_value())).then(|| h.clone());
+                    let own = (p.writer.filter(|w| w.any_value())).and_then(|_| self.own_value(&h));
                     let value = self.attr_converted(p, h, fty, &n, tag);
                     let attr = Attr {
                         name: n,
@@ -261,6 +262,32 @@ impl FnCx<'_, '_> {
             Some(ast::JsxAttrValue::Expr { expr, .. }) => (self.expr(expr, exp, Want::Move), None),
             Some(ast::JsxAttrValue::Element(el)) => (self.jsx_element(p, el), None),
         }
+    }
+
+    /// Attribute value `h` by itself ([`Attr::own`]): one of a literal type, a union of them, an enum or
+    /// another type of numbers is the `string`, `number` or `boolean` it is, so that a runtime that asks
+    /// for these three misses none.
+    fn own_value(&mut self, h: &hir::Expr) -> Option<hir::Expr> {
+        if self.cx.dynamic(h.ty).is_some() {
+            return None;
+        }
+        let h = self.enum_as_base(h.clone());
+        let h = self.mixed_as_number(h);
+        // (Its type is an `i64` where the attribute's is not `number`, but it is no such number.)
+        let literal = self.cx.widened(h.ty) != h.ty;
+        let mut h = self.widen_value(h);
+        let (f64_, str_, bool_) = (self.cx.ty.f64, self.cx.ty.str_, self.cx.ty.bool_);
+        let exact = match self.cx.ty.kind(h.ty) {
+            // (A 64-bit one may be more than a `number` holds.)
+            TyKind::Int(t) => literal || t.bits() <= 32,
+            TyKind::Float(FloatTy::F32) => true,
+            _ => false,
+        };
+        if exact {
+            h = self.try_coerce(h, f64_).ok()?;
+        }
+        let function = matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. });
+        ([f64_, str_, bool_].contains(&h.ty) || function).then_some(h)
     }
 
     /// `h` converted to the attribute's declared type `fty` (if checked), then to

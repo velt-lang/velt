@@ -2,13 +2,19 @@
 // `jsxWriteMarkup` gets what stands in the source as markup or text, escaped, and never a value of
 // the program: not one of a constant, a template of constants, an enum or a spread either, whose
 // `<`, `&` and quotes are the runtime's to escape (docs/internals/contracts/jsx.md).
-import { Out } from "./_jsx_write/core";
+import { type Child, Out } from "./_jsx_write/core";
 
 const NAME = "<b> & \"q\" 'a'";
 const COUNT = 3;
 
 enum Mark {
   Open = "<i>",
+  Close = "</i>",
+}
+
+enum Level {
+  Low,
+  High,
 }
 
 const named = { title: NAME, "id": "<id>" };
@@ -24,6 +30,10 @@ function show(name: string, draw: (out: Out) => void): void {
 
 function Card(props: { text: string }) {
   return <p title={props.text}>{props.text}</p>;
+}
+
+function Hold(props: { children: Child }) {
+  return <i>{props.children}</i>;
 }
 
 function main() {
@@ -58,5 +68,25 @@ function main() {
     const some: string | undefined = named.title.length > 3 ? "some" : undefined;
     return <p title={some} n={COUNT} on={COUNT > 5} />;
   });
+  const side = (left: boolean): "ltr" | "rtl" => (left ? "ltr" : "rtl");
+  const step = (up: boolean): 1 | 2.5 => (up ? 1 : 2.5);
+  const level: Level = COUNT > 2 ? Level.High : Level.Low;
+  const mark: Mark = COUNT > 2 ? Mark.Open : Mark.Close;
+  const byte: u8 = 250;
+  const half: f32 = 0.5;
+  show("narrow types", () => <p id={side(true)} title={mark} n={step(false)} class="c" />);
+  show("narrow numbers", () => (
+    <div>
+      <b n={level} />
+      <b n={byte} />
+      <b n={half} />
+      <b n={COUNT > 2 ? 1 : 2} title={COUNT > 2 ? "a" : "b"} />
+    </div>
+  ));
+  show("held", () => (
+    <Hold>
+      <p id={side(false)} title={mark} n={byte} />
+    </Hold>
+  ));
   show("props", () => <Card text="<c> & 'd'" />);
 }
