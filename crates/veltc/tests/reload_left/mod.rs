@@ -78,7 +78,7 @@ fn what_std_has_no_use_for_any_more_stays_for_old_values() {
 /// `sleep(1)` due already never wrote it.
 fn waits_between(go: &Path, declared: &str, call: &str) -> String {
     format!(
-        "import {{ existsSync, unlinkSync, writeFileSync }} from \"velt/fs\";
+        "import {{ existsSync, rmSync, writeFileSync }} from \"velt/fs\";
 const go = {go:?};
 function first(): string {{
   if (go === \"\") throw new Error(\"no\");
@@ -90,7 +90,7 @@ function both(): string {{
     const one = first();
     writeFileSync(go + \".waits\", \"\");
     while (!existsSync(go)) {{}}
-    unlinkSync(go);
+    rmSync(go);
     return one + \" \" + {call};
   }} catch (e) {{
     return \"failed\";
