@@ -668,7 +668,8 @@ impl FnLower<'_, '_> {
 
     /// `let <generator> = GeneratorEmbed(gen(args))`: build the state in the local itself.
     /// Returns false when the instance's layout is not available (a generator iterating a
-    /// direct call of itself): the local then holds a generator object as usual.
+    /// direct call of itself), or where it is made anew in a loop that `velt dev` takes edits of
+    /// ([`Self::makes_anew`]): the local then holds a generator object as usual.
     pub(in crate::lower) fn let_generator(
         &mut self,
         local: hir::LocalId,
@@ -679,7 +680,11 @@ impl FnLower<'_, '_> {
         };
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
         self.made_here.insert(local, (def, targs.clone()));
-        let Some(info) = self.cx.async_info(def, &targs) else {
+        let info = match self.makes_anew(def) {
+            true => None,
+            false => self.cx.async_info(def, &targs),
+        };
+        let Some(info) = info else {
             self.info[local.0 as usize].gen_object = Some(def);
             return false;
         };
