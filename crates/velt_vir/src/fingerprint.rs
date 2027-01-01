@@ -74,9 +74,12 @@ pub enum Mode {
     Link,
 }
 
-/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)?
+/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)? So is a generator object's,
+/// which ends with its state: what steps, closes, traces and frees it is in its own table.
 pub fn is_state_layout(name: &str) -> bool {
-    name.ends_with(" state") || name.ends_with(" promise")
+    [" state", " promise", " generator"]
+        .iter()
+        .any(|of| name.ends_with(of))
 }
 
 /// The prints of statics by how far down they were reached ([`Canon::static_print`]).
