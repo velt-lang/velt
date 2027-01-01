@@ -56,7 +56,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => match self.lent_adapter(a) {
+            _ => match self.lent_adapter(a).or_else(|| self.lent_cast(a)) {
                 Some(v) => v,
                 None => self.expr(a),
             },
