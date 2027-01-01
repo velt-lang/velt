@@ -58,7 +58,7 @@ mod tests {
     /// program starts knows the channel's name.
     #[test]
     fn a_version_is_given_only_to_the_process_it_is_for() {
-        let dev = Handover::start(|_| {}).unwrap();
+        let dev = Handover::start(None, |_| {}).unwrap();
         // More than a connection holds at once.
         let program: Arc<Vec<u8>> = Arc::new((0..3_000_000u32).map(|n| n as u8).collect());
         let ask = || ask(dev.name()).map_err(|e| e.to_string());

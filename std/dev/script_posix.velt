@@ -1,0 +1,91 @@
+// velt/dev (internal): the connection on which `velt dev`'s supervisor says when a page's script
+// changed (std/dev/script.velt), on macOS and Linux: its Unix socket (`VELT_DEV_SOCKET`). All of it runs on the
+// one thread that waits there.
+
+import { Ptr } from "velt/ffi/ptr";
+import { utf8Encode } from "velt/encoding/utf8";
+import { addressLoad, addressStore } from "velt/lang/intrinsics";
+import * as m from "velt/lang/hooks/sched_mem";
+import { close$net, connect$net, recv$net, send$io, sockaddr, socket } from "#net-calls";
+import * as sys from "#net-sys";
+import * as r from "#reactor";
+import { getEnv } from "#env-sys";
+
+const AF_UNIX: i32 = 1;
+const SOCK_STREAM: i32 = 1;
+/** Room for the address, and for the bytes sent and received. */
+const ADDR: usize = 128;
+
+/** Connects and asks to be told; -1 when the supervisor can't be reached. */
+export function open(): i64 {
+  const path = utf8Encode(getEnv("VELT_DEV_SOCKET") ?? "");
+  if (path.length === 0 || path.length >= sys.SUN_PATH_MAX) {
+    return -1;
+  }
+  // SAFETY: no precondition.
+  const s = unsafe { socket(AF_UNIX, SOCK_STREAM | sys.SOCK_CLOEXEC, 0) };
+  if (s < 0) {
+    return -1;
+  }
+  const b = m.lastingZeroed(ADDR);
+  for (let i = 0; i < path.length; i++) {
+    // SAFETY: within the address, whose length was checked.
+    unsafe {
+      addressStore<u8>(b + sys.SUN_PATH_AT + (i as usize), path[i]);
+    }
+  }
+  const len = sys.unixAddress(b, path.length as usize);
+  // SAFETY: the address in the block and its length.
+  const met = unsafe { connect$net(s, m.ptrTo<sockaddr>(b), len) } === 0;
+  m.lastingRelease(b);
+  if (!met || !say(s, "watch-script\n")) {
+    close(s as i64);
+    return -1;
+  }
+  return s as i64;
+}
+
+/** The next byte; -1 when the supervisor is gone. */
+export function next(c: i64): i32 {
+  const b = m.lastingZeroed(8);
+  let n: isize = -1;
+  while (n < 0) {
+    // SAFETY: room for one byte.
+    n = unsafe { recv$net(c as i32, m.ptrTo<u8>(b), 1, 0) };
+    if (n < 0 && r.errno() !== r.EINTR) {
+      break;
+    }
+  }
+  // SAFETY: the byte just read.
+  const byte = n === 1 ? unsafe { addressLoad<u8>(b) } as i32 : -1;
+  m.lastingRelease(b);
+  return byte;
+}
+
+export function close(c: i64): void {
+  // SAFETY: the connection's own socket, used by nothing after this.
+  unsafe {
+    close$net(c as i32);
+  }
+}
+
+/** Sends ASCII `line`. */
+function say(s: i32, line: string): bool {
+  const b = m.lastingZeroed(8);
+  let i: i64 = 0;
+  while (i < (line.length as i64)) {
+    // SAFETY: the block's first byte.
+    unsafe {
+      addressStore<u8>(b, line.charCodeAt(i) as u8);
+    }
+    // SAFETY: that byte.
+    const n = unsafe { send$io(s, m.ptrTo<u8>(b), 1, 0) };
+    if (n === 1) {
+      i++;
+    } else if (r.errno() !== r.EINTR) {
+      break;
+    }
+  }
+  m.lastingRelease(b);
+  return i === (line.length as i64);
+}
