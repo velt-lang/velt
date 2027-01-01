@@ -32,6 +32,10 @@ int32_t velt_end(void);
 - **A start that `velt_start` refused with 2** leaves the library unusable, as an ended one.
 - **`main`'s end doesn't end the library**: its exports stay callable until `velt_end`. A program starts
   once in a process.
+- **`dlclose` keeps the library in memory** (`-z nodelete`): the other workers and the executor's threads
+  still sleep in its code after `velt_end`. Loading it again gives the same, ended program.
+- **Signals**: `velt_start` sets the process to ignore SIGPIPE, as a program does, and it stays so after
+  `velt_end`. A write to a closed pipe or socket then fails with `EPIPE` in the host's code too.
 - **Faults**: a panic, an uncaught error and `process.exit` end the process, the host with it, as they
   do in a program. `velt_on_fault` gives the host the message of the first two first, for its report.
 
@@ -57,6 +61,11 @@ the program with a message that names the function.
 - **Thread data** uses TLS descriptors, as a library loaded late finds no room in the static block
   (Android has none to give). Against an executable's model that costs 1.1 % (all_small_stored) to 2.1 %
   (spawn_many) instructions; the general model without descriptors cost 4.6 to 8.0 %.
+  The runtime library (mimalloc and the helpers) is still compiled with the initial-exec model on Linux,
+  as it is the one that programs link. So glibc gives the library's thread data, about 560 bytes, a place
+  in the static block after all, which has room for three such libraries in a process; `dlopen` refuses a
+  fourth ("cannot allocate memory in static TLS block"). The runtime for Android has the general model,
+  since Android's loader refuses the other.
 - **Exported names**: the functions above and the program's `@export`s, by a version script; all else is
   local, so two Velt libraries in one process each have their own std, heap and workers. In an archive
   every function of the program and of std is a global name: one Velt archive to a program.
@@ -65,7 +74,7 @@ the program with a message that names the function.
 
 ## Where
 
-`--emit lib`: Linux with glibc. `--emit staticlib`: Linux and macOS. Elsewhere the build says that it
+`--emit lib`: Linux with glibc, and Android. `--emit staticlib`: Linux, Android and macOS. Elsewhere the build says that it
 has no link for the target. A WebAssembly module is run by its JavaScript glue instead.
 
 Tests: `crates/veltc/tests/library.rs`, with a host written in C.

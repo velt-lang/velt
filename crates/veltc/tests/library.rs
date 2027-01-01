@@ -92,6 +92,9 @@ int main(int argc, char **argv) {
   printf("counted %d, goes on %d\n", a > 0, a != count());
   printf("after: end %d, run %ld, start %d\n", end(), (long)run(), start(0, 0));
   if (!strcmp(also, "late")) keep(3);
+  // The other threads sleep in the library's code: a host that unloads it goes on all the same.
+  printf("unloaded %d\n", dlclose(h));
+  usleep(300000);
   return 0;
 }
 "#;
@@ -318,6 +321,7 @@ fn a_host_gives_the_program_its_turns_by_wake_and_by_poll() {
             "end 0",
             "counted 1, goes on 0",
             "after: end -3, run -3, start 1",
+            "unloaded 0",
         ] {
             assert!(
                 out.lines().any(|l| l == line),
