@@ -9,6 +9,7 @@
 //! - [`listeners`]: the dev channel; the supervisor owns listening sockets and hands them to every
 //!   version, so a restart refuses no connection.
 //! - `kept_start`: the version that ran last, on disk, which the next start of an unchanged program runs.
+//! - [`script`]: `--js`, a page's script kept as it is now.
 //! - [`versions`]: one executable per version in `--exe` mode, deleted once it has exited.
 //! - [`child`], [`watch`]: process control and change detection (OS notifications, polling as
 //!   the fallback), shared with `velt test --watch` ([`test_watch`]);
@@ -43,6 +44,7 @@ mod orphan;
 mod packages;
 pub(crate) mod process_statics;
 mod restart_behind;
+mod script;
 mod settle;
 mod supervisor;
 mod swap;
@@ -92,7 +94,9 @@ fn diagnostics(sess: &crate::driver::Session, err: &crate::driver::BuildError) -
 /// has read yet (most of std's) is not read for this. Nor is there anything to watch of code that a
 /// generator wrote.
 fn read_files(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
-    files_of(sess, false)
+    let mut files = files_of(sess, false);
+    files.extend(sess.sm.missed().iter().cloned().map(Into::into));
+    files
 }
 
 /// [`read_files`] of a version built ahead of need, which the supervisor takes only while each file holds

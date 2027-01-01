@@ -125,6 +125,8 @@ pub enum Request {
     Told(Told),
     /// `watch-stop`: keep this connection to send [`reply_stop`] later.
     WatchStop,
+    /// `watch-script`: keep this connection to say when a page's script changed (`dev/script.rs`).
+    WatchScript,
 }
 
 /// Supervisor side: read one request.
@@ -161,6 +163,7 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
         "changed" => return Ok(Request::Told(Told::Changed)),
         "none-left" => return Ok(Request::Told(Told::NoneLeft)),
         "watch-stop" => return Ok(Request::WatchStop),
+        "watch-script" => return Ok(Request::WatchScript),
         other => return Err(io::Error::other(format!("unexpected request `{other}`"))),
     };
     let files = read_files(&mut reader)?;

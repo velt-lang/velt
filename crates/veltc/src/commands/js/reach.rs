@@ -253,6 +253,10 @@ impl Walk<'_> {
         if !std && spec != RUNTIME {
             return true;
         }
+        if !std && self.has_own_runtime(m) {
+            // It wasn't found, and the load said so.
+            return false;
+        }
         let error = if std {
             let message = format!("`{spec}` is Velt's standard library, which a page hasn't");
             Diagnostic::error(message, span).with_note(
@@ -269,6 +273,13 @@ impl Walk<'_> {
         let error = self.with_way(error, m);
         self.errors.push(error);
         false
+    }
+
+    /// Is the TSX of module `m` for another runtime than std's?
+    fn has_own_runtime(&self, m: usize) -> bool {
+        let written = self.loaded.modules[m].ast.jsx_import_source.clone();
+        let source = written.or_else(|| self.packages?.jsx_import_source(self.path(m)));
+        source.is_some_and(|s| !s.starts_with(velt_common::std_modules::SPECIFIER_PREFIX))
     }
 
     /// `main.tsx -> list.tsx -> books.velt`: how the page gets to module `m`.
@@ -331,7 +342,7 @@ fn gives_unseen(
         let to = (files[i].imports.iter()).find(|(spec, _)| spec == from);
         match to.and_then(|(_, to)| *to) {
             Some(to) => name != "default" && gives_unseen(loaded, files, to, name, seen),
-            None => true,
+            None => name != "default",
         }
     })
 }

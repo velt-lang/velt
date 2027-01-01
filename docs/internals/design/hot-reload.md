@@ -598,6 +598,43 @@ A table is replaced, never changed or freed, as a thread may be reading it; only
 one after it, makes one, and only for a program that uses `outdated`. A program that gave `onSwap` a function has
 three seconds instead of one until its old code asks for a restart, as such a library mends itself first.
 
+## A page's script
+
+`velt dev --js src/page.tsx` keeps what a program sends to a browser as current as the program
+(`dev/script.rs`). A thread of the supervisor reads the page's modules, writes them as `velt build
+--js` does, and does so again after a save of one of them. It shares no work with the program's own
+rebuild, so neither waits for the other; a file that both have goes both ways.
+
+The texts are in the folder `VELT_DEV_SCRIPT` names, by `js.json`, which is replaced whole once all it
+names is there: `number` (of the newest change), `changes` (`[number, addresses]` of each that brought modules, one
+before those that import it), `from` (the changes after this number are in the list), `error`, `entry` and
+`files` (address → text; its source map is that name and `.map`). A folder and not calls, so that it is the
+same in JIT and `--exe` mode, and an address, which comes from a network, is looked up in a list and never
+opened as a path. A package's module `tiny/list` is at `/@/tiny/list`, where the program has no page of its
+own. What the script imports and Velt hasn't (an npm package) keeps its name, and is named once in the output: the
+page gives its address in an import map. A module that changed gets a new address, `/src/list.tsx?v=<number>`, and so do all that
+import it, directly or by others, as a browser loads one address once. A page is always sent with the
+first address of its first file: once that has a newer one, the first gives a module that only exports
+what the newest does.
+
+`velt/dev` gives a program all this (std/dev/script.velt): `script(address)` the module, `scriptChange(since)` what
+changed after a number, and `onScript(wake)` has a C function called after each change, as `onSwap` does. It
+starts a thread that connects to the dev channel and says `watch-script`: `ok`, then the number there is, then one
+after each change. Without `velt dev --js` they give null, and nothing is called.
+
+A server asks with the number each page has, as two changes may wake it once: those after it come as one, each module
+once, by its newest address. A page is never told "nothing changed" when something did. Numbers begin with
+the time `velt dev` started, in milliseconds, so one that an earlier `velt dev` gave is lower than all of this
+one's; and the last 100 changes are kept, with the texts a page from after them may ask for. For any other number
+the answer is `reload`: the page is loaded again. `error` is of now alone.
+
+A file with a mistake leaves the script as it was, with `error`. The files that the page shares with the
+program are checked after the new text is there, by a `velt build --js` in a process of its own that the
+next save ends: `error` then says what it found. `velt dev` prints both.
+
+From a save to the new list: 5 to 7 ms for six modules with a debug `velt`; the check took about a second.
+From the save to the picture in Chromium, with a page that asks its server every 5 ms: 24 ms, the median of 20.
+
 ## Runtime cost
 
 Save to first new response is measured by `bench_save_to_first_response` in

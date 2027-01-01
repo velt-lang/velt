@@ -127,6 +127,8 @@ pub struct DevArgs {
     /// `--control`: builds when a line of its input says so, and says what happened in lines of its
     /// output.
     pub control: bool,
+    /// `--js <file>`: the first file of a page whose script is kept as it is now (`dev/script.rs`).
+    pub js: Option<PathBuf>,
 }
 
 /// A parsed command line.
