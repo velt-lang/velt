@@ -1,14 +1,18 @@
 // A Rust crate's functions in a program for iOS: Rust's standard library is at work in them, with a
-// hash set, a thread and a caught panic, beside the crates of velt's own runtime.
+// hash set, a thread and a caught panic, beside the crates of velt's own runtime. A C library of the
+// package calls another one and the crate.
 
 import { CString } from "velt/ffi";
 
 declare c("words") function words_distinct(text: CString): usize;
 declare c("words") function words_caught(): i32;
+declare c("two") function two(): i32;
 
 function main() {
   // SAFETY: the text is only read during the call.
   console.log("distinct", unsafe { words_distinct(new CString("one two one three")) });
   // SAFETY: takes nothing and keeps nothing.
   console.log("caught", unsafe { words_caught() });
+  // SAFETY: as above.
+  console.log("two", unsafe { two() });
 }

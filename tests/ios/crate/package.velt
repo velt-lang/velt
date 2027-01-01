@@ -3,6 +3,13 @@ import type { Package } from "velt/package";
 export const pkg: Package = {
   name: "ios-crate",
   version: "0.1.0",
-  description: "A Rust crate in a program for iOS",
-  native: { c: { words: { crate: "native/words" } }, targets: ["aarch64-apple-ios-sim"] },
+  description: "A Rust crate and C libraries that call each other, in a program for iOS",
+  native: {
+    c: {
+      words: { crate: "native/words" },
+      one: { sources: ["native/one.c"] },
+      two: { sources: ["native/two.c"], headers: ["native/two.h"] },
+    },
+    targets: ["aarch64-apple-ios-sim"],
+  },
 };

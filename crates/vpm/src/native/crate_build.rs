@@ -15,6 +15,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use velt_common::target::System;
+
 use super::c_build::{CBuildRequest, Tool};
 use super::crate_tools::{self, Remap};
 use super::{c_library_files, c_runtime, CLibraryFiles};
@@ -219,7 +221,7 @@ fn cargo_rustc(
     c.arg("--").args(link_args(req.target, &file)).args(linked);
     // As for C `sources`: what a linker adds to a shared library (zig's parts of glibc) has debug
     // information that names directories of this machine. The static library keeps the crate's own.
-    c.args(["-C", "strip=debuginfo"]);
+    c.args(strip_args(req.target));
     let out = c
         .output()
         .map_err(|e| no_cargo(&format!("cannot run `{}`: {e}", cargo().display())))?;
@@ -239,6 +241,16 @@ fn cargo_rustc(
         return Err(e);
     }
     artifacts(&stdout, &req.root.join(C_SOURCES_DIR), dir)
+}
+
+/// rustc's arguments for a shared library without debug information. For iOS Apple's linker leaves it
+/// out: the `objcopy` that rustc strips with writes a string table that the linker then refuses
+/// (`mis-aligned LINKEDIT string pool`), so none runs, whatever the crate's own profile says.
+fn strip_args(target: &str) -> &'static [&'static str] {
+    match System::of(target) {
+        Some(System::Ios { .. }) => &["-C", "strip=none", "-C", "link-arg=-Wl,-S"],
+        _ => &["-C", "strip=debuginfo"],
+    }
 }
 
 /// What the shared library records as its name: the library's file, found through the rpath.
@@ -382,6 +394,18 @@ mod tests {
             ]
         );
         assert!(link_args("x86_64-pc-windows-msvc", "velt_c_p__md.dll").is_empty());
+    }
+
+    /// Nothing strips a crate's shared library for iOS after the linker.
+    #[test]
+    fn apple_s_linker_strips_for_ios() {
+        for ios in ["aarch64-apple-ios-sim", "aarch64-apple-ios"] {
+            let none = ["-C", "strip=none", "-C", "link-arg=-Wl,-S"];
+            assert_eq!(strip_args(ios), none);
+        }
+        for other in ["aarch64-apple-darwin", "aarch64-linux-android"] {
+            assert_eq!(strip_args(other), ["-C", "strip=debuginfo"]);
+        }
     }
 
     /// The versions are asked where the crate is built, so its `rust-toolchain.toml` picks them.
