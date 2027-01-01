@@ -40,6 +40,17 @@ export function cycleSafepoint(): void {
 }
 
 /**
+ * `cycleSafepoint` before an object literal, where a collection may run no code of the program: garbage
+ * whose end runs a dispose waits for the next of the other places.
+ */
+@inline("always")
+export function cycleSafepointKeeping(): void {
+  if (STATE.get() === DUE) {
+    hookCall("cycle_collect_keeping");
+  }
+}
+
+/**
  * A drop is about to run code of the program: no collection starts until `cycleUnhold`, which is given the
  * result. Under a lock that code may get at objects that are not behind it.
  */

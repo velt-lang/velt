@@ -52,6 +52,7 @@ export {
   cycleHold,
   cycleLocked,
   cycleSafepoint,
+  cycleSafepointKeeping,
   cycleUnhold,
   cycleUnlocked,
   cycleUnlockedUnwinding,
@@ -87,6 +88,16 @@ export function cycleUntrack(obj: usize): void {
 /** A collection is due (cycles_due.velt): the running owner's set is collected, if it is the one. */
 @noInline
 export function cycleCollectDue(): void {
+  collectDue(false);
+}
+
+/** `cycleCollectDue` that leaves what runs a dispose as it ends (cycles_due.velt `cycleSafepointKeeping`). */
+@noInline
+export function cycleCollectKeeping(): void {
+  collectDue(true);
+}
+
+function collectDue(keeps: bool): void {
   STATE.set(0);
   const set = ownerSet();
   if (set === 0 || ts.joins(set) < ld(set + ts.TS_THRESHOLD) || xferActive()) {
@@ -97,7 +108,7 @@ export function cycleCollectDue(): void {
     return;
   }
   const from = pauseStarts();
-  due(set);
+  due(set, keeps);
   pauseEnds(from);
 }
 
@@ -168,7 +179,7 @@ function adoptFirst(obj: usize, desc: usize): void {
  * The joins to `set` reached its threshold: it is compacted, and collected when it grew by the
  * threshold since its last collection; otherwise the joins count from its growth.
  */
-function due(set: usize): void {
+function due(set: usize, keeps: bool): void {
   if (ld(set + ts.TS_BUSY) !== 0) {
     return;
   }
@@ -177,7 +188,7 @@ function due(set: usize): void {
   const grown = live > left ? live - left : 0;
   if (grown >= ld(set + ts.TS_THRESHOLD)) {
     // Compacted just now, each object's count in its slot.
-    collectCompacted(set, live);
+    collectCompacted(set, live, keeps);
   } else {
     ts.setJoins(set, grown);
   }

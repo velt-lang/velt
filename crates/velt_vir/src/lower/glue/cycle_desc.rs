@@ -50,6 +50,11 @@ impl FnLower<'_, '_> {
     /// out of a field's drop during a collection is step E's (cycles.md).
     fn cycle_fields_body(&mut self, obj: vir::Local, ty: TyId) {
         let p = Place::local(obj);
+        if self.cx.boxed(ty) {
+            let payload = self.cx.payload_ty(ty);
+            self.drop_inline(&proj(&p, Proj::Deref(payload)), ty);
+            return self.terminate(Terminator::Return(unit()));
+        }
         self.leave_views(Operand::Copy(p.clone()), ty);
         let tys = self.cx.part_types(ty);
         for (i, t) in tys.into_iter().enumerate() {
@@ -97,6 +102,18 @@ impl FnLower<'_, '_> {
             return;
         }
         hooks::cycle_safepoint(self, Construct::Cycles).emit(self);
+    }
+
+    /// Before an object literal of type `ty` is made, as before a `new`. Sema doesn't take a literal for a
+    /// place that runs code of the program: std's `cycleSafepointKeeping`, where a collection may.
+    pub(in crate::lower) fn cycle_safepoint_literal(&mut self, ty: TyId) {
+        if !self.cx.collections_run_code() {
+            return self.cycle_safepoint(ty);
+        }
+        if self.dead() || !self.cx.tracked_class(ty) || self.in_std() {
+            return;
+        }
+        hooks::cycle_safepoint_keeping(self, Construct::Cycles).emit(self);
     }
 
     /// Before a call copies what its closure captured, for itself (an async closure's state) or for
@@ -147,7 +164,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return;
         }
-        if !self.cx.collects_cycles() || self.cycle_roots().is_empty() {
+        if !self.cx.collects_cycles() || !self.has_cycle_roots() {
             return;
         }
         let roots = self.cycle_roots();
@@ -170,7 +187,8 @@ impl FnLower<'_, '_> {
 
     pub(in crate::lower) fn has_cycle_roots(&self) -> bool {
         record::answer("has_cycle_roots", (), |_| {
-            (self.cx.boxing.cycles.0.as_ref()).is_some_and(|c| !c.walked.is_empty())
+            (self.cx.boxing.cycles.0.as_ref())
+                .is_some_and(|c| !c.walked.is_empty() || !c.objects.is_empty())
         })
     }
 }
@@ -211,7 +229,10 @@ impl super::super::Cx<'_> {
             !self.is_generator_obj(ty),
             "no collection frees a generator"
         );
-        let layout = vir::Ty::Agg(self.obj_agg(ty));
+        let layout = match self.boxed(ty) {
+            true => self.payload_ty(ty),
+            false => vir::Ty::Agg(self.obj_agg(ty)),
+        };
         let (size, header) = self.counted_block(layout);
         let mut bytes = vec![0; 48];
         bytes[24..28].copy_from_slice(&size.to_le_bytes());
@@ -241,7 +262,10 @@ impl super::super::Cx<'_> {
     /// view's source? An object of another counted class is reported, and asked for itself.
     fn hides(&mut self, ty: TyId) -> bool {
         let mut seen = FxHashSet::default();
-        let mut work = self.adt_edge_tys(ty);
+        let mut work = match self.is_class(ty) {
+            true => self.adt_edge_tys(ty),
+            false => self.part_types(ty),
+        };
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
