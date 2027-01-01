@@ -132,6 +132,7 @@ keys! {
     record_map => "RECORD_MAP", "recordMap";
     record_perm => "RECORD_PERM", "recordPerm";
     record_positions => "RECORD_POSITIONS", "recordPositions";
+    record_put => "RECORD_PUT", "recordPut";
     record_set => "RECORD_SET", "recordSet";
     record_size => "RECORD_SIZE", "recordSize";
     record_spread_takes => "RECORD_SPREAD_TAKES", "recordSpreadTakes";
