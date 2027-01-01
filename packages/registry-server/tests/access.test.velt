@@ -2,11 +2,11 @@
 // writes by users who don't own the package.
 
 import { existsSync } from "velt/fs";
-import { join } from "velt/path";
+import { dirname, join } from "velt/path";
 import { describe, expect, it } from "velt/test";
 import { setOwnerByAdmin } from "../src/admin";
 import { isOpen, removeUser, rotateToken, userNames } from "../src/users";
-import { Answer, fails, put, registryWithLib, TestRegistry } from "./_registry";
+import { Answer, fails, filesIn, put, registryWithLib, TestRegistry } from "./_registry";
 
 describe("names", () => {
   it("never lead out of the registry", async () => {
@@ -43,6 +43,69 @@ describe("names", () => {
     }
     expect(existsSync(join(outside, "owners.json"))).toBe(false);
     expect(registry.has(".auth/owners.json")).toBe(false);
+    registry.close();
+  });
+
+  it("reach no file outside a package, however `..` is spelled", async () => {
+    const { registry, alice } = await registryWithLib();
+    const around = dirname(registry.root);
+    // What a way out would find: beside the registry, in it, and beside a version's files.
+    for (const path of ["SECRET.txt", "index.json", "README.md", "1.0.0/package.velt"]) {
+      put(around, path, "SECRET");
+    }
+    put(registry.root, "SECRET.txt", "SECRET");
+    put(join(registry.root, "lib"), "SECRET.txt", "SECRET");
+    // (A README of `lib` 1.0.0 itself may come: `1.0.0/./readme` is its address to a client.)
+    const files = (): string => filesIn(around)
+      .filter((path) => !path.startsWith("server/lib/.readme/"))
+      .join("\n");
+    const before = files();
+    const ups = [
+      "..",
+      "../..",
+      "%2e%2e",
+      ".%2E",
+      "%2e%2e%2f%2e%2e",
+      "..%2f..",
+      "..%5c..",
+      "..\\..",
+      "%252e%252e",
+      "..;",
+      ".../...",
+      "..%00",
+      "%c0%ae%c0%ae",
+      "\uff0e\uff0e",
+      "..%20",
+      "...",
+      ".",
+      "",
+    ];
+    const paths: string[] = [];
+    for (const up of ups) {
+      for (const file of ["SECRET.txt", "index.json", "README.md", "1.0.0", ".auth"]) {
+        paths.push(`/${up}/${file}`, `/api/v1/${up}/${file}`, `/api/v1/lib/${up}/${file}`);
+        paths.push(`/api/v1/lib/1.0.0/${up}/${file}`, `/api/v1/lib/1.0.0/native/${up}/${file}`);
+      }
+      for (const route of ["index", "owners", "1.0.0", "1.0.0/readme", "1.0.0/native/x64"]) {
+        paths.push(`/api/v1/${up}/${route}`, `/api/v1/lib/${up}/${route}`);
+      }
+      paths.push(`/api/v1/lib/${up}`, `/api/v1/lib/1.0.0/native/${up}`, `/api/v1/lib/owners/${up}`);
+    }
+    for (const path of paths) {
+      for (const method of ["GET", "PUT", "DELETE"]) {
+        // By hand, as it is, and by a client, which reads the path as a URL first.
+        const answer = await registry.raw([
+          `${method} ${path} HTTP/1.1`,
+          `Authorization: Bearer ${alice}`,
+          "Content-Length: 0",
+        ]);
+        const read = await registry.send(method, path, { Authorization: `Bearer ${alice}` });
+        const out =
+          answer.includes("SECRET\n") || answer.endsWith("SECRET") || read.text.includes("SECRET");
+        expect(`${method} ${path} ${out}`).toBe(`${method} ${path} false`);
+      }
+    }
+    expect(files()).toBe(before);
     registry.close();
   });
 

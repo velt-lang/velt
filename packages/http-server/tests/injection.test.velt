@@ -188,3 +188,21 @@ describe("a body the client did not send right", () => {
     }
   });
 });
+
+describe("a received request's URL", () => {
+  it("is what was sent, in a clone and a copy of the request too", async () => {
+    const server = await serve({ port: 0 }, (req: Request): Response => {
+      return new Response([req.url, req.clone().url, new Request(req).url].join(" "));
+    });
+    const c = await connect(`127.0.0.1:${server.port}`);
+    await c.write("GET /a/../b?c HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    let text = "";
+    for (let piece = await c.readString(); piece != ""; piece = await c.readString()) {
+      text += piece;
+    }
+    c.close();
+    const url = "http://x/a/../b?c";
+    expect(text.slice(text.indexOf("\r\n\r\n") + 4)).toBe(`${url} ${url} ${url}`);
+    server.close();
+  });
+});

@@ -170,7 +170,8 @@ export class Request {
     if (this.bodyUsed) {
       throw new TypeError("unusable");
     }
-    const r = new Request(this.url);
+    const r = new Request(RECEIVED);
+    r.#target = this.url;
     r.#verb = this.method;
     r.#fields = new Headers(this.headers);
     r.carry(this);
