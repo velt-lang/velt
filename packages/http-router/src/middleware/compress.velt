@@ -1,4 +1,4 @@
-// web (internal): `compress()`, response bodies compressed with an encoding the client accepts.
+// http-router (internal): `compress()`, response bodies compressed with an encoding the client accepts.
 
 import { BrotliEncoding, DeflateEncoding, Encoder, Encoding } from "velt/compress";
 import { IoError } from "velt/io";
