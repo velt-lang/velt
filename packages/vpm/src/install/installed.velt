@@ -15,6 +15,8 @@ export type InstallOptions = {
   target: string | null;
   /** The version of this toolchain, which a new lockfile records. */
   toolchain: string;
+  /** The commit it was built of, which a record is good for; none where no record is written. */
+  commit?: string;
   /**
    * The directory of its standard library: a package that std has taken over isn't installed. None
    * when it is left out.

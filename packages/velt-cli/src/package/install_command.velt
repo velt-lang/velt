@@ -132,7 +132,15 @@ function options(
   local: LocalChoice = NO_LOCAL,
 ): InstallOptions throws VpmError {
   const info = toolchainInfo();
-  return { locked, update, target: info.host, toolchain: info.version, std: stdDirectory(), local };
+  return {
+    locked,
+    update,
+    target: info.host,
+    toolchain: info.version,
+    commit: info.commit,
+    std: stdDirectory(),
+    local,
+  };
 }
 
 /**

@@ -13,6 +13,7 @@ fn main() -> ExitCode {
     // a `velt` that a program it runs starts again counts from zero. Before any thread starts.
     std::env::remove_var("VELT_LAUNCHER_HOPS");
     vpm::record::settle_named_file();
+    vpm::record::set_commit(env!("VELT_GIT_HASH"));
     // Native IR compiles with a system clang of the pinned zig's LLVM version, else with that zig's
     // clang (#4195); WebAssembly with zig's clang when no `llc` and `opt` are found (#2587).
     velt_codegen_llvm::set_zig(pinned_zig);

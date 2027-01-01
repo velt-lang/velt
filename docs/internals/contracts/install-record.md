@@ -39,7 +39,7 @@ of the error when it ends with another code than 0; its stderr goes to the user.
 ## What `velt` asks `veltc`
 
 Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info` (JSON:
-`version`, `releaseTag`, `host` and `std`, its standard library's directory),
+`version`, `commit`, `releaseTag`, `host` and `std`, its standard library's directory),
 `doctor`, `publishable` (whether what the package exports imports only its `dependencies`; the errors on stderr),
 `target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
 glue | build <dir> [--release]`. It also runs `manifest` (the line and column of a mistake in a
@@ -50,11 +50,11 @@ manifest), `native headers`, `native build` and `clean --cache`.
 `<package>/target/velt/install-<triple>.json` (`install-none.json` for a command without a target): the
 packages of the last install, so that a build opens them without resolving anything.
 `packages/vpm/src/install/record.velt` writes it, `crates/vpm/src/record.rs` reads it, and both have its
-`format` (4).
+`format` (5).
 
 | Field | |
 |---|---|
-| `format`, `velt` | the format, and the version of the toolchain that wrote it |
+| `format`, `velt`, `commit` | the format, and the version of the toolchain that wrote it and the commit it was built of: another one installs again |
 | `target` | the target triple, or `null` |
 | `registry`, `cache` | the registry asked (a URL or a directory) and the cache directory |
 | `fromSource` | `$VELT_NATIVE_FROM_SOURCE`, `""` when it isn't set |

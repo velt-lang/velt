@@ -28,6 +28,7 @@ type TreeJson = { kind: string; dir: string; checksum: string; fetchedAt: string
 type RecordJson = {
   format: i64;
   velt: string;
+  commit: string;
   target: string | null;
   registry: string;
   cache: string;
@@ -70,7 +71,7 @@ describe("the install record", () => {
     const lib = w.local("lib", `dependencies: { util: "1" }`);
     w.depends(`lib: { path: "../lib" }`, `velt: "0.6"`);
     const r = await record(w, w.app, { ...PLAIN, target: LINUX });
-    expect(r.format).toBe(4);
+    expect(r.format).toBe(5);
     expect(r.velt).toBe("0.6.0");
     expect(r.target).toBe(LINUX);
     expect(r.registry).toBe(w.loc.describe());
@@ -107,6 +108,9 @@ describe("the install record", () => {
     expect((await record(w, w.app, PLAIN)).locked).toBe(true);
     const other = await record(w, w.app, { ...PLAIN, toolchain: "0.6.1" });
     expect(other.velt).toBe("0.6.1");
+    expect(other.commit).toBe("");
+    const built = await record(w, w.app, { ...PLAIN, commit: "0123abc" });
+    expect(built.commit).toBe("0123abc");
     expect(other.locked).toBe(false);
   });
 
