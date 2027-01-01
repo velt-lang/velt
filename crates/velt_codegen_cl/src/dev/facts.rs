@@ -99,6 +99,47 @@ pub(crate) struct ModuleState {
     /// The block's layout (its aggregate's structural spelling) and how many slots it has; `None` if no code
     /// reads or writes one.
     pub layout: Option<(String, usize)>,
+    /// What [`ModuleState::takes`] asks.
+    block: Block,
+}
+
+/// A version's block of module state, for a version after it.
+#[derive(Clone, Default, PartialEq)]
+struct Block {
+    /// Its size, with room at its end, and alignment.
+    room: Vec<u8>,
+    /// Its places, each as what stands there.
+    places: Vec<String>,
+    /// The name of each slot, by its key.
+    names: std::collections::BTreeMap<u32, Vec<u8>>,
+    /// A worker may have a copy of it, which stays as it is.
+    copied: bool,
+}
+
+impl ModuleState {
+    /// May a worker have a copy of it? The copies stay as they are, and are read by the version they were made for.
+    pub fn copied(&self) -> bool {
+        self.block.copied
+    }
+
+    /// The names of its slots, in the order of initialization.
+    pub fn names(&self) -> impl PartialEq + '_ {
+        self.block.names.values().collect::<Vec<_>>()
+    }
+
+    /// Can a version whose module state is `next` go on with the block of this one, though other slots are in it:
+    /// some at the end, or fewer? Gives those that are new, whose initializers have to run.
+    pub fn takes(&self, next: &ModuleState) -> Option<Vec<u32>> {
+        let (old, new) = (&self.block, &next.block);
+        let same = |(key, name): (&u32, &Vec<u8>)| old.names.get(key).is_none_or(|n| n == name);
+        let fits = old.room == new.room
+            && !old.room.is_empty()
+            && !(old.copied || new.copied)
+            && new.places.starts_with(&old.places)
+            && new.names.iter().all(same);
+        let more = new.names.keys().filter(|k| !old.names.contains_key(k));
+        (fits && old.names != new.names).then(|| more.copied().collect())
+    }
 }
 
 impl Facts {
@@ -485,25 +526,40 @@ fn module_state(
         }
     }
     users.sort();
-    // The block's own aggregate: of several, those of the versions before, the last of the descriptor's size. And how
-    // many slots it has: a name each, NUL-terminated (the word at offset 32).
-    let size = data
-        .bytes
-        .first_chunk::<8>()
-        .map(|b| u64::from_le_bytes(*b));
-    let state_agg = (program.aggs.iter().enumerate().rev())
-        .find(|(_, l)| l.name == velt_vir::STATE_AGG_NAME && Some(u64::from(l.size)) == size);
-    let names = (data.relocs.iter()).find_map(|(at, t)| match t {
-        Const::Static(s) if *at == 32 => program.statics.get(s.0 as usize),
-        _ => None,
-    });
-    let slots = names.map_or(0, |n| n.bytes.iter().filter(|&&b| b == 0).count());
+    // The block's own aggregate: of several, those of the versions before, the last. And its slots: a name each,
+    // NUL-terminated (the word at offset 32), and the key of each (at offset 56).
+    let state_agg =
+        (program.aggs.iter().enumerate().rev()).find(|(_, l)| l.name == velt_vir::STATE_AGG_NAME);
+    let table = |offset: u32| {
+        let found = data.relocs.iter().find_map(|(at, t)| match t {
+            Const::Static(s) if *at == offset => program.statics.get(s.0 as usize),
+            _ => None,
+        });
+        found.map_or(&[][..], |s| &s.bytes)
+    };
+    let names = table(32).split(|&b| b == 0).map(<[u8]>::to_vec);
+    let slots = table(32).iter().filter(|&&b| b == 0).count();
+    let keys = (table(56).as_chunks::<8>().0.iter()).map(|k| u64::from_le_bytes(*k) as u32);
     let layout = state_agg.map(|(i, _)| (canon.agg(AggId(i as u32)).to_string(), slots));
+    let place = |(ty, offset): &(Ty, u32)| match ty {
+        Ty::Agg(a) => format!("{}@{offset}", canon.agg(*a)),
+        ty => format!("{ty:?}@{offset}"),
+    };
+    let block = Block {
+        room: data.bytes.get(..16).unwrap_or_default().to_vec(),
+        places: state_agg.map_or(vec![], |(_, l)| l.fields.iter().map(place).collect()),
+        names: keys.zip(names).collect(),
+        copied: program
+            .funcs
+            .iter()
+            .any(|f| f.symbol == velt_vir::MODULE_COPY),
+    };
     Some(ModuleState {
         desc,
         key,
         users,
         layout,
+        block,
     })
 }
 

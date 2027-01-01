@@ -245,7 +245,8 @@ impl Cx<'_> {
         let drop = self.module_drop_func();
         let names = self.static_bytes(names, 1);
         let mut bytes = vec![0u8; if self.jit { 64 } else { 56 }];
-        bytes[0..8].copy_from_slice(&(size as u64).to_le_bytes());
+        let size = self.with_room(size.into());
+        bytes[0..8].copy_from_slice(&size.to_le_bytes());
         bytes[8..16].copy_from_slice(&(align as u64).to_le_bytes());
         let mut relocs = vec![
             (16, Const::Func(init)),

@@ -107,10 +107,10 @@ fn a_slot_keeps_its_place_and_key() {
     assert!(gone.is_empty());
 }
 
-/// A place whose type names a definition doesn't stay without its variable.
+/// A place of which it isn't known how large it is without its type doesn't stay without its variable.
 #[test]
 fn a_place_that_cant_stay_has_them_start_anew() {
-    let object = || TyKind::Adt(DefId(0), vec![]);
+    let object = || TyKind::Tuple(vec![]);
     let first = SlotNames::default().place(&mut program(&["a", "b"], object()));
     let mut less = program(&["b"], object());
     first.place(&mut less);

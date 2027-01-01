@@ -1,0 +1,27 @@
+// Each worker has a copy of the module state, made for the version that runs: an edit of what a module-level
+// variable starts with, or one more variable, restarts the program. An edit of a function swaps it in.
+import { serve } from "velt/net/http/server";
+import { installOnWorkers } from "velt/task";
+
+const sizes = [1, 2].slice();
+const since = new Date(7).getTime();
+
+function text(): string {
+  return `${sizes.length} ${since}`;
+}
+
+async function main() {
+  const inst = installOnWorkers(async (): Promise<string> => text());
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    if (new URL(req.url).pathname !== "/both") {
+      return new Response("ready");
+    }
+    const there = await inst.spawnOn(
+      0,
+      async (f: () => Promise<string>): Promise<string> => await f(),
+    );
+    return new Response(`${text()}, ${there}`);
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

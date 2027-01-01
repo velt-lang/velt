@@ -271,13 +271,18 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
      memory of replaced module-level values`). Not with `VELT_DEV_VERIFY=1`, whose cold builds
      take more than that.
 
-   An edit that changes the layout (a module-level `let`
-   added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
-   state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
-   a new name is a new slot; see [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
-   In a program whose workers have copies of the module state (`installOnWorkers`), a
-   save that would make a value again restarts too (`` `made` would be made again, and workers have copies of it ``):
-   the copies are of the values there were as they were made.
+   A module-level variable more, one fewer or one renamed leaves the others where they are (velt_sema
+   `closure_names/slots.rs`), and a block has room at its end: the descriptor's size under `velt dev` is the next
+   multiple of 4096 with at least 1 KB to spare. So such a version takes the running block over as well
+   (`facts.rs` `ModuleState::takes`), with the same values in it, and runs the initializers of the variables that are
+   new. What stood in the place of one that is gone stays there, as code that runs may hold it. It restarts where a
+   worker may have a copy of the block, where there is no room (`module state gained a slot`), where a new
+   initializer may throw, and where a slot's type changes (`the type of a module state slot changed`); one in the root
+   file is initialized by `main`, which ran (`main changed (it already ran)`); see
+   [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
+   In a program whose workers have copies of the block (velt/task `installOnWorkers`) an initializer that would run again
+   restarts it too (`` `made` would be made again, and workers have copies of it ``), and so does another set of
+   variables (`workers have copies of the module state that the edit changes`): the copies stay as they are.
    State in `shared(...)` or in class instances owned by `main` or handlers carries over. So do a
    static atomic (`const X = new Atomic<T>(literal)`, not module state) and a `ThreadLocal`'s
    key: the session owns one word or key per constant, named by its qualified name and type,

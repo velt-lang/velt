@@ -265,7 +265,7 @@ impl Differential {
             (cold, built)
         };
         // From what the running version counts, as the check behind one that was handed over is.
-        let (cold, built) = build(self.seed.clone());
+        let (mut cold, built) = build(self.seed.clone());
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
         let built = built.whole().into_owned();

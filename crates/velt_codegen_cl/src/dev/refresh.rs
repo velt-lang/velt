@@ -38,13 +38,6 @@ use super::{DevSession, State};
 /// module_blocks.velt `takeOver`): beyond it the program restarts, which gives them back.
 const REPLACED_LIMIT: usize = 512 << 20;
 
-/// Do workers of `program` have module state of their own (std's sched_isolate.velt)? Their copies are of the values
-/// there were as they were made, and each is reached by its version's descriptor alone: what is made again would be
-/// so for the other tasks only.
-pub(super) fn workers_have_copies(program: &Program) -> bool {
-    (program.funcs.iter()).any(|f| f.symbol == velt_vir::MODULE_COPY)
-}
-
 impl DevSession {
     /// The names of the module-level values the last reload made again, for the user.
     pub fn made_again(&self) -> &[String] {
@@ -79,20 +72,30 @@ impl DevSession {
     }
 
     /// What the version `program`, which compiles `keys`, has the running one's block and other
-    /// initializers of the slots `changed`, does with it: `Err` says why it must restart. `keys` get
+    /// initializers of the slots `changed`, and if its slots are others the ones in `more` besides, does with it: `Err` says why it must restart. `keys` get
     /// what the block is reached through when an initializer runs again.
     pub(super) fn state_over(
         &mut self,
         (program, inits): (&Program, Inits),
-        changed: &[String],
+        (changed, more): (&[String], Option<&[u32]>),
         block: Option<&ModuleState>,
         keys: &mut Vec<String>,
     ) -> Result<State, String> {
-        let was_out = std::mem::replace(&mut self.inits, inits).nothing;
+        let mut was_out = std::mem::replace(&mut self.inits, inits).nothing;
+        // (With other slots it has a descriptor of its own, which takes the block over whatever runs again.)
+        let as_it_is = || match more {
+            Some(_) => State::Over(vec![]),
+            None => State::Kept,
+        };
+        let more = more.unwrap_or_default();
+        was_out.extend(more);
         let edited = std::mem::take(&mut self.edited);
         let ran = changed.iter().filter(|k| slot_of(k).is_none());
         let ran: Vec<&str> = ran.filter(|k| edited.changes(k)).map(|k| &**k).collect();
-        let changed = changed.iter().filter_map(|k| slot_of(k));
+        let changed = changed
+            .iter()
+            .filter_map(|k| slot_of(k))
+            .chain(more.iter().copied());
         let mut changed: Vec<u32> = changed
             .filter(|s| !self.inits.nothing.contains(s))
             .collect();
@@ -106,19 +109,19 @@ impl DevSession {
         let waiting = !changed.is_empty();
         let open = self.record.as_ref().map_or(vec![], |r| r.open(waiting));
         if changed.is_empty() && open.is_empty() && ran.is_empty() {
-            return Ok(State::Kept);
+            return Ok(as_it_is());
         }
         let from = [changed, open].concat();
         let notes = self.notes.as_ref().ok_or("ICE: a version without notes")?;
         let again = notes.made_of(&self.inits.slots, &from, &ran);
         if again.is_empty() {
-            return Ok(State::Kept);
+            return Ok(as_it_is());
         }
         let names = names(program, block.map(|b| b.desc), &again);
         if let Some(name) = names.iter().find(|n| n.starts_with('<')) {
             return Err(format!("{} would run again", name.trim_matches(['<', '>'])));
         }
-        if let (Some(name), true) = (names.first(), workers_have_copies(program)) {
+        if let (Some(name), true) = (names.first(), block.is_some_and(ModuleState::copied)) {
             return Err(format!(
                 "`{name}` would be made again, and workers have copies of it"
             ));
