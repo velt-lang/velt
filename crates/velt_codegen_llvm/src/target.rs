@@ -160,7 +160,12 @@ impl Target {
     /// - WebAssembly has no native stack to probe and no unwind tables.
     pub fn function_attributes(&self) -> Vec<&'static str> {
         if self.is_wasm() {
-            return vec!["nounwind"];
+            // A level for size (`$VELT_LLVM_OPT`) is these attributes and `opt -O2` (`llc.rs`).
+            return match crate::clang::opt_flag() {
+                "-Os" => vec!["nounwind", "optsize"],
+                "-Oz" => vec!["nounwind", "optsize", "minsize"],
+                _ => vec!["nounwind"],
+            };
         }
         let mut attrs = vec!["uwtable"];
         if self.parts {
