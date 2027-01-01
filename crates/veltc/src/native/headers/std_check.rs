@@ -113,14 +113,16 @@ fn std_defines(target: &str) -> Vec<(String, String)> {
 /// (heap_mimalloc.velt, heap_check_bytes.velt, heap_check_state.velt: `mi_*` has no C library
 /// header) and out_atexit.velt (`__cxa_atexit`, the C++ ABI's, in no C header). A file no target
 /// reaches is not listed, as it would check nothing (`std_c_files_never_met` fails the check).
+/// Android's variants (`*_android.velt`) are not listed either: zig, whose headers these are, has none of
+/// bionic's.
 /// A file leaves the list only when it no longer declares C functions or no build reaches it.
 const CHECKED: &[&str] = &[
     "dev/handover_posix.velt",
     "dev/handover_win32.velt",
     "dev/pipe_win32.velt",
     "dev/stop_win32.velt",
+    "ffi/c_library/linux.velt",
     "ffi/errno_darwin.velt",
-    "ffi/errno_linux.velt",
     "ffi/read.velt",
     "fs/fd/darwin.velt",
     "fs/fd/dirs.velt",
@@ -129,6 +131,7 @@ const CHECKED: &[&str] = &[
     "fs/mapped_part.velt",
     "fs/mapped_posix.velt",
     "fs/mapped_win32.velt",
+    "fs/paths/copy_range_linux.velt",
     "fs/paths/darwin.velt",
     "fs/paths/linux.velt",
     "fs/paths/posix.velt",
