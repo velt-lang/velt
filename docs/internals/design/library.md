@@ -74,7 +74,7 @@ the program with a message that names the function.
 
 ## Where
 
-`--emit lib`: Linux with glibc, and Android. `--emit staticlib`: Linux, Android and macOS. Elsewhere the build says that it
+`--emit lib`: Linux with glibc, and Android. `--emit staticlib`: Linux, Android, macOS and iOS. Elsewhere the build says that it
 has no link for the target. A WebAssembly module is run by its JavaScript glue instead.
 
 Tests: `crates/veltc/tests/library.rs`, with a host written in C.
