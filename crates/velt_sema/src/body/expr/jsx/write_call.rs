@@ -72,6 +72,7 @@ impl FnCx<'_, '_> {
         let ComponentFn::Named {
             callee,
             takes_props,
+            ..
         } = c.func
         else {
             unreachable!("ICE: a tag that writes is named")
@@ -124,6 +125,7 @@ impl FnCx<'_, '_> {
         let ComponentFn::Named {
             callee,
             takes_props,
+            ..
         } = c.func
         else {
             unreachable!("ICE: a tag that writes is named")
@@ -215,8 +217,7 @@ impl FnCx<'_, '_> {
         let (([out], alone) | ([_, out], alone)) = (params, params.len() == 1) else {
             return false;
         };
-        let class = |fx: &Self| fx.adt_of(*out).is_some_and(|(d, _)| fx.is_class_def(d));
-        *out == of || (!alone || class(self)) && self.fits(of, *out)
+        *out == of || (!alone || self.is_class(*out)) && self.fits(of, *out)
     }
 
     fn written_fn(&mut self, d: DefId, callee: ast::Expr) -> Component {
@@ -242,6 +243,7 @@ impl FnCx<'_, '_> {
             func: ComponentFn::Named {
                 callee,
                 takes_props,
+                takes_out: true,
             },
             props,
             ret: self.cx.ty.unit,
