@@ -160,7 +160,8 @@ impl Cx<'_> {
             return false;
         };
         let new = self.hir;
-        if !same_tables(old, new.program(o)) {
+        // (A type more is a definition too, and what can throw is kept for each.)
+        if !same_tables(old, new.program(o)) || old.defs.len() != new.program(o).defs.len() {
             return false;
         }
         // (They weren't read: what they have is nothing, as long as they have nothing now.)

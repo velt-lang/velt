@@ -474,7 +474,7 @@ impl KeptCheck {
                 }
                 cx.js_api_with_loaded(kept.modules.len())?;
             }
-            let (more_fns, edited) = More::of(&cx, edited)?;
+            let (mut more_fns, edited) = More::of(&cx, edited)?;
             let (found, mut edited_modules) = find_edited(&cx, modules, &edited)?;
             edited_modules.extend(more_fns.modules());
             edited_modules.sort_unstable();
@@ -602,7 +602,7 @@ impl KeptCheck {
                 cx.decorator_scopes.borrow_mut().remove(m);
             }
             // (Declared first: an import may name one that is new in its module.)
-            let more_fns = more_fns.declare(&mut cx, &swapped)?;
+            let declared = more_fns.declare(&mut cx, &swapped)?;
             for (m, old) in swapped {
                 crate::kept_imports::bind_again(&mut cx, m, old)?;
             }
@@ -622,7 +622,7 @@ impl KeptCheck {
                     return Err("the edit changes which array literals hold any value".into());
                 }
             }
-            let more_defs = crate::kept_more::collect(&mut cx, more_fns)?;
+            let more_defs = crate::kept_more::collect(&mut cx, declared)?;
             let ids: Vec<DefId> = defs.iter().map(|d| d.0).collect();
             let again = std::time::Instant::now();
             let from = check_again(&mut cx, &ids, &more_defs, |cx, def| {
@@ -656,6 +656,8 @@ impl KeptCheck {
                     why = Some("something is reported of the edited code".to_string());
                 } else if last.loads != loads {
                     why = Some("the edited code needs other modules of std".to_string());
+                } else if last.more != more_fns {
+                    why = Some("other definitions are new".to_string());
                 } else {
                     let edit = crate::timings::pass("kept: versions compared", || {
                         let gpu = gpu.get_or_init(|| GpuCode::of(kept));
@@ -678,7 +680,12 @@ impl KeptCheck {
                             } else {
                                 crate::timings::finish();
                                 let reached = last.more_of_std;
-                                let next = Version::of(&cx, next.clone(), (loads, reached), said);
+                                let next = Version::of(
+                                    &cx,
+                                    next.clone(),
+                                    (loads, more_fns, reached),
+                                    said,
+                                );
                                 cx.loads = None;
                                 copies.drop_later(cx);
                                 return Ok((
@@ -701,7 +708,7 @@ impl KeptCheck {
             if let Some(rules) = copies.answers.found() {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
-            let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more), &[]));
+            let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more_fns, more), &[]));
             let (program, diags) = finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|v| v.with_said(&diags));
             Ok((
