@@ -70,6 +70,7 @@ function main() {
   });
   const side = (left: boolean): "ltr" | "rtl" => (left ? "ltr" : "rtl");
   const step = (up: boolean): 1 | 2.5 => (up ? 1 : 2.5);
+  const whole = (up: boolean): 1 | 2 => (up ? 1 : 2);
   const level: Level = COUNT > 2 ? Level.High : Level.Low;
   const mark: Mark = COUNT > 2 ? Mark.Open : Mark.Close;
   const byte: u8 = 250;
@@ -80,6 +81,7 @@ function main() {
       <b n={level} />
       <b n={byte} />
       <b n={half} />
+      <b n={whole(false)} />
       <b n={COUNT > 2 ? 1 : 2} title={COUNT > 2 ? "a" : "b"} />
     </div>
   ));
