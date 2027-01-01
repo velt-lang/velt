@@ -10,15 +10,22 @@ use velt_syntax::ast::{ExprKind, Item, ItemKind, PatternKind};
 use crate::collect::{collect_more, declare_more, Declared};
 use crate::ctx::Ctx;
 use crate::hir::DefId;
+use crate::kept_reload::hash_of;
 use crate::SourceModule;
 
 /// Stands before the name of a definition that is new among those a reload is given: a function's own, `const X`,
 /// or `type T` for an interface too.
 pub const MORE: &str = "+";
 
-/// The new definitions: the module and the name of each.
-#[derive(Default)]
-pub(crate) struct More(Vec<(usize, String)>);
+/// The new definitions.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct More {
+    /// The module and the name of each.
+    names: Vec<(usize, String)>,
+    /// What they say outside their bodies, once they are declared: two saves with the same have the same definitions,
+    /// but for the code in them.
+    says: u64,
+}
 
 impl More {
     /// Those of `edited`, and the others.
@@ -32,7 +39,7 @@ impl More {
                 Some(name) => {
                     let m = cx.modules.iter().position(|m| m.path == *module);
                     let m = m.ok_or_else(|| format!("no module `{module}`"))?;
-                    more.0.push((m, name.to_string()));
+                    more.names.push((m, name.to_string()));
                 }
                 None => rest.push((module.clone(), name.clone())),
             }
@@ -41,19 +48,19 @@ impl More {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.names.is_empty()
     }
 
     /// The modules that have one.
     pub(crate) fn modules(&self) -> impl Iterator<Item = usize> + '_ {
-        self.0.iter().map(|(m, _)| *m)
+        self.names.iter().map(|(m, _)| *m)
     }
 
     /// Is `item` of module `m` one of them?
     fn has(&self, m: usize, item: &Item) -> bool {
         let name = named(&item.kind);
         name.is_some_and(|(kind, name)| {
-            (self.0.iter()).any(|(of, n)| *of == m && n.strip_prefix(kind) == Some(name))
+            (self.names.iter()).any(|(of, n)| *of == m && n.strip_prefix(kind) == Some(name))
         })
     }
 
@@ -86,9 +93,26 @@ impl More {
         }
     }
 
+    fn outside_bodies(&self, cx: &Ctx) -> u64 {
+        let mut all = vec![];
+        let mut modules: Vec<usize> = self.modules().collect();
+        modules.dedup();
+        for m in modules {
+            for item in cx.modules[m].ast.items.iter().filter(|i| self.has(m, i)) {
+                let says = match &item.kind {
+                    ItemKind::Function(f) => hash_of(&(&f.sig, &f.overloads)),
+                    ItemKind::Var(v) => hash_of(&(&v.pattern, &v.ty)),
+                    kind => hash_of(kind),
+                };
+                all.push((says, item.exported));
+            }
+        }
+        hash_of(&all)
+    }
+
     /// Declares them in the edited modules, which `cx` has by now; `old`: what these were.
     pub(crate) fn declare(
-        &self,
+        &mut self,
         cx: &mut Ctx,
         old: &[(usize, &SourceModule)],
     ) -> Result<Option<Declared>, String> {
@@ -98,6 +122,7 @@ impl More {
         if self.adds_views(cx) {
             return Err("a new type or constant may add views of objects".into());
         }
+        self.says = self.outside_bodies(cx);
         let grown = old
             .iter()
             .filter(|(m, _)| self.modules().any(|of| of == *m));

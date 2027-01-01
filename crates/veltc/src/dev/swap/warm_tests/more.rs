@@ -171,6 +171,79 @@ function main() { const two = view({ a: 1, b: \"b\" }); console.log(two); }
     }
 }
 
+/// A type that nothing names yet, by itself and with an edit of a body.
+#[test]
+fn a_type_more_alone_is_warm() {
+    let mut d = Differential::start(&[("main.velt", SRC)]).expect("the program builds");
+    for more in [
+        "type Side = { left: number };",
+        "type Side = { left: number }; type Both = Side | string;",
+        "type Ring = { next: Ring | null; of: number };",
+        "type Pair<A, B = A> = { a: A; b: B }; type Two = Pair<number, string>;",
+        "type Call = (n: number, ...rest: string[]) => void; type Calls = Call[];",
+        "type Part = Partial<{ a: number; b: string }>; type Keys = keyof Part;",
+        "type Named = \"a\" | \"b\" | 3; type Row = [Named, number];",
+        "type Json = string | number | Json[] | { [k: string]: Json };",
+        "type Cond<T> = T extends string ? 1 : 2; type One = Cond<number>;",
+        "interface Base { n: number } interface More extends Base { m(x: number): string; readonly r?: Base }",
+        "interface Of<T> { of: T; all(f: (t: T) => T): Of<T>[] }",
+        "interface Size { wide: number }",
+        "",
+    ] {
+        let alone = format!("{SRC}{more}\n");
+        for text in [&alone, &alone.replace("log(two", "log(3, two")] {
+            let out = d.reload(&[("main.velt", text)]);
+            assert!(matches!(out, Reload::Warm), "{more}: {out:?}");
+        }
+    }
+    let src =
+        "function at(n: number): number { return n; }\nfunction main() { console.log(at(1)); }\n";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let next = src.replace("log(at", "log(3, at") + "type Side = { left: number };\n";
+    let out = d.reload(&[("main.velt", &next)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+}
+
+/// Saves between which a new definition has the same code and says something else outside it, or the cold check
+/// reports it.
+#[test]
+fn what_one_says_outside_its_code_is_no_literal() {
+    let src = "function main() { console.log(1); }\n";
+    let with =
+        |more: &str, call: &str| src.replace("log(1)", &format!("log({call})")) + more + "\n";
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    for (more, call, taken) in [
+        (
+            "function f(n: number = 1): number { return n + 1; }",
+            "f()",
+            true,
+        ),
+        (
+            "function f(n: number = 2): number { return n + 1; }",
+            "f()",
+            true,
+        ),
+        (
+            "function f(n: i32 = 2): number { return n + 1; }",
+            "f()",
+            true,
+        ),
+        ("const c: number = 7;", "c", true),
+        ("const c: i64 = 7;", "c", true),
+        ("const c: number | string = 7;", "c", true),
+        ("type T = { a: number };", "2", true),
+        ("type T = { a: string };", "2", true),
+        ("type T = { a: Nope };", "2", false),
+        ("type T = `a${string}`;", "2", false),
+        ("interface T { a: number }", "2", true),
+        ("interface T { a: Nope }", "2", false),
+    ] {
+        let out = d.reload(&[("main.velt", &with(more, call))]);
+        // (One whose type is another is everyone's to know: cold too.)
+        assert!(taken || !matches!(out, Reload::Warm), "{more}: {out:?}");
+    }
+}
+
 /// One that another file imports with the same save, then no longer.
 #[test]
 fn one_more_that_another_file_imports_is_warm() {
@@ -320,5 +393,66 @@ function main() { console.log(shown(new Old()), guard(() => 1), 0); }
         for text in [&with, &src, &used, &with, &src, &used, &src] {
             _ = d.reload(&[("main.velt", text)]);
         }
+    }
+}
+
+/// What the save before had more is gone, and a constant comes that the initializer of another needs: the numbers
+/// of the one save say nothing in the next.
+#[test]
+fn others_after_those_of_the_save_before() {
+    let src = "const list: number[] = [1];
+function at(i: number): number { return list[i] ?? 0; }
+const base = at(0);
+function mid(n: number): number { return n + base; }
+const top1 = { v: mid(2) };
+function main() { console.log(at(0), mid(1), top1.v); }
+";
+    let first = src
+        .replace("function main", "interface K3 { q: number }\ntype K5 = K3 | null;\nfunction k6(x: K5): number { return x === null ? 0 : x.q; }\nfunction main")
+        .replace("top1.v)", "top1.v, k6({ q: 2 }))");
+    let second =
+        format!("const k1 = [3, 4];\n{src}").replace("mid(2)", "mid(`${k1.length}`.length)");
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    for text in [&first, &second, &first, &src.to_string(), &second] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+    }
+}
+
+/// One in the place of another of the save before, whose code is the same but for a literal: its name is another.
+#[test]
+fn one_in_the_place_of_the_last_has_its_own_name() {
+    let src = "function main() { console.log(1); }\n";
+    let with = |name: &str, n: u32, call: &str| {
+        let more = format!("function {name}(n: number): number {{ if (n > 90) {{ throw new Error(\"{name}\"); }} return n + {n}; }}\n");
+        src.replace("log(1)", &format!("log({call})")) + &more
+    };
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    for text in [
+        with("one", 1, "one(1), one.name"),
+        with("one", 2, "one(1), one.name"),
+        with("two", 2, "two(1), two.name"),
+        with("two", 3, "two(1), two.name"),
+        with("six", 4, "six(1)"),
+        with("ten", 5, "ten(1)"),
+        with("ten", 6, "ten(1)"),
+        with("nil", 7, "1"),
+        with("nix", 8, "1"),
+    ] {
+        let out = d.reload(&[("main.velt", &text)]);
+        assert!(matches!(out, Reload::Warm), "{text}: {out:?}");
+    }
+    let constant = |name: &str, n: u32| {
+        format!("{src}const {name} = {n};\n").replace("log(1)", &format!("log({name})"))
+    };
+    for text in [
+        constant("a", 1),
+        constant("a", 2),
+        constant("b", 2),
+        constant("b", 3),
+        constant("c", 4),
+    ] {
+        let out = d.reload(&[("main.velt", &text)]);
+        assert!(matches!(out, Reload::Warm), "{text}: {out:?}");
     }
 }
