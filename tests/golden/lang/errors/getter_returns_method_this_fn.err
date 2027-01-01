@@ -1,0 +1,1 @@
+getter_returns_method_this_fn.velt:19:19: error: the value of property `other` is a function not written in the literal, and the getter `other` may return a method that uses `this`, so it is not supported yet

@@ -1,0 +1,29 @@
+// As getter_returns_method, in a program with a function that takes `this`: a call of a typed
+// object's `any` property passes the object there, and is a call of that name as any other is.
+class Box {
+  name = "b";
+  run(): string {
+    return "run " + this.name;
+  }
+  get value(): () => string {
+    return this.run;
+  }
+  get other(): any {
+    return this.run;
+  }
+}
+
+type Slot = { other: any };
+
+function slot(v: any): Slot {
+  return { other: v };
+}
+
+const asks: any = {
+  n: 1,
+  f: function (this: any) {
+    return this.n;
+  },
+};
+console.log(asks.f());
+console.log(slot(new Box().value).other());
