@@ -157,7 +157,7 @@ fn whole(cx: &mut Ctx, keep: bool) -> Option<Kept> {
         return None;
     }
     let said = pass("kept: what is said of captures", || {
-        Said::of(cx, &memo.lits, &keyed)
+        Said::of(cx, &memo.lits, keyed)
     });
     crate::timings::say(|| {
         let (definitions, all, facts) = said.size();

@@ -122,3 +122,21 @@ function main() {{ const p = new P(); const b = new Box(); const f = () => {{ fa
         &[("n += own(p);", None), ("put(b, p);", BY_KEY)],
     );
 }
+
+/// A closure that stores one thing it captured by key, and begins to capture another that it only reads: what it
+/// stores is what it stored.
+#[test]
+fn another_capture_that_is_only_read_is_no_news() {
+    each(
+        &format!(
+            "class P {{ x = 1; }} class Q {{ y = 1; }}
+class Box {{ p: P = new P(); o: P = new P(); }}
+function put(b: any, p: P): void {{ b.o = p; }}
+function take(f: () => void): void {{ f(); }}
+function seen(q: Q): void {{ take(() => {{ console.log(q.y); }}); }}
+function far(p: P, b: Box, q: Q): void {{ take(() => {{ let n = 0; put(b, p); HERE; console.log(n); }}); }}
+function main() {{ const p = new P(); const q = new Q(); far(p, new Box(), q); seen(q); {SHARED} }}"
+        ),
+        &[("n += q.y;", None), ("n += p.x;", None)],
+    );
+}

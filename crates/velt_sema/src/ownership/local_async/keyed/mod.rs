@@ -48,7 +48,7 @@ mod flow;
 mod prepare;
 mod said;
 
-use apply::{summarize, Joins, Node, Pending, Shape, Shapes, Summary};
+use apply::{summarize, Joins, Node, Pending, Reads, Shape, Shapes, Summary};
 pub(crate) use flow::components;
 use flow::{Flows, Payloads};
 use prepare::{may_store, prepare};
@@ -221,9 +221,8 @@ pub(super) struct Keyed {
     pub fields: FxHashMap<Field, Site>,
     /// The functions that may store by key ([`may_store`]).
     may: FxHashSet<DefId>,
-    /// Those of them the crossings reach that store nothing in what they are given, and call nothing they
-    /// are given: another call of one adds nothing, whatever it is given.
-    quiet: FxHashSet<DefId>,
+    /// Of those of them the crossings reach: what their summaries go by of what they are given.
+    reads: FxHashMap<DefId, Reads>,
 }
 
 /// [`keyed_fields`], with what a reload goes by ([`said`]).
@@ -251,13 +250,13 @@ pub(super) fn keyed(cx: &mut Ctx, lits: &Literals, roots: &[DefId]) -> Keyed {
     }
     crate::check_work::add_keyed_work(run.steps);
     run.payloads.sink_all(&mut run.flows);
-    let quiet = (run.known.iter().copied())
-        .filter(|d| (run.sums.get(&Node::Fn(*d))).is_some_and(Summary::is_empty))
+    let reads = (run.known.iter())
+        .map(|&d| (d, Reads::of(&run, d)))
         .collect();
     Keyed {
         fields: run.flows.fields(cx, lits),
         may: run.may,
-        quiet,
+        reads,
     }
 }
 

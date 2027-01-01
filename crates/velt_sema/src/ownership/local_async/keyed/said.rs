@@ -4,22 +4,23 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId};
 
 use super::super::targets::{held_adts, methods_of, targets_for, Literals};
-use super::apply::{Shape, Shapes};
+use super::apply::{Reads, Shape, Shapes};
 use super::{prepare, Arg, Ev, Keyed, Run};
 
 /// The functions a call of which may store by key, and whether one that doesn't say which function it runs may.
 ///
-/// Of those that may ([`may_store`](super::prepare::may_store)) the ones known to store nothing, whatever they
-/// are given ([`Keyed::quiet`]), are left out: what the summaries are is the least that every call adds to, so
-/// one that adds nothing at the end added nothing before, and is as good as not there.
+/// What the summaries are is the least that every call adds to, so a call that adds nothing at the end added
+/// nothing before, and is as good as not there; and what one adds goes by those of its arguments alone that the
+/// summary of what it calls stores into or from, or calls ([`Reads`]).
 pub(in crate::ownership::local_async) struct Storing {
-    loud: FxHashSet<DefId>,
+    may: FxHashSet<DefId>,
+    reads: FxHashMap<DefId, Reads>,
     by_value: bool,
     from_any: bool,
 }
@@ -28,7 +29,7 @@ impl Storing {
     pub(in crate::ownership::local_async) fn of(
         cx: &mut Ctx,
         lits: &Literals,
-        found: &Keyed,
+        found: Keyed,
     ) -> Storing {
         let by_value = lits.values().iter().any(|g| found.may.contains(g));
         let methods = !found.may.is_empty()
@@ -36,10 +37,31 @@ impl Storing {
                 .flat_map(|c| methods_of(cx, c))
                 .any(|m| found.may.contains(&m));
         Storing {
-            loud: found.may.difference(&found.quiet).copied().collect(),
+            may: found.may,
+            reads: found.reads,
             by_value,
             from_any: by_value || methods,
         }
+    }
+
+    /// May a call of `g`, or making it, store by key?
+    fn stores(&self, g: DefId) -> bool {
+        let quiet = self.reads.get(&g) == Some(&Reads::default());
+        self.may.contains(&g) && !quiet
+    }
+
+    /// What calling `g` with arguments of shape `of` goes by of them, or making it with such captures (`made`);
+    /// `None`: it adds nothing.
+    fn given(&self, g: DefId, of: &[Vec<Arg>], made: bool) -> Option<Vec<(u32, Vec<Arg>)>> {
+        if !self.may.contains(&g) {
+            return None;
+        }
+        let all = (0u32..).zip(of.iter().cloned());
+        let Some(Reads { made: m, called }) = self.reads.get(&g) else {
+            return Some(all.collect());
+        };
+        let reads = if made { m } else { called };
+        (!reads.is_empty()).then(|| all.filter(|(q, _)| reads.contains(q)).collect())
     }
 
     /// May function `d`, whose code alone `own` has, store by key? By one step from those that may: one that
@@ -47,15 +69,12 @@ impl Storing {
     /// store.
     fn has(&self, cx: &Ctx, lits: &Literals, own: &Literals) -> bool {
         !own.store_sites.is_empty()
-            || own.calls.iter().any(|(_, g)| self.loud.contains(g))
+            || own.calls.iter().any(|(_, g)| self.stores(*g))
             || self.by_value && !own.through_values.is_empty()
             || self.from_any && !own.through_any.is_empty()
             || (own.dispatch.iter()).any(|(_, callee, recv)| {
                 let targets = targets_for(cx, lits, callee, *recv);
-                targets
-                    .into_iter()
-                    .flatten()
-                    .any(|t| self.loud.contains(&t.0))
+                targets.into_iter().flatten().any(|t| self.stores(t.0))
             })
     }
 
@@ -98,12 +117,10 @@ impl Storing {
                 site: _,
             } => hash_of(&(d, 0u8, target, key, value)),
             Ev::Call { targets, site: _ } => {
-                let mut to = targets
-                    .iter()
-                    .filter(|t| self.loud.contains(&t.0))
-                    .peekable();
-                to.peek()?;
-                hash_of(&(d, 1u8, to.map(|(g, s)| (*g, of(s))).collect::<Vec<_>>()))
+                let to: Vec<_> = (targets.iter())
+                    .filter_map(|(g, s)| Some((*g, self.given(*g, &of(s)?, false)?)))
+                    .collect();
+                (!to.is_empty()).then(|| hash_of(&(d, 1u8, to)))?
             }
             Ev::Value {
                 fns,
@@ -111,16 +128,16 @@ impl Storing {
                 site: _,
             } => {
                 let quiet = |a: &Arg| match a {
-                    Arg::Fns(gs) => !gs.iter().any(|g| self.loud.contains(g)),
+                    Arg::Fns(gs) => !gs.iter().any(|g| self.stores(*g)),
                     Arg::Param(_) | Arg::Ty(_) => false,
                     Arg::Own | Arg::New(_) | Arg::Payload(_) | Arg::Other => true,
                 };
                 (!fns.iter().all(quiet)).then(|| hash_of(&(d, 2u8, fns, of(actual))))?
             }
-            Ev::Closure { k, caps, site: _ } => self
-                .loud
-                .contains(k)
-                .then(|| hash_of(&(d, 3u8, k, of(caps))))?,
+            Ev::Closure { k, caps, site: _ } => {
+                let given = self.given(*k, &of(caps)?, true)?;
+                hash_of(&(d, 3u8, k, given))
+            }
             Ev::FromAny {
                 want,
                 values,

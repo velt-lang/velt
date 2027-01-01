@@ -51,7 +51,7 @@ struct Say<'a> {
 }
 
 impl Said {
-    pub(super) fn of(cx: &mut Ctx, lits: &Literals, keyed: &Keyed) -> Said {
+    pub(super) fn of(cx: &mut Ctx, lits: &Literals, keyed: Keyed) -> Said {
         let storing = Storing::of(cx, lits, keyed);
         let mut say = Say::new(cx, lits, &storing);
         let mut by: FxHashMap<DefId, Box<[Fact]>> = FxHashMap::default();
