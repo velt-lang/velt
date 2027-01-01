@@ -1,4 +1,4 @@
-// web (internal): `requestId()`, an identifier for each request, on the request and the response.
+// http-router (internal): `requestId()`, an identifier for each request, on the request and the response.
 
 import { uuidv4 } from "velt/random/uuid";
 import { Handler, Middleware } from "../types";
