@@ -298,7 +298,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             self.note_closure_code(def, &code, ty);
             // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
-            if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
+            // One made once is told from others by its code, as a declared function is.
+            let identity = self.cx.fn_identity() && !self.cx.is_once_made(def);
+            if identity || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
             }
             match in_frame {

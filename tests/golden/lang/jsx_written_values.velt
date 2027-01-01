@@ -1,0 +1,205 @@
+/** @jsxImportSource ./_jsx_write/out */
+// What JSX written to an output holds: values of narrowed types, parameters of function values that
+// could be the output for all their types say, objects used again, state, and tags that are values
+// chosen at run time.
+import { type Child, type Element, Out } from "./_jsx_write/core";
+import { made, view } from "./_jsx_write/out/index";
+
+class Item {
+  constructor(public name: string, public tags: string[]) {}
+}
+
+type Part = { kind: "text"; text: string } | { kind: "number"; n: number };
+type Props = {
+  el: Element;
+  els: Element[];
+  child: Child;
+  item: Item;
+  names: string[];
+  rows: string[][];
+  deep: { a: { b: string } };
+  name?: string;
+  f: (n: number) => string;
+};
+
+function Show(props: { item: Item; names: string[]; deep: { a: { b: string } } }) {
+  return (
+    <b title={props.deep.a.b}>
+      {props.item.name}
+      {props.names.length}
+    </b>
+  );
+}
+
+const Fields = made((p: Props) => (
+  <div title={p.name}>
+    {p.el}
+    {p.els}
+    {p.child}
+    {p.name}
+    {p.f(1)}
+    {p.names[0]}
+    <Show item={p.item} names={p.names} deep={p.deep} />
+    {p.item.tags.map((t) => (
+      <b>
+        {t}
+        {p.item.name}
+      </b>
+    ))}
+    {p.rows.map((r) => (
+      <li>
+        {r.map((c, i) => (
+          <i n={i}>
+            {c}
+            {r.length}
+          </i>
+        ))}
+      </li>
+    ))}
+  </div>
+));
+const Taken = made(({ el, els, item, names, deep }: Props) => (
+  <div>
+    {el}
+    {els}
+    {names.map((n) => (
+      <i>
+        {n}
+        {names.length}
+      </i>
+    ))}
+    <Show item={item} names={names} deep={deep} />
+  </div>
+));
+const Around = made((p: Props) => <Fields {...p} name="around" />);
+
+function Narrow(props: { part: Part; name?: string; any: any }) {
+  const { part, name } = props;
+  return (
+    <p title={name}>
+      {part.kind === "text" ? <b>{part.text}</b> : <i>{part.n + 1}</i>}
+      {name !== undefined && <b>{name.length}</b>}
+      {name && <i>{name}</i>}
+      {name ? <i>{name.toUpperCase()}</i> : "none"}
+      {name ?? <b>else</b>}
+      {props.any.x}
+      {props.any ? <b>any</b> : null}
+    </p>
+  );
+}
+
+function size(item: Item): number {
+  return item.tags.length;
+}
+
+function Again(props: { item: Item; items: Element[]; on: () => void }) {
+  let calls = 0;
+  const add = () => {
+    calls += 1;
+    props.on();
+  };
+  add();
+  add();
+  return (
+    <li n={calls}>
+      {size(props.item)}
+      {size(props.item)}
+      {props.items}
+      {props.items}
+    </li>
+  );
+}
+
+function Only<T, U = string>(props: { a: T }) {
+  return <b>{`${props.a}`}</b>;
+}
+
+class App {
+  title = "app";
+  rows = [1, 2];
+  draw: (out: Out) => void = () => (
+    <div title={this.title}>
+      {this.rows.map((r) => (
+        <b>
+          {r}
+          {this.title}
+        </b>
+      ))}
+    </div>
+  );
+}
+
+type Draws = (props: { rows: number[] }, out: Out) => void;
+
+const Rows = made((props: { rows: number[] }) => (
+  <ul>
+    {props.rows.map((r) => (
+      <li>{r}</li>
+    ))}
+  </ul>
+));
+const Count: Draws = (props) => <i>{props.rows.length}</i>;
+const Tree: (props: { depth: number }, out: Out) => void = (props) => (
+  <div>
+    {props.depth > 0 && <Tree depth={props.depth - 1} />}
+    {props.depth}
+  </div>
+);
+
+function Down(props: { n: number }): Element {
+  return props.n === 0 ? <b>end</b> : <Down n={props.n - 1} />;
+}
+
+function main() {
+  const p: Props = {
+    el: <b>el</b>,
+    els: [<i>1</i>, <i>2</i>],
+    child: "child",
+    item: new Item("item", ["t1", "t2"]),
+    names: ["x", "y"],
+    rows: [["a", "b"], ["c"]],
+    deep: { a: { b: "deep" } },
+    f: (n) => `f${n}`,
+  };
+  console.log(view(() => <Fields {...p} />));
+  console.log(view(() => <Taken {...p} />));
+  console.log(view(() => <Around {...p} />));
+  console.log(view(() => <Narrow part={{ kind: "text", text: "t" }} any={{ x: 1 }} />));
+  console.log(view(() => <Narrow part={{ kind: "number", n: 4 }} name="name" any={{ x: "x" }} />));
+  let n = 0;
+  console.log(
+    view(() => (
+      <Again
+        item={p.item}
+        items={p.els}
+        on={() => {
+          n += 1;
+        }}
+      />
+    )),
+    n,
+  );
+  console.log(
+    view(() => (
+      <>
+        <Only<number, boolean> a={1} />
+        <Only a="s" />
+      </>
+    )),
+    Again.length,
+    Again.name,
+  );
+  const app = new App();
+  console.log(view(app.draw), view(app.draw) === view(app.draw));
+  for (const Chosen of [Rows, Count]) {
+    console.log(view(() => <Chosen rows={[1, 2]} />));
+  }
+  console.log(
+    view(() => (
+      <>
+        <Tree depth={2} />
+        <Down n={500} />
+      </>
+    )),
+  );
+}
