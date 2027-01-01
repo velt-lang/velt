@@ -17,17 +17,6 @@ function Twice(props: { n: number }) {
   );
 }
 
-// Refused by a pass over the finished bodies.
-function Same<T>(props: { items: T[]; show: (item: T) => string }) {
-  return (
-    <p>
-      {props.items.map((item) => (
-        <b>{props.show(item)}</b>
-      ))}
-    </p>
-  );
-}
-
 function main() {
   const a = <Hand n={1} />;
   const draw: (out: Out) => void = () => (
