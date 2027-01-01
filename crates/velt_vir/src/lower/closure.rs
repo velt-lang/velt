@@ -153,7 +153,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
-        let code = cfunc(self.cx.func(Work::Fn(def, targs.clone())));
+        // By the form its type says, as where the closure is made (`closure_value`).
+        let code = match self.closure_adapter(def, ty) {
+            Some(e) => Work::Thunk(ThunkKind::Closure(e), def, targs.clone()),
+            None => Work::Fn(def, targs.clone()),
+        };
+        let code = cfunc(self.cx.func(code));
         self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {
