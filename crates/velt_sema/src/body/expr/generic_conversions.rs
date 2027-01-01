@@ -87,7 +87,6 @@ impl FnCx<'_, '_> {
         let mark = crate::body::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
-        let span = h.span;
         let v = self.forwarding(h, exp, shape, |s, arrow, exp| {
             let outer = std::mem::replace(&mut s.dyn_fn.forwarding, true);
             let c = s.generic_closure(arrow, Some(exp));
@@ -95,10 +94,6 @@ impl FnCx<'_, '_> {
             c
         });
         if !mark.own_failed(self.cx) {
-            // It may hold a function taking more parameters, as in `dynamic_as_fn`; a generic
-            // closure has no rest entry, so widening it is refused.
-            self.cx
-                .note_dynamic_fn(exp, span, crate::fn_hiding::Unwrap::No);
             return Some(v);
         }
         self.cx.diags.truncate(diags);

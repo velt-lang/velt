@@ -1,1 +1,0 @@
-any_cast_generic_widen.velt:6:47: error: a `<T>(T) => T` converts to `(f64, f64) => f64` by passing it only the first arguments, and this program makes a `<T>(T) => T` from a function taking parameters `<T>(T) => T` doesn't list
