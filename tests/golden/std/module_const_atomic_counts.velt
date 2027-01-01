@@ -22,6 +22,9 @@ const find = (n: number): string | number | null => (n === 0 ? null : n === 1 ? 
 const none = find(0);
 const number = find(1);
 const text = find(2);
+const some = (n: number): shared<Row[]> | null => (n > 0 ? shared(load(n)) : null);
+const few = some(3);
+const missing = some(0);
 let kept: string | undefined = title.toUpperCase();
 const total = shared(new Mutex({ letters: 0 }));
 
@@ -32,6 +35,9 @@ async function work(k: number): Promise<number> {
     for (const row of rows) {
       letters += row.name.length;
     }
+    letters += (few?.length ?? 100) + (missing?.length ?? 1);
+    const held = few;
+    letters += held === null ? 100 : held[round % 3].name.length;
     let s = title;
     s += k;
     mine.push(s, kept ?? "", `${none}`, `${text}`);
