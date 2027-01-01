@@ -19,6 +19,7 @@ fn write(source: &str, tsx: Tsx) -> Result<Written, Vec<String>> {
     let how = How {
         tsx,
         specifier: &|s| s.replace("./", "/assets/"),
+        small: None,
     };
     written(&parsed.module, source, &how).map_err(|ds| ds.into_iter().map(|d| d.message).collect())
 }
@@ -106,6 +107,46 @@ fn declarations_of_types_go() {
     strips(
         "export default function f(a: 1): 1;\nexport default function f(a: 2): 2;\nexport default function f(a: any) {}",
         " ;\n ;\nexport default function f(a ) {}",
+    );
+}
+
+/// The statements of a module are one function in the tree, and a declaration between two of them is none of its.
+#[test]
+fn declarations_between_statements_go() {
+    for declares in [
+        "declare const d: any;",
+        "declare let e: number, f: string;",
+        "declare var g: { x: number; y: string };",
+        "export declare const h: (x: number) => void;",
+        "declare function over(x: number): void;",
+        "declare namespace N { type Q = 1; }",
+        "declare global { var W: number; }",
+        "interface I { x: number }",
+        "type T = { y: 1 };",
+        "export type U = 1;",
+        "import type { Z } from \"./z\";",
+    ] {
+        for (before, after) in [
+            ("const a = 1;", "f(a);"),
+            ("f();", "const b = 2;"),
+            ("if (x) { f(); }", "x = 1;"),
+        ] {
+            let out = js(&format!("{before}\n{declares}\n{after}"));
+            let lines: Vec<&str> = out.lines().map(str::trim).collect();
+            assert!(
+                matches!(lines[..], [b, "" | ";", a] if b == before && a == after),
+                "{declares}\n{out}"
+            );
+        }
+    }
+    // Without a `;`, before a line that would go on with the one before, and what only looks like one.
+    strips(
+        "const a = 1\ndeclare const d: any\n[a].at(0);",
+        "const a = 1\n;\n[a].at(0);",
+    );
+    strips(
+        "f();\n// declare const c: any;\nconst s = \"declare const d: any;\";\ng();",
+        "f();\n// declare const c: any;\nconst s = \"declare const d: any;\";\ng();",
     );
 }
 
@@ -263,6 +304,7 @@ fn a_defined_name_is_its_value() {
     let how = How {
         tsx: Tsx::Calls(""),
         specifier: &|s| s.to_string(),
+        small: None,
     };
     let out = written(&module, source, &how).expect("JavaScript").text;
     let expected =

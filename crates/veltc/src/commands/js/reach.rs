@@ -145,6 +145,7 @@ impl Walk<'_> {
                 kept.borrow_mut().push(s.to_string());
                 String::new()
             },
+            small: None,
         };
         let source = self.sess.sm.get(module.file).text();
         match velt_js::written(&module.ast, source, &how) {

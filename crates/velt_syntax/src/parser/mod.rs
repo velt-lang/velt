@@ -294,6 +294,12 @@ impl<'a> Parser<'a> {
         (diags, lx.comments)
     }
 
+    /// The byte ranges of the tokens as they were read in the end, JSX as JSX.
+    pub(crate) fn token_ranges(self) -> Vec<std::ops::Range<u32>> {
+        let toks = self.lx.toks.iter().filter(|t| t.lo < t.hi);
+        toks.map(|t| t.lo..t.hi).collect()
+    }
+
     /// Token `i` (the `Eof` token past the end), lexing up to it if needed.
     #[inline]
     fn tok(&mut self, i: usize) -> Token {

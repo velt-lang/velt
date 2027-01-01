@@ -2,6 +2,8 @@
 //! TypeScript 5.9's own output of each prints, and `node/goldens.txt` names programs of
 //! tests/golden, whose `.out` files hold what `velt run` prints.
 //!
+//! Each runs twice: as written with its lines kept, and small, as it is shipped (`How::small`).
+//!
 //! Without Node 22 or newer both are skipped with a message; `VELT_TSC_ORACLE=1` (the nightly
 //! run) makes that a failure.
 
@@ -10,7 +12,7 @@ use std::process::Command;
 
 use velt_common::FileId;
 use velt_js::{written, How, Tsx};
-use velt_syntax::{parse_with, ParseOptions};
+use velt_syntax::{parse_with, token_ranges_as, ParseOptions};
 
 struct Program {
     name: String,
@@ -35,7 +37,7 @@ fn node_ready() -> bool {
     ready
 }
 
-fn js(p: &Program) -> String {
+fn js(p: &Program, small: bool) -> String {
     let options = ParseOptions {
         plain_ts: p.plain_ts,
         tsx: !p.plain_ts,
@@ -45,9 +47,11 @@ fn js(p: &Program) -> String {
     let parsed = parse_with(FileId(0), &p.source, &options);
     let errors: Vec<_> = parsed.diags.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{}: {errors:?}", p.name);
+    let tokens = token_ranges_as(&p.source, &options);
     let how = How {
         tsx: Tsx::Calls("./jsx-runtime.mjs"),
         specifier: &|s| s.to_string(),
+        small: small.then_some(&tokens),
     };
     match written(&parsed.module, &p.source, &how) {
         Ok(w) => w.text,
@@ -55,8 +59,13 @@ fn js(p: &Program) -> String {
     }
 }
 
-/// Runs every program and holds what it prints against what it should.
+/// Runs every program, in both forms, and holds what it prints against what it should.
 fn check(folder: &str, programs: &[Program]) {
+    check_form(folder, programs, false);
+    check_form(&format!("{folder}-small"), programs, true);
+}
+
+fn check_form(folder: &str, programs: &[Program], small: bool) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(folder);
     std::fs::create_dir_all(&dir).unwrap();
     let runtime = "export const jsx = (t, p, k) => JSON.stringify([typeof t == \"function\" ? t(p) : t, p, k]);\n\
@@ -65,7 +74,7 @@ fn check(folder: &str, programs: &[Program]) {
     let mut files: Vec<PathBuf> = vec![];
     for (i, p) in programs.iter().enumerate() {
         let file = dir.join(format!("p{i}.mjs"));
-        std::fs::write(&file, js(p)).unwrap();
+        std::fs::write(&file, js(p, small)).unwrap();
         files.push(file);
     }
     let run = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/node/run.mjs");

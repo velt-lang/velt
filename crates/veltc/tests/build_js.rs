@@ -528,3 +528,129 @@ fn what_is_said_of_a_program_is_refused() {
         );
     }
 }
+
+/// `--release` writes what a page ships: no comments, no white space that nothing needs, every
+/// text as it was, and it runs as the other form does.
+#[test]
+fn a_release_build_is_small_and_runs_the_same() {
+    let made = shop();
+    let dir = made.path();
+    let text = "// Shouting.
+/** `s`, louder. */
+export function shout(s: string): string {
+  const marks: string = \"!  //  !\"; /* two blanks and a comment's sign stay in the text */
+  return s.toUpperCase() + marks.replace(/  \\/\\/  /, \"\");
+}
+";
+    write(dir, "src/text.ts", text);
+    let plain = built(dir);
+    let printed_plain = printed(dir, &plain);
+    let size = |dir: &Path| -> u64 {
+        let files = names(dir).into_iter().filter(|n| n.ends_with(".js"));
+        files
+            .map(|n| std::fs::metadata(dir.join("dist").join(n)).unwrap().len())
+            .sum()
+    };
+    let plain_size = size(dir);
+    std::fs::remove_dir_all(dir.join("dist")).unwrap();
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "--js", "--release", "src/page.tsx", "-o", "dist"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let list = std::fs::read_to_string(dir.join("dist/js.json")).unwrap();
+    let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+    assert!(
+        size(dir) * 10 < plain_size * 8,
+        "{} of {plain_size}",
+        size(dir)
+    );
+    let file = list["files"]["src/text.ts"].as_str().unwrap();
+    let written = std::fs::read_to_string(dir.join("dist").join(file)).unwrap();
+    let (code, map) = written
+        .split_once("\n//# sourceMappingURL=")
+        .expect("a map");
+    assert_eq!(
+        code,
+        "export function shout(s){const marks=\"!  //  !\";return s.toUpperCase()+marks.replace(/  \\/\\/  /,\"\");}"
+    );
+    let map = std::fs::read_to_string(dir.join("dist").join(map.trim())).unwrap();
+    let map: serde_json::Value = serde_json::from_str(&map).unwrap();
+    assert_eq!(map["sourcesContent"][0].as_str(), Some(text));
+    if let Some(out) = printed(dir, &list) {
+        assert_eq!(Some(&out), printed_plain.as_ref());
+        assert_eq!(
+            out,
+            "<main><ul><li>A!!</li><li>B!!</li></ul>page time</main> undefined page\n"
+        );
+    }
+}
+
+/// A runtime with some of what shapes need and not all got `jsx` calls and no word; it is told
+/// which are missing.
+#[test]
+fn a_runtime_with_half_of_the_shapes_is_told_what_it_lacks() {
+    let made = shop();
+    let dir = made.path();
+    write(
+        dir,
+        "ui/src/rt.browser.ts",
+        "export const template = (spec: any, kinds: any) => ({ spec, kinds });
+export const block = (t: any, values: any[]) => ({ text: \"\" });
+export const child = (c: any, props: any) => c(props);
+export const spread = (v: any) => v;
+export const jsx = (t: any, p: any) => ({ text: \"\" }), jsxs = jsx, Fragment = \"\";
+",
+    );
+    write(dir, "ui/src/jsx-runtime.velt", "export * from \"#rt\";\n");
+    let said = refused(dir);
+    assert!(
+        said.contains(
+            "error: this runtime gives a page `template`, `block`, `child`, `spread` but not \
+             `model`, `style`, `attributes`"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("ui/src/jsx-runtime.velt:1:1"), "{said}");
+    // One that has a `style` or a `child` of its own and nothing else of them is no such runtime.
+    let own = format!(
+        "{RUNTIME}function make(tag: any, props: any): Node {{ return {{ text: \"page\" }}; }}\n"
+    );
+    write(dir, "ui/src/rt.browser.ts", &own);
+    write(
+        dir,
+        "ui/src/jsx-runtime.velt",
+        "export { jsx, jsxs, Fragment } from \"#rt\";\nexport type { Node, JSX } from \"#rt\";\n\
+         export const style: number = 1, child: number = 2;\n",
+    );
+    built(dir);
+}
+
+/// What only JavaScript has is read in a page's own file: a class as a value, also one returned,
+/// and `new` of an expression.
+#[test]
+fn a_page_s_own_file_may_have_classes_as_values() {
+    let made = shop();
+    let dir = made.path();
+    let page = format!(
+        "{PAGE}class Props {{ a = 1; }}
+function part(v: any, at: number): any {{
+  return new (v.c as any).part(v, at);
+}}
+function props() {{
+  return class extends Props {{
+    b = 2;
+  }};
+}}
+const K = props();
+const made = part({{ c: {{ part: class {{ constructor(public v: any, public at: number) {{}} }} }} }}, 3);
+console.log(new K().a, new K().b, made.at);
+"
+    );
+    write(dir, "src/page.tsx", &page);
+    let list = built(dir);
+    if let Some(out) = printed(dir, &list) {
+        assert!(out.ends_with("undefined page\n1 2 3\n"), "{out}");
+    }
+}

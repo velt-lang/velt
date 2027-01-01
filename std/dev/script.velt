@@ -44,7 +44,10 @@ const SEEN = new Atomic<u64>(0);
  * `address` begins with `/`: `script("/src/page.tsx")` is the page's first file, always the newest;
  * `/@/tiny/list` is module `tiny/list` of a package. A
  * module names what it imports by address too, so a server that answers each request for one with
- * `text` (as `text/javascript`, not to be cached) sends the whole page.
+ * `text` (as `text/javascript`, not to be cached) sends the whole page. The address is what the browser asks
+ * for, as it asks for it: percent-encoded (`/src/my%20list.tsx`), and with what follows its `?`.
+ *
+ * An address that can only be a module's and that none has is said in the terminal.
  */
 export function script(address: string): ScriptModule | null {
   const dir = folder();
@@ -54,6 +57,9 @@ export function script(address: string): ScriptModule | null {
   for (let left = TRIES; left > 0; left--) {
     const name = read(dir)?.files[address];
     if (name == undefined) {
+      if (isModules(address)) {
+        console.error(`velt dev: page: no module is at ${JSON.stringify(address)}`);
+      }
       return null;
     }
     const text = textOf(`${dir}/${name}`);
@@ -156,6 +162,13 @@ function follow(arg: Ptr<void> | null): Ptr<void> | null {
     }
     number = 0;
   }
+}
+
+/** Is `address` one that only a module of a page can have? A server asks for others too: its own files. */
+function isModules(address: string): boolean {
+  const path = address.split("?")[0];
+  return path.startsWith("/@/") ||
+    [".ts", ".tsx", ".mts", ".jsx", ".velt"].some((end) => path.endsWith(end));
 }
 
 /** The script's folder; null without `velt dev --js`. */

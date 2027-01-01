@@ -5,7 +5,7 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build --js <file> [-o <dir>] [--locked] [--json]
+velt build --js <file> [-o <dir>] [--release] [--locked] [--json]
 velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--threads] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [--json] [-v] [--timings]
 velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--threads] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [--no-generators] [-v]
@@ -277,7 +277,7 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"; `velt run` names
   `velt build --static --target …`), a target that isn't
   Linux, with `--host`. `velt dev` doesn't take it.
-- **`--js`** (`velt build --js <file> [-o <dir>]`): the file, a page's first, and what it imports,
+- **`--js`** (`velt build --js <file> [-o <dir>] [--release]`): the file, a page's first, and what it imports,
   written as JavaScript modules (`velt_js`; `commands::js`) into `<dir>`, else
   `target/velt/js/<stem>`: `<stem>-<hash>.js` with `.js.map` for each, where the hash covers the
   module and all it reaches, and `js.json`: `entry`, `files` (source, from the package's root, or
@@ -295,7 +295,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   it. The TSX runtime (`jsx.importSource`)
   needs a form for a page; one that exports `template`, `block`, `child`, `spread`, `model`, `style` and
   `attributes` gets shapes (`velt_js::Tsx`), any other
-  calls. Refused with it: `--target`, `--host`, `--static`, `--cpu`, `--threads`, `--backend`,
+  calls; one that gives `template` or `block` and not all seven is an error that names the ones it lacks.
+  With `--release` the modules are written as a page ships them (`velt_js::How::small`): without comments,
+  and with white space only between two tokens that need it and where the end of a line may end a
+  statement; a text, a template's text, a regular expression and JSX text keep every character, and
+  the maps lead from each token to its place. Without it what stays keeps its line and column. Refused with it: `--target`, `--host`, `--static`, `--cpu`, `--threads`, `--backend`,
   `--emit`, `-g` and `--report`; and no file.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →

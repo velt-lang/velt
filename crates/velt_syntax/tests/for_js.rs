@@ -110,3 +110,37 @@ fn a_class_expression_is_a_class_in_a_block_of_its_own() {
         assert!(matches!(&item.kind, ItemKind::Class(c) if c.name.name == name));
     }
 }
+
+/// The tokens as the parser read them: a text, a regular expression and a run of JSX text are one
+/// each, and only white space and comments lie between two.
+#[test]
+fn the_tokens_of_a_module_are_as_its_parser_read_them() {
+    let src = "const a = <p t=\"x  y\">it's  // text</p>; // note\nconst r = /a  \\/\\/ b/g, s = 'c  /* d */';\n";
+    let options = ParseOptions {
+        tsx: true,
+        for_js: true,
+        ..Default::default()
+    };
+    let tokens = velt_syntax::token_ranges_as(src, &options);
+    let texts: Vec<&str> = tokens
+        .iter()
+        .map(|t| &src[t.start as usize..t.end as usize])
+        .collect();
+    for whole in [
+        "\"x  y\"",
+        "it's  // text",
+        "/a  \\/\\/ b/g",
+        "'c  /* d */'",
+    ] {
+        assert!(texts.contains(&whole), "{whole}: {texts:?}");
+    }
+    let mut at = 0;
+    for t in &tokens {
+        let between = &src[at..t.start as usize];
+        assert!(
+            between.trim().is_empty() || between.trim() == "// note",
+            "{between:?}"
+        );
+        at = t.end as usize;
+    }
+}
