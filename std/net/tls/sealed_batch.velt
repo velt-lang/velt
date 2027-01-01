@@ -2,7 +2,7 @@
 // they are sealed in, which the thread lends (lent_buffer.velt).
 
 import { CryptoError } from "velt/crypto/errors";
-import { inline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 import { arrayMove } from "velt/lang/intrinsics/array";
 import { TlsFailure } from "velt/net/tls/alert";
 import { giveBack, inSpare, lend, SEALING } from "velt/net/tls/lent_buffer";
@@ -49,12 +49,18 @@ export function sealingBuffer(): u8[] {
 }
 
 /**
- * A buffer to keep for a connection that is to seal the bytes at `p`, where they are the records another
- * one of this thread just sealed (it carries that one): they are in the thread's. Else none.
+ * Whether the bytes at `p` are the records another connection of this thread just sealed: they are in
+ * the thread's buffer, so the connection that carries that one seals them in its own (`ownBuffer`).
  */
-export function bufferApart(p: usize): u8[] {
-  const size = BATCH * RECORD;
-  return inSpare(SEALING, size, p) ? Buffer.allocUnsafe(size) : [];
+@inline("always")
+export function inBatch(p: usize): bool {
+  return inSpare(SEALING, BATCH * RECORD, p);
+}
+
+/** A buffer for a batch that the connection keeps. */
+@noInline
+export function ownBuffer(): u8[] {
+  return Buffer.allocUnsafe(BATCH * RECORD);
 }
 
 /** Gives `buf` back. Sealed records hold nothing to clear; of a connection that `failed` one may. */

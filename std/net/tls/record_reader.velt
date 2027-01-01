@@ -42,7 +42,9 @@ export class RecordReader {
    * The lent buffer, or while the connection rests what it has of a record, at most `SMALL` bytes (often
    * none). The last record's content is `buf[cstart..cend]`.
    */
-  buf: u8[] = [];
+  buf: u8[];
+  /** What `buf` is while there is nothing: one array, as even an empty one is a block. */
+  private none: u8[] = [];
   // The end of what was read into the lent buffer: up to here it may hold plaintext.
   private used: usize = 0;
   // Whether `buf` is the thread's stage.
@@ -67,6 +69,7 @@ export class RecordReader {
 
   constructor(t: ByteStream | null) {
     this.t = t;
+    this.buf = this.none;
   }
 
   /**
@@ -100,9 +103,8 @@ export class RecordReader {
     const from = this.pstart;
     const unread = this.rend - this.rstart;
     const data: usize = keep ? this.pend - from : 0;
-    this.buf = [];
     if (data == 0 && unread <= SMALL) {
-      this.buf = unread == 0 ? [] : stage.slice(this.rstart as i64, this.rend as i64);
+      this.buf = unread == 0 ? this.none : stage.slice(this.rstart as i64, this.rend as i64);
     } else {
       this.buf = lend(READING, BUFFER);
       arrayMove(this.buf, 0, stage, from, data);
@@ -153,7 +155,7 @@ export class RecordReader {
       this.rest();
     } else if (this.buf.length != 0) {
       this.wipeSmall();
-      this.buf = [];
+      this.buf = this.none;
     }
     return false;
   }
@@ -350,7 +352,7 @@ export class RecordReader {
       return;
     }
     const lent = this.buf;
-    this.buf = n == 0 ? [] : lent.slice(this.rstart as i64, this.rend as i64);
+    this.buf = n == 0 ? this.none : lent.slice(this.rstart as i64, this.rend as i64);
     this.rstart = 0;
     this.rend = n;
     this.cstart = 0;
@@ -373,8 +375,7 @@ export class RecordReader {
 
   // Handles the alert just read: true for close_notify (the end of the stream).
   private alert(): bool {
-    this.ended = isCloseNotify(this.buf, this.cstart, this.cend, this.peer);
-    return this.ended;
+    return (this.ended = isCloseNotify(this.buf, this.cstart, this.cend, this.peer));
   }
 
   /** Reads more of the transport behind the unread records: false at its end. */

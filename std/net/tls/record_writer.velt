@@ -6,8 +6,7 @@
 // KeyUpdate and close_notify wait their turn the same way. `writeLater` and `tryWrite` don't wait,
 // so they refuse to run during a turn.
 //
-// The buffer the records are sealed in is lent (lent_buffer.velt) from the first of them until the
-// transport has them (`rest`).
+// The thread lends the buffer records are sealed in until the transport has them (sealed_batch.velt).
 //
 // The functions here and in record_reader.velt say what they throw. A transport can be a
 // `TlsStream` itself, so they are recursive, and what a recursive function throws is known only
@@ -28,7 +27,7 @@ import { ALERT, HANDSHAKE } from "velt/net/tls/record_reader";
 import { transportError } from "velt/net/tls/transport_error";
 import { Turns } from "velt/net/tls/turns";
 import { bytesAt } from "velt/net/tls/bytes_at";
-import { bufferApart, doneSealing, sealBatch, sealingBuffer } from "velt/net/tls/sealed_batch";
+import * as batch from "velt/net/tls/sealed_batch";
 import { keyUsedUp, noHandshake, onlyWaits } from "velt/net/tls/writer_errors";
 
 // Records one write key seals before a KeyUpdate: AES-GCM is good for about 2^24.5 full-size
@@ -52,7 +51,9 @@ export class RecordWriter {
   /** TLS 1.2 was negotiated: no KeyUpdate. */
   tls12: bool = false;
   /** The lent buffer, or empty. */
-  private buf: u8[] = [];
+  private buf: u8[];
+  /** What `buf` is then: one array, as even an empty one is a block. */
+  private none: u8[] = [];
   /** How much of its input the last `seal` took. */
   private sealedPlain: usize = 0;
   /** The size of the records `sealNext` sealed (at `sealedAt()`). */
@@ -72,6 +73,7 @@ export class RecordWriter {
   /** The writing half of a connection over `t`, or `direct` where it writes without waiting. */
   constructor(t: ByteStream | null, direct: DirectStream | null) {
     this.t = t;
+    this.buf = this.none;
     this.direct = direct;
     this.writeLimit = KEY_RECORDS;
     this.turns = new Turns();
@@ -86,9 +88,8 @@ export class RecordWriter {
 
   private letGo() {
     if (this.buf.length != 0) {
-      const lent = this.buf;
-      this.buf = [];
-      doneSealing(lent, this.failure != null);
+      batch.doneSealing(this.buf, this.failure != null);
+      this.buf = this.none;
     }
   }
 
@@ -138,9 +139,9 @@ export class RecordWriter {
     to: usize,
   ): usize throws CryptoError | TlsFailure {
     if (this.buf.length == 0) {
-      this.buf = sealingBuffer();
+      this.buf = batch.sealingBuffer();
     }
-    const n = sealBatch(writer, this.writeLimit, this.buf, bytes, from, to);
+    const n = batch.sealBatch(writer, this.writeLimit, this.buf, bytes, from, to);
     this.sealedPlain = n.plain;
     return n.sealed;
   }
@@ -190,8 +191,8 @@ export class RecordWriter {
         this.nextWriter();
         return 0;
       }
-      if (this.buf.length == 0) {
-        this.buf = bufferApart(bytesAt(bytes, 0));
+      if (this.buf.length == 0 && batch.inBatch(bytesAt(bytes, 0))) {
+        this.buf = batch.ownBuffer();
       }
       const kept = this.buf.length > 0;
       this.sealed = this.seal(writer, bytes, 0, bytes.length);
@@ -331,10 +332,8 @@ export class RecordWriter {
       throw keyUsedUp();
     }
     this.secret = nextSecret(this.secret!);
-    const next = new RecordCipher(this.suite, this.secret!);
-    this.cipher = next;
     this.updateOwed = false;
-    return next;
+    return (this.cipher = new RecordCipher(this.suite, this.secret!));
   }
 
   /** Throws the connection's failure, or EPIPE after `shutdown` or `close`. */
