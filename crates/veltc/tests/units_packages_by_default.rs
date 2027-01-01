@@ -497,11 +497,14 @@ fn a_check_by_the_unit_compares_a_package_s_c_function_with_its_header() {
         eprintln!("skipped: set VELT_ZIG to a zig 0.17.1 to check C declarations");
         return;
     }
-    let native = ", native: { c: { c: { headers: [\"<string.h>\"] } } }";
-    let wrong = "import { CString } from \"velt/ffi\";\n\ndeclare c(\"c\") function strlen(s: CString): u32;\n\nexport function len(s: string): u32 {\n  // SAFETY: a CString is NUL-terminated.\n  return unsafe { strlen(new CString(s)) };\n}\n";
+    let native = ", native: { c: { c: { headers: [\"<string.h>\", \"<stdlib.h>\"] } } }";
+    // A C struct of another module, which a function returns by value: the unit leaves its definition to the program.
+    let c = "export declare c struct div_t {\n  quot: i32;\n  rem: i32;\n}\n\nexport declare c(\"c\") function div(a: i32, b: i32): div_t;\n";
+    let wrong = "import { CString } from \"velt/ffi\";\nimport * as c from \"./c\";\n\ndeclare c(\"c\") function strlen(s: CString): u32;\n\nexport function len(s: string): u32 {\n  // SAFETY: a CString is NUL-terminated.\n  return unsafe { strlen(new CString(s)) };\n}\n\nfunction quot(d: c.div_t): i32 {\n  return d.quot;\n}\n\nexport function half(n: i32): i32 {\n  // SAFETY: 2 is not 0.\n  return quot(unsafe { c.div(n, 2) });\n}\n";
     // Not one that a second check goes through whole: that one reads every definition.
     let main = "import { len } from \"lib\";\nimport { twice } from \"other\";\n\nfunction main() {\n  console.log(len(\"abc\"), twice(2), JSON.stringify([1]), typeof fetch);\n}\n";
     let (app, home, units) = by_path(&dir.join("c"), native, wrong, main);
+    put(&dir.join("c/lib/src/c.velt"), c);
     let check = ["check", "src/main.velt"];
     let told = "error: C function `strlen` returns `__size_t` in string.h";
     for (lib, ends_well, says) in [

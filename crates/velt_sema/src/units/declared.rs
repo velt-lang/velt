@@ -1,9 +1,9 @@
 //! What the packages of a unit declare without code: functions, variables and constants of C, functions of the host.
 //!
 //! The compiler compares those of C with their headers, and reads the constants' values there, once the program is
-//! checked (veltc `native`), by the program's definitions. A check that nothing lowers leaves out of these what it
-//! never read of its unit, so it reads these first ([`read`]): else a wrong declaration of a package would be an error
-//! only as long as the package is in no unit. std's own aren't compared there.
+//! checked (veltc `native`), by the program's definitions. Those of a package in the unit are built there, so nothing
+//! else tells a check that its program is asked for: the list does (`program::asks_nothing`). std's own aren't
+//! compared there.
 
 use std::collections::BTreeSet;
 
@@ -52,11 +52,4 @@ pub(super) fn of_unit(cx: &Ctx) -> Vec<DefId> {
         }
     }
     out.into_iter().collect()
-}
-
-/// Reads them, before the definitions nobody read are left out of the program (`DefTable::absent_unread`).
-pub(crate) fn read(cx: &Ctx) {
-    for d in &cx.unit_sums.declared {
-        let _ = &cx.defs[d.0 as usize];
-    }
 }

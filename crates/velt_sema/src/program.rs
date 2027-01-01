@@ -306,7 +306,6 @@ fn build(
     layout_merge::merge(&mut cx);
     // Nothing lowers a check's program: the std definitions it never read stay unread.
     if cx.lazy.check_only && cx.units_stage == crate::units::Stage::App {
-        crate::units::declared::read(&cx);
         cx.defs.absent_unread();
     }
     // Nor does anything read its functions' code from here on: what a check asks of the program
