@@ -12,7 +12,7 @@ export const pkg: Package = {
         platforms: {
           ios: {
             sources: ["native/window.m"],
-            links: ["framework:UIKit", "framework:CoreFoundation"],
+            links: ["framework:UIKit", "framework:Foundation", "framework:CoreFoundation"],
           },
         },
       },

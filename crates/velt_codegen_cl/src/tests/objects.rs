@@ -169,7 +169,7 @@ fn host_object() {
 fn macho_build_version() {
     use object::macho::MachHeader64;
     use object::macho::{
-        BuildVersionCommand, LC_BUILD_VERSION, PLATFORM_IOSSIMULATOR, PLATFORM_MACOS,
+        BuildVersionCommand, LC_BUILD_VERSION, PLATFORM_IOS, PLATFORM_IOSSIMULATOR, PLATFORM_MACOS,
     };
     use object::read::macho::MachHeader;
     use object::LittleEndian;
@@ -180,6 +180,7 @@ fn macho_build_version() {
             PLATFORM_MACOS,
             (10 << 16) | (12 << 8),
         ),
+        ("aarch64-apple-ios", PLATFORM_IOS, (17 << 16) | (4 << 8)),
         (
             "aarch64-apple-ios-sim",
             PLATFORM_IOSSIMULATOR,

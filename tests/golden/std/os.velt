@@ -2,7 +2,7 @@ import { platform, arch, availableParallelism, tmpdir, hostname, eol } from "vel
 
 function main() {
   const p = platform();
-  console.log(p == "darwin" || p == "linux" || p == "win32");
+  console.log(["darwin", "ios", "linux", "win32"].includes(p));
   console.log(arch() == "arm64" || arch() == "x64");
   console.log(availableParallelism() >= 1);
   const t = tmpdir();

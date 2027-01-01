@@ -102,7 +102,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
     match os {
         Some(os) if arch_ok && msvc_ok && !rest.is_empty() => Ok(Target {
             cpu_features: velt_codegen_cl::required_features(&triple, None)?,
-            half_ops: default_half_ops(os, arch),
+            half_ops: default_half_ops(&triple, arch),
             lanes: true,
             parts: false,
             data_sections: false,
@@ -127,13 +127,23 @@ pub(crate) fn clang_triple(triple: &str) -> String {
 
 /// The half-precision instructions of every CPU of a target with no `--cpu`: Apple arm64's have
 /// `fmlal` (FEAT_FHM, M1 and later) and lane arithmetic (FEAT_FP16), and not all have `bfdot`
-/// (FEAT_BF16, M2 and later).
-fn default_half_ops(os: Os, arch: &str) -> crate::clang::HalfOps {
+/// (FEAT_BF16, M2 and later). iOS runs on older processors, which lack them all ([`on_a_mac`]).
+fn default_half_ops(triple: &str, arch: &str) -> crate::clang::HalfOps {
+    let mac = on_a_mac(triple) && arch != "x86_64";
     crate::clang::HalfOps {
-        fhm: os == Os::Darwin && arch != "x86_64",
+        fhm: mac,
         bf16: false,
-        fp16: os == Os::Darwin && arch != "x86_64",
+        fp16: mac,
     }
+}
+
+/// Whether a program for `triple` runs on a Mac's processor: one for macOS, or for the iOS
+/// simulator. An iPad with iOS 17 may have an A10, which is ARMv8.1.
+fn on_a_mac(triple: &str) -> bool {
+    matches!(
+        System::of(triple),
+        Some(System::MacOs | System::Ios { simulator: true })
+    )
 }
 
 /// The WebAssembly targets: `wasm32-wasip1` (`wasm32-wasi` is its older name) and
@@ -234,7 +244,7 @@ impl Target {
         self.half_ops = match cpu {
             None | Some("baseline") => {
                 let arch = self.triple.split('-').next().unwrap_or_default();
-                default_half_ops(self.os, arch)
+                default_half_ops(&self.triple, arch)
             }
             // An x86 level names no CPU with these, so there is no need to ask clang.
             Some(c) if c.starts_with("x86-64") => crate::clang::HalfOps::default(),
@@ -298,8 +308,8 @@ impl Target {
     }
 
     /// Whether every CPU code for this target runs on has Arm's dot-product instructions
-    /// (`sdot`/`udot`, FEAT_DotProd): Apple arm64 (macOS), whose every CPU, M1 and later, has
-    /// them. Other arm64 CPUs may lack them (ARMv8.2 made them optional).
+    /// (`sdot`/`udot`, FEAT_DotProd): Apple arm64 Macs (macOS and the iOS simulator), whose every
+    /// CPU, M1 and later, has them. Other arm64 CPUs may lack them (ARMv8.2 made them optional).
     /// That holds for Apple arm64 with no `--cpu` (or `baseline`, clang's default there, Apple
     /// M1); a `--cpu` names the CPU instead, which has them or not as clang says
     /// (`required_features`): `native` on one or a CPU name with them gives them on any arm64
@@ -307,7 +317,7 @@ impl Target {
     pub fn has_dotprod(&self) -> bool {
         const DOTPROD: u32 = 1;
         let apple_default =
-            self.os == Os::Darwin && matches!(self.cpu.as_deref(), None | Some("baseline"));
+            on_a_mac(&self.triple) && matches!(self.cpu.as_deref(), None | Some("baseline"));
         self.has_neon() && (apple_default || self.cpu_features & DOTPROD != 0)
     }
 
@@ -384,6 +394,9 @@ impl Target {
             Some(" \"target-cpu\"=\"x86-64\" \"target-features\"=\"+cx8,+fxsr,+mmx,+sse,+sse2,+x87\"")
         } else if named.is_none() {
             None
+        } else if self.is_ios() && !on_a_mac(&self.triple) {
+            // What clang compiles for where nothing names a processor.
+            Some(" \"target-cpu\"=\"apple-a7\" \"target-features\"=\"+neon\"")
         } else if self.os == Os::Darwin {
             Some(" \"target-cpu\"=\"apple-m1\" \"target-features\"=\"+neon\"")
         } else {
@@ -422,6 +435,7 @@ mod tests {
             "aarch64-pc-windows-msvc",
             "x86_64-apple-darwin",
             "aarch64-apple-darwin",
+            "aarch64-apple-ios",
             "aarch64-apple-ios-sim",
             "x86_64-unknown-linux-gnu",
             "aarch64-unknown-linux-gnu",
@@ -479,6 +493,12 @@ mod tests {
         assert_eq!(simulator.deployment_target_arg(), None);
         assert_eq!(simulator.clang_triple(), "arm64-apple-ios17.4-simulator");
         assert!(simulator.os == Os::Darwin && simulator.has_dotprod());
+        // A phone's processor is not a Mac's: what the oldest of them lacks is not used.
+        let phone = normalize("aarch64-apple-ios").unwrap();
+        assert_eq!(phone.clang_triple(), "arm64-apple-ios17.4");
+        assert!(phone.os == Os::Darwin && !phone.has_dotprod());
+        assert!(!phone.half_ops.fhm && !phone.half_ops.fp16);
+        assert!(simulator.half_ops.fhm && simulator.half_ops.fp16);
         assert_eq!(arg("aarch64-unknown-linux-gnu"), None);
     }
 
@@ -490,7 +510,6 @@ mod tests {
             "wasm32",
             "wasm64-unknown-unknown",
             "x86_64-unknown-freebsd",
-            "aarch64-apple-ios",
             "x86_64-apple-ios",
             "aarch64-apple-tvos",
             "x86_64-unknown-linux-ohos",
