@@ -25,15 +25,19 @@ const MAX_CLONE_COST: u64 = 6_000;
 const MAX_CLONES: usize = 64;
 /// What the copies made for an environment's functions ([`Specializations::clone_env`]) may add
 /// to a program in all, by [`cost`]: this share (one in so many) of the code that is not std's,
-/// and no less than [`ENV_CLONES_FLOOR`]. Not of the whole program: std's part of a release build
+/// beyond the first [`ENV_CLONES_FIRST`]. Not of the whole program: std's part of a release build
 /// comes from the build cache, so what a copy costs to build is measured against the rest. A
 /// small wrapper has a copy for each of several functions it is made with, a large one for few:
 /// 40 copies of a wrapper of 190 made a small program 12 % larger and 20 % slower to build, for
 /// nothing, as such a wrapper's time is its own work and not its two calls; and 60 copies of a
 /// small one, each inlined where it is called, gave the backend a fifth more to do.
 const ENV_CLONES_SHARE: u64 = 50;
-/// ...and in a small program this much.
-const ENV_CLONES_FLOOR: u64 = 200;
+/// ...but the first so many copies of a program are made whatever they add, each of a function at
+/// most [`ENV_CLONE_COST`] big: a wrapper with some work of its own is larger than a small
+/// program's share, and its copy is what lets the captured setup's result be followed. The number
+/// is what keeps a whole release build of 500 small made constants within 3 %.
+const ENV_CLONES_FIRST: usize = 16;
+const ENV_CLONE_COST: u64 = 400;
 /// How std's functions' names begin (velt_vir `mangle`: the module path `std/…`), and glue's.
 const STD: &str = "_V3std";
 const GLUE: &str = "_G";
@@ -53,6 +57,8 @@ pub(crate) struct Specializations {
     /// What the copies made for environments cost so far, and may cost in all.
     env_cost: u64,
     env_room: u64,
+    /// How many copies were made for environments.
+    env_count: usize,
     /// The copies made for environments since [`Self::take_direct`], each with the functions its
     /// calls through the environment became calls of.
     direct: Vec<(FuncId, Vec<FuncId>)>,
@@ -74,7 +80,7 @@ impl Specializations {
         }
         let own = |f: &&Function| !f.symbol.starts_with(STD) && !f.symbol.starts_with(GLUE);
         let size: u64 = program.funcs.iter().filter(own).map(cost).sum();
-        self.env_room = (size / ENV_CLONES_SHARE).max(ENV_CLONES_FLOOR);
+        self.env_room = size / ENV_CLONES_SHARE;
     }
 
     /// The function to call instead of `func` with an environment (its first argument) that holds
@@ -97,7 +103,8 @@ impl Specializations {
         }
         let original = original.whole();
         let size = cost(&original);
-        if self.env_cost + size > self.env_room {
+        let first = self.env_count < ENV_CLONES_FIRST && size <= ENV_CLONE_COST;
+        if !first && self.env_cost + size > self.env_room {
             return None;
         }
         let pointers = env_pointers(&original, known, ro)?;
@@ -114,7 +121,9 @@ impl Specializations {
         program.funcs.push(body);
         self.made.push((func, 0, known.clone(), clone));
         self.count += 1;
-        self.env_cost += size;
+        // The first ones are outside the share.
+        self.env_cost += if first { 0 } else { size };
+        self.env_count += 1;
         self.direct.push((clone, known.codes()));
         Some(clone)
     }

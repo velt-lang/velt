@@ -107,6 +107,9 @@ pub(super) fn run(
     changed
 }
 
+/// The calls of slots' functions in a function: the block, and the slot.
+type Calls = Vec<(usize, u32)>;
+
 /// [`run`] with what the slots hold.
 fn change(
     program: &mut Program,
@@ -115,7 +118,10 @@ fn change(
     away: &mut Away,
     (slots, made): (&Slots, &FxHashMap<u32, Made>),
 ) -> bool {
-    let mut changed = false;
+    // The functions that read known slots, each with its calls of their functions.
+    let mut readers: Vec<(usize, Reads, Calls)> = vec![];
+    // Per slot called so: whether a loop calls it, and from how many places.
+    let mut wanted: FxHashMap<u32, (bool, u32)> = FxHashMap::default();
     for fi in 0..program.funcs.len() {
         let func = &program.funcs[fi];
         if func.symbol.starts_with(STATE_FUNCTIONS) || !func.has_body() {
@@ -128,22 +134,58 @@ fn change(
         let Some(reads) = Reads::of(&whole, slots, made) else {
             continue;
         };
+        let calls = reads.calls(program, &whole, (slots, made));
+        if !calls.is_empty() {
+            let loops = crate::inline::loop_blocks(&whole);
+            for (bi, slot) in &calls {
+                let entry = wanted.entry(*slot).or_default();
+                entry.0 |= loops[*bi];
+                entry.1 += 1;
+            }
+        }
+        readers.push((fi, reads, calls));
+    }
+    // The copies, for the slots called from a loop first, then from the most places, then as the
+    // constants stand in the source: which ones the budget reaches is no chance.
+    let mut order: Vec<(u32, (bool, u32))> = wanted.into_iter().collect();
+    order.sort_by_key(|(slot, (in_loop, places))| (!*in_loop, std::cmp::Reverse(*places), *slot));
+    let mut target: FxHashMap<u32, FuncId> = FxHashMap::default();
+    for (slot, _) in order {
+        let m = &made[&slot];
+        let to = match &m.env {
+            Some(known) => specs.clone_env(program, m.code, known, ro),
+            // Nothing is called through an environment it doesn't have.
+            None => Some(m.code),
+        };
+        if let Some(to) = to {
+            target.insert(slot, to);
+        }
+    }
+    let mut changed = false;
+    for (fi, reads, calls) in readers {
         // One that was put away is taken out for the changes, and put away again.
-        let was_away = match whole {
+        let was_away = match program.funcs[fi].whole() {
             Cow::Owned(whole) => {
                 program.funcs[fi] = whole;
                 true
             }
             Cow::Borrowed(_) => false,
         };
-        let mut did = reads.rewrite(&mut program.funcs[fi], slots, made);
-        did |= reads.redirect(program, fi, specs, ro, (slots, made));
+        let func = &mut program.funcs[fi];
+        changed |= reads.rewrite(func, slots, made);
+        for (bi, slot) in calls {
+            let Some(to) = target.get(&slot) else {
+                continue;
+            };
+            if let Terminator::Call { callee, .. } = &mut func.blocks[bi].term {
+                changed |= *callee != Callee::Func(*to);
+                *callee = Callee::Func(*to);
+            }
+        }
         if was_away {
             away.put(program, FuncId(fi as u32));
         }
-        changed |= did;
     }
-    away.finish(program);
     changed
 }
 
@@ -222,17 +264,14 @@ impl Reads {
         changed
     }
 
-    /// The calls of a known slot's function with that slot's environment go to the copy of the
-    /// function made for what the environment holds.
-    fn redirect(
+    /// The calls of a known slot's function with that slot's environment, which may go to the copy
+    /// of the function made for what the environment holds: the block, and the slot.
+    fn calls(
         &self,
-        program: &mut Program,
-        fi: usize,
-        specs: &mut Specializations,
-        ro: &ReadOnly,
+        program: &Program,
+        func: &Function,
         (slots, made): (&Slots, &FxHashMap<u32, Made>),
-    ) -> bool {
-        let func = &program.funcs[fi];
+    ) -> Vec<(usize, u32)> {
         // The locals that are a known slot's environment, and those that are a function, each by its
         // one definition.
         let usage = Usage::of(func);
@@ -293,20 +332,6 @@ impl Reads {
                 calls.push((bi, slot));
             }
         }
-        let mut changed = false;
-        for (bi, slot) in calls {
-            let m = &made[&slot];
-            let clone = match &m.env {
-                Some(known) => specs.clone_env(program, m.code, known, ro),
-                // Nothing is called through an environment it doesn't have.
-                None => Some(m.code),
-            };
-            let Some(clone) = clone else { continue };
-            if let Terminator::Call { callee, .. } = &mut program.funcs[fi].blocks[bi].term {
-                changed |= *callee != Callee::Func(clone);
-                *callee = Callee::Func(clone);
-            }
-        }
-        changed
+        calls
     }
 }
