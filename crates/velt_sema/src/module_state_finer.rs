@@ -26,6 +26,10 @@ pub(super) struct Finer {
 pub(super) fn facts(cx: &mut Ctx) -> (FxHashMap<DefId, Facts>, SeenAs) {
     // An edit anywhere may change what the program makes, not only one below a lock.
     cx.rules.forget_locks();
+    // A type that can't be for some type argument (`keyof I` where a program has `void` for `I`) says so
+    // where it is written out. One only written out here is none of the program's: a method nobody calls
+    // with that.
+    let told = cx.diags.len();
     let made = crate::ownership::made_with(cx);
     let weak = weak_entries(cx);
     let captures = captures(cx, &made);
@@ -36,6 +40,7 @@ pub(super) fn facts(cx: &mut Ctx) -> (FxHashMap<DefId, Facts>, SeenAs) {
     let finer = Finer { made, held, im };
     let scanned = facts::scan_of(cx, true, Some(&finer));
     let (scanned, _) = scanned.expect("ICE: facts asked for were left out");
+    cx.diags.truncate(told);
     let mut facts = scanned.facts;
     super::add_unnamed(cx, &finer.im, &mut facts);
     (facts, scanned.seen_as)

@@ -38,10 +38,13 @@ pub(crate) struct Held {
 /// [`MadeWith`] of the program, from a graph of its code made for it.
 pub(crate) fn made_with(cx: &mut Ctx) -> MadeWith {
     crate::body::lazy_std::prepare_walk(cx);
+    let told = cx.diags.len();
     let mut graph = graph::build(cx);
     let below = types::subclass_map(cx);
     graph::finish_fn_fields(cx, &mut graph, &below);
     let held = in_dynamic_values(cx, &graph, &below);
+    // Types that can't be for some type argument, which no code of the program has.
+    cx.diags.truncate(told);
     MadeWith { graph, held }
 }
 

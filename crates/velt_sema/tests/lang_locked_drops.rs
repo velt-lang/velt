@@ -127,3 +127,22 @@ function empty(): void { shelf.with((s) => { s.all.length = 0; }); }";
         );
     }
 }
+
+/// A method of a generic class whose types can't be for what an object of it is made with (`keyof
+/// void`), and which nobody calls on that one: the closer look writes them out and says nothing of it.
+#[test]
+fn a_type_written_out_for_the_closer_look_alone_is_no_error() {
+    let form = "class Form<I> {
+  values: I[] = [];
+  issue(name: (keyof I) & string): string { return `${name}`; }
+  field<K extends keyof I>(name: K): { text: string; of: I[K][] } {
+    return { text: `${name}`, of: this.values.map((v) => v[name]) };
+  }
+}";
+    for run in [
+        "const f = new Form<void>(); const g = new Form<string>(); console.log(f.values.length, g.values.length, through<number>(() => 1));",
+        "const f = new Form<void>(); const g = new Form<{ a: number }>(); console.log(f.values.length, g.field('a').text, g.issue('a'));",
+    ] {
+        ok_src(&program(form, run));
+    }
+}
