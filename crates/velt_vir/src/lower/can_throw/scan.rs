@@ -767,7 +767,7 @@ pub(super) fn quiet(i: I) -> bool {
         i,
         Share | ArrayPush | ArrayPop | ArraySwap | ArrayRemove | ArrayTake | ArrayMove
     ) || matches!(i, Print | PrintErr | Inspect | InspectNested | Uncaught)
-        || matches!(i, NeedsDrop | NeedsTransfer | HoldsNull | NullAs)
+        || matches!(i, NeedsDrop | NeedsTransfer | HoldsNull | NullAs | IsObject)
         || matches!(i, IsNull | IsNullish | MayBeUndefined | HoldsDynamic)
         || matches!(
             i,
