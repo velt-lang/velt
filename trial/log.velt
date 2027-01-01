@@ -1,0 +1,8 @@
+// What an app prints and the error it ends with, for the simulator's log.
+console.log("LOG one line");
+console.log("LOG two\nLOG lines");
+console.log(`LOG ${"long ".repeat(500)}LOG the long line's end`);
+console.error("LOG an error");
+setTimeout(() => {
+  throw new Error("LOG the uncaught end");
+}, 500);
