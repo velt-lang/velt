@@ -228,11 +228,10 @@ const PRIVATE: &[(&str, &[&str])] = &[
         "lang_hooks_module_blocks",
         &["std/lang/hooks/module_blocks"],
     ),
-    // The executor in Velt (#3905, #5249, [`EXECUTOR`]): its tasks, timers, wakers and
-    // lock, which programs reach through its hooks alone. A std module outside the list that
-    // imports one of them (abort signals, the sockets, child processes) is loaded only with the
-    // executor itself: a program that loads one calls no entry point of the object
-    // (`velt_sema` `lazy_std/hook_stubs.rs`).
+    // The executor in Velt (#3905, #5249, [`EXECUTOR`]): its tasks, timers, wakers and lock, which
+    // programs reach through its hooks alone. One outside the list that imports one (abort signals,
+    // the sockets, child processes) is loaded only with the executor itself: a program that loads
+    // one calls no entry point of the object (`velt_sema` `lazy_std/hook_stubs.rs`).
     (
         "lang_hooks_sched",
         &[
