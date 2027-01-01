@@ -3,8 +3,8 @@
 // (RFC 7748), Ed25519 signature verification (RFC 8032), ECDH and ECDSA verification on P-256
 // and on P-384 (SEC 1), RSA signature verification (RFC 8017: PKCS#1 v1.5 and PSS), the
 // ChaCha20-Poly1305 (RFC 8439)
-// and AES-GCM (NIST SP 800-38D) AEADs, secure random bytes/integers and constant-time
-// comparison.
+// and AES-GCM (NIST SP 800-38D) AEADs, password hashes (Argon2id, RFC 9106), secure random
+// bytes/integers and constant-time comparison.
 //
 // The hashes are Velt: where the CPU has SHA instructions (`velt/simd`, #1330: ARMv8 SHA2, x86
 // SHA-NI with SSSE3 and SSE4.1) whole blocks go through functions gated on them, which run the
@@ -42,6 +42,7 @@ export { p256Verify } from "velt/crypto/ecdsa_p256";
 export { p384Verify } from "velt/crypto/ecdsa_p384";
 export { p256Ecdh, p256PrivateKey, p256PublicKey } from "velt/crypto/p256";
 export { p384Ecdh, p384PrivateKey, p384PublicKey } from "velt/crypto/p384_ecdh";
+export { hashPassword, verifyPassword } from "velt/crypto/password";
 export { randomBytes, randomInt } from "velt/crypto/random";
 export { rsaPkcs1Verify, rsaPssVerify } from "velt/crypto/rsa_verify";
 export { sha1, sha1Hex } from "velt/crypto/sha1";
