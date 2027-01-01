@@ -634,8 +634,12 @@ fn propagate(
 }
 
 /// May a dynamic value run method `d` by name, one of a class of the program's (`crate::named_calls`)?
+/// Not asked in a check nothing lowers: what [`add_named`] would ask for reports nothing, so only the
+/// program needs it.
 fn runs_by_name(cx: &Ctx, d: DefId) -> bool {
-    !super::plain_data::of_std(cx, d) && crate::glue_reach::members_by_name(cx)
+    !cx.lazy.check_only
+        && !super::plain_data::of_std(cx, d)
+        && crate::glue_reach::members_by_name(cx)
 }
 
 /// Adds the instances that the methods run by name need to `found`, where nothing can keep them from being
