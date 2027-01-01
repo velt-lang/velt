@@ -1,6 +1,6 @@
 //! Attributes of intrinsic elements: each is checked against the tag's field of
-//! `JSX.IntrinsicElements` (unknown names are errors, except names with `-` or `:` and every
-//! attribute of a custom element `<my-tag>`), then converted to `JSX.AttrValue`. Spread sources
+//! `JSX.IntrinsicElements` (unknown names are errors, except those with `-` or `:`, and every
+//! attribute of a custom element `<my-tag>` goes unchecked), then converted to `JSX.AttrValue`. Spread sources
 //! `{...obj}` contribute their fields; a later attribute overrides an earlier spread field in place.
 
 use velt_common::Span;
@@ -211,12 +211,16 @@ impl FnCx<'_, '_> {
         name: &str,
         span: Span,
     ) -> Result<Option<TyId>, ()> {
-        let Some(tag) = tag.filter(|_| !name.contains('-') && !name.contains(':')) else {
+        let Some(tag) = tag else {
             return Ok(None);
         };
         if let Some(i) = tag.fields.iter().position(|(n, _)| n == name) {
             self.cx.rec_ref(span, Target::Field(tag.def, i as u32));
             return Ok(Some(tag.fields[i].1));
+        }
+        // As in `tsc`, a name with a hyphen that the type doesn't give is not held to an index signature.
+        if name.contains('-') || name.contains(':') {
+            return Ok(None);
         }
         let pattern =
             |(n, _): &&(String, TyId)| ast::key_pattern(n).is_some_and(|k| k.matches(name));

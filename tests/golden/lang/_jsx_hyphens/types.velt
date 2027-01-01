@@ -1,0 +1,16 @@
+// Attributes whose names have a hyphen or a colon, named by the element's type.
+type Svg = {
+  class?: string;
+  "stroke-width"?: number | string;
+  "stroke-linecap"?: "round" | "butt";
+  "xlink:href"?: string;
+  "aria-hidden"?: bool;
+};
+
+export type IntrinsicElements = {
+  svg: Svg;
+  path: Svg;
+  // As in TypeScript, a name with a hyphen is not held to an index signature.
+  div: { class?: string; [key: `aria-${string}`]: string };
+  item: { "data-id": string };
+};
