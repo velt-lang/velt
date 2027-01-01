@@ -186,6 +186,7 @@ mod kept_probe;
 mod kept_reload;
 mod kept_rules;
 mod kept_scans;
+mod kept_self_consts;
 mod kept_shape;
 mod kept_unfree;
 mod kept_versions;
