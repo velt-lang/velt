@@ -1,2 +1,4 @@
 <div data-x="3" aria-label="3" data-on><svg stroke-width="3" stroke-linecap="round" aria-hidden></svg><svg stroke-width="2" stroke-widht="2" xlink:hrf="#a"></svg><path stroke-width="4" data-more="m"></path><item data-id="7"></item></div>
 <div data-x="4" aria-label="4" data-on><svg stroke-width="4" stroke-linecap="round" aria-hidden xlink:href="#b"></svg><svg stroke-width="2" stroke-widht="2" xlink:hrf="#a"></svg><path stroke-width="4" data-more="m"></path><item data-id="7"></item></div>
+<div><svg data-n="1" n="2"></svg><svg data-n="5" n="5"></svg><svg></svg><svg stroke-width="2" title="t" class="c"></svg></div>
+<div><svg data-n="1" n="2"></svg><svg></svg><svg></svg><svg stroke-width="2" title="u" class="c"></svg></div> <div><svg data-n="1" n="2"></svg><svg></svg><svg></svg><svg stroke-width="2" title="" class="c"></svg></div>

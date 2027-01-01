@@ -16,7 +16,22 @@ function page(n: number, maybe: string | undefined): JSX.Element {
   );
 }
 
+// A value that may be left out in two ways, and a spread's value that a later attribute replaces.
+function more(n: number | null | undefined, text: string): JSX.Element {
+  const odd = { "stroke-width": true, title: 7, class: "c" };
+  return (
+    <div>
+      <svg data-n={1} n={2}></svg>
+      <svg data-n={n} n={n}></svg>
+      <svg data-n={null} n={undefined}></svg>
+      <svg {...odd} stroke-width={2} title={text}></svg>
+    </div>
+  );
+}
+
 async function main() {
   console.log(await render(page(3, undefined)));
   console.log(await render(page(4, "#b")));
+  console.log(await render(more(5, "t")));
+  console.log(await render(more(null, "u")), await render(more(undefined, "")));
 }

@@ -70,7 +70,8 @@ impl FnCx<'_, '_> {
     ) -> Option<Vec<Attr>> {
         let tag_attrs = self.tag_attrs(p, tag, tag_span).ok()?;
         let mut out: Vec<Attr> = vec![];
-        for a in el.attrs.iter().filter(|a| !is_key(a)) {
+        let attrs: Vec<&ast::JsxAttr> = el.attrs.iter().filter(|a| !is_key(a)).collect();
+        for (i, a) in attrs.iter().enumerate() {
             match a {
                 ast::JsxAttr::Spread { expr, span } => {
                     let fields = self.spread_source(expr, lets);
@@ -81,7 +82,12 @@ impl FnCx<'_, '_> {
                             continue;
                         };
                         let written = h.ty;
-                        let value = self.attr_converted(p, h, fty, &name, tag);
+                        // One that a later attribute replaces only holds its place: as in `tsc`, its value isn't
+                        // checked.
+                        let value = match is_written(&attrs[i + 1..], &name) {
+                            true => self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, *span),
+                            false => self.attr_converted(p, h, fty, &name, tag),
+                        };
                         let attr = Attr {
                             name,
                             value,
@@ -288,6 +294,12 @@ impl FnCx<'_, '_> {
     /// `h` converted to `JSX.AttrValue` (`to`). An `undefined` value leaves the attribute out,
     /// as a `null` does: a provider whose `JSX.AttrValue` has only `null` gets that.
     pub(super) fn attr_coerce(&mut self, h: hir::Expr, to: TyId, note: &str) -> hir::Expr {
+        // (`n?: number | null`: either leaves it out.)
+        let both = self.is_three_state(h.ty) && !self.is_three_state(to);
+        let h = match both && self.cx.ty.nothing_of(to).is_some() {
+            true => self.undefined_as_null(h),
+            false => h,
+        };
         let h = self.same_absence(h, to);
         self.jsx_coerce(h, to, note)
     }
@@ -316,6 +328,12 @@ impl FnCx<'_, '_> {
     pub(super) fn null_only(&self, t: TyId) -> bool {
         self.cx.ty.nothing_of(t) == Some(hir::Nothing::Null)
     }
+}
+
+/// Is an attribute `name` written among `attrs`?
+fn is_written(attrs: &[&ast::JsxAttr], name: &str) -> bool {
+    (attrs.iter())
+        .any(|a| matches!(a, ast::JsxAttr::Named { name: n, .. } if attr_name(n).0 == name))
 }
 
 /// Record attribute `attr`; a later one replaces an earlier spread field of the same name in

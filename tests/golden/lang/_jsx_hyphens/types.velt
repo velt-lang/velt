@@ -5,6 +5,10 @@ type Svg = {
   "stroke-linecap"?: "round" | "butt";
   "xlink:href"?: string;
   "aria-hidden"?: bool;
+  // Left out for either.
+  "data-n"?: number | null;
+  n?: number | null;
+  title?: string;
 };
 
 export type IntrinsicElements = {

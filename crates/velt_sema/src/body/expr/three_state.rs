@@ -411,6 +411,32 @@ impl FnCx<'_, '_> {
         self.mk(kind, exp, span)
     }
 
+    /// A `T | null | undefined` value `h` as the `T | null` in it, its `undefined` as `null`: for places where both
+    /// mean "no value" and the target keeps only one (a JSX attribute of `n?: number | null`).
+    pub(crate) fn undefined_as_null(&mut self, mut h: hir::Expr) -> hir::Expr {
+        let (span, hty) = (h.span, h.ty);
+        let mid = (self.cx.ty.opt_payload(hty)).expect("ICE: an option without a payload");
+        let (l, mode) = self.option_binding(&h, mid, "<nothing>", true);
+        if mode == hir::UseMode::Move {
+            self.force_move(&mut h);
+        }
+        let bind = self.pat(P::Binding(l, mode), mid, span);
+        let arms = vec![
+            hir::Arm {
+                pat: self.pat(P::Some(Box::new(bind)), hty, span),
+                guard: None,
+                body: self.mk(H::Local(l, mode), mid, span),
+            },
+            hir::Arm {
+                pat: self.pat(P::None, hty, span),
+                guard: None,
+                body: self.mk(H::Lit(hir::Lit::Null), mid, span),
+            },
+        ];
+        let scrutinee = Box::new(h);
+        self.mk(H::Match { scrutinee, arms }, mid, span)
+    }
+
     /// `null` / `undefined` (`which`) as a value of type `t` that allows it only through a
     /// member of its union: `T | string | undefined` at `T = number | null` holds `null` as its
     /// `T` member (#1268). The instance keeps the generic union's layout (velt_vir
