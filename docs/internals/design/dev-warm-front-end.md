@@ -249,7 +249,10 @@ cold front end takes:
   since code that isn't checked again would mean the new one;
 - an exported one in a module that is imported or exported whole (`import * as`, `export *`);
 - `main`, a default export, a `let`, a class, an enum, and any in a file with top-level statements;
-- one that is larger than the room before the next definition, and one that is taken out of the kept check.
+- one that is larger than the room before the next definition, and one that is taken out of the kept check;
+- in a program that views objects as other types, an interface, a type alias and a constant that a call makes
+  (`component<Props>(…)`): the program's facts tell of its views as one, so the check would be refused after
+  all its work (`More::adds_views`).
 
 *Room for edits.* The kept code names places by their byte offsets, so an edit must leave every
 other definition where it was. A build that keeps its check therefore gives the program's own files

@@ -1,6 +1,7 @@
 //! What lowering asked the program for and was told isn't there: a function of std nobody reached or whose
 //! module isn't loaded. In a program that is kept a save can be the first to reach it. Code that was told
-//! no, and does without, isn't what lowering the program anew would give then.
+//! no, and does without, isn't what lowering the program anew would give then. Nor is code that was told a function
+//! has code, and calls it, where a save takes away the last that reached it.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -57,6 +58,8 @@ pub(in crate::lower) struct NotThere {
     names: RefCell<FxHashSet<(By, String)>>,
     hooks: RefCell<FxHashSet<usize>>,
     marks: RefCell<FxHashSet<(Mark, DefId)>>,
+    /// The functions of std that were asked for and have code.
+    had: RefCell<FxHashSet<DefId>>,
 }
 
 impl Cx<'_> {
@@ -90,6 +93,8 @@ impl Cx<'_> {
         let has = !self.hir.unchecked().contains(&d);
         if !has {
             self.note_not_there(By::Code, self.name_of(d));
+        } else if self.glue_slots.keep_all {
+            self.not_there.had.borrow_mut().insert(d);
         }
         has
     }
@@ -118,6 +123,14 @@ impl Cx<'_> {
         for &(mark, d) in self.not_there.marks.borrow().iter() {
             if mark.has(old, d) != mark.has(new, d) {
                 found.insert(format!("{mark:?} {}", self.name_of(d)));
+            }
+        }
+        // (One whose module the program no longer loads has left its place empty, `velt_sema` `kept_numbers`.)
+        let gone =
+            |d: DefId| new.unchecked().contains(&d) || matches!(new.def(d), hir::Def::Absent);
+        for &d in self.not_there.had.borrow().iter() {
+            if gone(d) {
+                found.insert(self.name_of(d).to_string());
             }
         }
         // Asked of all of them at once.
