@@ -35,6 +35,11 @@ impl FnCx<'_, '_> {
             Self::push(out, S::Return(None), span);
             return;
         }
+        if let Some(h) = e.and_then(|e| self.written_result(e)) {
+            Self::push(out, S::Expr(h), span);
+            Self::push(out, S::Return(None), span);
+            return;
+        }
         let Some(ret) = self.f.ret else {
             let h = self.infer_return(e, span);
             if let Some(h) = &h {

@@ -248,6 +248,7 @@ fn check_renaming(
         cx.units = opts.units;
         cx.wasm32 = opts.wasm32;
         cx.lazy.jit = opts.jit;
+        cx.lazy.supervised = opts.supervised;
         cx.lazy.check_only = opts.check_only;
         std_known::install(cx, loads, opts, (input, brands, global_ns, found));
         generating::install(cx, gen, generator.as_ref());

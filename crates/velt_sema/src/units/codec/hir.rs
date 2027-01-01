@@ -693,8 +693,9 @@ enums! {
         284 => PromiseRejects,
         285 => FnMayThrow,
         286 => AnyIsBuffer,
-        287 => OwnHashBySecret,
-        // The next new one is 288 (a tag is a `u16`, #4702).
+        287 => IsObject,
+        288 => OwnHashBySecret,
+        // The next new one is 289 (a tag is a `u16`, #4702).
     }
 }
 

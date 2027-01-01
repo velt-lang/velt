@@ -1,0 +1,21 @@
+component, text: f Leaf(f) g | <div><i>f</i>g</div>
+text, component, text: a f Leaf(f) g h Leaf(h) | <div>a<i>f</i>g<i>h</i></div>
+attributes: a f Leaf(f) b 1 | <div id="a"><i>f</i><p title="b">1</p></div>
+a read: v=new Leaf(new) | <div>old<i>new</i>new</div>
+nested: t f Leaf(f) g Box(t) h | <div><b title="t"><u><i>f</i>g</u></b>h</div>
+fragment: a f Leaf(f) g | <div>a<i>f</i>g</div>
+list: x x! y y! after | <ul><li id="x">x!</li><li id="y">y!</li>after</ul>
+keyed list: x x! y y! after | <ul><li id="x">x!</li><li id="y">y!</li>after</ul>
+component list: x Leaf(x) y Leaf(y) after | <ul><i>x</i><i>y</i>after</ul>
+list after: f Leaf(f) x | <ul><i>f</i><li>x</li></ul>
+spread: cls o t c | <div class="cls" title="t" id="o">c</div>
+spread inside: f Leaf(f) o c g | <div><i>f</i><p title="o" id="o">c</p>g</div>
+key: t c k g | <div><p title="t">c</p>g</div>
+key after a spread: o k c | <div title="o" id="o">c</div>
+component spread: f Leaf(f) g | <div><i>f</i>g</div>
+condition: a f Leaf(f) g | <div><i>f</i>g</div>
+numbers: f Leaf(f) 1 2 | <div><i>f</i>12</div>
+kept: kept Leaf(kept) a g | <div>a<i>kept</i>g</div>
+await: a f Leaf(f) g h Leaf(h) | <div>a<i>f</i>g<i>h</i></div>
+async component: f Late(f) g | <div><i>f</i>g</div>
+throws: f

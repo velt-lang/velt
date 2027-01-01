@@ -223,6 +223,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("fieldLeftUnset", Op(I::FieldLeftUnset)),
     ("holdsNull", Op(I::HoldsNull)),
     ("isExactClass", Op(I::IsExactClass)),
+    ("isObject", Op(I::IsObject)),
     ("speciesNew", SpeciesNew),
     ("mayAlias", Op(I::MayAlias)),
     ("isUnique", Op(I::IsUnique)),

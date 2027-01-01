@@ -1,0 +1,118 @@
+// A runtime whose output is no text: a list of numbers. A tag is its number when it opens and the
+// same below zero when it closes, an attribute 1000 and its value, a text 2000 and its length, a
+// key 3000 and its length.
+
+export class Out {
+  codes: number[] = [];
+
+  add(...codes: number[]): void {
+    this.codes.push(...codes);
+  }
+}
+
+/** What a list may hold: an element is one, and there may be others. */
+export abstract class Part {
+  static made = 0;
+  constructor(public codes: number[]) {
+    Part.made += 1;
+  }
+}
+
+export class Element extends Part {}
+
+export type Child = Part | Part[] | string | number | boolean | null;
+export type AttrValue = number | boolean | undefined;
+type Attrs = { x?: number; y?: number; on?: boolean };
+export type IntrinsicElements = { box: Attrs; dot: Attrs; line: Attrs };
+
+const tags = ["", "box", "dot", "line"];
+
+function put(out: Out, c: Child): void {
+  if (c instanceof Part) {
+    out.add(...c.codes);
+  } else if (Array.isArray(c)) {
+    for (const e of c) {
+      out.add(...e.codes);
+    }
+  } else if (typeof c === "string") {
+    out.add(2000, c.length);
+  } else if (typeof c === "number") {
+    out.add(c);
+  } else {
+    out.add(c === null ? 0 : c ? 2 : 1);
+  }
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  const out = new Out();
+  if (key !== null) {
+    out.add(3000, key.length);
+  }
+  out.add(tags.indexOf(tag));
+  for (const v of values) {
+    out.add(1000, Number(v));
+  }
+  for (const c of children) {
+    put(out, c);
+  }
+  out.add(-tags.indexOf(tag));
+  return new Element(out.codes);
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  const out = new Out();
+  for (const c of children) {
+    put(out, c);
+  }
+  return new Element(out.codes);
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Child,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  const out = new Out();
+  if (key !== null) {
+    out.add(3000, key.length);
+  }
+  put(out, component(props));
+  return new Element(out.codes);
+}
+
+export function jsxWriteOpen(out: Out, tag: string): void {
+  out.add(tags.indexOf(tag));
+}
+
+export function jsxWriteClose(out: Out, tag: string): void {
+  out.add(-tags.indexOf(tag));
+}
+
+export function jsxWriteAttr(out: Out, name: string, value: AttrValue): void {
+  out.add(1000, Number(value));
+}
+
+export function jsxWriteText(out: Out, text: string): void {
+  out.add(2000, text.length);
+}
+
+export function jsxWriteChild(out: Out, child: Child): void {
+  put(out, child);
+}
+
+export function jsxWritten(write: (out: Out) => void): Element {
+  const out = new Out();
+  write(out);
+  return new Element(out.codes);
+}
+
+export function jsxWriteKey(out: Out, key: string | number): void {
+  out.add(3000, `${key}`.length);
+}
