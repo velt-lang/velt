@@ -115,7 +115,10 @@ export const imports: Imports = {
   },
   /** Whether the heap of a WebAssembly program of several threads checks its blocks. */
   "#marks": { "debug-runtime": "./lang/hooks/marks.velt", default: "./lang/hooks/no_marks.velt" },
-  /** std's checking allocator's calls of the C library (heap_check.velt), and its guard. */
+  /**
+   * std's checking allocator's calls of the C library (heap_check.velt), and its guard; and memory
+   * straight from the system (pages_posix.velt).
+   */
   "#heap-os": {
     win32: "./lang/hooks/heap_check_os_win32.velt",
     wasm: "./lang/hooks/heap_check_os_none.velt",
