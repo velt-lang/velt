@@ -33,9 +33,8 @@ const SLOT_DISPLAY: i128 = -9;
 /// The byte offset of `SLOT_DISPLAY`.
 pub(in crate::lower) const DISPLAY_OFFSET: i128 = 8 * (SLOT_DISPLAY + HIDDEN);
 
-/// A `struct` value's `Glue::BitsEq` and `Glue::BitsHash` (`DataBitsEq` and `DataBitsHash` of a
-/// counted one), in its interface tables (#641; 0 in
-/// every other table): same.rs `dyn_values_same`, glue/eq.rs `dyn_value_hash`.
+/// A `struct` value's `Glue::BitsEq` (`DataBitsEq` of a counted one) and `Glue::DataBitsHash`, in its
+/// interface tables (#641; 0 in every other table): same.rs `dyn_values_same`, glue/eq.rs `dyn_value_hash`.
 pub(in crate::lower) const SLOT_VALUE_EQ: i128 = -8;
 pub(in crate::lower) const SLOT_VALUE_HASH: i128 = -7;
 
@@ -195,12 +194,12 @@ impl Cx<'_> {
                 if self.value_struct(ty) {
                     // They are called with the data pointers: a counted one's is its box, whose
                     // address the glue would take (same.rs `data_bits_eq`).
-                    let (eq, hash) = match self.boxed(ty) {
-                        true => (Glue::DataBitsEq, Glue::DataBitsHash),
-                        false => (Glue::BitsEq, Glue::BitsHash),
+                    let eq = match self.boxed(ty) {
+                        true => Glue::DataBitsEq,
+                        false => Glue::BitsEq,
                     };
                     let eq = self.func(Work::Glue(eq, ty));
-                    let hash = self.func(Work::Glue(hash, ty));
+                    let hash = self.func(Work::Glue(Glue::DataBitsHash, ty));
                     entries.push((SLOT_VALUE_EQ, Const::Func(eq)));
                     entries.push((SLOT_VALUE_HASH, Const::Func(hash)));
                 }

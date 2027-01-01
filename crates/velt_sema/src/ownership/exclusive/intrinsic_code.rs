@@ -194,6 +194,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::MayHoldPrimitive
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnMayThrow
