@@ -72,6 +72,7 @@ fn yes(l: &Look) -> Vec<&'static str> {
         (*init_this, "init_this"),
         (*assigned_param, "assigned_param"),
         (*nested_fn, "nested_fn"),
+        (*self_const, "self_const"),
         (*nested_item, "nested_item"),
     ]
     .into_iter()
