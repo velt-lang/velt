@@ -1,4 +1,4 @@
-# velt/web
+# velt/net/http/router
 
 A small router and middleware on [`velt/net/http/server`](../http-server/README.md), over the Fetch types:
 method routes with path parameters and wildcards, sub-apps, onion middleware, typed per-request
@@ -10,7 +10,7 @@ This is a reference package, held to full quality: read it as the guide to build
 
 ```ts
 import { serve } from "velt/net/http/server";
-import { App, cors, logger } from "velt/web";
+import { App, cors, logger } from "velt/net/http/router";
 
 type Vars = {
   user: string;
@@ -82,7 +82,7 @@ A handler gets a `Context`: `c.req`, `c.path`, `c.vars`, `c.param(name)`, `c.que
 A middleware is a plain function from the handler it wraps to a new handler, over the Fetch types:
 
 ```ts
-import { Handler, Middleware } from "velt/web";
+import { Handler, Middleware } from "velt/net/http/router";
 
 function poweredBy(name: string): Middleware {
   return (next: Handler): Handler => async (req: Request): Promise<Response> => {
@@ -142,7 +142,7 @@ compiler doesn't report a change to a copy: `logger((l) => { lines.push(l); })` 
 To keep the lines, write to something shared:
 
 ```ts
-import { App, logger } from "velt/web";
+import { App, logger } from "velt/net/http/router";
 
 const lines = shared(new Mutex<string[]>([]));
 const app = new App<number>(() => 0);
@@ -163,7 +163,7 @@ under that name:
 
 ```ts
 import { serve, ServeInfo } from "velt/net/http/server";
-import { App, rateLimit } from "velt/web";
+import { App, rateLimit } from "velt/net/http/router";
 
 const app = new App<number>(() => 0);
 app.use(

@@ -51,7 +51,7 @@ pub use names::{
     directory_of, file_name, is_root, is_valid_dependency_name, is_valid_lower_segment,
     is_valid_package_name, is_valid_scope_part, is_valid_segment, is_windows_device_name,
     last_segment, official_package, prefixes, renamed_import, renamed_package, root_of,
-    split_scoped, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
+    split_scoped, RenamedImport, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
 };
 pub(crate) mod write;
 
