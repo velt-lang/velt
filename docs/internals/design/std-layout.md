@@ -178,6 +178,7 @@ the invariant checks are compiled in only then (#2196 track K).
 | No duplicate exports | Rule 6 of §2, across all `index.velt` files. |
 | Tests | Every module has tests: an end-to-end test that imports it (`tests/golden`, `tests/std`) or white-box tests in its folder (§9). |
 | Unsafe code | Each `unsafe { … }` and each unsafe function or method has a comment saying `SAFETY:` in the comment lines directly above it (an unsafe function: or an `Unsafe:` paragraph in its doc comment), the rule c-ffi.md "`unsafe` blocks and functions" sets for packages. |
+| Functions in raw memory | A function value taken out of raw memory (`slotTake`) is taken as a type the same file puts one in as (`slotPut`, `slotStore`, `slotTransfer`): how a function is called depends on its type. One that is never called says `only dropped` in the comment above. |
 
 The size limit only detects a problem; files are split by responsibility, never by line count:
 
@@ -216,6 +217,7 @@ on all of std. Each message says what to do, not only what is wrong:
 | `header` | ``the first line must start with `// velt/…` (run `velt run scripts/std-lint/main.velt --fix-headers`)`` |
 | `duplicateExport` | `` `Headers` is exported by velt/… too: every public name has one import path `` |
 | `safety` | ``line 32: unsafe code without a `// SAFETY:` comment directly before it (…); a call that `velt fmt` wraps past 100 columns moves `unsafe {` below its comment: bind the call's arguments to locals first`` |
+| `slots` | ``line 32: takes a function value out of raw memory as a type this file doesn't put one in as …`` (by text; `slots.velt`) |
 | `catch` | ``line 32: `catch (e)` may be given an error of any class: ask `e instanceof …` before a member other than `message`, `name`, `stack` and `cause` `` (by text; `catches.velt` says what it doesn't see, #7066) |
 
 Existing violations are listed in `scripts/std-lint/allow.velt`. The list only shrinks: with
