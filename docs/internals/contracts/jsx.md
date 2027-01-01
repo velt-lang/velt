@@ -523,8 +523,12 @@ to say; the compiler knows no tag. A runtime with `jsxWriteMarkup` may export bo
   `<script type="module">`: the tag and the attributes that are folded into markup, in their order,
   as `jsxWriteMarkup` gets them. `fixed` is `false` where that is not all of it: an attribute with a
   value of the program, or one with a `'`, went to `jsxWriteAttr` and is missing in `open`.
-- Text of the source between such tags is markup as anywhere, escaped as anywhere; text with a `'`
-  goes to `jsxWriteRaw`, as it would go to `jsxWriteText` elsewhere.
+- Text of the source between such tags is markup as anywhere, and is escaped as anywhere: a `<`
+  can only be written `&lt;` in JSX text, and `&lt;` is what `jsxWriteMarkup` gets, which a browser
+  does not undo inside a `<script>`. So text that has such a character belongs in braces,
+  `<script>{"if (a < b) go()"}</script>`, where it is a value for `jsxWriteRaw`. Text of the source
+  with a `'` is never folded into markup; here it goes to `jsxWriteRaw`, where elsewhere it goes to
+  `jsxWriteText`.
 - Only a written element: one that the runtime's `jsx` makes (with a spread, an attribute of
   `jsxRuntimeAttributes`, a `key` without `jsxWriteKey`) gets its children as every element does,
   and what they are there is the runtime's own business. An element that is a value and is written
