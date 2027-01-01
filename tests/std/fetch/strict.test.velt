@@ -224,6 +224,11 @@ describe("a request", () => {
       expect(`${JSON.stringify(url)} ${made}`).toBe(`${JSON.stringify(url)} TypeError`);
     }
     expect(new Request("http://a.test/b/../c").url).toBe("http://a.test/c");
+    // (Node gives the host as `xn--bcher-kva.example`.)
+    const outside = "http://b\u00fccher.example/\u00fc";
+    expect(new Request(outside).url).toBe(outside);
+    expect(Response.redirect(outside).headers.get("location")).toBe(outside);
+    expect(() => new Request("http://a:b@b\u00fccher.example/")).toThrow("URL");
   });
 
   it("has none of the methods the standard forbids", async () => {
