@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+# Which system a target triple names.
+velt_common.workspace = true
 velt_vir.workspace = true
 velt_codegen_cl.workspace = true
 rustc-hash = "2.1.3"

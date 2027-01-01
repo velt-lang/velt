@@ -627,10 +627,13 @@ package directory inside it, which the record would still vouch for.
 - `imports`: conditional imports, Node's `imports` field (`vpm::imports`). A key is `#` and
   `/`-separated segments of `[A-Za-z0-9_-]`; a value is a file or an object of conditions to files,
   kept in the order written (`Manifest::imports`, `GraphPackage::imports`). Conditions are the
-  built-in `vpm::imports::CONDITIONS` (`native`, `darwin`, `linux`, `win32`, `x64`, `arm64`, `wasm`,
-  `wasi`, `js`, `browser`, `default`; `browser` is the condition of `velt build --js`, which no target
-  sets: `js` is WebAssembly in a JavaScript host, a server's too; `x64` and `arm64` are a native target's processor, Node's `process.arch`
-  names) or any name spelled as a host package's condition (a lowercase letter, then lowercase
+  built-in `vpm::imports::CONDITIONS` (`native`, `ios`, `darwin`, `android`, `linux`, `win32`, `x64`,
+  `arm64`, `wasm`, `wasi`, `js`, `browser`, `default`; an iOS build has `ios` and `darwin`, an Android
+  build `android` and `linux`, so `ios` after `darwin` or `native`, and `android` after `linux` or
+  `native`, is an error: it never applies; `browser` is the condition of `velt build --js`, which no
+  target sets: `js` is WebAssembly in a JavaScript host, a server's too; `x64` and `arm64` are a native
+  target's processor, Node's `process.arch` names) or any name spelled as a host package's condition (a
+  lowercase letter, then lowercase
   letters, digits and `-`; Node's custom conditions), which only a `--host` build for that host
   package has (the root package's condition that is neither built-in nor a dependency's host
   condition is warned about when the project opens, `vpm::host::unreachable_conditions`; std's map

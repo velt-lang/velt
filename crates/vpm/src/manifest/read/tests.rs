@@ -629,6 +629,11 @@ fn imports_are_checked_where_written() {
             "js",
         ),
         (
+            r##"imports: { "#io": { darwin: "./src/a.velt", ios: "./src/b.velt" } }"##,
+            "`ios` comes after `darwin`, which every `ios` build has",
+            "ios",
+        ),
+        (
             r##"imports: { "#io": { Node: "./src/a.velt" } }"##,
             "`Node` is not a condition",
             "Node",
