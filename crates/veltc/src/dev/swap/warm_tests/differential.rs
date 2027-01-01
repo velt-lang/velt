@@ -274,14 +274,17 @@ impl Differential {
         let (warm_lines, mut cold_lines) = (lines(&program), lines(&built));
         let (warm, cold) = comparable(program.clone(), built);
         // That build may count a type for the seed alone, which the warm program doesn't: then the warm one is
-        // what a build without the seed makes, and its values are laid out as the seed it hands on says.
+        // what a build without the seed makes, and its values are laid out as the seed it hands on says. (Of that
+        // seed's other parts nothing is compared: what is borrowed inside counted objects, the names called or written
+        // through an `any`, the slots, the `await` steps, whether a collection runs code. It may keep more of these.)
         let without_seed = (warm != cold).then(|| {
             let (mut nothing, built) = build(Default::default());
             let built = built.expect("built with the seed").whole().into_owned();
             let places = lines(&built);
             let (warm, built) = comparable(program, built);
             let counted = nothing.counted_seed.take().expect("counted types");
-            let same = self.seed.representation_change(&counted).is_none()
+            let same = self.seed.knows_all_of(&counted)
+                && self.seed.representation_change(&counted).is_none()
                 && counted.representation_change(&self.seed).is_none();
             (same && built == warm).then_some(places)
         });
