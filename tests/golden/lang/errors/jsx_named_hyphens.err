@@ -1,0 +1,15 @@
+jsx_named_hyphens.velt:6:32: error: Type 'boolean' is not assignable to type 'string | f64 | undefined'.
+in attribute 'stroke-width' of <svg>
+jsx_named_hyphens.velt:7:18: error: Type 'boolean' is not assignable to type 'string | f64 | undefined'.
+in attribute 'stroke-width' of <svg>
+jsx_named_hyphens.velt:8:34: error: Type '"rond"' is not assignable to type '"butt" | "round" | undefined'.
+in attribute 'stroke-linecap' of <path>
+jsx_named_hyphens.velt:9:30: error: Type 'f64' is not assignable to type 'string | undefined'.
+in attribute 'xlink:href' of <svg>
+jsx_named_hyphens.velt:10:30: error: Type 'string' is not assignable to type 'boolean | undefined'.
+in attribute 'aria-hidden' of <svg>
+jsx_named_hyphens.velt:11:14: error: Property 'data-id' is missing in type '{}' but required in type 'JSX.IntrinsicElements["item"]'.
+jsx_named_hyphens.velt:12:28: error: Type 'f64' is not assignable to type 'string'.
+in attribute 'data-id' of <item>
+jsx_named_hyphens.velt:14:22: error: Type 'boolean' is not assignable to type 'string | f64 | undefined'.
+in attribute 'stroke-width' of <svg>
