@@ -7,9 +7,13 @@
 //! - `readonly`: which pointer params / locals are only read through (whole program).
 //! - `fields`: per-function constant-field analysis and the read rewrite.
 //! - `specialize`: cloning callees for known closure arguments.
+//! - `slots`, `slot_reads`: the functions that module constants hold and what those captured, and
+//!   the calls of them made direct.
 
 mod fields;
 mod readonly;
+mod slot_reads;
+mod slots;
 mod specialize;
 
 use std::borrow::Cow;
@@ -52,6 +56,9 @@ pub(crate) fn run(program: &mut Program, specs: &mut Specializations, away: &mut
         }
     }
     away.finish(program);
+    // After the rest: a copy made here has the calls of the functions it was made for through
+    // constants, which `constfold` makes direct.
+    changed |= slot_reads::run(program, specs, &ro, away);
     changed
 }
 

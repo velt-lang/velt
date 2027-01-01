@@ -15,12 +15,18 @@ use velt_vir::vir::{Callee, FuncId, Linkage, Local, Operand, Program, Terminator
 
 use super::fields::{rewrite, Facts, Known};
 use super::readonly::{is_bare, ReadOnly};
+use super::slot_reads::env_pointers;
+use super::slots::Slots;
 use crate::inline::cost;
 
 /// Callees bigger than this are not cloned (keeps code growth bounded).
 const MAX_CLONE_COST: u64 = 6_000;
 /// Clones made per optimization run at most.
 const MAX_CLONES: usize = 64;
+/// What the copies made for an environment's functions ([`Specializations::clone_env`]) may add
+/// to a program in all, by [`cost`]: a small wrapper has a copy for each of hundreds of functions it
+/// is made with, a large one for few.
+const ENV_CLONES_COST: u64 = 12_000;
 
 /// Clones made so far in this optimization run.
 #[derive(Default)]
@@ -32,6 +38,10 @@ pub(crate) struct Specializations {
     applied: Vec<(FuncId, usize, Known)>,
     /// How many were made, those forgotten too: each has a name of its own.
     count: usize,
+    /// What is known of the module state (`slots`); `None` where the pass has nothing to do.
+    pub(super) slots: Option<Slots>,
+    /// What the copies made for environments cost so far.
+    env_cost: u64,
 }
 
 impl Specializations {
@@ -40,6 +50,52 @@ impl Specializations {
         self.made
             .iter()
             .map(|(original, .., clone)| (*original, *clone))
+    }
+
+    /// Looks through the program's module state, before the first round changes anything.
+    pub(crate) fn note_slots(&mut self, program: &Program) {
+        self.slots = Slots::find(program);
+    }
+
+    /// The function to call instead of `func` with an environment (its first argument) that holds
+    /// the functions `known` says: a copy of `func` where its reads of them are those functions.
+    /// `None` when `func` can't have one (`env_pointers`) or the copies have cost enough.
+    pub(super) fn clone_env(
+        &mut self,
+        program: &mut Program,
+        func: FuncId,
+        known: &Known,
+        ro: &ReadOnly,
+    ) -> Option<FuncId> {
+        let same = |f: &FuncId, p: &usize, k: &Known| *f == func && *p == 0 && k == known;
+        if let Some(&(.., clone)) = self.made.iter().find(|(f, p, k, _)| same(f, p, k)) {
+            return Some(clone);
+        }
+        let original = program.funcs.get(func.0 as usize)?;
+        if !original.has_body() {
+            return None;
+        }
+        let original = original.whole();
+        let size = cost(&original);
+        if self.env_cost + size > ENV_CLONES_COST {
+            return None;
+        }
+        let pointers = env_pointers(&original, known, ro)?;
+        let mut body = original.clone().into_owned();
+        body.symbol = format!("{}$made{}", original.symbol, self.count);
+        body.linkage = Linkage::Internal;
+        let env = (Local(0), known.clone());
+        let facts = Facts {
+            pointers: pointers.into_iter().chain([env]).collect(),
+            ..Facts::default()
+        };
+        rewrite(&mut body, &facts);
+        let clone = FuncId(program.funcs.len() as u32);
+        program.funcs.push(body);
+        self.made.push((func, 0, known.clone(), clone));
+        self.count += 1;
+        self.env_cost += size;
+        Some(clone)
     }
 
     /// Forget the clones that aren't `live`: they have no body any more.

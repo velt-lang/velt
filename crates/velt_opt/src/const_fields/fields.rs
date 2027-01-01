@@ -55,7 +55,7 @@ impl Known {
     }
 
     /// What is known about the aggregate at the end of the field path `path`.
-    fn at_path(&self, path: &[u32]) -> Option<&Known> {
+    pub(super) fn at_path(&self, path: &[u32]) -> Option<&Known> {
         path.iter().try_fold(self, |k, &f| k.nested_at(f))
     }
 

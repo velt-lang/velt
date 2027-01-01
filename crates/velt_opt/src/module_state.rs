@@ -51,7 +51,7 @@ pub(crate) const MODULE_STATE: &str = "_Gmodule_state";
 /// Lowering's lookup of a slot nothing changes once it is initialized (`Access::Fixed`), which takes no
 /// module lock: cached as [`MODULE_STATE`]'s calls are, apart from them, as a block it gave says nothing
 /// of the lock.
-const MODULE_FIXED: &str = "_Gmodule_fixed";
+pub(crate) const MODULE_FIXED: &str = "_Gmodule_fixed";
 
 /// How far before a block the number of its initialized slots is (rt_abi.md "Module state").
 const READY_BEFORE: i128 = 8;
