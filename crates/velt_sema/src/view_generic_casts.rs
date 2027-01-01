@@ -247,19 +247,21 @@ impl Ctx<'_> {
     /// (`Views::given`), as [`Self::member_pairs`], but for what a copy does and a view can't yet:
     /// none at a type with functions in it no field of which is written (#6877), and none where the program deletes a key that the object always
     /// has, or writes one it lacks, through an `any` that may hold it (#5791). `may`: which of them may be a view at a
-    /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view (`Views::casts`).
+    /// type. `held`: may a value of a type have become an `any`? The other types' places become places of a view
+    /// (`Views::casts`): `placed`, those types.
     pub(crate) fn given_pairs(
         &mut self,
         sources: &[TyId],
         may: &mut dyn FnMut(&mut Self, TyId) -> Vec<usize>,
         held: &mut dyn FnMut(&mut Self, TyId) -> bool,
+        placed: &mut Vec<TyId>,
     ) -> Vec<(TyId, TyId)> {
         let views = &self.object_impls.views;
         if views.given.is_empty() {
             return vec![];
         }
-        let (sites, looked) = (views.given.clone(), views.looked.clone());
-        let mut given: Vec<TyId> = sites.iter().map(|s| s.0).collect();
+        let looked = views.looked.clone();
+        let mut given: Vec<TyId> = views.given.iter().map(|s| s.0).collect();
         given.sort_unstable();
         given.dedup();
         let unknown_keys = views.unknown_keys;
@@ -319,12 +321,18 @@ impl Ctx<'_> {
             }
             // (Also where none of them may be a view: the place is one of a conversion all the same.)
             if of.iter().any(|of| taken(of).is_some()) {
-                let places = sites.iter().filter(|s| s.0 == t).map(|s| s.1);
-                let places = places.filter(|&at| at != Span::DUMMY);
-                self.object_impls.views.casts.extend(places);
+                self.place_given(t);
+                placed.push(t);
             }
         }
         out
+    }
+
+    /// The places where a dynamic value is given as `t` without a cast are places of a view.
+    pub(crate) fn place_given(&mut self, t: TyId) {
+        let views = &mut self.object_impls.views;
+        let places = views.given.iter().filter(|s| s.0 == t).map(|s| s.1);
+        (views.casts).extend(places.filter(|&at| at != Span::DUMMY));
     }
 
     /// Has an object of type `t`, or one within it, a field `name`?

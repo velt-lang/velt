@@ -75,11 +75,14 @@ mod elsewhere;
 mod fits;
 mod frozen;
 mod index;
+pub(crate) mod kept;
 mod known;
 mod lists;
+mod names;
 mod only_read;
 mod open_records;
 mod same_type;
+mod says;
 mod strings;
 mod tested;
 mod uses;
@@ -90,6 +93,7 @@ mod writes;
 pub(crate) use assumed::ViewsFound;
 use assumed::{assumed_now, grow, more_than};
 use index::Index;
+use kept::Noted;
 use known::Known;
 pub(crate) use same_type::LookKept;
 use uses::{Uses, Write};
@@ -233,13 +237,22 @@ impl Ctx<'_> {
     /// object fields. Whether every pair a getter reads is one. And the object types that get a
     /// field through one ([`Ctx::extended_by`]).
     fn accepted_views(&mut self) -> Accepted {
+        self.with_types_kept(|cx| cx.accepted_in_look())
+    }
+
+    fn accepted_in_look(&mut self) -> Accepted {
+        self.start_views();
+        if let Some(kept) = self.kept_views() {
+            return kept;
+        }
+        let mut noted = Noted::default();
         // For the tests, in no release: a look at every pair says the same.
         #[cfg(debug_assertions)]
         if crate::check_work::views_compared() {
             let before = self.object_impls.views.clone();
-            let every = self.with_types_kept(|cx| cx.find_accepted(true));
+            let every = self.find_accepted(true, &mut noted);
             let after = std::mem::replace(&mut self.object_impls.views, before);
-            let found = self.with_types_kept(|cx| cx.find_accepted(false));
+            let found = self.find_accepted(false, &mut noted);
             // Their order says nothing: a pair two casts make may be found at the later one.
             let told = |found: &Accepted, v: &crate::object_view_demand::Views| {
                 let (mut pairs, all, mut extended) = found.clone();
@@ -259,13 +272,27 @@ impl Ctx<'_> {
             );
             return found;
         }
-        self.with_types_kept(|cx| cx.find_accepted(false))
+        self.find_accepted(false, &mut noted)
+    }
+
+    /// Before the look: what of a former one is gone, and what is only read is out of it.
+    fn start_views(&mut self) {
+        self.object_impls.views.stopped = false;
+        timings::pass("views: only read", || self.leave_read_only());
+    }
+
+    /// The pairs of the casts the program writes: of records, and in generic code.
+    fn written_casts(&mut self) -> Vec<(TyId, TyId)> {
+        let mut cast = timings::pass("views: record casts", || self.record_casts());
+        cast.extend(timings::pass("views: generic casts", || {
+            self.generic_cast_views()
+        }));
+        cast
     }
 
     /// [`Self::accepted_views`]; `every`: with a look at each pair, not those of the [`Index`] alone.
-    fn find_accepted(&mut self, every: bool) -> Accepted {
-        self.object_impls.views.stopped = false;
-        self.leave_read_only();
+    /// `noted`: for a reload.
+    fn find_accepted(&mut self, every: bool, noted: &mut Noted) -> Accepted {
         let mut casts = self.object_impls.views.targets.clone();
         let sites = timings::pass("views: list sites", || self.list_sites(&casts));
         let deferred = timings::pass("views: instantiated", || self.instantiated_view_targets());
@@ -344,10 +371,8 @@ impl Ctx<'_> {
         crate::timings::record("views: pairs of the casts", began.elapsed());
         pairs.extend(self.list_pairs(&casts, &sites));
         // The casts the program writes, whatever the object lacks.
-        let mut cast = timings::pass("views: record casts", || self.record_casts());
-        cast.extend(timings::pass("views: generic casts", || {
-            self.generic_cast_views()
-        }));
+        let cast = self.written_casts();
+        noted.casts(&cast);
         cast.iter().for_each(|p| _ = unmade.remove(p));
         pairs.extend(cast.iter().copied());
         let written: FxHashSet<(TyId, TyId)> = cast.into_iter().collect();
@@ -359,6 +384,7 @@ impl Ctx<'_> {
         pairs.retain(|&p| !self.std_refused(p, (&uses, &mut known)));
         let functions = self.function_pairs(&casts);
         if pairs.is_empty() && !given {
+            noted.unseen(&known.tested.casts, || uses.by_name(), vec![]);
             return (functions, true, vec![]);
         }
         if sources.is_empty() {
@@ -372,7 +398,7 @@ impl Ctx<'_> {
         };
         let mut held = |cx: &mut Self, t: TyId| known.borrow_mut().dynamic.has(cx, t);
         let mut given = timings::pass("views: pairs of the given", || {
-            self.given_pairs(&sources, &mut may, &mut held)
+            self.given_pairs(&sources, &mut may, &mut held, noted.placed())
         });
         given.retain(|&(s, t)| !self.copied_as_before(s, t));
         pairs.extend(given);
@@ -477,7 +503,8 @@ impl Ctx<'_> {
         let extended = timings::pass("views: extended", || {
             self.extended_by(&out, &uses, &mut known)
         });
-        self.keep_unseen_copies(&known.tested);
+        let copies = self.keep_unseen_copies(&known.tested);
+        noted.unseen(&known.tested.casts, || uses.by_name(), copies);
         self.object_impls.views.unkept =
             timings::pass("views: unkept", || self.unkept(&found, &mut known));
         self.object_impls.views.unfit = known.tested.unfit_names(self);
