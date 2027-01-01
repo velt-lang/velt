@@ -1,0 +1,7 @@
+// A `StringBuilder` behind a typed proxy has no buffer to append to: an error, and no text that is lost.
+const target: any = new StringBuilder(4);
+const plain = target as StringBuilder;
+plain.append("abc");
+console.log(plain.length, plain.toString());
+const typed = new Proxy(target, {}) as any as StringBuilder;
+typed.append("d");
