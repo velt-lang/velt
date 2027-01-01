@@ -1,0 +1,92 @@
+// A function taken out of an `any` with a cast (`o.model as () => T`) may take more parameters than
+// the type lists. A value of that type widened later passes it every argument, as Node does, and
+// the program's own functions of such types go on being widened.
+
+type Ev = { x: number };
+type Press = (e: Ev) => void;
+type Props = { label: string; onPress: Press };
+
+function taken<T>(given: any): () => T {
+  return given.model as () => T;
+}
+
+function press(p: Props): void {
+  p.onPress({ x: 3 });
+}
+
+const log: string[] = [];
+
+class Counter {
+  n = 0;
+  readonly up = () => {
+    this.n += 1;
+  };
+}
+
+function handlers(): void {
+  let n = 0;
+  const own = {
+    label: "own",
+    onPress: () => {
+      n += 1;
+    },
+  };
+  press({ label: own.label, onPress: own.onPress });
+  const counter = new Counter();
+  press({ label: "field", onPress: counter.up });
+  press({ label: "field", onPress: counter.up });
+  console.log(n, counter.n);
+}
+
+// The value itself is widened: its argument arrives.
+function itself(): void {
+  const held: any = {
+    model: (e?: Ev) => {
+      log.push(e === undefined ? "none" : `${e.x}`);
+    },
+  };
+  const short = taken<void>(held);
+  short();
+  press({ label: "taken", onPress: short });
+  const rows: Props[] = [{ label: "row", onPress: taken<void>(held) }];
+  for (const r of rows) {
+    press(r);
+  }
+  const other: any = {
+    model: () => {
+      log.push("other");
+    },
+  };
+  press({ label: "other", onPress: taken<void>(other) });
+}
+
+// With a result, and kept in a list.
+function results(): void {
+  const add: any = { model: (a: number = 1, b: number = 2) => a * 10 + b };
+  const fs: ((a: number, b: number) => number)[] = [];
+  const f = taken<number>(add);
+  fs.push(f);
+  const g = add.model as (a: number) => number;
+  fs.push(g);
+  console.log(f(), g(5), fs.map((h) => h(3, 4)));
+}
+
+// Rest parameters too, and what the function captured is freed once.
+function rest(): void {
+  const seen: string[] = [];
+  const all: any = {
+    model: (...xs: string[]) => {
+      seen.push(xs.join("+"));
+    },
+  };
+  const h: (a: string, b: string) => void = taken<void>(all);
+  h("a", "b");
+  h("c", "d");
+  console.log(seen);
+}
+
+handlers();
+itself();
+results();
+rest();
+console.log(log);
