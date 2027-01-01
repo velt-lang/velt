@@ -1,0 +1,8 @@
+// A function held as `any` and cast to a generic function type may take more parameters than that
+// lists: widened, it would not get the arguments its new type adds, which Node passes on.
+function main() {
+  const held: any = { f: (x: number, y?: number): number => y ?? x };
+  const f = held.f as <T>(x: T) => T;
+  const g: (x: number, y: number) => number = f;
+  console.log(g(1, 7));
+}
