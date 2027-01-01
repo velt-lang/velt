@@ -187,7 +187,7 @@ pub(crate) fn check(cx: &mut Ctx) {
     // The names of the methods the program may take as values: read by that name, or by a key.
     let taken: FxHashSet<&str> = (names.iter())
         .filter(|(n, &literal)| {
-            let by_key = |(owner, _): &Method| keyed.gives(*owner);
+            let by_key = |m: &Method| keyed.gives(m);
             detached.has(n, literal) || by_name.get(*n).is_some_and(|of| of.iter().any(by_key))
         })
         .map(|(n, _)| n.as_str())
@@ -209,10 +209,9 @@ pub(crate) fn check(cx: &mut Ctx) {
         }
         // A method of the name, which a value of this function type may be.
         let fits = |n: &str| match (&r.own, by_name.get(n)) {
-            (Some(own), Some(of)) => (of.iter()).any(|(_, m)| match m {
-                Some(m) => may_be_value(cx, m, own),
-                None => true,
-            }),
+            (Some(own), Some(of)) => {
+                (of.iter()).any(|m| (m.takes.as_ref()).is_none_or(|t| may_be_value(cx, t, own)))
+            }
             _ => true,
         };
         let named = std::iter::once(&r.name).chain(&r.methods).find(|n| {
@@ -458,6 +457,9 @@ struct Keyed {
     literals: bool,
     /// The methods of these classes.
     classes: FxHashSet<DefId>,
+    /// The static methods of these: the classes whose object, or that of one below, may be in a dynamic
+    /// value.
+    statics: FxHashSet<DefId>,
 }
 
 impl Keyed {
@@ -467,6 +469,7 @@ impl Keyed {
             anything: mv.read_computed,
             literals: mv.record_read_computed || mv.read_dynamic,
             classes: FxHashSet::default(),
+            statics: FxHashSet::default(),
         };
         if out.anything {
             return out;
@@ -477,40 +480,56 @@ impl Keyed {
         for b in bases {
             // A class has its interfaces' own methods too, which have no class.
             out.literals = true;
-            out.line(cx, b);
+            line(cx, b, &mut out.classes);
             out.classes.extend(crate::ownership::subclasses_now(cx, b));
         }
         if dynamic {
+            // All but those whose object answers for no static member (`crate::static_tables`).
+            let without = &cx.objects.static_tables.without;
+            for d in own_types(cx) {
+                if matches!(cx.info[d.0 as usize], DefInfo::Adt(_)) && !without.contains(&d) {
+                    line(cx, d, &mut out.statics);
+                }
+            }
             match crate::ownership::dynamic_classes(cx) {
-                Some(held) => held.into_iter().for_each(|d| out.line(cx, d)),
+                Some(held) => held.into_iter().for_each(|d| line(cx, d, &mut out.classes)),
                 None => out.anything = true,
             }
         }
         out
     }
 
-    /// An object of class `d` has its methods and those of the classes above it.
-    fn line(&mut self, cx: &Ctx, d: DefId) {
-        let mut next = Some(d);
-        while let Some(c) = next.filter(|c| self.classes.insert(*c)) {
-            next = match &cx.info[c.0 as usize] {
-                DefInfo::Adt(a) => a.base.and_then(|b| match cx.ty.kind(b) {
-                    TyKind::Adt(above, _) => Some(*above),
-                    _ => None,
-                }),
-                _ => None,
-            };
-        }
-    }
-
-    /// May such a read give a method of class `owner` (none: of an object literal or an
-    /// interface's own)?
-    fn gives(&self, owner: Option<DefId>) -> bool {
+    /// May such a read give method `m`?
+    fn gives(&self, m: &Method) -> bool {
         self.anything
-            || match owner {
+            || match m.owner {
+                Some(c) if m.is_static => self.statics.contains(&c),
                 Some(c) => self.classes.contains(&c),
                 None => self.literals,
             }
+    }
+}
+
+/// Adds `d` and the classes above it, whose members it has too, to `to`.
+fn line(cx: &Ctx, d: DefId, to: &mut FxHashSet<DefId>) {
+    let mut next = Some(d);
+    while let Some(c) = next.filter(|c| to.insert(*c)) {
+        next = match &cx.info[c.0 as usize] {
+            DefInfo::Adt(a) => a.base.and_then(|b| match cx.ty.kind(b) {
+                TyKind::Adt(above, _) => Some(*above),
+                _ => None,
+            }),
+            _ => None,
+        };
+    }
+}
+
+/// The program's types. By units, those of packages in std's unit too, and not std's (reading one
+/// decodes it).
+fn own_types(cx: &Ctx) -> Vec<DefId> {
+    match cx.units_stage {
+        crate::units::Stage::App => cx.own_types(),
+        _ => (0..cx.info.len() as u32).map(DefId).collect(),
     }
 }
 
@@ -541,9 +560,36 @@ pub(crate) fn unwrapped(e: &ast::Expr) -> &ast::Expr {
 /// A function signature: parameter and result types.
 type Sig = (Vec<TyId>, TyId);
 
-/// A method that may read `this`: its class (none: an object literal's or an interface's own),
-/// and its parameter and result types (none: of a generic one).
-type Method = (Option<DefId>, Option<Sig>);
+/// A method that may read `this`.
+struct Method {
+    /// Its class; none: an object literal's or an interface's own.
+    owner: Option<DefId>,
+    /// It is the class's own (`static`), a member of the class's object.
+    is_static: bool,
+    /// None: of a generic one.
+    takes: Option<Takes>,
+}
+
+/// What a method takes and gives.
+struct Takes {
+    /// The parameters that take one argument each, a rest parameter left out.
+    params: Vec<TyId>,
+    /// So many of them, from the first, have no default and aren't optional.
+    required: usize,
+    ret: TyId,
+}
+
+impl Takes {
+    fn of(params: &[crate::defs::ParamSig], rest: bool, ret: TyId) -> Takes {
+        let each = &params[..params.len() - usize::from(rest && !params.is_empty())];
+        let needed = each.iter().rposition(|p| p.default.is_none());
+        Takes {
+            params: each.iter().map(|p| p.ty).collect(),
+            required: needed.map_or(0, |i| i + 1),
+            ret,
+        }
+    }
+}
 
 /// The methods that may read `this` (module docs).
 #[derive(Default)]
@@ -572,6 +618,11 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
         mut by_name,
     } = ThisMethods::default();
     let params = |ps: &[crate::defs::ParamSig]| ps.iter().map(|p| p.ty).collect::<Vec<_>>();
+    let of_iface = |m: &crate::defs::IfaceMethod| Method {
+        owner: None,
+        is_static: false,
+        takes: (m.generics.names.is_empty()).then(|| Takes::of(&m.params, m.rest, m.ret)),
+    };
     for &(d, slot) in &cx.object_impls.method_values.this_slots {
         if let Some(m) = cx.iface(d).and_then(|i| i.methods.get(slot as usize)) {
             if accessor(&m.name, m.is_getter, m.ret, &mut getters) {
@@ -580,7 +631,7 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
             names.insert(m.name.clone(), true);
             let sig = (m.generics.names.is_empty()).then(|| (params(&m.params), m.ret));
             let named = by_name.entry(m.name.clone()).or_default();
-            named.push((None, sig.clone()));
+            named.push(of_iface(m));
             if let Some(sig) = sig {
                 sigs.push((m.name.clone(), m.span, sig));
             }
@@ -588,12 +639,7 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
     }
     // Std's own types don't count (module docs).
     let std = |module: usize| cx.scopes[module].is_std;
-    // By units, those of packages in std's unit too, and not std's (reading one decodes it).
-    let own = match cx.units_stage {
-        crate::units::Stage::App => cx.own_types(),
-        _ => (0..cx.info.len() as u32).map(DefId).collect(),
-    };
-    for d in own {
+    for d in own_types(cx) {
         let k = d.0 as usize;
         match &cx.info[k] {
             DefInfo::Iface(i) if !std(i.module) => {
@@ -604,7 +650,7 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
                         names.insert(m.name.clone(), true);
                         let sig = (m.generics.names.is_empty()).then(|| (params(&m.params), m.ret));
                         let named = by_name.entry(m.name.clone()).or_default();
-                        named.push((None, sig.clone()));
+                        named.push(of_iface(m));
                         if let Some(sig) = sig {
                             sigs.push((m.name.clone(), m.span, sig));
                         }
@@ -627,7 +673,11 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
                     let plain = f.filter(|f| f.generics.names.is_empty());
                     let sig = plain.map(|f| (params(&f.params), f.ret));
                     let named = by_name.entry(name.clone()).or_default();
-                    named.push((Some(d), sig.clone()));
+                    named.push(Method {
+                        owner: Some(d),
+                        is_static: m.is_static,
+                        takes: plain.map(|f| Takes::of(&f.params, f.rest, f.ret)),
+                    });
                     if let (Some(f), Some(sig)) = (plain, sig) {
                         sigs.push((name.clone(), f.span, sig));
                     }
@@ -646,18 +696,17 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
     }
 }
 
-/// May a method with the parameter and result types `method`, read as a value, be a function
-/// value of the types `value`? Not where the value takes fewer arguments than the method, or
-/// where a parameter or the result of one is plainly no value of the other's: a number and a
-/// string, a list and a function. Anything a type doesn't say at once (a class, an interface, a
-/// union, a type parameter, a dynamic type) may be; a result nobody reads (`void`) may be any.
-pub(crate) fn may_be_value(cx: &Ctx, method: &Sig, value: &Sig) -> bool {
-    let (of, ret) = method;
+/// May `method`, read as a value, be a function value of the types `value`? Not where the value
+/// takes fewer arguments than the method needs, or where a parameter or the result of one is plainly no
+/// value of the other's: a number and a string, a list and a function. Anything a type doesn't say at once
+/// (a class, an interface, a union, a type parameter, a dynamic type) may be; a result nobody reads
+/// (`void`) may be any.
+fn may_be_value(cx: &Ctx, method: &Takes, value: &Sig) -> bool {
     let (to, to_ret) = value;
     let unit = |t: TyId| matches!(cx.ty.kind(t), TyKind::Unit);
-    of.len() <= to.len()
-        && of.iter().zip(to).all(|(a, b)| may_be_same(cx, *a, *b))
-        && (unit(*to_ret) || may_be_same(cx, *ret, *to_ret))
+    method.required <= to.len()
+        && (method.params.iter().zip(to)).all(|(a, b)| may_be_same(cx, *a, *b))
+        && (unit(*to_ret) || may_be_same(cx, method.ret, *to_ret))
 }
 
 /// May a value of type `a` be one of type `b`, going by the kinds of the two alone?

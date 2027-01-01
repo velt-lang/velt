@@ -1,0 +1,46 @@
+// A method may be a value of a function type that says nothing of its optional parameters or its
+// parameters with a default; and a class held as an `any` gives its static methods by a key that
+// isn't written. Each uses `this`, which would be another object in the literal.
+type Goes = (a: string) => string;
+
+class Tag {
+  t = "x";
+  more(a: string, b = 3): string {
+    return this.t + a + b;
+  }
+  maybe(a: string, b?: number): string {
+    return this.t + a + b;
+  }
+}
+
+class Kind {
+  static t = "x";
+  static go(a: string): string {
+    return this.t + a;
+  }
+}
+
+class Below extends Kind {}
+
+function more(f: Goes) {
+  return { more: f };
+}
+
+function maybe(f: Goes) {
+  return { maybe: f };
+}
+
+function go(f: Goes) {
+  return { go: f };
+}
+
+function main() {
+  const tag = new Tag();
+  const a: Goes = tag.more;
+  const b: Goes = tag.maybe;
+  const kind: any = Below;
+  const c = kind["g" + "o"];
+  console.log(more(a).more("1"), maybe(b).maybe("1"), go(c as Goes).go("1"));
+}
+
+main();
