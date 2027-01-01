@@ -1,0 +1,61 @@
+// A library for Android (`velt build --emit lib`), which host.c loads as an app does, late and into a
+// running process, and gives its turns. The program waits at timers, works on several threads and
+// answers calls; host.c prints what it found, which has to be host.out.
+
+import { export as cExport } from "velt/ffi";
+
+const ticks = new Atomic<i32>(0);
+const summed = new Atomic<i64>(0);
+const caught = new Atomic<i32>(0);
+let heard: f64[] = [];
+
+/** A call in with two numbers, as a touch is. Answers how many there were. */
+@cExport("lib_touch", { thread: "first" })
+function touch(x: f64, y: f64): i32 {
+  heard.push(x + y);
+  return heard.length as i32;
+}
+
+/** The timers that fired. */
+@cExport("lib_ticks")
+function ticksSoFar(): i32 {
+  return ticks.load("seqcst");
+}
+
+/** What the tasks on other threads added up. */
+@cExport("lib_sum")
+function sumSoFar(): i64 {
+  return summed.load("seqcst");
+}
+
+/** The errors thrown and caught. */
+@cExport("lib_caught")
+function caughtSoFar(): i32 {
+  return caught.load("seqcst");
+}
+
+async function add(n: i64): Promise<void> {
+  for (let i: i64 = 1; i <= n; i++) {
+    summed.add(i, "relaxed");
+    if (i % 1000 == 0) {
+      await yieldNow();
+    }
+  }
+}
+
+async function main() {
+  const workers: i64[] = [1, 2, 3];
+  const work = workers.map((w) => spawn(add(10000), { worker: w }));
+  for (let i = 0; i < 5; i++) {
+    await sleep(10);
+    ticks.add(1, "seqcst");
+  }
+  for (const one of work) {
+    await one;
+  }
+  try {
+    JSON.parse("{ no json");
+  } catch {
+    caught.add(1, "seqcst");
+  }
+}
