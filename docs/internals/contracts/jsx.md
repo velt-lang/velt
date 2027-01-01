@@ -496,8 +496,6 @@ Everything runs in the order it is written, as TypeScript's `jsx()` calls run it
 attributes, its children, then its `key` (with `jsxWriteKey`, the `key` first). Each value is written
 before the next is evaluated, and a function used as a tag is read before its props are evaluated and
 runs where it stands, before what follows it, as with a provider that calls components at once.
-(One difference: a tag that is a `let` of the function around this one, which its own props assign, is
-read after them. A captured function can't be held in another variable.)
 - **After a throw** the output has what was written until then. A runtime that catches one, to show
   something in its place, takes its own output back to where it was (a mark before, a cut after); the
   golden's `guarded` does.

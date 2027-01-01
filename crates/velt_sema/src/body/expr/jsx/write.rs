@@ -518,6 +518,16 @@ impl FnCx<'_, '_> {
 
     /// `e`, checked to see what it is and then as if it had not been; `None` with an error of its own.
     pub(super) fn checked_alone(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        self.checked_alone_as(e, |_, h| h)
+    }
+
+    /// What `is` says of `e`, asked while the variables it captures are known; else as
+    /// [`Self::checked_alone`].
+    pub(super) fn checked_alone_as<T>(
+        &mut self,
+        e: &ast::Expr,
+        is: impl FnOnce(&Self, hir::Expr) -> T,
+    ) -> Option<T> {
         let mark = Mark::here(self.cx);
         // As for a list that is tried (`list_fold`).
         let frames = (
@@ -527,10 +537,10 @@ impl FnCx<'_, '_> {
             self.literal.clone(),
         );
         let h = self.expr(e, None, Want::Borrow);
-        let ok = !mark.own_failed(self.cx);
+        let found = (!mark.own_failed(self.cx)).then(|| is(self, h));
         mark.rollback_keeping_bodies(self.cx);
         (self.f, self.outer, self.refused_reads, self.literal) = frames;
-        ok.then_some(h)
+        found
     }
 }
 

@@ -10,4 +10,8 @@ first<b>a</b>
 <p><b>first a</b><i>second b</i></p>
 <p><b>third c</b><i>second d</i></p>
 <p><b>fourth e</b></p>
+<p><b>first a</b><b>first b</b><b>first c</b><i>c<b>first de</b></i><i>e<i>d<i>c<b>first f</b></i></i></i></p>
+<i>e<i>d<i>c<b>first x</b></i></i></i> <i>x<i>e<i>d<i>c<b>first y</b></i></i></i></i>
+<p><li>a</li><li>b</li><li>c</li><i>c<li>de</li></i><i>e<i>d<i>c<li>f</li></i></i></i></p>
+<p><!></p><p><b>g</b></p><p><!></p>
 <p><b>k</b></p>
