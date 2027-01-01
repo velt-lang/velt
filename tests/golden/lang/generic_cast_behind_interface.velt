@@ -1,0 +1,46 @@
+// A method of a generic class casts an `any` to an object type with the class's type parameter, and is
+// called as an interface that says nothing of it, in a program that writes a property of a function held
+// as an `any`, and makes proxies.
+// check: no leaks
+
+interface Applied {
+  use(x: any): void;
+}
+
+class Store<T> implements Applied {
+  last: T | null = null;
+
+  use(x: any): void {
+    const b = x as { value: T; oldValue?: T };
+    this.last = b.value;
+    console.log(this.last, b.oldValue);
+  }
+}
+
+// An object that may be on a cycle.
+class Ring {
+  next: Ring | null = null;
+  on: (() => void)[] = [];
+}
+
+function main() {
+  const r = new Ring();
+  r.next = r;
+  r.on.push(() => {
+    r.next = null;
+  });
+  const fn: any = () => 1;
+  fn.value = 3;
+  const p: any = new Proxy({ value: 1, oldValue: undefined }, {});
+  p.value = 2;
+  const all: Applied[] = [new Store<number>()];
+  for (const a of all) {
+    a.use(p);
+    a.use({ value: 4, oldValue: 5 });
+  }
+  console.log(fn(), fn.value);
+  r.on[0]();
+  console.log(r.next === null);
+}
+
+main();
