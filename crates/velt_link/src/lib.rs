@@ -28,6 +28,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod archive;
 pub mod bundled;
 mod coff_run;
 mod fast_ld;
@@ -45,6 +46,7 @@ mod startup_order;
 mod system;
 pub mod wasm;
 
+pub use archive::{archive_index, write_archive};
 pub use hook_library::{hook_library_extension, link_hook_library, HostExports};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;

@@ -172,9 +172,10 @@ fn parse_emit(kind: &str) -> Result<Emit, String> {
         "llvm" => Ok(Emit::Llvm),
         "obj" => Ok(Emit::Obj),
         "lib" => Ok(Emit::Lib),
+        "staticlib" => Ok(Emit::StaticLib),
         "exe" => Ok(Emit::Exe),
         other => Err(format!(
-            "unknown --emit kind `{other}` (expected vir, llvm, obj, lib or exe)"
+            "unknown --emit kind `{other}` (expected vir, llvm, obj, lib, staticlib or exe)"
         )),
     }
 }

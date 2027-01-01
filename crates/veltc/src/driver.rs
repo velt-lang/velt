@@ -523,7 +523,7 @@ fn lower_checked(
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
-        library: opts.emit == Emit::Lib,
+        library: opts.emit.library(),
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         native_threads: &native_threads,
         cycle_sites: false,
