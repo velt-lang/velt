@@ -204,7 +204,7 @@ function checkSlowly(method: string, name: string, value: string) throws TypeErr
   }
 }
 
-// Node's error for a character that is no byte.
+/** Node's error for a character that is no byte. */
 export function checkWide(s: string) throws TypeError {
   for (let i: i64 = 0; i < (s.length as i64); i++) {
     const c = s.charCodeAt(i) as i64;
