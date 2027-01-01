@@ -1,0 +1,15 @@
+// @jsxImportSource ../_jsx_hyphens
+
+// An attribute that the element's type names is checked whatever is in its name, as in TypeScript.
+
+function main() {
+  const a = <svg stroke-width={true}></svg>;
+  const b = <svg stroke-width></svg>;
+  const c = <path stroke-linecap="rond"></path>;
+  const d = <svg xlink:href={1}></svg>;
+  const e = <svg aria-hidden="yes"></svg>;
+  const f = <item></item>;
+  const g = <item data-id={1}></item>;
+  const wide = { "stroke-width": true };
+  const h = <svg {...wide}></svg>;
+}

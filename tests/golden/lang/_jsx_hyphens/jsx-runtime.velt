@@ -1,0 +1,2 @@
+export * from "../_jsx_test_provider/jsx-runtime";
+export { IntrinsicElements } from "../_jsx_hyphens/types";
