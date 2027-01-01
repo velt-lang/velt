@@ -193,7 +193,7 @@ holds no file of the SDK or the NDK:
   data to 64 bytes: that leaves room for bionic's own slots behind the thread pointer, and the loader
   refuses a program without it.
 - **`crt_shared.o`**, the same source without an entry: the startup object of a shared library, which
-  an app loads. Its link (`elf_bionic_library_args`) exports the names of a version script alone and
+  an app loads. Its link exports the names the program gives its host alone and
   binds the library's own calls inside (`-Bsymbolic`).
 - **The runtime** (`libvelt_support.a`) is built for the target with the headers of bionic, and has
   LLVM's unwinder in it, from the sources in Rust's `rust-src` component: bionic exports one from API

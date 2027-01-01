@@ -80,7 +80,8 @@ fn an_android_program_is_what_its_loader_takes() {
         std::fs::write(&runtime, "!<arch>\n").unwrap();
         let output = dir.0.join("program");
         let objects = [object];
-        let request = |output| velt_link::LinkRequest {
+        let exports = ["touch".to_string()];
+        let request = |output, library| velt_link::LinkRequest {
             target: triple,
             objects: &objects,
             runtime_lib: &runtime,
@@ -88,13 +89,12 @@ fn an_android_program_is_what_its_loader_takes() {
             release: false,
             native: &[],
             c_libs: &[],
+            library,
         };
-        velt_link::link_bundled(&request(&output), &bundled).unwrap();
+        velt_link::link_bundled(&request(&output, None), &bundled).unwrap();
         check(&std::fs::read(&output).unwrap(), triple);
         let library = dir.0.join("libapp.so");
-        let exports = dir.0.join("exports");
-        std::fs::write(&exports, "{ global: touch; local: *; };\n").unwrap();
-        velt_link::link_bionic_library(&request(&library), &bundled, &exports).unwrap();
+        velt_link::link_bundled(&request(&library, Some(&exports)), &bundled).unwrap();
         check_library(&std::fs::read(&library).unwrap(), triple);
     }
 }
