@@ -129,6 +129,7 @@ impl<'h> Cx<'h> {
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
             once_made: None,
+            used_in_place: None,
             may_last: None,
             assigned_fields: None,
             fields_named: None,

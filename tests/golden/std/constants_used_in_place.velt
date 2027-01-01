@@ -1,0 +1,81 @@
+// check: no leaks
+// Constants that the program only uses where they lie, read by tasks beside each other, and one that
+// it hands on: each use gives what it gives for any list.
+const WORDS = ["one", "two", "three"];
+const MENU: readonly [string, string][] = [["/", "Home"], ["/help", "Help"]];
+const ROWS = [{ id: 1, name: "lamp" }, { id: 2, name: "chair" }];
+const DEEP = [["a", "b"], ["c"]];
+const MADE = Array.from({ length: 3 }, (_, i) => ({ id: i, name: `row ${i}` }));
+const PLAIN = /^[a-z]+$/;
+const DATE = /^(?<year>\d{4})-(\d\d)$/i;
+function total(words: readonly string[]): number {
+  let n = 0;
+  for (const w of words) {
+    n += w.length;
+  }
+  return n;
+}
+function twice(words: readonly string[]): number {
+  return total(words) + total(words);
+}
+function each(): string {
+  let s = "";
+  for (const [to, text] of MENU) {
+    s += `${to}=${text};`;
+  }
+  for (const row of ROWS) {
+    s += row.name;
+  }
+  for (const list of DEEP) {
+    for (const x of list) {
+      s += x + "!";
+    }
+  }
+  return s;
+}
+// A row is a value of its own where it goes.
+function row(id: number): { id: number; name: string } | undefined {
+  return ROWS.find((r) => r.id === id);
+}
+const HANDED = [["x", 1], ["y", 2]] as [string, number][];
+function handed(): [string, number][] {
+  return HANDED;
+}
+
+async function reads(id: number): Promise<string> {
+  const out: string[] = [];
+  for (let round = 0; round < 3; round++) {
+    out.push(`0 ${WORDS[1]}`);
+    out.push(`1 ${WORDS.length}`);
+    out.push(`2 ${WORDS.includes("two")}`);
+    out.push(`3 ${WORDS.indexOf("three")}`);
+    out.push(`4 ${WORDS.join("-")}`);
+    out.push(`5 ${WORDS.map((w) => w.length).join()}`);
+    out.push(`6 ${WORDS.some((w) => w === "two")}`);
+    out.push(`7 ${twice(WORDS)}`);
+    out.push(`8 ${MENU[1][1] + MENU.length}`);
+    out.push(`9 ${MENU.map(([to, text]) => to + text).join()}`);
+    out.push(`10 ${each()}`);
+    out.push(`11 ${row(2)!.name + (row(3) === undefined)}`);
+    out.push(`12 ${MADE.filter((m) => m.id > 0).map((m) => m.name).join()}`);
+    out.push(`13 ${PLAIN.test("abc")}`);
+    out.push(`14 ${DATE.exec("2027-01")!.groups!.year}`);
+    out.push(`15 ${DATE.exec("2027-01")![2]}`);
+    for (const [to, text] of MENU) {
+      await null;
+      out.push(to, text);
+    }
+  }
+  return `${id} ${new Set(out).size} ${out.slice(0, 20).join(" | ")}`;
+}
+
+async function main() {
+  const said = await Promise.all([1, 2, 3, 4].map((id) => reads(id)));
+  for (const s of said) {
+    console.log(s);
+  }
+  // The pair handed on is the constant's own.
+  handed()[0][1]++;
+  console.log(HANDED[0][1], handed()[0] === HANDED[0], MENU[0] === MENU[0], MENU[0] === MENU[1]);
+}
+main();

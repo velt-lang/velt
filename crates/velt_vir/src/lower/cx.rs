@@ -175,6 +175,8 @@ pub(super) struct Cx<'h> {
     pub(super) once_made: Option<rustc_hash::FxHashSet<hir::DefId>>,
     /// The module state slots that may hold a function that lasts (module_state/lasting.rs), once asked.
     pub(super) may_last: Option<module_state::MayLast>,
+    /// The constants that are only used in place (module_state/used_in_place.rs), once asked.
+    pub(super) used_in_place: Option<module_state::UsedInPlace>,
     /// The fields of object types some code assigns, once asked (index_order.rs).
     pub(super) assigned_fields: Option<index_order::AssignedFields>,
     /// What they were, where a reload's are others (kept_answers.rs).

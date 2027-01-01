@@ -62,6 +62,7 @@ impl FnLower<'_, '_> {
                 ..
             } => true,
             K::Local(l, _) => self.frozen.contains(l),
+            K::Global(d) => self.used_in_place(*d),
             K::Field { base, .. }
             | K::Index { base, .. }
             | K::UnwrapSome(base, _)

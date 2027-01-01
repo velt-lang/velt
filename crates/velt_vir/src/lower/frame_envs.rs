@@ -290,7 +290,7 @@ impl Scan<'_> {
 
 /// The direct sub-expressions of `e` (blocks, closures and calls through function values are
 /// handled by the caller).
-pub(super) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+pub(super) fn children<'e>(e: &'e Expr, f: &mut dyn FnMut(&'e Expr)) {
     match &e.kind {
         E::Lit(_)
         | E::ConstArray(_)
