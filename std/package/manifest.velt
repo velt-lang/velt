@@ -46,8 +46,8 @@ export type Package = {
   paths?: Record<string, string>;
   /// Conditional imports, like Node's `imports`: `#name` → a file, or the files per build
   /// condition, `{ "#io": { js: "./src/io/js.velt", default: "./src/io/native.velt" } }`. The first
-  /// condition the build has wins; `default` comes last. A `#name` resolves only in the package's
-  /// own modules.
+  /// condition the build has wins; `default` comes last. `development` is every build's but a
+  /// `--release` one's. A `#name` resolves only in the package's own modules.
   imports?: Record<string, Import>;
   /// The JavaScript of the host modules the package's `declare host("m")` functions import, for
   /// the glue a `velt build --host <package>` build writes: `{ kv: "./src/kv.mjs" }`.

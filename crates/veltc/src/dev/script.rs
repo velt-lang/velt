@@ -217,7 +217,7 @@ impl Kept {
         let start = Instant::now();
         check.stop();
         let manifests = manifest_files(Some(entry));
-        match Page::read(Session::new(), entry, locked) {
+        match Page::read(Session::new(), entry, locked, false) {
             Ok(page) => {
                 let files = page.sources();
                 for package in page.external() {

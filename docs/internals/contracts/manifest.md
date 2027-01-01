@@ -628,10 +628,11 @@ package directory inside it, which the record would still vouch for.
   `/`-separated segments of `[A-Za-z0-9_-]`; a value is a file or an object of conditions to files,
   kept in the order written (`Manifest::imports`, `GraphPackage::imports`). Conditions are the
   built-in `vpm::imports::CONDITIONS` (`native`, `ios`, `darwin`, `android`, `linux`, `win32`, `x64`,
-  `arm64`, `wasm`, `wasi`, `js`, `browser`, `default`; an iOS build has `ios` and `darwin`, an Android
+  `arm64`, `wasm`, `wasi`, `js`, `browser`, `development`, `default`; an iOS build has `ios` and `darwin`, an Android
   build `android` and `linux`, so `ios` after `darwin` or `native`, and `android` after `linux` or
   `native`, is an error: it never applies; `browser` is the condition of `velt build --js`, which no
-  target sets: `js` is WebAssembly in a JavaScript host, a server's too; `x64` and `arm64` are a native
+  target sets: `js` is WebAssembly in a JavaScript host, a server's too; `development` is the condition
+  of everything but a `--release` build (below); `x64` and `arm64` are a native
   target's processor, Node's `process.arch` names) or any name spelled as a host package's condition (a
   lowercase letter, then lowercase
   letters, digits and `-`; Node's custom conditions), which only a `--host` build for that host
@@ -657,6 +658,18 @@ package directory inside it, which the record would still vouch for.
   types of its own: only functions that it and another variant both declare are compared, and `velt
   build --js` checks that it has every name a page imports. `velt
   manifest --json` prints a name's variants as `[condition, file]` pairs, in order.
+  **`development`** (`vpm::imports::DEVELOPMENT`): `velt dev`, `run`, `test`, `check`, the language
+  server and a plain `velt build` have it, `velt build --js` too; the same commands with `--release`
+  don't. The command alone sets it, on every target, for the packages a program depends on as for the
+  program's own, each by its own map: `"#inspector": { development: "./src/inspector.velt", default:
+  "./src/empty.velt" }` keeps a developer's tool out of what is released. It is one condition more, so
+  the order written decides beside a target's (`native` before it hides it in a native build). `velt
+  check` checks the development file; the other one is compared with it, as all variants are, and is
+  checked by the release build that takes it, which a CI should make. What is kept between builds is
+  kept for each: a build's stamp and the key of what it makes hold `release`, a unit with packages
+  holds the files it was made of. Std's map can't name it (an error), so std's unit is one for both
+  (`driver/units_key.rs`). A velt that doesn't know it takes it for a host package's condition, which
+  no build has: it uses `default`, with the warning for such a condition in the root package.
 - `hostModules`: the JavaScript of the host modules the package's `declare host("m")` functions
   import, `Record<string, string>` (`Manifest::host_modules`, `GraphPackage::host_modules`,
   `vpm::host_modules`). A key is a module name: not empty, no control characters, not `__proto__`,

@@ -50,14 +50,15 @@ pub(super) fn build_conditions(
 
 /// The conditions of the build `opts` loads for.
 pub(super) fn load_conditions(opts: &super::LoadOptions) -> Vec<String> {
-    if opts.for_js {
-        return vec![imports::BROWSER.to_string(), DEFAULT.to_string()];
-    }
-    build_conditions(
-        opts.target.as_deref(),
-        opts.host_condition.as_deref(),
-        opts.debug_runtime,
-    )
+    let of_target = match opts.for_js {
+        true => vec![imports::BROWSER.to_string(), DEFAULT.to_string()],
+        false => build_conditions(
+            opts.target.as_deref(),
+            opts.host_condition.as_deref(),
+            opts.debug_runtime,
+        ),
+    };
+    imports::with_development(of_target, opts.development)
 }
 
 /// Where the `#name`s of a module resolve.

@@ -17,6 +17,8 @@ export const CONDITIONS: string[] = [
   "wasm",
   "wasi",
   "js",
+  "browser",
+  "development",
   "default",
 ];
 
@@ -33,7 +35,7 @@ export function conditionSpelling(c: string): bool {
 
 export function checkHostCondition(condition: string): string | null {
   if (CONDITIONS.includes(condition)) {
-    return `\`${condition}\` is a built-in condition, which the target sets: name the host's own`;
+    return `\`${condition}\` is a built-in condition, which the target or the command sets: name the host's own`;
   }
   return conditionSpelling(condition)
     ? null
