@@ -271,7 +271,15 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     let walked: Vec<(u64, u64, &(String, u32))> = (object_views.walked.iter())
         .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
         .collect();
-    let views = (objects, (tested, walked), (uncopied, unkept), extended);
+    let proxied: Vec<(u64, &String)> = (object_views.proxied_tags.iter())
+        .map(|(t, f)| (h.ty(*t), f))
+        .collect();
+    let views = (
+        objects,
+        (tested, walked, proxied),
+        (uncopied, unkept),
+        extended,
+    );
     dynamic.made((calls, read_first, methods));
     dynamic.whole((array_methods_open, views, added_keys));
 
@@ -296,10 +304,14 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         name,
         params,
         ret,
+        first,
         span: _,
     } in c_exports
     {
-        decorated.add(&[h.name(*def)], (name, format!("{params:?} {ret:?}")));
+        decorated.add(
+            &[h.name(*def)],
+            (name, format!("{params:?} {ret:?} {first}")),
+        );
     }
 
     let bits = (

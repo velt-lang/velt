@@ -80,6 +80,7 @@ pub(crate) use looked::project_settled;
 pub use looked::Looked;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
+pub(crate) use output::library_name;
 use output::{codegen_units, link_stage, write_file};
 pub use output::{default_dir, OutputPaths};
 pub use outside::check_generator_host;
@@ -294,6 +295,8 @@ pub struct Session {
     pub clang: Option<String>,
     /// Objects of std functions the program links instead of compiling (`std_cache`).
     pub std_objects: Vec<PathBuf>,
+    /// What a library gives its host (`--emit lib`).
+    library: Option<Vec<String>>,
     /// Lowering also reports the cycle-capable entries (`velt_vir::lower_with_cycle_sites`)
     /// into [`Session::cycle_sites`], their spans in [`Session::sm`]: `velt check --perf`.
     pub want_cycle_sites: bool,
@@ -309,6 +312,9 @@ pub struct Session {
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
     /// constants and C functions too (`native::read_c_constants`, `native::c_stamp_inputs`).
     pub generator_inputs: Vec<String>,
+    /// Which of `generator_inputs` are the files of std's prebuilt hook objects the check found, one range for each
+    /// check: what the cache had then ([`Self::read_by_generators`]).
+    pub(crate) hook_inputs: Vec<std::ops::Range<usize>>,
     /// The program or a package of it declares generated functions (`crate::generate`; std's own
     /// aside): a check that ends with errors doesn't say in `generator_inputs` what their generators read.
     pub declares_generated: bool,
@@ -343,6 +349,17 @@ pub struct Session {
 }
 
 impl Session {
+    /// `generator_inputs` without the files of std's hook objects, each once: two builds of the same sources have the
+    /// same, also where the cache had those objects for one of them alone.
+    pub(crate) fn read_by_generators(&self) -> Vec<String> {
+        let hooks = |i: &usize| self.hook_inputs.iter().any(|r| r.contains(i));
+        let read = (self.generator_inputs.iter().enumerate()).filter(|(i, _)| !hooks(i));
+        let mut read: Vec<String> = read.map(|(_, line)| line.clone()).collect();
+        read.sort_unstable();
+        read.dedup();
+        read
+    }
+
     /// An empty session.
     pub fn new() -> Self {
         Self::default()
@@ -520,6 +537,7 @@ fn lower_checked(
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
+        library: opts.emit.library(),
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         native_threads: &native_threads,
         cycle_sites: false,
@@ -528,10 +546,10 @@ fn lower_checked(
         // The JIT's program calls it where `velt dev`'s library of lasting modules has it.
         executor_object: match dest {
             VirFor::Jit => lasting::has(std_hooks::prebuilt::EXECUTOR),
-            _ => std_hooks::prebuilt::executor_object(
-                velt_codegen_llvm::is_wasm(&target),
-                opts.release,
-            ),
+            _ => {
+                let wasm = velt_codegen_llvm::is_wasm(&target);
+                !opts.emit.library() && std_hooks::prebuilt::executor_object(wasm, opts.release)
+            }
         },
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),

@@ -357,6 +357,9 @@ pub struct LowerOptions<'a> {
     /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
     /// calls in place of `endProcess`). Off, the program is the same without them.
     pub heap_checks: bool,
+    /// The program is a library: `velt_main` hands the root of `main` to std's `schedLibraryMain`
+    /// and returns (std/lang/hooks/sched_library.velt).
+    pub library: bool,
     /// Record where each cycle-capable type's values are made (allocation sites), for
     /// [`lower_with_cycle_sites`]. The facts the cycle analysis itself reads (closure
     /// environments, interface tables, generator frames) are recorded in every build; the

@@ -21,7 +21,7 @@ pub(crate) fn flavor(kind: KitKind) -> &'static str {
 pub(crate) fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     match kit.kind {
         KitKind::WindowsMsvc => coff_args(req, kit),
-        KitKind::LinuxGnu => Ok(elf_gnu_args(req, kit)),
+        KitKind::LinuxGnu => elf_gnu_args(req, kit),
         KitKind::LinuxMusl => elf_musl_args(req, kit),
         KitKind::Android => Ok(elf_bionic_args(req, kit)),
         KitKind::MacOs => Ok(macho_args(req, kit)),
@@ -75,15 +75,20 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
 
 /// `ld.lld` for glibc: a position-independent executable against the kit's stub libraries,
 /// started by the kit's `crt1.o`.
-fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
+fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     let (loader, _) = kit::linux_dynamic_loader(kit.arch);
     let mut args = elf_common_args(req);
-    args.extend(["-pie", "--dynamic-linker", loader].map(OsString::from));
+    match req.library {
+        Some(_) => args.extend(crate::library::elf_args(req)?),
+        None => args.extend(["-pie", "--dynamic-linker", loader].map(OsString::from)),
+    }
     // A package's shared library may refer to glibc symbols the stubs don't list; the dynamic
     // loader resolves them at run time.
     args.push("--allow-shlib-undefined".into());
     args.extend(["-o".into(), req.output.into()]);
-    args.push(kit.file("crt1.o").into());
+    if req.library.is_none() {
+        args.push(kit.file("crt1.o").into());
+    }
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
@@ -106,7 +111,7 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     }
     args.push("--no-as-needed".into());
     args.push(req.runtime_lib.into());
-    args
+    Ok(args)
 }
 
 /// `ld.lld` for Android: a position-independent executable (bionic's loader takes no other) against
@@ -305,6 +310,7 @@ mod tests {
             release,
             native: &[],
             c_libs: &[],
+            library: None,
         }
     }
 

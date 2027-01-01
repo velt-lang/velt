@@ -193,7 +193,10 @@ pub(crate) fn declared(cx: &mut Ctx, index: usize, module: usize) -> Option<DefI
         return d;
     }
     let object = prebuilt::object_of(HOOKS[index].module_entry, cx.wasm32);
-    let linked = !cx.lazy.stubs.not_linked.iter().any(|o| o == object)
+    // A library compiles the executor in, with its own turns and end (`prebuilt::LIBRARY`).
+    let compiled_in = cx.library && object == prebuilt::EXECUTOR;
+    let linked = !compiled_in
+        && !cx.lazy.stubs.not_linked.iter().any(|o| o == object)
         && !own_loaded(cx, object)
         && (cx.loads.and_then(|l| l.prebuilt)).is_some_and(|linked| linked(index))
         && called_objects_linked(cx, object);

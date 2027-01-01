@@ -30,6 +30,7 @@ use std::process::Command;
 
 use velt_common::target::System;
 
+mod archive;
 pub mod bundled;
 mod coff_run;
 mod fast_ld;
@@ -37,6 +38,7 @@ mod hook_library;
 mod host;
 mod host_libs;
 pub mod kit;
+mod library;
 mod lld;
 mod macos_ld;
 mod macos_sdk;
@@ -46,6 +48,7 @@ mod startup_order;
 mod system;
 pub mod wasm;
 
+pub use archive::{archive_index, write_archive};
 pub use hook_library::{hook_library_extension, link_hook_library, HostExports};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
@@ -73,6 +76,8 @@ pub struct LinkRequest<'a> {
     /// The C libraries of packages' `declare c` functions, as linker arguments (`-lsqlite3`,
     /// `-framework Accelerate`, `sqlite3.lib`): linked into every build of the program.
     pub c_libs: &'a [String],
+    /// Make a shared library that exports these functions and nothing else, not an executable.
+    pub library: Option<&'a [String]>,
 }
 
 /// Operating-system family a target triple links for.
@@ -154,11 +159,14 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
         bundled::Choice::System { why } => why.clone(),
         _ => None,
     };
-    match choice {
+    library::check(req, os)?;
+    let linked = match choice {
         bundled::Choice::Bundled(b) => link_with_bundled(req, &b, os),
         _ => link_with_system(req, os)
             .map_err(|e| with_bundled_reason(e, why_not_bundled.as_deref())),
-    }
+    };
+    library::done(req);
+    linked
 }
 
 /// The system linker's link (`link.exe`, `cc`).
@@ -182,7 +190,7 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
             native::place_dlls(req.native, req.output)
         }
         TargetOs::Linux | TargetOs::MacOs => {
-            let args = unix_args(req, os);
+            let args = unix_args(req, os)?;
             let fast = fast_ld::applies(os, linker_override().is_some())
                 .then(fast_ld::fast)
                 .flatten();
@@ -576,6 +584,7 @@ mod tests {
             release: false,
             native: &[],
             c_libs: &[],
+            library: None,
         })
         .unwrap_err();
         assert!(err.contains("cross-OS linking"), "{err}");

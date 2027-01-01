@@ -284,6 +284,9 @@ fn lower_passes<'h>(
         cx.cell_checks = opts.cell_checks;
         cx.heap_hooks = opts.heap_hooks;
         cx.heap_checks = opts.heap_hooks && opts.heap_checks;
+        cx.library = opts.library;
+        // Its root always runs on the executor, in the host's calls.
+        cx.sched_tasks |= opts.library;
         cx.target = opts
             .target
             .map_or_else(crate::c_abi::host_triple, str::to_string);

@@ -82,3 +82,10 @@ pub(crate) const HOST_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_host_main),
     velt_common::std_hook!(sched_host_promise),
 ];
+
+/// A library's start on the executor in Velt (sched_library.velt), checked with [`SCHED_HOOKS`]
+/// when the program is built as one.
+pub(super) const LIBRARY_HOOKS: &[&str] = &[
+    velt_common::std_hook!(sched_library_main),
+    velt_common::std_hook!(library_runs),
+];

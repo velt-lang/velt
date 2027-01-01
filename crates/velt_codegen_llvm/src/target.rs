@@ -51,6 +51,8 @@ pub(crate) struct Target {
     /// The object gets a section per constant, beside [`Target::function_sections`]
     /// ([`crate::emit_hook_object`]).
     pub data_sections: bool,
+    /// The object goes into a library another program loads (`CodegenOptions::library`).
+    pub library: bool,
     /// A WebAssembly program of several threads ([`THREADS`]): its memory is shared, so atomic
     /// operations are the engine's atomic instructions and each thread has its own thread-local
     /// values. `triple` is LLVM's, without the suffix.
@@ -80,6 +82,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             lanes: false,
             parts: false,
             data_sections: false,
+            library: false,
         });
     }
     let mut parts = triple.split('-');
@@ -103,6 +106,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             lanes: true,
             parts: false,
             data_sections: false,
+            library: false,
             threads: false,
             triple,
             os,
@@ -270,7 +274,9 @@ impl Target {
     /// (velt_link `startup_order`), which it can do only with a section of each function's own.
     /// Not on Windows, whose release link folds the identical functions that have one (`/OPT:ICF`):
     /// the cycle collector tells the types of objects apart by the addresses of their trace glue
-    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code.
+    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code. Two functions of a
+    /// program with the same body are told apart by their addresses too (`===`; velt_vir
+    /// `module_state/fixed.rs`, the golden `lang/module_fn_const_compared`).
     pub fn function_sections(&self) -> bool {
         self.os == Os::Linux
     }

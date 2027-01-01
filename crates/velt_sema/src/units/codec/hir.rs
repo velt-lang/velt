@@ -71,7 +71,7 @@ structs! {
     // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
     ModuleState { ty, slots, deferred, process, fns }
     Decorator { def, args, span }
-    CExport { def, name, params, ret, span }
+    CExport { def, name, params, ret, first, span }
 }
 
 enums! {
@@ -693,7 +693,8 @@ enums! {
         284 => PromiseRejects,
         285 => FnMayThrow,
         286 => AnyIsBuffer,
-        // The next new one is 287 (a tag is a `u16`, #4702).
+        287 => IsObject,
+        // The next new one is 288 (a tag is a `u16`, #4702).
     }
 }
 

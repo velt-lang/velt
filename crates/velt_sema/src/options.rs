@@ -26,6 +26,10 @@ pub struct CheckOptions {
     /// The build is for the `velt dev` JIT (velt_vir `LowerOptions::jit`), where code is swapped
     /// in: a `with` counts the `Mutex` it holds for std's module lock (#3467).
     pub jit: bool,
+    /// `velt dev` runs the program, by the JIT or as an executable (`--exe`): std's code that takes
+    /// its listeners from the supervisor is compiled (`stdUsed("veltDev")`), which
+    /// no other program has. Additive.
+    pub supervised: bool,
     /// With `std_key`, the std modules the program does not load are stubs: the module's path,
     /// `is_std` and file, no items and no imports (the driver loads only what the program
     /// reaches). Such a check is served by std's unit on disk and the facts kept with it
@@ -47,6 +51,9 @@ pub struct CheckOptions {
     /// is left to the system, as is std's unit's file, mapped. Giving both back took 7 ms of a small
     /// program's build. Additive.
     pub ends: bool,
+    /// The program is built as a library, which its host starts and calls: std's entry points for
+    /// that (std/lang/hooks/sched_library.velt) and the executor are in it. Additive.
+    pub library: bool,
 }
 
 impl Default for CheckOptions {
@@ -58,11 +65,13 @@ impl Default for CheckOptions {
             std_key: None,
             wasm32: false,
             jit: false,
+            supervised: false,
             std_stubs: false,
             check_only: false,
             make_std_known: false,
             entry_world: false,
             ends: false,
+            library: false,
         }
     }
 }

@@ -1,0 +1,177 @@
+// velt/lang/hooks (internal): a program built as a library (`velt build --emit lib`), which a
+// host's own code starts and calls (docs/internals/design/library.md). The host's event loop owns
+// the first thread, so nothing waits on it: `velt_start` runs the modules' initializers and `main`
+// to its first wait and returns; from then on the host calls `velt_run_ready` when its wake was
+// called, or when the time it returned is over; `velt_end` is the end.
+//
+// The thread is lent to the host as it is to a foreign loop (sched_foreign_loop.velt), for the
+// whole of the program and with no task that asked for it: its park goes back to the host (`back`),
+// its relay wakes the host, code the host calls between two turns is the foreign loop's code. As
+// on a JS host (sched_host.velt), the state of `main`'s root is moved to the heap, as `velt_main`
+// returns long before it ends.
+//
+// A `main` that fails ends the process, as in a program (`rootLeft`). One that returned 0 does not
+// end the library: the host's `velt_end` does, and a program starts once in a process.
+
+import { Ptr } from "velt/ffi/ptr";
+import { export as cExport } from "velt/ffi/export";
+import { addressCall, fnAddress, noteStdUse } from "velt/lang/intrinsics";
+import * as os from "#foreign-loop";
+import * as fault from "./library_fault";
+import * as fl from "./sched_foreign_loop";
+import * as rr from "./sched_foreign_loop_turn";
+import * as m from "./sched_mem";
+import * as mk from "./sched_make";
+import * as rt from "./sched_root";
+import * as stop from "./sched_stop";
+import * as t from "./sched_task";
+import * as workers from "./sched_workers";
+import { flushForExit, flushOutput } from "./stdout";
+
+/** What the functions return when they can't do what was asked (velt.h). */
+const E_AGAIN_STARTED: i32 = 1;
+const E_NO_WAKE: i32 = 2;
+const E_NOT_STARTED: i64 = -3;
+const E_INSIDE: i64 = -4;
+
+/** The program's life: not started, started, ended. */
+const NEW: u32 = 0;
+const RUNS: u32 = 1;
+const ENDED: u32 = 2;
+/** The system refused what the turns need: nothing of `main` ran. */
+const REFUSED: u32 = 3;
+const LIFE = new Atomic<u32>(0);
+
+/** The host's wake and its context. */
+const WAKE = new Atomic<u64>(0);
+const CONTEXT = new Atomic<u64>(0);
+
+/** The root's task, its state on the heap, and the compiled code after it. */
+const ROOT = new ThreadLocal<u64>(0);
+const STATE = new ThreadLocal<u64>(0);
+const FINISH = new ThreadLocal<u64>(0);
+
+declare c("c") function velt_main(): i32;
+
+/**
+ * `velt_main`'s root in a library: `poll` with its unpolled state of `size` bytes at `state`;
+ * `failed` and `finish` as `schedForeignRoot` takes them. Runs the first turn.
+ */
+export function schedLibraryMain(
+  poll: usize,
+  state: usize,
+  size: u64,
+  failed: usize,
+  finish: usize,
+): void {
+  noteStdUse("library");
+  const e = workers.started();
+  const wake = WAKE.load("relaxed");
+  if (!os.prepare(fl.reactorBlock(), wake !== 0)) {
+    LIFE.store(REFUSED, "release");
+    return;
+  }
+  // Aligned to 16, every state's most.
+  const heap = m.lastingZeroed(size === 0 ? 1 : (size as usize));
+  m.copy(heap, state, size as usize);
+  fl.schedForeignRoot(failed, finish, heap);
+  STATE.set(heap as u64);
+  FINISH.set(finish as u64);
+  ROOT.set(rt.rootBegin(e, poll, heap) as u64);
+  fl.lend(
+    wake === 0 ? fl.WAKE_NONE : fl.WAKE_CALLBACK,
+    wake,
+    CONTEXT.load("relaxed"),
+    fnAddress(os.arm),
+    fnAddress(os.disarm),
+  );
+  rr.runReady();
+}
+
+/**
+ * `told(message)` gets the message of a fault that ends the process (a panic, an error nobody
+ * caught), once, on the thread it came on. Before `velt_start`, which may fail already.
+ */
+@cExport("velt_on_fault")
+export function onFault(told: Ptr<u8> | null): void {
+  fault.onFault(m.addr(told));
+}
+
+/** Is the program started and not ended? Before, its module state is not made. */
+export function runs(): bool {
+  return LIFE.load("acquire") === RUNS;
+}
+
+/**
+ * Starts the program on this thread, its first from now on, and returns once `main` waits or is
+ * done: 0, or why it didn't start. `wake(context)` is called, from any thread, when
+ * `velt_run_ready` is due; without one (NULL) the host watches the clock and `velt_fd` itself.
+ */
+@cExport("velt_start")
+export function start(wake: Ptr<u8> | null, context: Ptr<u8> | null): i32 {
+  if (LIFE.compareExchange(NEW, RUNS) !== NEW) {
+    return E_AGAIN_STARTED;
+  }
+  WAKE.store(m.addr(wake) as u64, "relaxed");
+  CONTEXT.store(m.addr(context) as u64, "relaxed");
+  // SAFETY: the program's own start, called once.
+  unsafe {
+    velt_main();
+  }
+  // What the first turn printed; the program goes on (`flushForExit` is its end's).
+  flushOutput();
+  return LIFE.load("relaxed") === REFUSED ? E_NO_WAKE : 0;
+}
+
+/**
+ * Runs what is ready, until nothing is: the ms until the next timer (-1: none), or why it ran
+ * nothing (-2: not on the first thread, -3: not started or ended, -4: called by a task's code).
+ */
+@cExport("velt_run_ready")
+export function run(): i64 {
+  if (LIFE.load("acquire") !== RUNS) {
+    return E_NOT_STARTED;
+  }
+  return rr.runReady();
+}
+
+/** The descriptor that is readable when `velt_run_ready` is due (-1: none on this system). */
+@cExport("velt_fd")
+export function fd(): i32 {
+  const rb = fl.reactorBlock();
+  return rb !== 0 ? os.fd(rb) : -1;
+}
+
+/**
+ * Ends the program: nothing of it runs any more, whatever still waits. `main`'s exit code, 0 when
+ * it was not done; negative as `velt_run_ready`'s when it may not end now.
+ */
+@cExport("velt_end")
+export function finish(): i32 {
+  if (LIFE.load("acquire") !== RUNS) {
+    return E_NOT_STARTED as i32;
+  }
+  const may = fl.mayTurn();
+  if (may !== 1) {
+    return (may === 3 ? rr.OFF_FIRST : E_INSIDE) as i32;
+  }
+  LIFE.store(ENDED, "release");
+  const e = t.main();
+  const k = ROOT.get() as usize;
+  fl.takeBack();
+  stop.stopOthers(e);
+  if (!t.rootLeft(k, true) || mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0) {
+    // What still waits is left as it is, with what it holds.
+    rt.finishFailed();
+    flushForExit();
+    return 0;
+  }
+  rt.rootEnd(e, k);
+  rt.finishTail(e);
+  const state = STATE.get() as usize;
+  // SAFETY: lowering's `MainFinish`, a C function taking the root's state and returning an `i32`
+  // (its low 32 bits), run once.
+  const code = (unsafe { addressCall(FINISH.get() as usize, state) } as u32) as i32;
+  m.lastingRelease(state);
+  return code;
+}

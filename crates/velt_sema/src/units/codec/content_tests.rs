@@ -237,6 +237,7 @@ fn another_export_of_a_number_is_said() {
             name: n.to_string(),
             params: vec![],
             ret: hir::CTy::Void,
+            first: false,
             span: found.span,
         });
         let expr = |kind| hir::Expr {

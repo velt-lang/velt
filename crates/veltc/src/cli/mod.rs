@@ -57,9 +57,20 @@ pub enum Emit {
     Llvm,
     /// Object file only.
     Obj,
+    /// Shared library, which a host starts and calls.
+    Lib,
+    /// The same as an archive, which the host links into itself.
+    StaticLib,
     /// Linked executable.
     #[default]
     Exe,
+}
+
+impl Emit {
+    /// A library, of either kind: a host starts the program.
+    pub fn library(self) -> bool {
+        matches!(self, Emit::Lib | Emit::StaticLib)
+    }
 }
 
 /// Arguments shared by `build` and `run`.

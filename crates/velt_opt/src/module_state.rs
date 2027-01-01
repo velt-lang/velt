@@ -48,6 +48,11 @@ use crate::srclocs::{prepend_stmts, push_stmt};
 /// pass caches them as it does the hook's.
 pub(crate) const MODULE_STATE: &str = "_Gmodule_state";
 
+/// Lowering's lookup of a slot nothing changes once it is initialized (`Access::Fixed`), which takes no
+/// module lock: cached as [`MODULE_STATE`]'s calls are, apart from them, as a block it gave says nothing
+/// of the lock.
+const MODULE_FIXED: &str = "_Gmodule_fixed";
+
 /// How far before a block the number of its initialized slots is (rt_abi.md "Module state").
 const READY_BEFORE: i128 = 8;
 
@@ -74,6 +79,8 @@ pub(crate) struct Lookups {
     indirect_releases: bool,
     /// Lowering's lookup function ([`MODULE_STATE`]), whose only argument is the slot.
     state_func: Option<FuncId>,
+    /// The same of [`MODULE_FIXED`].
+    fixed_func: Option<FuncId>,
 }
 
 impl Lookups {
@@ -94,8 +101,14 @@ impl Lookups {
         let roots = [
             hook(velt_common::std_hook!(sched_block_on)),
             hook(velt_common::std_hook!(sched_host_main)),
+            hook(velt_common::std_hook!(sched_library_main)),
         ];
         let (releases, indirect_releases) = releases(program, roots);
+        let lowerings = |name: &str| {
+            (program.funcs.iter())
+                .position(|f| f.symbol == name && f.params.len() == 1)
+                .map(|i| FuncId(i as u32))
+        };
         Lookups {
             state: ext("velt_module_state"),
             state_entry: ext(&velt_common::std_hooks::prebuilt::symbol(
@@ -107,9 +120,8 @@ impl Lookups {
             ],
             releases,
             indirect_releases,
-            state_func: (program.funcs.iter())
-                .position(|f| f.symbol == MODULE_STATE && f.params.len() == 1)
-                .map(|i| FuncId(i as u32)),
+            state_func: lowerings(MODULE_STATE),
+            fixed_func: lowerings(MODULE_FIXED),
         }
     }
 }
@@ -128,7 +140,7 @@ fn named(program: &Program, name: &str) -> Option<FuncId> {
 /// so do the foreign loop's `runReady()` and `letGo` (both never inlined, so their calls stay),
 /// every function that calls one of them or a root (directly, or through calls of other
 /// functions), and every function that makes an indirect call.
-fn releases(program: &Program, roots: [Option<FuncId>; 2]) -> (Vec<bool>, bool) {
+fn releases(program: &Program, roots: [Option<FuncId>; 3]) -> (Vec<bool>, bool) {
     let n = program.funcs.len();
     let mut out = vec![false; n];
     let run_ready = named(
@@ -219,7 +231,9 @@ fn desc_static(b: &BasicBlock, a: &Operand) -> Option<Const> {
 /// Cache the module state lookups of `func`; returns whether any call changed.
 pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
     let none = lookups.state.is_none() && lookups.state_entry.is_none();
-    if none && lookups.state_hooks.iter().all(Option::is_none) && lookups.state_func.is_none() {
+    let funcs = [lookups.state_func, lookups.fixed_func];
+    let hooks = lookups.state_hooks.iter().chain(&funcs);
+    if none && hooks.into_iter().all(Option::is_none) {
         return false;
     }
     let mut sites = vec![];
@@ -267,7 +281,7 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
                 }
             }
             Callee::Func(f) => {
-                if Some(*f) == lookups.state_func {
+                if funcs.contains(&Some(*f)) {
                     // The descriptor is the function's: the function stands for it.
                     if let ([slot], Some(dest)) = (&args[..], dest) {
                         let ty =
@@ -322,7 +336,11 @@ pub(crate) fn run(lookups: &Lookups, func: &mut Function) -> bool {
     // runtime's entry, an integer from std's hooks).
     let mut caches: Vec<(Const, Ty, Local, Local)> = vec![];
     let more = highest_slots(func, &sites, &resets);
+    let fixed = lookups.fixed_func.map(Const::Func);
     for (site, more) in sites.into_iter().zip(more) {
+        // Read without the lock, the number of slots initialized would have to be read with acquire
+        // order, as the lookup does: it asks for each higher slot.
+        let more = more.filter(|_| Some(&site.desc) != fixed.as_ref());
         let (checked, block) = match caches.iter().find(|c| c.0 == site.desc && c.1 == site.ty) {
             Some(&(_, _, c, b)) => (c, b),
             None => {

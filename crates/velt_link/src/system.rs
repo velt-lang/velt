@@ -138,9 +138,12 @@ pub(crate) fn msvc_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
     Ok(args)
 }
 
-pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Vec<OsString> {
+pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Result<Vec<OsString>, String> {
     let p = platform(os);
-    let mut args: Vec<OsString> = p.base_args.iter().map(OsString::from).collect();
+    let mut args: Vec<OsString> = match req.library {
+        Some(_) => crate::library::cc_args(req)?,
+        None => p.base_args.iter().map(OsString::from).collect(),
+    };
     if os == TargetOs::MacOs {
         args.extend(["-arch", macos_arch(req.target)].map(OsString::from));
         let requested = std::env::var("MACOSX_DEPLOYMENT_TARGET").ok();
@@ -187,7 +190,7 @@ pub(crate) fn unix_args(req: &LinkRequest, os: TargetOs) -> Vec<OsString> {
     }
     args.push("-o".into());
     args.push(req.output.into());
-    args
+    Ok(args)
 }
 
 /// `cc` on macOS is a universal driver that links for the architecture the *calling process*
@@ -269,6 +272,7 @@ mod tests {
             release: true,
             native: &[],
             c_libs: &[],
+            library: None,
         };
         let args = msvc_args(&req).unwrap();
         assert!(args.iter().any(|a| a == "/STACK:8388608"), "{args:?}");
@@ -285,9 +289,10 @@ mod tests {
                 release: false,
                 native: &[],
                 c_libs: &[],
+                library: None,
             };
             let os = TargetOs::from_triple(target).unwrap();
-            unix_args(&req, os)
+            unix_args(&req, os).unwrap()
         };
         let min = |target| {
             args(target)
@@ -350,8 +355,9 @@ mod tests {
                 release: false,
                 native: &[],
                 c_libs: &[],
+                library: None,
             };
-            let a = unix_args(&req, TargetOs::from_triple(target).unwrap());
+            let a = unix_args(&req, TargetOs::from_triple(target).unwrap()).unwrap();
             let i = a.iter().position(|s| s == "-arch")?;
             Some(a[i + 1].to_string_lossy().into_owned())
         };
@@ -372,6 +378,7 @@ mod tests {
             release: false,
             native: &[],
             c_libs: &[],
+            library: None,
         };
         let a: Vec<String> = msvc_args(&req)
             .unwrap()
@@ -392,12 +399,14 @@ mod tests {
             release: true,
             native: &[],
             c_libs: &[],
+            library: None,
             target: "x86_64-unknown-linux-gnu",
             runtime_lib: Path::new("libvelt_support.a"),
             output: Path::new("out"),
             ..req
         };
         let a: Vec<String> = unix_args(&req, TargetOs::Linux)
+            .unwrap()
             .iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();

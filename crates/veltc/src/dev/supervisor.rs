@@ -701,6 +701,7 @@ pub(super) fn build_exe(
     opts.emit = Emit::Exe;
     // `velt dev --exe` builds what a debugger attaches to.
     opts.debug_vars = true;
+    opts.supervised = true;
     match driver::build(sess, &opts) {
         Ok(Artifact::Executable(exe)) => Ok(Launch {
             program: vpm::relpath::absolute(&exe),

@@ -56,8 +56,8 @@ mod units_defs;
 
 pub(crate) use record_conversions::record_args;
 pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
-use sched_lists::SCHED_CELL_HOOKS;
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
+use sched_lists::{LIBRARY_HOOKS, SCHED_CELL_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
 pub(crate) use stubs::{fn_stub, stub_unreached};
@@ -159,6 +159,7 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_plain),
     velt_common::std_key!(record_map),
     velt_common::std_key!(record_positions),
+    velt_common::std_key!(record_put),
     velt_common::std_key!(record_set),
     velt_common::std_key!(proxy_target),
     velt_common::std_key!(proxy_get),
@@ -250,6 +251,8 @@ pub(crate) struct Lazy {
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
+    /// `velt dev` runs the program (`CheckOptions::supervised`).
+    pub supervised: bool,
     /// Nothing lowers the checked program (`CheckOptions::check_only`): see [`lowers`].
     pub check_only: bool,
     /// Per module: how it is checked (empty while off).
@@ -355,6 +358,7 @@ impl Lazy {
             on: std::env::var_os("VELT_CHECK_ALL_STD").is_none(),
             check_all: false,
             jit: false,
+            supervised: false,
             check_only: false,
             modules: vec![],
             unnoted: None,
@@ -573,6 +577,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found[from..].sort_unstable();
         if lowers {
             sched_hooks(cx, &mut found);
+            first_thread_hook(cx, &mut found);
             module_hooks(cx, &mut found);
             share_off::share_off_hooks(cx, &mut found);
             cpu_hook(cx, &mut found);
@@ -604,7 +609,7 @@ pub(super) fn units_restart(cx: &mut Ctx) {
 /// hooks for module state ([`module_hooks`], velt_vir `module_state.rs`), and never calls a task or
 /// timer hook (#2649 P3(a)).
 fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.tasks;
+    let wanted = cx.lazy.live.tasks || cx.library;
     if cx.lazy.sched_hooks || !wanted {
         return;
     }
@@ -641,9 +646,26 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     if cx.wasm32 {
         demanded::hooks(cx, HOST_HOOKS, found);
     }
+    if cx.library {
+        cx.demand_std(velt_common::std_module!(lang_hooks_sched_library));
+        demanded::hooks(cx, LIBRARY_HOOKS, found);
+    }
     if cfg!(debug_assertions) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
         demanded::hooks(cx, SCHED_CELL_HOOKS, found);
+    }
+}
+
+/// What a C function that runs on the program's first thread alone asks first (velt_vir
+/// `c_export.rs`), in a program with one.
+fn first_thread_hook(cx: &mut Ctx, found: &mut Vec<DefId>) {
+    if cx.c_exports.iter().any(|e| e.first) {
+        cx.demand_std(velt_common::std_module!(lang_hooks_program_thread));
+        let hooks = [
+            velt_common::std_hook!(program_thread),
+            velt_common::std_hook!(on_program_thread),
+        ];
+        demanded::hooks(cx, &hooks, found);
     }
 }
 
@@ -759,7 +781,7 @@ mod tests;
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Lazy {
-        on, check_all, jit, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
+        on, check_all, jit, supervised, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
         record_conversion, generic_target, gives_list, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
         dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,

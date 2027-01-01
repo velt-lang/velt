@@ -6,7 +6,7 @@
 import type { ExtraKeys } from "velt/lang/hooks/extra_keys";
 import { extraGet, extraKeyNames } from "velt/lang/hooks/extra_keys";
 import { indexIn } from "velt/lang/hooks/extra_names";
-import { RECORD_SET } from "velt/lang/hooks/keys";
+import { RECORD_PUT } from "velt/lang/hooks/keys";
 import { cold } from "velt/lang/intrinsics/decorators";
 
 /**
@@ -17,6 +17,6 @@ import { cold } from "velt/lang/intrinsics/decorators";
 @cold
 export function extraInto(r: Record<string, any>, e: ExtraKeys, own: string[], have: string[]) {
   for (const k of extraKeyNames(e, own, have, false)) {
-    r[RECORD_SET](k, indexIn(own, k) >= 0 ? undefined : extraGet(e, k));
+    r[RECORD_PUT](k, indexIn(own, k) >= 0 ? undefined : extraGet(e, k));
   }
 }

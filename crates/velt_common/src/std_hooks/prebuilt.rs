@@ -540,8 +540,10 @@ pub fn facts_on(object: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, list)| list)
 }
 
-/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
-/// program wait at chosen points. A program that notes one links no such object.
+/// The fact of a library (`velt build --emit lib`), which doesn't link the executor's object.
+pub const LIBRARY: &str = "library";
+
+/// The facts only std's own tests note (waits at chosen points), off in the executor's object: such a test links none.
 pub const TESTS_ONLY: &[&str] = &[
     "orderDeliverPause",
     "orderFlightPause",
@@ -641,13 +643,14 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
-/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) and that of regular expressions
-/// ([`REGEX`]) in debug builds only, as a release build compiles them into the program, and every
-/// other.
+/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
+/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
+/// native build and in debug builds for WebAssembly, and every other.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
-        TLS | REGEX => !release,
+        TLS => !release,
+        REGEX => !(wasm && release),
         _ => true,
     }
 }

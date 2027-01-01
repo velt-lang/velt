@@ -81,7 +81,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.push_scope(ScopeKind::Block);
             let code = lw.run_async_main(def);
             lw.sched_finish(&code);
-            lw.fn_props_exit();
+            if !lw.cx.library {
+                lw.fn_props_exit();
+            }
             lw.exit_main(code);
             lw.scopes.clear();
             return lw.finish_export();
@@ -116,7 +118,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             code
         };
-        lw.fn_props_exit();
+        if !lw.cx.library {
+            lw.fn_props_exit();
+        }
         lw.exit_main(code);
         lw.scopes.clear();
         lw.finish_export()
@@ -125,6 +129,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// The end of `velt_main` (or, on a JS host, of the code after its root) with exit code
     /// `code`: stdout is flushed first, after everything else the program does.
     fn exit_main(&mut self, code: Operand) {
+        if self.cx.library {
+            // The host has the thread back; the end is `MainFinish`'s (`velt_end`). No flush for an
+            // exit, after which what the other threads print is dropped: the program runs on.
+            self.terminate(Terminator::Return(code));
+            return;
+        }
+        self.end_main(code);
+    }
+
+    /// The end of the program with exit code `code`.
+    fn end_main(&mut self, code: Operand) {
         // Module state is dropped by now where it is at all (`module_exit`, `sched_finish`: a run
         // that counts its blocks): what it held of cyclic garbage is in the root set outside every
         // task (glue/cycle_desc.rs).
@@ -210,6 +225,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
     fn run_root(&mut self, poll: Operand, s: vir::Local) -> Option<Operand> {
         let a = self.addr(Place::local(s));
         let js_host = super::host::js_host(&self.cx.target);
+        if self.cx.library {
+            let (size, _) = self.cx.size_align(self.locals[s.0 as usize].ty);
+            self.library_root(poll, &a, size as u64);
+            return None;
+        }
         if !js_host {
             self.foreign_root(&a);
             self.sched_block_on(poll, a.clone());
@@ -243,7 +263,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             lw.assign(Place::local(s), Rvalue::Use(Operand::Copy(st)));
             lw.sync_main_tail(s, ret, throws)
         };
-        lw.exit_main(code);
+        if lw.cx.library {
+            lw.fn_props_exit();
+        }
+        lw.end_main(code);
         lw.scopes.clear();
         lw.finish("_Gmain_finish".into(), vec![Ty::Ptr], Ty::I32)
     }

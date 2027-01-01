@@ -113,6 +113,7 @@ fn check(what: &str, dir: &Path, link: &dyn Fn(&velt_link::LinkRequest) -> Resul
         release: false,
         native: &native,
         c_libs: &[],
+        library: None,
     })
     .unwrap_or_else(|e| panic!("{what}: the link failed:\n{e}"));
     // Both: the shared library's 30, not the 99 of the archive's member that defines the same

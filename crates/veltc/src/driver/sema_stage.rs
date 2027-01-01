@@ -172,11 +172,13 @@ fn sema_once(
         std_key: units_key::units_std_key(sess, scope, loaded),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
+        supervised: scope.jit || opts.supervised,
         std_stubs: sess.stubbed,
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,
         entry_world: sess.entry_world,
         ends: sess.ends,
+        library: opts.emit.library(),
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;
@@ -222,7 +224,9 @@ fn sema_once(
         .take()
         .and_then(std::sync::Arc::into_inner);
     if let Some(finder) = finder.or(of_unit) {
+        let before = sess.generator_inputs.len();
         sess.prebuilt = std_cache::prebuilt_found(finder, &mut sess.generator_inputs);
+        (sess.hook_inputs).push(before..sess.generator_inputs.len());
     }
     sess.native = crate::native::check_trust(
         &loaded.modules,
