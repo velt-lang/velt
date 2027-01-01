@@ -39,6 +39,12 @@ pub(super) fn runs_nothing(i: hir::Intrinsic) -> bool {
                 | I::HoldsNull
                 // Constants of the program.
                 | I::StdUsed
+                | I::HoldsString
+                | I::HoldsDynamic
+                // What an `any` holds: no trap, accessor or conversion is asked.
+                | I::AnyTag
+                | I::AnyTypeof
+                | I::AnyStrictEq
                 | I::FnMayThrow
                 | I::AnyMethodCalled
                 | I::IsExactClass
