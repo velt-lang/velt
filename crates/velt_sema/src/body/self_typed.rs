@@ -112,7 +112,7 @@ fn trial(fcx: &mut FnCx, d: DefId, e: &velt_syntax::ast::Expr) -> Trial {
     }
 }
 
-/// Asks for the type of constant `d` where its initializer's, `t`, holds one that isn't known and nothing says
+/// Asks for the type of constant (or `let`) `d` where its initializer's, `t`, holds one that isn't known and nothing says
 /// so: a method of an object literal without a written result that uses the constant, met in a try that was
 /// undone with what it reported, is there with that result for the next check.
 pub(super) fn report_unknown(fcx: &mut FnCx, d: DefId, t: TyId) {
@@ -125,7 +125,7 @@ pub(super) fn report_unknown(fcx: &mut FnCx, d: DefId, t: TyId) {
     }
     let silent = !super::recheck::reported(fcx.cx);
     if let Some(g) = fcx.cx.global(d).filter(|_| silent) {
-        let error = needs_type(&g.name, "const", "", g.span);
+        let error = needs_type(&g.name, if g.mutable { "let" } else { "const" }, "", g.span);
         fcx.cx.error(error);
     }
 }
