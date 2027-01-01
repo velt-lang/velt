@@ -412,6 +412,9 @@ impl FnLower<'_, '_> {
         self.any_set_proto(key, v);
         let proto = OBJECT_PROTO.into_iter().filter(|n| *n != "__proto__");
         let next = self.on_keys(key, proto);
+        if self.cx.extras_slot(ty).is_some() {
+            self.any_set_own_proto((data, key, v), ty);
+        }
         self.any_set_refuse(v, ST_UNSUPPORTED);
         self.switch_to(next);
         // A key the object has that its type lacks, or a new one, when its type keeps them

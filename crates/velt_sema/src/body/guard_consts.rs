@@ -24,6 +24,11 @@ impl FnCx<'_, '_> {
             self.note_const_strings(local, e);
         }
         self.note_guard_const(local, v);
+    }
+
+    /// Notes what object the variable `local`, declared with the value `h`, is made of
+    /// (`crate::extra_keys::named`).
+    pub(super) fn note_local_made_of(&mut self, local: LocalId, h: &hir::Expr) {
         if !self.cx.scopes[self.module].is_std {
             if let Some(span) = super::locals::declared(&self.f, local) {
                 let at = self.made_of_local(h);

@@ -6,7 +6,8 @@
 //! The program still builds, and it says so only where the loss is certain to be seen: `x.f = v` is a
 //! statement, `o.f` is read by that name in a later statement of the same block, and `o` is used in no
 //! other way in between (it may be written there, or by who it is handed to). The same with the two the
-//! other way round, where `x` is declared above the write. Both are constants. Nor is it said where a
+//! other way round, where `x` is declared above the write. Both are constants, or variables that are given
+//! no other value. Nor is it said where a
 //! statement above in the block writes the field of the other one: a program that writes both. A part of
 //! `x` (`x.p.f = v`) may be shared with `o`: a write to one says nothing.
 
@@ -26,7 +27,9 @@ pub(crate) fn warn(cx: &mut Ctx) {
         return;
     }
     let casts = std::mem::take(&mut cx.added_keys.cast_from);
+    let given = Given::of(cx);
     let copies: Vec<CastFrom> = (casts.iter().copied())
+        .filter(|c| ![c.made, c.of].iter().any(|v| given.0.contains(v)))
         .filter(|c| is_copy(cx, *c))
         .collect();
     cx.added_keys.cast_from = casts;
@@ -64,6 +67,36 @@ pub(crate) fn warn(cx: &mut Ctx) {
                     another way, so the cast makes a new object, where Node keeps the one. Write to the \
                     one that is read, or cast the object to a type with the fields it has";
         cx.error(Diagnostic::warning(msg, w.span).with_note(note));
+    }
+}
+
+/// The variables the program gives another value than the one they are declared with.
+#[derive(Default)]
+struct Given(rustc_hash::FxHashSet<Constant>);
+
+impl Given {
+    fn of(cx: &Ctx) -> Given {
+        let mut out = Given::default();
+        for d in (0..cx.defs.len() as u32).map(DefId) {
+            let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) else {
+                continue;
+            };
+            if !crate::any_iface_sites::std_def(cx, d) {
+                let mut find = FindGiven(&mut out, &f.body.locals);
+                visit_ref::block(&f.body.block, &mut find);
+            }
+        }
+        out
+    }
+}
+
+struct FindGiven<'a>(&'a mut Given, &'a [LocalDef]);
+
+impl Visit for FindGiven<'_> {
+    fn expr(&mut self, e: &Expr) {
+        if let E::Assign { place, .. } | E::CompoundAssign { place, .. } = &e.kind {
+            self.0 .0.extend(constant(place, self.1));
+        }
     }
 }
 
