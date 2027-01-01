@@ -355,12 +355,16 @@ function onWorkerZero(module, provided, write) {
 
 // A message carries an error's name only where it is one of JavaScript's own, and none of its fields.
 
-const KINDS = { EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
+/** Those of an error that aren't enumerable, as `new` makes it; the last is an `AggregateError`'s. */
+const HIDDEN = ["name", "message", "stack", "cause", "errors"];
+const KINDS = { AggregateError, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
 
 /** What a message can carry of a thrown `value`, for `unpacked`; `what` starts the text of one it can't. */
 function packed(value, what = "") {
-  const whole = carried(value, new Set());
-  if (whole) return whole;
+  return carried(value, new Set()) ?? asText(value, what);
+}
+
+function asText(value, what = "") {
   let text = "a value that has no text was thrown";
   try {
     text = String(value);
@@ -377,14 +381,16 @@ function carried(value, within) {
     within.add(value);
     const kind = Object.keys(KINDS).find((name) => value instanceof KINDS[name]);
     const fields = [];
-    for (const key of new Set(["name", "message", "stack", "cause", ...Object.keys(value)])) {
+    for (const key of new Set([...HIDDEN, ...Object.keys(value)])) {
       let field;
       try {
         field = value[key];
       } catch {
         continue;
       }
-      const sent = field === undefined ? undefined : carried(field, within);
+      if (field === undefined && !Object.hasOwn(value, key)) continue;
+      const errors = key === "errors" && kind === "AggregateError" && Array.isArray(field);
+      const sent = errors ? { list: field.map((e) => carried(e, within) ?? asText(e)) } : carried(field, within);
       if (sent) fields.push([key, sent]);
     }
     within.delete(value);
@@ -394,11 +400,12 @@ function carried(value, within) {
   }
 }
 
-function unpacked({ value, kind, fields }) {
+function unpacked({ value, list, kind, fields }) {
+  if (list) return list.map(unpacked);
   if (!fields) return value;
-  const error = new (KINDS[kind] ?? Error)();
+  const error = new (KINDS[kind] ?? Error)([]);
   for (const [key, field] of fields) {
-    const enumerable = !["name", "message", "stack", "cause"].includes(key);
+    const enumerable = !HIDDEN.includes(key) || (key === "errors" && kind !== "AggregateError");
     Object.defineProperty(error, key, { value: unpacked(field), enumerable, writable: true, configurable: true });
   }
   return error;

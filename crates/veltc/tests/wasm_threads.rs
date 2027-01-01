@@ -187,7 +187,7 @@ fn a_run_that_fails_leaves_no_worker() {
         });
         let fields = ["fields:", "fields inside:"].map(|what| {
             format!(
-                "{what} true Refused the page's rule true {{\"code\":7,\"at\":{{\"line\":[1,2]}}}}\n \
+                "{what} true Refused the page's rule true {{\"code\":7,\"at\":{{\"line\":[1,2]}}}} true false\n \
                  cause: true the page's limit {{\"most\":3}}\n"
             )
         });
@@ -197,7 +197,8 @@ fn a_run_that_fails_leaves_no_worker() {
              reason\na reason: RangeError the page\n\
              not to be sent: Error velt: the program could not start: () => 1\n\
              no text: Error velt: the program could not start: a value that has no text was thrown\n\
-             {fields}not to be sent inside: Error velt: () => 1\n\
+             {fields}many: true AggregateError 0\n errors: true no 1 {{\"n\":1}}, true no 2 {{\"n\":2}}, false velt: () => 1 {{}}\n\
+             not to be sent inside: Error velt: () => 1\n\
              exit 1: Error velt: a worker ended, with exit code 1, before the program did\n\
              exit 0: Error velt: a worker ended, with exit code 0, before the program did\n\
              transfer: DataCloneError \nmodule: TypeError \nwrite: RangeError the page's own\n\
