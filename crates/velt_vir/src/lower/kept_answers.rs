@@ -26,6 +26,8 @@
 //!   again (`readers`).
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body. Who was built with another answer is lowered again too.
+//! - `boxing.interior`: the types borrowed inside a counted object. One question goes by it
+//!   (`Cx::unique_refs`), and who asked it of a type that is among them now is lowered again.
 //! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
 //! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
 //!   every closure.
@@ -183,6 +185,8 @@ pub(in crate::lower) enum About {
     Traced(TyId),
     /// `Cx::loose_may_write` of one.
     LooseWrites(TyId, u32),
+    /// `Cx::unique_refs` of this type, where it said yes.
+    Unique(TyId),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
 }
@@ -480,7 +484,7 @@ impl Cx<'_> {
                         About::Stores(callee) => self.callees[callee as usize].0,
                         About::Writes(d, _) | About::Body(d) => d,
                         // Asked apart (kept.rs `trace_again`).
-                        About::Traced(_) => continue,
+                        About::Traced(_) | About::Unique(_) => continue,
                         About::Reaches(..) => {
                             return differs("which params may reach a function value");
                         }

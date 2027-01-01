@@ -12,6 +12,7 @@
 
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
+mod fixed;
 mod reassigned;
 mod unread;
 pub(super) use reassigned::Reassigned;
@@ -36,6 +37,9 @@ pub(super) enum Access {
     /// `State` for a slot of a `workers.process` module (#5224): in a program with isolates the
     /// block `main` uses, under the module lock, also from a worker's isolate.
     Process,
+    /// `State` for a slot nothing changes once it is initialized (module_state/fixed.rs): without the
+    /// module lock then.
+    Fixed,
     /// `() -> ptr`: the block, allocated and initialized on the first access, unchecked.
     Block,
     /// `(state: ptr, n: u64)`: slots up to `n` may be read from now on.
@@ -180,7 +184,7 @@ impl Cx<'_> {
 
     /// The descriptor `{ size, align, init, drop, names, rest, refresh }` of the program's module
     /// state.
-    fn module_desc(&mut self) -> StaticId {
+    pub(super) fn module_desc(&mut self) -> StaticId {
         record::named("module", || ().say());
         if let Some(d) = self.module_desc {
             return d;
@@ -332,7 +336,7 @@ impl FnLower<'_, '_> {
     /// [`Self::module_block`]'s function: the executor in Velt's hook or the runtime's entry.
     /// `process`: for a slot of a `workers.process` module, the block `main` uses also in a
     /// worker's isolate.
-    fn state_through(&mut self, slot: Operand, process: bool) -> Operand {
+    pub(super) fn state_through(&mut self, slot: Operand, process: bool) -> Operand {
         let desc = self.cx.module_desc();
         if self.cx.module_sched() && self.cx.isolates && !process {
             // A worker's own copy in its isolate (sched_isolate.velt), else the shared block.
@@ -485,7 +489,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The address of module descriptor `desc`, as a hook's `usize` argument.
-    fn desc_arg(&mut self, desc: StaticId) -> Operand {
+    pub(super) fn desc_arg(&mut self, desc: StaticId) -> Operand {
         let p = Operand::Const(Const::Static(desc), Ty::Ptr);
         self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
     }
@@ -729,6 +733,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.terminate(Terminator::Return(super::unit()));
                 ("_Gmodule_ready", vec![Ty::Ptr, Ty::U64], Ty::Unit)
             }
+            Access::Fixed => lw.fixed_access_body(),
             Access::Touch | Access::With | Access::WithEnd => lw.module_lock_body(a),
         };
         lw.scopes.clear();
