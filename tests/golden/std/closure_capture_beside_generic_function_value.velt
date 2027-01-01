@@ -1,0 +1,77 @@
+// As closure_beside_generic_function_value: there a kept closure read a copy of what it captured;
+// here the field write after the capture was refused ("cannot assign to `out` after a stored
+// closure captured it"), for a closure that never leaves its task.
+class Access<W> {
+  constructor(readonly look: (n: number) => Promise<W>) {}
+
+  only(may: (who: W) => boolean): Access<W> {
+    const { look } = this;
+    return new Access<W>(async (n: number): Promise<W> => {
+      const who = await look(n);
+      if (!may(who)) {
+        throw new Error("not this one");
+      }
+      return who;
+    });
+  }
+}
+
+const everyone: Access<null> = new Access<null>(async (n: number): Promise<null> => null);
+
+abstract class Handled {
+  abstract ask(n: number): Promise<string>;
+}
+
+class Answers<W> extends Handled {
+  constructor(readonly access: Access<W>) {
+    super();
+  }
+  async ask(n: number): Promise<string> {
+    return `${await this.access.look(n)}`;
+  }
+}
+
+function handle<W>(access: Access<W>): Handled {
+  return new Answers<W>(access);
+}
+
+class State {
+  name: string = "pending";
+}
+
+class Hole {
+  constructor(readonly ready: () => Promise<string>) {}
+}
+
+class Out {
+  holes: Hole[] = [];
+  next: number = 0;
+}
+
+function scoped(out: Out, state: State): void {
+  const ready = async (): Promise<string> => `${state.name} ${out.next}`;
+  out.next += 1;
+  out.holes.push(new Hole(ready));
+}
+
+async function word(): Promise<string> {
+  await yieldNow();
+  return "ready";
+}
+
+async function written(): Promise<string> {
+  const state = new State();
+  const out = new Out();
+  scoped(out, state);
+  await word().then((w) => {
+    state.name = w;
+  });
+  return await out.holes[0].ready();
+}
+
+async function main() {
+  console.log(await written());
+  const handled = handle(everyone);
+  const t = spawn((async () => handled.ask(1))());
+  console.log(await t);
+}
