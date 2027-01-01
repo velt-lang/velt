@@ -4,11 +4,13 @@
 
 mod common;
 
-use common::programs::err_src;
+use common::programs::{err_src, ok_src};
+use velt_sema::hir::FnWrapped;
 
 /// `A` holds `Q0`, whose function is 240 types down, and `P0`, 150 types deep, which its walk
-/// looks into first; an `A` and a `Q0` are both held as `any`.
-fn deep_and_wide() -> String {
+/// looks into first; an `A` and a `Q0` are both held as `any`. The function, read out of it as one that
+/// takes nothing, is widened to the type `to`.
+fn deep_and_wide(to: &str) -> String {
     let (p, q) = (150, 240);
     let mut out = String::new();
     for (name, n, end) in [
@@ -33,15 +35,27 @@ fn deep_and_wide() -> String {
             const a: A = { b, z: { p0: null } };\n  const whole: any = a;\n  \
             const held: any = b;\n  let cur: any = held;\n";
     out += &format!("  for (let i = 0; i < {q}; i++) {{ cur = cur[`q${{i}}`]; }}\n");
-    out + "  const f = cur.cb as () => number;\n  const g: (x: number) => number = f;\n  \
-           console.log(g(5), typeof whole);\n}\n"
+    out + &format!(
+        "  const f = cur.cb as () => number;\n  const g: {to} = f;\n  \
+         console.log(g(5), typeof whole);\n}}\n"
+    )
 }
 
+/// An argument that may be left out can't be passed on, so the widening is refused where the function is found.
 #[test]
 fn a_function_past_the_end_of_another_walk_is_found() {
-    let diags = err_src(&deep_and_wide());
+    let diags = err_src(&deep_and_wide("(x?: number) => number"));
     assert!(
-        diags.contains("converts to `(f64) => f64` by passing it only the first arguments"),
+        diags.contains("by passing it only the first arguments"),
         "{diags}"
     );
+}
+
+/// Any other argument is passed on (the program prints 5), by the entry that the cast's closure has where the
+/// function is found.
+#[test]
+fn a_function_past_the_end_of_another_walk_gets_its_argument() {
+    let p = ok_src(&deep_and_wide("(x: number) => number"));
+    let passes_on = |w: &FnWrapped| matches!(w, FnWrapped::HiddenLocal(..));
+    assert!(p.fn_wrappers.values().any(passes_on));
 }
