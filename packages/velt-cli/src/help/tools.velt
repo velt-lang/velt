@@ -73,6 +73,27 @@ export function targetHelp(): CommandHelp {
   };
 }
 
+/** `velt tool --help`. */
+export function toolHelp(): CommandHelp {
+  return {
+    name: "tool",
+    summary: "List or run the tools this project's packages bring",
+    usage: ["tool [<package>]", "tool <package> <name> [<args>...]"],
+    about:
+      "A package can bring programs for the command line (`tools` in its package.velt). `velt " +
+      "<name>` runs one in a project that has the package in its dependencies or devDependencies; " +
+      "`velt tool <package> <name>` does too where two packages have the name or it is a command of " +
+      "Velt's. A tool runs only when its name is typed. It is a program with your rights, as what " +
+      "`velt run` runs: use those of packages you trust. It is built on its first use, with the " +
+      "versions in velt.lock.json, and runs in the project's root with everything after its name.",
+    options: [],
+    examples: [
+      ["velt tool", "the tools of this project's packages"],
+      ["velt tool velvet pack --help", "ask the tool `pack` of the package velvet"],
+    ],
+  };
+}
+
 /** `velt toolchain --help`. */
 export function toolchainHelp(): CommandHelp {
   return {

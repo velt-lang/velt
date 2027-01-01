@@ -37,6 +37,7 @@ export const pkg: Package = {
   lint: { perf: "warn" },       // optional: how loud the lint rules are
   build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
+  tools: { pack: "src/tools/pack.velt" },  // optional: programs for its users' command line
   define: { __DEV__: "false" }, // optional: build-time constants (root package only)
   allowNative: ["velt/db/sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
@@ -674,6 +675,16 @@ package directory inside it, which the record would still vouch for.
   without ASCII case), → a file below `./src/`; `{{name}}` in it
   becomes the program's name). Missing `target`, `condition` or `entry`, or an unknown key, is
   an error. `to_velt` writes it after `hostModules`; `velt manifest --json` prints it.
+- `tools`: programs for the command line of the projects that depend on the package, `Record<string,
+  string | { entry, description? }>` (`Manifest::tools`, `vpm::manifest::tools`). `velt <name>` runs one
+  there, and `velt tool <package> <name>`. One runs only when somebody types its name: reading the
+  field builds and runs nothing, whoever reads it. A name is one segment of a package's name, of at most
+  64 characters; two that differ only in `-` and `_` are an error. `entry` is a `/`-separated path below
+  `src/` without `.` and `..` (an archive carries only `src/`), a `.velt`, `.ts` or `.tsx` file. The
+  string form is an `entry` alone. `description` has the rules of the package's. A publish, and the
+  registry, refuse a package without a file its `tools` name, spelled exactly so. A
+  `package.local.velt` can't have the field. `to_velt` writes it after `host`, a tool without a
+  description as its string; `velt manifest --json` prints each as an object, when there are any.
 - `entry` is a `/`-separated path inside the package (not empty, not absolute, no `..`).
 - `description`: one line of at most 300 characters (Unicode scalar values), no
   control characters, no leading or trailing whitespace, not empty. `keywords`: at most 10

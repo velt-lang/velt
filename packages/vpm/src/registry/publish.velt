@@ -15,6 +15,7 @@ import {
   PackageIndex,
   publishPathProblem,
   sortedKeys,
+  toolsFilesProblem,
   Version,
   workersFilesProblem,
 } from "registry-core";
@@ -247,7 +248,10 @@ async function publishUnlocked(
     files.push({ path: NATIVE_LIBRARIES_FILE, bytes: utf8Encode(text) });
     files.sort((a: ArchiveEntry, b: ArchiveEntry): number => compareUtf8(a.path, b.path));
   }
-  const refused = publishPathProblem(files) ?? workersFilesProblem(manifest, files);
+  const refused =
+    publishPathProblem(files) ??
+    workersFilesProblem(manifest, files) ??
+    toolsFilesProblem(manifest, files);
   if (refused != null) {
     throw new VpmError(`cannot publish \`${name}\`: ${refused}`);
   }

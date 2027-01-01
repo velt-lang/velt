@@ -352,7 +352,13 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
                 .parent()
                 .filter(|d| !d.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            let mut project = Project::find(dir, args.locked, &opts.target())?;
+            let mut project =
+                match args.tool {
+                    false => Project::find(dir, args.locked, &opts.target())?,
+                    true => Some(super::tools::installed(&opts.target())?.ok_or(
+                        "the packages of this project are not installed as they are written",
+                    )?),
+                };
             if let Some(name) = &args.host {
                 let stem = file.file_stem().unwrap_or_default().to_string_lossy();
                 let graph = project.as_ref().map(|p| &p.graph);

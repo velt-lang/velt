@@ -1,0 +1,119 @@
+// velt-cli (internal): running a package's tool. It is built as a program of the project, with the
+// project's versions, and then this process becomes it: its arguments, its streams, its environment,
+// Ctrl-C and its exit code are the tool's own.
+//
+// What is built is kept in the user's `VELT_HOME`, not in the project: no checkout and no archive of a
+// project can bring one.
+
+import { fileNameOf } from "registry-core";
+import { sha256 } from "velt/crypto";
+import { hexEncode, utf8Encode } from "velt/encoding";
+import { mkdirSync, readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { chdir, removeEnv, setEnv } from "velt/process";
+import { spawn } from "velt/process/child";
+import { becomeProgram, EXE_SUFFIX, isFile, veltHome, VpmError, writeAtomic } from "vpm";
+import { AlreadySaid } from "../toolchain/already_said";
+import { CLI_VAR } from "../compile/cli_var";
+import { compilerPath } from "../toolchain/compiler";
+import { currentDirectory } from "../package/current";
+import { ownPath } from "../toolchain/own_path";
+import { error, status } from "../terminal/style";
+import { FoundTool, packageLabel } from "./find_tool";
+import { ProjectPackages } from "./project_packages";
+
+/** Tells a tool the directory it was started in: its own is the project's root. */
+const CWD_VAR: string = "VELT_TOOL_CWD";
+
+/** Tells a tool the path of a JSON file about the project (docs/internals/contracts/cli.md). */
+const INFO_VAR: string = "VELT_TOOL_INFO";
+
+/** Where the tools of the project at `root` are built. */
+export function toolsDirectory(root: string): string throws VpmError {
+  const key = hexEncode(sha256(utf8Encode(root))).slice(0, 32);
+  return join(veltHome(), `tools/${key}`);
+}
+
+/**
+ * Builds `found`, a tool of `all`, when it isn't as built last, and becomes it with this process's
+ * arguments from `ownFrom` on. Gives its exit code where it returns (Windows).
+ */
+export async function runTool(
+  all: ProjectPackages,
+  found: FoundTool,
+  ownFrom: usize,
+): Promise<i32> throws VpmError {
+  const home = toolsDirectory(all.project);
+  const dir = join(home, fileNameOf(found.of.name));
+  const exe = join(dir, `${found.name}${EXE_SUFFIX}`);
+  const startedIn = currentDirectory();
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch (e) {
+    throw new VpmError(`cannot create \`${dir}\`: ${(e as Error).message}`);
+  }
+  if (!isFile(exe)) {
+    status("Building", `${found.name} (${packageLabel(found.of)})`);
+  }
+  await build(all, found, exe);
+  const info = join(home, "project.json");
+  writeInfo(info, all);
+  setEnv(CWD_VAR, startedIn);
+  setEnv(INFO_VAR, info);
+  try {
+    chdir(all.project);
+  } catch (e) {
+    throw new VpmError(`cannot enter \`${all.project}\`: ${(e as Error).message}`);
+  }
+  return becomeProgram(exe, [], ownFrom);
+}
+
+async function build(
+  all: ProjectPackages,
+  found: FoundTool,
+  exe: string,
+): Promise<void> throws VpmError {
+  const path = compilerPath();
+  setEnv(CLI_VAR, ownPath());
+  let code: i64 = 0;
+  try {
+    const child = spawn(path, ["tool", join(found.of.dir, found.tool.entry), exe], {
+      cwd: all.project,
+    });
+    code = await child.wait();
+    child.close();
+  } catch (e) {
+    throw new VpmError(`cannot run \`${path}\`: ${(e as Error).message}`);
+  }
+  removeEnv(CLI_VAR);
+  if (code != 0) {
+    const tool = `the tool \`${found.name}\` of ${packageLabel(found.of)}`;
+    error(`${tool} does not build with velt ${all.version}`);
+    throw new AlreadySaid(`${tool} does not build`);
+  }
+}
+
+/** Writes what a tool is told of the project, where the file doesn't say so already. */
+function writeInfo(path: string, all: ProjectPackages): void throws VpmError {
+  const packages = all.packages.map(
+    (p) => ({
+      name: p.name,
+      version: p.version,
+      dir: p.dir,
+      direct: p.direct,
+      dev: p.dev,
+      through: p.through,
+    }),
+  );
+  const info = { format: 1, velt: ownPath(), version: all.version, project: all.project, packages };
+  const text = `${JSON.stringify(info, null, 2)}\n`;
+  let old = "";
+  try {
+    old = readFileSync(path);
+  } catch (e) {
+    old = "";
+  }
+  if (old != text) {
+    writeAtomic(path, text);
+  }
+}

@@ -27,6 +27,7 @@ import {
   cleanHelp,
   cacheHelp,
   targetHelp,
+  toolHelp,
   toolchainHelp,
   playgroundHelp,
   doctorHelp,
@@ -54,6 +55,7 @@ export const COMMAND_NAMES: string[] = [
   "manifest",
   "native",
   "target",
+  "tool",
   "toolchain",
   "search",
   "login",
@@ -108,6 +110,8 @@ export function helpOf(name: string): CommandHelp | null {
       return nativeHelp();
     case "target":
       return targetHelp();
+    case "tool":
+      return toolHelp();
     case "toolchain":
       return toolchainHelp();
     case "search":
