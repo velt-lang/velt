@@ -164,10 +164,10 @@ pub(crate) fn emit_unit_capped(
         )?);
     }
     out.push('\n');
-    // WebAssembly programs are one unit.
+    let defines_main = unit_defines_main(program, unit);
     out.push_str(&match target.threads {
-        true => crate::function::thread_blocks(program),
-        false => crate::function::tls_globals(program, unit_defines_main(program, unit)),
+        true => crate::function::thread_blocks(program, defines_main),
+        false => crate::function::tls_globals(program, defines_main),
     });
     let eh_definitions = crate::eh::definitions(program, target, personality_of(program, unit));
     out.push_str(&eh_definitions);
