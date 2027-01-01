@@ -1,0 +1,4 @@
+// A library whose generated code calls `Object.create(null)` (gen.velt).
+
+/** A new `T`, a record, without a prototype. */
+export declare generated("./gen") function make<T>(): T;

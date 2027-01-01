@@ -1,0 +1,9 @@
+// The generator of _null_proto_generator/index.velt: the code it writes makes a record without a
+// prototype, and looks at a value's constructor.
+import { InstanceRequest, Output } from "velt/generate";
+
+export function make(req: InstanceRequest, out: Output): void {
+  const t = req.model.type(req.args[0]);
+  out.line(`const all: ${t.spelling} = Object.create(null);`);
+  out.line(`return all;`);
+}

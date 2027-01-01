@@ -1,0 +1,14 @@
+// Generated code may call `Object.create(null)` (#8421): only the generated code of this program
+// makes a record without a prototype, which `in` and a write of `__proto__` then tell from another.
+import { make } from "./_null_proto_generator";
+
+function main() {
+  const all = make<Record<string, f64>>();
+  all["__proto__"] = 1;
+  all["b"] = 2;
+  const plain: Record<string, f64> = { b: 2 };
+  console.log(Object.keys(all).join(), JSON.stringify(all), "toString" in all, "toString" in plain);
+  const texts = make<Record<string, string>>();
+  texts["a"] = "x";
+  console.log(Object.keys(texts).join(), "valueOf" in texts, texts["a"]);
+}
