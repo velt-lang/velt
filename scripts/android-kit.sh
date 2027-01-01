@@ -40,7 +40,8 @@ else
 fi
 
 rustup target add "$triple"
-rustup component add rust-src
+[ -d "$(rustc --print sysroot)/lib/rustlib/src/rust/src/llvm-project/libunwind" ] \
+  || rustup component add rust-src
 options=()
 [ "$profile" = release ] && options=(--release)
 cargo build -p velt_support --target "$triple" ${options[@]+"${options[@]}"}
