@@ -32,6 +32,8 @@ export function jsxWriteAttr<V>(out: Out, name: string, value: V): void {
     if (asType<boolean>(value)) {
       out.text.append(` ${name}`);
     }
+  } else if (typeIs<V, std.AttrValue>()) {
+    out.text.append(std.jsxAttr(name, asType<std.AttrValue>(value)));
   }
 }
 
