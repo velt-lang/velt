@@ -444,7 +444,7 @@ impl FnCx<'_, '_> {
                     None => (c, slot, def),
                 };
                 let mark = self.undefined_args.len();
-                self.guard_async_defaults = self.async_fn(def);
+                self.holds_args(self.async_fn(def));
                 let mut ck = self.check_call(&c, slots, args, exp, span);
                 if fill.is_none() || general {
                     self.note_left_out((def, general), args, span, mark);
@@ -521,7 +521,7 @@ impl FnCx<'_, '_> {
         let stored = self.stored_arg_site(&recv, &name, args);
         let outer = std::mem::replace(&mut self.cx.fn_sites.push, stored);
         let mark = self.undefined_args.len();
-        self.guard_async_defaults = self.async_fn(def);
+        self.holds_args(self.async_fn(def));
         self.f32_receiver = self.f32_places(&recv);
         let mut ck = self.check_call(&c, slots, args, exp, span);
         if self.cx.fn_info(def).this.is_some() {

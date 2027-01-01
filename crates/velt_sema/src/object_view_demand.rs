@@ -233,6 +233,7 @@ impl Views {
         hir::ObjectViews {
             pairs: self.accepted,
             tested: self.tested,
+            proxied_tags: vec![],
             walked: self.walked,
             casts: self.casts,
             getters: self.getters,
