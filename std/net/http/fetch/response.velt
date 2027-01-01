@@ -162,9 +162,8 @@ export class Response {
     }
     this.headCode = status;
     this.headReason = init.statusText ?? "";
-    const given = init.headers;
-    if (given != null) {
-      this.headFields = new Headers(given);
+    if (init.headers != null) {
+      this.headFields = new Headers(init.headers);
     }
   }
 

@@ -184,6 +184,7 @@ export class Headers {
   // Whether the first entry is all there is to look at, and may be (or become) `name`
   // (non-empty) as given: the list is empty, and the implied type is not in question (`name`
   // is not `content-type`, no type is implied, or `set` replaces it).
+  @inline("always")
   private alone(name: string, replaces: bool): bool {
     const list = this.list;
     if ((list != null && list.length != 0) || name.length == 0) {
@@ -302,6 +303,7 @@ export class Headers {
     return out;
   }
 
+  @inline("always")
   has(name: string): bool {
     const received = this.received;
     if (received != null) {
