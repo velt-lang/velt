@@ -119,8 +119,8 @@ pub type Keyed = ([u8; 32], Refs);
 /// no pass, no check, no translation and no compilation. The caller answers for a key holding all
 /// that these read ([`Refs`] is what the code found refers to).
 pub trait Before: Sync {
-    /// The key of `func`, function `id` of `program` before [`Prepare::change`]; `None`: it is to
-    /// be compiled, and not stored.
+    /// The key of `func`, function `id` of `program` before [`Prepare::change`], its body put away or not;
+    /// `None`: it is to be compiled, and not stored.
     fn key(&self, program: &vir::Program, id: vir::FuncId, func: &vir::Function) -> Option<Keyed>;
     /// What was stored under `key` ([`Stored::to_bytes`]).
     fn get(&self, key: &[u8; 32]) -> Option<Vec<u8>>;
@@ -221,7 +221,8 @@ pub fn compile_functions(
             }
             (funcs, keys) = left;
         }
-        for (at, func) in &funcs {
+        for (at, func) in &mut funcs {
+            func.unpack();
             prepare.lowered(program, *at, func)?;
         }
         for (at, func) in &mut funcs {
