@@ -441,8 +441,13 @@ fn module_state(
     })
 }
 
-/// The std hooks that code passes the module state's descriptor to ([`module_state`]).
+/// The std hooks that code passes the module state's descriptor to ([`module_state`]), by the names of their
+/// functions, compiled into the program. Their entries in the hook library need no list ([`Self::passed`]).
 pub(crate) struct StateHooks([String; 4]);
+
+/// The functions of a program that reach the module state's block for the others (velt_vir
+/// `module_state.rs` `build_module_access`).
+const ACCESS: [&str; 3] = ["_Gmodule_state", "_Gmodule_state_process", "_Gmodule_block"];
 
 impl StateHooks {
     pub fn new() -> StateHooks {
@@ -461,6 +466,13 @@ impl StateHooks {
             (program.externs.get(e))
                 .is_some_and(|e| e.symbol == "velt_module_state" || e.symbol == "velt_module_block")
         };
+        // The library's entry of a hook, whichever it is: what such a function calls there is given the
+        // descriptor first. One that isn't known here would leave the program without module state.
+        let access = ACCESS.contains(&func.symbol.as_str());
+        let entry = |e: usize| {
+            let prefix = velt_common::std_hooks::prebuilt::PREFIX;
+            access && (program.externs.get(e)).is_some_and(|e| e.symbol.starts_with(prefix))
+        };
         let hook = |f: usize| (program.funcs.get(f)).is_some_and(|f| self.0.contains(&f.symbol));
         func.blocks.iter().find_map(|b| match &b.term {
             Terminator::Call {
@@ -471,6 +483,11 @@ impl StateHooks {
                 Some(Operand::Const(Const::Static(s), _)) => Some(*s),
                 _ => None,
             },
+            Terminator::Call {
+                callee: Callee::Extern(e),
+                args,
+                ..
+            } if entry(e.0 as usize) => args.first().and_then(|a| cast_static(func, a)),
             Terminator::Call {
                 callee: Callee::Func(f),
                 args,
