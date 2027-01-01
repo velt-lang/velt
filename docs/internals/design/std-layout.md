@@ -98,7 +98,7 @@ namespace; submodules exist only for large or optional parts with their own docu
 | `velt/cli` | command-line argument parsing |
 | `velt/collections` | `Deque`, `PriorityQueue`, `SortedMap`, `BTreeMap`, `ConcurrentMap`, `Set`, … |
 | `velt/compress` | gzip, zlib, DEFLATE, Brotli |
-| `velt/crypto` | SHA-2, SHA-1, HMAC, HKDF, key exchange, AEAD ciphers, secure random |
+| `velt/crypto` | SHA-2, SHA-1, HMAC, HKDF, password hashes (Argon2id), key exchange, AEAD ciphers, secure random |
 | `velt/dev` | what a program run by `velt dev` can take part in (graceful stops on reload, word of hot swaps) |
 | `velt/encoding`, `velt/encoding/csv`, `velt/encoding/json` | Base64, hex, UTF-8; CSV; the JSON engine and `json.Value` |
 | `velt/ffi` | what crosses to C functions declared with `declare c` |
