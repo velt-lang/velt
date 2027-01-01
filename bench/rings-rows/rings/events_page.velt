@@ -1,0 +1,47 @@
+// One emitter for the whole run: handlers come and go, and it is called often.
+type Handler = (n: number) => void;
+
+function bus() {
+  const handlers: Handler[] = [];
+  return {
+    on(h: Handler): () => void {
+      handlers.push(h);
+      return () => {
+        const i = handlers.indexOf(h);
+        if (i >= 0) {
+          handlers.splice(i, 1);
+        }
+      };
+    },
+    emit(n: number): void {
+      for (const h of handlers) {
+        h(n);
+      }
+    },
+  };
+}
+
+function main() {
+  const b = bus();
+  let sum = 0;
+  for (let page = 0; page < 2000; page++) {
+    const offs: (() => void)[] = [];
+    for (let i = 0; i < 20; i++) {
+      const text = `row ${i}`;
+      offs.push(
+        b.on((n) => {
+          sum += n + text.length;
+        }),
+      );
+    }
+    for (let i = 0; i < 50; i++) {
+      b.emit(i);
+    }
+    for (const o of offs) {
+      o();
+    }
+  }
+  console.log(sum);
+}
+
+main();

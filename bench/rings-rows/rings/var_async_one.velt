@@ -1,0 +1,14 @@
+async function main() {
+  let last = "";
+  for (let n = 0; n < 100000; n++) {
+    const names = ["a"];
+    const go = async (i: i64): Promise<string> => {
+      const next = go;
+      return i < names.length ? "e" + await next(i + 1) : "none";
+    };
+    last = await go(0);
+  }
+  console.log(last);
+}
+
+await main();

@@ -1,0 +1,46 @@
+// A list of handlers with the function that takes one off again, and what calls them.
+type Handler = (n: number) => void;
+
+function bus() {
+  const handlers: Handler[] = [];
+  return {
+    on(h: Handler): () => void {
+      handlers.push(h);
+      return () => {
+        const i = handlers.indexOf(h);
+        if (i >= 0) {
+          handlers.splice(i, 1);
+        }
+      };
+    },
+    emit(n: number): void {
+      for (const h of handlers) {
+        h(n);
+      }
+    },
+  };
+}
+
+function main() {
+  let sum = 0;
+  for (let k = 0; k < 20000; k++) {
+    const b = bus();
+    const offs: (() => void)[] = [];
+    for (let i = 0; i < 5; i++) {
+      offs.push(
+        b.on((n) => {
+          sum += n + i;
+        }),
+      );
+    }
+    for (let i = 0; i < 10; i++) {
+      b.emit(i);
+    }
+    for (const o of offs) {
+      o();
+    }
+  }
+  console.log(sum);
+}
+
+main();

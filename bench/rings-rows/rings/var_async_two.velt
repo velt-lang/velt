@@ -1,0 +1,18 @@
+async function main() {
+  let last = "";
+  for (let n = 0; n < 100000; n++) {
+    const names = ["a"];
+    const even = async (i: i64): Promise<string> => {
+      const next = odd;
+      return i < names.length ? "e" + await next(i + 1) : "none";
+    };
+    const odd = async (i: i64): Promise<string> => {
+      const next = even;
+      return i < names.length ? "o" + await next(i + 1) : "none";
+    };
+    last = await even(0);
+  }
+  console.log(last);
+}
+
+await main();

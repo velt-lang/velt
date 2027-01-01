@@ -1,0 +1,30 @@
+type Item = { id: number; name: string };
+type Props = { items: Item[]; title: string; onPick?: (i: Item) => string };
+
+function render(p: Props): string {
+  let out = `<h1>${p.title}</h1>`;
+  for (const i of p.items) {
+    out += p.onPick ? p.onPick(i) : i.name;
+  }
+  return out;
+}
+
+function page(path: string): string {
+  const items: Item[] = [];
+  for (let i = 0; i < 20; i++) {
+    items.push({ id: i, name: `item ${i} of ${path}` });
+  }
+  const props: Props = { items, title: path };
+  props.onPick = (i) => `<li>${i.id}/${path.length} ${i.name}</li>`;
+  return render(props);
+}
+
+function main() {
+  let n = 0;
+  for (let i = 0; i < 20000; i++) {
+    n += page("/p" + (i % 7)).length;
+  }
+  console.log(n);
+}
+
+main();

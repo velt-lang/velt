@@ -1,0 +1,32 @@
+type F = () => number;
+
+let out: F | null = null;
+const list: F[] = [];
+
+function run(f: F): void {
+  out = f;
+}
+
+function one(k: number): void {
+  let left = 2;
+  const tick = (): number => {
+    left--;
+    if (left > 0) {
+      run(tick);
+    }
+    return left;
+  };
+  run(tick);
+}
+
+function main() {
+  const N = 300000;
+  for (let i = 0; i < N; i++) {
+    one(i);
+  }
+  if (out != null) {
+    console.log(out());
+  }
+}
+
+main();

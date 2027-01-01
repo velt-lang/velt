@@ -1,0 +1,26 @@
+type F = () => number;
+
+let out: F | null = null;
+const list: F[] = [];
+
+function run(f: F): void {
+  out = f;
+}
+
+function one(k: number): void {
+  let p: { n: number; call: F } | null = null;
+  p = { n: k, call: () => (p == null ? 0 : p.n) };
+  run(p.call);
+}
+
+function main() {
+  const N = 300000;
+  for (let i = 0; i < N; i++) {
+    one(i);
+  }
+  if (out != null) {
+    console.log(out());
+  }
+}
+
+main();

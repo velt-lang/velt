@@ -1,0 +1,52 @@
+// A store with subscribers, as state libraries write it, and the components of a page that subscribe to it.
+type State = { count: number; items: string[] };
+type Listener = (s: State) => void;
+type Store = {
+  getState: () => State;
+  setState: (next: Partial<State>) => void;
+  subscribe: (l: Listener) => () => void;
+};
+
+function createStore(initial: State): Store {
+  let state = initial;
+  const listeners = new Set<Listener>();
+  return {
+    getState: () => state,
+    setState: (next) => {
+      state = { count: next.count ?? state.count, items: next.items ?? state.items };
+      listeners.forEach((l) => l(state));
+    },
+    subscribe: (l) => {
+      listeners.add(l);
+      return () => {
+        listeners.delete(l);
+      };
+    },
+  };
+}
+
+function component(store: Store, n: number): { html: () => string; end: () => void } {
+  let html = "";
+  const end = store.subscribe((s) => {
+    html = `<li class="c${n}">${s.count + n} of ${s.items.length}</li>`;
+  });
+  return { html: () => html, end };
+}
+
+function main() {
+  const store = createStore({ count: 0, items: ["a", "b"] });
+  let length = 0;
+  for (let page = 0; page < 300; page++) {
+    const parts = Array.from({ length: 50 }, (_, i) => component(store, i));
+    for (let k = 0; k < 10; k++) {
+      store.setState({ count: page + k });
+    }
+    length += parts.map((p) => p.html()).join("").length;
+    for (const p of parts) {
+      p.end();
+    }
+  }
+  console.log(length);
+}
+
+main();
