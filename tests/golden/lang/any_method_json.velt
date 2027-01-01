@@ -1,0 +1,84 @@
+// A method of a generic class that writes or reads JSON of the class's type parameter, called through `any`.
+class Point {
+  constructor(readonly x: number, readonly y: number | undefined) {}
+}
+
+class Cell<T> {
+  constructor(private value: T) {}
+  get size(): number {
+    return this.text().length;
+  }
+  text(): string {
+    return JSON.stringify(this.value);
+  }
+  kind(): string {
+    return "cell";
+  }
+  same(other: T): boolean {
+    return JSON.stringify(this.value) === JSON.stringify(other);
+  }
+  read(text: string): void {
+    this.value = JSON.parse<T>(text);
+  }
+}
+
+class Pair<A, B> {
+  constructor(readonly a: A, readonly b: B) {}
+  cells(): any[] {
+    return [new Cell<A>(this.a), new Cell<B[]>([this.b])];
+  }
+}
+
+function text<T>(v: T): string {
+  return JSON.stringify(v, null, 1).split("\n").join("");
+}
+
+class Named<T> extends Cell<T> {
+  constructor(readonly name: string, v: T) {
+    super(v);
+  }
+  note(v: T): string {
+    return `${this.name} ${text(v)}`;
+  }
+}
+
+function cell<T>(v: T): any {
+  return new Cell<T>(v);
+}
+
+// Made dynamic in a method and in a closure of a class that no dynamic value holds.
+class Maker<T> {
+  constructor(private readonly v: T) {}
+  cell(): any {
+    return new Cell<T>(this.v);
+  }
+  cells(): any[] {
+    return [this.v].map((v) => {
+      const c: any = new Cell<T[]>([v]);
+      return c;
+    });
+  }
+}
+
+function main() {
+  const n: any = new Cell<number>(4);
+  console.log(n.text(), n.size, n.same(4), n.same(5));
+  const o = cell({ a: 1, b: ["x", "y"] });
+  console.log(o.text(), o.size);
+  o.read('{"a":3,"b":[]}');
+  console.log(o.text());
+  console.log(cell(new Point(1, undefined)).text(), cell([new Point(1, 2)]).text());
+  const pair: any = new Pair<string, boolean>("s", true);
+  console.log(pair.cells().map((c: any) => c.text()).join());
+  const named: any = new Named<(number | null)[]>("list", [1, null]);
+  console.log(named.text(), named.note([null]));
+  // One whose value has no JSON form, with no method called that writes it.
+  const f: any = new Cell<() => number>(() => 1);
+  console.log(f.kind());
+  const maker = new Maker<string>("a");
+  console.log(maker.cell().text(), maker.cells()[0].text());
+  const held: unknown[] = [new Cell<boolean>(true)];
+  console.log((held[0] as any).text());
+  const byKey = new Map<string, any>([["k", new Cell<[number, string]>([1, "z"])]]);
+  console.log(byKey.get("k").text());
+}

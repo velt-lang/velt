@@ -269,7 +269,7 @@ pub(crate) fn type_args_text(cx: &Ctx, names: &[String], args: &[TyId]) -> Strin
     }
 }
 
-pub(super) fn has_params(cx: &Ctx, t: TyId) -> bool {
+fn has_params(cx: &Ctx, t: TyId) -> bool {
     let mut ps = vec![];
     collect_params(&cx.ty, t, &mut ps);
     !ps.is_empty()
