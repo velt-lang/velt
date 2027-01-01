@@ -16,10 +16,10 @@ import { Headers } from "velt/net/http/fetch/headers";
 import { tee } from "velt/net/http/fetch/tee";
 import { RequestSource } from "velt/net/http/fetch/source";
 import {
-  isReceived,
+  checkedUrl,
   receivedMark,
   refuseCredentials,
-  requestUrl,
+  gives,
 } from "velt/net/http/fetch/request_url";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { Extra } from "velt/net/http/fetch/request_extra";
@@ -50,9 +50,9 @@ export class Request {
    * Throws `TypeError` for a GET or HEAD request with a body, and
    * for a `Request` input whose body was already used when `init` gives no body of its own.
    */
-  constructor(input: string | URL | Request, init?: RequestInit) throws IoError {
+  constructor(input: string | URL | Request, init?: RequestInit, u: bool = gives()) throws IoError {
     if (typeof input == "string") {
-      this.#target = isReceived(input) ? null : requestUrl(input);
+      this.#target = u ? checkedUrl(input) : null;
     } else {
       this.from(input, init != null && init.body != null);
     }
@@ -111,7 +111,7 @@ export class Request {
 
   // A request a server received (`serverRequest`, source.velt).
   private static ofSource(received: RequestSource): Request {
-    const r = new Request(receivedMark());
+    const r = new Request(receivedMark(), undefined, false);
     r.#received = received;
     return r;
   }
@@ -171,7 +171,7 @@ export class Request {
     if (this.bodyUsed) {
       throw new TypeError("unusable");
     }
-    const r = new Request(receivedMark());
+    const r = new Request(receivedMark(), undefined, false);
     r.#target = this.url;
     r.#verb = this.method;
     r.#fields = new Headers(this.headers);
