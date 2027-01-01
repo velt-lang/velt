@@ -1,0 +1,32 @@
+// A call by a key that isn't written may call any property with its object as `this`, also in a
+// program with a function that takes `this`, where the call passes the object.
+class Box {
+  name = "b";
+  run(): string {
+    return "run " + this.name;
+  }
+  get value(): () => string {
+    return this.run;
+  }
+  get other(): any {
+    return this.run;
+  }
+}
+
+type Slot = { other: any };
+
+function slot(v: any): Slot {
+  return { other: v };
+}
+
+const asks: any = {
+  n: 1,
+  f: function (this: any) {
+    return this.n;
+  },
+};
+console.log(asks.f());
+const a: any = slot(new Box().value);
+for (const key of ["other"]) {
+  console.log(a[key]());
+}
