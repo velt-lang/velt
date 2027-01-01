@@ -65,3 +65,14 @@ if (o.zero && n(10)) {
   console.log("never");
 }
 console.log(total, !(o.zero && n(10)), o.zero && n(11) ? "a" : "b", (o.zero && n(1)) === 0);
+
+// A call that gives nothing: `undefined` only where it runs.
+function noted(): void {
+  ran.push("noted");
+}
+
+const quiet = o.zero && noted();
+const loud = o.one && noted();
+o.none && noted();
+o.one && noted();
+console.log(quiet, loud, o.none && noted(), ran.filter((r) => r === "noted").length);

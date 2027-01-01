@@ -431,14 +431,10 @@ impl FnCx<'_, '_> {
                 }
             }
             // Where nothing is expected the value is an `any`, as in TypeScript, that remembers `r`'s type
-            // for what asks for it, as that of `left || r` with an `any` on the right does.
+            // for what asks for it, as that of `left || r` with an `any` on the right does. A call that gives
+            // nothing is `undefined` there.
             let typed = self.cx.dynamic(r.ty).is_none() && !self.cx.ty.is_bottom(r.ty);
-            if is_and
-                && wanted.is_none()
-                && typed
-                && r.ty != self.cx.ty.unit
-                && self.keeps_any(r.ty)
-            {
+            if is_and && wanted.is_none() && typed && self.keeps_any(r.ty) {
                 let any = self.any_or(left.ty, r.ty);
                 return (self.coerce(left, any), self.coerce(r, any), Some(any));
             }
