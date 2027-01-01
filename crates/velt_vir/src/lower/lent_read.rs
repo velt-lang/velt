@@ -257,7 +257,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Is `l` a param of the function being lowered (not a capture)?
-    fn own_param(&self, l: LocalId) -> bool {
+    pub(super) fn own_param(&self, l: LocalId) -> bool {
         match self.cx.cur_def.map(|d| self.cx.hir.def(d)) {
             Some(hir::Def::Fn(f)) => (f.params[f.captures.len()..].iter()).any(|p| p.local == l),
             _ => false,
