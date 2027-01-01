@@ -1,0 +1,45 @@
+// A runtime that gets an element's attributes as two lists and says what may stand in a tag.
+export class Element {
+  constructor(readonly html: string) {}
+}
+export type Child = string | number | boolean | null | undefined | Element | Child[];
+export type AttrValue = string | number | boolean | null | undefined;
+export type Text = string | number;
+export type ElementChildrenAttribute = { children: Child };
+
+export class Css {
+  constructor(readonly text: string) {}
+}
+export type IntrinsicElements = {
+  div: { id?: string };
+  p: { children?: Child };
+  ul: { children?: Element[] };
+  li: { children: Text };
+  style: { media?: string; children?: "a{}" | "b{}" };
+  br: { children?: never };
+  slot: { children?: Element };
+};
+
+function show(c: Child): string {
+  if (Array.isArray(c)) {
+    return c.map(show).join("");
+  }
+  return c instanceof Element ? c.html : c === null || c === undefined ? "" : String(c);
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  const attrs = names.map((n, i) => ` ${n}="${values[i]}"`).join("");
+  return new Element(`<${tag}${attrs}>${children.map(show).join("")}</${tag}>`);
+}
+export function jsxComponent(element: Element, key: string | null): Element {
+  return element;
+}
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Element(children.map(show).join(""));
+}

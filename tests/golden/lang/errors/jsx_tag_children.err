@@ -1,0 +1,18 @@
+jsx_tag_children.velt:4:18: error: Type '"other"' is not assignable to type '"a{}" | "b{}" | undefined'.
+  = note: in the children of <style>
+jsx_tag_children.velt:5:19: error: Type 'string' is not assignable to type '"a{}" | "b{}" | undefined'.
+  = note: in the children of <style>
+jsx_tag_children.velt:6:32: error: This JSX tag's 'children' prop expects a single child of type '"a{}" | "b{}" | undefined', but multiple children were provided.
+  = note: declare the children field as an array type to accept several children
+jsx_tag_children.velt:7:15: error: Type 'string' is not assignable to type 'Element'.
+  = note: in the children of <ul>
+jsx_tag_children.velt:8:15: error: Type 'Element' is not assignable to type 'Element[] | undefined'.
+  = note: in the children of <ul>
+jsx_tag_children.velt:9:15: error: Type 'Element' is not assignable to type 'Text'.
+  = note: in the children of <li>
+jsx_tag_children.velt:10:15: error: Type 'string' is not assignable to type 'undefined'.
+  = note: in the children of <br>
+jsx_tag_children.velt:11:12: error: Property 'children' is missing in type '{}' but required in type 'JSX.IntrinsicElements["li"]'.
+jsx_tag_children.velt:12:23: error: Type 'f64' is not assignable to type 'Element | undefined'.
+  = note: in the children of <slot>
+jsx_tag_children.velt:13:19: error: cannot find `missing` in this scope

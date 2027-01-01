@@ -32,6 +32,7 @@ mod precompile;
 mod props;
 mod provider;
 mod sole_child;
+mod tag_children;
 mod text_run;
 mod whole_spread;
 mod write;

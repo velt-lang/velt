@@ -1,0 +1,5 @@
+<ul><li>a</li><li>b</li><li>last</li><li>2</li><li>on</li></ul>
+<style media="print">a{}</style> <style>b{}</style> <style></style>
+<p>text 1 <b-x>1two<p>false</p></b-x></p>
+<div>12<slot><div id="d">in</div></slot></div>
+<slot><li>1</li></slot> 1
