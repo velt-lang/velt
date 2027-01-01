@@ -1,0 +1,93 @@
+// velt/encoding/json (internal): the places in a text that objects come by more than once, as the
+// elements of a list do, and the shape they had (read_any.velt).
+
+import { PARSED_KEYS, parsedShape } from "velt/lang/hooks/record_parsed";
+
+/** How many objects whose keys aren't those expected a place takes in a row before it gives up. */
+const MISSES: u64 = 6;
+
+// The words of a place: its shape (std/lang/hooks/record_parsed.velt; 0 while none is known), the misses
+// left (at 0 its objects are read as if it were no place), and the places inside: of the value of each of
+// the first keys, and one for the values of all keys after them.
+const LEFT: usize = 1;
+const INNER: usize = 2;
+const WORDS: usize = 11;
+
+/**
+ * What is known of the objects at the places of a text while it is read. A place is where its words start
+ * in `words`, and 0 is no place: words hold no references, so that going from place to place counts none.
+ */
+export class Seats {
+  private words: u64[] = [];
+  /** By place, while no shape is known, the keys of the last object there. */
+  private last: string[][] = [];
+
+  /** A new place. */
+  add(): usize {
+    const at = this.words.length as usize;
+    for (let i: usize = 0; i < WORDS; i++) {
+      this.words.push(0);
+    }
+    if (at == 0) {
+      // The words of no place.
+      return this.add();
+    }
+    this.words[at + LEFT] = MISSES;
+    return at;
+  }
+
+  /** In the place `at`, the place of the value of key `n`, or of a list's elements (0). */
+  of(at: usize, n: usize): usize {
+    const i = at + INNER + (n < PARSED_KEYS ? n : PARSED_KEYS);
+    const known = this.words[i] as usize;
+    if (known != 0) {
+      return known;
+    }
+    const made = this.add();
+    this.words[i] = made as u64;
+    return made;
+  }
+
+  /** The shape of the objects at `at`, or 0. */
+  shape(at: usize): u64 {
+    return this.words[at];
+  }
+
+  /** Are the objects at `at` read as if it were no place? */
+  over(at: usize): bool {
+    return this.words[at + LEFT] == 0;
+  }
+
+  /** An object at `at` had the keys of the shape there. */
+  hit(at: usize) {
+    this.words[at + LEFT] = MISSES;
+  }
+
+  /** `r` was read at `at`, key by key: `n` keys in the text. */
+  miss(at: usize, r: Record<string, any>, n: usize) {
+    const left = this.words[at + LEFT];
+    if (left == 0) {
+      return;
+    }
+    this.words[at + LEFT] = left - 1;
+    if (left == 1) {
+      this.words[at] = 0;
+      return;
+    }
+    if (this.words[at] != 0 || n > PARSED_KEYS) {
+      return;
+    }
+    const keys = Object.keys(r);
+    const place = at / WORDS;
+    while (this.last.length as usize <= place) {
+      this.last.push([]);
+    }
+    const shape = parsedShape(this.last[place], keys);
+    if (shape != 0) {
+      this.words[at] = shape;
+      this.words[at + LEFT] = MISSES;
+      return;
+    }
+    this.last[place] = keys;
+  }
+}

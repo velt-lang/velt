@@ -317,10 +317,13 @@ export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): boo
   return true;
 }
 
-/** The entries of the shaped record whose `RecordShaped` is `s`, set into its map `m` in order. */
+/**
+ * The entries of the shaped record whose `RecordShaped` is `s`, set into its map `m` in order: as many as
+ * it has values (`parsedPlain`, record_parsed.velt, gives those of the first keys).
+ */
 export function recordShapedFill<K, V>(m: Map<K, V>, s: RecordShaped<V>) {
   const shape = shapeAt(s.shape);
-  const n = recordShapeLen(shape);
+  const n = s.slots.length as usize;
   for (let i: usize = 0; i < n; i++) {
     m.set(share(recordShapeKey<K>(shape, i)), share(s.slots[i]));
   }

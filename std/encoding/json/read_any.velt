@@ -2,8 +2,9 @@
 // value the text holds, as JavaScript makes it (an object with the keys of the text, an array, a
 // string, a number, a boolean or `null`), which nothing is checked against.
 
-import { RECORD_SET } from "velt/lang/hooks/keys";
-import { parsedLike, parsedNext, parsedShape, parsedStart } from "velt/lang/hooks/record_parsed";
+import type { Owned } from "velt/lang/intrinsics/modes";
+import { parsedKey, parsedLen, parsedPlain, parsedRecord } from "velt/lang/hooks/record_parsed";
+import { Seats } from "velt/encoding/json/seats";
 import {
   Reader,
   STEP_END,
@@ -24,44 +25,31 @@ import {
   readJsonString,
 } from "velt/encoding/json/read_scalar";
 
-/** How many shapes of objects inside others a text's reading remembers. */
-const LIKES: u64 = 16;
-
 /**
- * The shapes of the objects read so far, by where they were: most texts are lists of objects with the same
- * keys in the same order, so the next object is read along the shape of the one before.
+ * After how many keys an object's values are read as a list's elements are. (Not 8 or fewer: the compiler
+ * would write a loop of so few rounds out, four times the code.)
  */
-class Likes {
-  at: u64[] = [];
-  shapes: u64[] = [];
-
-  constructor() {
-    for (let i: u64 = 0; i < LIKES; i++) {
-      this.at.push(0);
-      this.shapes.push(0);
-    }
-  }
-}
+const MANY: usize = 16;
 
 /** The next value of `r`, or the failure "value". */
 export function readJsonAny(r: Reader): any throws JsonFail {
-  return readAt(r, new Likes(), 1);
+  const token = r.peek();
+  if (token == TOKEN_OBJECT_START) {
+    return readObject(r);
+  }
+  if (token == TOKEN_ARRAY_START) {
+    return readArray(r);
+  }
+  return readScalar(r, token);
 }
 
-/** The next value of `r`, whose place is `place`: of its parent, and which of its keys. */
-function readAt(r: Reader, likes: Likes, place: u64): any throws JsonFail {
-  const token = r.peek();
+/** A string, a number, `true`, `false` or `null`, by its `token`. */
+function readScalar(r: Reader, token: u32): any throws JsonFail {
   if (token == TOKEN_STRING) {
     return readJsonString(r);
   }
   if (token == TOKEN_NUMBER) {
     return readJsonF64(r);
-  }
-  if (token == TOKEN_OBJECT_START) {
-    return readObject(r, likes, place);
-  }
-  if (token == TOKEN_ARRAY_START) {
-    return readArray(r, likes, place);
   }
   if (token == TOKEN_TRUE || token == TOKEN_FALSE) {
     return readJsonBool(r);
@@ -74,47 +62,32 @@ function readAt(r: Reader, likes: Likes, place: u64): any throws JsonFail {
   throw jsonFailed("value");
 }
 
-function readObject(r: Reader, likes: Likes, place: u64): Record<string, any> throws JsonFail {
+function readObject(r: Reader): Record<string, any> throws JsonFail {
   if (!r.openObject()) {
     throw jsonFailed("value");
   }
-  const seat = (place ^ (place >> 7)) % LIKES;
-  const like = likes.at[seat] == place ? likes.shapes[seat] : 0;
-  const slots: any[] = [];
-  // Along the shape of the last object here, while the keys are its keys.
+  const out: Record<string, any> = {};
   let n: usize = 0;
   while (true) {
     const step = r.nextKey();
     if (step == STEP_END) {
-      return parsedStart(like, n, slots);
-    }
-    if (step != STEP_MORE) {
-      throw jsonFailed("value");
-    }
-    if (like == 0 || !(parsedLike(like, n) && r.keyIs(parsedNext(like, n)))) {
-      break;
-    }
-    n++;
-    slots.push(readAt(r, likes, place * 31 + (n as u64)));
-  }
-  const out = parsedStart(like, n, slots);
-  while (true) {
-    const key = r.key();
-    n++;
-    out[RECORD_SET](key, readAt(r, likes, place * 31 + (n as u64)));
-    const step = r.nextKey();
-    if (step == STEP_END) {
-      likes.at[seat] = place;
-      likes.shapes[seat] = parsedShape(out);
       return out;
     }
     if (step != STEP_MORE) {
       throw jsonFailed("value");
     }
+    if (n == MANY) {
+      // The values of an object with many keys may be alike, as a list's elements.
+      const seats = new Seats();
+      return readKeys(r, seats, seats.add(), out, n, step);
+    }
+    const key = r.key();
+    out[key] = readJsonAny(r);
+    n++;
   }
 }
 
-function readArray(r: Reader, likes: Likes, place: u64): any[] throws JsonFail {
+function readArray(r: Reader): any[] throws JsonFail {
   if (!r.openArray()) {
     throw jsonFailed("value");
   }
@@ -127,6 +100,109 @@ function readArray(r: Reader, likes: Likes, place: u64): any[] throws JsonFail {
     if (step != STEP_MORE) {
       throw jsonFailed("value");
     }
-    out.push(readAt(r, likes, place * 31));
+    if (out.length == 2 && r.peek() == TOKEN_OBJECT_START) {
+      // A third element: what it is may come by again.
+      const seats = new Seats();
+      const at = seats.add();
+      out.push(readAt(r, seats, at, 0));
+      return readList(r, seats, at, out);
+    }
+    out.push(readJsonAny(r));
+  }
+}
+
+/** The next value of `r`: in the place `at` of `seats`, the value of key `n`, or an element (0). */
+function readAt(r: Reader, seats: Seats, at: usize, n: usize): any throws JsonFail {
+  const token = r.peek();
+  if (token == TOKEN_STRING) {
+    return readJsonString(r);
+  }
+  if (token == TOKEN_NUMBER) {
+    return readJsonF64(r);
+  }
+  if (token == TOKEN_OBJECT_START) {
+    const here = seats.of(at, n);
+    if (seats.over(here)) {
+      return readObject(r);
+    }
+    if (!r.openObject()) {
+      throw jsonFailed("value");
+    }
+    const shape = seats.shape(here);
+    return shape == 0
+      ? readKeys(r, seats, here, {}, 0, r.nextKey())
+      : readAlong(r, seats, here, shape);
+  }
+  if (token == TOKEN_ARRAY_START) {
+    if (!r.openArray()) {
+      throw jsonFailed("value");
+    }
+    return readList(r, seats, seats.of(at, n), []);
+  }
+  return readScalar(r, token);
+}
+
+/** An object where the ones before had the keys of `shape`: its values alone while it has them too. */
+function readAlong(
+  r: Reader,
+  seats: Seats,
+  at: usize,
+  shape: u64,
+): Record<string, any> throws JsonFail {
+  const len = parsedLen(shape);
+  const slots: any[] = [];
+  let n: usize = 0;
+  while (true) {
+    const step = r.nextKey();
+    if (step == STEP_MORE && n < len && r.keyIs(parsedKey(shape, n))) {
+      slots.push(readAt(r, seats, at, n));
+      n++;
+      continue;
+    }
+    if (step == STEP_END && n == len) {
+      seats.hit(at);
+      return parsedRecord(shape, slots);
+    }
+    return readKeys(r, seats, at, parsedPlain(shape, slots), n, step);
+  }
+}
+
+/**
+ * The object `out`, which has `from` keys of the text so far, key by key; `first` is the step after them.
+ */
+function readKeys(
+  r: Reader,
+  seats: Seats,
+  at: usize,
+  out: Owned<Record<string, any>>,
+  from: usize,
+  first: u8,
+): Record<string, any> throws JsonFail {
+  let n = from;
+  let step = first;
+  while (step == STEP_MORE) {
+    const key = r.key();
+    out[key] = readAt(r, seats, at, n);
+    n++;
+    step = r.nextKey();
+  }
+  if (step != STEP_END) {
+    throw jsonFailed("value");
+  }
+  seats.miss(at, out, n);
+  return out;
+}
+
+/** The list `out` of the place `at`, whose elements so far are read. */
+function readList(r: Reader, seats: Seats, at: usize, out: Owned<any[]>): any[] throws JsonFail {
+  while (true) {
+    const step = r.arrayNext();
+    if (step == STEP_END) {
+      return out;
+    }
+    if (step != STEP_MORE) {
+      throw jsonFailed("value");
+    }
+    out.push(readAt(r, seats, at, 0));
   }
 }

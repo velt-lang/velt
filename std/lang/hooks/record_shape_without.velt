@@ -133,28 +133,10 @@ const ADDED: u64 = 0x8000000000000000;
 function addedKey(key: string): u64 {
   const len = strByteLen(key) as u64;
   const at = strWord0(key);
-  if (strWord2(key) >> 63 != 0) {
-    // A text in the string itself, as a parsed record's keys: by its words, which the block has too.
-    const mixed = (at ^ (strWord1(key) * 0x9e3779b97f4a7c15)) * 0x9e3779b97f4a7c15;
-    return ADDED | (mixed ^ (mixed >> 29) ^ strWord2(key));
-  }
   if (strWord2(key) != 0 || len == 0 || len > 0x7fff || at >> 48 != 0) {
     return 0;
   }
   return ADDED | (len << 48) | at;
-}
-
-/** Is the last key of the shape a block leads to `key`, word by word? */
-function addsKey(block: usize, key: string): bool {
-  const s = block + SHAPE;
-  const n = recordShapeLen(s as u64);
-  const last = s + 8 + n * 8 + (n - 1) * 24;
-  // SAFETY: a finished block with the shape of one key more, never freed.
-  return unsafe {
-    addressLoad<u64>(last) == strWord0(key) &&
-      addressLoad<u64>(last + 8) == strWord1(key) &&
-      addressLoad<u64>(last + 16) == strWord2(key)
-  };
 }
 
 /** The block for the shape `from` (static or kept) with the key `key` after its own. */
@@ -231,9 +213,7 @@ function blockOf(from: u64, taken: u64, key: string): usize {
     }
     // SAFETY: a finished block, never freed: its first words are its pair.
     if (unsafe { addressLoad<u64>(block) == from && addressLoad<u64>(block + 8) == taken }) {
-      if ((taken & ADDED) == 0 || addsKey(block, key)) {
-        return block;
-      }
+      return block;
     }
     at = (at + 1) % PLACES;
   }

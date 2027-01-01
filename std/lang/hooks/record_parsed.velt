@@ -1,53 +1,170 @@
-// velt/lang/hooks (internal): the records a parsed text becomes (std/encoding/json/read_any.velt) are
-// shaped as a literal's are (record_shaped.velt): the objects of a list, which have the same keys, share
-// one kept shape and hold their values alone. A key a shape can't take (past `SHAPE_MAX`, a long one, one
-// that may be an index) makes the record a plain one, as for any other.
+// velt/lang/hooks (internal): the shape that records read from a text share (std/encoding/json/seats.velt).
+//
+// The objects of a list in a text mostly have the same keys in the same order. Once two at the same place
+// had them, a shape of those keys is made and kept, and the objects after them are shaped records
+// (record_shaped.velt) that hold their values alone. The shape is as good as a static one: aligned, never
+// freed or changed.
+//
+// The shapes are in a table of the program's, apart from the ones deletes and literal keys lead to
+// (record_shape_without.velt), which a text's keys can't fill. It holds `PLACES` shapes: keys that find no
+// free place in the `TRIES` they may take get no shape, and their records stay plain ones. So a program
+// keeps at most `PLACES` of them, whatever texts it reads.
+//
+// Threads share the table: a place is set once, from 0 to a finished shape, with a compare and swap, and
+// the thread that loses the race uses the winner's shape or the next place. A shape that lost is never
+// freed: once per thread racing, at most.
 
 import {
-  atomicAddress,
-  recordShapedIs,
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressStore,
   recordShapeKey,
   recordShapeLen,
+  strByteAt,
+  strByteLen,
+  strWord0,
+  strWord1,
+  strWord2,
 } from "velt/lang/intrinsics";
 import type { Owned } from "velt/lang/intrinsics/modes";
-import { recordShapedNew, recordShapedShape } from "./record_shaped";
-import { shapeWith } from "./record_shape_without";
+import { lastingZeroed } from "#mem-lasting";
+import { recordShapedNew, recordUnshape } from "./record_shaped";
+import { shapeTag } from "./record_shape_without";
 
-/** The shape of no key: a count of 0. */
-const NO_KEYS = new Atomic<u64>(0);
+const PLACES: usize = 128;
+const TRIES: usize = 8;
 
-/** Has the shape `like` a key `i`? */
-export function parsedLike(like: u64, i: usize): bool {
-  return i < recordShapeLen(like);
-}
+/** The most keys a shape has (velt_sema `SHAPE_MAX`). */
+export const PARSED_KEYS: usize = 8;
 
-/** Key `i` of the shape `like`. */
-export function parsedNext(like: u64, i: usize): string {
-  return recordShapeKey<string>(like, i);
-}
+/** The table's address (0 until the first shape). */
+const TABLE = new Atomic<usize>(0);
 
-/** The record with the first `n` keys of `like` and the values `slots`. */
-export function parsedStart(like: u64, n: usize, slots: Owned<any[]>): Record<string, any> {
-  if (like != 0 && n == recordShapeLen(like)) {
-    return recordShapedNew<any>(like, slots);
+function table(): usize {
+  const t = TABLE.load("acquire");
+  if (t != 0) {
+    return t;
   }
-  let shape = atomicAddress(NO_KEYS) as u64;
+  const mine = lastingZeroed(PLACES * 8);
+  const won = TABLE.compareExchange(0, mine, "acqrel", "acquire");
+  return won == 0 ? mine : won;
+}
+
+/**
+ * Can a shape hold `key`? Its words are kept and not counted, so it must lie in the string itself (or be
+ * static), and it may not be an array index or `__proto__` (`recordShapedAppend`).
+ */
+function mayHold(key: string): bool {
+  const w2 = strWord2(key);
+  if (w2 != 0 && (w2 >> 63) == 0) {
+    return false;
+  }
+  if (strByteLen(key) == 0) {
+    return true;
+  }
+  const first = strByteAt(key, 0);
+  return (first < 48 || first > 57) && key != "__proto__";
+}
+
+/** Are `keys` the keys of `shape`, in its order? */
+function hasKeys(shape: u64, keys: string[]): bool {
+  const n = recordShapeLen(shape);
+  if (n as u64 != keys.length as u64) {
+    return false;
+  }
   for (let i: usize = 0; i < n; i++) {
-    const next = shapeWith(shape, recordShapeKey<string>(like, i));
-    if (next == 0) {
-      // No place is left for a shape between: a record without one.
-      const out: Record<string, any> = {};
-      for (let k: usize = 0; k < n; k++) {
-        out[recordShapeKey<string>(like, k)] = slots[k];
-      }
-      return out;
+    if (recordShapeKey<string>(shape, i) != keys[i]) {
+      return false;
     }
-    shape = next;
   }
+  return true;
+}
+
+/** A new shape of `keys`: their number, a tag per key, three words per key. */
+function makeShape(keys: string[]): usize {
+  const n = keys.length as usize;
+  const s = lastingZeroed(8 + n * 32);
+  // SAFETY: a new block with room for a shape of `n` keys.
+  unsafe {
+    addressStore<u64>(s, n as u64);
+    for (let i: usize = 0; i < n; i++) {
+      const key = keys[i];
+      addressStore<u64>(s + 8 + i * 8, shapeTag(key));
+      const at = s + 8 + n * 8 + i * 24;
+      addressStore<u64>(at, strWord0(key));
+      addressStore<u64>(at + 8, strWord1(key));
+      addressStore<u64>(at + 16, strWord2(key));
+    }
+  }
+  return s;
+}
+
+/** The kept shape of `keys`, made the first time; or 0 (module docs). */
+function shapeOf(keys: string[]): u64 {
+  let mixed: u64 = 0;
+  for (const key of keys) {
+    if (!mayHold(key)) {
+      return 0;
+    }
+    mixed = (mixed ^ shapeTag(key)) * 0x9e3779b97f4a7c15;
+    mixed ^= mixed >> 29;
+  }
+  const t = table();
+  let at = (mixed % (PLACES as u64)) as usize;
+  let made: usize = 0;
+  for (let k: usize = 0; k < TRIES; k++) {
+    const place = t + at * 8;
+    // SAFETY: a word of the table, which is never freed.
+    let shape = unsafe { addressAtomicLoad<usize>(place, "acquire") };
+    if (shape == 0) {
+      if (made == 0) {
+        made = makeShape(keys);
+      }
+      // SAFETY: as above.
+      shape = unsafe { addressAtomicCas<usize>(place, 0, made, "acqrel", "acquire") };
+      if (shape == 0) {
+        return made as u64;
+      }
+    }
+    if (hasKeys(shape as u64, keys)) {
+      return shape as u64;
+    }
+    at = (at + 1) % PLACES;
+  }
+  return 0;
+}
+
+/** The shape for records whose keys are `a`, if `b` are the same in the same order; or 0 (module docs). */
+export function parsedShape(a: string[], b: string[]): u64 {
+  if (a.length != b.length || a.length == 0 || a.length as usize > PARSED_KEYS) {
+    return 0;
+  }
+  for (let i: usize = 0; i < a.length as usize; i++) {
+    if (a[i] != b[i]) {
+      return 0;
+    }
+  }
+  return shapeOf(a);
+}
+
+/** The number of keys of `shape`. */
+export function parsedLen(shape: u64): usize {
+  return recordShapeLen(shape);
+}
+
+/** Key `i` of `shape`. */
+export function parsedKey(shape: u64, i: usize): string {
+  return recordShapeKey<string>(shape, i);
+}
+
+/** The record with the keys of `shape` and the values `slots`, one for each. */
+export function parsedRecord(shape: u64, slots: Owned<any[]>): Record<string, any> {
   return recordShapedNew<any>(shape, slots);
 }
 
-/** The shape of `r` that other records may have too, or 0. */
-export function parsedShape(r: Record<string, any>): u64 {
-  return recordShapedIs(r) ? recordShapedShape(r) : 0;
+/** The plain record with the first keys of `shape`, whose values are `slots`. */
+export function parsedPlain(shape: u64, slots: Owned<any[]>): Record<string, any> {
+  const r = recordShapedNew<any>(shape, slots);
+  recordUnshape(r);
+  return r;
 }
