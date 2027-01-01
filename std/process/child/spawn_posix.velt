@@ -25,16 +25,7 @@ import { Ptr } from "velt/ffi/ptr";
 import { strBytesOf } from "velt/ffi/str_bytes";
 import { addressStore, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 import * as r from "#spawn-open";
-import {
-  addChdir,
-  addOpen,
-  ENOEXEC,
-  goesOn,
-  nameError,
-  SCRIPT_SHELL,
-  SHELL,
-  unfit,
-} from "#spawn-open";
+import { addChdir, addOpen, ENOEXEC, goesOn, nameError, SCRIPT_SHELL, SHELL } from "#spawn-open";
 import * as m from "velt/lang/hooks/mem_raw";
 import { CommandSpec } from "velt/process/child/spec";
 import { absent, candidates, environment, pathOf } from "velt/process/child/spawn_lookup";
@@ -380,10 +371,7 @@ export function start(spec: CommandSpec, modes: u32): Started {
     }
     while (at < paths.length) {
       const file = m.ld(cFiles + 8 * at);
-      rc = absent(paths[at], file);
-      if (rc === 0) {
-        rc = unfit(file, cwd);
-      }
+      rc = absent(paths[at], file, cwd);
       if (rc === 0) {
         // SAFETY: as above; `pid` has room for a `pid_t`.
         unsafe {
