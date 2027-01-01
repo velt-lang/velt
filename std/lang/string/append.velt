@@ -182,7 +182,7 @@ function appendMoved(
 
 /** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
 @noInline
-function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
+export function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
   if (n == 0) {
     return;
   }

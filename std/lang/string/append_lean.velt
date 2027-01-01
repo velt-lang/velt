@@ -11,7 +11,7 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
-import { append, appendWide } from "velt/lang/string/append";
+import { append, appendAny, appendWide } from "velt/lang/string/append";
 import { writeAscii, writeUnique } from "velt/lang/string/append_write";
 import { isOnly } from "velt/lang/string/buffer_alloc";
 import { appendInline } from "velt/lang/string/text_parts";
@@ -45,6 +45,11 @@ export function appendLean(s: Mut<string>, t: string): void {
           appendWide(s, t, n, (tw1 >> 32) as usize);
           return;
         }
+      } else if ((tw1 >> 32) == (tw1 & 0xffffffff)) {
+        // No room, or somebody else holds the buffer: what `append` ends in for this piece, so
+        // that it does not read everything again to find that out.
+        appendAny(s, t, false, n, n);
+        return;
       }
     } else {
       // An inline piece: its length in its tag, its text in its own bytes.
@@ -59,6 +64,9 @@ export function appendLean(s: Mut<string>, t: string): void {
           appendShortWide(s, t, n);
           return;
         }
+      } else if ((tw2 & INLINE_WIDE) == 0) {
+        appendAny(s, t, true, n, n);
+        return;
       }
     }
   } else if ((w2 & (INLINE | INLINE_WIDE)) == INLINE && (tw2 & (INLINE | INLINE_WIDE)) == INLINE) {

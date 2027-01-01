@@ -36,6 +36,35 @@ function added(bytes: number, wide: boolean, rounds: number): number {
   return n;
 }
 
+/** `rounds` times: 64 pieces appended to a builder that starts without room, so that it grows. */
+function grown(bytes: number, wide: boolean, rounds: number): number {
+  const list = pieces(bytes, wide);
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    const to = new StringBuilder(0);
+    for (let i = 0; i < 64; i++) {
+      to.append(list[i & 1]);
+    }
+    n += to.take().length;
+  }
+  return n;
+}
+
+/** `rounds` times: 64 pieces added to a text that somebody else holds too, so each makes a new one. */
+function shared(bytes: number, rounds: number): number {
+  const list = pieces(bytes, false);
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    let s = list[0];
+    for (let i = 0; i < 64; i++) {
+      const held = s;
+      s += list[i & 1];
+      n += held.length;
+    }
+  }
+  return n;
+}
+
 /** `rounds` times: a short text made of three pieces, which stays inside its value. */
 function short(rounds: number): number {
   const list = pieces(3, false);
@@ -64,6 +93,12 @@ function main() {
     built_wide_100: () => built(100, true, 20000),
     added_wide_10: () => added(10, true, 20000),
     short_inline: () => short(1000000),
+    // No room: the old function, reached through the front.
+    grown_ascii_10: () => grown(10, false, 20000),
+    grown_ascii_100: () => grown(100, false, 20000),
+    grown_wide_10: () => grown(10, true, 20000),
+    shared_ascii_10: () => shared(10, 2000),
+    shared_ascii_30: () => shared(30, 2000),
   };
   const run = rows[row];
   if (run === undefined) {
