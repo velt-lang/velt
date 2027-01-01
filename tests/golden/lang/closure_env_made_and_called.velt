@@ -1,0 +1,202 @@
+// check: no leaks
+// A function made by another function, called and dropped where it was made: what it captured is
+// its own each time, and it lives on wherever something keeps it.
+type Job = () => number;
+
+class Part {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+function adder(base: string[], by: number): Job {
+  let calls = 0;
+  return () => {
+    calls++;
+    base.push(`${by}:${calls}`);
+    return calls * by;
+  };
+}
+
+// Called and dropped at once.
+function plain(out: string[], n: number): number {
+  const job = adder(out, n);
+  return job() + job();
+}
+
+// The one before is still called after the next is made.
+function overlapping(out: string[], n: number): string {
+  let before = adder(out, 100);
+  const seen: number[] = [];
+  for (let i = 1; i <= n; i++) {
+    const now = adder(out, i);
+    seen.push(before(), now());
+    before = now;
+  }
+  seen.push(before());
+  return seen.join();
+}
+
+// Kept by the function it makes itself known to.
+const kept: Job[] = [];
+function keeping(part: Part): Job {
+  const me: Job = () => {
+    if (kept.length < 3) {
+      kept.push(me);
+    }
+    return part.name.length;
+  };
+  return me;
+}
+function calledAndKept(name: string): number {
+  const job = keeping(new Part(name));
+  return job() + job();
+}
+
+// Kept on one path only.
+function sometimes(out: string[], n: number): number {
+  const job = adder(out, n);
+  if (n % 2 === 0) {
+    kept.push(job);
+  }
+  return job();
+}
+
+// Carried away by a throw.
+class Carrier extends Error {
+  job: Job;
+  constructor(job: Job) {
+    super("carried");
+    this.job = job;
+  }
+}
+function throwing(part: Part): () => void {
+  let n = 0;
+  return () => {
+    n++;
+    throw new Carrier(() => part.name.length * 10 + n);
+  };
+}
+function caught(name: string): number {
+  try {
+    const run = throwing(new Part(name));
+    run();
+  } catch (e) {
+    if (e instanceof Carrier) {
+      return e.job() + e.job();
+    }
+  }
+  return -1;
+}
+function stopped(part: Part): Job {
+  return () => {
+    if (part.name.length > 2) {
+      throw new RangeError(part.name);
+    }
+    return part.name.length;
+  };
+}
+function stoppedOrNot(name: string): string {
+  try {
+    const run = stopped(new Part(name));
+    return `ran ${run()}`;
+  } catch (e) {
+    return `stopped by ${(e as Error).message}`;
+  }
+}
+
+// One of two, and one given on.
+function either(out: string[], n: number): number {
+  const job = n > 2 ? adder(out, n) : adder(out, -n);
+  return job() * 2 + job();
+}
+function twice(job: Job): number {
+  return job() + job();
+}
+function givenOn(out: string[], n: number): number {
+  const job = adder(out, n);
+  return twice(job) + job();
+}
+
+// Its captures hold functions of their own.
+function nest(depth: number, out: string[]): Job {
+  const inner = depth === 0 ? undefined : nest(depth - 1, out);
+  const label = `d${depth}`;
+  return () => {
+    out.push(label);
+    return inner === undefined ? 1 : inner() + 1;
+  };
+}
+function nested(depth: number): string {
+  const out: string[] = [];
+  const job = nest(depth, out);
+  const n = job();
+  return `${n} ${out.length} ${out[0]} ${out[out.length - 1]}`;
+}
+
+// A level of a recursion has its own.
+function part(depth: number, out: string[]): Job {
+  const text = `<${depth}>`;
+  return () => {
+    out.push(text);
+    let n = 1;
+    for (let i = 0; i < 2 && depth > 0; i++) {
+      const below = part(depth - 1, out);
+      n += below();
+    }
+    out.push(text);
+    return n;
+  };
+}
+
+// Across an await, and in a generator.
+async function later(out: string[], n: number): Promise<number> {
+  const job = adder(out, n);
+  const first = job();
+  await Promise.resolve();
+  return first + job();
+}
+function* steps(out: string[], n: number): Generator<number> {
+  const job = adder(out, n);
+  yield job();
+  yield job();
+}
+
+// Two made by one maker are two.
+function same(out: string[]): string {
+  const a = adder(out, 1);
+  const b = adder(out, 1);
+  const c = a;
+  return `${a === b} ${a === c} ${a() + c() + b()}`;
+}
+
+async function main() {
+  const out: string[] = [];
+  let sum = 0;
+  for (let i = 0; i < 5; i++) {
+    sum += plain(out, i);
+  }
+  console.log(sum, out.join());
+  out.length = 0;
+  console.log(overlapping(out, 4), out.join());
+  out.length = 0;
+
+  console.log(calledAndKept("four"), calledAndKept("seven"), kept.length);
+  console.log(kept.map((k) => k()).join(), kept[0] === kept[1]);
+  kept.length = 0;
+  console.log(sometimes(out, 1), sometimes(out, 2), sometimes(out, 4), kept.map((k) => k()).join());
+  kept.length = 0;
+
+  console.log(caught("abc"), caught("abcdef"));
+  console.log(stoppedOrNot("ab"), stoppedOrNot("abc"), stoppedOrNot("a"));
+  console.log(either(out, 1), either(out, 3), givenOn(out, 5));
+  console.log(nested(0), nested(3), nested(300));
+  out.length = 0;
+  const top = part(3, out);
+  console.log(top(), out.length, out.slice(0, 8).join(""));
+  out.length = 0;
+  console.log(await later(out, 3), (await Promise.all([later(out, 1), later(out, 2)])).join());
+  console.log([...steps(out, 7)].join(), same(out), out.length);
+}
+main();
