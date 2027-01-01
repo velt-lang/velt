@@ -210,3 +210,55 @@ fn two_apps_with_one_cache_get_their_own_values() {
         assert_eq!(runs(root, "prod"), "dev other 8 deep\n");
     }
 }
+
+/// The members of a workspace are packages like any other: each is read with its own `define`,
+/// and the one that is built lays its own over them.
+#[test]
+fn the_members_of_a_workspace_have_their_own_define() {
+    let made = test_dir::TestDir::new();
+    let root = made.path();
+    write(
+        root,
+        "velt.workspace.velt",
+        "export const workspace: Workspace = { members: [\"packages/*\", \"apps/*\"] };\n",
+    );
+    let package = |name: &str, more: &str| {
+        format!("export const pkg: Package = {{ name: \"{name}\", version: \"0.1.0\", {more} }};\n")
+    };
+    let env = "declare const __DEV__: boolean;\ndeclare const __NAME__: string;\n";
+    let code = "export function FUNC(): string {\n  return `${__NAME__} ${__DEV__ ? \"dev\" : \"prod\"}`;\n}\n";
+    for (name, define) in [
+        (
+            "one",
+            "define: { __DEV__: \"false\", __NAME__: \"\\\"one\\\"\" }",
+        ),
+        (
+            "two",
+            "define: { __DEV__: \"true\", __NAME__: \"\\\"two\\\"\" }",
+        ),
+    ] {
+        let dir = format!("packages/{name}");
+        write(root, &format!("{dir}/package.velt"), &package(name, define));
+        write(root, &format!("{dir}/src/env.d.ts"), env);
+        write(
+            root,
+            &format!("{dir}/src/lib.velt"),
+            &code.replace("FUNC", name),
+        );
+    }
+    let main =
+        "import { one } from \"one\";\nimport { two } from \"two\";\nconsole.log(one(), two());\n";
+    let dependencies = "dependencies: { one: \"workspace\", two: \"workspace\" }";
+    write(
+        root,
+        "apps/plain/package.velt",
+        &package("plain", dependencies),
+    );
+    write(root, "apps/plain/src/main.velt", main);
+    let over = format!("define: {{ __DEV__: \"true\" }}, {dependencies}");
+    write(root, "apps/over/package.velt", &package("over", &over));
+    write(root, "apps/over/src/main.velt", main);
+    assert_eq!(runs(root, "apps/plain"), "one prod two dev\n");
+    assert_eq!(runs(root, "apps/over"), "one dev two dev\n");
+    assert_eq!(runs(root, "apps/plain"), "one prod two dev\n");
+}
