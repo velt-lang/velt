@@ -16,6 +16,13 @@ const STARTED: &str = "making the unit in the background";
 /// Why nothing is made then.
 const EDITED: &str = "one of them can be edited, and no check before this one lacked the same";
 const LACKS: &str = "no unit on disk with the program's packages";
+/// The same where one on disk has a part of them, which a maker's other work may have left: the fetched ones.
+const PART: &str = "modules of the program's packages: the others are checked with it";
+
+/// Does a command that said this lack the unit with all of its packages?
+fn lacks(said: &str) -> bool {
+    said.contains(LACKS) || said.contains(PART)
+}
 
 /// A program with async code, whose debug build starts from std's unit.
 const PROGRAM: &str = r#"import { route } from "acme/routes";
@@ -212,28 +219,36 @@ fn packages_of_any_author_get_into_the_unit_with_nothing_set() {
     // It holds what the fetched one did.
     let same = build(&app, &home);
     assert!(!same.contains(LACKS) && !same.contains(STARTED), "{same}");
+    // The maker of the unit before goes on with what else there is to make of the packages, and has the units' lock
+    // for a part of that. A maker started then ends at once and says nothing, which is meant: the next check that
+    // lacks the unit starts it again. So the test waits until that work gave its lock back, and each maker it
+    // counts on makes its unit. That work may leave a unit with the fetched package alone: a build then says that
+    // one has a part, and there is one unit more.
+    unit_makers::ended(&home.join("build-cache"));
+    let before = made(&units, true).len();
     put(&lib, &ROUTES.replace("to ", "as "));
     let first = build(&app, &home);
-    assert!(first.contains(LACKS) && first.contains(STARTED), "{first}");
-    assert_eq!(made(&units, true).len(), 2, "the unit with it");
+    assert!(lacks(&first) && first.contains(STARTED), "{first}");
+    assert_eq!(made(&units, true).len(), before + 1, "the unit with it");
     for to in ["at ", "on ", "in "] {
         put(&lib, &ROUTES.replace("to ", to));
         let edited = build(&app, &home);
         assert!(
-            edited.contains(LACKS) && edited.contains(EDITED) && !edited.contains(STARTED),
+            lacks(&edited) && edited.contains(EDITED) && !edited.contains(STARTED),
             "{edited}"
         );
         runs(&app, &format!("[\"{to}/a\",4]"));
     }
+    unit_makers::ended(&home.join("build-cache"));
+    let before = made(&units, true).len();
     let again = build(&app, &home);
-    assert!(again.contains(LACKS) && again.contains(STARTED), "{again}");
-    assert_eq!(made(&units, true).len(), 3, "the unit with the edited one");
+    assert!(lacks(&again) && again.contains(STARTED), "{again}");
+    assert_eq!(made(&units, true).len(), before + 1, "with the edited one");
     let served = build(&app, &home);
-    assert!(
-        !served.contains(LACKS) && !served.contains(STARTED),
-        "{served}"
-    );
+    assert!(!lacks(&served) && !served.contains(STARTED), "{served}");
     runs(&app, "[\"in /a\",4]");
+    unit_makers::ended(&home.join("build-cache"));
+    let kept = made(&units, true).len();
     // Half an edit, twice, leaves nothing against it, and with the edit taken back the unit is there.
     put(
         &lib,
@@ -251,11 +266,11 @@ fn packages_of_any_author_get_into_the_unit_with_nothing_set() {
         let (ended_well, said) = try_build(&app, &home);
         assert!(!ended_well && !said.contains(STARTED), "{said}");
     }
-    assert_eq!((marks(&units), made(&units, true).len()), (0, 3));
+    assert_eq!((marks(&units), made(&units, true).len()), (0, kept));
     put(&lib, &ROUTES.replace("to ", "in "));
     let back = build(&app, &home);
     assert!(
-        !back.contains(LACKS) && !back.contains("left out of the unit"),
+        !lacks(&back) && !back.contains("left out of the unit"),
         "{back}"
     );
     runs(&app, "[\"in /a\",4]");
@@ -367,7 +382,12 @@ fn by_path(dir: &Path, native: &str, lib: &str, main: &str) -> (PathBuf, PathBuf
 /// Builds `app` until one starts from a unit with its packages: what each said. `None` on a machine without the
 /// memory for a maker.
 fn until_by_unit(app: &Path, home: &Path, units: &Path) -> Option<Vec<(bool, String)>> {
-    until_served(&["build", "src/main.velt", "-o", "app.out"], app, home, units)
+    until_served(
+        &["build", "src/main.velt", "-o", "app.out"],
+        app,
+        home,
+        units,
+    )
 }
 
 /// The same of any command.
