@@ -85,6 +85,9 @@ pub(super) struct Why {
     /// Only an error crosses: the value goes where its type is an error's class, and is of a type
     /// here that says nothing (`super::as_error`).
     pub error: bool,
+    /// The reason is inside std and got to one of std's own closures by its type alone
+    /// ([`Why::kept`]): it stays in std.
+    pub kept: bool,
 }
 
 impl Why {
@@ -103,6 +106,34 @@ impl Why {
             field: None,
             given: None,
             error: false,
+            kept: false,
+        }
+    }
+
+    /// `self` for a closure of std's own that a boundary inside std (`std`) reaches by its type
+    /// alone. std's fields of a function type have no node for what is stored in them
+    /// (`graph::fn_field_key`), so a function std reads from one and sends to another thread
+    /// stands for every closure of that shape std keeps, and says nothing of which call made it.
+    /// What such a closure captured crosses inside std, and the reason doesn't go on to the
+    /// callers outside it ([`Why::step`]), nor to what they made dynamic
+    /// (`Propagation::cross_made`): the setter a program hands to `Object.defineProperty`, which
+    /// std wraps in a closure of its own, is not among the functions std shares for its sockets
+    /// because the two have one shape. What a caller hands std gets to a boundary there along
+    /// the graph. A package's closure matched this way still speaks for its callers: a package
+    /// may keep a wrapper around the caller's function in a list and spawn it.
+    pub(super) fn kept(self) -> Why {
+        Why {
+            kept: self.library && self.std,
+            ..self
+        }
+    }
+
+    /// `self` at a node of a package's function (`package`), or of another's: what crosses in a
+    /// package crosses there, not in std alone. One kept in std stays std's wherever it gets.
+    pub(super) fn on_node(self, package: bool) -> Why {
+        Why {
+            std: self.std && (!package || self.kept),
+            ..self
         }
     }
 
@@ -188,6 +219,10 @@ impl Why {
         if !self.library {
             return Some(self);
         }
+        // One kept in std follows a value only to a call in std.
+        if self.kept && site.is_some_and(|(_, home)| home != Home::Std) {
+            return None;
+        }
         let w = match site {
             Some((span, Home::Program)) if self.depth == 0 => Why {
                 span,
@@ -245,6 +280,7 @@ pub(super) fn heap_reaches(cx: &crate::ctx::Ctx, w: &Why, c: crate::hir::DefId) 
 crate::units::codec::structs! {
     Why {
         span, boundary, library, std, in_library, via, depth, in_value, made_dyn, field, given, error,
+        kept,
     }
 }
 crate::units::codec::enums! {
