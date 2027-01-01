@@ -782,13 +782,15 @@ impl FnCx<'_, '_> {
         &mut self,
         d: DefId,
         prop: &ast::Ident,
+        type_args: &[ast::TypeExpr],
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
         let f = self.static_field(d, prop, Want::Borrow, prop.span);
         let f = f.or_else(|| self.inherited_static_field(d, prop, Want::Borrow, prop.span));
         match f {
-            Some(f) => self.call_value(f, args, span),
+            Some(f) => self.call_value_with(f, type_args, args, exp, span),
             None => self.error_expr(span),
         }
     }

@@ -1,0 +1,256 @@
+// What an element holds runs in the order it is written: getters, elements of an array, narrowed unions, components
+// that give fragments, rows of cells, awaited rows, a rejected await and a generator of elements.
+import { renderToStringSync, renderToString } from "velt/jsx";
+
+const log: string[] = [];
+const s = (v: string): string => {
+  log.push(v);
+  return v;
+};
+const w = async (v: string): Promise<string> => {
+  await Promise.resolve();
+  return s(v);
+};
+
+function Leaf(p: { n: string }) {
+  log.push(`L(${p.n})`);
+  return <i>{p.n}</i>;
+}
+
+function Two(p: { a: string; b: string; c?: string }) {
+  log.push(`T(${p.a}${p.b})`);
+  return (
+    <>
+      {p.a}
+      <Leaf n={p.b} />
+      {p.a}
+      {p.c ?? "-"}
+    </>
+  );
+}
+
+function Kids(p: { h: string; children: JSX.Element[] }) {
+  log.push(`K(${p.children.length})`);
+  return (
+    <div>
+      {p.h}
+      {p.children}
+      {s("k")}
+    </div>
+  );
+}
+
+class Model {
+  private c = 0;
+  get next(): string {
+    this.c++;
+    log.push(`g${this.c}`);
+    return `n${this.c}`;
+  }
+  tag = "tg";
+}
+
+const mdl = new Model();
+
+function show(name: string, el: JSX.Element): void {
+  console.log(`${name}: ${log.join(" ")} | ${renderToStringSync(el)}`);
+  log.length = 0;
+}
+
+type Shape = { kind: "a"; s: string } | { kind: "b"; n: number };
+
+let shape: Shape = { kind: "a", s: "shape text that is on the heap" };
+const flip = (): string => {
+  shape = { kind: "b", n: 7 };
+  return s("flip");
+};
+
+function props(o: { a: string; b: string }, xs: string[]) {
+  show(
+    "getter",
+    <p id={mdl.next}>
+      {mdl.next}
+      <Leaf n={mdl.next} />
+      {mdl.next}
+      <u title={mdl.next}>{mdl.next}</u>
+    </p>,
+  );
+  show(
+    "compspread",
+    <div>
+      <Two {...o} b={s("2")} />
+      {s("3")}
+      <Two {...o} c={s("4")} />
+      {s("5")}
+    </div>,
+  );
+  show(
+    "kids",
+    <Kids h={s("h")}>
+      <b>{s("1")}</b>
+      <Leaf n={s("2")} />
+      <b title={s("3")}>{s("4")}</b>
+    </Kids>,
+  );
+  show(
+    "idx",
+    <div>
+      {xs[0]}
+      <Leaf n={(xs[0] = s("z"))} />
+      {xs[0]}
+      {xs.length}
+      <Leaf n={`${xs.push("q")}`} />
+      {xs.length}
+    </div>,
+  );
+  if (shape.kind === "a") {
+    const h = shape;
+    show(
+      "union",
+      <div>
+        {h.s}
+        <Leaf n={flip()} />
+        {h.s}
+        {shape.kind}
+      </div>,
+    );
+  }
+  show(
+    "html",
+    <div title={s('a"<')}>
+      {s("<x>&")}
+      <Leaf n={s("<y>")} />
+      {s("\"&")}
+      <q title={s("v&")} />
+      {s("e")}
+    </div>,
+  );
+  show(
+    "empty",
+    <div>
+      {s("")}
+      <Leaf n={s("")} />
+      {s("")}
+      {null}
+      {s("x")}
+      {true}
+      {s("")}
+    </div>,
+  );
+  show(
+    "nested call",
+    <div>
+      {((): JSX.Element => (
+        <em>
+          {s("1")}
+          <Leaf n={s("2")} />
+          {s("3")}
+        </em>
+      ))()}
+      {s("4")}
+      <Leaf
+        n={((): string => {
+          s("5");
+          return s("6");
+        })()}
+      />
+      {s("7")}
+    </div>,
+  );
+  show(
+    "frag",
+    <>
+      <Leaf n={s("a")} />
+      {s("b")}
+      <>
+        <Leaf n={s("c")} />
+        {s("d")}
+      </>
+      {s("e")}
+    </>,
+  );
+  show(
+    "table",
+    <table>
+      <tbody>
+        {[1, 2].map((r) => (
+          <tr key={r}>
+            {["a", "b"].map((c) => (
+              <td key={c} title={s(c + r)}>
+                <Leaf n={s(c)} />
+                {s("" + r)}
+              </td>
+            ))}
+            <td>{s("end" + r)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>,
+  );
+}
+
+async function nestedAwait(big: string) {
+  const rows = await Promise.all(
+    [1, 2].map(async (r) => (
+      <li id={await w("i" + r)}>
+        {big}
+        <Leaf n={await w("l" + r)} />
+        {big}
+        {s("t" + r)}
+      </li>
+    )),
+  );
+  show(
+    "rows",
+    <ul>
+      {rows}
+      {await w("last")}
+      <Leaf n={s("x")} />
+      {big}
+    </ul>,
+  );
+  try {
+    show(
+      "reject",
+      <div>
+        {big + s("1")}
+        <Leaf n={await fail()} />
+        {s("never")}
+      </div>,
+    );
+  } catch (e) {
+    console.log("caught", (e as Error).message, log.join());
+    log.length = 0;
+  }
+}
+
+async function fail(): Promise<string> {
+  await Promise.resolve();
+  throw new Error("no");
+}
+
+function* gen(): Generator<JSX.Element, void, unknown> {
+  let i = 0;
+  while (i < 2) {
+    i++;
+    yield (
+      <p>
+        {i}
+        <Leaf n={s("g" + i)} />
+        {i}
+        {s("h" + i)}
+      </p>
+    );
+  }
+}
+
+async function main() {
+  props({ a: "A", b: "B" }, ["x0", "x1"]);
+  await nestedAwait("a big text that lives on the heap");
+  for (const g of gen()) {
+    show("gen", g);
+  }
+  void renderToString;
+}
+
+await main();

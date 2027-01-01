@@ -1,0 +1,243 @@
+// What an element holds runs in the order it is written, as `tsc`'s `jsx()` calls run it: a
+// component between texts, attributes, lists, spreads and keys. Node prints the same for this
+// program through esbuild's automatic transform with a runtime that calls components at once.
+import { renderToString, renderToStringSync } from "velt/jsx";
+
+const log: string[] = [];
+
+function s(v: string): string {
+  log.push(v);
+  return v;
+}
+
+function n(v: number): number {
+  log.push(`${v}`);
+  return v;
+}
+
+function at(name: string): { title: string; id: string } {
+  log.push(name);
+  return { title: name, id: name };
+}
+
+function Leaf(props: { n: string }) {
+  log.push(`Leaf(${props.n})`);
+  return <i>{props.n}</i>;
+}
+
+function Box(props: { t: string; children: JSX.Element }) {
+  log.push(`Box(${props.t})`);
+  return <b title={props.t}>{props.children}</b>;
+}
+
+const box = { v: "old" };
+
+function change(v: string): string {
+  box.v = v;
+  log.push(`v=${v}`);
+  return v;
+}
+
+function show(name: string, el: JSX.Element): void {
+  console.log(`${name}: ${log.join(" ")} | ${renderToStringSync(el)}`);
+  log.length = 0;
+}
+
+async function soon(v: string): Promise<string> {
+  await sleep(0);
+  return s(v);
+}
+
+async function Late(props: { n: string }): Promise<JSX.Element> {
+  log.push(`Late(${props.n})`);
+  await sleep(0);
+  return <i>{props.n}</i>;
+}
+
+async function main() {
+  show(
+    "component, text",
+    <div>
+      <Leaf n={s("f")} />
+      {s("g")}
+    </div>,
+  );
+  show(
+    "text, component, text",
+    <div>
+      {s("a")}
+      <Leaf n={s("f")} />
+      {s("g")}
+      <Leaf n={s("h")} />
+    </div>,
+  );
+  show(
+    "attributes",
+    <div id={s("a")}>
+      <Leaf n={s("f")} />
+      <p title={s("b")}>{n(1)}</p>
+    </div>,
+  );
+  show(
+    "a read",
+    <div>
+      {box.v}
+      <Leaf n={change("new")} />
+      {box.v}
+    </div>,
+  );
+  show(
+    "nested",
+    <div>
+      <Box t={s("t")}>
+        <u>
+          <Leaf n={s("f")} />
+          {s("g")}
+        </u>
+      </Box>
+      {s("h")}
+    </div>,
+  );
+  show(
+    "fragment",
+    <div>
+      <>
+        {s("a")}
+        <Leaf n={s("f")} />
+      </>
+      {s("g")}
+    </div>,
+  );
+  show(
+    "list",
+    <ul>
+      {["x", "y"].map((v) => (
+        <li id={s(v)}>{s(`${v}!`)}</li>
+      ))}
+      {s("after")}
+    </ul>,
+  );
+  show(
+    "keyed list",
+    <ul>
+      {["x", "y"].map((v) => (
+        <li key={v} id={s(v)}>
+          {s(`${v}!`)}
+        </li>
+      ))}
+      {s("after")}
+    </ul>,
+  );
+  show(
+    "component list",
+    <ul>
+      {["x", "y"].map((v) => (
+        <Leaf n={s(v)} />
+      ))}
+      {s("after")}
+    </ul>,
+  );
+  show(
+    "list after",
+    <ul>
+      <Leaf n={s("f")} />
+      {["x"].map((v) => (
+        <li>{s(v)}</li>
+      ))}
+    </ul>,
+  );
+  show(
+    "spread",
+    <div class={s("cls")} {...at("o")} title={s("t")}>
+      {s("c")}
+    </div>,
+  );
+  show(
+    "spread inside",
+    <div>
+      <Leaf n={s("f")} />
+      <p {...at("o")}>{s("c")}</p>
+      {s("g")}
+    </div>,
+  );
+  show(
+    "key",
+    <div>
+      <p key={s("k")} title={s("t")}>
+        {s("c")}
+      </p>
+      {s("g")}
+    </div>,
+  );
+  show(
+    "key after a spread",
+    <div {...at("o")} key={s("k")}>
+      {s("c")}
+    </div>,
+  );
+  show(
+    "component spread",
+    <div>
+      <Leaf {...{ n: s("f") }} />
+      {s("g")}
+    </div>,
+  );
+  show(
+    "condition",
+    <div>
+      {s("a") === "a" ? <Leaf n={s("f")} /> : null}
+      {s("g")}
+    </div>,
+  );
+  show(
+    "numbers",
+    <div>
+      <Leaf n={s("f")} />
+      {n(1)}
+      {n(2)}
+    </div>,
+  );
+  const kept = <Leaf n={s("kept")} />;
+  show(
+    "kept",
+    <div>
+      {s("a")}
+      {kept}
+      {s("g")}
+    </div>,
+  );
+  const waited = (
+    <div>
+      {s("a")}
+      <Leaf n={await soon("f")} />
+      {s("g")}
+      <Leaf n={await soon("h")} />
+    </div>
+  );
+  show("await", waited);
+  const late = (
+    <div>
+      <Late n={s("f")} />
+      {s("g")}
+    </div>
+  );
+  console.log(`async component: ${log.join(" ")} | ${await renderToString(late)}`);
+  log.length = 0;
+  try {
+    show(
+      "throws",
+      <div>
+        <Leaf n={bad("f")} />
+        {s("never")}
+      </div>,
+    );
+  } catch (e) {
+    console.log(`throws: ${log.join(" ")}`);
+    log.length = 0;
+  }
+}
+
+function bad(v: string): string {
+  log.push(v);
+  throw new Error(v);
+}
