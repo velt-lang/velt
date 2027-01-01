@@ -1,0 +1,144 @@
+// The lock a call holds stays the same until the call has ended, however the handle is reached: through a
+// getter, a call's result, a condition, a value made in place; and whatever runs under it: a generator, an
+// iterator of the program, a closure that changes the array the handle is in.
+class Inner {
+  text = "a text of the lock's value on the heap";
+}
+
+function lock(): shared<Mutex<Inner>> {
+  return shared(new Mutex(new Inner()));
+}
+
+function fill(): number {
+  const others: string[] = [];
+  for (let i = 0; i < 30; i++) {
+    others.push(`another text ${i} of the same length, about`);
+  }
+  return others.length;
+}
+
+class C {
+  m: shared<Mutex<Inner>> = lock();
+  a: shared<Mutex<Inner>>[] = [lock()];
+  n: C | null = null;
+
+  get me(): C {
+    return this;
+  }
+  self(): C {
+    return this;
+  }
+
+  getter(f: () => void): string {
+    return this.me.m.with((v) => {
+      f();
+      return v.text.slice(fill() - 30);
+    });
+  }
+  call(f: () => void): string {
+    return this.self().a[0].with((v) => {
+      f();
+      return v.text.slice(fill() - 30);
+    });
+  }
+  either(b: boolean, f: () => void): string {
+    return (b ? this : this.n!).m.with((v) => {
+      f();
+      return v.text.slice(fill() - 30);
+    });
+  }
+  nullish(f: () => void): string {
+    return (this.n ?? this).m.with((v) => {
+      f();
+      return v.text.slice(fill() - 30);
+    });
+  }
+  literal(f: () => void): string {
+    return { x: this }.x.m.with((v) => {
+      f();
+      return v.text.slice(fill() - 30);
+    });
+  }
+  element(f: () => void): string {
+    return [this][0].m.with((v) => {
+      f();
+      return v.text.slice(fill() - 30);
+    });
+  }
+  found(f: () => void): string {
+    return [this].find((c) => c.a.length > 0)!.m.with((v) => {
+      f();
+      return v.text.slice(fill() - 30);
+    });
+  }
+
+  *steps(): Generator<number> {
+    this.m = lock();
+    yield 1;
+    this.m = lock();
+    yield 2;
+  }
+  next(g: Generator<number>): string {
+    return this.m.with((v) => {
+      const n = g.next().value;
+      return `${n} ${v.text.slice(fill() - 30)}`;
+    });
+  }
+  walk(g: Generator<number>): string {
+    return this.m.with((v) => {
+      let sum = 0;
+      for (const n of g) {
+        sum += n;
+      }
+      return `${sum} ${v.text.slice(fill() - 30)}`;
+    });
+  }
+  spread(g: Iterable<number>): string {
+    return this.m.with((v) => `${[...g].length} ${v.text.slice(fill() - 30)}`);
+  }
+}
+
+class Steps implements Iterable<number> {
+  constructor(readonly c: C) {}
+  *[Symbol.iterator](): Generator<number> {
+    this.c.m = lock();
+    yield 1;
+  }
+}
+
+function grown(c: C): string {
+  const other = c;
+  return c.a[0].with((v) => {
+    for (let i = 0; i < 40; i++) {
+      other.a.push(lock());
+    }
+    return `${other.a.length} ${v.text.slice(fill() - 30)}`;
+  });
+}
+
+function main() {
+  const ways: ((c: C, f: () => void) => string)[] = [
+    (c, f) => c.getter(f),
+    (c, f) => c.call(f),
+    (c, f) => c.either(true, f),
+    (c, f) => c.nullish(f),
+    (c, f) => c.literal(f),
+    (c, f) => c.element(f),
+    (c, f) => c.found(f),
+  ];
+  for (const way of ways) {
+    const c = new C();
+    console.log(
+      way(c, () => {
+        c.m = lock();
+        c.a = [lock()];
+      }),
+    );
+  }
+  const c = new C();
+  console.log(c.next(c.steps()));
+  console.log(c.walk(c.steps()));
+  console.log(c.spread(c.steps()));
+  console.log(c.spread(new Steps(c)));
+  console.log(grown(c));
+}
