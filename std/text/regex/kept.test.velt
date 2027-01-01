@@ -1,4 +1,4 @@
-// A pattern that the program has as text of its own is compiled once (kept.velt).
+// velt/text (tests): a pattern that the program has as text of its own is compiled once (kept.velt).
 
 import { expect, test } from "velt/test";
 import { regexClose, regexCopy, regexOpen, regexTest } from "velt/text/regex/engine";

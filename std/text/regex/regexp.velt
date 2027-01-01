@@ -19,16 +19,8 @@
 
 import { Pattern } from "velt/text/regex/pattern";
 import { RegExpError } from "velt/text/regex/errors";
-import { GLOBAL, PROGRAM_FLAGS, STICKY } from "velt/text/regex/flag_words";
-import {
-  freeWords,
-  shapeOf,
-  shownBits,
-  shownBy,
-  shownText,
-  slotAt,
-  wordsIn,
-} from "velt/text/regex/words";
+import { GLOBAL, STICKY } from "velt/text/regex/flag_words";
+import { freeWords, shapeOf, shownBits, shownBy, slotAt, wordsIn } from "velt/text/regex/words";
 import {
   foundByExec,
   matchAllByExec,
@@ -46,6 +38,7 @@ import { own } from "velt/lang/intrinsics/decorators";
 import { INSPECT, SET_LAST_INDEX } from "velt/lang/hooks/keys";
 import { replaceEachMatch } from "velt/text/regex/each_match";
 import { Cursor } from "velt/text/regex/cursor";
+import { bitsOf, flagsOf, sharesProgram, sourceOf } from "velt/text/regex/shown";
 // The string methods that take a regex (compiler hooks).
 import "velt/text/regex/string_methods";
 import { arrayWithCapacity, hookCall, isExactClass, noInline } from "velt/lang/intrinsics";
@@ -58,18 +51,6 @@ function opened(pattern: string, flags: string): shared<Cursor> {
     throw new RegExpError(fault);
   }
   return shared(new Cursor(block));
-}
-
-/** The bits of `flags` (flag_words.velt), all of them for flags JavaScript refuses. */
-function bitsOf(flags: string): u64 {
-  return hookCall("regex_flag_bits", flags);
-}
-
-/** Does a regex with the flags `flags` have the program of one with the (valid) flags `of`? When
- * `flags` are valid and differ from `of` only in `d g y`: only `i m s u v` change a program. */
-function sharesProgram(of: string, flags: string): bool {
-  const bits = bitsOf(flags);
-  return bits <= 255 && (bits & PROGRAM_FLAGS) == (bitsOf(of) & PROGRAM_FLAGS);
 }
 
 /** A compiled regular expression: `new RegExp("(\\d+)-(\\d+)", "g")`. */
@@ -113,8 +94,8 @@ export class RegExp implements Pattern {
       this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.clone();
       known = shownBy(cursor.block);
-      this.source = known == 0 ? hookCall("regex_source", pattern) : shownText(known, 0);
-      this.flags = known == 0 ? hookCall("regex_flags", f) : shownText(known, 2);
+      this.source = sourceOf(pattern, known);
+      this.flags = flagsOf(f, known);
       this.#cursor = cursor;
     } else if (flags === undefined || sharesProgram(pattern.flags, flags)) {
       // The same program, shared: a copy, or flags that differ only in `d g y` (the copy `split`
