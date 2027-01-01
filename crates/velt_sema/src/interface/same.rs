@@ -74,6 +74,7 @@ fn object_views(old: &hir::ObjectViews, new: &hir::ObjectViews) -> bool {
     let hir::ObjectViews {
         pairs,
         tested,
+        proxied_tags,
         walked,
         casts: _,
         getters: _,
@@ -85,6 +86,7 @@ fn object_views(old: &hir::ObjectViews, new: &hir::ObjectViews) -> bool {
     } = new;
     *pairs == old.pairs
         && *tested == old.tested
+        && *proxied_tags == old.proxied_tags
         && *walked == old.walked
         && *uncopied == old.uncopied
         && *unkept == old.unkept

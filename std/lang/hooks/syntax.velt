@@ -3,6 +3,8 @@
 // only at run time. The parser spells their qualified names (velt_syntax `ast_names.rs`), which
 // no source can write.
 
+import { RECORD_PUT } from "velt/lang/hooks/keys";
+
 /**
  * `value satisfies T` (TypeScript): `value`, checked against `T` with `T` as its context, as an
  * annotated initializer is. The parser writes the operator as a call of this function.
@@ -35,6 +37,6 @@ export function objectSet<T>(set: (value: T) => void): (value: T) => void {
  */
 export function computedKey<V>(key: string, value: V): Record<string, V> {
   const r: Record<string, V> = {};
-  r[key] = value;
+  r[RECORD_PUT](key, value);
   return r;
 }

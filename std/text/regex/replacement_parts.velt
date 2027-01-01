@@ -1,0 +1,10 @@
+// velt/text (internal): what a pair of words says of a part of a replacement (replacement.velt).
+
+/** The first word of a pair that is no place: a group, whose number (0: the match) is the second. */
+export const GROUP: i64 = -1;
+/** The subject before the match. */
+export const LEFT: i64 = -2;
+/** The subject after it. */
+export const RIGHT: i64 = -3;
+/** The group with the name at the place the next pair says. */
+export const NAMED: i64 = -4;

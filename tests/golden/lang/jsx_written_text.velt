@@ -1,0 +1,27 @@
+// JSX written to an output of text (docs/internals/contracts/jsx.md "Writing to an output"): what it
+// shows, and in brackets what ran, in which order. All but the line that says what was written without
+// an element is what Node prints for the same page with TypeScript's `jsx()` calls.
+import { elements, log } from "./_jsx_write/core";
+import { cases, waits, yields } from "./_jsx_write_page";
+
+function taken(): string {
+  const all = log.join(" ");
+  log.length = 0;
+  return all;
+}
+
+async function main() {
+  const without: string[] = [];
+  for (const [name, show] of cases()) {
+    const made = elements.made;
+    const [shown, ran] = [show(), taken()];
+    console.log(`${name}: ${shown}${ran === "" ? "" : ` (${ran})`}`);
+    if (elements.made === made) {
+      without.push(name);
+    }
+  }
+  console.log(`without an element: ${without.join(", ")}`);
+  yields();
+  console.log(`yields: ${taken()}`);
+  console.log(`waits: ${await waits()} (${taken()})`);
+}

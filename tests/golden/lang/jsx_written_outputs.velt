@@ -1,0 +1,38 @@
+/** @jsxImportSource ./_jsx_write/out */
+// JSX written to an output that extends the one of the file's runtime.
+import { Out } from "./_jsx_write/core";
+import { Out as Later } from "./_jsx_write/waits/jsx-runtime";
+
+async function draw(render: (out: Later) => void): Promise<string> {
+  const out = new Later();
+  render(out);
+  return await out.whole();
+}
+
+function Row(props: { n: number }) {
+  return <li>{props.n}</li>;
+}
+
+function Hand(props: { n: number }, out: Out): void {
+  out.add(`#${props.n}`);
+}
+
+async function main() {
+  const rows = () => [1, 2];
+  console.log(
+    await draw(() => (
+      <ul>
+        {rows().map((n) => (
+          <Row n={n} />
+        ))}
+        <Hand n={3} />
+      </ul>
+    )),
+  );
+  console.log(
+    await draw((out) => {
+      out.add("first ");
+      return <i>then</i>;
+    }),
+  );
+}
