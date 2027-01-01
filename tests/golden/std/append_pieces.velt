@@ -1,0 +1,122 @@
+// `s += t` with pieces of every kind, in every order: short and long, ASCII and not, with Hangul
+// (whose bytes hold a surrogate's first byte), pairs, and lone surrogates, which join into their
+// character when a high one ends the text and a low one starts the piece. As in Node.
+function hashed(text: string): number {
+  let h = 7;
+  for (let i = 0; i < text.length; i++) {
+    h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
+const high = String.fromCharCode(0xd83d);
+const low = String.fromCharCode(0xde00);
+
+// Made at run time, as a program's texts are: none of them is a constant of the source.
+function made(s: string): string {
+  return s.split("").join("");
+}
+
+const pieces: string[] = [
+  "",
+  "a",
+  "abc",
+  "0123456789",
+  "0123456789abcdef",
+  "0123456789abcdefg",
+  "0123456789abcdefghijklm",
+  "0123456789abcdefghijklmn",
+  "a much longer piece of plain text, past what a value holds",
+  "é",
+  "smörgås",
+  "한국어",
+  "가나다라마바사",
+  "a😀b",
+  "€uro and some more text that is not short at all",
+  "한국어 and some more text that is not short at all",
+  high,
+  low,
+  `x${high}`,
+  `${low}y`,
+  `${high}${low}`,
+  `${low}${high}`,
+  `한${high}`,
+  `${low}한국어 and some more text that is not short at all`,
+].map(made);
+
+// Every piece after every other, onto an empty text, a short one and a long one, ASCII and not.
+const starts = [
+  "",
+  "ab",
+  "é",
+  "a text that is long enough to have a buffer",
+  "한 text that is long enough to have a buffer",
+].map(made);
+let all = 0;
+for (const start of starts) {
+  let lengths = 0;
+  let sum = 0;
+  for (const first of pieces) {
+    for (const second of pieces) {
+      let s = start;
+      s += first;
+      s += second;
+      s += first;
+      lengths += s.length;
+      sum = (sum + hashed(s)) | 0;
+    }
+  }
+  all = (all + sum) | 0;
+  console.log(JSON.stringify(start), lengths, sum);
+}
+
+// One text that takes every piece many times, growing; and a few seen whole.
+let grown = "";
+for (let round = 0; round < 40; round++) {
+  for (const p of pieces) {
+    grown += p;
+  }
+}
+console.log(grown.length, hashed(grown), all);
+let seam = made("x");
+seam += high;
+seam += low;
+seam += made("한");
+seam += high;
+seam += made("국");
+seam += low;
+seam += low;
+console.log(seam.length, [...seam].length, hashed(seam), seam.codePointAt(1)?.toString(16));
+
+// A text with a buffer and room takes a high surrogate and then a low one: they are one character,
+// and the text is the one that was made with that character in it.
+function encodes(s: string): boolean {
+  try {
+    encodeURIComponent(s);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+const base = "한 text that is long enough to have a buffer";
+let buffer = made(base);
+buffer += made("pad");
+buffer += high;
+const open = encodes(buffer);
+buffer += low;
+buffer += made("한");
+buffer += made(`${low}y`);
+buffer += made(`x${high}`);
+buffer += low;
+const whole = made(`${base}pad😀한`) + low + made("yx😀");
+console.log(
+  buffer === whole,
+  open,
+  encodes(buffer),
+  buffer.indexOf("😀"),
+  buffer.lastIndexOf("😀"),
+  buffer.endsWith("😀"),
+  [...buffer].length,
+  buffer.length,
+);

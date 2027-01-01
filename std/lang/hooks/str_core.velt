@@ -16,7 +16,7 @@ import {
   strWord2,
 } from "velt/lang/intrinsics";
 import type { Mut } from "velt/lang/intrinsics/modes";
-import { append } from "velt/lang/string/append";
+import { appendLean } from "velt/lang/string/append";
 import { adoptBuilder, finishBuilder, newBuilder } from "velt/lang/string/builder";
 import { pushByte, pushLiteral, pushWords } from "velt/lang/string/builder_push";
 import { concat } from "velt/lang/string/concat";
@@ -84,7 +84,7 @@ function dropSlice(w0: u64, w2: u64): void {
 /** `s += t` (std/lang/string/append.velt): in place when `s` can take the text. */
 @noInline
 export function strAppend(s: Mut<string>, t: string): void {
-  append(s, t);
+  appendLean(s, t);
 }
 
 /** `a + b` as one new string (std/lang/string/concat.velt). */

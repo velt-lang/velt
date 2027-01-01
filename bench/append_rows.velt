@@ -1,0 +1,74 @@
+// `s += t` and a builder's `append` of short and long pieces, ASCII and not, into room and without,
+// for instruction counts: the row is the first argument.
+import { StringBuilder } from "velt/text";
+
+function pieces(bytes: number, wide: boolean): string[] {
+  const plain = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(3).slice(0, bytes);
+  const other = plain.toUpperCase();
+  return wide ? [`é${plain.slice(2)}`, `ü${other.slice(2)}`] : [plain, other];
+}
+
+/** `rounds` times: 64 pieces appended to a builder with room for them. */
+function built(bytes: number, wide: boolean, rounds: number): number {
+  const list = pieces(bytes, wide);
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    const to = new StringBuilder((64 * (bytes + 2)) as usize);
+    for (let i = 0; i < 64; i++) {
+      to.append(list[i & 1]);
+    }
+    n += to.take().length;
+  }
+  return n;
+}
+
+/** `rounds` times: 64 pieces added to a text that starts empty, with `+=`. */
+function added(bytes: number, wide: boolean, rounds: number): number {
+  const list = pieces(bytes, wide);
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    let s = "";
+    for (let i = 0; i < 64; i++) {
+      s += list[i & 1];
+    }
+    n += s.length;
+  }
+  return n;
+}
+
+/** `rounds` times: a short text made of three pieces, which stays inside its value. */
+function short(rounds: number): number {
+  const list = pieces(3, false);
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    let s = "";
+    s += list[0];
+    s += list[1];
+    s += list[r & 1];
+    n += s.length;
+  }
+  return n;
+}
+
+function main() {
+  const row = process.argv[2] ?? "";
+  const rows: Record<string, () => number> = {
+    // What it is for: ASCII into room.
+    built_ascii_10: () => built(10, false, 20000),
+    built_ascii_20: () => built(20, false, 20000),
+    built_ascii_100: () => built(100, false, 20000),
+    added_ascii_10: () => added(10, false, 20000),
+    added_ascii_100: () => added(100, false, 20000),
+    // What it is not for.
+    built_wide_10: () => built(10, true, 20000),
+    built_wide_100: () => built(100, true, 20000),
+    added_wide_10: () => added(10, true, 20000),
+    short_inline: () => short(1000000),
+  };
+  const run = rows[row];
+  if (run === undefined) {
+    console.log(`rows: ${Object.keys(rows).join(" ")}`);
+    return;
+  }
+  console.log(row, run());
+}
