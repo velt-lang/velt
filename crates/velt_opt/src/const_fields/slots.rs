@@ -146,13 +146,19 @@ impl Slots {
         // Asked by few programs: only where a slot's address is taken.
         let ro = OnceCell::new();
         let ro = || ro.get_or_init(|| ReadOnly::of(program, &Away::default()));
+        // Every function of the state that gives a pointer gives the block: the lookups, the one
+        // of a `workers.process` module, the block's own.
+        let givers: Vec<FuncId> = (program.funcs.iter().enumerate())
+            .filter(|(_, f)| f.symbol.starts_with(STATE_FUNCTIONS) && f.ret == Ty::Ptr)
+            .map(|(i, _)| FuncId(i as u32))
+            .collect();
         let mut written = FxHashSet::default();
         for func in &program.funcs {
             if func.symbol.starts_with(STATE_FUNCTIONS) || !func.has_body() {
                 continue;
             }
             let func = func.whole();
-            if !writes(&func, &lookups, block, ro, &mut written) {
+            if !writes(&func, &givers, block, ro, &mut written) {
                 return None;
             }
         }
@@ -280,13 +286,13 @@ fn keeps_block(program: &Program, func: &Function) -> bool {
 /// something with the block that this pass does not follow.
 fn writes<'r>(
     func: &Function,
-    lookups: &[FuncId],
+    givers: &[FuncId],
     block: AggId,
     ro: impl Fn() -> &'r ReadOnly,
     written: &mut FxHashSet<u32>,
 ) -> bool {
     let blocks: FxHashSet<Local> = (func.blocks.iter())
-        .filter_map(|b| lookup(&b.term, lookups).map(|(l, _)| l))
+        .filter_map(|b| lookup(&b.term, givers).map(|(l, _)| l))
         .collect();
     if blocks.is_empty() {
         return true;
