@@ -10,7 +10,7 @@ use velt_vir::vir::{
 };
 
 /// [`super::run`], which gives the same program where the functions are put away, and they stay so.
-fn run(p: &mut Program, specs: &mut Specializations) -> bool {
+pub(super) fn run(p: &mut Program, specs: &mut Specializations) -> bool {
     let (mut other, mut its) = (p.clone(), specs.clone());
     let (mut away, count) = (Away::default(), p.funcs.len());
     (0..count as u32).for_each(|f| away.put(&mut other, FuncId(f)));

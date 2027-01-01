@@ -1,0 +1,133 @@
+// check: no leaks
+// Module constants that hold a function made of other functions: each call runs the functions it
+// was made of, in order, whatever else holds the same maker's function, and a function that
+// changes what it captured keeps each change.
+type Op = (n: number) => number;
+type Row = { id: number; age: number };
+
+const said: string[] = [];
+
+function pipe(f: Op, g: Op): Op {
+  return (n) => g(f(n));
+}
+function by<T>(key: (t: T) => number): (a: T, b: T) => number {
+  return (a, b) => key(a) - key(b);
+}
+function not<T>(test: (t: T) => boolean): (t: T) => boolean {
+  return (t) => !test(t);
+}
+// The captured function is replaced by the function itself.
+function turning(f: Op, g: Op): Op {
+  let now = f;
+  return (n) => {
+    const r = now(n);
+    now = g;
+    return r;
+  };
+}
+// The captured function is called once only.
+function once(f: Op): Op {
+  let done = false;
+  let kept = 0;
+  return (n) => {
+    if (!done) {
+      kept = f(n);
+      done = true;
+    }
+    return kept;
+  };
+}
+// A setup that gives the function to run, as a maker of parts does.
+function part<P>(setup: (given: { props: P; out: string[] }) => () => void): (props: P, out: string[]) => void {
+  return (props, out) => {
+    const draw = setup({ props, out });
+    draw();
+  };
+}
+function told(name: string, f: Op): Op {
+  return (n) => {
+    said.push(name);
+    return f(n);
+  };
+}
+
+const step = pipe((n) => n + 3, (n) => n * 7);
+const other = pipe((n) => n - 1, (n) => n * n);
+const nested = pipe(step, other);
+const byAge = by<Row>((r) => r.age);
+const byId = by<Row>((r) => -r.id);
+const grown = not<Row>((r) => r.age < 18);
+const turn = turning((n) => n + 1, (n) => n - 1);
+const first = once((n) => {
+  said.push("first");
+  return n * 2;
+});
+const ordered = pipe(told("f", (n) => n + 1), told("g", (n) => n * 2));
+const failing = pipe(
+  (n) => {
+    if (n > 2) {
+      throw new RangeError(`too large: ${n}`);
+    }
+    return n;
+  },
+  (n) => n + 100,
+);
+const down: Op = pipe((n) => (n <= 0 ? 0 : down(n - 1) + n), (n) => n);
+let changing = pipe((n) => n + 1, (n) => n * 2);
+
+const Leaf = part<{ text: string }>(({ props, out }) => () => {
+  out.push(`<i>${props.text}</i>`);
+});
+const Level = part<{ depth: number }>(({ props, out }) => () => {
+  if (props.depth === 0) {
+    Leaf({ text: "leaf" }, out);
+    return;
+  }
+  out.push("<div>");
+  for (let i = 0; i < 2; i++) {
+    Level({ depth: props.depth - 1 }, out);
+  }
+  out.push("</div>");
+});
+
+function main() {
+  console.log(step(1), other(5), nested(1), step(step(0)));
+  const rows: Row[] = [
+    { id: 1, age: 40 },
+    { id: 2, age: 7 },
+    { id: 3, age: 18 },
+    { id: 4, age: 12 },
+  ];
+  console.log(rows.map((r) => r.age).map(step).join(), [1, 2, 3].map(nested).join());
+  console.log(rows.filter(grown).map((r) => r.id).join(), rows.filter(not(grown)).length);
+  console.log([...rows].sort(byAge).map((r) => r.id).join(), [...rows].sort(byId).map((r) => r.id).join());
+
+  console.log(turn(10), turn(10), turn(10));
+  console.log(first(4), first(9), first(1), said.join());
+  said.length = 0;
+  console.log(ordered(1), ordered(2), said.join(""));
+
+  try {
+    console.log(failing(1), failing(2));
+    failing(3);
+  } catch (e) {
+    console.log(e instanceof RangeError, (e as Error).message);
+  }
+  console.log(down(4), down(0));
+
+  console.log(changing(1));
+  changing = pipe((n) => n - 1, (n) => n * 3);
+  console.log(changing(1));
+  changing = step;
+  console.log(changing(1));
+
+  const held = [step, other, nested];
+  console.log(held.map((f) => f(2)).join(), held[0] === step, step === other, typeof step);
+  const loose: any = step;
+  console.log(loose(2), (loose as Op)(3));
+
+  const out: string[] = [];
+  Level({ depth: 2 }, out);
+  console.log(out.join(""));
+}
+main();

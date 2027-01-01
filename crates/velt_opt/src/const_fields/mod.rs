@@ -63,4 +63,6 @@ pub(crate) fn run(program: &mut Program, specs: &mut Specializations, away: &mut
 }
 
 #[cfg(test)]
+mod slots_tests;
+#[cfg(test)]
 mod tests;

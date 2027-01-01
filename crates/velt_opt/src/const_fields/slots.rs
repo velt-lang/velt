@@ -7,7 +7,8 @@
 //! could be inlined, however small the pieces.
 //!
 //! Once the initializer has the maker's body inlined, it says what the slot holds: the code is a
-//! constant, and so is every captured function that captures nothing itself. So
+//! constant, and so is the code of every function it captured (and the environment of one that
+//! captures nothing, which has none). So
 //! - a read of the slot's code is that function ([`Made::code`]): the call is direct, and a copy of
 //!   the whole value is one with known code, which `specialize` passes on to the callee it is given
 //!   to (`rows.sort(byAge)`);
@@ -323,8 +324,8 @@ fn stored(func: &Function, at: (usize, usize)) -> Option<Made> {
 }
 
 /// The functions in the environment at `env`, which statement `at` of `func` puts into a closure:
-/// the fields stored once, before it in its block, with a function that captures nothing. `None`
-/// when the pointer is used for anything but such stores and that closure.
+/// the fields stored once, before it in its block, with a closure of constant code. `None` when the
+/// pointer is used for anything but such stores and that closure.
 fn env_known(func: &Function, env: Local, at: (usize, usize), closure: AggId) -> Option<Known> {
     let mut agg = None;
     // Per field: how often it is stored into, and the function of the one store in `at`'s block
@@ -359,12 +360,15 @@ fn env_known(func: &Function, env: Local, at: (usize, usize), closure: AggId) ->
                 entry.1 = match rv {
                     Rvalue::Aggregate(c, ops) if *c == closure && bi == at.0 && si < at.1 => {
                         match ops.as_slice() {
-                            [Operand::Const(code @ Const::Func(_), t), Operand::Const(none @ Const::Int(n), u)]
-                                if n.get() == 0 =>
-                            {
+                            [Operand::Const(code @ Const::Func(_), t), its] => {
+                                let mut fields = vec![(0, code.clone(), *t)];
+                                // One that captures nothing has no environment, which is known too.
+                                if let Operand::Const(none @ Const::Int(_), u) = its {
+                                    fields.push((1, none.clone(), *u));
+                                }
                                 Some(Known {
                                     agg: closure,
-                                    fields: vec![(0, code.clone(), *t), (1, none.clone(), *u)],
+                                    fields,
                                     nested: vec![],
                                 })
                             }
