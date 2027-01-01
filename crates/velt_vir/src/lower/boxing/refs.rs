@@ -328,8 +328,8 @@ impl Cx<'_> {
             w.later = match fields.get(i) {
                 _ if older => false,
                 Some(&f) => {
-                    self.note_read_by_all(crate::lower::kept::About::Written(t, f, true));
-                    self.field_rewritten(t, f)
+                    self.note_read_by_all(crate::lower::kept::About::Written(t, f, false));
+                    self.field_given_late(t, f)
                 }
                 None => true,
             };
@@ -531,7 +531,12 @@ impl Cx<'_> {
                 back.extend(holders.remove(&n).unwrap_or_default());
             }
         }
-        met.retain(|&t| leads.contains(&Node::Ty(t)) && !self.is_class(t) && !self.lock_counted(t));
+        met.retain(|&t| {
+            leads.contains(&Node::Ty(t))
+                && !self.is_class(t)
+                && !self.tracked_class(t)
+                && !self.lock_counted(t)
+        });
         (met, leads)
     }
 

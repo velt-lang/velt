@@ -15,6 +15,18 @@ impl Cx<'_> {
         record::answer("end_is_seen", t, |o| self.find_end_is_seen(t, o))
     }
 
+    /// May the program see the end of an object of the classes `roots` or the object types `objects`, or of
+    /// what one holds? A generic class says it of no type argument: one counts as an `any` does.
+    pub(super) fn end_of_any_is_seen(&mut self, roots: &[DefId], objects: &[TyId]) -> bool {
+        objects.iter().any(|&t| self.end_is_seen(t))
+            || record::answer("end_of_any_is_seen", (), |o| {
+                roots.iter().any(|&d| match self.adt_def(d).generics {
+                    0 => self.def_ends(d, o, &mut vec![]),
+                    _ => self.program_has_ends(o),
+                })
+            })
+    }
+
     fn find_end_is_seen(&mut self, t: TyId, o: Overview<'_>) -> bool {
         let rep = self.ph_rep(t);
         let hidden = self.program_has_ends(o);
