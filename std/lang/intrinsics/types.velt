@@ -21,6 +21,13 @@ export declare function holdsNull<T>(probe: T): bool;
 export declare function isExactClass<T>(value: T): bool;
 
 /**
+ * Whether `value` is an object or a function: `typeof value` is `"object"` or `"function"` and it isn't
+ * `null`. A program whose generic code asks `typeof` of a `T` loads what an `any` needs; not for this.
+ */
+@intrinsic
+export declare function isObject<T>(value: T): bool;
+
+/**
  * `speciesNew(receiver, args…)`: a new object of `receiver`'s own class, made by its constructor
  * with `args` (JavaScript's SpeciesConstructor, `new C(args…)`), as the class `T` of `receiver`
  * (a class std declares), or `null` where std makes the copy itself, as a `T`: for `T`'s own

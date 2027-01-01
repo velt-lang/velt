@@ -693,7 +693,8 @@ enums! {
         284 => PromiseRejects,
         285 => FnMayThrow,
         286 => AnyIsBuffer,
-        // The next new one is 287 (a tag is a `u16`, #4702).
+        287 => IsObject,
+        // The next new one is 288 (a tag is a `u16`, #4702).
     }
 }
 
