@@ -68,6 +68,25 @@ fn find_thrown(cx: &Ctx) -> Option<Vec<TyId>> {
     out
 }
 
+/// What the code of definition `d` adds to [`values_thrown`], for a reload, which asks the edited ones alone: the
+/// types it throws or gives std to throw, those it gives a function that may be a rejecter, and whether it keeps
+/// one. Each `None` where one may be anything.
+pub(crate) fn thrown_by(cx: &Ctx, d: DefId) -> Option<([Option<Vec<TyId>>; 2], bool)> {
+    if std_def(cx, d) {
+        return None;
+    }
+    let wrap = crate::throws::common::thrown_error(cx)?;
+    let mut out = [Some(vec![]), Some(vec![])];
+    exprs_of(cx, d, &mut |f, e| {
+        given(cx, f, e, wrap, &mut out[0]);
+        given_unnamed(cx, f, e, &mut out[1]);
+    });
+    for of in out.iter_mut().flatten() {
+        of.sort_unstable_by_key(|t| t.0);
+    }
+    Some((out, crate::rejecters::keeps(cx, d)))
+}
+
 /// May the code of definition `d` give such a value to a function that may be a rejecter the program
 /// keeps (`crate::rejecters`)?
 pub(crate) fn may_reject_with_value(cx: &Ctx, d: DefId) -> bool {

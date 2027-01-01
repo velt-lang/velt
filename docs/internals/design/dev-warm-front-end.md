@@ -423,6 +423,16 @@ before them.
   the kept check are made again in the same order, as in C6, where those before them are the same. In a large
   program they often aren't, and the numbers are others already. They are made before the reload's own
   questions, which would make some in another order. A debug compiler, or `VELT_RELOAD_CHECK=1`, looks beside it over the whole program and compares.
+- *C8, which closures change what they captured* (`crates/velt_sema/src/ownership/local_async/record/again.rs`).
+  `record_changed_captures` walks what each closure's body and all it calls do with what it captured. A reload
+  asks again the closures outside every other that reach an edited function (as C5), and those whose walk looked
+  sideways: at the program's function values, or at what its literals store in a field. The others keep their
+  answers, as long as what the walks know of the whole program is what it was: that is a list of facts for each
+  definition (`record/says.rs`), by the same scans, with a count of how many say each. They are told by numbers
+  of types and definitions, good within one kept check. What a function stores by key is said by its summary,
+  in its own parameters, so a call more that stores nothing says nothing new (`keyed/said.rs`). Where the program
+  says a fact for the first time or no longer, all closures are asked, and `-v` says what the fact is about. A
+  debug compiler asks all of them each time, and compares.
 
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again
