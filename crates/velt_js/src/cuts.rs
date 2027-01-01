@@ -7,7 +7,8 @@ use velt_syntax::ast::{self, ExprKind as E, ItemKind};
 use velt_syntax::visit::{walk_expr, walk_module, walk_pattern, Visit};
 
 use crate::enums::Enums;
-use crate::{scan, used};
+use crate::map::string;
+use crate::{scan, used, Imported};
 
 /// One place of the text that isn't copied.
 #[derive(Debug)]
@@ -46,6 +47,7 @@ pub(crate) struct Cuts<'a> {
     src: &'a str,
     /// By place, an outer one before those in it, which it hides.
     pub edits: Vec<Edit<'a>>,
+    pub imports: Vec<Imported>,
     errors: Vec<Diagnostic>,
     enums: Enums<'a>,
     /// The enums of the module itself, by name, met so far.
@@ -68,6 +70,7 @@ pub(crate) fn of<'a>(module: &'a ast::Module, src: &'a str) -> Result<Cuts<'a>, 
     let mut cuts = Cuts {
         src,
         edits: vec![],
+        imports: vec![],
         errors: vec![],
         enums: Enums::new(module),
         declared: FxHashSet::default(),
@@ -129,6 +132,15 @@ impl<'a> Cuts<'a> {
             && self.src[next..].starts_with(['(', '[', '`']);
         let what = if apart { What::First(';') } else { What::Blank };
         self.put(lo, hi, what);
+    }
+
+    /// Does a name stand in the text where the tree has a literal?
+    fn is_defined(&self, s: Span) -> bool {
+        const WORDS: [&str; 4] = ["true", "false", "null", "undefined"];
+        let text = &self.src[s.lo as usize..s.hi as usize];
+        text.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '$')
+            && text.chars().all(scan::is_word)
+            && !WORDS.contains(&text)
     }
 
     fn error(&mut self, what: &str, span: Span) {
@@ -526,6 +538,18 @@ impl<'a> Cuts<'a> {
     }
 }
 
+fn literal(lit: &ast::Lit) -> Option<String> {
+    Some(match lit {
+        ast::Lit::Str(s) => string(s),
+        ast::Lit::Int { value, .. } => value.get().to_string(),
+        ast::Lit::Float { value, .. } if value.is_finite() => value.to_string(),
+        ast::Lit::Float { .. } => return None,
+        ast::Lit::Bool(b) => b.to_string(),
+        ast::Lit::Null => "null".to_string(),
+        ast::Lit::Undefined => "undefined".to_string(),
+    })
+}
+
 /// The parser makes the statements of a module a function of theirs, which nothing names.
 pub(crate) fn is_statements(sig: &ast::FnSig, body: &ast::Block) -> bool {
     sig.span == body.span
@@ -586,6 +610,10 @@ impl<'a> Visit<'a> for Cuts<'a> {
     }
 
     fn var_decl(&mut self, v: &'a ast::VarDecl) {
+        // The parser declares it for a module that has `import.meta`, whose place this is.
+        if matches!(&v.pattern.kind, ast::PatternKind::Ident(i) if i.name == ast::IMPORT_META) {
+            return;
+        }
         walk_pattern(&v.pattern, self);
         self.annotation(v.pattern.span.hi, v.ty.as_ref().map(|t| t.span.hi));
     }
@@ -600,6 +628,28 @@ impl<'a> Visit<'a> for Cuts<'a> {
                     suffix: Some(s), ..
                 },
             ) if s != "n" => self.error("a number's type suffix", e.span),
+            E::Object(props) => {
+                for p in props {
+                    // `{ __DEV__ }` of a name with a value.
+                    if let ast::ObjectProp::KeyValue(k, v) = p {
+                        if let (true, E::Lit(lit)) = (k.span == v.span, &v.kind) {
+                            let value = literal(lit).unwrap_or_default();
+                            let text = format!("{}: {value}", k.name);
+                            self.put(k.span.lo, k.span.hi, What::Text(text, k.span.lo));
+                        }
+                    }
+                }
+            }
+            // A name that `define` in package.velt gives a value.
+            E::Lit(lit) if self.is_defined(e.span) => {
+                if let Some(mut value) = literal(lit) {
+                    // `5.toFixed()` is no JavaScript.
+                    if scan::next(self.src, e.span.hi, ".").is_some() {
+                        value = format!("({value})");
+                    }
+                    self.put(e.span.lo, e.span.hi, What::Text(value, e.span.lo));
+                }
+            }
             E::StructLit { .. } => self.error("a struct literal", e.span),
             E::Unsafe(_) => self.error("`unsafe`", e.span),
             E::Index { more, .. } if !more.is_empty() => {
@@ -610,6 +660,11 @@ impl<'a> Visit<'a> for Cuts<'a> {
             E::Call { callee, args, .. } if matches!(&callee.kind, E::Ident(i) if i.name == "import") => {
                 if let Some(E::Lit(ast::Lit::Str(from))) = args.first().map(|a| &a.kind) {
                     let at = args[0].span;
+                    self.imports.push(Imported {
+                        from: from.clone(),
+                        span: at,
+                        names: vec![],
+                    });
                     self.put(at.lo, at.hi, What::Specifier(from));
                 }
             }

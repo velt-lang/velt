@@ -30,16 +30,31 @@ pub(super) fn run(
         Ok(files) => files,
         Err(msg) => return (Err(BuildError::Failed(msg)), vec![]),
     };
-    let Some((first, rest)) = files.split_first() else {
+    if files.is_empty() {
         return (Err(BuildError::Failed("no files to lint".into())), vec![]);
-    };
+    }
     if let Err(msg) = one_package(&files) {
         return (Err(BuildError::Failed(msg)), vec![]);
     }
-    let opts = match super::check::options_for(first, args.locked) {
+    lint_files(sess, &files[0], &files, args.locked)
+}
+
+/// Checks `files` as library modules of the program around the file `around`, and lints those without
+/// errors.
+pub(super) fn lint_files(
+    sess: &mut Session,
+    around: &Path,
+    files: &[PathBuf],
+    locked: bool,
+) -> (Result<(), BuildError>, Vec<Finding>) {
+    let Some((first, rest)) = files.split_first() else {
+        return (Ok(()), vec![]);
+    };
+    let mut opts = match super::check::options_for(around, locked) {
         Ok(opts) => opts,
         Err(e) => return (Err(e), vec![]),
     };
+    opts.input = first.clone();
     let scope = CheckScope {
         preload: vec![],
         require_main: false,
@@ -53,7 +68,7 @@ pub(super) fn run(
         check_only: true,
         modules_read: false,
     };
-    let same_path = super::check::same_path_groups(&files);
+    let same_path = super::check::same_path_groups(files);
     match driver::check_for_lint(sess, &opts, &scope) {
         Ok((loaded, checked)) => {
             let scope: HashSet<PathBuf> = files.iter().map(|f| canonical(f)).collect();
