@@ -7,7 +7,7 @@
  * convention. Its parameters and result cross as a `declare c` function's do (integers, `f32`,
  * `f64`, `bool`, `Ptr<T>`, `Ptr<T> | null`, and `void` as the result); it is not generic, async or
  * a generator, throws nothing and uses no module state (C may call it on a thread Velt didn't
- * start). `name` is a C identifier, unique in the program, outside the names the runtimes and C
+ * start) unless it runs on the first thread alone (`{ thread: "first" }`). `name` is a C identifier, unique in the program, outside the names the runtimes and C
  * reserve (`velt_…`, `rust_…`, `__…`, `main`). A panic that reaches it ends the process there:
  * nothing unwinds into C. The function stays an ordinary Velt function for Velt callers.
  *
@@ -17,4 +17,16 @@
  * `export` is a keyword, so a module imports it under another name (`import { export as cExport }
  * from "velt/ffi"`) or through a namespace (`@ffi.export("name")`).
  */
-export declare decorator function export(name: string): FunctionDecorator;
+export declare decorator function export(name: string, options?: ExportOptions): FunctionDecorator;
+
+/** How an exported function runs (`@export("name", { thread: "first" })`). */
+export interface ExportOptions {
+  /**
+   * The thread C calls it on. `"any"` (without the option): any thread, so it uses no module
+   * state. `"first"`: the program's first thread alone (the one that runs `main`'s start, and in a
+   * library the one that called `velt_start`), where it reads and writes module state as any code
+   * does; a call on another thread, or before a library's start or after its end, stops the
+   * program with a message.
+   */
+  thread?: "any" | "first";
+}

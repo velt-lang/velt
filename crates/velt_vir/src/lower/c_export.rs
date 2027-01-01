@@ -23,6 +23,7 @@ use velt_sema::hir::{self, CTy, ExprKind as E, LocalId, UseMode};
 
 use super::c_call;
 use super::c_export_struct::Arrives;
+use super::hook_calls as hooks;
 use super::{unit, Cx, FnLower, LInfo, LState, Work};
 use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 
@@ -42,6 +43,10 @@ const UNHELD_EXPORTS: &[&str] = &[
     "std_heap_check_fault",
     "std_heap_check_exception",
 ];
+
+/// What a library's host calls (std/lang/hooks/sched_library.velt): the program's start, turn and
+/// end themselves, no call into it.
+const LIBRARY_EXPORTS: &[&str] = &["velt_start", "velt_run_ready", "velt_fd", "velt_end"];
 
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
 /// when live code calls them, as std loaded on demand does (the blocking pool's thread function).
@@ -271,6 +276,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // One HIR local per parameter, as the call's arguments read them: the value itself.
         // The parameters are the function's first locals.
         let locals: Vec<_> = params.iter().map(|&t| lw.new_local(t, None)).collect();
+        if e.first {
+            lw.on_first_thread(&e.name);
+        }
         let mut info = vec![];
         let mut args = vec![];
         for (k, (ct, p)) in e.params.iter().zip(&f.params).enumerate() {
@@ -340,6 +348,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let name = e.name.as_str();
         let held = !(name.starts_with(SCHED_EXPORTS)
             || UNHELD_EXPORTS.contains(&name)
+            || LIBRARY_EXPORTS.contains(&name)
             || C_HEAP.contains(&name));
         if held {
             lw.sched_export_call(true);
@@ -375,5 +384,31 @@ impl<'c, 'h> FnLower<'c, 'h> {
         func.called_by_name = !handed_by_address(&f.name, &e.name);
         func.c_abi = layout.map(|l| l.abi);
         func
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The start of the C function `name` that may use module state (`{ thread: "first" }`): a
+    /// call on another thread, or while a library does not run, stops the program.
+    fn on_first_thread(&mut self, name: &str) {
+        if self.cx.library {
+            let runs = hooks::library_runs(self).emit(self).op();
+            self.stop_unless(runs, &format!(
+                "C called `{name}` before `velt_start` or after `velt_end`: it uses the library's state (`thread: \"first\"`)"
+            ));
+        }
+        let here = hooks::on_program_thread(self).emit(self).op();
+        self.stop_unless(here, &format!(
+            "C called `{name}` on another thread than the program's first: it was exported with `thread: \"first\"`"
+        ));
+    }
+
+    /// Stops the program with `message` unless `ok`.
+    fn stop_unless(&mut self, ok: Operand, message: &str) {
+        let (on, stop) = (self.new_block(), self.new_block());
+        self.branch(ok, on, stop);
+        self.switch_to(stop);
+        self.panic_msg(message);
+        self.switch_to(on);
     }
 }

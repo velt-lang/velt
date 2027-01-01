@@ -83,6 +83,11 @@ export function schedLibraryMain(
   rr.runReady();
 }
 
+/** Is the program started and not ended? Before, its module state is not made. */
+export function runs(): bool {
+  return LIFE.load("acquire") === RUNS;
+}
+
 /**
  * Starts the program on this thread, its first from now on, and returns once `main` waits or is
  * done: 0, or why it didn't start. `wake(context)` is called, from any thread, when

@@ -143,7 +143,8 @@ mod tests {
             c_libs: &[],
             library: None,
         };
-        let a: Vec<String> = unix_args(&req, TargetOs::Linux).unwrap()
+        let a: Vec<String> = unix_args(&req, TargetOs::Linux)
+            .unwrap()
             .iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();

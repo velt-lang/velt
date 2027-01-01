@@ -225,6 +225,9 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         Some(ConstTree::Str(s)) => (u.span, s.clone()),
         _ => return,
     };
+    let first = matches!(u.args.get(1), Some(ConstTree::Object(o)) if o.iter().any(|(k, v)| {
+        k == "thread" && matches!(v, ConstTree::Str(s) if s == "first")
+    }));
     if !applies(cx, d, sig, span) {
         return;
     }
@@ -253,11 +256,11 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         );
         return;
     }
-    if let Some(first) = cx.c_exports.iter().find(|e| e.name == name) {
-        let first = first.span;
+    if let Some(other) = cx.c_exports.iter().find(|e| e.name == name) {
+        let other = other.span;
         cx.error(
             Diagnostic::error(format!("two functions are exported to C as `{name}`"), span)
-                .with_label(first, "first exported here"),
+                .with_label(other, "first exported here"),
         );
         return;
     }
@@ -278,6 +281,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         name,
         params,
         ret,
+        first,
         span,
     });
     cx.called_by_c(d, span);

@@ -46,6 +46,9 @@ pub(crate) fn done(req: &LinkRequest) {
 
 /// [`elf_args`] for the C compiler's driver.
 pub(crate) fn cc_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
-    let passed = elf_args(req)?.into_iter().skip(1).flat_map(|a| ["-Xlinker".into(), a]);
+    let passed = elf_args(req)?
+        .into_iter()
+        .skip(1)
+        .flat_map(|a| ["-Xlinker".into(), a]);
     Ok(std::iter::once("-shared".into()).chain(passed).collect())
 }
