@@ -9,6 +9,12 @@ const COUNT = 3;
 
 enum Mark {
   Open = "<i>",
+  Close = "</i>",
+}
+
+enum Level {
+  Low,
+  High,
 }
 
 const named = { title: NAME, "id": "<id>" };
@@ -54,5 +60,24 @@ function main() {
     </>
   ));
   show("spread", () => <p {...named}>{NAME}</p>);
+  show("types", (out) => {
+    const some: string | undefined = named.title.length > 3 ? "some" : undefined;
+    return <p title={some} n={COUNT} on={COUNT > 5} />;
+  });
+  const side = (left: boolean): "ltr" | "rtl" => (left ? "ltr" : "rtl");
+  const step = (up: boolean): 1 | 2.5 => (up ? 1 : 2.5);
+  const level: Level = COUNT > 2 ? Level.High : Level.Low;
+  const mark: Mark = COUNT > 2 ? Mark.Open : Mark.Close;
+  const byte: u8 = 250;
+  const half: f32 = 0.5;
+  show("narrow types", () => <p id={side(true)} title={mark} n={step(false)} class="c" />);
+  show("narrow numbers", () => (
+    <div>
+      <b n={level} />
+      <b n={byte} />
+      <b n={half} />
+      <b n={COUNT > 2 ? 1 : 2} title={COUNT > 2 ? "a" : "b"} />
+    </div>
+  ));
   show("props", () => <Card text="<c> & 'd'" />);
 }
