@@ -267,7 +267,7 @@ impl FnCx<'_, '_> {
         while let ast::ExprKind::Paren(x) = &inner.kind {
             inner = x;
         }
-        let outer = self.raw_read.replace(inner.span);
+        let outer = std::mem::replace(&mut self.raw_read, raw_span(inner));
         let mark = self.as_is_spans.len();
         self.mark_value(e, true);
         let h = self.expr(e, exp, want);
@@ -776,4 +776,10 @@ impl FnCx<'_, '_> {
         let mode = self.use_mode(ty, want);
         Some(self.mk(H::Local(l, mode), ty, span))
     }
+}
+
+/// What `raw_read` is while `e`, whose value is used as it is, is checked. A call gives a new value: what has
+/// its span is the function read for it, which is the one it was narrowed to (`s += o.f(3)`, #8320).
+pub(crate) fn raw_span(e: &ast::Expr) -> Option<Span> {
+    (!matches!(e.kind, ast::ExprKind::Call { .. })).then_some(e.span)
 }

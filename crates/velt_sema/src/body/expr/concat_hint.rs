@@ -22,6 +22,7 @@
 use velt_syntax::ast;
 
 use super::method_value::strip_parens;
+use crate::body::checked_copies::raw_span;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, TyId};
 
@@ -187,7 +188,7 @@ impl FnCx<'_, '_> {
     /// `concat_side` says.
     pub(super) fn as_is_concat_side(&mut self, e: &ast::Expr) -> hir::Expr {
         let inner = strip_parens(e);
-        let outer = self.raw_read.replace(inner.span);
+        let outer = std::mem::replace(&mut self.raw_read, raw_span(inner));
         let mark = self.as_is_spans.len();
         self.mark_value(e, true);
         let h = self.concat_side(e, Want::Borrow);
