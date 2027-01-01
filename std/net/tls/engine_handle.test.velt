@@ -473,4 +473,35 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
     eng.free(s.h);
     freeServer(server);
   });
+
+  it("seals the records another connection of the thread has just sealed", () => {
+    const server = newServer(TEST_CERT, TEST_KEY, "");
+    const [inner, far] = pair(server, TEST_CA, "localhost", 4096);
+    const [outer, relay] = pair(server, TEST_CA, "localhost", 4096);
+    read(inner, far, 4096);
+    read(outer, relay, 4096);
+    const data = Buffer.alloc(50000);
+    for (let i: usize = 0; i < data.length; i++) {
+      data[i] = (i * 11 + (i >> 7)) as u8;
+    }
+    let at: usize = 0;
+    while (at < data.length) {
+      at += eng.seal(inner.h, bytesAt(data, at), data.length - at) as usize;
+      // Its records are still in the thread's memory for sealing, which the next one takes as well.
+      const from = b.load(inner.h as usize, b.BATCH);
+      const n = b.load(inner.h as usize, b.BATCH_LEN);
+      let done: usize = 0;
+      while (done < n) {
+        done += eng.seal(outer.h, from + done, n - done) as usize;
+        relay.inbox = relay.inbox.concat(outer.take());
+      }
+      b.sent(inner.h as usize);
+    }
+    far.inbox = read(relay, outer, 100000);
+    expect(read(far, inner, 100000)).toEqual(data);
+    for (const x of [inner, far, outer, relay]) {
+      eng.free(x.h);
+    }
+    freeServer(server);
+  });
 });
