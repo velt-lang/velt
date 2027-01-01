@@ -15,3 +15,6 @@ deleted  - {} false
 assigned after the delete  - {} false
 true
 other names __proto,proto__ - {"__proto":1,"proto__":2} false
+number keys 1,2,10,b,__proto__ 4 {"1":5,"2":2,"10":1,"b":3,"__proto__":4} true
+a,b,c a,b,c,__proto__,late a,1|b,2|c,3|__proto__,9|late,8 1,2,3,9,8
+hidden, then an entry __proto__ 2 {"__proto__":2} true
