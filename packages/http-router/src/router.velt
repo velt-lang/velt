@@ -1,4 +1,4 @@
-// web (internal): `Router`, a tree of path segments. A request walks it once, by index, and only
+// http-router (internal): `Router`, a tree of path segments. A request walks it once, by index, and only
 // the values of parameters and wildcards are copied out of the path.
 
 import { spelled } from "./path";
