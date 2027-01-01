@@ -138,6 +138,24 @@ pub(crate) fn takes_dynamic(cx: &Ctx) -> bool {
         || cx.lazy.dyn_held.iter().any(function)
 }
 
+/// The types live code holds as an `any`, in a program whose own live code writes through an `any`
+/// ([`note_dynamic`]): none otherwise (`crate::extra_keys::named`).
+pub(crate) fn held_where_written(cx: &Ctx) -> Vec<TyId> {
+    if !cx.lazy.own_any_write {
+        return vec![];
+    }
+    cx.lazy.dyn_held.iter().copied().collect()
+}
+
+/// Is `d` a function of std's `Reflect`, which writes for its caller (`Reflect.set(o, k, v)`)?
+fn of_reflect(cx: &Ctx, d: DefId) -> bool {
+    let owner = match &cx.info[d.0 as usize] {
+        crate::defs::DefInfo::Fn(f) => f.owner,
+        _ => None,
+    };
+    owner.is_some() && owner == cx.prelude_adt("Reflect")
+}
+
 /// Has live code a record or a map?
 pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
     let map = kind_bit(&TyKind::Map(TyId(0), TyId(0)));
@@ -155,6 +173,11 @@ pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize
     let mut written = std::mem::take(&mut w.any_written);
     if !own {
         KeySources::std_writes(&mut written);
+    }
+    // What the program's own code writes may reach any object it holds as an `any`; std's writes
+    // reach std's objects (a regex's `lastIndex`).
+    if !written.is_empty() && (own || of_reflect(cx, d)) {
+        cx.lazy.own_any_write = true;
     }
     for k in written {
         if !cx.lazy.live.any_written.contains(&k) {

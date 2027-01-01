@@ -7,9 +7,11 @@
 //! A write through a value known only as an `any` names no type. It may reach an object without
 //! fields that became an `any` (`let o: any = {}`, `fill({})`, a field `bag: any = {}`), which is
 //! there to be given keys and has no field a key could be: such objects keep keys in a program
-//! with such a write ([`AddedKeys::empty`]). An object made with fields that only such a write
-//! reaches, and an instance of a class, which has the fields of its class, stay a `TypeError`. A
-//! program without a write pays nothing.
+//! whose live code writes through an `any` ([`empty_filled`]). That is read from what the walk of
+//! live code keeps of each function, not noted as bodies are checked, so a package that was
+//! checked before the program (`crate::units`) counts as one checked with it. An object made
+//! with fields that only such a write reaches, and an instance of a class, which has the fields
+//! of its class, stay a `TypeError`. A program without a write pays nothing.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -42,10 +44,6 @@ pub(crate) struct AddedKeys {
     pub cast_from: Vec<CastFrom>,
     /// The program makes proxies: every such cast is a view of the object.
     pub proxies: bool,
-    /// A write names no object: its receiver is known only as an `any`.
-    unnamed: bool,
-    /// The object types without fields whose objects become an `any` (module docs).
-    empty: Vec<TyId>,
 }
 
 /// `const x = o as T`, of a constant `o` that is seen as `any`.
@@ -99,24 +97,7 @@ impl AddedKeys {
     /// Does a body noted here make such a write? Which objects of the program get the key is known
     /// with the program: a package that does isn't checked before it, in std's unit (`units::fit`).
     pub(crate) fn writes(&self) -> bool {
-        !self.known.is_empty() || !self.generic.is_empty() || self.fills_empty()
-    }
-
-    /// May a write that names no object give a key to one made empty (module docs)?
-    fn fills_empty(&self) -> bool {
-        self.unnamed && !self.empty.is_empty()
-    }
-
-    /// An object of type `t`, which has no fields, becomes an `any`.
-    pub(crate) fn empty_made(&mut self, t: TyId) {
-        if !self.empty.contains(&t) {
-            self.empty.push(t);
-        }
-    }
-
-    /// A write through an `any` names no object (`Reflect.set(o, k, v)`).
-    pub(crate) fn unnamed_write(&mut self) {
-        self.unnamed = true;
+        !self.known.is_empty() || !self.generic.is_empty()
     }
 
     /// Is a member of the value of the cast at `span` assigned to?
@@ -204,19 +185,38 @@ fn cast_from(cx: &Ctx, made: Constant, init: &Expr, at: Declared) -> Option<Cast
     })
 }
 
-impl Ctx<'_> {
-    /// A value of type `t` becomes an `any` in the program's own code: noted where `t` is an object
-    /// type without fields ([`AddedKeys::empty`]).
-    pub(crate) fn note_empty_held(&mut self, t: TyId) {
-        let TyKind::Adt(d, _) = *self.ty.kind(t) else {
-            return;
-        };
-        let empty = |a: &crate::defs::AdtInfo| a.kind == AdtKind::Anon && a.fields.is_empty();
-        if self.adt(d).is_some_and(empty) {
-            self.added_keys.empty_made(t);
+/// The object types without fields, of the program's, whose objects live code holds as an `any`, by
+/// themselves or in a field or an element of what it holds (`{ in: {} }`, as deep as a fill goes),
+/// in a program whose live code writes through one (module docs): sorted.
+fn empty_filled(cx: &Ctx) -> Vec<TyId> {
+    let mut out: Vec<TyId> = vec![];
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut todo: Vec<(TyId, u32)> = (crate::body::lazy_std::held_where_written(cx).into_iter())
+        .map(|t| (t, 0))
+        .collect();
+    while let Some((t, depth)) = todo.pop() {
+        if depth > super::FILL_DEPTH || !seen.insert(t) {
+            continue;
+        }
+        match *cx.ty.kind(t) {
+            TyKind::Adt(d, _) if super::keeps(cx, d) => {
+                let fields = crate::any_iface_sites::key_sources::fields(cx, d);
+                if fields.is_empty() && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Anon) {
+                    out.push(t);
+                }
+                // (A field of a type parameter's is an object of the program's only where the
+                // type it stands for is held as it is.)
+                todo.extend(fields.into_iter().map(|(_, f)| (f, depth + 1)));
+            }
+            TyKind::Array(e) | TyKind::Option(e, _) => todo.push((e, depth + 1)),
+            _ => {}
         }
     }
+    out.sort_unstable_by_key(|t| t.0);
+    out
+}
 
+impl Ctx<'_> {
     /// Notes what object the constant `of`, declared with the value `init`, is made of, where it sees it as `any` or as a record.
     pub(crate) fn note_made_of(&mut self, of: Constant, init: &Expr, at: Declared) {
         let seen = self.dynamic(init.ty).is_some() || self.view_record(init.ty).is_some();
@@ -254,9 +254,8 @@ impl Ctx<'_> {
         let cast = casts(object)
             .last()
             .and_then(|at| *self.added_keys.casts.get(at)?);
-        match converted(self, obj, at).or(cast) {
-            Some(t) => self.note_key_given(t, key, body),
-            None => self.added_keys.unnamed = true,
+        if let Some(t) = converted(self, obj, at).or(cast) {
+            self.note_key_given(t, key, body);
         }
     }
 
@@ -309,7 +308,7 @@ fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
 pub(crate) fn any(cx: &Ctx) -> bool {
     let writes = &cx.added_keys;
     !writes.generic.is_empty()
-        || writes.fills_empty()
+        || !empty_filled(cx).is_empty()
         || (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
             TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
             _ => true,
@@ -352,9 +351,7 @@ pub(super) fn objects(cx: &mut Ctx) -> Vec<TyId> {
         }
     }
     let mut out: Vec<TyId> = vec![];
-    if cx.added_keys.fills_empty() {
-        out.extend(&cx.added_keys.empty);
-    }
+    out.extend(empty_filled(cx));
     for (t, key) in writes {
         match *cx.ty.kind(t) {
             TyKind::Dyn(iface, _) => out.extend(implementers(cx, iface, &key)),
