@@ -313,10 +313,12 @@ fn the_attributes_beside_a_spread_are_one_value() {
     // What stands later wins; a model and a handler are values of their own, after it, and a key is none.
     let source = "f(<input key={k} b=\"1\" model={m} {...p as any} onInput={go} c={2} {...q} d/>);";
     let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
-    let shape = "_template([\"input\", {  }, [[\"...\", 0], [\"model\", 1], [\"onInput\", 2]], []], \
+    let shape =
+        "_template([\"input\", {  }, [[\"...\", 0], [\"model\", 1], [\"onInput\", 2]], []], \
                  [6, 4, 3], { 4: _model, 6: _attributes }); ";
     assert!(out.contains(shape), "{out}");
-    let values = "f(_block(_shape0, [{ \"b\": \"1\", ..._spread(p       ), \"c\": 2, ..._spread(q), \
+    let values =
+        "f(_block(_shape0, [{ \"b\": \"1\", ..._spread(p       ), \"c\": 2, ..._spread(q), \
                   \"d\": true }, m, go], k));";
     assert!(out.ends_with(values), "{out}");
 }
@@ -330,7 +332,10 @@ fn a_style_is_a_kind_of_its_own_when_it_is_an_expression() {
         "{out}"
     );
     let out = text("f(<a style=\"color: red\"/>);");
-    assert!(out.contains("{ \"style\": \"color: red\" }, [], []], []);"), "{out}");
+    assert!(
+        out.contains("{ \"style\": \"color: red\" }, [], []], []);"),
+        "{out}"
+    );
 }
 
 #[test]
