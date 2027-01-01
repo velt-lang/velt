@@ -1,0 +1,80 @@
+// One arm checked in two contexts, by an overloaded call: what it gives in the first one says nothing of
+// the second, where the variables it names have other types.
+type V = string | null | undefined;
+
+function take<R>(f: { g: () => R }): R | undefined {
+  return f.g();
+}
+
+function of(x: string): string;
+function of(x: number): string | null;
+function of(x: any): string | null {
+  return typeof x === "string" ? x + "!" : null;
+}
+
+function both(a: string, f: (x: string) => V): void;
+function both(a: number, f: (x: number) => V): void;
+function both(a: any, f: (x: any) => V): void {
+  console.log(f(a));
+}
+
+both("s", (x) => take({ g: () => of(x) }));
+both(5, (x) => take({ g: () => of(x) }));
+
+function tail(f: (x: string) => V, a: string): void;
+function tail(f: (x: number) => V, a: number): void;
+function tail(f: (x: any) => V, a: any): void {
+  console.log(f(a));
+}
+
+tail((x) => take({ g: () => of(x) }), 5);
+tail((x) => take({ g: () => of(x) }), "t");
+
+function use<T, R>(t: T, a: { x: (t: T) => R }): R | undefined {
+  return a.x(t);
+}
+
+function ov(f: (x: string) => V, a: string): void;
+function ov(f: (x: number) => V, a: number): void;
+function ov(f: (x: any) => V, a: any): void {
+  console.log(f(a));
+}
+
+ov((x) => use(x, { x: (u) => of(u) }), 7);
+ov((x) => use(x, { x: (u) => use(u, { x: (w) => of(w) }) }), 7);
+
+class A {
+  a(): string {
+    return "a";
+  }
+  v(): string {
+    return "av";
+  }
+}
+
+class B {
+  b(): string {
+    return "b";
+  }
+  v(): string | null {
+    return null;
+  }
+}
+
+type Ho = { k: "a"; f: (x: A) => V; v: A } | { k: "b"; f: (x: B) => V; v: B };
+
+function go(h: Ho): void {
+  console.log(h.k === "a" ? h.f(h.v) : h.f(h.v));
+}
+
+go({ k: "b", f: (x) => take({ g: () => x.v() }), v: new B() });
+go({ k: "a", f: (x) => take({ g: () => x.v() }), v: new A() });
+
+function pick(a: (x: A) => V, k: A): void;
+function pick(a: (x: B) => V, k: B): void;
+function pick(a: (x: any) => V, k: any): void {
+  console.log(a(k));
+}
+
+pick((x) => take({ g: () => x.v() }), new B());
+pick((x) => take({ g: () => x.v() }), new A());

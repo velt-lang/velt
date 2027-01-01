@@ -1,10 +1,50 @@
 //! Matching a type against a generic union (`Ctx::match_ty`): `Opt<T>`, `T | E`, `R | Promise<R>`.
 
 use crate::ctx::Ctx;
-use crate::hir::{TyId, TyKind};
+use crate::hir::{Nothing, TyId, TyKind};
 use crate::infer::Matching;
 
 impl Ctx<'_> {
+    /// What `p` of `p | n` is matched with, of the `a | m` there is. A bare type parameter takes the `null`
+    /// of an argument that the pattern doesn't name, as in TypeScript (`R` of an `R | undefined` is
+    /// `string | null` for a `string | null | undefined`). For an expected type it is `a` alone, which
+    /// says most of what an argument is to give, and the whole is noted: an argument may give nothing
+    /// too (`body::expr::arrow_result_core`). No `undefined` beside a `null` of the pattern, which
+    /// generic code can't tell apart (`undefined_args`).
+    pub(super) fn beside_nothing(
+        &mut self,
+        (p, n): (TyId, Nothing),
+        (a, m): (TyId, Nothing),
+    ) -> TyId {
+        let TyKind::Param(k) = *self.ty.kind(p) else {
+            // `R | Promise<R> | undefined`: the `null` is the bare `R`'s.
+            let members = self.union_members(p).unwrap_or_default();
+            let takes = (members.iter()).any(|m| matches!(self.ty.kind(*m), TyKind::Param(_)));
+            let null = n == Nothing::Undefined && m.has_null();
+            return match takes && null && matches!(self.matching_context, Matching::No) {
+                true => self.ty.option_of(a, Nothing::Null),
+                false => a,
+            };
+        };
+        let may = match n.has_null() {
+            true => m.has_null().then_some(Nothing::Null),
+            false => Some(m),
+        };
+        match &self.matching_context {
+            Matching::No if n == Nothing::Undefined && m.has_null() => {
+                self.ty.option_of(a, Nothing::Null)
+            }
+            Matching::Context(_) => {
+                let whole = may.map(|may| (k, self.ty.option_of(a, may)));
+                if let Matching::Context(noted) = &mut self.matching_context {
+                    noted.extend(whole);
+                }
+                a
+            }
+            _ => a,
+        }
+    }
+
     /// A member value against a generic union pattern (`{ kind: "some"; value: 5 }` for
     /// `Opt<T>`): the first member (a bare `T` member last) that matches binds the slots.
     pub(super) fn match_union_member(
