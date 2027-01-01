@@ -1,0 +1,11 @@
+an any | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+an object | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+a method | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+a worker | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+a channel | a closure that changes captured `n` went to another task, and the variable is still held by the task that made it 0
+6 15 24 9
+10 10
+11 11
+12 12
+a13b14 14
+6
