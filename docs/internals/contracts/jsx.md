@@ -490,7 +490,8 @@ say, whose other outputs this JSX can't be written to), and an element that is a
   variable or a prop) is `jsxWritten((out) => …)` too, with a function that writes it, and `jsx` is not
   called. What is in the element is evaluated where the element stands, in the order `jsx(…)` evaluates
   it: attributes, children with the elements, conditions and lists among them, `key`. Only the writing
-  waits, and may happen more than once. Not an element with a spread or an attribute of
+  waits, and may happen more than once. An array or object in it is held, not copied: what is pushed to the
+  array later shows, as with `jsx(…)`. Not an element with a spread or an attribute of
   `jsxRuntimeAttributes`, nor one with a `key` in a runtime without `jsxWriteKey`: `jsx` makes those.
 - JSX returned from inside a `try` is a value too: caught there, a throw would leave half of it in
   the output.
