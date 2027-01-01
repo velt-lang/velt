@@ -234,6 +234,8 @@ assignment) are listed in the module comment of `crates/velt_sema/src/hir/mod.rs
   is true (`U | undefined`, `unknown`, `any`) a missing value is `T`'s own nothing, else a stop. The
   match is that of any other `x!`, with the constant in its last arm and in the guards of the arms
   it adds (`param_present.rs`, #5862).
+- `Intrinsic::IsObject` (`isObject(value)`, std only): is `value` an object or a function and not `null`,
+  as `typeof` tells, in generic code that makes no `any` of it? A constant where the type tells.
 - `Intrinsic::IsExactClass` (`isExactClass(value)`, std only, `value` of a class type `T`): is
   the object of `T` itself, not of a class that extends it? When no class of the program extends
   `T` it is a constant `true`, taken like `HoldsNull` (`const_cond`; the value is not evaluated),
