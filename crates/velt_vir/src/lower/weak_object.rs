@@ -75,7 +75,7 @@ impl Cx<'_> {
     ///
     /// Where only a cycle collection reads it (`Cx::traces_any`), it is the trace glue of a counted
     /// object, 1 for one that refers to nothing, or 2 for one of a tracked class with a table. And
-    /// there it is that of a function's box, where that is a counted block (glue/trace_env.rs).
+    /// there it is that of a function's box (glue/trace_env.rs).
     pub(in crate::lower) fn weak_slot(&mut self, t: TyId) -> WeakSlot {
         if self.holds_env(t) && self.traces_fn_box(t) {
             return WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::FnBoxTrace, t))));
@@ -407,9 +407,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
-            let vt = self.cx.ty(c);
-            let dp = self.operand_place(data.clone(), Ty::Ptr);
-            self.trace_fn_value(&proj(&dp, Proj::Deref(vt)), c, tv);
+            self.trace_boxed_fn(data.clone(), c, tv);
             self.goto(done);
             self.switch_to(no);
         }
@@ -419,10 +417,10 @@ impl FnLower<'_, '_> {
 }
 
 impl Cx<'_> {
-    /// Does the `any` table of the function type `t` name the glue of its box ([`Self::weak_slot`]):
-    /// is the box a counted block that a cycle collection looks into?
+    /// Does the `any` table of the function type `t` name the glue of its box ([`Self::weak_slot`]): does a
+    /// cycle collection look into it? (Where `object` is weakly held, [`Self::held_fns`] says which do.)
     pub(super) fn traces_fn_box(&mut self, t: TyId) -> bool {
-        !self.weak_object() && self.traces_any() && self.counted_fn_box() && self.refers(t)
+        !self.weak_object() && self.traces_any() && self.refers(t)
     }
 
     /// Does [`Self::traces_fn_box`] hold for a function type that dynamic values hold?
@@ -442,7 +440,7 @@ impl Cx<'_> {
             return fns.clone();
         }
         let mut fns: Vec<TyId> = (self.boxing.dyn_types.all(o).copied())
-            .filter(|&t| matches!(self.kind(t), TyKind::FnPtr { .. }))
+            .filter(|&t| self.holds_env(t))
             .collect();
         fns.sort_by_key(|t| t.0);
         fns.retain(|&t| !self.boxed(t) && !self.shared_dyn_box(t) && self.refers(t));

@@ -207,27 +207,27 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.switch_to(done);
     }
 
-    /// The counted box `data` of a function, whose trace glue is `glue`: visited, or walked in place
-    /// where the reference that led here is its only one, as `trace_own_block` does.
+    /// The box `data` of a function, whose trace glue is `glue`: visited where it is a counted block, or walked
+    /// in place where the reference that led here is its only one, as `trace_own_block` does.
     pub(in crate::lower) fn visit_fn_box(
         &mut self,
         data: Operand,
         glue: Operand,
         tv: (vir::Local, vir::Local),
     ) {
+        let ctx = [tv.0, tv.1].map(|l| Operand::Copy(Place::local(l)));
+        let [visit, ctx] = ctx;
+        let walk = vec![data.clone(), visit, ctx];
+        if !self.cx.counted_fn_box() {
+            self.call_entry(glue, walk, vec![Ty::Ptr; 3], Ty::Unit);
+            return;
+        }
         let count = Operand::Copy(self.count_place(data.clone()));
         let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, count, cint(1, Ty::U64)));
         let (inside, shared, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(own, inside, shared);
         self.switch_to(inside);
-        let ctx = [tv.0, tv.1].map(|l| Operand::Copy(Place::local(l)));
-        let [visit, ctx] = ctx;
-        self.call_entry(
-            glue.clone(),
-            vec![data.clone(), visit, ctx],
-            vec![Ty::Ptr; 3],
-            Ty::Unit,
-        );
+        self.call_entry(glue.clone(), walk, vec![Ty::Ptr; 3], Ty::Unit);
         self.goto(done);
         self.switch_to(shared);
         self.visit_child(data, glue, tv);
@@ -237,7 +237,12 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// Body of `Glue::FnBoxTrace`, and [`Self::trace_fn_box`] in place: the function value in the box
     /// `data`.
-    pub(super) fn trace_boxed_fn(&mut self, data: Operand, t: TyId, tv: (vir::Local, vir::Local)) {
+    pub(in crate::lower) fn trace_boxed_fn(
+        &mut self,
+        data: Operand,
+        t: TyId,
+        tv: (vir::Local, vir::Local),
+    ) {
         let value = Ty::Agg(self.cx.closure_agg());
         let bp = self.operand_place(data, Ty::Ptr);
         self.trace_fn_value(&proj(&bp, Proj::Deref(value)), t, tv);

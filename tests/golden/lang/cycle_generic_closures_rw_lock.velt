@@ -1,0 +1,94 @@
+// check: no leaks
+// The rings of cycle_generic_closures.velt through a function held as `unknown` or `any`, in a program
+// that locks objects in an `RwLock`, where the box of such a function belongs to one value: they are collected all the same.
+type Same = <T>(value: T) => T;
+
+class Key {
+  n = 1;
+}
+
+class Node {
+  hidden: unknown = null;
+  any: any = null;
+  same: Same | null = null;
+
+  id: number;
+
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+function sameOf(n: Node): Same {
+  return <T>(value: T): T => (n.id >= 0 ? value : value);
+}
+
+function make(kind: number, id: number): Node {
+  const n = new Node(id);
+  switch (kind) {
+    case 0:
+      n.hidden = sameOf(n);
+      break;
+    case 1:
+      n.hidden = (v: number): number => v + n.id;
+      break;
+    case 2:
+      n.any = () => n.id;
+      break;
+    case 3:
+      n.same = sameOf(n);
+      break;
+    case 4:
+      n.hidden = <T>(value: T): T => (n.id >= 0 ? value : value);
+      break;
+    case 5: {
+      let count = 0;
+      n.any = (by: number) => {
+        count += by * n.id;
+        return count;
+      };
+      break;
+    }
+    case 6: {
+      const same = sameOf(n);
+      n.same = same;
+      n.hidden = same;
+      break;
+    }
+    default:
+      break;
+  }
+  return n;
+}
+
+async function main() {
+  const seen = shared(new RwLock<Key>(new Key()));
+  seen.write((k) => {
+    k.n = 7;
+  });
+  const kept: Node[] = [];
+  for (let i = 0; i < 7 * 2000; i++) {
+    const n = make(i % 7, i);
+    if (i % 1400 < 7) {
+      kept.push(n);
+    }
+  }
+  let t = 0;
+  for (const n of kept) {
+    if (n.any != null) {
+      t += n.any(2);
+    }
+    if (n.same != null) {
+      t += n.same(n.id);
+    }
+    if (n.id % 7 === 1) {
+      t += (n.hidden as (v: number) => number)(1);
+    }
+    if (n.hidden != null && n.id % 7 !== 1) {
+      t += (n.hidden as Same)(3);
+    }
+  }
+  console.log(kept.length, t, seen.read((k) => k.n));
+}
+
+await main();
