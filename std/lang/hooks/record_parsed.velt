@@ -1,0 +1,53 @@
+// velt/lang/hooks (internal): the records a parsed text becomes (std/encoding/json/read_any.velt) are
+// shaped as a literal's are (record_shaped.velt): the objects of a list, which have the same keys, share
+// one kept shape and hold their values alone. A key a shape can't take (past `SHAPE_MAX`, a long one, one
+// that may be an index) makes the record a plain one, as for any other.
+
+import {
+  atomicAddress,
+  recordShapedIs,
+  recordShapeKey,
+  recordShapeLen,
+} from "velt/lang/intrinsics";
+import type { Owned } from "velt/lang/intrinsics/modes";
+import { recordShapedNew, recordShapedShape } from "./record_shaped";
+import { shapeWith } from "./record_shape_without";
+
+/** The shape of no key: a count of 0. */
+const NO_KEYS = new Atomic<u64>(0);
+
+/** Has the shape `like` a key `i`? */
+export function parsedLike(like: u64, i: usize): bool {
+  return i < recordShapeLen(like);
+}
+
+/** Key `i` of the shape `like`. */
+export function parsedNext(like: u64, i: usize): string {
+  return recordShapeKey<string>(like, i);
+}
+
+/** The record with the first `n` keys of `like` and the values `slots`. */
+export function parsedStart(like: u64, n: usize, slots: Owned<any[]>): Record<string, any> {
+  if (like != 0 && n == recordShapeLen(like)) {
+    return recordShapedNew<any>(like, slots);
+  }
+  let shape = atomicAddress(NO_KEYS) as u64;
+  for (let i: usize = 0; i < n; i++) {
+    const next = shapeWith(shape, recordShapeKey<string>(like, i));
+    if (next == 0) {
+      // No place is left for a shape between: a record without one.
+      const out: Record<string, any> = {};
+      for (let k: usize = 0; k < n; k++) {
+        out[recordShapeKey<string>(like, k)] = slots[k];
+      }
+      return out;
+    }
+    shape = next;
+  }
+  return recordShapedNew<any>(shape, slots);
+}
+
+/** The shape of `r` that other records may have too, or 0. */
+export function parsedShape(r: Record<string, any>): u64 {
+  return recordShapedIs(r) ? recordShapedShape(r) : 0;
+}
