@@ -202,3 +202,35 @@ function main() {
     let (program, diags) = loaded.check();
     assert!(program.is_some(), "{}", loaded.render(&diags));
 }
+
+/// The same where a class at the bottom has a method with a deferred type, which a value read by name
+/// may run: the classes each type names, and how deep it nests (`type_level::by_name`), are asked
+/// once of each type too. (28 levels: of 34 generic ones the program is refused.)
+#[test]
+fn levels_over_a_class_with_a_deferred_type_are_looked_at_once() {
+    let _serial = serial();
+    let levels = 28;
+    let mut src = "type Item<T> = T extends (infer U)[] ? U : T;
+class Cell<T> {
+  constructor(readonly value: T) {}
+  items(): number { const a: Item<T>[] = []; return a.length; }
+}
+type L0<T> = [Cell<T>, T];\n"
+        .to_string();
+    for i in 1..levels {
+        src += &format!("type L{i}<T> = [L{p}<T>, L{p}<T>];\n", p = i - 1);
+    }
+    let last = levels - 1;
+    src += &format!(
+        "function hold<T>(x: L{last}<T> | null): any {{ return x; }}
+function main() {{
+  const c: any = new Cell<string[]>([\"x\"]);
+  const of: L{last}<number> | null = null;
+  console.log(hold(of) === null, hold<string>(null) === null, c.items());
+}}
+"
+    );
+    let loaded = load_src(&src);
+    let (program, diags) = loaded.check();
+    assert!(program.is_some(), "{}", loaded.render(&diags));
+}
