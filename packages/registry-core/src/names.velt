@@ -74,9 +74,9 @@ function restOk(name: string): bool {
 }
 
 /**
- * Whether `segment` may be one of the `/`-separated parts of a package's name: lowercase letters and
- * digits starting with a letter, words joined by single `-` or `_` (never doubled, mixed or at the
- * end), and not a Windows device name.
+ * Whether `segment` may be the first of the `/`-separated parts of a package's name, or its only one:
+ * lowercase letters and digits starting with a letter, words joined by single `-` or `_` (never
+ * doubled, mixed or at the end), and not a Windows device name.
  */
 export function isValidSegment(segment: string): bool {
   return (
@@ -89,6 +89,14 @@ export function isValidSegment(segment: string): bool {
 }
 
 /**
+ * Whether `segment` may be a part below the first: like it, but it may start with a digit (`acme/3d`,
+ * `acme/64bit`). It has a letter somewhere: a number alone would read as a version's.
+ */
+export function isValidLowerSegment(segment: string): bool {
+  return isValidScopePart(segment) && segment.split("").some(isLower);
+}
+
+/**
  * Whether `name` is a valid package name, which is also its import path: one or more segments joined
  * by `/` (`sqlite`, `acme/auth`), not `std` or `velt` alone, and nothing below `std`.
  */
@@ -96,10 +104,12 @@ export function isValidPackageName(name: string): bool {
   if (!name.includes("/")) {
     return !RESERVED_NAMES.includes(name) && isValidSegment(name);
   }
+  const segments = name.split("/");
   return (
     (name.length as i64) <= MAX_NAME &&
     !name.startsWith("std/") &&
-    name.split("/").every(isValidSegment)
+    isValidSegment(segments[0]) &&
+    segments.slice(1).every(isValidLowerSegment)
   );
 }
 
@@ -199,7 +209,7 @@ function checkPathName(name: string, what: string): string | null {
   if ((name.length as i64) > MAX_NAME) {
     return `the ${what} \`${name}\` is longer than ${MAX_NAME} characters`;
   }
-  return `invalid ${what} \`${name}\` (segments joined by \`/\`, each lowercase letters and digits, starting with a letter, with single \`-\` or \`_\` between words)`;
+  return `invalid ${what} \`${name}\` (segments joined by \`/\`, each lowercase letters and digits with a letter among them, the first starting with one, with single \`-\` or \`_\` between words)`;
 }
 
 function checkScopedName(name: string, what: string): string | null {
