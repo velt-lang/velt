@@ -69,7 +69,10 @@ builds is live, so it never compiles a block the walk left out; the function is 
 whole, once the name is noted. The block's expressions are left out, not the function's locals,
 so std declares none in it. `anyPrimitive`'s test for a `Date` is such a block, noted by `Date`'s
 constructor: a program that operates on objects held as `any` and makes no `Date` has neither
-`Date`'s text nor its zone names (#4204). Some names the check notes itself, of the program or of the
+`Date`'s text nor its zone names (#4204). Checking the function that has such a block doesn't
+check what the block calls either, nor what follows `stdUsed("name") &&` (`enter_unnoted`): both wait
+for the walk. Std writes `if (stdUsed("name")) { … }`; after `if (!stdUsed("name")) { return … }` the
+rest of the function is live in every program. Some names the check notes itself, of the program or of the
 build: `veltDev` is on in what `velt dev` runs (`CheckOptions::supervised`). A `velt dev` build also walks
 the blocks of the names the versions before it noted (`Loads::std_before`): its lowering is seeded with their
 notes (`velt_vir` `lower/boxing/seed.rs`), so a reload still compiles the block of a name the edit stopped

@@ -11,7 +11,7 @@ crate::units::codec::structs! {
         impl_methods_of, methods_opened, text_types, texts_generic, impls, kinds, ifaces, gated,
         ref_atomic, opened,
         waiting, texts, dynamic_classes, held, finishing, present, extra_targets, any_written, makes_proxies, assumed, late, demanded, int_text,
-        prints_float, prints_containers, error_prints, tasks, module_state, promises, host_text, std_noted,
+        prints_float, prints_containers, error_prints, tasks, jobs, module_state, promises, host_text, std_noted,
         std_guarded, cycles_asked, captured, functions_from_any, sets_held, sets_generic, sets_left,
         units, units_loaded,
     }
@@ -25,7 +25,7 @@ crate::units::codec::structs! {
     Walk {
         promises, refs, types, texts, conversions, into_any, any_written, formats, prints_float,
         hidden, prints, asserts, thrown, ifaces, kinds, generators, async_host, host_text, constructs,
-        tasks, module_state, stub_calls, program, std_noted, std_guarded, targs, asked_records,
+        tasks, jobs, module_state, stub_calls, program, std_noted, std_guarded, targs, asked_records,
         exports, given, sets_left, set_read, last_type, fn_address,
     }
 }

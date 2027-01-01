@@ -138,6 +138,8 @@ pub(crate) struct Live {
     pub(super) error_prints: constructs::ErrorPrints,
     /// Live code runs on the executor ([`Walk::tasks`]): its hooks are needed (#2649 P3(a)).
     pub(super) tasks: bool,
+    /// The jobs live code asks the executor for by name ([`Walk::jobs`]).
+    pub(super) jobs: u32,
     /// The program has module state (a live stored global): on a native target lowering calls
     /// module_blocks.velt's hooks for it ([`super::module_hooks`], #2196 9c).
     pub(super) module_state: bool,
@@ -245,6 +247,8 @@ pub(crate) struct Walk {
     /// Code that runs on the executor: an async function or closure, or one of the externs the
     /// executor in Velt serves ([`super::sched_hooks`]).
     tasks: bool,
+    /// Which of those externs, and `sleep`: bits of [`super::sched_lists::SCHED_JOBS`].
+    jobs: u32,
     /// A slot of the module state: a stored global ([`super::module_hooks`]).
     module_state: bool,
     /// Calls of `hookCall`'s stubs not bound yet, `(caller, stub)` (`hook_stubs.rs`).
@@ -312,19 +316,6 @@ pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
         }
         false => HookSet::demanded_by(demanded_for(cx.lazy.live.present)),
     }
-}
-
-/// Start this check with what an earlier round learned too late ([`too_late`]).
-pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
-    cx.lazy.live.present = assumed.constructs;
-    cx.lazy.live.assumed = assumed.defs.clone();
-    cx.lazy.record_conversion = assumed.record_conversion;
-    cx.lazy.live.tasks = assumed.tasks;
-    cx.lazy.live.module_state = assumed.module_state;
-    cx.lazy.live.promises = assumed.promises;
-    cx.lazy.live.host_text = assumed.host_text;
-    cx.lazy.stubs.demand_at_check(&assumed.hooks);
-    cx.lazy.stubs.not_linked = assumed.own.clone();
 }
 
 /// Work out what is live since the last step, checking what enters the set, and demand and check
@@ -503,6 +494,7 @@ fn add_walk(cx: &mut Ctx, w: Walk) {
     }
     cx.lazy.live.kinds |= w.kinds;
     cx.lazy.live.tasks |= w.tasks;
+    cx.lazy.live.jobs |= w.jobs;
     cx.lazy.live.promises |= w.promises;
     cx.lazy.live.module_state |= w.module_state;
     cx.lazy.live.ifaces.extend(w.ifaces);
@@ -743,8 +735,8 @@ mod own_json;
 #[path = "live_std_uses.rs"]
 mod std_uses;
 pub(crate) use std_uses::{
-    enter_unnoted, in_unnoted, leave_unnoted, mark_hooks, never_made, note_facts, note_new_facts,
-    used_before, walk_again,
+    enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made, note_facts,
+    note_new_facts, used_before, walk_again,
 };
 
 #[path = "live_changes.rs"]
@@ -774,7 +766,7 @@ mod class_methods;
 #[path = "live_roots.rs"]
 pub(super) mod roots;
 pub(super) use constructs::def_name;
-pub(crate) use constructs::{ask_hook, too_late, Assumed};
+pub(crate) use constructs::{ask_hook, assume, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use extra_keys::{has_keyed_types, live_keepers, own_keepers, takes_dynamic};
 use impls::live_impls;

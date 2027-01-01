@@ -219,3 +219,30 @@ fn plain(e: &ast::Expr) -> bool {
         ast::ExprKind::Ident(_) | ast::ExprKind::Lit(_) | ast::ExprKind::This
     )
 }
+
+/// The start of a note of each of `species_warning`'s, which tell them from every other warning.
+const NOTES: [&str; 2] = [
+    "JavaScript calls `",
+    "a copy has no type arguments to make a `",
+];
+
+/// Is `d` one of `species_warning`'s?
+fn of_copies(d: &Diagnostic) -> bool {
+    let ours = |n: &String| NOTES.iter().any(|start| n.starts_with(start));
+    d.labels.len() == 1 && d.notes.iter().any(ours)
+}
+
+/// The warnings of copies (`species_warning`) among `diags` in the order of their classes, in the
+/// places they have: each is found as std's method that makes the copy is checked, whose order is
+/// that of what the program reaches, and a check by units has another.
+pub(crate) fn in_source_order(diags: &mut [Diagnostic]) {
+    let places: Vec<usize> = (0..diags.len()).filter(|&i| of_copies(&diags[i])).collect();
+    let mut ours: Vec<Diagnostic> = places.iter().map(|&i| diags[i].clone()).collect();
+    ours.sort_by_key(|d| {
+        let at = d.labels[0].span;
+        (at.file.0, at.lo, at.hi)
+    });
+    for (i, d) in places.into_iter().zip(ours) {
+        diags[i] = d;
+    }
+}

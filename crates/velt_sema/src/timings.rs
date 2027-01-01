@@ -119,8 +119,14 @@ pub fn forget_std_bodies_left() {
 }
 
 /// One more body of std is checked ([`std_bodies`]).
-pub(crate) fn note_std_body() {
+/// With `VELT_SEMA_TIMINGS=bodies` its name is printed.
+pub(crate) fn note_std_body(name: &str) {
     STD_BODIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if PASSES.with(|p| p.borrow().is_some())
+        && std::env::var_os("VELT_SEMA_TIMINGS").is_some_and(|v| v == "bodies")
+    {
+        eprintln!("velt-sema: checks {name}");
+    }
 }
 
 /// The check by std's unit uses `n` bodies of it ([`std_bodies_left`]).
