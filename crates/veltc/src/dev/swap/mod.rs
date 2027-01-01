@@ -605,6 +605,7 @@ fn attempt(
     // Those that earlier saves left too: code made for them (what the cycle collector asks of an environment) is
     // in the program until all of it is lowered again.
     session.may_leave([carried.stale.names(), leaves].concat());
+    session.restarts_behind(flags.behind);
     session.made_by(left.makers());
     session.stand_for(&std::mem::take(&mut carried.stand_for));
     session.stand_for(&sess.stand_for);
@@ -665,7 +666,8 @@ fn attempt(
     let files = files_read(&sess, opts, carried);
     if taken {
         (carried.keeper).runs(&mut sess, &files, super::kept_start::after_a_save());
-        carried.stale.swapped(left, &files);
+        let first = session.may_stop();
+        carried.stale.swapped(left, &files, first);
     }
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },

@@ -5,7 +5,9 @@
 //! The program counts them (velt_vir `lower/closure/living.rs`). When none is left within
 //! [`PATIENCE`], everything runs the new code and nothing is said. While some stay, old code would
 //! run for good: the supervisor makes the restart ready that the save would have been, beside the
-//! running program (`dev/restart_behind.rs`), and gives it up if the last of them ends first.
+//! running program (`dev/restart_behind.rs`), and gives it up if the last of them ends first. It does the same
+//! for a program that stands still, as a module-level value it needs threw when it was made for the first time
+//! (velt_codegen_cl `DevSession::stopped`).
 
 use std::time::{Duration, Instant};
 
@@ -120,6 +122,8 @@ pub(super) struct Stale {
     told: bool,
     /// The sources don't build: a restart would run no more of them than this program does.
     pub broken: bool,
+    /// Since when the program may come to module-level values it never made before.
+    first: Option<Instant>,
 }
 
 impl Default for Stale {
@@ -130,13 +134,16 @@ impl Default for Stale {
             files: vec![],
             told: false,
             broken: false,
+            first: None,
         }
     }
 }
 
 impl Stale {
     /// A version is swapped in, built from `files`, that leaves the closures `left` as well.
-    pub fn swapped(&mut self, left: Left, files: &[ReadFile]) {
+    /// `first`: it makes module-level values for the first time.
+    pub fn swapped(&mut self, left: Left, files: &[ReadFile], first: bool) {
+        self.first = first.then(Instant::now);
         let over = Some(Instant::now());
         (self.left.0).extend(left.0.into_iter().map(|old| Old { over, ..old }));
         self.files = files.to_vec();
@@ -156,12 +163,29 @@ impl Stale {
     /// When to look the next time; `None`: there is nothing to look at.
     pub fn next_look(&self) -> Option<Duration> {
         let [first, told, later] = LOOKS;
+        if let Some(since) = self.first.filter(|_| !self.broken && !self.told) {
+            return Some(match since.elapsed() < PATIENCE {
+                true => first,
+                false => later,
+            });
+        }
         let any = !self.left.0.is_empty() && !self.broken;
         let over = self.left.0.iter().any(|old| old.over.is_some());
         any.then_some(match (over, self.told) {
             (_, true) => told,
             (true, _) => first,
             _ => later,
+        })
+    }
+
+    /// Looks whether the program stands still for want of a value (`stopped`: why), which it `may` yet do.
+    pub fn look_at_first(&mut self, stopped: Option<String>, may: bool) -> Option<Told> {
+        self.first = self.first.filter(|_| may);
+        let reason = stopped.filter(|_| self.first.is_some() && !self.told)?;
+        self.told = true;
+        Some(Told::Stale {
+            reason,
+            program: None,
         })
     }
 
@@ -172,6 +196,10 @@ impl Stale {
                 0 => old.over = None,
                 _ => old.over = old.over.or(Some(now)),
             }
+        }
+        // (A program that stands still gives none back.)
+        if self.told && self.first.is_some() {
+            return None;
         }
         // The one that has lived longest.
         let alive = self.left.0.iter().filter(|old| old.over.is_some());
@@ -213,7 +241,7 @@ mod tests {
             patience: None,
             ..Stale::default()
         };
-        stale.swapped(Left(vec![one("a"), one("b")]), &[]);
+        stale.swapped(Left(vec![one("a"), one("b")]), &[], false);
         stale
     }
 
@@ -231,7 +259,7 @@ mod tests {
         assert_eq!(s.names(), ["a", "b"]);
         assert_eq!(s.look(Instant::now(), |_| 0, false), None);
         s.saved();
-        s.swapped(Left(vec![one("c")]), &[]);
+        s.swapped(Left(vec![one("c")]), &[], false);
         assert_eq!(s.names(), ["a", "b", "c"]);
     }
 
@@ -275,8 +303,28 @@ mod tests {
         assert_eq!(s.look(late, b, false), None);
         assert_eq!(s.look(late + PATIENCE, b, false), told(said));
         s.saved();
-        s.swapped(Left(vec![one("c")]), &[]);
+        s.swapped(Left(vec![one("c")]), &[], false);
         assert_eq!(s.look(late + PATIENCE, b, false), told(said));
+    }
+
+    /// Whatever else is left: said once, again after a save, and not called off.
+    #[test]
+    fn a_program_that_stands_still_restarts() {
+        let mut s = Stale::default();
+        s.swapped(Left(vec![one("a")]), &[], true);
+        assert_eq!(s.next_look(), Some(LOOKS[0]));
+        assert_eq!(s.look_at_first(None, true), None);
+        let why = || Some("it threw".to_string());
+        assert_eq!(s.look_at_first(why(), true), told("it threw"));
+        assert_eq!(s.look_at_first(why(), true), None);
+        assert_eq!(s.look(Instant::now(), |_| 0, false), None);
+        s.saved();
+        assert_eq!(s.look_at_first(why(), true), told("it threw"));
+        // One that made them all needs no look.
+        let mut s = Stale::default();
+        s.swapped(Left::default(), &[], true);
+        assert_eq!(s.look_at_first(None, false), None);
+        assert_eq!(s.next_look(), None);
     }
 
     #[test]

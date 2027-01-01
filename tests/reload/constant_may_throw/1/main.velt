@@ -1,0 +1,26 @@
+// A module constant more whose initializer may throw (#7066): the program takes it in and goes on with the values
+// it has (`n`). One that was not read before the next save is made then, also where that takes another one out.
+import { serve } from "velt/net/http/server";
+
+let n = 0;
+
+function checked(v: number): number[] {
+  if (v < 0) throw new Error(`${v} is below 0`);
+  return [v, v];
+}
+
+function answer(path: string): string {
+  if (path === "/add") {
+    n += 1;
+    return `n=${n}`;
+  }
+  return `ready ${checked(1).length}`;
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    return new Response(answer(new URL(req.url).pathname));
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

@@ -126,8 +126,9 @@ const DESC_REFRESH: usize = 48;
  * descriptor): the record before it, the new version's descriptor and the one whose block it takes
  * over, whether its initializers run now, whether the one that ran threw (the initializer says so:
  * velt_vir `module_state.rs` `exit_initializer`), and the initializers to run: how many, then for
- * each its slot, its function, and what became of it (0: not run yet). Before them, the
- * function that waits until all of the version's are in place, and a word of its own.
+ * each its slot, its function, and what became of it (0: not run yet, `FIRST`: nor in any version before, so
+ * the slot has no value). Before them, the function that waits until all of the version's are in place,
+ * and a word of its own.
  */
 const R_PREV: usize = 0;
 const R_DESC: usize = 8;
@@ -140,6 +141,9 @@ const R_RUNS: usize = 64;
 const RUN: usize = 24;
 const RAN: usize = 1;
 const THREW: usize = 2;
+const FIRST: usize = 3;
+/** `R_RUNNING` of a program that stands still: a slot it needs has no value. */
+const STOPPED: usize = 2;
 
 /**
  * How many of a block's slots are initialized, in the word this far before it as in its entry: a
@@ -477,7 +481,9 @@ function newerEntry(newest: usize, r: usize): usize {
  * changed initializers `r` lists: they run over the values in the block, every other slot stays as
  * it is. A value replaced is not dropped: code that runs since before the reload may hold it
  * uncounted, as nothing assigns a module `const`. An initializer that throws reports the error and
- * leaves its slot alone. A slot the root file's `main` has not reached yet is initialized there.
+ * leaves its slot alone; where that never had a value no code may go on, and the host, which is asked to wait
+ * again and doesn't come back, restarts the program. A slot the root file's `main` has not reached yet is
+ * initialized there.
  * With a `newer` entry (`newerEntry`) none runs.
  */
 @noInline
@@ -500,7 +506,16 @@ function takeOver(desc: usize, r: usize, newer: usize): usize {
         stateDrop(ld(run + 8), p);
       }
     }
-    st(run + 16, ld(r + R_THREW) === 0 ? RAN : THREW);
+    const threw = ld(r + R_THREW) !== 0;
+    if (threw && ld(run + 16) === FIRST) {
+      flushForExit();
+      st(r + R_RUNNING, STOPPED);
+      // SAFETY: as in `newBlock`.
+      unsafe {
+        stateDrop(ld(r + R_WAIT), r);
+      }
+    }
+    st(run + 16, threw ? THREW : RAN);
   }
   st(r + R_RUNNING, 0);
   return p;

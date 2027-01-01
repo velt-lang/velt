@@ -325,11 +325,15 @@ impl Carried {
     ) -> Option<std::time::Duration> {
         self.stale.next_look()?;
         let session = session.ready();
-        let told = (self.stale).look(
-            Instant::now(),
-            |name| session.living(name),
-            session.takes_part(),
-        );
+        let stopped = session.stopped().map(velt_codegen_cl::stopped_for);
+        let first = (self.stale).look_at_first(stopped, session.may_stop());
+        let told = first.or_else(|| {
+            (self.stale).look(
+                Instant::now(),
+                |name| session.living(name),
+                session.takes_part(),
+            )
+        });
         if let Some(mut told) = told {
             if let Told::Stale { reason, program } = &mut told {
                 crate::style::line(format_args!(

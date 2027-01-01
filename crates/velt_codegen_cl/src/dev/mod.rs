@@ -117,6 +117,10 @@ pub struct DevSession {
     record: Option<refresh::Record>,
     /// What the initializers read when they ran, from the first version on ([`notes`]).
     notes: Option<notes::Notes>,
+    /// Of those, the slots that have no value yet, with their names.
+    first: Vec<(u32, String)>,
+    /// [`Self::restarts_behind`].
+    restarts_behind: bool,
     /// The names of what the last reload runs again ([`Self::made_again`]).
     again: Vec<String>,
     /// The initializers of the running version ([`refresh`]).
@@ -225,6 +229,8 @@ impl DevSession {
             module_desc: None,
             record: None,
             notes: None,
+            first: vec![],
+            restarts_behind: false,
             again: vec![],
             inits: refresh::Inits::default(),
             replaced_from: None,
@@ -451,6 +457,9 @@ impl DevSession {
             return Ok(Reload::Restart(reason.into()));
         }
         self.again.clear();
+        if let Some(name) = self.stopped() {
+            return Ok(Reload::Restart(stopped_for(name)));
+        }
         if let Some(reason) = self.old_code.full() {
             return Ok(Reload::Restart(reason));
         }
@@ -762,6 +771,11 @@ impl JitProgram {
         // the code stays mapped for the session's lifetime.
         unsafe { std::mem::transmute::<usize, extern "C" fn() -> i32>(self.main) }
     }
+}
+
+/// Why a program restarts that stands still ([`DevSession::stopped`]).
+pub fn stopped_for(name: &str) -> String {
+    format!("`{name}` threw when it was made for the first time")
 }
 
 /// The check of each function of `program`.

@@ -24,6 +24,7 @@ mod reload_ahead;
 mod reload_bench;
 mod reload_collector;
 mod reload_elsewhere;
+mod reload_first;
 mod reload_handed;
 mod reload_kept;
 mod reload_old_code;
@@ -476,12 +477,14 @@ reload_goldens! {
     compile_error
     constant_in_component
     constant_in_main
+    constant_may_throw
     constant_more
     constant_read_later
     console_program
     constant_starts_itself
     counted_change
     counted_seed
+    extra_keys_numbered
     fatal_keeps_stdout
     first_std_module
     first_uses_of_std

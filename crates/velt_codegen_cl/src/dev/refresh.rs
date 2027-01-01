@@ -22,8 +22,10 @@
 //!
 //! An initializer that does nothing is of a slot the program leaves out, as nothing reads it (velt_vir
 //! `module_state/unread.rs`). The version that reads it has another, which runs over the slot that was never
-//! made. The other way round the value stays. One that may throw, as an edit has it now, would leave the
-//! slot without a value: the program restarts.
+//! made. The other way round the value stays. One that throws then, or the one of a slot that is new, leaves the
+//! slot without a value, which no code may read: the program stands still there and restarts
+//! ([`super::DevSession::stopped`]). Where nobody restarts it behind a swap ([`super::DevSession::restarts_behind`])
+//! it restarts at once if the initializer may throw.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -87,8 +89,10 @@ impl DevSession {
             Some(_) => State::Over(vec![]),
             None => State::Kept,
         };
+        let more_slots = more.is_some();
         let more = more.unwrap_or_default();
         was_out.extend(more);
+        was_out.extend(self.record.iter().flat_map(Record::never_made));
         let edited = std::mem::take(&mut self.edited);
         let ran = changed.iter().filter(|k| slot_of(k).is_none());
         let ran: Vec<&str> = ran.filter(|k| edited.changes(k)).map(|k| &**k).collect();
@@ -106,7 +110,9 @@ impl DevSession {
         let mut called = called.iter();
         // One that did nothing until now has made no value.
         changed.retain(|s| called.next().is_none_or(|n| edited.touches(n)) || was_out.contains(s));
-        let waiting = !changed.is_empty();
+        // (With other slots the version's own descriptor is the one that is reached, and what the one before was to run
+        // is its to run.)
+        let waiting = !changed.is_empty() || more_slots;
         let open = self.record.as_ref().map_or(vec![], |r| r.open(waiting));
         if changed.is_empty() && open.is_empty() && ran.is_empty() {
             return Ok(as_it_is());
@@ -133,15 +139,19 @@ impl DevSession {
                 "`{name}` would be made again without what top-level statements did to it"
             ));
         }
-        let unmade = again
-            .iter()
-            .zip(&names)
-            .find(|(slot, _)| was_out.contains(slot) && may_throw(program, slot));
-        if let Some((_, name)) = unmade {
+        let first = again.iter().zip(&names);
+        let first: Vec<_> = first.filter(|(slot, _)| was_out.contains(slot)).collect();
+        if let Some((_, name)) =
+            (first.iter()).find(|(slot, _)| !self.restarts_behind && may_throw(program, slot))
+        {
             return Err(format!(
                 "`{name}` is made for the first time, and may throw"
             ));
         }
+        self.first = first
+            .iter()
+            .map(|(s, name)| (**s, (*name).clone()))
+            .collect();
         if let Some(now) = self.memory {
             let first = *self.replaced_from.get_or_insert(now);
             if now > first.saturating_add(REPLACED_LIMIT) {
@@ -174,7 +184,8 @@ impl DevSession {
                 .slots
                 .get(&key)
                 .ok_or("ICE: a slot without initializer")?;
-            runs.push((slot, *code));
+            let first = self.first.iter().any(|(s, _)| *s == slot);
+            runs.push((slot, *code, first));
         }
         if let Some(notes) = &mut self.notes {
             again.iter().for_each(|&slot| notes.again(slot));
@@ -187,6 +198,29 @@ impl DevSession {
         let words = record.words;
         self.record = Some(record);
         Ok(Told { word, words })
+    }
+
+    /// A caller that restarts the program where [`Self::stopped`] says so.
+    pub fn restarts_behind(&mut self, does: bool) {
+        self.restarts_behind = does;
+    }
+
+    /// The module-level value whose initializer threw the first time it ran, if the program stands still for want
+    /// of it: it can only restart.
+    pub fn stopped(&self) -> Option<&str> {
+        let slot = self
+            .record
+            .as_ref()
+            .filter(|r| r.stopped())?
+            .never_made()
+            .next()?;
+        let named = self.first.iter().find(|(s, _)| *s == slot);
+        Some(named.map_or("a module-level value", |(_, name)| name))
+    }
+
+    /// May the program stand still yet ([`Self::stopped`])? Not once it has run all it makes for the first time.
+    pub fn may_stop(&self) -> bool {
+        (self.record.as_ref()).is_some_and(|r| r.never_made().next().is_some())
     }
 
     /// The version with the descriptor at `desc` makes a block of its own. The records end there:
@@ -266,12 +300,15 @@ impl Told {
 
 /// What the program calls with the last version's record before it makes or takes over a block
 /// (module_blocks.velt `newBlock`): comes back when that version's functions are in place, and gives
-/// the processor away meanwhile.
+/// the processor away meanwhile. Never where the program stands still ([`Record::stopped`]).
 extern "C" fn until_in_place(record: *const [AtomicU64; HEAD]) {
     // SAFETY: the program passes the record it found in the word ([`Told`]), which is never freed.
     let words = unsafe { &*record };
     while words[IN_PLACE].load(Ordering::Acquire) == 0 {
         std::thread::yield_now();
+    }
+    while words[RUNNING].load(Ordering::Acquire) == STOPPED {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
@@ -417,9 +454,13 @@ pub(crate) fn slot_of(key: &str) -> Option<u32> {
 /// and for each initializer its slot, its function and what became of it (module_blocks.velt `R_PREV` …).
 const HEAD: usize = 8;
 const IN_PLACE: usize = 7;
+const RUNNING: usize = 3;
+const STOPPED: u64 = 2;
 const RUN: usize = 3;
 const NOT_RUN: u64 = 0;
 const THREW: u64 = 2;
+/// Not run, and the slot has no value.
+const FIRST: u64 = 3;
 
 /// The initializers one version runs again. Never freed: the program reads it at any time.
 pub(crate) struct Record {
@@ -428,8 +469,13 @@ pub(crate) struct Record {
 
 impl Record {
     /// The record of the version with the descriptor at `desc`, which takes over the block of the
-    /// one at `from` and runs `runs` (slot, its initializer's address), after `prev`.
-    pub fn new(prev: Option<&Record>, desc: usize, from: usize, runs: &[(u32, usize)]) -> Record {
+    /// one at `from` and runs `runs` (slot, its initializer's address, whether the slot has no value), after `prev`.
+    pub fn new(
+        prev: Option<&Record>,
+        desc: usize,
+        from: usize,
+        runs: &[(u32, usize, bool)],
+    ) -> Record {
         let prev = prev.map_or(0, Record::address);
         let mut words = vec![
             prev as u64,
@@ -441,8 +487,9 @@ impl Record {
             until_in_place as extern "C" fn(*const [AtomicU64; HEAD]) as usize as u64,
             0,
         ];
-        for &(slot, code) in runs {
-            words.extend([u64::from(slot), code as u64, NOT_RUN]);
+        for &(slot, code, first) in runs {
+            let state = if first { FIRST } else { NOT_RUN };
+            words.extend([u64::from(slot), code as u64, state]);
         }
         let words: Vec<AtomicU64> = words.into_iter().map(AtomicU64::new).collect();
         Record {
@@ -463,13 +510,26 @@ impl Record {
 
     /// Has the program taken the block over? (Its first initializer runs before any other does.)
     pub fn reached(&self) -> bool {
-        self.words[3].load(Ordering::Acquire) != 0 || self.runs().any(|(_, s)| s != NOT_RUN)
+        let ran = |s| s != NOT_RUN && s != FIRST;
+        self.words[RUNNING].load(Ordering::Acquire) != 0 || self.runs().any(|(_, s)| ran(s))
+    }
+
+    /// Does the program stand still, as the first of [`Self::never_made`] threw?
+    pub fn stopped(&self) -> bool {
+        self.words[RUNNING].load(Ordering::Acquire) == STOPPED
+    }
+
+    /// The slots without a value whose initializers have not run to their end.
+    pub fn never_made(&self) -> impl Iterator<Item = u32> + '_ {
+        self.runs()
+            .filter(|(_, s)| *s == FIRST)
+            .map(|(slot, _)| slot)
     }
 
     /// The slots whose initializers threw, and with `waiting` those that have not run yet.
     pub fn open(&self, waiting: bool) -> Vec<u32> {
         (self.runs())
-            .filter(|&(_, s)| s == THREW || waiting && s == NOT_RUN)
+            .filter(|&(_, s)| s == THREW || waiting && (s == NOT_RUN || s == FIRST))
             .map(|(slot, _)| slot)
             .collect()
     }

@@ -262,9 +262,13 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    `closure_names/slots.rs`), and a block has room at its end: the descriptor's size under `velt dev` is the next
    multiple of 4096 with at least 1 KB to spare. So such a version takes the running block over as well
    (`facts.rs` `ModuleState::takes`), with the same values in it, and runs the initializers of the variables that are
-   new. What stood in the place of one that is gone stays there, as code that runs may hold it. It restarts where a
-   worker may have a copy of the block, where there is no room (`module state gained a slot`), where a new
-   initializer may throw, and where a slot's type changes (`the type of a module state slot changed`); one in the root
+   new. What stood in the place of one that is gone stays there, as code that runs may hold it. An initializer that
+   runs for the first time and throws leaves its variable without a value, which no code may read: the program
+   stands still there (`takeOver`), and is restarted as for old code that stays (decision 6): `` `pair` threw when it
+   was made for the first time ``. So may an initializer that could throw be swapped in, as
+   `component<Props>(…)` is in most programs. Under `velt dev --control`, where nobody restarts it behind, one that
+   may throw restarts at once. It restarts where a
+   worker may have a copy of the block, where there is no room (`module state gained a slot`), and where a slot's type changes (`the type of a module state slot changed`); one in the root
    file is initialized by `main`, which ran (`main changed (it already ran)`); see
    [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
    In a program whose workers have copies of the block (velt/task `installOnWorkers`) an initializer that would run again
