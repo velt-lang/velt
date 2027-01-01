@@ -14,6 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::instances::{at, has_params, ops_in, Needs};
 use crate::ctx::Ctx;
 use crate::dispatch::{instantiate, Rounds, Target};
+use crate::generated::demand::depth;
 use crate::glue_reach::{members_by_name, Reach};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::inst_sites::{carry_guard, Uses};
@@ -23,6 +24,12 @@ use crate::types::{collect_params, contents};
 /// one of its class (`next(): Cell<T[]> | null`).
 const MAX_TYPES: usize = 20_000;
 const MAX_DEPTH: u32 = 32;
+
+/// How deeply a type a function has from its callees may nest the function's type parameters, and how
+/// many types a function has: one may call itself at an ever larger type argument (behind a test that
+/// it is a primitive, where that is no error).
+const MAX_CARRIED_DEPTH: u32 = 8;
+const MAX_CARRIED: usize = 256;
 
 /// Reduces what the methods run by name need (module docs). `needs`: the deferred types of each
 /// unit of `uses`.
@@ -117,6 +124,7 @@ fn carry(
     });
     let mut rounds = Rounds::new(units.len(), reads);
     let mut named: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+    let mut depths: FxHashMap<TyId, u32> = FxHashMap::default();
     while let Some(i) = rounds.pop() {
         velt_common::give_up::point();
         let (f, u) = units[i];
@@ -126,6 +134,7 @@ fn carry(
                 found.extend(leads.contains(&d).then_some(t))
             });
         }
+        let written = found.len();
         for ((d, args, _), _) in u.calls() {
             for &t in named.get(d).into_iter().flatten() {
                 found.push(cx.subst(t, args));
@@ -140,13 +149,16 @@ fn carry(
             }
         }
         let mut grew = false;
-        for t in found {
+        for (n, t) in found.into_iter().enumerate() {
             if !has_params(cx, t) {
                 types.add(cx, t, leads);
                 continue;
             }
+            if n >= written && depth(cx, t, &mut depths) > MAX_CARRIED_DEPTH {
+                continue;
+            }
             let own = named.entry(*f).or_default();
-            if !own.contains(&t) {
+            if own.len() < MAX_CARRIED && !own.contains(&t) {
                 own.push(t);
                 grew = true;
             }
