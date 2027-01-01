@@ -1,5 +1,5 @@
 // velt/dev (internal): the listener `velt dev`'s supervisor hands a program on macOS and Linux
-// (`#dev-handover`, std/net/tcp_sched.velt's `listen` under `velt dev`). The supervisor's dev
+// (`#dev-handover`, std/net/tcp_handed.velt: std's `listen` under `velt dev`). The supervisor's dev
 // channel is a Unix socket (`VELT_DEV_SOCKET`, crates/veltc/src/dev/handover): the program
 // connects, sends `listen <addr>\n` and reads `ok\n` with the listening socket's descriptor
 // attached (`SCM_RIGHTS`), or `err <message>\n`. The supervisor binds the address on its first
@@ -15,6 +15,7 @@ import { addressLoad, addressStore } from "velt/lang/intrinsics";
 import * as bl from "velt/lang/hooks/sched_blocking";
 import * as m from "velt/lang/hooks/sched_mem";
 import { cText } from "velt/net/fd_addr";
+import { refused } from "velt/net/fd_handed";
 import * as fs from "velt/net/fd_socket";
 import { close$net, connect$net, recv$net, send$io, sockaddr, socket } from "#net-calls";
 import * as sys from "#net-sys";
@@ -52,10 +53,10 @@ const B_SIZE: usize = B_REPLY + MAX_LINE + 8;
 const CONNECTING: u32 = 1;
 const TALKING: u32 = 2;
 
-/** The supervisor's listener for `addr` (a descriptor ready for the reactor), or the failure. */
-export async function listener(addr: string): Promise<IoResult<u64>> {
+/** The supervisor's listener for the line `request` (std/net/fd_handed.velt; a descriptor ready for the reactor), or the failure. */
+export async function listener(request: string): Promise<IoResult<u64>> {
   const path = utf8Encode(getEnv("VELT_DEV_SOCKET") ?? "");
-  const line = utf8Encode(`listen ${addr}\n`);
+  const line = utf8Encode(request);
   if (path.length >= sys.SUN_PATH_MAX) {
     return fs.failed<u64>(unreachable(4, "path must be shorter than SUN_LEN"), 0);
   }
@@ -190,7 +191,7 @@ function finish(b: usize): IoResult<u64> {
       fs.closeFd(fd as i32);
     }
     const message = line.startsWith("err ") ? line.slice(4) : line;
-    return fs.failed<u64>({ code: 99, message: message }, 0);
+    return fs.failed<u64>(refused(message), 0);
   }
   const e = r.prepare(fd as i32);
   if (e !== 0) {

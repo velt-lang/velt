@@ -12,7 +12,7 @@ import {
   PROXY_GET,
   PROXY_GET_OWN_PROPERTY_DESCRIPTOR,
   PROXY_OWN_KEYS,
-  RECORD_SET,
+  RECORD_PUT,
   RECORD_SET_SYM,
   RECORD_SYM_ENTRIES,
 } from "velt/lang/hooks/keys";
@@ -64,7 +64,7 @@ export function spreadProxy(r: Record<string, any>, p: any, recv: any, taken: an
       if (typeof k === "symbol") {
         r[RECORD_SET_SYM](k as symbol, v);
       } else {
-        r[RECORD_SET](k as string, v);
+        r[RECORD_PUT](k as string, v);
       }
     }
   }
