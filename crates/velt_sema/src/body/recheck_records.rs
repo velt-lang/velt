@@ -149,6 +149,55 @@ pub(super) fn drop_where<T>(
     (dropped, places)
 }
 
+/// Where the code of `d` is: a function's body, a variable's initializer.
+pub(crate) fn code_place(cx: &Ctx, d: DefId) -> velt_common::Span {
+    match cx.global(d) {
+        Some(g) => g.src.init.map_or(g.src.span, |e| e.span),
+        None => match cx.fn_info(d).source.get() {
+            Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
+            _ => cx.fn_info(d).span,
+        },
+    }
+}
+
+/// The definitions `gone`, to be left without code once their checks are undone ([`leave_empty`]): each as it is,
+/// and a variable's value.
+pub(crate) fn to_leave(cx: &Ctx, gone: &[DefId]) -> Vec<Left> {
+    let value = |d: DefId| cx.global(d).and_then(|g| g.init.clone());
+    (gone.iter())
+        .map(|&d| (d, cx.defs[d.0 as usize].clone(), value(d)))
+        .collect()
+}
+
+pub(crate) type Left = (DefId, Option<Def>, Option<crate::hir::Expr>);
+
+/// Leaves definitions of functions and variables that are gone without code, under a name that says so: nothing
+/// refers to them, and their numbers stay.
+pub(crate) fn leave_empty(cx: &mut Ctx, left: Vec<Left>) {
+    for (d, mut def, value) in left {
+        cx.fn_defs.retain(|f| *f != d);
+        if let Some(Def::Fn(f)) = &mut def {
+            f.body.block.stmts.clear();
+            f.body.block.value = None;
+            f.captures.clear();
+            f.name = crate::interface::taken_out(&f.name, d);
+            cx.fn_info_mut(d).state = BodyState::Done;
+        }
+        // (A variable's definition is made of its record in the end: `finalize::fixed_def`.)
+        if let crate::defs::DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
+            g.qual_name = crate::interface::taken_out(&g.qual_name, d);
+            g.stored = false;
+            g.state = BodyState::Done;
+            g.init = value.map(|mut value| {
+                value.kind = crate::hir::ExprKind::Lit(crate::hir::Lit::Null);
+                value
+            });
+        }
+        cx.defs[d.0 as usize] = def;
+        cx.rec.orphans.insert(d);
+    }
+}
+
 /// Undoes what the checks of `defs` added, by their records, so that `ensure_body` checks each
 /// again as if for the first time: what the bodies they checked meanwhile added stays, their
 /// closures are created again under their names (`reuse_closure`), and they are unchecked.
@@ -248,14 +297,7 @@ pub(crate) fn forget_all(cx: &mut Ctx, defs: &[DefId]) -> Result<(), DefId> {
     cx.rec.offered = own_closures;
     // What the checks recorded by the place of an expression inside the bodies: the new bodies
     // record their own, and an old place left behind would be read for whatever is now there.
-    let place = |d: DefId| match cx.global(d) {
-        Some(g) => g.src.init.map_or(g.src.span, |e| e.span),
-        None => match cx.fn_info(d).source.get() {
-            Some(crate::defs::FnSource::Decl(decl)) => decl.body.span,
-            _ => cx.fn_info(d).span,
-        },
-    };
-    let places: Vec<velt_common::Span> = defs.iter().map(|&d| place(d)).collect();
+    let places: Vec<velt_common::Span> = defs.iter().map(|&d| code_place(cx, d)).collect();
     // But for a function or class declared in one: a definition of its own, whose bodies aren't
     // checked again and record nothing anew.
     let mut declared = Declared(vec![]);

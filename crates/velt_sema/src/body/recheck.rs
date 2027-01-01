@@ -26,7 +26,9 @@ mod places;
 #[path = "recheck_records.rs"]
 mod records;
 pub(in crate::body) use places::ListPlaces;
-pub(crate) use records::{forget_all, made_otherwise, put_back, recorded_at, Records};
+pub(crate) use records::{
+    code_place, forget_all, leave_empty, made_otherwise, put_back, recorded_at, to_leave, Records,
+};
 
 /// One body being checked (`Ctx::rechecks`, innermost last), or something else whose notes are
 /// kept apart (`super::notes`).
