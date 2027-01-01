@@ -52,6 +52,7 @@
 //! the whole `Dog`.
 
 mod any_array_drop;
+mod by_secret;
 mod calls;
 mod clone;
 pub(in crate::lower) mod closure_left;
@@ -141,8 +142,12 @@ pub(crate) enum Glue {
     BitsEq,
     /// `(p) -> u64`: a `struct` value's hash, agreeing with `BitsEq`.
     BitsHash,
-    /// `(a, b) -> bool`, `(p) -> u64`: `BitsEq` and `BitsHash` of a counted `struct`, given the
-    /// data pointers of `any` or interface values holding it (its boxes).
+    /// `(p, secret) -> u64`: as `Hash` and `BitsHash`, of a tuple or a `struct` value, by a map's secret
+    /// (`hash_by_secret`).
+    HashBySecret,
+    BitsHashBySecret,
+    /// `(a, b) -> bool`, `(data, secret) -> u64`: `BitsEq` and `BitsHash` (by a map's secret, where it is
+    /// not 0) of a `struct`, given the data pointers of `any` or interface values holding it.
     DataBitsEq,
     DataBitsHash,
     ObjDrop,
@@ -414,7 +419,10 @@ impl Glue {
             | Glue::KeySame
             | Glue::BitsEq
             | Glue::DataBitsEq => (vec![Ptr, Ptr], Bool),
-            Glue::Hash | Glue::BitsHash | Glue::DataBitsHash => (vec![Ptr], U64),
+            Glue::Hash | Glue::BitsHash => (vec![Ptr], U64),
+            Glue::HashBySecret | Glue::BitsHashBySecret | Glue::DataBitsHash | Glue::AnyHash => {
+                (vec![Ptr, U64], U64)
+            }
             Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace => {
                 (vec![Ptr, Ptr, Ptr], Unit)
             }
@@ -425,7 +433,6 @@ impl Glue {
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
-            Glue::AnyHash => (vec![Ptr], U64),
             Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
             Glue::AnyIndex => (vec![Ptr, F64, Ptr], U8),
             Glue::AnyCall => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
@@ -504,8 +511,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::Hash => lw.hash_body(args[0], ty),
             Glue::BitsEq => lw.bits_eq_body(args[0], args[1], ty),
             Glue::BitsHash => lw.bits_hash_body(args[0], ty),
+            Glue::HashBySecret => lw.hash_by_secret_body(args[0], a(1), ty, false),
+            Glue::BitsHashBySecret => lw.hash_by_secret_body(args[0], a(1), ty, true),
             Glue::DataBitsEq => lw.data_bits_eq_body(args[0], args[1], ty),
-            Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
+            Glue::DataBitsHash => lw.data_bits_hash_body(args[0], a(1), ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
             Glue::CycleDispose | Glue::CycleFields | Glue::CycleGone => {
@@ -550,7 +559,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyTruthy => lw.any_truthy_body(args[0], ty),
             Glue::AnySame => lw.any_same_body(args[0], args[1], args[2], ty),
             Glue::AnyNumber => lw.any_number_body(args[0], ty),
-            Glue::AnyHash => lw.any_hash_body(args[0], ty),
+            Glue::AnyHash => lw.any_hash_body(args[0], a(1), ty),
             Glue::AnyGet | Glue::AnyIndex | Glue::AnyCall | Glue::AnyApply => {
                 lw.any_member_glue(g, &args, ty)
             }

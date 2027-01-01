@@ -3,9 +3,7 @@
 /// Compiler-known operations. Lowering maps each to inline code or rt calls (see rt_abi.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intrinsic {
-    // M1
-    /// `console.log(a, b, ...)`: prints args separated by ' ' then '\n'. Args are Borrow uses. Arg
-    /// types in M1: ints, floats, bool, Str.
+    /// `console.log(a, b, ...)`: prints its args (Borrow uses) separated by ' ' then '\n'.
     Print,
     /// `console.error(...)`: same, to stderr.
     PrintErr,
@@ -119,7 +117,7 @@ pub enum Intrinsic {
     /// `(x: borrow T) -> u64` compiler-generated hash matching `KeyEq` (`Map`/`Set` keys): numbers,
     /// bool and strings by value, objects by identity, unions, options and tuples part by part
     Hash,
-    /// `(x: borrow T, secret: u64) -> u64`, `Hash` by a map's secret, a string's made with it.
+    /// `(x: borrow T, secret: u64) -> u64`, `Hash` by a map's secret, mixed into what has parts.
     HashBySecret,
     /// `(a: borrow T, b: borrow T) -> bool` JS SameValueZero (`keyEq`, `Map`/`Set` keys): `Same`,
     /// but float `NaN` equals itself and `0` equals `-0`; objects by identity (as `Hash` does).
@@ -242,6 +240,8 @@ pub enum Intrinsic {
     HoldsDynamic,
     /// `(probe: borrow T) -> bool`, as `HoldsDynamic`: may a `T` be a string?
     HoldsString,
+    /// `(probe: borrow T) -> bool`, as `HoldsDynamic`: is `HashBySecret` of a `T` not its `Hash`?
+    OwnHashBySecret,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, `HoldsDynamic` or `T` a class: the
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
     /// `valueOf()` first. The probe is not evaluated.

@@ -213,6 +213,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::StdUsed
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnMayThrow

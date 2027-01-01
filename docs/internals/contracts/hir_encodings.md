@@ -1908,7 +1908,7 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   `AnySame (a, b) -> bool`, `AnyNumber (data) -> f64` (booleans, numbers and strings; every
   type's table when
   `Boxing::any_number` is set, that is when the program has an `AnyToNumber`: `null` 0,
-  `undefined` and objects `NaN`, a symbol Node's `TypeError`) and `AnyHash (data) -> u64` (agrees
+  `undefined` and objects `NaN`, a symbol Node's `TypeError`) and `AnyHash (data, secret) -> u64` (agrees
   with SameValueZero: numbers of every width hash their value as a float). Tables are memoized
   per concrete type, so equal tables mean equal types. `===` / `Intrinsic::Same` and
   `Intrinsic::KeyEq` / `Intrinsic::Hash` on a dynamic type (generic code, `Set` / `Map` keys)

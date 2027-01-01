@@ -545,6 +545,11 @@ impl FnLower<'_, '_> {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.cx.holds_dynamic(t)), Ty::Bool)
             }
+            (I::OwnHashBySecret, [a]) => {
+                let t = self.sub(a.ty);
+                let b = self.own_hash_by_secret(t);
+                Operand::Const(crate::vir::Const::Bool(b), Ty::Bool)
+            }
             (I::HoldsString, [a]) => {
                 let t = self.sub(a.ty);
                 let b = self.may_be_string(t);

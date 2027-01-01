@@ -118,18 +118,35 @@ impl FnLower<'_, '_> {
         self.any_compare(&da, &xa, &db, &xb, AnyCmp::Loose, true)
     }
 
-    /// Hash of the `any` at `place`, agreeing with SameValueZero (U64 operand).
-    pub(super) fn any_hash(&mut self, place: &Place) -> Operand {
+    /// Hash of the `any` at `place`, agreeing with SameValueZero (U64 operand); with a `secret` other than
+    /// 0, by it if the value has a hash of its own by it.
+    pub(super) fn any_hash(&mut self, place: &Place, secret: Operand) -> Operand {
         self.cx.note_any_identity();
         let data = Operand::Copy(proj(place, Proj::Field(0)));
         let desc = Operand::Copy(proj(place, Proj::Field(1)));
         self.hash_unless_zero(desc.clone(), cint(0, Ty::U64), |cx| {
-            cx.any_slot_call(desc, SLOT_HASH, vec![data], Ty::U64)
+            cx.hash_slot_call(desc, SLOT_HASH, data, secret)
         })
     }
 
+    /// The hash of the value at the data pointer `data`, by a map's `secret` where that is not 0, from the
+    /// function in slot `slot` of its table (`Glue::AnyHash`, `Glue::DataBitsHash`).
+    pub(super) fn hash_slot_call(
+        &mut self,
+        table: Operand,
+        slot: i128,
+        data: Operand,
+        secret: Operand,
+    ) -> Operand {
+        let f = self.dispatch(table, slot);
+        let callee = vir::Callee::ptr(f, vec![Ty::Ptr, Ty::U64], Ty::U64);
+        let out = Place::local(self.temp(Ty::U64));
+        self.call(callee, vec![data, secret], Some(out.clone()), false);
+        Operand::Copy(out)
+    }
+
     /// `AnyHash` of a value of concrete type `ty` at the data pointer `data`.
-    pub(super) fn any_hash_body(&mut self, data: vir::Local, ty: TyId) {
+    pub(super) fn any_hash_body(&mut self, data: vir::Local, secret: Operand, ty: TyId) {
         let zero = cint(0, Ty::U64);
         // A prototype: what it names, agreeing with `AnySame` (any_array_proto.rs).
         if let Some(tag) = self.prototype_tag(data, ty) {
@@ -137,6 +154,7 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Return(h));
             return;
         }
+        self.any_own_hash(data, secret, ty);
         let h = match self.cx.kind(ty) {
             // `null` and `undefined` are each one value.
             TyKind::Option(..) | TyKind::Unit => zero,
@@ -160,7 +178,9 @@ impl FnLower<'_, '_> {
             TyKind::Str => self.str_hash(Operand::Copy(Place::local(data))),
             // A `struct` value: its content, agreeing with `AnySame` (#641). A C struct's is
             // below, by its number rules.
-            _ if self.cx.value_struct(ty) && !self.cx.c_struct(ty) => self.data_bits_hash(data, ty),
+            _ if self.cx.value_struct(ty) && !self.cx.c_struct(ty) => {
+                self.data_bits_hash(data, zero, ty)
+            }
             // A function or interface value: its identity.
             _ if self.cx.is_fn_or_dyn(ty) => {
                 let p = self.deref_param(data, ty);
@@ -189,6 +209,47 @@ impl FnLower<'_, '_> {
             }
         };
         self.terminate(Terminator::Return(h));
+    }
+
+    /// The start of `AnyHash` of a type whose values have a hash of their own by a map's secret: that one,
+    /// where `secret` is not 0.
+    fn any_own_hash(&mut self, data: vir::Local, secret: Operand, ty: TyId) {
+        let content = self.cx.value_struct(ty) || self.cx.c_struct(ty) || self.is_bigint(ty);
+        // What is hashed by its identity, or is one value.
+        let other = matches!(self.cx.kind(ty), TyKind::Option(..) | TyKind::Unit)
+            || self.cx.is_fn_or_dyn(ty)
+            || self.cx.is_this_fn(ty)
+            || !content && (self.cx.is_class(ty) || self.cx.boxed(ty) || self.cx.is_object(ty));
+        if other || !self.own_hash_by_secret(ty) {
+            return;
+        }
+        self.unless_known(secret.clone(), |cx| match cx.cx.kind(ty) {
+            TyKind::Str => cx.str_hash_by_secret(Operand::Copy(Place::local(data)), secret),
+            _ if cx.cx.value_struct(ty) && !cx.cx.c_struct(ty) => {
+                cx.data_bits_hash(data, secret, ty)
+            }
+            _ if cx.is_bigint(ty) => cx.bigint_hash_by(&Place::local(data), ty, secret),
+            _ => {
+                let p = cx.deref_param(data, ty);
+                cx.hash_by_secret(&p, ty, secret)
+            }
+        });
+    }
+
+    /// Returns `hash()` where `secret` is not 0.
+    pub(super) fn unless_known(
+        &mut self,
+        secret: Operand,
+        hash: impl FnOnce(&mut Self) -> Operand,
+    ) {
+        let (by, known) = (self.new_block(), self.new_block());
+        let given = Rvalue::Binary(BinOp::Ne, secret, cint(0, Ty::U64));
+        let given = self.rvalue_temp(Ty::Bool, given);
+        self.branch(given, by, known);
+        self.switch_to(by);
+        let h = hash(self);
+        self.terminate(Terminator::Return(h));
+        self.switch_to(known);
     }
 
     /// `AnySame` of two C structs (data pointers `a`, `b`): their content, with the numbers in it

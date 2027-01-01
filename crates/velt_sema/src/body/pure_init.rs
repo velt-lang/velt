@@ -727,6 +727,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::StdUsed
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnMayThrow

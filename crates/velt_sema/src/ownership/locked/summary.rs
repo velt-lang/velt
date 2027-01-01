@@ -518,6 +518,7 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                     | Intrinsic::StdUsed
                     | Intrinsic::HoldsDynamic
                     | Intrinsic::HoldsString
+                    | Intrinsic::OwnHashBySecret
                     | Intrinsic::HoldsDynamicOrClass
             )
         );

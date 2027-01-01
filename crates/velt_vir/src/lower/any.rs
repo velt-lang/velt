@@ -9,7 +9,7 @@
 //! | 1 | `AnyTruthy`: `(data: ptr) -> bool` |
 //! | 2 | `AnySame`: `(a: ptr, b: ptr, mode: u8) -> bool`, `===` of two data pointers of this type; `mode` (`ANY_SAME_*`, any_eq.rs) asks for SameValueZero or SameValue, which only a C struct's content needs here |
 //! | 3 | `AnyNumber`: `(data: ptr) -> f64`, JavaScript's `ToNumber` (booleans, numbers and strings; every type in a program with operators on `any`, any_number.rs) |
-//! | 4 | `AnyHash`: `(data: ptr) -> u64`, a hash agreeing with SameValueZero (`Set` / `Map` keys: any_eq.rs) |
+//! | 4 | `AnyHash`: `(data: ptr, secret: u64) -> u64`, a hash agreeing with SameValueZero (`Set` / `Map` keys: any_eq.rs); by a map's secret, where it is not 0, if the value has one of its own by it (glue/by_secret.rs) |
 //! | 5..8 | member reads and calls (any_member.rs), when the program has them |
 //! | 9..11 | member writes and `in` (any_set.rs, any_has.rs), when the program has them |
 //! | 12 | the weak word (weak_object.rs), when `object` is a weak key |

@@ -203,6 +203,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::StdUsed
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnMayThrow
