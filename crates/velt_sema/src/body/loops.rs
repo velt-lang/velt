@@ -224,6 +224,9 @@ impl FnCx<'_, '_> {
         if p.await_each {
             return self.for_await(iter, p, out);
         }
+        if self.for_of_union(iter, p, out) {
+            return;
+        }
         let it = self.for_of_source(iter);
         let (frozen, first) = (frozen_source(self.cx, &it), self.f.locals.len());
         let root = source_root(self.cx, &it);
