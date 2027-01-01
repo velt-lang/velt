@@ -30,6 +30,7 @@ import { ResponseInit } from "velt/net/http/fetch/response_init";
 import { Fetched } from "#http-transport";
 import { ResponseParts } from "velt/net/http/fetch/parts";
 import { INSPECT } from "velt/lang/hooks/keys";
+import { cold, noInline } from "velt/lang/intrinsics/decorators";
 import { Remote } from "velt/net/http/fetch/response_remote";
 import { BodyCell } from "velt/net/http/fetch/response_cell";
 import {
@@ -42,6 +43,25 @@ import {
   serverParts,
   TEXT,
 } from "velt/net/http/fetch/response_body";
+
+/** `status` as JavaScript takes one: an `unsigned short`, so modulo 65536 (`65736` is 200). */
+function asStatus(status: i64): i64 {
+  return status & 0xffff;
+}
+
+/** Whether a response with a body may have `status`. */
+function takes(status: i64): bool {
+  return status >= 200 && status <= 599 && status != 204 && status != 205 && status != 304;
+}
+
+/** Node's error for the options of a response with `status`, which the constructor refused. */
+@cold
+@noInline
+function refused(status: i64): RangeError | TypeError {
+  return status < 200 || status > 599
+    ? new RangeError('init["status"] must be in the range of 200 to 599, inclusive.')
+    : new TypeError(`Response constructor: Invalid response status code ${status}`);
+}
 
 export class Response {
   private headCode: i64 = 200;
@@ -56,9 +76,23 @@ export class Response {
   // The body, which the chunks reading it share (response_cell.velt).
   private cell: BodyCell = new BodyCell();
 
-  constructor(body: BodyInit | null = null, init?: ResponseInit) {
+  /** Throws `RangeError` for a status outside 200-599, `TypeError` for a body of a 204, 205 or 304. */
+  constructor(body: BodyInit | null = null, init?: ResponseInit) throws RangeError | TypeError {
     if (init == null && typeof body == "string") {
       // Most responses: text and no options, so no parts and no status to check.
+      this.cell.source = TEXT;
+      this.cell.text = body;
+      this.headImplied = TEXT_TYPE;
+      return;
+    }
+    if (init != null && typeof body == "string" && init.headers == null) {
+      // A text and a status, as most of the others.
+      const status = asStatus((init.status ?? 200) as i64);
+      if (!takes(status)) {
+        throw refused(status);
+      }
+      this.headCode = status;
+      this.headReason = init.statusText ?? "";
       this.cell.source = TEXT;
       this.cell.text = body;
       this.headImplied = TEXT_TYPE;
@@ -70,7 +104,11 @@ export class Response {
   }
 
   // The constructor's work; `type` (if not 0) replaces the `content-type` the body implies.
-  private setUp(body: BodyInit | null, init: ResponseInit | null | undefined, type: u32) {
+  private setUp(
+    body: BodyInit | null,
+    init: ResponseInit | null | undefined,
+    type: u32,
+  ) throws RangeError | TypeError {
     if (init != null) {
       this.init(init);
     }
@@ -79,7 +117,7 @@ export class Response {
     }
     const status = this.headCode;
     if (status == 204 || status == 205 || status == 304) {
-      panic(`TypeError: Response constructor: Invalid response status code ${status}`);
+      throw refused(status);
     }
     let implied = type;
     if (typeof body == "string") {
@@ -101,7 +139,7 @@ export class Response {
         // A blob's or form's type: a header of its own, unless `init` named one.
         const h = this.headers;
         if (!h.has("content-type")) {
-          h.set("content-type", st);
+          h.setEntry("content-type", st);
         }
       }
     }
@@ -112,15 +150,15 @@ export class Response {
     }
     const ct = impliedType(implied);
     if (ct != null && !fields.has("content-type")) {
-      fields.set("content-type", ct);
+      fields.setEntry("content-type", ct);
     }
   }
 
   // The status, status text and headers of `init`.
-  private init(init: ResponseInit) {
-    const status = (init.status ?? 200) as i64;
+  private init(init: ResponseInit) throws RangeError | TypeError {
+    const status = asStatus((init.status ?? 200) as i64);
     if (status < 200 || status > 599) {
-      panic(`RangeError: init["status"] must be in the range of 200 to 599, inclusive.`);
+      throw refused(status);
     }
     this.headCode = status;
     this.headReason = init.statusText ?? "";
@@ -158,7 +196,7 @@ export class Response {
    * A response whose body is `JSON.stringify(data)`, with `content-type: application/json`
    * unless `init` sets one.
    */
-  static json<T>(data: T, init?: ResponseInit): Response {
+  static json<T>(data: T, init?: ResponseInit): Response throws RangeError | TypeError {
     const r = new Response();
     if (init == null) {
       r.cell.source = TEXT;
@@ -177,13 +215,15 @@ export class Response {
     return r;
   }
 
-  /** A redirect to `url` (`status` 301, 302, 303, 307 or 308). */
-  static redirect(url: string, status: i64 = 302): Response {
-    if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
-      panic(`RangeError: Invalid status code ${status}`);
+  /** A redirect to `url`; `RangeError` for a `status` other than 301, 302, 303, 307 and 308. */
+  static redirect(url: string, status: i64 = 302): Response throws RangeError {
+    const code = asStatus(status);
+    if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) {
+      throw new RangeError(`Invalid status code ${status}`);
     }
-    const r = new Response(null, { status: status as number });
-    r.headers.set("location", url);
+    const r = new Response();
+    r.headCode = code;
+    r.headers.setEntry("location", url);
     return r;
   }
 

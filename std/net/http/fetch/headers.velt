@@ -25,6 +25,7 @@
 import { impliedType } from "velt/net/http/fetch/body";
 import { RequestSource } from "velt/net/http/fetch/source";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
+import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
 import { INSPECT } from "velt/lang/hooks/keys";
 import {
   isContentType,
@@ -42,6 +43,13 @@ export type HeadersInit =
   | Headers
   | Record<string, string>
   | (readonly (readonly [string, string])[]);
+
+/** Node's error for a change of headers that take none: a fetched response's. */
+@cold
+@noInline
+function immutable(): TypeError {
+  return new TypeError("immutable");
+}
 
 export class Headers {
   // `[name, value, …]`: lowercase names, trimmed values; with `one`, the entries after the
@@ -185,8 +193,10 @@ export class Headers {
   }
 
   /** Adds a value; a header that already has one gets another. */
-  append(name: string, value: string) {
-    this.change();
+  append(name: string, value: string) throws TypeError {
+    if (this.frozen) {
+      throw immutable();
+    }
     this.appendEntry(name, value);
   }
 
@@ -210,8 +220,15 @@ export class Headers {
   }
 
   /** Replaces every value of `name` with `value`. */
-  set(name: string, value: string) {
-    this.change();
+  set(name: string, value: string) throws TypeError {
+    if (this.frozen) {
+      throw immutable();
+    }
+    this.setEntry(name, value);
+  }
+
+  @inline("always")
+  private setEntry(name: string, value: string) {
     if (this.alone(name, true) && (!this.one || sameName(this.name0, name))) {
       if (this.implied != 0 && isContentType(name)) {
         this.implied = 0;
@@ -233,8 +250,10 @@ export class Headers {
   }
 
   /** Removes every value of `name`. */
-  delete(name: string) {
-    this.change();
+  delete(name: string) throws TypeError {
+    if (this.frozen) {
+      throw immutable();
+    }
     this.spill();
     const key = name.toLowerCase();
     if (key == "content-type") {
@@ -359,12 +378,6 @@ export class Headers {
       out["content-type"] = list[1].clone();
     }
     return out;
-  }
-
-  private change() {
-    if (this.frozen) {
-      panic("TypeError: immutable");
-    }
   }
 
   // Removes the entries named `key` (lowercase), keeping the order of the others; the first
