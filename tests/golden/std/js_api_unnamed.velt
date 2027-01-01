@@ -1,0 +1,49 @@
+// What a method of JavaScript's API gives is a number, also of a class the program never names:
+// the program names no `Blob`, `File`, `Set`, `URLSearchParams`, `RegExp`, `Uint8Array` or `ArrayBuffer`.
+const shown: string[] = [];
+function half(what: string, n: number): void {
+  shown.push(`${what} ${n}`);
+}
+
+async function main() {
+  const text = (): Response => new Response("abc");
+  // From a call.
+  half("blob", (await text().blob()).size / 2);
+  half("bytes", (await text().bytes()).length / 2);
+  half("indexOf", (await text().bytes()).indexOf(98) / 2);
+  half("arrayBuffer", (await text().arrayBuffer()).byteLength / 2);
+  half("status", new Response("", { status: 201 }).status / 2);
+  half("encode", new TextEncoder().encode("abc").length / 2);
+  half("buffer", new TextEncoder().encode("abc").buffer.byteLength / 2);
+  half("search", "xab".search(/ab/) / 2);
+  half("no match", "xab".search(/q/) / 2);
+  half("localeCompare", "a".localeCompare("b") / 2);
+  // From a field.
+  const url = new URL("http://h/?a=1&b=2&c=3");
+  half("searchParams", url.searchParams.size / 2);
+  const held = { blob: await text().blob() };
+  half("field", held.blob.size / 2);
+  // A callback's parameter, and a promise's.
+  await text().blob().then((b) => half("then", b.size / 2));
+  [await text().blob()].forEach((b) => half("forEach", b.size / 2));
+  half("map", [await text().blob()].map((b) => b.size / 2)[0]!);
+  half("reduce", [await text().blob()].reduce((n, b) => n + b.size / 2, 0));
+  half("replace", "xab".replace(/ab/, (_, at: number) => String(at / 2)).length / 2);
+  // A walk.
+  for (const b of [await text().blob()]) half("for of", b.size / 2);
+  for (const m of "xabab".matchAll(/ab/g)) half("matchAll", m.index / 2);
+  // A form gives a file.
+  const body = '--q\r\ncontent-disposition: form-data; name="f"; filename="n"\r\n\r\nabc\r\n--q--\r\n';
+  const headers = { "content-type": "multipart/form-data; boundary=q" };
+  const file = (await new Response(body, { headers }).formData()).get("f");
+  if (file !== null && typeof file !== "string") {
+    half("file", file.size / 2);
+    half("lastModified", (file.lastModified % 2) / 4 < 1 ? 1 : 0);
+  }
+  // Through `any`, and a cast back.
+  const any: any = await text().blob();
+  half("any", any.size / 2);
+  half("cast", (any as { size: number }).size / 2);
+  console.log(shown.join("\n"));
+}
+main();

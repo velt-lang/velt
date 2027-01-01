@@ -1,0 +1,24 @@
+blob 1.5
+bytes 1.5
+indexOf 0.5
+arrayBuffer 1.5
+status 100.5
+encode 1.5
+buffer 1.5
+search 0.5
+no match -0.5
+localeCompare -0.5
+searchParams 1.5
+field 1.5
+then 1.5
+forEach 1.5
+map 1.5
+reduce 1.5
+replace 2
+for of 1.5
+matchAll 0.5
+matchAll 1.5
+file 1.5
+lastModified 1
+any 1.5
+cast 1.5
