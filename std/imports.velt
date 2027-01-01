@@ -84,6 +84,8 @@ export const imports: Imports = {
     win32: "./lang/hooks/word_wait_win32.velt",
     default: "./lang/hooks/word_wait_none.velt",
   },
+  /** The system's sleep on a word of memory, which macOS' files share: iOS has a public one. */
+  "#ulock": { ios: "./lang/hooks/ulock_ios.velt", default: "./lang/hooks/ulock_macos.velt" },
   /**
    * The OS calls the executor in Velt's core makes whatever its reactor (std/lang/hooks/
    * sched_mem.velt, sched_io_wait.velt, sched_cells.velt): `sched_yield`, `clock_gettime`, a write
@@ -453,9 +455,11 @@ export const imports: Imports = {
    * velt/process/child's child processes: with the executor in Velt (native builds) its own
    * (child_sched.velt), which `#child-os` serves: `posix_spawn` with the exit and pipes on its
    * reactor, or `CreateProcessW` with the exit wait and pipes on its blocking pool on Windows;
-   * otherwise (WebAssembly) rt.velt, where no child starts (`ENOTSUP`).
+   * otherwise (WebAssembly, and iOS, whose apps may start no process) rt.velt, where no child
+   * starts (`ENOTSUP`).
    */
   "#child-rt": {
+    ios: "./process/child/rt.velt",
     "std-scheduler": "./process/child/child_sched.velt",
     default: "./process/child/rt.velt",
   },
@@ -467,9 +471,10 @@ export const imports: Imports = {
    * `execSync`'s start, in std without the executor: on macOS and Linux `posix_spawn` (as
    * `spawn` and `exec` start theirs) and a `poll` loop on the pipes; on Windows `CreateProcessW`
    * (as `spawn` starts it) and a `WaitForMultipleObjects` loop on overlapped pipes; elsewhere
-   * (WebAssembly) none: it fails with `ENOTSUP`.
+   * (WebAssembly, iOS) none: it fails with `ENOTSUP`.
    */
   "#exec-sync": {
+    ios: "./process/child/exec_sync.velt",
     win32: "./process/child/exec_sync_win32.velt",
     native: "./process/child/exec_sync_posix.velt",
     default: "./process/child/exec_sync.velt",
@@ -610,6 +615,7 @@ export const imports: Imports = {
    * Node's name for the target OS, also used to choose file descriptor flags.
    */
   "#os-platform": {
+    ios: "./os/platform_ios.velt",
     darwin: "./os/platform_darwin.velt",
     android: "./os/platform_android.velt",
     linux: "./os/platform_linux.velt",

@@ -1,31 +1,53 @@
-//! The macOS SDK an Apple target's library compiles against when it has Objective-C sources or
-//! links a framework: Cocoa's headers, and the C headers they include, are the SDK's, and zig
+//! The SDK an Apple target's library compiles against: for iOS always (`xcode.rs`), for macOS when it
+//! has Objective-C sources or links a framework: Cocoa's headers, and the C headers they include, are the SDK's, and zig
 //! ships none of them. Other libraries compile with zig's headers alone, on every machine.
 
 use std::path::{Path, PathBuf};
 
+use velt_common::target::System;
+
 use crate::manifest::CLibraryConfig;
 
-/// Does the library (`config` for `target`, linking `links`) compile against the macOS SDK?
+/// Does the library (`config` for `target`, linking `links`) compile against Apple's SDK?
 pub(super) fn needed(target: &str, config: &CLibraryConfig, links: &[String]) -> bool {
-    target.contains("-apple-")
-        && (config.sources.iter().any(|s| s.ends_with(".m"))
-            || links.iter().any(|l| l.starts_with("framework:")))
+    super::xcode::builds(target)
+        || target.contains("-apple-")
+            && (config.sources.iter().any(|s| s.ends_with(".m"))
+                || links.iter().any(|l| l.starts_with("framework:")))
 }
 
-/// The SDK: `SDKROOT`, else the one `xcrun` names.
-pub(super) fn find() -> Result<PathBuf, String> {
-    let path = match std::env::var_os("SDKROOT").filter(|s| !s.is_empty()) {
+/// The name of `target`'s SDK, as `xcrun` takes it.
+pub(super) fn name(target: &str) -> &'static str {
+    match System::of(target) {
+        Some(System::Ios { simulator: true }) => "iphonesimulator",
+        Some(System::Ios { simulator: false }) => "iphoneos",
+        _ => "macosx",
+    }
+}
+
+/// What `xcrun --sdk <sdk> <args>` prints, `None` where it fails or there is no `xcrun`.
+pub(super) fn xcrun(sdk: &str, args: &[&str]) -> Option<String> {
+    let out = std::process::Command::new("xcrun")
+        .args(["--sdk", sdk])
+        .args(args)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// `target`'s SDK: for macOS `SDKROOT`, else the one `xcrun` names.
+pub(super) fn find(target: &str) -> Result<PathBuf, String> {
+    let sdk = name(target);
+    let given = std::env::var_os("SDKROOT").filter(|s| sdk == "macosx" && !s.is_empty());
+    let path = match given {
         Some(p) => PathBuf::from(p),
-        None => {
-            let out = std::process::Command::new("xcrun")
-                .args(["--sdk", "macosx", "--show-sdk-path"])
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .ok_or_else(|| format!("{NEEDS}: no SDK was found (`xcrun --show-sdk-path`); install Xcode's command line tools (`xcode-select --install`) on a Mac, or set SDKROOT to an SDK"))?;
-            PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
-        }
+        None if sdk == "macosx" => xcrun(sdk, &["--show-sdk-path"])
+            .map(PathBuf::from)
+            .ok_or_else(|| format!("{NEEDS}: no SDK was found (`xcrun --show-sdk-path`); install Xcode's command line tools (`xcode-select --install`) on a Mac, or set SDKROOT to an SDK"))?,
+        None => xcrun(sdk, &["--show-sdk-path"]).map(PathBuf::from).ok_or_else(|| {
+            format!("it is compiled against the SDK `{sdk}`, and `xcrun --sdk {sdk} --show-sdk-path` names none: build it on a Mac with Xcode")
+        })?,
     };
     if !path.join("SDKSettings.json").is_file() {
         return Err(format!(

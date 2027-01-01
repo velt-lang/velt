@@ -46,7 +46,7 @@ pub const MAX_POOL_THREADS: u32 = 4096;
 /// macOS, `x11_init.c` on Linux).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CPlatformConfig {
-    /// More C files under `native/` (and `.m` Objective-C ones under `darwin`).
+    /// More C files under `native/` (and `.m` Objective-C ones under `darwin` and `ios`).
     pub sources: Vec<String>,
     /// More preprocessor definitions, after the library's.
     pub defines: Vec<(String, String)>,
@@ -108,9 +108,16 @@ impl CLibraryConfig {
     }
 
     /// The `platforms` entries a build for `triple` has the condition of: every one, in the
-    /// order written.
+    /// order written. Where a library says what it does on iOS (`ios`), what it does on macOS
+    /// (`darwin`) is not added to that, and so for Android and Linux.
     fn platforms_for(&self, triple: &str) -> impl Iterator<Item = &CPlatformConfig> {
-        let conditions = crate::imports::conditions(triple, None);
+        let mut conditions = crate::imports::conditions(triple, None);
+        for (own, general) in crate::imports::REFINED {
+            let has = |c: &str| self.platforms.iter().any(|(cond, _)| cond == c);
+            if conditions.iter().any(|c| c == own) && has(own) {
+                conditions.retain(|c| c != general);
+            }
+        }
         (self.platforms.iter())
             .filter(move |(cond, _)| conditions.contains(cond))
             .map(|(_, platform)| platform)

@@ -8,3 +8,6 @@ export const PLATFORM: string = "android";
  * app has a directory of its own, which only its Java side knows: it sets `TMPDIR`.
  */
 export const TMP_DEFAULT: string = "/data/local/tmp";
+
+/** `open`'s flag that closes the file in a child process, in Linux' fcntl.h (on every processor). */
+export const O_CLOEXEC: i32 = 0x80000;

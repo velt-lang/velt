@@ -29,13 +29,16 @@ export class Navigator {
   }
 
   /**
-   * The platform as browsers name it: `"MacIntel"` on macOS, `"Win32"` on Windows, and
+   * The platform as browsers name it: `"MacIntel"` on macOS, `"iPhone"` on iOS, `"Win32"` on Windows, and
    * `"Linux x86_64"` or `"Linux arm64"` on Linux (`"Android arm64"` on Android), as Node gives them.
    */
   get platform(): string {
     const p = platform();
     if (p == "darwin") {
       return "MacIntel";
+    }
+    if (p == "ios") {
+      return "iPhone";
     }
     if (p == "win32") {
       return "Win32";

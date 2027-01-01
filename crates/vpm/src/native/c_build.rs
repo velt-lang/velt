@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use sha2::{Digest, Sha256};
 use velt_toolchain::zig;
@@ -26,8 +25,12 @@ mod apple_sdk;
 mod kept;
 mod runs;
 mod system_names;
+mod tool;
+mod xcode;
+
 pub use kept::Kept;
 pub use runs::{leave_cores, Stop};
+pub(super) use tool::Tool;
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
 ///
@@ -118,13 +121,16 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let home = crate::locations::velt_home()?;
     let zig = zig::zig(&home)?;
     let cache = home.join("cache").join("zig").join("build-cache");
-    let zig_target = zig::build_target(req.target).ok_or_else(|| {
+    let target = compiler_target(req.target).ok_or_else(|| {
         format!(
             "package `{name}`'s C sources can't be built for {}: zig has no such target",
             req.target
         )
     })?;
-    let linked = compiles_c(req.manifest).then(|| linked_mark(&cache, zig_target));
+    let xcode = xcode::Xcode::find(req.target).map_err(|e| format!("package `{name}`: {e}"))?;
+    // What zig's first link for a target takes longer for is zig's own.
+    let linked =
+        (compiles_c(req.manifest) && xcode.is_none()).then(|| linked_mark(&cache, &target));
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
@@ -132,7 +138,8 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
         let tool = Tool {
             zig: &zig,
             cache: &cache,
-            target: zig_target,
+            target: &target,
+            xcode: xcode.as_ref(),
             velt_h: req.velt_h,
             stop: req.stop,
         };
@@ -160,6 +167,20 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     }
     kept::keep(&req, &key, &tmp);
     place(req, &key)
+}
+
+/// `target` as the compiler of its C sources names it: zig, or Xcode's clang for iOS. `None` for one
+/// that neither has.
+pub(crate) fn compiler_target(target: &str) -> Option<String> {
+    match xcode::builds(target) {
+        true => Some(xcode::target_name(target)),
+        false => zig::build_target(target).map(str::to_string),
+    }
+}
+
+/// Whether Xcode compiles the C sources for `target`, not zig.
+pub(super) fn compiled_by_xcode(target: &str) -> bool {
+    xcode::builds(target)
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
@@ -298,7 +319,7 @@ fn key(
         }
         if apple_sdk::needed(req.target, &config, &links) {
             let name = &req.manifest.package.name;
-            let sdk = apple_sdk::find()
+            let sdk = apple_sdk::find(req.target)
                 .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
             add(b"sdk");
             add(apple_sdk::version(&sdk).as_bytes());
@@ -325,97 +346,6 @@ pub fn native_files(root: &Path) -> Result<Vec<String>, String> {
     files.sort();
     Ok(files)
 }
-
-pub(super) struct Tool<'a> {
-    zig: &'a Path,
-    cache: &'a Path,
-    target: &'a str,
-    /// velt.h's directory, searched for `<velt.h>` ([`CBuildRequest::velt_h`]).
-    velt_h: Option<&'a Path>,
-    stop: &'a Stop,
-}
-
-impl Tool<'_> {
-    /// zig itself, absolute: what runs it has other directories.
-    pub(super) fn zig_path(&self) -> PathBuf {
-        crate::relpath::plain(&crate::relpath::absolute(self.zig))
-    }
-
-    /// The target as zig names it.
-    pub(super) fn target_name(&self) -> &str {
-        self.target
-    }
-
-    /// The variables that keep zig's caches in one place.
-    pub(super) fn caches(&self) -> [(&'static str, PathBuf); 2] {
-        let cache = crate::relpath::plain(&crate::relpath::absolute(self.cache));
-        ["ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"].map(|name| (name, cache.clone()))
-    }
-
-    /// `zig <args>` in `dir`, with zig's caches in one place and the clock fixed (C's `__DATE__`
-    /// and `__TIME__`, a DLL's timestamp). `Err` holds what it printed.
-    pub(super) fn run(&self, dir: &Path, args: &[String]) -> Result<(), String> {
-        self.output(dir, args).map(drop)
-    }
-
-    /// What [`Tool::run`] prints on stderr when it succeeds.
-    pub(super) fn output(&self, dir: &Path, args: &[String]) -> Result<String, String> {
-        // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
-        // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
-        // read as a separator.
-        let mut command = Command::new(self.zig);
-        command.args(args).current_dir(crate::relpath::plain(dir));
-        for (name, _) in std::env::vars_os().filter(|(name, _)| steers(name)) {
-            command.env_remove(name);
-        }
-        command.envs(self.caches()).env("SOURCE_DATE_EPOCH", "0");
-        let (done, stderr) = runs::run(&mut command, self.stop)
-            .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
-        if done {
-            return Ok(stderr);
-        }
-        Err(format!(
-            "`zig {}` failed:\n{}",
-            args.first().map(String::as_str).unwrap_or(""),
-            stderr.trim()
-        ))
-    }
-}
-
-/// Does the variable `name` change what zig, clang or lld make of the same arguments? They add this
-/// machine's directories to every include (`CPATH`), options to every compile (`CCC_OVERRIDE_OPTIONS`),
-/// another C library (`ZIG_LIBC`). None is in a bundle's key, so none reaches them. (`ZIG_LIB_DIR` says where
-/// zig is installed: [`kept`].)
-fn steers(name: &std::ffi::OsStr) -> bool {
-    const NAMES: [&str; 17] = [
-        "CPATH",
-        "C_INCLUDE_PATH",
-        "CPLUS_INCLUDE_PATH",
-        "OBJC_INCLUDE_PATH",
-        "OBJCPLUS_INCLUDE_PATH",
-        "LIBRARY_PATH",
-        "COMPILER_PATH",
-        "GCC_EXEC_PREFIX",
-        "SDKROOT",
-        "MACOSX_DEPLOYMENT_TARGET",
-        "DEPENDENCIES_OUTPUT",
-        "SUNPRO_DEPENDENCIES",
-        "INCLUDE",
-        "LIB",
-        "LIBPATH",
-        "CL",
-        "_CL_",
-    ];
-    let name = name.to_string_lossy().to_uppercase();
-    let starts = |with: &str| name.starts_with(with);
-    NAMES.contains(&name.as_str())
-        || ["CCC_", "CLANG_", "RC_DEBUG_", "LLD_"]
-            .into_iter()
-            .any(starts)
-        || starts("ZIG_") && name != ZIG_LIB_DIR
-}
-
-const ZIG_LIB_DIR: &str = "ZIG_LIB_DIR";
 
 /// Build every library of the package into the bundle directory `bundle`: the C sources are compiled,
 /// the crates built, and each C library is linked after the libraries of the package it calls
@@ -508,7 +438,7 @@ fn compile_library(
     }
     let links = library.links_for(req.target);
     let sdk = match apple_sdk::needed(req.target, config, &links) {
-        true => Some(apple_sdk::find()?),
+        true => Some(apple_sdk::find(req.target)?),
         false => None,
     };
     compile_all(req.root, config, (tool, sdk.as_deref()), &objects)?;
@@ -565,13 +495,13 @@ fn compile_all(
         tool.run(root, &args)
             .map_err(|e| format!("compiling `{source}`: {e}"))?;
         let list = std::fs::read_to_string(&deps).map_err(|e| {
-            format!("compiling `{source}`: zig wrote no list of the files it read: {e}")
+            format!("compiling `{source}`: the compiler wrote no list of the files it read: {e}")
         })?;
-        check_reads(root, (tool.zig, sdk, tool.velt_h), source, &list)
+        check_reads(root, (&tool.headers(), sdk, tool.velt_h), source, &list)
     })
 }
 
-/// `zig cc`'s arguments for `source` of `config`, against the macOS SDK `sdk` if given
+/// `zig cc`'s arguments (and Xcode's clang's) for `source` of `config`, against Apple's SDK `sdk` if given
 /// ([`apple_sdk`]).
 fn compile_args(
     zig_target: &str,
@@ -588,7 +518,7 @@ fn compile_args(
     args.extend(defines_args(&config.defines));
     args.extend(includes_args(&config.includes));
     args.extend(sdk.map(apple_sdk::compile_args).unwrap_or_default());
-    // A `.m` (only under `platforms.darwin`) is Objective-C by its extension.
+    // A `.m` (only under an Apple system's `platforms`) is Objective-C by its extension.
     args.extend(["-c".to_string(), source.to_string()]);
     args.extend(["-o".to_string(), object.to_string()]);
     args.extend(["-MD", "-MT", "deps", "-MF", deps].map(str::to_string));
@@ -596,26 +526,26 @@ fn compile_args(
 }
 
 /// Refuse a file that compiling `source` read (`list`, clang's dependency list) outside the
-/// package's `native/` and zig's own headers: the build's key covers only `native/`, and only
+/// package's `native/` and the compiler's own headers (in `toolchain`): the build's key covers only `native/`, and only
 /// `native/` is published, so a file elsewhere (`#include "../inc/x.h"`, `-I.`'s package root)
-/// would neither rebuild the library when it changes nor reach those who rebuild it. The macOS
+/// would neither rebuild the library when it changes nor reach those who rebuild it. Apple's
 /// SDK's headers (`sdk`, [`apple_sdk`]) are the system's, as zig's are. velt.h (in `velt_h`, the
 /// toolchain's) is read too: the build's key covers it.
 fn check_reads(
     root: &Path,
-    (zig, sdk, velt_h): (&Path, Option<&Path>, Option<&Path>),
+    (toolchain, sdk, velt_h): (&Path, Option<&Path>, Option<&Path>),
     source: &str,
     list: &str,
 ) -> Result<(), String> {
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let native = canonical(&root.join(C_SOURCES_DIR));
-    let toolchain = canonical(zig).parent().map(Path::to_path_buf);
+    let toolchain = canonical(toolchain);
     let sdk = sdk.map(canonical);
     let velt_h = velt_h.map(|d| canonical(&d.join(VELT_H)));
     for file in dependency_paths(list) {
         let path = canonical(&root.join(&file));
         let inside = path.starts_with(&native)
-            || toolchain.as_ref().is_some_and(|t| path.starts_with(t))
+            || path.starts_with(&toolchain)
             || sdk.as_ref().is_some_and(|s| path.starts_with(s))
             || velt_h.as_ref() == Some(&path);
         if !inside {
@@ -697,7 +627,10 @@ fn link_shared(
         let file = called.import_lib.as_ref().unwrap_or(&called.shared);
         args.push(absolute(&bundle.join(file))?);
     }
-    args.push(STRIP.to_string());
+    // Apple's linker has no such flag any more, and strips nothing for it.
+    if tool.xcode.is_none() {
+        args.push(STRIP.to_string());
+    }
     if req.target.contains("apple") {
         args.push(format!("-Wl,-install_name,@rpath/{file}"));
         // A function the program exports (`@export("c_name")`, #2203 step 5) is the library's

@@ -5,6 +5,8 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+use velt_common::ndk::Ndk;
+
 use crate::kit::{self, android, Kit, KitKind};
 use crate::{host_libs, native, LinkRequest};
 
@@ -13,7 +15,7 @@ pub(crate) fn flavor(kind: KitKind) -> &'static str {
     match kind {
         KitKind::WindowsMsvc => "link",
         KitKind::LinuxGnu | KitKind::LinuxMusl | KitKind::Android => "gnu",
-        KitKind::MacOs => "darwin",
+        KitKind::MacOs | KitKind::Ios => "darwin",
     }
 }
 
@@ -25,6 +27,7 @@ pub(crate) fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String
         KitKind::LinuxMusl => elf_musl_args(req, kit),
         KitKind::Android => elf_bionic_args(req, kit),
         KitKind::MacOs => Ok(macho_args(req, kit)),
+        KitKind::Ios => Err("a program for iOS is linked by Xcode".into()),
     }
 }
 
@@ -152,11 +155,28 @@ fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
-    args.extend(native::c_lib_args(req.c_libs, BIONIC_LIBS));
+    args.extend(system_lib_args(req)?);
     args.push("--as-needed".into());
-    args.extend(android::LIBS.map(|(soname, _)| kit.file(soname).into()));
+    args.extend(android::LIBS.map(|soname| kit.file(soname).into()));
     args.push("--no-as-needed".into());
     args.push(req.runtime_lib.into());
+    Ok(args)
+}
+
+/// Android's libraries beyond the C library's that the program names (`-llog`, `-landroid`), which the NDK
+/// has stubs of.
+fn system_lib_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
+    let mut args = native::c_lib_args(req.c_libs, BIONIC_LIBS);
+    if !args.is_empty() {
+        let names: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        let ndk = Ndk::find().map_err(|e| {
+            let names = names.join(" ");
+            format!("the program links `{names}`, whose libraries Android's NDK has: {e}")
+        })?;
+        let mut dir = OsString::from("-L");
+        dir.push(ndk.libraries(req.target));
+        args.insert(0, dir);
+    }
     Ok(args)
 }
 
