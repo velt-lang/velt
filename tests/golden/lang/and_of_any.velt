@@ -1,0 +1,30 @@
+// `a && b` with an `any` on the left, where a union is expected: what the `any` holds when it is falsy
+// is the value, whatever its type, and isn't converted to the type of `b`.
+type Shown = string | number | boolean | null | undefined | { k: string } | Shown[];
+
+const o: any = JSON.parse('{"zero":0,"empty":"","none":null,"no":false,"yes":"yes","list":[0]}');
+
+function shown(v: Shown): string {
+  return v === undefined ? "undefined" : JSON.stringify(v);
+}
+
+function make(): { k: string } {
+  return { k: "made" };
+}
+
+function result(): Shown {
+  return o.zero && make();
+}
+
+function optional(s?: string): string {
+  return s === undefined ? "left out" : `given ${s}`;
+}
+
+console.log(shown(o.zero && make()), shown(o.zero && "text"), shown(o.zero && [make()]));
+console.log(shown(o.empty && make()), shown(o.none && make()), shown(o.no && make()));
+console.log(shown(o.absent && make()), shown(o.yes && make()), shown(o.list && make()));
+console.log(shown(o.yes && o.zero && make()), shown(o.zero && o.yes && "text"));
+const held: Shown = o.none && "text";
+const all: Shown[] = [o.zero && make(), o.yes && "text"];
+console.log(shown(held), shown(all), shown(result()));
+console.log(optional(o.absent && "text"), optional(o.yes && "text"));
