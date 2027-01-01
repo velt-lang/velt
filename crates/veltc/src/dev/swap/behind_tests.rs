@@ -382,3 +382,27 @@ fn hook_objects_that_came_meanwhile_are_no_other_sources() {
     sess.generator_inputs.push("file\tdata.json".into());
     assert!(behind.superseded(&sess).is_some());
 }
+
+/// Code of std's hooks that a use taken out left in the program: with the library of them the sources give none of it.
+#[test]
+fn what_std_left_over_is_not_the_programs_own() {
+    let found = |unlike: &[&str]| {
+        let mut unlike: Vec<String> = unlike.iter().map(|s| s.to_string()).collect();
+        let whose = whose(&mut unlike, |s| {
+            s == ENTRY || s.contains("Exit") || s.starts_with("_V4main")
+        });
+        (whose, unlike.swap_remove(0))
+    };
+    let (main, entry) = ("_V4main$poll", ENTRY);
+    let (exit, heap) = ("_V3stdN11fnPropsExit", velt_vir::heap::ALLOC_WRAPPER);
+    assert_eq!(found(&[heap, "_Gdrop_x"]).0, Whose::Std);
+    assert_eq!(found(&[exit, heap, entry]).0, Whose::Std);
+    // The entry is another for no reason of std's, or `main` is.
+    assert_eq!(found(&[heap, entry]), (Whose::Ran, entry.into()));
+    assert_eq!(found(&[exit, main, entry]), (Whose::Ran, main.into()));
+    // What decides is named first.
+    assert_eq!(
+        found(&[exit, main, "told", heap]),
+        (Whose::Own, "told".into())
+    );
+}
