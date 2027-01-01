@@ -133,7 +133,10 @@ fn runnable_here(target: &str) -> Result<(), String> {
              `velt build --target {target}` and run it on that system",
             velt_link::host_triple()
         )),
-        None => Err(format!("unsupported target `{target}`")),
+        None => {
+            refuse_android(target)?;
+            Err(format!("unsupported target `{target}`"))
+        }
     }
 }
 
@@ -310,6 +313,18 @@ pub fn failure_code(err: &BuildError) -> ExitCode {
     }
 }
 
+/// The error for a build for Android: `linux` in its triple's name would otherwise pick the files,
+/// the C library and the linker of a Linux machine for it.
+fn refuse_android(target: &str) -> Result<(), String> {
+    match target.contains("android") {
+        true => Err(format!(
+            "unsupported target `{target}`: velt does not build for Android (a program for \
+             `<arch>-unknown-linux-gnu` or `-musl` is for Linux machines, not for Android)"
+        )),
+        false => Ok(()),
+    }
+}
+
 /// Resolve `args` into build options: the file (inside its package, if any) or the current
 /// package's entry, the backend, the CPU (`--cpu`, `$VELT_CPU`, the package's `build.cpu`), the
 /// threads of a browser build (`--threads`, the package's `build.wasm.threads`) and the default
@@ -317,6 +332,7 @@ pub fn failure_code(err: &BuildError) -> ExitCode {
 pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
     if let Some(target) = &args.target {
         super::wasm::refuse_wasi_threads(target)?;
+        refuse_android(target)?;
     }
     let backend = match args.emit {
         // Printing IR needs neither clang nor a backend choice.
