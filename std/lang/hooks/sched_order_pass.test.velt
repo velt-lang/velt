@@ -1,0 +1,74 @@
+// velt/lang/hooks (tests): when Node's timer order must look again while tasks are in polls
+// (sched_order_pass.velt `wakeAt`), run by `velt test std/`. Hand-made blocks say which task is busy:
+// in a program that depends on when the OS runs each thread.
+import { describe, expect, it } from "velt/test";
+import * as l from "velt/lang/hooks/sched_order_list";
+import * as m from "velt/lang/hooks/sched_mem";
+import * as p from "velt/lang/hooks/sched_order_pass";
+import * as sl from "velt/lang/hooks/sched_sleep";
+
+/** Bytes of a hand-made order and a hand-made task: past every field read or written here. */
+const BLOCK: usize = 4096;
+
+/** A delay in milliseconds after which a timer made now isn't due while the test runs. */
+const LONG: usize = 600000;
+
+/**
+ * `wakeAt` of an order with `mine` timers of a busy task, and then, if `other`, one of no task, `delay`
+ * each and started `step` milliseconds apart from `start` on: how many milliseconds after the first
+ * one's time (-1: none).
+ */
+function looksAfter(mine: number, other: bool, start: usize, step: usize, delay: usize): number {
+  const b = m.zeroed(BLOCK);
+  const k = m.zeroed(BLOCK);
+  // The look found `k` busy already.
+  m.st(b + p.P_BUSY_N, 1);
+  m.st(b + p.P_BUSY_N + 8, k);
+  const made: usize[] = [];
+  for (let i = 0; i < mine + (other ? 1 : 0); i++) {
+    const h = m.zeroed(l.H_SIZE);
+    l.insertAt(b, h, delay, start + (i as usize) * step);
+    if (i < mine) {
+      l.name(h, k);
+    }
+    made.push(h);
+  }
+  const at = p.wakeAt(b);
+  for (const h of made) {
+    l.take(b, h);
+    m.release(h, l.H_SIZE);
+  }
+  m.release(k, BLOCK);
+  m.release(b, BLOCK);
+  return at === 0 ? -1 : (at as number) - ((start + delay) as number);
+}
+
+describe("the time Node's timer order looks again", () => {
+  const now = (sl.clock() / 1000000) as usize;
+
+  it("is that of the first timer whose task is not in a poll", () => {
+    expect(looksAfter(0, true, now, 1, LONG)).toBe(0);
+    expect(looksAfter(10, true, now, 1, LONG)).toBe(10);
+    expect(looksAfter(64, true, now, 1, LONG)).toBe(64);
+  });
+
+  it("is none while all timers are those of a task in a poll", () => {
+    expect(looksAfter(10, false, now, 1, LONG)).toBe(-1);
+    expect(looksAfter(64, false, now, 1, LONG)).toBe(-1);
+  });
+
+  it("is found without passing over every timer of a task that makes many", () => {
+    expect(looksAfter(1000, false, now, 1, LONG)).toBe(64);
+    expect(looksAfter(1000, true, now, 1, LONG)).toBe(64);
+  });
+
+  it("is that of a timer behind many that are due, and far off when there is none", () => {
+    // Due since the process was 2 ms old. timing: a test that starts sooner waits until then.
+    while (sl.clock() < 3000000) {
+      m.yieldCore();
+    }
+    expect(looksAfter(1000, true, 1, 0, 1)).toBe(0);
+    expect(looksAfter(64, false, 1, 0, 1)).toBe(-1);
+    expect(looksAfter(1000, false, 1, 0, 1)).toBeGreaterThanOrEqual(1000);
+  });
+});
