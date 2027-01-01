@@ -191,6 +191,14 @@ impl Target {
         })
     }
 
+    /// clang flag for real thread data on Android: without an API level in the triple clang takes one
+    /// that had none, and emulates it with calls no library of a program has.
+    pub fn thread_data_arg(&self) -> Option<&'static str> {
+        self.triple
+            .contains("android")
+            .then_some("-fno-emulated-tls")
+    }
+
     /// Whether code for this target must be position independent (PIE executables).
     pub fn pic(&self) -> bool {
         !matches!(self.os, Os::Windows | Os::Wasi | Os::WasmBrowser)
@@ -442,6 +450,9 @@ mod tests {
             arg("x86_64-apple-darwin"),
             Some("-mmacosx-version-min=10.12")
         );
+        let android = |t: &str| normalize(t).unwrap().thread_data_arg();
+        assert_eq!(android("aarch64-linux-android"), Some("-fno-emulated-tls"));
+        assert_eq!(android("aarch64-unknown-linux-gnu"), None);
         assert_eq!(arg("aarch64-apple-macosx14.0"), None);
         assert_eq!(arg("aarch64-unknown-linux-gnu"), None);
     }

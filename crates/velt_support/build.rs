@@ -398,8 +398,13 @@ fn mimalloc(out: &Path) -> Result<cc::Build> {
     } else {
         build.file(source);
         build.flag_if_supported("-Wno-error=date-time");
-        // Programs are executables, and `velt dev`'s library takes `velt`'s mimalloc.
-        build.flag_if_supported("-ftls-model=initial-exec");
+        // Programs are executables, and `velt dev`'s library takes `velt`'s mimalloc. Android's
+        // archive goes into an app's library too, which its loader refuses with this model (it has
+        // no room for such thread data once a process runs); in a program the linker makes the
+        // general one the same code.
+        if var("CARGO_CFG_TARGET_OS") != "android" {
+            build.flag_if_supported("-ftls-model=initial-exec");
+        }
     }
     if var("CARGO_CFG_TARGET_OS") == "macos" {
         // mimalloc's destructor, which clang would otherwise register with
