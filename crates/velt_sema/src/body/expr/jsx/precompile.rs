@@ -48,7 +48,7 @@ pub(super) struct Template {
     pub(super) sep: Option<String>,
     /// With a separator: the adjacent text children not written yet.
     pub(super) run: Vec<TextPart>,
-    /// Automatic runtimes: which slots are literals (`source_order`).
+    /// Which slots are literals (`source_order`).
     pub(super) literal_slots: Vec<bool>,
 }
 
@@ -125,45 +125,11 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let strings_ty = self.cx.ty.array(str_);
         let slots_ty = self.cx.ty.array(pc.slot);
-        let lets = match pc.automatic {
-            true => self.source_order(&mut t, el.span),
-            false => vec![],
-        };
+        let lets = self.source_order(pc, &mut t, el.span);
         let strings = self.mk(H::ArrayLit(t.strings), strings_ty, el.span);
         let slots = self.mk(H::ArrayLit(t.slots), slots_ty, el.span);
         let call = self.jsx_call(p, pc.template, "jsxTemplate", vec![strings, slots], el.span);
         self.with_lets(lets, call)
-    }
-
-    /// Temporaries that keep `tsc`'s source order for template `t` of an automatic runtime.
-    /// `jsxTemplate(strings, slots)` evaluates every string before the slots, while `tsc`'s `jsx()`
-    /// calls evaluate in source order; a slot that is not a literal then runs too late whenever a
-    /// later string is not a literal either (a call it would run after, or a read of what the slot
-    /// changes: `{b.v}<span title={set()}>`). Each such slot is bound, with the strings before it, in
-    /// source order; the strings after the last of them stay in place.
-    fn source_order(&mut self, t: &mut Template, span: Span) -> Vec<hir::Stmt> {
-        let mut lets = vec![];
-        let computed = |s: &hir::Expr| !matches!(s.kind, H::Lit(_));
-        // Slot `j` comes before string `j + 1`.
-        let Some(last) = t.strings.iter().rposition(computed) else {
-            return lets;
-        };
-        let mut bound = 0;
-        for j in 0..t.slots.len().min(last) {
-            if t.literal_slots[j] {
-                continue;
-            }
-            for i in bound..=j {
-                if computed(&t.strings[i]) {
-                    let s = std::mem::replace(&mut t.strings[i], self.str_lit("", span));
-                    t.strings[i] = self.temp("part", s, &mut lets);
-                }
-            }
-            bound = j + 1;
-            let h = std::mem::replace(&mut t.slots[j], self.str_lit("", span));
-            t.slots[j] = self.temp("slot", h, &mut lets);
-        }
-        lets
     }
 
     /// Write element `el` into `t`; false if its tag is unknown (reported).
