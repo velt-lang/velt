@@ -1,2 +1,2 @@
 jsx_written_raw_form.velt:6:13: error: the JSX provider '_jsx_written_raw_form' exports `RawChildren`, but its `jsxWriteRaw` is of another form
-it is `jsxWriteRaw(out: Out, tag: string, open: string, fixed: boolean, child: …): void`, with the type of what a child may be (docs/internals/contracts/jsx.md "Children that are no markup")
+it is `jsxWriteRaw(out: Out, tag: string, open: string, fixed: boolean, child: …, source: boolean): void`, with the type of what a child may be; it may leave out `source` (docs/internals/contracts/jsx.md "Children that are no markup")

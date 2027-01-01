@@ -513,7 +513,7 @@ to say; the compiler knows no tag. A runtime with `jsxWriteMarkup` may export bo
 | Export | Gets |
 |---|---|
 | `type RawChildren = "script" \| "style"` | nothing: a text literal type, or a union of them, with the names of the tags |
-| `jsxWriteRaw(out, tag: string, open: string, fixed: boolean, child: Raw): void` | each child of a written element with such a tag |
+| `jsxWriteRaw(out, tag: string, open: string, fixed: boolean, child: Raw, source: boolean): void` | each child of a written element with such a tag |
 
 - `child` is one value, checked against the type the runtime gives that parameter (any name; a
   text, a number, whatever it can write there). A condition is not made an `if` and a list no
@@ -523,6 +523,12 @@ to say; the compiler knows no tag. A runtime with `jsxWriteMarkup` may export bo
   `<script type="module">`: the tag and the attributes that are folded into markup, in their order,
   as `jsxWriteMarkup` gets them. `fixed` is `false` where that is not all of it: an attribute with a
   value of the program, or one with a `'`, went to `jsxWriteAttr` and is missing in `open`.
+- `source` is `true` where the child is text of the source itself: text between the tags, or a text
+  literal in braces, in quotes or as a template without values (`{"go()"}`). It is `false` for all else,
+  whatever it holds: a module's constant that is a literal, a name from another module, `"a" + b`, a
+  condition of two texts. So a runtime may trust `true`: who wrote the page wrote this text, and
+  nothing a user or a file gave is in it. (A name that package.velt's `define` gives a text is that text
+  in the source.) A `jsxWriteRaw` may leave this parameter out.
 - Text of the source between such tags is a child like every other: `jsxWriteRaw` gets the text it
   stands for in JSX, its entities read and nothing escaped. `<script>a &lt; b</script>` and
   `<script>{"a < b"}</script>` give it the same `a < b`. It is never folded into markup, where it

@@ -1,8 +1,8 @@
 //! Tags whose children are no markup (docs/internals/contracts/jsx.md "Children that are no
 //! markup"): a runtime that writes markup may export a type [`TAGS`], a union of tag names, and a
 //! function [`WRITE`]. In a written element with such a tag, every child, text of the source too, goes
-//! to `jsxWriteRaw(out, tag, open, fixed, child)` as a value, in place of `jsxWriteMarkup`,
-//! `jsxWriteText` and `jsxWriteChild`. Which tags these are, and what is done with a child, is the
+//! to `jsxWriteRaw(out, tag, open, fixed, child, source)` as a value, in place of `jsxWriteMarkup`,
+//! `jsxWriteText` and `jsxWriteChild`; `source` where it is text of the source ([`of_source`]). Which tags these are, and what is done with a child, is the
 //! runtime's to say: the compiler knows no tag.
 
 use velt_common::{Diagnostic, Span};
@@ -27,10 +27,12 @@ pub(crate) const WRITE: &str = "jsxWriteRaw";
 pub(crate) struct RawChildren {
     /// The type that names the tags ([`tag_names`]).
     tags: TyId,
-    /// `jsxWriteRaw(out, tag, open, fixed, child)`.
+    /// `jsxWriteRaw(out, tag, open, fixed, child, source)`.
     write: DefId,
     /// The type of its `child`.
     child: TyId,
+    /// It takes `source`, which it may leave out.
+    source: bool,
 }
 
 impl RawChildren {
@@ -75,7 +77,7 @@ pub(super) fn raw_children(
         );
     }
     let form = format!(
-        "it is `{WRITE}(out: Out, tag: string, open: string, fixed: boolean, child: …): void`, with the type of what a child may be"
+        "it is `{WRITE}(out: Out, tag: string, open: string, fixed: boolean, child: …, source: boolean): void`, with the type of what a child may be; it may leave out `source`"
     );
     let Some(write) = function(cx, t, WRITE) else {
         return refuse(cx, format!("but no function `{WRITE}`"), &form);
@@ -87,8 +89,14 @@ pub(super) fn raw_children(
     let (str_, bool_, unit) = (cx.ty.str_, cx.ty.bool_, cx.ty.unit);
     let out = writer.map(|w| w.out);
     let fits = match params[..] {
-        [o, tag, open, fixed, _] => {
-            Some(o) == out && tag == str_ && open == str_ && fixed == bool_ && ret == unit
+        [o, tag, open, fixed, _, ref source @ ..] => {
+            Some(o) == out
+                && tag == str_
+                && open == str_
+                && fixed == bool_
+                && matches!(source, [] | [_])
+                && source.iter().all(|s| *s == bool_)
+                && ret == unit
         }
         _ => false,
     };
@@ -99,7 +107,25 @@ pub(super) fn raw_children(
         tags,
         write,
         child: params[4],
+        source: params.len() == 6,
     }))
+}
+
+/// Is child `c` text of the source: text between tags, or a text literal in braces, in quotes or as a
+/// template without values? Not what a name stands for, were it a constant.
+fn of_source(c: &ast::JsxChild) -> bool {
+    let ast::JsxChild::Expr { expr: Some(e), .. } = c else {
+        return matches!(c, ast::JsxChild::Text { .. });
+    };
+    let mut e = e;
+    while let ast::ExprKind::Paren(x) = &e.kind {
+        e = x;
+    }
+    match &e.kind {
+        ast::ExprKind::Lit(ast::Lit::Str(_)) => true,
+        ast::ExprKind::Template { exprs, .. } => exprs.is_empty(),
+        _ => false,
+    }
 }
 
 /// The names in `ty`, a text literal or a union of them; `None` for any other type, and for none.
@@ -133,7 +159,7 @@ impl FnCx<'_, '_> {
             }
             let mut h = self.child_value(t.p, c, raw.child);
             h.span = child_span(c);
-            self.write_raw(t, raw, (tag, open, fixed), h);
+            self.write_raw(t, raw, (tag, open, fixed), h, of_source(c));
         }
     }
 
@@ -153,23 +179,30 @@ impl FnCx<'_, '_> {
         );
     }
 
-    /// `jsxWriteRaw(out, tag, open, fixed, child)`.
+    /// `jsxWriteRaw(out, tag, open, fixed, child, source)`.
     fn write_raw(
         &mut self,
         t: &mut Writing<'_>,
         raw: &RawChildren,
         (tag, open, fixed): (&str, &str, bool),
         child: crate::hir::Expr,
+        source: bool,
     ) {
         let span = child.span;
-        let fixed = synthetic(ast::ExprKind::Lit(ast::Lit::Bool(fixed)), span);
-        let fixed = self.expr(&fixed, Some(self.cx.ty.bool_), Want::Move);
-        let args = vec![
+        let bool_lit = |s: &mut Self, is: bool| {
+            let is = synthetic(ast::ExprKind::Lit(ast::Lit::Bool(is)), span);
+            s.expr(&is, Some(s.cx.ty.bool_), Want::Move)
+        };
+        let fixed = bool_lit(self, fixed);
+        let mut args = vec![
             self.str_lit(tag, span),
             self.str_lit(open, span),
             fixed,
             child,
         ];
+        if raw.source {
+            args.push(bool_lit(self, source));
+        }
         self.write_call(t, raw.write, WRITE, args, span);
     }
 }

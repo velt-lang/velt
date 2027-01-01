@@ -56,6 +56,14 @@ function safe(tag: string, text: string): string {
   return inside.endsWith("<") ? inside.slice(0, -1) + lt : inside;
 }
 
-export function jsxWriteRaw(out: Out, tag: string, open: string, fixed: boolean, child: Raw): void {
-  out.add(`r ${tag} [${open}] ${fixed ? "fixed" : "open"} ${safe(tag, `${child}`)}`);
+export function jsxWriteRaw(
+  out: Out,
+  tag: string,
+  open: string,
+  fixed: boolean,
+  child: Raw,
+  source: boolean,
+): void {
+  const from = source ? " source" : "";
+  out.add(`r ${tag} [${open}] ${fixed ? "fixed" : "open"}${from} ${safe(tag, `${child}`)}`);
 }

@@ -1,0 +1,6 @@
+m <script type="module">
+script <script type="module"> true text 
+script <script type="module"> true quoted
+script <script type="module"> true  
+script <script type="module"> true a < b
+m </script>

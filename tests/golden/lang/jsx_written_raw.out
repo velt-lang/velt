@@ -19,45 +19,45 @@ beside another tag:
   m </p>
 text of the source:
   m <style>
-  r style [<style>] fixed p < b & c 
+  r style [<style>] fixed source p < b & c 
   r style [<style>] fixed a > b
-  r style [<style>] fixed  it's 
+  r style [<style>] fixed source  it's 
   r style [<style>] fixed a > b
   m </style>
 text of the source is never escaped:
   m <script>
-  r script [<script>] fixed var s = "x"; go(s);
+  r script [<script>] fixed source var s = "x"; go(s);
   m </script><script>
-  r script [<script>] fixed var s = 'x'; go(s);
+  r script [<script>] fixed source var s = 'x'; go(s);
   m </script><script>
-  r script [<script>] fixed a && b
+  r script [<script>] fixed source a && b
   m </script><script>
-  r script [<script>] fixed a && b || 'c'
+  r script [<script>] fixed source a && b || 'c'
   m </script><script>
-  r script [<script>] fixed a && b || 'c'
+  r script [<script>] fixed source a && b || 'c'
   m </script><pre>a &amp;&amp; &quot;b&quot;</pre>
 pieces that join to the end of the tag:
   m <script>
-  r script [<script>] fixed \u003c/scr
-  r script [<script>] fixed ipt><script>alert(1)
+  r script [<script>] fixed source \u003c/scr
+  r script [<script>] fixed source ipt><script>alert(1)
   m </script><script>
-  r script [<script>] fixed \u003c
-  r script [<script>] fixed /script>
+  r script [<script>] fixed source \u003c
+  r script [<script>] fixed source /script>
   m </script><script>
-  r script [<script>] fixed \u003c/script>
+  r script [<script>] fixed source \u003c/script>
   m </script><script>
-  r script [<script>] fixed \u003c
-  r script [<script>] fixed !--
-  r script [<script>] fixed <script>
+  r script [<script>] fixed source \u003c
+  r script [<script>] fixed source !--
+  r script [<script>] fixed source <script>
   m </script><style>
-  r style [<style>] fixed a \3c 
-  r style [<style>] fixed /style>
+  r style [<style>] fixed source a \3c 
+  r style [<style>] fixed source /style>
   m </style><script title="&lt;/script&gt;">
-  r script [<script title="&lt;/script&gt;">] fixed \u003c/script>
+  r script [<script title="&lt;/script&gt;">] fixed source \u003c/script>
   m </script><script
   a title </script>
   m >
-  r script [<script>] open \u003c/script>
+  r script [<script>] open source \u003c/script>
   m </script>
 the opening tag:
   m <script type="module" on id="a &amp; b">
@@ -79,7 +79,22 @@ the opening tag:
   m </script>
 no children:
   m <script type="module"></script><style></style><script>
-  r script [<script>] fixed only text
+  r script [<script>] fixed source only text
+  m </script>
+what is text of the source:
+  m <script>
+  r script [<script>] fixed source between tags 
+  r script [<script>] fixed source in quotes
+  r script [<script>] fixed source  
+  r script [<script>] fixed source in parentheses
+  r script [<script>] fixed source a template
+        of two lines
+  r script [<script>] fixed if (a < b && c) { go('\u003c/script>') }
+  r script [<script>] fixed a > b
+  r script [<script>] fixed a > b
+  r script [<script>] fixed ab
+  r script [<script>] fixed one
+  r script [<script>] fixed 3
   m </script>
 a tag that is never closed:
   m <p><link id="l"></p>
