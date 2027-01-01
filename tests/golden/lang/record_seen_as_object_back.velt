@@ -1,0 +1,19 @@
+// A record seen as an object type through any, and as a record again, is one object (#5360).
+type O = { a: number; b?: string };
+const literal: Record<string, any> = { a: 1, b: "x", c: true };
+const typed = literal as any as O;
+typed.a = 7;
+console.log(literal.a, typed.a);
+const again = typed as any as Record<string, any>;
+console.log(again === literal, Object.keys(again).join());
+again["b"] = "changed";
+console.log(literal.b, typed.b, again.b);
+literal.c = false; literal.d = 5;
+console.log(again.c, (typed as any).d, Object.keys(typed).join());
+const nums: Record<string, number> = { a: 1, z: 2 };
+const n2 = nums as any as { a: number };
+n2.a = 9; nums.z = 3;
+console.log(nums.a, (n2 as any).z, (n2 as any) === nums);
+function through(o: { a: number }): any { o.a += 1; return o; }
+const back: any = through(nums as any);
+console.log(nums.a, back === nums, back.z);
