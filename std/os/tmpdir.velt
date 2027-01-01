@@ -2,7 +2,7 @@
 // `os.tmpdir()` reads it (JavaScript in Node, not an OS call): the POSIX and the Windows rule,
 // which `#os-sys`' variants pick from.
 
-import { TMP_DEFAULT } from "#tmp-default";
+import { TMP_DEFAULT } from "#os-platform";
 import { processEnv } from "velt/lang/hooks/process";
 
 /** The first of `names` set to a non-empty value, or "". */

@@ -19,7 +19,7 @@ use super::{check_library, decl_of, zig_target, LibraryHeaders};
 /// (std/os/machine_win32.velt: `<windows.h>`, and `<winternl.h>` for `NtQuerySystemInformation`);
 /// `<unwind.h>` has the Itanium unwinder's
 /// `_Unwind_RaiseException` (std/lang/hooks/unwind_itanium.velt); the socket headers
-/// (`<sys/socket.h>`, `<netdb.h>`, `<arpa/inet.h>`, and `<strings.h>` for `bcopy`) have velt/net's
+/// (`<sys/socket.h>`, `<netdb.h>`, `<arpa/inet.h>`) have velt/net's
 /// calls (std/net/calls_posix.velt); `<dirent.h>` has velt/fs's directories (std/fs/fd/dirs.velt),
 /// and `<stdio.h>` its `rename` (std/fs/paths/posix.velt).
 /// On Windows `<winternl.h>` has ntdll's `NtCreateFile` and `RtlNtStatusToDosError`
@@ -131,7 +131,6 @@ const CHECKED: &[&str] = &[
     "fs/mapped_part.velt",
     "fs/mapped_posix.velt",
     "fs/mapped_win32.velt",
-    "fs/paths/copy_range_linux.velt",
     "fs/paths/darwin.velt",
     "fs/paths/linux.velt",
     "fs/paths/posix.velt",

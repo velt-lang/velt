@@ -5,7 +5,7 @@
 // kernel, one it doesn't support), posix.velt's read and write loop, as libuv's `sendfile`
 // emulation does.
 
-import { copyRange } from "#copy-range";
+import { copyRange } from "#c-library";
 import { Done } from "velt/fs/whole/done";
 import {
   CLONED,
@@ -130,7 +130,7 @@ function copyData(src: i32, dst: i32, size: i64): i32 {
     const want: usize = left < (CHUNK as i64) ? left as usize : CHUNK;
     // SAFETY: `src` and `dst` are open descriptors `copyWith` holds; with no offsets C moves
     // the files' own positions, and it keeps no pointer.
-    const n = unsafe { copyRange(src, dst, want) };
+    const n = copyRange(src, dst, want);
     if (n > 0) {
       left -= n as i64;
       continue;

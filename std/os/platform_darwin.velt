@@ -2,3 +2,6 @@
 
 /** Node's `process.platform` name of macOS. */
 export const PLATFORM: string = "darwin";
+
+/** `os.tmpdir()` with no variable set (std/os/tmpdir.velt's POSIX one). */
+export const TMP_DEFAULT: string = "/tmp";

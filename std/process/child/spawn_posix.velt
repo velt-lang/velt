@@ -8,7 +8,7 @@
 // and environment as C arrays, its working directory, its standard streams (inherited, piped, or
 // the null device) and SIGPIPE back at its default (the runtime ignores it, as Rust programs do).
 // On Linux a file the OS can't execute (`ENOEXEC`: no `#!` line) runs through `/bin/sh`, as Node
-// runs it there (`throughShell`, `#script-shell`); on macOS it fails with ENOEXEC, as in Node.
+// runs it there (`throughShell`, `#spawn-open`); on macOS it fails with ENOEXEC, as in Node.
 //
 // Pipes are close-on-exec from the start where the OS can (`pipe2` on Linux); on macOS, which
 // can't, every child is spawned with `POSIX_SPAWN_CLOEXEC_DEFAULT` and keeps only the descriptors
@@ -25,8 +25,7 @@ import { Ptr } from "velt/ffi/ptr";
 import { strBytesOf } from "velt/ffi/str_bytes";
 import { addressStore, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 import * as r from "#spawn-open";
-import { addChdir, addOpen, goesOn, nameError } from "#spawn-open";
-import { ENOEXEC, SCRIPT_SHELL, SHELL } from "#script-shell";
+import { addChdir, addOpen, ENOEXEC, goesOn, nameError, SCRIPT_SHELL, SHELL } from "#spawn-open";
 import * as m from "velt/lang/hooks/mem_raw";
 import { CommandSpec } from "velt/process/child/spec";
 import { absent, candidates, environment, pathOf } from "velt/process/child/spawn_lookup";

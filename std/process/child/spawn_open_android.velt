@@ -8,8 +8,10 @@ import * as m from "velt/lang/hooks/mem_raw";
 export {
   EAGAIN,
   EINTR,
+  ENOEXEC,
   LONG_ENTRY_TRIES_CWD,
   PATH_MAX,
+  SCRIPT_SHELL,
   SPAWN_FLAGS,
   addOpen,
   dupAboveStdio,
@@ -38,7 +40,7 @@ export function exists(path: usize): i32 {
   return unsafe { faccessat$android(AT_FDCWD, m.ptr(path), 0, 0) };
 }
 
-type AddChdir = (fa: Ptr<void>, path: Ptr<u8>) => i32;
+type AddChdir = (fa: Ptr<void> | null, path: Ptr<u8> | null) => i32;
 
 declare c("c") function dlsym$chdir(
   library: Ptr<void> | null,
@@ -102,5 +104,8 @@ export function addChdir(fa: usize, cwd: usize): i32 {
     return ENOSYS;
   }
   // SAFETY: the caller's initialized file-actions object, which copies the path.
-  return unsafe { add(Ptr.at<void>(fa), Ptr.at<u8>(cwd)) };
+  return unsafe { add(Ptr.orNull<void>(fa), Ptr.orNull<u8>(cwd)) };
 }
+
+/** The shell that runs an executable without a `#!` line: bionic's `_PATH_BSHELL`. */
+export const SHELL = "/system/bin/sh";

@@ -2,3 +2,9 @@
 
 /** Node's `process.platform` name of Android. */
 export const PLATFORM: string = "android";
+
+/**
+ * `os.tmpdir()` with no variable set: libuv's (`uv_os_tmpdir`), and so Node's, as there is no `/tmp`. An
+ * app has a directory of its own, which only its Java side knows: it sets `TMPDIR`.
+ */
+export const TMP_DEFAULT: string = "/data/local/tmp";

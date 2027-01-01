@@ -30,8 +30,7 @@ const F_DUPFD_CLOEXEC: i32 = 1030;
 
 /** The calling thread's `errno`. */
 export function errno(): i32 {
-  // SAFETY: the thread's errno slot.
-  return m.ld32(Ptr.addressOf(unsafe { errnoAddress() })) as i32;
+  return m.ld32(Ptr.addressOf(errnoAddress())) as i32;
 }
 
 /**
@@ -170,3 +169,14 @@ export function addChdir(fa: usize, cwd: usize): i32 {
     m.ptr(cwd),
   ) };
 }
+
+/**
+ * Does a program that fails to start with ENOEXEC (an executable without a `#!` line) run again as
+ * `SHELL <file> <args…>`? Yes, as in Node (libuv through glibc's
+ * `execvp`; musl's doesn't, and Velt has no musl condition).
+ */
+export const SCRIPT_SHELL: bool = true;
+/** `ENOEXEC`: a file the OS can't execute. */
+export const ENOEXEC: i32 = 8;
+/** The shell that runs an executable without a `#!` line. */
+export const SHELL = "/bin/sh";

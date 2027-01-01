@@ -104,8 +104,7 @@ declare c("c") function accept4(
 
 /** The calling thread's `errno`. */
 export function errno(): i32 {
-  // SAFETY: the thread's errno slot.
-  return m.ld32(Ptr.addressOf(unsafe { errnoAddress() })) as i32;
+  return m.ld32(Ptr.addressOf(errnoAddress())) as i32;
 }
 
 /** A new reactor: its block, or 0 when the OS refused an epoll or eventfd. */

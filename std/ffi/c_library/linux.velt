@@ -8,9 +8,9 @@ import { inline } from "velt/lang/intrinsics/decorators";
 // symbol has one signature in a program.
 declare c("c") function __errno_location(): Ptr<i32>;
 
-/** Where the calling thread's `errno` is. Unsafe: as any C function, by its declaration. */
+/** Where the calling thread's `errno` is. */
 @inline("always")
-export unsafe function errnoAddress(): Ptr<i32> {
+export function errnoAddress(): Ptr<i32> {
   // SAFETY: it takes nothing and returns the address of this thread's `errno`.
   return unsafe { __errno_location() };
 }
@@ -25,4 +25,22 @@ export const SC_NPROCESSORS_ONLN: i32 = 84;
 @inline("always")
 export function mayOpenPidfd(): bool {
   return true;
+}
+
+declare c("c", { errno: true }) function copy_file_range(
+  fdIn: i32,
+  offIn: Ptr<i64> | null,
+  fdOut: i32,
+  offOut: Ptr<i64> | null,
+  len: usize,
+  flags: u32,
+): isize;
+
+/**
+ * Copies up to `n` bytes from `src` to `dst`, two open descriptors, from both files' positions, which
+ * it moves: how many, or -1 with the errno for `lastOsError`.
+ */
+export function copyRange(src: i32, dst: i32, n: usize): isize {
+  // SAFETY: with no offsets C moves the files' own positions and keeps no pointer.
+  return unsafe { copy_file_range(src, null, dst, null, n, 0) };
 }

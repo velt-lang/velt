@@ -1,5 +1,0 @@
-// velt/os (internal): `os.tmpdir()` with no variable set, on Android (`#tmp-default`): there is no
-// `/tmp`. An app has a directory of its own, which only its Java side knows: it sets `TMPDIR`.
-
-/** libuv's (`uv_os_tmpdir`), and so Node's. */
-export const TMP_DEFAULT = "/data/local/tmp";
