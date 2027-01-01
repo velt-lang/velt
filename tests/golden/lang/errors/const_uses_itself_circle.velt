@@ -1,0 +1,21 @@
+// A constant whose type is that of what its own closure gives, through an object's method or a class made in
+// the initializer, has none of its own: it is asked for.
+function keep<T>(v: T): T {
+  return v;
+}
+
+const self = keep({
+  get() {
+    return self;
+  },
+});
+
+class Uses {
+  back() {
+    return again;
+  }
+}
+
+const again = keep([() => new Uses().back()]);
+
+console.log(again.length);
