@@ -1,0 +1,62 @@
+// Two types that wait for type parameters are one only when they are the same with the parameters put in.
+function put<A extends object, B extends keyof A>(s: A, k: B, v: A[B]): void {
+  s[k] = v;
+}
+
+function other<T extends object, K extends keyof T, J extends keyof T>(s: T, k: K, v: T[J]): void {
+  put(s, k, v);
+}
+
+function two<T extends object, U extends object, K extends keyof T, J extends keyof U>(
+  s: T,
+  k: K,
+  v: U[J],
+): void {
+  put<T, K>(s, k, v);
+}
+
+function show<A>(o: { [P in keyof A]: A[P] }): void {}
+
+function optional<T>(o: { [K in keyof T]?: T[K] }): void {
+  show<T>(o);
+}
+
+function whole<T>(o: { [K in keyof T]: T }): void {
+  show<T>(o);
+}
+
+function pick<A>(v: A extends (infer E)[] ? E : A): void {}
+
+function array<T>(v: T extends (infer U)[] ? T : U2): void {
+  pick<T>(v);
+}
+
+type U2 = string;
+type On<A extends string> = `on${A}`;
+type Off<T extends string> = `off${T}`;
+
+function on<A extends string>(name: On<A>): void {}
+
+function off<T extends string>(name: Off<T>): void {
+  on<T>(name);
+}
+
+// One parameter twice beside two; and the key a type names, of the inner type or of the one around it.
+function same<A, B>(o: { [P in keyof A]: A }, b: B): void {}
+
+function apart<T, U>(o: { [K in keyof T]: U }, b: U): void {
+  same<T, U>(o, b);
+}
+
+function outer<A, B>(o: { [P in keyof A]: { [Q in keyof B]: A[P] } }): void {}
+
+function inner<T, U>(o: { [K in keyof T]: { [K in keyof U]: U[K] } }): void {
+  outer<T, U>(o);
+}
+
+// The caller's parameter has the letter the type binds itself.
+function each<K extends object>(o: { [P in keyof K]: K[P] }): void {}
+
+function clash<P extends object>(q: string): void {
+  each<P>(q);
+}

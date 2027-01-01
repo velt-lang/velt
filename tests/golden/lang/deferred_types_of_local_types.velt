@@ -1,0 +1,98 @@
+// Two functions may each declare a type of one name: a type that waits for its type parameters and names it
+// is another type in each, whatever the letters.
+function a<T>(v: T, s: unknown): string {
+  interface Row {
+    n: number;
+  }
+  const f = (y: T extends Row ? string : number): string => "a " + typeof y + " " + y;
+  return f(s as (T extends Row ? string : number));
+}
+
+function b<U>(v: U, s: unknown): string {
+  interface Row {
+    s: string;
+  }
+  const f = (y: U extends Row ? string : number): string => "b " + typeof y + " " + y;
+  return f(s as (U extends Row ? string : number));
+}
+
+console.log(a({ n: 1 }, "x"), a({ s: "" }, 2), b({ n: 1 }, 3), b({ s: "" }, "y"));
+
+// With one letter in both.
+function c<T>(v: T, s: unknown): string {
+  interface Row {
+    n: number;
+  }
+  const f = (y: T extends Row ? string : number): string => "c " + typeof y + " " + y;
+  return f(s as (T extends Row ? string : number));
+}
+
+function d<T>(v: T, s: unknown): string {
+  interface Row {
+    s: string;
+  }
+  const f = (y: T extends Row ? string : number): string => "d " + typeof y + " " + y;
+  return f(s as (T extends Row ? string : number));
+}
+
+console.log(c({ n: 1 }, "x"), c({ s: "" }, 2), d({ n: 1 }, 3), d({ s: "" }, "y"));
+
+// In functions without type parameters, for the generic ones in them.
+function e(): string {
+  type Row = { n: number };
+  const f = <T>(v: T, s: unknown): string => {
+    const y = s as (T extends Row ? string : number);
+    return "e " + typeof y + " " + y;
+  };
+  return f({ n: 1 }, "x") + " " + f({ s: "" }, 2);
+}
+
+function g(): string {
+  type Row = { s: string };
+  const f = <U>(v: U, s: unknown): string => {
+    const y = s as (U extends Row ? string : number);
+    return "g " + typeof y + " " + y;
+  };
+  return f({ n: 1 }, 3) + " " + f({ s: "" }, "y");
+}
+
+console.log(e(), g());
+
+// An alias of its own in each, and a class.
+function h(): string {
+  type Row = { n: number };
+  type Pick<T> = T extends Row ? string : number;
+  function f<T>(v: T, y: Pick<T>): string {
+    return "h " + typeof y;
+  }
+  return f({ n: 1 }, "x") + " " + f({ s: "" }, 2);
+}
+
+function i(): string {
+  type Row = { s: string };
+  type Pick<T> = T extends Row ? string : number;
+  function f<T>(v: T, y: Pick<T>): string {
+    return "i " + typeof y;
+  }
+  return f({ n: 1 }, 3) + " " + f({ s: "" }, "y");
+}
+
+console.log(h(), i());
+
+function j(): string {
+  class Row {
+    n = 1;
+  }
+  const f = <T>(v: T, y: T extends Row ? string : number): string => "j " + typeof y;
+  return f(new Row(), "x") + " " + f({ s: "" }, 2);
+}
+
+function k(): string {
+  class Row {
+    s = "";
+  }
+  const f = <U>(v: U, y: U extends Row ? string : number): string => "k " + typeof y;
+  return f(new Row(), "x") + " " + f({ n: 1 }, 2);
+}
+
+console.log(j(), k());

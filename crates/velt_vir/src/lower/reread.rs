@@ -14,6 +14,7 @@ use super::super::module_state::Reassigned;
 use super::super::record::between;
 use super::super::whole::Whole;
 use super::super::Cx;
+use super::About;
 
 /// The definitions of `new` whose code may be another than in `old`, the program before, when the
 /// edits are in `files`: those in these files, new ones, and std functions checked only now. A
@@ -115,11 +116,16 @@ impl Cx<'_> {
             self.field_writes = Some(was);
         }
         if let Some(mut was) = self.value_params.take() {
-            let same = Rc::get_mut(&mut was)
-                .is_some_and(|w| w.read_again(hir.program(between()), again, moved));
-            if !same {
+            // Who asked is built again ([`About::Reaches`]).
+            let asked = self.readers.keys().filter_map(|about| match about {
+                About::Reaches(d, args) => Some((*about, was.of_args(*d, *args as usize))),
+                _ => None,
+            });
+            self.reached_were = asked.collect();
+            let Some(params) = Rc::get_mut(&mut was) else {
                 return differs("which params may reach a function value");
-            }
+            };
+            params.read_again(hir.program(between()), again, moved);
             self.value_params = Some(was);
         }
         let same_callees = self.scan_callees_again(again);

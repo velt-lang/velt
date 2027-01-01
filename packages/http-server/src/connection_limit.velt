@@ -199,21 +199,3 @@ export function admitted(conn: TcpStream, limit: shared<Mutex<ConnectionLimit>>)
   }
   return may;
 }
-
-/**
- * `served`, the task of `conn`, which was admitted: with its end `conn` leaves `limit`, or counts
- * there as the handler's from then on, where the handler took it over (what `served` gives).
- */
-export async function counted(
-  served: Promise<bool>,
-  conn: TcpStream,
-  limit: shared<Mutex<ConnectionLimit>>,
-): Promise<bool> {
-  let given = false;
-  try {
-    given = await served;
-  } finally {
-    tell(limit, conn, given ? TAKEN : LEAVES);
-  }
-  return given;
-}

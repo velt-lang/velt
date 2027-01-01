@@ -55,7 +55,7 @@ fn the_passes_of_a_reload_write_only_what_they_change() {
         let l = load_src(&src.replace("return n + 1", "return n - 1"));
         let names = [("main".to_string(), "edited".to_string())];
         let before = velt_sema::check_work();
-        let r = kept.reload(&l.modules, l.root, &names, CheckOptions::default());
+        let r = kept.reload(&l.modules, l.root, &names, (CheckOptions::default(), &[]));
         r.unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(kept.over_the_whole_program(), None);
         let now = velt_sema::check_work();

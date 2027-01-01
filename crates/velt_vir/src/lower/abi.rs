@@ -199,12 +199,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
     /// The function `work` asks for; an internal error of it names the function or type.
     pub(super) fn build(cx: &'c mut Cx<'h>, work: &Work) -> Function {
+        let put_away = cx.puts_away();
         let mut f = velt_common::ice::noting(
             cx,
             |cx| FnLower::build_work(cx, work),
             |cx| cx.place_of(work),
         );
-        f.trim();
+        if !put_away {
+            f.trim();
+        }
         f
     }
 

@@ -36,6 +36,7 @@ impl<'h> Cx<'h> {
             answered_shapes: Default::default(),
             name_numbers: Default::default(),
             instances_throw: FxHashMap::default(),
+            throws_left: FxHashMap::default(),
             prelude_proxy: None,
             view_fn: None,
             nothing_carrier: None,
@@ -127,6 +128,7 @@ impl<'h> Cx<'h> {
             assigned_fields: None,
             fields_named: None,
             fn_writes_were: None,
+            reached_were: vec![],
             writes_were: None,
             captured_types: None,
             key_orders: None,
@@ -252,6 +254,11 @@ impl<'h> Cx<'h> {
         self.prune_glue_slots();
         self.assert_all_built();
         self.check_forms();
+        for (id, noted) in std::mem::take(&mut self.noted) {
+            if let Some(f) = &mut self.funcs[id.0 as usize] {
+                f.note_refers(noted.refers);
+            }
+        }
         let mut funcs: Vec<Function> = self.funcs.into_iter().flatten().collect();
         super::keys::disambiguate(&mut funcs);
         super::entries::hooks_to_externs(&mut funcs, &mut self.externs, self.statics.all_mut());

@@ -10,6 +10,18 @@ use crate::kept::KeptCheck;
 use crate::std_load::StdLoads;
 use crate::SourceModule;
 
+/// The heap address and length of a module slice: what a kept check checks the driver's
+/// modules against.
+pub(crate) type Place = (usize, usize);
+
+pub(crate) fn place(modules: &[SourceModule]) -> Place {
+    match modules.len() {
+        // An empty slice's address means nothing: every empty one is the same place.
+        0 => (0, 0),
+        n => (modules.as_ptr() as usize, n),
+    }
+}
+
 /// A kept check's clone and what it borrows, dropped in that order.
 pub(crate) struct Owned {
     /// The context after its bodies were checked, before the passes that follow (`stash`), or, of a
@@ -74,6 +86,7 @@ impl Loader<'_> {
             entry_facts: None,
             known: None,
             same: None,
+            std_before: &[],
         });
     }
 }

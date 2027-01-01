@@ -5,24 +5,90 @@ use std::collections::BTreeSet;
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{Def, DefId, Program, TyId};
 
+use super::super::Cx;
 use super::{CanThrow, Made};
 
 /// What a function made a value says of the values of its type. The number is a generator
 /// function's, which is asked about its own steps too (`Cx::steps_throw`).
 type Says<'a> = (TyId, bool, &'a [TyId], Option<DefId>);
 
+/// Who may hold an answer about a function of a reload's program ([`Cx::reached`]).
+#[derive(PartialEq)]
+pub(in crate::lower) enum Reached {
+    /// Callers compiled in the version before.
+    Before,
+    /// Nobody, or code that was compiled for the answers it has again.
+    Newly,
+    /// Code of an earlier version, compiled for others.
+    Otherwise,
+}
+
+/// What is said of one function by its number, for its callers and itself.
+#[derive(PartialEq, Default)]
+pub(in crate::lower) struct OfOne {
+    throws: bool,
+    body: bool,
+    plain: bool,
+    by: Vec<TyId>,
+}
+
+impl Cx<'_> {
+    /// Who holds an answer about `d`: nobody where no live code reached it in the program before, `old`, or none
+    /// does in this one (`Program::unchecked`). What std has and a program doesn't use is there without its code,
+    /// and throws nothing: a first call of it is compiled for what it throws now. What was said of one that live
+    /// code left is noted, as what was compiled for it stays, and compared when it is reached again.
+    pub(in crate::lower) fn reached(
+        &mut self,
+        d: DefId,
+        old: &Program,
+        (before, now): (&CanThrow, &CanThrow),
+    ) -> Reached {
+        let same = match (
+            old.unchecked.contains(&d),
+            self.hir.unchecked().contains(&d),
+        ) {
+            (false, false) => return Reached::Before,
+            (true, true) => true,
+            (false, true) => {
+                self.throws_left.insert(d, before.of_one(d));
+                true
+            }
+            (true, false) => match self.throws_left.remove(&d) {
+                Some(was) => was == now.of_one(d),
+                // Without a note no answer of it may be about.
+                None => !self.instances_throw.keys().any(|(of, _)| *of == d),
+            },
+        };
+        match same {
+            true => Reached::Newly,
+            false => Reached::Otherwise,
+        }
+    }
+}
+
 impl CanThrow {
+    fn of_one(&self, d: DefId) -> OfOne {
+        OfOne {
+            throws: self.fns.get(d.0 as usize) == Some(&true),
+            body: self.bodies.contains(&d),
+            plain: self.plain.contains(&d),
+            by: self.by.get(&d).cloned().unwrap_or_default(),
+        }
+    }
+
     /// What `new` answers otherwise than this of a function this knows, by name, if anything.
     /// `p` is the program of `new`, `again` (sorted) are the definitions whose code may be another in
     /// it. A closure is known to the function that makes it alone, which is lowered again where it
     /// makes others now: the number of one says nothing, as it may be another closure's. Not of one a
-    /// module constant holds (`shared`), which functions of other files call by its name.
+    /// module constant holds (`shared`), which functions of other files call by its name. Nor is anything
+    /// asked of those `reached` (sorted, [`Reached::Newly`]).
     pub(in crate::lower) fn other_answers(
         &self,
         new: &CanThrow,
         p: &Program,
         again: &[DefId],
         shared: &FxHashSet<DefId>,
+        reached: &[DefId],
     ) -> Option<String> {
         let closure = |d: DefId| {
             let made = |f: &velt_sema::hir::FnDef| f.name.contains("::{closure#");
@@ -32,7 +98,10 @@ impl CanThrow {
                 d => matches!(d, Some(Def::Absent)),
             }
         };
-        let own = |d: DefId| again.binary_search(&d).is_ok() && closure(d) && !shared.contains(&d);
+        let own = |d: DefId| {
+            reached.binary_search(&d).is_ok()
+                || again.binary_search(&d).is_ok() && closure(d) && !shared.contains(&d)
+        };
         let same_but_own = |was: &FxHashSet<DefId>, is: &FxHashSet<DefId>| {
             was.symmetric_difference(is).all(|&d| own(d))
         };

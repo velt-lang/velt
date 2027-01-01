@@ -212,7 +212,7 @@ impl FnCx<'_, '_> {
 
     /// Does `h` convert to `t`?
     fn arm_converts(&mut self, h: &hir::Expr, t: TyId) -> bool {
-        h.ty == t || self.try_coerce(h.clone(), t).is_ok()
+        h.ty == t || self.would_convert(h.clone(), t)
     }
 
     /// A conditional with an `any` arm is an `any`, as TypeScript types it (`string | any`),

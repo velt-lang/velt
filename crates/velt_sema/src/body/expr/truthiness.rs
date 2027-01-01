@@ -19,6 +19,7 @@ use velt_syntax::ast;
 use super::and_value::{lit_truthy, renullable_object};
 use super::never_null::is_nullish;
 use crate::body::narrow::Fact;
+use crate::body::places::set_place_mode;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{
     self, BinOp, DefId, ExprKind as H, Intrinsic, LogicOp, PatKind as P, TyId, TyKind, UseMode,
@@ -96,7 +97,13 @@ impl FnCx<'_, '_> {
             }
             Test::Option(p) => self.option_truthy(h, p),
             Test::Union => self
-                .map_members(h, b, &mut |s, v| Some(s.truthy(v)))
+                .map_members(h, b, &mut |s, mut v| {
+                    // A moved-in member is owned by the binding, which the test only reads.
+                    if matches!(v.kind, H::Local(_, UseMode::Move)) {
+                        set_place_mode(&mut v, UseMode::Borrow);
+                    }
+                    Some(s.truthy(v))
+                })
                 .expect("ICE: truthiness of a union value"),
             Test::Enum(d) => self.enum_truthy(h, d),
             Test::Const(c) => self.then_const(h, c),

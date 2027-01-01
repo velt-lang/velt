@@ -35,7 +35,12 @@ impl Ahead {
             return next;
         };
         next.functions = (before.functions.zip(next.functions)).map(|(all, more)| more.and(all));
-        let Edited { functions, touched } = &mut next.edited;
+        let Edited {
+            functions,
+            touched,
+            changed_once,
+        } = &mut next.edited;
+        add(changed_once, before.edited.changed_once);
         add(functions, before.edited.functions);
         match (touched, before.edited.touched) {
             (Some(all), Some(more)) => add(all, more),
@@ -64,6 +69,7 @@ mod tests {
             edited: Edited {
                 functions: edited.iter().map(|s| s.to_string()).collect(),
                 touched: Some(edited.iter().map(|s| format!("of {s}")).collect()),
+                changed_once: vec![],
             },
         }
     }
