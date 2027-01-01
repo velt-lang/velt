@@ -3,8 +3,8 @@
 /** The platform of a WebAssembly build: "wasi". */
 export const PLATFORM: string = "wasi";
 
-/** `open`'s flag that closes the file in a child process: there is none. */
-export const O_CLOEXEC: i32 = 0;
-
 /** `os.tmpdir()` with no variable set (std/os/tmpdir.velt's POSIX one). */
 export const TMP_DEFAULT: string = "/tmp";
+
+/** `open`'s flag that closes the file in a child process: there is none. */
+export const O_CLOEXEC: i32 = 0;

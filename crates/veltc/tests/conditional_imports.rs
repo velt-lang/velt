@@ -119,8 +119,8 @@ fn a_target_it_does_not_build_for_is_refused() {
         &["check", "--target", "bogus-triple"][..],
         &["check", "--std", "--target", "riscv64gc-unknown-linux-gnu"],
         &["check", "--target", "x86_64-apple-ios"],
-        &["check", "--target", "armv7-linux-androideabi"],
         &["build", "--target", "x86_64-apple-ios"],
+        &["check", "--target", "armv7-linux-androideabi"],
         // Systems beside one it builds for.
         &["build", "--target", "aarch64-apple-tvos"],
         &["build", "--target", "aarch64-apple-ios-macabi"],
