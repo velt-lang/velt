@@ -257,7 +257,7 @@ impl Build<'_, '_> {
                         self.flow.closures.insert(*local, k);
                     }
                     if let Some(of) = place(self.cx, e).filter(|_| object(self.cx, e.ty)) {
-                        self.flow.parts.insert(*local, of);
+                        self.flow.names(*local, of, self.cur);
                     }
                 }
                 self.declare(vec![*local]);
@@ -326,7 +326,7 @@ impl Build<'_, '_> {
                         fields.push(ELEMENT.to_string());
                         self.named(v, &fields, binding, of);
                         if let PatKind::Binding(l, _) = binding.kind {
-                            self.flow.parts.insert(l, (v, fields));
+                            self.flow.names(l, (v, fields), self.cur);
                         }
                     }
                     _ => self.expr(iter),
@@ -540,11 +540,15 @@ impl Build<'_, '_> {
                     _ => None,
                 };
                 self.given_to(whole, |b| b.expr(value));
+                let all = at.as_ref().is_some_and(|(_, f)| f.is_empty());
                 if let Some((v, fields)) = at.as_ref().filter(|(_, f)| !f.is_empty()) {
                     let dest = (*v, fields.clone(), &**to);
                     self.literals.assigned(self.cx, dest, value, e.span);
                 }
                 self.assigned(at, false);
+                if let Some(l) = whole.filter(|_| all) {
+                    self.flow.renews(self.cx, l, value, self.cur);
+                }
             }
             E::CompoundAssign {
                 op,
@@ -629,7 +633,7 @@ impl Build<'_, '_> {
                             p => p,
                         };
                         if let PatKind::Binding(l, _) = name {
-                            self.flow.parts.insert(*l, (*v, fields.clone()));
+                            self.flow.names(*l, (*v, fields.clone()), self.cur);
                         }
                     }
                 } else {

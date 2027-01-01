@@ -2,7 +2,8 @@ spawn_changes_by_method.velt:41:5: error: the spawned task changes `count` of `o
 spawn_changes_by_method.velt:52:5: error: the spawned task changes `name` of `text` (through `text.…(…)`), and `text` is used after the `spawn`: the change is lost
 spawn_changes_by_method.velt:63:5: error: the spawned task changes `xs` of `list` (through `list.…(…)`), and `list` is used after the `spawn`: the change is lost
 spawn_changes_by_method.velt:74:5: error: the spawned task changes `n` of `deep` (through `deep.…(…)`), and `deep` is used after the `spawn`: the change is lost
-spawn_changes_by_method.velt:91:5: error: the spawned task changes `last` of a value reached from `sink` (through `seen.…(…)`), and `sink` is used after the `spawn`: the change is lost
-spawn_changes_by_method.velt:98:22: error: the spawned task changes `last` of a value reached from `called` (through `as.…(…)`), and `called` is used after the `spawn`: the change is lost
-spawn_changes_by_method.velt:105:14: error: the spawned task changes `last` of `handed` (through `s.…(…)`), and `handed` is used after the `spawn`: the change is lost
-spawn_changes_by_method.velt:84:13: error: the spawned task changes `count` of `typed` (through `t.…(…)`), and `typed` is used after the `spawn`: the change is lost
+spawn_changes_by_method.velt:89:5: error: the spawned task changes `xs` of `before` (through `before.…(…)`), and `before` is used after the `spawn`: the change is lost
+spawn_changes_by_method.velt:106:5: error: the spawned task changes `last` of a value reached from `sink` (through `seen.…(…)`), and `sink` is used after the `spawn`: the change is lost
+spawn_changes_by_method.velt:113:22: error: the spawned task changes `last` of a value reached from `called` (through `as.…(…)`), and `called` is used after the `spawn`: the change is lost
+spawn_changes_by_method.velt:120:14: error: the spawned task changes `last` of `handed` (through `s.…(…)`), and `handed` is used after the `spawn`: the change is lost
+spawn_changes_by_method.velt:99:13: error: the spawned task changes `count` of `typed` (through `t.…(…)`), and `typed` is used after the `spawn`: the change is lost

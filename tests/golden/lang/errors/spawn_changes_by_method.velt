@@ -75,6 +75,21 @@ async function main(): Promise<void> {
   });
   console.log(deep.part.n);
 
+  // Changed before the name gets a new value.
+  const before = {
+    xs: [1],
+    add(): number {
+      let xs = this.xs;
+      xs.push(2);
+      xs = xs.slice();
+      return xs.length;
+    },
+  };
+  await spawn(async () => {
+    before.add();
+  });
+  console.log(before.xs.length);
+
   const typed: Tally = {
     count: 0,
     bump() {
