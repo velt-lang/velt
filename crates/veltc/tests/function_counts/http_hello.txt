@@ -1,4 +1,4 @@
-4663 functions, 160065 statements
+4669 functions, 160150 statements
 1 70 <generated>/std/encoding/json/generated
 2 15 adopt glue
 2 3 anyhash glue
@@ -6,10 +6,10 @@
 2 33 anytruthy glue
 2 18 array glue
 3 53 cellrelease glue
-76 833 clone glue
+77 842 clone glue
 1 10 cycledispose glue
 3 131 cyclefields glue
-265 2999 drop glue
+267 3017 drop glue
 6 35 dynclone glue
 8 54 dyndrop glue
 1 2 dynformat glue
@@ -25,8 +25,8 @@
 24 160 manycheck glue
 24 268 manycheckscoped glue
 4 27 module glue
-36 1348 objclone glue
-84 2987 objdrop glue
+36 1351 objclone glue
+85 3004 objdrop glue
 1 10 objdropdisposed glue
 11 439 objformat glue
 14 208 objtrace glue
@@ -68,7 +68,7 @@
 10 431 std/process
 2 38 std/simd
 65 1768 std/sync
-92 4080 std/task
+94 4103 std/task
 1 12 std/text
 45 2931 std/time
 1 263 the program
@@ -80,7 +80,7 @@
 25 104 transferroot glue
 1 33 uncaught glue
 3 189 unclaimed glue
-158 11860 velt/net/http/server
+158 11869 velt/net/http/server
 4 91 velt/net/http/server/h2
-242 17094 velt/net/http/server/http1
+242 17100 velt/net/http/server/http1
 6 267 velt/net/http/server/websocket

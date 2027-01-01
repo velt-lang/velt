@@ -26,13 +26,7 @@ import { RequestSource } from "velt/net/http/fetch/source";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
 import { inline } from "velt/lang/intrinsics/decorators";
 import { INSPECT, RECORD_PUT } from "velt/lang/hooks/keys";
-import {
-  isContentType,
-  joinedValues,
-  sameName,
-  sortedHeaders,
-  trimHttp,
-} from "velt/net/http/fetch/header_text";
+import { isContentType, sameName, sortedHeaders, trimHttp } from "velt/net/http/fetch/header_text";
 
 /**
  * `Headers`, an object literal (`{ "content-type": "text/plain" }`), or name-value pairs
@@ -371,9 +365,9 @@ export class Headers {
     const out: Record<string, string> = {};
     for (let i: usize = implied ? 2 : 0; i < list.length; i += 2) {
       const n = list[i];
-      if (out[n] == null) {
-        out[RECORD_PUT](n.clone(), joinedValues(list, n));
-      }
+      const before = out[n];
+      const value = before == null ? list[i + 1].clone() : `${before}, ${list[i + 1]}`;
+      out[RECORD_PUT](n.clone(), value);
     }
     if (implied && list.length >= 2) {
       out["content-type"] = list[1].clone();
