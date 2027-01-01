@@ -1,0 +1,5 @@
+jsx_component_second.velt:18:14: error: 'ForOther' cannot be used as a JSX component.
+its second parameter is `Other`, and the JSX provider gives it `Tree`
+jsx_component_second.velt:19:14: error: 'Value' cannot be used as a JSX component.
+jsx_component_second.velt:20:14: error: 'Three' cannot be used as a JSX component.
+a component takes one parameter, its props
