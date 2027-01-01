@@ -140,3 +140,17 @@ function main() {{ const p = new P(); const q = new Q(); far(p, new Box(), q); s
         &[("n += q.y;", None), ("n += p.x;", None)],
     );
 }
+
+/// A `yield*` more or less is noted in a table that the modes don't read: a compiler that compares goes on.
+#[test]
+fn another_yield_of_a_generator_s_values_is_checked_from_the_kept_check() {
+    each(
+        &format!(
+            "function* part(n: number): Generator<number> {{ yield n; }}
+function* far(): Generator<number> {{ let n = 0; HERE; yield n; }}
+function* seen(): Generator<number> {{ yield* part(2); }}
+function main() {{ for (const n of far()) console.log(n); for (const n of seen()) console.log(n); {SHARED} }}"
+        ),
+        &[("yield* part(1);", LOCKS)],
+    );
+}

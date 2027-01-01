@@ -429,9 +429,9 @@ pub(crate) fn checks() -> bool {
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
 /// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`), or by lowering
-/// (`super_calls`). Of `scopes`, which an import's names change (`crate::kept_imports`), it asks whether a module
-/// is std's.
-const UNREAD: [&str; 34] = [
+/// (`super_calls`), or as the program is given out (`delegate_closes`). Of `scopes`, which an import's names
+/// change (`crate::kept_imports`), it asks whether a module is std's.
+const UNREAD: [&str; 35] = [
     "adapter_uses",
     "any",
     "any_thread_callbacks",
@@ -439,6 +439,7 @@ const UNREAD: [&str; 34] = [
     "closure_changes",
     "closure_counts",
     "def_spans",
+    "delegate_closes",
     "diags",
     "fn_defs",
     "fn_shapes",
