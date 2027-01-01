@@ -1,0 +1,78 @@
+// `Number(x)` of a union of primitives, or of a value that may be missing, by the member it holds:
+// the numbers Node gives, each argument evaluated once.
+
+type Num = i64 | f64;
+
+let calls = 0;
+
+function next<T>(x: T): T {
+  calls++;
+  return x;
+}
+
+function both(x: Num): number {
+  return Number(x);
+}
+
+function text(x: string | number): number {
+  return Number(x);
+}
+
+function all(x: string | number | boolean | null | undefined): number {
+  return Number(x);
+}
+
+function maybe(x: number | undefined): number {
+  return Number(x);
+}
+
+function none(x: number | null): number {
+  return Number(x) + 1;
+}
+
+function key(x: "7" | 8 | true): number {
+  return Number(x);
+}
+
+const held: { v: string | number; w?: number } = { v: "12" };
+console.log(both(3), both(2.5), both(-0.0), both(9007199254740993));
+console.log(text("7"), text(" 0x10 "), text(""), text("seven"), text(8.5), text(NaN));
+console.log(all("1e3"), all(4), all(true), all(false), all(null), all(undefined));
+console.log(maybe(5), maybe(undefined), none(null), none(1), key("7"), key(8), key(true));
+console.log(Number(held.v), Number(held.w), held.v, Number(next<string | number>("5")), calls);
+held.v = 13;
+held.w = 1;
+console.log(Number(held.v) + Number(held.w), Object.is(both(-0.0), -0));
+
+const list: (string | number)[] = ["1", 2, "x"];
+console.log(list.map((x) => Number(x)), list.map(Number), list);
+let sum = 0;
+for (const x of list.slice(0, 2)) {
+  sum += Number(x);
+}
+console.log(sum);
+
+// Beside objects: a number in one is still no object, and an object is converted as JavaScript does.
+class Box {
+  constructor(readonly n: number) {}
+  valueOf(): number {
+    return this.n * 10;
+  }
+}
+
+type Child = Box | string | i64 | f64 | boolean | null | undefined | Child[];
+
+function shown(c: Child): string {
+  if (typeof c === "number") {
+    const n = Number(c);
+    return Number.isInteger(n) ? `int ${n}` : `part ${n}`;
+  }
+  return `other ${Number(c)}`;
+}
+
+const kids: Child[] = [new Box(4), 7, 7.5, "8", true, null, undefined, [9], [], [1, 2]];
+console.log(kids.map(shown).join(", "));
+const field: { c: Child } = { c: 3 };
+console.log(Number(field.c), Number(kids[0]), Number(kids[6]));
+field.c = new Box(2);
+console.log(Number(field.c));

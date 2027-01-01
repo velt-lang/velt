@@ -1,0 +1,11 @@
+3 2.5 -0 9007199254740992
+7 16 0 NaN 8.5 NaN
+1000 4 1 0 0 NaN
+5 NaN 1 2 7 8 1
+12 NaN 12 5 1
+14 true
+[ 1, 2, NaN ] [ 1, 2, NaN ] [ '1', 2, 'x' ]
+3
+other 40, int 7, part 7.5, other 8, other 1, other 0, other NaN, other 9, other 0, other NaN
+3 40 NaN
+20
