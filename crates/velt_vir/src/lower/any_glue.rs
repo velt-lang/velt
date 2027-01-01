@@ -305,26 +305,26 @@ impl FnLower<'_, '_> {
                     // A field a constructor let escape unset reads `undefined` (unset_reads.rs).
                     self.when_unset(&fp, ty, i as u32, |lw| {
                         lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
-                        lw.ret_status(ST_OK);
+                        lw.ret_found();
                     });
                     let v = match self.cx.weak_field(ty, i as u32) {
                         Some(_) => self.weak_value(fp, fty), // the target (weak_fields.rs)
                         None => self.share_value(Operand::Copy(fp), fty),
                     };
                     self.any_box_with(v, fty, &outp, optional);
-                    self.ret_status(ST_OK);
+                    self.ret_read(fty, |lw| lw.field_there(data, (ty, d), i as u32));
                 } else if self.union_like(fty) {
                     // A literal, union or interface field (`kind: "ok"`): the value it holds.
                     let fp = self.field_place(&vp, ty, i as u32);
                     // An interface field a constructor let escape unset reads `undefined`.
                     self.when_unset(&fp, ty, i as u32, |lw| {
                         lw.any_nothing_into(velt_sema::hir::Nothing::Undefined, &outp);
-                        lw.ret_status(ST_OK);
+                        lw.ret_found();
                     });
                     let v = self.share_value(Operand::Copy(fp), fty);
                     let any = self.cx.any_ty();
                     self.any_into(v, fty, any, &outp);
-                    self.ret_status(ST_OK);
+                    self.ret_read(fty, |lw| lw.field_there(data, (ty, d), i as u32));
                 } else {
                     self.ret_status(ST_UNSUPPORTED);
                 }
@@ -350,7 +350,7 @@ impl FnLower<'_, '_> {
                     (DynMemberKind::Getter, Some(r)) => {
                         let this = self.any_this(data, ty);
                         self.any_invoke_handing(&r, this, vec![], &outp, &outp);
-                        self.ret_status(ST_OK);
+                        self.ret_read(r.ret, |_| None);
                     }
                     // A method read as a value: in a program with proxies, the unbound method
                     // (proxy_method.rs); a bound function comes later. Not one of a function held as

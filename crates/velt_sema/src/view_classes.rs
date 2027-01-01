@@ -10,6 +10,48 @@ use crate::defs::{is_setter_key, key_member_name};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 impl Ctx<'_> {
+    /// The object types a function held as an `any` may be seen as, each with a function type that stands for
+    /// every function (velt_vir any_view/walk.rs `for_view_sources`): its properties are the ones written
+    /// through an `any`, which a copy would not follow (#7529). So only those of `casts`, and of what is given
+    /// without a cast, with a field of a name that is written so.
+    pub(crate) fn function_pairs(&mut self, casts: &[TyId]) -> Vec<(TyId, TyId)> {
+        let views = &self.object_impls.views;
+        let written: FxHashSet<String> = (views.writes.iter())
+            .filter(|w| w.2)
+            .map(|w| w.1.clone())
+            .collect();
+        if written.is_empty() {
+            return vec![];
+        }
+        let given = views.given.iter().map(|g| g.0);
+        let mut to: Vec<TyId> = casts.iter().copied().chain(given).collect();
+        to.sort_unstable();
+        to.dedup();
+        to.retain(|&t| {
+            self.view_object(t)
+                && !self.declared_by_std(t)
+                && (self.view_fields(t)).is_some_and(|fs| fs.iter().any(|f| written.contains(&f.0)))
+        });
+        if to.is_empty() || !self.holds_functions() {
+            return vec![];
+        }
+        let any_function = TyKind::FnPtr {
+            params: vec![],
+            ret: self.ty.unit,
+            throws: self.ty.never,
+            rest: false,
+        };
+        let f = self.ty.intern(any_function);
+        to.into_iter().map(|t| (f, t)).collect()
+    }
+
+    /// Does the program convert a function to an `any`?
+    fn holds_functions(&mut self) -> bool {
+        let held = crate::any_iface_sites::held_types(self);
+        (held.into_iter())
+            .any(|t| matches!(self.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)))
+    }
+
     /// The types of the objects converted to `any`: those noted, with the classes that inherit
     /// from a class noted (its object may be of one, #5492), a literal with accessors as the
     /// type of its object ([`Self::literal_object`]), also where its function is instantiated, and

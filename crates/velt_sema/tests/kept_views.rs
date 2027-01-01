@@ -202,6 +202,27 @@ fn a_place_that_a_record_is_given_at_is_one_of_a_view_after_an_edit() {
     each(&RECORD.replace("b?: string", "f?: () => number"), &edits);
 }
 
+/// An object type whose field is written through an `any` is a view of a function too, once the program holds one
+/// as an `any` (`Ctx::function_pairs`).
+const FUNCTION: &str = "type L = { label?: string; n: number };
+function note(x: any): void { x.label = \"a\"; }
+function read(x: any): string { const l = x as L; return l.label ?? \"none\"; }
+function far(p: L): void { let n = 1; HERE; console.log(n, p.n); }
+function main() { const p: L = { n: 1 }; note(p); console.log(read(p)); far(p); }";
+
+#[test]
+fn a_function_first_held_is_another_view() {
+    each(FUNCTION, &[("n = n * 2 - 1;", None)]);
+    let src = FUNCTION.replace("HERE;", &padded("n += 1;"));
+    let edited = src.replacen(&padded("n += 1;"), &padded("note(() => 1);"), 1);
+    let (l, kept) = (load_src(&edited), kept(&src));
+    kept.prepare(&Default::default());
+    let far = [("main".to_string(), "far".to_string())];
+    let r = kept.reload(&l.modules, l.root, &far, (CheckOptions::default(), &[]));
+    let why = r.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(why.contains("other views of objects"), "{why}");
+}
+
 /// `P` is held as `any` in generic code alone, where a cast that needs no view copies it; an edit that holds one
 /// itself makes it one like any other. The checks of locks go by such a first conversion too, and are asked
 /// before the table of these types is.
