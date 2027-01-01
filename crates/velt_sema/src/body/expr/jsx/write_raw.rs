@@ -168,7 +168,6 @@ impl FnCx<'_, '_> {
         child: crate::hir::Expr,
     ) {
         let span = child.span;
-        let child = self.coerce(child, raw.child);
         let fixed = synthetic(ast::ExprKind::Lit(ast::Lit::Bool(fixed)), span);
         let fixed = self.expr(&fixed, Some(self.cx.ty.bool_), Want::Move);
         let args = vec![

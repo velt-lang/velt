@@ -1,0 +1,7 @@
+/** @jsxImportSource ./_jsx_written_raw_form */
+
+// The function that children that are no markup go to has one form.
+
+function main() {
+  const a = <p>one</p>;
+}
