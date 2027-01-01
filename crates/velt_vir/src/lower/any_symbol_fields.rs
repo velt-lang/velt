@@ -12,8 +12,8 @@ use super::{cint, ice, Cx, FnLower};
 use crate::vir::{BinOp, Const, Operand, Rvalue, Ty};
 
 /// The bits before the first name's: the `typeof` tag, array and Buffer bits (any.rs).
-const FIRST: usize = 5;
-const _: () = assert!(super::any::TAG_BUFFER_BIT < 1 << FIRST);
+const FIRST: usize = 6;
+const _: () = assert!(super::any::TAG_FN_BOX_BIT < 1 << FIRST);
 
 /// Before a name among the noted uses ([`FnLower::any_symbol_field`]).
 pub(super) const ASKED: char = '\u{2}';
