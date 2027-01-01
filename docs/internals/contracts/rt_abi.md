@@ -999,9 +999,13 @@ A module constant that holds a function without captures, or a class as a value,
 whenever it is made, so reading it takes no lock (velt_vir `module_state/fixed.rs`): the read calls
 `schedModuleFixed(desc, slot)`, which answers as `schedModuleState` does and takes the lock only
 where the slot is not initialized yet, and then uses the function itself. `velt_module_ready` stores
-its count with release order for that. As before are a program without the executor, one whose
-functions have identities of their own (their environments' counts are not atomic), a `velt dev`
-version, a worker's isolate, and a variable the program assigns.
+its count with release order for that. A constant of a type without counts or with atomic ones (numbers,
+booleans, texts, `shared<T>`, `null` and unions of them) is read through its slot in the block that
+`schedModuleFixed` answers, without the lock too. With the leak counters on, which drop the block at the
+end, `schedModuleFixed` always takes the lock. As before are a program without the executor, a `velt dev`
+version, a worker's isolate, and a variable the program assigns. In a program that compares functions,
+such a function has no environment either: its code, which makes one function only, is its identity, as
+a declared function's is ("Function properties" below).
 
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
@@ -1236,7 +1240,8 @@ lowering calls through the hooks `fnPropIndex`, `fnPropAt`, `fnPropSet`, `fnProp
 `fnPropLen`, `fnPropKey`, `fnPropIdentity` and `fnPropIdentityOf` (velt_common `std_hooks`,
 `Construct::FnProps`: a program without a write through `any` or a record view of a function
 (`live_walk.rs`) loads none of it). The function's identity is its closure environment (a
-program with writes through `any` that holds functions there gives every closure a counted one), so the table maps the environment's address (a `u64`)
+program with writes through `any` that holds functions there gives every closure a counted one but
+those a module's initializers make once, which are known by their code as declared functions are), so the table maps the environment's address (a `u64`)
 to its properties in insertion order, each a name, an `any` value and Node's attributes (a word:
 1 enumerable, 2 writable, 4 configurable, 8 an accessor, whose value is its getter, a function
 taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and `fnPropAt(env,

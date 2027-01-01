@@ -134,7 +134,7 @@ impl FnCx<'_, '_> {
         }
         // `C.f(args)` of a static getter `f`: what it returns, called.
         if let Some(f) = self.static_getter_read(d, this_class, prop, span) {
-            return self.getter_called(f, prop, args, span);
+            return self.getter_called(f, prop, type_args, args, exp, span);
         }
         self.note_reflect_call(d, &prop.name, args, span);
         let cname = self.cx.adt(d).expect("ICE: adt").name.clone();
@@ -155,7 +155,7 @@ impl FnCx<'_, '_> {
             Ok(found) => found,
             // A static field holding a function value: a call of what it holds.
             Err(false) if self.static_fn_field(d, prop) => {
-                return self.static_field_call(d, prop, args, span);
+                return self.static_field_call(d, prop, type_args, args, exp, span);
             }
             Err(instance) => {
                 let what = match instance {
@@ -226,7 +226,7 @@ impl FnCx<'_, '_> {
         } else {
             self.explicit_type_args(&mut slots, own, type_args, (&c.defaults, &c.params), span);
         }
-        self.guard_async_defaults = self.async_fn(def);
+        self.holds_args(self.async_fn(def));
         let ck = self.check_call(&c, slots, args, exp, span);
         if cname == "Math" && self.cx.prelude_adt("Math") == Some(d) {
             return self.math_call(def, &prop.name, args, ck, span);
