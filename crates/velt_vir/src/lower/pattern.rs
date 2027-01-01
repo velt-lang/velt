@@ -13,6 +13,9 @@ use super::operand::proj;
 use super::{cint, ice, FnLower};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 
+mod fields;
+use fields::named_again;
+
 /// Does the pattern move anything out of the matched value?
 pub(super) fn has_moves(p: &Pat) -> bool {
     match &p.kind {
@@ -368,7 +371,13 @@ impl FnLower<'_, '_> {
                     }
                     let outer = self.part_written;
                     self.part_written |= self.step_written(ty, *i);
+                    // A field the pattern names more than once (`{ a, a: { b } }`): no name takes
+                    // it from the others, each has a value of its own (`drop_rest_fields`).
+                    let again = named_again(fields, *i) && !self.frozen_binds;
+                    let shares = self.share_binds;
+                    self.share_binds |= again;
                     self.bind_pat(p, &fp, fty, register);
+                    self.share_binds = shares;
                     self.part_written = outer;
                 }
             }
@@ -712,47 +721,6 @@ impl FnLower<'_, '_> {
             PatKind::Array { elems, .. } => self.drop_rest_array(place, ty, elems),
             _ => ice("moves inside or-patterns are not supported"),
         }
-    }
-
-    /// [`Self::drop_rest`] of an object pattern, or of a field moved out of a struct, class or
-    /// tuple (`moved_field_pat`: a tuple's elements are its fields).
-    fn drop_rest_fields(&mut self, place: Place, ty: TyId, fields: &[(u32, Pat)]) {
-        let tys = match self.cx.kind(ty) {
-            TyKind::Tuple(tys) => tys,
-            _ => self.cx.adt_field_tys(ty),
-        };
-        for (i, fty) in tys.into_iter().enumerate() {
-            let fp = self.field_place(&place, ty, i as u32);
-            match fields.iter().find(|(j, _)| *j as usize == i) {
-                Some((_, p)) => self.drop_rest(fp, fty, p),
-                None => self.drop_glue(fp, fty),
-            }
-        }
-        self.drop_extras(&place, ty);
-        if self.cx.is_class(ty) {
-            self.object_free(Operand::Copy(place), ty);
-        }
-    }
-
-    fn drop_rest_array(&mut self, place: Place, ty: TyId, elems: &[Pat]) {
-        let elem = self.elem_ty(ty);
-        for (i, p) in elems.iter().enumerate() {
-            let ep = self.elem_place(&place, cint(i as i128, Ty::U64), elem);
-            self.drop_rest(ep, elem, p);
-        }
-        if self.cx.needs_drop(elem) {
-            let k = self.temp(Ty::U64);
-            self.assign(
-                Place::local(k),
-                Rvalue::Use(cint(elems.len() as i128, Ty::U64)),
-            );
-            let len = Operand::Copy(proj(&place, Proj::Field(1)));
-            self.count_loop(k, len, |lw, k| {
-                let ep = lw.elem_place(&place, k, elem);
-                lw.drop_glue(ep, elem);
-            });
-        }
-        self.free_buffer(&place, elem);
     }
 }
 

@@ -1,0 +1,41 @@
+text of top, long enough for a heap of its own! | changed at the top, long enough for the heap | k of top, long enough for the heap | 1 | k of again, long enough for the heap
+text of top2, long enough for a heap of its own | changed again at the top, long enough for the heap | k of top2, long enough for the heap | 1 | k of once more, long enough for the heap
+text of a, long enough for a heap of its own! | text of a, long enough for a heap of its own | text of a, long enough for a heap of its own
+text of a, long enough for a heap of its own! | text of a, long enough for a heap of its own | text of a, long enough for a heap of its own
+text of a, long enough for a heap of its own | text of other, long enough for a heap of its own | k of a, long enough for the heap | text of a, long enough for a heap of its own
+text of a, long enough for a heap of its own? | text of other, long enough for a heap of its own | k of third, long enough for the heap | text of a, long enough for a heap of its own | k of a, long enough for the heap
+word of a, long enough for the heap! | word of a, long enough for the heap | word of a, long enough for the heap | word of a, long enough for the heap | 1 word of b, long enough for the heap! | word of other, long enough for the heap | word of b, long enough for the heap | word of b, long enough for the heap | 9 | 1,2
+text of a, long enough for a heap of its own! | k of a, long enough for the heap? | text of a, long enough for a heap of its own | k of a, long enough for the heap
+pair of a, long enough for the heap! | word of ap, long enough for the heap? | pair of a, long enough for the heap | word of ap, long enough for the heap | pair of a, long enough for the heap
+first of a, long enough for the heap! | second,pushed | first of a, long enough for the heap,second | word of a0, long enough for the heap? | word of a1, long enough for the heap | word of a0, long enough for the heap | 2
+text of a, long enough for a heap of its own! | 3 first of a, long enough for the heap k of a, long enough for the heap | text of a, long enough for a heap of its own | tag of a, long enough for the heap 1 k of b, long enough for the heap! | word of b, long enough for the heap | text of b, long enough for a heap of its own | k of b, long enough for the heap
+text of a, long enough for a heap of its own! | k of a, long enough for the heap? | text of a, long enough for a heap of its own | k of a, long enough for the heap text of b, long enough for a heap of its own! | text of b, long enough for a heap of its own text of c, long enough for a heap of its ownk of c, long enough for the heap
+t word of x, long enough for the heap,t word of y, long enough for the heap
+text of thrown, long enough for a heap of its own! | text of thrown, long enough for a heap of its own | carried
+text of a, long enough for a heap of its own! / text of a, long enough for a heap of its own! | k of a, long enough for the heap? | text of a, long enough for a heap of its own | k of a, long enough for the heap
+word of n, long enough for the heap! | word of n, long enough for the heap | 0 | 2 | a node, long enough for the heap? | a node, long enough for the heap
+text of a, long enough for a heap of its own! | k of a, long enough for the heap? | text of a, long enough for a heap of its own | k of a, long enough for the heap
+text of a, long enough for a heap of its own! | k of a, long enough for the heap? | text of a, long enough for a heap of its own | no label# text of b, long enough for a heap of its own! | k of b, long enough for the heap? | text of b, long enough for a heap of its own | a label, long enough for the heap#
+text of a, long enough for a heap of its own! | text of a, long enough for a heap of its own k of b, long enough for the heap? | k of b, long enough for the heap | more, long enough for the heap+
+text of a, long enough for a heap of its own! | k of a, long enough for the heap? | text of a, long enough for a heap of its own | k of a, long enough for the heap [
+  [ 'an item, long enough for the heap' ],
+  'a name, long enough for the heap!',
+  'a name, long enough for the heap'
+] word of genericG, long enough for the heap
+text of other, long enough for a heap of its own | text of a, long enough for a heap of its own | tag of a, long enough for the heap! | tag of a, long enough for the heap | tag of a, long enough for the heap
+a frozen text, long enough for the heap! | a frozen text, long enough for the heap | 1 | a frozen text, long enough for the heap
+a module's text, long enough for the heap! | a module's text, long enough for the heap | x? | x a module's text, long enough for the heap! | a module's text, long enough for the heap | x? | x
+lit, a text long enough for the heap! | lit, a text long enough for the heap | 2 1
+text of call, long enough for a heap of its own! | text of call, long enough for a heap of its own | k of call, long enough for the heap | tag of call, long enough for the heap? | tag of call, long enough for the heap
+word of held, long enough for the heap! | word of held, long enough for the heap | word of held, long enough for the heap | 0 2 | a holder's name, long enough for the heap? | a holder's name, long enough for the heap | a holder's name, long enough for the heap
+text of a, long enough for a heap of its own! | text of a, long enough for a heap of its own | tag of b, long enough for the heap? | tag of b, long enough for the heap | k of c, long enough for the heap# | k of c, long enough for the heap | a label, long enough for the heap+ | text of a, long enough for a heap of its own k of c, long enough for the heap
+undefined | an optional text, long enough for the heap | a name, long enough for the heap! | a name, long enough for the heap | an optional text, long enough for the heap undefined | undefined | n! | n | undefined
+s! T s t s s
+a default text, long enough for the heap! | a default text, long enough for the heap a given text, long enough for the heap! | a given text, long enough for the heap
+text of a, long enough for a heap of its own! | text of a, long enough for a heap of its own | k of by the closure, long enough for the heap | k of a, long enough for the heap
+written through the part | written through the part | 1,2,3 | 9 | true true true
+text of a, long enough for a heap of its own044tag of a, long enough for the heap!34;text of b, long enough for a heap of its own144tag of b, long enough for the heap!34;text of c, long enough for a heap of its own244tag of c, long enough for the heap!34;text of a, long enough for a heap of its owntag of b, long enough for the heap
+throwsBetweenBoom text of a, long enough for a heap of its own! | text of a, long enough for a heap of its own
+aa44;bb44;text of t1, long enough for a heap of its own!text of t1, long enough for a heap of its own;text of t2, long enough for a heap of its own!text of t2, long enough for a heap of its own;xx,yy
+text of source, long enough for a heap of its own! | k of source, long enough for the heap? | text of source, long enough for a heap of its own | k of source, long enough for the heap | 3 | 4
+text of a, long enough for a heap of its own! | k of a, long enough for the heap? | text of a, long enough for a heap of its own | k of a, long enough for the heap text of b, long enough for a heap of its own! | text of b, long enough for a heap of its own
