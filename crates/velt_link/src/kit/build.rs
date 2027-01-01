@@ -12,11 +12,12 @@ use object::write::{Object, StandardSection, Symbol, SymbolSection};
 use object::{Architecture, BinaryFormat, Endianness, SymbolFlags, SymbolKind, SymbolScope};
 
 use super::{
-    linux_gnu_libs, stamp_text, Arch, KitKind, MACOS_LIBS, MUSL_FILES, STAMP, WINDOWS_LIBS,
+    android, linux_gnu_libs, stamp_text, Arch, KitKind, MACOS_LIBS, MUSL_FILES, STAMP, WINDOWS_LIBS,
 };
 
 const CRT_WINDOWS: &str = include_str!("../../kit/crt/windows_x86_64.c");
 const CRT_LINUX_GNU: &str = include_str!("../../kit/crt/linux_gnu.c");
+const CRT_ANDROID: &str = include_str!("../../kit/crt/android.c");
 const LINUX_X86_64: &str = include_str!("../../kit/linux/x86_64.txt");
 const LINUX_AARCH64: &str = include_str!("../../kit/linux/aarch64.txt");
 const MACOS: &str = include_str!("../../kit/macos.txt");
@@ -74,6 +75,7 @@ pub fn build(opts: &Options) -> Result<(), String> {
         KitKind::WindowsMsvc => windows(opts)?,
         KitKind::LinuxGnu => linux_gnu(opts, arch)?,
         KitKind::LinuxMusl => linux_musl(opts, arch)?,
+        KitKind::Android => bionic(opts, arch)?,
         KitKind::MacOs => macos(opts)?,
     }
     write(&opts.out.join(STAMP), stamp_text(opts.target).as_bytes())
@@ -114,13 +116,47 @@ fn linux_gnu(opts: &Options, arch: Arch) -> Result<(), String> {
         Arch::X86_64 => LINUX_X86_64,
         Arch::Aarch64 => LINUX_AARCH64,
     };
+    stub_libraries(opts, arch, list, &linux_gnu_libs(arch))?;
+    compile_crt(
+        &opts.cc,
+        CRT_LINUX_GNU,
+        &format!("{}-unknown-linux-gnu", arch.name()),
+        &["-fPIC"],
+        &opts.out.join("crt1.o"),
+    )
+}
+
+/// Android: stubs of bionic, the startup object, and the runtime, compiled for the target where
+/// bionic's headers are (mimalloc and the unwinder include them).
+fn bionic(opts: &Options, arch: Arch) -> Result<(), String> {
+    stub_libraries(
+        opts,
+        arch,
+        &android::list(arch),
+        &android::LIBS.map(|(soname, _)| soname),
+    )?;
+    if let Some(runtime) = opts.runtime {
+        copy(runtime, &opts.out.join("libvelt_support.a"))?;
+    }
+    let triple = format!("{}-linux-android{}", arch.name(), android::API_LEVEL);
+    for (name, extra) in [
+        ("crt1.o", &["-fPIC"][..]),
+        ("crt_shared.o", &["-fPIC", "-DVELT_CRT_SHARED"]),
+    ] {
+        compile_crt(&opts.cc, CRT_ANDROID, &triple, extra, &opts.out.join(name))?;
+    }
+    Ok(())
+}
+
+/// A stub shared library in the kit for each of `sonames`, with the symbols `list` has of it.
+fn stub_libraries(opts: &Options, arch: Arch, list: &str, sonames: &[&str]) -> Result<(), String> {
     let libs = parse_linux_list(list)?;
     let work = opts.out.join("stub-src");
     std::fs::create_dir_all(&work).map_err(|e| format!("cannot create {}: {e}", work.display()))?;
-    for soname in linux_gnu_libs(arch) {
+    for &soname in sonames {
         let symbols = libs
             .get(soname)
-            .ok_or_else(|| format!("kit/linux/{}.txt has no symbols of {soname}", arch.name()))?;
+            .ok_or_else(|| format!("the {} list has no symbols of {soname}", arch.name()))?;
         let obj = work.join(format!("{soname}.o"));
         write(&obj, &elf_stub_object(arch, symbols)?)?;
         let script = work.join(format!("{soname}.map"));
@@ -132,13 +168,7 @@ fn linux_gnu(opts: &Options, arch: Arch) -> Result<(), String> {
         run(cmd)?;
     }
     let _ = std::fs::remove_dir_all(&work);
-    compile_crt(
-        &opts.cc,
-        CRT_LINUX_GNU,
-        &format!("{}-unknown-linux-gnu", arch.name()),
-        &["-fPIC"],
-        &opts.out.join("crt1.o"),
-    )
+    Ok(())
 }
 
 fn linux_musl(opts: &Options, arch: Arch) -> Result<(), String> {
@@ -600,7 +630,7 @@ mod tests {
         use object::{Object, ObjectSection, ObjectSymbol};
         let root = std::env::temp_dir().join(format!("velt-kit-c-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let objects: [(&str, &str, &[&str], &[&str]); 4] = [
+        let objects: [(&str, &str, &[&str], &[&str]); 7] = [
             (
                 CRT_WINDOWS,
                 "x86_64-pc-windows-msvc",
@@ -640,6 +670,24 @@ mod tests {
                 "aarch64-unknown-linux-gnu",
                 &["-fPIC"],
                 &["_start", "__dso_handle", "mknod", "atexit"],
+            ),
+            (
+                CRT_ANDROID,
+                "x86_64-linux-android29",
+                &["-fPIC"],
+                &["_start", "__dso_handle", "atexit", "pthread_atfork"],
+            ),
+            (
+                CRT_ANDROID,
+                "aarch64-linux-android29",
+                &["-fPIC", "-DVELT_CRT_SHARED"],
+                &["__dso_handle", "atexit", "pthread_atfork"],
+            ),
+            (
+                CRT_ANDROID,
+                "aarch64-linux-android29",
+                &["-fPIC"],
+                &["_start", "__dso_handle", "atexit", "pthread_atfork"],
             ),
         ];
         for (i, (source, triple, extra, entries)) in objects.into_iter().enumerate() {

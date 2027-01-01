@@ -93,8 +93,9 @@ impl TargetOs {
         match System::of(target)? {
             System::Windows => Some(TargetOs::Windows),
             System::MacOs => Some(TargetOs::MacOs),
-            System::Linux => Some(TargetOs::Linux),
-            System::Ios { .. } | System::Android | System::Wasi | System::Web => None,
+            // The objects and the linker are Linux's; the kit says what differs (`kit::KitKind`).
+            System::Linux | System::Android => Some(TargetOs::Linux),
+            System::Ios { .. } | System::Wasi | System::Web => None,
         }
     }
 
@@ -125,7 +126,9 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
     let os = TargetOs::from_triple(req.target)
         .ok_or_else(|| format!("unsupported target `{}`", req.target))?;
     let choice = bundled::choose(bundled::Request::from_env(), || bundled::find(req.target))?;
-    if os != TargetOs::host() && !matches!(choice, bundled::Choice::Bundled(_)) {
+    // Android is a Linux to `TargetOs`, and this machine's `cc` would take its own C library for it.
+    let other = os != TargetOs::host() || System::of(req.target) == Some(System::Android);
+    if other && !matches!(choice, bundled::Choice::Bundled(_)) {
         return Err(format!(
             "cross-OS linking needs the bundled linker and a link kit for `{}`, and this toolchain \
              has none ({})",
@@ -253,6 +256,22 @@ pub fn link_bundled(req: &LinkRequest, b: &bundled::Bundled) -> Result<(), Strin
     }
     native::check_files(req.native)?;
     link_with_bundled(req, b, os)
+}
+
+/// Link `req`'s objects into a shared library for Android, which an app loads, with the version
+/// script `exports`: the names it lists as global are the only ones the file exports.
+pub fn link_bionic_library(
+    req: &LinkRequest,
+    b: &bundled::Bundled,
+    exports: &Path,
+) -> Result<(), String> {
+    if b.kit.kind != kit::KitKind::Android {
+        return Err(format!("`{}` is not an Android target", req.target));
+    }
+    native::check_files(req.native)?;
+    let mut cmd = b.command(lld::flavor(b.kit.kind));
+    cmd.args(lld::elf_bionic_library_args(req, &b.kit, exports));
+    run_linker(cmd)
 }
 
 fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> Result<(), String> {
@@ -516,12 +535,15 @@ mod tests {
             TargetOs::from_triple("x86_64-unknown-linux-gnu"),
             Some(TargetOs::Linux)
         );
+        assert_eq!(
+            TargetOs::from_triple("aarch64-linux-android"),
+            Some(TargetOs::Linux)
+        );
         for none in [
             "wasm32-unknown-unknown",
             "aarch64-apple-ios",
             "aarch64-apple-ios-sim",
             "aarch64-apple-tvos",
-            "aarch64-linux-android",
             "x86_64-unknown-linux-ohos",
         ] {
             assert_eq!(TargetOs::from_triple(none), None, "{none}");

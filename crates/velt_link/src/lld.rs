@@ -5,14 +5,14 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use crate::kit::{self, Kit, KitKind};
+use crate::kit::{self, android, Kit, KitKind};
 use crate::{host_libs, native, LinkRequest};
 
 /// The `-flavor` for a kit.
 pub(crate) fn flavor(kind: KitKind) -> &'static str {
     match kind {
         KitKind::WindowsMsvc => "link",
-        KitKind::LinuxGnu | KitKind::LinuxMusl => "gnu",
+        KitKind::LinuxGnu | KitKind::LinuxMusl | KitKind::Android => "gnu",
         KitKind::MacOs => "darwin",
     }
 }
@@ -23,6 +23,7 @@ pub(crate) fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String
         KitKind::WindowsMsvc => coff_args(req, kit),
         KitKind::LinuxGnu => Ok(elf_gnu_args(req, kit)),
         KitKind::LinuxMusl => elf_musl_args(req, kit),
+        KitKind::Android => Ok(elf_bionic_args(req, kit)),
         KitKind::MacOs => Ok(macho_args(req, kit)),
     }
 }
@@ -107,6 +108,72 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     args.push(req.runtime_lib.into());
     args
 }
+
+/// `ld.lld` for Android: a position-independent executable (bionic's loader takes no other) against
+/// the kit's stubs of bionic. The unwinder is LLVM's, in the runtime's archive with names no library
+/// sees, so bionic's own, there from API level 30 on, is never half of it.
+fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
+    let start = ["-pie", "--dynamic-linker", android::LOADER].map(OsString::from);
+    elf_bionic(req, kit, start.into(), "crt1.o")
+}
+
+/// A shared library for Android, which an app loads (`System.loadLibrary`): it exports what the
+/// version script `exports` names as global, and calls its own functions directly (`-Bsymbolic`:
+/// the objects' unwind tables name them by distance). The file's own name is its `DT_SONAME`. A name
+/// that nothing defines is an error here, not when the app starts.
+pub(crate) fn elf_bionic_library_args(
+    req: &LinkRequest,
+    kit: &Kit,
+    exports: &Path,
+) -> Vec<OsString> {
+    let mut start: Vec<OsString> = ["-shared", "-Bsymbolic", "-z", "defs"]
+        .map(OsString::from)
+        .into();
+    start.push(path_arg("--version-script=", exports));
+    if let Some(name) = req.output.file_name() {
+        start.extend(["-soname".into(), name.into()]);
+    }
+    elf_bionic(req, kit, start, "crt_shared.o")
+}
+
+/// What both have: `kind`, the arguments for the sort of file it is, and its startup object.
+fn elf_bionic(req: &LinkRequest, kit: &Kit, kind: Vec<OsString>, crt: &str) -> Vec<OsString> {
+    let mut args = elf_common_args(req);
+    args.extend(kind);
+    for size in ["max-page-size", "common-page-size"] {
+        let value = format!("{size}={}", android::MAX_PAGE_SIZE);
+        args.extend(["-z".into(), value.into()]);
+    }
+    // The loader binds every symbol at the start whatever this says: with it, the table is
+    // read-only afterwards.
+    args.extend(["-z", "now"].map(OsString::from));
+    // The stubs know no sizes of data, so none may be copied into the program.
+    args.extend(["-z", "nocopyreloc"].map(OsString::from));
+    args.push("--allow-shlib-undefined".into());
+    args.extend(["-o".into(), req.output.into()]);
+    args.push(kit.file(crt).into());
+    args.extend(req.objects.iter().map(OsString::from));
+    args.extend(native::static_objects(req.native));
+    args.extend(native::lld_shared_args(req.native));
+    args.extend(native::c_lib_args(req.c_libs, BIONIC_LIBS));
+    args.push("--as-needed".into());
+    args.extend(android::LIBS.map(|(soname, _)| kit.file(soname).into()));
+    args.push("--no-as-needed".into());
+    args.push(req.runtime_lib.into());
+    args
+}
+
+/// The C libraries a program names that are bionic's: threads, clocks and the unwinder are in `libc.so`
+/// there, or in the kit.
+const BIONIC_LIBS: &[&str] = &[
+    "-lgcc_s",
+    "-lutil",
+    "-lrt",
+    "-lpthread",
+    "-lm",
+    "-ldl",
+    "-lc",
+];
 
 /// The libraries of glibc a kit has stubs for (`kit::linux_gnu_libs`), as rustc names them in a
 /// staticlib's `native-static-libs`.
@@ -381,6 +448,31 @@ mod tests {
         assert!(pos(&a, "libunwind.a") < pos(&a, "libc.a"));
         assert!(pos(&a, "libc.a") < pos(&a, "crtn.o"));
         assert!(!a.iter().any(|x| x.contains("dynamic-linker")));
+    }
+
+    #[test]
+    fn elf_bionic() {
+        let objs = [PathBuf::from("main.o")];
+        let k = kit(KitKind::Android, Arch::Aarch64);
+        let target = "aarch64-linux-android";
+        let request = req(target, &objs, Path::new("libvelt_support.a"), false);
+        let a = strings(&args(&request, &k).unwrap());
+        assert_eq!(a[pos(&a, "--dynamic-linker") + 1], "/system/bin/linker64");
+        for item in [
+            "-pie",
+            "max-page-size=16384",
+            "common-page-size=16384",
+            "nocopyreloc",
+            "--eh-frame-hdr",
+        ] {
+            pos(&a, item);
+        }
+        assert!(pos(&a, "crt1.o") < pos(&a, "main.o"));
+        assert!(pos(&a, "main.o") < pos(&a, "libm.so"));
+        assert!(pos(&a, "libc.so") < pos(&a, "libvelt_support.a"));
+        assert!(!a
+            .iter()
+            .any(|x| x.contains("gcc_s") || x.contains("ld-linux")));
     }
 
     #[test]
