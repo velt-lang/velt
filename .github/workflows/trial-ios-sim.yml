@@ -118,6 +118,25 @@ jobs:
             done
           done
           exit $failed
+      - name: an app's output in the system's log
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for mode in "" --release; do
+            name="Logs${mode#--}"
+            target/debug/velt build $mode --target "$TARGET" trial/log.velt -o "$RUNNER_TEMP/$name"
+            python3 scripts/ios-app.py "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.app" --id "com.example.$name"
+            xcrun simctl install "$DEVICE" "$RUNNER_TEMP/$name.app"
+            xcrun simctl launch "$DEVICE" "com.example.$name"
+            sleep 8
+            xcrun simctl spawn "$DEVICE" log show --last 2m --style compact \
+              --predicate "process == \"$name\"" > "$RUNNER_TEMP/$name.txt"
+            grep LOG "$RUNNER_TEMP/$name.txt" | cut -c1-220 || true
+            for text in "LOG one line" "LOG two" "LOG lines" "LOG the long line's end" "LOG an error" "LOG the uncaught end"; do
+              grep -qF "$text" "$RUNNER_TEMP/$name.txt" || { echo "not in the log: $text"; failed=1; }
+            done
+          done
+          exit $failed
       - name: for a device, linked only
         if: ${{ !cancelled() }}
         run: |
