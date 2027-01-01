@@ -18,6 +18,7 @@
 //!   hostModules: { kv: "./src/kv.mjs" }, // JS of `declare host("kv")` (`crate::host_modules`)
 //!   host: { target: "…", condition: "…", entry: "./src/entry.mjs" },
 //!                                       // a host package's platform (`crate::host`)
+//!   tools: { pack: "src/tools/pack.velt" },  // programs for its users' command line (`tools`)
 //!   jsx: { importSource: "sigx" },      // JSX runtime of the package's modules
 //!   native: { c: { z: { system: { default: "z" } } } },  // C libraries (`crate::native`)
 //!   tsCompat: ["src/models"],           // folders kept TypeScript-compatible
@@ -43,6 +44,7 @@ mod lint;
 mod names;
 pub mod read;
 pub mod schema;
+pub mod tools;
 pub use allow_native::{AllowNative, AllowedFrom};
 pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THREADS};
 
@@ -120,6 +122,10 @@ pub struct Manifest {
     /// functions import, module name → file (see [`crate::host_modules`]).
     #[serde(skip)]
     pub host_modules: crate::host_modules::HostModules,
+    /// `tools`: the programs the package brings for the command line of the projects that depend on
+    /// it (see [`tools`]).
+    #[serde(skip)]
+    pub tools: tools::Tools,
     /// `host`: the package is a host package, which `velt build --host <package>` builds for
     /// (see [`crate::host`]).
     #[serde(skip)]

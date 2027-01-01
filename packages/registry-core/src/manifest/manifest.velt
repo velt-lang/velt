@@ -7,6 +7,7 @@ import { Dependency } from "./dependency";
 import { HostConfig } from "./host_config";
 import { LintConfig } from "./lint_config";
 import { NativeConfig } from "./native_config";
+import { Tool } from "./tools";
 import { Variant } from "./variant";
 import { WorkersConfig } from "./workers";
 
@@ -173,6 +174,8 @@ export class Manifest {
   imports: Map<string, Variant[]> = new Map();
   hostModules: Map<string, string> = new Map();
   host: HostConfig | null = null;
+  /** The programs the package brings for the command line of the projects that depend on it. */
+  tools: Map<string, Tool> = new Map();
   /** `jsx` was given; `importSource` is its one field. */
   jsx: bool = false;
   importSource: string | null = null;
@@ -236,6 +239,14 @@ export class Manifest {
       out.push(
         `"host":{"target":${quote(host.target)},"condition":${quote(host.condition)},"entry":${quote(host.entry)},"scaffold":${stringMap(host.scaffold)}}`,
       );
+    }
+    if (this.tools.size > 0) {
+      const tools = [...this.tools].map(([name, tool]): string => {
+        const text = tool.description;
+        const more = text == null ? "" : `,"description":${quote(text)}`;
+        return `${quote(name)}:{"entry":${quote(tool.entry)}${more}}`;
+      });
+      out.push(`"tools":{${tools.join(",")}}`);
     }
     if (this.jsx) {
       const source = this.importSource;
