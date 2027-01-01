@@ -1,0 +1,38 @@
+source:
+  m <p title="a &lt; b &amp; c" on class="&quot;">x &lt; &amp; &quot;y&quot;
+  t <z> & "w"
+  m <br></p>
+apostrophes:
+  m <p
+  a title it's
+  m >
+  t it's
+  t '
+  m </p>
+constants:
+  m <p
+  a title <b> & "q" 'a'
+  a class k <b> & "q" 'a'
+  m >
+  t <b> & "q" 'a'
+  t <b> & "q" 'a'3
+  t <b>
+  t <local>
+  c &lt;i&gt;
+  c 3
+  c -1.5
+  m </p>
+conditions:
+  t <b> & "q" 'a'
+  m <b>
+  t <b> & "q" 'a'
+  m </b>
+  c &lt;b&gt; &amp; &quot;q&quot; &#39;a&#39;
+spread:
+  c <p title="&lt;b&gt; &amp; &quot;q&quot; &#39;a&#39;" id="&lt;id&gt;">&lt;b&gt; &amp; &quot;q&quot; &#39;a&#39;</p>
+props:
+  m <p
+  a title <c> & 'd'
+  m >
+  t <c> & 'd'
+  m </p>

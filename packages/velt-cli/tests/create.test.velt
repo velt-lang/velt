@@ -106,6 +106,12 @@ describe("a new package with segments in its name", () => {
     const readme = s.read("kit/README.md");
     expect(readme).toContain("velt add acme/kit --path ../kit ");
     expect(readme).toContain(`from "acme/kit";`);
+    await s.ok("", ["new", "acme/3d"]);
+    expect(s.read("3d/package.velt")).toContain(`name: "acme/3d"`);
+    await s.ok("3d", ["build"]);
+    expect(s.has(`3d/target/velt/3d${EXE_SUFFIX}`)).toBe(true);
+    expect(await s.fails("", ["new", "3d"])).toContain("starting with a letter");
+    expect(await s.fails("", ["new", "acme/3"])).toContain("with a letter among them");
     expect(await s.fails("", ["new", "acme/con"])).toContain("the segment `con`");
     expect(await s.fails("", ["new", "std/hello"])).toContain("reserved");
   });

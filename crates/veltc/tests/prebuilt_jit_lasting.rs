@@ -172,6 +172,36 @@ fn tasks_go_on_in_the_library_through_saves() {
     assert_eq!(count(&dev, UNLIKE), 0, "{}", dev.transcript());
 }
 
+/// A save that changes a constant makes what was made of it again, also in a program that reaches its module
+/// state through the library's entries: the host has to see there that it has any.
+#[test]
+fn a_changed_constant_reaches_module_state_through_the_library() {
+    let program = "const K = 6;
+let w = K;
+function more(): void { w += 10; }
+setTimeout(more, 1);
+let last = 0;
+const show = () => {
+  if (w !== last) { last = w; console.log(`shows ${w}`); }
+};
+setInterval(show, 5);
+";
+    let place = Place::linked(program);
+    let dev = place.start();
+    let shows = |mark: Mark, n: u32| {
+        (dev.wait_stdout(mark, &format!("shows {n}"))).unwrap_or_else(|e| panic!("{e}"));
+    };
+    shows(Mark::default(), 16);
+    assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+    for n in [7, 8] {
+        let mark = dev.mark();
+        place.save(&program.replace("K = 6", &format!("K = {n}")));
+        shows(mark, n);
+        says(&dev, mark, "velt dev: made again: w");
+    }
+    assert_eq!(count(&dev, "restarted"), 0, "{}", dev.transcript());
+}
+
 /// A save that brings a closure has the kept check look for what is live anew, with no build to ask: that the
 /// executor's functions C calls are the library's is what its first check was told. (Its modules are in
 /// this program for the abort signal.)

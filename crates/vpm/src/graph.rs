@@ -3,9 +3,11 @@
 //! loader asks it "which directory is dependency `name` of the package containing this file?".
 
 mod dev;
+mod missing;
 mod place;
 mod stored;
 
+pub use missing::{is_official, not_provided};
 pub use place::Placed;
 
 use std::collections::BTreeMap;
@@ -419,34 +421,6 @@ impl PackageGraph {
     }
 }
 
-/// The error for the import `spec`, which no dependency of the importing package provides and no
-/// npm package either.
-pub fn not_provided(spec: &str) -> String {
-    if let Some(official) = crate::manifest::official_package(spec) {
-        return format!("`{official}` is a separate package: run `velt add {official}`");
-    }
-    if let Some((scope, rest)) = crate::manifest::split_scoped(spec) {
-        let name = format!("@{scope}/{}", rest.split('/').next().unwrap_or(rest));
-        return format!(
-            "package `{name}` is not a dependency, and no npm package of that name was found (add it to `dependencies` with a `path`, or install it into `node_modules`)"
-        );
-    }
-    if let Some((new, import)) = crate::manifest::renamed_import(spec) {
-        let old = spec.split('/').next().unwrap_or(spec);
-        return format!(
-            "no dependency or npm package `{old}` was found; Velt's package of that name is now `{new}`: run `velt add {new}` and import `{import}`"
-        );
-    }
-    let Some((npm, _)) = spec.split_once('/') else {
-        return format!(
-            "package `{spec}` is not a dependency, and no npm package of that name was found (add it with `velt add {spec}`, or install it into `node_modules`)"
-        );
-    };
-    format!(
-        "no dependency has the module `{spec}`, and no npm package `{npm}` was found (add the package it is in with `velt add`, or install it into `node_modules`)"
-    )
-}
-
 /// Where `key` is in package `root`'s package.velt, the first time after `after`: `<path>:<line>:<col>`
 /// for an error (the graph keeps no positions of the manifests it was read from); the path alone
 /// when the text doesn't have it.
@@ -588,16 +562,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_official_package_s_old_name_is_told_with_its_new_one() {
-        assert_eq!(
-            not_provided("http-server/websocket"),
-            "no dependency or npm package `http-server` was found; Velt's package of that name is now `velt/net/http/server`: run `velt add velt/net/http/server` and import `velt/net/http/server/websocket`"
-        );
-        assert!(not_provided("sqlite").ends_with("and import `velt/db/sqlite`"));
-        assert!(!not_provided("http-servers").contains("velt/net"));
-    }
-
     /// The longest name that is the import or its first segments, of the importer's own package.
     #[test]
     fn an_import_is_of_the_dependency_with_the_longest_name() {
@@ -609,7 +573,11 @@ mod tests {
                 .collect::<BTreeMap<_, _>>()
         };
         let mut g = PackageGraph::default();
-        g.add("app", &dir("app"), deps(&["acme", "acme/auth", "velt/web"]));
+        g.add(
+            "app",
+            &dir("app"),
+            deps(&["acme", "acme/auth", "velt/net/http/router"]),
+        );
         g.add("acme", &dir("acme"), deps(&[]));
         g.add("acme/auth", &dir("acme/auth"), deps(&["acme/auth/keys"]));
         let main = dir("app").join("src/main.velt");
@@ -619,7 +587,7 @@ mod tests {
             ("acme/auth", "acme/auth"),
             ("acme/auth/keys", "acme/auth"),
             ("acme/authors", "acme"),
-            ("velt/web/Page", "velt/web"),
+            ("velt/net/http/router/Page", "velt/net/http/router"),
         ] {
             assert_eq!(declared(spec).as_deref(), Some(name), "{spec}");
         }
