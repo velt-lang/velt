@@ -94,6 +94,7 @@ impl Lookups {
         let roots = [
             hook(velt_common::std_hook!(sched_block_on)),
             hook(velt_common::std_hook!(sched_host_main)),
+            hook(velt_common::std_hook!(sched_library_main)),
         ];
         let (releases, indirect_releases) = releases(program, roots);
         Lookups {
@@ -128,7 +129,7 @@ fn named(program: &Program, name: &str) -> Option<FuncId> {
 /// so do the foreign loop's `runReady()` and `letGo` (both never inlined, so their calls stay),
 /// every function that calls one of them or a root (directly, or through calls of other
 /// functions), and every function that makes an indirect call.
-fn releases(program: &Program, roots: [Option<FuncId>; 2]) -> (Vec<bool>, bool) {
+fn releases(program: &Program, roots: [Option<FuncId>; 3]) -> (Vec<bool>, bool) {
     let n = program.funcs.len();
     let mut out = vec![false; n];
     let run_ready = named(

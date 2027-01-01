@@ -56,7 +56,7 @@ mod units_defs;
 
 pub(crate) use record_conversions::record_args;
 pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
-use sched_lists::SCHED_CELL_HOOKS;
+use sched_lists::{LIBRARY_HOOKS, SCHED_CELL_HOOKS};
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
@@ -604,7 +604,7 @@ pub(super) fn units_restart(cx: &mut Ctx) {
 /// hooks for module state ([`module_hooks`], velt_vir `module_state.rs`), and never calls a task or
 /// timer hook (#2649 P3(a)).
 fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.tasks;
+    let wanted = cx.lazy.live.tasks || cx.library;
     if cx.lazy.sched_hooks || !wanted {
         return;
     }
@@ -640,6 +640,10 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     demanded::hooks(cx, SCHED_HOOKS, found);
     if cx.wasm32 {
         demanded::hooks(cx, HOST_HOOKS, found);
+    }
+    if cx.library {
+        cx.demand_std(velt_common::std_module!(lang_hooks_sched_library));
+        demanded::hooks(cx, LIBRARY_HOOKS, found);
     }
     if cfg!(debug_assertions) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));

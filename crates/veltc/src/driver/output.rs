@@ -87,6 +87,13 @@ impl OutputPaths {
             };
         }
 
+        if emit == Emit::Lib {
+            let executable =
+                output.map_or_else(|| dir.join(library_name(&stem, target)), Path::to_path_buf);
+            let object = executable.with_extension(obj_ext);
+            return OutputPaths { executable, object };
+        }
+
         let executable = match output {
             // `link.exe /OUT:foo` would produce an unrunnable `foo`; Windows executables need `.exe`.
             Some(o) if windows && o.extension().is_none() => o.with_extension("exe"),
@@ -192,6 +199,7 @@ pub(super) fn link_stage(
         opts.release && !opts.debug_info,
         &libraries.native,
         &crate::native::c_link_args(&libraries.c_libs, target),
+        sess.library.as_deref(),
     )
     .map_err(|e| crate::native::explain_missing_libraries(e, packages, &libraries.c_libs, target))
     .map_err(BuildError::Failed)?;
@@ -200,6 +208,15 @@ pub(super) fn link_stage(
         sess.record_details("link", &[("up to date", t.elapsed())]);
     }
     Ok(())
+}
+
+/// The file name of library `name` on `target`.
+pub(crate) fn library_name(name: &str, target: &str) -> String {
+    match velt_link::TargetOs::from_triple(target) {
+        Some(velt_link::TargetOs::Windows) => format!("{name}.dll"),
+        Some(velt_link::TargetOs::MacOs) => format!("lib{name}.dylib"),
+        _ => format!("lib{name}.so"),
+    }
 }
 
 /// `$VELT_CODEGEN_UNITS`: how many codegen units the LLVM backend splits a program into, at most

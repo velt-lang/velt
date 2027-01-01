@@ -167,7 +167,9 @@ pub(crate) fn emit_unit_capped(
     // WebAssembly programs are one unit.
     out.push_str(&match target.threads {
         true => crate::function::thread_blocks(program),
-        false => crate::function::tls_globals(program, unit_defines_main(program, unit)),
+        false => {
+            crate::function::tls_globals(program, unit_defines_main(program, unit), target.library)
+        }
     });
     let eh_definitions = crate::eh::definitions(program, target, personality_of(program, unit));
     out.push_str(&eh_definitions);

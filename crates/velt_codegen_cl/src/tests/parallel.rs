@@ -88,6 +88,7 @@ fn objects_are_the_same_on_any_number_of_threads() {
             target: target.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let emit = |jobs| {
             emit_object_on(&program, &opts, None, &mut Vec::new(), jobs)
@@ -122,6 +123,7 @@ fn freeing_the_program_on_the_way_gives_the_same_object() {
             target: target.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let program = many_functions(300);
         let kept = emit_object_on(&program, &opts, None, &mut Vec::new(), 4).unwrap();
@@ -157,6 +159,7 @@ fn functions_compiled_ahead_give_the_same_object() {
             target: target.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let program = many_functions(300);
         // One more function before the others, so that every number changes, with an extern that

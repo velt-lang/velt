@@ -53,6 +53,7 @@ fn large_single_calls_stay_calls() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: true,
         cpu: None,
+        library: false,
     };
     let obj = velt_codegen_llvm::emit_object(&program(), &opts).expect("object");
     let file = object::File::parse(&*obj).expect("parsable object");

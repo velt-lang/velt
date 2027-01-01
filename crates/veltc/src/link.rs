@@ -27,6 +27,7 @@ pub fn link_executable(
     strip_debug: bool,
     native: &[velt_link::NativeLink],
     c_libs: &[String],
+    library: Option<&[String]>,
 ) -> Result<Linked, String> {
     let runtime_lib = velt_link::find_runtime_lib(target)?;
     let object = program_objects
@@ -34,7 +35,7 @@ pub fn link_executable(
         .ok_or("ICE: linking a program without objects")?;
     let mut objects = program_objects.to_vec();
     // The C `main`, which calls `velt_main`.
-    if !target.starts_with("wasm") {
+    if !target.starts_with("wasm") && library.is_none() {
         let bytes = velt_codegen_cl::emit_entry_object(target)?;
         let entry = entry_object_path(object);
         write_if_changed(&entry, &bytes)?;
@@ -64,6 +65,7 @@ pub fn link_executable(
         release: strip_debug,
         native,
         c_libs,
+        library,
     })
     .and_then(|()| {
         replace(&tmp, exe).map_err(|e| format!("cannot write `{}`: {e}", exe.display()))

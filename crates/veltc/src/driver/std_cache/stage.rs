@@ -24,6 +24,7 @@ pub(in crate::driver) fn optimize(
         target: opts.target(),
         optimize: opts.release,
         cpu: opts.cpu.clone(),
+        library: false,
     };
     let wanted = match wanted {
         Use::NoInline if !no_inline::applies(program) => Use::Off,

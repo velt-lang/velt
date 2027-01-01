@@ -57,6 +57,8 @@ pub enum Emit {
     Llvm,
     /// Object file only.
     Obj,
+    /// Shared library, which a host starts and calls.
+    Lib,
     /// Linked executable.
     #[default]
     Exe,

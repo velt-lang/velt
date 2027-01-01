@@ -65,6 +65,7 @@ fn disjoint_temporaries_share_their_slot() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     let bytes = emit_object(&program, &opts).unwrap();
     let size = frame_size(&bytes, "many_temporaries");
@@ -139,6 +140,7 @@ fn results_of_calls_that_may_throw_share_their_slot() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     let bytes = emit_object(&throwing_calls(200), &opts).unwrap();
     let size = frame_size(&bytes, "throwing_calls");

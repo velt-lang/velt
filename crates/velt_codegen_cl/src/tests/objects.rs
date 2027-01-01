@@ -98,6 +98,7 @@ fn objects_for_all_targets() {
                     target: triple.into(),
                     optimize,
                     cpu: None,
+                    library: false,
                 };
                 let bytes =
                     emit_object(&tp.program, &opts).unwrap_or_else(|e| panic!("{ctx}: {e}"));
@@ -131,6 +132,7 @@ fn an_unused_extern_is_not_in_the_object() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(program, &opts).unwrap_or_else(|e| panic!("{triple}: {e}"));
         let file = object::File::parse(&*bytes).unwrap();
@@ -147,6 +149,7 @@ fn host_object() {
         target: crate::host_triple(),
         optimize: true,
         cpu: None,
+        library: false,
     };
     let bytes = emit_object(&tp.program, &opts).unwrap();
     let file = object::File::parse(&*bytes).unwrap();
@@ -176,6 +179,7 @@ fn macho_build_version() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&programs::fib().program, &opts).unwrap();
         let header = MachHeader64::<LittleEndian>::parse(&*bytes, 0).unwrap();
@@ -288,6 +292,7 @@ fn rt_abi_calls() {
                 target: triple.into(),
                 optimize: false,
                 cpu: None,
+                library: false,
             },
         )
         .unwrap();
@@ -315,6 +320,7 @@ fn errors_are_reported_not_panics() {
             target: "riscv64gc-unknown-linux-gnu".into(),
             optimize: false,
             cpu: None,
+            library: false,
         },
     );
     assert!(bad_target.unwrap_err().contains("unsupported target"));
@@ -324,6 +330,7 @@ fn errors_are_reported_not_panics() {
             target: "not a triple".into(),
             optimize: false,
             cpu: None,
+            library: false,
         },
     );
     assert!(garbage.is_err());
@@ -332,6 +339,7 @@ fn errors_are_reported_not_panics() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     let mk = |f: &dyn Fn(&mut FuncBuilder, BlockId)| {
         let (pb, _rt) = ProgramBuilder::new();
@@ -430,6 +438,7 @@ fn windows_unwind_tables() {
                 target: triple.into(),
                 optimize: true,
                 cpu: None,
+                library: false,
             },
         )
         .unwrap();
@@ -487,6 +496,7 @@ fn eh_frame_for_elf_and_macho() {
                 target: triple.into(),
                 optimize: false,
                 cpu: None,
+                library: false,
             },
         )
         .unwrap();
@@ -566,6 +576,7 @@ fn data_relocations_for_all_targets() {
                 target: triple.into(),
                 optimize,
                 cpu: None,
+                library: false,
             };
             let bytes = emit_object(&tp.program, &opts).unwrap_or_else(|e| panic!("{ctx}: {e}"));
             let file = object::File::parse(&*bytes).unwrap();
@@ -616,6 +627,7 @@ fn named_statics_are_defined_or_referred_to_by_symbol() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&p, &opts).unwrap_or_else(|e| panic!("{triple}: {e}"));
         let file = object::File::parse(&*bytes).unwrap();

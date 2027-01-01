@@ -79,6 +79,8 @@ pub(super) struct Cx<'h> {
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
     pub(super) heap_checks: bool,
+    /// The program is a library (`LowerOptions::library`).
+    pub(super) library: bool,
     /// The target triple, for C and host functions (`LowerOptions::target`).
     pub(super) target: String,
     /// CPU checks known while lowering (cpu_checks.rs).

@@ -141,8 +141,9 @@ mod tests {
             release: true,
             native: &native,
             c_libs: &[],
+            library: None,
         };
-        let a: Vec<String> = unix_args(&req, TargetOs::Linux)
+        let a: Vec<String> = unix_args(&req, TargetOs::Linux).unwrap()
             .iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
@@ -169,8 +170,9 @@ mod tests {
                 release: false,
                 native,
                 c_libs: &c_libs,
+                library: None,
             };
-            let args = unix_args(&req, TargetOs::Linux);
+            let args = unix_args(&req, TargetOs::Linux).unwrap();
             args.iter()
                 .map(|s| s.to_string_lossy().into_owned())
                 .collect()
@@ -194,6 +196,7 @@ mod tests {
             runtime_lib: Path::new("velt_support.lib"),
             native: &dll,
             c_libs: &[],
+            library: None,
             ..req
         };
         let a: Vec<String> = link_msvc_args(&req)

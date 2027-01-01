@@ -416,6 +416,9 @@ with_proxied_hooks! {
     /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish)`;
     /// the turns the host drives run it.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize) -> void), lowered, prebuilt;
+    /// `velt_main`'s root in a library (sched_library.velt): `(poll, state, size, failed, finish)`;
+    /// the host's calls run it.
+    sched_library_main => lang_hooks_sched_library, "schedLibraryMain", sig((usize, usize, u64, usize, usize) -> void), lowered;
     /// A host promise on a JS host: `(id)`, the leaf of the glue's promise `id`.
     sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// A spawn from an initial state: `(poll, drop, state, size, align, result_size, result_drop,

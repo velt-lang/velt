@@ -93,6 +93,7 @@ fn build_and_run(
             target: host_triple(),
             optimize,
             cpu: None,
+            library: false,
         },
     )
     .unwrap();

@@ -169,6 +169,7 @@ fn windows_x64_records_find_saved_registers() {
             target: "x86_64-pc-windows-msvc".into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&program, &opts).unwrap();
         let file = object::File::parse(&*bytes).unwrap();

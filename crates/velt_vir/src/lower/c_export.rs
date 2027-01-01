@@ -116,6 +116,10 @@ impl Cx<'_> {
     /// The function that the C library's allocator function `symbol` is in this program, where std
     /// defines it itself ([`C_HEAP`]).
     pub(super) fn own_c_heap(&mut self, symbol: &str) -> Option<crate::vir::FuncId> {
+        // A library's start runs the program's own (std/lang/hooks/sched_library.velt).
+        if self.library && symbol == "velt_main" {
+            return Some(self.func(Work::Main));
+        }
         if !C_HEAP.contains(&symbol) || !self.target.trim().ends_with("-threads") {
             return None;
         }

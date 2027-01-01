@@ -320,12 +320,12 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         Emit::Vir | Emit::Llvm => args.backend,
         // WebAssembly exists only in the LLVM backend (the driver rejects an explicit cranelift).
         // A host package's target is one the JavaScript glue runs: WebAssembly.
-        Emit::Obj | Emit::Exe
+        Emit::Obj | Emit::Lib | Emit::Exe
             if args.host.is_some() || args.target.as_deref().is_some_and(super::wasm::is_wasm) =>
         {
             Some(args.backend.unwrap_or(Backend::Llvm))
         }
-        Emit::Obj | Emit::Exe => {
+        Emit::Obj | Emit::Lib | Emit::Exe => {
             let (backend, note) = Backend::resolve(args.backend, args.release);
             if let Some(note) = note {
                 eprintln!("{note}");
@@ -453,6 +453,7 @@ fn package_output(target_dir: &Path, name: &str, emit: Emit, target: &str) -> Pa
                 "o"
             }
         )),
+        Emit::Lib => target_dir.join(driver::library_name(name, target)),
         Emit::Exe | Emit::Vir | Emit::Llvm => target_dir.join(name),
     }
 }

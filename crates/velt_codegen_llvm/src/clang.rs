@@ -42,6 +42,13 @@ pub(crate) fn compile_cached(
     if target.pic() {
         args.push("-fPIC".into());
     }
+    if target.library
+        && target.triple.starts_with("x86_64")
+        && target.os == crate::target::Os::Linux
+    {
+        // TLS descriptors, as arm64's default: a fourth of the general model's cost.
+        args.push("-mtls-dialect=gnu2".into());
+    }
     if target.outline_atomics() {
         args.push("-moutline-atomics".into());
     }

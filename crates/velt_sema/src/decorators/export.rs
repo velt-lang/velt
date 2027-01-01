@@ -25,6 +25,10 @@ use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
 /// reserved names (std/ffi/velt_h.velt): native code completes a `Completion<R>` with them.
 const VELT_H_EXPORTS: &[&str] = &["velt_complete", "velt_fail", "velt_cancelled", "velt_alloc"];
 
+/// What a library's host calls (std/lang/hooks/sched_library.velt): the start, a turn, the
+/// descriptor to watch, the end.
+const LIBRARY_EXPORTS: &[&str] = &["velt_start", "velt_run_ready", "velt_fd", "velt_end"];
+
 /// The module exports a JS host's glue (crates/veltc/js/velt_web.mjs) calls, which std
 /// defines under the glue's names, reserved names otherwise: the final flush, turns and conversions of host
 /// functions' values (velt_vir `lower/c_export.rs` builds them, velt_link exports them).
@@ -233,6 +237,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     // library's allocator of std's own (std/lang/hooks/heap_threads_c.velt).
     let host_turn = (JS_HOST_EXPORTS.contains(&name.as_str())
         || VELT_H_EXPORTS.contains(&name.as_str())
+        || LIBRARY_EXPORTS.contains(&name.as_str())
         || C_HEAP.contains(&name.as_str()))
         && match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| m.is_std),

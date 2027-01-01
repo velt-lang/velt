@@ -86,6 +86,7 @@ fn objects_carry_line_tables() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&program, &opts).unwrap();
         let file = object::File::parse(&*bytes).unwrap();
@@ -281,6 +282,7 @@ fn objects_describe_variables() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&program, &opts).unwrap();
         let file = object::File::parse(&*bytes).unwrap();
@@ -323,6 +325,7 @@ fn freeing_the_code_after_compiling_writes_the_same_object() {
                 target: triple.into(),
                 optimize: false,
                 cpu: None,
+                library: false,
             };
             let kept = emit_object(&program, &opts).unwrap();
             let mut freed = program.clone();
@@ -455,6 +458,7 @@ fn no_debug_info_without_locations() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     let bytes = emit_object(&program, &opts).unwrap();
     let file = object::File::parse(&*bytes).unwrap();
