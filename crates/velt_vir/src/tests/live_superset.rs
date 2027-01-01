@@ -211,3 +211,33 @@ fn what_lowering_builds_that_is_not_live_is_an_ice() {
     assert!(live.remove(&hir::DefId(i as u32)));
     lower_ok(&p);
 }
+
+/// A package converts an `any` to a function type in code that nobody calls, before the program converts
+/// one to the same type: it is the program's too.
+#[test]
+fn a_function_of_an_any_that_a_package_makes_too_is_the_program_s() {
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = here.join("src/tests/main.velt");
+    let src = "import { Load } from \"./live_package\";\n\
+               const m: any = new Map<string, Load>([[\"a\", new Load(\"b\")]]);\n\
+               const f: any = (v: any, k: any) => { console.log(v.key, k); };\n\
+               m.forEach(f);\n";
+    let std = here.join("../../std");
+    let opts = velt_loader::LoadOptions {
+        std_root: Some(std),
+        root_source: Some(src.to_string()),
+        ..Default::default()
+    };
+    let (mut sm, mut diags) = (velt_common::SourceMap::new(), vec![]);
+    let mut loaded = velt_loader::load_program(&mut sm, &root, opts, &mut diags).expect("loaded");
+    assert!(diags.iter().all(|d| !d.is_error()), "{diags:#?}");
+    for (i, m) in loaded.modules.iter_mut().enumerate() {
+        if !m.is_std && i != loaded.root {
+            m.package = Some("lib".into());
+        }
+    }
+    let (program, diags) = velt_sema::check(&loaded.modules, loaded.root);
+    let program = program.unwrap_or_else(|| panic!("{diags:#?}"));
+    assert!(is_live(&program, "<any as (Load, string) => void>"));
+    lower_ok(&program);
+}
