@@ -293,7 +293,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
             let better = |w: &Why| known.is_none_or(|old| w.replaces(&old));
             if let Some(w) = why.filter(better) {
                 p.by_type = true;
-                p.set(n, CROSSES, Some(w));
+                p.set(n, CROSSES, Some(w.kept()));
                 p.by_type = false;
                 changed = true;
             }
