@@ -95,6 +95,13 @@ pub(crate) fn in_unnoted(cx: &Ctx) -> bool {
     cx.lazy.unnoted.is_some() && cx.lazy.unnoted == cx.checking.last().copied()
 }
 
+/// Was function `d` of std never checked? Then only a block nothing compiles calls it
+/// ([`in_unnoted`]), and it never runs: a live one is checked by the walk.
+pub(crate) fn left_unchecked(cx: &Ctx, d: DefId) -> bool {
+    super::super::deferred(cx, d)
+        && (cx.try_fn(d)).is_some_and(|f| f.state == crate::defs::BodyState::Unchecked)
+}
+
 /// Only a failed assertion needs the separate throw helper. Other implicit
 /// TypeErrors (for example a symbol in a join) still use the ordinary path.
 pub(super) fn assertion(cx: &mut Ctx, w: &mut super::Walk) -> bool {
