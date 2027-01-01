@@ -18,6 +18,7 @@
 import * as buf from "#stdout-buffer";
 import * as shared from "./stdout_shared";
 import * as wait from "#out-wait";
+import { HAS_LOG, logRest } from "#out-log";
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
 import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
@@ -213,6 +214,9 @@ function flushAtExit(argPtr: Ptr<u8> | null): void {
   const arg = Ptr.addressOf(argPtr);
   if (arg === 0) {
     buf.flushForExit();
+    if (HAS_LOG) {
+      logRest();
+    }
     return;
   }
   // 1: no buffer yet (Windows' slot on the main thread).
@@ -246,5 +250,8 @@ export function trackThreads(): void {
 @noInline
 export function flushForExit(): void {
   buf.flushForExit();
+  if (HAS_LOG) {
+    logRest();
+  }
   reportIfAsked();
 }

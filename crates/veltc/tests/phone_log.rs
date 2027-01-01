@@ -34,6 +34,9 @@ console.log("é".repeat(2100) + "end");
 console.log("x" + "é".repeat(2100) + "end");
 console.log("y".repeat(4000));
 console.error("an error");
+process.stderr.write("an unfinished error");
+process.stdout.write("no end");
+process.stdout.write(" of line");
 await sleep(1);
 throw new Error("nobody caught it");
 "#;
@@ -107,10 +110,15 @@ fn what_leads_nowhere_goes_to_the_log_a_line_an_entry() {
             format!("x{}", e(1999)),
             e(101) + "end",
             "y".repeat(4000),
+            // The program ends with it.
+            "no end of line".into(),
         ];
         assert!(of("1 ") == told, "{release:?}: {:?}", of("1 "));
         let errors = of("2 ").join("\n");
-        assert!(errors.starts_with("an error\n"), "{errors}");
+        assert!(
+            errors.starts_with("an error\nan unfinished errorUncaught "),
+            "{errors}"
+        );
         assert!(errors.contains("nobody caught it"), "{errors}");
 
         // A stream that leads somewhere is no matter of the log's.

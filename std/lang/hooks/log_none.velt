@@ -11,3 +11,6 @@ export function toLog(fd: i32): bool {
 
 /** Writes to the log (`toLog`): never called. */
 export function logWrite(fd: i32, p: usize, n: usize): void {}
+
+/** Writes what is left to the log: never called. */
+export function logRest(): void {}
