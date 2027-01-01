@@ -166,20 +166,6 @@ impl Uses {
         self.dyn_calls.extend(found);
     }
 
-    /// Adds the methods a dynamic value of the types mentioned runs by name ([`crate::glue_reach`]).
-    pub(crate) fn dispatch_named(&mut self, cx: &mut Ctx, reach: &mut crate::glue_reach::Reach) {
-        let mut found: Vec<Call> = vec![];
-        for (t, span) in self.types() {
-            let targets = reach.named(cx, *t).into_iter();
-            found.extend(targets.map(|(m, args)| (m, args, *span)));
-        }
-        let mut known: FxHashSet<(DefId, Vec<TyId>)> = (self.dyn_calls.iter())
-            .map(|(m, args, _)| (*m, args.clone()))
-            .collect();
-        found.retain(|(m, args, _)| known.insert((*m, args.clone())));
-        self.dyn_calls.extend(found);
-    }
-
     /// For tests: one that instantiates `calls` and makes `closures`.
     #[cfg(test)]
     pub(crate) fn for_test(calls: Vec<Call>, closures: Vec<DefId>) -> Uses {

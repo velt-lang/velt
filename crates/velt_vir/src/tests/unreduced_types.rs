@@ -52,3 +52,28 @@ fn a_method_called_through_any_has_its_types() {
     );
     assert_eq!(messages(&p), Vec::<String>::new());
 }
+
+/// A type a method called by name could need, but that can't be evaluated at that instantiation, is
+/// no error while no `any` holds a value of the class.
+#[test]
+fn a_method_no_any_calls_asks_for_nothing() {
+    let src = |last: &str| {
+        check_src(&format!(
+            "function extend<T extends {{ id: number }}, S extends object>(t: T, s: S): T & S {{ return Object.assign(t, s) as (T & S); }}
+             class Base<T extends object> {{
+               constructor(private readonly value: T) {{}}
+               all(): number {{ return Object.keys(extend({{ id: 1 }}, this.value)).length; }}
+               plain(): number {{ return 1; }}
+             }}
+             class Other {{ x(): number {{ return 2; }} }}
+             const o: any = new Other();
+             {last}"
+        ))
+    };
+    let p = src("const b = new Base<{ id: number }>({ id: 1 }); console.log(b.plain(), o.x());");
+    assert_eq!(messages(&p), Vec::<String>::new());
+    // One that is called is refused.
+    let p = src("const b: any = new Base<{ id: number }>({ id: 1 }); console.log(b.all(), o.x());");
+    let found = messages(&p);
+    assert!(found.iter().any(|m| m.contains(MESSAGE)), "{found:?}");
+}
