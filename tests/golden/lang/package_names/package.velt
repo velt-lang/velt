@@ -7,7 +7,7 @@ export const pkg: Package = {
     acme: { path: "_acme" },
     "acme/auth": { path: "_auth" },
     "acme/auth/keys": { path: "_keys" },
-    // A package beside std's modules: std has no `velt/web`.
-    "velt/web": { path: "_web" },
+    // A package beside std's modules: std has no `velt/net/http/router`.
+    "velt/net/http/router": { path: "_router" },
   },
 };

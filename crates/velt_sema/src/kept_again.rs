@@ -5,6 +5,23 @@ use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::kept_reload::{same_signature, signature};
 
+/// The passes after the bodies' check, on a context whose edited bodies were checked again;
+/// any diagnostic past the first `from` refuses the reload. The program and its diagnostics.
+pub(crate) fn finish(
+    cx: Ctx<'static>,
+    opts: crate::CheckOptions,
+    from: usize,
+    assumed: crate::body::lazy_std::Assumed,
+) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
+    let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
+    crate::timings::finish();
+    if let Some(why) = crate::kept_rules::mistrusted() {
+        return Err(why.into());
+    }
+    r.map(|(program, diags)| (Box::new(program), diags))
+        .map_err(|why| format!("the cold check: {why}"))
+}
+
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
 /// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
 /// order of the first checks. `Err` when an edit changes what other bodies' checks read of its function

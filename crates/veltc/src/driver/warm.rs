@@ -95,16 +95,10 @@ fn warm_inner(
         };
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,
-            eager_std: scope.eager_std,
-            units: scope.units,
-            std_key: None,
             wasm32: super::wasm32(opts),
             jit: scope.jit,
-            std_stubs: false,
-            check_only: false,
-            make_std_known: false,
-            entry_world: false,
-            ends: false,
+            supervised: scope.jit || opts.supervised,
+            ..Default::default()
         };
         if !crate::native::c_inputs_hold(kept.c_inputs()) {
             sess.warm_refused = Some("a C header changed".into());

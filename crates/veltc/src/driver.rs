@@ -309,6 +309,9 @@ pub struct Session {
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
     /// constants and C functions too (`native::read_c_constants`, `native::c_stamp_inputs`).
     pub generator_inputs: Vec<String>,
+    /// Which of `generator_inputs` are the files of std's prebuilt hook objects the check found, one range for each
+    /// check: what the cache had then ([`Self::read_by_generators`]).
+    pub(crate) hook_inputs: Vec<std::ops::Range<usize>>,
     /// The program or a package of it declares generated functions (`crate::generate`; std's own
     /// aside): a check that ends with errors doesn't say in `generator_inputs` what their generators read.
     pub declares_generated: bool,
@@ -343,6 +346,17 @@ pub struct Session {
 }
 
 impl Session {
+    /// `generator_inputs` without the files of std's hook objects, each once: two builds of the same sources have the
+    /// same, also where the cache had those objects for one of them alone.
+    pub(crate) fn read_by_generators(&self) -> Vec<String> {
+        let hooks = |i: &usize| self.hook_inputs.iter().any(|r| r.contains(i));
+        let read = (self.generator_inputs.iter().enumerate()).filter(|(i, _)| !hooks(i));
+        let mut read: Vec<String> = read.map(|(_, line)| line.clone()).collect();
+        read.sort_unstable();
+        read.dedup();
+        read
+    }
+
     /// An empty session.
     pub fn new() -> Self {
         Self::default()

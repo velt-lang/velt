@@ -56,6 +56,7 @@ mod impl_sigs;
 pub(crate) mod impls;
 pub(crate) mod imports;
 mod iterable;
+pub(crate) mod jsx_written;
 mod lookup;
 mod member_halves;
 mod method_fields;
