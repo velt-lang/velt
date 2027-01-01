@@ -26,8 +26,9 @@
 //! Velt has no global variables, so an ambient constant needs a `define`. One that a module
 //! refers to without a `define` (and without declaring the name in scope,
 //! `velt_syntax::scope::free_values`) is an error at its declaration ([`Ambients::check`]), and
-//! so is a `define` whose literal is not of the declared type (`boolean`, `string`, `number`): each
-//! package declares the names of its own modules, so two may give one name different types.
+//! so is a `define` whose literal is not of the declared type (`boolean`, `string`, `number`). Each
+//! package declares the names of its own modules, so two may give one name different types; a
+//! value of another type that does no harm to a dependency is a warning ([`Ambients::check`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -62,6 +63,16 @@ struct Declared {
 
 /// A package's directory ([`package_dir`]).
 type Package = Option<Rc<Path>>;
+
+/// What [`Ambients::check`] asks of the loaded modules.
+pub(super) struct Modules<'a> {
+    /// The modules that refer to a name without declaring it, among all or the one given.
+    pub mentioned: &'a dyn Fn(&str, Option<FileId>) -> Vec<FileId>,
+    /// Does one of these modules, read with a value for the name, refer to it in its source?
+    pub reads: &'a dyn Fn(&str, &[FileId]) -> bool,
+    /// The name of the dependency a module is of.
+    pub package: &'a dyn Fn(FileId) -> Option<String>,
+}
 
 pub(super) struct Ambients {
     /// The sets of constants modules are read with: the program's own first, then one for each
@@ -188,13 +199,13 @@ impl Ambients {
     }
 
     /// The errors about ambient constants: used by a module that is read without a `define` of
-    /// the name (`mentioned(name, in)`: the modules that refer to `name` without declaring it,
-    /// among all when `in` is `None`), or with a `define` of another type than its package
-    /// declares. One per name, and module or package it belongs to, at its first declaration there.
-    pub(super) fn check(
-        &self,
-        mentioned: &dyn Fn(&str, Option<FileId>) -> Vec<FileId>,
-    ) -> Vec<Diagnostic> {
+    /// the name, or with a `define` of another type than declared. One per name, and module or
+    /// package it belongs to, at its first declaration there.
+    ///
+    /// A value of another type is a warning where it need do no harm: a dependency's own that none of its
+    /// modules reads, and the program's for a name that it gives to several packages, at the
+    /// declarations after the first.
+    pub(super) fn check(&self, modules: &Modules) -> Vec<Diagnostic> {
         let mut out = vec![];
         let mut seen = HashSet::new();
         // Of each name, the packages with a module that lacks a value: it is said at that
@@ -206,6 +217,7 @@ impl Ambients {
             if !seen.insert((name, owner, &d.package)) {
                 continue;
             }
+            let first = !lacking.contains_key(&(name, owner));
             let lacking = lacking.entry((name, owner)).or_insert_with(|| {
                 // A module that uses the name was read without a value for it: with one, the
                 // name is its literal there.
@@ -216,7 +228,7 @@ impl Ambients {
                 let same = |o: &&Declared| o.decl.name.name == name && o.owner == owner;
                 let declares =
                     |p: &Package| self.declared.iter().filter(same).any(|o| o.package == *p);
-                (mentioned(name, owner).iter().filter(|f| lacks(f)))
+                ((modules.mentioned)(name, owner).iter().filter(|f| lacks(f)))
                     .map(|f| self.package(*f))
                     .map(|p| if declares(&p) { p } else { d.package.clone() })
                     .collect()
@@ -227,9 +239,8 @@ impl Ambients {
                 Some(owner) => *f == owner,
                 None => self.package(*f) == d.package,
             };
-            let mut sets: Vec<usize> = (self.of_file.iter())
-                .filter_map(|(f, set)| own(f).then_some(*set))
-                .collect();
+            let of: Vec<FileId> = self.of_file.keys().copied().filter(own).collect();
+            let mut sets: Vec<usize> = of.iter().map(|f| self.of_file[f]).collect();
             sets.sort_unstable();
             sets.dedup();
             let mut said: HashSet<&str> = HashSet::new();
@@ -242,14 +253,32 @@ impl Ambients {
                 let actual = lit_type(lit);
                 let written = set.written.get(name).map_or("", String::as_str);
                 let other = actual != declared && !matches!(actual, "null" | "undefined");
-                if other && said.insert(written) {
-                    out.push(Diagnostic::error(
+                if !other || !said.insert(written) {
+                    continue;
+                }
+                let programs = self.defined[0].written.contains_key(name);
+                let harmless = match programs {
+                    true => !first,
+                    false => !(modules.reads)(name, &of),
+                };
+                out.push(if harmless {
+                    let package = of.iter().find_map(|f| (modules.package)(*f));
+                    let place = package.map_or("the program".into(), |p| format!("the package `{p}`"));
+                    let whose = if programs { "the program's" } else { "its own" };
+                    Diagnostic::warning(
+                        format!(
+                            "`{name}` is declared `{declared}` in {place}, but {whose} `define` is `{written}`, a {actual}"
+                        ),
+                        decl.span,
+                    )
+                } else {
+                    Diagnostic::error(
                         format!(
                             "`{name}` is declared `{declared}`, but its `define` in package.velt is `{written}`, a {actual}"
                         ),
                         decl.span,
-                    ));
-                }
+                    )
+                });
             }
             if lacks {
                 let example = match decl.ty.as_ref().and_then(primitive) {

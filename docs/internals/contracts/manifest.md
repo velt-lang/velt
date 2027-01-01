@@ -380,7 +380,8 @@ export const local: LocalPackage = {
   a global declaration, its own module otherwise) and is read without a `define` of is an error at the
   first declaration in that module's package, or else at the first one there is ("`X` is declared here but has no
   value"); so is a `define` whose literal is not of a `boolean`, `string` or `number` that the package it is for
-  declares. Two packages may give one name different types.
+  declares. Two packages may give one name different types. A value of another type is a warning where it need do no
+  harm: a dependency's own that no module of it reads, and the program's at a package that declares the name after another.
 
 ## npm packages
 `vpm::npm::NpmResolver`. The loader asks it about a bare specifier (one `resolve_spec` classifies as

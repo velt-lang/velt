@@ -491,7 +491,24 @@ impl Loader<'_, '_> {
                 .map(|m| m.file)
                 .collect::<Vec<_>>()
         };
-        let found = self.ambient.check(&mentioned);
+        // A value took the name's place in the module's syntax: its text is parsed without it.
+        let reads = |name: &str, files: &[velt_common::FileId]| {
+            modules.iter().filter(|m| files.contains(&m.file)).any(|m| {
+                let file = sm.get(m.file);
+                globals::mentions(file.text(), name) && {
+                    let opts = vpm::sources::parse_options(&file.path);
+                    let parsed = velt_syntax::parse_with(m.file, file.text(), &opts);
+                    !velt_syntax::scope::free_values(&parsed.module, &|n| n == name).is_empty()
+                }
+            })
+        };
+        let package =
+            |file| (modules.iter().find(|m| m.file == file)).and_then(|m| m.package.clone());
+        let found = self.ambient.check(&ambient::Modules {
+            mentioned: &mentioned,
+            reads: &reads,
+            package: &package,
+        });
         self.diags.extend(found);
     }
 

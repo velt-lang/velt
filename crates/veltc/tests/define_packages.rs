@@ -169,6 +169,40 @@ fn one_dependency_never_sees_another_s_define() {
     assert!(said.contains("lib/src/env.d.ts"), "{said}");
 }
 
+/// What a dependency gives a name counted for nothing once, so a program that did with that is not refused now: a
+/// value of another type is a warning where no module of the dependency reads the name, or the program's value is laid over it.
+#[test]
+fn a_define_of_another_type_that_does_no_harm_is_a_warning() {
+    let made = test_dir::TestDir::new();
+    let root = made.path();
+    packages(root, "__DEV__: \"\\\"yes\\\"\", __NAME__: \"\\\"lib\\\"\"");
+    // A comment and a name of its own aren't the constant.
+    write(
+        root,
+        "lib/src/lib.velt",
+        "// __DEV__ is read nowhere\nexport function mode(): string {\n  const __DEV__ = 1;\n  return `mode ${__DEV__}`;\n}\nexport function name(): string {\n  return __NAME__;\n}\nexport function viaDeep(): number {\n  return 1;\n}\n",
+    );
+    app(root, "web", "", ALL);
+    let o = velt(root, "web", &["check"]);
+    let said = String::from_utf8_lossy(&o.stderr);
+    let told = "warning: `__DEV__` is declared `boolean` in the package `lib`, but its own `define` is `\"yes\"`, a string";
+    assert!(o.status.success() && said.contains(told), "{said}");
+    assert_eq!(runs(root, "web"), "mode 1 lib 1 deep\n");
+    // The program's value of one package's type, for a name that another declares otherwise.
+    packages(root, "__DEV__: \"false\"");
+    write(
+        root,
+        "deep/src/env.d.ts",
+        "declare const __DEEP__: number;\ndeclare const __NAME__: number;\n",
+    );
+    app(root, "web", "__NAME__: \"\\\"app\\\"\"", ALL);
+    let o = velt(root, "web", &["check"]);
+    let said = String::from_utf8_lossy(&o.stderr);
+    let told = "warning: `__NAME__` is declared `number` in the package `deep`, but the program's `define` is `\"app\"`, a string";
+    assert!(o.status.success() && said.contains(told), "{said}");
+    assert_eq!(runs(root, "web"), "prod app 8 app\n");
+}
+
 #[test]
 fn a_define_of_another_type_than_declared_is_an_error_in_a_dependency_too() {
     let made = test_dir::TestDir::new();
