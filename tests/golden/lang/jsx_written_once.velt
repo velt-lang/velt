@@ -1,0 +1,73 @@
+/** @jsxImportSource ./_jsx_write/held */
+// What a condition or a `key` calls runs once, whatever it gives, and a function that writes, used as a
+// value, has its `key` told to the runtime as in place: after the props, and written before it.
+import { Out, log, say } from "./_jsx_write/core";
+import { view } from "./_jsx_write/out/index";
+
+const nums = [0, 5];
+
+function next(at: number): number {
+  log.push(`next ${at}`);
+  return at;
+}
+
+class Box {
+  xs: number[] = [0, 1];
+  inner = { n: 0 };
+  get first(): number {
+    log.push("get");
+    return 0;
+  }
+}
+
+function box(): Box {
+  log.push("box");
+  return new Box();
+}
+
+function Writes(props: { n: number }, out: Out): void {
+  out.add(`w${props.n}`);
+}
+
+function Gives(props: { n: number }) {
+  return <i>{props.n}</i>;
+}
+
+function show(name: string, html: string): void {
+  console.log(`${name}: ${html} ${log.join()}`);
+  log.length = 0;
+}
+
+function main() {
+  const b = new Box();
+  const at = 0;
+  show("an index that calls", view(() => <p>{nums[next(0)] && <b>x</b>}</p>));
+  show("one that holds", view(() => <p>{nums[next(1)] && <b>x</b>}</p>));
+  show("of what a call gives", view(() => <p>{box().xs[0] && <b>x</b>}</p>));
+  show("a field of it", view(() => <p>{box().inner.n && <b>x</b>}</p>));
+  show("a getter", view(() => <p>{b.first && <b>x</b>}</p>));
+  show("a plain element", view(() => <p>{b.xs[at] && <b>x</b>}</p>));
+  show(
+    "a key",
+    view(() => (
+      <p>
+        <Gives key={nums[next(1)]} n={1} />
+      </p>
+    )),
+  );
+
+  show(
+    "in place",
+    view(() => (
+      <p>
+        <Writes key="k" n={1} />
+      </p>
+    )),
+  );
+  const value = <Writes key={say("key")} n={say(1)} />;
+  say("made");
+  show("as a value", `${value.text()} ${view(() => <p>{value}</p>)}`);
+  show("without a key", <Writes n={2} />.text());
+}
+
+main();
