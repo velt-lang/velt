@@ -1,5 +1,6 @@
 use super::super::watch::SETTLE;
 use super::*;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// The watcher reports no change for a while. It polls before each deadline check, so a
