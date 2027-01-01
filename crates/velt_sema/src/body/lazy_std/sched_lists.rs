@@ -1,6 +1,10 @@
 //! The executor's hook lists that sema checks when live code runs on the executor
 //! ([`super::sched_hooks`]).
 
+use super::demanded;
+use crate::ctx::Ctx;
+use crate::hir::DefId;
+
 /// The executor in Velt's hooks (velt_common `std_hooks.rs`, `sched_*`), which lowering calls on a
 /// native target ([`super::sched_hooks`]).
 pub(crate) const SCHED_HOOKS: &[&str] = &[
@@ -89,3 +93,16 @@ pub(super) const LIBRARY_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_library_main),
     velt_common::std_hook!(library_runs),
 ];
+
+/// What a C function that runs on the program's first thread alone asks first (velt_vir
+/// `c_export.rs`), in a program with one.
+pub(super) fn first_thread_hook(cx: &mut Ctx, found: &mut Vec<DefId>) {
+    if cx.c_exports.iter().any(|e| e.first) {
+        cx.demand_std(velt_common::std_module!(lang_hooks_program_thread));
+        let hooks = [
+            velt_common::std_hook!(program_thread),
+            velt_common::std_hook!(on_program_thread),
+        ];
+        demanded::hooks(cx, &hooks, found);
+    }
+}
