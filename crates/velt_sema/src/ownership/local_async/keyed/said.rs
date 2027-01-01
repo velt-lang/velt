@@ -98,16 +98,21 @@ impl Storing {
             let mut run = Run::new(lits, FxHashSet::default());
             let p = prepare(cx, &mut run, f);
             let events = p.events.iter();
-            out.extend(events.filter_map(|e| self.event(d, e, &run.shapes)));
-            if !out.is_empty() {
-                out.push(hash_of(&(d, &p.params, f.captures.len())));
-            }
+            let mut own = Own {
+                captures: f.captures.len() as u32,
+                said: FxHashSet::default(),
+            };
+            out.extend(events.filter_map(|e| self.event(d, e, &run.shapes, &mut own)));
+            out.extend((own.said.iter()).map(|&i| {
+                let ty = p.params.get(i as usize);
+                hash_of(&(d, 5u8, own.number(i), ty))
+            }));
         }
         cx.defs.give_back(at, def);
         out
     }
 
-    fn event(&self, d: DefId, e: &Ev, shapes: &Shapes) -> Option<u64> {
+    fn event(&self, d: DefId, e: &Ev, shapes: &Shapes, own: &mut Own) -> Option<u64> {
         let of = |s: &Shape| shapes.get(*s);
         Some(match e {
             Ev::Store {
@@ -115,10 +120,10 @@ impl Storing {
                 key,
                 value,
                 site: _,
-            } => hash_of(&(d, 0u8, target, key, value)),
+            } => hash_of(&(d, 0u8, own.all(target), key, own.all(value))),
             Ev::Call { targets, site: _ } => {
                 let to: Vec<_> = (targets.iter())
-                    .filter_map(|(g, s)| Some((*g, self.given(*g, &of(s)?, false)?)))
+                    .filter_map(|(g, s)| Some((*g, own.given(self.given(*g, &of(s)?, false)?))))
                     .collect();
                 (!to.is_empty()).then(|| hash_of(&(d, 1u8, to)))?
             }
@@ -132,10 +137,13 @@ impl Storing {
                     Arg::Param(_) | Arg::Ty(_) => false,
                     Arg::Own | Arg::New(_) | Arg::Payload(_) | Arg::Other => true,
                 };
-                (!fns.iter().all(quiet)).then(|| hash_of(&(d, 2u8, fns, of(actual))))?
+                if fns.iter().all(quiet) {
+                    return None;
+                }
+                hash_of(&(d, 2u8, own.all(fns), own.shape(of(actual))))
             }
             Ev::Closure { k, caps, site: _ } => {
-                let given = self.given(*k, &of(caps)?, true)?;
+                let given = own.given(self.given(*k, &of(caps)?, true)?);
                 hash_of(&(d, 3u8, k, given))
             }
             Ev::FromAny {
@@ -143,8 +151,46 @@ impl Storing {
                 values,
                 methods,
                 site: _,
-            } => hash_of(&(d, 4u8, want, of(values), of(methods))),
+            } => hash_of(&(d, 4u8, want, own.shape(of(values)), own.shape(of(methods)))),
         })
+    }
+}
+
+/// The parameters of a function as what it says tells them: its captures by their numbers, and the others by
+/// theirs after them, which a capture more doesn't move; and which of them it says something of.
+struct Own {
+    captures: u32,
+    said: FxHashSet<u32>,
+}
+
+impl Own {
+    fn number(&self, p: u32) -> u32 {
+        /// Those after the captures count from here.
+        const OTHERS: u32 = 1 << 31;
+        p.checked_sub(self.captures).map_or(p, |p| OTHERS | p)
+    }
+
+    fn all(&mut self, args: &[Arg]) -> Vec<Arg> {
+        let mut one = |a: &Arg| match a {
+            Arg::Param(p) => {
+                self.said.insert(*p);
+                Arg::Param(self.number(*p))
+            }
+            other => other.clone(),
+        };
+        args.iter().map(&mut one).collect()
+    }
+
+    fn given(&mut self, given: Vec<(u32, Vec<Arg>)>) -> Vec<(u32, Vec<Arg>)> {
+        (given.into_iter())
+            .map(|(q, args)| (q, self.all(&args)))
+            .collect()
+    }
+
+    fn shape(&mut self, of: Option<std::rc::Rc<[Vec<Arg>]>>) -> Vec<Vec<Arg>> {
+        (of.iter().flat_map(|of| of.iter()))
+            .map(|args| self.all(args))
+            .collect()
     }
 }
 
