@@ -1,0 +1,14 @@
+true undefined function
+2 made 4 true false null
+1 2 4 true [ 'm', 'label' ]
+5 {"m":5,"label":"made"} true
+1 sub x true true false
+{"n":1,"extra":"x"} [ 'n', 'extra' ] true
+{"v":1} 1 true false [ 'v' ]
+{"v":"s"} s true false [ 'v' ]
+{"v":{"m":2,"label":"made"}} Made { m: 2, label: 'made' } true false [ 'v' ]
+{"v":[1,2,3]} [ 1, 2, 3 ] true false [ 'v' ]
+{"v":true,"w":"w"} true true true [ 'v', 'w' ]
+{"v":{"n":1,"extra":"x"},"w":7} Sub { n: 1, extra: 'x' } true true [ 'v', 'w' ]
+3 true 3 3
+7 7 {"inner":{"id":7}} true

@@ -1,0 +1,100 @@
+//! The `any` table of a class of the program is built where code allocates an object of the class or
+//! of one that extends it (`Cx::note_made`). Code that puts a value of a class nobody makes into an
+//! `any` (what a map gives for a key, a member of a union) holds the table's mark, and none of the
+//! functions its slots would name are lowered.
+
+/// The program of `src`: which of `classes` have `any` slots, and what it prints.
+fn slots(src: &str, classes: &[&str]) -> (Vec<bool>, String) {
+    let p = super::std_src::check_src(src);
+    let v = super::lower_ok(&p);
+    let has = |c: &str| {
+        let end = format!("_{}{c}", c.len());
+        (v.funcs.iter()).any(|f| f.symbol.starts_with("_Gany") && f.symbol.ends_with(&end))
+    };
+    let out = super::run(&p);
+    assert_eq!((out.stderr.as_str(), out.code), ("", 0));
+    (classes.iter().map(|c| has(c)).collect(), out.stdout)
+}
+
+const CLASSES: &str = "class Never { n: number = 1; name: string = \"x\"; tags: string[] = []; }
+class Made { m: number = 2; }
+";
+
+#[test]
+fn a_class_nobody_makes_has_no_any_glue_for_what_a_map_gives() {
+    let src = format!(
+        "{CLASSES}const m = new Map<string, Never>();
+function get(k: string): any {{ return m.get(k); }}
+const v: any = get(\"a\");
+console.log(v === undefined, v?.name);
+"
+    );
+    let (has, out) = slots(&src, &["Never"]);
+    assert_eq!(out, "true undefined\n");
+    assert_eq!(has, [false], "the `any` slots of a class nobody makes");
+}
+
+#[test]
+fn a_union_member_nobody_makes_has_no_any_glue() {
+    let src = format!(
+        "{CLASSES}function pick(k: number): Never | Made | null {{ return k > 0 ? new Made() : null; }}
+const v: any = pick(1);
+console.log(v.m, v instanceof Made, v instanceof Never);
+"
+    );
+    let (has, out) = slots(&src, &["Never", "Made"]);
+    assert_eq!(out, "2 true false\n");
+    assert_eq!(has, [false, true]);
+}
+
+/// `fill` holds a `Made` as `any` before its own code makes one.
+#[test]
+fn a_class_made_after_it_was_held_has_its_table() {
+    let src = format!(
+        "{CLASSES}const all: any[] = [];
+function fill(old: Made[]): void {{
+  for (const o of old) {{ all.push(o); }}
+  old.push(new Made());
+}}
+const old: Made[] = [];
+fill(old);
+fill(old);
+console.log(all.length, all[0].m, all[0] instanceof Made, Object.keys(all[0]));
+"
+    );
+    let (has, out) = slots(&src, &["Never", "Made"]);
+    assert_eq!(out, "1 2 true [ 'm' ]\n");
+    assert_eq!(has, [false, true]);
+}
+
+/// A value's table is its static type's: `Base`'s, of which only objects of `Sub` are made.
+#[test]
+fn a_base_held_as_any_has_its_table_where_a_subclass_is_made() {
+    let src = "class Base { n: number = 1; who(): string { return \"base\"; } }
+class Sub extends Base { override who(): string { return \"sub\"; } }
+function hold(b: Base): any { return b; }
+function make(): Base { return new Sub(); }
+const v: any = hold(make());
+console.log(v.n, v.who(), v instanceof Base, v instanceof Sub, Object.keys(v));
+";
+    let (has, out) = slots(src, &["Base"]);
+    assert_eq!(out, "1 sub true true [ 'n' ]\n");
+    assert_eq!(has, [true]);
+}
+
+/// Shared code allocates the class at a placeholder: every instance of the class counts as made.
+#[test]
+fn a_generic_class_made_by_generic_code_has_its_tables() {
+    let src = "class Box<T> { v: T; constructor(v: T) { this.v = v; } }
+class Named { name: string = \"named\"; }
+function hold<T>(b: Box<T>): any { return b; }
+function make<T>(v: T): Box<T> { return new Box<T>(v); }
+const all: any[] = [hold(make(1)), hold(make(\"s\")), hold(make(new Named())), hold(make([1, 2]))];
+for (const x of all) { console.log(x.v, x instanceof Box); }
+";
+    let (_, out) = slots(src, &[]);
+    assert_eq!(
+        out,
+        "1 true\ns true\nNamed { name: 'named' } true\n[ 1, 2 ] true\n"
+    );
+}

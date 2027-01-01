@@ -120,8 +120,83 @@ impl Cx<'_> {
         // Its objects are counted where the ones held as `any` are, as the table's glue has them.
         let any = self.any_ty();
         self.note_dyn_identity(any, ty);
-        let made = (self.lay.vtables.get(&key)).or_else(|| self.lay.marks.get(&ty));
-        if let Some(&s) = made {
+        match self.lay.vtables.get(&key) {
+            Some(&s) => s,
+            None => self.mark_of(ty),
+        }
+    }
+
+    /// The table for `key` (built once). The `any` table of a class of the program of which the
+    /// pass has allocated no object yet is its mark ([`Self::table_mark`]), and becomes the table
+    /// where one is allocated ([`Self::note_made`]): a value of a class nobody makes is in no `any`.
+    pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
+        if let VtableKey::Impl(index, ty) = key {
+            if self.is_any_impl(index) {
+                if self.unmade(ty) && !self.lay.vtables.contains_key(&key) {
+                    self.note_table(key);
+                    record::named("table", || key.say());
+                    self.lay.unmade_held.insert(ty);
+                    return self.mark_of(ty);
+                }
+                self.note_dyn_held(ty);
+            }
+        }
+        self.vtable_compared(key)
+    }
+
+    /// Is `ty` a class of the program that no code lowered so far in this pass allocates an object
+    /// of, nor of a class that extends it? Std's objects are also made by code that is not lowered
+    /// with the program, a type of C's by C, and a later `velt dev` version may make one of any class.
+    fn unmade(&mut self, ty: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.kind(ty) else {
+            return false;
+        };
+        let def = self.adt_def(d);
+        let own = !def.c_type && !velt_common::std_modules::is_std(&def.name);
+        own && self.is_class(ty)
+            && !self.glue_slots.keep_all
+            && !self.lay.made.contains(&ty)
+            && !self.lay.made_defs.contains(&d)
+            && !self.mentions_ph(ty)
+    }
+
+    /// Code allocates an object of class `ty`: the `any` tables that were asked for of it and of
+    /// its bases, which a value of each may now be held with, are built.
+    pub(in crate::lower) fn note_made(&mut self, ty: TyId) {
+        if self.lay.made.contains(&ty) {
+            return;
+        }
+        let Some(any) = self.hir.any_impl() else {
+            return;
+        };
+        // What building them asks and tells is not the allocating function's.
+        let _apart = record::apart();
+        // Shared code allocates one for each type it stands for.
+        let shared = self.mentions_ph(ty);
+        for c in self.self_and_bases(ty) {
+            self.lay.made.insert(c);
+            let TyKind::Adt(d, _) = self.kind(c) else {
+                continue;
+            };
+            if shared && self.lay.made_defs.insert(d) {
+                let mut held: Vec<TyId> = (self.lay.unmade_held.iter().copied())
+                    .filter(|&h| matches!(self.kind(h), TyKind::Adt(hd, _) if hd == d))
+                    .collect();
+                held.sort();
+                for h in held {
+                    self.lay.unmade_held.remove(&h);
+                    self.vtable(VtableKey::Impl(any, h));
+                }
+            }
+            if self.lay.unmade_held.remove(&c) {
+                self.vtable(VtableKey::Impl(any, c));
+            }
+        }
+    }
+
+    /// The empty static that stands for the `any` table of `ty` until that is built.
+    fn mark_of(&mut self, ty: TyId) -> StaticId {
+        if let Some(&s) = self.lay.marks.get(&ty) {
             return s;
         }
         self.statics.push(StaticData {
@@ -132,16 +207,6 @@ impl Cx<'_> {
         let id = StaticId(self.statics.len() as u32 - 1);
         self.lay.marks.insert(ty, id);
         id
-    }
-
-    /// The table for `key` (built once).
-    pub(in crate::lower) fn vtable(&mut self, key: VtableKey) -> StaticId {
-        if let VtableKey::Impl(index, ty) = key {
-            if self.is_any_impl(index) {
-                self.note_dyn_held(ty);
-            }
-        }
-        self.vtable_compared(key)
     }
 
     /// [`Self::vtable`] for code that only compares a value's descriptor with it (`x as any[]`),
