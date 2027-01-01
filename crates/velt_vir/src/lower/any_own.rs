@@ -67,7 +67,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(Const::Bool(false), Ty::Bool)
             }
             None => {
-                let want = Operand::Const(Const::Static(self.cx.table_mark(ty)), Ty::Ptr);
+                let want = self.table_mark_addr(ty);
                 let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want));
                 let subs = self.generic_base_subclasses(ty);
                 let insts = self.held_instances(ty);
