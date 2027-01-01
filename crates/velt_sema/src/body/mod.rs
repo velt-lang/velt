@@ -400,6 +400,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is of an async function: its defaults that may throw
     /// reject the call's promise (`expr/async_defaults.rs`).
     pub guard_async_defaults: bool,
+    /// The call about to be checked can hold its arguments before its defaults run
+    /// (`expr/async_defaults.rs`, "The order").
+    pub order_defaults: bool,
     /// The span of the operand of the `await` being checked, and of a guarded call there whose
     /// held arguments `await_expr` puts first (`expr/async_defaults.rs`).
     pub awaited_call: Option<Span>,

@@ -194,17 +194,17 @@ pub fn run(root: &Path, graph: &Graph, plan: &Plan, opts: &Options) -> Result<()
         gate.summary();
         return Ok(());
     }
+    // Unit tests need no standalone programs. Nextest builds their libraries and test binaries.
     let build = opts.archive.is_none()
+        && part.half != Half::Unit
         && (((part.has(Part::Test) || steps) && plan.needs_build())
             || goldens
             || wasm
             || identity
             || units);
     if build {
-        // Every later step reuses this build: the same packages and targets resolve the same
-        // features, so nothing compiles twice below. Any test target makes
-        // cargo resolve the dev-dependencies' features too, so the goldens alone (the libraries,
-        // `velt`, the runtimes and the golden test) resolve like `--all-targets`.
+        // Any test target makes cargo resolve the dev-dependencies' features too, so the goldens
+        // alone (the libraries, `velt`, the runtimes and the golden test) resolve like `--all-targets`.
         let mut b = cargo(&["build"]);
         b.args(&build_ws);
         if part.has(Part::Test) && part.half == Half::Both {
