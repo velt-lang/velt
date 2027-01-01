@@ -35,7 +35,8 @@ const ENV_CLONES_SHARE: u64 = 50;
 /// ...but the first so many copies of a program are made whatever they add, each of a function at
 /// most [`ENV_CLONE_COST`] big: a wrapper with some work of its own is larger than a small
 /// program's share, and its copy is what lets the captured setup's result be followed. The number
-/// is what keeps a whole release build of 500 small made constants within 3 %.
+/// is what keeps a whole release build of 500 small made constants within 3 %; they count towards
+/// the share, so such a program gets these and no more.
 const ENV_CLONES_FIRST: usize = 16;
 const ENV_CLONE_COST: u64 = 400;
 /// How std's functions' names begin (velt_vir `mangle`: the module path `std/…`), and glue's.
@@ -121,8 +122,7 @@ impl Specializations {
         program.funcs.push(body);
         self.made.push((func, 0, known.clone(), clone));
         self.count += 1;
-        // The first ones are outside the share.
-        self.env_cost += if first { 0 } else { size };
+        self.env_cost += size;
         self.env_count += 1;
         self.direct.push((clone, known.codes()));
         Some(clone)
