@@ -1,0 +1,46 @@
+// A runtime that gives the `StringBuilder` its markup goes to: each call of another function ends the
+// markup before it. `jsxWriteMarkup` itself is called by `velt dev` alone.
+import { StringBuilder } from "velt/text";
+import { type Child, childText, Element } from "../core";
+
+export * from "../core";
+
+export class Out {
+  markup: StringBuilder = new StringBuilder(64);
+  pieces: string[] = [];
+
+  add(piece: string): void {
+    const before = this.markup.take();
+    if (before !== "") {
+      this.pieces.push(`m ${before}`);
+    }
+    this.pieces.push(piece);
+  }
+}
+
+export function jsxMarkupBuilder(out: Out): StringBuilder {
+  return out.markup;
+}
+
+export function jsxWriteMarkup(out: Out, markup: string): void {
+  out.add(`called with ${markup}`);
+}
+
+export function jsxWriteText(out: Out, text: string): void {
+  out.add(`t ${text}`);
+}
+
+export function jsxWriteAttr<V>(out: Out, name: string, value: V): void {
+  out.add(`a ${name} ${value}`);
+}
+
+export function jsxWriteChild(out: Out, child: Child): void {
+  out.add(`c ${childText(child)}`);
+}
+
+export function jsxWritten(write: (out: Out) => void): Element {
+  const out = new Out();
+  write(out);
+  out.add("");
+  return new Element(out.pieces.join("|"));
+}
