@@ -74,8 +74,12 @@ impl Cx<'_> {
     /// The weak slot of the `any` table of `t` (module docs).
     ///
     /// Where only a cycle collection reads it (`Cx::traces_any`), it is the trace glue of a counted
-    /// object, 1 for one that refers to nothing, or 2 for one of a tracked class with a table.
+    /// object, 1 for one that refers to nothing, or 2 for one of a tracked class with a table. And
+    /// there it is that of a function's box (glue/trace_env.rs).
     pub(in crate::lower) fn weak_slot(&mut self, t: TyId) -> WeakSlot {
+        if self.holds_env(t) && self.traces_fn_box(t) {
+            return WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::FnBoxTrace, t))));
+        }
         let object = match self.weak_object() {
             true => self.weak_keyable(t),
             false => (self.is_class(t) || self.boxed(t)) && self.counted(t),
@@ -359,6 +363,19 @@ impl FnLower<'_, '_> {
         if !self.cx.weak_object() {
             self.visit_by_table(word.clone(), data.clone(), tv, done);
         }
+        if self.cx.traces_fn_boxes() {
+            let tag = self.any_tag_word(desc.clone());
+            let bit = cint(super::any::TAG_FN_BOX_BIT as i128, Ty::U64);
+            let bit = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, tag, bit));
+            let is = Rvalue::Binary(BinOp::Ne, bit, cint(0, Ty::U64));
+            let is = self.rvalue_temp(Ty::Bool, is);
+            let (boxed, other) = (self.new_block(), self.new_block());
+            self.branch(is, boxed, other);
+            self.switch_to(boxed);
+            self.visit_fn_box(data.clone(), word.clone(), tv);
+            self.goto(done);
+            self.switch_to(other);
+        }
         let tf = self.weak_word_trace(word);
         self.call_visit(tv, data.clone(), tf);
         self.goto(done);
@@ -390,9 +407,7 @@ impl FnLower<'_, '_> {
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
             self.switch_to(yes);
-            let vt = self.cx.ty(c);
-            let dp = self.operand_place(data.clone(), Ty::Ptr);
-            self.trace_fn_value(&proj(&dp, Proj::Deref(vt)), c, tv);
+            self.trace_boxed_fn(data.clone(), c, tv);
             self.goto(done);
             self.switch_to(no);
         }
@@ -402,6 +417,18 @@ impl FnLower<'_, '_> {
 }
 
 impl Cx<'_> {
+    /// Does the `any` table of the function type `t` name the glue of its box ([`Self::weak_slot`]): does a
+    /// cycle collection look into it? (Where `object` is weakly held, [`Self::held_fns`] says which do.)
+    pub(super) fn traces_fn_box(&mut self, t: TyId) -> bool {
+        !self.weak_object() && self.traces_any() && self.refers(t)
+    }
+
+    /// Does [`Self::traces_fn_box`] hold for a function type that dynamic values hold?
+    fn traces_fn_boxes(&mut self) -> bool {
+        let held: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
+        (held.into_iter()).any(|t| self.holds_env(t) && self.traces_fn_box(t))
+    }
+
     /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose
     /// environment the trace glue visits, sorted; found once per pass.
     pub(in crate::lower) fn held_fns(&mut self) -> std::rc::Rc<[TyId]> {
@@ -413,7 +440,7 @@ impl Cx<'_> {
             return fns.clone();
         }
         let mut fns: Vec<TyId> = (self.boxing.dyn_types.all(o).copied())
-            .filter(|&t| matches!(self.kind(t), TyKind::FnPtr { .. }))
+            .filter(|&t| self.holds_env(t))
             .collect();
         fns.sort_by_key(|t| t.0);
         fns.retain(|&t| !self.boxed(t) && !self.shared_dyn_box(t) && self.refers(t));
