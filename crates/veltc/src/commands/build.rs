@@ -322,6 +322,10 @@ pub fn build_options(args: &BuildArgs) -> Result<BuildOptions, String> {
         if let Some(why) = velt_common::target::refusal(target) {
             return Err(why);
         }
+        // Else std would say that it has no file for the build.
+        if velt_common::target::System::of(target).is_none() {
+            return Err(super::check::unsupported(target));
+        }
         if args.emit == Emit::Exe {
             velt_link::refuse_link_here(target)?;
         }
