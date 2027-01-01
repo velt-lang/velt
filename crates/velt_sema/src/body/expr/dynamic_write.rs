@@ -539,16 +539,17 @@ impl FnCx<'_, '_> {
         Err(None)
     }
 
-    /// Notes the write `target` of a `key` the program names to the object `obj`
-    /// (`extra_keys::named`).
+    /// Notes the write `target` of `key` to the object `obj` (`extra_keys::named`): one the program
+    /// names, or one known only when it runs (`o[k] = v`, #8399), which may be a key the object
+    /// lacks.
     pub(super) fn note_named_write(&mut self, obj: &hir::Expr, target: &ast::Expr, key: &WriteKey) {
-        let (WriteKey::Str(k) | WriteKey::Sym(k, _)) = key else {
-            return;
-        };
-        let name = name_of(k);
-        if name.is_empty() || self.cx.scopes[self.module].is_std {
+        if self.cx.scopes[self.module].is_std {
             return;
         }
+        let name = match key {
+            WriteKey::Str(k) | WriteKey::Sym(k, _) => name_of(k),
+            WriteKey::Num(_) | WriteKey::Keyed(_) => String::new(),
+        };
         if let ast::ExprKind::Member { object, .. } | ast::ExprKind::Index { object, .. } =
             &strip(target).kind
         {

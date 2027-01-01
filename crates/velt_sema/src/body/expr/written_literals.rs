@@ -76,6 +76,7 @@ impl FnCx<'_, '_> {
                         continue;
                     };
                     self.cx.object_impls.views.made.push(m);
+                    self.cx.note_empty_held(m);
                     for p in props {
                         let field = |k: &ast::Ident| {
                             let fields = &self.cx.adt(d)?.fields;

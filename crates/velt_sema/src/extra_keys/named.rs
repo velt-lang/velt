@@ -1,9 +1,15 @@
 //! The object types the program gives a key they lack through an `any` it makes of the object right
 //! there (`(o as any).mark = true`, #5159): the write names the object and the key, so the objects of
 //! the type keep the keys it lacks (`crate::extra_keys`), as Node's do. Functions with properties
-//! (`crate::callables`) are such objects too. A write through a value known only as an `any` names
-//! no type, and an instance of a class has the fields of its class: both stay a `TypeError`. A
-//! program without such a write pays nothing.
+//! (`crate::callables`) are such objects too. The key may be one known only when the program runs
+//! (`o[k] = v`, #8399): it may be one the object lacks.
+//!
+//! A write through a value known only as an `any` names no type. It may reach an object without
+//! fields that became an `any` (`let o: any = {}`, `fill({})`, a field `bag: any = {}`), which is
+//! there to be given keys and has no field a key could be: such objects keep keys in a program
+//! with such a write ([`AddedKeys::empty`]). An object made with fields that only such a write
+//! reaches, and an instance of a class, which has the fields of its class, stay a `TypeError`. A
+//! program without a write pays nothing.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -36,6 +42,10 @@ pub(crate) struct AddedKeys {
     pub cast_from: Vec<CastFrom>,
     /// The program makes proxies: every such cast is a view of the object.
     pub proxies: bool,
+    /// A write names no object: its receiver is known only as an `any`.
+    unnamed: bool,
+    /// The object types without fields whose objects become an `any` (module docs).
+    empty: Vec<TyId>,
 }
 
 /// `const x = o as T`, of a constant `o` that is seen as `any`.
@@ -89,7 +99,24 @@ impl AddedKeys {
     /// Does a body noted here make such a write? Which objects of the program get the key is known
     /// with the program: a package that does isn't checked before it, in std's unit (`units::fit`).
     pub(crate) fn writes(&self) -> bool {
-        !self.known.is_empty() || !self.generic.is_empty()
+        !self.known.is_empty() || !self.generic.is_empty() || self.fills_empty()
+    }
+
+    /// May a write that names no object give a key to one made empty (module docs)?
+    fn fills_empty(&self) -> bool {
+        self.unnamed && !self.empty.is_empty()
+    }
+
+    /// An object of type `t`, which has no fields, becomes an `any`.
+    pub(crate) fn empty_made(&mut self, t: TyId) {
+        if !self.empty.contains(&t) {
+            self.empty.push(t);
+        }
+    }
+
+    /// A write through an `any` names no object (`Reflect.set(o, k, v)`).
+    pub(crate) fn unnamed_write(&mut self) {
+        self.unnamed = true;
     }
 
     /// Is a member of the value of the cast at `span` assigned to?
@@ -178,6 +205,18 @@ fn cast_from(cx: &Ctx, made: Constant, init: &Expr, at: Declared) -> Option<Cast
 }
 
 impl Ctx<'_> {
+    /// A value of type `t` becomes an `any` in the program's own code: noted where `t` is an object
+    /// type without fields ([`AddedKeys::empty`]).
+    pub(crate) fn note_empty_held(&mut self, t: TyId) {
+        let TyKind::Adt(d, _) = *self.ty.kind(t) else {
+            return;
+        };
+        let empty = |a: &crate::defs::AdtInfo| a.kind == AdtKind::Anon && a.fields.is_empty();
+        if self.adt(d).is_some_and(empty) {
+            self.added_keys.empty_made(t);
+        }
+    }
+
     /// Notes what object the constant `of`, declared with the value `init`, is made of, where it sees it as `any` or as a record.
     pub(crate) fn note_made_of(&mut self, of: Constant, init: &Expr, at: Declared) {
         let seen = self.dynamic(init.ty).is_some() || self.view_record(init.ty).is_some();
@@ -215,8 +254,9 @@ impl Ctx<'_> {
         let cast = casts(object)
             .last()
             .and_then(|at| *self.added_keys.casts.get(at)?);
-        if let Some(t) = converted(self, obj, at).or(cast) {
-            self.note_key_given(t, key, body);
+        match converted(self, obj, at).or(cast) {
+            Some(t) => self.note_key_given(t, key, body),
+            None => self.added_keys.unnamed = true,
         }
     }
 
@@ -269,6 +309,7 @@ fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
 pub(crate) fn any(cx: &Ctx) -> bool {
     let writes = &cx.added_keys;
     !writes.generic.is_empty()
+        || writes.fills_empty()
         || (writes.known.iter()).any(|(t, key)| match *cx.ty.kind(*t) {
             TyKind::Dyn(iface, _) => implementers(cx, iface, key).next().is_some(),
             _ => true,
@@ -311,6 +352,9 @@ pub(super) fn objects(cx: &mut Ctx) -> Vec<TyId> {
         }
     }
     let mut out: Vec<TyId> = vec![];
+    if cx.added_keys.fills_empty() {
+        out.extend(&cx.added_keys.empty);
+    }
     for (t, key) in writes {
         match *cx.ty.kind(t) {
             TyKind::Dyn(iface, _) => out.extend(implementers(cx, iface, &key)),

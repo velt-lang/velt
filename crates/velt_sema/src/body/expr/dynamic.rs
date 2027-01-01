@@ -343,6 +343,7 @@ impl FnCx<'_, '_> {
             self.cx.note_any_held(h.ty);
             self.cx.note_own_source(h.ty);
             self.note_held_text(h.ty);
+            self.cx.note_empty_held(h.ty);
         }
         let mut h = h;
         self.force_move(&mut h);
