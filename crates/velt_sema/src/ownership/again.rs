@@ -781,6 +781,12 @@ impl<'m> Again<'_, 'm> {
         }
         visited.iter().for_each(|&d| finish_body(cx, d));
         visited.extend(self.gone.iter().filter(|d| !set.contains(d)));
+        // A function the edit took out of the program is none that a pass over all would note.
+        for d in &visited {
+            if cx.rec.orphans.contains(d) {
+                cx.kept_fns.closure_free.remove(d);
+            }
+        }
         Ok(visited)
     }
 }

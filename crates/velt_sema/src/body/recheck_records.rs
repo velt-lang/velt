@@ -160,37 +160,38 @@ pub(crate) fn code_place(cx: &Ctx, d: DefId) -> velt_common::Span {
     }
 }
 
-/// The definitions `gone`, to be left without code once their checks are undone ([`leave_empty`]).
-pub(crate) fn to_leave(cx: &Ctx, gone: &[DefId]) -> Vec<(DefId, Option<Def>)> {
-    gone.iter()
-        .map(|&d| (d, cx.defs[d.0 as usize].clone()))
+/// The definitions `gone`, to be left without code once their checks are undone ([`leave_empty`]): each as it is,
+/// and a variable's value.
+pub(crate) fn to_leave(cx: &Ctx, gone: &[DefId]) -> Vec<Left> {
+    let value = |d: DefId| cx.global(d).and_then(|g| g.init.clone());
+    (gone.iter())
+        .map(|&d| (d, cx.defs[d.0 as usize].clone(), value(d)))
         .collect()
 }
 
+pub(crate) type Left = (DefId, Option<Def>, Option<crate::hir::Expr>);
+
 /// Leaves definitions of functions and variables that are gone without code, under a name that says so: nothing
 /// refers to them, and their numbers stay.
-pub(crate) fn leave_empty(cx: &mut Ctx, left: Vec<(DefId, Option<Def>)>) {
-    for (d, def) in left {
+pub(crate) fn leave_empty(cx: &mut Ctx, left: Vec<Left>) {
+    for (d, mut def, value) in left {
         cx.fn_defs.retain(|f| *f != d);
-        let mut def = def;
-        match &mut def {
-            Some(Def::Fn(f)) => {
-                f.body.block.stmts.clear();
-                f.body.block.value = None;
-                f.captures.clear();
-                f.name = crate::interface::taken_out(&f.name, d);
-                cx.fn_info_mut(d).state = BodyState::Done;
-            }
-            Some(Def::Global(g)) => {
-                g.name = crate::interface::taken_out(&g.name, d);
-                g.is_slot = false;
-                g.init.kind = crate::hir::ExprKind::Lit(crate::hir::Lit::Null);
-                if let crate::defs::DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
-                    (g.stored, g.init) = (false, None);
-                    g.state = BodyState::Done;
-                }
-            }
-            _ => {}
+        if let Some(Def::Fn(f)) = &mut def {
+            f.body.block.stmts.clear();
+            f.body.block.value = None;
+            f.captures.clear();
+            f.name = crate::interface::taken_out(&f.name, d);
+            cx.fn_info_mut(d).state = BodyState::Done;
+        }
+        // (A variable's definition is made of its record in the end: `finalize::fixed_def`.)
+        if let crate::defs::DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
+            g.qual_name = crate::interface::taken_out(&g.qual_name, d);
+            g.stored = false;
+            g.state = BodyState::Done;
+            g.init = value.map(|mut value| {
+                value.kind = crate::hir::ExprKind::Lit(crate::hir::Lit::Null);
+                value
+            });
         }
         cx.defs[d.0 as usize] = def;
         cx.rec.orphans.insert(d);
