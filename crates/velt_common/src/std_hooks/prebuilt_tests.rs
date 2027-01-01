@@ -165,9 +165,8 @@ fn the_executor_is_one_object() {
     assert_eq!(object_of(BLOCKS_MODULE_ENTRY, false), BLOCKS_MODULE_ENTRY);
     assert_eq!(object_of(spawn, false), EXECUTOR);
     assert!(for_target(EXECUTOR, true, false) && for_target(EXECUTOR, false, false));
-    // Native release builds compile the executor in.
-    assert!(executor_object(true, true) && executor_object(true, false));
-    assert!(executor_object(false, false) && !executor_object(false, true));
+    // Release builds compile the executor in.
+    assert!(executor_object(false) && !executor_object(true));
     assert!(calls_objects(EXECUTOR, true).is_empty());
     for other in calls_objects(EXECUTOR, false) {
         assert!(for_target(other, false, false), "{other}");
@@ -225,6 +224,13 @@ fn the_tls_engine_is_one_object_of_debug_builds() {
     }
     assert!(linked_in(TLS, false, false) && !linked_in(TLS, false, true));
     assert!(linked_in("lang_hooks_process_argv", false, true));
+    // A release module for WebAssembly has no object in it, a debug one does.
+    for object in [EXECUTOR, REGEX, "lang_hooks_process_argv"] {
+        assert!(
+            linked_in(object, true, false) && !linked_in(object, true, true),
+            "{object}"
+        );
+    }
     let served = of_object(TLS, false, false).count();
     assert_eq!(
         served,

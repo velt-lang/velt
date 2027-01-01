@@ -339,11 +339,11 @@ it reaches, into one object (`std_cache/prebuilt.rs`, `prebuilt_object.rs`):
   CPU where the toolchain has none, and by `VELT_PREBUILT_HOOKS=fill` after a build that missed.
   Of several builds at once one makes an object, and the others go on without it (`prebuilt_fill.rs`).
   `VELT_PREBUILT_HOOKS=0` turns prebuilt objects off. `velt cache warm --all` also fills the objects
-  of `--release --cpu native` and those WebAssembly builds link (below), for wasm32-wasip1 and
+  of `--release --cpu native` and those debug builds for WebAssembly link (below), for wasm32-wasip1 and
   wasm32-unknown-unknown; a build that misses one compiles the module's code into the program.
 - **WebAssembly** links the objects of every prebuilt module as native builds do, compiled for
-  its target, except module_blocks.velt's: the executor's object serves it there, in debug and
-  release builds alike, so that a program holds one copy of the executor's state and of the blocks of module state. The other
+  its target, in debug builds only: a release build links none, as its module is downloaded and was
+  a third larger with them. Except module_blocks.velt's: the executor's object serves it there, so that a program holds one copy of the executor's state and of the blocks of module state. The other
   objects call the program's writer and end of a panic (`prebuilt::calls_out`), which the
   program exports as natively; so does the executor's, as the writer is std's with its buffers
   on both WebAssembly targets (out_hooked_wasi.velt: what one thread leaves of it, its idle and
