@@ -8,6 +8,7 @@ use velt_syntax::ast;
 
 use super::key::is_key;
 use super::open_spread::Open;
+use super::props::is_constant;
 use super::provider::Provider;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, DefId, ExprKind as H, TyId};
@@ -70,10 +71,20 @@ impl FnCx<'_, '_> {
     ) -> Option<Vec<Attr>> {
         let tag_attrs = self.tag_attrs(p, tag, tag_span).ok()?;
         let mut out: Vec<Attr> = vec![];
-        let attrs: Vec<&ast::JsxAttr> = el.attrs.iter().filter(|a| !is_key(a)).collect();
-        for (i, a) in attrs.iter().enumerate() {
+        let mut spread = false;
+        for (i, a) in el.attrs.iter().enumerate() {
             match a {
+                // `createElement(tag, { ...o, key })`: after a spread the key has its place.
+                _ if is_key(a) => {
+                    if spread {
+                        self.bind_attrs(&mut out, lets);
+                        let key = self.jsx_key(p, el);
+                        open.key = Some(self.temp("<key>", key, lets));
+                    }
+                }
                 ast::JsxAttr::Spread { expr, span } => {
+                    spread = true;
+                    self.bind_attrs(&mut out, lets);
                     let fields = self.spread_source(expr, lets);
                     let names = fields.iter().map(|f| f.0.clone()).collect();
                     self.open_spread(names, open, lets);
@@ -84,7 +95,7 @@ impl FnCx<'_, '_> {
                         let written = h.ty;
                         // One that a later attribute replaces only holds its place: as in `tsc`, its value isn't
                         // checked.
-                        let value = match is_written(&attrs[i + 1..], &name) {
+                        let value = match is_written(&el.attrs[i + 1..], &name) {
                             true => self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, *span),
                             false => self.attr_converted(p, h, fty, &name, tag),
                         };
@@ -124,6 +135,17 @@ impl FnCx<'_, '_> {
             self.missing_attrs(t, &out, tag_span);
         }
         Some(out)
+    }
+
+    /// Evaluates the attributes so far, before what `lets` gets next (a spread source, a key).
+    fn bind_attrs(&mut self, out: &mut [Attr], lets: &mut Vec<hir::Stmt>) {
+        for a in out.iter_mut().filter(|a| a.fixed.is_none()) {
+            if a.explicit && !is_constant(&a.value) {
+                let none = self.unit_expr(a.value.span);
+                let value = std::mem::replace(&mut a.value, none);
+                a.value = self.temp("<attr>", value, lets);
+            }
+        }
     }
 
     /// TS2741 for every attribute the tag requires (a field that is not `T | null`) but `el`
@@ -330,9 +352,9 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// Is an attribute `name` written among `attrs`?
-fn is_written(attrs: &[&ast::JsxAttr], name: &str) -> bool {
-    (attrs.iter())
+/// Is an attribute `name` written among `attrs`? (A key is none.)
+fn is_written(attrs: &[ast::JsxAttr], name: &str) -> bool {
+    (attrs.iter().filter(|a| !is_key(a)))
         .any(|a| matches!(a, ast::JsxAttr::Named { name: n, .. } if attr_name(n).0 == name))
 }
 

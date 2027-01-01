@@ -27,7 +27,11 @@ const B_STATE: usize = 0;
 const B_PTR: usize = 8;
 const B_RELEASE: usize = 16;
 
-/** A release, as the block keeps it (a function value's layout doesn't depend on `T`). */
+/**
+ * A release, as the block keeps it: put there and taken out as this one type. How a function value
+ * is called depends on its type (whether it hands back an error), so one of `(p: Ptr<T>) => void`
+ * is not one of these, though a `Ptr<T>` and a `Ptr<void>` are the same word.
+ */
 type Release = (p: Ptr<void>) => void;
 
 /** The block's size: its state, its pointer and the release closure. */
@@ -94,10 +98,13 @@ export class NativeHandle<T> {
 export function handleBlock<T>(ptr: Ptr<T>, release: (p: Ptr<T>) => void): usize {
   const b = m.zeroed(blockSize());
   m.st(b + B_PTR, Ptr.addressOf(ptr));
-  // SAFETY: the block's room for the closure, holding none; taken once, by `releaseOnce`. A
-  // `Ptr<T>` and a `Ptr<void>` are the same word, so the closure is called with the pointer.
+  // SAFETY: the block's room for the closure, holding none; taken once, by `releaseOnce`, which
+  // gives it the pointer `ptr` was.
   unsafe {
-    slotPut<(p: Ptr<T>) => void>(b + B_RELEASE, release);
+    slotPut<Release>(b + B_RELEASE, (p) => {
+      // SAFETY: `ptr` again, a `Ptr<T>` (never 0).
+      release(unsafe { Ptr.orNull<T>(Ptr.addressOf(p)) }!);
+    });
   }
   m.st(b + B_STATE, OWNED as usize);
   return b;
@@ -134,10 +141,10 @@ export function handleLeave(b: usize): void {
       next |= RELEASED;
     }
     if (m.cas(b + B_STATE, s as usize, next as usize) === (s as usize)) {
+      const gone = (next & CALLS) === 0 && (next & OWNED) === 0;
       if (last && (s & RELEASED) === 0) {
-        releaseOnce(b);
-      }
-      if ((next & CALLS) === 0 && (next & OWNED) === 0) {
+        releaseOnce(b, gone);
+      } else if (gone) {
         m.release(b, blockSize());
       }
       return;
@@ -203,9 +210,8 @@ export function handleClose(b: usize, gone: bool): void {
     }
     if (m.cas(b + B_STATE, s as usize, next as usize) === (s as usize)) {
       if (idle && (s & RELEASED) === 0) {
-        releaseOnce(b);
-      }
-      if (idle && gone) {
+        releaseOnce(b, gone);
+      } else if (idle && gone) {
         m.release(b, blockSize());
       }
       return;
@@ -213,10 +219,17 @@ export function handleClose(b: usize, gone: bool): void {
   }
 }
 
-/** Runs the release of block `b` (its state just took RELEASED: once), dropping the closure. */
-function releaseOnce(b: usize): void {
+/**
+ * Runs the release of block `b` (its state just took RELEASED: once), dropping the closure. `gone`:
+ * nobody needs the block any more, which is freed first, as the release may throw.
+ */
+function releaseOnce(b: usize, gone: bool): void {
   // SAFETY: the closure the constructor put there, taken once (RELEASED was just set).
   const release = unsafe { slotTake<Release>(b + B_RELEASE) };
+  const ptr = m.ld(b + B_PTR);
+  if (gone) {
+    m.release(b, blockSize());
+  }
   // SAFETY: as in `use`.
-  release(unsafe { Ptr.orNull<void>(m.ld(b + B_PTR)) }!);
+  release(unsafe { Ptr.orNull<void>(ptr) }!);
 }

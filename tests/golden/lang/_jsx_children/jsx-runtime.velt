@@ -1,0 +1,56 @@
+// A runtime whose `Child` has several arrays, as one has that keeps lists of texts apart.
+
+export abstract class Part {
+  abstract text(): string;
+}
+
+export class Element extends Part {
+  constructor(private shown: string) {
+    super();
+  }
+  text(): string {
+    return this.shown;
+  }
+}
+
+export type Few = string | number | null;
+export type Child = Part | Few | Few[] | Child[] | Part[];
+export type AttrValue = string | number | null;
+export type ElementChildrenAttribute = { children: Child };
+
+export interface IntrinsicElements {
+  b: { children?: Child };
+}
+
+export function shown(c: Child): string {
+  if (c instanceof Part) {
+    return c.text();
+  }
+  if (Array.isArray(c)) {
+    return `[${(c as Child[]).map(shown).join(",")}]`;
+  }
+  return `${c}`;
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  return new Element(`<${children.map(shown).join("")}>`);
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Element(children.map(shown).join(""));
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Element,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  return component(props);
+}

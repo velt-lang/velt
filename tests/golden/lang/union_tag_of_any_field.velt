@@ -1,0 +1,26 @@
+// A union told apart by a literal field asks its object which member it is also where the object's own field
+// is an `any`, a `string | number` or an accessor of such a type (#7892): another name of the object may have
+// written it since.
+type State = { kind: "on"; n: number } | { kind: "off"; n: number };
+const told = (s: State): string => (s.kind === "on" ? "on" : "off");
+function f(first: any): void { const b: any = { kind: first, n: 1 }; const s = b as State; b.kind = "off"; console.log(told(s)); }
+f("on");
+function g(first: string | number): void { const b: any = { kind: first, n: 1 }; const s = b as State; b.kind = "off"; console.log(told(s)); }
+g("on");
+let held: any = "on";
+const acc: any = { get kind(): any { return held; }, n: 1 };
+const st = acc as State; console.log(told(st)); held = "off"; console.log(told(st));
+const thr: any = { get kind(): any { if (held === "x") throw new Error("get"); return held; }, n: 1 };
+const t2 = thr as State; held = "x"; try { console.log(told(t2)); } catch (e) { console.log("caught", (e as Error).message); }
+
+// One written through the union too.
+const b: any = { kind: "on" as any, n: 1 };
+const u = b as State;
+u.n = 4;
+b.kind = "off";
+console.log(told(u), u.n);
+b.kind = "on";
+switch (u.kind) {
+  case "on": console.log("ON", u.n); break;
+  case "off": console.log("OFF"); break;
+}

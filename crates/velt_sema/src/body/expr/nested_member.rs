@@ -89,7 +89,7 @@ impl FnCx<'_, '_> {
 
     /// The members of `t` but `null` and `undefined`: itself, when it is no union.
     fn members_of(&mut self, t: TyId) -> Vec<TyId> {
-        let t = self.cx.ty.opt_payload(t).unwrap_or(t);
+        let t = self.cx.ty.core(t).unwrap_or(t);
         self.cx.union_members(t).unwrap_or_else(|| vec![t])
     }
 
