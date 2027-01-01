@@ -719,7 +719,7 @@ impl KeptCheck {
                                     Some(next),
                                     None,
                                     None,
-                                    (None, None, None),
+                                    (None, None, None, None),
                                 ));
                             }
                         }
@@ -746,6 +746,7 @@ impl KeptCheck {
                     crate::kept_calls::left(),
                     crate::kept_block::left(),
                     crate::ownership::libraries_left(),
+                    crate::view_refusal::kept::left(),
                 ),
             ))
         })?;
@@ -756,6 +757,7 @@ impl KeptCheck {
             versions.calls_over_all,
             versions.block_over_all,
             versions.libraries_walked,
+            versions.views_over_all,
         ) = left;
         drop(versions);
         match &mut out {
@@ -767,20 +769,5 @@ impl KeptCheck {
             }
         }
         Ok(out)
-    }
-
-    /// Gives `program`, the last reload's, whose edits are in `files`, the numbers of `before`, the version it is
-    /// made after (`crate::kept_numbers`), or leaves it its own, and says why. `types`: `before`'s, and after them
-    /// those its lowering made.
-    pub fn align(
-        &self,
-        (before, types): (&crate::hir::Program, &crate::hir::TyTable),
-        program: &mut crate::hir::Program,
-        files: &[velt_common::FileId],
-    ) -> Result<crate::Aligned, String> {
-        let mut versions = self.versions.borrow_mut();
-        let (numbers, done) = crate::kept_numbers::align((before, types), program, files)?;
-        versions.next_numbers = numbers;
-        Ok(done)
     }
 }
