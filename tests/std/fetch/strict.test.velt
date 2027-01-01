@@ -198,7 +198,7 @@ describe("a request", () => {
       "é",
       "a:",
     ]) {
-      const why = `EINVAL '${method}' is not a valid HTTP method.`;
+      const why = `'${method}' is not a valid HTTP method.`;
       expect(await result(url, { method })).toBe(why);
       let made = "made";
       try {
@@ -206,14 +206,46 @@ describe("a request", () => {
       } catch (e) {
         made = `${e instanceof IoError ? e.code : e.name} ${e.message}`;
       }
-      expect(made).toBe(why);
+      expect(made).toBe(`TypeError ${why}`);
     }
     expect(heads.tryReceive()).toBe(null);
   });
 
+  it("has an absolute URL", () => {
+    // The text in the middle is what std makes a received request with: only that very one counts.
+    const mark = ["the URL a server received", " with its request"].join("");
+    for (const url of ["", "\0", "a", "/a", "//a", "http://", mark, "http://a:b@c/"]) {
+      let made = "made";
+      try {
+        made = new Request(url).url;
+      } catch (e) {
+        made = e.name;
+      }
+      expect(`${JSON.stringify(url)} ${made}`).toBe(`${JSON.stringify(url)} TypeError`);
+    }
+    expect(new Request("http://a.test/b/../c").url).toBe("http://a.test/c");
+    // The rest of a URL is written the same after a host outside ASCII (Node gives `xn--bcher-kva.example`).
+    for (const host of ["a.test", "b\u00fccher.example"]) {
+      const url = `  http://${host}:80/a b/../\u00fc\r\nx-added: 1\u0000\u007f\t?q \r\n#h `;
+      const clean = `http://${host}/%C3%BCx-added:%201%00%7F?q%20#h`;
+      expect(new Request(url).url).toBe(clean);
+      expect(Response.redirect(url).headers.get("location")).toBe(clean);
+    }
+    for (const bad of [
+      "a:b@b\u00fccher.example",
+      "b\u00fc cher",
+      "b\u00fc\u0000",
+      "b\u00fc%0d",
+      "b\u00fc\u0085",
+    ]) {
+      expect(() => new Request(`http://${bad}/`)).toThrow("URL");
+      expect(() => Response.redirect(`http://${bad}/`)).toThrow("URL");
+    }
+  });
+
   it("has none of the methods the standard forbids", async () => {
     for (const method of ["CONNECT", "connect", "TRACE", "Track"]) {
-      expect(await result(url, { method })).toBe(`EINVAL '${method}' HTTP method is unsupported.`);
+      expect(await result(url, { method })).toBe(`'${method}' HTTP method is unsupported.`);
     }
     expect(heads.tryReceive()).toBe(null);
   });
@@ -229,7 +261,7 @@ describe("a request", () => {
   it("sends no line end from a header, a path or a query", async () => {
     for (const bad of ["a\r\nb: c", "a\nb", "a\rb", "a\0b"]) {
       expect(await result(url, { headers: { "x-a": bad } })).toBe(
-        "EINVAL invalid value of header x-a",
+        `Headers.append: "${bad}" is an invalid header value.`,
       );
     }
     expect(await result(url, { headers: { "x\r\ny": "a" } })).toContain("invalid header name");

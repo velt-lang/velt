@@ -37,7 +37,7 @@ export interface ResponseParts {
 /**
  * The parts of `res` to write: its status, headers and body, the body as the response holds it
  * (no copy of a text or bytes). A streamed body (one made from a stream, or a fetched response's
- * body) is used up, as sending it does in JS: `IoError` "EINVAL" if it was read already. A
+ * body) is used up, as sending it does in JS: `TypeError` if it was read already. A
  * fetched body arrives decoded, so its `content-encoding` is not among the headers.
  */
 export function responseParts(res: Response): ResponseParts throws IoError {

@@ -34,6 +34,9 @@ async function handle(req: Request): Promise<Response> {
     r.headers.append("x-one", "one");
     return r;
   }
+  if (path == "/passed-on") {
+    return new Response("x", { status: Number(new URL(req.url).searchParams.get("status")) });
+  }
   if (path == "/start") {
     const r = new Response(null, { status: 302 });
     r.headers.append("location", "/b");
@@ -192,6 +195,23 @@ describe("fetch", () => {
     );
     // Only HTTP whitespace is trimmed from header values, not a no-break space.
     expect(new Headers({ "x-s": "\u00a0 v \t" }).get("x-s")).toBe("\u00a0 v");
+  });
+
+  it("answers 500 where a handler makes a response no status or body can have", async () => {
+    for (const status of ["999", "0", "204", "304", "x"]) {
+      const res = await fetch(`${base}/passed-on?status=${status}`);
+      await res.text();
+      expect(res.status).toBe(500);
+    }
+    expect((await fetch(`${base}/passed-on?status=201`)).status).toBe(201);
+  });
+
+  it("refuses a change of a received response's headers, as an error to catch", async () => {
+    const res = await fetch(`${base}/headers`);
+    expect(() => res.headers.set("x-one", "two")).toThrow("immutable");
+    expect(() => res.headers.append("x-one", "two")).toThrow("immutable");
+    expect(() => res.headers.delete("x-one")).toThrow("immutable");
+    expect(res.headers.get("x-one")).toBe("one");
   });
 
   it("fails without a response, and for a GET with a body", async () => {

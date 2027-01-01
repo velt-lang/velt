@@ -35,7 +35,7 @@ export class BodyCell {
       return;
     }
     if (this.read) {
-      throw new IoError("EINVAL", "Body is unusable: Body has already been read");
+      throw new TypeError("Body is unusable: Body has already been read");
     }
     this.read = true;
   }
