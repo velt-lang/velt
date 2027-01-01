@@ -259,6 +259,9 @@ impl FnCx<'_, '_> {
         let frame = std::mem::replace(&mut self.f, parent);
         self.note_closure(def, &frame);
         self.no_captured_generators(&frame);
+        // What it changes as it is stepped: for where it leaves its task (`ownership::local_async`).
+        let mutated = super::closure_captures::mutated_captures(&frame);
+        let through = self.mutated_through(&frame);
         let captures = self.capture_modes(&frame, span);
         let clause = sig
             .throws
@@ -277,7 +280,11 @@ impl FnCx<'_, '_> {
             throws: never,
             rest: false,
         });
-        self.cx.fn_info_mut(def).escaping = true;
+        let info = self.cx.fn_info_mut(def);
+        info.escaping = true;
+        info.assigns_capture = !mutated.is_empty();
+        info.mutated_captures = mutated;
+        info.mutated_through = through;
         let ret = self.cx.with_generator_error(ret, never);
         self.finish_closure(Checked {
             def,
