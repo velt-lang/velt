@@ -96,7 +96,8 @@ impl FnCx<'_, '_> {
         }
         let call = ast::ExprKind::Call {
             callee: Box::new(callee.clone()),
-            type_args: vec![],
+            // (Those written at the tag, `<C<T> … />`; the props say the others.)
+            type_args: el.type_args.clone(),
             args,
             optional: false,
         };
