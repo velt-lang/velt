@@ -141,9 +141,8 @@ pub(super) struct Flow {
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
-    /// Where each of those is declared, and where one is given a new value.
-    named_at: FxHashMap<LocalId, Node>,
-    renewed: Vec<(LocalId, Node)>,
+    /// Which of those may be new values by then.
+    renewed: renewed::Renewed,
     /// The closures `const`s and variables are declared with.
     closures: FxHashMap<LocalId, DefId>,
     /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
@@ -201,7 +200,7 @@ impl Flow {
         let mut found: Vec<Part> = vec![];
         for (w, a, adds) in &self.stores {
             if let Some(fields) = self.from(v, *w, &a.fields) {
-                let sure = self.runs(a.at) && !self.may_be_new(*w, a.at);
+                let sure = self.runs(a.at) && !self.is_new(*w, a.at);
                 found.push(Part {
                     fields,
                     sure,
@@ -216,7 +215,7 @@ impl Flow {
                     continue;
                 };
                 // Of a function that isn't a method, only that it may.
-                let sure = a.method && self.runs(a.at) && !self.may_be_new(*w, a.at);
+                let sure = a.method && self.runs(a.at) && !self.is_new(*w, a.at);
                 for x in ask(into) {
                     found.push(Part {
                         fields: p.iter().cloned().chain(x.fields).collect(),

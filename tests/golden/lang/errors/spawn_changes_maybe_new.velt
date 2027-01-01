@@ -1,0 +1,202 @@
+// A name taken from an object that only may have a new value by the time it is changed (or has the part
+// again) is the object's part still: the task's change is lost, an error. Each in a class and in an
+// object literal. Where it is a new value on every way, lang/spawn_own_method_new_value.
+function same(xs: number[]): number[] {
+  return xs;
+}
+
+class Maybe {
+  xs = [1];
+  n = 0;
+  go(): void {
+    let xs = this.xs;
+    if (this.n > 5) {
+      xs = [...xs];
+    }
+    xs.push(1);
+  }
+}
+
+class Again {
+  xs = [1];
+  n = 0;
+  go(): void {
+    let xs = this.xs;
+    xs = [...xs];
+    xs = this.xs;
+    xs.push(1);
+  }
+}
+
+class Turns {
+  xs = [1];
+  n = 0;
+  go(): void {
+    let xs = this.xs;
+    for (let i = 0; i < 2; i++) {
+      xs.push(i);
+      xs = [...xs];
+    }
+  }
+}
+
+class Kept {
+  xs = [1];
+  n = 0;
+  go(): void {
+    let xs = this.xs;
+    const add = () => {
+      xs.push(1);
+    };
+    add();
+    xs = [];
+    xs.push(2);
+  }
+}
+
+class Given {
+  xs = [1];
+  n = 0;
+  go(): void {
+    let xs = this.xs;
+    xs = same(xs);
+    xs.push(1);
+  }
+}
+
+class Either {
+  xs = [1];
+  n = 0;
+  go(): void {
+    let xs = this.xs;
+    xs = this.n > 5 ? [...xs] : xs;
+    xs.push(1);
+  }
+}
+
+async function main(): Promise<void> {
+  const maybe = new Maybe();
+  await spawn(async () => {
+    maybe.go();
+  });
+  console.log(maybe.xs.length);
+  const maybeOwn = {
+    xs: [1],
+    n: 0,
+    go(): void {
+      let xs = this.xs;
+      if (this.n > 5) {
+        xs = [...xs];
+      }
+      xs.push(1);
+    },
+  };
+  await spawn(async () => {
+    maybeOwn.go();
+  });
+  console.log(maybeOwn.xs.length);
+
+  const again = new Again();
+  await spawn(async () => {
+    again.go();
+  });
+  console.log(again.xs.length);
+  const againOwn = {
+    xs: [1],
+    n: 0,
+    go(): void {
+      let xs = this.xs;
+      xs = [...xs];
+      xs = this.xs;
+      xs.push(1);
+    },
+  };
+  await spawn(async () => {
+    againOwn.go();
+  });
+  console.log(againOwn.xs.length);
+
+  const turns = new Turns();
+  await spawn(async () => {
+    turns.go();
+  });
+  console.log(turns.xs.length);
+  const turnsOwn = {
+    xs: [1],
+    n: 0,
+    go(): void {
+      let xs = this.xs;
+      for (let i = 0; i < 2; i++) {
+        xs.push(i);
+        xs = [...xs];
+      }
+    },
+  };
+  await spawn(async () => {
+    turnsOwn.go();
+  });
+  console.log(turnsOwn.xs.length);
+
+  const kept = new Kept();
+  await spawn(async () => {
+    kept.go();
+  });
+  console.log(kept.xs.length);
+  const keptOwn = {
+    xs: [1],
+    n: 0,
+    go(): void {
+      let xs = this.xs;
+      const add = () => {
+        xs.push(1);
+      };
+      add();
+      xs = [];
+      xs.push(2);
+    },
+  };
+  await spawn(async () => {
+    keptOwn.go();
+  });
+  console.log(keptOwn.xs.length);
+
+  const given = new Given();
+  await spawn(async () => {
+    given.go();
+  });
+  console.log(given.xs.length);
+  const givenOwn = {
+    xs: [1],
+    n: 0,
+    go(): void {
+      let xs = this.xs;
+      xs = same(xs);
+      xs.push(1);
+    },
+  };
+  await spawn(async () => {
+    givenOwn.go();
+  });
+  console.log(givenOwn.xs.length);
+
+  const either = new Either();
+  await spawn(async () => {
+    either.go();
+  });
+  console.log(either.xs.length);
+  const eitherOwn = {
+    xs: [1],
+    n: 0,
+    go(): void {
+      let xs = this.xs;
+      xs = this.n > 5 ? [...xs] : xs;
+      xs.push(1);
+    },
+  };
+  await spawn(async () => {
+    eitherOwn.go();
+  });
+  console.log(eitherOwn.xs.length);
+}
+
+main();

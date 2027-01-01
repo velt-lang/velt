@@ -1,0 +1,12 @@
+spawn_changes_maybe_new.velt:80:5: error: the spawned task changes `xs` of `maybe` (through `maybe.go(…)`), and `maybe` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:95:5: error: the spawned task changes `xs` of `maybeOwn` (through `maybeOwn.…(…)`), and `maybeOwn` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:101:5: error: the spawned task changes `xs` of `again` (through `again.go(…)`), and `again` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:115:5: error: the spawned task changes `xs` of `againOwn` (through `againOwn.…(…)`), and `againOwn` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:121:5: error: the spawned task changes `xs` of `turns` (through `turns.go(…)`), and `turns` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:136:5: error: the spawned task changes `xs` of `turnsOwn` (through `turnsOwn.…(…)`), and `turnsOwn` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:142:5: error: the spawned task changes `xs` of `kept` (through `kept.go(…)`), and `kept` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:159:5: error: the spawned task changes `xs` of `keptOwn` (through `keptOwn.…(…)`), and `keptOwn` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:165:5: error: the spawned task changes `xs` of `given` (through `given.go(…)`), and `given` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:178:5: error: the spawned task changes `xs` of `givenOwn` (through `givenOwn.…(…)`), and `givenOwn` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:184:5: error: the spawned task changes `xs` of `either` (through `either.go(…)`), and `either` is used after the `spawn`: the change is lost
+spawn_changes_maybe_new.velt:197:5: error: the spawned task changes `xs` of `eitherOwn` (through `eitherOwn.…(…)`), and `eitherOwn` is used after the `spawn`: the change is lost

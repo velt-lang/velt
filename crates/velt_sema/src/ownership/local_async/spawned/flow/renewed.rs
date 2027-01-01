@@ -1,11 +1,30 @@
 //! A local that was the name of a part of another value (`let xs = this.xs;`) and is given a new one
-//! (`xs = xs.filter(…);`): what is changed by its name after that is no part of the other value.
+//! (`xs = xs.filter(…);`): what is changed by its name then is no part of the other value. Only where
+//! every way to the change gives it a new one, and nothing gives it the part again, or puts the new
+//! value where the part was (`this.xs = xs;`), in between; else it counts as the part, as it may be.
+
+use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
 use crate::fresh_returns::fresh_value;
-use crate::hir::{Expr, ExprKind as E, LocalId, StmtKind as S};
+use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, StmtKind as S};
 
+use super::super::touched::Given;
 use super::{Flow, Node, Walk, Whose};
+
+/// What happens to the locals that are named as parts of other values.
+#[derive(Default)]
+pub(super) struct Renewed {
+    /// Where each is declared.
+    named: Vec<(LocalId, Node)>,
+    /// Where one is given a new value, and where another one.
+    new: Vec<(LocalId, Node)>,
+    other: Vec<(LocalId, Node)>,
+    /// Where one goes as a whole to something that may keep it.
+    given: Vec<(LocalId, Node)>,
+    /// Those a closure captures, which may assign them, or keep what they were.
+    captured: FxHashSet<LocalId>,
+}
 
 /// Is `value` a new one: also what a block fills that it declares as one (`[...xs, 9]`)?
 fn made_here(cx: &Ctx, value: &Expr) -> bool {
@@ -28,38 +47,92 @@ impl Flow {
     /// Local `l` is declared at node `at` as the part `of` a value.
     pub(super) fn names(&mut self, l: LocalId, of: (Whose, Vec<String>), at: Option<Node>) {
         self.parts.insert(l, of);
-        self.named_at.extend(at.map(|n| (l, n)));
+        self.renewed.named.extend(at.map(|n| (l, n)));
     }
 
-    /// Local `l` was assigned `value` before node `at`.
-    pub(super) fn renews(&mut self, cx: &Ctx, l: LocalId, value: &Expr, at: Option<Node>) {
-        if self.parts.contains_key(&l) && made_here(cx, value) {
-            self.renewed.extend(at.map(|n| (l, n)));
+    /// Local `l` was assigned `value`, at node `at`.
+    pub(super) fn renews(&mut self, cx: &Ctx, l: Option<LocalId>, value: &Expr, at: Option<Node>) {
+        let Some(l) = l.filter(|l| self.parts.contains_key(l)) else {
+            return;
+        };
+        let list = match made_here(cx, value) {
+            true => &mut self.renewed.new,
+            false => &mut self.renewed.other,
+        };
+        list.extend(at.map(|n| (l, n)));
+    }
+
+    /// `fields` of `v` go at node `at` to what may keep them.
+    pub(super) fn gives(&mut self, v: Whose, fields: &[String], at: Option<Node>) {
+        if let (Whose::Local(l), true) = (v, fields.is_empty()) {
+            self.renewed.given.extend(at.map(|n| (l, n)));
         }
     }
 
-    /// May local `w` be a new value at node `at`, or may what it is a part of have been where that got
+    /// [`gives`](Self::gives) of argument `i` of a call that does `what` with it: not one that only reads
+    /// it, nor what a method is called on.
+    pub(super) fn gives_to(
+        &mut self,
+        what: &Given,
+        i: usize,
+        (v, fields): (Whose, &[String]),
+        at: Option<Node>,
+    ) {
+        if i > 0 && !matches!(what, Given::Read(_)) {
+            self.gives(v, fields, at);
+        }
+    }
+
+    /// Closure `k` is made.
+    pub(super) fn makes(&mut self, cx: &Ctx, k: DefId) {
+        if let Some(Def::Fn(f)) = &cx.defs[k.0 as usize] {
+            let outer = f.captures.iter().map(|c| c.outer);
+            self.renewed.captured.extend(outer);
+        }
+    }
+
+    /// Is local `w` at node `at` a new value on every way there, or was what it is a part of where it got
     /// its name?
-    pub(super) fn may_be_new(&self, mut w: Whose, mut at: Node) -> bool {
+    pub(super) fn is_new(&self, mut w: Whose, mut at: Node) -> bool {
         for _ in 0..8 {
             let Whose::Local(l) = w else { return false };
-            let mut given = self.renewed.iter().filter(|r| r.0 == l);
-            if given.any(|r| self.leads(r.1, at)) {
-                return true;
+            let r = &self.renewed;
+            let mut named = (r.named.iter()).filter(|x| x.0 == l).map(|x| x.1);
+            let new: Vec<Node> = r.new.iter().filter(|x| x.0 == l).map(|x| x.1).collect();
+            if !new.is_empty() {
+                let part = named.chain(self.part_again(l)).collect::<Vec<_>>();
+                let seen = self.walk(Walk {
+                    from: &part,
+                    stop: &new,
+                    cut: &[],
+                });
+                // (Another name of it may be declared right where it is new.)
+                return !r.captured.contains(&l) && (!seen[at] || new.contains(&at));
             }
-            let (Some((of, _)), Some(n)) = (self.parts.get(&l), self.named_at.get(&l)) else {
+            let (Some((of, _)), Some(n)) = (self.parts.get(&l), named.next_back()) else {
                 return false;
             };
-            (w, at) = (*of, *n);
+            (w, at) = (*of, n);
         }
         false
     }
 
-    fn leads(&self, from: Node, to: Node) -> bool {
-        self.walk(Walk {
-            from: &[from],
-            stop: &[to],
-            cut: &[],
-        })[to]
+    /// Where local `l` may be a part of another value from: it is given something that isn't new, or it,
+    /// or another name of it, goes to what may keep it.
+    fn part_again(&self, l: LocalId) -> impl Iterator<Item = Node> + '_ {
+        let same = move |x: LocalId| {
+            let mut x = x;
+            for _ in 0..8 {
+                match self.parts.get(&x) {
+                    _ if x == l => return true,
+                    Some((Whose::Local(of), _)) => x = *of,
+                    _ => return false,
+                }
+            }
+            false
+        };
+        let other = (self.renewed.other.iter()).filter(move |x| x.0 == l);
+        let given = (self.renewed.given.iter()).filter(move |x| same(x.0));
+        other.chain(given).map(|x| x.1)
     }
 }

@@ -17,7 +17,7 @@ use super::super::touched::{
     Given, Into, ELEMENT,
 };
 use super::super::{unshared, Whose};
-use super::same::Literals;
+use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
@@ -44,11 +44,6 @@ pub(super) fn build(
     b.to(END);
     b.same();
     (b.flow, b.places)
-}
-
-/// Does `pat` take the fields of an object by their names?
-fn by_name(pat: &Pat) -> bool {
-    matches!(pat.kind, PatKind::Adt { .. })
 }
 
 /// Where a jump out of a part of the body goes.
@@ -512,6 +507,7 @@ impl Build<'_, '_> {
                 match place(self.cx, e) {
                     Some((v, fields)) => {
                         self.indexes(e);
+                        self.flow.gives(v, &fields, self.cur);
                         self.read(v, fields, None);
                     }
                     None => self.operands(e),
@@ -528,7 +524,7 @@ impl Build<'_, '_> {
                 self.value(rhs);
             }
             // It may never be called.
-            E::Closure(_) => {}
+            E::Closure(k) => self.flow.makes(self.cx, *k),
             E::Assign { place: to, value } => {
                 let at = place(self.cx, to);
                 match at {
@@ -546,9 +542,7 @@ impl Build<'_, '_> {
                     self.literals.assigned(self.cx, dest, value, e.span);
                 }
                 self.assigned(at, false);
-                if let Some(l) = whole.filter(|_| all) {
-                    self.flow.renews(self.cx, l, value, self.cur);
-                }
+                (self.flow).renews(self.cx, whole.filter(|_| all), value, self.cur);
             }
             E::CompoundAssign {
                 op,
@@ -731,7 +725,9 @@ impl Build<'_, '_> {
             }
             self.store(v, fields.clone(), adds, true);
         }
-        let (more, into) = match given(self.cx, callee, args, i) {
+        let what = given(self.cx, callee, args, i);
+        (self.flow).gives_to(&what, i, (v, &fields), self.cur);
+        let (more, into) = match what {
             Given::Read(more) => (more, None),
             Given::Into(i) => (None, Some(i)),
             Given::Kept => {

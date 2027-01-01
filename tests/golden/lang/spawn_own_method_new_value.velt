@@ -1,6 +1,7 @@
 // A task calls a method that takes a part of its object, gives that name a new value and changes the new
 // one: nothing of the object changes, so the program that goes on using it is right. Of an object
-// literal and of a class, and where the task does it itself.
+// literal and of a class, and where the task does it itself. Where the name may still be the part,
+// errors/spawn_changes_maybe_new.
 class Shelf {
   books = [3, 1];
   size = { n: 1 };
@@ -48,15 +49,16 @@ async function main(): Promise<void> {
       same.n += 5;
       return at.n;
     },
-    some(copy: boolean): number {
+    both(ends: boolean): number {
       let xs = this.xs;
-      for (let i = 0; i < 2; i++) {
-        if (copy) {
-          xs = xs.slice();
-        }
+      if (ends) {
+        xs = [...xs, 9];
+      } else {
+        xs = xs.slice();
       }
-      if (copy) {
-        xs.push(1);
+      for (let i = 0; i < 2; i++) {
+        xs = xs.map((x) => x + 1);
+        xs.push(i);
       }
       return xs.length;
     },
@@ -64,7 +66,7 @@ async function main(): Promise<void> {
   console.log(await spawn(async () => own.top()), own.xs.join());
   console.log(await spawn(async () => own.more()), own.xs.length);
   console.log(await spawn(async () => own.grown()), own.at.n);
-  console.log(await spawn(async () => own.some(true)), own.xs.length);
+  console.log(await spawn(async () => own.both(true)), own.xs.length);
 
   const shelf = new Shelf();
   console.log(await spawn(async () => shelf.top()), shelf.books.join());
