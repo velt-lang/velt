@@ -140,6 +140,12 @@ fn only_called(cx: &mut Ctx, sums: &Summaries, f: &mut FnDef, l: LocalId) -> boo
             if known.is_some_and(|s| !s.flows.iter().any(|(from, _)| *from == i)) {
                 return true;
             }
+            // A function of the value's own can keep what it is given.
+            if let Callee::Indirect(g) = callee {
+                if !place_root(g).is_some_and(|l| self.outside.contains(&l)) {
+                    return false;
+                }
+            }
             args.iter().all(|a| {
                 !self.cx.is_shared_value(a.ty)
                     || matches!(a.kind, E::FnRef(..))

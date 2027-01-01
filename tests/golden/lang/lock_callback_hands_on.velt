@@ -105,10 +105,22 @@ function stored(): void {
   console.log("stored", m.with((v) => v.jobs[0]() + v.jobs[0]()));
 }
 
+// A function of the value's own gets it: it may keep it, so it goes along too.
+function own(): void {
+  const text = "text of " + "the outside";
+  const f = () => text;
+  const m = new Mutex({ run: (g: () => string): string => g() + "!", said: "" });
+  m.with((v) => {
+    v.said = v.run(f);
+  });
+  console.log("own", m.with((v) => v.said));
+}
+
 function main() {
   calls();
   kept();
   byValue((f) => f());
   beside();
   stored();
+  own();
 }
