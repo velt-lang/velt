@@ -1,0 +1,14 @@
+// A method without a written result that calls itself through its constant, met first while another constant's
+// type is found: it is said that the constant needs a type, where the compiler stopped with an internal error.
+function like<A>(_: A, f: (n: number) => A): (n: number) => A {
+  return f;
+}
+const First = like(1, (n) => n <= 0 ? 1 : First(n - 1) + Next(n - 1));
+const Next = like(1, (n) => n <= 0 ? 1 : Next(n - 1) + Obj.get(n - 1));
+const Obj = {
+  get(n: number) {
+    return n <= 0 ? 1 : Obj.get(n - 1) + 1;
+  },
+};
+
+console.log(Obj.get(1), First(2));

@@ -1,0 +1,9 @@
+// As `const_uses_itself_unsaid`, of a `let`, which the note names.
+function like<A>(_: A, f: (n: number) => A): (n: number) => A { return f; }
+const First = like(1, (n) => n <= 0 ? 1 : First(n - 1) + Next(n - 1));
+const Next = like(1, (n) => n <= 0 ? 1 : Next(n - 1) + Obj.get(n - 1));
+let Obj = { get(n: number) { return n <= 0 ? 1 : Obj.get(n - 1) + 1; } };
+function main() {
+  Obj = Obj;
+  console.log(Obj.get(1), First(2));
+}
