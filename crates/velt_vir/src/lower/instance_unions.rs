@@ -35,7 +35,7 @@ impl Cx<'_> {
             // A union that reaches itself (`type Json = … | Json[]`) is itself while its members
             // are canonicalized; `canon` records the result when this returns.
             let me = self.intern(TyKind::Adt(d, vec![]));
-            self.anon.memo.insert_new(me, me);
+            self.keep_as_itself(me);
             if payloads.iter().all(|p| self.canon(*p) == *p) {
                 let twin = self.union_twin(d, payloads)?;
                 return Some(self.intern(TyKind::Adt(twin, vec![])));
@@ -103,7 +103,7 @@ impl Cx<'_> {
             }
         }
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
-        Some(*self.anon.union_reps.entry(members).or_insert(t))
+        Some(self.type_of_members(members, t))
     }
 
     /// Use sema's `canon_key` order even when no module spells the concrete union.

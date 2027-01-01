@@ -15,6 +15,8 @@
 //!   future (`VeltFut*`, result at +16; rt_abi_async.md), dropped through its header (`f->drop(f)`);
 //! - function values and closures → `{ code: ptr, env: ptr }`; interface values → `{ data, vtable }`.
 
+pub(super) mod asking;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
@@ -141,7 +143,7 @@ impl<'h> Cx<'h> {
                     let r = self.reduce_op(op);
                     self.find_canon(r)
                 };
-                self.anon.memo.insert(t, out);
+                self.keep_canon(t, out);
                 return out;
             }
             TyKind::Array(e) => TyKind::Array(c(self, e)),
@@ -185,7 +187,7 @@ impl<'h> Cx<'h> {
                 }
             }
             _ => {
-                self.anon.memo.insert(t, t);
+                self.keep_canon(t, t);
                 return t;
             }
         };
@@ -215,13 +217,13 @@ impl<'h> Cx<'h> {
                     .collect();
                 out = match self.concrete_anon(&key) {
                     Some(dc) => self.intern(TyKind::Adt(dc, vec![])),
-                    None => *self.anon.reps.entry(key).or_insert(out),
+                    None => self.type_of_shape(key, out),
                 };
             } else if let Some(u) = self.canon_union(d, &args) {
                 out = u;
             }
         }
-        self.anon.memo.insert(t, out);
+        self.keep_canon(t, out);
         out
     }
 
@@ -314,20 +316,6 @@ impl<'h> Cx<'h> {
                 self.intern(TyKind::Unit)
             }
         }
-    }
-
-    /// `look`, which only asks: for a whole table of the program, not for code. A type it can't
-    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it and the
-    /// shapes with it, so that code which has the type gets its error, and no other code does.
-    pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
-        let (mark, known) = (self.unreduced.len(), self.anon.without_ops());
-        let out = look(self);
-        if self.unreduced.len() > mark {
-            self.unreduced.truncate(mark);
-            let ops = self.anon.ops.take();
-            self.anon = AnonShapes { ops, ..known };
-        }
-        out
     }
 
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
@@ -712,7 +700,7 @@ pub(super) type ShapeField = (String, TyId, bool, bool);
 pub(super) struct AnonShapes {
     pub(super) memo: super::ty_memo::TyMemo,
     /// The type of each shape that sema has no concrete def for.
-    reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
+    pub(super) reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
     /// The same for unions, by sorted member list.
     pub(super) union_reps: FxHashMap<Vec<TyId>, TyId>,
     /// Anonymous defs that reach themselves through fields (`Cx::reaches_itself`).
@@ -727,18 +715,6 @@ impl AnonShapes {
     /// Is there a type for the shape `key` that sema had no definition for?
     pub(super) fn stands_for(&self, key: &Vec<ShapeField>) -> bool {
         self.reps.contains_key(key)
-    }
-
-    /// A copy, but of `ops`: sema's types, which no question changes.
-    fn without_ops(&self) -> AnonShapes {
-        AnonShapes {
-            memo: self.memo.clone(),
-            reps: self.reps.clone(),
-            union_reps: self.union_reps.clone(),
-            recursive: self.recursive.clone(),
-            recursive_shapes: self.recursive_shapes.clone(),
-            ops: None,
-        }
     }
 }
 

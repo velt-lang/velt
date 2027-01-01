@@ -7,7 +7,7 @@ use velt_sema::hir::TyId;
 const NONE: TyId = TyId(u32::MAX);
 
 /// A map from types to types.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub(super) struct TyMemo(Vec<TyId>);
 
 impl TyMemo {
@@ -32,10 +32,10 @@ impl TyMemo {
         }
     }
 
-    /// [`insert`](Self::insert) unless `t` has an answer.
-    pub(super) fn insert_new(&mut self, t: TyId, answer: TyId) {
-        if self.get(t).is_none() {
-            self.insert(t, answer);
+    /// Without an answer for `t`, as if it had never had one.
+    pub(super) fn forget(&mut self, t: TyId) {
+        if let Some(answer) = self.0.get_mut(t.0 as usize) {
+            *answer = NONE;
         }
     }
 }
@@ -53,11 +53,9 @@ mod tests {
             (m.get(TyId(3)), m.get(TyId(2)), m.get(TyId(4))),
             (Some(TyId(7)), None, None)
         );
-        m.insert_new(TyId(3), TyId(9));
-        m.insert_new(TyId(5), TyId(9));
-        assert_eq!(
-            (m.get(TyId(3)), m.get(TyId(5))),
-            (Some(TyId(7)), Some(TyId(9)))
-        );
+        m.insert(TyId(5), TyId(9));
+        m.forget(TyId(3));
+        m.forget(TyId(8));
+        assert_eq!((m.get(TyId(3)), m.get(TyId(5))), (None, Some(TyId(9))));
     }
 }
