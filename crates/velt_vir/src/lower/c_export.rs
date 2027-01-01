@@ -16,8 +16,9 @@
 //! (LLVM: a landing pad calling `abort`; Cranelift: no unwind information, so the unwinder can't
 //! pass it).
 //!
-//! WebAssembly has no C callers to link with: an export there is an error (a module export
-//! of the function would come with the host's own ABI, not C's).
+//! A module for a JS host keeps the program's as exports of the module, which JavaScript calls by
+//! their names with numbers (`crate::wasm::is_program_export`). A C struct has no form there, and
+//! WASI's modules have no C callers to link with: those are errors.
 
 use velt_sema::hir::{self, CTy, ExprKind as E, LocalId, UseMode};
 
@@ -69,6 +70,9 @@ const JS_HOST_EXPORTS: &[&str] = &[
     "velt_host_bytes_new",
 ];
 
+/// The name by which a module gives its host the memory.
+const MEMORY: &str = "memory";
+
 /// The C library's allocator as std defines it in a WebAssembly program of several threads
 /// (std/lang/hooks/heap_threads_c.velt), whose one heap every thread uses: wasi-libc's is made for one
 /// thread. Exports by name, so that the linker takes none of the library's.
@@ -88,7 +92,7 @@ pub(super) const JS_HOST_C: &[&str] = &[
 ];
 
 /// Does a module built for a JS host export std's C function `name`?
-fn js_host_export(name: &str) -> bool {
+pub(crate) fn js_host_export(name: &str) -> bool {
     JS_HOST_EXPORTS.contains(&name) || C_HEAP.contains(&name)
 }
 
@@ -124,7 +128,7 @@ impl Cx<'_> {
         Some(self.func(Work::CExport(i as u32)))
     }
 
-    /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
+    /// Queues the C function of every `@export` of the program.
     pub(super) fn seed_c_exports(&mut self) {
         let o = super::record::between();
         if self.hir.c_exports().is_empty() {
@@ -139,23 +143,9 @@ impl Cx<'_> {
                     }
                 }
             }
-            // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever it is
-            // loaded. Both WebAssembly targets run the executor in Velt, whose code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
-            // reported. The functions a JS host's glue calls are module exports, seeded above. std's
-            // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
-            for e in self.hir.c_exports().all(o).iter().filter(|e| {
-                !e.name.starts_with("std_sched_")
-                    && !js_host_export(&e.name)
-                    && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
-            }) {
-                self.c_clashes.push(
-                    velt_common::Diagnostic::error(
-                        format!("`@export(\"{}\")` has no WebAssembly form: a module has no C callers to link with", e.name),
-                        e.span,
-                    )
-                    .with_note("export functions to C on native targets; a WebAssembly host calls into a module through its own exports (#2203)"),
-                );
-            }
+            // Not among them: std's that its own code takes by address, whose `exportedAddress` builds
+            // them (the executor's, `WASM_ADDRESS_EXPORTS`), and those seeded above for the glue.
+            self.seed_module_exports();
             return;
         }
         // The executor in Velt's own exports wait until the program is known to run on it
@@ -177,6 +167,36 @@ impl Cx<'_> {
             {
                 self.func(Work::CExport(i as u32));
             }
+        }
+    }
+
+    /// Queues the functions of a program for WebAssembly that are exports of its module, and reports
+    /// those that can be none.
+    fn seed_module_exports(&mut self) {
+        let js_host = super::host::js_host(&self.target);
+        let exports = self.hir.c_exports().all(super::record::between());
+        for (i, e) in exports.iter().enumerate() {
+            let of_std = e.name.starts_with(SCHED_EXPORTS)
+                || js_host_export(&e.name)
+                || WASM_ADDRESS_EXPORTS.contains(&e.name.as_str());
+            if of_std {
+                continue;
+            }
+            let why = match js_host {
+                false => "a module for WASI has no C callers to link with",
+                true if e.params.contains(&CTy::Struct) || e.ret == CTy::Struct => {
+                    "JavaScript passes numbers, and no C struct"
+                }
+                true if e.name == MEMORY => "the module exports its memory by that name",
+                true => {
+                    self.func(Work::CExport(i as u32));
+                    continue;
+                }
+            };
+            self.c_clashes.push(velt_common::Diagnostic::error(
+                format!("`@export(\"{}\")` has no WebAssembly form: {why}", e.name),
+                e.span,
+            ));
         }
     }
 

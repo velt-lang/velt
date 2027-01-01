@@ -615,6 +615,17 @@ fn import_attrs(e: &vir::ExternFn) -> String {
     )
 }
 
+/// The attribute that makes the program's own `@export` function an export of a module for a JS host,
+/// which keeps it in the link; none for any other function.
+pub(crate) fn module_export(func: &vir::Function, target: &Target) -> String {
+    let exported =
+        target.os == crate::target::Os::WasmBrowser && velt_vir::wasm::is_program_export(func);
+    match exported {
+        true => format!(" \"wasm-export-name\"=\"{}\"", func.symbol),
+        false => String::new(),
+    }
+}
+
 /// The metadata id of the custom section listing the host functions: far above the ids debug
 /// info numbers from 0.
 const HOST_MANIFEST_ID: u32 = 2_000_000_000;
