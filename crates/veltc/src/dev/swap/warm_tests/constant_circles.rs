@@ -126,3 +126,20 @@ function main() { console.log(made.f(1), made.n); }
 ";
     refused(&edit(held, "return k + 1;", "return k + made.n;"), WHY);
 }
+
+/// A constant that its own function values read is in the module state already, and a way more through them
+/// changes nothing (`self_consts`). One through what runs with its initializer is left to a whole check.
+#[test]
+fn a_kept_constant_read_by_what_runs_with_its_initializer() {
+    let src = "type Step = (n: number) => number;
+function later(s: (n: number) => () => number): Step { return (n) => s(n)(); }
+function now(s: (n: number) => () => number): Step { const first = other(0); return (n) => s(n)() + first; }
+function other(n: number): number { return n; }
+function count(n: number): number { return Count(n); }
+const Count: Step = later((n) => () => n === 0 ? 0 : Count(n - 1) + 1);
+function main() { console.log(Count(3), count(2)); }
+";
+    warm(src, "Count(n - 1) + 1", "count(n - 1) + 1");
+    let runs = src.replace("const first = other(0);", "const first = count(0);");
+    refused(&edit(&runs, "= later(", "= now("), WHY);
+}

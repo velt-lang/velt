@@ -130,11 +130,10 @@ pub(super) struct Scan {
 }
 
 impl Written {
-    /// Is field `name` of the class whose root is `root` assigned outside constructors, or moved out of
-    /// (`.0`)? Is some write one the scan cannot name (`.1`)?
+    /// Is field `name` of the class whose root is `root` assigned outside constructors (`.0`; a move out of
+    /// it is none, [`Self::moved`])? Is some write one the scan cannot name (`.1`)?
     pub(super) fn in_class(&self, root: DefId, name: &str) -> (bool, bool) {
-        let named = self.moved.contains(name) || self.classes.contains(&(root, name.to_string()));
-        (named, self.keyed)
+        (self.classes.contains(&(root, name.to_string())), self.keyed)
     }
 
     pub(super) fn add(&mut self, s: &Scan) {

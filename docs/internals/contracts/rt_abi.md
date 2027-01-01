@@ -1035,6 +1035,16 @@ the function lasts, where the constant's type is a class nothing extends. Every 
 plain count, and so does every class of a program without the executor and of a `velt dev` version
 (velt_vir `module_state/atomic_class.rs`).
 
+A class of such a family may hold its own family, or families that hold each other (`readonly next: Link
+| null`, a table of rows of lines). The cycle collector would track such a class, which marks its count
+words; it is left out of tracking when no constructor and no field's first value of the families gives
+`this` away: what a field of an object holds was then made before the object, so no ring closes through
+those fields. References through a function's captures stay in the collector's graph, so a family that a
+function closes a ring around keeps its plain counts and the lock. A value that holds its own kind has no
+end of ways to its functions, so such a constant has a word beside its slot: glue (`asklast`) walks the
+object once after the slot is filled, asks every function in it to last, and sets the word when all do; a
+read loads the word atomically and takes the lock while it is not set (`module_state/lasting_deep.rs`).
+
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
 which are module state: every callback sema does not list in `Program::lock_free_callbacks`

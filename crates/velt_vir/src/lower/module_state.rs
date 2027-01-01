@@ -15,6 +15,7 @@ use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 mod atomic_class;
 mod fixed;
 mod lasting;
+mod lasting_deep;
 mod reassigned;
 mod unread;
 pub(super) use lasting::MayLast;

@@ -3,6 +3,8 @@
 //! other.
 
 mod no_window;
+#[path = "module_fn_constants/objects.rs"]
+mod objects;
 mod test_dir;
 
 /// Two tasks on two workers that each read constant `USE` and then wait, within one poll, for the
@@ -369,7 +371,9 @@ fn an_object_that_may_change_is_read_with_the_lock() {
         ("class B {\n  readonly all: number[] = [2];\n}\nclass D extends B {}\nclass E extends B {}\nconst d = new D();\nconst e: B = new E();", "d.all.length + e.all.length", "a base class with a list"),
         ("class G<T> {\n  readonly v: T;\n  constructor(v: T) {\n    this.v = v;\n  }\n}\nconst g = new G<number>(1);", "g.v", "a field of a type parameter"),
         ("class C {\n  readonly n: number = 1;\n  [Symbol.dispose](): void {}\n}\nconst c = new C();", "c.n", "a dispose"),
-        ("class C {\n  readonly next: C | null;\n  constructor(next: C | null) {\n    this.next = next;\n  }\n}\nconst c = new C(new C(null));", "c.next === null ? 0 : 1", "itself"),
+        ("class B {\n  readonly a: A;\n  constructor(a: A) {\n    this.a = a;\n  }\n}\nclass A {\n  readonly b: B;\n  readonly n: number = 1;\n  constructor() {\n    this.b = new B(this);\n  }\n}\nconst a = new A();", "a.b.a.n", "a ring its constructor closes"),
+        ("class C {\n  readonly f: () => C | null;\n  constructor(f: () => C | null) {\n    this.f = f;\n  }\n}\nfunction ring(): C {\n  let x: C | null = null;\n  const c = new C(() => x);\n  x = c;\n  return c;\n}\nconst c = ring();", "c.f() === c ? 1 : 0", "a ring through a function"),
+        ("class N {\n  readonly f: () => number;\n  readonly next: N | null;\n  constructor(f: () => number, next: N | null) {\n    this.f = f;\n    this.next = next;\n  }\n}\nconst count = (): (() => number) => {\n  let n = 0;\n  return () => ++n;\n};\nconst c = new N(() => 1, new N(count(), null));", "c.next!.f()", "a chain with a function that changes what it captured"),
         ("class C {\n  readonly o: { n: number };\n  constructor(n: number) {\n    this.o = { n };\n  }\n}\nconst c = new C(1);\nfunction bump(x: C): number {\n  return ++x.o.n;\n}", "bump(c)", "an object type"),
         ("class F {\n  readonly f: () => number;\n  constructor(f: () => number) {\n    this.f = f;\n  }\n}\nconst count = (): (() => number) => {\n  let n = 0;\n  return () => ++n;\n};\nconst c = new F(count());", "c.f()", "a function that changes what it captured"),
     ];
@@ -584,5 +588,209 @@ fn an_edit_that_puts_an_object_into_a_constant_compiles_its_module_anew() {
                 assert!(said.starts_with("270000 270001 270002"), "{said}");
             }
         }
+    }
+}
+
+/// A chain, and a table of rows with functions in them, as a router has it.
+const CHAIN: &str = "class Part {
+  readonly text: string;
+  readonly next: Part | null;
+  constructor(text: string, next: Part | null) {
+    this.text = text;
+    this.next = next;
+  }
+}
+class Line {
+  readonly show: (n: number) => number;
+  readonly outer: Line | null;
+  constructor(show: (n: number) => number, outer: Line | null) {
+    this.show = show;
+    this.outer = outer;
+  }
+}
+class Row {
+  readonly line: Line;
+  readonly next: Row | null;
+  constructor(line: Line, next: Row | null) {
+    this.line = line;
+    this.next = next;
+  }
+}
+class Table {
+  readonly #rows: Row | null;
+  constructor(rows: Row | null) {
+    this.#rows = rows;
+  }
+  sum(n: number): number {
+    let s = 0;
+    for (let r = this.#rows; r !== null; r = r.next) {
+      s += r.line.show(n) + (r.line.outer === null ? 0 : r.line.outer.show(n));
+    }
+    return s;
+  }
+  first(): Line | null {
+    return this.#rows === null ? null : this.#rows.line;
+  }
+}
+const by = (k: number) => (n: number): number => n * k;
+const words = new Part(\"a\", new Part(\"b\", new Part(\"c\", null)));
+const shell = new Line((n) => n + 1, null);
+const table = new Table(new Row(new Line(by(2), shell), new Row(new Line(by(3), shell), null)));
+";
+
+/// An object that holds the next of its class, set in the constructor, is made after it: no ring closes
+/// through such fields, so the cycle collector leaves the class alone and its objects count atomically.
+#[test]
+fn tasks_that_read_a_chain_run_beside_each_other() {
+    meets(CHAIN, "words.next!.next!.text + words.text", "ca");
+    meets(CHAIN, "table.sum(2) + shell.show(0)", "17");
+    meets(
+        CHAIN,
+        "[table.first()!, shell][0].outer === shell ? 1 : 0",
+        "1",
+    );
+}
+
+/// Eight tasks on four workers walk the chains, keep their nodes and call their functions, with the
+/// checking allocator; with the leak counters on every node is freed at the end.
+#[test]
+fn no_count_of_a_chain_s_nodes_that_four_workers_hold_is_lost() {
+    let work = "function keep<T>(x: T): T {
+  return x;
+}
+async function work(k: number): Promise<number> {
+  let s = 0;
+  for (let i = 0; i < ROUNDS; i++) {
+    const held = [keep(table.first()!), shell, keep(shell)];
+    let n = 0;
+    for (let p: Part | null = words; p !== null; p = p.next) {
+      n += keep(p).text.length;
+    }
+    s += table.sum(i % 5) + held[0].show(1) + (held[0].outer === held[2] ? n : 100000);
+    if (i % 64 === 0) {
+      await yieldNow();
+    }
+  }
+  return s + k;
+}
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let w: i64 = 0; w < 8; w++) {
+    tasks.push(spawn(work(w as number), { worker: w % 4 }));
+  }
+  console.log((await Promise.all(tasks)).join(\" \"));
+}
+main();
+";
+    let run = |rounds: u32, stats: bool| -> (String, String) {
+        let dir = test_dir::TestDir::new();
+        let source = format!("{CHAIN}{work}").replace("ROUNDS", &rounds.to_string());
+        std::fs::write(dir.path().join("main.velt"), source).unwrap();
+        let mut run = crate::no_window::command(env!("CARGO_BIN_EXE_velt"));
+        run.args(["run", "main.velt"])
+            .env("VELT_THREADS", "4")
+            .env("VELT_DEBUG_ALLOC", "1")
+            .current_dir(dir.path());
+        if stats {
+            run.env("VELT_RC_STATS", "1");
+        }
+        let out = run.output().unwrap();
+        let told = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(
+            out.status.success() && !told.contains("debug-alloc:"),
+            "{told}"
+        );
+        (
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+            told,
+        )
+    };
+    // Each round: sum(n) is 7 n + 2, show(1) of the first line 2, and the three texts.
+    let each = |rounds: u32| -> String {
+        let per = 7 * rounds + 7 * (0..rounds).map(|i| i % 5).sum::<u32>();
+        let all = (0..8).map(|k| (per + k).to_string());
+        all.collect::<Vec<_>>().join(" ")
+    };
+    for _ in 0..3 {
+        assert_eq!(run(20_000, false).0, each(20_000));
+    }
+    let (said, told) = run(500, true);
+    assert_eq!(said, each(500));
+    let blocks = (told.split_whitespace())
+        .find_map(|w| w.strip_prefix("blocks="))
+        .expect("the block counts");
+    let (made, freed) = blocks.split_once('/').expect("made/freed");
+    assert_eq!(made, freed, "{told}");
+}
+
+/// A ring that a field's first value closes (`readonly b = new B(this)`): the object is given away before it
+/// is done, so its family is not built in order, the collector keeps tracking it, and it keeps the lock.
+#[test]
+fn a_ring_that_a_field_s_first_value_closes_is_read_with_the_lock() {
+    let declared = "class B {\n  readonly a: A;\n  constructor(a: A) {\n    this.a = a;\n  }\n}\n\
+                    class A {\n  readonly n: number = 1;\n  readonly b: B = new B(this);\n}\n\
+                    const a = new A();";
+    let source = MEET
+        .replace("DECLARED", declared)
+        .replace("USE", "a.b.a.n")
+        .replace("10_000", "300");
+    let out = said(&source, &[]);
+    assert!(out.contains("alone"), "{out}");
+}
+
+/// An object of the app that changes closes a ring around itself and holds a node of a constant's chain:
+/// the collector takes the ring and gives the node's reference back, on four workers at once, and the chain
+/// is whole at the end.
+#[test]
+fn a_ring_around_a_chain_s_node_is_collected_and_the_node_stays() {
+    let work = "class Holder {
+  node: Part | null = null;
+  me: Holder | null = null;
+}
+function ring(i: number): number {
+  const h = new Holder();
+  h.node = i % 2 === 0 ? words : words.next;
+  h.me = h;
+  return h.node!.text.length;
+}
+async function work(k: number): Promise<number> {
+  let s = 0;
+  for (let i = 0; i < 20000; i++) {
+    s += ring(i);
+    if (i % 64 === 0) {
+      await yieldNow();
+    }
+  }
+  return s + k;
+}
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let w: i64 = 0; w < 8; w++) {
+    tasks.push(spawn(work(w as number), { worker: w % 4 }));
+  }
+  console.log((await Promise.all(tasks)).join(\" \"));
+  console.log(words.text + words.next!.text + words.next!.next!.text, table.sum(1));
+}
+main();
+";
+    for _ in 0..3 {
+        let dir = test_dir::TestDir::new();
+        std::fs::write(dir.path().join("main.velt"), format!("{CHAIN}{work}")).unwrap();
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["run", "main.velt"])
+            .env("VELT_THREADS", "4")
+            .env("VELT_DEBUG_ALLOC", "1")
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        let told = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && !told.contains("debug-alloc:"),
+            "{told}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "20000 20001 20002 20003 20004 20005 20006 20007\nabc 9"
+        );
     }
 }

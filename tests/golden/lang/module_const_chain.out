@@ -1,0 +1,5 @@
+20973 20974 20975 20976 20977 20978 20979 20980
+2400 48
+true true true id true
+/shop/products/41/reviews /shop/products/:id/reviews 21 review
+kind,text,next true function

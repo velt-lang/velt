@@ -282,6 +282,12 @@ pub(super) struct Cx<'h> {
     /// The families of classes asked whether their objects count atomically, by their roots
     /// (module_state/atomic_class.rs).
     pub(super) atomic_classes: FxHashMap<DefId, bool>,
+    /// The class types being asked whether all they hold counts atomically (module_state/fixed.rs).
+    pub(super) atomic_walk: Vec<TyId>,
+    /// A value asked whether it may last holds its own kind (module_state/lasting_deep.rs).
+    pub(super) deep_met: bool,
+    /// The words that say whether all functions in a slot's value last (the same).
+    pub(super) lasting_words: FxHashMap<u32, crate::vir::StaticId>,
     /// The classes of the module constants nothing assigns (the same).
     pub(super) constant_classes: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
     /// Memoized `keeps_param` answers (kept_params.rs).
