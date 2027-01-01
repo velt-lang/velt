@@ -41,9 +41,9 @@ use region::Point;
 /// Prefix of the mangled symbol of every `Map<K, V>.lookup` instance (and its clones).
 const LOOKUP_PREFIX: &str = "_V3stdP7preludeP3mapN3MapM6lookup_";
 
-/// Prefix of the mangled symbol of every `textBySecret<K>` instance (std/lang/map/spread.velt),
+/// Prefix of the mangled symbol of every `lookupBySecret<K, V>` instance (std/lang/map/spread.velt),
 /// which a `lookup` inlined into the caller calls for a map with a secret of its own.
-const PLACE_PREFIX: &str = "_V3stdP4langP3mapP6spreadN12textBySecret_";
+const PLACE_PREFIX: &str = "_V3stdP4langP3mapP6spreadN14lookupBySecret_";
 
 /// How many of the nearest earlier probes a probe is compared with. The search also stops at
 /// the first one with a write in between, which every farther one has too.
@@ -64,8 +64,8 @@ pub(crate) struct Probes {
     lookups: FxHashMap<FuncId, Vec<Ty>>,
     /// std's `strHash` (and its clones): pure, may be reused.
     hash: FxHashSet<FuncId>,
-    /// std's `strEquals` and `strCompare` (and their clones) and `textBySecret`, which only read:
-    /// the comparisons and the hash a `lookup` inlined into the caller would make.
+    /// std's `strEquals` and `strCompare` (and their clones) and `lookupBySecret`, which only read:
+    /// the comparisons and the probe by a secret a `lookup` inlined into the caller would make.
     read_only_fns: FxHashSet<FuncId>,
     /// The entry point of `strCompare` in its module's object, which a program that links the
     /// object calls instead.

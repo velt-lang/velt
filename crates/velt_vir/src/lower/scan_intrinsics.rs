@@ -40,6 +40,7 @@ pub(super) fn runs_nothing(i: hir::Intrinsic) -> bool {
                 // Constants of the program.
                 | I::StdUsed
                 | I::HoldsString
+                | I::OwnHashBySecret
                 | I::HoldsDynamic
                 // What an `any` holds: no trap, accessor or conversion is asked.
                 | I::AnyTag

@@ -1,0 +1,10 @@
+bigint 1000 500 2
+null 1000 429 2
+undefined 1000 429 2
+both 1000 343 2
+union 1000 433 2
+unknown 1000 500 2
+true false
+true false
+false
+true 1 1

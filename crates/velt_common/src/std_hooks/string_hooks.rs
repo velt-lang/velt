@@ -191,6 +191,9 @@ macro_rules! with_string_hooks {
             /// The hash by which a map with a secret of its own places a string key.
             str_hash_by_secret => lang_hooks_str_key, "strHashBySecret",
                 sig((&string, u64) -> u64), lowered, bench("map_get_utf8");
+            /// The hash of a tuple's or a `struct` value's parts so far, and one part more, by a map's secret.
+            key_part_by_secret => lang_hooks_str_key, "keyPartBySecret",
+                sig((u64, u64, u64) -> u64), lowered, bench("map_get_utf8");
 
             /// Which of a table's names a key is, for the members of a value held as `any`.
             str_among => lang_hooks_str_key, "strAmong",
