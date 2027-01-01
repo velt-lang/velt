@@ -1,0 +1,16 @@
+between tags: <div title="title"><p title="a &lt;" n="1" on>x &lt; b &amp; 3<b class="it&#39;s"><!></b><br></p><p title="a &lt;" n="1" on>x &lt; b &amp; 3<b class="it&#39;s"><!></b><br></p></div>
+  title, a <, 1, b &, 3, true, card runs
+nothing in it: <div title="t"><p class="c">text</p><p class="c">text</p></div>
+  card runs
+variables: <div><p n="1" title="seven">1seven1<b>a</b></p></div><p n="1" title="seven">1seven1<b>a</b></p>
+  
+all of them: <div><i>one</i><b>two</b><i n="1"></i><i n="2"></i>in a fragment<i>three</i></div>
+  is, one, one runs, and, two, 1, 2, in a fragment, three runs, made
+keys: [outer]<ul id="id">[inner]<li>child</li></ul>
+  id, child, inner, outer
+rows: <div title="rows">[1]<li class="row">x</li>[2]<li class="row">y</li>[1]<li class="row">x</li>[2]<li class="row">y</li></div>
+  1, 2, card runs
+a throw: caught
+  before, thrown
+a spread: <div title="s"><p title="spread">in it</p><p title="spread">in it</p></div>
+  spread, in it, jsx p, card runs
