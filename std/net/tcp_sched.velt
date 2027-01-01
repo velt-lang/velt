@@ -10,8 +10,8 @@
 // role (`hookCall`) so that a program loads them only when live code listens or connects with TLS,
 // and their handles are ours too; only a program with TLS tests for them (`stdUsed("reactorTls")`,
 // std/net/tls/fd_hook.velt's operations). Their sockets are the reactor's: a listener under
-// `velt dev` is the supervisor's, handed over by `#dev-handover` (`devHandover`) and registered
-// here. An OS without a reactor (std/lang/hooks/reactor_none.velt) has no sockets: `listen` and
+// `velt dev` is the supervisor's, handed over by `#dev-handover` (std/net/tcp_handed.velt) and
+// registered here. An OS without a reactor (std/lang/hooks/reactor_none.velt) has no sockets: `listen` and
 // `connect` fail with `ENOTSUP`. `fetch`'s keep-alive pool (`park`/`unpark`) is Velt's
 // (std/net/tcp_sched_pool.velt).
 
@@ -23,12 +23,7 @@ import { IoResult } from "velt/native/result";
 import { IoStatus } from "velt/native/status";
 import { utf8Encode } from "velt/encoding/utf8";
 import { hookCall, noteStdUse, promiseAt, stdUsed } from "velt/lang/intrinsics";
-import {
-  schedKeepAliveAcquire,
-  schedKeepAliveRelease,
-  schedWorkerCount,
-} from "velt/lang/hooks/sched";
-import { processEnv } from "velt/lang/hooks/process";
+import { schedWorkerCount } from "velt/lang/hooks/sched";
 import * as io from "velt/lang/hooks/sched_io";
 import * as fio from "velt/net/fd_io";
 import * as linger from "velt/net/fd_linger";
@@ -36,7 +31,6 @@ import * as fw from "velt/net/fd_write";
 import * as pool from "velt/net/fd_pool";
 import * as fa from "velt/net/fd_accept";
 import * as fs from "velt/net/fd_socket";
-import * as hd from "velt/net/fd_handed";
 import { IoError } from "velt/io/error";
 import { ioError } from "velt/native/error";
 import { isAborted } from "velt/task/signal_core";
@@ -47,21 +41,15 @@ import * as wt from "velt/lang/hooks/sched_io_wait";
 import { READY } from "velt/lang/hooks/sched_io_waiter";
 import { standing } from "velt/net/fd_abort";
 import * as sys from "#net-sys";
-import * as handover from "#dev-handover";
+import { devHandover, handedOver, handedOverTls } from "velt/net/tcp_handed";
 import { parkStream, unparkStream } from "velt/net/tcp_sched_pool";
 import { isTls } from "velt/net/tls/fd_hook";
 import * as tlsOps from "velt/net/tls/fd_hook";
 
 import { signalAborted, signalWait } from "velt/task/signal_sched";
 
-/**
- * Whether listeners come from `velt dev`'s supervisor (`VELT_DEV_SOCKET`, std/dev/handover_*.velt),
- * which keeps the socket across a restart: `#dev-handover` asks it for each one and hands its socket
- * here, to be registered with the reactor as one of ours.
- */
-function devHandover(): bool {
-  const socket = processEnv("VELT_DEV_SOCKET");
-  return socket !== undefined && socket.length > 0;
+function unsupported(): IoResult<u64> {
+  return { code: 12, message: "listen: no sockets on this OS", value: 0 };
 }
 
 export async function tcpListen(
@@ -70,32 +58,12 @@ export async function tcpListen(
   exclusive: bool = false,
 ): Promise<IoResult<u64>> {
   if (!io.supported()) {
-    return { code: 12, message: `listen: no sockets on this OS`, value: 0 };
+    return unsupported();
   }
-  if (!devHandover()) {
-    return await fs.listenOn(addr, reusePort, exclusive);
+  if (stdUsed("veltDev") && devHandover()) {
+    return await handedOver(addr, reusePort, exclusive);
   }
-  return await handedOver(addr, hd.ask(addr, reusePort && sys.SO_REUSEPORT !== 0, exclusive));
-}
-
-/**
- * The socket of `addr` that `velt dev`'s supervisor hands over for `asked` (std/dev/handover_posix.velt,
- * handover_win32.velt): its round trip runs on the blocking pool, which the executor does not
- * count, so the process stays alive while the supervisor answers
- * (std/lang/hooks/sched_end.velt), whatever way the wait ends.
- */
-async function handedOver(addr: string, asked: hd.Asked): Promise<IoResult<u64>> {
-  schedKeepAliveAcquire();
-  let handle: u64 = 0;
-  try {
-    const handed = await handover.listener(hd.request(addr, asked.nth));
-    const l = handed.code !== 0 ? handed : fs.adopt(handed.value as i32, io.F_LISTENER, io.READ);
-    handle = l.code !== 0 ? 0 : l.value;
-    return l;
-  } finally {
-    hd.settled(asked.ticket, handle);
-    schedKeepAliveRelease();
-  }
+  return await fs.listenOn(addr, reusePort, exclusive);
 }
 
 /**
@@ -103,6 +71,7 @@ async function handedOver(addr: string, asked: hd.Asked): Promise<IoResult<u64>>
  * them (`REUSEPORT_SPREADS`), and not under `velt dev`, where they are one socket.
  */
 export function reusePortSpreads(): bool {
+  // (Std's prebuilt object has this function for every program: the variable says it, not `stdUsed`.)
   return sys.REUSEPORT_SPREADS && io.supported() && !devHandover();
 }
 
@@ -397,22 +366,15 @@ export async function tcpListenTls(
   key: string,
   alpn: string,
 ): Promise<IoResult<u64>> {
+  if (stdUsed("veltDev") && devHandover()) {
+    return await handedOverTls(addr, cert, key, alpn);
+  }
+  if (!io.supported()) {
+    return unsupported();
+  }
   // The TLS server in Velt (std/net/tls/fd_server.velt), by role: a program loads it only when
   // live code can listen with TLS (#2392).
-  if (io.supported() && !devHandover()) {
-    return await hookCall("sched_tls_listen", addr, cert, key, alpn, 0);
-  }
-  // Under `velt dev` the supervisor keeps the listener, as for `listen`: the plain listener it
-  // hands over, on the reactor, with the TLS server in Velt on its streams.
-  const plain = await tcpListen(addr);
-  if (plain.code !== 0) {
-    return plain;
-  }
-  const ours = await hookCall("sched_tls_listen", addr, cert, key, alpn, plain.value);
-  if (ours.code !== 0) {
-    fa.closeListener(plain.value);
-  }
-  return ours;
+  return await hookCall("sched_tls_listen", addr, cert, key, alpn, 0);
 }
 
 export async function tcpAlpn(s: u64): Promise<IoResult<string>> {

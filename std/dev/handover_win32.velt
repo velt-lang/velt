@@ -1,5 +1,5 @@
 // velt/dev (internal): the listener `velt dev`'s supervisor hands a program on Windows
-// (`#dev-handover`, std/net/tcp_sched.velt's `listen` under `velt dev`). The supervisor's dev
+// (`#dev-handover`, std/net/tcp_handed.velt: std's `listen` under `velt dev`). The supervisor's dev
 // channel is a local named pipe (`VELT_DEV_SOCKET`, std/dev/pipe_win32.velt): the program sends
 // `listen <addr>\n` and reads `ok <record>\n`, the listening socket duplicated for this process
 // (`WSADuplicateSocketW`'s `WSAPROTOCOL_INFOW`, in hex), which `WSASocketW` turns into a socket

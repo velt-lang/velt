@@ -1,8 +1,9 @@
 // velt/net (tests): the numbers of the sockets a program's listeners ask `velt dev`'s supervisor for (fd_handed.velt).
 import { expect, test } from "velt/test";
-import * as hd from "velt/net/fd_handed";
+import { Listeners } from "velt/net/fd_handed";
 
 test("each listener of an address has the lowest number that is free", () => {
+  const hd = new Listeners();
   const a = hd.ask("numbers:0", false, false);
   const b = hd.ask("numbers:0", false, false);
   expect(a.nth).toBe(0);
@@ -16,6 +17,7 @@ test("each listener of an address has the lowest number that is free", () => {
 });
 
 test("those that share a fixed port have one socket", () => {
+  const hd = new Listeners();
   // The first may ask for a port nobody has yet, and the next ones join it.
   expect(hd.ask("shared:80", true, true).nth).toBe(0);
   expect(hd.ask("shared:80", true, false).nth).toBe(0);
@@ -27,6 +29,7 @@ test("those that share a fixed port have one socket", () => {
 });
 
 test("one that doesn't share its port is joined by none", () => {
+  const hd = new Listeners();
   expect(hd.ask("alone:80", false, false).nth).toBe(0);
   expect(hd.ask("alone:80", true, false).nth).toBe(1);
 });

@@ -28,9 +28,50 @@ class Handed {
   }
 }
 
-class Listeners {
+// What `ask` gives: the number of the socket to ask for, and the ticket for `settled`.
+struct Asked {
+  nth: u32;
+  ticket: u64;
+}
+
+/** The listeners of a program. */
+export class Listeners {
   tickets: u64 = 0;
   all: Handed[] = [];
+
+  /**
+   * The socket of `addr` that the next listener is for. One with `reusePort` lets others bind its port: on a
+   * fixed port it has the first's socket, if that one said so too, but where it is `exclusive`, which asks
+   * for a port nobody has yet. `reusePort` is not for Windows, where listeners can't share a port: of two
+   * `accept` calls on copies of a socket, the one that finds the connection taken waits in the system call.
+   */
+  ask(addr: string, reusePort: bool, exclusive: bool): Asked {
+    const shares = reusePort && !addr.endsWith(":0");
+    this.all = this.all.filter((l) => l.handle === 0 || tb.lookup(l.handle) !== 0);
+    const same = this.all.filter((l) => l.addr === addr);
+    let nth: u32 = 0;
+    if (!(shares && !exclusive && same.every((l) => l.nth !== 0 || l.shares))) {
+      while (same.some((l) => l.nth === nth)) {
+        nth++;
+      }
+    }
+    this.tickets++;
+    this.all.push(new Handed(this.tickets, addr.clone(), nth, shares));
+    return { nth, ticket: this.tickets };
+  }
+
+  /** The listener asked for with `ticket` is `handle`; 0: there is none. */
+  settled(ticket: u64, handle: u64) {
+    if (handle === 0) {
+      this.all = this.all.filter((l) => l.ticket !== ticket);
+      return;
+    }
+    for (const l of this.all) {
+      if (l.ticket === ticket) {
+        l.handle = handle;
+      }
+    }
+  }
 }
 
 type Slot = shared<Mutex<Listeners>>;
@@ -70,48 +111,14 @@ function withListeners<R>(f: (x: Listeners) => R): R {
   }
 }
 
-/** What `ask` gives: the number of the socket to ask for, and the ticket for `settled`. */
-export struct Asked {
-  nth: u32;
-  ticket: u64;
-}
-
-/**
- * The socket of `addr` that the next listener is for. One with `reusePort` lets others bind its port: on a
- * fixed port it has the first's socket, if that one said so too, but where it is `exclusive`, which asks
- * for a port nobody has yet. `reusePort` is not for Windows, where listeners can't share a port: of two
- * `accept` calls on copies of a socket, the one that finds the connection taken waits in the system call.
- */
+/** `Listeners.ask` of the process's. */
 export function ask(addr: string, reusePort: bool, exclusive: bool): Asked {
-  const shares = reusePort && !addr.endsWith(":0");
-  return withListeners((x) => {
-    x.all = x.all.filter((l) => l.handle === 0 || tb.lookup(l.handle) !== 0);
-    const same = x.all.filter((l) => l.addr === addr);
-    let nth: u32 = 0;
-    if (!(shares && !exclusive && same.every((l) => l.nth !== 0 || l.shares))) {
-      while (same.some((l) => l.nth === nth)) {
-        nth++;
-      }
-    }
-    x.tickets++;
-    x.all.push(new Handed(x.tickets, addr.clone(), nth, shares));
-    return { nth, ticket: x.tickets };
-  });
+  return withListeners((x) => x.ask(addr, reusePort, exclusive));
 }
 
-/** The listener asked for with `ticket` is `handle`; 0: there is none. */
+/** `Listeners.settled` of the process's. */
 export function settled(ticket: u64, handle: u64) {
-  withListeners((x) => {
-    if (handle === 0) {
-      x.all = x.all.filter((l) => l.ticket !== ticket);
-      return;
-    }
-    for (const l of x.all) {
-      if (l.ticket === ticket) {
-        l.handle = handle;
-      }
-    }
-  });
+  withListeners((x) => x.settled(ticket, handle));
 }
 
 /** The line that asks the supervisor for socket `nth` of `addr`. */

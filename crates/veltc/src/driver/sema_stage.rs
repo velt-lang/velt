@@ -172,6 +172,7 @@ fn sema_once(
         std_key: units_key::units_std_key(sess, scope, loaded),
         wasm32: super::wasm32(opts),
         jit: scope.jit,
+        supervised: scope.jit || opts.supervised,
         std_stubs: sess.stubbed,
         check_only: scope.check_only,
         make_std_known: sess.make_std_known,

@@ -1046,8 +1046,10 @@ JIT-compiled programs.
 ### 13.1 Listener handover
 `VELT_DEV_SOCKET` names the supervisor's dev channel: a Unix socket path, or on Windows a local
 named pipe (`\\.\pipe\velt-dev-<pid>-<n>`, byte mode; a program retries for up to 5 s while every
-pipe instance is busy). Each request is one connection. When the variable is set, std's
-`listen` (std/net/tcp_sched.velt, through `#dev-handover`: std/dev/handover_posix.velt,
+pipe instance is busy). Each request is one connection. Only a program that `velt dev` builds to run has
+the code for it (`velt_sema::CheckOptions::supervised`, behind `stdUsed("veltDev")`): one that such a program
+starts has the variable too, and listens itself. When the variable is set, std's
+`listen` (std/net/tcp_handed.velt, through `#dev-handover`: std/dev/handover_posix.velt,
 handover_win32.velt, on the executor's blocking pool) connects, sends `listen <addr>\n` (the
 address exactly as the program passed it) and receives the listening socket, or
 `err <message>\n` (the operation then fails with that message and code 99, other):
