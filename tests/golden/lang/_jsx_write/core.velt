@@ -1,0 +1,142 @@
+// What the two runtimes beside it share: an element that holds its markup, an output that is a
+// list of strings, and a log of what ran. `null` and booleans are shown as `<!>`.
+
+export const log: string[] = [];
+
+/** `v`, with a note that it was evaluated. */
+export function say<T>(v: T): T {
+  log.push(`${v}`);
+  return v;
+}
+
+export function sayTrue(name: string): boolean {
+  log.push(name);
+  return true;
+}
+
+export function fail(name: string): string {
+  log.push(name);
+  throw new Error(name);
+}
+
+export class Out {
+  parts: string[] = [];
+
+  add(s: string): void {
+    this.parts.push(s);
+  }
+  /** Where the output is, to come back to with `cut`. */
+  mark(): number {
+    return this.parts.length;
+  }
+  cut(mark: number): void {
+    this.parts.length = mark;
+  }
+}
+
+/** How many elements were made. */
+export const elements = { made: 0 };
+
+export class Element {
+  html: string;
+  write: ((out: Out) => void) | null;
+
+  constructor(html: string, write: ((out: Out) => void) | null = null) {
+    this.html = html;
+    this.write = write;
+    elements.made += 1;
+  }
+  to(out: Out): void {
+    if (this.write !== null) {
+      this.write(out);
+    } else {
+      out.add(this.html);
+    }
+  }
+  text(): string {
+    const out = new Out();
+    this.to(out);
+    return out.parts.join("");
+  }
+}
+
+export type Text = string | number | boolean | null | undefined;
+export type Child = Element | Element[] | Text;
+export type AttrValue = string | number | boolean | null | undefined;
+export type ElementChildrenAttribute = { children: Child };
+
+type Attrs = {
+  id?: string;
+  class?: string;
+  title?: string | null;
+  n?: number;
+  on?: boolean;
+  children?: Child;
+};
+export type IntrinsicElements = {
+  div: Attrs;
+  p: Attrs;
+  b: Attrs;
+  i: Attrs;
+  ul: Attrs;
+  li: Attrs;
+  br: Attrs;
+};
+
+export const jsxVoidElements = "br";
+
+export function escape(s: string): string {
+  return s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function textOf(v: Text): string {
+  return v == null || typeof v === "boolean" ? "<!>" : escape(`${v}`);
+}
+
+export function childText(c: Child): string {
+  if (c instanceof Element) {
+    return c.text();
+  }
+  if (Array.isArray(c)) {
+    return c.map((e) => e.text()).join("");
+  }
+  return textOf(c);
+}
+
+export function attr(name: string, v: AttrValue): string {
+  if (v == null || v === false) {
+    return "";
+  }
+  return v === true ? ` ${name}` : ` ${name}="${escape(`${v}`)}"`;
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  const attrs = names.map((n, i) => attr(n, values[i])).join("");
+  const open = `<${tag}${attrs}>`;
+  return new Element(tag === "br" ? open : `${open}${children.map(childText).join("")}</${tag}>`);
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Element(children.map(childText).join(""));
+}
+
+export function jsxComponent<P>(
+  component: (props: P) => Child,
+  props: P,
+  key: string | null,
+  name: string,
+): Element {
+  const made = component(props);
+  return made instanceof Element ? made : new Element(childText(made));
+}
