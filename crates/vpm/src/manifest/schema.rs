@@ -47,6 +47,8 @@ pub enum Entry {
     Dependency,
     /// A conditional import: a file, or an object of conditions to files (`crate::imports`).
     Import,
+    /// A tool: a file, or an object with [`TOOL`]'s fields.
+    Tool,
     /// A C library: an object with [`C_LIBRARY`]'s fields.
     CLibrary,
     /// A C library's additions for a build condition: an object with [`C_PLATFORM`]'s fields.
@@ -56,7 +58,7 @@ pub enum Entry {
 }
 
 /// The fields a `package.local.velt` can't have: they say what the package is.
-pub const NOT_LOCAL: &[&str] = &["name", "version", "velt", "registry", "registries"];
+pub const NOT_LOCAL: &[&str] = &["name", "version", "velt", "registry", "registries", "tools"];
 
 /// The one field that only a `package.local.velt` has.
 pub const NATIVE_FROM_SOURCE: Field = Field {
@@ -204,6 +206,16 @@ pub const PACKAGE: &[Field] = &[
         required: false,
         doc: "Makes the package a host package: `velt build --host <package>` builds programs \
               for the JavaScript platform it describes, with no compiler change.",
+    },
+    Field {
+        key: "tools",
+        kind: Kind::Map(Entry::Tool),
+        ty: "Record<string, Tool>",
+        required: false,
+        doc: "Programs for the command line of the projects that depend on the package: \
+              `{ pack: \"src/tools/pack.velt\" }` is run by `velt pack` there, or `velt tool \
+              <package> pack`. One runs only when somebody types its name. A name is written as a \
+              segment of a package's name; the file is a module below `src/` with a `main`.",
     },
     Field {
         key: "jsx",
@@ -698,6 +710,24 @@ pub const C_PLATFORM: &[Field] = &[
     },
 ];
 
+/// A tool's object form: `tools.<name>`.
+pub const TOOL: &[Field] = &[
+    Field {
+        key: "entry",
+        kind: Kind::Str,
+        ty: "string",
+        required: true,
+        doc: "The tool's root file, a `/`-separated path below `src/`: `\"src/tools/pack.velt\"`.",
+    },
+    Field {
+        key: "description",
+        kind: Kind::Str,
+        ty: "string",
+        required: false,
+        doc: "One line about the tool, which `velt --help` shows in a project that has it.",
+    },
+];
+
 /// The field `key` of `fields`.
 pub fn field(fields: &'static [Field], key: &str) -> Option<&'static Field> {
     fields.iter().find(|f| f.key == key)
@@ -727,6 +757,11 @@ pub fn object_at(path: &[String]) -> Option<&'static [Field]> {
                     return None;
                 }
                 return Some(DEPENDENCY);
+            }
+            Kind::Map(Entry::Tool) => {
+                // `tools.<name>` is a tool's object.
+                let (_, tail) = tail.split_first()?;
+                return tail.is_empty().then_some(TOOL);
             }
             Kind::Map(Entry::CLibrary) => {
                 // `native.c.<library>` is a C library object, with objects of its own.
