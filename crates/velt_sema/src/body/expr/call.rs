@@ -607,7 +607,7 @@ impl FnCx<'_, '_> {
             return self.call_value(f, args, span);
         }
         let recv = match &object.kind {
-            ast::ExprKind::Super => return self.super_call(prop, args, exp, span),
+            ast::ExprKind::Super => return self.super_call(prop, type_args, args, exp, span),
             _ => match self.tried_object(object) {
                 Some(tried) => tried,
                 None => {
