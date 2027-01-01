@@ -247,10 +247,10 @@ impl FnLower<'_, '_> {
             self.ret_status(DEL_FALSE);
             self.switch_to(plain);
         }
-        if let Some(is) = self.record_frozen_key(data, key, ty) {
-            self.when_record_frozen(&is, 1, |lw| lw.ret_status(DEL_FALSE));
-            self.when_record_frozen(&is, 2, |lw| lw.ret_status(DEL_TRUE));
-        }
+        self.when_record_frozen((data, key), ty, |lw, has| match has {
+            true => lw.ret_status(DEL_FALSE),
+            false => lw.ret_status(DEL_TRUE),
+        });
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
         let ks = self.share_value(Operand::Copy(kp), k);

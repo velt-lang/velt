@@ -25,34 +25,35 @@ impl FnLower<'_, '_> {
         self.cx.types.get(&TyKind::Adt(d, vec![key, any]))
     }
 
-    /// What a write of the string key `key` through `any` is where the record of type `ty` at
-    /// `data` is frozen (`recordFrozenKey`): 1 for a key it has, 2 for another, 0 where it isn't frozen.
-    /// `None` in a program where none can be.
-    pub(in crate::lower) fn record_frozen_key(
-        &mut self,
-        data: crate::vir::Local,
-        key: crate::vir::Local,
-        ty: TyId,
-    ) -> Option<Operand> {
-        if self.frozen_record()? != ty {
-            return None;
-        }
-        let this = ty::Record::arg(self.any_this(data, ty));
-        let key = ty::Str::arg(Operand::Copy(Place::local(key)));
-        let any = self.cx.any_ty();
-        let is = hooks::record_frozen_key(self, [any], this, key).emit(self);
-        Some(is.op())
-    }
-
-    /// Goes on with `f`, which ends its block, where `is` ([`Self::record_frozen_key`]) is `what`.
+    /// Where the record of type `ty` at `data` is frozen, a write of the string key `key` through `any`
+    /// goes on with `refused`, which ends its block: with `true` for a key it has. The mark is asked
+    /// first, in place: every other record written pays only for that.
     pub(in crate::lower) fn when_record_frozen(
         &mut self,
-        is: &Operand,
-        what: i128,
-        f: impl FnOnce(&mut Self),
+        (data, key): (crate::vir::Local, crate::vir::Local),
+        ty: TyId,
+        refused: impl Fn(&mut Self, bool),
     ) {
-        let hit = Rvalue::Binary(BinOp::Eq, is.clone(), cint(what, Ty::U8));
-        let hit = Some(self.rvalue_temp(Ty::Bool, hit));
-        self.unless_frozen(&hit, f);
+        if self.frozen_record() != Some(ty) {
+            return;
+        }
+        let any = self.cx.any_ty();
+        let this = ty::Record::arg(self.any_this(data, ty));
+        let is = hooks::record_is_frozen(self, [any], this).emit(self).op();
+        let (frozen, next) = (self.new_block(), self.new_block());
+        self.branch(is, frozen, next);
+        self.switch_to(frozen);
+        let this = ty::Record::arg(self.any_this(data, ty));
+        let key = ty::Str::arg(Operand::Copy(Place::local(key)));
+        let what = hooks::record_frozen_key(self, [any], this, key).emit(self);
+        let has = Rvalue::Binary(BinOp::Eq, what.op(), cint(1, Ty::U8));
+        let has = self.rvalue_temp(Ty::Bool, has);
+        let (had, added) = (self.new_block(), self.new_block());
+        self.branch(has, had, added);
+        self.switch_to(had);
+        refused(self, true);
+        self.switch_to(added);
+        refused(self, false);
+        self.switch_to(next);
     }
 }

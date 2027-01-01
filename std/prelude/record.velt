@@ -1,8 +1,5 @@
-// Prelude: `Record<K, V>` (docs/internals/design/record.md), a dictionary keyed by strings, a
-// union of string literal types or a string enum (the TypeScript `Object` helpers over it are in
-// object.velt).
-
-// Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
+// Prelude: `Record<K, V>` (docs/internals/design/record.md). Doc comments adapted from
+// TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
 
 import {
   MAP_ADDED,
@@ -12,7 +9,14 @@ import {
   MAP_MARK,
 } from "velt/lang/hooks/keys";
 import { holdsIndex, inOrder, isArrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
-import { recordRefusal, recordStop, symbolText } from "velt/lang/hooks/record";
+import { recordRefusedSymbol } from "velt/lang/hooks/record";
+import {
+  recordRefusal,
+  recordRefused,
+  recordRefuses,
+  recordStop,
+  symbolText,
+} from "velt/lang/hooks/record";
 import { setsProto } from "velt/lang/hooks/record_proto";
 import {
   recordShapeKeyStr,
@@ -49,7 +53,7 @@ import {
 import { mapEntries, mapKeyNames, mapValues } from "velt/lang/map/live";
 import { mapCopyFrom, mapReserveFresh } from "velt/lang/map/table";
 import { recordCopyFromView } from "velt/lang/record/view_copy";
-import { cold } from "velt/lang/intrinsics/decorators";
+import { cold, inline } from "velt/lang/intrinsics/decorators";
 import {
   RECORD_AT,
   RECORD_DECODED,
@@ -65,6 +69,7 @@ import {
   RECORD_GET,
   RECORD_HAS,
   RECORD_IN_ANY,
+  RECORD_IS_FROZEN,
   RECORD_IS_NULL_PROTO,
   RECORD_KEY_NAMES,
   RECORD_MAP,
@@ -73,7 +78,6 @@ import {
   RECORD_POSITIONS,
   RECORD_PUT,
   RECORD_PUT_SYM,
-  RECORD_REFUSAL,
   RECORD_SET,
   RECORD_SIZE,
   RECORD_UNSHAPE,
@@ -171,29 +175,15 @@ export class Record<K, V> {
     return this.entries != null ? this.entries.get(key) : undefined;
   }
 
-  /**
-   * Node's message for a write of `key` (`delete`: `gone`) in a record frozen through a view of it
-   * (velt/lang/record/frozen), else empty. Called where `stdUsed("recordFrozen")`: no other program
-   * has such a record.
-   */
-  @cold
-  [RECORD_REFUSAL](key: string, has: bool, gone: bool): string {
-    return this.entries?.[MAP_IS_MARKED](FROZEN) ? recordRefusal(key, has, gone) : "";
-  }
-
   /** The symbol key `key` set to `value` (a spread's copy; the table made by the first). */
   [RECORD_PUT_SYM](key: symbol, value: V) {
-    if (stdUsed("recordFrozen")) {
-      recordStop(this[RECORD_REFUSAL](symbolText(key), this.symbols?.has(key) ?? false, false));
+    if (stdUsed("recordFrozen") && this[RECORD_IS_FROZEN]()) {
+      recordRefusedSymbol(key, this.symbols?.has(key), false);
     }
-    const t = this.symbols;
-    if (t == null) {
-      const made: Map<symbol, V> = new Map();
-      made.set(key, value);
-      this.symbols = made;
-    } else {
-      t.set(key, value);
+    if (this.symbols == null) {
+      this.symbols = new Map();
     }
+    this.symbols!.set(key, value);
   }
 
   /** A literal-key record holds every key (sema checks literals; JSON checks documents). */
@@ -215,9 +205,6 @@ export class Record<K, V> {
       recordViewSet(this, key, value);
       return;
     }
-    if (stdUsed("recordFrozen")) {
-      recordStop(this[RECORD_REFUSAL](`${key}`, this[RECORD_HAS](key), false));
-    }
     if (recordShapedIs(this)) {
       const at = recordShapedIndex(this, key);
       if (at >= 0) {
@@ -230,6 +217,9 @@ export class Record<K, V> {
       recordUnshape(this);
     }
     this[RECORD_MAP]();
+    if (stdUsed("recordFrozen") && this[RECORD_IS_FROZEN]()) {
+      recordRefused(this, key, false);
+    }
     if (this.entries != null && this.entries[MAP_ADDED](key, value)) {
       if (!this.unordered) {
         if (strByteLen(recordShapeKeyStr(key)) == 0 || strByteAt(recordShapeKeyStr(key), 0) <= 57) {
@@ -251,6 +241,15 @@ export class Record<K, V> {
         this[RECORD_MARK_NULL_PROTO]();
       }
     }
+  }
+
+  /**
+   * Is it marked frozen (velt/lang/record/frozen)? Asked where `stdUsed("recordFrozen")`, at each
+   * write: the word is read in place, as a call on the map would take a share of it.
+   */
+  @inline("always")
+  [RECORD_IS_FROZEN](): bool {
+    return this.entries != null && (this.entries.edits & FROZEN) != 0;
   }
 
   /** An entry defined (`{ [k]: v }`, `{ ...r }`, `Object.fromEntries`): whatever its key. */
@@ -314,14 +313,14 @@ export class Record<K, V> {
       recordViewDelete(this, key);
       return true;
     }
-    if (stdUsed("recordFrozen")) {
-      recordStop(this[RECORD_REFUSAL](`${key}`, this[RECORD_HAS](key), true));
-    }
     if (recordShapedIs(this)) {
       recordShapedDelete(this, key);
       return true;
     }
     if (this.entries != null) {
+      if (stdUsed("recordFrozen") && (this.entries.edits & FROZEN) != 0) {
+        recordRefused(this, key, true);
+      }
       this.entries.delete(key);
     }
     return true;
@@ -383,12 +382,12 @@ export class Record<K, V> {
    * goes to its source), then its symbol keys, as in Node. Into a new record (`{ ...other }`, a
    * rest pattern's copy) a shaped one gives its shape and keys; into another its entries go in its
    * shape's order, into room made as a copy of a map makes it. From a view: its own keys, then each
-   * key's descriptor, value and write.
+   * key's descriptor, value and write. Into one that never held a key: the same entries, order and
+   * array-index keys.
    */
   [RECORD_EXTEND](other: Record<K, V>) {
-    if (stdUsed("recordFrozen") && other[RECORD_SIZE]() != 0) {
-      const first = other[RECORD_KEY_NAMES]()[0];
-      recordStop(this[RECORD_REFUSAL](first, this[RECORD_KEY_NAMES]().includes(first), false));
+    if (stdUsed("recordFrozen") && this[RECORD_IS_FROZEN]()) {
+      recordStop(recordRefuses(this, other));
     }
     if (recordShapedIs(this)) {
       recordUnshape(this);
@@ -418,7 +417,6 @@ export class Record<K, V> {
           this.entries != null && other.entries != null && mapCopyFrom(this.entries, other.entries);
       }
       if (copied) {
-        // Into a record that never held a key: the same entries, order and array-index keys.
         this.unordered = this.unordered || other.unordered;
       } else {
         for (const [k, v] of other[RECORD_ENTRIES]()) {

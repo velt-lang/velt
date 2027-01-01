@@ -7,6 +7,16 @@ use crate::hir::{TyId, TyKind};
 use crate::object_copies::related;
 
 impl Ctx<'_> {
+    /// Does the program change an object otherwise than by a write of a member it notes: a `delete`,
+    /// `Object.defineProperty`, a write to a record or `Object.assign` of one?
+    pub(crate) fn changes_records_otherwise(&self) -> bool {
+        let sites = &self.fn_sites;
+        self.object_impls.views.deletes
+            || self.added_props
+            || sites.view_refusals
+            || sites.record_views.has_uncounted()
+    }
+
     /// The object types the program freezes values of, each as a write to any of its fields
     /// (`Views::writes`): a copy that is frozen leaves the object it was made of as it is (#8282).
     pub(crate) fn frozen_as_writes(&mut self) -> Vec<(Option<TyId>, String)> {

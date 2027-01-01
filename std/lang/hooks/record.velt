@@ -13,6 +13,7 @@ import {
   RECORD_GET,
   RECORD_HAS,
   RECORD_IS_NULL_PROTO,
+  RECORD_KEY_NAMES,
 } from "velt/lang/hooks/keys";
 import { recordViewIn, recordViewIs, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
@@ -191,6 +192,27 @@ export function recordRefusal(key: string, has: bool, gone: bool): string {
   return has
     ? `Cannot assign to read only property '${key}' of object '#<Object>'`
     : `Cannot add property ${key}, object is not extensible`;
+}
+
+/** A write of `key` (`gone`: a delete) in the frozen record `r`: stops with Node's `TypeError`. */
+@cold
+export function recordRefused<K, V>(r: Record<K, V>, key: K, gone: bool): void {
+  recordStop(recordRefusal(`${key}`, r[RECORD_HAS](key), gone));
+}
+
+/** A write of the symbol `key` (`gone`: a delete) in a frozen record, `has`: that has it. */
+@cold
+export function recordRefusedSymbol(key: symbol, has: bool | undefined, gone: bool): void {
+  recordStop(recordRefusal(symbolText(key), has ?? false, gone));
+}
+
+/** Node's message for `Object.assign` of `other` to the frozen record `r`: of its first key. */
+@cold
+export function recordRefuses<K, V>(r: Record<K, V>, other: Record<K, V>): string {
+  const names = other[RECORD_KEY_NAMES]();
+  return names.length == 0
+    ? ""
+    : recordRefusal(names[0], r[RECORD_KEY_NAMES]().includes(names[0]), false);
 }
 
 /** Stops the program with the `TypeError` `why`, unless it is empty. */

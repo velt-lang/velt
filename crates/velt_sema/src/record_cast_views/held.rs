@@ -349,8 +349,8 @@ impl Ctx<'_> {
         }
         let writes = self.held_writes();
         // One frozen tells too: the record refuses each write then, by whatever name.
-        let views = &self.object_impls.views;
-        let changed = !views.writes.is_empty() || views.deletes || self.added_props;
+        let changed =
+            !self.object_impls.views.writes.is_empty() || self.changes_records_otherwise();
         let frozen = match changed {
             true => self.frozen_as_writes(),
             false => vec![],

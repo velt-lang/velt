@@ -717,8 +717,8 @@ pub(crate) fn check_frozen(
             false => true,
         });
         let Some(w) = hit else {
-            // `Object.defineProperty` changes the object behind the `any` too.
-            let defines = freezable && cx.added_props;
+            // `Object.defineProperty` and the like change the object behind the `any` too.
+            let defines = freezable && cx.changes_records_otherwise();
             let defined = defines && crate::freezable::made_of_dynamic(cx, f, seen);
             if checked || defined {
                 found_peers.extend(&peers);

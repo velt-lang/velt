@@ -514,19 +514,12 @@ impl FnLower<'_, '_> {
             self.ret_status(ST_OK);
             self.switch_to(plain);
         }
-        if let Some(is) = self.record_frozen_key(data, key, ty) {
-            use super::any_try_set::{ST_ABSENT, ST_FROZEN_FIELD};
-            let refused = [
-                (1, ST_FROZEN, ST_FROZEN_FIELD),
-                (2, ST_FROZEN_ADD, ST_ABSENT),
-            ];
-            for (what, status, kept) in refused {
-                self.when_record_frozen(&is, what, |lw| match keep {
-                    true => lw.ret_status(kept),
-                    false => lw.any_set_refuse(v, status),
-                });
-            }
-        }
+        self.when_record_frozen((data, key), ty, |lw, has| match (keep, has) {
+            (true, true) => lw.ret_status(super::any_try_set::ST_FROZEN_FIELD),
+            (true, false) => lw.ret_status(super::any_try_set::ST_ABSENT),
+            (false, true) => lw.any_set_refuse(v, ST_FROZEN),
+            (false, false) => lw.any_set_refuse(v, ST_FROZEN_ADD),
+        });
         let x = self.any_set_value(v, val);
         let slot = self.param_slot(val);
         self.store(slot.clone(), x);
