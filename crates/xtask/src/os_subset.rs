@@ -169,6 +169,7 @@ pub(crate) const VELTC_TESTS: &[&str] = &[
     "debug_info",
     "debugger",
     "dev_handover",
+    "dev_listeners",
     "epoch_fences",
     "example_apps",
     "fetch_idle_exit",
