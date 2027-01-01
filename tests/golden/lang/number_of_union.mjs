@@ -83,3 +83,40 @@ const field = {
 console.log(Number(field.c), Number(kids[0]), Number(kids[6]));
 field.c = new Box(2);
 console.log(Number(field.c));
+let reads = 0;
+function nextPlace() {
+    reads += 1;
+    return reads - 1;
+}
+const places = [
+    new Box(1),
+    "5",
+    new Box(3),
+    4
+];
+const fields = [
+    {
+        c: new Box(5)
+    },
+    {
+        c: 6
+    },
+    {
+        c: [
+            7
+        ]
+    }
+];
+console.log(places.map(()=>Number(places[nextPlace()])).join(", "), reads);
+reads = 0;
+console.log(fields.map(()=>Number(fields[nextPlace()].c)).join(", "), reads);
+class Writer {
+    valueOf() {
+        written[0] = "gone";
+        return 11;
+    }
+}
+const written = [
+    new Writer()
+];
+console.log(Number(written[0]), written[0]);

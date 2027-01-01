@@ -76,3 +76,28 @@ const field: { c: Child } = { c: 3 };
 console.log(Number(field.c), Number(kids[0]), Number(kids[6]));
 field.c = new Box(2);
 console.log(Number(field.c));
+
+// The place is evaluated once, whatever it holds.
+let reads = 0;
+
+function nextPlace(): number {
+  reads += 1;
+  return reads - 1;
+}
+
+const places: (Box | string | number)[] = [new Box(1), "5", new Box(3), 4];
+const fields: { c: Child }[] = [{ c: new Box(5) }, { c: 6 }, { c: [7] }];
+console.log(places.map(() => Number(places[nextPlace()])).join(", "), reads);
+reads = 0;
+console.log(fields.map(() => Number(fields[nextPlace()].c)).join(", "), reads);
+
+// An object that changes the place while it is converted.
+class Writer {
+  valueOf(): number {
+    written[0] = "gone";
+    return 11;
+  }
+}
+
+const written: (Writer | string | number)[] = [new Writer()];
+console.log(Number(written[0]), written[0]);

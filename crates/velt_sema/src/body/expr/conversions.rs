@@ -176,9 +176,12 @@ impl FnCx<'_, '_> {
             });
         }
         if let Some(any) = self.any_ty().filter(|_| !all) {
-            let other = self.coerce(h.clone(), any);
+            // The value the match is on, not the place again: `xs[next()]` runs `next` once.
+            let (b, mode) = self.option_binding(&h, sty, "<number>", false);
+            let read = self.mk(H::Local(b, mode), sty, span);
+            let other = self.coerce(read, any);
             arms.push(hir::Arm {
-                pat: self.pat(P::Wildcard, sty, span),
+                pat: self.pat(P::Binding(b, mode), sty, span),
                 guard: None,
                 body: self.dynamic_number(other, span),
             });
