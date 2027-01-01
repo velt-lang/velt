@@ -474,9 +474,10 @@ impl Ctx<'_> {
         }
         let views = &self.object_impls.views;
         // One through `any`, or of a record: [`Self::note_written_records`].
-        let writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
+        let mut writes: Vec<_> = (views.writes.iter().filter(|w| !w.2))
             .map(|(at, name, _)| (*at, name.clone()))
             .collect();
+        writes.extend(self.frozen_as_writes());
         let mut told_in = Holders::default();
         for (from, to, direct) in casts {
             let told = direct

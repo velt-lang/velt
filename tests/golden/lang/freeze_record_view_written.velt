@@ -1,0 +1,83 @@
+// An object cast from a parsed one stays frozen whatever way it is written afterwards (#8282): in a
+// program that never asks `Object.isFrozen` and writes nothing by the frozen type's name.
+type P = { n: number; s: string; in: { k: number } };
+type Same = { n: number; extra?: string };
+
+function parsed(): any {
+  return JSON.parse('{"n":1,"s":"a","in":{"k":2}}');
+}
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+// Written through the `any` it was cast from, and deleted from.
+const a = parsed();
+const p = a as P;
+a.n = 3;
+Object.freeze(p);
+tried("any", () => (a.n = 6));
+tried("any, new", () => (a.q = 6));
+tried("any, delete", () => delete a.n);
+tried("any, delete of none", () => delete a.q);
+a.in.k = 5;
+console.log(JSON.stringify(a));
+
+// An object held in it, frozen alone.
+const b = parsed();
+const q = b as P;
+Object.freeze(q.in);
+tried("inner", () => (b.in.k = 6));
+tried("inner, new", () => (b.in.j = 6));
+b.n = 7;
+console.log(JSON.stringify(b));
+
+// By a record's name: a `catch` takes the error.
+const c = parsed();
+const r = c as Record<string, any>;
+Object.freeze(c as P);
+tried("record", () => (r.n = 6));
+tried("record, new", () => (r["q"] = 6));
+tried("record, delete", () => delete r["n"]);
+tried("record, delete of none", () => delete r["q"]);
+tried("record, assign", () => {
+  Object.assign(r, { s: "z" });
+  return 1;
+});
+tried("record, assign of nothing", () => {
+  Object.assign(r, {});
+  return 1;
+});
+console.log(JSON.stringify(c), Object.keys(r).length);
+
+// Another type's name, and `Object.defineProperty`.
+const d = parsed();
+Object.freeze(d as P);
+const same = d as Same;
+tried("other type", () => (same.n = 6));
+tried("other type, new", () => (same.extra = "e"));
+tried("define", () => {
+  Object.defineProperty(d, "n", { value: 9 });
+  return 1;
+});
+tried("define, new", () => {
+  Object.defineProperty(d, "q", { value: 9 });
+  return 1;
+});
+tried("define, the same", () => {
+  Object.defineProperty(d, "n", { value: 1 });
+  return 1;
+});
+console.log(JSON.stringify(d));
+
+// One that isn't frozen takes every write.
+const free = parsed();
+const f = free as Record<string, any>;
+f.n = 8;
+f["q"] = 9;
+delete f["s"];
+console.log(JSON.stringify(free));

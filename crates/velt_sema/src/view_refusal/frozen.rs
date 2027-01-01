@@ -7,6 +7,15 @@ use crate::hir::{TyId, TyKind};
 use crate::object_copies::related;
 
 impl Ctx<'_> {
+    /// The object types the program freezes values of, each as a write to any of its fields
+    /// (`Views::writes`): a copy that is frozen leaves the object it was made of as it is (#8282).
+    pub(crate) fn frozen_as_writes(&mut self) -> Vec<(Option<TyId>, String)> {
+        let mut frozen = self.object_impls.views.frozen.clone();
+        frozen.retain(|&t| self.may_be_freezable(t));
+        let core = |t: TyId| (Some(self.view_core(t)), String::new());
+        frozen.into_iter().map(core).collect()
+    }
+
     /// May a value of type `t`, or one it holds, be one the program froze, of a type whose frozen
     /// objects a view would write (module docs)?
     pub(super) fn may_hold_frozen(&mut self, t: TyId, known: &mut Known) -> bool {

@@ -194,6 +194,8 @@ export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
 /** `Record`: marks it frozen, and was it (velt/lang/record/frozen)? */
 export const RECORD_FREEZE = Symbol("recordFreeze");
 export const RECORD_IS_FROZEN = Symbol("recordIsFrozen");
+/** `Record`: why it refuses a write, where it is frozen. */
+export const RECORD_REFUSAL = Symbol("recordRefusal");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
 /** `Record`: the keys a `for (k in r)` loop goes over, a list only the loop holds. */
@@ -217,6 +219,8 @@ export const RECORD_MAP = Symbol("recordMap");
 export const RECORD_PERM = Symbol("recordPerm");
 /** `Record`: what `positions` does for the compiler. */
 export const RECORD_POSITIONS = Symbol("recordPositions");
+/** `Record`: an entry defined, as a literal and a spread do, whatever its key. */
+export const RECORD_PUT = Symbol("recordPut");
 /** `Record`: what `set` does for the compiler. */
 export const RECORD_SET = Symbol("recordSet");
 /** `Record`: what `size` does for the compiler. */

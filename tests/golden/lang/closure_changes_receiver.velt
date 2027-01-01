@@ -1,0 +1,201 @@
+// A closure given to a method of an object may change that object, as in JavaScript: also from a
+// closure in it, and by an async method. The callee reads the object as it is then, also where the
+// closure put other parts in it.
+class Box {
+  n: number = 0;
+  names: string[] = ["a"];
+  match(arms: { ready: (n: number) => string }): string {
+    const before = this.n;
+    const text = arms.ready(before);
+    return `${text} ${before} -> ${this.n} ${this.names.join()}`;
+  }
+  /** Reads what the closure may put in the place of what was there. */
+  around(arms: { run: () => void }): string {
+    const names = this.names;
+    arms.run();
+    return `${names.join()} then ${this.names.join()}`;
+  }
+  bump(): void {
+    this.n += 1;
+    this.names.push(`b${this.n}`);
+  }
+  rename(): void {
+    this.names = ["new"];
+  }
+  async again(): Promise<void> {
+    this.bump();
+    await null;
+    this.bump();
+  }
+  async look(): Promise<number> {
+    return this.n;
+  }
+}
+
+/** The same in a class with a type parameter. */
+class State<T> {
+  value: T;
+  tries: number = 0;
+  constructor(value: T) {
+    this.value = value;
+  }
+  match(arms: { ready: (value: T, retry: () => void) => string; failed?: () => string }): string {
+    return arms.ready(this.value, () => {}) + this.tries;
+  }
+  async refresh(next: T): Promise<void> {
+    this.tries += 1;
+    await null;
+    this.value = next;
+  }
+}
+
+/** An async arrow in a field. */
+class Held {
+  n: number = 0;
+  again: () => Promise<void> = async () => {
+    this.n += 1;
+  };
+  with(arms: { run: () => void }): number {
+    arms.run();
+    return this.n;
+  }
+}
+
+class Part {
+  v: number = 1;
+}
+
+class Whole {
+  n: number = 1;
+  part: Part = new Part();
+  xs: number[] = [1, 2, 3];
+}
+
+/** Neither is a method: the object is one argument beside the closure's. */
+function read(w: Whole, b: { k?: () => number }): number {
+  return w.n * 10 + (b.k?.() ?? 0) + w.n;
+}
+
+function walk(w: Whole, b: { k: () => void }): string {
+  const { part, xs } = w;
+  let seen = "";
+  for (const x of xs) {
+    seen += `${x}`;
+    b.k();
+  }
+  return `${part.v} ${w.part.v} ${seen} ${xs.length} ${w.xs.length}`;
+}
+
+/** A part of the object is the argument, and the closure puts another in its place. */
+function sum(xs: number[], b: { k: () => void }): string {
+  let seen = 0;
+  for (const x of xs) {
+    seen += x;
+    b.k();
+  }
+  return `${seen} ${xs.length}`;
+}
+
+const take = (f: () => void): string => {
+  f();
+  return "x";
+};
+const kept: (() => void)[] = [];
+
+const make = () => {
+  const box = new Box();
+  return () => box.match({
+    ready: (n) => take(() => {
+      void box.again();
+    }),
+  });
+};
+
+async function main() {
+  const box = new Box();
+  console.log(
+    box.match({
+      ready: () => {
+        box.bump();
+        return "direct";
+      },
+    }),
+  );
+  console.log(box.match({ ready: () => take(() => box.bump()) }));
+  console.log(
+    box.match({
+      ready: () => take(() => {
+        void box.look();
+      }),
+    }),
+  );
+  console.log(
+    box.match({
+      ready: () => take(() => {
+        void box.again();
+      }),
+    }),
+  );
+  console.log(box.around({ run: () => box.rename() }));
+  await null;
+  await null;
+  console.log(box.n, box.names.join());
+  const show = make();
+  console.log(show());
+  console.log(show());
+
+  const state = new State<string[]>(["one"]);
+  const view = () => state.match({
+    ready: (value) =>
+      take(() => {
+        kept.push(() => {
+          void state.refresh([...value, "two"]);
+        });
+      }) +
+      value.length,
+  });
+  console.log(view());
+  kept[0]();
+  await null;
+  await null;
+  console.log(view(), state.value.join());
+
+  const w = new Whole();
+  console.log(
+    read(w, {
+      k: () => {
+        w.n = 7;
+        return w.n;
+      },
+    }),
+  );
+  console.log(
+    walk(w, {
+      k: () => {
+        w.part = new Part();
+        w.part.v = 5;
+        w.xs = [9];
+      },
+    }),
+  );
+
+  const parts = new Whole();
+  console.log(
+    sum(parts.xs, {
+      k: () => {
+        parts.xs = [parts.n];
+        parts.n += 1;
+      },
+    }),
+    parts.xs.join(),
+  );
+
+  const held = new Held();
+  console.log(
+    held.with({
+      run: () => {
+        void held.again();
+      },
+    }),
+  );
+}

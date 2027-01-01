@@ -214,6 +214,8 @@ macro_rules! with_any_hooks {
             /// `delete r[k]` and `Object.assign(r, other)` where a `catch` takes the `TypeError` of a
             /// view's source (`velt_vir` `record_routed.rs`).
             record_delete_caught => lang_hooks_any_record, "recordDeleteCaught", sig(<A>(&mut Record(string, A), &string) -> bool throws TypeError), lowered;
+            /// `r[k] = v` of a plain record there, in a program that may freeze one through a view of it.
+            record_set_caught => lang_hooks_any_record, "recordSetCaught", sig(<A>(&mut Record(string, A), move string, move A) -> void throws TypeError), lowered;
             record_extend_caught => lang_hooks_any_record, "recordExtendCaught", sig(<A>(&mut Record(string, A), &Record(string, A)) -> void throws TypeError), lowered;
 
             // any_ops.velt: operators on `any` values holding objects (`ToPrimitive` first).

@@ -7,10 +7,15 @@ import {
   RECORD_EXTEND,
   RECORD_EXTEND_SYMBOLS,
   RECORD_GET,
+  RECORD_HAS,
+  RECORD_KEY_NAMES,
+  RECORD_PUT,
+  RECORD_REFUSAL,
   RECORD_SET,
+  RECORD_SIZE,
 } from "velt/lang/hooks/keys";
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
-import { writeRefusal } from "velt/lang/hooks/record_refusal";
+import { throwRefusal, writeRefusal } from "velt/lang/hooks/record_refusal";
 import { recordShapedExtendCaught, viewSetCaught } from "velt/lang/hooks/record_shaped";
 import {
   anyDelete,
@@ -23,6 +28,7 @@ import {
   recordViewIs,
   recordViewSet,
   share,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import type { Owned } from "velt/lang/intrinsics/modes";
@@ -36,7 +42,7 @@ import type { Owned } from "velt/lang/intrinsics/modes";
 export function anyToRecordAny(o: any): Record<string, any> {
   const r: Record<string, any> = {};
   for (const k of Object.keys(o)) {
-    r[k] = anyEntry(o, k);
+    r[RECORD_PUT](k, anyEntry(o, k));
   }
   return r;
 }
@@ -45,7 +51,7 @@ export function anyToRecordAny(o: any): Record<string, any> {
 export function anyToRecord<V>(o: any): Record<string, V> {
   const r: Record<string, V> = {};
   for (const k of Object.keys(o)) {
-    r[k] = anyEntry(o, k) as V;
+    r[RECORD_PUT](k, anyEntry(o, k) as V);
   }
   return r;
 }
@@ -422,6 +428,9 @@ export function recordSetCaught<V>(
   if (recordViewIs(r)) {
     viewSetCaught(share(r), k, v);
   } else {
+    if (stdUsed("recordFrozen")) {
+      throwRefusal(r[RECORD_REFUSAL](k, r[RECORD_HAS](k), false));
+    }
     r[RECORD_SET](k, v);
   }
 }
@@ -432,6 +441,9 @@ export function recordDeleteCaught<V>(r: Record<string, V>, k: string): bool thr
     recordViewDelete(r, k);
     return true;
   }
+  if (stdUsed("recordFrozen")) {
+    throwRefusal(r[RECORD_REFUSAL](k, r[RECORD_HAS](k), true));
+  }
   return r[RECORD_DELETE](k);
 }
 
@@ -441,6 +453,10 @@ export function recordExtendCaught<V>(
   other: Record<string, V>,
 ): void throws TypeError {
   if (!recordViewIs(r)) {
+    if (stdUsed("recordFrozen") && other[RECORD_SIZE]() != 0) {
+      const first = other[RECORD_KEY_NAMES]()[0];
+      throwRefusal(r[RECORD_REFUSAL](first, r[RECORD_HAS](first), false));
+    }
     r[RECORD_EXTEND](other);
     return;
   }

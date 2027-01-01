@@ -694,7 +694,9 @@ pub(crate) fn check_frozen(
                 && w.ty
                     .is_none_or(|t| shaped(cx, t) || related(cx, t, f.from) || related(cx, t, f.to))
                 && (!w.dynamic
-                    || *dynamic.get_or_insert_with(|| made_dynamic(cx, f, seen))
+                    || *dynamic.get_or_insert_with(|| {
+                        made_dynamic(cx, f, seen) || (freezable && crate::freezable::made_of_dynamic(cx, f, seen))
+                    })
                     || (generic
                         && *dynamic_instance
                             .get_or_insert_with(|| dynamic_shaped(cx, seen, &names))))
@@ -715,7 +717,10 @@ pub(crate) fn check_frozen(
             false => true,
         });
         let Some(w) = hit else {
-            if checked {
+            // `Object.defineProperty` changes the object behind the `any` too.
+            let defines = freezable && cx.added_props;
+            let defined = defines && crate::freezable::made_of_dynamic(cx, f, seen);
+            if checked || defined {
                 found_peers.extend(&peers);
                 found.extend(marked);
                 for t in written {

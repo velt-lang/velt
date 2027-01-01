@@ -61,3 +61,10 @@ function kindOf(v: any): string {
   const t = typeof v;
   return t == "object" ? "an object" : `a ${t}`;
 }
+
+/** Throws the `TypeError` `why`, unless it is empty. */
+export function throwRefusal(why: string): void throws TypeError {
+  if (why != "") {
+    throw new TypeError(why);
+  }
+}

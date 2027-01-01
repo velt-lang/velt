@@ -39,7 +39,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
-use crate::object_copies::{holds_by, Seen};
+use crate::object_copies::{holds_by, related, Frozen, Seen};
 
 /// Starts the key (`Assumed::frozen`) of a type that keeps the mark only for the proxies and
 /// views of it, or it is one of (module docs).
@@ -195,6 +195,24 @@ pub(crate) fn frozen_peers(
         }
     }
     out
+}
+
+/// May frozen object `f` be a view of what an `any` holds (`JSON.parse(s) as P`), or of an object in
+/// one? A write through that `any` reaches it then, whatever its type is converted to (#8282).
+pub(crate) fn made_of_dynamic(
+    cx: &mut Ctx,
+    f: &Frozen,
+    seen: &[(TyId, velt_common::Span, Seen)],
+) -> bool {
+    if !cx.sees_through_objects() {
+        return false;
+    }
+    let of = seen.iter().filter(|s| s.2 == Seen::FromDynamic);
+    let mut views: Vec<TyId> = of.map(|s| s.0).collect();
+    views.extend(&cx.object_impls.views.targets);
+    let mut is = |cx: &mut Ctx, x: TyId| related(cx, x, f.from) || related(cx, x, f.to);
+    let mut looked = FxHashSet::default();
+    (views.into_iter()).any(|t| holds_by(cx, t, &mut is, &mut looked))
 }
 
 /// `types`, and the types of what their values hold, each once.

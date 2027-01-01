@@ -484,6 +484,15 @@ impl FnLower<'_, '_> {
             self.ret_status(HAS_YES);
             self.switch_to(plain);
         }
+        // std's question whether it is frozen ([`Self::has_frozen_asked`]), through a view of it.
+        if self.frozen_record() == Some(ty) {
+            let next = self.on_key(key, FROZEN_ASKED);
+            let this = ty::Record::arg(self.any_this(data, ty));
+            let any = self.cx.any_ty();
+            let is = hooks::record_is_frozen(self, [any], this).emit(self).op();
+            self.ret_present(is, "");
+            self.switch_to(next);
+        }
         let kvt = self.cx.ty(k);
         let kp = self.deref_param(key, k);
         let ks = self.share_value(Operand::Copy(kp), k);
