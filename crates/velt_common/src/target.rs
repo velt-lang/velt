@@ -206,11 +206,10 @@ mod tests {
     }
 
     #[test]
-    fn known_systems_without_support_are_refused_by_name() {
-        for (triple, name) in [("x86_64-apple-ios", "`aarch64-apple-ios-sim`")] {
-            let why = refusal(triple).unwrap_or_default();
-            assert!(why.contains(name) && why.contains(triple), "{why}");
-        }
+    fn only_the_simulator_of_intel_macs_is_refused_by_name() {
+        let triple = "x86_64-apple-ios";
+        let why = refusal(triple).unwrap_or_default();
+        assert!(why.contains(triple) && why.contains("`aarch64-apple-ios-sim`"));
         for triple in [
             "x86_64-pc-windows-msvc",
             "aarch64-apple-darwin",
