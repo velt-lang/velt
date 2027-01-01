@@ -419,6 +419,7 @@ fn check_renaming(
         global_this::drop_site_errors(&mut cx);
         rewritten.check_overloads(&mut cx);
         std_load::report_added(&mut cx);
+        body::expr::species::in_source_order(&mut cx.diags);
         (cx, entry)
     };
     // A check with error-set variables that reports anything is checked again without them,
