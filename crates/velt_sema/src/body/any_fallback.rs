@@ -407,14 +407,28 @@ impl FnCx<'_, '_> {
         (self.coerce(v, any), self.coerce(d, any), Some(any))
     }
 
-    /// [`Self::any_default_join`] of the operands of `left || r` or `left && r` (`is_and`).
+    /// [`Self::any_default_join`] of the operands of `left || r` or `left && r` (`is_and`), where `exp` is
+    /// expected.
     pub(super) fn any_logical_join(
         &mut self,
         is_and: bool,
         left: hir::Expr,
         r: hir::Expr,
+        exp: Option<TyId>,
     ) -> (hir::Expr, hir::Expr, Option<TyId>) {
         if self.is_any(left.ty) {
+            // `o.n && f()` is `o.n` where that is falsy, a `0` or `null` too: what is expected takes it,
+            // not `f()`'s type.
+            let exp = exp.filter(|&e| is_and && e != r.ty && !self.cx.ty.has_error(e));
+            if let Some(e) = exp.filter(|_| !self.cx.ty.is_bottom(r.ty)) {
+                let both = (
+                    self.try_coerce(left.clone(), e),
+                    self.try_coerce(r.clone(), e),
+                );
+                if let (Ok(left), Ok(r)) = both {
+                    return (left, r, Some(e));
+                }
+            }
             return (left, r, None);
         }
         if !is_and {
