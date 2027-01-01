@@ -245,7 +245,13 @@ function some(from: number): Product[] {
   return out;
 }";
 
-const HANDED_ON: [(&str, &str); 7] = [
+const HANDED_ON: [(&str, &str); 9] = [
+    // Their keys and values lie in lists of the same type, which are their own.
+    ("new Set([PRODUCTS, PRODUCTS]).size", "1"),
+    (
+        "new Map(PRODUCTS.map((p) => [p.name, p])).get(\"p3\")!.id",
+        "3",
+    ),
     ("(await load())[2].name", "p2"),
     ("(await load()) === PRODUCTS", "true"),
     ("keep(PRODUCTS).length", "4"),
@@ -292,6 +298,15 @@ fn a_list_of_a_type_that_is_written_is_read_with_the_lock() {
         ("as any by its length", "function act() {\n  const a: any = all();\n  a.length = 0;\n}"),
         ("as an any in a generic", "function put<T>(x: T) {\n  const a: any = x;\n  a[0] = null;\n}\nfunction act() {\n  put(all());\n}"),
         ("by a generic class", "class Stack<T> {\n  items: T[];\n  constructor(items: T[]) {\n    this.items = items;\n  }\n  add(x: T) {\n    this.items.push(x);\n  }\n}\nfunction act() {\n  new Stack<Product>(all()).add({ id: 9, name: \"x\" });\n}"),
+        ("a param given a new list", "function add(xs: Product[], k: number): Product[] {\n  if (k > 5) {\n    xs = [];\n  }\n  xs.push({ id: 9, name: \"x\" });\n  return xs;\n}\nfunction act() {\n  add(all(), 1);\n}"),
+        ("the same kept and a value", "let last: Product[] = [];\nfunction add(xs: Product[], k: number) {\n  if (k > 5) {\n    xs = [];\n  }\n  last = xs;\n  xs.push({ id: 9, name: \"x\" });\n}\nconst adds = [add];\nfunction act() {\n  adds[0](all(), 1);\n}"),
+        ("a param with a default", "function add(k: number, xs: Product[] = []) {\n  if (k > 5) {\n    xs = [];\n  }\n  xs.push({ id: 9, name: \"x\" });\n}\nfunction act() {\n  add(1, all());\n}"),
+        ("captured and given a new list", "function act(k = 1) {\n  let xs: Product[] = all();\n  const g = () => {\n    if (k > 5) {\n      xs = [];\n    }\n    xs.push({ id: 9, name: \"x\" });\n  };\n  g();\n}"),
+        ("given by a closure", "function act() {\n  let xs: Product[] = [];\n  const g = () => {\n    xs = all();\n  };\n  g();\n  xs.push({ id: 9, name: \"x\" });\n}"),
+        ("one of two", "function act(k = 1) {\n  const xs = k > 5 ? [] : all();\n  xs.push({ id: 9, name: \"x\" });\n}"),
+        ("by another name", "function act() {\n  let a: Product[] = [];\n  let b = a;\n  a = all();\n  b = a;\n  b.push({ id: 9, name: \"x\" });\n}"),
+        ("through a view", "function act() {\n  const a: any = all();\n  const seen = a as { id: number }[];\n  seen.push({ id: 9 });\n}"),
+        ("through a record", "function act() {\n  const a: any = all();\n  const seen = a as Record<string, any>;\n  seen[\"0\"] = null;\n}"),
         ("frozen", "function act() {\n  Object.freeze(all());\n}"),
     ];
     let declared = "type Product = { id: number; name: string };\n\
@@ -307,4 +322,108 @@ fn a_list_of_a_type_that_is_written_is_read_with_the_lock() {
 #[test]
 fn nothing_of_a_list_handed_on_is_counted() {
     uses_count_nothing(HANDED, &HANDED_ON);
+}
+
+/// Rows that the program compares, so that each is one counted object, and hands on.
+const ROWS: &str = "type Row = { id: number; name: string; by: { text: string } };
+const TABLE: Row[] = [1, 2, 3].map((id) => ({ id, name: `row ${id}`, by: { text: \"them\" } }));
+const pick = (i: number): Row => TABLE[i];
+function same(a: unknown, b: unknown): boolean {
+  return a === b;
+}";
+
+const ROWS_HANDED_ON: [(&str, &str); 5] = [
+    ("pick(1).name", "row 2"),
+    ("same(pick(1), TABLE[1])", "true"),
+    ("same(pick(1), TABLE[2])", "false"),
+    ("same(pick(0).by, TABLE[0].by)", "true"),
+    // One that was just made is filled.
+    ("filled(7).name + filled(7).by.text", "sevenme"),
+];
+
+const FILLS: &str = "
+function filled(id: number): Row {
+  const row: Row = { id, name: \"\", by: { text: \"\" } };
+  row.name = \"seven\";
+  row.by = { text: \"me\" };
+  return row;
+}";
+
+#[test]
+fn tasks_that_hand_on_rows_nobody_writes_run_beside_each_other() {
+    let used: Vec<String> = ROWS_HANDED_ON
+        .iter()
+        .map(|u| format!("${{{}}}", u.0))
+        .collect();
+    let used = format!("`{}`", used.join(" | "));
+    let given: Vec<&str> = ROWS_HANDED_ON.iter().map(|u| u.1).collect();
+    let given = given.join(" | ");
+    for args in [&[][..], &["--release"]] {
+        let out = meet(&format!("{ROWS}{FILLS}"), &used, "10_000", args);
+        assert_eq!(out, format!("met {given} met {given}"), "{args:?}");
+    }
+}
+
+#[test]
+fn rows_of_a_type_that_is_written_are_read_with_the_lock() {
+    let each = [
+        ("a field", "pick(0).name = \"x\";"),
+        ("a field added to", "pick(0).id += 1;"),
+        ("a field counted up", "pick(0).id++;"),
+        (
+            "in a loop",
+            "for (const r of TABLE) {\n    r.name = \"x\";\n  }",
+        ),
+        ("by another name", "const r = pick(0);\n  r.name = \"x\";"),
+        ("by a function given it", "rename(pick(0));"),
+        ("by a method given it", "new Names().rename(pick(0));"),
+        ("by a closure given it", "renames[0](pick(0));"),
+        ("taken apart into it", "[pick(0).name] = [\"x\"];"),
+        (
+            "by Object.assign",
+            "Object.assign(pick(0), { name: \"x\" });",
+        ),
+        ("as an any", "const a: any = pick(0);\n  a.name = \"x\";"),
+        (
+            "as an any by a key",
+            "const a: any = pick(0);\n  const key = [\"name\"].join();\n  a[key] = \"x\";",
+        ),
+        (
+            "as an any with a new name",
+            "const a: any = pick(0);\n  a.more = 1;",
+        ),
+        (
+            "as a record",
+            "const a: any = pick(0);\n  (a as Record<string, any>)[\"name\"] = \"x\";",
+        ),
+        ("frozen", "Object.freeze(pick(0));"),
+        ("the list of them", "TABLE.push(filled(4));"),
+        ("the one in it", "pick(0).by.text = \"x\";"),
+    ];
+    for (what, act) in each {
+        let declared = format!("{ROWS}{FILLS}\n{}function act() {{\n  {act}\n}}", way(act));
+        let used =
+            "(performance.now() < 0 && act() === undefined ? \"\" : `${same(pick(1), TABLE[1])}`)";
+        let out = meet(&declared, used, "300", &[]);
+        assert!(out.contains("alone"), "{what}: {out}");
+    }
+}
+
+/// The function that `act` calls to write a row, if it calls one.
+fn way(act: &str) -> &'static str {
+    match act {
+        _ if act.starts_with("rename(") => "function rename(r: Row) {\n  r.name = \"x\";\n}\n",
+        _ if act.starts_with("new Names") => {
+            "class Names {\n  rename(r: Row) {\n    r.name = \"x\";\n  }\n}\n"
+        }
+        _ if act.starts_with("renames") => {
+            "const renames = [(r: Row) => {\n  r.name = \"x\";\n}];\n"
+        }
+        _ => "",
+    }
+}
+
+#[test]
+fn nothing_of_rows_handed_on_is_counted() {
+    uses_count_nothing(&format!("{ROWS}{FILLS}"), &ROWS_HANDED_ON);
 }

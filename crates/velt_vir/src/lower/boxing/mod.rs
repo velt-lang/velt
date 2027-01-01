@@ -576,6 +576,8 @@ pub(super) struct Facts {
     /// The list and object types some code writes that it has not just made, and those asked of.
     list_writes: Notes<TyId>,
     writes_asked: Notes<TyId>,
+    /// Those of the written ones that are written by more than elements put into them.
+    list_cuts: Notes<TyId>,
     /// The function types of `Boxing::never_fns`.
     pub(super) never_fns: Notes<TyId>,
 }

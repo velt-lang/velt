@@ -91,6 +91,7 @@ macro_rules! with_fields {
             list_any_write
             list_writes
             writes_asked
+            list_cuts
             never_fns
         }
     };

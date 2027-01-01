@@ -136,7 +136,12 @@ impl Cx<'_> {
         }
         asked.push(root);
         let family = self.family(root);
-        (family.into_iter()).fold(true, |all, c| self.class_stays(c, asked) && all)
+        // Each is asked, also after a no, for the next pass to have every answer.
+        let mut all = true;
+        for c in family {
+            all &= self.class_stays(c, asked);
+        }
+        all
     }
 
     /// The roots of the families whose objects module constants nothing assigns may hold: the classes
@@ -355,7 +360,11 @@ impl Cx<'_> {
     /// [`Self::field_stays`] of each of `parts`. All are asked, so that one more pass has the answer to all
     /// (boxing/lists.rs `stays_unwritten`).
     fn all_stay(&mut self, parts: Vec<TyId>, asked: &mut Vec<DefId>) -> bool {
-        (parts.into_iter()).fold(true, |all, p| self.field_stays(p, asked) && all)
+        let mut all = true;
+        for p in parts {
+            all &= self.field_stays(p, asked);
+        }
+        all
     }
 
     /// `ask` of type `t`, whose values may hold others of the type: one met again while it is asked says yes, as

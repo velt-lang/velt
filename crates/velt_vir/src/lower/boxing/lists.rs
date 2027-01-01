@@ -28,23 +28,27 @@ use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use velt_sema::hir::{
-    self, AdtKind, Callee, DefId, ExprKind as E, Intrinsic as I, LocalId, PassMode, StmtKind as S,
-    TyId, TyKind, UseMode,
-};
+use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
+mod body;
+
+use self::body::lists_of;
 use super::Boxing;
-use crate::lower::frame_envs::children;
-use crate::lower::module_state::{makes_new_list, only_reads};
 use crate::lower::std_defs::not_there::Mark;
-use crate::lower::whole::Whole;
 use crate::lower::{record, Cx};
 
-/// std's functions of the views of a list held as `any`.
-const MIRRORS: &str = "std/lang/hooks/array_view::";
+/// std's code that writes lists of its own, which it gives to nobody: what a view of a list held as `any` has
+/// read of it, and the keys and values of a `Map` or `Set`.
+const OWN_LISTS: [&str; 4] = [
+    "std/lang/hooks/extra_keys::",
+    "std/lang/hooks/array_view::",
+    "std/lang/map/",
+    "std/prelude/map::",
+];
 
 /// std's code that writes what a view or a proxy stands for: it runs only in a program that has one.
-const VIEW_WRITES: [&str; 5] = [
+const VIEW_WRITES: [&str; 6] = [
+    "std/lang/hooks/tuple_view::",
     "std/lang/hooks/array_view::",
     "std/lang/hooks/array_view_original::",
     "std/lang/hooks/any_record::recordViewSetOne",
@@ -53,10 +57,44 @@ const VIEW_WRITES: [&str; 5] = [
 ];
 
 /// std's functions behind the members of a list held as `any` (`x.push(v)`).
-const ANY_METHODS: &str = "std/lang/hooks/any";
+const ANY_METHODS: &str = "std/lang/hooks/any_array_";
 
-/// Per definition, the list types its code writes, as it is declared.
-pub(in crate::lower) type ListWrites = FxHashMap<DefId, Rc<[TyId]>>;
+/// std's functions behind `{ ...x }` of what may be a proxy, each of which returns a new list.
+const SPREADS: &str = "std/lang/hooks/proxy_spread::proxySpread";
+
+/// The class of a `Record<string, V>`.
+const RECORD: &str = "std/prelude/record::Record";
+
+/// How a list is written: elements are put into it (`push`, `xs[i] = v`), or anything else.
+type How = u8;
+const PUTS: How = 1;
+const CUTS: How = 2;
+
+/// What is known of each definition, as it is declared.
+#[derive(Default)]
+pub(in crate::lower) struct ListWrites {
+    /// The list types its code writes.
+    types: FxHashMap<DefId, Rc<[(TyId, How)]>>,
+    found: FxHashMap<DefId, Rc<Found>>,
+    /// How a function writes what the caller gives to a param, or has it written by those it calls.
+    params: FxHashMap<(DefId, usize), How>,
+}
+
+/// What one body does with lists.
+#[derive(Default)]
+struct Found {
+    /// The types of those it writes.
+    types: Vec<(TyId, How)>,
+    /// The params it writes, for which each call answers.
+    params: FxHashMap<usize, How>,
+    /// The lists it gives to a param that the function called may write: one of its own params or one that
+    /// is held elsewhere, its type, the function and the param there.
+    given: Vec<(Option<usize>, TyId, DefId, usize)>,
+    /// The declared functions it makes values of, with their type arguments.
+    values: Vec<(DefId, Vec<TyId>)>,
+    /// Its calls don't answer for its params.
+    apart: bool,
+}
 
 impl Cx<'_> {
     /// Does no code write a list of type `t`, or an object of it through an `any`, but one it has just made
@@ -74,7 +112,8 @@ impl Cx<'_> {
 
     /// Does no code write a field of an object of type `t`, an object type that is no class's? So far as the
     /// program names its fields; a write through an `any` is asked of the types that one holds. Nor is
-    /// its count word used for anything but its count.
+    /// its count word used for anything but its count. (Whether the very object has extra keys, or a proxy
+    /// stands there for one, the walk that marks it looks at: module_state/lasting_deep.rs.)
     pub(in crate::lower) fn object_unwritten(&mut self, t: TyId) -> bool {
         let t = self.ph_rep(t);
         let t = self.canon(t);
@@ -89,23 +128,12 @@ impl Cx<'_> {
             return false;
         }
         let quiet = a.fields.iter().all(|f| !f.weak && !f.cell);
-        let marked = self.marked(Mark::Assigned, d)
-            || self.marked(Mark::Freezable, d)
-            || self.keeps_extras(d)
+        let marked = self.marked(Mark::Freezable, d)
             || self.is_extra_keys(t)
             || self.lock_counted(t)
             || self.weak_capable(t)
-            || self.slot_target(t)
-            || self.runs_traps(t);
+            || self.slot_target(t);
         quiet && !marked && self.stays_unwritten(t)
-    }
-
-    /// Is a name of a field of `d` among those the program writes through an `any`?
-    fn names_written(&mut self, d: DefId) -> bool {
-        let hir::Def::Adt(a) = self.hir.def(d) else {
-            return true;
-        };
-        (a.fields.iter()).any(|f| self.facts.any_write_keys.contains(&f.name))
     }
 
     /// Is there a constant that may hold a list, in a field or a function too?
@@ -125,10 +153,9 @@ impl Cx<'_> {
         if !self.asks_of_lists() {
             return;
         }
-        for &t in self.written_by(def).iter() {
+        for &(t, how) in self.written_by(def).iter() {
             let t = self.subst(t, targs);
-            let t = self.canon(t);
-            self.facts.list_writes.insert(t);
+            self.note_list_write(t, how);
         }
     }
 
@@ -139,30 +166,86 @@ impl Cx<'_> {
             return self.facts.list_any_write.set();
         };
         let of_views = VIEW_WRITES.iter().any(|m| f.name.starts_with(m));
-        if !of_views && key.is_none_or(|k| k == "length") {
+        // (A name may be an element's: `x["1"]`.)
+        let element = |k: &str| k == "length" || k.starts_with(|c: char| c.is_ascii_digit());
+        if !of_views && key.is_none_or(element) {
             self.facts.list_any_write.set();
         }
     }
 
-    fn written_by(&mut self, def: DefId) -> Rc<[TyId]> {
-        if let Some(known) = self.list_writes_of.get(&def) {
+    fn note_list_write(&mut self, t: TyId, how: How) {
+        let t = self.canon(t);
+        self.facts.list_writes.insert(t);
+        if how & CUTS != 0 {
+            self.facts.list_cuts.insert(t);
+        }
+    }
+
+    fn written_by(&mut self, def: DefId) -> Rc<[(TyId, How)]> {
+        if let Some(known) = self.list_writes_of.types.get(&def) {
             return known.clone();
         }
-        let (mut found, values) = writes_of(self.hir, def);
-        for (f, targs) in values {
-            let hir::Def::Fn(f) = self.hir.def(f) else {
+        let found = self.lists_in(def);
+        let mut types = found.types.clone();
+        for &(param, t, f, i) in &found.given {
+            if param.is_none() {
+                add(&mut types, t, self.writes_param(f, i));
+            }
+        }
+        for (f, targs) in &found.values {
+            let hir::Def::Fn(of) = self.hir.def(*f) else {
                 continue;
             };
-            for p in f.params.iter().filter(|p| p.mode == PassMode::BorrowMut) {
-                let t = self.subst(f.body.locals[p.local.0 as usize].ty, &targs);
-                if matches!(self.kind(t), TyKind::Array(_)) && !found.contains(&t) {
-                    found.push(t);
+            for (i, p) in of.params.iter().enumerate() {
+                let t = self.subst(of.body.locals[p.local.0 as usize].ty, targs);
+                if matches!(self.kind(t), TyKind::Array(_)) {
+                    add(&mut types, t, self.writes_param(*f, i));
                 }
             }
         }
-        let found: Rc<[TyId]> = found.into();
-        self.list_writes_of.insert(def, found.clone());
+        let types: Rc<[(TyId, How)]> = types.into();
+        self.list_writes_of.types.insert(def, types.clone());
+        types
+    }
+
+    fn lists_in(&mut self, def: DefId) -> Rc<Found> {
+        if let Some(known) = self.list_writes_of.found.get(&def) {
+            return known.clone();
+        }
+        let found = Rc::new(lists_of(self.hir, def));
+        self.list_writes_of.found.insert(def, found.clone());
         found
+    }
+
+    /// How function `f` writes the list its caller gives to param `index`, itself or by a function it
+    /// gives it on to (0: not at all).
+    fn writes_param(&mut self, f: DefId, index: usize) -> How {
+        if let Some(&known) = self.list_writes_of.params.get(&(f, index)) {
+            return known;
+        }
+        let mut seen = vec![(f, index)];
+        let mut next = 0;
+        let mut writes = 0;
+        while let Some(&(f, i)) = seen.get(next) {
+            next += 1;
+            // What a function outside the program does is not known.
+            if !matches!(self.hir.def(f), hir::Def::Fn(_)) {
+                writes = PUTS | CUTS;
+                break;
+            }
+            let found = self.lists_in(f);
+            if found.apart {
+                continue;
+            }
+            writes |= found.params.get(&i).copied().unwrap_or(0);
+            for &(param, _, g, k) in &found.given {
+                if param == Some(i) && !seen.contains(&(g, k)) {
+                    seen.push((g, k));
+                }
+            }
+        }
+        self.list_writes_of.params.insert((f, index), writes);
+        writes
     }
 
     /// What every function that was lowered writes, and the code that is no function's: the
@@ -177,36 +260,18 @@ impl Cx<'_> {
             .filter(|d| matches!(hir.def(*d), hir::Def::Global(_) | hir::Def::Adt(_)))
             .collect();
         for d in apart {
-            for &t in self.written_by(d).iter() {
-                let t = self.canon(t);
-                self.facts.list_writes.insert(t);
+            for &(t, how) in self.written_by(d).iter() {
+                self.note_list_write(t, how);
             }
         }
-        // Written by an index or a name through an `any` that holds one, or through what stands for it: a
-        // view, a proxy.
-        let stands = !next.array_views.is_empty()
-            || !next.record_views.is_empty()
-            || !next.proxy_types.is_empty()
-            || next.proxies_anywhere.get();
-        let all = stands || self.facts.list_any_write.get() || self.facts.any_delete.get();
-        let held: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
-        for t in held {
-            let t = self.canon(t);
-            let written = match self.kind(t) {
-                TyKind::Array(_) => all,
-                TyKind::Adt(d, _) => all || self.names_written(d),
-                _ => false,
-            };
-            if written {
-                self.facts.list_writes.insert(t);
-            }
-        }
+        // (Apart from the facts: this may be asked again.)
+        let mut written = self.any_writes(next);
         // The mark of a frozen list is in its count word, where the mark of one that lasts would be.
-        let frozen: Vec<TyId> = self.facts.frozen_arrays.iter().copied().collect();
-        (self.facts.list_writes).extend(frozen);
+        written.extend(self.facts.frozen_arrays.iter().copied());
+        written.extend(self.facts.list_writes.iter().copied());
         let asked: Vec<TyId> = self.facts.writes_asked.iter().copied().collect();
         for t in asked {
-            if !self.facts.list_writes.contains(&t) {
+            if !written.contains(&t) {
                 next.unwritten.insert(t);
             } else if self.boxing.unwritten.contains(&t) {
                 next.written_after.insert(t);
@@ -215,343 +280,145 @@ impl Cx<'_> {
     }
 }
 
-/// The list types the code of `def` writes (module docs), and the declared functions it makes values of,
-/// with their type arguments.
-fn writes_of(hir: Whole<'_>, def: DefId) -> (Vec<TyId>, Vec<(DefId, Vec<TyId>)>) {
-    let mut lists = Lists {
-        hir,
-        suspends: false,
-        changed: FxHashSet::default(),
-        made: FxHashMap::default(),
-        given: FxHashMap::default(),
-        kept: FxHashSet::default(),
-        writes: vec![],
-        values: vec![],
-    };
-    match hir.def(def) {
-        // What a view has read of the list it stands for, in a list of its own.
-        hir::Def::Fn(f) if f.name.starts_with(MIRRORS) => {}
-        hir::Def::Fn(f) => {
-            lists.suspends = f.is_async || f.is_generator;
-            let n = f.captures.len();
-            // One that is called by name or through a table has no call that answers for it.
-            let method = f.self_ty.is_some() && !f.name.starts_with("std/");
-            let apart = f.name.starts_with(ANY_METHODS) || f.name.ends_with('}');
-            if !apart && !method && !lists.suspends {
-                lists.changed = (f.params.iter().skip(n))
-                    .filter(|p| p.mode == PassMode::BorrowMut)
-                    .map(|p| p.local)
-                    .collect();
+impl Cx<'_> {
+    /// What the program writes without its type: by an index or a name through an `any` that holds it, or
+    /// through what stands for it.
+    ///
+    /// A view or a proxy writes what it stands for when a value of its own type is written. Where no element
+    /// of the one can be one of the other (`x as string[]` of an `any` that holds objects) the write stops
+    /// with a `TypeError` before it changes anything.
+    fn any_writes(&mut self, next: &Boxing) -> FxHashSet<TyId> {
+        let mut out = FxHashSet::default();
+        let o = record::between();
+        let written = |lists: &[TyId], cx: &Self| -> Vec<TyId> {
+            let direct = |t: &&TyId| cx.facts.list_writes.contains(*t);
+            lists.iter().filter(direct).copied().collect()
+        };
+        let views: Vec<TyId> = next.array_views.all(o).copied().collect();
+        let views = written(&views, self);
+        let records: Vec<TyId> = next.record_views.all(o).copied().collect();
+        let tuples = (next.tuple_views.all(o)).any(|t| self.facts.tuple_writes.contains(t));
+        let all = self.facts.list_any_write.get()
+            || self.facts.any_delete.get()
+            || !written(&records, self).is_empty()
+            || tuples;
+        // The names of the fields that are written of a type a proxy may stand for.
+        let mut names: FxHashSet<String> = FxHashSet::default();
+        let proxied: Vec<TyId> = next.proxy_types.all(o).copied().collect();
+        for t in proxied {
+            if !self.facts.list_writes.contains(&t) {
+                continue;
             }
-            lists.block(&f.body.block);
-        }
-        hir::Def::Global(g) => lists.expr(&g.init),
-        hir::Def::Adt(a) => (a.fields.iter())
-            .filter_map(|f| f.default.as_ref())
-            .for_each(|e| lists.expr(e)),
-        _ => {}
-    }
-    let values = std::mem::take(&mut lists.values);
-    (lists.settle(), values)
-}
-
-/// The walk over one function.
-struct Lists<'h> {
-    hir: Whole<'h>,
-    /// An async function or a generator: others have their turn while it runs.
-    suspends: bool,
-    /// The params it changes, which are the caller's to answer for.
-    changed: FxHashSet<LocalId>,
-    /// The locals declared with a list: whether each of its values is a new one, as far as that is known
-    /// without the others...
-    made: FxHashMap<LocalId, bool>,
-    /// ... and the locals whose lists it was given.
-    given: FxHashMap<LocalId, Vec<LocalId>>,
-    /// The locals whose lists go elsewhere than back to the caller.
-    kept: FxHashSet<LocalId>,
-    /// The lists written: in a local, or only its type.
-    writes: Vec<(Option<LocalId>, TyId)>,
-    /// The declared functions made values of.
-    values: Vec<(DefId, Vec<TyId>)>,
-}
-
-/// What a value is, for who writes the list it is.
-enum Value {
-    New,
-    /// What the local holds.
-    Of(LocalId),
-    Held,
-}
-
-impl<'h> Lists<'h> {
-    /// The types written, now that every local is known.
-    fn settle(mut self) -> Vec<TyId> {
-        loop {
-            let held: Vec<LocalId> = (self.given.iter())
-                .filter(|(l, from)| {
-                    let new = |l: &LocalId| self.made.get(l) == Some(&true);
-                    self.made.get(l) == Some(&true) && !from.iter().all(new)
-                })
-                .map(|(l, _)| *l)
-                .collect();
-            if held.is_empty() {
-                break;
+            if let TyKind::Adt(d, _) = *self.raw_kind(t) {
+                if let hir::Def::Adt(a) = self.hir.def(d) {
+                    names.extend(a.fields.iter().map(|f| f.name.clone()));
+                }
             }
-            held.iter().for_each(|l| _ = self.made.insert(*l, false));
         }
-        let mut out = vec![];
-        for (local, t) in &self.writes {
-            let own = local.is_some_and(|l| {
-                let new = self.made.get(&l) == Some(&true);
-                self.changed.contains(&l) || new && !(self.suspends && self.kept.contains(&l))
-            });
-            if !own && !out.contains(t) {
-                out.push(*t);
+        names.extend(self.facts.any_write_keys.iter().cloned());
+        let held: Vec<TyId> = (self.facts.dyn_held.iter())
+            .chain(&self.facts.proxied)
+            .chain(&self.facts.proxy_targets)
+            .copied()
+            .collect();
+        for t in held {
+            let t = self.canon(t);
+            let written = match self.kind(t) {
+                TyKind::Array(_) => all || views.iter().any(|v| self.reaches(*v, t)),
+                TyKind::Adt(d, _) => {
+                    let named = match self.hir.def(d) {
+                        // A name it has not is one more of its extra keys.
+                        hir::Def::Adt(_) if self.keeps_extras(d) => !names.is_empty(),
+                        hir::Def::Adt(a) => a.fields.iter().any(|f| names.contains(&f.name)),
+                        _ => true,
+                    };
+                    all || named
+                }
+                _ => false,
+            };
+            if written {
+                out.insert(t);
             }
         }
         out
     }
 
-    fn is_list(&self, t: TyId) -> bool {
-        matches!(self.hir.types().kind(t), TyKind::Array(_))
-    }
-
-    /// The list `e` is written.
-    fn write(&mut self, e: &hir::Expr) {
-        if !self.is_list(e.ty) {
-            return;
+    /// May a write of a view of the list type `view` change a list of type `of`? Where elements are only put
+    /// in, not if an element of neither can be one of the other.
+    fn reaches(&mut self, view: TyId, of: TyId) -> bool {
+        if !self.may_be_one(view, of, 0) {
+            return false;
         }
-        match self.value(e) {
-            Value::New => {}
-            Value::Of(l) => self.writes.push((Some(l), e.ty)),
-            Value::Held => self.writes.push((None, e.ty)),
-        }
-    }
-
-    fn value(&self, e: &hir::Expr) -> Value {
-        match &e.kind {
-            E::ArrayLit(_) | E::ConstArray(_) => Value::New,
-            E::Local(l, _) => Value::Of(*l),
-            E::Call { callee, .. } => match callee {
-                Callee::Intrinsic(I::ArrayWithCapacity | I::ArrayZeroed | I::Clone) => Value::New,
-                Callee::Def(f, _) if makes_new_list(self.hir, *f) => Value::New,
-                _ => Value::Held,
-            },
-            E::Block(b) => match &b.value {
-                Some(v) => self.value(v),
-                None => Value::Held,
-            },
-            _ => Value::Held,
-        }
-    }
-
-    /// Local `l` is given `e`.
-    fn give(&mut self, l: LocalId, e: &hir::Expr) {
-        let new = match self.value(e) {
-            Value::New => true,
-            Value::Of(from) => {
-                self.given.entry(l).or_default().push(from);
-                true
-            }
-            Value::Held => false,
+        let (TyKind::Array(a), TyKind::Array(b)) = (self.kind(view), self.kind(of)) else {
+            return true;
         };
-        *self.made.entry(l).or_insert(true) &= new;
+        self.facts.list_cuts.contains(&view) || !(self.lacks(a, b) && self.lacks(b, a))
     }
 
-    fn block(&mut self, b: &'h hir::Block) {
-        b.stmts.iter().for_each(|s| self.stmt(s));
-        b.value.iter().for_each(|e| self.expr(e));
+    /// Has each object of type `a`, an object type, a field that none of type `b` has?
+    fn lacks(&mut self, a: TyId, b: TyId) -> bool {
+        let (TyKind::Adt(x, _), TyKind::Adt(y, _)) = (self.kind(a), self.kind(b)) else {
+            return false;
+        };
+        let (hir::Def::Adt(of), hir::Def::Adt(no)) = (self.hir.def(x), self.hir.def(y)) else {
+            return false;
+        };
+        let tys = self.fields_of(a).to_vec();
+        of.fields.iter().zip(tys).any(|(f, t)| {
+            let there = matches!(
+                self.raw_kind(t),
+                TyKind::Str | TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Array(_)
+            );
+            there && no.fields.iter().all(|g| g.name != f.name)
+        })
     }
 
-    fn stmt(&mut self, s: &'h hir::Stmt) {
-        match &s.kind {
-            S::Let { local, init } => {
-                if let Some(e) = init {
-                    self.give(*local, e);
-                    self.expr(e);
-                } else {
-                    self.made.entry(*local).or_insert(true);
-                }
-            }
-            S::LetPat { init, .. } => self.expr(init),
-            S::Expr(e) => self.expr(e),
-            // Back to the caller, after the last write.
-            S::Return(Some(e)) => self.read(e),
-            S::Return(None) | S::Break(_) | S::Continue(_) => {}
-            S::If { cond, then, els } => {
-                self.expr(cond);
-                self.block(then);
-                els.iter().for_each(|b| self.block(b));
-            }
-            S::While {
-                cond, body, step, ..
-            } => {
-                self.expr(cond);
-                self.block(body);
-                step.iter().for_each(|e| self.expr(e));
-            }
-            S::ForOf { iter, body, .. } => {
-                self.read(iter);
-                self.block(body);
-            }
-            S::Try {
-                body,
-                catch,
-                finally,
-            } => {
-                self.block(body);
-                catch.iter().for_each(|(_, b)| self.block(b));
-                finally.iter().for_each(|b| self.block(b));
-            }
-            S::Block(b) => self.block(b),
+    /// May a value be both an `a` and a `b`, as a cast from an `any` tells them apart?
+    fn may_be_one(&mut self, a: TyId, b: TyId, depth: u32) -> bool {
+        /// What tells kinds of values apart.
+        #[derive(PartialEq)]
+        enum Is {
+            Text,
+            Number,
+            Bool,
+            List,
+            Function,
+            Object,
         }
-    }
-
-    /// `e`, whose list is only looked at, or whose place is part of a larger one.
-    fn read(&mut self, e: &'h hir::Expr) {
-        if !matches!(e.kind, E::Local(..)) {
-            self.expr(e);
+        let is = |cx: &Self, t: TyId| match cx.raw_kind(t) {
+            TyKind::Str => Some(Is::Text),
+            TyKind::Int(_) | TyKind::Float(_) => Some(Is::Number),
+            TyKind::Bool => Some(Is::Bool),
+            TyKind::Array(_) | TyKind::Tuple(_) => Some(Is::List),
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => Some(Is::Function),
+            TyKind::Adt(d, _) => match cx.hir.def(*d) {
+                hir::Def::Adt(_) => Some(Is::Object),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let (TyKind::Array(x), TyKind::Array(y)) = (self.kind(a), self.kind(b)) {
+            return depth > 4 || self.may_be_one(x, y, depth + 1);
         }
-    }
-
-    /// The place `e` changes: with it, every list whose element it is or lies in.
-    fn changes(&mut self, e: &'h hir::Expr) {
-        match &e.kind {
-            E::Index { base, .. } => {
-                self.write(base);
-                self.changes(base);
-            }
-            E::Field { base, .. }
-            | E::UnwrapSome(base, _)
-            | E::UnwrapVariant { expr: base, .. }
-            | E::Downcast(base)
-            | E::Upcast(base) => self.changes(base),
-            _ => {}
+        let (Some(x), Some(y)) = (is(self, a), is(self, b)) else {
+            return true;
+        };
+        if x != y {
+            return false;
         }
-    }
-
-    /// The code in the place `e`, which is assigned: another list in a field is no write of the one there.
-    fn inside(&mut self, e: &'h hir::Expr) {
-        match &e.kind {
-            E::Field { base, .. }
-            | E::UnwrapSome(base, _)
-            | E::UnwrapVariant { expr: base, .. }
-            | E::Downcast(base)
-            | E::Upcast(base) => self.inside(base),
-            E::Index { base, index, .. } => {
-                self.inside(base);
-                self.expr(index);
-            }
-            _ => self.read(e),
-        }
-    }
-
-    fn expr(&mut self, e: &'h hir::Expr) {
-        let mode = mode_of(e);
-        if mode == Some(UseMode::BorrowMut) {
-            self.write(e);
-            self.changes(e);
-        }
-        match &e.kind {
-            E::Local(l, _) => _ = self.kept.insert(*l),
-            E::Field { base, .. }
-            | E::UnwrapSome(base, _)
-            | E::UnwrapVariant { expr: base, .. } => self.read(base),
-            E::Index { base, index, .. } => {
-                self.read(base);
-                self.expr(index);
-            }
-            E::Assign { place, value } | E::CompoundAssign { place, value, .. } => {
-                match &place.kind {
-                    E::Local(l, _) => self.give(*l, value),
-                    _ => {
-                        self.changes(place);
-                        self.inside(place);
-                    }
-                }
-                self.expr(value);
-            }
-            E::Block(b) => self.block(b),
-            E::Call { callee, args } => self.call(callee, args),
-            E::FnRef(f, targs) => self.values.push((*f, targs.clone())),
-            E::Closure(c) => {
-                if let hir::Def::Fn(f) = self.hir.def(*c) {
-                    self.kept.extend(f.captures.iter().map(|c| c.outer));
-                }
-            }
-            // Held as an interface, whose methods may write what they find. For an `any` see
-            // `close_lists`.
-            E::ToDyn { expr, impl_index } => {
-                if self.hir.any_impl() != Some(*impl_index) {
-                    self.write(expr);
-                }
-                self.expr(expr);
-            }
-            _ => children(e, &mut |x| self.expr(x)),
-        }
-    }
-
-    fn call(&mut self, callee: &'h Callee, args: &'h [hir::Expr]) {
-        match callee {
-            Callee::Def(f, _) => {
-                let params = match self.hir.def(*f) {
-                    hir::Def::Fn(f) => &f.params[..],
-                    _ => &[],
-                };
-                for (i, a) in args.iter().enumerate() {
-                    match params.get(i).map(|p| p.mode) {
-                        Some(PassMode::Borrow) => self.read(a),
-                        // What a function outside the program does with it is not known.
-                        None | Some(PassMode::BorrowMut) => {
-                            self.write(a);
-                            self.changes(a);
-                            self.read(a);
-                        }
-                        Some(PassMode::Copy | PassMode::Owned) => self.expr(a),
-                    }
-                }
-            }
-            Callee::Intrinsic(i) if only_reads(i) => args.iter().for_each(|a| self.read(a)),
-            Callee::Intrinsic(i) if only_hands_on(i) => args.iter().for_each(|a| self.expr(a)),
-            // A place says in its mode whether the intrinsic writes it. A constant and what a call
-            // gave have none.
-            Callee::Intrinsic(_) => {
-                for a in args {
-                    if mode_of(a).is_none() {
-                        self.write(a);
-                    }
-                    self.expr(a);
-                }
-            }
-            Callee::Indirect(_)
-            | Callee::Virtual { .. }
-            | Callee::Dyn { .. }
-            | Callee::ParamMethod { .. } => {
-                if let Callee::Indirect(f) = callee {
-                    self.expr(f);
-                }
-                args.iter().for_each(|a| self.expr(a));
-            }
+        // An object of a class is no plain one, nor one of another family.
+        match (self.class_root_of(a), self.class_root_of(b)) {
+            (None, None) => true,
+            (x, y) => x == y,
         }
     }
 }
 
-/// Does `i` keep or show its arguments, and write none of them?
-fn only_hands_on(i: &I) -> bool {
-    matches!(
-        i,
-        I::Share | I::Transfer | I::SharedNew | I::Print | I::PrintErr | I::ToString
-    )
-}
-
-/// How the place `e` is used, if it is one that says so.
-fn mode_of(e: &hir::Expr) -> Option<UseMode> {
-    match &e.kind {
-        E::Local(_, m)
-        | E::Field { mode: m, .. }
-        | E::Index { mode: m, .. }
-        | E::UnwrapSome(_, m)
-        | E::UnwrapVariant { mode: m, .. } => Some(*m),
-        _ => None,
+/// Adds `how` to what `types` has of `t`.
+fn add(types: &mut Vec<(TyId, How)>, t: TyId, how: How) {
+    match types.iter_mut().find(|(known, _)| *known == t) {
+        Some((_, all)) => *all |= how,
+        None if how != 0 => types.push((t, how)),
+        None => {}
     }
 }
