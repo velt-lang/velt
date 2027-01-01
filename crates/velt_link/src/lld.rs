@@ -23,7 +23,7 @@ pub(crate) fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String
         KitKind::WindowsMsvc => coff_args(req, kit),
         KitKind::LinuxGnu => elf_gnu_args(req, kit),
         KitKind::LinuxMusl => elf_musl_args(req, kit),
-        KitKind::Android => Ok(elf_bionic_args(req, kit)),
+        KitKind::Android => elf_bionic_args(req, kit),
         KitKind::MacOs => Ok(macho_args(req, kit)),
     }
 }
@@ -114,37 +114,29 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     Ok(args)
 }
 
-/// `ld.lld` for Android: a position-independent executable (bionic's loader takes no other) against
-/// the kit's stubs of bionic. The unwinder is LLVM's, in the runtime's archive with names no library
-/// sees, so bionic's own, there from API level 30 on, is never half of it.
-fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
-    let start = ["-pie", "--dynamic-linker", android::LOADER].map(OsString::from);
-    elf_bionic(req, kit, start.into(), "crt1.o")
-}
-
-/// A shared library for Android, which an app loads (`System.loadLibrary`): it exports what the
-/// version script `exports` names as global, and calls its own functions directly (`-Bsymbolic`:
-/// the objects' unwind tables name them by distance). The file's own name is its `DT_SONAME`. A name
-/// that nothing defines is an error here, not when the app starts.
-pub(crate) fn elf_bionic_library_args(
-    req: &LinkRequest,
-    kit: &Kit,
-    exports: &Path,
-) -> Vec<OsString> {
-    let mut start: Vec<OsString> = ["-shared", "-Bsymbolic", "-z", "defs"]
-        .map(OsString::from)
-        .into();
-    start.push(path_arg("--version-script=", exports));
-    if let Some(name) = req.output.file_name() {
-        start.extend(["-soname".into(), name.into()]);
-    }
-    elf_bionic(req, kit, start, "crt_shared.o")
-}
-
-/// What both have: `kind`, the arguments for the sort of file it is, and its startup object.
-fn elf_bionic(req: &LinkRequest, kit: &Kit, kind: Vec<OsString>, crt: &str) -> Vec<OsString> {
+/// `ld.lld` for Android, against the kit's stubs of bionic: a position-independent executable (its
+/// loader takes no other), or a shared library that an app loads (`System.loadLibrary`). The unwinder is
+/// LLVM's, in the runtime's archive with names no library sees, so bionic's own, there from API level 30
+/// on, is never half of it.
+fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     let mut args = elf_common_args(req);
-    args.extend(kind);
+    let crt = match req.library {
+        None => {
+            args.extend(["-pie", "--dynamic-linker", android::LOADER].map(OsString::from));
+            "crt1.o"
+        }
+        Some(_) => {
+            args.extend(crate::library::elf_args(req)?);
+            // Its own functions are called directly, also those it exports: the objects' unwind tables
+            // name them by distance. A name that nothing defines is an error here, not when the app
+            // starts.
+            args.extend(["-Bsymbolic", "-z", "defs"].map(OsString::from));
+            if let Some(name) = req.output.file_name() {
+                args.extend(["-soname".into(), name.into()]);
+            }
+            "crt_shared.o"
+        }
+    };
     for size in ["max-page-size", "common-page-size"] {
         let value = format!("{size}={}", android::MAX_PAGE_SIZE);
         args.extend(["-z".into(), value.into()]);
@@ -165,7 +157,7 @@ fn elf_bionic(req: &LinkRequest, kit: &Kit, kind: Vec<OsString>, crt: &str) -> V
     args.extend(android::LIBS.map(|(soname, _)| kit.file(soname).into()));
     args.push("--no-as-needed".into());
     args.push(req.runtime_lib.into());
-    args
+    Ok(args)
 }
 
 /// The C libraries a program names that are bionic's: threads, clocks and the unwinder are in `libc.so`

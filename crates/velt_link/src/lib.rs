@@ -264,22 +264,6 @@ pub fn link_bundled(req: &LinkRequest, b: &bundled::Bundled) -> Result<(), Strin
     link_with_bundled(req, b, os)
 }
 
-/// Link `req`'s objects into a shared library for Android, which an app loads, with the version
-/// script `exports`: the names it lists as global are the only ones the file exports.
-pub fn link_bionic_library(
-    req: &LinkRequest,
-    b: &bundled::Bundled,
-    exports: &Path,
-) -> Result<(), String> {
-    if b.kit.kind != kit::KitKind::Android {
-        return Err(format!("`{}` is not an Android target", req.target));
-    }
-    native::check_files(req.native)?;
-    let mut cmd = b.command(lld::flavor(b.kit.kind));
-    cmd.args(lld::elf_bionic_library_args(req, &b.kit, exports));
-    run_linker(cmd)
-}
-
 fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> Result<(), String> {
     let mut cmd = b.command(lld::flavor(b.kit.kind));
     let args = lld::args(req, &b.kit)?;
