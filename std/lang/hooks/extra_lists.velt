@@ -1,0 +1,118 @@
+// velt/lang/hooks (internal): the lists of an object's keys that its type lacks (extra_keys.velt's
+// `ExtraKeys`): where a key is in one, which is asked of an index once the list is long
+// (extra_index.velt), and the changes of a list that the index follows.
+
+import { cold } from "velt/lang/intrinsics/decorators";
+import { byRank } from "velt/lang/hooks/by_rank";
+import { forgotten, indexKept, keepIndex, nameIndexes, walked } from "velt/lang/hooks/extra_index";
+import { ExtraKeys } from "velt/lang/hooks/extra_keys";
+import { indexIn } from "velt/lang/hooks/extra_names";
+import { namesSymbol } from "velt/lang/hooks/extra_source";
+
+/** The lists of an `ExtraKeys` that have an index. */
+export const NAMES: usize = 0;
+export const ORDER: usize = 1;
+export const GONE: usize = 2;
+
+/** The index of `key` in the list `which` of `e`'s, or -1: `indexIn`, also of a long list. */
+export function among(e: ExtraKeys, which: usize, key: string): i64 {
+  const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
+  return list === null ? -1 : indexKept(e.at, which, list, key);
+}
+
+/**
+ * The list `which` of `e` has changed: once it is long its index has its names, so that `among` walks
+ * none. Whoever changes a list calls it; what only reads changes nothing of `e`.
+ */
+export function follows(e: ExtraKeys, which: usize) {
+  const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
+  if (list === null || walked(list)) {
+    return;
+  }
+  let at = e.at;
+  if (at === null) {
+    at = nameIndexes(3);
+    e.at = at;
+  }
+  keepIndex(at[which], list);
+}
+
+/**
+ * The index of `key` among the keys written, -1 for one deleted or where there is no source, or
+ * -2: the source tells.
+ */
+export function written(e: ExtraKeys, key: string): i64 {
+  const i = among(e, NAMES, key);
+  if (i >= 0) {
+    return i;
+  }
+  return e.src === undefined || among(e, GONE, key) >= 0 ? -1 : -2;
+}
+
+/** The key `key` is none of `e`'s any more, nor one the source tells of. */
+export function removed(e: ExtraKeys, key: string) {
+  if (among(e, NAMES, key) >= 0) {
+    const names: string[] = [];
+    const values: any[] = [];
+    for (let i = 0; i < e.names.length; i++) {
+      if (e.names[i] !== key) {
+        names.push(e.names[i]);
+        values.push(e.values[i]);
+      }
+    }
+    e.names = names;
+    e.values = values;
+    forgotten(e.at, NAMES);
+    follows(e, NAMES);
+  }
+  if (e.src !== undefined && among(e, GONE, key) < 0) {
+    // `Object.keys` lists no symbol key, whose name starts with U+FFFF.
+    if (namesSymbol(key) || indexIn(Object.keys(e.src), key) >= 0) {
+      e.gone.push(key);
+      follows(e, GONE);
+    }
+  }
+}
+
+/** `keys` as Node lists an object's: array indexes first, in ascending order. */
+export function indexesFirst(keys: string[]): string[] {
+  const at: i64[] = [];
+  const indexes: i64[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const n = arrayIndex(keys[i]);
+    if (n >= 0) {
+      at.push(i as i64);
+      indexes.push(n as i64);
+    }
+  }
+  if (indexes.length === 0) {
+    return keys;
+  }
+  const out: string[] = [];
+  for (const i of byRank(at, indexes)) {
+    out.push(keys[i as usize]);
+  }
+  for (const k of keys) {
+    if (arrayIndex(k) < 0) {
+      out.push(k);
+    }
+  }
+  return out;
+}
+
+/** The array index `key` is the text of (`"7"`, not `"07"`), or -1. */
+function arrayIndex(key: string): f64 {
+  const n = Number(key);
+  return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
+}
+
+/** Adds the key `k` to those the spread that made the object of `e` added, once. */
+@cold
+export function ordered(e: ExtraKeys, k: string) {
+  const order = e.order ?? [];
+  if (among(e, ORDER, k) < 0) {
+    order.push(k);
+    e.order = order;
+    follows(e, ORDER);
+  }
+}

@@ -1,0 +1,129 @@
+// velt/lang/hooks (internal): where a name is in a long list of an object's keys (extra_keys.velt).
+//
+// The lists are walked while they are short. A long one has a hash index, so that a spread, a read by
+// name and `Object.keys` take time that grows with the number of names. Its hashes take a secret of its
+// own, as a large `Map`'s may (std/lang/map/spread.velt).
+
+import { indexIn } from "velt/lang/hooks/extra_names";
+import { strHashBySecret } from "velt/lang/hooks/str_key";
+import { drawSecret } from "velt/lang/map/spread";
+
+/** Up to how many names a list is walked. */
+const WALKED: usize = 32;
+
+/**
+ * The index of one list of names: open addressing (linear probing) in a power of two of slots, each 0 or
+ * a name's position plus 1. It follows a list that only grows at its end; a list changed in another way
+ * gets a new one (`forgotten`).
+ */
+export class NameIndex {
+  slots: i64[] = [];
+  /** How many of the list's names are in it. */
+  count: usize = 0;
+  /** What the hashes are made with: drawn with the first slots. */
+  secret: u64 = 1;
+}
+
+/** The indexes of the `lists` lists of one object's keys, none of which has a name yet. */
+export function nameIndexes(lists: usize): NameIndex[] {
+  const all: NameIndex[] = [];
+  for (let i: usize = 0; i < lists; i++) {
+    all.push(new NameIndex());
+  }
+  return all;
+}
+
+/** An index for a list somebody makes of at most `most` names (`indexWith`); none for one that stays short. */
+export function indexFor(most: usize): NameIndex | null {
+  return most <= WALKED ? null : new NameIndex();
+}
+
+/** Is `names` short enough to walk? Then it needs no index. */
+export function walked(names: string[]): bool {
+  return names.length <= WALKED;
+}
+
+/**
+ * The index of `key` in `names`, or -1, as `indexIn` gives it: found in `all[which]` where that has all
+ * the names of the long list (`keepIndex`), else by a walk.
+ */
+export function indexKept(
+  all: NameIndex[] | null,
+  which: usize,
+  names: string[],
+  key: string,
+): i64 {
+  if (all !== null && !walked(names)) {
+    const ix = all[which];
+    if (ix.count == names.length) {
+      return found(ix, names, key);
+    }
+  }
+  return indexIn(names, key);
+}
+
+/**
+ * The index of `key` in `names`, or -1: in a list somebody is making, whose index is `ix`, if it has
+ * one: it takes the names added since it was last asked.
+ */
+export function indexWith(ix: NameIndex | null, names: string[], key: string): i64 {
+  if (ix === null || walked(names)) {
+    return indexIn(names, key);
+  }
+  keepIndex(ix, names);
+  return found(ix, names, key);
+}
+
+/** The index of `key` in `names`, all of which `ix` has, or -1. */
+function found(ix: NameIndex, names: string[], key: string): i64 {
+  const slots = ix.slots;
+  const mask = (slots.length as i64) - 1;
+  let h = (strHashBySecret(key, ix.secret) & (mask as u64)) as i64;
+  while (slots[h] != 0) {
+    const at = slots[h] - 1;
+    if (names[at] === key) {
+      return at;
+    }
+    h = (h + 1) & mask;
+  }
+  return -1;
+}
+
+/** `ix` has the names of `names` that were added at its end since, in slots at most half full. */
+export function keepIndex(ix: NameIndex, names: string[]) {
+  const n = names.length as i64;
+  if (ix.count == names.length) {
+    return;
+  }
+  if ((ix.slots.length as i64) < 2 * n || ix.count > names.length) {
+    let size: i64 = 128;
+    while (size < 4 * n) {
+      size *= 2;
+    }
+    const slots: i64[] = [];
+    for (let k: i64 = 0; k < size; k++) {
+      slots.push(0);
+    }
+    ix.slots = slots;
+    ix.count = 0;
+    ix.secret = drawSecret();
+  }
+  const slots = ix.slots;
+  const mask = (slots.length as i64) - 1;
+  for (let i = ix.count as i64; i < n; i++) {
+    let h = (strHashBySecret(names[i], ix.secret) & (mask as u64)) as i64;
+    // A name that is there twice is found where it is first, as a walk finds it.
+    while (slots[h] != 0) {
+      h = (h + 1) & mask;
+    }
+    slots[h] = i + 1;
+  }
+  ix.count = names.length;
+}
+
+/** The list of index `which` of `all` was changed otherwise than at its end: its index starts anew. */
+export function forgotten(all: NameIndex[] | null, which: usize) {
+  if (all !== null) {
+    all[which] = new NameIndex();
+  }
+}

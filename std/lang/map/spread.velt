@@ -298,10 +298,11 @@ export function stepsSpread(step: u64): bool {
 }
 
 /**
- * A secret nobody can foresee: odd, so that it is not 0 and no two hashes have one product. (What a
- * program computes doesn't depend on it: velt's driver/outside.rs leaves it out by its name.)
+ * A secret nobody can foresee: odd, so that it is not 0 and no two hashes have one product. The index of
+ * a deep comparison has one too (velt/lang/equal). (What a program computes doesn't depend on it: velt's
+ * driver/outside.rs leaves it out by its name.)
  */
 @noInline
-function drawSecret(): u64 {
+export function drawSecret(): u64 {
   return osRandomU64() | 1;
 }

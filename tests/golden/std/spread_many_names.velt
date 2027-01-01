@@ -1,0 +1,123 @@
+// An object converted from parsed JSON keeps the names its type lacks, and a spread of it takes them: with
+// thousands of names it is made, listed, read and written in an instant, in Node's order.
+interface Small {
+  a?: number;
+  b?: string;
+}
+
+function parsed(n: number, name: (i: number) => string): any {
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    parts.push(`"${name(i)}":${i}`);
+  }
+  return JSON.parse(`{${parts.join(",")}}`);
+}
+
+function hashed(text: string): number {
+  let h = 7;
+  for (let i = 0; i < text.length; i++) {
+    h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
+/** The keys of `x` (how many, the first and the last, all of them hashed), its text, and each key read. */
+function show(what: string, x: any): void {
+  const keys = Object.keys(x);
+  let read = "";
+  for (const k of keys) {
+    read += `${k}=${x[k]};`;
+  }
+  let walked = 0;
+  for (const k in x) {
+    walked += k.length;
+  }
+  const text = JSON.stringify(x);
+  console.log(
+    what,
+    keys.length,
+    keys.slice(0, 3).join(),
+    keys.slice(-3).join(),
+    hashed(keys.join()),
+    hashed(read),
+    walked,
+    text.length,
+    hashed(text),
+  );
+}
+
+const names: [string, (i: number, n: number) => string][] = [
+  ["names", (i) => `k${i}`],
+  ["a among them", (i, n) => (i === (n >> 1) ? "a" : `k${i}`)],
+  ["downwards", (i, n) => `${n - i}`],
+  ["both", (i) => (i % 3 === 0 ? `n${i}` : `${(i * 7919) % 100003}`)],
+];
+
+for (const n of [5, 31, 32, 33, 40, 3000]) {
+  for (const [way, name] of names) {
+    const what = `${way} ${n}:`;
+    const from = (): Small => parsed(n, (i) => name(i, n)) as Small;
+    const s = from();
+    const copy: any = { ...s };
+    show(`${what} spread`, copy);
+    const typed: Small = { ...s };
+    show(`${what} typed`, typed);
+    console.log(what, typeof typed.a, typeof typed.b);
+    show(`${what} field after`, { ...s, a: -1 });
+    show(`${what} field before`, { a: -1, ...s });
+    const fields: Small = { b: "text", ...s, a: -2 };
+    show(`${what} fields around`, fields);
+
+    // Two of them, half of whose names are the same.
+    const other = parsed(n, (i) => (i % 2 === 0 ? name(i, n) : `o${i}`)) as Small;
+    show(`${what} two`, { ...s, ...other });
+    show(`${what} two, fields between`, { ...other, a: 1, ...s, b: "last" });
+
+    // A spread of a spread, then written, added to and deleted from through `any`.
+    const again: any = { ...typed };
+    const keys = Object.keys(again);
+    again[keys[keys.length >> 1]] = -5;
+    again.fresh = "added";
+    again[keys[0]] = "first";
+    for (let i = 1; i < keys.length; i += 3) {
+      delete again[keys[i]];
+    }
+    again[keys[1]] = "back";
+    again["7"] = "seven";
+    show(`${what} changed`, again);
+    show(`${what} changed, spread`, { ...again });
+    // The one it was made from has what it had.
+    show(`${what} unchanged`, typed);
+
+    // The object itself written to, then spread.
+    const own: any = from();
+    own.late = 1;
+    own.a = 3;
+    delete own[keys[keys.length - 1]];
+    show(`${what} written then spread`, { ...own });
+
+    const { a, ...rest } = s;
+    show(`${what} rest`, rest);
+    console.log(
+      what,
+      a === undefined,
+      "a" in copy,
+      "k1" in copy,
+      "none" in copy,
+      copy.none === undefined,
+    );
+  }
+}
+
+// Many names: each step takes time that grows with their number.
+const MANY = 60000;
+const large = parsed(MANY, (i) => (i % 2 === 0 ? `name${i}` : `${MANY - i}`)) as Small;
+const taken: any = { ...large, a: 1 };
+show("large", taken);
+let sum = 0;
+for (const k of Object.keys(taken)) {
+  sum += taken[k] as number;
+  taken[k] = 0;
+}
+const twice: Small = { ...(taken as Small), ...large };
+console.log("large", sum, Object.keys(twice).length, JSON.stringify(twice).length, twice.a);

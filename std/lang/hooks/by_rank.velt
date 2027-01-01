@@ -2,26 +2,25 @@
 // lists first, upwards (std/encoding/json/record_order.velt, extra_keys.velt).
 
 /**
- * `of` in the order of `rank`, which has no number twice, upwards: a merge sort from the bottom.
- * `Array.sort` would be checked in every program that writes an `any`.
+ * `of` in the order of `rank`, whose numbers are array indexes (below 2^32), none twice, upwards: a merge
+ * sort from the bottom of one list, each rank with its place in `of` below it. `Array.sort` would be
+ * checked in every program that writes an `any`.
  */
 export function byRank(of: i64[], rank: i64[]): i64[] {
   const n = of.length as i64;
-  let from: i64[] = [];
-  let sorted = true;
+  let from: u64[] = [];
   for (let k: i64 = 0; k < n; k++) {
-    from.push(k);
-    sorted = sorted && (k == 0 || rank[k - 1] < rank[k]);
+    from.push(((rank[k] as u64) << 32) | (k as u64));
   }
-  for (let run: i64 = 1; run < n && !sorted; run *= 2) {
-    const to: i64[] = [];
+  for (let run: i64 = 1; run < n; run *= 2) {
+    const to: u64[] = [];
     for (let at: i64 = 0; at < n; at += 2 * run) {
       const middle = at + run < n ? at + run : n;
       const end = middle + run < n ? middle + run : n;
       let a = at;
       let b = middle;
       while (a < middle || b < end) {
-        if (b == end || (a < middle && rank[from[a]] < rank[from[b]])) {
+        if (b == end || (a < middle && from[a] < from[b])) {
           to.push(from[a]);
           a++;
         } else {
@@ -33,8 +32,8 @@ export function byRank(of: i64[], rank: i64[]): i64[] {
     from = to;
   }
   const out: i64[] = [];
-  for (const k of from) {
-    out.push(of[k]);
+  for (const key of from) {
+    out.push(of[(key & 0xffffffff) as i64]);
   }
   return out;
 }

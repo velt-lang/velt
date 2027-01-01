@@ -36,7 +36,11 @@ export function manyNames(v: any, n: i64): string[] | null {
 
 /** The name of entry `i` of `v`, whose `manyNames` are `names`. */
 export function nameAt(v: any, names: string[] | null, i: i64): string {
-  return names == null ? anyReflectName(v, i) : names[i];
+  // Asked so, a program without such an object has no code for the list.
+  if (stdUsed("extraSource") && names != null) {
+    return names[i];
+  }
+  return anyReflectName(v, i);
 }
 
 /** The value of entry `i` of `v`, whose `manyNames` are `names`. */
