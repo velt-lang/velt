@@ -1,4 +1,4 @@
-// web (internal): `bodyLimit()`, the largest request body a part of an app takes.
+// http-router (internal): `bodyLimit()`, the largest request body a part of an app takes.
 
 import { Handler, Middleware } from "../types";
 
