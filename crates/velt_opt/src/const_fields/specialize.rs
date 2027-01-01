@@ -42,6 +42,9 @@ pub(crate) struct Specializations {
     pub(super) slots: Option<Slots>,
     /// What the copies made for environments cost so far.
     env_cost: u64,
+    /// The copies made for environments since [`Self::take_direct`], each with the functions its
+    /// calls through the environment became calls of.
+    direct: Vec<(FuncId, Vec<FuncId>)>,
 }
 
 impl Specializations {
@@ -95,7 +98,16 @@ impl Specializations {
         self.made.push((func, 0, known.clone(), clone));
         self.count += 1;
         self.env_cost += size;
+        self.direct.push((clone, known.codes()));
         Some(clone)
+    }
+
+    /// The copies made for environments since the last call, each with the functions it now calls
+    /// directly: the next round inlines those calls whatever is left of the budget
+    /// (`inline::Budget::made_direct`), one copy of a captured function for each copy made. What a
+    /// captured function returns (the closure a setup makes) is known to its caller only then.
+    pub(crate) fn take_direct(&mut self) -> Vec<(FuncId, Vec<FuncId>)> {
+        std::mem::take(&mut self.direct)
     }
 
     /// Forget the clones that aren't `live`: they have no body any more.

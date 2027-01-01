@@ -38,6 +38,9 @@ pub(crate) fn speed_round(
     changed |= t.time("const_fields", || {
         const_fields::run(program, specs, &mut away)
     });
+    for (copy, callees) in specs.take_direct() {
+        budget.made_direct.entry(copy).or_default().extend(callees);
+    }
     let signatures = t.time("signatures", || callgraph::signatures(program));
     let fold = constfold::Program::of(&signatures);
     let changing = heap_sroa::changing(program);
