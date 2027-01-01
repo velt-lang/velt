@@ -643,9 +643,8 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
-/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
-/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
-/// native build and in debug builds for WebAssembly, and every other.
+/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only (a release
+/// build compiles it in), regular expressions' ([`REGEX`]) but for WebAssembly's release, and others.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
