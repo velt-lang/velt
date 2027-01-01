@@ -29,11 +29,14 @@ function typeArgument(text: string, from: i64): string | null {
 /** The function type `written` is, without space: itself, or what it names in `text`; else null. */
 function functionType(text: string, written: string): string | null {
   let type = written.trim();
-  const named = `\ntype ${type} = `;
-  const at = text.startsWith(named.slice(1)) ? -1 : text.indexOf(named);
-  if (at >= 0 || text.startsWith(named.slice(1))) {
-    const start = at + named.length;
-    type = text.slice(start, text.indexOf(";", start));
+  for (const line of [`\ntype ${type} =`, `\nexport type ${type} =`]) {
+    const at = `\n${text}`.indexOf(line);
+    if (at >= 0) {
+      // (`text` starts one later than what was searched.)
+      const start = at + line.length - 1;
+      type = text.slice(start, text.indexOf(";", start)).trim();
+      break;
+    }
   }
   if (!type.startsWith("(") || !type.includes("=>")) {
     return null;

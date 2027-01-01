@@ -1,7 +1,7 @@
 // requires: unix
 // check: no leaks
 // C calls a `NativeCallback`'s closure in the form it was compiled in, whatever other functions of
-// its type do: one of `Order`'s type throws here, where the two closures C is given don't.
+// its type do: another function of that type throws here, where the two closures C is given don't.
 import { CallbackContext, CFunction, NativeCallback, Out, Ptr } from "velt/ffi";
 
 type Start = (ctx: CallbackContext) => Ptr<void> | null;
