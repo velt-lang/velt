@@ -1,10 +1,14 @@
 //! `for (const x of t)` over a tuple: a loop over its indices, `const x = t[i]`, so that nothing
-//! is made for it and a write to `t` during the loop shows, as in JavaScript.
+//! is made for it and a write to `t` during the loop shows, as in JavaScript. So is one over a
+//! union of arrays (`number[] | string[]`), to its `length` at each step: the element is read in
+//! the member's own array (`expr/union_array_view.rs`), where a view of it as one array type would
+//! convert and keep them all.
 
 use velt_syntax::ast::{self, BinaryOp, ExprKind as E, StmtKind as T};
 
 use super::consume::Synth;
 use super::for_iter::ForOfParts;
+use super::narrow::Fact;
 use super::{FnCx, LocalKind};
 use crate::hir::{self, StmtKind as S, TyKind};
 
@@ -20,10 +24,37 @@ impl FnCx<'_, '_> {
             TyKind::Tuple(ts) => ts.len(),
             _ => unreachable!("ICE: a loop over a tuple that is none"),
         };
+        self.for_of_indices(it, None, |syn| syn.int(n), p, out);
+    }
+
+    /// The loop over `it`, a union of arrays.
+    pub(super) fn for_of_array_union(
+        &mut self,
+        it: hir::Expr,
+        p: ForOfParts<'_>,
+        out: &mut Vec<hir::Stmt>,
+    ) {
+        let live = self.typed_variants(&it);
+        let end = |syn: &Synth| syn.member(syn.name(&syn.array), "length");
+        self.for_of_indices(it, live, end, p, out);
+    }
+
+    /// The loop over the indices of `it` up to `end`; `live`: the members it is known to be one of.
+    fn for_of_indices(
+        &mut self,
+        it: hir::Expr,
+        live: Option<Vec<u32>>,
+        end: impl FnOnce(&Synth) -> ast::Expr,
+        p: ForOfParts<'_>,
+        out: &mut Vec<hir::Stmt>,
+    ) {
         let syn = Synth::new(p.span, self.f.locals.len());
         let shared = self.share_if_place(it);
         self.push_scope_until(p.span.hi);
         let tuple = self.declare_local(&syn.ident(&syn.array), shared.ty, LocalKind::Const);
+        if let Some(live) = live {
+            self.narrow(&Fact::Members(tuple, live));
+        }
         let mut stmts = vec![];
         let bind = S::Let {
             local: tuple,
@@ -63,7 +94,7 @@ impl FnCx<'_, '_> {
         let each = ast::Stmt {
             kind: T::For {
                 init: Some(Box::new(init)),
-                cond: Some(Box::new(syn.binary(BinaryOp::Lt, index(), syn.int(n)))),
+                cond: Some(Box::new(syn.binary(BinaryOp::Lt, index(), end(&syn)))),
                 update: Some(Box::new(next)),
                 body: syn.block(vec![var(p.kind, p.pattern.clone(), element), body]),
             },

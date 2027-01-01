@@ -50,6 +50,7 @@ impl FnCx<'_, '_> {
     ) {
         self.for_await_allowed(p.span);
         let it = self.for_of_source(iter);
+        let it = self.array_union_read(it, crate::body::Want::Borrow, iter.span);
         let elem = self.cx.ty.array_elem(it.ty);
         if elem.is_none() && self.method_exists(it.ty, SYMBOL_ASYNC_ITERATOR) {
             return self.for_await_iterable(it, p, out);
