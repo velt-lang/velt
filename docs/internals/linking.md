@@ -220,6 +220,10 @@ copied.
   process starts (`ENOTSUP`), and `platform()` is `"ios"`.
 - **Running one:** `xcrun simctl spawn booted <program>` starts it in the booted simulator, without an
   app around it. `scripts/ios-sim.py` runs goldens this way.
+- **An app** is a directory with the program and an Info.plist: `scripts/ios-app.py` makes one, runs
+  it in the simulator and keeps its screen. `tests/ios/window` is a program for it: UIKit's loop on
+  the first thread in `ForeignLoop.run`, with one window, and the executor's turns from a run loop
+  source and timer.
 
 ## Refreshing the lists
 

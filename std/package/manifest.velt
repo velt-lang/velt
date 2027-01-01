@@ -288,10 +288,11 @@ export type CLibrary = {
   /// after the package root: `["native/glfw/include"]` is `-Inative/glfw/include`, for bundled
   /// sources written for an include path.
   includes?: string[];
-  /// What targets with a build condition (`darwin`, `linux`, `win32`, `native`, `default`)
+  /// What targets with a build condition (`darwin`, `ios`, `linux`, `android`, `win32`, `native`, `default`)
   /// compile and link besides `sources`, `defines` and `includes`: `{ darwin: { sources:
   /// ["native/cocoa.m"], links: ["framework:Cocoa"] } }`. Every condition the build has applies,
-  /// in the order written. Only for a library with `sources`.
+  /// in the order written, but `darwin` not to iOS where there is an `ios`, nor `linux` to Android
+  /// where there is an `android`. Only for a library with `sources`.
   platforms?: Record<string, CPlatform>;
 };
 
