@@ -5,7 +5,8 @@
 #
 #   bench/any_keys/against_node.sh <dir of the velt to run> <programs dir> <result file>
 #
-# Each run has a home of its own, so no build of another compiler is taken; set VELT_STD for a velt
+# Each run has a home of its own, so no build of another compiler is taken, and makes no unit of
+# std in the background (one helper of 350 MB for each home otherwise); set VELT_STD for a velt
 # that cargo built into a target directory of another tree.
 set -u
 bin=${1:?the directory of the velt to run}
@@ -31,7 +32,7 @@ one() {
   fi
 }
 export -f one
-export bin dir
+export bin dir VELT_CACHE_WARM=off
 find "$dir" -maxdepth 1 -name '*.velt' | sort | xargs -P 3 -I{} bash -c 'one {}' | sort > "$res"
 grep -c SAME "$res"
 grep DIFF "$res"

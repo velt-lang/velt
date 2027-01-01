@@ -13,6 +13,8 @@ out=${3:?work dir}
 root=$(git rev-parse --show-toplevel)
 export VELT_STD=${VELT_STD:-$root/std} VELT_THREADS=1
 mkdir -p "$out"
+# (No unit of std made in the background for each fresh home.)
+export VELT_CACHE_WARM=off
 instr() { # <dir of a velt> <program>
   home=$(mktemp -d "$out/home.XXXXXX")
   (cd "$(dirname "$root/$2")" && VELT_HOME=$home valgrind --tool=cachegrind --cache-sim=no \

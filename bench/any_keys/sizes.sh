@@ -14,6 +14,8 @@ out=${3:?work dir}
 root=$(git rev-parse --show-toplevel)
 export VELT_STD=${VELT_STD:-$root/std}
 mkdir -p "$out"
+# (No unit of std made in the background for each fresh home.)
+export VELT_CACHE_WARM=off
 printf "%-56s %12s %12s %8s\n" program base head diff
 while read -r f; do
   [ -z "$f" ] && continue
