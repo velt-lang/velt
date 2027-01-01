@@ -18,6 +18,7 @@ const HOST: &str = r#"#include <dlfcn.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static sem_t due;
@@ -30,6 +31,14 @@ static void *get(const char *n) {
   return f;
 }
 static int64_t (*run)(void);
+/* A wait of at most 20 ms, and again: `lib_done` is looked at between two. */
+static void wait_due(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_REALTIME, &t);
+  t.tv_nsec += 20000000;
+  if (t.tv_nsec >= 1000000000) { t.tv_sec++; t.tv_nsec -= 1000000000; }
+  sem_timedwait(&due, &t);
+}
 static int (*keep)(int);
 static void *elsewhere(void *p) {
   if (p) keep(9); else printf("elsewhere %ld\n", (long)run());
@@ -45,6 +54,7 @@ int main(int argc, char **argv) {
   const char *also = argc > 3 ? argv[3] : "";
   int (*start)(void (*)(void *), void *) = get("velt_start");
   int (*fd)(void) = get("velt_fd"), (*end)(void) = get("velt_end"), (*count)(void) = get("lib_count");
+  int (*done)(void) = get("lib_done");
   run = get("velt_run_ready");
   keep = get("lib_keep");
   ((void (*)(void (*)(const char *)))get("velt_on_fault"))(told);
@@ -57,7 +67,8 @@ int main(int argc, char **argv) {
   printf(" %d\n", keep(5));
   int64_t ms = run();
   int slices = 0, idle = 0;
-  while (ms != -1) {
+  // -1 is no end: another thread may be at the program's work, and wakes this one when it is due.
+  while (!done()) {
     if (ms == 0) {
       // A full slice: the rest is due at once, and each call gets somewhere.
       int was = count();
@@ -67,7 +78,7 @@ int main(int argc, char **argv) {
       continue;
     }
     struct pollfd p = { fd(), POLLIN, 0 };
-    if (polls) poll(&p, 1, (int)ms); else sem_wait(&due);
+    if (polls) poll(&p, 1, ms < 0 || ms > 20 ? 20 : (int)ms); else wait_due();
     ms = run();
   }
   if (!strcmp(also, "slices")) printf("slices %d, for nothing %d\n", slices > 5, idle);
@@ -88,11 +99,18 @@ int main(int argc, char **argv) {
 const HOST_LIB: &str = r#"import { export as cExport } from "velt/ffi";
 
 export const turns = new Atomic<i32>(0);
+/** `main` is done: what the host waits for. */
+export const over = new Atomic<i32>(0);
 let kept: i32[] = [];
 
 @cExport("lib_count")
 function count(): i32 {
   return turns.load("seqcst");
+}
+
+@cExport("lib_done")
+function done(): i32 {
+  return over.load("seqcst");
 }
 
 @cExport("lib_keep", { thread: "first" })
@@ -112,7 +130,7 @@ function boom(): void {
 "#;
 
 /// Waits at timers, with a task and a Promise.all of its own.
-const WAITS: &str = r#"import { turns } from "host";
+const WAITS: &str = r#"import { over, turns } from "host";
 
 async function named(n: i32): Promise<string> {
   await sleep(n as i64);
@@ -127,11 +145,12 @@ async function main() {
     turns.add(1, "seqcst");
   }
   console.log(`main is done ${all.join(",")} ${turns.load("seqcst")}`);
+  over.store(1, "seqcst");
 }
 "#;
 
 /// Three workers whose tasks never wait, still at it when `main` is done.
-const BUSY: &str = r#"import { turns } from "host";
+const BUSY: &str = r#"import { over, turns } from "host";
 
 async function work() {
   while (true) {
@@ -147,11 +166,12 @@ async function main() {
     spawn(work(), { worker: i });
   }
   await sleep(20);
+  over.store(1, "seqcst");
 }
 "#;
 
 /// Three tasks on the first thread, each of whose steps is longer than a turn's slice.
-const LONG: &str = r#"import { turns } from "host";
+const LONG: &str = r#"import { over, turns } from "host";
 
 let order = "";
 
@@ -172,6 +192,7 @@ async function main() {
     await one;
   }
   console.log(`order ${order}`);
+  over.store(1, "seqcst");
 }
 "#;
 
@@ -350,6 +371,7 @@ fn a_host_links_the_static_library_into_itself() {
             "-rdynamic",
             "-Wl,-u,velt_start",
             "-Wl,-u,lib_count",
+            "-Wl,-u,lib_done",
         ])
         .args(["libapp.a", "-ldl", "-lpthread", "-lm"])
         .current_dir(at)

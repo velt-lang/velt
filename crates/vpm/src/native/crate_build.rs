@@ -387,6 +387,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_missing_target_is_added_to_the_crate_s_own_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = || add_target("aarch64-linux-android", "native/x", dir.path());
+        assert!(said().ends_with("`rustup target add aarch64-linux-android`"));
+        std::fs::write(dir.path().join("rust-toolchain.toml"), "").unwrap();
+        let own = said();
+        assert!(
+            own.contains("run in `") && own.contains("a toolchain of its own"),
+            "{own}"
+        );
+    }
+
+    #[test]
     fn the_shared_library_records_its_bundle_name() {
         let f = "libvelt_c_p__md.so";
         assert_eq!(
