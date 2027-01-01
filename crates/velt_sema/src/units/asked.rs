@@ -184,7 +184,7 @@ pub(crate) struct OwnTypes {
     bases: FxHashSet<DefId>,
     /// The interfaces the program has an implementation of, or extends.
     ifaces: FxHashSet<DefId>,
-    /// It has a class.
+    /// It has a class whose objects an `any` may hold: no other is asked for ([`Question::Classes`]).
     classes: bool,
     /// It has an interface.
     interfaces: bool,
@@ -207,10 +207,11 @@ impl OwnTypes {
     fn add(&mut self, cx: &Ctx) {
         let first = cx.unit_base.max(cx.both_std_end).max(self.seen);
         self.seen = cx.info.len() as u32;
+        let never = crate::body::expr::object_own::never_dynamic(cx);
         for i in first..self.seen {
             match &cx.info[i as usize] {
                 DefInfo::Adt(a) if a.kind == AdtKind::Class => {
-                    self.classes = true;
+                    self.classes |= !a.c_type && !never.contains(&DefId(i));
                     for name in NAMES {
                         if a.methods.contains_key(name) && !self.names.contains(&name) {
                             self.names.push(name);
