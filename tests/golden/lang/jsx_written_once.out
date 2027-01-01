@@ -5,6 +5,9 @@ a field of it: <p>0</p> box
 a getter: <p>0</p> get
 a plain element: <p>0</p> 
 a key: <p>[5]<i>1</i></p> next 1
+a proxy's field: <p>0</p> get n
+as a key: <p>[7]<i>1</i></p> get at
+an any: <p>0||<!>|<b>x</b></p> 
 in place: <p>[k]w1</p> 
 as a value: [key]w1 <p>[key]w1</p> 1,key,made
 without a key: w2 

@@ -15,7 +15,7 @@ use super::component::{callee_ast, synthetic, Component, ComponentFn, TypeParams
 use super::key::is_key;
 use super::props::ElementProps;
 use super::provider::Provider;
-use super::write::{ident, only_reads, Writer, Writing};
+use super::write::{ident, Writer, Writing};
 use super::write_fn::OUT_PARAM;
 use super::write_later::Later;
 use crate::body::{FnCx, LocalKind, Want};
@@ -79,7 +79,7 @@ impl FnCx<'_, '_> {
             unreachable!("ICE: a tag that writes is named")
         };
         let mut props = made.props;
-        if !only_reads(&made.key) {
+        if !self.only_reads(&made.key) {
             // After the props, as in `jsx(C, props, key)`.
             props = self.moved_temp(props, &mut t.stmts);
             t.run(made.key);
@@ -143,7 +143,7 @@ impl FnCx<'_, '_> {
         if takes_props {
             args.push(self.named_props(props, &mut lets, el.span));
         }
-        if !only_reads(&key) {
+        if !self.only_reads(&key) {
             let span = key.span;
             let kind = S::Expr(key);
             lets.push(hir::Stmt { kind, span });
