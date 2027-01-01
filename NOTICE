@@ -71,7 +71,8 @@ lib/targets/; docs/internals/linking.md):
   third-party code LLVM includes, is lib/velt/LICENSE.txt (crates/velt_link/kit/licenses/
   LLVM-LICENSE.txt in the repository). The libunwind.a in the musl link kits
   (lib/targets/*-linux-musl/) is LLVM's libunwind under the same license, as shipped with the
-  Rust toolchain.
+  Rust toolchain. The runtime library for Android (lib/targets/*-linux-android/libvelt_support.a)
+  holds LLVM's libunwind too, compiled from the sources the Rust toolchain ships.
 
   The musl link kits (lib/targets/*-linux-musl/: crt1.o, crti.o, crtn.o, crtbegin.o,
   crtend.o, libc.a) are musl libc (https://musl.libc.org) as shipped with the Rust toolchain.
@@ -83,6 +84,13 @@ lib/targets/; docs/internals/linking.md):
   system DLLs' exported names, Linux stub libraries generated from lists of glibc's exported
   symbol names and versions, and macOS .tbd stubs listing the system libraries' exported symbol
   names. They contain no code from Microsoft, the GNU C Library or Apple.
+
+  The Android link kits (lib/targets/*-linux-android/) are written by Velt too: stub libraries
+  generated from a list of the names Android's C libraries export, which comes from the export
+  maps of bionic (https://android.googlesource.com/platform/bionic; libc.map.txt, libm.map.txt,
+  libdl.map.txt). They contain no code from bionic or the Android NDK. Copyright (C) The Android
+  Open Source Project; the license text is crates/velt_link/kit/licenses/bionic-LICENSE.txt in
+  the repository.
 
   The archive every program links, lib/libvelt_support.a (lib/velt_support.lib on Windows, and
   the copies in the target packs, lib/wasm32-unknown-unknown/ and lib/targets/wasm32-wasip1/
