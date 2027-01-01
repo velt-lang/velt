@@ -1,0 +1,75 @@
+// Prelude (internal): one member's turn in the walk of `JSON.stringify(value, replacer)` over an `any`
+// (this_walk.velt), up to what is to be written.
+
+import {
+  holdsJsonValue,
+  jsonCalledValue,
+  jsonMemberValue,
+  unsupported,
+} from "velt/encoding/json/any";
+import { jsonReplacerDepth } from "velt/encoding/json/replace_ops";
+import { jsonStopIfFaulted } from "velt/lang/hooks/json_fault";
+import { hookCall, noInline, share, stdUsed } from "velt/lang/intrinsics";
+import { typeOf } from "velt/reflect";
+
+/** How the walk calls the replacer: with the object holding the member, its key and its value. */
+export type __LiveCall = (holder: any, key: string, value: any) => any;
+
+/**
+ * JavaScript's SerializeJSONProperty for member `key` of `holder`, whose value `v` was just read,
+ * up to what to write: its `toJSON(key)`, then the replacer, with `holder` as `this`.
+ */
+@noInline
+export function __replaced(
+  holder: any,
+  key: string,
+  v: any,
+  call: __LiveCall,
+  depth: i64,
+): any throws RangeError | TypeError {
+  jsonReplacerDepth(depth);
+  let value = v;
+  // Only an object can be a `shared` cell (its `typeof` is "object"), a proxy or a class instance
+  // with a `toJSON`: anything else goes to the replacer without its run-time type, which costs
+  // more to make than the rest of a member's turn.
+  if (typeof value === "object" && value !== null && !holdsJsonValue(value)) {
+    let t = typeOf(value);
+    while (t.kind == "shared") {
+      // The value the cell holds, as the program reads it.
+      value = jsonMemberValue(value, 0);
+      if (typeof value !== "object" || value === null) {
+        jsonStopIfFaulted();
+        return call(holder, key, value);
+      }
+      t = typeOf(value);
+    }
+    // A proxy is walked itself, its members read through its traps (`serializeProxy`).
+    if (!(stdUsed("proxy") && t.kind == "proxy" && hookCall("json_live_proxy", share(value)))) {
+      value = jsonCalledValue(value, t, key);
+    }
+  }
+  // What a `toJSON` or a getter threw ends the walk.
+  jsonStopIfFaulted();
+  return call(holder, key, value);
+}
+
+/**
+ * `"["` and the indexes of the proxy `v` of an array, or `"{"` and the keys of another, in the order its
+ * `ownKeys` trap gives (std/lang/hooks/proxy_json.velt). What a trap throws ends the walk.
+ */
+export function __proxyNames(v: any): string[] {
+  const names: string[] = [];
+  if (!hookCall("json_live_proxy_names", share(v), names)) {
+    unsupported();
+  }
+  jsonStopIfFaulted();
+  return names;
+}
+
+/** The member `name` of the proxy `v`, through its `get` trap. What it throws ends the walk. */
+export function __proxyMember(v: any, name: string): any {
+  const read: any[] = [];
+  hookCall("json_live_proxy_member", share(v), name, read);
+  jsonStopIfFaulted();
+  return read[0];
+}

@@ -20,7 +20,8 @@ import {
   restAny,
   spreadAny,
 } from "velt/lang/hooks/any_object";
-import { askSymbol, sourceOf } from "velt/lang/hooks/extra_source";
+import { anyHasOwnSymPlain } from "velt/lang/hooks/any_sym";
+import { askSymbol } from "velt/lang/hooks/extra_source";
 import { arrayIndexKey, deleteOrThrow, proxySetRefused } from "velt/lang/hooks/proxy_delete";
 import { proxyKey } from "velt/lang/proxy/keys";
 import {
@@ -294,15 +295,7 @@ export function anyHasOwnSym(o: any, name: string, key: symbol): boolean {
   if (stdUsed("proxy") && o instanceof Proxy) {
     return o[PROXY_HAS_OWN](key);
   }
-  if (anyHasOwn(o, key)) {
-    return true;
-  }
-  // One an object converted from a record keeps in its source.
-  if (!stdUsed("extraSource") || typeof o !== "object" || sourceOf(o) === undefined) {
-    return false;
-  }
-  askSymbol(key);
-  return name in o;
+  return anyHasOwnSymPlain(o, name, key);
 }
 
 /**

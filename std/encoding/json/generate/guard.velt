@@ -1,0 +1,23 @@
+// velt/encoding/json (internal): the cycle check around a value whose type is recursive, in the code
+// the generated writers are made of (write.velt).
+
+import { Output } from "velt/generate";
+
+/**
+ * Starts the cycle check of `v` when `when` holds: when it is being written already, `null` is
+ * written for it, and (but in the replacer's view, `raw`) Node's circular-structure error kept.
+ */
+export function enterGuard(out: Output, when: string, v: string, raw: bool): void {
+  const test = when == "true" ? "" : `${when} && `;
+  if (raw) {
+    out.line(`if (${test}!jsonViewEnter(identity(${v}))) { w.append("null"); return; }`);
+  } else {
+    out.line(`if (${test}!jsonEnter(identity(${v}))) { w.append("null"); return; }`);
+  }
+}
+
+/** Ends what `enterGuard` started. */
+export function leaveGuard(out: Output, when: string, v: string, raw: bool): void {
+  const call = raw ? `jsonViewLeave(identity(${v}));` : `jsonLeave(identity(${v}));`;
+  out.line(when == "true" ? call : `if (${when}) { ${call} }`);
+}

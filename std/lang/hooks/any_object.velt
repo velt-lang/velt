@@ -84,7 +84,7 @@ export function restAny(o: any, taken: any): any {
  */
 export function anyHasOwn(o: any, key: string | symbol): boolean {
   if (typeof key !== "string") {
-    // Symbol-keyed members are not among the keys `Object.keys` lists.
+    // A symbol's name is known where the program writes it (`anyHasOwnSymPlain`).
     return false;
   }
   const k = key as string;
@@ -128,6 +128,12 @@ export function anyHasOwn(o: any, key: string | symbol): boolean {
     }
   }
   if (Object.keys(o).includes(k)) {
+    return true;
+  }
+  // One `defineProperty` added, which may not be enumerable.
+  if (
+    stdUsed("addedProps") && typeof o === "object" && o !== null && hasKey(share(o), OWN_ASKED + k)
+  ) {
     return true;
   }
   // A class's own static methods and accessors, which are not enumerable.

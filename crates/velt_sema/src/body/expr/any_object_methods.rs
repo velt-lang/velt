@@ -3,13 +3,16 @@
 //! object's call slot answers them after its own members (`velt_vir` `any_object_proto.rs`), with
 //! std's functions, which are loaded for a program that has such a call.
 
+use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
 
+use super::setters::synth;
 use crate::any::Dynamic;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
 use crate::hir;
+use crate::hook_calls::{self as hooks, ty, HookTy};
 
 const TAG: &str = "[Symbol.toStringTag]";
 
@@ -41,6 +44,26 @@ impl FnCx<'_, '_> {
             .demand_std(velt_common::std_module!(lang_hooks_any_own));
         // Lowering's to call: a build by units has it live only when told.
         crate::body::lazy_std::ask_hook(self.cx, hook);
+    }
+
+    /// `Object.hasOwn(o, k)` of an `any` `o` and a symbol `k`. A symbol constant names the member it keys
+    /// (`name`), as in `KEY in o`; one known only when the program runs has none (`""`). A proxy's trap
+    /// sees the symbol itself.
+    pub(super) fn any_has_own_symbol(
+        &mut self,
+        (o, k): (&ast::Expr, &ast::Expr),
+        name: String,
+        span: Span,
+    ) -> hir::Expr {
+        let name = synth(ast::ExprKind::Lit(ast::Lit::Str(name)), k.span);
+        let (o, k) = (ty::Any::of(o.clone()), ty::Symbol::of(k.clone()));
+        let name = ty::Str::of(name);
+        self.demand_any_sym();
+        let call = match self.uses_proxy() {
+            true => hooks::any_has_own_sym(o, name, k),
+            false => hooks::any_has_own_sym_plain(o, name, k),
+        };
+        call.check(self, span)
     }
 }
 

@@ -1,0 +1,40 @@
+// A function held as a `Record` is left out by `JSON.stringify`, as the function itself is (#7530).
+function tag(): void {}
+
+const f: any = tag;
+f.k = 1;
+const r: Record<string, number> = f;
+const ra: Record<string, any> = f;
+
+interface Held {
+  a: number;
+  r: Record<string, number>;
+  o?: Record<string, any>;
+  n: Record<string, number> | null;
+  s: string | Record<string, number>;
+}
+
+const h: Held = { a: 1, r, o: ra, n: r, s: r };
+const plain: Held = { a: 2, r: { x: 1 }, o: { y: 2 }, n: null, s: { z: 3 } };
+const texts: Held = { a: 3, r: {}, n: { q: 1 }, s: "s" };
+console.log(JSON.stringify({ r }), JSON.stringify([r]), JSON.stringify([ra, { ra }]));
+console.log(JSON.stringify(h), JSON.stringify(plain), JSON.stringify(texts));
+console.log(JSON.stringify(h, null, 2));
+const m: Record<string, Record<string, number>> = { a: r, b: { z: 1 } };
+const orNull: Record<string, Record<string, number> | null> = { a: r, b: null, c: { d: 1 } };
+console.log(JSON.stringify(m), JSON.stringify(orNull));
+console.log(JSON.stringify({ r, ra, x: 1 }, (_k: string, v: any): any => v));
+console.log(JSON.stringify({ r, ra, x: 1 }, ["r", "x", "k"]));
+
+class Box {
+  a: Record<string, number>;
+  b: Record<string, any> | undefined;
+  constructor(a: Record<string, number>, b?: Record<string, any>) {
+    this.a = a;
+    this.b = b;
+  }
+}
+
+console.log(JSON.stringify([new Box(r, ra), new Box({ q: 1 }), new Box({ q: 1 }, { w: 1 })]));
+const list: Record<string, number>[] = [r, { a: 1 }];
+console.log(JSON.stringify(list), JSON.stringify({ list, r }, null, 1));

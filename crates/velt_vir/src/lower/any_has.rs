@@ -37,6 +37,12 @@ pub(super) const HAS_YES: i128 = 1;
 pub(super) const HAS_UNSUPPORTED: i128 = 2;
 /// The key no program can spell that a frozen object answers `true` for.
 const FROZEN_ASKED: &str = "\u{FFFF}frozen";
+/// What `Object.hasOwn` puts before a symbol's name to ask whether the object only inherits that
+/// member (std/lang/hooks/any_sym.velt `INHERITED_ASKED`).
+const INHERITED_ASKED: &str = "\u{FFFF}inherited:";
+/// What the walk of a key list puts before a key to ask whether it is a method, which has no JSON
+/// form (std/encoding/json/any.velt `METHOD_ASKED`).
+const METHOD_ASKED: &str = "\u{FFFF}method:";
 /// Has the low bit of `HAS_YES`, which a test for a symbol's key reads.
 const HAS_SYMBOL: i128 = 3;
 
@@ -46,6 +52,11 @@ fn has_member(name: &str) -> i128 {
         true => HAS_SYMBOL,
         false => HAS_YES,
     }
+}
+
+/// Is `name` the name a symbol's member is kept under?
+fn names_symbol(name: &str) -> bool {
+    name.starts_with('\u{FFFF}') || name.starts_with("[Symbol.")
 }
 
 impl FnLower<'_, '_> {
@@ -372,6 +383,10 @@ impl FnLower<'_, '_> {
             let next = self.on_key(key, &m.name);
             self.ret_status(has_member(&m.name));
             self.switch_to(next);
+            self.has_inherited(key, &m.name);
+            if m.kind == DynMemberKind::Method {
+                self.has_method(key, &m.name);
+            }
         }
         if let Some(b) = builtin {
             if let Some(len) = b.typed_len {
@@ -409,6 +424,24 @@ impl FnLower<'_, '_> {
     pub(super) fn has_known(&mut self, key: vir::Local, names: &[&str]) {
         for name in names {
             self.has_names(key, &[name], has_member(name));
+            self.has_inherited(key, name);
+            self.has_method(key, name);
+        }
+    }
+
+    /// The answer to `METHOD_ASKED` of the method `name`, in a program that gives `JSON.stringify` a
+    /// key list; on in a new block for any other key.
+    fn has_method(&mut self, key: vir::Local, name: &str) {
+        if self.cx.std_used("jsonKeyList") {
+            self.has_names(key, &[&format!("{METHOD_ASKED}{name}")], HAS_YES);
+        }
+    }
+
+    /// The answer to `INHERITED_ASKED` of the member `name`, a symbol's that every object of the type
+    /// has from its prototype, in a program that asks; on in a new block for any other key.
+    fn has_inherited(&mut self, key: vir::Local, name: &str) {
+        if names_symbol(name) && self.cx.std_used("inheritedAsked") {
+            self.has_names(key, &[&format!("{INHERITED_ASKED}{name}")], HAS_YES);
         }
     }
 

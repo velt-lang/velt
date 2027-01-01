@@ -78,3 +78,30 @@ export function unwrittenTest(
   out.line(`}`);
   return u;
 }
+
+/**
+ * Is `t` a record that may be the view of a function (`f as Record<string, number>` of an `any`),
+ * which is as `unwritten` as the function is (`functionView`)?
+ */
+export function viewsFunction(model: Model, t: Type): bool {
+  return t.kind == "record" && model.type(t.args[0]).kind == "string";
+}
+
+/** The members of union `t` that `viewsFunction` holds for (indexes into `arms`). */
+export function functionViewArms(model: Model, t: Type): i64[] {
+  const out: i64[] = [];
+  for (let i: i64 = 0; i < (t.arms.length as i64); i++) {
+    if (viewsFunction(model, model.type(t.arms[i]))) {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
+/**
+ * The condition under which the record `x` is the view of a function (`false` in a program without
+ * one: velt_sema `FN_RECORDS`).
+ */
+export function functionView(x: string): string {
+  return `stdUsed("fnRecords") && recordViewIs(${x}) && !jsonPresent(dynamicOf(${x}))`;
+}

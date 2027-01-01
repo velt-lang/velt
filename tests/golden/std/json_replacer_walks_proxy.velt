@@ -1,0 +1,44 @@
+// The walk of a replacer over a proxy reads it as Node does (#7029): its keys in the order of the
+// `ownKeys` trap, each value when its turn comes, so that a write through `this` shows.
+const target: Record<string, any> = { b: 1, c: 2, "1": 3, "0": 4 };
+const p: Record<string, any> = new Proxy(target, { ownKeys: () => ["b", "1", "c", "0"] });
+const text = JSON.stringify({ p }, function (this: any, k: string, v: any): any {
+  if (k === "b") {
+    this["1"] = 30;
+    this["0"] = 40;
+  }
+  return v;
+});
+console.log(text);
+console.log(JSON.stringify(p), JSON.stringify({ p }));
+const log: string[] = [];
+const told: Record<string, any> = new Proxy({ x: 1, y: { z: [1, 2] }, gone: undefined } as Record<string, any>, {
+  get(t: any, k: any): any {
+    log.push(String(k));
+    return t[k];
+  },
+});
+console.log(JSON.stringify([told, 5], (k: string, v: any): any => (k === "x" ? 10 : v)), log.join());
+const xs: any = new Proxy([1, 2, 3] as any, {});
+console.log(JSON.stringify({ xs, none: new Proxy({} as any, {}), empty: new Proxy([] as any, {}) }, (k: string, v: any): any => (k === "1" ? undefined : v)));
+console.log(JSON.stringify(xs, (k: string, v: any): any => (typeof v === "number" ? v * 2 : v), 1));
+const bad: any = new Proxy({ a: 1, b: 2 } as any, {
+  get(t: any, k: any): any {
+    if (k === "b") {
+      throw new RangeError("no b");
+    }
+    return t[k];
+  },
+});
+try {
+  console.log(JSON.stringify({ bad }, (_k: string, v: any): any => v));
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+const round: any = {};
+round.me = new Proxy(round, {});
+try {
+  console.log(JSON.stringify(round, (_k: string, v: any): any => v));
+} catch (e) {
+  console.log(e instanceof TypeError);
+}

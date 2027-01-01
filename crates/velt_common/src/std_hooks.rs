@@ -708,6 +708,11 @@ with_proxied_hooks! {
     /// std/lang/hooks/proxy_equal.velt), from std/lang/equal/generated.velt's `equalDynamic`.
     /// `JSON.stringify` of a proxy held as `any`, from std/encoding/json/any.velt's `writeJsonAny`.
     json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
+    /// A proxy in the walk of a replacer (std/prelude/json/this_walk.velt): its `toJSON` read, the
+    /// names of its members, and one of them.
+    json_live_proxy => lang_hooks_proxy_json, "jsonLiveProxy", sig((move any) -> bool);
+    json_live_proxy_names => lang_hooks_proxy_json, "jsonLiveProxyNames", sig((move any, &mut [string]) -> bool);
+    json_live_proxy_member => lang_hooks_proxy_json, "jsonLiveProxyMember", sig((move any, move string, &mut [any]) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
     any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool);

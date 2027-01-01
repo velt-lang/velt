@@ -50,7 +50,7 @@ impl FnCx<'_, '_> {
         // module, which would load `Proxy` and change how every operation on `any` is lowered.
         // `JSON.stringify`'s writer of a proxy comes with a program that names `Proxy` too
         // (std/prelude/global/proxy_record.velt), not with std's own use of it for object views.
-        let absent = h.name == "json_write_proxy"
+        let absent = h.module() == velt_common::std_module!(lang_hooks_proxy_json)
             && crate::collect::exports::std_module(self.cx, h.module()).is_none();
         // So is `Array.isArray` of a proxy, which std asks beside its own.
         let of_proxies = matches!(h.name, "deep_eq_proxy" | "any_is_array_proxy");

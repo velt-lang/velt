@@ -1,0 +1,1 @@
+panic: TypeError: `Object.defineProperty` of `zz`, an optional field of `Opt` that the object doesn't have, is not supported yet

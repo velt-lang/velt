@@ -569,8 +569,11 @@ pub(crate) fn check_frozen(
     // A generic body asks `Object.isFrozen` of a type parameter's value (#5092): which types
     // reach it isn't followed, so every type `Object.freeze` is given keeps the mark, a frozen
     // literal's own type too (`Object.freeze({ ... })`, whose answer outside generics is known).
-    let generic_asked =
-        (cx.objects.is_frozen_types.clone().into_iter()).any(|t| cx.has_type_params(t));
+    // So it is with a record, the view of any object (`record_is_frozen`, #7498).
+    let record = cx.prelude_adt("Record");
+    let generic_asked = (cx.objects.is_frozen_types.clone().into_iter()).any(|t| {
+        cx.has_type_params(t) || matches!(cx.ty.kind(t), TyKind::Adt(d, _) if Some(*d) == record)
+    });
     if generic_asked {
         let mut literals: Vec<crate::hir::DefId> = cx.objects.frozen_defs.iter().copied().collect();
         literals.sort_unstable();

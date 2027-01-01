@@ -14,8 +14,15 @@
 // written where the object is.
 
 import { weakMapGet as rawGet, weakMapSet as rawSet } from "./weak";
-import { weakMapDrop, weakMapGet, weakMapSet, weakMapValue } from "velt/lang/intrinsics";
+import {
+  noteStdUse,
+  weakMapDrop,
+  weakMapGet,
+  weakMapSet,
+  weakMapValue,
+} from "velt/lang/intrinsics";
 import { FnPropDefine } from "./fn_props_define";
+import { OWN_ASKED } from "./record";
 // A write a function's property refuses throws Node's `TypeError` to the writing function's
 // `catch` through this module's `classCallError` (velt_vir `any_set_site.rs`).
 import "./class_object";
@@ -138,6 +145,7 @@ export function addedDefine(
   configurable: bool,
   given: i64,
 ): i64 {
+  noteStdUse("addedProps");
   if (typeof x === "function") {
     const d = new FnPropDefine(value, getter, enumerable, writable, configurable, given);
     x[key] = d;
@@ -203,10 +211,13 @@ export function addedDefine(
   return 0;
 }
 
-/** The index of property `key` added to the object at `obj`, or -1. */
+/** The index of property `key` (`OWN_ASKED` before it or not) added to the object at `obj`, or -1. */
 export function addedIndex(obj: usize, key: string): i64 {
   const a = addedOf(obj);
-  return a === undefined ? -1 : a.find(key);
+  if (a === undefined) {
+    return -1;
+  }
+  return key.startsWith(OWN_ASKED) ? a.find(key.slice(OWN_ASKED.length as i64)) : a.find(key);
 }
 
 /** A share of the value of property `i` (`addedIndex`) of the object at `obj`. */

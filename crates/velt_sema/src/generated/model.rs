@@ -7,7 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::fnv::Fnv128;
-use super::model_adt::{is_std_set, literal_getters, std_private_field};
+use super::model_adt::{has_getters, is_std_set, literal_getters, std_private_field};
 use super::quote::json_quote;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
@@ -83,6 +83,9 @@ pub struct ModelType {
     pub may_be_proxy: bool,
     /// Whether an object of the type may have keys its type lacks (`crate::extra_keys`).
     pub keeps_keys: bool,
+    /// A class of the program's that has a getter, or inherits one: a key list of `JSON.stringify`
+    /// may name it.
+    pub has_getters: bool,
     /// A `function` with properties (`Object.assign(f, { … })`).
     pub has_properties: bool,
     /// A class used as a value (`typeof C`: its constructor and statics).
@@ -464,6 +467,7 @@ impl Builder {
                     }
                 }
                 if kind == AdtKind::Class {
+                    m.has_getters = has_getters(cx, d);
                     self.subclasses_into(cx, d, args, m);
                 }
             }
@@ -604,7 +608,7 @@ impl Model {
             h.str(&t.repr);
             h.str(&t.literal);
             h.u32(u32::from(t.may_be_proxy) | u32::from(t.keeps_keys) << 1);
-            let flags = [t.has_properties, t.class_value, t.dynamic];
+            let flags = [t.has_properties, t.class_value, t.dynamic, t.has_getters];
             h.u32(flags.iter().fold(0, |acc, &b| acc << 1 | u32::from(b)));
             h.str(&t.private_field);
             h.str(t.ctor_access);

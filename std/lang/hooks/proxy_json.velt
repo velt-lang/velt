@@ -46,6 +46,63 @@ export function jsonWriteProxy(w: StringBuilder, v: any): bool {
   return true;
 }
 
+// What the walk of a replacer (std/prelude/json/this_walk.velt) asks of a proxy, each `false` for
+// another value, and with what a trap throws kept.
+
+/** Node's read of the `toJSON` of `v`. */
+export function jsonLiveProxy(v: any): bool {
+  if (!(v instanceof Proxy)) {
+    return false;
+  }
+  const self: any = v;
+  try {
+    proxyToJSON(v, self);
+  } catch (e) {
+    jsonThrew(e);
+  }
+  return true;
+}
+
+/** Puts the names of the members of `v` to write in `names`, an array's indexes after a `"["`. */
+export function jsonLiveProxyNames(v: any, names: string[]): bool {
+  if (!(v instanceof Proxy)) {
+    return false;
+  }
+  const self: any = v;
+  try {
+    if (v[PROXY_IS_ARRAY]()) {
+      names.push("[");
+      const len = v[PROXY_GET]("length", self);
+      const n = typeof len === "number" ? (len as number) : 0;
+      for (let i = 0; i < n; i++) {
+        names.push(`${i}`);
+      }
+    } else {
+      names.push("{");
+      for (const k of v[PROXY_KEYS]()) {
+        names.push(k);
+      }
+    }
+  } catch (e) {
+    jsonThrew(e);
+  }
+  return true;
+}
+
+/** Puts the member `key` of `v` in `out`. */
+export function jsonLiveProxyMember(v: any, key: string, out: any[]): bool {
+  if (!(v instanceof Proxy)) {
+    return false;
+  }
+  const self: any = v;
+  try {
+    out.push(v[PROXY_GET](key, self));
+  } catch (e) {
+    jsonThrew(e);
+  }
+  return true;
+}
+
 function writeElements(w: StringBuilder, p: Proxy, self: any): void {
   const len = readMember(p, "length", self);
   const n = typeof len === "number" ? (len as number) : 0;

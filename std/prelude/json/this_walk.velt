@@ -21,7 +21,6 @@ import { StringBuilder } from "velt/text/string_builder";
 import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
-  jsonCalledValue,
   jsonMemberValue,
   jsonPresent,
   recordOrder,
@@ -29,7 +28,6 @@ import {
 } from "velt/encoding/json/any";
 import {
   jsonReplacedText,
-  jsonReplacerDepth,
   jsonReplacerDepthNow,
   jsonReplacerDepthRestore,
 } from "velt/encoding/json/replace_ops";
@@ -38,9 +36,10 @@ import { checkJsonStringify } from "velt/encoding/json/generated";
 import { entryOptional, resumeVisits, suspendVisits } from "velt/reflect/reflect";
 import { anyIsPromise, noInline, stdUsed } from "velt/lang/intrinsics";
 import { lent } from "velt/lang/intrinsics/decorators";
-import { jsonFaulted, jsonStopIfFaulted } from "velt/lang/hooks/json_fault";
+import { jsonFaulted } from "velt/lang/hooks/json_fault";
 import { callOn } from "velt/lang/this_fn";
 import { relayout } from "velt/encoding/json/relayout";
+import { __LiveCall, __proxyMember, __proxyNames, __replaced } from "velt/prelude/json/live_call";
 import {
   __ALL_MEMBERS,
   __enter,
@@ -62,9 +61,6 @@ function jsonStringifyThisSpaced(
   const text = jsonStringifyThis(value, f);
   return space[1] && !jsonFaulted() ? relayout(text, null, true, space[0]) : text;
 }
-
-/** How the walk calls the replacer: with the object holding the member, its key and its value. */
-type JsonLiveCall = (holder: any, key: string, value: any) => any;
 
 // `JSON.stringify(value, f)` of the replacer `f` of type `Function`, as compact JSON text
 // (`jsonStringifyThisSpaced` lays it out for `space`), `f` called with the holder as `this`.
@@ -103,14 +99,14 @@ function jsonStringifyReplacedAnySpaced<T>(
  * text is `""` and `jsonChecked` throws the error.
  */
 @lent("call")
-function jsonStringifyLive(value: any, call: JsonLiveCall): string throws RangeError | TypeError {
+function jsonStringifyLive(value: any, call: __LiveCall): string throws RangeError | TypeError {
   const aside = suspendVisits();
   const depth = jsonReplacerDepthNow();
   try {
     const holder: Record<string, any> = {};
     holder[""] = value;
     const w = new StringBuilder();
-    const r = replaced(holder, "", value, call, 0);
+    const r = __replaced(holder, "", value, call, 0);
     if (!serializeValue(w, r, call, [], 0)) {
       return jsonReplacedText(undefined);
     }
@@ -126,45 +122,12 @@ function jsonStringifyLive(value: any, call: JsonLiveCall): string throws RangeE
   }
 }
 
-// JavaScript's SerializeJSONProperty for member `key` of `holder`, whose value `v` was just read,
-// up to what to write: its `toJSON(key)`, then the replacer, with `holder` as `this`.
-@noInline
-function replaced(
-  holder: any,
-  key: string,
-  v: any,
-  call: JsonLiveCall,
-  depth: i64,
-): any throws RangeError | TypeError {
-  jsonReplacerDepth(depth);
-  let value = v;
-  // Only an object can be a `shared` cell (its `typeof` is "object"), a proxy or a class instance
-  // with a `toJSON`: anything else goes to the replacer without its run-time type, which costs
-  // more to make than the rest of a member's turn.
-  if (typeof value === "object" && value !== null && !holdsJsonValue(value)) {
-    let t = typeOf(value);
-    while (t.kind == "shared") {
-      // The value the cell holds, as the program reads it.
-      value = jsonMemberValue(value, 0);
-      if (typeof value !== "object" || value === null) {
-        jsonStopIfFaulted();
-        return call(holder, key, value);
-      }
-      t = typeOf(value);
-    }
-    value = jsonCalledValue(value, t, key);
-  }
-  // What a `toJSON` or a getter threw ends the walk.
-  jsonStopIfFaulted();
-  return call(holder, key, value);
-}
-
 // The replaced value `v0` written to `w` as JSON; `false` for one without a JSON form. A bigint is
-// Node's `TypeError`. A string, a boolean or `null` is written without its run-time type (`replaced`).
+// Node's `TypeError`. A string, a boolean or `null` is written without its run-time type (`__replaced`).
 function serializeValue(
   w: StringBuilder,
   v0: any,
-  call: JsonLiveCall,
+  call: __LiveCall,
   seen: u64[],
   depth: i64,
 ): bool throws RangeError | TypeError {
@@ -223,6 +186,8 @@ function serializeValue(
     }
   } else if (kind == "record") {
     serializeMembers(w, v, recordOrder(v), call, seen, depth);
+  } else if (stdUsed("proxy") && kind == "proxy") {
+    serializeProxy(w, v, call, seen, depth);
   } else if (anyIsPromise(v)) {
     w.append("{}");
   } else {
@@ -237,7 +202,7 @@ function serializeValue(
 function serializeElements(
   w: StringBuilder,
   v: any,
-  call: JsonLiveCall,
+  call: __LiveCall,
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
@@ -251,7 +216,7 @@ function serializeElements(
     if (
       !serializeValue(
         w,
-        replaced(v, `${i}`, jsonMemberValue(v, i), call, depth + 1),
+        __replaced(v, `${i}`, jsonMemberValue(v, i), call, depth + 1),
         call,
         seen,
         depth + 1,
@@ -264,6 +229,42 @@ function serializeElements(
   __leave(id, seen);
 }
 
+// The elements or the members of the proxy `v` in the order its `ownKeys` trap gives, each read
+// through its `get` trap when its turn comes, with `v` as its holder.
+@noInline
+function serializeProxy(
+  w: StringBuilder,
+  v: any,
+  call: __LiveCall,
+  seen: u64[],
+  depth: i64,
+): void throws RangeError | TypeError {
+  const id = __enter(v, seen);
+  const names = __proxyNames(v);
+  const list = names[0] == "[";
+  let next = names[0];
+  for (let k: i64 = 1; k < (names.length as i64); k++) {
+    const r = __replaced(v, names[k], __proxyMember(v, names[k]), call, depth + 1);
+    if (!list && !jsonPresent(r)) {
+      continue;
+    }
+    w.append(next);
+    next = ",";
+    if (!list) {
+      appendJsonString(w, names[k]);
+      w.append(":");
+    }
+    if (!serializeValue(w, r, call, seen, depth + 1)) {
+      w.append("null");
+    }
+  }
+  if (next != ",") {
+    w.append(next);
+  }
+  w.append(list ? "]" : "}");
+  __leave(id, seen);
+}
+
 // The members of the object `v` (in `order`, for a record), each replaced with `v` as its holder
 // and read when its turn comes; one without a JSON form is left out.
 @noInline
@@ -271,7 +272,7 @@ function serializeMembers(
   w: StringBuilder,
   v: any,
   order: i64[] | null,
-  call: JsonLiveCall,
+  call: __LiveCall,
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
@@ -298,7 +299,7 @@ function serializeMembers(
       // as `undefined`, as in Node.
       continue;
     }
-    const r = replaced(v, names[k], x, call, depth + 1);
+    const r = __replaced(v, names[k], x, call, depth + 1);
     if (!jsonPresent(r)) {
       continue;
     }
@@ -321,7 +322,7 @@ function serializeAllMembers(
   w: StringBuilder,
   v: any,
   count: i64,
-  call: JsonLiveCall,
+  call: __LiveCall,
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
@@ -344,7 +345,7 @@ function serializeAllMembers(
     if (typeof x === "undefined" && entryOptional(v, __ALL_MEMBERS + k)) {
       continue;
     }
-    const r = replaced(v, names[k], x, call, depth + 1);
+    const r = __replaced(v, names[k], x, call, depth + 1);
     if (jsonPresent(r)) {
       w.append(next);
       next = ",";
@@ -363,7 +364,7 @@ function serializeAllMembers(
 function serializeJson(
   w: StringBuilder,
   v: any,
-  call: JsonLiveCall,
+  call: __LiveCall,
   seen: u64[],
   depth: i64,
 ): void throws RangeError | TypeError {
@@ -385,7 +386,7 @@ function serializeJson(
       if (m != null) {
         x = __jsonLive(m!);
       }
-      if (!serializeValue(w, replaced(v, `${i}`, x, call, depth + 1), call, seen, depth + 1)) {
+      if (!serializeValue(w, __replaced(v, `${i}`, x, call, depth + 1), call, seen, depth + 1)) {
         w.append("null");
       }
     }
@@ -400,7 +401,7 @@ function serializeJson(
       if (m != null) {
         x = __jsonLive(m!);
       }
-      const r = replaced(v, k, x, call, depth + 1);
+      const r = __replaced(v, k, x, call, depth + 1);
       if (!jsonPresent(r)) {
         continue;
       }

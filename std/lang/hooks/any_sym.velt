@@ -15,7 +15,13 @@ import {
   RECORD_SYM_HAS,
   RECORD_SYM_SET,
 } from "velt/lang/hooks/keys";
-import { anyTrySet } from "velt/lang/intrinsics";
+import { anyTrySet, noteStdUse } from "velt/lang/intrinsics";
+
+/**
+ * Before a symbol's name in a key asked of an object with `in`: does it have that member from its
+ * class only (velt_vir any_has.rs)? No key a program writes starts so.
+ */
+const INHERITED_ASKED = "\uFFFFinherited:";
 
 /** `o[KEY]`: a record's entry for the symbol, else the member `name`. */
 export function anyGetSymPlain(o: any, name: string, key: symbol): any {
@@ -58,6 +64,26 @@ export function anyHasSymPlain(o: any, name: string, key: symbol): boolean {
   }
   askSymbol(key);
   return name in o;
+}
+
+/**
+ * `Object.hasOwn(o, KEY)`: whether a record has an entry for the symbol, else whether `name` is a
+ * member of `o` that is no method or accessor of its class. `name` is ""
+ * for a symbol known only at run time, which only a record is asked for.
+ */
+export function anyHasOwnSymPlain(o: any, name: string, key: symbol): boolean {
+  if (o instanceof Record) {
+    return o[RECORD_SYM_HAS](key) as boolean;
+  }
+  if (typeof o !== "object" || name === "") {
+    return false;
+  }
+  askSymbol(key);
+  if (!(name in o)) {
+    return false;
+  }
+  noteStdUse("inheritedAsked");
+  return !(INHERITED_ASKED + name in o);
 }
 
 /**

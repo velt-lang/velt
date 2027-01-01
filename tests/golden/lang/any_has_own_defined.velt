@@ -1,0 +1,12 @@
+// `Object.hasOwn` of an `any` with a property `Object.defineProperty` made, which is not enumerable (#6995).
+const d: any = {};
+Object.defineProperty(d, "x", { value: 1 });
+console.log(
+  Object.hasOwn(d, "x"),
+  "x" in d,
+  d.hasOwnProperty("x"),
+  d.propertyIsEnumerable("x"),
+  Object.keys(d).length,
+);
+Object.defineProperty(d, "toString", { value: 1 });
+console.log(Object.hasOwn(d, "toString"), Object.hasOwn(d, "valueOf"));

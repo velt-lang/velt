@@ -32,10 +32,11 @@ import {
   writesEmpty,
 } from "velt/encoding/json/generate/facts";
 import { ownRecordHook, ownRecordTest, ownToJson } from "velt/encoding/json/generate/own_hook";
-import { unwritten } from "velt/encoding/json/generate/unwritten";
+import { functionView, unwritten, viewsFunction } from "velt/encoding/json/generate/unwritten";
 import { stringifyProblem } from "velt/encoding/json/generate/check";
 import { writeEntries, writeViewEntries } from "velt/encoding/json/generate/entries";
 import { writeFields } from "velt/encoding/json/generate/fields";
+import { enterGuard, leaveGuard } from "velt/encoding/json/generate/guard";
 import { runsCode, writerOf, writeValue } from "velt/encoding/json/generate/values";
 
 /**
@@ -180,7 +181,10 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     if (isDynamic(model.type(t.args[1]))) {
       const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
       out.line(`if (recordViewIs(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
-    } else if (t.mayBeProxy) {
+    } else if (viewsFunction(model, t)) {
+      out.line(`if (${functionView(v)}) { w.append("null"); return; }`);
+    }
+    if (t.mayBeProxy && !isDynamic(model.type(t.args[1]))) {
       // One of a proxy with other values: what its traps give, read as it is written.
       out.line(`if (recordViewIs(${v})) {`);
       enterGuard(out, "true", v, raw);
@@ -220,6 +224,13 @@ function body(req: InstanceRequest, out: Output, keyed: bool, raw: bool): void {
     if (t.keepsKeys) {
       const any = raw ? "writeJsonAnyRaw" : "writeJsonAny";
       out.line(`if (keepsKeys(${v})) { ${any}(w, dynamicOf(${v}), ${key}); return; }`);
+    }
+    // A key list may name a getter of the class, which no list of its members has.
+    if (t.hasGetters && !raw) {
+      out.line(`if (stdUsed("jsonKeyList") && jsonKeysListed() != null) {`);
+      out.line(`writeJsonAny(w, dynamicOf(${v}), ${key});`);
+      out.line(`return;`);
+      out.line(`}`);
     }
     writeSubclasses(out, model, t, v, key, raw);
     const m = toJsonMethod(t);
@@ -311,25 +322,6 @@ function writeGuarded(out: Output, model: Model, t: Type, v: string, raw: bool):
 }
 
 /**
- * Starts the cycle check of `v` when `when` holds: when it is being written already, `null` is
- * written for it, and (but in the replacer's view, `raw`) Node's circular-structure error kept.
- */
-function enterGuard(out: Output, when: string, v: string, raw: bool): void {
-  const test = when == "true" ? "" : `${when} && `;
-  if (raw) {
-    out.line(`if (${test}!jsonViewEnter(identity(${v}))) { w.append("null"); return; }`);
-  } else {
-    out.line(`if (${test}!jsonEnter(identity(${v}))) { w.append("null"); return; }`);
-  }
-}
-
-/** Ends what `enterGuard` started. */
-function leaveGuard(out: Output, when: string, v: string, raw: bool): void {
-  const call = raw ? `jsonViewLeave(identity(${v}));` : `jsonLeave(identity(${v}));`;
-  out.line(when == "true" ? call : `if (${when}) { ${call} }`);
-}
-
-/**
  * Writes `j`, what a `toJSON(key)` returned, of type `ret`. JavaScript calls the hook once and
  * writes its result's own fields, never the result's `toJSON` (#3732): a `return this` would call
  * it again (forever, for a subclass that inherits the hook), and a result of another class with a
@@ -412,6 +404,9 @@ export function writeJsonTop(req: InstanceRequest, out: Output): void {
   }
   for (const i of dynamicArms(model, t)) {
     out.line(`if (__arm(${v}, ${i})) { checkJsonTop(${v}); }`);
+  }
+  if (viewsFunction(model, t)) {
+    out.line(`if (${functionView(v)}) { checkJsonTop(dynamicOf(${v})); }`);
   }
   writeValue(out, model, id, v, `""`);
 }

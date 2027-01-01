@@ -20,10 +20,13 @@ import {
   ownToJson,
 } from "velt/encoding/json/generate/own_hook";
 import {
+  functionView,
+  functionViewArms,
   held,
   maybeUnwritten,
   unwritten,
   unwrittenArms,
+  viewsFunction,
 } from "velt/encoding/json/generate/unwritten";
 
 /**
@@ -170,9 +173,14 @@ export function presentTest(out: Output, model: Model, t: Type, x: string): stri
   if (isDynamic(t)) {
     return `jsonPresent(${x})`;
   }
+  const h = held(model, t);
+  if (viewsFunction(model, h)) {
+    return t.kind == "option" ? functionOption(out, t, x) : `!(${functionView(x)})`;
+  }
   const arms = dynamicArms(model, t);
   const left = maybeUnwritten(model, t);
-  if (arms.length == 0 && !left) {
+  const views = functionViewArms(model, t);
+  if (arms.length == 0 && !left && views.length == 0) {
     return "";
   }
   const p = out.fresh("p");
@@ -180,8 +188,10 @@ export function presentTest(out: Output, model: Model, t: Type, x: string): stri
   for (const i of arms) {
     out.line(`if (__arm(${x}, ${i})) { ${p} = jsonPresent(${x}); }`);
   }
+  for (const i of views) {
+    out.line(`if (__arm(${x}, ${i})) { if (${functionView(x)}) { ${p} = false; } }`);
+  }
   if (left) {
-    const h = held(model, t);
     if (t.kind == "option") {
       // One that is `T | undefined` is never `null` (a test for it is a warning).
       const isNull = t.literal == "undefined" ? "false" : `${x} === null`;
@@ -197,6 +207,16 @@ export function presentTest(out: Output, model: Model, t: Type, x: string): stri
       out.line(`}`);
     }
   }
+  return p;
+}
+
+/** `presentTest` of the option `t` of a record that may be the view of a function. */
+function functionOption(out: Output, t: Type, x: string): string {
+  const p = out.fresh("p");
+  // Its `null` is written, its `undefined` left out.
+  const both = t.literal == "undefined" ? `${x} != null` : `${x} !== undefined`;
+  out.line(`let ${p} = ${t.literal == "null" ? "true" : both};`);
+  out.line(`if (${x} != null) { if (${functionView(x)}) { ${p} = false; } }`);
   return p;
 }
 
@@ -218,7 +238,13 @@ export function writtenFields(model: Model, t: Type, replaced: bool = false): Fi
 
 /** Is it known only when it is written whether a value of type `t` is a member (`presentTest`)? */
 function testedAlways(model: Model, t: Type): bool {
-  return isDynamic(t) || dynamicArms(model, t).length > 0 || maybeUnwritten(model, t);
+  return (
+    isDynamic(t) ||
+    dynamicArms(model, t).length > 0 ||
+    maybeUnwritten(model, t) ||
+    viewsFunction(model, held(model, t)) ||
+    functionViewArms(model, t).length > 0
+  );
 }
 
 /**

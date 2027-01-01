@@ -10,8 +10,14 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::setters::synth;
+use super::thrown_values::as_any;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Intrinsic, TyKind};
+
+/// The key an object or an array held as `any` answers with whether it is frozen (velt_vir
+/// any_has.rs).
+const FROZEN_ASKED: &str = "\u{FFFF}frozen";
 
 impl FnCx<'_, '_> {
     /// `Object.isFrozen(arg)`, `Object.isSealed(arg)` (`name`), or the negation of either,
@@ -26,6 +32,9 @@ impl FnCx<'_, '_> {
         let [arg] = args else {
             return self.arity_error(&format!("Object.{name}"), 1, args, span);
         };
+        if let Some(h) = self.record_is_frozen(arg, negate, span) {
+            return h;
+        }
         let h = self.expr(arg, None, Want::Borrow);
         if self.cx.ty.is_bottom(h.ty) {
             return self.bottom_operand(vec![], h, span);
@@ -93,6 +102,32 @@ impl FnCx<'_, '_> {
                 }
             }
         }
+    }
+
+    /// The question of a record with string keys, which may be the view of a frozen object (`const r:
+    /// Record<string, unknown> = Object.freeze({ … })`, #7498): asked of the object through `any`
+    /// (velt_vir any_has.rs `FROZEN_ASKED`), so every type `Object.freeze` is given keeps its mark
+    /// (`object_views::check_frozen`). `None` for anything else, and in a program that makes
+    /// proxies, whose `has` trap would be asked.
+    fn record_is_frozen(&mut self, arg: &ast::Expr, negate: bool, span: Span) -> Option<hir::Expr> {
+        let t = self.trial_type(arg)?;
+        let (k, _) = self.record_args(t)?;
+        if k != self.cx.ty.str_ || self.cx.program_constructs_proxies() {
+            return None;
+        }
+        self.cx.objects.is_frozen_types.push(t);
+        let asked = synth(ast::ExprKind::Lit(ast::Lit::Str(FROZEN_ASKED.into())), span);
+        let is = self.dynamic_in(&asked, &as_any(arg), span)?;
+        Some(match negate {
+            true => {
+                let not = H::Unary {
+                    op: hir::UnOp::Not,
+                    expr: Box::new(is),
+                };
+                self.mk(not, self.cx.ty.bool_, span)
+            }
+            false => is,
+        })
     }
 
     /// Is a value of type `t` an object in JavaScript (not a primitive): a class instance,

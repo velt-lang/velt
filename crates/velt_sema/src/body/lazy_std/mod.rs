@@ -73,6 +73,10 @@ pub(crate) use live::{
     note_new_facts, program_notes, used_before, walk_again, OWN_JSON_MODULE,
 };
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
+
+/// The `stdUsed` name of "a record may be the view of a function" (`f as Record<string, any>`), which
+/// `JSON.stringify` leaves out as the function (std/encoding/json/generate/unwritten.velt).
+pub const FN_RECORDS: &str = "fnRecords";
 pub(crate) use units_defs::{
     defs_of, defs_of_modules, exists, module_exists, unasked_tag_text, units_stubs,
     units_unreached_hooks, walked,
@@ -550,6 +554,9 @@ pub(crate) fn reach(cx: &mut Ctx) {
             demanded::hooks(cx, RECORD_HOOKS, &mut hooks);
             if !hooks.is_empty() {
                 cx.lazy.record_hooks = true;
+                // One may be the view of a function: lowering notes whether the program has any
+                // (velt_vir `closed_from`), and what std asks then is live too.
+                live::note_std_uses(cx, vec![FN_RECORDS.to_string()], vec![]);
                 // A record view keeps its identity in std's table of views.
                 cx.lazy.live.present |= Construct::View.bit();
                 found.extend(hooks);

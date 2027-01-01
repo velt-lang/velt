@@ -1,0 +1,58 @@
+// `Object.hasOwn` of an `any` with a symbol key, which no list of its keys has, and of a property that is
+// not enumerable (#6995). What a class gives its instances is not their own.
+const KEY = Symbol("s");
+const OTHER = Symbol("t");
+const o: any = { [KEY]: 2, a: 1 };
+console.log(
+  Object.hasOwn(o, KEY),
+  KEY in o,
+  Object.hasOwn(o, "a"),
+  Object.hasOwn(o, "b"),
+  Object.hasOwn(o, OTHER),
+);
+const e: any = {};
+console.log(Object.hasOwn(e, KEY), Object.hasOwn(e, Symbol.iterator), Object.hasOwn(e, "toString"));
+
+class C {
+  [KEY] = 1;
+  [OTHER](): number {
+    return 1;
+  }
+  get [Symbol.toStringTag](): string {
+    return "C";
+  }
+}
+
+const c: any = new C();
+console.log(
+  Object.hasOwn(c, KEY),
+  Object.hasOwn(c, OTHER),
+  OTHER in c,
+  Object.hasOwn(c, Symbol.toStringTag),
+);
+const r: Record<string, any> = JSON.parse('{"a":1}');
+const ra: any = r;
+ra[KEY] = 5;
+console.log(
+  Object.hasOwn(ra, KEY),
+  Object.hasOwn(ra, OTHER),
+  Object.prototype.hasOwnProperty.call(ra, KEY),
+);
+
+interface Opt {
+  n: number;
+  [KEY]?: string;
+}
+
+const with1: any = { n: 1, [KEY]: "x" } as Opt;
+const without: any = { n: 1 } as Opt;
+console.log(Object.hasOwn(with1, KEY), Object.hasOwn(without, KEY));
+const pick: symbol[] = [KEY, OTHER];
+for (const k of pick) {
+  console.log(Object.hasOwn(ra, k));
+}
+const later: any = {};
+console.log(Object.hasOwn(later, KEY), KEY in later);
+later[KEY] = 1;
+console.log(Object.hasOwn(later, KEY), KEY in later, later[KEY], o[KEY]);
+console.log(Object.hasOwn(later, KEY));

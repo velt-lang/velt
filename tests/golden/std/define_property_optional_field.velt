@@ -1,0 +1,37 @@
+// `Object.defineProperty` with only a `value` of an optional field (#7367): one the object has is set, as
+// is a class's. One it doesn't have would be read-only and not enumerable in Node, which Velt doesn't keep
+// for a declared field: the program stops. A frozen object answers as in Node.
+interface Opt {
+  v: number;
+  zz?: number;
+}
+
+const b: Opt = { v: 1, zz: 2 };
+Object.defineProperty(b, "zz", { value: 7 });
+Object.defineProperty(b, "v", { value: 8 });
+b.zz = 9;
+console.log(JSON.stringify(b));
+
+class C {
+  k?: number;
+}
+
+const c = new C();
+Object.defineProperty(c, "k", { value: 1 });
+console.log(c.k);
+const held: Opt = { v: 1, zz: 5 };
+const bare: Opt = { v: 1 };
+Object.freeze(held);
+Object.freeze(bare);
+Object.defineProperty(held, "zz", { value: 5 });
+for (const o of [held, bare]) {
+  try {
+    Object.defineProperty(o, "zz", { value: 6 });
+    console.log("set");
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+const a: Opt = { v: 1 };
+Object.defineProperty(a, "zz", { value: 7 });
+console.log("not reached");

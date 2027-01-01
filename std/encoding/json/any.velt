@@ -32,6 +32,7 @@ import {
   stdUsed,
 } from "velt/lang/intrinsics";
 import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
+import { writeListed } from "velt/encoding/json/listed";
 import { RuntimeType } from "velt/reflect/runtime_type";
 import { beginVisit, endVisit, entryCount, entryName, identity, typeOf } from "velt/reflect";
 
@@ -361,6 +362,9 @@ function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
       continue;
     }
     first = !writeJsonMember(w, x, entryName(v, i), !first);
+  }
+  if (stdUsed("jsonKeyList") && order == null) {
+    writeListed(w, v, n, first);
   }
   w.append("}");
 }

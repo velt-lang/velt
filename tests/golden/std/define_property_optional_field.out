@@ -1,0 +1,4 @@
+{"v":8,"zz":9}
+1
+Cannot redefine property: zz
+Cannot define property zz, object is not extensible

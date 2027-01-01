@@ -13,7 +13,11 @@ use crate::hir::{self, DefId, TyId, TyKind};
 /// blocks it left out: such a definition is walked again, whole, once live code notes its name
 /// (lowering compiles the block only then, `velt_vir` `std_used`; what lowering notes is in code
 /// it builds, which is live, so it never compiles a block this left out).
-pub(super) fn note_std_uses(cx: &mut Ctx, noted: Vec<String>, guarded: Vec<(String, DefId)>) {
+pub(in super::super) fn note_std_uses(
+    cx: &mut Ctx,
+    noted: Vec<String>,
+    guarded: Vec<(String, DefId)>,
+) {
     let own_json = noted.iter().any(|n| n == OWN_TO_JSON);
     if own_json && !cx.lazy.live.std_noted.contains(OWN_TO_JSON) {
         cx.note_dyn_members(None);

@@ -1,0 +1,39 @@
+// `Object.isFrozen` of a record that is the view of another object asks that object (#7498).
+const f = Object.freeze({ a: 1, b: "x" });
+const r: Record<string, unknown> = f;
+console.log(Object.isFrozen(r), Object.isFrozen(f), Object.isSealed(r), Object.isExtensible(r));
+try {
+  r.a = 5;
+  console.log("written");
+} catch (e) {
+  console.log((e as Error).message);
+}
+const n = { a: 1, inner: Object.freeze({ z: 1 }) };
+const rn: Record<string, unknown> = n;
+console.log(Object.isFrozen(rn), Object.isSealed(rn), Object.isExtensible(rn));
+
+interface P {
+  a: number;
+}
+
+const p: P = { a: 1 };
+const rp = p as any as Record<string, unknown>;
+console.log(Object.isFrozen(rp));
+Object.freeze(p);
+console.log(Object.isFrozen(rp), Object.isFrozen(p));
+const plain: Record<string, number> = { a: 1 };
+console.log(
+  Object.isFrozen(plain),
+  Object.isExtensible(plain),
+  Object.isFrozen({ q: 1 } as Record<string, number>),
+);
+const xs = Object.freeze([1, 2]);
+const rx = xs as any as Record<string, unknown>;
+console.log(Object.isFrozen(rx));
+
+function make(): Record<string, unknown> {
+  console.log("made");
+  return Object.freeze({ k: 1 });
+}
+
+console.log(Object.isFrozen(make()));

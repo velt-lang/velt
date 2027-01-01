@@ -2,6 +2,7 @@
 //! such: a private field of std, `Set`, the getters of an object literal.
 
 use crate::ctx::Ctx;
+use crate::defs::MethodRef;
 use crate::hir::{DefId, TyId, TyKind};
 
 /// The first private field std type `d` declares (its state: a runtime handle, a collection's
@@ -51,4 +52,26 @@ pub(super) fn literal_getters(cx: &mut Ctx, d: DefId) -> Vec<(String, TyId)> {
         }
     }
     out
+}
+
+/// Has the class `d`, or a class of the program's it extends, a getter?
+pub(super) fn has_getters(cx: &Ctx, d: DefId) -> bool {
+    let mut at = Some(d);
+    while let Some(d) = at {
+        let Some(a) = cx.adt(d).filter(|a| !cx.scopes[a.module].is_std) else {
+            return false;
+        };
+        let getter = |m: &MethodRef| {
+            let f = cx.fn_info(m.def);
+            f.is_getter && !m.is_static
+        };
+        if a.methods.values().any(getter) {
+            return true;
+        }
+        at = a.base.and_then(|b| match cx.ty.kind(b) {
+            TyKind::Adt(b, _) => Some(*b),
+            _ => None,
+        });
+    }
+    false
 }

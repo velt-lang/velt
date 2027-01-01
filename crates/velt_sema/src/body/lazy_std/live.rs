@@ -48,7 +48,7 @@ pub const ANY_BIGINT: &str = "anyBigint";
 pub use collections::ANY_COLLECTIONS;
 pub(crate) use own_json::{all_noted, program_notes, OWN_JSON_MODULE};
 pub use own_json::{FN_METHODS, OWN_TO_JSON};
-use std_uses::note_std_uses;
+pub(super) use std_uses::note_std_uses;
 
 /// The live set of one check.
 #[derive(Clone, Default)]

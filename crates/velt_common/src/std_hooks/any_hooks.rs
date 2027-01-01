@@ -301,6 +301,8 @@ macro_rules! with_any_hooks {
             any_set_sym_plain => lang_hooks_any_sym, "anySetSymPlain", sig((&any, &string, symbol, move any) -> void);
             /// `KEY in o` (`velt_sema` `dynamic_in.rs`).
             any_has_sym_plain => lang_hooks_any_sym, "anyHasSymPlain", sig((&any, &string, symbol) -> bool);
+            /// `Object.hasOwn(o, KEY)` (`object_own.rs`).
+            any_has_own_sym_plain => lang_hooks_any_sym, "anyHasOwnSymPlain", sig((&any, &string, symbol) -> bool);
             /// `delete o[KEY]`, strict code, in a program that defines no properties (`dynamic_delete.rs`).
             any_set_sym_fault => lang_hooks_any_sym, "anySetSymFault", sig((&any, &string, symbol, move any) -> void throws TypeError);
             any_delete_sym_fault => lang_hooks_any_sym, "anyDeleteSymFault", sig((&any, move string, symbol) -> bool throws TypeError);

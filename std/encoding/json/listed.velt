@@ -1,0 +1,37 @@
+// velt/encoding/json (internal): the members of an object held as `any` that only a key list of
+// `JSON.stringify` names, for any.velt's writer.
+
+import { jsonPresent, writeJsonMember } from "velt/encoding/json/any";
+import { jsonKeyListPause, jsonKeyListResume, jsonKeysListed } from "velt/encoding/json/key_list";
+import { jsonFaulted } from "velt/lang/hooks/json_fault";
+import { entryName } from "velt/reflect";
+import { StringBuilder } from "velt/text/string_builder";
+
+/**
+ * Before a key asked of an object with `in`: is it a method (velt_vir any_has.rs)? No key a program
+ * writes starts so.
+ */
+const METHOD_ASKED = "\uFFFFmethod:";
+
+/**
+ * The members a `JSON.stringify` key list names that are none of the `n` entries of `v`: the getters
+ * of its class, as Node reads each key it lists (`first`: no member is written yet).
+ */
+export function writeListed(w: StringBuilder, v: any, n: i64, first: bool): void {
+  let comma = !first;
+  for (const k of jsonKeysListed() ?? []) {
+    let entry = false;
+    for (let i: i64 = 0; i < n && !entry; i++) {
+      entry = entryName(v, i) == k;
+    }
+    if (entry || jsonFaulted() || !(k in v) || METHOD_ASKED + k in v) {
+      continue;
+    }
+    const list = jsonKeyListPause();
+    const x: any = v[k];
+    jsonKeyListResume(list);
+    if (jsonPresent(x)) {
+      comma = writeJsonMember(w, x, k, comma);
+    }
+  }
+}

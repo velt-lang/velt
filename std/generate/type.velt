@@ -88,6 +88,8 @@ export class Type {
    * converted from (`keepsKeys(v)` tells for one): `Object.keys` through `any` lists them.
    */
   keepsKeys: bool = false;
+  /** A class that has a getter or inherits one: `obj.name` reads it, `Object.keys` leaves it out. */
+  hasGetters: bool = false;
   /** A `function` with properties (`Object.assign(f, { … })`). */
   hasProperties: bool = false;
   /** A class used as a value (`typeof C`: its constructor and statics). */

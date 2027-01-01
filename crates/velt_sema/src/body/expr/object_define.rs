@@ -260,9 +260,25 @@ impl FnCx<'_, '_> {
             },
             span,
         );
+        let added = match &key_place {
+            Key::Member(_) => self.define_adds(ot, &name, &base, &mut lets, span),
+            Key::Index(_) => None,
+        };
         let defining = std::mem::replace(&mut self.defining, true);
         let mut h = self.expr_stmt(&assign);
         self.defining = defining;
+        if let Some(added) = added {
+            let write = hir::Stmt {
+                span,
+                kind: hir::StmtKind::Expr(h),
+            };
+            let block = hir::Block {
+                stmts: vec![write],
+                value: Some(Box::new(added)),
+                span,
+            };
+            h = self.mk(hir::ExprKind::Block(block), self.cx.ty.unit, span);
+        }
         if let Some(keep) = keep {
             let kind = hir::ExprKind::If {
                 cond: Box::new(keep),
@@ -282,6 +298,41 @@ impl FnCx<'_, '_> {
         };
         self.pop_scope();
         self.with_lets(lets, read)
+    }
+
+    /// What stops the program after `Object.defineProperty(o, "f", { value })` where the object at `base`
+    /// (of type `ot`) had no `f`, an optional field: Node adds a property that is not writable, not
+    /// enumerable and not configurable, which Velt doesn't keep for a field its type declares (#7367).
+    /// Tested before the write, which throws for a frozen object. `None` for a field every object has, a
+    /// class's too.
+    fn define_adds(
+        &mut self,
+        ot: TyId,
+        name: &str,
+        base: &ast::Expr,
+        lets: &mut Vec<hir::Stmt>,
+        span: Span,
+    ) -> Option<hir::Expr> {
+        let Some(Presence::Optional(flag)) = self.cx.declared_presence(ot, name) else {
+            return None;
+        };
+        if self.is_class_instance(ot) {
+            return None;
+        }
+        let o = self.expr(base, None, Want::Borrow);
+        let had = self.present_test(o, name, flag, span);
+        let had = self.temp_ident("define_had", had, lets);
+        let tn = self.cx.display(ot);
+        let msg = format!("TypeError: `Object.defineProperty` of `{name}`, an optional field of `{tn}` that the object doesn't have, is not supported yet: the property would be read-only and not enumerable (assign the field instead)");
+        let msg = synth(ast::ExprKind::Lit(ast::Lit::Str(msg)), span);
+        let stop = super::ctor_objects::call_ident("panic", vec![msg], span);
+        let (cond, then) = (self.expr(&had, None, Want::Move), self.unit_expr(span));
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(then),
+            els: Box::new(self.expr_stmt(&stop)),
+        };
+        Some(self.mk(kind, self.cx.ty.unit, span))
     }
 
     /// `Object.defineProperty(o, "f", { value: v })` of a freezable `o` (`frozen_write.rs`): Node

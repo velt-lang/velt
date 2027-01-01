@@ -582,6 +582,10 @@ impl Cx<'_> {
             .set((next.contexts.get()).or_else(|| self.facts.contexts.iter().min().copied()));
         next.set_fns.extend(self.facts.set_fns.iter().copied());
         self.note_any_bigint();
+        if self.boxing.fn_views.get() {
+            // `JSON.stringify` asks a record whether it is the view of a function.
+            self.note_std_use(velt_sema::FN_RECORDS);
+        }
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
         next.any_write_keys
