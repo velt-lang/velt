@@ -148,14 +148,21 @@ pub(super) fn configure(
         let cxx = script(scripts, "zig-c++", &compiler(zig, "c++", target, remap)?)?;
         let ar = format!("#!/bin/sh\nexec {} ar \"$@\"\n", quoted(&zig.zig_path())?);
         let ar = script(scripts, "zig-ar", &ar)?;
-        let upper = name.to_uppercase();
-        cargo.env(format!("CARGO_TARGET_{upper}_LINKER"), &linker);
-        for (variable, tool) in [("CC", &linker), ("CXX", &cxx), ("AR", &ar)] {
-            // The `cc` crate asks for the first name before the second.
-            cargo.env(format!("{variable}_{target}"), tool);
-            cargo.env(format!("{variable}_{name}"), tool);
-        }
+        tools(cargo, target, [&linker, &cxx, &ar]);
         cargo.envs(zig.caches());
+    } else if let Some(ndk) = zig.ndk() {
+        let first = [
+            quoted(&ndk.program("clang"))?,
+            "-target".to_string(),
+            zig.target_name().to_string(),
+            "-g0".to_string(),
+        ];
+        let cxx = quoted(&ndk.program("clang++"))?;
+        let linker = script(scripts, "ndk-cc", &stripped(&first, remap, ""))?;
+        let cxx = [&[cxx], &first[1..]].concat();
+        let cxx = script(scripts, "ndk-c++", &stripped(&cxx, remap, ""))?;
+        let ar = ndk.program("llvm-ar").into_os_string();
+        tools(cargo, target, [&linker, &cxx, &ar]);
     } else if target.contains("apple") {
         for variable in ["CFLAGS", "CXXFLAGS"] {
             let names = [format!("{variable}_{target}"), format!("{variable}_{name}")];
@@ -173,8 +180,30 @@ pub(super) fn configure(
     Ok(())
 }
 
+/// Names a build for `target` its C compiler, which is the linker too, its C++ compiler and its archiver.
+fn tools(cargo: &mut Command, target: &str, [cc, cxx, ar]: [&OsString; 3]) {
+    let name = target.replace('-', "_");
+    let upper = name.to_uppercase();
+    cargo.env(format!("CARGO_TARGET_{upper}_LINKER"), cc);
+    for (variable, tool) in [("CC", cc), ("CXX", cxx), ("AR", ar)] {
+        // The `cc` crate asks for the first name before the second.
+        cargo.env(format!("{variable}_{target}"), tool);
+        cargo.env(format!("{variable}_{name}"), tool);
+    }
+}
+
+/// Whether the crates for `target` are linked by zig or the NDK, which add C++'s library to a shared one.
+pub(super) fn links(target: &str) -> bool {
+    elf_tools(target)
+}
+
 /// Whether zig links the crates for `target`.
-pub(super) fn with_zig(target: &str) -> bool {
+fn with_zig(target: &str) -> bool {
+    elf_tools(target) && !target.contains("android")
+}
+
+/// Whether this machine has what takes a crate's library for `target` apart ([`keep_names`]).
+fn elf_tools(target: &str) -> bool {
     cfg!(unix) && target.contains("linux")
 }
 
@@ -253,7 +282,7 @@ pub(super) fn cargo_configs(root: &Path, home: Option<PathBuf>) -> Vec<toml::Tab
 /// other compilers. A system library the crate links (`X11`) is searched where this machine has
 /// it, which zig does only for the machine's own target.
 fn compiler(zig: &Tool, cc: &str, target: &str, remap: &Remap) -> Result<String, String> {
-    let mut first = vec![
+    let first = [
         quoted(&zig.zig_path())?,
         cc.to_string(),
         "-target".to_string(),
@@ -261,15 +290,20 @@ fn compiler(zig: &Tool, cc: &str, target: &str, remap: &Remap) -> Result<String,
         "-g0".to_string(),
         "-fno-sanitize=undefined".to_string(),
     ];
-    for flag in remap.clang() {
-        first.push(quote(&flag));
-    }
     let host = target.starts_with(std::env::consts::ARCH) && cfg!(target_os = "linux");
     let dirs = library_dirs().into_iter().filter(|d| host && d.is_dir());
     let last: String = dirs
         .map(|d| format!(" {}", quote(&format!("-L{}", d.display()))))
         .collect();
-    Ok(format!(
+    Ok(stripped(&first, remap, &last))
+}
+
+/// A script that runs the compiler `first` (words of the shell's) with its arguments but for those that
+/// [`compiler`] tells of, and with `last` for a link.
+fn stripped(first: &[String], remap: &Remap, last: &str) -> String {
+    let mut first = first.to_vec();
+    first.extend(remap.clang().map(|flag| quote(&flag)));
+    format!(
         r#"#!/bin/sh
 left=$#
 while [ "$left" -gt 0 ]; do
@@ -287,7 +321,7 @@ case " $* " in
 esac
 "#,
         first = first.join(" ")
-    ))
+    )
 }
 
 /// Make the static library `archive` of the crate at `root` one object that has the names of `exports`,
@@ -308,7 +342,7 @@ pub(super) fn keep_names(
     let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
     let apple = target.contains("apple");
     let objcopy = Rust::of(root).and_then(|r| r.objcopy());
-    if exports.is_empty() || !(apple || with_zig(target) && objcopy.is_some()) {
+    if exports.is_empty() || !(apple || elf_tools(target) && objcopy.is_some()) {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(failed)?;
@@ -410,6 +444,36 @@ pub(super) fn add_cxx_library(archive: &Path, zig: &Tool, dir: &Path) -> Result<
     let dir = &dir.join("cxx");
     let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
     std::fs::create_dir_all(dir).map_err(failed)?;
+    let mut add = words(&["ar", "qsD"]);
+    add.push(plain(&absolute(archive)).to_string_lossy().into_owned());
+    for (library, path) in cxx_libraries(zig, dir)? {
+        // zig's archive has its members by their paths on this machine.
+        let mut number = 0;
+        members(&path, |_, bytes| {
+            let object = format!("{library}-{number}.o");
+            number += 1;
+            std::fs::write(dir.join(&object), bytes).map_err(failed)?;
+            add.push(object);
+            Ok(true)
+        })?;
+    }
+    zig.run(dir, &add)?;
+    std::fs::remove_dir_all(dir).map_err(failed)
+}
+
+/// C++'s static libraries for the target of `zig`, by name, with a directory `dir` to work in.
+fn cxx_libraries(zig: &Tool, dir: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+    if let Some(ndk) = zig.ndk() {
+        // Beside those of each API level.
+        let of_level = ndk.libraries(zig.target_name().trim_end_matches(char::is_numeric));
+        let of_target = of_level.parent().unwrap_or(&of_level);
+        let files = [("libc++", "libc++_static.a"), ("libc++abi", "libc++abi.a")];
+        return Ok(files
+            .map(|(name, file)| (name, of_target.join(file)))
+            .into());
+    }
+    let words = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+    let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
     std::fs::write(dir.join("empty.cc"), "int velt_empty;\n").map_err(failed)?;
     // The way to be told where zig has them, which it built for the shared library's link.
     let mut link = words(&[
@@ -430,25 +494,14 @@ pub(super) fn add_cxx_library(archive: &Path, zig: &Tool, dir: &Path) -> Result<
     let said = zig.output(dir, &link)?;
     let [_, (_, cache)] = zig.caches();
     let cache = cache.to_string_lossy();
-    let mut add = words(&["ar", "qsD"]);
-    add.push(plain(&absolute(archive)).to_string_lossy().into_owned());
-    for file in ["libc++.a", "libc++abi.a"] {
+    let mut found = Vec::new();
+    for (library, file) in [("libc++", "libc++.a"), ("libc++abi", "libc++abi.a")] {
         let end = said.find(&format!("/{file}")).map(|at| at + 1 + file.len());
         let path = end.and_then(|end| Some(&said[said[..end].rfind(&*cache)?..end]));
-        let path = Path::new(path.ok_or("zig named no C++ library in its link")?);
-        // zig's archive has its members by their paths on this machine.
-        let library = file.trim_end_matches(".a");
-        let mut number = 0;
-        members(path, |_, bytes| {
-            let object = format!("{library}-{number}.o");
-            number += 1;
-            std::fs::write(dir.join(&object), bytes).map_err(failed)?;
-            add.push(object);
-            Ok(true)
-        })?;
+        let path = path.ok_or("zig named no C++ library in its link")?;
+        found.push((library, PathBuf::from(path)));
     }
-    zig.run(dir, &add)?;
-    std::fs::remove_dir_all(dir).map_err(failed)
+    Ok(found)
 }
 
 /// `each` of the files in `archive`, with its name, while it returns true.

@@ -24,6 +24,7 @@ use crate::native::{
 mod apple_sdk;
 mod kept;
 mod runs;
+mod system_cc;
 mod system_names;
 mod tool;
 mod xcode;
@@ -127,10 +128,11 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             req.target
         )
     })?;
-    let xcode = xcode::Xcode::find(req.target).map_err(|e| format!("package `{name}`: {e}"))?;
+    let system =
+        system_cc::SystemCc::find(req.target).map_err(|e| format!("package `{name}`: {e}"))?;
     // What zig's first link for a target takes longer for is zig's own.
     let linked =
-        (compiles_c(req.manifest) && xcode.is_none()).then(|| linked_mark(&cache, &target));
+        (compiles_c(req.manifest) && system.is_none()).then(|| linked_mark(&cache, &target));
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
@@ -139,7 +141,7 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             zig: &zig,
             cache: &cache,
             target: &target,
-            xcode: xcode.as_ref(),
+            system: system.as_ref(),
             velt_h: req.velt_h,
             stop: req.stop,
         };
@@ -169,11 +171,11 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     place(req, &key)
 }
 
-/// `target` as the compiler of its C sources names it: zig, or Xcode's clang for iOS. `None` for one
-/// that neither has.
+/// `target` as the compiler of its C sources names it: zig, or the system's own ([`system_cc`]). `None`
+/// for one that neither has.
 pub(crate) fn compiler_target(target: &str) -> Option<String> {
-    match xcode::builds(target) {
-        true => Some(xcode::target_name(target)),
+    match system_cc::builds(target) {
+        true => Some(system_cc::target_name(target)),
         false => zig::build_target(target).map(str::to_string),
     }
 }
@@ -324,6 +326,11 @@ fn key(
             add(b"sdk");
             add(apple_sdk::version(&sdk).as_bytes());
         }
+    }
+    // Another NDK's compiler and headers may build other code.
+    if let Some(ndk) = system_cc::ndk(req.target)? {
+        add(b"ndk");
+        add(ndk.revision.as_bytes());
     }
     // velt.h's functions are inline: a library built against one copy of it has its table's
     // layout compiled in.
@@ -501,7 +508,7 @@ fn compile_all(
     })
 }
 
-/// `zig cc`'s arguments (and Xcode's clang's) for `source` of `config`, against Apple's SDK `sdk` if given
+/// `zig cc`'s arguments (and the [`system_cc`]'s) for `source` of `config`, against Apple's SDK `sdk` if given
 /// ([`apple_sdk`]).
 fn compile_args(
     zig_target: &str,
@@ -627,9 +634,11 @@ fn link_shared(
         let file = called.import_lib.as_ref().unwrap_or(&called.shared);
         args.push(absolute(&bundle.join(file))?);
     }
-    // Apple's linker has no such flag any more, and strips nothing for it.
-    if tool.xcode.is_none() {
+    if tool.system.is_none_or(|cc| cc.strips()) {
         args.push(STRIP.to_string());
+    }
+    if system_cc::is_android(req.target) {
+        args.push(system_cc::ANDROID_LINK.to_string());
     }
     if req.target.contains("apple") {
         args.push(format!("-Wl,-install_name,@rpath/{file}"));

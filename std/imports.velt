@@ -199,6 +199,8 @@ export const imports: Imports = {
     wasm: "./lang/hooks/process_start_none.velt",
     default: "./lang/hooks/process_start_posix.velt",
   },
+  /** The system's log, where a program's output goes that leads nowhere else (`#stdout-os`): Android's. */
+  "#out-log": { android: "./lang/hooks/log_android.velt", default: "./lang/hooks/log_none.velt" },
   "#out-libc": {
     darwin: "./lang/hooks/out_darwin.velt",
     linux: "./lang/hooks/out_linux.velt",

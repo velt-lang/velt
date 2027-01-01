@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use super::clang::Clang;
 use velt_common::{Diagnostic, Diagnostics};
 use velt_sema::hir::{self, Def, DefId, TyId, TyKind};
 
@@ -264,15 +265,15 @@ fn probe_values(json: &serde_json::Value) -> BTreeMap<String, i64> {
     values
 }
 
-/// Asks clang (zig's, for `zig_target`, in `dir`) for the layout of `structs` in the headers of
+/// Asks `clang` (in `dir`) for the layout of `structs` in the headers of
 /// the package at `root`, and compares each with Velt's; `target` names the target in messages.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn check_layouts(
-    zig: &Path,
+    clang: &Clang,
     dir: &Path,
     root: &Path,
     read: LibraryHeaders,
-    (zig_target, target): (&str, &str),
+    target: &str,
     structs: &[(&Decl, String)],
     diags: &mut Diagnostics,
 ) -> Result<(), String> {
@@ -286,12 +287,10 @@ pub(super) fn check_layouts(
         .collect();
     let includes = super::includes(root, read.headers)?;
     std::fs::write(dir.join(SOURCE), probe_source(&includes, &asked)).map_err(|e| e.to_string())?;
-    let mut cc1 = super::cc1_command(zig, dir, root, SOURCE, read, zig_target)?;
+    let mut cc1 = super::cc1_command(clang, dir, root, SOURCE, read)?;
     cc1.push("-ast-dump=json".into());
-    let out = super::zig_command(zig, dir)
-        .args(&cc1)
-        .output()
-        .map_err(|e| format!("running {}: {e}", zig.display()))?;
+    let out = clang.cc1(dir).args(&cc1).output();
+    let out = out.map_err(|e| clang.failed(&e))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let errors: Vec<&str> = stderr
