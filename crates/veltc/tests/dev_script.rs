@@ -140,6 +140,15 @@ export function hello(s: string): string { return s + mark(); }
         self.once(|l| l["number"].as_u64() > before)
     }
 
+    /// [`Self::change`] of a file that is right: the list with that change. (A file read while it is
+    /// written may be an error first, which has a number too, and no change.)
+    #[track_caller]
+    fn change_well(&self, file: &str, text: &str) -> Value {
+        let before = self.list()["number"].as_u64();
+        self.save(file, text);
+        self.once(|l| l["number"].as_u64() > before && l["error"].is_null())
+    }
+
     fn list(&self) -> Value {
         let list = std::fs::read(self.script.join("js.json")).unwrap();
         serde_json::from_slice(&list).unwrap()
@@ -356,7 +365,7 @@ fn old_changes_are_forgotten() {
     let first = page.list()["number"].as_u64().unwrap();
     let mut numbers = vec![];
     for i in 0..103 {
-        let list = page.change(
+        let list = page.change_well(
             "page/own.ts",
             &format!("export const own: string = \"{i}\";\n"),
         );

@@ -1,6 +1,6 @@
 jsx_written_types.velt:14:14: error: no field `m` on type `{ n: f64 }`
 jsx_written_types.velt:15:15: error: Type 'string' is not assignable to type 'f64'.
-jsx_written_types.velt:34:15: error: Type 'f64' is not assignable to type 'string | null | undefined'.
+jsx_written_types.velt:36:15: error: Type 'f64' is not assignable to type 'string | null | undefined'.
 in attribute 'title' of <p>
-jsx_written_types.velt:36:8: error: Type 'Date' is not assignable to type 'boolean | string | f64 | Element | Element[] | null | undefined'.
-jsx_written_types.velt:24:24: error: cannot use `props` here: this call may modify `props.items` through another argument
+jsx_written_types.velt:38:8: error: Type 'Date' is not assignable to type 'boolean | string | f64 | Element | Element[] | null | undefined'.
+jsx_written_types.velt:25:8: error: cannot use `items` here: this call may modify it through another argument
