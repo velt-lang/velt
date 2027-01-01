@@ -109,6 +109,7 @@ fn a_parts_object_has_a_section_per_function() {
             target: triple.into(),
             optimize: true,
             cpu: None,
+            library: false,
         };
         let obj = velt_codegen_llvm::emit_parts_object(&program, &opts)
             .unwrap_or_else(|e| panic!("{triple}: {e}"));
@@ -180,6 +181,7 @@ fn vtable_relocations_on_every_target() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let obj = velt_codegen_llvm::emit_object(&program, &opts)
             .unwrap_or_else(|e| panic!("{triple}: {e}"));
@@ -217,6 +219,7 @@ fn every_target_compiles() {
                     target: triple.into(),
                     optimize,
                     cpu: None,
+                    library: false,
                 };
                 let obj = velt_codegen_llvm::emit_object(&program, &opts)
                     .unwrap_or_else(|e| panic!("{name} for {triple}: {e}"));
@@ -251,6 +254,7 @@ fn codegen_units_compile_for_every_target() {
                 target: triple.into(),
                 optimize,
                 cpu: None,
+                library: false,
             };
             let objects =
                 velt_codegen_llvm::emit_objects_timed(&program, &opts, Some(3), &mut vec![])
@@ -341,6 +345,7 @@ fn cross_unit_references_need_no_got() {
                 target: triple.into(),
                 optimize,
                 cpu: None,
+                library: false,
             };
             let objects =
                 velt_codegen_llvm::emit_objects_timed(&program, &opts, Some(3), &mut vec![])

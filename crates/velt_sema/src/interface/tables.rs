@@ -296,10 +296,14 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         name,
         params,
         ret,
+        first,
         span: _,
     } in c_exports
     {
-        decorated.add(&[h.name(*def)], (name, format!("{params:?} {ret:?}")));
+        decorated.add(
+            &[h.name(*def)],
+            (name, format!("{params:?} {ret:?} {first}")),
+        );
     }
 
     let bits = (

@@ -108,7 +108,12 @@ pub(crate) fn each_lock_fact(cx: &mut Ctx, d: DefId, say: &mut dyn FnMut(&Ctx, L
 
 /// The functions C calls, on any thread: module state is refused in them as below a lock.
 pub(crate) fn called_by_c(cx: &Ctx) -> Vec<DefId> {
-    let mut out: Vec<DefId> = cx.c_exports.iter().map(|e| e.def).collect();
+    let mut out: Vec<DefId> = cx
+        .c_exports
+        .iter()
+        .filter(|e| !e.first)
+        .map(|e| e.def)
+        .collect();
     out.extend(cx.c_thunks.iter().map(|t| t.0));
     out.extend(cx.any_thread_callbacks.iter().map(|c| c.0));
     out.sort_unstable();

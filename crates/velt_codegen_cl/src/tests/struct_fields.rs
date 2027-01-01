@@ -425,6 +425,7 @@ fn a_struct_in_registers_has_no_stack_slot() {
                 target: target.into(),
                 optimize,
                 cpu: None,
+                library: false,
             };
             emit_object(&program, &opts).unwrap()
         };

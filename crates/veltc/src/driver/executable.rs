@@ -8,7 +8,7 @@ pub(super) fn build_on_current_thread(
     opts: &BuildOptions,
 ) -> Result<Artifact, BuildError> {
     let target = opts.target();
-    if matches!(opts.emit, Emit::Exe | Emit::Obj) {
+    if matches!(opts.emit, Emit::Exe | Emit::Lib | Emit::Obj) {
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).check()?;
     }
     // From before the stamp, which names objects a build at the same time could remove, through
@@ -120,6 +120,7 @@ pub(super) fn build_on_current_thread(
         target: target.clone(),
         optimize: opts.release,
         cpu: opts.cpu.clone(),
+        library: opts.emit == Emit::Lib,
     };
     if opts.emit == Emit::Llvm {
         return velt_codegen_llvm::emit_ir_for(&program, &cg)
@@ -152,6 +153,7 @@ pub(super) fn build_on_current_thread(
     };
     let (objects, cached) =
         emitted.map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
+    sess.library = (opts.emit == Emit::Lib).then(|| exports(&program));
     // The objects are all the rest of the build needs: the VIR is freed before they are written
     // and linked.
     drop(program);
@@ -210,4 +212,13 @@ pub(super) fn build_on_current_thread(
         let _ = stamp::write(&stamp_path, &stamp::render(&key, &sess.sm, &built));
     }
     Ok(Artifact::Executable(paths.executable))
+}
+
+/// The functions a library gives its host: std's start, turn and end, and the program's `@export`s.
+fn exports(program: &vir::Program) -> Vec<String> {
+    (program.funcs.iter())
+        .filter(|f| f.linkage == vir::Linkage::Export && !f.symbol.starts_with("std_"))
+        .map(|f| f.symbol.clone())
+        .filter(|s| s != "velt_main")
+        .collect()
 }

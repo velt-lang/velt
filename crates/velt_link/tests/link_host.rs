@@ -198,6 +198,7 @@ impl Setup {
             release,
             native: &[],
             c_libs: rust_std_libs(),
+            library: None,
         }
     }
 }
@@ -249,6 +250,7 @@ fn link_and_run_on_host() {
             release,
             native: &[],
             c_libs: rust_std_libs(),
+            library: None,
         })
         .unwrap_or_else(|e| panic!("link failed (release={release}):\n{e}"));
         assert_runs(&exe);
@@ -280,6 +282,7 @@ fn link_and_run_on_host() {
         release: false,
         native: &[],
         c_libs: rust_std_libs(),
+        library: None,
     })
     .unwrap_err();
     assert!(
@@ -693,6 +696,7 @@ fn links_a_library_the_kit_has_not(setup: &Setup, bundled: &velt_link::bundled::
     let exe = setup.dir.join("bundled_hostlib");
     let request = velt_link::LinkRequest {
         c_libs: &c_libs,
+        library: None,
         ..setup.request(&objects, &exe, false)
     };
     let error = velt_link::link_bundled(&request, bundled).unwrap_err();
@@ -720,6 +724,7 @@ fn links_from_the_sdk(setup: &Setup, bundled: &velt_link::bundled::Bundled) {
     let exe = setup.dir.join("bundled_sdk");
     let request = velt_link::LinkRequest {
         c_libs: &c_libs,
+        library: None,
         ..setup.request(&objects, &exe, false)
     };
     velt_link::link_bundled(&request, bundled)

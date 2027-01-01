@@ -17,20 +17,21 @@ use crate::CodegenResult;
 /// The definitions (`define`) or declarations of the program's thread-local globals, in the
 /// order of their names: the order of the program's externs moves when an edit adds code
 /// anywhere (a new subclass of `Error`), and a unit's text must not move with it (#2943).
-pub(crate) fn tls_globals(program: &vir::Program, define: bool) -> String {
+pub(crate) fn tls_globals(program: &vir::Program, define: bool, library: bool) -> String {
     let mut out = String::new();
+    let model = if library { "" } else { "(initialexec)" };
     for (sym, call) in by_symbol(program) {
         let (bits, align) = (call.bits(), call.bits() / 8);
         let _ = if define {
             writeln!(
                 out,
-                "@{sym} = hidden thread_local(initialexec) global i{bits} {}, align {align}",
+                "@{sym} = hidden thread_local{model} global i{bits} {}, align {align}",
                 signed(call.init(), bits)
             )
         } else {
             writeln!(
                 out,
-                "@{sym} = external hidden thread_local(initialexec) global i{bits}, align {align}"
+                "@{sym} = external hidden thread_local{model} global i{bits}, align {align}"
             )
         };
     }
@@ -201,8 +202,8 @@ mod tests {
             init: 1,
         };
         for define in [false, true] {
-            let one = super::tls_globals(&program(&[a, b, c]), define);
-            let other = super::tls_globals(&program(&[c, a, b]), define);
+            let one = super::tls_globals(&program(&[a, b, c]), define, false);
+            let other = super::tls_globals(&program(&[c, a, b]), define, false);
             assert_eq!(one, other);
             let names: Vec<&str> = one.lines().filter_map(|l| l.split(' ').next()).collect();
             assert_eq!(names, ["@velt_tls_data_3", "@velt_tls_data_7", ""], "{one}");

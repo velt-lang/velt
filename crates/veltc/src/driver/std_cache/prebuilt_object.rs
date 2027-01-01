@@ -72,6 +72,7 @@ pub(super) fn build(
         target: target.to_string(),
         optimize: true,
         cpu: cpu.map(str::to_string),
+        library: false,
     };
     built.object = super::prebuilt_pair::compile(plain.as_ref(), &program, &cg)?;
     Ok(built)
@@ -158,6 +159,7 @@ fn world(
         // WebAssembly wasi-libc's `malloc`), or through std's checking allocator in a build that
         // links a debug runtime, whose state is the program's (the process static `HEAP_CHECK`).
         heap_hooks: true,
+        library: false,
         heap_checks: heap == ObjectHeap::Checks,
         cycle_sites: false,
         debug_report: false,

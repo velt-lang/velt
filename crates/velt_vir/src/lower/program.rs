@@ -58,6 +58,7 @@ impl<'h> Cx<'h> {
             entries: false,
             heap_hooks: false,
             heap_checks: false,
+            library: false,
             target: String::new(),
             cpu_checks: Default::default(),
             not_there: Default::default(),

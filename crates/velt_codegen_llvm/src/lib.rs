@@ -284,7 +284,8 @@ fn emit_objects_from(
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
     let program = whole.get();
-    let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    let mut triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    triple.library = opts.library;
     // A large program is split by content (`units::plan_groups`), into units by its size
     // (`VELT_CODEGEN_GROUPS` names another count, or `0` for the contiguous split of
     // `units::plan_apart`, for comparisons); a small one into the executor and the rest
