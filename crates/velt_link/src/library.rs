@@ -30,7 +30,9 @@ pub(crate) fn elf_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     let mut list = OsString::from("--version-script=");
     list.push(path);
-    let mut args = ["-shared", "-z", "max-page-size=16384"]
+    // Never unloaded: the other workers and the executor's own threads sleep in its code after
+    // `velt_end`, so a host's `dlclose` leaves it there.
+    let mut args = ["-shared", "-z", "max-page-size=16384", "-z", "nodelete"]
         .map(OsString::from)
         .to_vec();
     args.push(list);
