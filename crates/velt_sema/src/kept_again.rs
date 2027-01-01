@@ -4,6 +4,7 @@
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::kept_reload::{same_signature, signature};
+use crate::kept_self_consts::{leads_back, names};
 
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
 /// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
@@ -30,6 +31,7 @@ pub(crate) fn check_again(
     }
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
+    let named: Vec<_> = defs.iter().map(|&d| (d, names(cx, d))).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
     crate::kept_views::note(cx, defs);
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
@@ -54,6 +56,14 @@ pub(crate) fn check_again(
             return Err(format!(
                 "the edit changes what other code sees of `{}`: its type, what it returns or throws",
                 name(cx, d)
+            ));
+        }
+    }
+    for (d, named) in named {
+        if let Some(c) = leads_back(cx, d, &named) {
+            return Err(format!(
+                "with the edit the module constant `{}` may depend on itself",
+                name(cx, c)
             ));
         }
     }
