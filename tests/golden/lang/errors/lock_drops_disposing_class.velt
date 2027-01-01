@@ -1,0 +1,40 @@
+// A lock's callback may not let go an object whose `[Symbol.dispose]()` uses module state: one that
+// a type parameter stands for, or one that came out of an `any` as another type.
+
+type Book = { id: number; title: string };
+
+const shelf = shared(new Mutex<Book[]>([]));
+let held = 1;
+
+class Lent {
+  id = 3;
+  title = "Sanditon";
+  [Symbol.dispose](): void {
+    held -= 1;
+  }
+}
+
+function reading<P>(given: any): P {
+  return given as P;
+}
+
+function keep<S>(state: S): number {
+  const kept = shared(new Mutex<S[]>([state]));
+  return kept.with((all) => {
+    all.length = 0;
+    return 1;
+  });
+}
+
+function main(): void {
+  const book = reading<Book>(new Lent());
+  shelf.with((all) => {
+    all.push(book);
+  });
+  shelf.with((all) => {
+    all.length = 0;
+  });
+  console.log(keep<Lent>(new Lent()), held);
+}
+
+main();

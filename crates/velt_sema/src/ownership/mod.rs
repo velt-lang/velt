@@ -60,12 +60,12 @@ pub(crate) use kept_closures::kept_closures;
 pub(crate) use kept_fns::{creates_no_closure, KeptFns};
 pub(crate) use leases::check_leases;
 pub(crate) use local_async::components;
-pub(crate) use local_async::dynamic_classes;
 pub(crate) use local_async::{
     app_props, check_changes_after_handover, check_crossing_changes, check_spawned_changes,
     infer_local_async, libraries_left, literals_tell, record_changed_captures, subclasses_from,
     subclasses_now, Crossing, Libraries, ValueInstall, WholeProgram,
 };
+pub(crate) use local_async::{dynamic_classes, made_with, MadeWith};
 pub(crate) use local_closures::{demote_local_closures, held_closures, held_closures_by};
 pub(crate) use locked::{
     check_locked, of_unit as locked_of_unit, OfUnit as LockedOfUnit, WeakCrossings,

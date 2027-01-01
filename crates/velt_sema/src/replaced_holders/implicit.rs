@@ -154,6 +154,8 @@ pub(crate) struct Implicit {
     parts: RefCell<FxHashMap<Walked, Reach>>,
     /// [`Self::hooks_reached`] of each type asked about, and of every type with a type parameter.
     reached: RefCell<FxHashMap<(TyId, Runs), Hooks>>,
+    /// What a dynamic value reaches, where that is known ([`Self::known`]).
+    dynamic: Option<Reach>,
     every: RefCell<FxHashMap<Runs, Hooks>>,
 }
 
@@ -269,12 +271,51 @@ impl Implicit {
             parts: RefCell::default(),
             reached: RefCell::default(),
             every: Default::default(),
+            dynamic: None,
         };
-        im.captures_reach = im.captures.iter().any(|&t| {
-            let r = im.reach(cx, t);
-            !r.adts.is_empty() || r.param
-        });
+        im.captures_reach = im.captures_reach(cx);
         im
+    }
+
+    fn captures_reach(&self, cx: &Ctx) -> bool {
+        self.captures.iter().any(|&t| {
+            let r = self.reach(cx, t);
+            !r.adts.is_empty() || r.param
+        })
+    }
+
+    /// The same by what the whole program tells: closures capture values of the types `captures`, and
+    /// a dynamic value holds objects of these classes and, where it says so, functions (`None`: not
+    /// known, a value of any type).
+    pub(crate) fn known(
+        mut self,
+        cx: &Ctx,
+        captures: Vec<TyId>,
+        dynamic: Option<(&FxHashSet<DefId>, bool)>,
+    ) -> Implicit {
+        let forget = |im: &mut Implicit| {
+            im.memo.borrow_mut().clear();
+            im.parts.borrow_mut().clear();
+            im.reached.borrow_mut().clear();
+        };
+        self.captures = captures;
+        self.dynamic = dynamic.map(|(classes, _)| Reach {
+            adts: (classes.iter().copied())
+                .filter(|d| self.hooks.contains_key(d))
+                .collect(),
+            param: false,
+            fns: false,
+        });
+        forget(&mut self);
+        // What a function in one captured ends with it, and may be a dynamic value again.
+        if let Some((_, true)) = dynamic {
+            let mut held = Reach::default();
+            (self.captures.iter()).for_each(|&t| held.add(&self.reach(cx, t)));
+            self.dynamic.iter_mut().for_each(|of| of.add(&held));
+            forget(&mut self);
+        }
+        self.captures_reach = self.captures_reach(cx);
+        self
     }
 
     /// May dropping, formatting or copying a value of type `t` run user code?
@@ -307,6 +348,9 @@ impl Implicit {
         stack: &mut Vec<DefId>,
         out: &mut Reach,
     ) {
+        if let (Some(held), Some(_)) = (&self.dynamic, cx.dynamic(t)) {
+            return out.add(held);
+        }
         match cx.ty.kind(t) {
             TyKind::Int(_)
             | TyKind::Float(_)
@@ -564,6 +608,14 @@ impl Implicit {
             .filter_map(|d| self.hooks.get(d))
             .flat_map(pick)
             .collect()
+    }
+
+    /// The types of what the program's closures capture, where a value of type `t` is or holds a function.
+    pub(crate) fn captured_in(&self, cx: &Ctx, t: TyId) -> &[TyId] {
+        match self.captures_reach && self.reach(cx, t).fns {
+            true => &self.captures,
+            false => &[],
+        }
     }
 
     /// May what reaches `r` reach more than its type says: one with a type parameter in it, or a
