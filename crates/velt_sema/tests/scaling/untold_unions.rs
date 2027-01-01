@@ -67,3 +67,27 @@ fn an_object_literal_of_such_a_call_is_tried_as_for_any_other() {
         );
     }
 }
+
+/// Calls in the arms of calls, each of which may give `null` or `undefined` beside what is expected:
+/// an arm is tried once for what it may give, not again in every check of the calls around it.
+#[test]
+fn nested_arms_are_tried_once_per_level() {
+    let _serial = serial();
+    let checks = |depth: usize| {
+        let arms = "match({ x: () => ".repeat(depth);
+        let ends = ", y: () => null })".repeat(depth);
+        let loaded = load_src(&format!(
+            "type Here = string | null;\ntype Child = Child[] | Here;\nfunction here(): Here {{ return \"a\"; }}\n\
+             function match<R>(a: {{ x: () => R; y: () => R }}): R | undefined {{ return a.x(); }}\n\
+             function show(c: Child | undefined): void {{ console.log(c); }}\n\
+             show({arms}here(){ends});\n"
+        ));
+        let start = check_work().expr_checks;
+        let (_, diags) = loaded.check();
+        assert!(diags.is_empty(), "depth {depth}: {diags:?}");
+        check_work().expr_checks - start
+    };
+    let [a, b, c] = [4, 8, 16].map(checks);
+    // (A level more is checked with the levels in it once more: four times as many for twice the depth.)
+    assert!(c - b <= 5 * (b - a), "{a}, {b}, {c}");
+}
