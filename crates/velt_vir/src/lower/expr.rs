@@ -437,8 +437,8 @@ impl FnLower<'_, '_> {
     }
 
     /// The value of a condition known per instantiation without running it: built from
-    /// `holdsNull` and from CPU checks this build answers (cpu_checks.rs) with `!`, `&&` and
-    /// `||` (std/prelude/map.velt). Other constant conditions are left to velt_opt, so their
+    /// `holdsNull`, from CPU checks this build answers (cpu_checks.rs) and from conditions on a
+    /// conditional type (known_branch/instance.rs) with `!`, `&&` and `||` (std/prelude/map.velt). Other constant conditions are left to velt_opt, so their
     /// code keeps its shape.
     pub(super) fn const_cond(&mut self, e: &hir::Expr) -> Option<bool> {
         if let Some(fact) = self.cx.std_fact_of(e) {
@@ -550,7 +550,22 @@ impl FnLower<'_, '_> {
             hir::ExprKind::Call {
                 callee: hir::Callee::Def(d, targs),
                 args,
-            } if args.is_empty() && targs.is_empty() => self.cx.cpu_check(*d),
+            } if args.is_empty() => match targs.is_empty() {
+                true => self.cx.cpu_check(*d),
+                false => {
+                    let targs: Vec<TyId> = targs.iter().map(|t| self.sub(*t)).collect();
+                    self.cx.known_instance(*d, &targs)
+                }
+            },
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyStrictEq),
+                ..
+            } => {
+                let targs = std::mem::take(&mut self.targs);
+                let known = self.cx.known_comparison(e, &targs);
+                self.targs = targs;
+                known
+            }
             _ => None,
         }
     }

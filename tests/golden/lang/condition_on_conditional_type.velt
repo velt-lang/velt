@@ -1,0 +1,68 @@
+// A condition on a conditional type is known in each instance: a call that asks whether `P` has a
+// key runs only the branch for its `P`, with the value it always had, written out or through a
+// function, either way round.
+
+type Model = { get(): number };
+
+function has<P>(): bool {
+  const none: any = undefined as ("model" extends keyof P ? null : undefined);
+  return none !== undefined;
+}
+
+function lacks<P>(): bool {
+  return (undefined as ("model" extends keyof P ? null : undefined) as any) === undefined;
+}
+
+function wasNull<P>(): bool {
+  const a: any = null as ("model" extends keyof P ? undefined : null);
+  const b: any = null;
+  return a === b;
+}
+
+// The same answers at run time: what is compared comes from a variable that changes.
+let moved: any = undefined;
+
+function asked<P>(): bool {
+  const none: any = moved as ("model" extends keyof P ? null : undefined);
+  return none !== undefined;
+}
+
+const kept: any[] = [];
+
+function reading<P>(p: P, how: string): P {
+  kept.push(how);
+  return p;
+}
+
+function propsOf<P>(p: P): P {
+  return has<P>() ? reading<P>(p, "read") : p;
+}
+
+function written<P>(p: P): string {
+  if (("x" as string) === "x" && !has<P>()) {
+    return "plain";
+  }
+  return (undefined as ("model" extends keyof P ? null : undefined) as any) === null ? "model" : "?";
+}
+
+function component<P>(f: (p: P) => number): (p: P) => number {
+  return (p: P) => f(propsOf<P>(p));
+}
+
+type Plain = { a: number; b: number };
+type With = { a: number; model: Model };
+
+const leaf = component((p: Plain) => p.a * p.b);
+const field = component((p: With) => p.a + p.model.get());
+
+let sum = 0;
+for (let i = 0; i < 100; i++) {
+  sum += leaf({ a: i, b: 2 });
+}
+sum += field({ a: 1, model: { get: () => 7 } });
+console.log(sum, kept.length, kept[0]);
+console.log(has<Plain>(), has<With>(), lacks<Plain>(), lacks<With>());
+console.log(wasNull<Plain>(), wasNull<With>(), asked<Plain>(), asked<With>());
+console.log(written({ a: 1, b: 2 }), written({ a: 1, model: { get: () => 1 } }));
+console.log(has<{}>(), has<{ model?: string }>(), has<Plain & With>());
+moved = null;

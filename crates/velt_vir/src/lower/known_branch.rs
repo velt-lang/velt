@@ -6,6 +6,8 @@ use velt_sema::hir;
 
 use super::FnLower;
 
+mod instance;
+
 impl FnLower<'_, '_> {
     /// The branch of the `if` `e` that is lowered as if it were `e` itself, with no test and no join
     /// temporary, where this program or this instantiation knows which one runs.
