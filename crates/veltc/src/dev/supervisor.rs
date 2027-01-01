@@ -24,14 +24,14 @@
 //! supervisor alone (`kill`), it goes on to its own end. (On Windows the job object ends it.)
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::cli::{DevArgs, DevMode, Emit};
-use crate::commands::{build_options, failure_code, report};
-use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
+use crate::cli::{DevArgs, DevMode};
+use crate::commands::{failure_code, report};
+use crate::driver::Session;
 
 use crate::dev::handover::reload::Reloaded;
 use crate::dev::handover::{ReadFile, Stream};
@@ -53,9 +53,11 @@ use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
 
+mod executable;
 mod last_report;
 #[path = "panics.rs"]
 mod panics;
+pub(super) use executable::{build_exe, next_output};
 use last_report::{heard, LAST_REPORT};
 use panics::{after_panic, lost_host_message};
 
@@ -698,56 +700,6 @@ pub(super) fn host_launch(args: &DevArgs, env: &[(OsString, OsString)]) -> Resul
         output: None,
         own_group: args.control,
     })
-}
-
-/// `--exe`: links the next version where `next` says, given where a build would put it; on failure
-/// also gives that path (it may hold partial files).
-pub(super) fn build_exe(
-    args: &DevArgs,
-    env: &[(OsString, OsString)],
-    sess: &mut Session,
-    manifests: &mut Vec<PathBuf>,
-    next: impl FnOnce(&Path) -> PathBuf,
-) -> Result<Launch, (BuildError, Option<PathBuf>)> {
-    let failed = |e| (BuildError::Failed(e), None);
-    let mut opts = build_options(&args.build).map_err(failed)?;
-    *manifests = super::packages::edited_manifests(opts.packages.as_ref());
-    opts.names_for = crate::commands::names_here(&args.build).map_err(failed)?;
-    let target = opts.target();
-    opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
-    let default = OutputPaths::new(&opts.input, opts.output.as_deref(), Emit::Exe, &target);
-    let output = next(&default.executable);
-    opts.output = Some(output.clone());
-    opts.emit = Emit::Exe;
-    // `velt dev --exe` builds what a debugger attaches to.
-    opts.debug_vars = true;
-    opts.supervised = true;
-    match driver::build(sess, &opts) {
-        Ok(Artifact::Executable(exe)) => Ok(Launch {
-            program: vpm::relpath::absolute(&exe),
-            args: args.args.clone(),
-            env: env.to_vec(),
-            output: Some(output),
-            own_group: args.control,
-        }),
-        Ok(other) => Err((
-            BuildError::Ice(format!("dev build produced {other:?}")),
-            Some(output),
-        )),
-        Err(err) => Err((err, Some(output))),
-    }
-}
-
-/// The next version's output path; `exe`: where a build would put the program.
-pub(super) fn next_output(versions: &mut Option<Versions>, exe: &Path) -> PathBuf {
-    let versions = versions.get_or_insert_with(|| {
-        let stem = exe
-            .file_stem()
-            .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
-        let dir = exe.parent().unwrap_or(Path::new("."));
-        Versions::new(dir.join("dev"), stem)
-    });
-    versions.next_output()
 }
 
 /// How long a host whose reload channel failed gets to finish exiting.
