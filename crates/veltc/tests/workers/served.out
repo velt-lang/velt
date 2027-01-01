@@ -14,7 +14,8 @@ missing: 404 content-type=text/plain;charset=UTF-8 | no /missing | waitUntil 0
 hello: 200 content-type=text/plain;charset=UTF-8 | Hello, Cy: GET from  | waitUntil 0
 slow: 200 content-type=text/plain;charset=UTF-8 | slow at last | waitUntil 0
 bytes: 200 content-type=application/octet-stream | raw | waitUntil 0
-log: request handler failed: the response could not be written: TypeError: invalid character in header x-a
+log: request handler failed: TypeError: Headers.set: "1
+log: set-cookie: evil=1" is an invalid header value.
 inject: 500 content-type=text/plain; charset=utf-8 | Internal Server Error | waitUntil 0
 text: 413 content-type=text/plain; charset=utf-8 | Payload Too Large | waitUntil 0
 log: request handler failed: ClientGoneError: request body larger than 64 bytes {

@@ -39,8 +39,8 @@ export type RequestInit = {
 };
 
 /**
- * The method as the Fetch standard normalizes it (std only: `fetch` uses it too). `IoError`
- * "EINVAL" (JS: `TypeError`), in undici's words, for one that is not a token, which could write
+ * The method as the Fetch standard normalizes it (std only: `fetch` uses it too). `TypeError`,
+ * in undici's words, for one that is not a token, which could write
  * more than a method into the request, and for the ones the standard forbids: CONNECT, TRACE and
  * TRACK.
  */
@@ -52,10 +52,10 @@ export function normalizeMethod(m: string): string throws IoError {
     return up;
   }
   if (!validName(m)) {
-    throw new IoError("EINVAL", `'${m}' is not a valid HTTP method.`);
+    throw new TypeError(`'${m}' is not a valid HTTP method.`);
   }
   if (up == "CONNECT" || up == "TRACE" || up == "TRACK") {
-    throw new IoError("EINVAL", `'${m}' HTTP method is unsupported.`);
+    throw new TypeError(`'${m}' HTTP method is unsupported.`);
   }
   return m;
 }

@@ -354,3 +354,30 @@ fn hook_objects_that_define_one_function_link_into_a_release_program() {
         assert_eq!(err.lines().find(other), None, "{target}");
     }
 }
+
+/// A `Request` a server received is none the program made, where the code that makes it and the code
+/// that checks a URL are in objects of their own: a constant text has a copy in each, so nothing may
+/// tell it by its address.
+#[test]
+fn a_received_request_is_one_in_any_object() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let cache = dir.join("cache");
+    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/std");
+    std::fs::copy(
+        golden.join("http_received_request.velt"),
+        dir.join("a.velt"),
+    )
+    .unwrap();
+    let wanted = std::fs::read_to_string(golden.join("http_received_request.out")).unwrap();
+    let whole = [("VELT_STD_OBJECT", "0"), ("VELT_CODEGEN_UNITS", "1")];
+    build(dir, "a.velt", "whole", &cache, &whole);
+    assert_eq!(run(dir, "whole"), wanted);
+    let apart = [
+        ("VELT_STD_OBJECT_MIN_MISSES", "1"),
+        ("VELT_CODEGEN_UNITS", "4"),
+    ];
+    let built = build(dir, "a.velt", "apart", &cache, &apart);
+    assert!(counts(&built).1 > 0, "{}", text(&built.stderr));
+    assert_eq!(run(dir, "apart"), wanted);
+}

@@ -78,7 +78,7 @@ export function target(url: string): Target throws IoError {
   }
   const u = URL.parse(url);
   if (u == null) {
-    throw new IoError("EINVAL", `Invalid URL: ${url}`);
+    throw new TypeError(`Failed to parse URL from ${url}`);
   }
   return ofUrl(u);
 }

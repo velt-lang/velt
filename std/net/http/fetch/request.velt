@@ -1,12 +1,7 @@
-// velt/net/http (internal): the WHATWG `Request` (https://veltlang.com/docs/std/net/http/; `RequestInit` is in
-// request_init.velt): a request
-// `fetch` can send, made from a URL and the same options `fetch` takes, or one a server received
-// (`serverRequest`, source.velt).
-//
-// A received request reads its server's `RequestSource` lazily, as a fetched
+// velt/net/http (internal): the WHATWG `Request` (https://veltlang.com/docs/std/net/http/; `RequestInit`:
+// request_init.velt), one `fetch` can send or one a server received (`serverRequest`, source.velt). A received request reads its server's `RequestSource` lazily, as a fetched
 // `Response` does: its URL, method and headers are made the first time they are read, and its
-// body is received while it is read (`text()`, `json()`, `bytes()`, or chunk by chunk through
-// `req.body`). So a handler pays only for what it looks at, and the state only a request made
+// body is received while it is read (`text()`, …, or chunk by chunk through `req.body`). So a handler pays only for what it looks at, and the state only a request made
 // here has (body, redirect mode, signal, CA) is one null field. It is valid until its handler
 // settles; what was read stays readable.
 
@@ -20,6 +15,7 @@ import { BodyStream } from "velt/net/http/fetch/body_stream";
 import { Headers } from "velt/net/http/fetch/headers";
 import { tee } from "velt/net/http/fetch/tee";
 import { RequestSource } from "velt/net/http/fetch/source";
+import { checkedUrl, refuseCredentials, gives } from "velt/net/http/fetch/request_url";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { Extra } from "velt/net/http/fetch/request_extra";
 import { Sending } from "velt/net/http/fetch/request_sending";
@@ -46,12 +42,12 @@ export class Request {
   #extra: Extra | null = null;
 
   /**
-   * Throws `IoError` "EINVAL" (JS: `TypeError`) for a GET or HEAD request with a body, and
+   * Throws `TypeError` for a GET or HEAD request with a body, and
    * for a `Request` input whose body was already used when `init` gives no body of its own.
    */
-  constructor(input: string | URL | Request, init?: RequestInit) throws IoError {
+  constructor(input: string | URL | Request, init?: RequestInit, u: bool = gives()) throws IoError {
     if (typeof input == "string") {
-      this.#target = input;
+      this.#target = u ? checkedUrl(input) : null;
     } else {
       this.from(input, init != null && init.body != null);
     }
@@ -64,6 +60,7 @@ export class Request {
   // every received request runs).
   private from(input: URL | Request, newBody: bool) throws IoError {
     if (input instanceof URL) {
+      refuseCredentials(input, input.href);
       this.#target = input.href;
     } else {
       this.copy(input, newBody);
@@ -99,7 +96,7 @@ export class Request {
     }
     const verb = this.method;
     if (verb == "GET" || verb == "HEAD") {
-      throw new IoError("EINVAL", "Request with GET/HEAD method cannot have body.");
+      throw new TypeError("Request with GET/HEAD method cannot have body.");
     }
     const ct = sourceType(init.body ?? null) ?? impliedType(body.implied);
     if (ct != null && !this.headers.has("content-type")) {
@@ -109,8 +106,7 @@ export class Request {
 
   // A request a server received (`serverRequest`, source.velt).
   private static ofSource(received: RequestSource): Request {
-    const r = new Request("");
-    r.#target = null;
+    const r = new Request("", undefined, false);
     r.#received = received;
     return r;
   }
@@ -128,8 +124,7 @@ export class Request {
     }
     // Before `hasBody()`: a received body that was read has none left, but is still used.
     if (input.bodyUsed) {
-      throw new IoError(
-        "EINVAL",
+      throw new TypeError(
         "Cannot construct a Request with a Request object that has already been used.",
       );
     }
@@ -164,14 +159,15 @@ export class Request {
 
   /**
    * A copy of the request whose body can be read on its own: a streamed or received body is
-   * teed, each chunk going to both. Throws `IoError` "EINVAL" (JS: `TypeError`) when the body
+   * teed, each chunk going to both. Throws `TypeError` when the body
    * was already read.
    */
   clone(): Request throws IoError {
     if (this.bodyUsed) {
-      throw new IoError("EINVAL", "unusable");
+      throw new TypeError("unusable");
     }
-    const r = new Request(this.url);
+    const r = new Request("", undefined, false);
+    r.#target = this.url;
     r.#verb = this.method;
     r.#fields = new Headers(this.headers);
     r.carry(this);
@@ -312,8 +308,7 @@ export class Request {
     return requestBytes(this);
   }
 
-  // `bytes()` and `arrayBuffer()` are in velt/net/http/fetch/typed, loaded with the typed arrays they
-  // give (std/prelude/global/fetch_bytes.velt).
+  // `bytes()` and `arrayBuffer()` are in a file of their own (typed.velt).
 
   // Where the body is read from when it is a received request's, unless `clone` teed it: the
   // server's side of the request; null otherwise.
@@ -390,7 +385,7 @@ export class Request {
 
   private claim() throws IoError {
     if (this.bodyUsed) {
-      throw new IoError("EINVAL", "Body is unusable: Body has already been read");
+      throw new TypeError("Body is unusable: Body has already been read");
     }
     if (!this.hasBody()) {
       return;
