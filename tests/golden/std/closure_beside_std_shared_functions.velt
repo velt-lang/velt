@@ -1,7 +1,8 @@
 // std shares a table of functions for its sockets once a program can reach `fetch`. A setter the
 // program hands to `Object.defineProperty`, which std wraps in a closure of its own, has the
 // shape of one of them (`(u64) => void`) and is none of them: what the setter captured stays on
-// its task, and so does a closure made `any` beside it that changes what it captured.
+// its task, and so do the closures made `any` beside it that change what they captured, a plain
+// one and an async one.
 async function main() {
   const limits: any = JSON.parse('{"width": 8}');
   let kept: u64 = 0;
@@ -17,11 +18,16 @@ async function main() {
   const click: any = () => {
     clicks += 1;
   };
+  let last = "";
+  const call: any = async (what: () => Promise<string>): Promise<void> => {
+    last = await what();
+  };
   sizes.width = 7;
   sizes.width = 9;
   click();
   click();
-  console.log(sizes.width, clicks);
+  await call(async () => "here");
+  console.log(sizes.width, clicks, last);
   if (process.argv.length > 5) {
     const r = await fetch("https://example.com/");
     console.log(r.status);
