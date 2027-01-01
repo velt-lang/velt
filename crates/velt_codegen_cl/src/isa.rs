@@ -169,6 +169,13 @@ fn set(flags: &mut impl Configurable, name: &str, value: &str) -> CodegenResult<
 }
 
 fn check_supported(triple: &Triple) -> CodegenResult<()> {
+    // By the name: target-lexicon's Linux is Android's and other C libraries' as well.
+    let name = triple.to_string();
+    if let Some(why) = velt_common::target::refusal(&name) {
+        return Err(format!("codegen: {why}"));
+    }
+    let other_linux = triple.operating_system == OperatingSystem::Linux
+        && velt_common::target::System::of(&name).is_none();
     let arch_ok = matches!(
         triple.architecture,
         Architecture::X86_64 | Architecture::Aarch64(_)
@@ -184,7 +191,7 @@ fn check_supported(triple: &Triple) -> CodegenResult<()> {
         triple.binary_format,
         BinaryFormat::Coff | BinaryFormat::Elf | BinaryFormat::Macho
     );
-    if arch_ok && os_ok && format_ok {
+    if arch_ok && os_ok && format_ok && !other_linux {
         Ok(())
     } else {
         Err(format!(
@@ -209,6 +216,25 @@ mod tests {
         };
         assert_eq!(said("true"), said("true"));
         assert_ne!(said("true"), said("false"));
+    }
+
+    /// A relative of a system velt builds for is refused, not compiled as that one.
+    #[test]
+    fn other_systems_are_refused() {
+        for target in [
+            "aarch64-apple-ios",
+            "aarch64-apple-ios-sim",
+            "aarch64-apple-tvos",
+            "aarch64-linux-android",
+            "x86_64-linux-android",
+            "x86_64-unknown-linux-ohos",
+        ] {
+            let err = make_isa(target, None, false, false)
+                .err()
+                .unwrap_or_default();
+            assert!(err.contains("unsupported target"), "{target}: {err}");
+        }
+        assert!(make_isa("aarch64-unknown-linux-musl", None, false, false).is_ok());
     }
 
     /// The start-up code of an object keeps the object's thread-local storage: on Windows too,
