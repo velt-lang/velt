@@ -394,6 +394,7 @@ fn a_runtime_with_templates_gets_shapes() {
 export const block = (t: any, values: any[]) => ({ text: `<${t.spec[0]} ${t.kinds}>${values.map((v) => v.text ?? v.map?.((x: any) => x.text) ?? v)}` });
 export const child = (c: any, props: any) => c(props);
 export const spread = (v: any) => v;
+export const model = 0, style = 0, attributes = 0;
 ",
     );
     write(dir, "ui/src/jsx-runtime.velt", "export * from \"#rt\";\n");
