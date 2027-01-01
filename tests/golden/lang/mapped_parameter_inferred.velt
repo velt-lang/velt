@@ -1,0 +1,86 @@
+// A type parameter that only stands in a mapped type over its keys is inferred from the fields of
+// the argument, as in TypeScript: each says what `S[K]` is (#8336).
+type Reducer<S> = (state: S, action: string) => S;
+
+function initial<S>(reducers: { [K in keyof S]: Reducer<S[K]> }, state: S, action: string): S {
+  for (const k in reducers) {
+    state[k] = reducers[k](state[k], action);
+  }
+  return state;
+}
+
+function reducerOf<S>(reducers: { [K in keyof S]: Reducer<S[K]> }): (state: S, action: string) => S {
+  return (state: S, action: string): S => initial(reducers, state, action);
+}
+
+const count = (n: number, a: string): number => (a === "add" ? n + 1 : n);
+const name = (s: string, a: string): string => s + a[0];
+const root = reducerOf({ count, name });
+const after = root({ count: 1, name: "x" }, "add");
+const total: number = after.count + 1;
+console.log(total, after.name.toUpperCase());
+
+type Ref<T> = { value: T };
+
+function valuesOf<Z>(refs: { [Q in keyof Z]: Ref<Z[Q]> }): Z {
+  const out: any = {};
+  for (const k in refs) {
+    out[k] = refs[k].value;
+  }
+  return out as Z;
+}
+
+const plain = valuesOf({ k: { value: 1 }, l: { value: "z" }, m: { value: [true] } });
+const k: number = plain.k;
+const l: string = plain.l;
+const m: boolean[] = plain.m;
+console.log(k + 1, l.length, m[0]);
+
+// Through an alias, with a bound, from a variable, and with other type parameters beside it.
+type Same<Z> = { [Q in keyof Z]: Z[Q] };
+
+function same<Z extends object>(o: Same<Z>): Z {
+  return o as Z;
+}
+
+const source = { a: 1.5, b: { c: "deep" } };
+console.log(same(source).b.c, same({ a: 2 }).a + 1);
+
+function paired<Z, E>(o: { [Q in keyof Z]: [Z[Q], E] }, e: E): string {
+  return Object.keys(o as object).join("+") + String(e);
+}
+
+console.log(paired({ a: [1, "s"] as [number, string], b: [true, "t"] as [boolean, string] }, "!"));
+
+// `Readonly` and `Partial`.
+function readonlyKeys<Z extends object>(o: Readonly<Z>): string {
+  return Object.keys(o).join();
+}
+
+function some<Z>(o: Partial<Z>): string {
+  return Object.keys(o as object).join();
+}
+
+function partial<Z extends object>(o: Partial<Z>): Z | undefined {
+  return undefined;
+}
+
+console.log(readonlyKeys({ k: 1, l: "z" }), some({ message: "x" }), some({ k: 1 }));
+const none = partial({ k: 1, l: "z" });
+const maybe: number | undefined = none?.k;
+console.log(maybe);
+
+// An argument of type `Z` itself decides before one of type `Partial<Z>`.
+function update<Z extends object>(patch: Partial<Z>, whole: Z): string {
+  return Object.keys({ ...whole, ...patch }).join();
+}
+
+console.log(update({ b: 2 }, { a: 1, b: 1 }));
+
+// An object without fields, no argument, an `any`.
+function numbers<Z>(o: { [Q in keyof Z]: number }): number {
+  return Object.keys(o as object).length;
+}
+
+const loose: any = { a: 1, b: 2 };
+console.log(numbers({}), numbers({ a: 1 }), numbers(loose), some({}));

@@ -56,6 +56,7 @@ impl FnCx<'_, '_> {
                 || c.bounds.get(k).is_some_and(|b| !b.is_empty())
         };
         let tys: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
+        self.cx.mapped_slots(slots, &tys, given, self.module);
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some()
                 || c.defaults.get(k).is_some_and(|d| d.is_some())
