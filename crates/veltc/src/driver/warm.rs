@@ -93,7 +93,7 @@ fn warm_inner(
             units: scope.units,
             std_key: None,
             wasm32: super::wasm32(opts),
-            library: opts.emit == super::Emit::Lib,
+            library: opts.emit.library(),
             jit: scope.jit,
             std_stubs: false,
             check_only: false,

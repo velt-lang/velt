@@ -87,9 +87,11 @@ impl OutputPaths {
             };
         }
 
-        if emit == Emit::Lib {
-            let executable =
-                output.map_or_else(|| dir.join(library_name(&stem, target)), Path::to_path_buf);
+        if emit.library() {
+            let executable = output.map_or_else(
+                || dir.join(library_name(&stem, target, emit)),
+                Path::to_path_buf,
+            );
             let object = executable.with_extension(obj_ext);
             return OutputPaths { executable, object };
         }
@@ -191,6 +193,17 @@ pub(super) fn link_stage(
     super::c_sources::record(sess, t);
     let libraries = libraries.map_err(BuildError::Failed)?;
     let t = Instant::now();
+    if opts.emit == Emit::StaticLib {
+        // No stamp: the linker that reads it is the host's.
+        velt_link::find_runtime_lib(target)
+            .and_then(|runtime| {
+                let to = &paths.executable;
+                velt_link::write_archive(target, objects, &runtime, &libraries.native, to)
+            })
+            .map_err(BuildError::Failed)?;
+        sess.record("archive", t);
+        return Ok(());
+    }
     let linked = crate::link::link_executable(
         target,
         objects,
@@ -211,7 +224,10 @@ pub(super) fn link_stage(
 }
 
 /// The file name of library `name` on `target`.
-pub(crate) fn library_name(name: &str, target: &str) -> String {
+pub(crate) fn library_name(name: &str, target: &str, emit: Emit) -> String {
+    if emit == Emit::StaticLib {
+        return format!("lib{name}.a");
+    }
     match velt_link::TargetOs::from_triple(target) {
         Some(velt_link::TargetOs::Windows) => format!("{name}.dll"),
         Some(velt_link::TargetOs::MacOs) => format!("lib{name}.dylib"),

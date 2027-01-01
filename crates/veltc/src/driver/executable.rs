@@ -8,7 +8,10 @@ pub(super) fn build_on_current_thread(
     opts: &BuildOptions,
 ) -> Result<Artifact, BuildError> {
     let target = opts.target();
-    if matches!(opts.emit, Emit::Exe | Emit::Lib | Emit::Obj) {
+    if matches!(
+        opts.emit,
+        Emit::Exe | Emit::Lib | Emit::StaticLib | Emit::Obj
+    ) {
         OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, &target).check()?;
     }
     // From before the stamp, which names objects a build at the same time could remove, through
@@ -120,7 +123,7 @@ pub(super) fn build_on_current_thread(
         target: target.clone(),
         optimize: opts.release,
         cpu: opts.cpu.clone(),
-        library: opts.emit == Emit::Lib,
+        library: opts.emit.library(),
     };
     if opts.emit == Emit::Llvm {
         return velt_codegen_llvm::emit_ir_for(&program, &cg)
@@ -153,7 +156,7 @@ pub(super) fn build_on_current_thread(
     };
     let (objects, cached) =
         emitted.map_err(|e| BuildError::Failed(format!("code generation failed: {e}")))?;
-    sess.library = (opts.emit == Emit::Lib).then(|| exports(&program));
+    sess.library = opts.emit.library().then(|| exports(&program));
     // The objects are all the rest of the build needs: the VIR is freed before they are written
     // and linked.
     drop(program);

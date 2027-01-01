@@ -38,7 +38,8 @@ static void *elsewhere(void *p) {
 
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0);
-  h = dlopen(argv[1], RTLD_NOW);
+  // "-": linked into this program (`--emit staticlib`).
+  h = dlopen(strcmp(argv[1], "-") ? argv[1] : 0, RTLD_NOW);
   if (!h) { puts(dlerror()); return 9; }
   int polls = !strcmp(argv[2], "poll");
   const char *also = argc > 3 ? argv[3] : "";
@@ -217,21 +218,7 @@ impl Built {
             .output()
             .expect("cc");
         assert!(o.status.success(), "cc:\n{}", text(&o));
-        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
-            .args([
-                "build",
-                "--emit",
-                "lib",
-                "src/main.velt",
-                "-o",
-                "../libapp.so",
-            ])
-            .current_dir(at.join("app"))
-            .env("NO_COLOR", "1")
-            .env("VELT_HOME", at.join("home"))
-            .output()
-            .unwrap();
-        assert!(o.status.success(), "velt build --emit lib:\n{}", text(&o));
+        velt_build(at, &["--emit", "lib"], "../libapp.so");
         Built { dir }
     }
 
@@ -250,6 +237,19 @@ impl Built {
             .unwrap();
         (text(&o), o.status.code())
     }
+}
+
+/// Builds the program in `at` with `args` into `output`.
+fn velt_build(at: &Path, args: &[&str], output: &str) {
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "src/main.velt", "-o", output])
+        .args(args)
+        .current_dir(at.join("app"))
+        .env("NO_COLOR", "1")
+        .env("VELT_HOME", at.join("home"))
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "velt build {args:?}:\n{}", text(&o));
 }
 
 fn write(path: &Path, text: &str) {
@@ -335,4 +335,35 @@ fn a_turn_ends_between_two_tasks_once_its_time_is_over() {
         assert!(out.contains("slices 1, for nothing 0\n"), "{mode}:\n{out}");
         assert_eq!(code, Some(0), "{mode}:\n{out}");
     }
+}
+
+#[test]
+fn a_host_links_the_static_library_into_itself() {
+    let built = Built::new(WAITS);
+    let at = built.dir.path();
+    velt_build(at, &["--emit", "staticlib"], "../libapp.a");
+    let o = no_window::command("cc")
+        .args([
+            "-o",
+            "host_all",
+            "host.c",
+            "-rdynamic",
+            "-Wl,-u,velt_start",
+            "-Wl,-u,lib_count",
+        ])
+        .args(["libapp.a", "-ldl", "-lpthread", "-lm"])
+        .current_dir(at)
+        .output()
+        .expect("cc");
+    assert!(o.status.success(), "cc:\n{}", text(&o));
+    let o = no_window::command("timeout")
+        .arg("60")
+        .arg(at.join("host_all"))
+        .args(["-", "wake"])
+        .env("VELT_DEBUG_ALLOC", "1")
+        .output()
+        .unwrap();
+    let out = text(&o);
+    assert!(out.contains("main is done n3,n1,n2 3\n"), "{out}");
+    assert_eq!(o.status.code(), Some(0), "{out}");
 }

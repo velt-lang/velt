@@ -113,7 +113,7 @@ pub(super) fn load(
         return super::load_stage(sess, opts, scope);
     }
     // A library's start is std's and no part of std's unit.
-    if opts.emit == super::Emit::Lib || !(all_std::by_units() || all_std::auto(opts.release)) {
+    if opts.emit.library() || !(all_std::by_units() || all_std::auto(opts.release)) {
         return super::load_stage(sess, opts, scope);
     }
     // `velt dev`'s check has a unit of its own, by its key, which nothing makes ([`lacks`]).
