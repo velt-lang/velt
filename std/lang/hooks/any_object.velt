@@ -4,7 +4,14 @@
 // program that loads `Proxy` calls the versions in proxy_ops.velt instead, which ask a proxy's
 // traps (velt_sema `body/expr/proxy.rs`).
 
-import { anyDelete, anyIsPromise, anyReflectInfo, share, stdUsed } from "velt/lang/intrinsics";
+import {
+  anyDelete,
+  anyIsPromise,
+  anyReflectInfo,
+  inline,
+  share,
+  stdUsed,
+} from "velt/lang/intrinsics";
 import { arrayIndex, objectPrototypeKey, OWN_ASKED } from "./record";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { classMember, classMembers } from "./class_own";
@@ -432,6 +439,7 @@ function heldName(o: any): string {
  * is removed and an optional field made absent; a key `o` does not have is `true` and an array's
  * `length` `false`. Other properties are fixed by their types, which Velt cannot remove yet.
  */
+@inline("always")
 export function anyDeletePlain(o: any, key: any): boolean throws TypeError {
   if (typeof key === "symbol") {
     throw new TypeError(
