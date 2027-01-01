@@ -50,8 +50,8 @@ pub enum Tsx<'a> {
     /// - `block(shape, values, key)` is an element; `shape.still` one without values or key.
     /// - `child(component, props, key)`; `{...x}` among its props is `...spread(x)`.
     ///
-    /// An element with `{...x}` has one value, its first, named `"..."`, for all its attributes but `key`,
-    /// `model` and handlers: an object in the order of the source, `{ "title": "a", ...spread(x) }`.
+    /// An element with `{...x}` has one value, its first, named `"..."`, for all its attributes but `key`
+    /// and `model`, its handlers too: an object in the order of the source, `{ "title": "a", ...spread(x) }`.
     ///
     /// Not settled yet: a runtime that takes this form is being written.
     Shapes(&'a str),

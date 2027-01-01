@@ -310,17 +310,37 @@ fn tsx_as_shapes() {
 
 #[test]
 fn the_attributes_beside_a_spread_are_one_value() {
-    // What stands later wins; a model and a handler are values of their own, after it, and a key is none.
+    // What stands later wins, a handler too; a model is a value of its own, after it, and a key is none.
     let source = "f(<input key={k} b=\"1\" model={m} {...p as any} onInput={go} c={2} {...q} d/>);";
     let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
-    let shape =
-        "_template([\"input\", {  }, [[\"...\", 0], [\"model\", 1], [\"onInput\", 2]], []], \
-                 [6, 4, 3], { 4: _model, 6: _attributes }); ";
+    let shape = "_template([\"input\", {  }, [[\"...\", 0], [\"model\", 1]], []], [6, 4], \
+                 { 4: _model, 6: _attributes }); ";
     assert!(out.contains(shape), "{out}");
     let values =
-        "f(_block(_shape0, [{ \"b\": \"1\", ..._spread(p       ), \"c\": 2, ..._spread(q), \
-                  \"d\": true }, m, go], k));";
+        "f(_block(_shape0, [{ \"b\": \"1\", ..._spread(p       ), \"onInput\": go, \"c\": 2, \
+                  ..._spread(q), \"d\": true }, m], k));";
     assert!(out.ends_with(values), "{out}");
+}
+
+/// On both sides of the spread, and in the order in which they stand.
+#[test]
+fn a_handler_beside_a_spread_is_taken_and_run_in_its_place() {
+    let text = |source: &str| write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    let out = text("f(<b onClick={h()} {...p()}/>);");
+    assert!(
+        out.ends_with("[{ \"onClick\": h(), ..._spread(p()) }]));"),
+        "{out}"
+    );
+    let out = text("f(<b {...p()} onClick={h()}/>);");
+    assert!(
+        out.ends_with("[{ ..._spread(p()), \"onClick\": h() }]));"),
+        "{out}"
+    );
+    let out = text("f(<b onClick={h()} id={i()}/>);");
+    assert!(
+        out.contains("[[\"onClick\", 0], [\"id\", 1]], []], [3, 2]);"),
+        "{out}"
+    );
 }
 
 #[test]

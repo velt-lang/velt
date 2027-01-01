@@ -422,7 +422,7 @@ impl<'c, 'a> Writer<'c, 'a> {
             let kind = Kind::of(&text);
             match value {
                 _ if is_key(name) => values.key = Some(self.attribute(value, span.lo)),
-                _ if spreads && !matches!(kind, Kind::Model | Kind::Handler) => {
+                _ if spreads && kind != Kind::Model => {
                     let mut o = Out::default();
                     o.own(&format!("{quoted}: "), span.lo);
                     o.add(self.attribute(value, span.lo));
