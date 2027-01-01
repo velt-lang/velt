@@ -12,12 +12,14 @@ import {
   blockOf,
   copyOf,
   freeBlock,
+  isLasting,
   keep,
   programOf,
   searchOf,
 } from "velt/text/regex/engine_block";
 import { find, findAll } from "velt/text/regex/find";
 import { flagBits } from "velt/text/regex/flag_bits";
+import { keepBlock, keeps, keptBlock } from "velt/text/regex/kept";
 import { positionOf, textOf, unitOf } from "velt/text/regex/offsets";
 import { candidate } from "velt/text/regex/prefilter";
 import { Program, SCAN_FIRST } from "velt/text/regex/program";
@@ -31,8 +33,21 @@ import { Search } from "velt/text/regex/search";
 import { flagsText, sourceText } from "velt/text/regex/source_text";
 import { freeWords, slotAt, wordsOf } from "velt/text/regex/words";
 
-/** The block of `pattern` compiled with `flags`, or 0 (`regexFault` says why). */
+/** The block of `pattern` compiled with `flags`, or 0 (`regexFault` says why). One that the program has
+ * as text of its own is compiled once (kept.velt). */
 export function regexOpen(pattern: string, flags: string): u64 {
+  if (!keeps(pattern, flags)) {
+    return compiled(pattern, flags);
+  }
+  const kept = keptBlock(pattern, flags);
+  if (kept != 0) {
+    return kept;
+  }
+  const h = compiled(pattern, flags);
+  return h == 0 ? 0 : keepBlock(pattern, flags, h);
+}
+
+function compiled(pattern: string, flags: string): u64 {
   try {
     const names: string[] = [];
     // Copies: the parser keeps what it is given, and a hook only borrows its strings.
@@ -54,14 +69,17 @@ export function regexFault(pattern: string, flags: string): string {
   return "";
 }
 
-/** A block of `h`'s program for a copy of its regex, which counts and learns on its own. */
+/** A block of `h`'s program for a copy of its regex, which counts and learns on its own; `h` itself where
+ * it is kept for the process. */
 export function regexCopy(h: u64): u64 {
-  return copyOf(h);
+  return isLasting(h) ? h : copyOf(h);
 }
 
-/** Frees the block `h`, which nothing uses any more. */
+/** Frees the block `h`, which nothing uses any more, unless it is kept for the process. */
 export function regexClose(h: u64): void {
-  freeBlock(h);
+  if (!isLasting(h)) {
+    freeBlock(h);
+  }
 }
 
 /** The name of group `g` (from 0) of `h`, `""` for one without. */

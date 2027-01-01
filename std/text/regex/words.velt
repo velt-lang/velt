@@ -9,10 +9,37 @@ import {
   rawAlloc,
   rawFree,
   rawRealloc,
+  strBorrowedWords,
 } from "velt/lang/intrinsics";
 
 /** Where a compiled pattern's block (engine_block.velt) says its shape. */
 export const SHAPE: usize = 32;
+
+/** Where it says, for a pattern kept for the life of the process (kept.velt), what its regexes show; 0 for
+ * another pattern: the address of five words, the place and length of the `source`, those of the `flags`,
+ * and the bits of the flags. */
+export const SHOWN: usize = 40;
+
+/** What the regexes of the block `h` show, or 0 ([`SHOWN`]). */
+export function shownBy(h: u64): usize {
+  // SAFETY: an open block, whose word changes only before others see it.
+  return unsafe { addressLoad<u64>(h as usize + SHOWN) } as usize;
+}
+
+/** The `source` (`at` 0) or the `flags` (`at` 2) of `shown`. */
+export function shownText(shown: usize, at: usize): string {
+  // SAFETY: the words never change, and the text they tell of stays as it is for the life of the process.
+  return unsafe { strBorrowedWords(
+    addressLoad<u64>(shown + 8 * at),
+    addressLoad<u64>(shown + 8 * at + 8),
+  ) };
+}
+
+/** The bits of the flags of `shown`. */
+export function shownBits(shown: usize): u64 {
+  // SAFETY: as above.
+  return unsafe { addressLoad<u64>(shown + 32) };
+}
 
 /** The groups of the pattern compiled in the block `h`, not counting the whole match, and bit 32: it
  * matches code units. */

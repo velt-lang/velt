@@ -1,0 +1,61 @@
+// A pattern that the program has as text of its own is compiled once (kept.velt).
+
+import { expect, test } from "velt/test";
+import { regexClose, regexCopy, regexOpen, regexTest } from "velt/text/regex/engine";
+import { keeps } from "velt/text/regex/kept";
+import { shownBits, shownBy, shownText } from "velt/text/regex/words";
+
+/** `s` as a text made when the program runs, longer than a string holds in place. */
+function made(s: string): string {
+  return s.repeat(2).slice(0, s.length as i64);
+}
+
+// (With the leak counters on nothing is kept, which these would see.)
+const KEEPS = keeps("a", "");
+
+test("one block for a literal, whatever its regexes do", () => {
+  if (!KEEPS) {
+    return;
+  }
+  const open = () => regexOpen("^[a-z]+(-[a-z0-9]+)*/kept once$", "ig");
+  const h = open();
+  expect(shownBy(h) != 0).toBe(true);
+  expect(shownText(shownBy(h), 0)).toBe("^[a-z]+(-[a-z0-9]+)*\\/kept once$");
+  expect(shownText(shownBy(h), 2)).toBe("gi");
+  expect(shownBits(shownBy(h))).toBe(65);
+  expect(open()).toBe(h);
+  expect(regexCopy(h)).toBe(h);
+  regexClose(h);
+  expect(regexTest(open(), "ab-c1/KEPT once", 0, false)).toBe(true);
+  expect(open()).toBe(h);
+});
+
+test("other flags are another program", () => {
+  if (!KEEPS) {
+    return;
+  }
+  const plain = regexOpen("kept with other flags, a+", "");
+  const folded = regexOpen("kept with other flags, a+", "i");
+  expect(plain == folded).toBe(false);
+  expect(shownText(shownBy(plain), 2)).toBe("");
+  expect(regexTest(plain, "KEPT WITH OTHER FLAGS, AA", 0, false)).toBe(false);
+  expect(regexTest(folded, "KEPT WITH OTHER FLAGS, AA", 0, false)).toBe(true);
+});
+
+test("a pattern made when the program runs is its regex's own", () => {
+  const pattern = made("a pattern put together (at run time)+");
+  const h = regexOpen(pattern, "");
+  expect(shownBy(h)).toBe(0);
+  const copy = regexCopy(h);
+  expect(copy == h).toBe(false);
+  regexClose(h);
+  expect(regexTest(copy, pattern.replaceAll("(", "").replaceAll(")+", ""), 0, false)).toBe(true);
+  regexClose(copy);
+});
+
+test("a literal that is no pattern is refused each time", () => {
+  for (let i = 0; i < 2; i++) {
+    expect(regexOpen("(kept, not closed", "g")).toBe(0);
+    expect(regexOpen("kept with a wrong flag", "q")).toBe(0);
+  }
+});

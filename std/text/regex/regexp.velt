@@ -20,7 +20,15 @@
 import { Pattern } from "velt/text/regex/pattern";
 import { RegExpError } from "velt/text/regex/errors";
 import { GLOBAL, PROGRAM_FLAGS, STICKY } from "velt/text/regex/flag_words";
-import { freeWords, shapeOf, slotAt, wordsIn } from "velt/text/regex/words";
+import {
+  freeWords,
+  shapeOf,
+  shownBits,
+  shownBy,
+  shownText,
+  slotAt,
+  wordsIn,
+} from "velt/text/regex/words";
 import {
   foundByExec,
   matchAllByExec,
@@ -94,6 +102,8 @@ export class RegExp implements Pattern {
    * a few strings, which a `shared` would cost more to make for every regex.
    */
   constructor(pattern: string | RegExp, flags?: string) {
+    // What a pattern compiled once shows, where these are its flags (a copy may have others).
+    let known: usize = 0;
     if (typeof pattern === "string") {
       const f = flags ?? "";
       const cursor = opened(pattern, f);
@@ -102,8 +112,9 @@ export class RegExp implements Pattern {
       this.#units = shape >> 32 != 0;
       this.#names = namesOf(cursor.block, this.#groups);
       this.#pattern = pattern.clone();
-      this.source = hookCall("regex_source", pattern);
-      this.flags = hookCall("regex_flags", f);
+      known = shownBy(cursor.block);
+      this.source = known == 0 ? hookCall("regex_source", pattern) : shownText(known, 0);
+      this.flags = known == 0 ? hookCall("regex_flags", f) : shownText(known, 2);
       this.#cursor = cursor;
     } else if (flags === undefined || sharesProgram(pattern.flags, flags)) {
       // The same program, shared: a copy, or flags that differ only in `d g y` (the copy `split`
@@ -129,7 +140,7 @@ export class RegExp implements Pattern {
       this.flags = hookCall("regex_flags", flags);
       this.#cursor = cursor;
     }
-    const bits = bitsOf(this.flags);
+    const bits = known == 0 ? bitsOf(this.flags) : shownBits(known);
     this.global = (bits & GLOBAL) != 0;
     this.sticky = (bits & STICKY) != 0;
   }
