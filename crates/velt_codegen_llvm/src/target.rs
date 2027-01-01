@@ -6,6 +6,8 @@
 //! LLVM it ships, while a hard-coded string would be rejected ("data layout mismatch") as soon
 //! as a newer LLVM changes the canonical layout for a target.
 
+use velt_common::target::System;
+
 use crate::CodegenResult;
 
 /// The operating systems / object formats the backend supports.
@@ -84,20 +86,14 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
     let arch = parts.next().unwrap_or_default();
     let rest: Vec<&str> = parts.collect();
     let arch_ok = matches!(arch, "x86_64" | "aarch64" | "arm64");
-    let os = if rest.iter().any(|p| p.starts_with("windows")) {
-        Some(Os::Windows)
-    } else if rest
-        .iter()
-        .any(|p| p.starts_with("darwin") || p.starts_with("macos"))
-    {
-        Some(Os::Darwin)
-    } else if rest.iter().any(|p| p.starts_with("android")) {
-        // `aarch64-linux-android`: not the Linux whose C library and thread data the code is for.
-        None
-    } else if rest.iter().any(|p| p.starts_with("linux")) {
-        Some(Os::Linux)
-    } else {
-        None
+    if let Some(why) = velt_common::target::refusal(&triple) {
+        return Err(format!("codegen: {why}"));
+    }
+    let os = match System::of(&triple) {
+        Some(System::Windows) => Some(Os::Windows),
+        Some(System::MacOs) => Some(Os::Darwin),
+        Some(System::Linux) => Some(Os::Linux),
+        _ => None,
     };
     let msvc_ok = os != Some(Os::Windows) || !rest.iter().any(|p| p.starts_with("gnu"));
     match os {
@@ -460,8 +456,12 @@ mod tests {
             "wasm32",
             "wasm64-unknown-unknown",
             "x86_64-unknown-freebsd",
+            "aarch64-apple-ios",
+            "aarch64-apple-ios-sim",
+            "aarch64-apple-tvos",
             "aarch64-linux-android",
             "x86_64-unknown-linux-android29",
+            "x86_64-unknown-linux-ohos",
         ] {
             assert!(
                 normalize(t).unwrap_err().contains("unsupported target"),
