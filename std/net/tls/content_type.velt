@@ -1,0 +1,14 @@
+// velt/net (internal): the content types of TLS records (RFC 8446 §5.1), and what a reader says besides.
+
+/** The content type change_cipher_spec. */
+export const CHANGE_CIPHER_SPEC: u8 = 20;
+/** The content type alert. */
+export const ALERT: u8 = 21;
+/** The content type handshake. */
+export const HANDSHAKE: u8 = 22;
+/** The content type application_data. */
+export const APPLICATION_DATA: u8 = 23;
+/** Not a content type: the stream ended with close_notify. */
+export const END: u8 = 0;
+/** Not a content type (none fits in a byte): no whole record has been read yet. */
+export const MORE: u16 = 256;

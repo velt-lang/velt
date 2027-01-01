@@ -1,0 +1,132 @@
+// velt/net (internal): one record of the TLS record layer (RFC 8446 §5, and TLS 1.2's, RFC 5246 §6.2),
+// opened where it was read.
+
+import { CryptoError } from "velt/crypto/errors";
+import { inline } from "velt/lang/intrinsics";
+import {
+  alertName,
+  CLOSE_NOTIFY,
+  DECODE_ERROR,
+  RECORD_OVERFLOW,
+  TlsFailure,
+  UNEXPECTED_MESSAGE,
+} from "velt/net/tls/alert";
+import { ALERT, APPLICATION_DATA, CHANGE_CIPHER_SPEC, HANDSHAKE } from "velt/net/tls/content_type";
+import { HEADER, RecordCipher } from "velt/net/tls/record_cipher";
+import { MAX_PLAIN } from "velt/net/tls/record_size";
+
+/** A record's content type, and where its content is in the buffer. */
+export struct OpenedRecord {
+  type: u8;
+  start: usize;
+  end: usize;
+}
+
+/**
+ * The record at `buf[at..at + 5 + len]`, its content decrypted in place with the read keys `cipher` (null
+ * before the handshake keys); `handshaking` until the handshake is done. Throws a `TlsFailure` for one
+ * that the protocol forbids there.
+ */
+export function openRecord(
+  buf: u8[],
+  at: usize,
+  len: usize,
+  cipher: RecordCipher | null,
+  handshaking: bool,
+): OpenedRecord throws CryptoError | TlsFailure {
+  const type = buf[at];
+  if (type == CHANGE_CIPHER_SPEC || cipher == null) {
+    if (type == APPLICATION_DATA || (type == CHANGE_CIPHER_SPEC && !handshaking)) {
+      throw new TlsFailure(UNEXPECTED_MESSAGE, `an unprotected record of type ${type}`);
+    }
+    if (len > MAX_PLAIN) {
+      throw new TlsFailure(RECORD_OVERFLOW, `an unprotected record of ${len} bytes`);
+    }
+    return { type, start: at + HEADER, end: at + HEADER + len };
+  }
+  if (type == ALERT && handshaking && len == 2) {
+    // A peer that fails on the other side's flight sends its alert before it switches its
+    // write keys: unprotected, while this side reads with the handshake keys (rustls takes it).
+    return { type, start: at + HEADER, end: at + HEADER + len };
+  }
+  if (cipher.tls12) {
+    // TLS 1.2: the content type is the header's, and every type is protected after the
+    // ChangeCipherSpec.
+    if (type != APPLICATION_DATA && type != HANDSHAKE && type != ALERT) {
+      throw new TlsFailure(UNEXPECTED_MESSAGE, `a record of type ${type}`);
+    }
+    const m = cipher.open12(buf, at, at + HEADER + len);
+    if (m > MAX_PLAIN) {
+      throw new TlsFailure(RECORD_OVERFLOW, `a plaintext of ${m} bytes`);
+    }
+    const start = at + HEADER + cipher.prefix;
+    return { type, start, end: start + m };
+  }
+  if (type != APPLICATION_DATA) {
+    throw new TlsFailure(
+      UNEXPECTED_MESSAGE,
+      `an unprotected record of type ${type} after encryption started`,
+    );
+  }
+  const n = cipher.open(buf, at, at + HEADER + len);
+  if (n > MAX_PLAIN + 1) {
+    throw new TlsFailure(RECORD_OVERFLOW, `an inner plaintext of ${n} bytes`);
+  }
+  // The content type is the last non-zero byte; zeros after it are padding.
+  let end = at + HEADER + n;
+  while (end > at + HEADER && buf[end - 1] == 0) {
+    end--;
+  }
+  if (end == at + HEADER) {
+    throw new TlsFailure(UNEXPECTED_MESSAGE, "a protected record without a content type");
+  }
+  const inner = buf[end - 1];
+  if (inner == CHANGE_CIPHER_SPEC) {
+    throw new TlsFailure(UNEXPECTED_MESSAGE, "a protected change_cipher_spec");
+  }
+  return { type: inner, start: at + HEADER, end: end - 1 };
+}
+
+/**
+ * Whether the alert whose content is `buf[start..end]`, which the `peer` sent, is close_notify (the end
+ * of the stream); false for one that says nothing. Throws any other.
+ */
+export function isCloseNotify(
+  buf: u8[],
+  start: usize,
+  end: usize,
+  peer: string,
+): bool throws TlsFailure {
+  if (end - start != 2) {
+    throw new TlsFailure(DECODE_ERROR, "a malformed alert");
+  }
+  const d = buf[start + 1];
+  // user_canceled (90): a warning, followed by close_notify.
+  if (d != CLOSE_NOTIFY && d != 90) {
+    throw new TlsFailure(d, `the ${peer} sent the alert ${alertName(d)} (${d})`, false);
+  }
+  return d == CLOSE_NOTIFY;
+}
+
+/** The transport ended where a record or close_notify was due: what that means. */
+export function cutFailure(after: bool, inRecord: bool): TlsFailure {
+  return new TlsFailure(
+    CLOSE_NOTIFY,
+    !after
+      ? "the connection closed during the handshake"
+      : inRecord
+        ? "the connection closed in the middle of a record"
+        : "the connection closed without close_notify",
+    false,
+  );
+}
+
+/**
+ * Whether the bytes at `buf[at..]` can start a TLS record: its version's major byte is 3 (RFC 8446
+ * §5.1, also TLS 1.2's). An unknown content type with it is a TLS peer's mistake, refused with
+ * unexpected_message once the record is read; another major byte is no TLS at all (an HTTP
+ * request on a TLS port), refused at once with decode_error, as rustls does.
+ */
+export function recordHeader(buf: u8[], at: usize): bool {
+  return buf[at + 1] == 3;
+}

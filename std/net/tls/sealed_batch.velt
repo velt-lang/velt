@@ -1,0 +1,66 @@
+// velt/net (internal): the records a TLS connection seals for one write to its transport, and the memory
+// they are sealed in, which the thread lends (lent_buffer.velt).
+
+import { CryptoError } from "velt/crypto/errors";
+import { inline } from "velt/lang/intrinsics";
+import { arrayMove } from "velt/lang/intrinsics/array";
+import { TlsFailure } from "velt/net/tls/alert";
+import { giveBack, inSpare, lend, SEALING } from "velt/net/tls/lent_buffer";
+import { HEADER, RecordCipher } from "velt/net/tls/record_cipher";
+import { APPLICATION_DATA } from "velt/net/tls/record_reader";
+import { MAX_PLAIN } from "velt/net/tls/record_size";
+
+// Records sealed per transport write, and the room each takes.
+const BATCH: usize = 4;
+// (The larger of TLS 1.3's inner content type and TLS 1.2 AES-GCM's explicit nonce, 1 and 8.)
+const RECORD: usize = 5 + 8 + 16384 + 16;
+
+/** What `sealBatch` did: the size of the records, and how many of the bytes are in them. */
+export struct SealedBatch {
+  sealed: usize;
+  plain: usize;
+}
+
+/** Seals the first records of `bytes[from..to]`, while `writer` has sealed fewer than `limit`, in `buf`. */
+@inline("always")
+export function sealBatch(
+  writer: RecordCipher,
+  limit: u64,
+  buf: u8[],
+  bytes: u8[],
+  from: usize,
+  to: usize,
+): SealedBatch throws CryptoError | TlsFailure {
+  let off = from;
+  let n: usize = 0;
+  for (let r: usize = 0; r < BATCH && off < to && writer.seq < limit; r++) {
+    const len = to - off < MAX_PLAIN ? to - off : MAX_PLAIN;
+    arrayMove(buf, n + HEADER + writer.prefix, bytes, off, len);
+    n += writer.sealRecord(buf, n, len, APPLICATION_DATA);
+    off += len;
+  }
+  return { sealed: n, plain: off - from };
+}
+
+/** The thread's buffer for a batch; `doneSealing` gives it back. */
+@inline("always")
+export function sealingBuffer(): u8[] {
+  return lend(SEALING, BATCH * RECORD);
+}
+
+/**
+ * A buffer to keep for a connection that is to seal the bytes at `p`, where they are the records another
+ * one of this thread just sealed (it carries that one): they are in the thread's. Else none.
+ */
+export function bufferApart(p: usize): u8[] {
+  const size = BATCH * RECORD;
+  return inSpare(SEALING, size, p) ? Buffer.allocUnsafe(size) : [];
+}
+
+/** Gives `buf` back. Sealed records hold nothing to clear; of a connection that `failed` one may. */
+export function doneSealing(buf: u8[], failed: bool) {
+  if (failed) {
+    buf.fill(0);
+  }
+  giveBack(SEALING, buf);
+}
