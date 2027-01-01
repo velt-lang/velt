@@ -179,7 +179,9 @@ fn android_has_its_std_and_needs_its_kit() {
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(!o.status.success() && err.contains("link kit"), "{err}");
+    // Its runtime is asked for first, where that was never built here.
+    let missing = err.contains("link kit") || err.contains("no runtime for");
+    assert!(!o.status.success() && missing, "{err}");
     // Linux machines can't start one either, though the systems share their linker setup.
     let o = velt(
         dir,
