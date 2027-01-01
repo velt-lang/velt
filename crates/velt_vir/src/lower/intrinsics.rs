@@ -498,6 +498,7 @@ impl FnLower<'_, '_> {
                 Operand::Const(crate::vir::Const::Bool(!alone), Ty::Bool)
             }
             (I::IsExactClass, [a]) => self.exact_class_test(a),
+            (I::IsObject, [a]) => self.object_test(a),
             (I::HoldsNull, [a]) => {
                 let t = self.sub(a.ty);
                 Operand::Const(crate::vir::Const::Bool(self.holds_nothing(t)), Ty::Bool)

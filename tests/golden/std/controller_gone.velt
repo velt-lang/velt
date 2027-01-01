@@ -1,0 +1,116 @@
+// A controller of the program's that goes away without aborting: what waits for its signal is given up
+// (#3126), and nothing before the last one that may abort goes.
+// check: no leaks
+// check: also with VELT_THREADS=1
+// timing: a timer or another task aborts, and its abort is awaited.
+async function work(n: number): Promise<string> {
+  await Promise.resolve();
+  return `work ${n}`;
+}
+
+async function raced(s: AbortSignal, n: number): Promise<string> {
+  return await Promise.race([work(n), s.whenAborted().then(() => "aborted")]);
+}
+
+async function waits(s: AbortSignal, name: string): Promise<void> {
+  await s.whenAborted();
+  console.log(name, "aborted:", s.reason);
+}
+
+class Job {
+  stop = new AbortController();
+  run(name: string): Promise<void> {
+    return waits(this.stop.signal, name);
+  }
+}
+
+// A race with a new controller each time, as a request's handler has.
+let last = "";
+for (let i = 0; i < 20; i++) {
+  const c = new AbortController();
+  last = await raced(c.signal, i);
+}
+console.log(last);
+
+// One signal for many races.
+async function many(): Promise<void> {
+  const c = new AbortController();
+  for (let i = 0; i < 20; i++) {
+    last = await raced(c.signal, i);
+  }
+}
+
+await many();
+console.log(last);
+
+// A function left waiting, and a signal made of one.
+function leave(): void {
+  const c = new AbortController();
+  void waits(c.signal, "nobody");
+  void waits(AbortSignal.any([c.signal]), "nobody's other");
+}
+
+for (let i = 0; i < 20; i++) {
+  leave();
+}
+
+// These may still abort: by a timer's function, an object, another task, and one of two that hold it.
+function byTimer(): Promise<void> {
+  const c = new AbortController();
+  setTimeout(() => c.abort("timer"), 5);
+  return waits(c.signal, "by a timer");
+}
+
+await byTimer();
+
+function byObject(): Job {
+  return new Job();
+}
+
+const job = byObject();
+const running = job.run("by an object");
+await Promise.resolve();
+job.stop.abort("object");
+await running;
+
+function byTask(): Promise<void> {
+  const c = new AbortController();
+  const done = waits(c.signal, "by a task");
+  void spawn(async () => {
+    await sleep(5);
+    c.abort("task");
+  });
+  return done;
+}
+
+await byTask();
+
+function byOneOfTwo(): Promise<void> {
+  const c = new AbortController();
+  const done = waits(c.signal, "by one of two");
+  void spawn(async () => {
+    c.signal.throwIfAborted();
+  });
+  setTimeout(() => c.abort("the other"), 10);
+  return done;
+}
+
+await byOneOfTwo();
+
+// Its signal outlives it, not aborted, and waiting for it never ends.
+function signalOf(): AbortSignal {
+  return new AbortController().signal;
+}
+
+const left = signalOf();
+console.log(left.aborted, left.reason, await raced(left, 7));
+
+// Aborted, then gone: the signal stays so.
+function abortedSignal(): AbortSignal {
+  const c = new AbortController();
+  c.abort("before");
+  return c.signal;
+}
+
+const was = abortedSignal();
+await waits(was, "before it went");
