@@ -1,0 +1,79 @@
+// `Object.freeze` of an object cast from a parsed one freezes it whatever the program writes to
+// other such objects, and a key deleted during `for...in` is not visited.
+
+type Point = { x: number; y?: number };
+type Held = { at: Point; name: string };
+
+function parsed(text: string): any {
+  return JSON.parse(text);
+}
+
+function tried(f: () => void): string {
+  try {
+    f();
+    return "went";
+  } catch (e) {
+    return (e as Error).message;
+  }
+}
+
+// A write through `any` to an object that is also seen at the type.
+const first: any = parsed('{"x":1,"extra":"a"}');
+const seen = first as Point;
+first.extra = 3;
+console.log(seen.x, first.extra);
+
+const p = parsed('{"x":1,"extra":"b"}') as Point;
+const any: any = p;
+any.more = 1;
+Object.freeze(p);
+console.log(Object.isFrozen(p), Object.isFrozen(seen));
+console.log(
+  tried(() => {
+    any.x = 9;
+  }),
+);
+console.log(
+  tried(() => {
+    any.extra = 9;
+  }),
+);
+console.log(
+  tried(() => {
+    any.late = 9;
+  }),
+);
+console.log(
+  tried(() => {
+    p.y = 9;
+  }),
+);
+console.log(p.x, JSON.stringify(p));
+
+const h = parsed('{"at":{"x":5,"z":6},"name":"n"}') as Held;
+Object.freeze(h.at);
+console.log(
+  tried(() => {
+    h.at.x = 7;
+  }),
+  tried(() => {
+    h.name = "m";
+  }),
+  h.at.x,
+  h.name,
+  Object.isFrozen(h.at),
+);
+
+function count(): number {
+  const o: any = parsed('{"x":1,"b":2,"c":3}') as Point;
+  let n = 0;
+  for (const k in o) {
+    n++;
+    if (k === "x") {
+      delete o.c;
+    }
+  }
+  return n;
+}
+
+console.log(count());
