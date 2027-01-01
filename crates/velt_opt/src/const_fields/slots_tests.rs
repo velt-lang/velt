@@ -285,7 +285,7 @@ fn a_block_handed_on_by_an_initializer_stops_the_pass() {
     assert_eq!(called(&p, named(&p, "main")), None);
 }
 
-/// The code is known, what it captured is not: the call is direct, to the function as it is.
+/// No copy, so the call stays as it is.
 #[test]
 fn a_function_that_may_change_what_it_captured_gets_no_copy() {
     for with in [
@@ -295,7 +295,7 @@ fn a_function_that_may_change_what_it_captured_gets_no_copy() {
         With::EnvKnownElsewhere,
     ] {
         let p = optimized(with);
-        assert_eq!(called(&p, named(&p, "main")), Some("wrapper"));
+        assert_eq!(called(&p, named(&p, "main")), None);
         assert!(!p.funcs.iter().any(|f| f.symbol.contains("$made")));
     }
 }

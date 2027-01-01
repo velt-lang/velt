@@ -9,7 +9,7 @@ use velt_vir::vir::{
     Terminator, Ty,
 };
 
-use super::fields::{rewrite, Facts, Known};
+use super::fields::Known;
 use super::readonly::ReadOnly;
 use super::slots::{lookup, slot_of, Made, Slots, STATE_FUNCTIONS};
 use super::specialize::Specializations;
@@ -171,38 +171,23 @@ impl Reads {
         (!blocks.is_empty()).then_some(Reads { blocks })
     }
 
-    /// `(*block as state).slot.1`, the environment of the function in a known slot: the slot.
-    fn env_of(&self, place: &Place, slots: &Slots) -> Option<u32> {
+    /// `(*block as state).slot.part`, the code (0) or the environment (1) of the function in a
+    /// known slot: the slot.
+    fn part_of(&self, place: &Place, slots: &Slots, part: u32) -> Option<u32> {
         let slot = *self.blocks.get(&place.local)?;
         match slot_of(place, slots.block)? {
-            (s, [Proj::Field(1)]) if s == slot => Some(slot),
+            (s, [Proj::Field(f)]) if s == slot && *f == part => Some(slot),
             _ => None,
         }
     }
 
-    /// The code of each known slot read is its function, and a copy of the slot's value is a
-    /// closure of that function.
+    /// A copy of a known slot's value is a closure of its function: handed on, it is one of known
+    /// code to the function it is given to (`specialize`). A read of the code alone stays a read:
+    /// its call is made direct only where it goes to a copy ([`Self::redirect`]), since a direct
+    /// call of the function as it is would be inlined wherever a loop calls it, its calls through
+    /// the environment with it (a program of 500 such constants took half as long again to build).
     fn rewrite(&self, func: &mut Function, slots: &Slots, made: &FxHashMap<u32, Made>) -> bool {
-        let facts = Facts {
-            pointers: (self.blocks.iter())
-                .map(|(l, slot)| {
-                    let m = &made[slot];
-                    let closure = Known {
-                        agg: m.closure,
-                        fields: vec![(0, Const::Func(m.code), Ty::Ptr)],
-                        nested: vec![],
-                    };
-                    let block = Known {
-                        agg: slots.block,
-                        fields: vec![],
-                        nested: vec![(*slot, closure)],
-                    };
-                    (*l, block)
-                })
-                .collect(),
-            ..Facts::default()
-        };
-        let mut changed = rewrite(func, &facts);
+        let mut changed = false;
         for block in &mut func.blocks {
             for stmt in &mut block.stmts {
                 let Stmt::Assign(_, rv) = stmt else { continue };
@@ -253,8 +238,10 @@ impl Reads {
                 }
                 match from {
                     Operand::Copy(p) => {
-                        if let Some(slot) = self.env_of(p, slots) {
+                        if let Some(slot) = self.part_of(p, slots, 1) {
                             envs.insert(dst.local, slot);
+                        } else if let Some(slot) = self.part_of(p, slots, 0) {
+                            codes.insert(dst.local, made[&slot].code);
                         }
                     }
                     Operand::Const(Const::Func(f), _) => drop(codes.insert(dst.local, *f)),
@@ -270,7 +257,7 @@ impl Reads {
             };
             let slot = match args.first() {
                 Some(Operand::Copy(p)) if p.proj.is_empty() => envs.get(&p.local).copied(),
-                Some(Operand::Copy(p)) => self.env_of(p, slots),
+                Some(Operand::Copy(p)) => self.part_of(p, slots, 1),
                 _ => None,
             };
             let Some((slot, m)) = slot.map(|s| (s, &made[&s])) else {
@@ -282,6 +269,7 @@ impl Reads {
                     let code = match &through.target {
                         Operand::Const(Const::Func(f), _) => Some(*f),
                         Operand::Copy(p) if p.proj.is_empty() => codes.get(&p.local).copied(),
+                        Operand::Copy(p) => self.part_of(p, slots, 0).map(|s| made[&s].code),
                         _ => None,
                     };
                     (code, Some((&through.params, through.ret)))

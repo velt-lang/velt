@@ -9,11 +9,11 @@
 //! Once the initializer has the maker's body inlined, it says what the slot holds: the code is a
 //! constant, and so is the code of every function it captured (and the environment of one that
 //! captures nothing, which has none). So
-//! - a read of the slot's code is that function ([`Made::code`]): the call is direct, and a copy of
-//!   the whole value is one with known code, which `specialize` passes on to the callee it is given
-//!   to (`rows.sort(byAge)`);
-//! - a direct call with the slot's environment goes to a copy of the code made for the functions
-//!   that environment holds ([`Specializations::clone_env`]), where their calls are direct too.
+//! - a copy of the slot's whole value is a closure of known code ([`Made::code`]), which
+//!   `specialize` passes on to the callee it is given to (`rows.sort(byAge)`);
+//! - a call of the slot's code with the slot's environment goes to a copy of the code made for the
+//!   functions that environment holds (`Specializations::clone_env`), where their calls are direct.
+//!   Where no copy is made the call stays as it is.
 //!
 //! The value in the slot is left as it is, code and all: what tells functions apart by their code
 //! (`f.name`, a comparison) sees the one function. The lookup stays too, and with it the error of
