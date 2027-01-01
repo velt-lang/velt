@@ -23,8 +23,10 @@ import {
   MAP_LIVE_POSITIONS,
   MAP_MARK,
 } from "velt/lang/hooks/keys";
-import { inOrder, isArrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
+import { holdsIndex, inOrder, isArrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
+import { setsProto } from "velt/lang/hooks/record_proto";
 import {
+  recordShapeKeyStr,
   recordShapedClear,
   recordShapedIs,
   recordShapedOf,
@@ -37,6 +39,8 @@ import {
   recordViewSet,
   recordViewSync,
   stdUsed,
+  strByteAt,
+  strByteLen,
 } from "velt/lang/intrinsics";
 import {
   RecordShaped,
@@ -78,6 +82,7 @@ import {
   RECORD_MARK_NULL_PROTO,
   RECORD_PERM,
   RECORD_POSITIONS,
+  RECORD_PUT,
   RECORD_PUT_SYM,
   RECORD_SET,
   RECORD_SIZE,
@@ -93,33 +98,43 @@ import { DEFINES, NULL_PROTO } from "velt/lang/map/layout";
  * (array-index keys first, ascending, then insertion order).
  */
 export class Record<K, V> {
-  // Field 0: the entries, a map made by the first write (`[RECORD_MAP]`): a shaped record, an
-  // empty one and a spread copy of a shaped one have none (null). The JSON and formatting glue
-  // read it directly, in the order `[RECORD_POSITIONS]` gives, null as no entries.
+  /**
+   * Field 0: the entries, a map made by the first write (`[RECORD_MAP]`): a shaped record, an
+   * empty one and a spread copy of a shaped one have none (null). The JSON and formatting glue
+   * read it directly, in the order `[RECORD_POSITIONS]` gives, null as no entries.
+   */
   private entries: Map<K, V> | null = null;
-  // Field 1: a key that is an array index was added (or decoded), so the entries may not be in
-  // JavaScript's order (`[RECORD_PERM]`).
+  /**
+   * Field 1: a key that is an array index was added (or decoded), so the entries may not be in
+   * JavaScript's order (`[RECORD_PERM]`).
+   */
   private unordered: bool = false;
-  // Field 2: the symbol-keyed entries, a table of their own as in Node, made when the first
-  // symbol key is written (`null` until then: the string-key methods never read it).
+  /**
+   * Field 2: the symbol-keyed entries, a table of their own as in Node, made when the first
+   * symbol key is written (`null` until then: the string-key methods never read it).
+   */
   private symbols: Map<symbol, V> | null = null;
-  // Field 3: the accessors `Object.defineProperty` defined (`[RECORD_DEFINE_ACCESSOR]`), by key,
-  // and the data properties it defined with attributes an entry doesn't have
-  // (`[RECORD_DEFINE_DATA]`: getter, setter if writable, configurable, `true`). They are not
-  // enumerable, so `Object.keys`, `JSON.stringify`, spreads and `console.log` skip them, as in
-  // Node. Only a program that defines such properties reads this field: sema calls the `Keyed`
-  // methods there for every key (`hir::Program::record_accessors`).
+  /**
+   * Field 3: the accessors `Object.defineProperty` defined (`[RECORD_DEFINE_ACCESSOR]`), by key,
+   * and the data properties it defined with attributes an entry doesn't have
+   * (`[RECORD_DEFINE_DATA]`: getter, setter if writable, configurable, `true`). They are not
+   * enumerable, so `Object.keys`, `JSON.stringify`, spreads and `console.log` skip them, as in
+   * Node. Only a program that defines such properties reads this field: sema calls the `Keyed`
+   * methods there for every key (`hir::Program::record_accessors`).
+   */
   private accessors: Map<K | symbol, [(() => V) | null, ((value: V) => void) | null, bool, bool]> | null =
     null;
-  // Field 4: for a view (#379, velt_vir lower/record_view.rs: an `any` converted to a record type
-  // with `any` values), its source, which lowering keeps here; 0 for any other record. On a view,
-  // a keyed read or write goes to the source (`recordViewIs`, then `recordViewGet` and the
-  // others), and a read of the whole record first rebuilds field 0, a mirror of the source's
-  // entries (`recordViewSync`). In a record type no conversion makes a view, `recordViewIs` is
-  // `false` and the others are no code; nothing here reads this field. For a shaped record (a
-  // literal's, std/lang/hooks/record_shaped.velt) it holds its `RecordShaped`, tagged (bit 0),
-  // and field 0 is null: `recordShapedIs`, then the `recordShaped*` hooks; `recordViewSync` and
-  // `recordUnshape` turn it into a plain record.
+  /**
+   * Field 4: for a view (#379, velt_vir lower/record_view.rs: an `any` converted to a record type
+   * with `any` values), its source, which lowering keeps here; 0 for any other record. On a view,
+   * a keyed read or write goes to the source (`recordViewIs`, then `recordViewGet` and the
+   * others), and a read of the whole record first rebuilds field 0, a mirror of the source's
+   * entries (`recordViewSync`). In a record type no conversion makes a view, `recordViewIs` is
+   * `false` and the others are no code; nothing here reads this field. For a shaped record (a
+   * literal's, std/lang/hooks/record_shaped.velt) it holds its `RecordShaped`, tagged (bit 0),
+   * and field 0 is null: `recordShapedIs`, then the `recordShaped*` hooks; `recordViewSync` and
+   * `recordUnshape` turn it into a plain record.
+   */
   private view: u64 = 0;
   // The methods that read fields 2 and 3 are in std/lang/record/symbols.velt, which a
   // program loads only when it mentions symbols or property definitions.
@@ -174,8 +189,54 @@ export class Record<K, V> {
     return this.entries[MAP_AT](key);
   }
 
-  /** `r[k] = v` / `r.name = v` (the compiler calls it). */
+  /**
+   * `r[k] = v` / `r.name = v` (the compiler calls it). A key that is there is written; of one that isn't,
+   * `__proto__` is no key of the record's (`setsProto`; no shape has it).
+   */
   [RECORD_SET](key: K, value: V) {
+    if (recordViewIs(this)) {
+      recordViewSet(this, key, value);
+      return;
+    }
+    if (recordShapedIs(this)) {
+      const at = recordShapedIndex(this, key);
+      if (at >= 0) {
+        recordShapedSetAt(this, at, value);
+        return;
+      }
+      if (recordShapedAppend(this, key, value)) {
+        return;
+      }
+      recordUnshape(this);
+    }
+    this[RECORD_MAP]();
+    if (this.entries != null && this.entries[MAP_ADDED](key, value)) {
+      // Most keys end at their first byte (read in place: a local, or a call's argument, would be a copy
+      // of each key added). One of a union of literals has no text to read here.
+      if (!this.unordered) {
+        if (strByteLen(recordShapeKeyStr(key)) == 0 || strByteAt(recordShapeKeyStr(key), 0) <= 57) {
+          this.unordered = isArrayIndex(`${key}`);
+        }
+      }
+      if (strByteLen(recordShapeKeyStr(key)) == 9 && strByteAt(recordShapeKeyStr(key), 0) == 0x5f) {
+        this.dropProto(key, value);
+      }
+    }
+  }
+
+  /** Takes `key`, just added, out again where `this[key] = value` is no write of a key (`setsProto`). */
+  @cold
+  private dropProto(key: K, value: V) {
+    if (this.entries != null && setsProto(this, key, value)) {
+      this.entries.delete(key);
+      if (value === null) {
+        this[RECORD_MARK_NULL_PROTO]();
+      }
+    }
+  }
+
+  /** An entry defined (`{ [k]: v }`, `{ ...r }`, `Object.fromEntries`): whatever its key. */
+  [RECORD_PUT](key: K, value: V) {
     if (recordViewIs(this)) {
       recordViewSet(this, key, value);
       return;
@@ -211,14 +272,8 @@ export class Record<K, V> {
 
   /** After JSON decoding (in document order): `unordered` when a key is an array index. */
   [RECORD_DECODED]() {
-    if (this.entries == null) {
-      return;
-    }
-    for (const k of this.entries.keys()) {
-      if (isArrayIndex(`${k}`)) {
-        this.unordered = true;
-        return;
-      }
+    if (this.entries != null && holdsIndex(this.entries)) {
+      this.unordered = true;
     }
   }
 
@@ -228,19 +283,11 @@ export class Record<K, V> {
    */
   [RECORD_POSITIONS](): usize[] {
     recordViewSync(this);
-    if (!this.unordered) {
-      return [];
-    }
-    const at = this[RECORD_PERM]();
+    const at: usize[] = this.unordered ? this[RECORD_PERM]() : [];
     if (at.length == 0 || this.entries == null) {
       return at;
     }
-    const live = this.entries[MAP_LIVE_POSITIONS]();
-    const out: usize[] = [];
-    for (const i of at) {
-      out.push(live[i]);
-    }
-    return out;
+    return inOrder(this.entries[MAP_LIVE_POSITIONS](), at);
   }
 
   /** `delete r[k]`: `true`, as JavaScript's `delete` of an entry or of a missing key is. */
@@ -350,7 +397,7 @@ export class Record<K, V> {
         this.unordered = this.unordered || other.unordered;
       } else {
         for (const [k, v] of other[RECORD_ENTRIES]()) {
-          this[RECORD_SET](k, v);
+          this[RECORD_PUT](k, v);
         }
       }
     }
@@ -384,7 +431,7 @@ export class Record<K, V> {
   ) {
     if (other != null) {
       for (const [k, v] of other[RECORD_ENTRIES]()) {
-        this[RECORD_SET](key(k), convert(v));
+        this[RECORD_PUT](key(k), convert(v));
       }
       const t = other.symbols;
       if (t != null) {
