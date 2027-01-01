@@ -146,6 +146,10 @@ impl CanThrow {
                 (self.records, &self.standing.records) == (new.records, &new.standing.records),
             ),
             ("a proxy's code", self.trapped == new.trapped),
+            (
+                "proxies in an `any`",
+                (self.proxy_in_any, self.trap_in_any) == (new.proxy_in_any, new.trap_in_any),
+            ),
             ("members of an `any`", self.held == new.held),
             ("texts", self.texts == new.texts),
             ("async functions", same_but_own(&self.bodies, &new.bodies)),

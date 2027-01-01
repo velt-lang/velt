@@ -13,7 +13,7 @@ impl Solver<'_, '_> {
         match *self.types.kind(t) {
             TyKind::Array(_) => {
                 if self.array_view_throws(t) && self.viewed.may(self.p, self.types, t) {
-                    self.edge(Node::Getter, Node::Value(t));
+                    self.viewing(Node::Value(t));
                 }
                 return true;
             }
@@ -25,7 +25,7 @@ impl Solver<'_, '_> {
                     self.edge(Node::Text, Node::Value(t));
                 }
                 if self.traps && texts::by_view(self.p, self.types, x, &self.viewed) {
-                    self.edge(Node::Getter, Node::Value(t));
+                    self.viewing(Node::Value(t));
                 }
                 return true;
             }
@@ -34,7 +34,7 @@ impl Solver<'_, '_> {
         match record_views::asked(self.p, self.types, t) {
             Some(Asked::Read(v)) => {
                 if self.records.may_have(self.p, self.types, v) {
-                    self.edge(Node::Getter, Node::Value(t));
+                    self.viewing(Node::Value(t));
                 }
                 return true;
             }

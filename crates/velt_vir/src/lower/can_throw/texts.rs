@@ -122,7 +122,7 @@ impl Scan<'_, '_> {
             self.source(Source::Text);
         }
         if (self.arrays).is_some_and(|v| by_view(p, types, t, v)) {
-            self.source(Source::Getter);
+            self.source(Source::View);
         }
     }
 }
