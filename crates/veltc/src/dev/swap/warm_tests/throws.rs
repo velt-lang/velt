@@ -252,3 +252,36 @@ fn random_edits_of_closures_find_what_solving_finds() {
         "{told} told, {solved} solved, {whole} lowered whole, {refused} built cold"
     );
 }
+
+/// An edit that makes a type more, and leaves what can throw as it was: the answers there are cover it too. (A
+/// generator that somebody throws into and that comes to throw itself.)
+#[test]
+fn a_type_more_leaves_what_can_throw() {
+    let program = |more: &str| {
+        format!(
+            "type Held = {{ g: Generator<string> }};
+const held: Held[] = [];
+function* part(from: number): Generator<string> {{
+  let len = 0;
+  try {{
+    for (let i = from; ; i++) {{ yield \"part \" + i; {more} }}
+  }} catch (e) {{}}
+}}
+function turn(): string[] {{
+  const out: string[] = [];
+  for (const h of held) {{ out.push(h.g.next().value as string); }}
+  const h = held[0];
+  out.push(\"thrown into \" + h.g.throw(new Error(\"E\")).value + \" \" + h.g.next().done);
+  return out;
+}}
+function main() {{ held.push({{ g: part(0) }}); console.log(turn().join()); }}
+"
+        )
+    };
+    let mut d = Differential::start(&[("main.velt", &program(""))]).expect("the program builds");
+    for most in [9, 8] {
+        let more = format!("if (len > {most}) throw new RangeError(\"big\");");
+        let out = d.reload(&[("main.velt", &program(&more))]);
+        assert!(matches!(out, Reload::Warm), "{more}: {out:?}");
+    }
+}

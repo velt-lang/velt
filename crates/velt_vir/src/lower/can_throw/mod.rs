@@ -193,11 +193,6 @@ pub(super) struct CanThrow {
 }
 
 impl CanThrow {
-    /// Are the two one answer?
-    pub(super) fn same(&self, other: &CanThrow) -> bool {
-        self.difference(other).is_none()
-    }
-
     /// In what the two are no one answer, with what one of them has alone. Not looked at: `values`, the
     /// questions asked so far, in which order they were found, who calls what makes promises, and by what a proxy may stand in for they were found.
     pub(super) fn difference(&self, other: &CanThrow) -> Option<String> {

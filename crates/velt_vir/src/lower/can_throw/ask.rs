@@ -62,16 +62,19 @@ impl Cx<'_> {
         true
     }
 
-    /// In a debug compiler: what the pass before found of what can throw is what this one would find.
+    /// In a debug compiler, and a [`strict`] one: what the pass before found of what can throw is what this one would find.
     /// It goes by the checked program and the functions whose errors a pass missed, which are handed
     /// on with it.
     pub(in crate::lower) fn check_can_throw(&mut self) {
-        let Some(had) = self.can_throw.clone().filter(|_| cfg!(debug_assertions)) else {
+        let Some(had) = self
+            .can_throw
+            .clone()
+            .filter(|_| cfg!(debug_assertions) || strict())
+        else {
             return;
         };
-        let again = self.solve(crate::lower::record::between(), vec![]);
-        if !had.same(&again) {
-            ice("what can throw is another in this pass");
+        if let Some(d) = self.difference(crate::lower::record::between(), &had) {
+            ice(format_args!("what can throw is another in this pass: {d}"));
         }
     }
 

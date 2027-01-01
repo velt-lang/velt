@@ -188,10 +188,12 @@ impl Cx<'_> {
         self.known_calls();
         let known = self.known_calls.clone()?;
         let is = self.read_some(new, &known, (again, &woken), o)?;
-        if is == was {
+        let p = new.program(o);
+        // (A definition more, such as a type, has no answer yet: `renamed` gives it one.)
+        if is == was && before.fns.len() == p.defs.len() {
             return Some(before);
         }
-        let p = (new.program(o), &mut self.types);
+        let p = (p, &mut self.types);
         renamed(&before, (&was, &is), p, (shared, &woken)).map(Rc::new)
     }
 }
