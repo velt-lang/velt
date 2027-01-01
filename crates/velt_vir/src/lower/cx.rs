@@ -109,6 +109,10 @@ pub(super) struct Cx<'h> {
     pub(super) c_globals: FxHashMap<String, StaticId>,
     /// `LowerOptions::jit`: C variables by their own symbols (c_global.rs).
     pub(super) jit: bool,
+    /// Of each lowered function that has some, the params it keeps and is lent (param_attrs/lent.rs).
+    pub(super) lent_params: FxHashMap<DefId, u64>,
+    /// The arguments of the call being lowered that the callee keeps and is lent.
+    pub(super) lent_args: u64,
     /// The C declarations whose signature clash is reported (once each).
     pub(super) c_clashes_reported: rustc_hash::FxHashSet<DefId>,
     /// velt/ffi's hooks found so far (c_call.rs): each is looked up once per program.
