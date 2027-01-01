@@ -182,6 +182,71 @@ fn a_define_of_another_type_than_declared_is_an_error_in_a_dependency_too() {
     );
 }
 
+/// Each package declares a name for its own modules: one's `string` is another's `number`, each with
+/// a value of its type, and a value of another type is said at the declaration it is against.
+#[test]
+fn two_dependencies_give_one_name_different_types() {
+    let made = test_dir::TestDir::new();
+    let root = made.path();
+    packages(root, "__DEV__: \"false\", __NAME__: \"\\\"lib\\\"\"");
+    let deep = |define: &str| {
+        write(
+            root,
+            "deep/package.velt",
+            &manifest(
+                "deep",
+                &format!("  define: {{ __DEEP__: \"7\", __NAME__: {define} }},\n"),
+            ),
+        );
+    };
+    write(
+        root,
+        "deep/src/env.d.ts",
+        "declare const __DEEP__: number;\ndeclare const __NAME__: number;\n",
+    );
+    write(
+        root,
+        "deep/src/lib.velt",
+        "export function depth(): number {\n  return __DEEP__;\n}\n\nexport function deepName(): number {\n  return __NAME__ + 1;\n}\n",
+    );
+    deep("\"41\"");
+    app(root, "web", "", ALL);
+    assert_eq!(runs(root, "web"), "prod lib 8 42\n");
+    // The second declaration of the name is looked at too.
+    deep("\"\\\"deep\\\"\"");
+    let said = refused(root, "web");
+    let told =
+        "`__NAME__` is declared `number`, but its `define` in package.velt is `\"deep\"`, a string";
+    assert!(!said.contains("lib/src/env.d.ts"), "{said}");
+    assert!(
+        said.contains(told) && said.contains("deep/src/env.d.ts"),
+        "{said}"
+    );
+    // A value the program gives counts for both, and is of one's type alone.
+    deep("\"41\"");
+    app(root, "web", "__NAME__: \"5\"", ALL);
+    let said = refused(root, "web");
+    assert!(
+        said.contains("`__NAME__` is declared `string`") && said.contains("lib/src/env.d.ts"),
+        "{said}"
+    );
+    assert!(!said.contains("deep/src/env.d.ts"), "{said}");
+    // Without one in `deep`, that is said at its own declaration.
+    write(
+        root,
+        "deep/package.velt",
+        &manifest("deep", "  define: { __DEEP__: \"7\" },\n"),
+    );
+    app(root, "web", "", ALL);
+    let said = refused(root, "web");
+    assert!(
+        said.contains("`__NAME__` is declared here but has no value")
+            && said.contains("deep/src/env.d.ts")
+            && !said.contains("lib/src/env.d.ts"),
+        "{said}"
+    );
+}
+
 /// Two apps with one cache, whose values for the dependency's code differ: each gets its own, in
 /// both orders, and a change of either `define` is seen by the next run.
 #[test]

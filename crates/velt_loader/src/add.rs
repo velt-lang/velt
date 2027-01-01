@@ -44,11 +44,12 @@ impl Loader<'_, '_> {
         // check reaches it (#5249).
         let mut lazy_bodies = Default::default();
         if !is_std {
-            self.ambient.read_declarations(self.sm, path);
+            self.ambient.read_declarations(self.sm, path, file);
         }
         let ast = match before {
             Some(ast) => {
                 self.parsed_alone.insert(file);
+                self.ambient.defines(self.opts.packages, path, file);
                 ast
             }
             None => {

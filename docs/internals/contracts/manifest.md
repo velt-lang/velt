@@ -377,9 +377,10 @@ export const local: LocalPackage = {
   `package.json` or `package.velt`: its own `.d.ts` files and those below `src/`, skipping
   `node_modules`, `target`, `dist`, hidden and symlinked directories and nested packages),
   ignoring those files' syntax errors. A name a module refers to (`free_values`; any module for
-  a global declaration, its own module otherwise) and is read without a `define` of is an error at its first
-  declaration ("`X` is declared here but has no value"); so is a `define`
-  whose literal is not of a declared `boolean`, `string` or `number`.
+  a global declaration, its own module otherwise) and is read without a `define` of is an error at the
+  first declaration in that module's package, or else at the first one there is ("`X` is declared here but has no
+  value"); so is a `define` whose literal is not of a `boolean`, `string` or `number` that the package it is for
+  declares. Two packages may give one name different types.
 
 ## npm packages
 `vpm::npm::NpmResolver`. The loader asks it about a bare specifier (one `resolve_spec` classifies as

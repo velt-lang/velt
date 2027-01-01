@@ -26,10 +26,12 @@
 //! Velt has no global variables, so an ambient constant needs a `define`. One that a module
 //! refers to without a `define` (and without declaring the name in scope,
 //! `velt_syntax::scope::free_values`) is an error at its declaration ([`Ambients::check`]), and
-//! so is a `define` whose literal is not of the declared type (`boolean`, `string`, `number`).
+//! so is a `define` whose literal is not of the declared type (`boolean`, `string`, `number`): each
+//! package declares the names of its own modules, so two may give one name different types.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use velt_common::{Diagnostic, FileId, SourceMap};
 use velt_syntax::ast::{self, Lit};
@@ -49,20 +51,33 @@ struct Defined {
     written: BTreeMap<String, String>,
 }
 
+/// An ambient variable, with where it was declared.
+struct Declared {
+    decl: Ambient,
+    /// The module it belongs to (`None`: a global one).
+    owner: Option<FileId>,
+    /// The package it was declared in, if any.
+    package: Package,
+}
+
+/// A package's directory ([`package_dir`]).
+type Package = Option<Rc<Path>>;
+
 pub(super) struct Ambients {
     /// The sets of constants modules are read with: the program's own first, then one for each
     /// package whose `define` adds to it.
     defined: Vec<Defined>,
     /// Which of them each loaded module was read with.
     of_file: HashMap<FileId, usize>,
-    /// Every ambient variable declared so far, with the module it belongs to (`None`: a
-    /// global one).
-    declared: Vec<(Ambient, Option<FileId>)>,
+    /// The package of each loaded module.
+    package_of: HashMap<FileId, Package>,
+    /// Every ambient variable declared so far.
+    declared: Vec<Declared>,
     /// Package directories whose declaration files have been read.
-    read: HashSet<PathBuf>,
+    read: HashSet<Rc<Path>>,
     /// The package directory of each directory a module was loaded from ([`package_dir`]): a
     /// program's modules share a few, and finding one looks at every directory above.
-    package_dirs: HashMap<PathBuf, Option<PathBuf>>,
+    package_dirs: HashMap<PathBuf, Package>,
 }
 
 impl Defined {
@@ -81,6 +96,7 @@ impl Ambients {
         Ambients {
             defined: vec![Defined::of(written)],
             of_file: HashMap::new(),
+            package_of: HashMap::new(),
             declared: vec![],
             read: HashSet::new(),
             package_dirs: HashMap::new(),
@@ -111,22 +127,31 @@ impl Ambients {
     /// the module's own.
     pub(super) fn declared(&mut self, ambient: Vec<Ambient>, file: FileId, is_module: bool) {
         for a in ambient {
-            let owner = (!a.global && is_module).then_some(file);
-            self.declared.push((a, owner));
+            self.declared.push(Declared {
+                owner: (!a.global && is_module).then_some(file),
+                package: self.package(file),
+                decl: a,
+            });
         }
     }
 
-    /// Read the declaration files of the package containing module `path`, once per package.
-    pub(super) fn read_declarations(&mut self, sm: &mut SourceMap, path: &Path) {
+    fn package(&self, file: FileId) -> Package {
+        self.package_of.get(&file).cloned().flatten()
+    }
+
+    /// Read the declaration files of the package containing module `file` at `path`, once per
+    /// package.
+    pub(super) fn read_declarations(&mut self, sm: &mut SourceMap, path: &Path, file: FileId) {
         let dir = path.parent().unwrap_or(Path::new(""));
         let root = match self.package_dirs.get(dir) {
             Some(root) => root.clone(),
             None => {
-                let root = package_dir(path);
+                let root: Package = package_dir(path).map(Rc::from);
                 self.package_dirs.insert(dir.to_path_buf(), root.clone());
                 root
             }
         };
+        self.package_of.insert(file, root.clone());
         let Some(root) = root else {
             return;
         };
@@ -154,33 +179,57 @@ impl Ambients {
                 .ambient
                 .into_iter()
                 .filter(|a| a.global || !is_module);
-            self.declared.extend(global.map(|a| (a, None)));
+            self.declared.extend(global.map(|decl| Declared {
+                decl,
+                owner: None,
+                package: Some(root.clone()),
+            }));
         }
     }
 
     /// The errors about ambient constants: used by a module that is read without a `define` of
     /// the name (`mentioned(name, in)`: the modules that refer to `name` without declaring it,
-    /// among all when `in` is `None`), or with a `define` of another type than declared. One per
-    /// name and module it belongs to, at its first declaration.
+    /// among all when `in` is `None`), or with a `define` of another type than its package
+    /// declares. One per name, and module or package it belongs to, at its first declaration there.
     pub(super) fn check(
         &self,
         mentioned: &dyn Fn(&str, Option<FileId>) -> Vec<FileId>,
     ) -> Vec<Diagnostic> {
         let mut out = vec![];
         let mut seen = HashSet::new();
-        for (decl, owner) in &self.declared {
+        // Of each name, the packages with a module that lacks a value: it is said at that
+        // package's own declaration, or else at the first one.
+        let mut lacking: HashMap<(&str, Option<FileId>), HashSet<Package>> = HashMap::new();
+        for d in &self.declared {
+            let (decl, owner) = (&d.decl, d.owner);
             let name = decl.name.name.as_str();
-            if !seen.insert((name, *owner)) {
+            if !seen.insert((name, owner, &d.package)) {
                 continue;
             }
-            // A module that uses the name was read without a value for it: with one, the name
-            // is its literal there.
-            let lacks = mentioned(name, *owner).iter().any(|f| {
-                let set = self.of_file.get(f).copied().unwrap_or(0);
-                !self.defined[set].literals.contains_key(name)
+            let lacking = lacking.entry((name, owner)).or_insert_with(|| {
+                // A module that uses the name was read without a value for it: with one, the
+                // name is its literal there.
+                let lacks = |f: &FileId| {
+                    let set = self.of_file.get(f).copied().unwrap_or(0);
+                    !self.defined[set].literals.contains_key(name)
+                };
+                let same = |o: &&Declared| o.decl.name.name == name && o.owner == owner;
+                let declares =
+                    |p: &Package| self.declared.iter().filter(same).any(|o| o.package == *p);
+                (mentioned(name, owner).iter().filter(|f| lacks(f)))
+                    .map(|f| self.package(*f))
+                    .map(|p| if declares(&p) { p } else { d.package.clone() })
+                    .collect()
             });
-            // Every set a module was read with may give it a value, which is of its type.
-            let mut sets: Vec<usize> = self.of_file.values().copied().chain([0]).collect();
+            let lacks = lacking.contains(&d.package);
+            // The sets its own modules were read with give it a value, which is of its type.
+            let own = |f: &FileId| match owner {
+                Some(owner) => *f == owner,
+                None => self.package(*f) == d.package,
+            };
+            let mut sets: Vec<usize> = (self.of_file.iter())
+                .filter_map(|(f, set)| own(f).then_some(*set))
+                .collect();
             sets.sort_unstable();
             sets.dedup();
             let mut said: HashSet<&str> = HashSet::new();

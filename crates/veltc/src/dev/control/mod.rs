@@ -338,7 +338,7 @@ impl Control {
                 let mut versions = versions.lock().unwrap_or_else(|e| e.into_inner());
                 next_output(&mut versions, exe)
             };
-            let linked = or_internal_error(|| build_exe(&args, &env, &mut sess, next));
+            let linked = or_internal_error(|| build_exe(&args, &env, &mut sess, &mut vec![], next));
             crate::commands::report(&sess, args.build.verbose);
             let linked = linked.map_err(|(err, output)| {
                 crate::commands::failure_code(&err);

@@ -1,7 +1,6 @@
 //! `velt dev` while the program's `define` changes: a module is read with its own package's
 //! `define` and the program's over it, so a save of the program's manifest gives the dependency's
-//! code its new values. (A save of a dependency's own manifest is not seen by `velt dev`, which
-//! watches the program's manifest and lockfile alone: `dev/packages.rs` `manifest_files`.)
+//! code its new values, and so does a save of the manifest of a dependency that can be edited here.
 
 use std::path::Path;
 
@@ -23,9 +22,9 @@ fn manifest(rest: &str) -> String {
     format!("import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{ version: \"0.1.0\", {rest} }};\n")
 }
 
-fn lib(root: &Path) {
-    let rest = "name: \"lib\", define: { __DEV__: \"false\", __NAME__: '\"lib\"' }";
-    save(&root.join("lib/package.velt"), &manifest(rest));
+fn lib(root: &Path, name: &str) {
+    let rest = format!("name: \"lib\", define: {{ __DEV__: \"false\", __NAME__: '\"{name}\"' }}");
+    save(&root.join("lib/package.velt"), &manifest(&rest));
 }
 
 fn app(root: &Path, define: &str) {
@@ -33,11 +32,10 @@ fn app(root: &Path, define: &str) {
     save(&root.join("app/package.velt"), &manifest(&rest));
 }
 
-#[test]
-fn a_save_of_the_program_s_manifest_gives_a_dependency_its_new_values() {
+fn the_program_and_its_dependency(args: &[&str]) {
     let made = test_dir::TestDir::new();
     let root = made.path();
-    lib(root);
+    lib(root, "lib");
     save(
         &root.join("lib/src/env.d.ts"),
         "declare const __DEV__: boolean;\ndeclare const __NAME__: string;\n",
@@ -53,7 +51,7 @@ fn a_save_of_the_program_s_manifest_gives_a_dependency_its_new_values() {
     );
     let cache = root.join("cache").to_string_lossy().into_owned();
     let env = [("VELT_BUILD_CACHE", cache.as_str())];
-    let dev = Dev::start_with_env(&root.join("app"), &["-v"], &env);
+    let dev = Dev::start_with_env(&root.join("app"), args, &env);
     let wait = |mark: Mark, line: &str| {
         dev.wait_stdout(mark, line)
             .unwrap_or_else(|e| panic!("{line}: {e}\n{}", dev.transcript()))
@@ -67,4 +65,30 @@ fn a_save_of_the_program_s_manifest_gives_a_dependency_its_new_values() {
     let mark = dev.mark();
     app(root, "");
     wait(mark, "lib prod");
+    // The dependency's own manifest, twice: the version after the first save looks for the next one.
+    for name in ["other", "third"] {
+        let mark = dev.mark();
+        lib(root, name);
+        wait(mark, &format!("{name} prod"));
+    }
+    // One that is wrong, and then mended.
+    let mark = dev.mark();
+    save(
+        &root.join("lib/package.velt"),
+        "export const pkg: Package = {",
+    );
+    dev.wait_stderr(mark, "build failed")
+        .unwrap_or_else(|e| panic!("{e}\n{}", dev.transcript()));
+    lib(root, "mended");
+    wait(mark, "mended prod");
+}
+
+#[test]
+fn a_save_of_a_manifest_gives_a_dependency_its_new_values() {
+    the_program_and_its_dependency(&["-v"]);
+}
+
+#[test]
+fn a_save_of_a_manifest_gives_a_dependency_its_new_values_in_an_executable() {
+    the_program_and_its_dependency(&["-v", "--exe"]);
 }
