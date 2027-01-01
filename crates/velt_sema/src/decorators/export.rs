@@ -27,7 +27,13 @@ const VELT_H_EXPORTS: &[&str] = &["velt_complete", "velt_fail", "velt_cancelled"
 
 /// What a library's host calls (std/lang/hooks/sched_library.velt): the start, a turn, the
 /// descriptor to watch, the end.
-const LIBRARY_EXPORTS: &[&str] = &["velt_start", "velt_run_ready", "velt_fd", "velt_end"];
+const LIBRARY_EXPORTS: &[&str] = &[
+    "velt_start",
+    "velt_run_ready",
+    "velt_fd",
+    "velt_end",
+    "velt_on_fault",
+];
 
 /// The module exports a JS host's glue (crates/veltc/js/velt_web.mjs) calls, which std
 /// defines under the glue's names, reserved names otherwise: the final flush, turns and conversions of host

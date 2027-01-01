@@ -15,12 +15,15 @@
 
 import { Ptr } from "velt/ffi/ptr";
 import { export as cExport } from "velt/ffi/export";
-import { addressCall, fnAddress } from "velt/lang/intrinsics";
+import { addressCall, fnAddress, noteStdUse } from "velt/lang/intrinsics";
 import * as os from "#foreign-loop";
+import * as fault from "./library_fault";
 import * as fl from "./sched_foreign_loop";
 import * as rr from "./sched_foreign_loop_turn";
 import * as m from "./sched_mem";
+import * as mk from "./sched_make";
 import * as rt from "./sched_root";
+import * as stop from "./sched_stop";
 import * as t from "./sched_task";
 import * as workers from "./sched_workers";
 import { flushForExit } from "./stdout";
@@ -35,13 +38,13 @@ const E_INSIDE: i64 = -4;
 const NEW: u32 = 0;
 const RUNS: u32 = 1;
 const ENDED: u32 = 2;
+/** The system refused what the turns need: nothing of `main` ran. */
+const REFUSED: u32 = 3;
 const LIFE = new Atomic<u32>(0);
 
 /** The host's wake and its context. */
 const WAKE = new Atomic<u64>(0);
 const CONTEXT = new Atomic<u64>(0);
-/** What `velt_start` answers. */
-const ANSWER = new Atomic<i32>(0);
 
 /** The root's task, its state on the heap, and the compiled code after it. */
 const ROOT = new ThreadLocal<u64>(0);
@@ -61,17 +64,19 @@ export function schedLibraryMain(
   failed: usize,
   finish: usize,
 ): void {
+  noteStdUse("library");
+  const e = workers.started();
+  const wake = WAKE.load("relaxed");
+  if (!os.prepare(fl.reactorBlock(), wake !== 0)) {
+    LIFE.store(REFUSED, "release");
+    return;
+  }
   // Aligned to 16, every state's most.
   const heap = m.lastingZeroed(size === 0 ? 1 : (size as usize));
   m.copy(heap, state, size as usize);
-  const e = workers.started();
   fl.schedForeignRoot(failed, finish, heap);
   STATE.set(heap as u64);
   FINISH.set(finish as u64);
-  const wake = WAKE.load("relaxed");
-  if (!os.prepare(fl.reactorBlock(), wake !== 0)) {
-    ANSWER.store(E_NO_WAKE, "relaxed");
-  }
   ROOT.set(rt.rootBegin(e, poll, heap) as u64);
   fl.lend(
     wake === 0 ? fl.WAKE_NONE : fl.WAKE_CALLBACK,
@@ -81,6 +86,15 @@ export function schedLibraryMain(
     fnAddress(os.disarm),
   );
   rr.runReady();
+}
+
+/**
+ * `told(message)` gets the message of a fault that ends the process (a panic, an error nobody
+ * caught), once, on the thread it came on. Before `velt_start`, which may fail already.
+ */
+@cExport("velt_on_fault")
+export function onFault(told: Ptr<u8> | null): void {
+  fault.onFault(m.addr(told));
 }
 
 /** Is the program started and not ended? Before, its module state is not made. */
@@ -104,7 +118,7 @@ export function start(wake: Ptr<u8> | null, context: Ptr<u8> | null): i32 {
   unsafe {
     velt_main();
   }
-  return ANSWER.load("relaxed");
+  return LIFE.load("relaxed") === REFUSED ? E_NO_WAKE : 0;
 }
 
 /**
@@ -143,17 +157,15 @@ export function finish(): i32 {
   const e = t.main();
   const k = ROOT.get() as usize;
   fl.takeBack();
-  if (!t.rootLeft(k, true)) {
+  stop.stopOthers(e);
+  if (!t.rootLeft(k, true) || mk.live(e) !== 0 || m.load(e + t.E_BLOCKING) !== 0) {
+    // What still waits is left as it is, with what it holds.
     rt.finishFailed();
     flushForExit();
     return 0;
   }
   rt.rootEnd(e, k);
-  if (rt.soloLive(e)) {
-    rt.finishFailed();
-  } else {
-    rt.finishTail(e);
-  }
+  rt.finishTail(e);
   const state = STATE.get() as usize;
   // SAFETY: lowering's `MainFinish`, a C function taking the root's state and returning an `i32`
   // (its low 32 bits), run once.

@@ -5,7 +5,7 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
-import { exportedAddress, inline, noInline, strByteAt } from "velt/lang/intrinsics";
+import { exportedAddress, inline, noInline, strByteAt , stdUsed } from "velt/lang/intrinsics";
 import * as park from "#sched-park";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
@@ -24,6 +24,7 @@ import * as m from "./sched_mem";
 import * as mon from "./sched_monitor";
 import * as nw from "./sched_node_wake";
 import * as sp from "./sched_spread";
+import * as stop from "./sched_stop";
 import * as t from "./sched_task";
 import * as tb from "./sched_io_table";
 import * as tw from "./sched_turn_work";
@@ -472,6 +473,9 @@ function workerMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     mon.kick(m.ld(w + t.E_MAIN));
   }
   while (true) {
+    if (stdUsed("library")) {
+      stop.look(w);
+    }
     loop.turn(w);
   }
   return null;

@@ -46,7 +46,13 @@ const UNHELD_EXPORTS: &[&str] = &[
 
 /// What a library's host calls (std/lang/hooks/sched_library.velt): the program's start, turn and
 /// end themselves, no call into it.
-const LIBRARY_EXPORTS: &[&str] = &["velt_start", "velt_run_ready", "velt_fd", "velt_end"];
+const LIBRARY_EXPORTS: &[&str] = &[
+    "velt_start",
+    "velt_run_ready",
+    "velt_fd",
+    "velt_end",
+    "velt_on_fault",
+];
 
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
 /// when live code calls them, as std loaded on demand does (the blocking pool's thread function).

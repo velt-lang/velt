@@ -1,0 +1,24 @@
+// velt/lang/hooks (internal): the function a library's host gave for the message of a fault that
+// ends the process (`velt_on_fault`, sched_library.velt): a panic, or an error nobody caught.
+// Kept apart from the executor, as every panic asks here (`told`, in a library alone).
+
+import { addressCallWord, strByteLen, strDataAddress } from "velt/lang/intrinsics";
+
+const TOLD = new Atomic<u64>(0);
+
+/** The host's function, `void told(const char *)`; 0: none. */
+export function onFault(told: usize): void {
+  TOLD.store(told as u64, "release");
+}
+
+/** Hands the host `text`, whose last character is a NUL, once in the process. */
+export function tell(text: string): void {
+  const told = TOLD.load("acquire");
+  if (told !== 0 && TOLD.compareExchange(told, 0) === told) {
+    // SAFETY: the host's function, which takes the address of a C string that lives until it
+    // returns.
+    unsafe {
+      addressCallWord(told as usize, strDataAddress(text) as u64);
+    }
+  }
+}
