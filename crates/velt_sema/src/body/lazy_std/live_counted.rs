@@ -17,6 +17,8 @@ pub(super) type Asked = ((usize, usize, usize), (usize, usize, bool, ConstructSe
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Node {
     Class(DefId),
+    /// An object type: the type, where its type arguments are known.
+    Object(DefId, Option<TyId>),
     /// The environments of the closures a value of this function type may be ([`Shape::fits`]): the
     /// type does not say which.
     Fn(TyId),
@@ -144,7 +146,7 @@ pub(super) fn note_demand(cx: &mut Ctx) {
     note_cycles(cx);
 }
 
-/// Notes the cycle collector where a live class is on a cycle of classes, whose objects lowering
+/// Notes the cycle collector where a live class or object type is on a cycle, whose objects lowering
 /// may track (velt_vir `boxing/cycles_walked.rs`), or a cycle goes through a dynamic value. Asked
 /// once the walk of live code stands still, and again when there is more: a subclass or an
 /// implementation found later may close a cycle of classes met before.
@@ -179,7 +181,7 @@ fn note_cycles(cx: &mut Ctx) {
 /// Does a cycle go through a dynamic value: one of the classes whose objects live code puts into an
 /// `any`, or a class those lead to, holds an `any` itself, which may hold any of them, or an object
 /// that keeps one ([`keeps_source`])? By its type arguments too, as a `Map<string, unknown>` does.
-/// Not an array or an object that no class is on the way to: no collection starts from those.
+/// Not an array that no class or object is on the way to: no collection starts from those.
 fn through_dynamic(cx: &Ctx, held_by: &Implementers) -> bool {
     let held: Vec<TyId> = cx.lazy.dyn_held.iter().copied().collect();
     let Held {
@@ -221,6 +223,12 @@ fn is_class(cx: &Ctx, d: DefId) -> bool {
     cx.adt(d).is_some_and(|a| a.kind == AdtKind::Class)
 }
 
+/// Is `d` an object type that isn't std's own? Lowering tracks no objects of those (velt_vir
+/// `boxing/cycles_walked.rs`).
+fn own_object(cx: &Ctx, d: DefId) -> bool {
+    (cx.adt(d)).is_some_and(|a| a.kind != AdtKind::Class && !cx.modules[a.module].is_std)
+}
+
 /// What values may be that their type doesn't say.
 struct Implementers {
     /// The program's live types that implement each interface, and the closures that are values of each
@@ -257,12 +265,16 @@ impl Implementers {
     }
 }
 
-/// Is a live class on a cycle of what objects and closures hold ([`held_by_node`])? A cycle of
-/// closures alone is none that a collection starts from.
+/// Is a live class, or an object type that isn't std's own, on a cycle of what objects and closures hold
+/// ([`held_by_node`])? A cycle of closures alone is none that a collection starts from.
 fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
-    let mut nodes: Vec<Node> = (cx.lazy.live.adts.iter().copied())
-        .filter(|&d| is_class(cx, d))
-        .map(Node::Class)
+    let live = &cx.lazy.live;
+    let mut nodes: Vec<Node> = (live.adts.iter())
+        .filter_map(|&d| match is_class(cx, d) {
+            true => Some(Node::Class(d)),
+            false => own_object(cx, d).then_some(Node::Object(d, None)),
+        })
+        .chain(live.captured.keys().map(|&d| Node::Closure(d)))
         .collect();
     let mut at: FxHashMap<Node, u32> = nodes.iter().copied().zip(0..).collect();
     let mut edges: Vec<Vec<u32>> = vec![];
@@ -284,7 +296,12 @@ fn on_cycle(cx: &Ctx, held_by: &Implementers) -> bool {
     let mut size = vec![0; count];
     of.iter().for_each(|&c| size[c as usize] += 1);
     (nodes.iter().zip(&edges).zip(0u32..)).any(|((n, to), i)| {
-        matches!(n, Node::Class(_)) && (size[of[i as usize] as usize] > 1 || to.contains(&i))
+        let starts = match n {
+            Node::Class(_) => true,
+            Node::Object(d, _) => own_object(cx, *d),
+            Node::Fn(_) | Node::Closure(_) => false,
+        };
+        starts && (size[of[i as usize] as usize] > 1 || to.contains(&i))
     })
 }
 
@@ -341,6 +358,18 @@ fn held_by_node(cx: &Ctx, held_by: &Implementers, n: Node) -> Held {
     let captured = &cx.lazy.live.captured;
     match n {
         Node::Class(d) => held_classes(cx, held_by, d),
+        Node::Object(d, t) => {
+            let fields = cx.adt(d).into_iter().flat_map(|a| &a.fields);
+            let fields = fields.filter(|f| !f.weak).map(|f| f.ty);
+            let args = t.map(|t| crate::types::contents(cx.ty.kind(t)));
+            let mut held = classes_in(
+                cx,
+                held_by,
+                fields.chain(args.into_iter().flatten()).collect(),
+            );
+            held.dynamic |= keeps_source(cx, d);
+            held
+        }
         Node::Closure(d) => {
             let held = captured.get(&d).cloned().unwrap_or_default();
             classes_in(cx, held_by, held)
@@ -434,6 +463,7 @@ fn classes_in(cx: &Ctx, held_by: &Implementers, todo: Vec<TyId>) -> Held {
                     _ if !parts.insert((*c, of_class)) => {}
                     Some(_) if class => with_subclasses(cx, *c, &mut out.nodes),
                     Some(b) => {
+                        out.nodes.push(Node::Object(*c, Some(t)));
                         dynamic = keeps_source(cx, *c);
                         more.extend(b.fields.iter().map(|f| f.ty));
                     }

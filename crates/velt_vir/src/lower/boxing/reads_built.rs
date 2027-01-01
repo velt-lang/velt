@@ -75,7 +75,10 @@ impl Cx<'_> {
         if self.facts.read_asks.get() {
             made.extend(self.facts.made_asked.iter().copied());
         }
-        made.retain(|&t| self.root_in(t, &cycles.walked).is_some() && !self.lock_counted(t));
+        made.retain(|&t| {
+            let tracked = self.root_in(t, &cycles.walked).is_some() || cycles.objects.contains(&t);
+            tracked && !self.lock_counted(t)
+        });
         if made.is_empty() {
             return vec![];
         }

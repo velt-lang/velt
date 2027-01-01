@@ -58,6 +58,15 @@ impl<'h> Cx<'h> {
         })
     }
 
+    /// [`Self::field_rewritten`] with a value: a move out of the field leaves it none.
+    pub(super) fn field_given_late(&mut self, base: TyId, index: u32) -> bool {
+        crate::lower::record::answer("field_given_late", (base, index), |_| {
+            self.field_assigned(base, index)
+                || self.written_late(base, index)
+                || self.initialized_late(base, index)
+        })
+    }
+
     fn find_field_rewritten(&mut self, base: TyId, index: u32) -> bool {
         self.field_written(base, index)
             || self.written_late(base, index)

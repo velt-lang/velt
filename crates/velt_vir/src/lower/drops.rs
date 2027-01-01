@@ -658,12 +658,7 @@ impl FnLower<'_, '_> {
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            // Out of its owner's set, when it joined one: its slot emptied, in a debug build by a
-            // call, as every class has this code.
-            match self.cx.shapes.wanted {
-                true => self.untrack_sent(ptr.clone()),
-                false => self.untrack(ptr.clone()),
-            }
+            self.leave_set(ptr.clone());
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

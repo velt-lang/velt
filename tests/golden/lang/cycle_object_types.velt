@@ -1,0 +1,123 @@
+// check: no leaks
+// Cycles of plain objects, without a class: props whose callback reads them, objects that refer to each
+// other or to themselves, generic ones, spreads, one in a tuple, one held as `unknown`, one in a class.
+// What a variable, a list or a closure still refers to is live, the rest is garbage.
+// Expected output: Node's.
+type Item = { name: string; n: number };
+type Props = { items: Item[]; title: string; onPick?: (i: Item) => string };
+type Needed = { title: string; call: () => number };
+type Nested = { title: string; on: { click?: () => string } };
+type Pair = { t: [number, (() => number) | null] };
+type Left = { right?: Right; n: number };
+type Right = { left: Left; text: string };
+type Ring = { n: number; next?: Ring; prev: Ring | null };
+type Gen<T> = { value: T; get?: () => T };
+type Loose = { text: string; held: unknown };
+type Later = { n: number; run?: () => Promise<number> };
+
+interface View {
+  title: string;
+  render?: () => string;
+  kids: View[];
+}
+
+class Owner {
+  props: Props;
+  constructor(id: number) {
+    this.props = props(id);
+  }
+}
+
+function props(id: number): Props {
+  const p: Props = { items: [{ name: `item ${id}`, n: id }], title: `props ${id} on the heap` };
+  p.onPick = (i) => `${p.title}: ${i.name} of ${p.items.length}`;
+  return p;
+}
+
+function needed(id: number): Needed {
+  const p: Needed = { title: `needed ${id}`, call: () => 0 };
+  p.call = () => p.title.length;
+  return p;
+}
+
+function gen<T>(value: T): Gen<T> {
+  const g: Gen<T> = { value };
+  g.get = () => g.value;
+  return g;
+}
+
+function ring(n: number): Ring {
+  const first: Ring = { n: 0, prev: null };
+  let last = first;
+  for (let i = 1; i < n; i++) {
+    const o: Ring = { n: i, prev: last };
+    last.next = o;
+    last = o;
+  }
+  last.next = first;
+  first.prev = last;
+  return first;
+}
+
+function view(id: number): View {
+  const v: View = { title: `view ${id}`, kids: [] };
+  for (let i = 0; i < 3; i++) {
+    const kid: View = { title: `kid ${i}`, kids: [] };
+    kid.render = () => `${v.title}/${kid.title}`;
+    v.kids.push(kid);
+  }
+  v.render = () => v.kids.map((k) => (k.render ? k.render() : "")).join(" ");
+  return v;
+}
+
+function around(r: Ring): number {
+  let sum = 0;
+  let at: Ring | undefined = r;
+  do {
+    sum += at!.n;
+    at = at!.next;
+  } while (at !== r);
+  return sum;
+}
+
+async function main() {
+  const kept: (() => string)[] = [];
+  const rings: Ring[] = [];
+  let sum = 0;
+  for (let i = 0; i < 6000; i++) {
+    const p = props(i);
+    sum += p.onPick!(p.items[0]).length;
+    const copy: Props = { ...p, title: "copy" };
+    copy.onPick = (x) => copy.title + x.n;
+    sum += copy.onPick(copy.items[0]).length + needed(i).call();
+    const n: Nested = { title: `nested ${i}`, on: {} };
+    n.on.click = () => n.title;
+    const t: Pair = { t: [i, null] };
+    t.t = [i, () => t.t[0]];
+    const left: Left = { n: i };
+    left.right = { left, text: `right ${i}` };
+    sum += left.right.left.n + n.on.click().length + t.t[1]!();
+    const r = ring(1 + (i % 7));
+    sum += around(r) + gen(`text ${i}`).get!().length + gen(i).get!();
+    const l: Loose = { text: `loose ${i}`, held: null };
+    l.held = l;
+    const v = view(i);
+    sum += v.render!().length + new Owner(i).props.items.length;
+    if (i % 1000 === 0) {
+      const o = new Owner(i);
+      kept.push(() => o.props.onPick!(o.props.items[0]));
+      kept.push(v.kids[1].render!);
+      rings.push(r.next!);
+      const a: Later = { n: i };
+      a.run = async () => a.n + 1;
+      sum += await a.run();
+    }
+  }
+  console.log(sum);
+  for (const k of kept) {
+    console.log(k());
+  }
+  console.log(rings.map((r) => around(r)).join(","));
+}
+
+await main();
