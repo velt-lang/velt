@@ -190,6 +190,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   too). `$VELT_CODEGEN_GROUPS` = N takes N such units, `0` the
   contiguous split by size instead (4; above 800 000 statements, one per 200 000, at most 16). `$VELT_CODEGEN_UNITS` = N overrides both (N contiguous units, at
   most the core count; `1`: no split).
+  A WebAssembly release build is one unit for `opt` unless one of the two names a count (`size`
+  for `$VELT_CODEGEN_GROUPS`: the split of a native build); `llc` takes the optimized module in
+  parts of about 4 MB of text side by side (`velt_codegen_llvm/src/llc/parts.rs`), an object each,
+  which changes no function's code. `$VELT_LLC_PART_KB` is another size for a part (tests), and
+  `$VELT_CODEGEN_UNITS` = 1 means one part too.
   `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
   `main` (crates/velt_support/NATIVE_LIBS.md says how to link it).
 - **Threads in a browser**: `--threads` (`velt build`, `run`), else the root package's
@@ -1147,7 +1152,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   - `VELT_CLANG` (clang for the LLVM backend), `VELT_CLANG_PROBE_LIMIT_MS` (how long a clang gets
     to answer `--version` or the small compile, default 30000: for tests of a clang that hangs),
     `VELT_LLVM_OPT` (clang `-O` level of release builds, default 3), `VELT_CODEGEN_UNITS` (codegen
-    units of LLVM release builds; default from the program's size), `VELT_CPU` (above),
+    units of LLVM release builds; default from the program's size), `VELT_LLC_PART_KB`,
+    `VELT_CPU` (above),
     `VELT_JOBS` (above).
   - `VELT_BUILD_CACHE`, `VELT_BUILD_CACHE_SIZE`, `VELT_BUILD_STAMP`, `VELT_KEPT_FUNCTIONS`,
     `VELT_STD_OBJECT`,

@@ -14,6 +14,7 @@
 //! download anything. `$VELT_LLVM_BIN` stays final: when set, zig is not tried.
 
 mod locals;
+mod parts;
 pub(crate) mod stack_guard;
 
 use std::path::{Path, PathBuf};
@@ -150,6 +151,75 @@ pub(crate) fn compile(ir: &str, target: &Target, optimize: bool) -> CodegenResul
     }
 }
 
+/// Compile `ir`, a module of a release build, to WebAssembly object files: `opt` takes it whole,
+/// and `llc` what comes of it in parts when it is large (`parts`), at most `at_once` side by side.
+/// `tag` tells the module from the others of its program (empty: it is the only one).
+pub(crate) fn compile_parts(
+    ir: String,
+    target: &Target,
+    tag: &str,
+    at_once: usize,
+) -> CodegenResult<Vec<Vec<u8>>> {
+    let Some(tools) = find_wasm_tools().filter(|t| t.compile(target)) else {
+        // Without tools, or with zig, whose clang does both steps.
+        return Ok(vec![compile_at(&ir, target, None)?]);
+    };
+    let optimized = optimize(&tools, &ir, target, true)?;
+    drop(ir);
+    let optimized = String::from_utf8(optimized)
+        .map_err(|e| format!("codegen: opt wrote text that is no UTF-8: {e}"))?;
+    let Some(parts) = parts::Parts::of(&optimized, part_bytes()) else {
+        return Ok(vec![assemble(&tools, optimized.as_bytes(), target, "-O3")?]);
+    };
+    let numbers: Vec<usize> = (0..parts.count()).collect();
+    let part = |&n: &usize| assemble(&tools, parts.text(n, tag)?.as_bytes(), target, "-O3");
+    crate::parallel(&numbers, at_once, part)
+        .into_iter()
+        .collect()
+}
+
+/// How much text of functions a part has: `$VELT_LLC_PART_KB`, for tests, which have small programs.
+fn part_bytes() -> usize {
+    (std::env::var("VELT_LLC_PART_KB").ok())
+        .and_then(|kb| kb.parse::<usize>().ok())
+        .map_or(parts::PART_BYTES, |kb| kb.max(1) << 10)
+}
+
+/// `ir` through `opt` at the release build's level, with the stacks' guard: text when `text`, or
+/// for a program of several threads.
+fn optimize(tools: &LlvmTools, ir: &str, target: &Target, text: bool) -> CodegenResult<Vec<u8>> {
+    let mut cmd = Command::new(&tools.opt);
+    cmd.args([
+        opt_level(crate::clang::opt_flag()),
+        &format!("-mtriple={}", target.triple),
+        "-",
+        "-o",
+        "-",
+    ])
+    .args(target.threads.then_some(THREAD_FEATURES))
+    .args((text || target.threads).then_some("-S"));
+    let out = run_piped(cmd, ir.as_bytes(), "opt")?;
+    Ok(match target.threads {
+        true => stack_guard::guarded(&String::from_utf8_lossy(&out)).into_bytes(),
+        false => out,
+    })
+}
+
+/// The object of a module through `llc` at `level`.
+fn assemble(
+    tools: &LlvmTools,
+    module: &[u8],
+    target: &Target,
+    level: &str,
+) -> CodegenResult<Vec<u8>> {
+    let mut cmd = Command::new(&tools.llc);
+    cmd.arg(level)
+        .args(["-filetype=obj", &format!("-mtriple={}", target.triple)])
+        .args(target.threads.then_some(THREAD_FEATURES))
+        .args(["-", "-o", "-"]);
+    run_piped(cmd, module, "llc")
+}
+
 /// Compile `ir` to a WebAssembly object file: `llc` at the level `debug`, or for a release build
 /// (`None`) `opt -O3` (or `$VELT_LLVM_OPT`), then `llc`.
 fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> CodegenResult<Vec<u8>> {
@@ -175,31 +245,14 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
              bin directory"
         )
     };
-    let mut input = std::borrow::Cow::Borrowed(ir.as_bytes());
-    if debug.is_none() {
-        let mut cmd = Command::new(&tools.opt);
-        cmd.args([
-            opt_level(crate::clang::opt_flag()),
-            &format!("-mtriple={}", target.triple),
-            "-",
-            "-o",
-            "-",
-        ])
-        .args(target.threads.then_some(THREAD_FEATURES))
-        // Text, for the guard of the stacks.
-        .args(target.threads.then_some("-S"));
-        input = run_piped(cmd, &input, "opt")?.into();
+    let Some(level) = debug else {
+        let module = optimize(tools, ir, target, false)?;
+        return assemble(tools, &module, target, "-O3");
+    };
+    match target.threads {
+        true => assemble(tools, stack_guard::guarded(ir).as_bytes(), target, level),
+        false => assemble(tools, ir.as_bytes(), target, level),
     }
-    if target.threads {
-        let ir = String::from_utf8_lossy(&input);
-        input = stack_guard::guarded(&ir).into_bytes().into();
-    }
-    let mut cmd = Command::new(&tools.llc);
-    cmd.arg(debug.unwrap_or("-O3"))
-        .args(["-filetype=obj", &format!("-mtriple={}", target.triple)])
-        .args(target.threads.then_some(THREAD_FEATURES))
-        .args(["-", "-o", "-"]);
-    run_piped(cmd, &input, "llc")
 }
 
 /// `opt`'s level for clang's `flag`. The ones for size are no levels of a newer `opt` ("The

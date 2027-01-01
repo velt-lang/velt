@@ -194,8 +194,8 @@ fn emit_object_for(
 
 /// [`emit_object_timed`] for large programs: one object per codegen unit, compiled by parallel
 /// clang processes (see `units`), at most one per core. `units`: how many (`None`: from the size
-/// of the program, one below 64 000 VIR statements). A WebAssembly target gets one object unless
-/// a count is named.
+/// of the program, one below 64 000 VIR statements). A WebAssembly program is one unit unless a
+/// count is named, whose optimized module `llc` may take in parts, an object each (`llc::parts`).
 pub fn emit_objects_timed(
     program: &vir::Program,
     opts: &CodegenOptions,
@@ -310,6 +310,20 @@ fn emit_objects_from(
     } else {
         units::unit_count(program, units)
     };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // One object for whoever asked for one unit (`--emit obj`).
+    if count == 1 && wasm && opts.optimize && units.is_none() {
+        let start = Instant::now();
+        if let Err(errs) = velt_vir::verify(program) {
+            return Err(format!("invalid VIR:\n  {}", errs.join("\n  ")));
+        }
+        let ir = module::emit_module_as(program, &triple, true, false)?;
+        timings.push(("ir", start.elapsed()));
+        let start = Instant::now();
+        let objects = llc::compile_parts(ir, &triple, "", cores);
+        timings.push(("opt + llc", start.elapsed()));
+        return Ok((objects?, CacheStats::of(&[false])));
+    }
     if count == 1 {
         let (obj, hit) = emit_object_cached(program, opts, timings, cache, false)?;
         return Ok((vec![obj], CacheStats::of(&[hit])));
@@ -331,24 +345,32 @@ fn emit_objects_from(
     let program = whole.pack();
     timings.push(("pack", start.elapsed()));
     let start = Instant::now();
-    let compile = |unit: &units::Unit| -> Result<(Vec<u8>, bool, Duration), String> {
+    let numbers: Vec<usize> = (0..plan.units.len()).collect();
+    let at_once = cores.div_ceil(numbers.len().max(1));
+    let compile = |&number: &usize| -> Result<(Vec<Vec<u8>>, bool, Duration), String> {
+        let unit = &plan.units[number];
         let ir =
             module::emit_unit_capped(program, &triple, opts.optimize, unit, &plan.shared, &caps)?;
         let start = Instant::now();
-        let (obj, hit) = match wasm {
-            true => (llc::compile(&ir, &triple, opts.optimize)?, false),
-            false => clang::compile_cached(ir, &triple, opts.optimize, cache)?,
+        let (objects, hit) = if wasm && opts.optimize {
+            let tag = format!(".u{number}");
+            (llc::compile_parts(ir, &triple, &tag, at_once)?, false)
+        } else if wasm {
+            (vec![llc::compile(&ir, &triple, false)?], false)
+        } else {
+            let (obj, hit) = clang::compile_cached(ir, &triple, opts.optimize, cache)?;
+            (vec![obj], hit)
         };
-        Ok((obj, hit, start.elapsed()))
+        Ok((objects, hit, start.elapsed()))
     };
-    let results = parallel(&plan.units, compile);
+    let results = parallel(&numbers, cores, compile);
     let mut objects = Vec::with_capacity(results.len());
     let mut hits = Vec::with_capacity(results.len());
     let mut slowest = Duration::ZERO;
     for r in results {
         let (obj, hit, clang) = r?;
         slowest = slowest.max(clang);
-        objects.push(obj);
+        objects.extend(obj);
         hits.push(hit);
     }
     timings.push(("ir + clang (parallel)", start.elapsed()));
@@ -356,15 +378,15 @@ fn emit_objects_from(
     Ok((objects, CacheStats::of(&hits)))
 }
 
-/// `f` of every item, in order, on at most one thread per core (each takes the next item left).
+/// `f` of every item, in order, on at most `threads` threads (each takes the next item left).
 fn parallel<T: Sync, R: Send>(
     items: &[T],
+    threads: usize,
     f: impl Fn(&T) -> Result<R, String> + Sync,
 ) -> Vec<Result<R, String>> {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = AtomicUsize::new(0);
     let mut done: Vec<(usize, Result<R, String>)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..cores.min(items.len()))
+        let workers: Vec<_> = (0..threads.min(items.len()))
             .map(|_| {
                 scope.spawn(|| {
                     let mut out = Vec::new();
