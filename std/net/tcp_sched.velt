@@ -75,25 +75,25 @@ export async function tcpListen(
   if (!devHandover()) {
     return await fs.listenOn(addr, reusePort, exclusive);
   }
-  // (With `exclusive`, one that shares its port too is only for where nobody has it yet.)
-  const asked = hd.ask(addr, reusePort && !exclusive && sys.SO_REUSEPORT !== 0);
-  const handed = await handedOver(hd.request(addr, asked.nth));
-  const l = handed.code !== 0 ? handed : fs.adopt(handed.value as i32, io.F_LISTENER, io.READ);
-  hd.settled(asked.ticket, l.code !== 0 ? 0 : l.value);
-  return l;
+  return await handedOver(addr, hd.ask(addr, reusePort && sys.SO_REUSEPORT !== 0, exclusive));
 }
 
 /**
- * The listener `velt dev`'s supervisor hands over for the line `request` (std/dev/handover_posix.velt,
+ * The socket of `addr` that `velt dev`'s supervisor hands over for `asked` (std/dev/handover_posix.velt,
  * handover_win32.velt): its round trip runs on the blocking pool, which the executor does not
  * count, so the process stays alive while the supervisor answers
  * (std/lang/hooks/sched_end.velt), whatever way the wait ends.
  */
-async function handedOver(request: string): Promise<IoResult<u64>> {
+async function handedOver(addr: string, asked: hd.Asked): Promise<IoResult<u64>> {
   schedKeepAliveAcquire();
+  let handle: u64 = 0;
   try {
-    return await handover.listener(request);
+    const handed = await handover.listener(hd.request(addr, asked.nth));
+    const l = handed.code !== 0 ? handed : fs.adopt(handed.value as i32, io.F_LISTENER, io.READ);
+    handle = l.code !== 0 ? 0 : l.value;
+    return l;
   } finally {
+    hd.settled(asked.ticket, handle);
     schedKeepAliveRelease();
   }
 }

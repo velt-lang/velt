@@ -88,6 +88,10 @@ async function main() {
     await outcome(same),
     await outcome(same, { reusePort: true, exclusive: true }),
   );
+  shared.close();
+  const first = await listen(same, { reusePort: true, exclusive: true });
+  console.log("shared with an exclusive one:", await outcome(same, { reusePort: true }));
+  first.close();
   process.exit(0);
 }
 "#;
@@ -105,6 +109,11 @@ fn each_open_listener_is_a_socket_of_its_own() {
     } else {
         "shared: listens EADDRINUSE EADDRINUSE"
     };
+    let joined = if cfg!(windows) {
+        "shared with an exclusive one: EADDRINUSE"
+    } else {
+        "shared with an exclusive one: listens"
+    };
     let want = [
         "different: 4",
         "their own again: true true",
@@ -112,6 +121,7 @@ fn each_open_listener_is_a_socket_of_its_own() {
         "a fixed port twice: EADDRINUSE EADDRINUSE",
         "closed before: listens",
         shared,
+        joined,
     ];
     assert_eq!(out, want, "{}", dev.transcript());
 }

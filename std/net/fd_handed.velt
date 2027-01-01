@@ -7,7 +7,7 @@
 // opened again has its port back. A second one on a fixed port asks for a socket the supervisor can't
 // bind: `EADDRINUSE`. After a restart the numbers go by the order the listeners are opened in.
 
-import { rawAlloc, slotForget, slotStore, slotTake } from "velt/lang/intrinsics";
+import { rawAlloc, rawFree, slotForget, slotStore, slotTake } from "velt/lang/intrinsics";
 import * as tb from "velt/lang/hooks/sched_io_table";
 import { IoStatus } from "velt/native/status";
 import * as fs from "velt/net/fd_socket";
@@ -47,7 +47,16 @@ function withListeners<R>(f: (x: Listeners) => R): R {
       slotStore<Slot>(fresh, shared(new Mutex<Listeners>(new Listeners())));
     }
     at = AT.compareExchange(0, fresh as u64, "acqrel", "acquire");
-    at = at === 0 ? (fresh as u64) : at;
+    if (at === 0) {
+      at = fresh as u64;
+    } else {
+      // Another task's was first.
+      // SAFETY: the block made above, which nothing else has seen: its value is dropped here.
+      unsafe {
+        slotTake<Slot>(fresh);
+        rawFree(fresh, 8);
+      }
+    }
   }
   // SAFETY: the slot holds the value for good; the copy taken out is given up unused below.
   const slot = unsafe { slotTake<Slot>(at as usize) };
@@ -68,24 +77,24 @@ export struct Asked {
 }
 
 /**
- * The socket of `addr` that the next listener is for. `shares`: it lets others bind its port
- * (`reusePort`), so on a fixed port it has the first's socket, if that one said so too. Not for Windows,
- * where listeners can't share a port: of two `accept` calls on copies of a socket, the one that finds
- * the connection taken waits in the system call.
+ * The socket of `addr` that the next listener is for. One with `reusePort` lets others bind its port: on a
+ * fixed port it has the first's socket, if that one said so too, but where it is `exclusive`, which asks
+ * for a port nobody has yet. `reusePort` is not for Windows, where listeners can't share a port: of two
+ * `accept` calls on copies of a socket, the one that finds the connection taken waits in the system call.
  */
-export function ask(addr: string, shares: bool): Asked {
-  const joins = shares && !addr.endsWith(":0");
+export function ask(addr: string, reusePort: bool, exclusive: bool): Asked {
+  const shares = reusePort && !addr.endsWith(":0");
   return withListeners((x) => {
     x.all = x.all.filter((l) => l.handle === 0 || tb.lookup(l.handle) !== 0);
     const same = x.all.filter((l) => l.addr === addr);
     let nth: u32 = 0;
-    if (!(joins && same.every((l) => l.nth !== 0 || l.shares))) {
+    if (!(shares && !exclusive && same.every((l) => l.nth !== 0 || l.shares))) {
       while (same.some((l) => l.nth === nth)) {
         nth++;
       }
     }
     x.tickets++;
-    x.all.push(new Handed(x.tickets, addr.clone(), nth, joins));
+    x.all.push(new Handed(x.tickets, addr.clone(), nth, shares));
     return { nth, ticket: x.tickets };
   });
 }
