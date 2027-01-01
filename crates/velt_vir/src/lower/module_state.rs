@@ -537,19 +537,6 @@ impl FnLower<'_, '_> {
         lw.finish(name, vec![Ty::Ptr], Ty::Unit)
     }
 
-    /// The slots with a key below `n` of the block at `state` may be read from now on, and no other.
-    pub(super) fn slots_ready(&mut self, state: vir::Local, n: i128) {
-        let ready = self.cx.func(Work::ModuleAccess(Access::Ready));
-        let args = vec![Operand::Copy(Place::local(state)), cint(n, Ty::U64)];
-        self.call(vir::Callee::Func(ready), args, None, false);
-    }
-
-    /// The address of module descriptor `desc`, as a hook's `usize` argument.
-    pub(super) fn desc_arg(&mut self, desc: StaticId) -> Operand {
-        let p = Operand::Const(Const::Static(desc), Ty::Ptr);
-        self.rvalue_temp(Ty::U64, Rvalue::Cast(p, Ty::U64))
-    }
-
     /// The address of the module state's copy glue (`Work::ModuleCopy`), as a hook's `usize`
     /// argument: the isolates' hooks copy the block with it (sched_isolate.velt).
     fn module_copy_arg(&mut self) -> Operand {
