@@ -51,3 +51,25 @@ function main() { app.run(); console.log(app.n); }
     let inferred = src.replace("pressed(): void", "pressed()");
     refused(&edit(&inferred, "console.log(\"pressed\")", reads), WHY);
 }
+
+/// A module `let` may be initialized by any call: of what it calls, only a result that isn't written is asked for.
+#[test]
+fn a_let_read_by_what_its_initializer_calls() {
+    let src = CALLED.replace("const made", "let made");
+    warm(&src, "low(k) + 1", "low(k) + made");
+    let inferred = src.replace("mid(k: number): number", "mid(k: number)");
+    refused(&edit(&inferred, "low(k) + 1", "low(k) + made"), WHY);
+}
+
+/// The circle was there, and the check goes round it once the result isn't written: an edit of more than the body.
+#[test]
+fn a_result_no_longer_written_is_asked_for() {
+    let src =
+        "function kept(run: () => void): { run: () => void; n: number } { return { run, n: 1 }; }
+const app = kept(() => pressed());
+function pressed(): void { console.log(app.n); }
+function main() { app.run(); }
+";
+    let out = edit(src, "pressed(): void", "pressed()");
+    assert!(matches!(out[0], Reload::Refused(_)), "{out:?}");
+}

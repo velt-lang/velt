@@ -1,8 +1,8 @@
-//! Does an edit make a module constant depend on itself (`crate::kept_again`)? In `const made = mid(3)`, the body
-//! of `mid` is checked while `made` is, and a build from nothing refuses one that reads `made`, or keeps the
-//! constant in the module state when only a function value of its initializer does. Checked again alone,
-//! the edited body finds the constant done, so the reload looks for the way back itself and leaves such an edit to
-//! a whole check.
+//! Does an edit make a module constant, or a `let`, depend on itself (`crate::kept_again`)? In
+//! `const made = mid(3)`, the body of `mid` is checked while `made` is, and a build from nothing refuses one that
+//! reads `made`, or keeps the constant in the module state when only a function value of its initializer does.
+//! Checked again alone, the edited body finds the constant done, so the reload looks for the way back itself and
+//! leaves such an edit to a whole check.
 //!
 //! Only what the edit names anew can close a circle: what was there is as the kept check had it.
 
@@ -19,12 +19,14 @@ pub(crate) type Names = FxHashSet<DefId>;
 /// What the code of `d` names.
 pub(crate) fn names(cx: &Ctx, d: DefId) -> Names {
     let mut names = Names::default();
-    add(cx, d, cx.global(d).is_some(), false, &mut names);
+    let (init, any_call) = cx.global(d).map_or((false, false), |g| (true, g.mutable));
+    add(cx, d, init, any_call, &mut names);
     names
 }
 
 /// Adds what the code of `d` names. `init`: it is a constant's initializer or in one, whose function values
-/// (`value`) don't run with it: of what they call, only a result that isn't written is asked for.
+/// (`value`) don't run with it: of what they call, only a result that isn't written is asked for. So of what a
+/// module `let`'s calls, which may be any call.
 fn add(cx: &Ctx, d: DefId, init: bool, value: bool, names: &mut Names) {
     let mut closures = vec![];
     def_exprs(cx, d, &mut |e: &Expr| match &e.kind {
@@ -59,7 +61,7 @@ fn infers_result(cx: &Ctx, f: DefId) -> bool {
 /// The constant through which the code of `d`, which named `before`, leads back to `d` by something it names
 /// anew.
 pub(crate) fn leads_back(cx: &Ctx, d: DefId, before: &Names) -> Option<DefId> {
-    let constant = |d: DefId| cx.global(d).filter(|g| !g.mutable).map(|_| d);
+    let constant = |d: DefId| cx.global(d).map(|_| d);
     // With the first constant on the way, `d` itself counted.
     let own = constant(d);
     let mut todo: Vec<(DefId, Option<DefId>)> = (names(cx, d).difference(before))
