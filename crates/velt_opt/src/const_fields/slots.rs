@@ -24,7 +24,7 @@
 //! of the block's type. Before the first round ([`Slots::find`]), every other function is looked
 //! through: a slot that one of them writes, or takes the address of for more than reading, may
 //! change (a `let`); a block pointer used as a value, there or in an initializer, stops the pass for
-//! the program. A function declared here and defined in another object reaches no block (std's
+//! the program, unless it is given to one of the state's own functions. A function declared here and defined in another object reaches no block (std's
 //! objects hold no code that does, docs/internals/design/std-object.md "State of its own"). A slot none of
 //! them writes is written by the initializers alone, and is known when they store into it once, a
 //! closure with constant code. Running an initializer again (`velt test`, a library's start) stores
@@ -158,7 +158,7 @@ impl Slots {
                 continue;
             }
             let func = func.whole();
-            if !writes(&func, &givers, block, ro, &mut written) {
+            if !writes(program, &func, &givers, block, ro, &mut written) {
                 return None;
             }
         }
@@ -255,6 +255,19 @@ fn each_place(func: &Function, f: &mut impl FnMut(&Place, PlaceUse)) {
     }
 }
 
+/// Whether `term` calls one of the state's own functions.
+fn own_call(program: &Program, term: &Terminator) -> bool {
+    match term {
+        Terminator::Call {
+            callee: Callee::Func(f),
+            ..
+        } => program.funcs[f.0 as usize]
+            .symbol
+            .starts_with(STATE_FUNCTIONS),
+        _ => false,
+    }
+}
+
 /// Whether initializer `func` gives the block it is given to the state's own functions alone
 /// (`_Gmodule_ready`), and reaches it only through places.
 fn keeps_block(program: &Program, func: &Function) -> bool {
@@ -266,15 +279,7 @@ fn keeps_block(program: &Program, func: &Function) -> bool {
             .stmts
             .iter()
             .for_each(|s| stmt_places(s, &mut |p, _| ok &= !bare(p)));
-        let own = match &block.term {
-            Terminator::Call {
-                callee: Callee::Func(f),
-                ..
-            } => program.funcs[f.0 as usize]
-                .symbol
-                .starts_with(STATE_FUNCTIONS),
-            _ => false,
-        };
+        let own = own_call(program, &block.term);
         term_places(&block.term, &mut |p, how| {
             ok &= !bare(p) || (own && how == PlaceUse::Read);
         });
@@ -285,6 +290,7 @@ fn keeps_block(program: &Program, func: &Function) -> bool {
 /// Notes the slots that `func`, not one of the state's own functions, may change. False: it does
 /// something with the block that this pass does not follow.
 fn writes<'r>(
+    program: &Program,
     func: &Function,
     givers: &[FuncId],
     block: AggId,
@@ -321,6 +327,9 @@ fn writes<'r>(
                 }
             });
         }
+        // The block given to one of the state's own functions: the start gives it to the
+        // initializers of the root file's slots.
+        let own = own_call(program, &b.term);
         term_places(&b.term, &mut |p, how| {
             if blocks.contains(&p.local) {
                 match (slot_of(p, block), how) {
@@ -328,6 +337,7 @@ fn writes<'r>(
                     (Some((slot, _)), _) => drop(written.insert(slot)),
                     // The lookup's own result.
                     (None, PlaceUse::Write) if p.proj.is_empty() => {}
+                    (None, PlaceUse::Read) if p.proj.is_empty() && own => {}
                     (None, _) => ok = false,
                 }
             }
