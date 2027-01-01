@@ -320,3 +320,55 @@ fn a_version_put_away_swaps_as_a_whole_one() {
         }
     }
 }
+
+/// A hook of std's library that reaches the block, by a name that is in no list.
+const ENTRY: &str = "velt_hook_a_name_nobody_listed";
+
+extern "C" fn module_entry(desc: u64, slot: u64) -> u64 {
+    module_state(desc as *const u8, slot) as u64
+}
+
+/// [`program_in`] with std's hooks in a library: the functions that reach the block are the compiler's own,
+/// and call an entry there.
+fn program_with_library(e: Edit) -> Program {
+    let mut p = program_in(e, true);
+    let entry = ExternId(p.externs.len() as u32);
+    let mut new = p.externs[0].clone();
+    (new.symbol, new.params, new.ret) = (ENTRY.into(), vec![U64, U64], U64);
+    p.externs.push(new);
+    for (f, name) in [("other", "_Gmodule_state"), ("read", "_Gmodule_block")] {
+        let f = (p.funcs.iter_mut()).find(|x| x.symbol == f).expect(f);
+        f.symbol = name.into();
+        for b in &mut f.blocks {
+            if let Terminator::Call { callee, .. } = &mut b.term {
+                *callee = Callee::Extern(entry);
+            }
+        }
+    }
+    p
+}
+
+/// A descriptor given to any entry of the library is the program's: not seen, the program would count as one
+/// without module state, and a save that changes an initializer would leave its value as it is.
+#[test]
+fn a_swap_sees_the_block_reached_through_any_entry_of_the_hook_library() {
+    let mut symbols = stub_symbols().to_vec();
+    symbols.push(("velt_module_state", module_state as *const u8));
+    symbols.push((ENTRY, module_entry as *const u8));
+    let mut session = DevSession::new(&symbols);
+    let main = session
+        .load(&program_with_library(V1))
+        .expect("load")
+        .main();
+    let first = run(main).1[0];
+    let edit = Edit { read: 2, ..V1 };
+    let outcome = session.reload(&program_with_library(edit));
+    assert_eq!(outcome, Ok(Reload::Swapped { functions: 1 }));
+    assert_eq!(run(main), (2, vec![first, first]));
+    let edit = Edit { init: 6, ..edit };
+    let outcome = session.reload(&program_with_library(edit));
+    assert_eq!(outcome, Ok(Reload::Swapped { functions: 3 }));
+    let (_, descs) = run(main);
+    assert_ne!(descs[0], first);
+    assert_eq!(descs, [descs[0], descs[0]]);
+}
