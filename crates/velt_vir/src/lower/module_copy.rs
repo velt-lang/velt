@@ -65,7 +65,7 @@ impl FnLower<'_, '_> {
         lw.pop_scope();
         lw.terminate(Terminator::Return(super::unit()));
         lw.finish(
-            "_Gmodule_copy".into(),
+            super::MODULE_COPY.into(),
             vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
             Ty::Unit,
         )

@@ -261,6 +261,9 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
    the descriptor holds the slot names, and `main` reaches the descriptor (`main changed (it
    already ran)`); see [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
+   In a program whose workers have copies of the module state (`installOnWorkers`), a
+   save that would make a value again restarts too (`` `made` would be made again, and workers have copies of it ``):
+   the copies are of the values there were as they were made.
    State in `shared(...)` or in class instances owned by `main` or handlers carries over. So do a
    static atomic (`const X = new Atomic<T>(literal)`, not module state) and a `ThreadLocal`'s
    key: the session owns one word or key per constant, named by its qualified name and type,

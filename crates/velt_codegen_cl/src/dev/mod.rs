@@ -484,6 +484,13 @@ impl DevSession {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
                 let state = match share {
+                    false
+                        if running.module_state.is_some()
+                            && refresh::workers_have_copies(program) =>
+                    {
+                        let why = "the module state changed, and workers have copies of it";
+                        return Ok(Reload::Restart(why.into()));
+                    }
                     false => State::New,
                     true => match self.state_over(
                         (program, refresh::Inits::of(program)),

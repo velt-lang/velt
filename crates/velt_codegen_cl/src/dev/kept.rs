@@ -36,7 +36,6 @@ pub(crate) struct Kept {
     refs: Vec<Box<[u32]>>,
     /// The functions that refer to each pinned one ([`FunctionFacts::pinned_refs`]).
     pinned_users: FxHashMap<String, FxHashSet<String>>,
-    hooks: facts::StateHooks,
 }
 
 /// A version of which functions changed, compared with the running one.
@@ -96,7 +95,6 @@ impl Kept {
             addresses: FxHashMap::default(),
             refs,
             pinned_users: FxHashMap::default(),
-            hooks: facts::StateHooks::new(),
         };
         for (i, data) in program.statics.iter().enumerate() {
             kept.count_static(program, i, data);
@@ -160,7 +158,7 @@ impl Kept {
             if makes_state(i) && !kept {
                 return None;
             }
-            let state = self.hooks.passed(program, func);
+            let state = facts::state_passed(func);
             // The first function that reaches module state, or another descriptor.
             if state.is_some() && state != desc {
                 return None;

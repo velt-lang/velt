@@ -91,8 +91,8 @@ fn program_in(e: Edit, std_sched: bool) -> Program {
         fb.term(next, Terminator::Return(int(value.into(), I64)));
         fb.finish()
     };
-    let other = pb.add(user("other", 0));
-    let read = pb.add(user("read", e.read));
+    let other = pb.add(user(velt_vir::MODULE_ACCESS[0], 0));
+    let read = pb.add(user(velt_vir::MODULE_ACCESS[2], e.read));
     let mut fb = FuncBuilder::internal("run", &[], I64);
     let (r, ignored) = (fb.local(I64), fb.local(I64));
     let b = fb.block();
@@ -336,12 +336,12 @@ fn program_with_library(e: Edit) -> Program {
     let mut new = p.externs[0].clone();
     (new.symbol, new.params, new.ret) = (ENTRY.into(), vec![U64, U64], U64);
     p.externs.push(new);
-    for (f, name) in [("other", "_Gmodule_state"), ("read", "_Gmodule_block")] {
-        let f = (p.funcs.iter_mut()).find(|x| x.symbol == f).expect(f);
-        f.symbol = name.into();
-        for b in &mut f.blocks {
-            if let Terminator::Call { callee, .. } = &mut b.term {
-                *callee = Callee::Extern(entry);
+    for f in velt_vir::MODULE_ACCESS {
+        for f in p.funcs.iter_mut().filter(|x| x.symbol == f) {
+            for b in &mut f.blocks {
+                if let Terminator::Call { callee, .. } = &mut b.term {
+                    *callee = Callee::Extern(entry);
+                }
             }
         }
     }
@@ -371,4 +371,33 @@ fn a_swap_sees_the_block_reached_through_any_entry_of_the_hook_library() {
     let (_, descs) = run(main);
     assert_ne!(descs[0], first);
     assert_eq!(descs, [descs[0], descs[0]]);
+}
+
+/// Workers with copies of the block: what runs again would change the program's own only. So nothing does, and the
+/// program restarts; any other edit is swapped in.
+#[test]
+fn an_initializer_runs_again_by_a_restart_where_workers_have_copies() {
+    let program = |e: Edit| {
+        let mut p = program_in(e, true);
+        let mut copy = (p.funcs.iter().find(|f| f.symbol == "module_drop"))
+            .expect("drop")
+            .clone();
+        copy.symbol = velt_vir::MODULE_COPY.into();
+        p.funcs.push(copy);
+        p
+    };
+    let mut session = session();
+    let main = session.load(&program(V1)).expect("load").main();
+    let first = run(main).1[0];
+    let edit = Edit { read: 2, ..V1 };
+    assert_eq!(
+        session.reload(&program(edit)),
+        Ok(Reload::Swapped { functions: 1 })
+    );
+    assert_eq!(run(main), (2, vec![first, first]));
+    let outcome = session.reload(&program(Edit { init: 6, ..edit }));
+    assert!(
+        matches!(&outcome, Ok(Reload::Restart(why)) if why.contains("workers")),
+        "{outcome:?}"
+    );
 }

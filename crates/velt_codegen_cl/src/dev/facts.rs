@@ -149,8 +149,7 @@ impl Facts {
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
         facts.main_code = main_code(program, &canon, &facts);
-        let hooks = StateHooks::new();
-        let passed = crate::bodies::each(&program.funcs, |f| hooks.passed(program, &f.whole()));
+        let passed = crate::bodies::each(&program.funcs, |f| state_passed(&f.whole()));
         facts.module_state = module_state(program, &canon, passed);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
@@ -391,7 +390,7 @@ fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
 /// block passes to `velt_module_state`, or on a native target to std's hooks instead (the
 /// executor in Velt's `schedModuleState` and `schedModuleBlock`, module_blocks.velt's
 /// `moduleState` and `moduleBlock` without it), which take it cast to a `usize`.
-/// `passed`: the descriptor each function passes ([`StateHooks::passed`]).
+/// `passed`: the descriptor each function passes ([`state_passed`]).
 fn module_state(
     program: &Program,
     canon: &Canon,
@@ -441,61 +440,21 @@ fn module_state(
     })
 }
 
-/// The std hooks that code passes the module state's descriptor to ([`module_state`]), by the names of their
-/// functions, compiled into the program. Their entries in the hook library need no list ([`Self::passed`]).
-pub(crate) struct StateHooks([String; 4]);
-
-/// The functions of a program that reach the module state's block for the others (velt_vir
-/// `module_state.rs` `build_module_access`).
-const ACCESS: [&str; 3] = ["_Gmodule_state", "_Gmodule_state_process", "_Gmodule_block"];
-
-impl StateHooks {
-    pub fn new() -> StateHooks {
-        StateHooks([
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_block)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(module_state)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(module_block)),
-        ])
+/// The descriptor that `func` reaches the module state's block by, if it is one of the functions that do
+/// ([`velt_vir::MODULE_ACCESS`]): the static that it gives first to what it calls. That may be one of several hooks
+/// of std, in the program or in a library, so none is named here: one left out would make the program count as one
+/// without module state, whose values a save never makes again.
+pub(crate) fn state_passed(func: &Function) -> Option<StaticId> {
+    if !velt_vir::MODULE_ACCESS.contains(&func.symbol.as_str()) {
+        return None;
     }
-
-    /// The descriptor that `func`, one of `program`'s, reaches the block by, if it does.
-    pub fn passed(&self, program: &Program, func: &Function) -> Option<StaticId> {
-        // `velt_module_state(desc, slot)` for a slot, `velt_module_block(desc)` for the block.
-        let reaches = |e: usize| {
-            (program.externs.get(e))
-                .is_some_and(|e| e.symbol == "velt_module_state" || e.symbol == "velt_module_block")
-        };
-        // The library's entry of a hook, whichever it is: what such a function calls there is given the
-        // descriptor first. One that isn't known here would leave the program without module state.
-        let access = ACCESS.contains(&func.symbol.as_str());
-        let entry = |e: usize| {
-            let prefix = velt_common::std_hooks::prebuilt::PREFIX;
-            access && (program.externs.get(e)).is_some_and(|e| e.symbol.starts_with(prefix))
-        };
-        let hook = |f: usize| (program.funcs.get(f)).is_some_and(|f| self.0.contains(&f.symbol));
-        func.blocks.iter().find_map(|b| match &b.term {
-            Terminator::Call {
-                callee: Callee::Extern(e),
-                args,
-                ..
-            } if reaches(e.0 as usize) => match args.first() {
-                Some(Operand::Const(Const::Static(s), _)) => Some(*s),
-                _ => None,
-            },
-            Terminator::Call {
-                callee: Callee::Extern(e),
-                args,
-                ..
-            } if entry(e.0 as usize) => args.first().and_then(|a| cast_static(func, a)),
-            Terminator::Call {
-                callee: Callee::Func(f),
-                args,
-                ..
-            } if hook(f.0 as usize) => args.first().and_then(|a| cast_static(func, a)),
-            _ => None,
-        })
-    }
+    func.blocks.iter().find_map(|b| match &b.term {
+        Terminator::Call { args, .. } => match args.first()? {
+            Operand::Const(Const::Static(s), _) => Some(*s),
+            arg => cast_static(func, arg),
+        },
+        _ => None,
+    })
 }
 
 /// The static `arg` holds when it is a local `func` assigns a static's address cast to an
