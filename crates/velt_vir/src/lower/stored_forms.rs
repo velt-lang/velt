@@ -7,9 +7,8 @@
 //! - **Stored forms.** Where code is put in a function value or in the slot of a table, lowering
 //!   notes the function and the form its callers use: of a value by the value's type, of a slot by
 //!   the calls through it. Once every function is built, each is compared with the function's own
-//!   form ([`Cx::check_forms`]). A closure that is only ever called by its constant's name is no
-//!   value of its type and is left out. In a compiler built for debugging, and with
-//!   `VELT_CAN_THROW=strict`.
+//!   form ([`Cx::wrong_form`]). A closure that is only ever called by its constant's name is no
+//!   value of its type and is left out. In every build: one that differs is an error.
 //! - **The tag.** With `VELT_CAN_THROW=strict` alone (the goldens), a call whose result is a value or
 //!   an error writes a tag that is neither before it, and stops the program when that is still there
 //!   after it. That sees every callee on a path that runs, whatever says its form: each such call goes
@@ -20,14 +19,21 @@
 //! code does alone.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::{Diagnostic, Span};
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
 use super::glue::{SlotKey, VtableKey};
 use super::operand::proj;
-use super::{can_throw, cint, ice, Cx, FnLower};
+use super::work_defs::work_def;
+use super::{can_throw, cint, Cx, FnLower};
+use crate::refusing::refuse;
 use crate::vir::{
     self, AggLayout, BinOp, Const, FuncId, Function, Operand, Place, Proj, Rvalue, Ty,
 };
+
+/// What to do about a function of another form.
+const REPORT: &str =
+    "please report it, with the program if you can: https://github.com/velt-lang/velt/issues";
 
 /// The tag of a result that no function has written.
 const NEITHER: i128 = 0xA5;
@@ -78,10 +84,6 @@ struct Said {
     calls: FxHashSet<(Slot, Form)>,
 }
 
-fn checked() -> bool {
-    cfg!(debug_assertions) || can_throw::strict()
-}
-
 impl Cx<'_> {
     /// The form of code called with an environment or a receiver before `args` that returns `ret` or
     /// throws `throws`.
@@ -103,7 +105,7 @@ impl Cx<'_> {
 
     /// The function being lowered writes its result as an `out`.
     pub(super) fn note_out(&mut self, out: Ty) {
-        if let Some(f) = self.cur_func.filter(|_| checked()) {
+        if let Some(f) = self.cur_func {
             self.forms.outs.insert(f, out);
         }
     }
@@ -117,17 +119,15 @@ impl Cx<'_> {
         code: FuncId,
         table: Option<VtableKey>,
     ) {
-        if checked() {
-            let slot = Slot::Iface(self.slot_key(key), margs.to_vec());
-            let entries = self.forms.entries.entry(slot).or_default();
-            entries.push((code, table));
-        }
+        let slot = Slot::Iface(self.slot_key(key), margs.to_vec());
+        let entries = self.forms.entries.entry(slot).or_default();
+        entries.push((code, table));
     }
 
     /// The table `key` is asked for, by code, or by another table's conversion
     /// ([`Self::note_conversion`]).
     pub(super) fn note_table(&mut self, key: VtableKey) {
-        if checked() && !std::mem::take(&mut self.forms.converting) {
+        if !std::mem::take(&mut self.forms.converting) {
             self.forms.asked.insert(key);
         }
     }
@@ -135,7 +135,7 @@ impl Cx<'_> {
     /// The next table asked for is `target`, in the table `of`: for a value of the interface of `of`
     /// that is converted to the target's.
     pub(super) fn note_conversion(&mut self, of: VtableKey, target: VtableKey) {
-        if let (true, VtableKey::Impl(i, ty), VtableKey::Impl(j, _)) = (checked(), of, target) {
+        if let (VtableKey::Impl(i, ty), VtableKey::Impl(j, _)) = (of, target) {
             let pair = (self.impl_iface_ty(i, ty), self.impl_iface_ty(j, ty));
             self.forms.converts.push((target, pair));
             self.forms.converting = true;
@@ -144,11 +144,9 @@ impl Cx<'_> {
 
     /// `code` is the entry of slot `slot` of the table of class `cls`.
     pub(super) fn note_class_entry(&mut self, cls: TyId, slot: u32, code: FuncId) {
-        if checked() {
-            let slot = self.first_with(cls, slot);
-            let entries = self.forms.entries.entry(slot).or_default();
-            entries.push((code, None));
-        }
+        let slot = self.first_with(cls, slot);
+        let entries = self.forms.entries.entry(slot).or_default();
+        entries.push((code, None));
     }
 
     /// Slot `slot` of class `cls`, by the class that has it first.
@@ -161,16 +159,35 @@ impl Cx<'_> {
         Slot::Class(first.unwrap_or(cls), slot)
     }
 
-    /// Stops the compiler where a function in a value or a table has another form than its callers use.
-    pub(super) fn check_forms(&self) {
+    /// The error where a function in a value or a table has another form than its callers use, which
+    /// is a fault of the compiler's. A build by units is lowered again from a whole check first
+    /// (`crate::refusing`).
+    pub(super) fn wrong_form(&self) -> Option<Diagnostic> {
         let converted = (self.forms.converts.iter())
             .filter(|(_, (from, to))| self.converts_iface(*from, *to))
             .map(|(table, _)| *table);
         let read: FxHashSet<VtableKey> =
             converted.chain(self.forms.asked.iter().copied()).collect();
-        if let Some(wrong) = self.forms.wrong(&self.funcs, &self.aggs, &read) {
-            ice(wrong);
-        }
+        let (func, words) = self.forms.wrong(&self.funcs, &self.aggs, &read)?;
+        refuse(&words);
+        let mut work = self.work_map.iter().filter(|(_, id)| **id == func);
+        let def = work.find_map(|(work, _)| work_def(work));
+        let def = def.map(|d| self.fn_def(d));
+        // A function without a name is written in the one its name begins with.
+        let name = def.map_or("", |f| f.name.as_str());
+        let what = match name.split_once("::{closure#") {
+            Some((of, _)) => format!("a function written in `{of}`"),
+            None => format!("`{name}`"),
+        };
+        let message = format!(
+            "{what} would be called in another way than it is made: a fault in velt, not in this program"
+        );
+        let span = def.map_or(Span::DUMMY, |f| f.span);
+        Some(
+            Diagnostic::error(message, span)
+                .with_note(REPORT)
+                .with_note(words),
+        )
     }
 }
 
@@ -193,14 +210,14 @@ impl Forms {
         self.outs.remove(&f);
     }
 
-    /// The first function of `funcs` that has another form than its callers use, in words. `read`:
-    /// the tables that something reads.
+    /// The first function of `funcs` that has another form than its callers use, and both forms in words.
+    /// `read`: the tables that something reads.
     fn wrong(
         &self,
         funcs: &[Option<Function>],
         aggs: &[AggLayout],
         read: &FxHashSet<VtableKey>,
-    ) -> Option<String> {
+    ) -> Option<(FuncId, String)> {
         let layout = |t: Ty| match t {
             Ty::Agg(a) => Some(&aggs[a.0 as usize]),
             _ => None,
@@ -221,14 +238,14 @@ impl Forms {
             };
         self.said.values().find_map(|said| {
             let mut values = said.values.iter();
-            let value =
-                values.find_map(|((f, form), what)| Some(words(differs(*f, form)?, form, what)));
+            let value = values
+                .find_map(|((f, form), what)| Some((*f, words(differs(*f, form)?, form, what))));
             value.or_else(|| {
                 said.calls.iter().find_map(|(slot, form)| {
                     let mut entries = self.entries.get(slot).into_iter().flatten();
                     entries.find_map(|(f, table)| {
                         table.is_none_or(|t| read.contains(&t)).then_some(())?;
-                        Some(words(differs(*f, form)?, form, slot))
+                        Some((*f, words(differs(*f, form)?, form, slot)))
                     })
                 })
             })
@@ -239,9 +256,7 @@ impl Forms {
 impl FnLower<'_, '_> {
     /// `code` is put in a function value whose callers go by the type `ty`, as `what` says.
     pub(super) fn note_value(&mut self, code: &Operand, ty: TyId, what: &'static str) {
-        if checked() {
-            self.note_form(code, ty, what, false);
-        }
+        self.note_form(code, ty, what, false);
     }
 
     /// `by_place`: it is given each argument's address.
@@ -272,7 +287,7 @@ impl FnLower<'_, '_> {
 
     /// [`Self::note_value`] of the code of closure `def`.
     pub(super) fn note_closure_code(&mut self, def: DefId, code: &Operand, ty: TyId) {
-        if checked() && !self.cx.only_called(def) {
+        if !self.cx.only_called(def) {
             let targs = self.targs.clone();
             // A lock gives its value by its address to its callback, whatever the type.
             if self.cx.by_ref_param(def, &targs) {
@@ -291,9 +306,6 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         gives: (TyId, Option<TyId>),
     ) {
-        if !checked() {
-            return;
-        }
         if let TyKind::Dyn(iface, iargs) = self.cx.kind(dty) {
             let key = self.cx.slot_key((iface, iargs, slot));
             self.note_call(Slot::Iface(key, margs.to_vec()), args, gives);
@@ -307,10 +319,8 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         gives: (TyId, Option<TyId>),
     ) {
-        if checked() {
-            let slot = self.cx.first_with(cls, slot);
-            self.note_call(slot, args, gives);
-        }
+        let slot = self.cx.first_with(cls, slot);
+        self.note_call(slot, args, gives);
     }
 
     fn note_call(&mut self, slot: Slot, args: &[hir::Expr], (ret, throws): (TyId, Option<TyId>)) {
@@ -347,6 +357,13 @@ impl FnLower<'_, '_> {
         self.panic_msg("a call that may throw gave neither a value nor an error (can_throw)");
         self.switch_to(written);
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A function that makes a value of itself leaves out the adapter to the form of its type
+    /// (`FnLower::closure_sibling`): a fault, for the test of what is said of one.
+    pub(crate) static LEAVE_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
