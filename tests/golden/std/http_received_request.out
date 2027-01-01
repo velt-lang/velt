@@ -1,0 +1,8 @@
+GET http://a.test/items?x=1 7
+GET http://a.test/items?x=1 7
+GET http://a.test/items?x=1 7
+http://b.test/c
+TypeError: Failed to parse URL from 
+TypeError: Failed to parse URL from 
+TypeError: Failed to parse URL from 
+TypeError: Failed to parse URL from /a
