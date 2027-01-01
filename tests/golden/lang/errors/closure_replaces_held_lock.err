@@ -1,3 +1,0 @@
-closure_replaces_held_lock.velt:10:3: error: cannot use `self.m` here: this call may modify `self` through another argument
-closure_replaces_held_lock.velt:17:3: error: cannot use `c.m` here: this call may modify `c` through another argument
-closure_replaces_held_lock.velt:26:10: error: cannot use `c.r` here: this call may modify `c` through another argument

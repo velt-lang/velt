@@ -53,6 +53,7 @@ mod cursor_params;
 mod elems_stay;
 mod fitting;
 mod groups;
+mod held_lock;
 pub(crate) mod intrinsic_code;
 mod iteration;
 mod keeps;
@@ -418,6 +419,10 @@ impl Checker<'_, '_> {
                 u.access = Access::Unique;
             }
         }
+        if mutex_with && behind_shared {
+            let first = usize::from(held.is_some());
+            held_lock::hold(&col, args, &mut uses, first, self.replaced);
+        }
         if key_only && held.is_none() && uses.len() == 2 {
             drop_key_through_receiver(&mut uses);
         }
@@ -480,8 +485,7 @@ impl Checker<'_, '_> {
                     && u.text != w.text
                     && *relaxed.get_or_init(|| callee.is_some_and(|c| self.relaxed_callee(c)))
         };
-        // An intrinsic works on its operand in place, a lock's `with` on the value it holds: a closure
-        // that puts another lock in the instance would free the one that is held.
+        // An intrinsic works on its operand in place: a closure may not put another there meanwhile.
         let in_place = matches!(callee, Some(Callee::Intrinsic(_)));
         let instance =
             |l: LocalId| !in_place && (self.cx.class_of(self.locals[l.0 as usize].ty)).is_some();
