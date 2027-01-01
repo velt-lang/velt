@@ -1,3 +1,2 @@
-cannot move `c` here: it is already borrowed by this call
 cannot move `xs` here: it is already borrowed by this call
 cannot move `ys` here: it is already borrowed by this call
