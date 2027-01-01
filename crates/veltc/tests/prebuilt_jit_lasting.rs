@@ -354,7 +354,8 @@ fn a_program_ends_as_without_it() {
     let ends = |end: &str| {
         format!("async function late(): Promise<void> {{ await sleep(5); {end} }}\nasync function main() {{\n  for (let i = 0; i < 300; i++) console.log(`line ${{i}}`);\n  await spawn(late());\n  console.log(\"after\");\n}}\n")
     };
-    let place = Place::linked(&ends(""));
+    // (The first one goes on: a library opens in the process that had it linked, which ends with its program.)
+    let place = Place::linked(&ends("await sleep(600_000);"));
     for (end, code, last) in [
         ("", 0, "after"),
         ("console.log(\"exits\"); process.exit(3);", 3, "exits"),
