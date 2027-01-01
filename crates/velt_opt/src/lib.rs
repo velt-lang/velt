@@ -26,7 +26,9 @@
 //! - `inline`: bottom-up inlining of small / called-once direct callees.
 //! - `const_fields`: constant fields of aggregate locals (closure code pointers) propagated
 //!   into their reads, also through read-only pointers, plus cloning of callees that receive
-//!   a known closure (specialization), so closure calls become direct calls.
+//!   a known closure (specialization), so closure calls become direct calls. The function a module
+//!   constant holds (`const step = pipe(inc, twice)`) is known where the constant is read, and a
+//!   copy of its code is made for the functions it captured.
 //! - `vtable_loads`: loads of a new object's vtable pointer and of method slots of static
 //!   vtables become constants, so `constfold` turns virtual calls on objects of a known class
 //!   into direct calls.

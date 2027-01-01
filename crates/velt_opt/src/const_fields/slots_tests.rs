@@ -26,6 +26,8 @@ enum With {
     EnvCopied,
     /// The initializer hands the environment to another function too.
     EnvKnownElsewhere,
+    /// The initializer hands the state's block to another function.
+    BlockHandedOn,
     /// The captured function has an environment of its own.
     CaptureWithEnv,
 }
@@ -153,6 +155,9 @@ fn program(with: With) -> Program {
     if with == With::StoredTwice {
         fb.push(b, Stmt::Assign(through(block, state, &[0]), made));
     }
+    if with == With::BlockHandedOn {
+        b = fb.call(b, Callee::Func(keeps), vec![copy_local(block)], None);
+    }
     if with == With::EnvKnownElsewhere {
         b = fb.call(b, Callee::Func(keeps), vec![copy_local(env)], None);
     }
@@ -269,6 +274,13 @@ fn a_slot_that_another_function_stores_into_is_read_as_before() {
 #[test]
 fn a_slot_stored_into_twice_is_read_as_before() {
     let p = optimized(With::StoredTwice);
+    assert_eq!(called(&p, named(&p, "main")), None);
+}
+
+/// Whoever has the block may store into any slot.
+#[test]
+fn a_block_handed_on_by_an_initializer_stops_the_pass() {
+    let p = optimized(With::BlockHandedOn);
     assert_eq!(called(&p, named(&p, "main")), None);
 }
 

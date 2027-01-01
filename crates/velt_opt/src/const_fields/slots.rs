@@ -23,7 +23,9 @@
 //! functions (`_Gmodule_…`: the initializers, the drop, the copy for an isolate), and through places
 //! of the block's type. Before the first round ([`Slots::find`]), every other function is looked
 //! through: a slot that one of them writes, or takes the address of for more than reading, may
-//! change (a `let`); a block pointer used as a value stops the pass for the program. A slot none of
+//! change (a `let`); a block pointer used as a value, there or in an initializer, stops the pass for
+//! the program. A function declared here and defined in another object reaches no block (std's
+//! objects hold no code that does, docs/internals/design/std-object.md "State of its own"). A slot none of
 //! them writes is written by the initializers alone, and is known when they store into it once, a
 //! closure with constant code. Running an initializer again (`velt test`, a library's start) stores
 //! the same.
@@ -34,6 +36,8 @@
 //! its address for reading alone, and hands its environment to nobody (`slot_reads::env_pointers`).
 //!
 //! This file finds what the slots hold; `slot_reads` changes the functions that read them.
+
+use std::cell::OnceCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_vir::vir::{
@@ -135,14 +139,20 @@ impl Slots {
             });
             found
         })?;
-        let ro = ReadOnly::of(program, &Away::default());
+        let keeps = |f: &FuncId| keeps_block(program, &program.funcs[f.0 as usize].whole());
+        if !inits.iter().all(keeps) {
+            return None;
+        }
+        // Asked by few programs: only where a slot's address is taken.
+        let ro = OnceCell::new();
+        let ro = || ro.get_or_init(|| ReadOnly::of(program, &Away::default()));
         let mut written = FxHashSet::default();
         for func in &program.funcs {
             if func.symbol.starts_with(STATE_FUNCTIONS) || !func.has_body() {
                 continue;
             }
             let func = func.whole();
-            if !writes(&func, &lookups, block, &ro, &mut written) {
+            if !writes(&func, &lookups, block, ro, &mut written) {
                 return None;
             }
         }
@@ -239,13 +249,40 @@ fn each_place(func: &Function, f: &mut impl FnMut(&Place, PlaceUse)) {
     }
 }
 
+/// Whether initializer `func` gives the block it is given to the state's own functions alone
+/// (`_Gmodule_ready`), and reaches it only through places.
+fn keeps_block(program: &Program, func: &Function) -> bool {
+    const BLOCK: Local = Local(0);
+    let bare = |p: &Place| p.local == BLOCK && p.proj.is_empty();
+    let mut ok = true;
+    for block in &func.blocks {
+        block
+            .stmts
+            .iter()
+            .for_each(|s| stmt_places(s, &mut |p, _| ok &= !bare(p)));
+        let own = match &block.term {
+            Terminator::Call {
+                callee: Callee::Func(f),
+                ..
+            } => program.funcs[f.0 as usize]
+                .symbol
+                .starts_with(STATE_FUNCTIONS),
+            _ => false,
+        };
+        term_places(&block.term, &mut |p, how| {
+            ok &= !bare(p) || (own && how == PlaceUse::Read);
+        });
+    }
+    ok
+}
+
 /// Notes the slots that `func`, not one of the state's own functions, may change. False: it does
 /// something with the block that this pass does not follow.
-fn writes(
+fn writes<'r>(
     func: &Function,
     lookups: &[FuncId],
     block: AggId,
-    ro: &ReadOnly,
+    ro: impl Fn() -> &'r ReadOnly,
     written: &mut FxHashSet<u32>,
 ) -> bool {
     let blocks: FxHashSet<Local> = (func.blocks.iter())
@@ -293,7 +330,7 @@ fn writes(
     if !addresses.is_empty() {
         let usage = Usage::of(func);
         let locals: Vec<Local> = addresses.iter().map(|(l, _)| *l).collect();
-        let read_only = ro.read_only_locals(func, &locals, true);
+        let read_only = ro().read_only_locals(func, &locals, true);
         for ((l, slot), read_only) in addresses.into_iter().zip(read_only) {
             if !read_only || !usage.is_register(l) || usage.get(l).defs != 1 {
                 written.insert(slot);
