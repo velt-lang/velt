@@ -22,9 +22,20 @@ pub(super) enum ComponentFn {
     Named {
         callee: ast::Expr,
         takes_props: bool,
+        /// It takes what the runtime gives beside the props as well ([`FnCx::runtime_gives`]).
+        takes_out: bool,
     },
     /// Any other function value (a local arrow function, …), already evaluated.
     Value(hir::Expr),
+}
+
+/// What a component may take beside its props.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Second {
+    /// What it likes (an automatic runtime).
+    Any,
+    /// What the runtime gives, if anything.
+    Of(Option<TyId>),
 }
 
 /// The type parameters of a component: their names, and the defaults of those that have one
@@ -63,7 +74,8 @@ impl FnCx<'_, '_> {
             return h;
         }
         let tag = name.to_source();
-        let resolved = self.component(name, &tag, false).and_then(|c| {
+        let gives = self.runtime_gives(p);
+        let resolved = self.component(name, &tag, Second::Of(gives)).and_then(|c| {
             let rt = self.component_runtime_fn(p, &c, &tag, name.span())?;
             Some((c, rt))
         });
@@ -108,7 +120,9 @@ impl FnCx<'_, '_> {
             _ => (d, f),
         };
         let ret = self.cx.subst(c.ret, &type_args);
-        let natural = self.cx.ty.fn_ptr(vec![props.ty], ret);
+        let mut takes = vec![props.ty];
+        takes.extend(gives);
+        let natural = self.cx.ty.fn_ptr(takes, ret);
         let expected = self.runtime_component_type(d, props.ty, natural);
         if matches!(c.func, ComponentFn::Named { .. }) && !self.result_fits(natural, expected) {
             let (n, e) = (self.cx.display(natural), self.cx.display(expected));
@@ -289,6 +303,35 @@ impl FnCx<'_, '_> {
         None
     }
 
+    /// What the runtime gives a component beside its props: the second parameter of the functions its
+    /// `jsxComponent` takes (`component: (props: P, out: Out) => R`), if they have one.
+    fn runtime_gives(&mut self, p: &Provider) -> Option<TyId> {
+        let component = self.cx.fn_info(p.component).params.first()?.ty;
+        match self.cx.ty.kind(component) {
+            TyKind::FnPtr { params, .. } => match params[..] {
+                [_, out] => Some(out),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Why a component whose parameters are `params` can't be used, if it can't: `second` says what it may
+    /// take beside its props.
+    fn refused_params(&mut self, params: &[TyId], second: Second) -> Option<String> {
+        match (params, second) {
+            ([] | [_], _) | (_, Second::Any) => None,
+            ([_, takes], Second::Of(Some(gives))) if self.fits(gives, *takes) => None,
+            ([_, takes], Second::Of(Some(gives))) => {
+                let (t, g) = (self.cx.display(*takes), self.cx.display(gives));
+                Some(format!(
+                    "its second parameter is `{t}`, and the JSX provider gives it `{g}`"
+                ))
+            }
+            _ => Some("a component takes one parameter, its props".to_string()),
+        }
+    }
+
     /// The runtime's `component` parameter type for props `props` and a component of type
     /// `natural` (that type itself where the runtime's signature leaves it open).
     fn runtime_component_type(&mut self, d: DefId, props: TyId, natural: TyId) -> TyId {
@@ -325,12 +368,13 @@ impl FnCx<'_, '_> {
         &mut self,
         name: &ast::JsxName,
         tag: &str,
-        automatic: bool,
+        second: Second,
     ) -> Option<Component> {
+        let automatic = second == Second::Any;
         let callee = callee_ast(name);
         if let Some((d, id_span)) = self.named_fn(&callee) {
             self.cx.rec_ref(id_span, Target::Def(d));
-            return self.fn_component(d, callee, tag, automatic);
+            return self.fn_component(d, callee, tag, second);
         }
         let value = self.expr(&callee, None, Want::Borrow);
         if automatic && self.open_tag(value.ty) {
@@ -360,11 +404,14 @@ impl FnCx<'_, '_> {
             }
             return None;
         };
+        if let Some(why) = self.refused_params(&params, second) {
+            self.not_component(tag, name.span(), why);
+            return None;
+        }
         let props = match params[..] {
-            [props] => props,
-            [props, ..] if automatic => props,
+            [props, ..] => props,
             [] if automatic => self.cx.anon_type(&[], self.module),
-            _ => {
+            [] => {
                 let why = "a component takes one parameter, its props".to_string();
                 self.not_component(tag, name.span(), why);
                 return None;
@@ -429,14 +476,14 @@ impl FnCx<'_, '_> {
         def: DefId,
         callee: ast::Expr,
         tag: &str,
-        automatic: bool,
+        second: Second,
     ) -> Option<Component> {
         let c = self.fn_callable(def, String::new(), callee.span);
         let f = self.cx.fn_info(def);
         let simple = f.name.rsplit("::").next().unwrap_or(&f.name).to_string();
         let identity = format!("{}#{simple}", self.cx.modules[f.module].path);
-        if c.params.len() > 1 && !automatic {
-            let why = "a component takes one parameter, its props".to_string();
+        let params: Vec<TyId> = c.params.iter().map(|p| p.ty).collect();
+        if let Some(why) = self.refused_params(&params, second) {
             self.not_component(tag, callee.span, why);
             return None;
         }
@@ -447,7 +494,8 @@ impl FnCx<'_, '_> {
         Some(Component {
             func: ComponentFn::Named {
                 callee,
-                takes_props: c.params.len() == 1,
+                takes_props: !params.is_empty(),
+                takes_out: params.len() == 2,
             },
             props,
             ret: c.ret,
