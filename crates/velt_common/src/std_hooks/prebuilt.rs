@@ -385,6 +385,8 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/out_posix",
             "std/lang/hooks/out_darwin",
             "std/lang/hooks/out_linux",
+            "std/lang/hooks/log_none",
+            "std/lang/hooks/log_android",
             "std/lang/hooks/out_win32",
             "std/lang/hooks/out_exit_win32",
             "std/lang/hooks/out_wasi",

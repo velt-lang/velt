@@ -1,0 +1,13 @@
+// velt/lang/hooks (internal): `#out-log` on a system whose programs write to their standard output
+// alone (Android's, log_android.velt, has a log besides).
+
+/** There is none: nothing below is asked. */
+export const HAS_LOG: bool = false;
+
+/** Whether what is written to `fd` goes to the log: never. */
+export function toLog(fd: i32): bool {
+  return false;
+}
+
+/** Writes to the log (`toLog`): never called. */
+export function logWrite(fd: i32, p: usize, n: usize): void {}
