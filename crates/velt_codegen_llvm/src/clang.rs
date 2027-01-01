@@ -329,15 +329,34 @@ pub(crate) fn run_piped(
         )
     })?;
     if !out.status.success() {
-        bail!(
-            "codegen: {name} failed on the generated IR (this is a compiler bug):\n{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        bail!("{}", failed(name, out.status, &out.stderr));
     }
     // A tool that failed may stop reading: then its error above is reported, not the broken
     // pipe. One that succeeded without reading all of its input compiled only part of it.
     fed.map_err(|e| format!("codegen: cannot write the IR to {name}: {e}"))?;
     Ok(out.stdout)
+}
+
+/// What to say of the tool `name` that ended with `status`. One that a signal ended found no fault
+/// in the IR: the system stops the largest process when the memory runs out, and that is the tool
+/// with a large program in one piece.
+fn failed(name: &str, status: std::process::ExitStatus, stderr: &[u8]) -> String {
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    #[cfg(not(unix))]
+    let signal = None::<i32>.filter(|_| status.code().is_none());
+    match signal {
+        Some(signal) => format!(
+            "codegen: {name} was ended by signal {signal} before it was done, which the system does \
+             when the memory runs out: $VELT_CODEGEN_UNITS=<count> compiles the program in that \
+             many parts, each of which takes less\n{}",
+            String::from_utf8_lossy(stderr)
+        ),
+        None => format!(
+            "codegen: {name} failed on the generated IR (this is a compiler bug):\n{}",
+            String::from_utf8_lossy(stderr)
+        ),
+    }
 }
 
 /// clang's optimization flag for release builds: `-O3`, or `$VELT_LLVM_OPT` (`1`, `2`, `3`, `s`
@@ -364,6 +383,22 @@ fn parse_opt_level(level: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool the system ended is not said to have found a fault in the IR.
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_a_signal_ended_is_told_apart() {
+        let ends = |how: &str| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", how]);
+            run_piped(cmd, b"", "llc").unwrap_err().to_string()
+        };
+        let said = ends("kill -9 $$");
+        assert!(said.contains("signal 9"), "{said}");
+        assert!(said.contains("VELT_CODEGEN_UNITS"), "{said}");
+        assert!(!said.contains("compiler bug"), "{said}");
+        assert!(ends("exit 3").contains("compiler bug"));
+    }
 
     #[test]
     fn half_ops_are_what_clang_defines() {
