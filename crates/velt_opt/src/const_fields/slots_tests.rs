@@ -174,7 +174,8 @@ fn program(with: With) -> Program {
         fb.local(Ty::I64),
     );
     let b = fb.block();
-    let b = fb.call(b, Callee::Extern(block_memory), vec![], Some(start));
+    // The start gives the block to the initializer, as that of a file with statements does.
+    let b = fb.call(b, Callee::Func(lookup), vec![int(0, Ty::U64)], Some(start));
     let b = fb.call(b, Callee::Func(init), vec![copy_local(start)], None);
     let b = fb.call(b, Callee::Func(lookup), vec![int(0, Ty::U64)], Some(block));
     if with == With::SlotAssigned {
