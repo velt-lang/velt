@@ -7,6 +7,7 @@ import {
   RECORD_EXTEND,
   RECORD_EXTEND_SYMBOLS,
   RECORD_GET,
+  RECORD_PUT,
   RECORD_SET,
 } from "velt/lang/hooks/keys";
 import { arrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
@@ -36,7 +37,7 @@ import type { Owned } from "velt/lang/intrinsics/modes";
 export function anyToRecordAny(o: any): Record<string, any> {
   const r: Record<string, any> = {};
   for (const k of Object.keys(o)) {
-    r[k] = anyEntry(o, k);
+    r[RECORD_PUT](k, anyEntry(o, k));
   }
   return r;
 }
@@ -45,7 +46,7 @@ export function anyToRecordAny(o: any): Record<string, any> {
 export function anyToRecord<V>(o: any): Record<string, V> {
   const r: Record<string, V> = {};
   for (const k of Object.keys(o)) {
-    r[k] = anyEntry(o, k) as V;
+    r[RECORD_PUT](k, anyEntry(o, k) as V);
   }
   return r;
 }
