@@ -355,7 +355,8 @@ impl FnCx<'_, '_> {
     fn dynamic_to_string(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         if self.cx.scopes[self.module].is_std {
             // The hooks' bodies: the dispatch itself.
-            let through = self.in_hook(velt_common::std_hook!(any_target_tag));
+            let through =
+                self.in_hook(velt_common::std_hook!(any_target_tag_by_class)) && self.uses_proxy();
             let v = ast::ExprKind::Ident(ast::Ident {
                 name: "v".into(),
                 span,

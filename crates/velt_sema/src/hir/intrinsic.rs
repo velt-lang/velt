@@ -677,8 +677,7 @@ pub enum Intrinsic {
     /// call `x.key(args)`; each argument is converted to the parameter's type as by `AnyTo`. `text`
     /// names the callee in a `TypeError` (`x.key is not a function`).
     AnyCall,
-    /// `(f: borrow any, text: string, args: owned any...) -> any`: calling the function value `f`
-    /// holds (`text` as for `AnyCall`).
+    /// `(f: borrow any, text: string, args: owned any...) -> any`: a call of the function `f` holds.
     AnyApply,
     /// `(f: borrow any, this: borrow any, text: string, args: owned any...) -> any`: `AnyApply`
     /// with `this` for a function expression taking `this` (std/lang/this_fn's `ThisFn`): a member
@@ -709,6 +708,7 @@ pub enum Intrinsic {
     AnyPromise,
     /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic (of a type parameter: `, true`).
     AnyIsPromise,
+    AnyClassText, // std only: `(x: borrow any, which: i64) -> string | undefined` (hir_encodings.md).
     /// std only: `(name: string literal) -> bool`, a constant: can the program call array method
     /// `name` through `any`, so its generic algorithm on a proxy can run (velt/lang/proxy/array)?
     /// True when `name` is called by name, a method by a computed name, or a method may be held

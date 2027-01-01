@@ -4,8 +4,14 @@
 
 import { anyHasOwn } from "./any_object";
 import { panicKeyText } from "./panic";
-import { anyIsPromise, noteStdUse, strByteAt, strByteLen } from "velt/lang/intrinsics";
-import { cold } from "velt/lang/intrinsics/decorators";
+import {
+  anyClassText,
+  anyIsPromise,
+  noteStdUse,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
+import { cold, inline } from "velt/lang/intrinsics/decorators";
 import { byteSlice } from "velt/lang/string/byte_slice";
 
 /**
@@ -207,22 +213,43 @@ export function anyPrototypeOf(v: any): ObjectPrototype | null {
 }
 
 /**
- * `Object.prototype.toString.call(v)` of an `any` (or `object`) `v`: sema writes the dispatch over the
- * program's classes (velt_sema `object_own.rs`) into this body, once.
+ * `Object.prototype.toString.call(v)` of an `any` (or `object`) `v`: the text in the table of its class
+ * (velt_vir `class_ids/texts.rs`), which has none for a class with a tag of its own.
  */
+@inline("always")
 export function anyInstanceTag(v: any): string {
+  const text = anyClassText(v, 1);
+  return text === undefined ? anyInstanceTagByClass(v) : text;
+}
+
+/** `anyInstanceTag`: sema writes the dispatch over the program's classes (velt_sema `object_own.rs`) into this body, once. */
+export function anyInstanceTagByClass(v: any): string {
   return Object.prototype.toString.call(v);
 }
 
 /** `anyInstanceTag` in a program with `Proxy`, of a `v` whose traps gave no tag: a proxy has its target's. */
+@inline("always")
 export function anyTargetTag(v: any): string {
+  const text = anyClassText(v, 1);
+  return text === undefined ? anyTargetTagByClass(v) : text;
+}
+
+/** `anyTargetTag` by the dispatch over the program's classes, which sema writes into this body. */
+export function anyTargetTagByClass(v: any): string {
   return Object.prototype.toString.call(v);
 }
 
 /**
- * `v.constructor.name` of an `any` (or `object`) `v`, and of an instance of a class with subclasses: sema
- * writes the dispatch over the program's classes (velt_sema `ctor_name.rs`) into this body, once.
+ * `v.constructor.name` of an `any` (or `object`) `v`, and of an instance of a class with subclasses: the
+ * name in the table of its class (velt_vir `class_ids/texts.rs`), where it has one.
  */
+@inline("always")
 export function anyConstructorName(v: any): string {
+  const name = anyClassText(v, 0);
+  return name === undefined ? anyConstructorNameByClass(v) : name;
+}
+
+/** `anyConstructorName`: sema writes the dispatch over the program's classes (velt_sema `ctor_name.rs`) into this body, once. */
+export function anyConstructorNameByClass(v: any): string {
   return v.constructor.name;
 }

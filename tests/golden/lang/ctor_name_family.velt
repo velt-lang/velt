@@ -8,7 +8,7 @@ class Part {
 class Wind extends Part {}
 class Gust extends Wind {}
 class Water extends Part {
-  label(): string {
+  override label(): string {
     return "w:" + super.label();
   }
 }
@@ -54,3 +54,31 @@ const all: Many[] = [new Many(), new M0(), new M1(), new M2(), new M3(), new M4(
 console.log(all.map(many).join(" "));
 const w: Wind = new Gust();
 console.log(w.constructor.name, w.constructor.name.length, (w as Part).constructor.name);
+
+// Through `any`, its name and its tag: of classes, of a class with a tag of its own and one below it, of
+// the library's classes and ones below them, and of values that are no class instances.
+class Plain {
+  x: number = 1;
+}
+class Tagged {
+  get [Symbol.toStringTag](): string {
+    return "T" + this.constructor.name;
+  }
+}
+class Below extends Tagged {}
+class Bad extends TypeError {}
+class Table extends Map<string, number> {}
+const record: Record<string, number> = { a: 1 };
+const values: any[] = [
+  new Plain(), new Gust(), new M4(), new NumBox(3), new Tagged(), new Below(), new Error("e"),
+  new TypeError("t"), new Bad("b"), new Map<string, number>(), new Table(), new Set<number>(),
+  new Date(0), record, { a: 1 }, [1], ["a"], 1, 1.5, "s", true, Symbol("y"), Promise.resolve(1),
+];
+for (const v of values) {
+  console.log(v.constructor.name, Object.prototype.toString.call(v));
+}
+const objects: object[] = [new Plain(), new Below(), [1], { b: 2 }];
+console.log(objects.map((o) => o.constructor.name + Object.prototype.toString.call(o)).join(" "));
+for (const v of [undefined, null, () => 1] as any[]) {
+  console.log(Object.prototype.toString.call(v));
+}

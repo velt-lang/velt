@@ -65,3 +65,39 @@ fn a_read_of_the_class_held_has_one_size_whatever_the_classes() {
         assert_eq!(size(3, proxy), size(60, proxy), "{proxy}");
     }
 }
+
+/// The display of a class holds the constant texts its dispatch gives (class_ids/texts.rs): the name of
+/// its constructor and its tag, not the tag of a class with a tag of its own or below one.
+#[test]
+fn a_class_s_display_has_its_constant_texts() {
+    let v = lower_src(
+        "class Plain {}\nclass Tagged {\n  get [Symbol.toStringTag](): string {\n    return \"own\";\n  }\n}\n\
+         class Below extends Tagged {}\nconst all: any[] = [new Plain(), new Tagged(), new Below(), 1];\n\
+         for (const x of all) {\n  \
+         console.log(x.constructor.name, Object.prototype.toString.call(x));\n}\n",
+    );
+    let text = |c: &vir::Const| -> String {
+        let vir::Const::Static(object) = c else {
+            panic!("a text that is no static: {c:?}")
+        };
+        let vir::Const::Static(bytes) = &v.statics[object.0 as usize].relocs[0].1 else {
+            panic!("a string object without its text")
+        };
+        String::from_utf8_lossy(&v.statics[bytes.0 as usize].bytes).into_owned()
+    };
+    let found: Vec<Vec<(u32, String)>> = (v.statics.iter())
+        .filter(|s| s.address_free && !s.relocs.is_empty() && !s.position)
+        .map(|s| s.relocs.iter().map(|(at, c)| (*at, text(c))).collect())
+        .collect();
+    let named = |name: &str| found.iter().find(|d| d[0] == (0, name.to_string()));
+    for (name, tag) in [
+        ("Plain", Some("[object Object]")),
+        ("Number", Some("[object Number]")),
+        ("Tagged", None),
+        ("Below", None),
+    ] {
+        let display = named(name).unwrap_or_else(|| panic!("no display names `{name}`: {found:?}"));
+        let given = display.get(1).map(|(at, t)| (*at, t.as_str()));
+        assert_eq!(given, tag.map(|t| (8, t)), "{name}");
+    }
+}

@@ -438,7 +438,8 @@ impl FnCx<'_, '_> {
     }
 
     /// The constructor's name of the class instance `s`, whose class is one of `names`
-    /// ([`Self::family_names`]): written in place, as it doesn't grow with the program.
+    /// ([`Self::family_names`]): written in place, as it doesn't grow with the program, which
+    /// then may need no dispatch at all.
     fn family_ctor_name(
         &mut self,
         s: hir::Expr,
@@ -464,10 +465,11 @@ impl FnCx<'_, '_> {
     }
 
     /// The constructor's name of the value of the dynamic `s`, by its class: the hook
-    /// `anyConstructorName`, whose body (the same read) is the dispatch over the program's classes.
+    /// `anyConstructorName`, which reads it from the class's table, or calls the function whose body
+    /// (the same read) is the dispatch over the program's classes.
     fn dynamic_ctor_name(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         let str_ = self.cx.ty.str_;
-        if !self.in_hook(velt_common::std_hook!(any_constructor_name)) {
+        if !self.in_hook(velt_common::std_hook!(any_constructor_name_by_class)) {
             return self.in_one_body(s, str_, span, |v| {
                 hooks::any_constructor_name(ty::Any::of(v))
             });

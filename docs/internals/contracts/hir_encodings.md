@@ -1905,6 +1905,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   With a literal `true` after a boxed variable of a type parameter it is `false` in the instantiations
   where what the promise settles with is not of that type (sema `param_promise.rs`: the `return r` of
   an `R` in an async function, #6259). Additive.
+- `Intrinsic::AnyClassText(x, which)`, std only, borrows the dynamic `x`: a constant text of the class
+  of what it holds, as `string | undefined`, read from the class's display (velt_vir
+  `lower/class_ids/texts.rs`): `which` 0 its constructor's name, 1 its `[object Tag]`. `undefined` where
+  the display has none: the caller then asks the dispatch over the program's classes, whose constant
+  arms these are. Additive.
 - The table of `any_impl` for a concrete type is its type descriptor (velt_vir `lower/any.rs`).
   Besides the hidden slots of every interface table it holds, at slot 0, the `typeof` tag (an
   integer: 0 `undefined`, 1 `null`, 2 boolean, 3 number, 4 string, 5 symbol, 6 function, 7

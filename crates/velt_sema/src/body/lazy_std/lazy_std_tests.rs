@@ -280,8 +280,14 @@ fn every_hook_lowering_calls_is_marked_lowered() {
     }
     assert!(names.iter().any(|n| n == "any_loose_eq"), "{names:?}");
     // Looked for among the calls of the checked code, which keep it live (record_shaped.rs
-    // `shaped_literals`), and not called by lowering.
-    const RECOGNIZED: &[&str] = &["record_shaped_new"];
+    // `shaped_literals`), or whose bodies it reads where that code calls them (class_ids/texts.rs),
+    // and not called by lowering.
+    const RECOGNIZED: &[&str] = &[
+        "record_shaped_new",
+        "any_constructor_name_by_class",
+        "any_instance_tag_by_class",
+        "any_target_tag_by_class",
+    ];
     let unmarked: Vec<&String> = (names.iter())
         .filter(|n| !RECOGNIZED.contains(&n.as_str()))
         .filter(|n| {

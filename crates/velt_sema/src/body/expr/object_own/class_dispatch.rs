@@ -5,8 +5,9 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use crate::body::expr::setters::synth;
+use crate::body::places::{is_place, set_place_mode};
 use crate::body::FnCx;
-use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId};
+use crate::hir::{self, AdtKind, DefId, ExprKind as H, TyId, UseMode};
 use crate::hook_calls::{self as hooks, ty, Call, HookTy};
 use crate::units::asked::Question;
 
@@ -56,8 +57,16 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let any = self.any_ty().unwrap_or(s.ty);
         self.note_dyn_members();
-        let s = self.share_if_place(s);
-        let s = self.coerce(s, any);
+        // A variable's `any` is lent, as the argument of any other call: a share of it is a call of
+        // its class's copy and one of its drop, more than what the hook itself does.
+        let s = if s.ty == any && is_place(&s) {
+            let mut lent = s;
+            set_place_mode(&mut lent, UseMode::Borrow);
+            lent
+        } else {
+            let s = self.share_if_place(s);
+            self.coerce(s, any)
+        };
         hook(s).emit(self, ret, span)
     }
 

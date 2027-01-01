@@ -32,6 +32,7 @@ export {
   anyProxyTarget,
   anyRecordSymbols,
   anyZeroSign,
+  anyClassText,
   anyIsPromise,
   anyMethodCalled,
   anyPromise,

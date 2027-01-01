@@ -53,16 +53,22 @@ macro_rules! with_object_hooks {
             any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(r)` of an `any` holding a record.
             any_record_prototype => lang_hooks_any_object, "anyRecordPrototype", sig((&any) -> or_null(ObjectPrototype));
-            /// `Object.prototype.toString.call(v)` of an `any`: sema writes the class dispatch (`object_own.rs`).
+            /// `Object.prototype.toString.call(v)` of an `any`: the text in its class's table, else by class.
             any_instance_tag => lang_hooks_class_object, "anyInstanceTag", sig((&any) -> string throws TypeError);
+            /// The same: sema writes the class dispatch (`object_own.rs`).
+            any_instance_tag_by_class => lang_hooks_class_object, "anyInstanceTagByClass", sig((&any) -> string throws TypeError);
             /// The same in a program with `Proxy`, of a value whose traps gave no tag.
             any_target_tag => lang_hooks_class_object, "anyTargetTag", sig((&any) -> string throws TypeError);
+            /// The same: sema writes the class dispatch.
+            any_target_tag_by_class => lang_hooks_class_object, "anyTargetTagByClass", sig((&any) -> string throws TypeError);
             /// `Object.prototype.toString.call(v)` of an `any` holding no class instance (`object_own.rs`).
             any_object_tag => lang_hooks_any_object, "anyObjectTag", sig((&any) -> string);
             /// `Object.prototype.toString.call(v)` of an instance whose tag Velt doesn't know: an error.
             any_tag_unsupported => lang_hooks_any_object, "anyTagUnsupported", sig((&string) -> string throws TypeError);
-            /// `v.constructor.name` of an `any`: sema writes the class dispatch (`velt_sema` `ctor_name.rs`).
+            /// `v.constructor.name` of an `any`: the name in its class's table, else by class.
             any_constructor_name => lang_hooks_class_object, "anyConstructorName", sig((&any) -> string);
+            /// The same: sema writes the class dispatch (`velt_sema` `ctor_name.rs`).
+            any_constructor_name_by_class => lang_hooks_class_object, "anyConstructorNameByClass", sig((&any) -> string);
             /// `v.constructor.name` of an `any` holding no class instance (`velt_sema` `ctor_name.rs`).
             any_ctor_name => lang_hooks_any_object, "anyCtorName", sig((&any) -> string);
             /// `v.constructor.name` of an instance whose constructor Velt doesn't name: an error.
