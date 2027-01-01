@@ -19,6 +19,7 @@ fn write(source: &str, tsx: Tsx) -> Result<Written, Vec<String>> {
     let how = How {
         tsx,
         specifier: &|s| s.replace("./", "/assets/"),
+        small: None,
     };
     written(&parsed.module, source, &how).map_err(|ds| ds.into_iter().map(|d| d.message).collect())
 }
@@ -263,6 +264,7 @@ fn a_defined_name_is_its_value() {
     let how = How {
         tsx: Tsx::Calls(""),
         specifier: &|s| s.to_string(),
+        small: None,
     };
     let out = written(&module, source, &how).expect("JavaScript").text;
     let expected =

@@ -1,5 +1,8 @@
 //! `velt build --js <file> [-o <dir>]`: the file and what it imports, written as JavaScript
 //! modules for a page (`velt_js`), with a source map each and `js.json`, the list of them.
+//! With `--release` the modules are written small, as a page is shipped: without comments and
+//! without the white space nothing needs (`velt_js::How::small`); the maps lead to the sources
+//! all the same.
 //!
 //! The build has the condition `browser`, so a `#name` can give a page another file than a program.
 //! What may reach a page is held by three rules, each an error with the imports that lead there
@@ -48,6 +51,8 @@ fn build(sess: &mut Session, args: &BuildArgs) -> Result<PathBuf, BuildError> {
         *sess = read;
         e
     })?;
+    let mut page = page;
+    page.small = args.release;
     shared(sess, input, &page.shared, args.locked)?;
     let dir = match &args.output {
         Some(dir) => dir.clone(),
@@ -66,6 +71,8 @@ pub(crate) struct Page {
     loaded: velt_loader::Loaded,
     files: Vec<reach::File>,
     shared: Vec<PathBuf>,
+    /// Written as it is shipped (`velt build --js --release`).
+    small: bool,
 }
 
 /// A module as JavaScript, and its source map as JSON.
@@ -101,6 +108,8 @@ impl Page {
             None => true,
         });
         sess.diagnostics.extend(reached.errors);
+        let halves = half_runtimes(&loaded, &reached.files);
+        sess.diagnostics.extend(halves);
         if let Err(e) = failed(&sess) {
             return Err(Box::new((sess, e)));
         }
@@ -110,6 +119,7 @@ impl Page {
             loaded,
             files: reached.files,
             shared: reached.shared,
+            small: false,
         })
     }
 
@@ -170,9 +180,17 @@ impl Page {
         let f = &self.files[i];
         let source = self.sess.sm.get(f.file).text();
         let to = |spec: &str| (f.imports.iter()).find(|i| i.0 == spec).and_then(|i| i.1);
+        let tokens = self.small.then(|| {
+            let read = velt_syntax::ParseOptions {
+                for_js: true,
+                ..vpm::sources::parse_options(&self.sess.sm.get(f.file).path)
+            };
+            velt_syntax::token_ranges_as(source, &read)
+        });
         let how = How {
             tsx: self.form(i),
             specifier: &|spec| to(spec).map_or_else(|| spec.to_string(), address),
+            small: tokens.as_deref(),
         };
         let out = velt_js::written(&self.loaded.modules[f.module].ast, source, &how);
         let out = out.expect("ICE: a module that was written once is refused");
@@ -185,15 +203,6 @@ impl Page {
     /// The form the TSX of file `i` is written in: shapes when its runtime has their functions, else the
     /// calls every runtime has.
     fn form(&self, i: usize) -> Tsx<'static> {
-        const SHAPES: [&str; 7] = [
-            "template",
-            "block",
-            "child",
-            "spread",
-            "model",
-            "style",
-            "attributes",
-        ];
         let mut imports = self.files[i].imports.iter();
         let runtime = imports.find(|(spec, _)| spec == reach::RUNTIME);
         let gives = |to, n: &&str| reach::gives(&self.loaded, &self.files, to, n);
@@ -202,6 +211,50 @@ impl Page {
             _ => Tsx::Calls(reach::RUNTIME),
         }
     }
+}
+
+/// What a runtime gives that takes shapes (`velt_js::Tsx::Shapes`).
+const SHAPES: [&str; 7] = [
+    "template",
+    "block",
+    "child",
+    "spread",
+    "model",
+    "style",
+    "attributes",
+];
+
+/// An error for each runtime of the files that gives `template` or `block`, which only shapes
+/// have, and not all seven: its TSX would be written as `jsx` calls, which it is not made for,
+/// and nothing would say so.
+fn half_runtimes(loaded: &velt_loader::Loaded, files: &[reach::File]) -> Vec<Diagnostic> {
+    let runtimes = files.iter().flat_map(|f| &f.imports);
+    let runtimes = runtimes.filter(|(spec, _)| spec == reach::RUNTIME);
+    let runtimes: BTreeSet<usize> = runtimes.filter_map(|(_, to)| *to).collect();
+    let mut errors = vec![];
+    for to in runtimes {
+        let gives = |n: &&&str| reach::gives(loaded, files, to, n);
+        let quoted = |names: Vec<&&str>| {
+            let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+            names.join(", ")
+        };
+        let (has, lacks): (Vec<&&str>, Vec<&&str>) = SHAPES.iter().partition(gives);
+        if lacks.is_empty() || !has.iter().any(|n| matches!(**n, "template" | "block")) {
+            continue;
+        }
+        let module = &loaded.modules[files[to].module];
+        let at = velt_common::Span::new(module.file, module.ast.span.lo, module.ast.span.lo);
+        let message = format!(
+            "this runtime gives a page {} but not {}",
+            quoted(has),
+            quoted(lacks)
+        );
+        errors.push(Diagnostic::error(message, at).with_note(
+            "a runtime that takes shapes gives all of `template`, `block`, `child`, `spread`, \
+             `model`, `style` and `attributes`; one with neither `template` nor `block` gets `jsx` calls",
+        ));
+    }
+    errors
 }
 
 fn failed(sess: &Session) -> Result<(), BuildError> {

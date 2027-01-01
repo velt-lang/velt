@@ -30,6 +30,12 @@ pub struct How<'a> {
     /// The specifier written for one of the source: `"./parts"` may become
     /// `"/assets/parts-3f2a.js"`. The specifiers TSX adds are passed through it too.
     pub specifier: &'a dyn Fn(&str) -> String,
+    /// For a text that is shipped: the tokens of the source as its parser read them
+    /// (`velt_syntax::token_ranges_as`). Comments go, and white space stays only where two tokens
+    /// need it or a line's end may end a statement; a text, a template, a regular expression and
+    /// JSX text keep every character, and the [`Map`] says where each token comes from. `None`:
+    /// what stays keeps its line and column.
+    pub small: Option<&'a [std::ops::Range<u32>]>,
 }
 
 /// The form TSX is written in: what the browser half of a module's import source takes.
@@ -82,6 +88,11 @@ pub struct Imported {
 pub fn written(module: &ast::Module, source: &str, how: &How) -> Result<Written, Vec<Diagnostic>> {
     let cuts = cuts::of(module, source)?;
     let out = jsx::Writer::new(source, &cuts, how).module(module)?;
+    let out = if how.small.is_some() {
+        out.closed()
+    } else {
+        out
+    };
     Ok(Written {
         text: out.text,
         map: Map { places: out.places },
