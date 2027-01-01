@@ -12,6 +12,15 @@ use super::Slots;
 use crate::vir::Ty;
 
 impl Cx<'_> {
+    /// How large a block for slots of `size` bytes is: for `velt dev` with room for those of later versions, which
+    /// take the block over.
+    pub(super) fn with_room(&self, size: u64) -> u64 {
+        match self.jit {
+            true => (size + 1024).next_multiple_of(4096),
+            false => size,
+        }
+    }
+
     /// The number of the slot at place `i` by which the running program knows it (`hir::ModuleState::key`).
     pub(in crate::lower) fn state_key(&self, i: u32) -> u32 {
         (self.hir.module_state()).map_or(i, |m| m.key(i, self.jit))
