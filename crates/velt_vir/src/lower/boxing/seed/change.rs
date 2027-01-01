@@ -315,6 +315,16 @@ impl CountedSeed {
             .or_else(|| self.shape_change(next))
     }
 
+    /// One reason of each kind [`CountedSeed::representation_change`] looks for, where that says the first.
+    pub fn representation_changes(&self, next: &CountedSeed) -> Vec<String> {
+        let kinds = [
+            Self::membership_change,
+            Self::choice_change,
+            Self::shape_change,
+        ];
+        kinds.iter().filter_map(|of| of(self, next)).collect()
+    }
+
     fn choice_change(&self, next: &Self) -> Option<String> {
         (self.table_change(next)).or_else(|| self.flag_change(next))
     }
