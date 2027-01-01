@@ -421,7 +421,7 @@ impl Checker<'_, '_> {
         }
         if mutex_with && behind_shared {
             let first = usize::from(held.is_some());
-            held_lock::hold(&col, args, &mut uses, first, self.replaced);
+            held_lock::hold(&col, args, &mut uses, first);
         }
         if key_only && held.is_none() && uses.len() == 2 {
             drop_key_through_receiver(&mut uses);

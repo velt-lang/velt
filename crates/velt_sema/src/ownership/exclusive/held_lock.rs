@@ -3,44 +3,36 @@
 //! where it is, so such code would take it from under the callback. Then the call has a share of the
 //! handle, as with one in a variable of its own (`const { m } = this; m.with(…)`).
 //!
-//! A share is a count that all workers with the lock write, which a short critical section shows. So only
-//! where the callback may replace something on the way to the handle: itself or by what it calls
-//! (`stores.rs`), or by code not known here (`runs_code.rs`), when a hook or function value of the program
-//! replaces that field or an element of an array ([`Replaced`]).
+//! A lock that is itself a variable, or a value made for the call, needs none. For any other, one read from
+//! a field or an element, the share is left out only where it is known that nothing on the way to it is
+//! replaced meanwhile: the callback is written in the call, runs no code that isn't known here
+//! (`runs_code.rs`), and what it replaces is known (`stores.rs`) and is none of that. (A share is a count
+//! that all workers with the lock write, which a short critical section shows.)
 
-use super::overlap::{Fields, Replaced};
+use super::overlap::Fields;
 use super::stores::Stores;
 use super::uses::Collector;
 use super::ArgUses;
-use crate::ctx::Ctx;
-use crate::hir::{Expr, ExprKind as E, TyId, UseMode};
+use crate::hir::{Expr, ExprKind as E};
 use crate::ownership::soft::make_share;
 
 /// Share the handle `args[0]` (its uses at `uses[first]`) of a call that holds its lock while it runs
 /// `args[1]`, where that may put another lock in its place (module docs).
-pub(super) fn hold(
-    col: &Collector<'_, '_>,
-    args: &mut [Expr],
-    uses: &mut ArgUses,
-    first: usize,
-    replaced: &Replaced,
-) {
+pub(super) fn hold(col: &Collector<'_, '_>, args: &mut [Expr], uses: &mut ArgUses, first: usize) {
     let (cx, [lock, run]) = (col.cx, args) else {
         return;
     };
-    match col.place_of(lock) {
-        Some((p, UseMode::Borrow)) if !p.proj.is_empty() => {}
-        _ => return,
-    }
-    if !on_the_way(lock, &|s| replaced.step(cx, s)) {
+    let known = match run.kind {
+        E::Closure(d) if !Stores::runs_code_fn(cx, d) => Fields::replaced_by(cx, col.stores, d),
+        _ => None,
+    };
+    let replaces = |step: &E| match (&known, step) {
+        (Some(f), E::Field { base, index, .. }) => f.field(cx, base.ty, *index),
+        (Some(f), E::Index { .. }) => f.elems,
+        _ => true,
+    };
+    if !on_the_way(lock, &replaces) {
         return;
-    }
-    if let E::Closure(d) = run.kind {
-        let own = || Fields::replaced_by(cx, col.stores, d);
-        let hits = |f: Fields| on_the_way(lock, &|s| f.step(cx, s));
-        if !Stores::runs_code_fn(cx, d) && !own().is_none_or(hits) {
-            return;
-        }
     }
     make_share(lock);
     let (mut direct, mut nested) = (vec![], vec![]);
@@ -48,35 +40,23 @@ pub(super) fn hold(
     uses[first] = (direct, nested);
 }
 
-/// A step of the way to a place.
-pub(super) enum Step {
-    /// Field `.1` of a value of type `.0`.
-    Field(TyId, u32),
-    Elem,
-}
-
-/// Does `hit` take one of the steps to place `e`? A step that isn't seen is one.
-fn on_the_way(e: &Expr, hit: &dyn Fn(Step) -> bool) -> bool {
-    let mut x = e;
+/// Does `replaces` hold for a step of the way to `lock`? One read out of a value that isn't seen (a
+/// call's) may be anywhere.
+fn on_the_way(lock: &Expr, replaces: &dyn Fn(&E) -> bool) -> bool {
+    let (mut x, mut steps) = (lock, 0);
     loop {
         x = match &x.kind {
-            E::Field { base, index, .. } if !hit(Step::Field(base.ty, *index)) => base,
-            E::Index { base, .. } if !hit(Step::Elem) => base,
+            E::Field { .. } | E::Index { .. } if replaces(&x.kind) => return true,
+            E::Field { base, .. } | E::Index { base, .. } => {
+                steps += 1;
+                base
+            }
             E::UnwrapSome(base, _)
             | E::UnwrapVariant { expr: base, .. }
             | E::Downcast(base)
             | E::Upcast(base) => base,
             E::Local(..) | E::Global(_) => return false,
-            _ => return true,
+            _ => return steps > 0,
         };
-    }
-}
-
-impl Fields {
-    fn step(&self, cx: &Ctx, s: Step) -> bool {
-        match s {
-            Step::Field(base, index) => self.field(cx, base, index),
-            Step::Elem => self.elems,
-        }
     }
 }

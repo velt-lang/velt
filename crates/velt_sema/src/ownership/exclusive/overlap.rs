@@ -29,7 +29,6 @@ use crate::visit::{self, VisitMut};
 use crate::visit_ref::{self, Visit};
 
 use super::fitting;
-use super::held_lock::Step;
 use super::iteration::contains;
 use super::keeps;
 use super::keeps_types::Args;
@@ -154,16 +153,6 @@ impl Replaced {
     /// May such code replace field `index` of a value of type `base` (an object on the way)?
     fn field(&self, cx: &Ctx, base: TyId, index: u32) -> bool {
         self.all || self.fields.field(cx, base, index)
-    }
-
-    /// May such code replace what a step of the way to a place reads?
-    pub(super) fn step(&self, cx: &Ctx, s: Step) -> bool {
-        match s {
-            Step::Field(base, index) => {
-                self.field(cx, base, index) || self.is_replaced(cx, strip(cx, base))
-            }
-            Step::Elem => self.elem(),
-        }
     }
 
     /// May such code replace an element of an array on the way?
