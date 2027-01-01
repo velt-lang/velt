@@ -1,5 +1,5 @@
-// velt/encoding/json (internal): tests, run by `velt test std/`, of the order a record's entries are
-// written in (record_order.velt).
+// velt/encoding/json (tests): the order a record's entries are written in (record_order.velt), run by
+// `velt test std/`.
 import { describe, expect, it } from "velt/test";
 
 describe("the names of a record held as any", () => {
