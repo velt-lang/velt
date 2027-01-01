@@ -41,8 +41,8 @@ import {
   strLen,
 } from "velt/lang/intrinsics";
 import { tailWord, wordAt } from "velt/lang/hooks/str_key";
-import { strIsWellFormed } from "velt/lang/string/well_formed";
-import { allocBuffer, loneField } from "velt/lang/string/buffer_alloc";
+import { countedWellFormed, strIsWellFormed } from "velt/lang/string/well_formed";
+import { allocBuffer, LONE_UNKNOWN, loneField } from "velt/lang/string/buffer_alloc";
 import { FIELD, OFFSET_SHIFT, SLICE } from "velt/lang/string/value_bits";
 
 /** The size of a string value, the stride of an array of strings. */
@@ -151,8 +151,14 @@ function wellFormedAt(at: usize): bool {
     // SAFETY: as above.
     const w0 = unsafe { addressLoad<u64>(at) };
     const buffer = w2 < SLICE ? w0 : w0 - ((w2 >> OFFSET_SHIFT) & FIELD);
-    if (loneField(buffer as usize) == 0) {
+    const lone = loneField(buffer as usize);
+    if (lone == 0) {
       return true;
+    }
+    // A plain heap string whose count nobody took yet (text put together from a static one, say):
+    // counted once and recorded, so that the next join of it reads the header and not its bytes.
+    if (w2 <= MAX_LEN && lone == LONE_UNKNOWN) {
+      return countedAt(at, buffer as usize);
     }
   }
   if ((w2 & INLINE) == 0 && noEdIn(dataAt(at), lenAt(at))) {
@@ -160,6 +166,12 @@ function wellFormedAt(at: usize): bool {
   }
   const view = viewAt(at);
   return strIsWellFormed(view);
+}
+
+/** The count of the plain heap string value at `at`, whose text starts at `data`, taken and recorded. */
+@noInline
+function countedAt(at: usize, data: usize): bool {
+  return countedWellFormed(viewAt(at), data);
 }
 
 /** Is no byte of the `n` at `p` `ED`? A word at a time, the last one overlapping the one before. */

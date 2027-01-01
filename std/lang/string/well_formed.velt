@@ -83,6 +83,21 @@ function headerWellFormed(s: string, w2: u64): bool {
   return n == 0;
 }
 
+/**
+ * `strIsWellFormed` of the whole text of a plain heap buffer that is not ASCII, whose text starts at
+ * `data` and whose count nobody took yet, seen through `view`: counted once and recorded, as
+ * `headerWellFormed` does for a string (a join has its pieces by their words: join.velt).
+ */
+export function countedWellFormed(view: string, data: usize): bool {
+  const n = countLone(view);
+  // SAFETY: the buffer has the header, alive while the caller's piece is; racing stores write the
+  // same count of the same immutable text.
+  unsafe {
+    addressAtomicStore<u64>(data - LONE_FIELD, n as u64, "relaxed");
+  }
+  return n == 0;
+}
+
 /** `ED` in every byte, and the constants of the test for a zero byte in a word. */
 const ED: u64 = 0xedededededededed;
 const ONES: u64 = 0x0101010101010101;

@@ -1,0 +1,51 @@
+// `join` of texts, ASCII and not, short and long, joined again and again or each made anew, for
+// instruction counts: the row is the first argument.
+function texts(count: number, bytes: number, wide: boolean): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const plain = `${i}`.padEnd(bytes, "<p>some text of a page</p>");
+    out.push(wide ? `€${plain.slice(3)}` : plain);
+  }
+  return out;
+}
+
+/** `rounds` times: the same texts joined. */
+function again(count: number, bytes: number, wide: boolean, rounds: number): number {
+  const list = texts(count, bytes, wide);
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    n += list.join("").length;
+  }
+  return n;
+}
+
+/** `rounds` times: texts made anew, then joined once. */
+function once(count: number, bytes: number, wide: boolean, rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    n += texts(count, bytes, wide).join(", ").length;
+  }
+  return n;
+}
+
+function main() {
+  const row = process.argv[2] ?? "";
+  const rows: Record<string, () => number> = {
+    ascii_3x8: () => again(3, 8, false, 1000000),
+    ascii_3x100: () => again(3, 100, false, 500000),
+    ascii_3x5000: () => again(3, 5000, false, 50000),
+    wide_3x8: () => again(3, 8, true, 1000000),
+    wide_3x100: () => again(3, 100, true, 500000),
+    wide_3x5000: () => again(3, 5000, true, 50000),
+    wide_10x5000: () => again(10, 5000, true, 20000),
+    ascii_once_3x100: () => once(3, 100, false, 100000),
+    wide_once_3x100: () => once(3, 100, true, 100000),
+    wide_once_3x5000: () => once(3, 5000, true, 10000),
+  };
+  const run = rows[row];
+  if (run === undefined) {
+    console.log(`rows: ${Object.keys(rows).join(" ")}`);
+    return;
+  }
+  console.log(row, run());
+}

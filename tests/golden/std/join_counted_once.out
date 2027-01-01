@@ -1,0 +1,40 @@
+euro 0 805 true 6: 67 65 20 65 6e 64  807 true 807 false
+euro 1 805 true 6: 67 65 20 65 6e 64  807 true 807 false
+euro 2 805 true 6: 67 65 20 65 6e 64  807 true 807 false
+euro true,true,true 3: 67 65 20 
+hangul 0 805 true 6: 20 70 61 67 65 20  807 true 807 false
+hangul 1 805 true 6: 20 70 61 67 65 20  807 true 807 false
+hangul 2 805 true 6: 20 70 61 67 65 20  807 true 807 false
+hangul true,true,true 3: 67 65 20 
+pairs 0 806 true 6: 20 70 61 67 65 20  808 true 808 false
+pairs 1 806 true 6: 20 70 61 67 65 20  808 true 808 false
+pairs 2 806 true 6: 20 70 61 67 65 20  808 true 808 false
+pairs true,true,true 3: 67 65 20 
+lone high 0 803 false 6: 20 70 61 67 65 20  804 false 804 false
+lone high 1 803 false 6: 20 70 61 67 65 20  804 false 804 false
+lone high 2 803 false 6: 20 70 61 67 65 20  804 false 804 false
+lone high false,true 3: 65 20 d83d 
+seam 0 804 true 6: 20 70 61 67 65 20  805 false 805 false
+seam 1 804 true 6: 20 70 61 67 65 20  805 false 805 false
+seam 2 804 true 6: 20 70 61 67 65 20  805 false 805 false
+seam false,false 3: 65 20 d83d 
+seam of short ones 0 2 true 2: d83d de00  3 false 3 false
+seam of short ones 1 2 true 2: d83d de00  3 false 3 false
+seam of short ones 2 2 true 2: d83d de00  3 false 3 false
+seam of short ones false,false 1: d83d 
+two lone 0 804 false 6: 20 70 61 67 65 20  805 false 805 false
+two lone 1 804 false 6: 20 70 61 67 65 20  805 false 805 false
+two lone 2 804 false 6: 20 70 61 67 65 20  805 false 805 false
+two lone false,false 3: 65 20 de00 
+sliced 0 441 true 6: 66 20 61 20 70 61  442 true 442 false
+sliced 1 441 true 6: 66 20 61 20 70 61  442 true 442 false
+sliced 2 441 true 6: 66 20 61 20 70 61  442 true 442 false
+sliced true,true 3: 67 65 20 
+one 0 401 true 6: 20 70 61 67 65 20  401 true 401 true
+one 1 401 true 6: 20 70 61 67 65 20  401 true 401 true
+one 2 401 true 6: 20 70 61 67 65 20  401 true 401 true
+one true 3: 67 65 20 
+mixed 0 812 true 6: 20 70 61 67 65 20  816 true 816 false
+mixed 1 812 true 6: 20 70 61 67 65 20  816 true 816 false
+mixed 2 812 true 6: 20 70 61 67 65 20  816 true 816 false
+mixed true,true,true,true,true 3: 61 69 6e 
