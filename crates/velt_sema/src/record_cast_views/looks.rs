@@ -51,6 +51,11 @@ impl Look {
         }
     }
 
+    /// Is it no more than a test or a conversion to an object type?
+    pub fn is_small(&self) -> bool {
+        self.how != How::Taken
+    }
+
     /// May it see a write to the entry at `to`? `views`: the types whose conversions are views, which
     /// have the entries the type doesn't name too.
     pub fn sees(&self, cx: &Ctx, to: &Keys, views: &dyn Fn(TyId) -> bool) -> bool {
@@ -70,7 +75,7 @@ impl Look {
 }
 
 /// The key `e` is, where it is known.
-fn key(e: &Expr) -> Option<String> {
+pub(super) fn key(e: &Expr) -> Option<String> {
     match &e.kind {
         E::Lit(Lit::Str(s)) => Some(s.clone()),
         E::Lit(Lit::Float(n)) => Some(n.to_string()),

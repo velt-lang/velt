@@ -13,6 +13,9 @@
 //! cast is what a variable holds, or a part of it, and a use of the variable that may see the entry
 //! written ([`super::looks`]) comes after the write ([`Ctx::lost_held_writes`]).
 
+#[path = "changed.rs"]
+mod changed;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
@@ -63,6 +66,7 @@ struct Sites<'a, 'm> {
     of: FxHashMap<Span, (Var, Keys, TyId)>,
     results: FxHashMap<Var, Span>,
     writes: Vec<FieldWrite>,
+    flow: changed::Flow,
 }
 
 /// A write to a field of what a cast gives.
@@ -164,14 +168,19 @@ impl Sites<'_, '_> {
 
     /// Is a value put into what `v` holds, through the `any`, after it was cast at `cast`?
     fn set_after(&self, v: Var, cast: Span) -> bool {
-        let inside = |l: Span, x: Span| l.file == x.file && l.lo <= x.lo && x.hi <= l.hi;
-        let after = |at: Span| {
-            at.file != cast.file
-                || at.lo >= cast.hi
-                || self.loops_around(v, cast).any(|l| inside(l, at))
-        };
         // (A closure may run at any time.)
-        self.sets.iter().any(|s| s.0 == v && after(s.1)) || self.set_within(v)
+        self.sets
+            .iter()
+            .any(|s| s.0 == v && self.is_after(v, cast, s.1))
+            || self.set_within(v)
+    }
+
+    /// May what is at `at` run after the cast of `v` at `cast`, in the same function?
+    fn is_after(&self, v: Var, cast: Span, at: Span) -> bool {
+        let inside = |l: Span, x: Span| l.file == x.file && l.lo <= x.lo && x.hi <= l.hi;
+        at.file != cast.file
+            || at.lo >= cast.hi
+            || self.loops_around(v, cast).any(|l| inside(l, at))
     }
 
     /// Does a closure put a value into what `v` holds?
@@ -238,12 +247,18 @@ impl Sites<'_, '_> {
 
 impl Visit for Sites<'_, '_> {
     fn stmt(&mut self, s: &Stmt) {
+        match &s.kind {
+            S::Let { local, init: None } => self.starts_empty((self.f, *local)),
+            S::Return(Some(e)) => self.returns(e),
+            _ => {}
+        }
         if let S::Let {
             local,
             init: Some(init),
         } = &s.kind
         {
             let at = (self.f, *local);
+            self.flows(at, init);
             self.declared.insert(at, s.span);
             if self.is_parse(init) {
                 self.holds.insert(at);
@@ -279,10 +294,12 @@ impl Visit for Sites<'_, '_> {
         for look in looks::looks(self.cx, e) {
             self.looks.entry(look.at).or_insert(look);
         }
+        self.note_flow(e);
         match &e.kind {
             E::Local(l, _) => {
                 let look = self.looks.get(&e.span).cloned();
                 let look = look.unwrap_or_else(|| Look::whole(e.span));
+                self.note_use((self.f, *l), e.span, look.is_small());
                 self.used.entry((self.f, *l)).or_default().push(look);
             }
             E::Call {
@@ -349,15 +366,18 @@ impl Ctx<'_> {
         }
         let writes = self.held_writes();
         let compared = self.object_impls.views.compared.clone();
-        let records = match writes.is_empty() && compared.is_empty() {
+        // (Also those the writes above leave out: by a record's name, or a key the program computes.)
+        let changes = !self.object_impls.views.writes.is_empty();
+        let records = match !changes && writes.is_empty() && compared.is_empty() {
             true => vec![],
             false => self.held_records(),
         };
         if records.is_empty() {
             return vec![];
         }
-        let sites = self.dynamic_casts();
+        let mut sites = self.dynamic_casts();
         let ((unseen, kept), set) = (sites.seen_casts(), sites.set_casts());
+        let changed = sites.changed_casts();
         let views = &mut self.object_impls.views;
         views.casts.retain(|at| !unseen.contains(at));
         let elements: FxHashSet<TyId> = views.elements.iter().copied().collect();
@@ -374,7 +394,11 @@ impl Ctx<'_> {
         for t in to {
             let told = compared.contains(&t)
                 || self.holds_written(t, &direct, &mut told)
-                || set.contains(&t) && self.holds_written(t, &writes, &mut told_any);
+                || set.contains(&t) && self.holds_written(t, &writes, &mut told_any)
+                || changed.get(&t).is_some_and(|keys| {
+                    let keys: Vec<_> = keys.iter().map(|k| (None, k.clone())).collect();
+                    self.holds_written(t, &keys, &mut Holders::default())
+                });
             if self.declared_by_std(t) || !told {
                 continue;
             }
@@ -520,6 +544,7 @@ impl Ctx<'_> {
             of: FxHashMap::default(),
             results: FxHashMap::default(),
             writes: vec![],
+            flow: Default::default(),
         };
         for i in (0..self.defs.len()).filter(|&i| !std_def(self, DefId(i as u32))) {
             match (&self.defs[i], &self.info[i]) {

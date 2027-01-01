@@ -1,0 +1,358 @@
+//! Which casts of a value held as an `any` are of an object the program changes otherwise than by a
+//! write to the variable cast (`raw.name = "b";`): through another name of it, in a function it is
+//! given to, or where the value of the write is used (#8452). Such a cast is a view, as a copy would
+//! keep the old values.
+//!
+//! A value is followed to the variables given it or a part of it (`const b = a`, `const i = a.in`,
+//! `const r = a as Record<string, any>`, a closure's capture, and the hidden variable of `x = a.n =
+//! 1`), into the parameter of a function of the program's it is given to, and to where that function
+//! returns it. A change through a variable that the object may have got to, once it was cast, is one
+//! of the object. One before the cast is none: what `normalize(a)` changes, the copy has.
+//!
+//! One that leaves them (in a field, an element, a call of a function value) or came from elsewhere
+//! is changed where the program changes something that came from elsewhere, by the name of a field the
+//! type has. So a value that is parsed, looked at, cast and only read stays a copy, which is read
+//! faster, also where a function looks at it.
+
+use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::Span;
+
+use super::{looks, Sites, Var};
+use crate::any_iface_sites::std_def;
+use crate::defs::DefInfo;
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId};
+use crate::record_traps::record_method;
+
+/// A change the program makes through an `any` or a record: by the variable it is of (or of a part of
+/// its value), and the key (`None`: known only when the program runs).
+struct Change {
+    of: Option<Var>,
+    key: Option<String>,
+    at: Span,
+}
+
+/// The object a variable holds, or a part of it, goes to another: `to`. `call`: as the argument of
+/// this call, whose function runs then.
+struct Step {
+    to: Var,
+    call: Option<Span>,
+}
+
+/// Where the values held as `any` go, and what changes them (module docs).
+#[derive(Default)]
+pub(super) struct Flow {
+    steps: FxHashMap<Var, Vec<Step>>,
+    /// The steps the other way.
+    from: FxHashMap<Var, Vec<Var>>,
+    /// Those given a value made where they are, or none yet. The value of any other that is given none
+    /// of another variable came from elsewhere.
+    made: FxHashSet<Var>,
+    came: FxHashSet<Var>,
+    /// Those whose value, or a part of it, goes elsewhere.
+    goes: FxHashSet<Var>,
+    /// The functions that run otherwise than by a call of their name: what they are given came from
+    /// elsewhere.
+    values: FxHashSet<DefId>,
+    changes: Vec<Change>,
+    /// The variables cast, by the span of the value.
+    cast: FxHashMap<Span, Var>,
+    /// The uses of variables that are none of these, by their spans.
+    followed: FxHashSet<Span>,
+}
+
+impl Flow {
+    fn step(&mut self, of: Var, to: Var, call: Option<Span>) {
+        self.steps.entry(of).or_default().push(Step { to, call });
+        self.from.entry(to).or_default().push(of);
+    }
+}
+
+/// What function `d` returns, as a variable.
+fn result(d: DefId) -> Var {
+    (d, LocalId(u32::MAX))
+}
+
+/// The functions of std's that change what they are given first: by the key given next.
+const CHANGING: [&str; 16] = [
+    "Reflect.set",
+    "Reflect.deleteProperty",
+    "Reflect.defineProperty",
+    "anySetKey",
+    "anySetSym",
+    "anySetSymPlain",
+    "anySetSymFault",
+    "anyDeleteProxy",
+    "anyDeleteSym",
+    "anyDeleteSymFault",
+    "anyDeleteSymChecked",
+    "anyDeleteMember",
+    "anyDeleteChecked",
+    "anyDeleteCheckedProxy",
+    "anyDeleteFault",
+    "addedDefine",
+];
+
+/// Those that only read what they are given.
+const READING: [&str; 8] = [
+    "JSON.stringify",
+    "console.log",
+    "console.error",
+    "Object.keys",
+    "Object.values",
+    "Object.entries",
+    "Object.hasOwn",
+    "Array.isArray",
+];
+
+/// What a call does with its arguments.
+enum Does {
+    /// Changes the first, at this key.
+    Changes(Option<String>),
+    Reads,
+    Other,
+}
+
+impl Sites<'_, '_> {
+    fn does(&self, callee: &Callee, args: &[Expr]) -> Does {
+        let key = || args.get(1).and_then(looks::key);
+        match callee {
+            Callee::Intrinsic(Intrinsic::AnySet | Intrinsic::AnyDelete) => Does::Changes(key()),
+            Callee::Def(d, _) if std_def(self.cx, *d) => {
+                let Some(DefInfo::Fn(f)) = self.cx.info.get(d.0 as usize) else {
+                    return Does::Other;
+                };
+                if let Some(m) = record_method(&f.name) {
+                    return match m {
+                        velt_common::std_key!(record_set)
+                        | velt_common::std_key!(record_set_keyed)
+                        | velt_common::std_key!(record_delete) => Does::Changes(key()),
+                        velt_common::std_key!(record_extend) => Does::Changes(None),
+                        _ => Does::Reads,
+                    };
+                }
+                let own = f.name.rsplit("::").next().unwrap_or_default();
+                match own {
+                    _ if CHANGING.contains(&own) => Does::Changes(key()),
+                    _ if READING.contains(&own) => Does::Reads,
+                    _ => Does::Other,
+                }
+            }
+            _ => Does::Other,
+        }
+    }
+
+    /// The variable `e` is a value of, or of a part of it, also seen as a record; where it is read.
+    fn of(&self, e: &Expr) -> Option<(Var, Span)> {
+        let mut e = e;
+        while let E::Call {
+            callee: Callee::Intrinsic(Intrinsic::AnyTo),
+            args,
+        } = &e.kind
+        {
+            // Another type is a cast of its own ([`super::held`]).
+            self.cx.view_record(self.cx.present(e.ty))?;
+            e = args.first()?;
+        }
+        if let Some((l, at, _)) = looks::path(self.cx, e) {
+            return Some(((self.f, l), at));
+        }
+        match &e.kind {
+            E::Call {
+                callee: Callee::Def(d, _),
+                ..
+            } if !std_def(self.cx, *d) && self.cx.dynamic(e.ty).is_some() => {
+                Some((result(*d), e.span))
+            }
+            _ => None,
+        }
+    }
+
+    /// Variable `v` is given `value`.
+    pub(super) fn flows(&mut self, v: Var, value: &Expr) {
+        let holds = |t: TyId| self.cx.dynamic(t).is_some() || self.cx.view_record(t).is_some();
+        if !holds(self.cx.present(value.ty)) {
+            return;
+        }
+        if let Some((of, at)) = self.of(value) {
+            self.flow.step(of, v, None);
+            self.flow.followed.insert(at);
+            return;
+        }
+        let made = match &value.kind {
+            E::ToDyn { expr, .. } => self.cx.dynamic(expr.ty).is_none(),
+            _ => self.cx.view_record(self.cx.present(value.ty)).is_some(),
+        };
+        match made || self.is_parse(value) {
+            true => self.flow.made.insert(v),
+            false => self.flow.came.insert(v),
+        };
+    }
+
+    /// Variable `v` is declared without a value.
+    pub(super) fn starts_empty(&mut self, v: Var) {
+        self.flow.made.insert(v);
+    }
+
+    /// The function being read returns `value`.
+    pub(super) fn returns(&mut self, value: &Expr) {
+        self.flows(result(self.f), value);
+    }
+
+    /// Notes what `e` does with the variables in it, before its parts are looked at.
+    pub(super) fn note_flow(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Call {
+                callee: Callee::Intrinsic(Intrinsic::AnyTo),
+                args,
+            } => {
+                let value = args.first();
+                let of = value.and_then(|v| Some((v.span, self.of(v)?.0)));
+                self.flow.cast.extend(of);
+            }
+            E::Call {
+                callee: Callee::Def(d, _),
+                args,
+            } if !std_def(self.cx, *d) => {
+                let Some(Some(Def::Fn(f))) = self.cx.defs.get(d.0 as usize) else {
+                    return;
+                };
+                // (A closure's captures come first.)
+                let own = f.params.iter().skip(f.captures.len());
+                for (arg, p) in args.iter().zip(own) {
+                    if let Some((of, at)) = self.of(arg) {
+                        self.flow.step(of, (*d, p.local), Some(e.span));
+                        self.flow.followed.insert(at);
+                    } else if self.cx.dynamic(arg.ty).is_some() {
+                        self.flows((*d, p.local), arg);
+                    }
+                }
+            }
+            E::FnRef(d, _) | E::Closure(d) => _ = self.flow.values.insert(*d),
+            E::Call { callee, args } => match self.does(callee, args) {
+                Does::Changes(key) => {
+                    let of = args.first().and_then(|o| self.of(o));
+                    self.flow.followed.extend(of.map(|o| o.1));
+                    let at = e.span;
+                    let of = of.map(|o| o.0);
+                    self.flow.changes.push(Change { of, key, at });
+                }
+                Does::Reads => {
+                    let read: Vec<Span> = (args.iter().filter_map(|a| self.of(a)))
+                        .map(|o| o.1)
+                        .collect();
+                    self.flow.followed.extend(read);
+                }
+                Does::Other => {}
+            },
+            E::Assign { place, value } => {
+                if let E::Local(l, _) = &place.kind {
+                    self.flows((self.f, *l), value);
+                    self.flow.followed.insert(place.span);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Variable `v` is read at `at`, for no more than a test or a conversion where `small`.
+    pub(super) fn note_use(&mut self, v: Var, at: Span, small: bool) {
+        if !small && !self.flow.followed.contains(&at) {
+            self.flow.goes.insert(v);
+        }
+    }
+
+    /// The types cast to, each with the keys of the changes that may be of the object cast once it was
+    /// (module docs).
+    pub(super) fn changed_casts(&mut self) -> FxHashMap<TyId, FxHashSet<String>> {
+        let mut out: FxHashMap<TyId, FxHashSet<String>> = FxHashMap::default();
+        if self.flow.changes.is_empty() {
+            return out;
+        }
+        let inner: Vec<(Var, Var)> = (self.captured.iter())
+            .flat_map(|(v, all)| all.iter().map(move |i| (*v, *i)))
+            .collect();
+        for (a, b) in inner {
+            self.flow.step(a, b, None);
+            self.flow.step(b, a, None);
+        }
+        let values = std::mem::take(&mut self.flow.values);
+        let run = |d: &DefId| match self.cx.defs.get(d.0 as usize) {
+            Some(Some(Def::Fn(f))) => Some((*d, f)),
+            _ => None,
+        };
+        // (A method may be called through its class's table, or an interface's.)
+        let methods = (self.cx.defs.iter().enumerate())
+            .filter(|(_, f)| matches!(f, Some(Def::Fn(f)) if f.self_ty.is_some()))
+            .map(|(i, _)| DefId(i as u32))
+            .filter(|d| !std_def(self.cx, *d));
+        let given: Vec<Var> = (values.iter().copied().chain(methods))
+            .filter_map(|d| run(&d))
+            .flat_map(|(d, f)| {
+                let own = f.params.iter().skip(f.captures.len());
+                own.map(move |p| (d, p.local))
+            })
+            .collect();
+        self.flow.came.extend(given);
+        // Any other function runs where the program calls it by its name, with what that call gives; one
+        // it never calls doesn't.
+        let named: Vec<Var> = (self.cx.defs.iter().enumerate())
+            .filter(|(i, _)| !values.contains(&DefId(*i as u32)))
+            .filter_map(|(i, f)| match f {
+                Some(Def::Fn(f)) if f.self_ty.is_none() => Some((DefId(i as u32), f)),
+                _ => None,
+            })
+            .filter(|(d, _)| !std_def(self.cx, *d))
+            .flat_map(|(d, f)| f.params.iter().map(move |p| (d, p.local)))
+            .collect();
+        self.flow.made.extend(named);
+        let flow = &self.flow;
+        // (What a loop or a pattern binds, say: nothing tells where its value is from.)
+        let unknown = (flow.changes.iter().filter_map(|c| c.of))
+            .chain(flow.cast.values().copied())
+            .chain(flow.steps.keys().copied())
+            .filter(|v| !flow.made.contains(v) && !flow.from.contains_key(v));
+        let came = reach(unknown.chain(flow.came.iter().copied()), |v| {
+            (flow.steps.get(&v).into_iter().flatten()).map(|s| s.to)
+        });
+        let back = |v: Var| flow.from.get(&v).into_iter().flatten().copied();
+        let goes = reach(flow.goes.iter().copied(), back);
+        for (at, to, _) in &self.casts {
+            let of = flow.cast.get(at).copied();
+            let origins = reach(of.into_iter(), back);
+            let elsewhere = of.is_none_or(|v| came.contains(&v))
+                || origins.iter().any(|v| goes.contains(v) || came.contains(v));
+            // Where the object may be once it was cast: not in a function that ran before.
+            let after = |v: Var, s: Span| of.is_none_or(|c| c.0 != v.0 || self.is_after(c, *at, s));
+            let own = reach(origins.iter().copied(), |v| {
+                (flow.steps.get(&v).into_iter().flatten())
+                    .filter(move |s| s.call.is_none_or(|call| after(v, call)))
+                    .map(|s| s.to)
+            });
+            for c in &flow.changes {
+                let may = match c.of {
+                    Some(v) if own.contains(&v) && after(v, c.at) => true,
+                    Some(v) => elsewhere && came.contains(&v) && !origins.contains(&v),
+                    None => elsewhere,
+                };
+                if may {
+                    let key = c.key.clone().unwrap_or_default();
+                    out.entry(*to).or_default().insert(key);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// `start`, and what `next` gives of each, and so on.
+fn reach<I: Iterator<Item = Var>>(
+    start: impl Iterator<Item = Var>,
+    next: impl Fn(Var) -> I,
+) -> FxHashSet<Var> {
+    let mut todo: Vec<Var> = start.collect();
+    let mut out: FxHashSet<Var> = todo.iter().copied().collect();
+    while let Some(v) = todo.pop() {
+        todo.extend(next(v).filter(|n| out.insert(*n)));
+    }
+    out
+}
