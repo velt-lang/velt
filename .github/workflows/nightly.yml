@@ -902,6 +902,8 @@ jobs:
         run: cargo test -p veltc --test ts_compat behaviour_samples -- --nocapture
       - name: the `velt` type package under tsc
         run: cargo test -p veltc --test ts_compat type_package -- --nocapture
+      - name: modules written as JavaScript, run by Node
+        run: cargo test -p velt_js --test runs -- --nocapture
 
   # A `velt build --host velt/cloudflare/host` Worker under workerd, the open-source Workers runtime,
   # through the Miniflare tests/workerd pins (crates/veltc/tests/workerd.rs): requests in, the
