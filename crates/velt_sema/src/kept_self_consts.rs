@@ -5,6 +5,11 @@
 //! others done, so the reload looks for the way back itself and leaves such an edit to a whole check.
 //!
 //! Only what the edit names anew can close a circle: what was there is as the kept check had it.
+//!
+//! A constant that function values of its own initializer read is in the module state and typed by a trial
+//! (`crate::body::self_typed`), which its check again repeats. Where the edited one and every constant on the
+//! way were so before, and nothing that runs with its initializer leads back, another way round changes neither:
+//! such an edit goes on.
 
 use rustc_hash::FxHashSet;
 use velt_syntax::ast;
@@ -133,19 +138,30 @@ struct Way {
     constant: Option<DefId>,
     /// Nothing but functions whose result isn't written.
     inferred: bool,
+    /// Every constant on it was in the module state before the edit.
+    kept: bool,
 }
 
 /// Why a build from nothing may refuse the code of `d`, which named `before`: something it names anew leads back
-/// to `d`.
-pub(crate) fn leads_back(cx: &Ctx, d: DefId, before: &Names) -> Option<String> {
+/// to `d`. `stored`: was a constant in the module state before the edit?
+pub(crate) fn leads_back(
+    cx: &Ctx,
+    d: DefId,
+    before: &Names,
+    stored: &dyn Fn(DefId) -> bool,
+) -> Option<String> {
     let on = |way: Way, n: DefId| Way {
         constant: way.constant.or_else(|| cx.global(n).map(|_| n)),
         inferred: way.inferred && infers_result(cx, n),
+        kept: way.kept && (cx.global(n).is_none() || stored(n)),
     };
     let none = Way {
         constant: None,
         inferred: true,
+        kept: true,
     };
+    // Does what runs with the initializer of `d` lead back to it? Asked once.
+    let mut runs_back: Option<bool> = None;
     let own = on(none, d);
     // (A call of itself is seen by its own check.)
     let named = names(cx, d);
@@ -153,9 +169,16 @@ pub(crate) fn leads_back(cx: &Ctx, d: DefId, before: &Names) -> Option<String> {
         .filter(|&&n| n != d || own.constant.is_some())
         .map(|&n| (n, on(own, n)))
         .collect();
-    let mut seen: FxHashSet<(DefId, bool, bool)> = FxHashSet::default();
+    let mut seen: FxHashSet<(DefId, bool, bool, bool)> = FxHashSet::default();
     while let Some((at, way)) = todo.pop() {
         if at == d {
+            // A constant that was in the module state, as all on this way: a way of function values more.
+            if way.kept && cx.global(d).is_some() {
+                let back = *runs_back.get_or_insert_with(|| runs_with(cx, d).contains(&d));
+                if !back {
+                    continue;
+                }
+            }
             if let Some(g) = way.constant.and_then(|c| cx.global(c)) {
                 let name = &g.name;
                 return Some(format!(
@@ -170,12 +193,45 @@ pub(crate) fn leads_back(cx: &Ctx, d: DefId, before: &Names) -> Option<String> {
             continue;
         }
         // Std's code names none of the program's.
-        if of_std(cx, at) || !seen.insert((at, way.constant.is_some(), way.inferred)) {
+        if of_std(cx, at) || !seen.insert((at, way.constant.is_some(), way.inferred, way.kept)) {
             continue;
         }
         todo.extend(names(cx, at).into_iter().map(|n| (n, on(way, n))));
     }
     None
+}
+
+/// What runs when the initializer of constant `d` does, and what that names: the initializer without its
+/// function values, the functions it calls or gives on with all of their code, and the initializers of the
+/// constants those read, which are evaluated where they are read.
+fn runs_with(cx: &Ctx, d: DefId) -> Names {
+    let mut all = Names::default();
+    let mut seen: FxHashSet<DefId> = FxHashSet::default();
+    let mut todo = vec![d];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) || of_std(cx, at) {
+            continue;
+        }
+        let mut found = Names::default();
+        match cx.global(at).is_some() {
+            true => def_exprs(cx, at, &mut |e: &Expr| match &e.kind {
+                E::Global(n) | E::FnRef(n, _) => {
+                    found.insert(*n);
+                }
+                E::Call {
+                    callee: Callee::Def(f, _),
+                    ..
+                } => {
+                    found.insert(*f);
+                }
+                _ => {}
+            }),
+            false => add(cx, at, false, false, &mut found),
+        }
+        todo.extend(found.iter().copied());
+        all.extend(found);
+    }
+    all
 }
 
 fn of_std(cx: &Ctx, d: DefId) -> bool {

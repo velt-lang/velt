@@ -32,6 +32,9 @@ pub(crate) fn check_again(
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
     let named: Vec<_> = defs.iter().map(|&d| (d, names(cx, d))).collect();
+    // The edited constants that were in the module state.
+    let stored = |cx: &Ctx, d: DefId| cx.global(d).is_some_and(|g| g.stored && !g.mutable);
+    let were: Vec<DefId> = defs.iter().copied().filter(|&d| stored(cx, d)).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
     crate::kept_views::note(cx, defs);
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
@@ -60,7 +63,11 @@ pub(crate) fn check_again(
         }
     }
     for (d, named) in named {
-        if let Some(why) = leads_back(cx, d, &named) {
+        let was = |n: DefId| match defs.contains(&n) {
+            true => were.contains(&n),
+            false => stored(cx, n),
+        };
+        if let Some(why) = leads_back(cx, d, &named, &was) {
             return Err(why);
         }
     }
