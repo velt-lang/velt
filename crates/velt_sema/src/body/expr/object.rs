@@ -7,6 +7,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::closure_sig::gives_arrow;
 use super::mixed_array::first_typed_elem;
 use super::setters::synth;
 use crate::body::{FnCx, Want};
@@ -267,8 +268,12 @@ impl FnCx<'_, '_> {
         let mut tys = vec![];
         for (e, &t) in elems.iter().zip(ts) {
             let h = if self.cx.ty.has_error(t) {
-                // A nested tuple still says the element is a tuple (`[[Promise<A>, number], …]`).
-                let shape = matches!(self.cx.ty.kind(t), TyKind::Tuple(_)).then_some(t);
+                // A nested tuple still says the element is a tuple (`[[Promise<A>, number], …]`), and a
+                // function what its parameters are.
+                let shape = match self.cx.ty.kind(t) {
+                    TyKind::Tuple(_) => Some(t),
+                    _ => (self.error_types_unknown(t)).filter(|_| gives_arrow(e)),
+                };
                 let h = self.expr(e, shape, Want::Move);
                 let w = self.cx.widened(h.ty);
                 self.coerce(h, w)
