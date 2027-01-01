@@ -23,6 +23,7 @@ mod copied_constants;
 mod differential;
 mod errors_asked;
 mod few;
+mod first_types;
 mod found;
 mod generators;
 mod generic_sources;
@@ -50,6 +51,7 @@ mod std_methods;
 mod std_modules;
 mod std_uses;
 mod tested;
+mod two_in_one;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

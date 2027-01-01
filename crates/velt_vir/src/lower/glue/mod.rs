@@ -161,6 +161,15 @@ pub(crate) enum Glue {
     /// `(p)`: the keys an object keeps that its type lacks (extra_keys.rs), not null, dropped:
     /// out of the code that drops an object without any (drop.rs).
     ExtrasDrop,
+    /// `(e, key, out) -> bool`: a share of the value of `key` into `out`, where the extra keys `e` of an object
+    /// (extra_keys.rs), not null, have it. These four are of the type `any` (extra_once.rs).
+    ExtrasGet,
+    /// `(e, key) -> bool`: have they the key?
+    ExtrasHas,
+    /// `(ep, key)`: the key deleted from those in the hidden field at `ep`, which have it.
+    ExtrasRemove,
+    /// `(ep, key, v)`: the value at `v`, taken, written to the key there, or added.
+    ExtrasPut,
     /// `(obj) -> obj`: the object with its fields and the keys it keeps that its type lacks, which
     /// it has, as another (held_order.rs).
     KeptCopy,
@@ -383,7 +392,10 @@ impl Glue {
             | Glue::WatchLocked
             | Glue::EnvReplaced
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
-            Glue::Clone | Glue::Share => (vec![Ptr, Ptr], Unit),
+            Glue::Clone | Glue::Share | Glue::ExtrasRemove => (vec![Ptr, Ptr], Unit),
+            Glue::ExtrasGet => (vec![Ptr, Ptr, Ptr], Bool),
+            Glue::ExtrasHas => (vec![Ptr, Ptr], Bool),
+            Glue::ExtrasPut => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SharePoll => (vec![Ptr, Ptr], U32),
             Glue::ToAny | Glue::ToAnyParam | Glue::AnyErrorInto => (vec![Ptr, Ptr], Unit),
             Glue::FromAny | Glue::FromAnyView | Glue::FromAnyKept | Glue::FromAnyViewKept => {
@@ -503,6 +515,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),
             Glue::AnyArrayLoop => lw.any_array_loop_body(args[0], ty),
             Glue::ExtrasDrop => lw.extras_drop_body(args[0], ty),
+            Glue::ExtrasGet | Glue::ExtrasHas | Glue::ExtrasRemove | Glue::ExtrasPut => {
+                lw.extras_once_body(g, &args)
+            }
             Glue::KeptCopy => lw.kept_copy_body(args[0], ty),
             Glue::SpreadTaken => lw.spread_taken_glue([args[0], args[1], args[2]], ty),
             Glue::ObjClone => lw.obj_clone_body(args[0], ty),
@@ -648,10 +663,16 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Keep recursive drops out of line so the children's array drop can inline
         // (bench/showcase/tsx/render.velt). Other drops may inline to elide allocations
         // (bench/proxy/proxy_forward_receiver.velt).
-        let out_of_line = matches!(g, Glue::AnyArrayLoop)
-            || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
-                && lw.cx.tracked_class(ty)
-                && lw.cx.reaches_itself_typed(ty));
+        let out_of_line = matches!(
+            g,
+            Glue::AnyArrayLoop
+                | Glue::ExtrasGet
+                | Glue::ExtrasHas
+                | Glue::ExtrasRemove
+                | Glue::ExtrasPut
+        ) || (matches!(g, Glue::ObjDrop | Glue::ObjDropDisposed)
+            && lw.cx.tracked_class(ty)
+            && lw.cx.reaches_itself_typed(ty));
         let mut f = lw.finish(sym, params, ret);
         // Out of line, so the drop glue that calls it inlines as it did without it. And one whose failures
         // return to the caller rather than stop: inlined, its slow path would sit in the caller's hot
