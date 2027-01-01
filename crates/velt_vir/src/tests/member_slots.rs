@@ -26,3 +26,49 @@ console.log(\"k\" in v, \"j\" in v);
     let out = run_without_sema_members(src);
     assert_eq!(out.stdout, "true false\n");
 }
+
+/// The member slots of `any` tables in the program of `code`, which holds objects of two types as `any`,
+/// and what it prints.
+fn slots(code: &str) -> (Vec<&'static str>, String) {
+    let src = format!(
+        "class Row {{ name: string = \"r\"; call(): number {{ return 2; }} }}
+const row: any = new Row();
+const list: any = [1, 2];
+const f: any = (n: number): number => n + 1;
+{code}
+"
+    );
+    let p = super::std_src::check_src(&src);
+    let v = super::lower_ok(&p);
+    let all = ["get", "index", "call", "apply", "set", "has"];
+    let has = |s: &&str| {
+        let glue = format!("_Gany{s}_3Row");
+        v.funcs.iter().any(|f| f.symbol == glue)
+    };
+    let found = all.into_iter().filter(has).collect();
+    (found, super::run(&p).stdout)
+}
+
+/// Each slot is there only where the program uses it on some `any`.
+#[test]
+fn the_tables_have_the_slots_the_program_uses() {
+    let none: [&str; 0] = [];
+    let prints = |code: &str, slots_: &[&str], out: &str| {
+        assert_eq!(slots(code), (slots_.to_vec(), out.to_string()), "{code}");
+    };
+    prints("console.log(typeof row);", &none, "object\n");
+    prints("console.log(row.name);", &["get"], "r\n");
+    prints("console.log(list[1]);", &["get", "index"], "2\n");
+    prints("console.log(row.call());", &["get", "call"], "2\n");
+    prints("console.log(f(1));", &["get", "apply"], "2\n");
+}
+
+/// A function nobody calls uses none.
+#[test]
+fn a_function_nobody_calls_brings_no_member_slots() {
+    let (found, out) = slots(
+        "export function never(x: any): any { x.name = \"a\"; x(1); return x.name + x[0]; }
+console.log(typeof row);",
+    );
+    assert_eq!((found.len(), out.as_str()), (0, "object\n"), "{found:?}");
+}

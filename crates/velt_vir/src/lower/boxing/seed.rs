@@ -76,6 +76,7 @@ mod traced;
 mod wanted;
 
 use self::traced::with_weak;
+use super::flags::{flags, FLAGS, FLAG_COUNT};
 use super::set_kinds::{Holds, HoldsDefs};
 use super::shapes::Shapes;
 use super::Boxing;
@@ -278,38 +279,6 @@ const UNSEEDED_SETS: [&str; 3] = [
     "reached from a weak map",
 ];
 
-/// How many [`CountedSeed::flags`] there are: [`FLAGS`] names each, and `with_seed` sets each.
-const FLAG_COUNT: usize = 24;
-
-/// What each of [`CountedSeed::flags`] decides, program-wide, about live values or the tables
-/// they point at.
-const FLAGS: [&str; FLAG_COUNT] = [
-    "how `any` values hold objects",
-    "the identity of function values",
-    "the `any` tables of generic closures",
-    "the `any` tables' write slots",
-    "the properties of function values",
-    "the `any` tables' `in` slot",
-    "the transfer entries of environments",
-    "the `any` tables' delete slot",
-    "the `any` tables' keys slot",
-    "the `any` tables' reflection slot",
-    "whether a read of a record held as `any` asks again",
-    "the `any` tables' number slot",
-    "what a shared read counts",
-    "the `any` tables' member slots",
-    "the wrappers of function values",
-    "whether a function's apply slot calls one that returns a promise",
-    "how `any` values compare promises of two types",
-    "the `any` tables' try-write slot",
-    "whether an array's drop tests for an owner of its buffer",
-    "the environments of rest wrappers",
-    "the scoped many-threads walk of values that can hold cycles",
-    "functions whose call can't be made held as `any`",
-    "what a function made from an `any` with properties is as an `any`",
-    "whether a `with` takes the module lock for the record view of a function",
-];
-
 impl CountedSeed {
     /// The names of definitions it has.
     fn def_names(&self) -> impl Iterator<Item = &String> {
@@ -489,6 +458,8 @@ impl Cx<'_> {
             any_members: _,
             fn_wrappers: _,
             any_applies: _,
+            any_calls: _,
+            any_indexes: _,
             any_promise_types: _,
             any_try_writes: _,
             array_owners: _,
@@ -705,6 +676,8 @@ impl Cx<'_> {
             &mut b.any_never_calls,
             &mut b.callable_anys,
             &mut b.fn_views,
+            &mut b.any_calls,
+            &mut b.any_indexes,
         ];
         for (flag, &seeded) in flags.into_iter().zip(&seed.flags) {
             *flag |= seeded;
@@ -745,34 +718,4 @@ impl Cx<'_> {
         self.excludes_by_facts(next)
             || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
     }
-}
-
-/// The program-wide choices of `b`, as [`FLAGS`] names them.
-pub(super) fn flags(b: &Boxing) -> [bool; FLAG_COUNT] {
-    [
-        b.any_identity.get(),
-        b.fn_identity.get(),
-        b.generic_any.get(),
-        b.any_writes.get(),
-        b.fn_props.get(),
-        b.any_has.get(),
-        b.shared_fns.get(),
-        b.any_delete.get(),
-        b.any_keys.get(),
-        b.any_reflect.get(),
-        b.any_named_reads.get(),
-        b.any_number.get(),
-        b.read_indirect.get(),
-        b.any_members.get(),
-        b.fn_wrappers.get(),
-        b.any_applies.get(),
-        b.any_promise_types.get(),
-        b.any_try_writes.get(),
-        b.array_owners.get(),
-        b.rest_wrappers.get(),
-        b.cycle_walks.get(),
-        b.any_never_calls.get(),
-        b.callable_anys.get(),
-        b.fn_views.get(),
-    ]
 }

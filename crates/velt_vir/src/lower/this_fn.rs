@@ -271,7 +271,7 @@ impl FnLower<'_, '_> {
         (argv, argc, out): (Operand, Operand, Operand),
     ) -> Option<Operand> {
         let t = self.this_fn_ty().or_else(|| self.cx.prelude_proxy_ty())?;
-        self.cx.note_any_apply();
+        self.cx.note_any_slot(super::any_member::SLOT_APPLY);
         let args = vec![data, desc, this, argv, argc, out];
         Some(self.call_glue(super::glue::Glue::AnyApplyThis, t, args))
     }
