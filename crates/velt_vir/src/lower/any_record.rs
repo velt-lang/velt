@@ -512,7 +512,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The end of the `AnyGet` body where only the `has` slot can tell whether the record has the key.
-    fn ret_asked(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
+    pub(super) fn ret_asked(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
         if !self.record_asked(ty) {
             return self.ret_status(ST_OK);
         }
