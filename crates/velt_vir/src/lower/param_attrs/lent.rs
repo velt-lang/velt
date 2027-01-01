@@ -9,8 +9,11 @@
 //!
 //! The check is the same for both, and what a build refuses `velt dev` refuses too. An argument is evaluated as one
 //! that is taken, so what a caller still needs, or passes twice in one call, is shared as in a build.
+//!
+//! A string is taken as in a build: `s += t` grows one in place only where nobody else has a share of it. With its
+//! caller's, a function that appends to what it is given and gives it back would copy the text at every call.
 
-use velt_sema::hir::{self, DefId, PassMode, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use crate::lower::operand::proj;
 use crate::lower::{Cx, FnLower};
@@ -34,7 +37,20 @@ impl Cx<'_> {
         own && !self.mentions_params(ty)
             && !matches!(self.kind(ty), TyKind::FnPtr { .. } | TyKind::Closure(_))
             && self.tracked(ty)
+            && !self.may_be_string(ty)
             && self.unshareable_part(ty).is_none()
+    }
+
+    /// Is a value of type `t` a string, or may it be one (`string | null`, `string | number`)?
+    fn may_be_string(&mut self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Str => true,
+            TyKind::Option(of, _) => self.may_be_string(of),
+            _ if self.is_union(t) => {
+                (self.part_types(t).into_iter()).any(|m| self.may_be_string(m))
+            }
+            _ => false,
+        }
     }
 
     /// Is `f` in a file that is edited while the program runs (`LowerOptions::edited_files`)?

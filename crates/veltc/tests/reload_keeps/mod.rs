@@ -11,22 +11,22 @@ fn program(line: &str, two: &str) -> String {
     format!(
         "class Node {{ constructor(public name: string, public kids: Node[] = []) {{}} }}
 const held: Node[] = [];
-const texts: string[] = [];
+const texts: number[][] = [];
 const first = new Node(\"first\");
-function plain(n: Node, s: string): number {{ {line} return n.kids.length + s.length; }}
+function plain(n: Node, s: number[]): number {{ {line} return n.kids.length + s.length; }}
 class Of {{
   of = 1;
-  method(n: Node, s: string): number {{ {line} return n.kids.length + s.length + this.of; }}
-  static make(n: Node, s: string): Of {{ {line} const o = new Of(); o.of = s.length; return o; }}
+  method(n: Node, s: number[]): number {{ {line} return n.kids.length + s.length + this.of; }}
+  static make(n: Node, s: number[]): Of {{ {line} const o = new Of(); o.of = s.length; return o; }}
 }}
 function both(a: Node, b: Node): number {{ a.name = a.name.slice(0, 3) + b.name.length; {two} return a.kids.length; }}
 function round(o: Of): string {{
   held.length = 0; texts.length = 0; first.kids.length = 0;
-  held.push(first, first); texts.push(first.name, \"t\" + held.length);
-  const mine = new Node(\"mine\"), text = \"tx\" + held.length;
-  const n = plain(mine, text) + plain(new Node(\"made\"), text + \"!\") + o.method(mine, text) + Of.make(mine, \"made\" + n0()).of;
+  held.push(first, first); texts.push([1], [held.length]);
+  const mine = new Node(\"mine\"), text = [held.length, 9, 9];
+  const n = plain(mine, text) + plain(new Node(\"made\"), [...text, 4]) + o.method(mine, text) + Of.make(mine, [7, 7, 7, 7, n0()]).of;
   const k = both(first, first) + both(mine, first) + both(first, new Node(\"other\"));
-  return `${{n}} ${{k}} ${{mine.name}} ${{text}} ${{held.map((h) => h.name).join()}} ${{texts.join()}}`;
+  return `${{n}} ${{k}} ${{mine.name}} ${{text.join(\"\")}} ${{held.map((h) => h.name).join()}} ${{texts.map((t) => t.join(\"\")).join()}}`;
 }}
 function n0(): number {{ return texts.length; }}
 async function main() {{
@@ -42,10 +42,9 @@ fn a_line_that_keeps_an_argument_is_swapped_in_and_out() {
     let dir = TestDir::new();
     let path = dir.path().join("main.velt");
     let keeps = "held.push(n); texts.push(s);";
-    let plain = |k: usize| format!("16 {k} min4 tx2 fir5,fir5 fir5,t2");
-    let kept = |k: usize| {
-        format!("16 {k} min4 tx2 fir5,fir5,min4,made,min4,min4 fir5,t2,tx2,tx2!,tx2,made5")
-    };
+    let plain = |k: usize| format!("16 {k} min4 299 fir5,fir5 1,2");
+    let kept =
+        |k: usize| format!("16 {k} min4 299 fir5,fir5,min4,made,min4,min4 1,2,299,2994,299,77775");
     save(&path, program("", ""));
     let dev = Dev::start_with_env(dir.path(), &["-v"], &[("VELT_DEBUG_ALLOC", "1")]);
     let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{e}"));
@@ -113,5 +112,43 @@ async function main() {{
     let said = dev.stderr_since(Mark::default());
     for bad in [RESTARTED, "exited", "debug-alloc"] {
         assert!(!said.iter().any(|l| l.contains(bad)), "{said:?}");
+    }
+}
+
+/// A string is its function's own to append to, as in a build: a share its caller kept would make each call copy the
+/// text. So there the first line that keeps one still restarts, which shows that it is taken.
+#[test]
+fn a_string_is_taken_as_in_a_build() {
+    let program = |of: &str, line: &str| {
+        format!(
+            "function add(s: {of}, t: string): {of} {{ {line} }}
+async function main() {{
+  let s: {of} = \"<\";
+  for (let i = 0; i < 1000; i++) s = add(s, \"ab\");
+  while (true) {{ console.log(`${{s}}`.length); await sleep(5); }}
+}}
+"
+        )
+    };
+    for (of, line) in [
+        ("string", "s += t; return s;"),
+        ("string | null", "if (s !== null) s += t; return s;"),
+        (
+            "string | number",
+            "if (typeof s === \"string\") s += t; return s;",
+        ),
+    ] {
+        let dir = TestDir::new();
+        let path = dir.path().join("main.velt");
+        save(&path, program(of, "return `${s}${t}!`;"));
+        let dev = Dev::start(dir.path(), &["-v"]);
+        let ok = |r: Result<(), String>| r.unwrap_or_else(|e| panic!("{of}: {e}"));
+        ok(dev.wait_stdout(Mark::default(), "3001"));
+        let mark = dev.mark();
+        save(&path, program(of, line));
+        ok(dev.wait_stdout(mark, "2001"));
+        // (Said once the new program runs, which may have printed by then.)
+        let why = "restarted (the signature of add changed";
+        ok(dev.wait_stderr(mark, why).map(drop));
     }
 }
