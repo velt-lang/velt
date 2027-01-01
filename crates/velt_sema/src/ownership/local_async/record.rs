@@ -71,12 +71,11 @@ pub(super) struct Holders {
     pub clones: Vec<(DefId, TyId)>,
 }
 
-/// Those of the program; `None` where nothing asks for them.
-pub(super) fn holders(cx: &mut Ctx) -> Option<Holders> {
+/// Does anything ask for them, and for the closures among them?
+pub(super) fn asked_for(cx: &mut Ctx) -> Option<bool> {
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
     // closures are looked at; a whole-program check looks only when it shares a function.
-    let base = cx.unit_base;
     let by_units = cx.units_stage != crate::units::Stage::Both;
     if !by_units && !shares_a_function(cx) {
         return None;
@@ -84,22 +83,24 @@ pub(super) fn holders(cx: &mut Ctx) -> Option<Holders> {
     // Of the closures only lowering reads it; a plain check keeps no more than std's unit. The
     // `clone()`s below then don't see what a closure in a field changes: of theirs the check itself
     // reads `RegExp`'s alone (`ownership/many.rs`), which holds no closure.
-    let read = crate::body::lazy_std::lowers(cx) || cx.makes_unit();
-    let closures: Vec<DefId> = (base..cx.defs.len() as u32)
-        .filter(|_| read)
-        .map(DefId)
-        .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if !f.captures.is_empty()))
-        .collect();
-    let clones: Vec<(DefId, TyId)> = (base..cx.defs.len() as u32)
-        .map(DefId)
-        .filter_map(|d| match &cx.defs[d.0 as usize] {
-            Some(Def::Fn(f)) if f.name.ends_with(".clone") && f.self_ty.is_some() => {
-                f.self_ty.map(|t| (d, t))
-            }
-            _ => None,
-        })
-        .collect();
-    Some(Holders { closures, clones })
+    Some(crate::body::lazy_std::lowers(cx) || cx.makes_unit())
+}
+
+/// Those among the definitions `of`; `read`: the closures too.
+pub(super) fn holders(cx: &Ctx, of: impl Iterator<Item = DefId>, read: bool) -> Holders {
+    let (mut closures, mut clones) = (vec![], vec![]);
+    for d in of {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        if read && !f.captures.is_empty() {
+            closures.push(d);
+        }
+        if let Some(this) = f.self_ty.filter(|_| f.name.ends_with(".clone")) {
+            clones.push((d, this));
+        }
+    }
+    Holders { closures, clones }
 }
 
 /// What the walks of closures ask, with what was found of the whole program.

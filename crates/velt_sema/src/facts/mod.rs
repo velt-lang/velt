@@ -43,6 +43,7 @@ pub(crate) enum About {
     Captured,
     Fed,
     Keyed,
+    Thrown,
 }
 
 /// Below what a fact is about.
@@ -55,7 +56,7 @@ const BITS: u32 = 59;
 pub(crate) struct Fact(u64);
 
 impl About {
-    pub(crate) const ALL: [About; 12] = [
+    pub(crate) const ALL: [About; 13] = [
         About::Lock,
         About::Made,
         About::Stored,
@@ -68,6 +69,7 @@ impl About {
         About::Captured,
         About::Fed,
         About::Keyed,
+        About::Thrown,
     ];
 
     /// The fact of which `hash` is made.
@@ -94,6 +96,7 @@ impl About {
             About::Captured => "what the functions it makes capture",
             About::Fed => "the fields it gives what isn't new",
             About::Keyed => "what it stores by key",
+            About::Thrown => "what it throws or gives as a cause",
         }
     }
 }

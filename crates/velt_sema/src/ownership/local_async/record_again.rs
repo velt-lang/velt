@@ -17,14 +17,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId};
 use crate::kept_rules::{checks, differs, Asked};
-use crate::ownership::reach::outer;
 use crate::timings::pass;
 
 use super::changes::{in_library, Memo};
 use super::fed::Field;
 use super::keyed::Site;
 use super::named::Dynamic;
-use super::record::{asking, clone_changes, closure_changes, holders, walks, Holders};
+use super::record::{asked_for, asking, clone_changes, closure_changes, holders, walks, Holders};
 use super::says::Said;
 use super::targets::Literals;
 
@@ -50,7 +49,8 @@ pub(crate) struct Kept {
     fed_sites: Rc<FxHashMap<Field, Site>>,
     converted: Vec<TyId>,
     extracted: Vec<TyId>,
-    /// What is read of the program itself each time.
+    /// What the program's errors hold.
+    thrown: Option<Rc<[TyId]>>,
     around_all: World,
     /// Those that change what they hold.
     held: FxHashSet<DefId>,
@@ -62,25 +62,34 @@ pub(crate) struct Kept {
 /// other types is refused before (`crate::kept_checks`).
 #[derive(PartialEq, Eq)]
 struct World {
-    /// What the program's errors hold.
-    thrown: Option<Vec<TyId>>,
+    /// Are the closures read, or the `clone()`s alone?
+    read: bool,
+    gives_cause: bool,
     /// Which of the implementations are of types the program has.
     impls: Vec<bool>,
 }
 
 impl World {
-    fn of(cx: &Ctx) -> World {
+    fn of(cx: &Ctx, read: bool) -> World {
         World {
-            thrown: super::rejected::thrown_parts(cx).map(|ts| ts.to_vec()),
+            read,
+            gives_cause: crate::names_cause::gives_cause(cx),
             impls: cx.impls.iter().map(|i| cx.has_impl(i)).collect(),
         }
     }
 
     /// What of it is another in `now`.
     fn differs(&self, now: &World) -> Option<&'static str> {
-        let World { thrown, impls } = self;
-        if *thrown != now.thrown {
-            return Some("what errors hold");
+        let World {
+            read,
+            gives_cause,
+            impls,
+        } = self;
+        if *read != now.read {
+            return Some("what lowering asks for");
+        }
+        if *gives_cause != now.gives_cause {
+            return Some("whether errors have causes");
         }
         (*impls != now.impls).then_some("the types the program has")
     }
@@ -125,7 +134,9 @@ pub(super) fn run(cx: &mut Ctx) {
 
 /// Asks all of them. `keep`: with what a reload goes by, where it can.
 fn whole(cx: &mut Ctx, keep: bool) -> Option<Kept> {
-    let Holders { closures, clones } = holders(cx)?;
+    let read = asked_for(cx)?;
+    let all = (cx.unit_base..cx.defs.len() as u32).map(DefId);
+    let Holders { closures, clones } = holders(cx, all, read);
     // Only closures and library clone methods ask what their bodies change.
     if closures.is_empty() && clones.iter().all(|&(m, _)| !in_library(cx, m)) {
         cx.changes_held.extend(clones.into_iter().map(|(m, _)| m));
@@ -162,7 +173,8 @@ fn whole(cx: &mut Ctx, keep: bool) -> Option<Kept> {
         fed_sites: memo.fed_sites.clone(),
         converted: dynamic.converted.clone(),
         extracted: dynamic.extracted.clone(),
-        around_all: World::of(cx),
+        thrown: super::rejected::thrown_parts(cx),
+        around_all: World::of(cx, read),
         held: asked.held,
         around: asked.around,
     })
@@ -193,17 +205,15 @@ impl Kept {
     /// Asks those in `reach`, the functions outside every other that reach one that is other, and those
     /// that looked sideways. `Err`, and nothing put down: over the whole program, and why.
     fn again(&self, cx: &mut Ctx, reach: &FxHashSet<DefId>) -> Result<(), &'static str> {
-        let Holders { closures, clones } = holders(cx).ok_or("nothing asks for them now")?;
-        if let Some(why) = self.around_all.differs(&World::of(cx)) {
+        let read = asked_for(cx).ok_or("nothing asks for them now")?;
+        if let Some(why) = self.around_all.differs(&World::of(cx, read)) {
             return Err(why);
         }
         self.lits.forget_found();
-        let news = pass("kept: what is said of captures anew", || {
+        // First of what takes time: an edit that says something new is over the whole program then.
+        let (now, were) = pass("kept: what is said of captures anew", || {
             self.said.news(cx, &self.lits, reach)
-        });
-        if let Some(why) = news {
-            return Err(why);
-        }
+        })?;
         // As a pass that gathers them leaves them for the walks.
         cx.local_async.found_before(
             self.lits.clone(),
@@ -211,33 +221,28 @@ impl Kept {
         );
         let (fed, fed_sites) = (self.fed.clone(), self.fed_sites.clone());
         let mut memo = walks(self.lits.clone(), fed, fed_sites);
-        let mut held = vec![];
+        _ = memo.types.thrown.set(self.thrown.clone());
         let start = std::time::Instant::now();
-        let stands = |cx: &Ctx, d| !reach.contains(&outer(cx, d)) && !self.around.contains(&d);
-        let mut asked = 0;
+        let asked = self.around.iter().filter(|d| !were.contains(d)).copied();
+        let mut asked: Vec<DefId> = asked.chain(now).collect();
+        asked.sort_unstable();
+        asked.dedup();
+        let stands = (self.held.iter()).filter(|d| !were.contains(d) && !self.around.contains(d));
+        let mut held: Vec<DefId> = stands.copied().collect();
+        let Holders { closures, clones } = holders(cx, asked.into_iter(), read);
+        let asked = closures.len() + clones.len();
         for c in closures {
-            let changes = match stands(cx, c) {
-                true => self.held.contains(&c),
-                false => {
-                    asked += 1;
-                    closure_changes(cx, c, &mut memo)
-                }
-            };
-            held.extend(changes.then_some(c));
+            held.extend(closure_changes(cx, c, &mut memo).then_some(c));
         }
-        for (m, this) in clones {
-            let changes = match stands(cx, m) {
-                true => self.held.contains(&m),
-                false => clone_changes(cx, (m, this), &mut memo),
-            };
-            held.extend(changes.then_some(m));
+        for m in clones {
+            held.extend(clone_changes(cx, m, &mut memo).then_some(m.0));
         }
         if was_cut(&memo) {
             return Err("a walk the stack ended");
         }
         crate::timings::say(|| {
             let took = start.elapsed();
-            format!("kept: {asked} closures asked again in {took:?}")
+            format!("kept: {asked} asked again in {took:?}")
         });
         cx.changes_held.extend(held);
         Ok(())

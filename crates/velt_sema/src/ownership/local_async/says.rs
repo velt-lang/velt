@@ -76,18 +76,19 @@ impl Said {
         }
     }
 
-    /// What the program says for the first time or no longer, now that the functions in `reach`, each with
-    /// those in it, may say something else. A definition that reaches none of what is other says what it
-    /// said: what is asked beside its own code is whether a function below it gives new values.
+    /// Where the functions in `reach`, each with those in it, may say something else: those there are of them
+    /// now, and those there were. `Err`: what the program says for the first time or no longer. A definition
+    /// that reaches none of what is other says what it said: what is asked beside its own code is whether a
+    /// function below it gives new values.
     pub(super) fn news(
         &self,
         cx: &mut Ctx,
         lits: &Literals,
         reach: &FxHashSet<DefId>,
-    ) -> Option<&'static str> {
+    ) -> Result<(Vec<DefId>, FxHashSet<DefId>), &'static str> {
         let (std, own) = definitions(cx);
         if std != self.std {
-            return Some("the code of std the program has");
+            return Err("the code of std the program has");
         }
         // (A type's own values for its fields are no part of what is reached.)
         let asked = |cx: &Ctx, d: DefId| match &cx.info[d.0 as usize] {
@@ -96,15 +97,19 @@ impl Said {
         };
         let now: Vec<DefId> = own.into_iter().filter(|&d| asked(cx, d)).collect();
         let mut say = Say::new(cx, lits, &self.storing);
-        let now: FxHashMap<DefId, Box<[Fact]>> =
-            (now.into_iter()).map(|d| (d, say.def(cx, d))).collect();
+        let says: FxHashMap<DefId, Box<[Fact]>> =
+            (now.iter()).map(|&d| (d, say.def(cx, d))).collect();
         let were = reach.iter().filter_map(|d| self.within.get(d)).flatten();
-        let all: FxHashSet<DefId> = now.keys().chain(were).copied().collect();
+        let were: FxHashSet<DefId> = were.copied().collect();
+        let all: FxHashSet<DefId> = says.keys().chain(&were).copied().collect();
         fn of(by: &FxHashMap<DefId, Box<[Fact]>>, d: DefId) -> &[Fact] {
             by.get(&d).map_or(&[], |f| f)
         }
-        let edited = all.iter().map(|&d| (of(&self.by, d), of(&now, d)));
-        self.counted.news(edited, |_| true).map(About::words)
+        let edited = all.iter().map(|&d| (of(&self.by, d), of(&says, d)));
+        match self.counted.news(edited, |_| true) {
+            Some(about) => Err(about.words()),
+            None => Ok((now, were)),
+        }
     }
 
     /// How many definitions say how many facts, and how many of these there are.
@@ -131,6 +136,25 @@ fn fact(about: About, what: impl Hash) -> Fact {
     about.fact(s.finish())
 }
 
+/// What `d` throws, and the causes it gives ([`super::rejected`]).
+fn thrown(cx: &Ctx, d: DefId, out: &mut Vec<Fact>) {
+    if let Some((types, keeps)) = crate::values_thrown::thrown_by(cx, d) {
+        for (n, types) in types.iter().enumerate() {
+            match types {
+                None => out.push(fact(About::Thrown, (n, None::<TyId>))),
+                Some(ts) => out.extend(ts.iter().map(|t| fact(About::Thrown, (n, Some(t))))),
+            }
+        }
+        if keeps {
+            out.push(fact(About::Thrown, 2usize));
+        }
+        let causes = crate::names_cause::causes_of(cx, d).unwrap_or_default();
+        if causes != Default::default() {
+            out.push(fact(About::Thrown, (3usize, causes)));
+        }
+    }
+}
+
 impl<'a> Say<'a> {
     fn new(cx: &Ctx, lits: &'a Literals, storing: &'a Storing) -> Say<'a> {
         Say {
@@ -148,6 +172,7 @@ impl<'a> Say<'a> {
         self.values(cx, d, &mut out);
         self.fed(cx, d, &mut out);
         self.named(cx, d, &mut out);
+        thrown(cx, d, &mut out);
         out.sort_unstable();
         out.dedup();
         out.into()
