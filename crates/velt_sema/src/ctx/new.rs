@@ -362,7 +362,6 @@ impl<'m> Ctx<'m> {
             this_free_closures: FxHashSet::default(),
             slot_errors: FxHashMap::default(),
             widening_values: Default::default(),
-            js_api_modules: std::cell::OnceCell::new(),
             native_libraries: std::cell::OnceCell::new(),
             tag_written: Default::default(),
             cause_written: std::cell::OnceCell::new(),

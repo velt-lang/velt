@@ -138,7 +138,7 @@ unit_fields! {
         held_borrows_used, object_copies, method_facts, super_calls, throwing_ops, tested_reads,
         hidden_throws,
         type_defaults, diags,
-        widening_values, recursive_union_instances, js_api_modules, glue_bodies, method_writes,
+        widening_values, recursive_union_instances, glue_bodies, method_writes,
         var_union_matches,
         // What the bodies of the unit's packages noted that a check matches with the program's own
         // (`Ctx::keep_of_packages`), and what their declarations have that std's have not.

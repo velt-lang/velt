@@ -183,6 +183,58 @@ fn many_saves_that_reach_std_give_what_a_cold_build_gives() {
     assert!(warm > 25, "{warm} of 50 warm");
 }
 
+/// Code a save leaves alone reads a class of std that it doesn't name, and the save brings that name, and takes
+/// it away again.
+#[test]
+fn a_first_name_of_a_class_that_other_code_reads_changes_none_of_it() {
+    let blob = "const b = await new Response(\"abc\").blob(); shown.push(String(b.size / 2));";
+    let bytes = "const b = new Uint8Array(3); shown.push(String(b.buffer.byteLength / 2));";
+    let request = "shown.push(new Request(\"http://a/?x=1&y=2&z=3\").url);";
+    for (left, line) in [
+        (blob, "shown.push(String(new Blob([\"x\"]).size / 2));"),
+        (
+            blob,
+            "shown.push(String(new File([\"x\"], \"n\").size / 2));",
+        ),
+        (
+            blob,
+            "const f = new FormData(); f.append(\"a\", \"b\"); shown.push(String(f.has(\"a\")));",
+        ),
+        (
+            bytes,
+            "shown.push(String(new DataView(new ArrayBuffer(3)).byteLength / 2));",
+        ),
+        (
+            request,
+            "shown.push(String(new URL(\"http://a/?x=1&y=2&z=3\").searchParams.size / 2));",
+        ),
+    ] {
+        let (is_async, ret, call) = match left.contains("await") {
+            true => ("async ", "Promise<void>", "await left(shown);"),
+            false => ("", "void", "left(shown);"),
+        };
+        let left =
+            format!("export {is_async}function left(shown: string[]): {ret} {{ {left} }}\n{OTHER}");
+        let src = SRC.replace("{ other }", "{ left, other }").replace(
+            "function main() {",
+            &format!("{is_async}function main() {{\n  {call}"),
+        );
+        let files = [("main.velt", src.as_str()), ("other.velt", left.as_str())];
+        let mut d = Differential::start(&files).expect("it builds");
+        let put = src.replace("// here", line);
+        // (Taken out of a program without a promise, it leaves std's `intPush`, which a cold build of it
+        // hasn't: std's own code goes on printing its whole numbers by that, the same text.)
+        let texts = match is_async.is_empty() {
+            true => vec![&put],
+            false => vec![&put, &src, &put],
+        };
+        for text in texts {
+            // Each is compared with a cold build, whichever way it goes.
+            _ = saved(&mut d, text);
+        }
+    }
+}
+
 /// `reads` holds an element it tested as what the test left, unless `advance` may put another there.
 const HELD: &str = "const shown: string[] = [];
 class Tokens {
@@ -213,4 +265,36 @@ fn a_save_that_moves_elements_gives_what_a_cold_build_gives() {
         let first = saved(&mut d, &text);
         assert_eq!(first.is_ok(), warm, "{advance}: {first:?}");
     }
+}
+
+/// The save brings a file whose class puts another method in the place of the one `reads` calls.
+#[test]
+fn a_file_the_program_did_not_have_is_checked_whole() {
+    let mut d = Differential::start(&[("main.velt", HELD)]).expect("it builds");
+    let text = HELD
+        .replacen(
+            "const shown",
+            "import { base } from \"./more\";\nconst shown",
+            1,
+        )
+        .replacen("this.n++;", "this.n += base();", 1);
+    let more = "export function base(): number { return 1; }
+export class More { all: string[] = [\"a\"]; advance(): void { this.all.shift(); } }
+";
+    let out = d.reload(&[("main.velt", &text), ("more.velt", more)]);
+    assert!(matches!(out, Reload::Refused(_)), "{out:?}");
+}
+
+/// `toI64()` gives the integer to a program that imports the class, and a number to one that names the global.
+#[test]
+fn a_first_global_bigint_beside_an_imported_one_is_checked_whole() {
+    let line = "const b = BigInt(n); shown.push(String(b.toI64() / 2));";
+    let imports = "import { BigInt } from \"velt/math\";
+export function other(): string { return String(new BigInt(7).toI64() / 2); }
+";
+    let files = [("main.velt", SRC), ("other.velt", imports)];
+    let mut d = Differential::start(&files).expect("it builds");
+    let first = saved(&mut d, &with(line));
+    let why = first.expect_err("a cold check");
+    assert!(why.contains("the global `BigInt`"), "{why}");
 }
