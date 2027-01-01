@@ -107,6 +107,22 @@ fn tasks_that_make_objects_of_a_class_held_as_a_value_run_beside_each_other() {
     meets(declared, "new Made().x", "3");
 }
 
+/// The program compares functions, which gives a closure made in a function an identity of its own.
+#[test]
+fn tasks_that_read_constants_of_a_program_that_compares_functions_run_beside_each_other() {
+    let declared = "const add = (n: number): number => n + 1;\n\
+                    const less = (n: number): number => n - 1;\n\
+                    const known = new Set<(n: number) => number>([add]);\n\
+                    class Point {\n  x = 3;\n}\nconst Made: new () => Point = Point;";
+    let same = "const told = known.has(add) && !known.has(less) && add !== less;\n\
+                async function main() {\n  console.log(told);\n";
+    let source = MEET
+        .replace("DECLARED", declared)
+        .replace("USE", "add(less(1)) + new Made().x")
+        .replace("async function main() {\n", same);
+    assert_eq!(said(&source, &[]), "true\nmet 4 met 4");
+}
+
 #[test]
 fn a_task_waits_for_a_constant_that_is_not_initialized_yet() {
     assert_eq!(said(LATE, &[]), "42 after 1 4");
