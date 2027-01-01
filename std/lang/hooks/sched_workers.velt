@@ -150,9 +150,11 @@ function startOn(e: usize): void {
 /**
  * Worker 0 (`e`) alone, as `startWorkers` leaves it with `VELT_THREADS=1`: for a program that never
  * spawns (`noteStdUse("spawns")`), whose promises all run in the task that made them, and which
- * carries none of the other workers' code.
+ * carries none of the other workers' code. An edit under `velt dev` that brings the first `spawn`
+ * starts the program again, with its workers (velt_vir `CountedSeed::workers_change`).
  */
 function startAlone(e: usize): void {
+  noteStdUse("oneWorker");
   const ws = m.lastingZeroed(8);
   m.st(ws, e);
   m.st(e + t.E_WORKERS, ws);

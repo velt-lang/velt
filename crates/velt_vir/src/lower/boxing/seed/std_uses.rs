@@ -35,6 +35,15 @@ impl CountedSeed {
         all.into_iter().map(str::to_string).collect()
     }
 
+    /// The running version started the executor with one worker, as it had no `spawn`
+    /// (std/lang/hooks/sched_workers.velt `startAlone`), and `next` has one: the other workers are
+    /// started as the executor is.
+    pub(super) fn workers_change(&self, next: &Self) -> Option<String> {
+        let has = |s: &Self, n: &str| s.std_uses.contains(n);
+        (has(self, "oneWorker") && !has(self, "spawns") && has(next, "spawns"))
+            .then(|| "the program's first `spawn`: its worker threads start with it".to_string())
+    }
+
     /// `program`, the version this is of, and `last`, the one before, say what is used of std.
     pub(in crate::lower) fn uses_std(&mut self, program: &hir::Program, last: Option<&Self>) {
         let had = |n: &&String| !self.std_uses.contains(*n);

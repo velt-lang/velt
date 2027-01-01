@@ -313,6 +313,7 @@ impl CountedSeed {
         (self.membership_change(next))
             .or_else(|| self.choice_change(next))
             .or_else(|| self.shape_change(next))
+            .or_else(|| self.workers_change(next))
     }
 
     fn choice_change(&self, next: &Self) -> Option<String> {
