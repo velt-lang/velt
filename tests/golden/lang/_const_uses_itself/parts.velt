@@ -1,0 +1,31 @@
+// Constants of a module that use themselves and each other (`const_uses_itself_beside_class`).
+import { Own } from "./own";
+
+export type Draw = (n: number, own: Own | null, more?: number[]) => string;
+
+export function made(setup: (n: number, own: Own | null, more: number[]) => () => string): Draw {
+  return (n, own, more = []) => setup(n, own, more)();
+}
+
+export const Tree = made(
+  (n, own) => () => n === 0 ? `leaf ${own?.f() ?? "none"}` : `(${Tree(n - 1, null)})`,
+);
+
+export const Lists = made(
+  (n, own, more) => () => n === 0 ? more.join() : Lists(n - 1, own, []) + more.length,
+);
+
+// Each uses all the others.
+export const Block = made(
+  (n, own) => () => n <= 0 ? "." : `b${List(n - 1, own)}${Item(n - 2, null)}${Text(n - 2, own)}`,
+);
+export const List = made(
+  (n, own) => () => n <= 0 ? "." : `l${Item(n - 1, own)}${Block(n - 2, null)}${Text(n - 2, own)}`,
+);
+export const Item = made(
+  (n, own) => () => n <= 0 ? "." : `i${Text(n - 1, own)}${List(n - 2, null)}${Block(n - 2, own)}`,
+);
+export const Text = made(
+  (n, own) => () =>
+    n <= 0 ? `t${own?.f() ?? ""}` : `x${Block(n - 1, own)}${Item(n - 2, null)}${List(n - 2, own)}`,
+);
