@@ -20,6 +20,8 @@ use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 #[path = "extra_once.rs"]
 mod once;
 use once::param;
+#[path = "extra_refused.rs"]
+mod refused;
 
 /// The hook class whose objects hold the keys.
 pub(super) const EXTRA_KEYS: &str = velt_common::std_hook!(extra_keys);

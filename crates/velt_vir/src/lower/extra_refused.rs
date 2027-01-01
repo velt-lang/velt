@@ -7,9 +7,9 @@
 
 use velt_sema::hir::{Def, Nothing};
 
-use super::any_member::{ST_OK, ST_UNSUPPORTED};
-use super::operand::proj;
-use super::{cint, Cx, FnLower};
+use super::super::any_member::{ST_OK, ST_UNSUPPORTED};
+use super::super::operand::proj;
+use super::super::{cint, Cx, FnLower};
 use crate::vir::{BinOp, Const, Operand, Place, Proj, Rvalue, StaticId, Ty};
 
 impl Cx<'_> {
@@ -44,7 +44,7 @@ impl Cx<'_> {
 impl FnLower<'_, '_> {
     /// In `sourceGet`, after a read whose status is `st`: one refused is the marked `undefined` in the `any`
     /// at `out`, and read. The status then.
-    pub(super) fn mark_refused(&mut self, st: Operand, out: &Operand) -> Operand {
+    pub(in crate::lower) fn mark_refused(&mut self, st: Operand, out: &Operand) -> Operand {
         if self.dead() || !self.cx.reads_source() {
             return st;
         }
@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
 
     /// In a slot, after a read of the source into the `any` at `v`: `refuse` ends the slot where the source
     /// refused it. On in a new block.
-    pub(super) fn refused_source(&mut self, v: &Place, refuse: impl FnOnce(&mut Self)) {
+    pub(in crate::lower) fn refused_source(&mut self, v: &Place, refuse: impl FnOnce(&mut Self)) {
         let mark = Operand::Const(Const::Static(self.cx.refused_box()), Ty::Ptr);
         let data = Operand::Copy(proj(v, Proj::Field(0)));
         let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, data, mark));
