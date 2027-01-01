@@ -202,13 +202,12 @@ fn compile_at(ir: &str, target: &Target, debug: Option<&'static str>) -> Codegen
     run_piped(cmd, &input, "llc")
 }
 
-/// `opt`'s spelling of clang's level `flag`: the ones for size have no `-O` flag of their own in
-/// newer LLVMs ("The optimization level "Os" is no longer supported"), and every one since 16
-/// takes them as a pipeline.
+/// `opt`'s level for clang's `flag`. The ones for size are no levels of a newer `opt` ("The
+/// optimization level "Os" is no longer supported. Use O2 in conjunction with the optsize
+/// attribute instead"): the functions carry the attributes (`Target::function_attributes`).
 fn opt_level(flag: &'static str) -> &'static str {
     match flag {
-        "-Os" => "-passes=default<Os>",
-        "-Oz" => "-passes=default<Oz>",
+        "-Os" | "-Oz" => "-O2",
         other => other,
     }
 }
