@@ -1,11 +1,11 @@
 //! What each definition says to the walks that ask which closures change what they captured
-//! ([`super::record`]), as facts (`crate::facts`), for a reload: where an edit makes no fact new and leaves
-//! none out, all these walks know of the whole program is as in the kept check ([`super::record_again`]).
+//! ([`super`]), as facts (`crate::facts`), for a reload: where an edit makes no fact new and leaves
+//! none out, all these walks know of the whole program is as in the kept check ([`super::again`]).
 //!
 //! The facts are those the scans of the whole program gather, by the same code over one definition:
-//! function values and what literals store ([`Literals`]), the fields given what isn't new ([`super::fed`]),
-//! the stores by key ([`super::keyed`]), and what is converted to dynamic values and back
-//! ([`super::named`]). They are told by the numbers of definitions and types, good within a kept check.
+//! function values and what literals store ([`Literals`]), the fields given what isn't new ([`super::super::fed`]),
+//! the stores by key ([`super::super::keyed`]), and what is converted to dynamic values and back
+//! ([`super::super::named`]). They are told by the numbers of definitions and types, good within a kept check.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -19,15 +19,15 @@ use crate::hir::{Def, DefId, TyId, TyKind};
 use crate::ownership::local_closures::walk;
 use crate::ownership::reach::outer;
 
-use super::changes::Memo;
-use super::converts::{gets_dynamic, in_library_module, Converts};
-use super::fed::feeds;
-use super::gives::{code_of, fields_of};
-use super::holds::captured;
-use super::keyed::{Keyed, Storing};
-use super::named::{texts, Types};
-use super::targets::Literals;
-use super::types::mentions_param;
+use super::super::changes::Memo;
+use super::super::converts::{gets_dynamic, in_library_module, Converts};
+use super::super::fed::feeds;
+use super::super::gives::{code_of, fields_of};
+use super::super::holds::captured;
+use super::super::keyed::{Keyed, Storing};
+use super::super::named::{texts, Types};
+use super::super::targets::Literals;
+use super::super::types::mentions_param;
 
 /// What the definitions of a kept check say.
 pub(super) struct Said {
@@ -136,7 +136,7 @@ fn fact(about: About, what: impl Hash) -> Fact {
     about.fact(s.finish())
 }
 
-/// What `d` throws, and the causes it gives ([`super::rejected`]).
+/// What `d` throws, and the causes it gives ([`super::super::rejected`]).
 fn thrown(cx: &Ctx, d: DefId, out: &mut Vec<Fact>) {
     if let Some((types, keeps)) = crate::values_thrown::thrown_by(cx, d) {
         for (n, types) in types.iter().enumerate() {
@@ -223,7 +223,7 @@ impl<'a> Say<'a> {
     }
 
     /// What it converts to dynamic values and back, with what says of which types that is
-    /// ([`super::named::named`]).
+    /// ([`super::super::named::named`]).
     fn named(&self, cx: &Ctx, d: DefId, out: &mut Vec<Fact>) {
         let module = match &cx.info[d.0 as usize] {
             DefInfo::Fn(f) => Some(f.module),

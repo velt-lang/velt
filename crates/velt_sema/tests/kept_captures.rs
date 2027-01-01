@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::kept::each_of;
+use common::kept::{each_of, kept, padded};
+use common::programs::load_src;
+use velt_sema::CheckOptions;
 
 /// Each of `edits` of function `far`, put in and taken out again: what replaces `HERE;`, and why every closure
 /// is asked.
@@ -153,4 +155,82 @@ function main() {{ for (const n of far()) console.log(n); for (const n of seen()
         ),
         &[("yield* part(1);", LOCKS)],
     );
+}
+
+/// Random saves of lines that change, feed, store by key, convert, call and capture, in a function and in two of
+/// its closures: whichever way a save goes, the comparing compiler finds the same closures by asking all of them.
+#[test]
+fn random_saves_find_what_asking_all_finds() {
+    const LINES: [&str; 14] = [
+        "n += 1;",
+        "n += p.x;",
+        "p.x = n;",
+        "q.y += 1;",
+        "b.o = p;",
+        "b.p = p;",
+        "mid(p);",
+        "put(b, p);",
+        "n += own(p);",
+        "a[\"o\"] = q;",
+        "all[n % 2](p);",
+        "take(() => { p.x = 3; });",
+        "take(() => { mid(p); q.y = 2; });",
+        "const r = new P(); r.x = n; b.o = r;",
+    ];
+    let program = |at: [usize; 3]| {
+        let [own, first, second] = at.map(|n| padded(LINES[n]));
+        // What says each line beside them, so that few of them are news.
+        let beside = LINES.map(|l| {
+            format!("take(() => {{ let n = 0; {l} console.log(n); }}); hand((p: P): void => {{ let n = q.y; {l} console.log(n); }});")
+        });
+        let beside = beside.join("\n  ");
+        format!(
+            "class P {{ x = 1; }} class Q {{ y = 1; }}
+class Box {{ p: P = new P(); o: P = new P(); }}
+function put(b: any, p: P): void {{ b.o = p; }}
+function own(p: P): number {{ const b = new Box(); put(b, p); return b.o.x; }}
+function mid(p: P): void {{ p.x += 1; }}
+function still(p: P): void {{ console.log(p.x); }}
+function take(f: () => void): void {{ f(); }}
+function hand(f: (p: P) => void): void {{ f(new P()); }}
+const all: ((p: P) => void)[] = [mid, still];
+function far(p: P, q: Q, b: Box, a: any): void {{ let n = p.x; {own}
+  take(() => {{ let n = 0; {first} console.log(n); }});
+  const g = (p: P): void => {{ let n = q.y; {second} console.log(n); }}; g(p); console.log(n); }}
+function beside(p: P, q: Q, b: Box, a: any): void {{ let n = 0; {beside} }}
+function main() {{ const p = new P(); const q = new Q(); const b = new Box(); const f = () => {{ far(p, q, b, q); }}; f();
+  beside(p, q, b, q);
+  const h = () => {{ still(p); all[1](b.o); }}; h(); take(() => {{ mid(b.p); put(b, p); }}); {SHARED} }}"
+        )
+    };
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut random = move |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as usize % below
+    };
+    let names = [("main".to_string(), "far".to_string())];
+    let (mut again, mut whole) = (0, std::collections::BTreeMap::new());
+    for _ in 0..5 {
+        let mut at = [0; 3].map(|_| random(LINES.len()));
+        let from = kept(&program(at));
+        for _ in 0..12 {
+            at[random(3)] = random(LINES.len());
+            let l = load_src(&program(at));
+            from.prepare(&Default::default());
+            let options = (CheckOptions::default(), &[][..]);
+            let done = from.reload(&l.modules, l.root, &names, options);
+            match from.captures_over_the_whole_program() {
+                None if done.is_ok() => again += 1,
+                why => {
+                    let first = from.over_the_whole_program();
+                    let locks = from.checks_over_the_whole_program();
+                    let why = (done.err(), why, first, locks);
+                    *whole.entry(why).or_insert(0) += 1;
+                }
+            }
+        }
+    }
+    assert!(again > 8 && whole.len() > 1, "{again} {whole:?}");
 }

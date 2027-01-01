@@ -1,4 +1,4 @@
-//! Which closures change what they captured ([`super::record`]), in a kept check's reload
+//! Which closures change what they captured ([`super`]), in a kept check's reload
 //! (`crate::kept_rules`): asked again of those alone that the edit reaches.
 //!
 //! What the walk of a closure goes by is its own body and all below it, which `ownership::reach` tells;
@@ -19,13 +19,13 @@ use crate::hir::{DefId, TyId};
 use crate::kept_rules::{checks, differs, Asked};
 use crate::timings::pass;
 
-use super::changes::{in_library, Memo};
-use super::fed::Field;
-use super::keyed::Site;
-use super::named::Dynamic;
-use super::record::{asked_for, asking, clone_changes, closure_changes, holders, walks, Holders};
+use super::super::changes::{in_library, Memo};
+use super::super::fed::Field;
+use super::super::keyed::Site;
+use super::super::named::Dynamic;
+use super::super::targets::Literals;
 use super::says::Said;
-use super::targets::Literals;
+use super::{asked_for, asking, clone_changes, closure_changes, holders, walks, Holders};
 
 thread_local! {
     /// Why this thread's last check asked all of them; `None`: it didn't.
@@ -54,7 +54,7 @@ pub(crate) struct Kept {
     around_all: World,
     /// Those that change what they hold.
     held: FxHashSet<DefId>,
-    /// Those whose walk looked sideways ([`super::settled::Settled::sideways`]).
+    /// Those whose walk looked sideways ([`super::super::settled::Settled::sideways`]).
     around: FxHashSet<DefId>,
 }
 
@@ -173,7 +173,7 @@ fn whole(cx: &mut Ctx, keep: bool) -> Option<Kept> {
         fed_sites: memo.fed_sites.clone(),
         converted: dynamic.converted.clone(),
         extracted: dynamic.extracted.clone(),
-        thrown: super::rejected::thrown_parts(cx),
+        thrown: super::super::rejected::thrown_parts(cx),
         around_all: World::of(cx, read),
         held: asked.held,
         around: asked.around,

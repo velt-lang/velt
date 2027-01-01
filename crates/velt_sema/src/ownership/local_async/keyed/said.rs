@@ -1,5 +1,5 @@
 //! What one body adds to the stores by key ([`super`]): for a reload, which asks whether an edit adds
-//! or takes away any (`super::super::says`).
+//! or takes away any (`super::super::record::says`).
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};

@@ -5,6 +5,9 @@
 //! glue/many.rs). The walk is [`super::changes`]'s, once per closure, so it only runs for a program
 //! that puts a function in `shared(...)`.
 
+mod again;
+mod says;
+
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -17,9 +20,9 @@ use crate::visit;
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
 use super::fed::Field;
 use super::keyed::{Keyed, Site};
-pub(crate) use super::record_again::{left as captures_left, Kept as KeptCaptures};
 use super::settled::body;
 use super::targets::Literals;
+pub(crate) use again::{left as captures_left, Kept as KeptCaptures};
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
 /// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
@@ -56,12 +59,12 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
 }
 
 /// Put every closure and class `clone()` that changes what it holds in `Ctx::changes_held` (module
-/// docs), by the answers a kept check gave where they hold ([`super::record_again`]).
+/// docs), by the answers a kept check gave where they hold ([`again`]).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.local_async = Default::default();
     add_object_changes(cx);
-    super::record_again::run(cx);
+    again::run(cx);
 }
 
 /// The closures and class `clone()`s that may change what they hold: those asked about.
