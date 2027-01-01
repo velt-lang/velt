@@ -115,6 +115,32 @@ function nested(): void {
   console.log("nested", n);
 }
 
+// By another name inside the callback.
+function renamed(): void {
+  let n = 0;
+  const f = () => {
+    n += 1;
+  };
+  const job = {
+    run: () => {
+      n += 10;
+    },
+  };
+  const m = new Mutex({ n: 0 });
+  m.with((v) => {
+    const g = f;
+    const h = g;
+    const r = job.run;
+    const j = job;
+    h();
+    g();
+    r();
+    j.run();
+    v.n++;
+  });
+  console.log("renamed", n);
+}
+
 // One that is stored goes along, as before.
 function stored(): void {
   let n = 0;
@@ -140,5 +166,6 @@ function main() {
   kept();
   inLoop();
   nested();
+  renamed();
   stored();
 }

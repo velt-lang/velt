@@ -29,7 +29,8 @@ use super::values::Resolver;
 use crate::body::places::place_root;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, Stmt, StmtKind as S,
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, LocalId, PassMode, Stmt,
+    StmtKind as S,
 };
 use crate::visit::{self, VisitMut};
 
@@ -93,32 +94,65 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
     moved
 }
 
-/// Does `f` nothing else with local `l` than call it, or a function in it?
+/// Does `f` nothing else with local `l` than call it, or a function in it, by this name or by one
+/// it gives it (`const g = job.run; g();`)?
 fn only_called(f: &mut FnDef, l: LocalId) -> bool {
     struct Uses {
-        local: LocalId,
+        names: FxHashSet<LocalId>,
+        /// A name more was found.
+        more: bool,
         all: usize,
-        called: usize,
+        /// The uses that are a call, or give it a name.
+        known: usize,
+    }
+    impl Uses {
+        /// Is `e` a place in one of the names, or another reference to what is there?
+        fn holds(&self, e: &Expr) -> bool {
+            match &e.kind {
+                E::Call {
+                    callee: Callee::Intrinsic(Intrinsic::Share),
+                    args,
+                } => args.iter().all(|a| self.holds(a)),
+                _ => place_root(e).is_some_and(|l| self.names.contains(&l)),
+            }
+        }
     }
     impl VisitMut for Uses {
+        fn stmt(&mut self, s: &mut Stmt) {
+            if let S::Let {
+                local,
+                init: Some(e),
+            } = &s.kind
+            {
+                if self.holds(e) {
+                    self.known += 1;
+                    self.more |= self.names.insert(*local);
+                }
+            }
+        }
         fn expr(&mut self, e: &mut Expr) {
             match &e.kind {
-                E::Local(l, _) if *l == self.local => self.all += 1,
+                E::Local(l, _) if self.names.contains(l) => self.all += 1,
                 E::Call {
                     callee: Callee::Indirect(g),
                     ..
-                } if place_root(g) == Some(self.local) => self.called += 1,
+                } if self.holds(g) => self.known += 1,
                 _ => {}
             }
         }
     }
     let mut uses = Uses {
-        local: l,
+        names: FxHashSet::from_iter([l]),
+        more: true,
         all: 0,
-        called: 0,
+        known: 0,
     };
-    visit::block(&mut f.body.block, &mut uses);
-    uses.all == uses.called
+    // Again with each name found: it is used where the walk has been.
+    while std::mem::take(&mut uses.more) {
+        (uses.all, uses.known) = (0, 0);
+        visit::block(&mut f.body.block, &mut uses);
+    }
+    uses.all == uses.known
 }
 
 /// Can local `l` of `f` move into callback `c` (made at `at`)? A `let` / `const` local or an
