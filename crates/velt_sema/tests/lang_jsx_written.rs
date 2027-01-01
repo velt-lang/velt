@@ -54,8 +54,8 @@ fn an_error_in_a_function_with_two_definitions_is_said_once() {
             "uninitialized variable `u`",
         ),
         (
-            "function F<T>(props: { n: T[]; f: (n: T) => string }) { return <p>{props.n.map((n) => <b>{props.f(n)}</b>)}</p>; }",
-            "cannot use `props` here",
+            "function F(props: { n: number[] }) { const ns = props.n; return <p>{ns.map((n) => { ns.push(n); return <b>{n}</b>; })}</p>; }",
+            "cannot use `ns` here",
         ),
     ] {
         let l = load(&format!(
