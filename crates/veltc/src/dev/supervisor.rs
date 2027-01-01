@@ -421,8 +421,7 @@ impl Supervisor {
         }
     }
 
-    /// JIT mode: start a host (or take `spare`, a quiet one already started), wait for its
-    /// build report, then replace the running one.
+    /// JIT mode: start a host (or take `spare`, a quiet one), wait for its report, then replace the running one.
     fn rebuild_jit(&mut self, spare: Option<Running>) -> Outcome {
         let quiet = spare.is_some();
         // (Without the report of one that was started ahead the program is built once more.)
