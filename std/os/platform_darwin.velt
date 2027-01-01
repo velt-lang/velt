@@ -2,3 +2,6 @@
 
 /** Node's `process.platform` name of macOS. */
 export const PLATFORM: string = "darwin";
+
+/** `open`'s flag that closes the file in a child process, in macOS' fcntl.h. */
+export const O_CLOEXEC: i32 = 0x1000000;
