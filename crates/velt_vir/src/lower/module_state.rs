@@ -44,6 +44,10 @@ pub(super) enum Access {
     Fixed,
     /// `() -> bool`: whether functions in module state are made to last (module_state/lasting.rs).
     Lasting,
+    /// `(env: ptr) -> bool`: asks a function's environment to last; whether it does.
+    AskToLast,
+    /// `(env: ptr, drop: ptr)`: environment `env` lasts from now on, if `drop` is its drop entry.
+    Last,
     /// `() -> ptr`: the block, allocated and initialized on the first access, unchecked.
     Block,
     /// `(state: ptr, n: u64)`: slots up to `n` may be read from now on.
@@ -746,6 +750,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             Access::Fixed => lw.fixed_access_body(),
             Access::Lasting => lw.lasting_access_body(),
+            Access::AskToLast => lw.ask_to_last_body(),
+            Access::Last => lw.last_body(),
             Access::Touch | Access::With | Access::WithEnd => lw.module_lock_body(a),
         };
         lw.scopes.clear();

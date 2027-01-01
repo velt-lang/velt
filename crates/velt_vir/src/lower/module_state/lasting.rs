@@ -171,9 +171,13 @@ impl FnLower<'_, '_> {
 
     /// Has the function at `place` no environment, or one that nobody counts?
     fn lasts(&mut self, place: &Place) -> Operand {
+        let (env, _) = self.closure_env(place);
+        self.env_lasts(env)
+    }
+
+    fn env_lasts(&mut self, env: Operand) -> Operand {
         let out = Place::local(self.temp(Ty::Bool));
         self.assign(out.clone(), Rvalue::Use(Self::ctrue()));
-        let (env, _) = self.closure_env(place);
         let done = self.new_block();
         let some = self.non_null(env.clone());
         self.when(some, done);
@@ -225,13 +229,22 @@ impl FnLower<'_, '_> {
 
     /// Makes the function at `place` last; whether it does.
     fn ask_to_last(&mut self, place: &Place) -> Operand {
+        let (env, _) = self.closure_env(place);
+        let ask = self.cx.func(Work::ModuleAccess(Access::AskToLast));
         let out = Place::local(self.temp(Ty::Bool));
-        let lasts = self.lasts(place);
+        self.call(vir::Callee::Func(ask), vec![env], Some(out.clone()), false);
+        Operand::Copy(out)
+    }
+
+    /// The body of [`Access::AskToLast`] in `self`, a bare function: its name, parameters and result.
+    pub(super) fn ask_to_last_body(&mut self) -> (&'static str, Vec<Ty>, Ty) {
+        let env = Operand::Copy(Place::local(self.new_local(Ty::Ptr, Some("env".into()))));
+        let out = Place::local(self.temp(Ty::Bool));
+        let lasts = self.env_lasts(env.clone());
         self.assign(out.clone(), Rvalue::Use(lasts.clone()));
         let (ask, done) = (self.new_block(), self.new_block());
         self.branch(lasts, done, ask);
         self.switch_to(ask);
-        let (env, _) = self.closure_env(place);
         let count = self.count_place(env.clone());
         let was = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(count.clone())));
         // A mark in it (a weak reference): not one that only counts.
@@ -252,7 +265,36 @@ impl FnLower<'_, '_> {
         self.assign(count, Rvalue::Use(was));
         self.goto(done);
         self.switch_to(done);
-        Operand::Copy(out)
+        self.terminate(Terminator::Return(Operand::Copy(out)));
+        ("_Gfn_ask_to_last", vec![Ty::Ptr], Ty::Bool)
+    }
+
+    /// The body of [`Access::Last`] in `self`, a bare function: its name, parameters and result.
+    pub(super) fn last_body(&mut self) -> (&'static str, Vec<Ty>, Ty) {
+        let env = Operand::Copy(Place::local(self.new_local(Ty::Ptr, Some("env".into()))));
+        let own = Operand::Copy(Place::local(self.new_local(Ty::Ptr, Some("drop".into()))));
+        let end = self.new_block();
+        // Another entry in its place (a function with properties): not alone any more.
+        let head = self.header(&env);
+        let drop = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(head)));
+        let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, drop, own));
+        self.when(own, end);
+        let (word, _) = self.cx.size_align(Ty::Ptr);
+        for i in 0..3 {
+            let by = cint(i128::from(word) * i, Ty::I64);
+            let at = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, env.clone(), by));
+            let at = self.operand_place(at, Ty::Ptr);
+            self.assign(
+                proj(&at, Proj::Deref(Ty::Ptr)),
+                Rvalue::Use(cint(0, Ty::Ptr)),
+            );
+        }
+        let count = self.count_place(env);
+        self.assign(count, Rvalue::Use(cint(LASTS, Ty::U64)));
+        self.goto(end);
+        self.switch_to(end);
+        self.terminate(Terminator::Return(unit()));
+        ("_Gfn_last", vec![Ty::Ptr, Ty::Ptr], Ty::Unit)
     }
 
     /// The start of the drop entry of closure `def` at `targs`, for environment `env`: asked to last,
@@ -279,38 +321,26 @@ impl FnLower<'_, '_> {
         }
         let env = Operand::Copy(Place::local(env));
         let count = self.count_place(env.clone());
-        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(count.clone())));
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(count)));
         let asked = Rvalue::Binary(BinOp::Eq, n, cint(ASK, Ty::U64));
         let asked = self.rvalue_temp(Ty::Bool, asked);
         let (yes, no, end) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(asked, yes, no);
         self.switch_to(yes);
-        // Another entry in its place (a function with properties): not alone any more.
-        let head = self.header(&env);
-        let drop = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(head)));
-        let own = cfunc(self.cx.func(Work::EnvDrop(def, targs.to_vec())));
-        let own = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, drop, own));
-        self.when(own, end);
-        let ea = self.cx.env_agg(def, targs);
-        let ep = self.operand_place(env.clone(), Ty::Ptr);
-        let base = proj(&ep, Proj::Deref(Ty::Agg(ea)));
-        for (field, fns) in functions {
-            for f in self.functions_at(&proj(&base, Proj::Field(field)), &fns) {
-                let last = self.ask_to_last(&f);
-                self.when(last, end);
+        if functions.iter().any(|(_, fns)| !fns.is_empty()) {
+            let ea = self.cx.env_agg(def, targs);
+            let ep = self.operand_place(env.clone(), Ty::Ptr);
+            let base = proj(&ep, Proj::Deref(Ty::Agg(ea)));
+            for (field, fns) in functions {
+                for f in self.functions_at(&proj(&base, Proj::Field(field)), &fns) {
+                    let last = self.ask_to_last(&f);
+                    self.when(last, end);
+                }
             }
         }
-        let (word, _) = self.cx.size_align(Ty::Ptr);
-        for i in 0..3 {
-            let by = cint(i128::from(word) * i, Ty::I64);
-            let at = self.rvalue_temp(Ty::Ptr, Rvalue::Binary(BinOp::PtrAdd, env.clone(), by));
-            let at = self.operand_place(at, Ty::Ptr);
-            self.assign(
-                proj(&at, Proj::Deref(Ty::Ptr)),
-                Rvalue::Use(cint(0, Ty::Ptr)),
-            );
-        }
-        self.assign(count, Rvalue::Use(cint(LASTS, Ty::U64)));
+        let own = cfunc(self.cx.func(Work::EnvDrop(def, targs.to_vec())));
+        let last = self.cx.func(Work::ModuleAccess(Access::Last));
+        self.call(vir::Callee::Func(last), vec![env, own], None, false);
         self.goto(end);
         self.switch_to(end);
         self.terminate(Terminator::Return(unit()));
