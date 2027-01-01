@@ -12,6 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
 use crate::dispatch::{instantiate, Rounds, Target};
+use crate::generated::demand::depth;
 use crate::glue_reach::{members_by_name, Reach};
 use crate::hir::{DefId, TyId, TyKind};
 use crate::inst_sites::Uses;
@@ -22,6 +23,12 @@ use crate::types::contents;
 /// Cell<T[]>(…); }`), and each may be one to generate code for.
 const MAX_TYPES: usize = 20_000;
 const MAX_STEPS: u32 = 4;
+
+/// How deeply a type a function has from its callees may nest the function's type parameters, and how
+/// many types a function has: one may call itself at an ever larger type argument (behind a test that
+/// it is a primitive, where that is no error).
+const MAX_DEPTH: u32 = 8;
+const MAX_HELD: usize = 256;
 
 /// The class types a program makes of concrete arguments, whose methods lead to what a check carries.
 pub(crate) struct NamedCalls {
@@ -136,6 +143,7 @@ fn carry(
     });
     let mut rounds = Rounds::new(units.len(), reads);
     let mut named: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+    let mut depths: FxHashMap<TyId, u32> = FxHashMap::default();
     while let Some(i) = rounds.pop() {
         velt_common::give_up::point();
         let (f, u) = units[i];
@@ -145,6 +153,7 @@ fn carry(
                 found.extend(leads.contains(&d).then_some(t))
             });
         }
+        let written = found.len();
         for ((d, args, _), _) in u.calls() {
             for &t in named.get(d).into_iter().flatten() {
                 found.push(cx.subst(t, args));
@@ -159,13 +168,16 @@ fn carry(
             }
         }
         let mut grew = false;
-        for t in found {
+        for (n, t) in found.into_iter().enumerate() {
             if !cx.ty.mentions_param(t) {
                 types.add(cx, t, 0, leads);
                 continue;
             }
+            if n >= written && depth(cx, t, &mut depths) > MAX_DEPTH {
+                continue;
+            }
             let own = named.entry(*f).or_default();
-            if !own.contains(&t) {
+            if own.len() < MAX_HELD && !own.contains(&t) {
                 own.push(t);
                 grew = true;
             }
@@ -272,10 +284,12 @@ fn converted(
     let reads = (units.iter().enumerate()).flat_map(|(i, (_, u))| u.reads().map(move |d| (i, d)));
     let mut rounds = Rounds::new(units.len(), reads);
     let mut out: FxHashMap<DefId, Vec<TyId>> = FxHashMap::default();
+    let mut depths: FxHashMap<TyId, u32> = FxHashMap::default();
     while let Some(i) = rounds.pop() {
         velt_common::give_up::point();
         let (f, u) = units[i];
         let mut found: Vec<TyId> = u.converts.iter().map(|(from, ..)| *from).collect();
+        let written = found.len();
         for ((d, args, _), _) in u.calls() {
             for &t in out.get(d).into_iter().flatten() {
                 found.push(cx.subst(t, args));
@@ -290,13 +304,16 @@ fn converted(
             }
         }
         let mut grew = false;
-        for t in found {
+        for (n, t) in found.into_iter().enumerate() {
             if !cx.ty.mentions_param(t) {
                 concrete(t);
                 continue;
             }
+            if n >= written && depth(cx, t, &mut depths) > MAX_DEPTH {
+                continue;
+            }
             let own = out.entry(*f).or_default();
-            if !own.contains(&t) {
+            if own.len() < MAX_HELD && !own.contains(&t) {
                 own.push(t);
                 grew = true;
             }
