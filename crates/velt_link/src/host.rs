@@ -66,6 +66,11 @@ mod tests {
         ));
         assert!(!same_target("aarch64-apple-ios", "aarch64-apple-ios-sim"));
         assert!(!same_target("aarch64-apple-darwin", "aarch64-apple-ios"));
+        // Android has Linux's kernel, not its C library.
+        assert!(!same_target(
+            "x86_64-unknown-linux-gnu",
+            "x86_64-linux-android"
+        ));
         assert!(!same_target(
             "x86_64-pc-windows-msvc",
             "x86_64-apple-darwin"
