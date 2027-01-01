@@ -1,0 +1,92 @@
+// velt/lang/equal (internal): tests of the indexes that find an entry of one side in the other, run by
+// `velt test std/`: names that lie together by their known hash lie apart in an index with a seed.
+import { describe, expect, it } from "velt/test";
+import { Set } from "velt/collections/set";
+import { strHash } from "velt/lang/hooks/str_key";
+import { namesOf } from "velt/lang/equal/by_name";
+import { primitiveIndex } from "velt/lang/equal/collections";
+
+const COUNT: i64 = 300;
+const SEED: u64 = 0x8f3a5c1d2b4e6f79;
+
+/** `COUNT` names whose known hashes end in the same bits. */
+function together(): string[] {
+  const out: string[] = [];
+  for (let i = 0; (out.length as i64) < COUNT; i++) {
+    const name = `n${i}`;
+    if ((strHash(name) & 1023) == 77) {
+      out.push(name);
+    }
+  }
+  return out;
+}
+
+/** The longest run of taken slots. */
+function longestRun(slots: i64[]): i64 {
+  let longest: i64 = 0;
+  let run: i64 = 0;
+  for (const s of slots) {
+    run = s == 0 ? 0 : run + 1;
+    longest = run > longest ? run : longest;
+  }
+  return longest;
+}
+
+describe("the index of a large side", () => {
+  const names = together();
+
+  it("spreads the names of an object's entries by its seed", () => {
+    const entries: Record<string, number> = {};
+    for (const name of names) {
+      entries[name] = 1;
+    }
+    const held: string[] = [];
+    const slots = namesOf(entries, COUNT, held, SEED);
+    expect(held).toEqual(names);
+    expect([slots.length, slots.filter((s) => s != 0).length]).toEqual([1024, 300]);
+    expect(longestRun(slots) < 100).toBe(true);
+  });
+
+  it("spreads the strings and the numbers of a set by its seed", () => {
+    const members = new Set<unknown>();
+    const at: i64[] = [];
+    const strings: i64[] = [];
+    for (const name of names) {
+      at.push(at.length as i64);
+      strings.push(2);
+      members.add(name);
+    }
+    expect(longestRun(primitiveIndex(members, at, strings, false, SEED)) < 100).toBe(true);
+    const numbers = new Set<unknown>();
+    const kinds: i64[] = [];
+    for (let i = 0; i < 300; i++) {
+      numbers.add(i * 4096 * 4294967296);
+      kinds.push(1);
+    }
+    expect(longestRun(primitiveIndex(numbers, at, kinds, false, SEED)) < 100).toBe(true);
+  });
+
+  it("finds each entry in any order", () => {
+    const a: Record<string, unknown> = {};
+    const b: Record<string, unknown> = {};
+    const s = new Set<unknown>([NaN, 0, null, undefined, true]);
+    const t = new Set<unknown>();
+    for (let i: usize = 0; i < names.length; i++) {
+      a[names[i]] = i as number;
+      s.add(i % 2 == 0 ? names[i] : (i as number) * 0.5);
+      const j = names.length - 1 - i;
+      b[names[j]] = j as number;
+      t.add(j % 2 == 0 ? names[j] : (j as number) * 0.5);
+    }
+    for (const x of [true, undefined, null, -0, NaN]) {
+      t.add(x);
+    }
+    expect(a as unknown).toEqual(b);
+    expect(s as unknown).toEqual(t);
+    b[names[7]] = "other";
+    t.delete(NaN);
+    t.add("NaN");
+    expect(a as unknown).not.toEqual(b);
+    expect(s as unknown).not.toEqual(t);
+  });
+});

@@ -577,6 +577,18 @@ mod tests {
         reaches(&program)
     }
 
+    fn compiled(source: String, target: &str) -> Program {
+        let opts = crate::driver::BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(source),
+            target: Some(target.into()),
+            ..Default::default()
+        };
+        let mut sess = crate::driver::Session::new();
+        crate::driver::compile(&mut sess, &opts)
+            .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()))
+    }
+
     /// A map may draw a secret (std/lang/map/spread.velt), which nothing a program computes shows.
     #[test]
     fn the_secret_of_a_map_is_no_input() {
@@ -585,15 +597,7 @@ mod tests {
                 "function main() {{\n  const m = new Map<string, number>();\n  \
                  m.set(`k${{m.size}}`, {value});\n  console.log(m.get(\"k0\"));\n}}\n"
             );
-            let opts = crate::driver::BuildOptions {
-                input: "main.velt".into(),
-                root_source: Some(source),
-                target: Some(target.into()),
-                ..Default::default()
-            };
-            let mut sess = crate::driver::Session::new();
-            crate::driver::compile(&mut sess, &opts)
-                .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()))
+            compiled(source, target)
         };
         for target in [
             "aarch64-apple-darwin",
@@ -611,6 +615,25 @@ mod tests {
             let random = program("Math.random()", target);
             assert!(reaches(&random).contains("random numbers"), "{target}");
         }
+    }
+
+    /// So may a deep comparison (std/lang/equal).
+    #[test]
+    fn the_secret_of_a_comparison_is_no_input() {
+        let source = r#"import { expect } from "velt/test";
+function main() {
+  expect({ x: 1 } as unknown).toEqual({ x: 1 } as unknown);
+  expect(new Set<unknown>([1]) as unknown).toEqual(new Set<unknown>([1]) as unknown);
+}
+"#;
+        let program = compiled(source.into(), "x86_64-unknown-linux-gnu");
+        let by = |part: &str| program.funcs.iter().any(|f| f.symbol.contains(part));
+        assert!(
+            by("equalByName") && by("equalCollections"),
+            "it compares an `unknown`"
+        );
+        let found = super::generator_reaches(&program);
+        assert!(!found.contains("random numbers"), "{found}");
     }
 
     /// Calls on a descriptor are covered by what produced it: a program that only uses sockets or
