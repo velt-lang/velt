@@ -10,7 +10,7 @@ use velt_syntax::ast;
 use super::component::synthetic;
 use super::key::is_key;
 use super::provider::Provider;
-use super::write::{ident, Writing};
+use super::write::{ident, Writer, Writing};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::hir::{self, DefId, ExprKind as H, StmtKind as S};
 
@@ -26,6 +26,8 @@ pub(crate) enum Later {
         args: Vec<Held>,
         span: Span,
     },
+    /// This call, by name, of a component that writes.
+    Component(ast::Expr),
 }
 
 /// A value that was evaluated before.
@@ -61,6 +63,18 @@ impl FnCx<'_, '_> {
         }
         self.end_markup(&mut t, el.span);
         let parts = t.later.take().unwrap_or_default();
+        let call = self.written_by_parts(&w, p, parts, el.span);
+        Some(self.with_lets(t.stmts, call))
+    }
+
+    /// `jsxWritten((out) => …)` with a function that writes `parts`.
+    pub(super) fn written_by_parts(
+        &mut self,
+        w: &Writer,
+        p: &Provider,
+        parts: Vec<Later>,
+        span: Span,
+    ) -> hir::Expr {
         let arrow = ast::ExprKind::Arrow {
             type_params: vec![].into(),
             params: vec![].into(),
@@ -68,21 +82,20 @@ impl FnCx<'_, '_> {
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(synthetic(
                 ast::ExprKind::Lit(ast::Lit::Null),
-                el.span,
+                span,
             ))),
             is_async: false,
         };
         let holds = parts.iter().any(Later::holds);
         let ty = self.cx.fn_info(w.written).params.first().map(|p| p.ty);
         self.jsx_later = Some(parts);
-        let h = self.closure(&synthetic(arrow, el.span), ty, true);
+        let h = self.closure(&synthetic(arrow, span), ty, true);
         self.jsx_later = None;
         if let (H::Closure(c), true) = (&h.kind, holds) {
             // It may be written again.
-            self.cx.fn_info_mut(*c).soft_moves.push(el.span);
+            self.cx.fn_info_mut(*c).soft_moves.push(span);
         }
-        let call = self.jsx_call(p, w.written, "jsxWritten", vec![h], el.span);
-        Some(self.with_lets(t.stmts, call))
+        self.jsx_call(p, w.written, "jsxWritten", vec![h], span)
     }
 
     /// [`Self::write_call`] of an element that is a value: its arguments are evaluated now.
@@ -131,7 +144,7 @@ impl FnCx<'_, '_> {
     }
 
     /// `h` in a variable, declared in `lets`, that no source can name.
-    fn held_part(&mut self, h: hir::Expr, lets: &mut Vec<hir::Stmt>) -> Held {
+    pub(super) fn held_part(&mut self, h: hir::Expr, lets: &mut Vec<hir::Stmt>) -> Held {
         // (A field keeps what it holds. A move out of it is a write to it for all that reads that field
         // anywhere: a text read from one would be copied for a call that only reads it.)
         let h = match h.kind {
@@ -161,6 +174,11 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         for part in parts {
             match part {
+                Later::Component(call) => {
+                    self.end_markup(&mut t, call.span);
+                    let h = self.expr_stmt(&call);
+                    t.run(h);
+                }
                 Later::Markup(s, span) => {
                     t.markup = s;
                     self.end_markup(&mut t, span);
@@ -192,6 +210,7 @@ impl Later {
     fn holds(&self) -> bool {
         match self {
             Later::Markup(..) => false,
+            Later::Component(_) => true,
             Later::Call { args, .. } => args.iter().any(|a| matches!(a, Held::Var(..))),
         }
     }
