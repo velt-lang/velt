@@ -93,6 +93,9 @@ pub struct Summaries {
     /// make it throw more (`throws::std_callers`), and the function is then checked again
     /// ([`glue`]).
     pub(crate) typed_throws: rustc_hash::FxHashMap<crate::hir::DefId, Vec<TypedThrow>>,
+    /// Those of them that give a type less than what a call through `any` may throw, sorted
+    /// (`throws::std_callers::catching_any_calls`).
+    pub(crate) catch_any_calls: Vec<crate::hir::DefId>,
     /// What the body of each of the unit's functions asked of the whole program when it was checked
     /// (`asked`): one whose answer is another for the program is checked again ([`glue`]).
     pub(crate) asked: rustc_hash::FxHashMap<crate::hir::DefId, Vec<asked::Question>>,
@@ -311,7 +314,7 @@ pub(crate) fn place(info: &crate::defs::DefInfo) -> (u8, u32) {
 // The encoding of a finished unit (`codec`): every field, so a new one fails to build.
 codec::structs! {
     Summaries {
-        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, dispatches, impls, member_readers, typed_throws,
+        json_needs, state_facts, locked, calls, assigned, module_edges, senders, installers, shared_readers, called, called_computed, any_types, any_seen, asked, dispatches, impls, member_readers, typed_throws, catch_any_calls,
         declared_modes, declared_now, trap_sites, copies, body_spans, copies_lens, left_out_calls, left_out_general, raised, known,
         converted, reads_direct_writes, methods_by_owner, subclasses, primitive_classes, ctor_calls, value_of_classes, gives_options, places, slots, named,
         generated_fns, leading_calls, leading_field_calls, demand, host_fns, closures, private_fns, shares_lock, union_uses,
@@ -492,6 +495,7 @@ pub(crate) fn finish_std(cx: &mut Ctx) {
     cx.unit_sums.value_of_classes = cx.classes_declaring(asked::Question::ValueOf);
     cx.unit_sums.gives_options = crate::names_cause::giving_options(cx);
     cx.unit_sums.places = cx.info.iter().map(place).collect();
+    cx.unit_sums.catch_any_calls = crate::throws::std_callers::catching_any_calls(cx);
     cx.unit_sums.impls = cx.impls.len() as u32;
     cx.unit_sums.slots = slots(cx);
     cx.unit_sums.named = crate::body::lazy_std::named_by_module(cx);

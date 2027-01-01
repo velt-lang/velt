@@ -75,14 +75,10 @@ impl Ctx<'_> {
     }
 }
 
-/// std's functions that give a type what a call through `any` throws, where less was known to throw in std's
-/// unit (a `catch` of what `String(value)` throws, whose `value` may be the program's): in a program whose
-/// calls through `any` throw, [`Ctx::std_types_grown`] would find each at the end of the round, and the whole
-/// program would be checked again for it. Sorted.
-pub(crate) fn catches_any_calls(cx: &mut Ctx) -> Vec<DefId> {
-    if cx.units_stage != crate::units::Stage::App || !cx.any_calls_flagged() {
-        return vec![];
-    }
+/// The unit's functions that give a type what a call through `any` throws, where less was known to throw in
+/// the unit (a `catch` of what `String(value)` throws, whose `value` may be the program's). The unit keeps
+/// them (`units::Summaries::catch_any_calls`), so that no check of a program looks for them. Sorted.
+pub(crate) fn catching_any_calls(cx: &mut Ctx) -> Vec<DefId> {
     let all = [cx.common_error(), cx.any_type()];
     let cx = &*cx;
     let mut throwing: FxHashMap<DefId, bool> = FxHashMap::default();
@@ -94,8 +90,17 @@ pub(crate) fn catches_any_calls(cx: &mut Ctx) -> Vec<DefId> {
         .map(|(d, _)| *d)
         .collect();
     out.sort_unstable();
-    crate::timings::say(|| format!("units: {} bodies of std catch calls through any", out.len()));
     out
+}
+
+/// Those of them ([`catching_any_calls`]) to check with a program whose calls through `any` may throw:
+/// [`Ctx::std_types_grown`] would find each that the program reaches at the end of the round, and the whole
+/// program would be checked again for it.
+pub(crate) fn catches_any_calls(cx: &Ctx) -> Vec<DefId> {
+    match cx.units_stage == crate::units::Stage::App && cx.any_calls_flagged() {
+        true => cx.unit_sums.catch_any_calls.clone(),
+        false => vec![],
+    }
 }
 
 /// Does `src`, of std's, lead to a call through `any`?
