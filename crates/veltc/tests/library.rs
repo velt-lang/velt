@@ -331,9 +331,9 @@ fn a_host_gives_the_program_its_turns_by_wake_and_by_poll() {
 #[test]
 fn what_another_thread_prints_is_written() {
     let (out, code) = Built::new(ELSEWHERE).run(&["wake"]);
-    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("line ")).collect();
-    let all = [1, 2, 3].map(|i| format!("line {i} of another worker"));
-    assert_eq!(lines, all, "{out}");
+    // Another thread's line may stand in the middle of one that the host writes in parts.
+    let at = [1, 2, 3].map(|i| out.find(&format!("line {i} of another worker\n")));
+    assert!(at[0].is_some() && at.is_sorted(), "{at:?}:\n{out}");
     assert_eq!(code, Some(0), "{out}");
 }
 

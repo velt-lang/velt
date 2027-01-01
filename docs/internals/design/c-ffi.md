@@ -844,7 +844,9 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
 - **No module state**: C may call it on a thread Velt did not start, which has no task to give
   the module lock back at the end of a step. So module state (module-level `let`s and kept
   constants) is not reachable from an export, directly or through what it calls; the decorator
-  reports the path.
+  reports the path. One exported with `{ thread: "first" }` may use it: C calls it on the program's first
+  thread alone, and a call on another thread stops the program with a message that names the
+  function, as does one before a [library](library.md)'s start or after its end.
 - **The name** is a C identifier of at most 255 bytes, given to one function of the program; it
   cannot start with `velt_` (the runtime's) or `rust_`, be reserved by C (`__…`, `_` and a
   capital), be `main`, a C keyword or one of the C library's common functions and objects, or

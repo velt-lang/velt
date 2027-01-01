@@ -5,7 +5,7 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
-velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--threads] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [--json] [-v] [--timings]
+velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--threads] [--static] [--cpu <name>] [--emit vir|llvm|obj|lib|staticlib|exe] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [--json] [-v] [--timings]
 velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--threads] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [-v]
@@ -191,6 +191,10 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   most the core count; `1`: no split).
   `--emit obj` always writes one object and removes none. The object defines `velt_main` and no C
   `main` (crates/velt_support/NATIVE_LIBS.md says how to link it).
+- **Libraries**: `--emit lib` writes the program as a shared library (`lib<name>.so`), `--emit staticlib`
+  as an archive (`lib<name>.a`), which a host starts and gives its turns with `velt_start`,
+  `velt_run_ready`, `velt_fd`, `velt_end` and `velt_on_fault` ([design/library.md](../design/library.md)).
+  No objects stay beside it, and it has no build stamp. A target without such a link is an error.
 - **Threads in a browser**: `--threads` (`velt build`, `run`), else the root package's
   `build.wasm.threads`, makes a build for `wasm32-unknown-unknown` one for several threads
   (`commands::wasm::thread_target`; inside the compiler it is the target
