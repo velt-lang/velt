@@ -228,7 +228,7 @@ fn optimized(with: With) -> Program {
     let original = program(with);
     let mut p = original.clone();
     let mut specs = Specializations::default();
-    specs.note_slots(&p);
+    specs.note_slots(&p, 0);
     run(&mut p, &mut specs);
     let signatures = crate::callgraph::signatures(&p);
     let fold = crate::constfold::Program::of(&signatures);

@@ -24,9 +24,13 @@ const MAX_CLONE_COST: u64 = 6_000;
 /// Clones made per optimization run at most.
 const MAX_CLONES: usize = 64;
 /// What the copies made for an environment's functions ([`Specializations::clone_env`]) may add
-/// to a program in all, by [`cost`]: a small wrapper has a copy for each of hundreds of functions it
-/// is made with, a large one for few.
-const ENV_CLONES_COST: u64 = 12_000;
+/// to a program in all, by [`cost`]: this share of its size (one in so many), and no less than
+/// [`ENV_CLONES_FLOOR`]. A small wrapper has a copy for each of many functions it is made with, a
+/// large one for few: 40 copies of a wrapper of 190 made a small program 12 % larger and 20 %
+/// slower to build, for nothing, as such a wrapper's time is its own work and not its two calls.
+const ENV_CLONES_SHARE: u64 = 50;
+/// ...and in a small program this much.
+const ENV_CLONES_FLOOR: u64 = 1_000;
 
 /// Clones made so far in this optimization run.
 #[derive(Default)]
@@ -40,8 +44,9 @@ pub(crate) struct Specializations {
     count: usize,
     /// What is known of the module state (`slots`); `None` where the pass has nothing to do.
     pub(super) slots: Option<Slots>,
-    /// What the copies made for environments cost so far.
+    /// What the copies made for environments cost so far, and may cost in all.
     env_cost: u64,
+    env_room: u64,
     /// The copies made for environments since [`Self::take_direct`], each with the functions its
     /// calls through the environment became calls of.
     direct: Vec<(FuncId, Vec<FuncId>)>,
@@ -55,9 +60,11 @@ impl Specializations {
             .map(|(original, .., clone)| (*original, *clone))
     }
 
-    /// Looks through the program's module state, before the first round changes anything.
-    pub(crate) fn note_slots(&mut self, program: &Program) {
+    /// Looks through the program's module state, before the first round changes anything. `size`:
+    /// the program's, by [`cost`].
+    pub(crate) fn note_slots(&mut self, program: &Program, size: u64) {
         self.slots = Slots::find(program);
+        self.env_room = (size / ENV_CLONES_SHARE).max(ENV_CLONES_FLOOR);
     }
 
     /// The function to call instead of `func` with an environment (its first argument) that holds
@@ -80,7 +87,7 @@ impl Specializations {
         }
         let original = original.whole();
         let size = cost(&original);
-        if self.env_cost + size > ENV_CLONES_COST {
+        if self.env_cost + size > self.env_room {
             return None;
         }
         let pointers = env_pointers(&original, known, ro)?;
