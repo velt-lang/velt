@@ -1,4 +1,4 @@
-// A small JSON API on `velt/web`: a sub-app, typed variables set by middleware, state requests share,
+// A small JSON API on `velt/net/http/router`: a sub-app, typed variables set by middleware, state requests share,
 // and a directory of files. `velt run examples/notes.velt`, then:
 //   curl -H 'x-user: ann' -d 'hello' localhost:8080/api/notes
 //   curl localhost:8080/api/notes/1

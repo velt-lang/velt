@@ -1,4 +1,4 @@
-// web (internal): `rateLimit()`, requests per key per window, kept in a table every request
+// http-router (internal): `rateLimit()`, requests per key per window, kept in a table every request
 // shares: a middleware's state between requests, which a plain `Map` in a closure can't be (each
 // request would count on its own copy).
 

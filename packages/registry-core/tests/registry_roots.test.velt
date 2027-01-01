@@ -114,13 +114,13 @@ describe("roots", () => {
       `cannot publish \`node/x\`: \`node\` is reserved (a misleading name); to ask for it: ${REQUEST}?name=node`,
     );
     expect(await r.db.root("node")).toBeNull();
-    expect((await r.publish("velt/web", "1.0.0", mallory)).status).toBe(403);
+    expect((await r.publish("velt/net/http/router", "1.0.0", mallory)).status).toBe(403);
     expect((await r.publish("my-corp/x", "1.0.0", mallory)).status).toBe(403);
     const carol = r.user("carol");
     expect((await r.publish("velt/net/http/server", "1.0.0", carol)).status).toBe(201);
     // Once claimed, the root's owners decide: a co-owner isn't the reservation's holder.
     expect((await r.call("PUT", "velt/owners/mallory", carol)).status).toBe(200);
-    expect((await r.publish("velt/web", "1.0.0", mallory)).status).toBe(201);
+    expect((await r.publish("velt/net/http/router", "1.0.0", mallory)).status).toBe(201);
   });
 
   it("are claimed by one account only up to its limit", async () => {
@@ -145,7 +145,7 @@ describe("roots", () => {
     expect((await r.publish("four", "1.0.0", carol)).status).toBe(201);
     expect((await r.publish("five", "1.0.0", carol)).status).toBe(201);
     expect((await r.publish("six", "1.0.0", carol)).status).toBe(403);
-    expect((await r.publish("velt/web", "1.0.0", carol)).status).toBe(201);
+    expect((await r.publish("velt/net/http/router", "1.0.0", carol)).status).toBe(201);
   });
 
   it("are refused before the body is read", async () => {

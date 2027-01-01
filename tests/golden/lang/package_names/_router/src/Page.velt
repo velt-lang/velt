@@ -1,0 +1,1 @@
+export const page: string = "velt/net/http/router, module Page";
