@@ -77,6 +77,23 @@ function replaced(xs: number[] | string[]): number {
   return n;
 }
 
+// What a `shared` holds is read where it is.
+type Both = { xs: number[] | string[]; rows: number[][] | string[][] };
+
+function held(s: shared<Both>): string {
+  let text = "";
+  for (const x of s.xs) {
+    text += `${x};`;
+  }
+  for (const row of s.rows) {
+    for (const y of row) {
+      text += `${y},`;
+    }
+    text += `${row.length} `;
+  }
+  return text;
+}
+
 console.log(kinds([1, 2]), kinds(["abc", ""]), kinds([]));
 console.log(readonly([1, 2, 3]), readonly(["skip", "a", "end", "b"]), readonly("x"));
 const out: string[] = [];
@@ -86,3 +103,7 @@ const boxes = [new Box(1), new Box(2)];
 live(boxes);
 live(["a", "b", "c"]);
 console.log(boxes.map((b) => b.n), replaced([1, 2, 3]));
+console.log(
+  held(shared({ xs: [1, 2], rows: [["a"], ["b", "c"]] })),
+  held(shared({ xs: ["p"], rows: [[3]] })),
+);
