@@ -1,0 +1,51 @@
+// std calls `sessions.open(fd)` of its interface for a TLS server's sessions under a lock. A
+// program that listens on a socket and reaches `fetch` has that code, and makes no TLS server, so
+// it has no value of the interface and the call never runs: the program's own methods named
+// `open`, which start a promise, a class's and an object literal's, are none of its business
+// (#8397).
+import { listen } from "velt/net";
+
+class Moves {
+  n = 0;
+  open(at: number): void {
+    this.n = at;
+    later(this).catch(() => {});
+  }
+}
+
+async function later(m: Moves): Promise<void> {
+  await null;
+  m.n++;
+}
+
+type Door = { at: number; open(by: number): void };
+
+async function wider(d: Door, by: number): Promise<void> {
+  await null;
+  d.at += by;
+}
+
+async function main() {
+  const mine = new Moves();
+  mine.open(1);
+  const door: Door = {
+    at: 0,
+    open(by: number): void {
+      wider(door, by).catch(() => {});
+    },
+  };
+  door.open(3);
+  // Each promise takes one more step: a turn for its `await null`, one for its end.
+  await null;
+  await null;
+  await null;
+  console.log(mine.n, door.at);
+  if (process.argv.length > 5) {
+    const l = await listen("127.0.0.1:0");
+    const c = await l.accept();
+    const r = await fetch("https://example.com/");
+    console.log(r.status, c !== null);
+  }
+}
+
+main();
