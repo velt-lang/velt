@@ -1,0 +1,7 @@
+/** @jsxImportSource ./_jsx_written_incomplete */
+
+// A runtime that asks for its JSX to be written needs all that it is written with.
+
+function main() {
+  const a = <p>one</p>;
+}
