@@ -270,7 +270,7 @@ fn a_save_while_the_version_is_checked_is_taken() {
             .any(|l| l.contains("hot-swapped") || l.contains("stopped")),
         "{early:?}"
     );
-    std::fs::write(&gate, "").unwrap();
+    save(&gate, "");
     case.says(mark, CHECKED);
     case.prints(mark, "own2 part2");
     assert_eq!(
@@ -494,7 +494,7 @@ async function main() {{
 fn a_version_that_is_another_program_is_said_and_replaced() {
     let gate = TestDir::new();
     let gate = gate.path().join("go");
-    std::fs::write(&gate, "another").unwrap();
+    save(&gate, "another");
     let name = gate.to_string_lossy().into_owned();
     let env = [("VELT_DEV_BEHIND_AFTER", name.as_str())];
     for args in [&[][..], &["-v"]] {
@@ -543,7 +543,7 @@ fn a_version_that_is_another_program_is_stopped_first() {
         case.says(mark, WAITS);
         // It waits for the check, and doesn't build.
         let bad = case.save("part.velt", bad);
-        std::fs::write(&gate, told).unwrap();
+        save(&gate, told);
         case.says(bad, "velt dev: build failed");
         if !still {
             case.says(bad, "it is stopped, and starts again from a build");
@@ -562,7 +562,7 @@ fn a_version_that_is_another_program_is_stopped_first() {
 fn a_version_that_is_another_program_ends_unheard() {
     let gate = TestDir::new();
     let gate = gate.path().join("go");
-    std::fs::write(&gate, "another").unwrap();
+    save(&gate, "another");
     let env = [
         ("VELT_DEV_BEHIND_AFTER", gate.to_str().unwrap()),
         ("VELT_DEV_UNHEARD", "1"),
@@ -595,7 +595,7 @@ fn a_version_that_is_another_program_and_panics_is_built() {
     let panics = format!("import {{ existsSync }} from \"velt/fs\";\n{panics}");
     let mark = case.save("main.velt", &panics);
     case.says(mark, WAITS);
-    std::fs::write(&gate, "another").unwrap();
+    save(&gate, "another");
     case.says(mark, UNLIKE);
     std::fs::write(&ends, "").unwrap();
     case.says(mark, "restarting in 2 s");
@@ -662,7 +662,7 @@ fn a_program_that_changes_its_surroundings_is_not_judged_by_them() {
         std::fs::write(&now, "").unwrap();
         case.prints(mark, "moved");
         // (What it finds then would be a fault.)
-        std::fs::write(&gate, "another").unwrap();
+        save(&gate, "another");
         case.says(
             mark,
             "velt dev: the version handed over can't be checked: the program changed its directory or environment",

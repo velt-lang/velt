@@ -1,0 +1,126 @@
+// The object a closure changes is counted for the call: nothing the callee still reads is freed, whoever lets go of it meanwhile.
+class Part {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+interface Keeps {
+  match(arms: { run: () => void }): string;
+  swap(name: string): void;
+}
+
+class Holder<T> implements Keeps {
+  part: Part;
+  held: T;
+  log: string[] = [];
+  constructor(part: Part, held: T) {
+    this.part = part;
+    this.held = held;
+  }
+  match(arms: { run: () => void }): string {
+    const { part, held } = this;
+    const { name } = part;
+    arms.run();
+    return `${name} ${part.name} ${held} ${this.part.name} ${this.held} ${this.log.join()}`;
+  }
+  async later(arms: { run: () => void }): Promise<string> {
+    const { part } = this;
+    await null;
+    arms.run();
+    await null;
+    return `${part.name} ${this.part.name} ${this.log.join()}`;
+  }
+  swap(name: string): void {
+    this.part = new Part(name);
+    this.log.push(name);
+  }
+}
+
+class Owner {
+  current: Holder<string> | null = new Holder<string>(new Part("first"), "h".repeat(3));
+}
+
+/** Keeps what it is given, for later. */
+class Bell {
+  parts: Part[] = [];
+  arms: { run: () => void }[] = [];
+  keep(arms: { run: () => void }): number {
+    this.arms.push(arms);
+    return this.parts.length;
+  }
+  put(name: string): void {
+    this.parts = [...this.parts, new Part(name)];
+    rung.push(this.parts.map((p) => p.name).join("+"));
+  }
+}
+
+const rung: string[] = [];
+const bells: { run: () => void }[] = [];
+
+/** Fired when this function has returned, and nothing but the closures holds the instance. */
+function keeps(name: string): void {
+  const bell = new Bell();
+  bell.keep({ run: () => bell.put(name) });
+  bell.keep({ run: () => take(() => bell.put(`${name}!`)) });
+  bells.push(...bell.arms);
+  bell.arms = [];
+}
+
+const take = (f: () => void): void => f();
+
+/** The owner lets go of the instance while its own method runs. */
+function dropsOwner(): string {
+  const owner = new Owner();
+  const it = owner.current!;
+  return it.match({
+    run: () => take(() => {
+      it.swap("swapped");
+      owner.current = null;
+    }),
+  });
+}
+
+/** The place the instance was read from holds another after the closure ran. */
+function replaces(): string {
+  const box = { it: new Holder<number>(new Part("old"), 1) };
+  const it = box.it;
+  const text = it.match({
+    run: () => {
+      it.swap("changed");
+      box.it = new Holder<number>(new Part("other"), 2);
+    },
+  });
+  const next = box.it;
+  return `${text} / ${next.match({ run: () => take(() => next.swap("again")) })}`;
+}
+
+/** Known only as an interface. */
+function throughInterface(k: Keeps): string {
+  return k.match({ run: () => take(() => k.swap("seen")) });
+}
+
+async function main() {
+  console.log(dropsOwner());
+  console.log(replaces());
+  console.log(throughInterface(new Holder<string[]>(new Part("list"), ["a", "b"])));
+  const h = new Holder<string>(new Part("before"), "x");
+  const waiting = h.later({
+    run: () => take(() => {
+      h.swap("while");
+    }),
+  });
+  h.swap("between");
+  console.log(await waiting);
+  const g = new Holder<Holder<string>>(new Part("outer"), h);
+  console.log(g.held.match({ run: () => take(() => g.held.swap("inner")) }));
+
+  keeps("one");
+  keeps("two");
+  const others = ["three", "four"].map((n) => new Holder<string>(new Part(n), n));
+  for (const b of [...bells, ...bells]) {
+    b.run();
+  }
+  console.log(rung.join(" "), others.map((o) => o.part.name).join());
+}

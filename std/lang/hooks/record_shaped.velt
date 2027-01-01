@@ -60,7 +60,7 @@ import {
   recordViewSet,
 } from "velt/lang/intrinsics";
 import type { Owned } from "velt/lang/intrinsics/modes";
-import { RECORD_SET, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
+import { RECORD_PUT, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
 import {
   shapeTag,
   shapeWith,
@@ -373,7 +373,7 @@ export function recordShapedExtend<K, V>(into: Record<K, V>, other: Record<K, V>
   const shape = shapeAt(s.shape);
   const n = recordShapeLen(shape);
   for (let i: usize = 0; i < n; i++) {
-    into[RECORD_SET](share(recordShapeKey<K>(shape, i)), share(s.slots[i]));
+    into[RECORD_PUT](share(recordShapeKey<K>(shape, i)), share(s.slots[i]));
   }
 }
 

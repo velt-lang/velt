@@ -1,7 +1,10 @@
 // velt/text (internal): `RegExpMatch`, one match of a `RegExp` (JS's match array).
 
 import { INSPECT } from "velt/lang/hooks/keys";
+import { hookCall } from "velt/lang/intrinsics";
 import { inspectNested } from "velt/lang/intrinsics/report";
+import { GROUP, LEFT, RIGHT } from "velt/text/regex/replacement_parts";
+import { freeWords, slotAt, wordsIn } from "velt/text/regex/words";
 
 /** A text as `console.log` shows it inside the match (`'a'`), or `undefined` for null. */
 function shown(c: string | null): string {
@@ -173,58 +176,34 @@ export class RegExpMatch {
    * `$$` expanded as JS's `replace` does.
    */
   substitute(s: string, replacement: string): string {
+    const list: u64 = hookCall(
+      "regex_places",
+      replacement,
+      this.captures.length as u64,
+      this.names.some((n) => n != ""),
+    );
+    const n = wordsIn(list);
     let out = "";
-    let i: i64 = 0;
-    while (true) {
-      const at = replacement.indexOf("$", i);
-      if (at < 0) {
-        out += replacement.slice(i);
-        return out;
-      }
-      out += replacement.slice(i, at);
-      const c = replacement.charCodeAt(at + 1);
-      let used: i64 = 2;
-      if (c == 36) {
-        out += "$";
-      } else if (c == 38) {
-        out += this.value;
-      } else if (c == 96) {
-        out += s.slice(0, this.index as i64);
-      } else if (c == 39) {
-        out += s.slice(this.end as i64);
-      } else if (c >= 48 && c <= 57) {
-        const groups = this.captures.length as i64;
-        const d1 = c - 48;
-        const c2 = replacement.charCodeAt(at + 2);
-        const two = c2 >= 48 && c2 <= 57 ? d1 * 10 + c2 - 48 : 0;
-        let g: i64 = 0;
-        if (two >= 1 && two <= groups) {
-          g = two;
-          used = 3;
-        } else if (d1 >= 1 && d1 <= groups) {
-          g = d1;
-        }
-        if (g == 0) {
-          used = 1;
-          out += "$";
-        } else {
-          out += this.captures[(g - 1) as usize] ?? "";
-        }
-      } else if (c == 60 && this.names.some((n) => n != "")) {
-        const close = replacement.indexOf(">", at + 2);
-        if (close < 0) {
-          used = 1;
-          out += "$";
-        } else {
-          out += this.named(replacement.slice(at + 2, close)) ?? "";
-          used = close + 1 - at;
-        }
+    for (let k: usize = 0; k < n; k += 2) {
+      const a = slotAt(list, k);
+      const b = slotAt(list, k + 1);
+      if (a >= 0) {
+        out += hookCall("regex_text", replacement, a as u64, b as u64);
+      } else if (a == GROUP) {
+        out += b == 0 ? this.value : (this.captures[(b - 1) as usize] ?? "");
+      } else if (a == LEFT) {
+        out += hookCall("regex_slice", s, 0, this.index as u64);
+      } else if (a == RIGHT) {
+        out += hookCall("regex_slice", s, this.end as u64, s.length as u64);
       } else {
-        used = 1;
-        out += "$";
+        k += 2;
+        const from = slotAt(list, k) as u64;
+        const name: string = hookCall("regex_text", replacement, from, slotAt(list, k + 1) as u64);
+        out += this.named(name) ?? "";
       }
-      i = at + used;
     }
+    freeWords(list);
+    return out;
   }
 
   /** `JSON.stringify(m)`: JS's match array, a group that did not take part as `null`. */

@@ -1,0 +1,32 @@
+// The keys an object type lacks stay with the object: named slots made at run time, passed as a type that names
+// some of them or none, in any order (#5360).
+type Slot = () => string[];
+type Slots = { default?: Slot };
+function makeSlots(names: string[]): any {
+  const slots: any = Object.create(null);
+  slots.default = () => ["d"];
+  for (const name of names) slots[name] = () => [name];
+  return slots;
+}
+type Declared = { foot?: Slot; head?: Slot; default?: Slot };
+function declared(ctx: { slots: Declared }): string {
+  const { slots } = ctx;
+  return [slots.head?.(), slots.foot?.(), slots.default?.()].map((x) => x?.join() ?? "-").join("|") + " " + Object.keys(slots).join();
+}
+console.log(declared({ slots: makeSlots(["head", "foot"]) }));
+console.log(declared({ slots: makeSlots(["foot"]) }));
+console.log(declared({ slots: makeSlots(["other"]) }));
+const s: Slots = makeSlots(["head", "x"]);
+console.log(Object.keys(s).join(), "head" in s, JSON.stringify(Object.entries(s).map(([k, f]) => k + (f as Slot)())));
+const copy = { ...s };
+console.log(Object.keys(copy).join(), (copy as any).x());
+const { default: d, ...rest } = s as any;
+console.log(d(), Object.keys(rest).join());
+(s as any).late = () => ["late"];
+console.log((s as any).late(), Object.keys(s).length);
+delete (s as any).head;
+console.log(Object.keys(s).join());
+function forward(p: Slots): any { return p; }
+console.log(forward(s).x(), forward(s) === (s as any));
+class Ctx { slots: Slots; constructor(s: any) { this.slots = s; } }
+const c = new Ctx(makeSlots(["a", "b"])); const all: any = c.slots; console.log(all.a(), all.b(), c.slots.default?.());
