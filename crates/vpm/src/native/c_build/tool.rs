@@ -1,17 +1,19 @@
-//! Running the compiler of a package's C sources: zig, or Xcode's clang for iOS (`xcode.rs`), with
+//! Running the compiler of a package's C sources: zig, or the system's own (`system_cc.rs`), with
 //! nothing of this machine's environment that would change what it makes.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{runs, xcode, Stop};
+use velt_common::ndk::Ndk;
+
+use super::{runs, system_cc::SystemCc, Stop};
 
 pub(crate) struct Tool<'a> {
     pub(super) zig: &'a Path,
     pub(super) cache: &'a Path,
     pub(super) target: &'a str,
     /// What compiles and links C in zig's place.
-    pub(super) xcode: Option<&'a xcode::Xcode>,
+    pub(super) system: Option<&'a SystemCc>,
     /// velt.h's directory, searched for `<velt.h>` ([`super::CBuildRequest::velt_h`]).
     pub(super) velt_h: Option<&'a Path>,
     pub(super) stop: &'a Stop,
@@ -25,8 +27,8 @@ impl Tool<'_> {
 
     /// The directory with the compiler's own headers.
     pub(super) fn headers(&self) -> PathBuf {
-        match self.xcode {
-            Some(xcode) => xcode.headers().to_path_buf(),
+        match self.system {
+            Some(cc) => cc.headers().to_path_buf(),
             None => {
                 let zig = self.zig_path();
                 let zig = zig.canonicalize().unwrap_or(zig);
@@ -38,6 +40,19 @@ impl Tool<'_> {
     /// The target as zig names it.
     pub(crate) fn target_name(&self) -> &str {
         self.target
+    }
+
+    /// The NDK, for Android.
+    pub(crate) fn ndk(&self) -> Option<&Ndk> {
+        match self.system {
+            Some(SystemCc::Ndk(ndk)) => Some(ndk),
+            _ => None,
+        }
+    }
+
+    /// Whether Xcode compiles and links in zig's place: for iOS.
+    pub(crate) fn is_xcode(&self) -> bool {
+        matches!(self.system, Some(SystemCc::Xcode(_)))
     }
 
     /// The variables that keep zig's caches in one place.
@@ -57,11 +72,11 @@ impl Tool<'_> {
         // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
         // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
         // read as a separator.
-        let xcode = self
-            .xcode
+        let system = self
+            .system
             .filter(|_| args.first().is_some_and(|a| a == "cc"));
-        let mut command = match xcode {
-            Some(xcode) => xcode.cc(&args[1..]),
+        let mut command = match system {
+            Some(cc) => cc.cc(&args[1..]),
             None => {
                 let mut zig = Command::new(self.zig);
                 zig.args(args);
@@ -80,11 +95,7 @@ impl Tool<'_> {
         }
         Err(format!(
             "`{} {}` failed:\n{}",
-            if xcode.is_some() {
-                "xcrun clang"
-            } else {
-                "zig"
-            },
+            system.map_or("zig", SystemCc::name),
             args.first().map(String::as_str).unwrap_or(""),
             stderr.trim()
         ))

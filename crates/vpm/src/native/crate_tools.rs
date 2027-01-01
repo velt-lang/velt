@@ -6,6 +6,8 @@
 //!   newer glibc, whatever the machine's own, and links for the other architecture too. rustc and
 //!   build scripts take a program without arguments, so each is a small script beside cargo's
 //!   target directory. (On a Windows machine there are none, and cargo has the tools it finds.)
+//! - For iOS, rustc and the `cc` crate find Xcode's clang and its SDK themselves; they are told the
+//!   oldest system, and bindgen the SDK and the target ([`ios_bindgen`]).
 //! - rustc writes a path of this machine (a panic's place, debug information) as the one it has in
 //!   the package, in cargo's home or in Rust's sources ([`Remap`]), for every crate of the build.
 //! - The static library has no name but the crate's functions for others ([`keep_names`]), so a
@@ -16,7 +18,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::c_build::Tool;
+use velt_common::target::ios_oldest;
+
+use super::c_build::{apple_sdk, Tool};
 use crate::relpath::{absolute, plain};
 
 /// Part of a bundle's key: raised when the same crate and tools give another library.
@@ -148,14 +152,27 @@ pub(super) fn configure(
         let cxx = script(scripts, "zig-c++", &compiler(zig, "c++", target, remap)?)?;
         let ar = format!("#!/bin/sh\nexec {} ar \"$@\"\n", quoted(&zig.zig_path())?);
         let ar = script(scripts, "zig-ar", &ar)?;
-        let upper = name.to_uppercase();
-        cargo.env(format!("CARGO_TARGET_{upper}_LINKER"), &linker);
-        for (variable, tool) in [("CC", &linker), ("CXX", &cxx), ("AR", &ar)] {
-            // The `cc` crate asks for the first name before the second.
-            cargo.env(format!("{variable}_{target}"), tool);
-            cargo.env(format!("{variable}_{name}"), tool);
-        }
+        tools(cargo, target, [&linker, &cxx, &ar]);
         cargo.envs(zig.caches());
+    } else if let Some(ndk) = zig.ndk() {
+        let first = [
+            quoted(&ndk.program("clang"))?,
+            "-target".to_string(),
+            zig.target_name().to_string(),
+            "-g0".to_string(),
+        ];
+        let cxx = quoted(&ndk.program("clang++"))?;
+        let linker = script(scripts, "ndk-cc", &stripped(&first, remap, ""))?;
+        let cxx = [&[cxx], &first[1..]].concat();
+        let cxx = script(scripts, "ndk-c++", &stripped(&cxx, remap, ""))?;
+        let ar = ndk.program("llvm-ar").into_os_string();
+        tools(cargo, target, [&linker, &cxx, &ar]);
+        let sysroot = ndk.sysroot();
+        // The author's own, with what this variable would hide.
+        let more = std::env::var(format!("{BINDGEN}_{name}")).or_else(|_| std::env::var(BINDGEN));
+        let more = more.unwrap_or_default();
+        let args = bindgen_args(zig.target_name(), &sysroot, &more);
+        cargo.env(format!("{BINDGEN}_{name}"), args);
     } else if target.contains("apple") {
         for variable in ["CFLAGS", "CXXFLAGS"] {
             let names = [format!("{variable}_{target}"), format!("{variable}_{name}")];
@@ -169,12 +186,68 @@ pub(super) fn configure(
             }
             cargo.envs(names.map(|n| (n, flags.clone())));
         }
+        if zig.is_xcode() {
+            // rustc and the `cc` crate would each choose an oldest system of their own.
+            cargo.env("IPHONEOS_DEPLOYMENT_TARGET", ios_oldest());
+            // bindgen reads the first of these that is set, so the author's flags come along.
+            let all = "BINDGEN_EXTRA_CLANG_ARGS";
+            let first = format!("{all}_{target}");
+            let set = [first.clone(), format!("{all}_{name}"), all.to_string()];
+            let set = set.iter().find_map(|v| std::env::var(v).ok());
+            let sdk = quoted(&apple_sdk::find(target)?)?;
+            cargo.env(first, ios_bindgen(zig.target_name(), &sdk, set.as_deref()));
+        }
     }
     Ok(())
 }
 
+/// bindgen's arguments for iOS, with the author's own (`set`) after them: its clang is no part of Xcode,
+/// so it finds no headers alone, and older ones take Rust's `-sim` for clang's. `sdk` is a word of the shell's.
+fn ios_bindgen(clang_target: &str, sdk: &str, set: Option<&str>) -> String {
+    let ours = format!("--target={clang_target} -isysroot {sdk}");
+    match set {
+        Some(set) => format!("{ours} {set}"),
+        None => ours,
+    }
+}
+
+/// bindgen's variable for clang's arguments, which it also reads with the target behind it.
+const BINDGEN: &str = "BINDGEN_EXTRA_CLANG_ARGS";
+
+/// What a crate's bindgen needs to read the headers in `sysroot` for `target`, as it has a clang of its own
+/// that knows neither; `more` is the author's own. It splits them as a shell does.
+fn bindgen_args(target: &str, sysroot: &Path, more: &str) -> String {
+    let args = format!(
+        "--target={target} --sysroot={}",
+        quote(&sysroot.display().to_string())
+    );
+    format!("{args} {more}").trim_end().to_string()
+}
+
+/// Names a build for `target` its C compiler, which is the linker too, its C++ compiler and its archiver.
+fn tools(cargo: &mut Command, target: &str, [cc, cxx, ar]: [&OsString; 3]) {
+    let name = target.replace('-', "_");
+    let upper = name.to_uppercase();
+    cargo.env(format!("CARGO_TARGET_{upper}_LINKER"), cc);
+    for (variable, tool) in [("CC", cc), ("CXX", cxx), ("AR", ar)] {
+        // The `cc` crate asks for the first name before the second.
+        cargo.env(format!("{variable}_{target}"), tool);
+        cargo.env(format!("{variable}_{name}"), tool);
+    }
+}
+
+/// Whether the crates for `target` are linked by zig or the NDK, which add C++'s library to a shared one.
+pub(super) fn links(target: &str) -> bool {
+    elf_tools(target)
+}
+
 /// Whether zig links the crates for `target`.
-pub(super) fn with_zig(target: &str) -> bool {
+fn with_zig(target: &str) -> bool {
+    elf_tools(target) && !target.contains("android")
+}
+
+/// Whether this machine has what takes a crate's library for `target` apart ([`keep_names`]).
+fn elf_tools(target: &str) -> bool {
     cfg!(unix) && target.contains("linux")
 }
 
@@ -253,7 +326,7 @@ pub(super) fn cargo_configs(root: &Path, home: Option<PathBuf>) -> Vec<toml::Tab
 /// other compilers. A system library the crate links (`X11`) is searched where this machine has
 /// it, which zig does only for the machine's own target.
 fn compiler(zig: &Tool, cc: &str, target: &str, remap: &Remap) -> Result<String, String> {
-    let mut first = vec![
+    let first = [
         quoted(&zig.zig_path())?,
         cc.to_string(),
         "-target".to_string(),
@@ -261,15 +334,20 @@ fn compiler(zig: &Tool, cc: &str, target: &str, remap: &Remap) -> Result<String,
         "-g0".to_string(),
         "-fno-sanitize=undefined".to_string(),
     ];
-    for flag in remap.clang() {
-        first.push(quote(&flag));
-    }
     let host = target.starts_with(std::env::consts::ARCH) && cfg!(target_os = "linux");
     let dirs = library_dirs().into_iter().filter(|d| host && d.is_dir());
     let last: String = dirs
         .map(|d| format!(" {}", quote(&format!("-L{}", d.display()))))
         .collect();
-    Ok(format!(
+    Ok(stripped(&first, remap, &last))
+}
+
+/// A script that runs the compiler `first` (words of the shell's) with its arguments but for those that
+/// [`compiler`] tells of, and with `last` for a link.
+fn stripped(first: &[String], remap: &Remap, last: &str) -> String {
+    let mut first = first.to_vec();
+    first.extend(remap.clang().map(|flag| quote(&flag)));
+    format!(
         r#"#!/bin/sh
 left=$#
 while [ "$left" -gt 0 ]; do
@@ -287,7 +365,7 @@ case " $* " in
 esac
 "#,
         first = first.join(" ")
-    ))
+    )
 }
 
 /// Make the static library `archive` of the crate at `root` one object that has the names of `exports`,
@@ -308,7 +386,7 @@ pub(super) fn keep_names(
     let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
     let apple = target.contains("apple");
     let objcopy = Rust::of(root).and_then(|r| r.objcopy());
-    if exports.is_empty() || !(apple || with_zig(target) && objcopy.is_some()) {
+    if exports.is_empty() || !(apple || elf_tools(target) && objcopy.is_some()) {
         return Ok(());
     }
     std::fs::create_dir_all(dir).map_err(failed)?;
@@ -340,7 +418,13 @@ pub(super) fn keep_names(
         link.push("-Wl,-exported_symbols_list,names.txt".to_string());
         link.extend(names.iter().map(|n| format!("-Wl,-u,{n}")));
         link.extend(objects);
-        run(Command::new("cc").args(&link).current_dir(dir))?;
+        if zig.is_xcode() {
+            // The Mac's own `cc` takes no objects for iOS.
+            let of_target = ["cc", "-target", zig.target_name()].map(str::to_string);
+            zig.run(dir, &[&of_target, &link[2..]].concat())?;
+        } else {
+            run(Command::new("cc").args(&link).current_dir(dir))?;
+        }
     } else if let Some((objcopy, libraries)) = objcopy {
         // The members of a C++ inline function's group go apart: a linker keeps one of two groups
         // of a name, and a name that is the object's own is missed when its group is left out.
@@ -410,6 +494,36 @@ pub(super) fn add_cxx_library(archive: &Path, zig: &Tool, dir: &Path) -> Result<
     let dir = &dir.join("cxx");
     let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
     std::fs::create_dir_all(dir).map_err(failed)?;
+    let mut add = words(&["ar", "qsD"]);
+    add.push(plain(&absolute(archive)).to_string_lossy().into_owned());
+    for (library, path) in cxx_libraries(zig, dir)? {
+        // zig's archive has its members by their paths on this machine.
+        let mut number = 0;
+        members(&path, |_, bytes| {
+            let object = format!("{library}-{number}.o");
+            number += 1;
+            std::fs::write(dir.join(&object), bytes).map_err(failed)?;
+            add.push(object);
+            Ok(true)
+        })?;
+    }
+    zig.run(dir, &add)?;
+    std::fs::remove_dir_all(dir).map_err(failed)
+}
+
+/// C++'s static libraries for the target of `zig`, by name, with a directory `dir` to work in.
+fn cxx_libraries(zig: &Tool, dir: &Path) -> Result<Vec<(&'static str, PathBuf)>, String> {
+    if let Some(ndk) = zig.ndk() {
+        // Beside those of each API level.
+        let of_level = ndk.libraries(zig.target_name().trim_end_matches(char::is_numeric));
+        let of_target = of_level.parent().unwrap_or(&of_level);
+        let files = [("libc++", "libc++_static.a"), ("libc++abi", "libc++abi.a")];
+        return Ok(files
+            .map(|(name, file)| (name, of_target.join(file)))
+            .into());
+    }
+    let words = |list: &[&str]| -> Vec<String> { list.iter().map(|s| s.to_string()).collect() };
+    let failed = |e: std::io::Error| format!("cannot write in `{}`: {e}", dir.display());
     std::fs::write(dir.join("empty.cc"), "int velt_empty;\n").map_err(failed)?;
     // The way to be told where zig has them, which it built for the shared library's link.
     let mut link = words(&[
@@ -430,25 +544,14 @@ pub(super) fn add_cxx_library(archive: &Path, zig: &Tool, dir: &Path) -> Result<
     let said = zig.output(dir, &link)?;
     let [_, (_, cache)] = zig.caches();
     let cache = cache.to_string_lossy();
-    let mut add = words(&["ar", "qsD"]);
-    add.push(plain(&absolute(archive)).to_string_lossy().into_owned());
-    for file in ["libc++.a", "libc++abi.a"] {
+    let mut found = Vec::new();
+    for (library, file) in [("libc++", "libc++.a"), ("libc++abi", "libc++abi.a")] {
         let end = said.find(&format!("/{file}")).map(|at| at + 1 + file.len());
         let path = end.and_then(|end| Some(&said[said[..end].rfind(&*cache)?..end]));
-        let path = Path::new(path.ok_or("zig named no C++ library in its link")?);
-        // zig's archive has its members by their paths on this machine.
-        let library = file.trim_end_matches(".a");
-        let mut number = 0;
-        members(path, |_, bytes| {
-            let object = format!("{library}-{number}.o");
-            number += 1;
-            std::fs::write(dir.join(&object), bytes).map_err(failed)?;
-            add.push(object);
-            Ok(true)
-        })?;
+        let path = path.ok_or("zig named no C++ library in its link")?;
+        found.push((library, PathBuf::from(path)));
     }
-    zig.run(dir, &add)?;
-    std::fs::remove_dir_all(dir).map_err(failed)
+    Ok(found)
 }
 
 /// `each` of the files in `archive`, with its name, while it returns true.
@@ -559,6 +662,30 @@ mod tests {
             vec!["ours".into()],
             &env,
         )
+    }
+
+    /// A directory with a space stays one word, and the author's flags come last, where they win.
+    #[test]
+    fn bindgen_is_told_the_sdk_and_the_target_of_ios() {
+        let sdk = quoted(Path::new("/X code/S.sdk")).unwrap();
+        let of = |set| ios_bindgen("arm64-apple-ios17.4-simulator", &sdk, set);
+        let ours = "--target=arm64-apple-ios17.4-simulator -isysroot '/X code/S.sdk'";
+        assert_eq!(of(None), ours);
+        assert_eq!(of(Some("-DX=1")), format!("{ours} -DX=1"));
+    }
+
+    #[test]
+    fn bindgen_is_told_the_target_and_its_headers() {
+        let args = |more| {
+            bindgen_args(
+                "aarch64-linux-android29",
+                Path::new("/my ndk/sysroot"),
+                more,
+            )
+        };
+        let ours = "--target=aarch64-linux-android29 --sysroot='/my ndk/sysroot'";
+        assert_eq!(args(""), ours);
+        assert_eq!(args("-DX=1"), format!("{ours} -DX=1"));
     }
 
     fn strings(list: &[&str]) -> Vec<String> {

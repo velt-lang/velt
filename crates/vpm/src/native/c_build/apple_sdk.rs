@@ -37,7 +37,7 @@ pub(super) fn xcrun(sdk: &str, args: &[&str]) -> Option<String> {
 }
 
 /// `target`'s SDK: for macOS `SDKROOT`, else the one `xcrun` names.
-pub(super) fn find(target: &str) -> Result<PathBuf, String> {
+pub(in crate::native) fn find(target: &str) -> Result<PathBuf, String> {
     let sdk = name(target);
     let given = std::env::var_os("SDKROOT").filter(|s| sdk == "macosx" && !s.is_empty());
     let path = match given {

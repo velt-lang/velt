@@ -135,7 +135,7 @@ describe("a package from a repository", () => {
     expect(both).toContain("\nset VELT_NATIVE_FROM_SOURCE=1 to build all of them here");
   });
 
-  it("has C sources for the iPhone simulator, and none for a system nobody builds", async () => {
+  it("has C sources for phones, and none for a system nobody builds", async () => {
     removeEnv("VELT_NATIVE_FROM_SOURCE");
     const up = new Upstream();
     const w = beside(up);
@@ -148,7 +148,13 @@ describe("a package from a repository", () => {
       `allowNative: [{ name: "sib", git: "${up.url}" }]`,
     );
     const asked = "has C sources, which it builds here with the pinned zig";
-    expect(await w.error({ ...PLAIN, target: "aarch64-apple-ios-sim" })).toContain(asked);
+    for (const target of [
+      "aarch64-apple-ios-sim",
+      "aarch64-linux-android",
+      "x86_64-linux-android",
+    ]) {
+      expect(await w.error({ ...PLAIN, target })).toContain(asked);
+    }
     expect(await w.error({ ...PLAIN, target: "sparc64-unknown-linux-gnu" })).not.toContain(asked);
   });
 

@@ -1385,8 +1385,9 @@ must not depend on code elsewhere.
   only where a macOS SDK is (a Mac, or `SDKROOT`), for iOS only on a Mac with Xcode: its clang and
   its SDK compile every source there, C too, as zig has no C library headers for iOS. An `ios`
   entry stands for the `darwin` one, which isn't added to it (`android` for `linux` in the same
-  way). Programs for iOS link the static library in debug builds too. A Rust crate isn't built for
-  iOS. Frameworks cannot be built from `sources`, and header lists are
+  way). Programs for iOS link the static library in debug builds too. A Rust crate for
+  iOS is built on a Mac with Xcode too; rustc needs the target's standard library (`rustup target add
+  aarch64-apple-ios-sim`). Frameworks cannot be built from `sources`, and header lists are
   not per build condition.
 - On Windows, an export cannot be called by name from a package's C sources (the DLL cannot call
   into the executable), and `velt dev` cannot find the out-of-line stdio functions. Under
