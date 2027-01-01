@@ -437,11 +437,16 @@ fn check_target(target: &str) -> Result<(), BuildError> {
     if native || super::wasm::is_wasm(target) {
         return Ok(());
     }
-    Err(BuildError::Failed(format!(
+    Err(BuildError::Failed(unsupported(target)))
+}
+
+/// What is said of a `target` velt knows nothing of.
+pub(super) fn unsupported(target: &str) -> String {
+    format!(
         "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, \
          Linux and Android, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and \
          wasm32-unknown-unknown)"
-    )))
+    )
 }
 
 /// Build options for checking `input` (inside its package, if any), comparing the variants of
