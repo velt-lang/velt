@@ -117,6 +117,7 @@ mod vtable_word;
 mod walk_answers;
 mod wasm_promises;
 mod with_pads;
+mod wrong_form;
 mod yield_cancel;
 
 use velt_sema::hir;
