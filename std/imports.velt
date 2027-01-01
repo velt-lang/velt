@@ -35,10 +35,7 @@ export const imports: Imports = {
    * address, `sysconf`'s names, and what a process may ask the kernel. Only files for that kernel
    * import it: glibc and musl agree, Android's bionic has its own.
    */
-  "#c-library": {
-    android: "./ffi/c_library/android.velt",
-    linux: "./ffi/c_library/linux.velt",
-  },
+  "#c-library": { android: "./ffi/c_library/android.velt", linux: "./ffi/c_library/linux.velt" },
   /**
    * Where the calling thread's C `errno` is (velt/ffi's `errno` and `setErrno`): each C library
    * gives its address through a function of its own; a target without one has none.
@@ -639,10 +636,7 @@ export const imports: Imports = {
     default: "./os/platform_wasm.velt",
   },
   /** `os.tmpdir()` where no variable names one (std/os/tmpdir.velt). */
-  "#tmp-default": {
-    android: "./os/tmp_default_android.velt",
-    default: "./os/tmp_default.velt",
-  },
+  "#tmp-default": { android: "./os/tmp_default_android.velt", default: "./os/tmp_default.velt" },
   /**
    * velt/os's facts about the machine (`availableParallelism`, `hostname`, `tmpdir`):
    * the C library's on macOS and Linux, Win32's and Winsock's on Windows; a WebAssembly build's

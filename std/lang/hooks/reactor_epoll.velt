@@ -36,8 +36,10 @@ export const MONOTONIC: i32 = 1;
 export const SEND_FLAGS: i32 = 0x4000;
 /** `socket`'s extra type flags: `SOCK_NONBLOCK | SOCK_CLOEXEC`. */
 export const SOCKET_FLAGS: i32 = 0x80800;
+
 /** `sysconf`'s name of the online cores (`_SC_NPROCESSORS_ONLN`; 0: none). */
 export { SC_NPROCESSORS_ONLN } from "#c-library";
+
 /** `pthread_attr_setdetachstate`'s detached state (`PTHREAD_CREATE_DETACHED`; 0: no pthreads). */
 export const PTHREAD_CREATE_DETACHED: i32 = 1;
 

@@ -22,12 +22,7 @@ export {
   spawnInherit,
 } from "./spawn_open_linux";
 
-declare c("c") function faccessat$android(
-  fd: i32,
-  path: Ptr<u8> | null,
-  mode: i32,
-  flag: i32,
-): i32;
+declare c("c") function faccessat$android(fd: i32, path: Ptr<u8> | null, mode: i32, flag: i32): i32;
 
 /** `AT_FDCWD` (<fcntl.h>). */
 const AT_FDCWD: i32 = -100;
@@ -51,7 +46,45 @@ declare c("c") function dlsym$chdir(
 ): CFunction<AddChdir> | null;
 
 /** `posix_spawn_file_actions_addchdir_np` and its NUL. */
-const ADD_CHDIR: u8[] = [112, 111, 115, 105, 120, 95, 115, 112, 97, 119, 110, 95, 102, 105, 108, 101, 95, 97, 99, 116, 105, 111, 110, 115, 95, 97, 100, 100, 99, 104, 100, 105, 114, 95, 110, 112, 0];
+const ADD_CHDIR: u8[] = [
+  112,
+  111,
+  115,
+  105,
+  120,
+  95,
+  115,
+  112,
+  97,
+  119,
+  110,
+  95,
+  102,
+  105,
+  108,
+  101,
+  95,
+  97,
+  99,
+  116,
+  105,
+  111,
+  110,
+  115,
+  95,
+  97,
+  100,
+  100,
+  99,
+  104,
+  100,
+  105,
+  114,
+  95,
+  110,
+  112,
+  0,
+];
 /** No such function in this Android. */
 const ENOSYS: i32 = 38;
 

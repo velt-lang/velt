@@ -7,7 +7,29 @@ import { addressLoad, arrayDataAddress } from "velt/lang/intrinsics";
 declare c("c") function __system_property_get(name: readonly u8[], value: u8[]): i32;
 
 /** `persist.sys.timezone` and its NUL. */
-const PROPERTY: u8[] = [112, 101, 114, 115, 105, 115, 116, 46, 115, 121, 115, 46, 116, 105, 109, 101, 122, 111, 110, 101, 0];
+const PROPERTY: u8[] = [
+  112,
+  101,
+  114,
+  115,
+  105,
+  115,
+  116,
+  46,
+  115,
+  121,
+  115,
+  46,
+  116,
+  105,
+  109,
+  101,
+  122,
+  111,
+  110,
+  101,
+  0,
+];
 /** `PROP_VALUE_MAX`: the most a property's value takes, with its NUL. */
 const ROOM = 92;
 

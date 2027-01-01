@@ -16,10 +16,12 @@ name=${triple//-/_}
 level=29
 target=${CARGO_TARGET_DIR:-target}
 
+cc=clang
 if [ -n "${ANDROID_NDK_HOME:-}" ]; then
   bin=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
   export "CC_$name=$bin/$triple$level-clang" "CXX_$name=$bin/$triple$level-clang++"
   export "AR_$name=$bin/llvm-ar"
+  cc=$bin/clang
 elif [ -n "${BIONIC:-}" ]; then
   case $arch in
     x86_64) kernel=x86 ;;
@@ -43,5 +45,5 @@ options=()
 [ "$profile" = release ] && options=(--release)
 cargo build -p velt_support --target "$triple" ${options[@]+"${options[@]}"}
 cargo run -p velt_link --bin velt-kit -- build --target "$triple" \
-  --out "$target/lib/targets/$triple" \
+  --cc "$cc" --out "$target/lib/targets/$triple" \
   --runtime "$target/$triple/$profile/libvelt_support.a"

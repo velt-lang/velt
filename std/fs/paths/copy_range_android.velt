@@ -16,7 +16,13 @@ const COPY_FILE_RANGE: i64 = ARCH === "arm64" ? 285 : 326;
 export unsafe function copyRange(src: i32, dst: i32, n: usize): isize {
   const none: i64 = 0;
   // SAFETY: as the caller says; the six arguments the call reads, with no offsets (NULL) and no flags.
-  return unsafe {
-    syscall$copy(COPY_FILE_RANGE, src as i64, none, dst as i64, none, n as i64, none)
-  } as isize;
+  return unsafe { syscall$copy(
+    COPY_FILE_RANGE,
+    src as i64,
+    none,
+    dst as i64,
+    none,
+    n as i64,
+    none,
+  ) } as isize;
 }

@@ -29,7 +29,6 @@ const ROOM: usize = 160;
 /** `O_RDONLY | O_CLOEXEC` (the same on every Linux architecture). */
 const OPEN_FLAGS: i32 = 0x80000;
 
-
 /**
  * `[rss, heapUsed]` in bytes from one read of `/proc/self/statm`: its second field (resident
  * pages), and that minus its third (resident pages backed by a file or shared memory). Both come

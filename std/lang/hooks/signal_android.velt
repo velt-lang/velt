@@ -9,6 +9,7 @@ export const SUPPORTED: bool = true;
 export const ACTION_SIZE: usize = 256;
 export const HANDLER_AT: usize = 8;
 export const FLAGS_AT: usize = 0;
+
 export {
   MAP_ANON,
   MAP_NORESERVE,

@@ -165,7 +165,8 @@ declare c("c") function posix_spawn_file_actions_addchdir_np(
  */
 export function addChdir(fa: usize, cwd: usize): i32 {
   // SAFETY: the caller's initialized file-actions object, which copies the path.
-  return unsafe {
-    posix_spawn_file_actions_addchdir_np(m.ptrTo<posix_spawn_file_actions_t>(fa), m.ptr(cwd))
-  };
+  return unsafe { posix_spawn_file_actions_addchdir_np(
+    m.ptrTo<posix_spawn_file_actions_t>(fa),
+    m.ptr(cwd),
+  ) };
 }
