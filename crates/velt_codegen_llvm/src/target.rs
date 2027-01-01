@@ -91,6 +91,9 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
         .any(|p| p.starts_with("darwin") || p.starts_with("macos"))
     {
         Some(Os::Darwin)
+    } else if rest.iter().any(|p| p.starts_with("android")) {
+        // `aarch64-linux-android`: not the Linux whose C library and thread data the code is for.
+        None
     } else if rest.iter().any(|p| p.starts_with("linux")) {
         Some(Os::Linux)
     } else {
@@ -455,6 +458,8 @@ mod tests {
             "wasm32",
             "wasm64-unknown-unknown",
             "x86_64-unknown-freebsd",
+            "aarch64-linux-android",
+            "x86_64-unknown-linux-android29",
         ] {
             assert!(
                 normalize(t).unwrap_err().contains("unsupported target"),
