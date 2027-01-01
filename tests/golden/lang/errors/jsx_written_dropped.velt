@@ -1,0 +1,24 @@
+/** @jsxImportSource ../_jsx_write/waits */
+
+// JSX that is made and dropped, in a file whose runtime writes to an output: what the function is given to
+// writes to a class that this output extends, or to none.
+import * as core from "../_jsx_write/core";
+
+function draw(render: (out: core.Out) => void): void {
+  render(new core.Out());
+}
+
+function later(run: () => void): void {
+  run();
+}
+
+function main() {
+  const on = true;
+  draw(() => <p>one</p>);
+  draw((out) => {
+    out.add("by hand");
+    return on ? <p>two</p> : null;
+  });
+  later(() => on && <p>three</p>);
+  <p>four</p>;
+}

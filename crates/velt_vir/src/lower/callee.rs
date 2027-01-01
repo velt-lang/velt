@@ -235,14 +235,7 @@ impl FnLower<'_, '_> {
     /// env: null }`; the thunk converts errors when `ty` allows more than `def` throws.
     pub(super) fn fn_ref(&mut self, def: DefId, targs: &[TyId], ty: TyId) -> Operand {
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
-        let f = self.cx.fn_def(def);
-        let own = (!f.is_async && !f.is_generator)
-            .then(|| self.cx.fn_throws(def, &targs))
-            .flatten();
-        let wanted = match self.kind(ty) {
-            TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
-            _ => None,
-        };
+        let (own, wanted) = self.fn_ref_errors(def, &targs, ty);
         if own.is_some() && wanted.is_none() {
             self.cx.meets(def, &targs, None, "its function type");
         }
@@ -261,6 +254,25 @@ impl FnLower<'_, '_> {
         let code = super::cfunc(thunk);
         self.note_value(&code, ty, "a named function");
         self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, vec![code, env]))
+    }
+
+    /// The error type function `def` throws, and the one its value of type `ty` does: where they differ
+    /// the value has an environment.
+    pub(super) fn fn_ref_errors(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        ty: TyId,
+    ) -> (Option<TyId>, Option<TyId>) {
+        let f = self.cx.fn_def(def);
+        let own = (!f.is_async && !f.is_generator)
+            .then(|| self.cx.fn_throws(def, targs))
+            .flatten();
+        let wanted = match self.kind(ty) {
+            TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
+            _ => None,
+        };
+        (own, wanted)
     }
 
     /// Call `target(argv…)`, lowered already (`params`: their VIR types).

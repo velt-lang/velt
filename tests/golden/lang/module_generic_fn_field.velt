@@ -1,6 +1,6 @@
 // A generic module function given by name where a function type is expected, with its type
 // arguments inferred from that type (#4021's conversions of module constants keep it): a field
-// initializer of a generic class (packages/web's `notFoundRoute: Route<V> = notFoundDefault`),
+// initializer of a generic class (packages/http-router's `notFoundRoute: Route<V> = notFoundDefault`),
 // a module constant and a local.
 class Ctx<V> {
   vars: V;

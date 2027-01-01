@@ -12,6 +12,8 @@
 //! `T | Mod<T>` at `T = unknown`) is tested by the value it holds: its descriptor's truthiness
 //! entry and `typeof` tag.
 
+mod holds_object;
+
 use velt_sema::hir::{self, LitValue, TyId, TyKind};
 
 use super::any::{SLOT_TRUTHY, TAG_NULL};

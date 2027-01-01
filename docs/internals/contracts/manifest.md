@@ -7,7 +7,7 @@ compiling or running anything (design: [package-manifest.md](../design/package-m
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "hello",                // or "acme/hello": segments, each [a-z][a-z0-9]* words joined by - or _
+  name: "hello",                // or "acme/hello": segments of [a-z0-9]+ words joined by - or _ ("Package names")
   version: "0.1.0",             // semver, required
   velt: "0.1",                  // optional: the toolchain versions that build it
   description: "Says hello",    // optional: one line, shown by `velt search`
@@ -108,10 +108,15 @@ with the code.
 
 ### Form
 - A name is one or more **segments** joined by `/`: `sqlite`, `acme/auth`, `velt/net/http/server`.
-  The first segment is the name's **root**. A segment is what a one-word name always was: a
+  The first segment is the name's **root**. It is what a one-word name always was: a
   lowercase letter, then lowercase letters and digits, words joined by single `-` or `_`, and no
-  Windows device name, in any position (`acme/con` is refused: each segment is a directory). There
-  are no capitals, so no two names differ only by case.
+  Windows device name. A segment below it is the same, but may start with a digit, and has a letter
+  somewhere: `acme/3d`, `acme/64bit`, not `acme/3` and not `3d` (`is_valid_lower_segment`). No
+  segment is a Windows device name (`acme/con` is refused: each is a directory). There are no
+  capitals, so no two names differ only by case.
+- A digit in front needs no care elsewhere: a symbol escapes it (`velt_vir`'s `mangle`: `3d` is
+  `4_33d`, as a length comes before the text), a C library's file name begins with `velt_c_`, and
+  what a package builds is a file, `3d` or `3d.exe`.
 - A segment has no `.` and a version always has one, which is how a path that holds both is read
   (below).
 - A name with `/` has at most 128 characters, and so has every name a registry takes.
@@ -150,8 +155,8 @@ the dependency wins, with one warning per dependency (#2619). A dependency whose
 
 `vpm::PackageGraph::declared` finds the dependency, for a build and the editor alike
 (`velt_loader`'s `packages::classify`). The modules of a package are told by its name
-(`SourceModule::package`), never by the first part of their path: `velt/web` and `velt/db/sqlite` are
-two packages.
+(`SourceModule::package`), never by the first part of their path: `velt/net/http/router` and
+`velt/db/sqlite` are two packages.
 
 ### Clashes
 - **A package and a module of another.** `acme` clashes with `acme/auth` when `acme` has a source file
