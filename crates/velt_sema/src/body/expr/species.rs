@@ -221,7 +221,10 @@ fn plain(e: &ast::Expr) -> bool {
 }
 
 /// The start of a note of each of `species_warning`'s, which tell them from every other warning.
-const NOTES: [&str; 2] = ["JavaScript calls `", "a copy has no type arguments to make a `"];
+const NOTES: [&str; 2] = [
+    "JavaScript calls `",
+    "a copy has no type arguments to make a `",
+];
 
 /// Is `d` one of `species_warning`'s?
 fn of_copies(d: &Diagnostic) -> bool {
