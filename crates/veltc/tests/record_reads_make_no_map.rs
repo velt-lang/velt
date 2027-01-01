@@ -45,8 +45,9 @@ console.log(reads(other, "k1"), anys(other, "k1"), `k${1}` in bare);
 "#;
 
 /// The methods that write a record, by a part of their symbols.
-const WRITERS: [&str; 5] = [
+const WRITERS: [&str; 6] = [
     "Symbol_28recordSet_29",
+    "Symbol_28recordPut_29",
     "Symbol_28recordExtend_29",
     "Symbol_28recordUnshape_29",
     "Symbol_28recordMarkNullProto_29",
