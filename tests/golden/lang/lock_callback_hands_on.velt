@@ -1,0 +1,114 @@
+// The callback of a lock hands on a function that changes a variable it captured. Where it can't get into the
+// lock's value it stays with its task, which sees what it changes.
+function twice(f: () => void): void {
+  f();
+  f();
+}
+
+function through(f: () => void, n: number): number {
+  twice(f);
+  return n + 1;
+}
+
+class Jobs {
+  list: (() => void)[] = [];
+  add(f: () => void): void {
+    this.list.push(f);
+  }
+  run(): void {
+    for (const f of this.list) {
+      f();
+    }
+  }
+}
+
+function calls(): void {
+  let n = 0;
+  const f = () => {
+    n++;
+  };
+  const m = new Mutex({ n: 0 });
+  m.with((v) => {
+    twice(f);
+    v.n = through(f, v.n);
+  });
+  console.log("calls", n, m.with((v) => v.n));
+}
+
+function kept(): void {
+  let n = 0;
+  const f = () => {
+    n++;
+  };
+  const jobs = new Jobs();
+  const list: (() => void)[] = [];
+  const m = new Mutex({ n: 0 });
+  m.with((v) => {
+    jobs.add(f);
+    list.push(f);
+    v.n++;
+  });
+  jobs.run();
+  list[0]();
+  console.log("kept", n);
+}
+
+function byValue(run: (f: () => void) => void): void {
+  let text = "";
+  const job = {
+    say: () => {
+      text += "a";
+    },
+  };
+  const m = new Mutex({ n: 0 });
+  m.with((v) => {
+    run(job.say);
+    const g = job.say;
+    run(g);
+    v.n++;
+  });
+  console.log("value", text);
+}
+
+// The callee has the value too, and only calls the function.
+function both(v: { n: number }, f: (n: number) => void): void {
+  v.n++;
+  f(v.n);
+}
+
+function beside(): void {
+  const seen: number[] = [];
+  let last = 0;
+  const note = (n: number) => {
+    last = n;
+    seen.push(n);
+  };
+  const m = new Mutex({ n: 5 });
+  m.with((v) => {
+    both(v, note);
+  });
+  console.log("beside", last, seen.join());
+}
+
+// One the callee stores in the value goes along with it, as before.
+function put(v: { jobs: (() => number)[] }, f: () => number): void {
+  v.jobs.push(f);
+}
+
+function stored(): void {
+  let n = 0;
+  const f = () => ++n;
+  const m = new Mutex({ jobs: [] as (() => number)[] });
+  m.with((v) => {
+    put(v, f);
+  });
+  console.log("stored", m.with((v) => v.jobs[0]() + v.jobs[0]()));
+}
+
+function main() {
+  calls();
+  kept();
+  byValue((f) => f());
+  beside();
+  stored();
+}
