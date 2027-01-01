@@ -221,7 +221,7 @@ impl Carried {
         self.library = driver::library_checked();
         self.lasting = driver::lasting::library();
         self.refused = driver::lasting::refused();
-        self.generators = sess.generator_inputs.clone();
+        self.generators = sess.read_by_generators();
         self.c_libs = sess.c_libs.clone();
         // The previous version's kept check is dropped first, so the memory said is this one's.
         self.kept = None;
