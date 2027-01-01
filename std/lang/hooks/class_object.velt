@@ -1,5 +1,6 @@
 // velt/lang/hooks (internal): classes as plain values (velt_sema `body/expr/ctor_objects.rs`,
-// #926): the objects of classes and of kinds of values, and `x.constructor` of an `any`.
+// #926): the objects of classes and of kinds of values, and what the class of the value in an
+// `any` says: `x.constructor`, its name, its prototype and its tag.
 
 import { anyHasOwn } from "./any_object";
 import { panicKeyText } from "./panic";
@@ -195,4 +196,33 @@ export function anyCtorLocal(name: string): any {
 /** `v.constructor` of an instance of standard library class `name`, which JavaScript doesn't name. */
 export function anyCtorUnsupported(name: string): any {
   panic(`TypeError: \`constructor\` of a ${name} through \`any\` is not supported yet (#926)`);
+}
+
+/**
+ * `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v`: sema writes the dispatch over the
+ * program's classes (velt_sema `object_prototypes.rs`) into this body, once.
+ */
+export function anyPrototypeOf(v: any): ObjectPrototype | null {
+  return Object.getPrototypeOf(v);
+}
+
+/**
+ * `Object.prototype.toString.call(v)` of an `any` (or `object`) `v`: sema writes the dispatch over the
+ * program's classes (velt_sema `object_own.rs`) into this body, once.
+ */
+export function anyInstanceTag(v: any): string {
+  return Object.prototype.toString.call(v);
+}
+
+/** `anyInstanceTag` in a program with `Proxy`, of a `v` whose traps gave no tag: a proxy has its target's. */
+export function anyTargetTag(v: any): string {
+  return Object.prototype.toString.call(v);
+}
+
+/**
+ * `v.constructor.name` of an `any` (or `object`) `v`, and of an instance of a class with subclasses: sema
+ * writes the dispatch over the program's classes (velt_sema `ctor_name.rs`) into this body, once.
+ */
+export function anyConstructorName(v: any): string {
+  return v.constructor.name;
 }

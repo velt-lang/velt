@@ -47,14 +47,22 @@ macro_rules! with_object_hooks {
             /// `(names, values, plan, given)`: the attributes of a host element with a spread that may
             /// give names no type has (`velt_sema` `jsx/open_spread.rs`).
             attrs_spread => lang_hooks_attrs_spread, "attrsSpread", sig(<A>(&mut [string], &mut [A], &[string], &[[tuple(string, any)]], bool) -> void);
+            /// `Object.getPrototypeOf(v)` of an `any`: sema writes the class dispatch (`object_prototypes.rs`).
+            any_prototype_of => lang_hooks_class_object, "anyPrototypeOf", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(v)` of an `any` holding no class instance (`object_prototypes.rs`).
             any_prototype => lang_hooks_any_object, "anyPrototype", sig((&any) -> or_null(ObjectPrototype));
             /// `Object.getPrototypeOf(r)` of an `any` holding a record.
             any_record_prototype => lang_hooks_any_object, "anyRecordPrototype", sig((&any) -> or_null(ObjectPrototype));
+            /// `Object.prototype.toString.call(v)` of an `any`: sema writes the class dispatch (`object_own.rs`).
+            any_instance_tag => lang_hooks_class_object, "anyInstanceTag", sig((&any) -> string throws TypeError);
+            /// The same in a program with `Proxy`, of a value whose traps gave no tag.
+            any_target_tag => lang_hooks_class_object, "anyTargetTag", sig((&any) -> string throws TypeError);
             /// `Object.prototype.toString.call(v)` of an `any` holding no class instance (`object_own.rs`).
             any_object_tag => lang_hooks_any_object, "anyObjectTag", sig((&any) -> string);
             /// `Object.prototype.toString.call(v)` of an instance whose tag Velt doesn't know: an error.
             any_tag_unsupported => lang_hooks_any_object, "anyTagUnsupported", sig((&string) -> string throws TypeError);
+            /// `v.constructor.name` of an `any`: sema writes the class dispatch (`velt_sema` `ctor_name.rs`).
+            any_constructor_name => lang_hooks_class_object, "anyConstructorName", sig((&any) -> string);
             /// `v.constructor.name` of an `any` holding no class instance (`velt_sema` `ctor_name.rs`).
             any_ctor_name => lang_hooks_any_object, "anyCtorName", sig((&any) -> string);
             /// `v.constructor.name` of an instance whose constructor Velt doesn't name: an error.

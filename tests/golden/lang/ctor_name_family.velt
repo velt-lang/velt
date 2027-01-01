@@ -1,0 +1,56 @@
+// `x.constructor.name` of a value typed as a class with a few subclasses, and with many: the name
+// of the class held, through fields, calls, `this`, generics and a base's method.
+class Part {
+  label(): string {
+    return this.constructor.name;
+  }
+}
+class Wind extends Part {}
+class Gust extends Wind {}
+class Water extends Part {
+  label(): string {
+    return "w:" + super.label();
+  }
+}
+class Box<T> {
+  constructor(public v: T) {}
+}
+class NumBox extends Box<number> {}
+class Many {}
+class M0 extends Many {}
+class M1 extends Many {}
+class M2 extends Many {}
+class M3 extends Many {}
+class M4 extends M3 {}
+class M5 extends M3 {}
+class M6 extends Many {}
+class M7 extends Many {}
+class M8 extends Many {}
+
+function name(p: Part): string {
+  return p.constructor.name;
+}
+function bounded<T extends Part>(p: T): string {
+  return p.constructor.name;
+}
+function held(b: Box<number>): string {
+  return b.constructor.name;
+}
+function many(m: Many): string {
+  return m.constructor.name;
+}
+let made = 0;
+function make(): Part {
+  made++;
+  return made % 2 === 0 ? new Gust() : new Water();
+}
+const parts: Part[] = [new Part(), new Wind(), new Gust(), new Water()];
+for (const p of parts) {
+  console.log(name(p), bounded(p), p.label(), parts[1].constructor.name);
+}
+console.log(make().constructor.name, make().constructor.name, made);
+console.log(held(new Box(1)), held(new NumBox(2)), new Box("s").constructor.name);
+const all: Many[] = [new Many(), new M0(), new M1(), new M2(), new M3(), new M4(), new M5(), new M6(), new M7(), new M8()];
+console.log(all.map(many).join(" "));
+const w: Wind = new Gust();
+console.log(w.constructor.name, w.constructor.name.length, (w as Part).constructor.name);

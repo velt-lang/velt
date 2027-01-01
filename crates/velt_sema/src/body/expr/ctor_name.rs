@@ -107,6 +107,13 @@ impl FnCx<'_, '_> {
                     let lit = self.str_lit(&name, span);
                     return Some(self.with_lets(vec![stmt], lit));
                 }
+                Receiver::Family(names) => {
+                    let s = self.expr(inner, None, Want::Borrow);
+                    return Some(match self.cx.ty.is_bottom(s.ty) {
+                        true => self.bottom_operand(vec![], s, span),
+                        false => self.family_ctor_name(s, names, span),
+                    });
+                }
                 Receiver::Dynamic => {
                     as_object = cast_expr(inner, "object");
                     &as_object
@@ -299,6 +306,9 @@ impl FnCx<'_, '_> {
                 _ => Receiver::Dynamic,
             };
         }
+        if let Some(names) = self.family_names(t) {
+            return Receiver::Family(names);
+        }
         let t = self.class_bound(t).unwrap_or(t);
         if self.object_param(t) {
             return Receiver::Dynamic;
@@ -412,9 +422,56 @@ impl FnCx<'_, '_> {
         })
     }
 
-    /// The constructor's name of the value of the dynamic `s`, by its class.
+    /// The classes below class type `t`, a class before its bases, then `t`'s own, each with its
+    /// constructor's name, where `t` has subclasses and they are few. `None` in a program with
+    /// `Proxy` too: a value of type `t` may be one.
+    fn family_names(&mut self, t: TyId) -> Option<Vec<(DefId, String)>> {
+        const FEW: usize = 8;
+        if self.uses_proxy() {
+            return None;
+        }
+        let (own, _) = self.cx.class_of(t)?;
+        let classes = self.class_subclasses(t).filter(|c| c.len() <= FEW)?;
+        (classes.into_iter().chain([own]))
+            .map(|c| Some((c, self.class_ctor_name(c)?)))
+            .collect()
+    }
+
+    /// The constructor's name of the class instance `s`, whose class is one of `names`
+    /// ([`Self::family_names`]): written in place, as it doesn't grow with the program.
+    fn family_ctor_name(
+        &mut self,
+        s: hir::Expr,
+        names: Vec<(DefId, String)>,
+        span: Span,
+    ) -> hir::Expr {
+        let (sty, last) = (s.ty, names.len() - 1);
+        let mut arms = vec![];
+        for (i, (c, name)) in names.into_iter().enumerate() {
+            let pat = match i == last {
+                true => hir::PatKind::Wildcard,
+                false => hir::PatKind::InstanceOf(c),
+            };
+            arms.push(hir::Arm {
+                pat: self.pat(pat, sty, span),
+                guard: None,
+                body: self.str_lit(&name, span),
+            });
+        }
+        let scrutinee = Box::new(s);
+        let str_ = self.cx.ty.str_;
+        self.mk(hir::ExprKind::Match { scrutinee, arms }, str_, span)
+    }
+
+    /// The constructor's name of the value of the dynamic `s`, by its class: the hook
+    /// `anyConstructorName`, whose body (the same read) is the dispatch over the program's classes.
     fn dynamic_ctor_name(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
         let str_ = self.cx.ty.str_;
+        if !self.in_hook(velt_common::std_hook!(any_constructor_name)) {
+            return self.in_one_body(s, str_, span, |v| {
+                hooks::any_constructor_name(ty::Any::of(v))
+            });
+        }
         self.dynamic_class_match(
             s,
             str_,
@@ -457,6 +514,8 @@ impl FnCx<'_, '_> {
 /// How a typed receiver reads `constructor.name` ([`FnCx::typed_receiver`]).
 enum Receiver {
     Constant(String),
+    /// One of these classes' names, by the class of the instance.
+    Family(Vec<(DefId, String)>),
     Dynamic,
     Other,
 }

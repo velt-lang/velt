@@ -91,13 +91,9 @@ impl FnCx<'_, '_> {
         let Some(any) = self.any_ty() else {
             return Ok(self.error_expr(span));
         };
-        if !self.in_ctor_helper() {
-            // The program's own code: the hook `anyConstructor`, whose body holds the
-            // dispatch over the program's classes once.
-            self.note_dyn_members();
-            let s = self.share_if_place(obj);
-            let s = self.coerce(s, any);
-            return Ok(hooks::any_constructor(ty::Any::of(s)).emit(self, any, span));
+        // `x.constructor` is the dispatch itself in the hook's body alone.
+        if !self.in_hook(velt_common::std_hook!(any_constructor)) {
+            return Ok(self.in_one_body(obj, any, span, |v| hooks::any_constructor(ty::Any::of(v))));
         }
         // A program that reads no `constructor` never calls the helper: no class objects.
         if !self.cx.reads_constructors() {
@@ -135,15 +131,6 @@ impl FnCx<'_, '_> {
         );
         self.pop_scope();
         Ok(self.with_lets(lets, h))
-    }
-
-    /// Is this the body of the hook `anyConstructor`, where `x.constructor` is the
-    /// dispatch itself?
-    fn in_ctor_helper(&self) -> bool {
-        self.cx.scopes[self.module].is_std
-            && self
-                .fn_name
-                .ends_with(velt_common::std_hook!(any_constructor))
     }
 
     /// The `constructor` of an instance of class `c` held by the dynamic `read`, as an `any`;
