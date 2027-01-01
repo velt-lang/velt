@@ -475,6 +475,8 @@ impl Keyed {
         // The order doesn't tell: a set is made of them.
         let bases: Vec<DefId> = mv.read_of.iter().copied().collect();
         for b in bases {
+            // A class has its interfaces' own methods too, which have no class.
+            out.literals = true;
             out.line(cx, b);
             out.classes.extend(crate::ownership::subclasses_now(cx, b));
         }
