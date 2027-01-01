@@ -23,7 +23,7 @@ mod used_in_place;
 pub(super) use lasting::MayLast;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
-pub(super) use used_in_place::UsedInPlace;
+pub(super) use used_in_place::{makes_new_list, only_reads, UsedInPlace};
 
 use super::cint;
 use super::hook_calls::{self as hooks, ty, HookTy};

@@ -175,6 +175,12 @@ pub(super) struct Cx<'h> {
     pub(super) once_made: Option<rustc_hash::FxHashSet<hir::DefId>>,
     /// The module state slots that may hold a function that lasts (module_state/lasting.rs), once asked.
     pub(super) may_last: Option<module_state::MayLast>,
+    /// Whether a constant asks which lists are written, and what each definition writes
+    /// (boxing/lists.rs).
+    pub(super) lists_asked: Option<bool>,
+    /// The list types being asked whether they may last (module_state/lasting_class.rs).
+    pub(super) lists_walk: Vec<velt_sema::hir::TyId>,
+    pub(super) list_writes_of: super::boxing::ListWrites,
     /// The constants that are only used in place (module_state/used_in_place.rs), once asked.
     pub(super) used_in_place: Option<module_state::UsedInPlace>,
     /// The fields of object types some code assigns, once asked (index_order.rs).

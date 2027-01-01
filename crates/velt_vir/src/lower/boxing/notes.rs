@@ -77,6 +77,7 @@ impl Cx<'_> {
     /// through `any`: the write must reach the object itself, so an object type converted to
     /// `any` is then one counted object, never a copy (`note_dyn_identity`).
     pub(in crate::lower) fn note_any_write(&mut self, key: Option<&str>) {
+        self.note_list_any_write(key);
         let any = self.any_ty();
         self.facts.any_set.set();
         match key {

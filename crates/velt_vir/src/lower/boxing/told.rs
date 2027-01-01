@@ -88,6 +88,8 @@ macro_rules! with_fields {
             alloc_sites
             gen_frames
             frozen_arrays
+            list_any_write
+            list_writes
             never_fns
         }
     };

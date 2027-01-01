@@ -169,7 +169,13 @@ fn a_constant_used_any_other_way_is_read_with_the_lock() {
     ];
     for (what, declared, act, used) in each {
         // The act is code of the program that never runs.
-        let declared = format!("{declared}\nfunction act() {{\n  {act};\n}}\n");
+        // Lists of these types are written elsewhere, so none of them lasts (`boxing/lists.rs`).
+        let others = "const texts: string[][] = [];\nconst pairs: [string, number][][] = [];\n\
+                      const nests: string[][][] = [];\nconst regexps: RegExp[][] = [];\n\
+                      function others() {\n  texts[0].push(\"\");\n  pairs[0].push([\"\", 0]);\n  \
+                      nests[0].push([]);\n  regexps[0].push(/a/);\n}";
+        let declared =
+            format!("{declared}\n{others}\nfunction act() {{\n  {act};\n  others();\n}}\n");
         let used = format!("(performance.now() < 0 && act() === undefined ? \"\" : `${{{used}}}`)");
         let out = meet(&declared, &used, "300", &[]);
         assert!(out.contains("alone"), "{what}: {out}");
@@ -180,11 +186,16 @@ fn a_constant_used_any_other_way_is_read_with_the_lock() {
 /// free a list one of them reads, or never free one.
 #[test]
 fn nothing_of_a_constant_used_in_place_is_counted() {
-    let used: Vec<String> = (IN_PLACE.iter())
+    uses_count_nothing(DECLARED, &IN_PLACE);
+}
+
+/// The uses `each` of the constants `declared`, by eight tasks on four workers.
+fn uses_count_nothing(declared: &str, each: &[(&str, &str)]) {
+    let used: Vec<String> = (each.iter())
         .map(|(u, _)| format!("    n += `${{{u}}}`.length;\n"))
         .collect();
     let source = format!(
-        "{DECLARED}\nasync function work(): Promise<number> {{\n  let n = 0;\n  \
+        "{declared}\nasync function work(): Promise<number> {{\n  let n = 0;\n  \
          for (let i = 0; i < ROUNDS; i++) {{\n{}    if (i % 50 === 0) {{\n      await null;\n    }}\n  \
          }}\n  return n;\n}}\nasync function main() {{\n  const all: Promise<number>[] = [];\n  \
          for (let t = 0; t < 8; t++) {{\n    all.push(spawn(work(), {{ worker: t % 4 }}));\n  }}\n  \
@@ -201,4 +212,99 @@ fn nothing_of_a_constant_used_in_place_is_counted() {
     let blocks = (told.split_whitespace()).find_map(|w| w.strip_prefix("blocks="));
     let (made, freed) = blocks.and_then(|b| b.split_once('/')).expect("made/freed");
     assert_eq!(made, freed, "{told}");
+}
+
+/// Lists that the program hands on, which no code writes once they are made (velt_vir `boxing/lists.rs`):
+/// whoever holds one holds the constant's own, and nobody counts it.
+const HANDED: &str = "type Product = { id: number; name: string };
+const PRODUCTS: readonly Product[] = Array.from({ length: 4 }, (_, i) => ({ id: i, name: `p${i}` }));
+class Shelf {
+  readonly all: readonly Product[];
+  constructor(all: readonly Product[]) {
+    this.all = all;
+  }
+}
+const SHELF = new Shelf(PRODUCTS);
+async function load(): Promise<readonly Product[]> {
+  await null;
+  return PRODUCTS;
+}
+function keep<T>(x: T): T {
+  const held = [x];
+  return held[0];
+}
+// Lists of the same type that are made, changed and returned.
+function some(from: number): Product[] {
+  const out: Product[] = [];
+  for (const p of PRODUCTS) {
+    if (p.id >= from) {
+      out.push(p);
+    }
+  }
+  out.sort((a, b) => b.id - a.id);
+  return out;
+}";
+
+const HANDED_ON: [(&str, &str); 7] = [
+    ("(await load())[2].name", "p2"),
+    ("(await load()) === PRODUCTS", "true"),
+    ("keep(PRODUCTS).length", "4"),
+    ("SHELF.all === keep(PRODUCTS)", "true"),
+    ("some(2).map((p) => p.id).join()", "3,2"),
+    ("PRODUCTS.find((p) => p.id === 1)!.name", "p1"),
+    (
+        "JSON.stringify(PRODUCTS.slice(3))",
+        "[{\"id\":3,\"name\":\"p3\"}]",
+    ),
+];
+
+#[test]
+fn tasks_that_hand_on_a_list_nobody_writes_run_beside_each_other() {
+    let used: Vec<String> = HANDED_ON.iter().map(|u| format!("${{{}}}", u.0)).collect();
+    let used = format!("`{}`", used.join(" | "));
+    let given: Vec<&str> = HANDED_ON.iter().map(|u| u.1).collect();
+    let given = given.join(" | ");
+    for args in [&[][..], &["--release"]] {
+        let out = meet(HANDED, &used, "10_000", args);
+        assert_eq!(out, format!("met {given} met {given}"), "{args:?}");
+    }
+}
+
+/// A write of any list of the type, or of one held as `any`, and the constant keeps the lock.
+#[test]
+fn a_list_of_a_type_that_is_written_is_read_with_the_lock() {
+    let each = [
+        ("returned", "function act() {\n  all().push({ id: 9, name: \"x\" });\n}"),
+        ("in a field", "class Cart {\n  items: Product[] = all();\n}\nconst cart = new Cart();\nfunction act() {\n  cart.items.push({ id: 9, name: \"x\" });\n}"),
+        ("by an index", "function act() {\n  const mine = all();\n  mine[0] = { id: 9, name: \"x\" };\n}"),
+        ("sorted", "function act() {\n  all().sort((a, b) => b.id - a.id);\n}"),
+        ("cut", "function act() {\n  all().length = 0;\n}"),
+        ("by a function given it", "function add(to: Product[]) {\n  to.push({ id: 9, name: \"x\" });\n}\nfunction act() {\n  add(all());\n}"),
+        ("by a closure given it", "const adds = [(to: Product[]) => to.push({ id: 9, name: \"x\" })];\nfunction act() {\n  adds[0](all());\n}"),
+        ("by a function made a value", "function add(to: Product[]) {\n  to.push({ id: 9, name: \"x\" });\n}\nconst adds = [add];\nfunction act() {\n  adds[0](all());\n}"),
+        ("by a method", "class Adds {\n  add(to: Product[]) {\n    to.push({ id: 9, name: \"x\" });\n  }\n}\nfunction act() {\n  new Adds().add(all());\n}"),
+        ("by a closure that captured it", "function act() {\n  const mine = all();\n  const add = () => mine.push({ id: 9, name: \"x\" });\n  add();\n}"),
+        ("by a task that goes on", "async function fill(to: Product[]) {\n  await null;\n  to.push({ id: 9, name: \"x\" });\n}\nfunction made(): Product[] {\n  const mine: Product[] = [];\n  void fill(mine);\n  return mine;\n}\nfunction act() {\n  made();\n}"),
+        ("by a task that gave it away", "const given: (readonly Product[])[] = [];\nasync function fills() {\n  const mine: Product[] = [];\n  given.push(mine);\n  await null;\n  mine.push({ id: 9, name: \"x\" });\n}\nfunction act() {\n  void fills();\n}"),
+        ("as any by a method", "function act() {\n  const a: any = all();\n  a.push({ id: 9, name: \"x\" });\n}"),
+        ("as any by an index", "function act() {\n  const a: any = all();\n  a[0] = { id: 9, name: \"x\" };\n}"),
+        ("as any by a key", "function act(key = \"0\") {\n  const a: any = all();\n  a[key] = { id: 9, name: \"x\" };\n}"),
+        ("as any by its length", "function act() {\n  const a: any = all();\n  a.length = 0;\n}"),
+        ("as an any in a generic", "function put<T>(x: T) {\n  const a: any = x;\n  a[0] = null;\n}\nfunction act() {\n  put(all());\n}"),
+        ("by a generic class", "class Stack<T> {\n  items: T[];\n  constructor(items: T[]) {\n    this.items = items;\n  }\n  add(x: T) {\n    this.items.push(x);\n  }\n}\nfunction act() {\n  new Stack<Product>(all()).add({ id: 9, name: \"x\" });\n}"),
+        ("frozen", "function act() {\n  Object.freeze(all());\n}"),
+    ];
+    let declared = "type Product = { id: number; name: string };\n\
+                    const P: Product[] = Array.from({ length: 3 }, (_, i) => ({ id: i, name: `p${i}` }));\n\
+                    function all(): Product[] {\n  return P;\n}\n";
+    for (what, act) in each {
+        let used = "(performance.now() < 0 && act() === undefined ? \"\" : all()[1].name)";
+        let out = meet(&format!("{declared}{act}"), used, "300", &[]);
+        assert!(out.contains("alone"), "{what}: {out}");
+    }
+}
+
+#[test]
+fn nothing_of_a_list_handed_on_is_counted() {
+    uses_count_nothing(HANDED, &HANDED_ON);
 }

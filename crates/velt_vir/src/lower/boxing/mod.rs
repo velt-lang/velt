@@ -21,6 +21,7 @@ mod dyn_to_any;
 mod fields;
 mod flags;
 mod kinds;
+mod lists;
 mod locks;
 mod module_reach;
 mod needed;
@@ -54,6 +55,7 @@ use recursive::recursive_objects;
 pub(super) use cycles_keys::CycleKey;
 pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
+pub(super) use lists::ListWrites;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
 pub(super) use seed::{Names, Started};
@@ -267,6 +269,8 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
+    /// The array types some code writes a list of that it has not just made (lists.rs).
+    written_lists: Set<TyId>,
     /// The function types with a parameter at `never` that a function may be held as which takes
     /// another type there (never_seen.rs): a call through one asks the function's code.
     pub(super) never_fns: Set<TyId>,
@@ -288,7 +292,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 16] {
+    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 17] {
         [
             &self.boxes,
             &self.interior,
@@ -302,6 +306,7 @@ impl Boxing {
             &self.record_shaped,
             &self.tuple_views,
             &self.frozen_arrays,
+            &self.written_lists,
             &self.lock_values,
             &self.lock_boxes,
             &self.lock_exclusive,
@@ -562,6 +567,10 @@ pub(super) struct Facts {
     pub(super) gen_frames: Notes<(TyId, DefId, Vec<TyId>)>,
     /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
     pub(super) frozen_arrays: Notes<TyId>,
+    /// An element of an `any` is written, by other code than that of views and proxies (lists.rs).
+    list_any_write: Note,
+    /// The array types of `Boxing::written_lists`.
+    list_writes: Notes<TyId>,
     /// The function types of `Boxing::never_fns`.
     pub(super) never_fns: Notes<TyId>,
 }
@@ -620,6 +629,7 @@ impl Cx<'_> {
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
         self.close_tuple_views(&mut next);
+        self.close_lists(&mut next);
         let mut work: Vec<TyId> = self.facts.shares.iter().copied().collect();
         // A frozen array keeps its mark in its count word (frozen_mark.rs): it is counted.
         next.frozen_arrays

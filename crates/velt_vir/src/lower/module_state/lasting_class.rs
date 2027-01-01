@@ -69,6 +69,8 @@ impl Cx<'_> {
         if self.jit || !self.executor_loaded() {
             return false;
         }
+        // In code that several types share, the one its questions are answered for (shape/).
+        let t = self.ph_rep(t);
         let t = self.canon(t);
         if !matches!(self.raw_kind(t), TyKind::Array(_)) {
             return false;
@@ -80,8 +82,10 @@ impl Cx<'_> {
     }
 
     /// Does no code write a list of type `t` but into one it has just made?
-    fn list_unwritten(&mut self, _t: TyId) -> bool {
-        false
+    fn list_unwritten(&mut self, t: TyId) -> bool {
+        // A list of a type parameter's values stands for lists of any type.
+        let t = self.canon(t);
+        !self.mentions_params(t) && !self.list_written(t)
     }
 
     /// May a constant hold an object that lasts?
@@ -273,7 +277,16 @@ impl Cx<'_> {
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Literal(_) => {
                 true
             }
-            TyKind::Array(e) => self.list_unwritten(t) && self.field_stays(e, asked),
+            // A list whose elements hold lists of the same type, a tree, has no end to ask to: no.
+            TyKind::Array(e) => {
+                if self.lists_walk.contains(&t) || !self.list_unwritten(t) {
+                    return false;
+                }
+                self.lists_walk.push(t);
+                let stays = self.field_stays(e, asked);
+                self.lists_walk.pop();
+                stays
+            }
             _ => match self.value_parts(t) {
                 Some(parts) => parts.into_iter().all(|p| self.field_stays(p, asked)),
                 None => false,

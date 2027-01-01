@@ -72,6 +72,7 @@ impl Boxing {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            written_lists,
             never_fns,
             lock_values,
             lock_roots,
