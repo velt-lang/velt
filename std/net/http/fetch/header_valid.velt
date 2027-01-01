@@ -1,0 +1,120 @@
+// velt/net/http (internal): what `Headers` takes, as in Node: a name that is a token, and a value without
+// NUL and line ends within it, both of characters up to U+00FF. Checked 16 bytes at a time: a
+// name of letters, digits and `-` and a value of ASCII without control characters are seen in a few
+// instructions, and anything else is looked at by character.
+
+import { strByteLen, strLoadPartialU8x16, strLoadU8x16 } from "velt/lang/intrinsics";
+import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
+import { trimHttp } from "velt/net/http/fetch/header_text";
+
+declare function velt_simd_u8x16_splat(x: u8): u8x16;
+declare function velt_simd_u8x16_or(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_sub(a: u8x16, b: u8x16): u8x16;
+declare function velt_simd_u8x16_eq(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_u8x16_lt(a: u8x16, b: u8x16): mask8x16;
+declare function velt_simd_mask8x16_or(a: mask8x16, b: mask8x16): mask8x16;
+declare function velt_simd_mask8x16_bitmask(m: mask8x16): u64;
+
+/** Throws Node's `TypeError` for a name or a value that `Headers.<method>` doesn't take. */
+@inline("always")
+export function checkEntry(method: string, name: string, value: string) throws TypeError {
+  if (!plainName(name) || !plainValue(value)) {
+    checkSlowly(method, name, value);
+  }
+}
+
+/** As `checkEntry`, of the name alone. */
+@inline("always")
+export function checkName(method: string, name: string) throws TypeError {
+  if (!plainName(name)) {
+    checkSlowly(method, name, "");
+  }
+}
+
+// Is `s` letters, digits and `-`, and some?
+@inline("always")
+function plainName(s: string): bool {
+  const n = strByteLen(s);
+  if (n == 0) {
+    return false;
+  }
+  let i: usize = 0;
+  while (i < n) {
+    const k = n - i < 16 ? n - i : 16;
+    const v = k == 16 ? strLoadU8x16(s, i as u64) : strLoadPartialU8x16(s, i as u64, k as u64);
+    const letter = velt_simd_u8x16_lt(
+      velt_simd_u8x16_sub(
+        velt_simd_u8x16_or(v, velt_simd_u8x16_splat(0x20)),
+        velt_simd_u8x16_splat(0x61),
+      ),
+      velt_simd_u8x16_splat(26),
+    );
+    const digit = velt_simd_u8x16_lt(
+      velt_simd_u8x16_sub(v, velt_simd_u8x16_splat(0x30)),
+      velt_simd_u8x16_splat(10),
+    );
+    const dash = velt_simd_u8x16_eq(v, velt_simd_u8x16_splat(0x2d));
+    const plain = velt_simd_mask8x16_or(velt_simd_mask8x16_or(letter, digit), dash);
+    if (velt_simd_mask8x16_bitmask(plain) != ((1 as u64) << (k as u64)) - 1) {
+      return false;
+    }
+    i += 16;
+  }
+  return true;
+}
+
+// Is `s` ASCII from the space up?
+@inline("always")
+function plainValue(s: string): bool {
+  const n = strByteLen(s);
+  let i: usize = 0;
+  while (i < n) {
+    const k = n - i < 16 ? n - i : 16;
+    const v = k == 16 ? strLoadU8x16(s, i as u64) : strLoadPartialU8x16(s, i as u64, k as u64);
+    const plain = velt_simd_u8x16_lt(
+      velt_simd_u8x16_sub(v, velt_simd_u8x16_splat(0x20)),
+      velt_simd_u8x16_splat(0x60),
+    );
+    if (velt_simd_mask8x16_bitmask(plain) != ((1 as u64) << (k as u64)) - 1) {
+      return false;
+    }
+    i += 16;
+  }
+  return true;
+}
+
+// The same by character, for a name or a value with others than the plain ones.
+@cold
+@noInline
+function checkSlowly(method: string, name: string, value: string) throws TypeError {
+  checkWide(name);
+  checkWide(value);
+  let token = name.length > 0;
+  for (let i: i64 = 0; i < (name.length as i64); i++) {
+    token = token && isTchar(name.charCodeAt(i) as i64);
+  }
+  if (!token) {
+    throw new TypeError(`Headers.${method}: "${name}" is an invalid header name.`);
+  }
+  const v = trimHttp(value);
+  if (v.includes("\0") || v.includes("\r") || v.includes("\n")) {
+    throw new TypeError(`Headers.${method}: "${v}" is an invalid header value.`);
+  }
+}
+
+// Node's error for a character that is no byte.
+function checkWide(s: string) throws TypeError {
+  for (let i: i64 = 0; i < (s.length as i64); i++) {
+    const c = s.charCodeAt(i) as i64;
+    if (c > 255) {
+      throw new TypeError(
+        `Cannot convert argument to a ByteString because the character at index ${i} has a value of ${c} which is greater than 255.`,
+      );
+    }
+  }
+}
+
+// Letters, digits and ! # $ % & ' * + - . ^ _ ` | ~ (RFC 9110 §5.6.2).
+function isTchar(c: i64): bool {
+  return c > 32 && c < 127 && !"\"(),/:;<=>?@[\\]{}".includes(String.fromCharCode(c as number));
+}

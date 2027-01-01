@@ -33,7 +33,7 @@ export class FormData extends ByteSource {
    * An empty form. `form` is a browser's: its fields are read there, and a program without a
    * browser has no `HTMLFormElement`, so given one here it throws Node's `TypeError`.
    */
-  constructor(form?: FormElement) throws TypeError {
+  constructor(form?: FormElement) throws never {
     super();
     if (form !== undefined) {
       throw new TypeError("FormData constructor: Argument 1 could not be converted to: undefined.");

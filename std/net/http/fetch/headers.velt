@@ -16,13 +16,16 @@
 //
 // As in the standard, `get` joins repeated headers with ", " and iteration yields the names in
 // sorted order with repeats joined, except `set-cookie`, whose values are yielded one by one
-// (`getSetCookie()` returns them as an array). Unlike JavaScript, an invalid name or value is
-// not rejected here: `fetch` rejects it with `IoError` "EINVAL" when it sends the request (a
-// server answers 500). A fetched response's and a received request's headers are immutable, as
-// in JS: changing them stops the program (`TypeError: immutable`), a programming error like an
-// index out of bounds.
+// (`getSetCookie()` returns them as an array). An invalid name or value is refused where it is given
+// (`TypeError`, header_valid.velt). A fetched response's and a received request's headers are
+// immutable: changing them throws (`TypeError: immutable`).
+//
+// `throws never` on what throws these: a clause says what a function of the program's own with a written
+// clause has to name, and one that says `throws IoError` must still be able to read a header. The
+// error is thrown and caught all the same.
 
 import { impliedType } from "velt/net/http/fetch/body";
+import { checkEntry, checkName } from "velt/net/http/fetch/header_valid";
 import { RequestSource } from "velt/net/http/fetch/source";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
 import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
@@ -71,7 +74,7 @@ export class Headers {
   // there is none or it was moved there (std sets it).
   private implied: u32 = 0;
 
-  constructor(init: HeadersInit | null = null) {
+  constructor(init: HeadersInit | null = null) throws never {
     if (init == null) {
       return;
     }
@@ -81,11 +84,14 @@ export class Headers {
     }
     if (Array.isArray(init)) {
       for (const [name, value] of init) {
+        checkEntry("append", name, value);
         this.appendEntry(name, value);
       }
       return;
     }
-    for (const [name, value] of Object.entries(init)) {
+    for (const name of Object.keys(init)) {
+      const value = init[name];
+      checkEntry("append", name, value);
       this.appendEntry(name, value);
     }
   }
@@ -194,10 +200,11 @@ export class Headers {
   }
 
   /** Adds a value; a header that already has one gets another. */
-  append(name: string, value: string) throws TypeError {
+  append(name: string, value: string) throws never {
     if (this.frozen) {
       throw immutable();
     }
+    checkEntry("append", name, value);
     this.appendEntry(name, value);
   }
 
@@ -221,10 +228,11 @@ export class Headers {
   }
 
   /** Replaces every value of `name` with `value`. */
-  set(name: string, value: string) throws TypeError {
+  set(name: string, value: string) throws never {
     if (this.frozen) {
       throw immutable();
     }
+    checkEntry("set", name, value);
     this.setEntry(name, value);
   }
 
@@ -251,10 +259,11 @@ export class Headers {
   }
 
   /** Removes every value of `name`. */
-  delete(name: string) throws TypeError {
+  delete(name: string) throws never {
     if (this.frozen) {
       throw immutable();
     }
+    checkName("delete", name);
     this.spill();
     const key = name.toLowerCase();
     if (key == "content-type") {
@@ -264,7 +273,8 @@ export class Headers {
   }
 
   /** The values of `name` joined with ", ", or null when there is none. */
-  get(name: string): string | null {
+  get(name: string): string | null throws never {
+    checkName("get", name);
     const received = this.received;
     if (received != null) {
       return received.header(name);
@@ -304,7 +314,8 @@ export class Headers {
   }
 
   @inline("always")
-  has(name: string): bool {
+  has(name: string): bool throws never {
+    checkName("has", name);
     const received = this.received;
     if (received != null) {
       return received.hasHeader(name);

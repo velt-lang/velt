@@ -11,6 +11,8 @@
 // after the body was read. A built response
 // makes no `Headers` until they are read: the `content-type` its body implies waits in
 // `headImplied`, and a server sends it from there.
+//
+// `throws never` on what throws an error for wrong arguments: see headers.velt.
 
 import { JSON } from "velt/prelude/json/json";
 import { JsonError } from "velt/prelude/json/json_error";
@@ -90,7 +92,7 @@ export class Response {
   private cell: BodyCell = new BodyCell();
 
   /** Throws `RangeError` for a status outside 200-599, `TypeError` for a body of a 204, 205 or 304. */
-  constructor(body: BodyInit | null = null, init?: ResponseInit) throws RangeError | TypeError {
+  constructor(body: BodyInit | null = null, init?: ResponseInit) throws never {
     if (init == null && typeof body == "string") {
       // Most responses: text and no options, so no parts and no status to check.
       this.cell.source = TEXT;
@@ -220,7 +222,7 @@ export class Response {
    * A response whose body is `JSON.stringify(data)`, with `content-type: application/json`
    * unless `init` sets one.
    */
-  static json<T>(data: T, init?: ResponseInit): Response throws RangeError | TypeError {
+  static json<T>(data: T, init?: ResponseInit): Response throws never {
     const r = new Response();
     if (init == null) {
       r.cell.source = TEXT;
@@ -240,7 +242,7 @@ export class Response {
   }
 
   /** A redirect to the absolute `url` (`TypeError` for any other); `RangeError` for a `status` other than 301, 302, 303, 307 and 308. */
-  static redirect(url: string, status: i64 = 302): Response throws RangeError | TypeError {
+  static redirect(url: string, status: i64 = 302): Response throws never {
     const to = absoluteUrl(url);
     const code = asStatus(status);
     if (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) {
@@ -360,7 +362,7 @@ export class Response {
     return this.cell.read;
   }
 
-  /** The body as text (invalid UTF-8 becomes U+FFFD, as in JS). */
+  /** The body as text (invalid UTF-8 becomes U+FFFD, as in JS). `TypeError` when it was read already. */
   async text(): Promise<string> throws IoError | AbortError {
     return await responseText(this);
   }

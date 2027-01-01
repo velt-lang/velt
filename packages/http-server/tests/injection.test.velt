@@ -64,7 +64,6 @@ function web(req: Request): Response {
     return Response.redirect(`/a${ADDED}`);
   }
   if (path == "/reason") {
-    // HTTP/1.1 sends the status's own reason phrase.
     return new Response("a", { statusText: `OK${ADDED}` });
   }
   if (path == "/blob") {
@@ -123,7 +122,7 @@ for (const protocol of ["HTTP/1.1", "HTTP/2"]) {
         expect(await got(port, "/name")).toBe("500 false Internal Server Error");
         expect(await got(port, "/redirect")).toBe("500 false Internal Server Error");
         expect(await got(port, "/cookie")).toBe("200 false TypeError");
-        expect(await got(port, "/reason")).toBe("200 false a");
+        expect(await got(port, "/reason")).toBe("500 false Internal Server Error");
         // As in the standard: a type with such a character is no type.
         expect(await got(port, "/blob")).toBe("200 false a");
       } finally {
