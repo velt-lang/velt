@@ -1,7 +1,7 @@
 //! Pointers that a function does not let escape: it reads and writes through them and through the
 //! addresses of what they point at, and hands them to functions that do no more, but when it
 //! returns nothing holds such a pointer any longer. So what one points at may die with the caller's
-//! frame (`frame_envs`).
+//! frame (`env_frames`).
 //!
 //! A pointer is followed through the locals it is copied to, offset in, cast in or built into
 //! (`taint`). It escapes when one of them
@@ -12,14 +12,12 @@
 //!   elsewhere, or to a parameter that lets it escape.
 //!
 //! Reads and writes *through* the pointer are its use, and a value read out of what it points at is
-//! another value. A comparison gives a boolean. The parameters are decided over the whole program
-//! as a greatest fixpoint, so that a function handing its parameter to itself, or two to each
-//! other, keep it if nothing else lets it go.
+//! another value. A comparison gives a boolean. A function handing its parameter to itself, or two to
+//! each other, keep it if nothing else lets it go.
 
 use rustc_hash::FxHashMap;
 use velt_vir::vir::{
-    BinOp, Callee, FuncId, Function, Local, Operand, Place, Program, Proj, Rvalue, Stmt,
-    Terminator, Ty,
+    BinOp, Callee, FuncId, Function, Local, Operand, Place, Program, Proj, Rvalue, Stmt, Terminator,
 };
 
 /// What a body does with the pointers in some of its locals (the seeds), whatever its callees do
@@ -141,68 +139,69 @@ pub(crate) fn uses(func: &Function, seeds: &[Local]) -> Option<Uses> {
     Some(out)
 }
 
-/// `params[f][i]`: whether pointer parameter `i` of function `f` stays with its caller.
+/// The most functions looked through for one parameter.
+const FARTHEST: usize = 500;
+
+/// Which parameters stay with their callers, as far as it was asked.
+#[derive(Default)]
 pub(crate) struct Kept {
-    params: Vec<Vec<bool>>,
+    known: FxHashMap<(FuncId, usize), bool>,
+    /// Per function looked at, what it does with its parameters.
+    uses: FxHashMap<FuncId, Option<Uses>>,
 }
 
 impl Kept {
-    /// Over the whole program.
-    pub(crate) fn of(program: &Program) -> Kept {
-        let mut kept = Kept {
-            params: (program.funcs.iter())
-                // A declaration may do anything with what it is given.
-                .map(|f| {
-                    let body = f.has_body() && f.params.len() <= MOST;
-                    f.params.iter().map(|&t| t == Ty::Ptr && body).collect()
-                })
-                .collect(),
-        };
-        // From each parameter, the parameters handed on to it.
-        let mut handed: FxHashMap<(usize, usize), Vec<(usize, usize)>> = FxHashMap::default();
-        let mut work: Vec<(usize, usize)> = vec![];
-        for (fi, func) in program.funcs.iter().enumerate() {
-            if !kept.params[fi].contains(&true) {
-                continue;
-            }
-            let func = func.whole();
-            let seeds: Vec<Local> = (0..func.params.len() as u32).map(Local).collect();
-            let Some(uses) = uses(&func, &seeds) else {
-                continue;
+    /// Whether what parameter `index` of `func` points at is known to nobody once `func` has
+    /// returned. The functions it is handed on to are looked through as they are met; one met again
+    /// is taken to keep it, as it does unless another way lets it go.
+    pub(crate) fn stays(&mut self, program: &Program, func: FuncId, index: usize) -> bool {
+        let mut seen = vec![(func, index)];
+        let mut next = 0;
+        while let Some(&param) = seen.get(next) {
+            next += 1;
+            let stays = match self.known.get(&param) {
+                Some(true) => continue,
+                Some(false) => false,
+                None => next <= FARTHEST && self.hands_on(program, param, &mut seen),
             };
-            let each = |mask: u64| (0..seeds.len()).filter(move |i| mask >> i & 1 == 1);
-            for p in each(uses.escaped) {
-                if std::mem::replace(&mut kept.params[fi][p], false) {
-                    work.push((fi, p));
-                }
-            }
-            for (callee, i, mask) in uses.handed {
-                let to = (callee.0 as usize, i as usize);
-                handed
-                    .entry(to)
-                    .or_default()
-                    .extend(each(mask).map(|p| (fi, p)));
+            if !stays {
+                self.known.insert(param, false);
+                self.known.insert((func, index), false);
+                return false;
             }
         }
-        // One handed to a parameter that is no pointer of a function with a body.
-        let to: Vec<(usize, usize)> = handed.keys().copied().collect();
-        work.extend(to.into_iter().filter(|&(f, i)| !kept.get(f, i)));
-        while let Some(param) = work.pop() {
-            for (fi, pi) in handed.remove(&param).into_iter().flatten() {
-                if std::mem::replace(&mut kept.params[fi][pi], false) {
-                    work.push((fi, pi));
-                }
-            }
-        }
-        kept
+        self.known.extend(seen.into_iter().map(|p| (p, true)));
+        true
     }
 
-    /// Whether parameter `index` of function `func` stays with its caller.
-    pub(crate) fn get(&self, func: usize, index: usize) -> bool {
-        (self.params.get(func))
-            .and_then(|ps| ps.get(index))
-            .copied()
-            .unwrap_or(false)
+    /// Whether `param` stays as far as its own function goes; adds the parameters it is handed on to.
+    fn hands_on(
+        &mut self,
+        program: &Program,
+        (func, index): (FuncId, usize),
+        seen: &mut Vec<(FuncId, usize)>,
+    ) -> bool {
+        let uses = self.uses.entry(func).or_insert_with(|| {
+            let f = program.func(func);
+            // A declaration may do anything with what it is given.
+            if !f.has_body() {
+                return None;
+            }
+            let params: Vec<Local> = (0..f.params.len() as u32).map(Local).collect();
+            uses(&f.whole(), &params)
+        });
+        let Some(uses) = uses else { return false };
+        let bit = 1u64.checked_shl(index as u32).unwrap_or(0);
+        if bit == 0 || uses.escaped & bit != 0 {
+            return false;
+        }
+        for (to, i, _) in uses.handed.iter().filter(|h| h.2 & bit != 0) {
+            let to = (*to, *i as usize);
+            if !seen.contains(&to) {
+                seen.push(to);
+            }
+        }
+        true
     }
 }
 
@@ -309,9 +308,9 @@ mod tests {
         pb.add(fb.finish());
 
         let program = pb.finish();
-        let kept = Kept::of(&program);
+        let mut kept = Kept::default();
         (program.funcs.iter().enumerate())
-            .map(|(i, f)| (f.symbol.clone(), kept.get(i, 0)))
+            .map(|(i, f)| (f.symbol.clone(), kept.stays(&program, FuncId(i as u32), 0)))
             .collect()
     }
 

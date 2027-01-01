@@ -159,8 +159,8 @@ mod divisions;
 mod dropped_zeros;
 mod enum_sroa;
 // Not used by a pass yet: what an environment in the frame needs first (its module docs).
+mod env_frames;
 mod error_returns;
-#[cfg(test)]
 mod escapes;
 mod fits_pair;
 mod frame_slots;
@@ -416,6 +416,8 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             if large {
                 away::rewrite(program, t);
             }
+            // Before anything else, so that every pass below sees what the environments hold.
+            t.time("env_frames", || env_frames::run(program, served));
             // The loops around appends, once inlining has put them there, copied (module doc).
             let appends = append_versions::appends(&program.funcs);
             // The functions whose arrays are split again below: also one whose every append the next
