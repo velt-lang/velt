@@ -22,6 +22,7 @@ fn definite_assignment() {
     round_trips("let s!: string;\nlet a = 1;\nlet b!: number;\n");
     round_trips("class C {\n  m() {\n    let x!: number;\n    return x;\n  }\n}\n");
     round_trips("function f() {\n  let x!: number;\n  x = 1;\n}\n");
+    round_trips("class C {\n  a!: number;\n  private readonly b!: string;\n}\n");
 }
 
 #[test]

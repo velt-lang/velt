@@ -87,6 +87,7 @@ impl<'a> Lexer<'a> {
         }
         let suffix = match self.suffix() {
             Some((_, s)) if INT_SUFFIXES.contains(&s.as_str()) => Some(s),
+            Some((_, s)) if self.for_js && s == "n" => Some(s),
             Some((lo, s)) => {
                 self.error(
                     format!("invalid suffix `{}` for integer literal", s),
@@ -132,6 +133,7 @@ impl<'a> Lexer<'a> {
                 };
             }
             Some((_, s)) if INT_SUFFIXES.contains(&s.as_str()) && !is_float => Some(s),
+            Some((_, s)) if self.for_js && s == "n" && !is_float => Some(s),
             Some((lo, s)) => {
                 let what = if is_float { "float" } else { "number" };
                 self.error(
@@ -152,7 +154,7 @@ impl<'a> Lexer<'a> {
         let value = clean.bytes().try_fold(0u128, |v, b| {
             v.checked_mul(10)?.checked_add((b - b'0') as u128)
         });
-        if value.is_none() {
+        if value.is_none() && suffix.as_deref() != Some("n") {
             self.error("integer literal is too large", start, end);
         }
         Payload::Int {
