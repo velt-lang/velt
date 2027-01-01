@@ -37,3 +37,18 @@ fn an_object_type_no_value_has_is_none() {
     );
     assert_eq!(messages(&p), Vec::<String>::new());
 }
+
+/// What a class's method needs is reduced where a value of the class is held as `any`, which
+/// calls it by name: also what the field initializer of a class without a constructor needs.
+#[test]
+fn a_method_called_through_any_has_its_types() {
+    let p = check_src(
+        "function ask<U>(): bool { const answer: any = undefined as ([U] extends [string] ? undefined : null); return answer === undefined; }
+         class Held<U> { readonly text: bool = ask<U>(); }
+         class Cell<T> { asked(): bool { return new Held<T>().text; } get one(): bool { return new Held<T[]>().text; } }
+         function cell<T>(v: T): any { return new Cell<T>(); }
+         const c: any = new Cell<number>();
+         console.log(c.asked(), c.one, cell(\"a\").asked());",
+    );
+    assert_eq!(messages(&p), Vec::<String>::new());
+}

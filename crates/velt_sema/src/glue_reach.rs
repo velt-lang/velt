@@ -4,7 +4,7 @@
 //! (`hir::AdtDef::dispose`, `crate::hooks`), and, for a value converted to a dynamic type while
 //! the program reads members of one, every method of its class, which its `any` table holds by
 //! name (`Program::dyn_members`). `struct_tuples` carries what these methods store as it carries
-//! a dispatched method's.
+//! a dispatched method's, and `type_level::instances` the deferred types of the last ones.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -39,10 +39,11 @@ pub(crate) struct Held {
     pub(crate) params: Vec<TyId>,
 }
 
-/// [`Reach::hooks`] and [`Reach::dynamic`] per type, memoized.
+/// [`Reach::hooks`], [`Reach::named`] and [`Reach::dynamic`] per type, memoized.
 #[derive(Default)]
 pub(crate) struct Reach {
     hooks: FxHashMap<TyId, Vec<Target>>,
+    named: FxHashMap<TyId, Vec<Target>>,
     dynamic: FxHashMap<TyId, Held>,
     /// Types and methods examined: counted as the pass's work.
     pub(crate) work: u64,
@@ -69,6 +70,30 @@ impl Reach {
             }
         }
         self.hooks.insert(t, out.list.clone());
+        out.list
+    }
+
+    /// Every method of the generic structs and classes `t` names, as [`Self::hooks`] finds the
+    /// hooks: what runs by name where a value of one is converted to a dynamic type, there or
+    /// in a function it is given to ([`members_by_name`]).
+    pub(crate) fn named(&mut self, cx: &mut Ctx, t: TyId) -> Vec<Target> {
+        if let Some(ts) = self.named.get(&t) {
+            return ts.clone();
+        }
+        self.work += 1;
+        let kind = cx.ty.kind(t).clone();
+        let mut out = Targets::default();
+        if let TyKind::Adt(d, args) = &kind {
+            self.methods(cx, *d, args, true, &mut out);
+        }
+        // (One of a class without type parameters needs nothing of who uses it.)
+        out.list.retain(|(_, args)| !args.is_empty());
+        for c in contents(&kind) {
+            for x in self.named(cx, c) {
+                out.push(x);
+            }
+        }
+        self.named.insert(t, out.list.clone());
         out.list
     }
 

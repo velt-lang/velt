@@ -6,7 +6,8 @@
 //! a generic definition to every instantiation site (substituted; calls, function values, `new` and
 //! generic methods called through a type parameter: [`crate::inst_sites`]), from a closure to its
 //! enclosing function, and to every function that mentions a class type whose methods are
-//! dispatched dynamically ([`crate::dispatch`]). A concrete one is reduced ([`Ctx::reduce_op`]),
+//! dispatched dynamically ([`crate::dispatch`]) or called by name through an `any`
+//! ([`crate::glue_reach`]). A concrete one is reduced ([`Ctx::reduce_op`]),
 //! which reports what can't be evaluated at that instantiation; struct, class and object types are
 //! walked through their fields, so a field of a deferred type is reduced too.
 
@@ -16,6 +17,7 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use crate::dispatch::{Dispatch, Rounds};
+use crate::glue_reach::{members_by_name, Reach};
 use crate::hir::{DefId, TyId, TyKind, TyOp};
 use crate::inst_sites::{self, carry_guard, resolve_param_calls, ParamCall};
 use crate::types::{children, collect_params};
@@ -45,9 +47,13 @@ pub(crate) fn reach(cx: &mut Ctx) {
     }
     let mut uses = inst_sites::collect(cx, true);
     let mut dispatch = Dispatch::default();
+    let mut named = members_by_name(cx).then(Reach::default);
     for (_, u) in &mut uses {
         velt_common::give_up::point();
         u.dispatch(cx, &mut dispatch);
+        if let Some(reach) = &mut named {
+            u.dispatch_named(cx, reach);
+        }
     }
     let reads = uses
         .iter()
