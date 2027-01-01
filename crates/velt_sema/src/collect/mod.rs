@@ -60,6 +60,8 @@ pub(crate) mod jsx_written;
 mod lookup;
 mod member_halves;
 mod method_fields;
+mod more;
+pub(crate) use more::{collect_more, declare_more, Declared};
 mod narrow_overrides;
 mod nested;
 mod operators;

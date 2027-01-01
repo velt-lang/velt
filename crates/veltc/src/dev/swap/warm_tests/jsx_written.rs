@@ -176,3 +176,33 @@ fn an_edit_that_gives_or_takes_a_written_definition_refuses() {
         );
     }
 }
+
+/// Functions more in a file with written JSX: one used as a tag has its second definition too, one that isn't or
+/// that gives no JSX has none. Each used, edited, unused, gone and there again.
+#[test]
+fn a_component_more_is_written_as_any() {
+    let list = "export const List";
+    for (more, tag) in [
+        (
+            "function Cell(props: { n: number }) {\n  const m = props.n + 1;\n  return <li class=\"cell\">{m}</li>;\n}",
+            "<Cell n={i} />",
+        ),
+        (
+            "function Kept(props: { n: number }) {\n  const m = props.n + 1;\n  const li = <li>{m}</li>;\n  return li;\n}",
+            "<Kept n={i} />",
+        ),
+        ("function plus(n: number) { return n + 1; }", "<i>{plus(i)}</i>"),
+        ("function cell(n: number) { return <i>{n + 1}</i>; }", "{cell(i)}"),
+        ("const Made = made((props: { n: number }) => <i>{props.n + 1}</i>);", "<Made n={i} />"),
+    ] {
+        let mut d = start();
+        let alone = APP.replacen(list, &format!("{more}\n{list}"), 1);
+        let used = alone.replacen("n={i} />)}", &format!("n={{i}} />)}}{{props.names.map((n, i) => <b>{tag}</b>)}}"), 1);
+        let edited = used.replacen("n + 1", "n + 2", 1);
+        assert!(alone != APP && used != alone && edited != used);
+        for (what, text) in [("used", &used), ("edited", &edited), ("used", &used), ("alone", &alone), ("gone", &APP.to_string()), ("again", &edited)] {
+            let out = d.reload(&[("app.velt", text)]);
+            assert!(matches!(out, Reload::Warm), "{more} {what}: {out:?}");
+        }
+    }
+}

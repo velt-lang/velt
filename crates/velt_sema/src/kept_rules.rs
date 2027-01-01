@@ -434,15 +434,17 @@ pub(crate) fn checks() -> bool {
 
 /// The tables an edit was seen to change before the inference, which goes by none of them: not what
 /// they hold, or only for the functions edited (`fn_values`, whose functions are compared, and
-/// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`), or
+/// `fn_defs`, which no edit adds to that makes no definition), or only to add to them (`diags`, and
+/// `aliases` and `type_defaults`, where a new one comes last), or
 /// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
 /// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`), or by lowering
 /// (`super_calls`, `refusals_caught`), or as the program is given out (`delegate_closes`). Of `scopes`, which an
 /// import's names change (`crate::kept_imports`), it asks whether a module is std's.
-const UNREAD: [&str; 36] = [
+const UNREAD: [&str; 38] = [
     "adapter_uses",
+    "aliases",
     "any",
     "any_thread_callbacks",
     "c_thunks",
@@ -474,6 +476,7 @@ const UNREAD: [&str; 36] = [
     "super_calls",
     "tested_reads",
     "throwing_ops",
+    "type_defaults",
     "union_views",
     "union_written",
     "whole",

@@ -207,25 +207,25 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
 
     let mut counted = h.tys(counted_objects);
     counted.sort_unstable();
-    let state = module_state.as_ref().map(|m| {
+    // Each slot by itself: their order is `Summary::slots`.
+    let mut state = Parts::new(super::MODULE_STATE);
+    if let Some(m) = module_state {
         let hir::ModuleState {
-            ty,
+            ty: _, // Of the slots' types.
             slots,
             deferred,
             process,
-            fns,
+            // `Summary::listed`: one more or fewer is that one's.
+            fns: _,
         } = m;
-        // Without the closures: each is compared as a function, and one more or fewer in an edited
-        // body is that body's.
-        let mut declared = h.names(fns.iter().copied());
-        declared.retain(|name| super::outer(name) == *name);
-        (
-            h.ty(*ty),
-            h.names(slots.iter().copied()),
-            deferred,
-            (process, declared),
-        )
-    });
+        for (i, &d) in (0u32..).zip(slots) {
+            let ty = match &h.p.defs[d.0 as usize] {
+                hir::Def::Global(g) => h.ty(g.ty),
+                _ => 0,
+            };
+            state.add(&[h.name(d)], (ty, i >= *deferred, process.contains(&i)));
+        }
+    }
     // As a set: two stubs may share a name.
     let mut reached = h.sorted_names(unchecked.iter().copied());
     reached.dedup();
@@ -339,7 +339,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         shapes.done(),
         orders.done(),
         whole("counted types", finish(counted)),
-        whole("module state", finish(state)),
+        state.done(),
         whole("entry", finish(h.opt_name(*entry))),
         whole(super::REACHED_STD, finish(reached)),
         whole("generated instances", unordered(generated)),

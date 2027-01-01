@@ -3,6 +3,7 @@
 
 use crate::ctx::Ctx;
 use crate::kept_literals::Bodies;
+use crate::kept_more::More;
 use crate::kept_orders::Orders;
 use crate::kept_rules::CHECKS;
 
@@ -16,6 +17,8 @@ pub(crate) struct Version {
     /// The std modules that were loaded for it, besides the kept check's, when its bodies were checked, in order:
     /// they say which definition a number past the kept check's is.
     pub loads: Vec<usize>,
+    /// The definitions it has more than the kept check, which say the same.
+    pub more: More,
     /// What its bodies reach of std is more than the kept check has (`crate::kept_again::reaches_more`).
     pub more_of_std: bool,
     /// The orders its literals write their keys in, where they may be others than the kept check's.
@@ -23,16 +26,18 @@ pub(crate) struct Version {
 }
 
 impl Version {
-    /// The version with `bodies`, checked in `cx` with the modules `loads`, whose diagnostics are `said`; and [`Self::more_of_std`].
+    /// The version with `bodies`, checked in `cx` with the modules `loads` and the definitions `more`, whose
+    /// diagnostics are `said`; and [`Self::more_of_std`].
     pub fn of(
         cx: &Ctx,
         bodies: Bodies,
-        (loads, more_of_std): (Vec<usize>, bool),
+        (loads, more, more_of_std): (Vec<usize>, More, bool),
         said: &[velt_common::Diagnostic],
     ) -> Version {
         Version {
             bodies,
             loads,
+            more,
             more_of_std,
             said: Some(said.to_vec()),
             orders: Some(Orders::of(cx)),

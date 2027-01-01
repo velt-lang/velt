@@ -30,6 +30,7 @@ pub(crate) fn finish(
 pub(crate) fn check_again(
     cx: &mut Ctx<'static>,
     defs: &[DefId],
+    more: &[DefId],
     mut swap: impl FnMut(&mut Ctx<'static>, DefId) -> Result<(), String>,
 ) -> Result<usize, String> {
     // The clone checks on this thread: how deep its checks nest is measured from here.
@@ -61,10 +62,16 @@ pub(crate) fn check_again(
     for &(_, d) in &order {
         swap(cx, d)?;
     }
+    crate::body::before_more(cx, more);
     for &(_, d) in &order {
         match cx.global(d).is_some() {
             true => crate::body::ensure_global(cx, d),
             false => crate::body::ensure_body(cx, d),
+        }
+    }
+    for &d in more {
+        if cx.try_fn(d).is_some() {
+            crate::body::ensure_body(cx, d);
         }
     }
     crate::body::recheck::put_back(cx);
