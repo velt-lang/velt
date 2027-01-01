@@ -1,0 +1,85 @@
+# A trial, on a branch of its own: programs for the iOS simulator, built and run on a Mac with Xcode.
+# Started by hand only.
+name: trial-ios-sim
+
+on:
+  workflow_dispatch:
+    inputs:
+      goldens:
+        description: The goldens to run in the simulator (directories or files, separated by spaces).
+        default: tests/golden/m1 tests/golden/m2 tests/golden/m3 tests/golden/m4 tests/golden/bugs tests/golden/async_dispatch tests/golden/std
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      TARGET: aarch64-apple-ios-sim
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: the machine
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphonesimulator --show-sdk-version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available
+      - name: velt, and the simulator's runtime
+        run: |
+          rustup target add "$TARGET"
+          cargo build --workspace
+          cargo build -p velt_support --target "$TARGET"
+          target/debug/velt-kit build --target "$TARGET" \
+            --runtime "target/$TARGET/debug/libvelt_support.a" --out "target/lib/targets/$TARGET"
+          echo "VELT_ZIG=$(scripts/fetch-zig.sh "$HOME/.velt")" >> "$GITHUB_ENV"
+          echo "VELT_STD=$PWD/std" >> "$GITHUB_ENV"
+      - name: a simulator
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          found = json.load(sys.stdin)["devices"]
+          phones = [(r, d) for r in sorted(found) if "iOS" in r for d in found[r] if "iPhone" in d["name"]]
+          runtime, phone = phones[-1]
+          print(phone["udid"])
+          print(runtime, phone["name"], file=sys.stderr)')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b | tail -n 2
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+      - name: hello, debug and release
+        run: |
+          for mode in "" --release; do
+            target/debug/velt build $mode --target "$TARGET" tests/golden/m1/hello.velt -o "$RUNNER_TEMP/hello"
+            xcrun vtool -show-build "$RUNNER_TEMP/hello"
+            otool -L "$RUNNER_TEMP/hello"
+            got=$(xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/hello")
+            echo "hello ${mode:-debug}: $got"
+            [ "$got" = "Hello, Velt!" ]
+          done
+      - name: what the platform says of itself
+        if: ${{ !cancelled() }}
+        run: |
+          target/debug/velt build --target "$TARGET" trial/facts.velt -o "$RUNNER_TEMP/facts"
+          xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/facts"
+      - name: goldens in the simulator, debug
+        if: ${{ !cancelled() }}
+        env:
+          GOLDENS: ${{ inputs.goldens }}
+        run: python3 scripts/ios-sim.py target/debug/velt "$DEVICE" --report "$RUNNER_TEMP/debug.txt" $GOLDENS
+      - name: goldens in the simulator, release
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ios-sim.py target/debug/velt "$DEVICE" --release --report "$RUNNER_TEMP/release.txt" tests/golden/m1 tests/golden/m2 tests/golden/m3 tests/golden/bugs tests/golden/async_dispatch
+      - name: the failures' text
+        if: ${{ !cancelled() }}
+        run: |
+          for f in debug release; do
+            [ -f "$RUNNER_TEMP/$f.txt" ] || continue
+            echo "== $f"
+            head -c 60000 "$RUNNER_TEMP/$f.txt"
+          done
