@@ -4,9 +4,17 @@
 // name and `Object.keys` take time that grows with the number of names. Its hashes take a secret of its
 // own, as a large `Map`'s may (std/lang/map/spread.velt).
 
+import { inline } from "velt/lang/intrinsics";
 import { indexIn } from "velt/lang/hooks/extra_names";
 import { strHashBySecret } from "velt/lang/hooks/str_key";
 import { drawSecret } from "velt/lang/map/spread";
+
+/**
+ * What stands in a long list in the place of a name that was deleted, until the list is made anew
+ * without them: deleting each of many names would else move all the others each time. No key's name: one
+ * that starts with U+FFFF is a symbol's, which goes on with `Symbol(`.
+ */
+export const DEAD: string = "\uFFFF\u0000";
 
 /** Up to how many names a list is walked. */
 const WALKED: usize = 32;
@@ -22,6 +30,8 @@ export class NameIndex {
   count: usize = 0;
   /** What the hashes are made with: drawn with the first slots. */
   secret: u64 = 1;
+  /** How many places of the list hold `DEAD`. */
+  dead: usize = 0;
 }
 
 /** The indexes of the `lists` lists of one object's keys, none of which has a name yet. */
@@ -33,12 +43,13 @@ export function nameIndexes(lists: usize): NameIndex[] {
   return all;
 }
 
-/** An index for a list somebody makes of at most `most` names (`indexWith`); none for one that stays short. */
-export function indexFor(most: usize): NameIndex | null {
-  return most <= WALKED ? null : new NameIndex();
+/** An index for a list somebody makes (`indexWith`), if each of many names may be looked for in it. */
+export function indexFor(many: bool): NameIndex | null {
+  return many ? new NameIndex() : null;
 }
 
 /** Is `names` short enough to walk? Then it needs no index. */
+@inline("always")
 export function walked(names: string[]): bool {
   return names.length <= WALKED;
 }
@@ -66,10 +77,13 @@ export function indexKept(
  * The index of `key` in `names`, or -1: in a list somebody is making, whose index is `ix`, if it has
  * one: it takes the names added since it was last asked.
  */
+@inline("always")
 export function indexWith(ix: NameIndex | null, names: string[], key: string): i64 {
-  if (ix === null || walked(names)) {
-    return indexIn(names, key);
-  }
+  return ix === null || walked(names) ? indexIn(names, key) : indexMade(ix, names, key);
+}
+
+/** `indexWith` of a long list. */
+function indexMade(ix: NameIndex, names: string[], key: string): i64 {
   keepIndex(ix, names);
   return found(ix, names, key);
 }
@@ -82,7 +96,8 @@ function found(ix: NameIndex, names: string[], key: string): i64 {
   while (slots[h] != 0) {
     const at = slots[h] - 1;
     if (names[at] === key) {
-      return at;
+      // A place that holds `DEAD` is no key's.
+      return key === DEAD ? -1 : at;
     }
     h = (h + 1) & mask;
   }
@@ -111,6 +126,9 @@ export function keepIndex(ix: NameIndex, names: string[]) {
   const slots = ix.slots;
   const mask = (slots.length as i64) - 1;
   for (let i = ix.count as i64; i < n; i++) {
+    if (names[i] === DEAD) {
+      continue;
+    }
     let h = (strHashBySecret(names[i], ix.secret) & (mask as u64)) as i64;
     // A name that is there twice is found where it is first, as a walk finds it.
     while (slots[h] != 0) {

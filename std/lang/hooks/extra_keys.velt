@@ -21,17 +21,19 @@ import {
 } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
-import { forgotten, indexFor, indexWith, NameIndex } from "velt/lang/hooks/extra_index";
+import { DEAD, indexFor, indexWith, NameIndex, walked } from "velt/lang/hooks/extra_index";
 import {
   among,
   follows,
+  forgets,
   GONE,
   indexesFirst,
+  living,
   NAMES,
   ORDER,
   ordered,
   removed,
-  written,
+  unordered,
 } from "velt/lang/hooks/extra_lists";
 import { indexIn, without } from "velt/lang/hooks/extra_names";
 import { namesSymbol, noteSource, sourceGet, sourceHas } from "velt/lang/hooks/extra_source";
@@ -91,6 +93,18 @@ export function extraGet(e: ExtraKeys, key: string): any {
   return i === -1 ? undefined : extraAt(e, key, i);
 }
 
+/**
+ * The index of `key` among the keys written, -1 for one deleted or where there is no source, or
+ * -2: the source tells.
+ */
+function written(e: ExtraKeys, key: string): i64 {
+  const i = among(e, NAMES, key);
+  if (i >= 0) {
+    return i;
+  }
+  return e.src === undefined || among(e, GONE, key) >= 0 ? -1 : -2;
+}
+
 /** A share of the value of key `key` of `e`, at `i` (`extraIndex`). */
 export function extraAt(e: ExtraKeys, key: string, i: i64): any {
   return i >= 0 ? e.values[i as usize] : extraRead(e.src, key);
@@ -133,11 +147,7 @@ export function extraNew(key: string, value: any): ExtraKeys {
  */
 export function extraDelete(e: ExtraKeys, key: string) {
   removed(e, key);
-  if (among(e, ORDER, key) >= 0) {
-    e.order = without(e.order, key);
-    forgotten(e.at, ORDER);
-    follows(e, ORDER);
-  }
+  unordered(e, key);
   e.before = without(e.before, key);
 }
 
@@ -167,13 +177,9 @@ export function extraKeyNames(
   symbols: bool,
 ): string[] {
   const out: string[] = [];
-  // Where each name of `out` is, when it may get long.
-  const order = e.order;
-  const from = e.src !== undefined ? Object.keys(e.src) : null;
-  const most =
-    (from === null ? 0 : from.length) + (order === null ? 0 : order.length) + e.names.length;
-  const seen = indexFor(most + have.length);
   const before = e.before;
+  // Where each name of `out` is, for the two loops that look for each of many names in it.
+  const seen = indexFor(before !== null || !walked(e.names));
   if (before !== null) {
     for (const k of before) {
       if (indexIn(have, k) >= 0) {
@@ -181,14 +187,15 @@ export function extraKeyNames(
       }
     }
   }
-  if (from !== null) {
-    for (const k of from) {
+  if (e.src !== undefined) {
+    for (const k of Object.keys(e.src)) {
       const kept = among(e, GONE, k) < 0 && (indexIn(own, k) < 0 || indexIn(have, k) >= 0);
       if (kept && (before === null || indexWith(seen, out, k) < 0)) {
         out.push(k);
       }
     }
   }
+  const order = e.order;
   if (order !== null) {
     for (const k of order) {
       const added = indexIn(own, k) < 0 && among(e, NAMES, k) >= 0 && (symbols || !namesSymbol(k));
@@ -202,9 +209,11 @@ export function extraKeyNames(
       out.push(k);
     }
   }
+  // A long list may hold `DEAD` in the places of deleted names.
+  const marked = !walked(e.names);
   for (const k of e.names) {
     const there = indexIn(own, k) < 0 ? symbols || !namesSymbol(k) : indexIn(have, k) >= 0;
-    if (there && indexWith(seen, out, k) < 0) {
+    if (there && !(marked && k === DEAD) && indexWith(seen, out, k) < 0) {
       out.push(k);
     }
   }
@@ -221,9 +230,7 @@ export function extraKeyNames(
  */
 export function extraSpreads(e: ExtraKeys, have: u64): bool {
   const order = e.order;
-  return e.src === undefined &&
-    order !== null &&
-    order.length as u64 === have + (e.names.length as u64);
+  return e.src === undefined && order !== null && living(e, ORDER) === have + living(e, NAMES);
 }
 
 /** Does more than one object have `e`? One is given a copy before it is written to. */
@@ -235,12 +242,30 @@ export function extraShared(e: ExtraKeys): bool {
 @cold
 export function extraCopy(e: ExtraKeys): ExtraKeys {
   const own = new ExtraKeys(share(e.src));
-  own.names = e.names.slice();
-  own.values = e.values.slice();
+  // A long list without the places of deleted names (`DEAD`).
+  if (walked(e.names)) {
+    own.names = e.names.slice();
+    own.values = e.values.slice();
+  } else {
+    for (let i = 0; i < e.names.length; i++) {
+      if (e.names[i] !== DEAD) {
+        own.names.push(e.names[i]);
+        own.values.push(e.values[i]);
+      }
+    }
+  }
   own.gone = e.gone.slice();
   const order = e.order;
-  if (order !== null) {
+  if (order !== null && walked(order)) {
     own.order = order.slice();
+  } else if (order !== null) {
+    const kept: string[] = [];
+    for (const k of order) {
+      if (k !== DEAD) {
+        kept.push(k);
+      }
+    }
+    own.order = kept;
   }
   const before = e.before;
   if (before !== null) {
@@ -293,8 +318,7 @@ export function extraPlaced(e: ExtraKeys, keys: string[]) {
     if (i >= 0) {
       e.gone[i as usize] = e.gone[e.gone.length - 1];
       e.gone.pop();
-      forgotten(e.at, GONE);
-      follows(e, GONE);
+      forgets(e, GONE);
     }
     ordered(e, k);
   }
@@ -323,7 +347,7 @@ export function extraTaken(
   }
   // `Object.keys` lists none of these.
   for (const k of from.names) {
-    if (namesSymbol(k)) {
+    if (namesSymbol(k) && k !== DEAD) {
       take(e, k, fields, from);
     }
   }
@@ -348,8 +372,7 @@ export function extraAfter(e: ExtraKeys, before: string[], gone: string[]) {
     e.before = before;
   }
   e.gone = gone;
-  forgotten(e.at, GONE);
-  follows(e, GONE);
+  forgets(e, GONE);
 }
 
 /**
@@ -430,7 +453,7 @@ export function extraInspect(
 /** Adds those of `names` that name a symbol to `to`. */
 function addSymbols(to: string[], names: string[]) {
   for (const k of names) {
-    if (namesSymbol(k)) {
+    if (namesSymbol(k) && k !== DEAD) {
       to.push(k);
     }
   }

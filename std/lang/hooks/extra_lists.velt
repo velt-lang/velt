@@ -2,12 +2,21 @@
 // `ExtraKeys`): where a key is in one, which is asked of an index once the list is long
 // (extra_index.velt), and the changes of a list that the index follows.
 
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { byRank } from "velt/lang/hooks/by_rank";
-import { forgotten, indexKept, keepIndex, nameIndexes, walked } from "velt/lang/hooks/extra_index";
+import {
+  DEAD,
+  forgotten,
+  indexKept,
+  keepIndex,
+  nameIndexes,
+  walked,
+} from "velt/lang/hooks/extra_index";
 import { ExtraKeys } from "velt/lang/hooks/extra_keys";
-import { indexIn } from "velt/lang/hooks/extra_names";
-import { namesSymbol } from "velt/lang/hooks/extra_source";
+import { indexIn, without } from "velt/lang/hooks/extra_names";
+import { namesSymbol, sourceGet } from "velt/lang/hooks/extra_source";
+import { objectPrototypeKey } from "velt/lang/hooks/record";
 
 /** The lists of an `ExtraKeys` that have an index. */
 export const NAMES: usize = 0;
@@ -15,7 +24,25 @@ export const ORDER: usize = 1;
 export const GONE: usize = 2;
 
 /** The index of `key` in the list `which` of `e`'s, or -1: `indexIn`, also of a long list. */
+@inline("always")
 export function among(e: ExtraKeys, which: usize, key: string): i64 {
+  // A short list is walked where it is, as it was before there were indexes: no share of the list,
+  // and the indexes are not looked at.
+  if (which === NAMES) {
+    return walked(e.names) ? indexIn(e.names, key) : amongLong(e, which, key);
+  }
+  if (which === GONE) {
+    return walked(e.gone) ? indexIn(e.gone, key) : amongLong(e, which, key);
+  }
+  const order = e.order;
+  if (order === null) {
+    return -1;
+  }
+  return walked(order) ? indexIn(order, key) : amongLong(e, which, key);
+}
+
+/** `among` of a long list. */
+function amongLong(e: ExtraKeys, which: usize, key: string): i64 {
   const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
   return list === null ? -1 : indexKept(e.at, which, list, key);
 }
@@ -24,7 +51,32 @@ export function among(e: ExtraKeys, which: usize, key: string): i64 {
  * The list `which` of `e` has changed: once it is long its index has its names, so that `among` walks
  * none. Whoever changes a list calls it; what only reads changes nothing of `e`.
  */
+@inline("always")
 export function follows(e: ExtraKeys, which: usize) {
+  if (which === NAMES) {
+    if (!walked(e.names)) {
+      followsLong(e, which);
+    }
+  } else if (which === GONE) {
+    if (!walked(e.gone)) {
+      followsLong(e, which);
+    }
+  } else {
+    const order = e.order;
+    if (order !== null && !walked(order)) {
+      followsLong(e, which);
+    }
+  }
+}
+
+/** The list `which` of `e` was changed otherwise than at its end: its index starts anew. */
+export function forgets(e: ExtraKeys, which: usize) {
+  forgotten(e.at, which);
+  followsLong(e, which);
+}
+
+/** `follows` of a long list. */
+function followsLong(e: ExtraKeys, which: usize) {
   const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
   if (list === null || walked(list)) {
     return;
@@ -37,21 +89,14 @@ export function follows(e: ExtraKeys, which: usize) {
   keepIndex(at[which], list);
 }
 
-/**
- * The index of `key` among the keys written, -1 for one deleted or where there is no source, or
- * -2: the source tells.
- */
-export function written(e: ExtraKeys, key: string): i64 {
-  const i = among(e, NAMES, key);
-  if (i >= 0) {
-    return i;
-  }
-  return e.src === undefined || among(e, GONE, key) >= 0 ? -1 : -2;
-}
-
 /** The key `key` is none of `e`'s any more, nor one the source tells of. */
 export function removed(e: ExtraKeys, key: string) {
-  if (among(e, NAMES, key) >= 0) {
+  const at = among(e, NAMES, key);
+  if (at >= 0 && !walked(e.names)) {
+    e.names[at as usize] = DEAD;
+    e.values[at as usize] = undefined;
+    buried(e, NAMES);
+  } else if (at >= 0) {
     const names: string[] = [];
     const values: any[] = [];
     for (let i = 0; i < e.names.length; i++) {
@@ -62,20 +107,103 @@ export function removed(e: ExtraKeys, key: string) {
     }
     e.names = names;
     e.values = values;
-    forgotten(e.at, NAMES);
-    follows(e, NAMES);
   }
   if (e.src !== undefined && among(e, GONE, key) < 0) {
     // `Object.keys` lists no symbol key, whose name starts with U+FFFF.
-    if (namesSymbol(key) || indexIn(Object.keys(e.src), key) >= 0) {
+    if (namesSymbol(key) || sourceLists(e.src, key)) {
       e.gone.push(key);
       follows(e, GONE);
     }
   }
 }
 
+/** Is `key` one of the keys `Object.keys` lists of the source `src`? */
+function sourceLists(src: any, key: string): bool {
+  // A record's key that has a value is one of them, which a read tells without a list of the keys
+  // (asking with `in` would give every type of the program what answers that). Not a name that every
+  // object has, and not where a record may have accessors, which a read would run.
+  const plain = src instanceof Record && !stdUsed("recordAccessors") && !objectPrototypeKey(key);
+  if (plain && sourceGet(src, key) !== undefined) {
+    return true;
+  }
+  return indexIn(Object.keys(src), key) >= 0;
+}
+
+/** The key `key` is none of those a spread added to `e` in their order any more. */
+export function unordered(e: ExtraKeys, key: string) {
+  const order = e.order;
+  const at = among(e, ORDER, key);
+  if (order === null || at < 0) {
+    return;
+  }
+  if (walked(order)) {
+    e.order = without(order, key);
+    return;
+  }
+  order[at as usize] = DEAD;
+  e.order = order;
+  buried(e, ORDER);
+}
+
+/**
+ * A place of the long list `which` of `e` holds `DEAD` now. Once more than half of them do, the list is
+ * made anew without them, and its index with it.
+ */
+function buried(e: ExtraKeys, which: usize) {
+  follows(e, which);
+  const all = e.at;
+  const list = which === NAMES ? e.names : e.order;
+  if (all === null || list === null) {
+    return;
+  }
+  all[which].dead += 1;
+  if (all[which].dead * 2 <= list.length) {
+    return;
+  }
+  const names: string[] = [];
+  const values: any[] = [];
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] !== DEAD) {
+      names.push(list[i]);
+      if (which === NAMES) {
+        values.push(e.values[i]);
+      }
+    }
+  }
+  if (which === NAMES) {
+    e.names = names;
+    e.values = values;
+  } else {
+    e.order = names;
+  }
+  forgets(e, which);
+}
+
+/** How many names the list `which` of `e` has. */
+export function living(e: ExtraKeys, which: usize): u64 {
+  const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
+  if (list === null) {
+    return 0;
+  }
+  const all = e.at;
+  const dead = all === null || walked(list) ? 0 : all[which].dead;
+  return (list.length - dead) as u64;
+}
+
 /** `keys` as Node lists an object's: array indexes first, in ascending order. */
 export function indexesFirst(keys: string[]): string[] {
+  // Most objects have no such key: nothing is made for them.
+  for (let i = 0; i < keys.length; i++) {
+    if (arrayIndex(keys[i]) >= 0) {
+      return sortedFirst(keys);
+    }
+  }
+  return keys;
+}
+
+/** `indexesFirst` of keys some of which are array indexes. */
+@noInline
+function sortedFirst(keys: string[]): string[] {
   const at: i64[] = [];
   const indexes: i64[] = [];
   for (let i = 0; i < keys.length; i++) {

@@ -96,6 +96,36 @@ for (const n of [5, 31, 32, 33, 40, 3000]) {
     delete own[keys[keys.length - 1]];
     show(`${what} written then spread`, { ...own });
 
+    // Most names deleted one by one, some given a value again (they come last then), then all.
+    const kept: any = { ...typed };
+    for (const target of [from() as any, kept]) {
+      const all = Object.keys(target);
+      for (let i = 0; i < all.length; i++) {
+        if (i % 5 !== 2) {
+          delete target[all[i]];
+        }
+      }
+      show(`${what} most deleted`, target);
+      for (let i = 0; i < all.length; i += 7) {
+        target[all[i]] = i;
+      }
+      show(`${what} some back`, target);
+      show(`${what} some back, spread`, { ...(target as Small) });
+      console.log(
+        what,
+        all[0] in target,
+        all[1] in target,
+        all[2] in target,
+        target[all[1]] === undefined,
+      );
+      for (const k of Object.keys(target)) {
+        delete target[k];
+      }
+      show(`${what} all deleted`, target);
+      target.one = 1;
+      show(`${what} one added`, target);
+    }
+
     const { a, ...rest } = s;
     show(`${what} rest`, rest);
     console.log(
