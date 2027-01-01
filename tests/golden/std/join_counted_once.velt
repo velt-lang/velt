@@ -1,0 +1,60 @@
+// `join` of texts that are not ASCII, each joined more than once: the same text every time, as in
+// Node, with characters whose bytes look like a surrogate's start (Hangul), with pairs, and with
+// lone surrogates, which join into their character at a seam.
+function units(s: string): string {
+  let out = "";
+  for (let i = 0; i < s.length && i < 12; i++) {
+    out += s.charCodeAt(i).toString(16) + " ";
+  }
+  return `${s.length}: ${out}`;
+}
+
+/** Has `s` no lone surrogate? `encodeURIComponent` refuses a text with one. */
+function wellFormed(s: string): boolean {
+  try {
+    encodeURIComponent(s);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+const high = String.fromCharCode(0xd83d);
+const low = String.fromCharCode(0xde00);
+
+function long(start: string): string {
+  return start + "some text of a page ".repeat(20);
+}
+
+const pieces: [string, string[]][] = [
+  ["euro", [long("€"), long("€"), "end"]],
+  ["hangul", [long("한국어"), "퟿", long("가")]],
+  ["pairs", [long("😀"), "a😀b", long("")]],
+  ["lone high", [long("x") + high, long("y")]],
+  ["seam", [long("x") + high, low + long("y")]],
+  ["seam of short ones", [high, low]],
+  ["two lone", [long("é") + low, high + long("é")]],
+  ["sliced", [long("€uro").slice(1), long("한국어").slice(2, 40)]],
+  ["one", [long("€")]],
+  ["mixed", ["plain", long("€"), "", "ü", long("plain")]],
+];
+for (const [what, list] of pieces) {
+  // Three times: the second and third join meet what the first one learned of each text.
+  for (let round = 0; round < 3; round++) {
+    const with0 = list.join("");
+    const with1 = list.join("€");
+    const with2 = list.join(high);
+    console.log(
+      what,
+      round,
+      with0.length,
+      wellFormed(with0),
+      units(with0.slice(-6)),
+      with1.length,
+      wellFormed(with1),
+      with2.length,
+      wellFormed(with2),
+    );
+  }
+  console.log(what, list.map((s) => wellFormed(s)).join(), units(list[0].slice(-3)));
+}
