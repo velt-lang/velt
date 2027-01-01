@@ -35,6 +35,9 @@ pub(crate) fn build_checked(
     if gives_none(&cx) {
         return (hir::Program::default(), reported(cx, entry, generated));
     }
+    if declared_alone(&cx) {
+        return declared_program(cx, entry, generated);
+    }
     if std::env::var_os(CLONE_CHECK_ENV).is_none() {
         // In a debug compiler each build sees that `velt check` would report the same.
         let reports = (cfg!(debug_assertions) && asks_nothing(&cx)).then_some(cx.diags.len());
@@ -598,17 +601,69 @@ fn gives_none(cx: &Ctx) -> bool {
     cx.lazy.check_only && !asked("VELT_STD_SUMMARY") && !asked("VELT_STD_KEEPS") && asks_nothing(cx)
 }
 
+/// Is the program of this check made only for what the packages in its unit declare without code
+/// (`units::declared`)? Then [`declared_program`] is all of it that anybody reads.
+fn declared_alone(cx: &Ctx) -> bool {
+    let asked = |var: &str| std::env::var_os(var).is_some();
+    cx.lazy.check_only
+        && !asked("VELT_STD_SUMMARY")
+        && !asked("VELT_STD_KEEPS")
+        && !cx.unit_sums.declared.is_empty()
+        && own_asks_nothing(cx)
+}
+
+/// The program of a check that only the declarations of its unit's packages ask for ([`declared_alone`]): the types,
+/// and those definitions as the unit has them. A check compares them with their headers and reads their constants
+/// there (veltc `native`), and reads nothing else of a program. The diagnostics are [`reported`]'s.
+fn declared_program(
+    mut cx: Ctx,
+    entry: Option<hir::DefId>,
+    generated: Bound,
+) -> (hir::Program, Diagnostics) {
+    let whole = cfg!(debug_assertions).then(|| (cx.clone(), generated.clone()));
+    body::lazy_std::walk_throws(&mut cx);
+    finalize::check_slots(&mut cx);
+    let diags = std::mem::take(&mut cx.diags);
+    let mut at = vec![hir::ABSENT; cx.info.len()];
+    let mut kept = Vec::with_capacity(cx.unit_sums.declared.len());
+    for d in &cx.unit_sums.declared {
+        if let Some(def) = &cx.defs[d.0 as usize] {
+            at[d.0 as usize] = kept.len() as u32;
+            kept.push(def.clone());
+        }
+    }
+    let program = hir::Program {
+        types: std::mem::take(&mut cx.ty.table),
+        defs: hir::Defs::with_absent(kept, at),
+        ..hir::Program::default()
+    };
+    // The command ends with the check: nothing is freed.
+    std::mem::forget((cx, generated));
+    // A debug compiler makes the whole program too, and sees that it reports the same.
+    if let Some((cx, generated)) = whole {
+        let (_, made) = build(cx, entry, generated, false);
+        assert_eq!(
+            format!("{made:?}"),
+            format!("{diags:?}"),
+            "ICE: a check that makes only what its packages declare reports something else than one that makes the program"
+        );
+    }
+    (program, diags)
+}
+
 /// [`gives_none`], for what the program is.
 fn asks_nothing(cx: &Ctx) -> bool {
+    // What a package in the unit declares has its definition there, made when the unit was: the list says it.
+    cx.unit_sums.declared.is_empty() && own_asks_nothing(cx)
+}
+
+/// [`asks_nothing`], but for what the unit's packages declare.
+fn own_asks_nothing(cx: &Ctx) -> bool {
     // Making it reports these two: a type that tuples with an array rest make two of
     // (`array_rest::instances`), and an implementation made for an interface with optional members
     // that doesn't fit (`Ctx::upcast_tables`).
     let upcasts = &cx.synth_ifaces.upcasts;
     if !cx.ty.array_rests.is_empty() || upcasts.iter().any(|&(_, b)| cx.partial_of(b).is_some()) {
-        return false;
-    }
-    // What a package in the unit declares has its definition there, made when the unit was: the list says it.
-    if !cx.unit_sums.declared.is_empty() {
         return false;
     }
     let base = cx.unit_base as usize;
