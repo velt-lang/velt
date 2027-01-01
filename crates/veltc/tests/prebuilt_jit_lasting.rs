@@ -14,6 +14,7 @@ mod wasm_tools;
 use reload_support::{Dev, Mark};
 
 const LINKED: &str = "the library of std's lasting modules is linked and open";
+const REPLACED_LINKED: &str = "std's prebuilt hook library is linked and open";
 const TAKEN: &str = "prebuilt hooks: std/lang/hooks/out_native: object found";
 const CHECKED: &str = "velt dev: the version handed over is checked";
 const UNLIKE: &str = "did not match its sources";
@@ -171,6 +172,36 @@ fn tasks_go_on_in_the_library_through_saves() {
     assert_eq!(count(&dev, UNLIKE), 0, "{}", dev.transcript());
 }
 
+/// A save that changes a constant makes what was made of it again, also in a program that reaches its module
+/// state through the library's entries: the host has to see there that it has any.
+#[test]
+fn a_changed_constant_reaches_module_state_through_the_library() {
+    let program = "const K = 6;
+let w = K;
+function more(): void { w += 10; }
+setTimeout(more, 1);
+let last = 0;
+const show = () => {
+  if (w !== last) { last = w; console.log(`shows ${w}`); }
+};
+setInterval(show, 5);
+";
+    let place = Place::linked(program);
+    let dev = place.start();
+    let shows = |mark: Mark, n: u32| {
+        (dev.wait_stdout(mark, &format!("shows {n}"))).unwrap_or_else(|e| panic!("{e}"));
+    };
+    shows(Mark::default(), 16);
+    assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+    for n in [7, 8] {
+        let mark = dev.mark();
+        place.save(&program.replace("K = 6", &format!("K = {n}")));
+        shows(mark, n);
+        says(&dev, mark, "velt dev: made again: w");
+    }
+    assert_eq!(count(&dev, "restarted"), 0, "{}", dev.transcript());
+}
+
 /// A save that brings a closure has the kept check look for what is live anew, with no build to ask: that the
 /// executor's functions C calls are the library's is what its first check was told. (Its modules are in
 /// this program for the abort signal.)
@@ -192,6 +223,100 @@ function said(n: i64): string { return [n].map((k) => `TAG1 ${k} 6`).join(); }
     ticks(&dev, "TAG2");
     dev.wait_outcome(mark);
     assert_eq!(count(&dev, "cold front end"), 0, "{}", dev.transcript());
+}
+
+/// The objects of more modules come into the cache after the start, as another build makes them: what the process has
+/// of either library stays, and the save is swapped in. No file changed, so nothing is to be made anew.
+#[test]
+fn objects_that_come_after_the_start_are_for_the_next() {
+    // One that is lasting for the thread-local values it shares with the executor, and one that isn't.
+    for entry in [
+        "entry velt_hook_string_char_code_at ",
+        "entry velt_hook_string_repeat ",
+    ] {
+        let place = Place::new(TASKS);
+        let hooks = std::fs::read_dir(place.app.join("cache/warm/hooks")).unwrap();
+        let has = |p: &PathBuf| {
+            let text = std::fs::read(p).unwrap_or_default();
+            String::from_utf8_lossy(&text)
+                .lines()
+                .any(|l| l.starts_with(entry))
+        };
+        let object = (hooks.map(|e| e.unwrap().path()).find(has)).expect("the module's object");
+        let aside = place.app.join("aside");
+        std::fs::rename(&object, &aside).unwrap();
+        let first = place.start();
+        says(&first, Mark::default(), LINKED);
+        says(&first, Mark::default(), REPLACED_LINKED);
+        drop(first);
+        let dev = place.start();
+        let last = ticks(&dev, "TAG1");
+        assert_eq!(count(&dev, TAKEN), 1, "{}", dev.transcript());
+        std::fs::rename(&aside, &object).unwrap();
+        let mark = dev.mark();
+        // (A class more: the whole program is checked again, which looks for the objects.)
+        place.save(&format!(
+            "class More {{ n = 1; }}\n{}",
+            TASKS.replace("TAG1", "TAG2")
+        ));
+        says(&dev, mark, "velt dev: hot-swapped ");
+        assert!(ticks(&dev, "TAG2") > last, "{}", dev.transcript());
+        assert_eq!(count(&dev, TAKEN), 2, "{}", dev.transcript());
+        assert_eq!(count(&dev, "restarted"), 0, "{}", dev.transcript());
+    }
+}
+
+/// A function given away, which a save leaves in use: the program restarts behind, with the version handed over.
+const GIVEN: &str = r#"const registry: (() => string)[] = [];
+let said = "";
+function setup(n: number, m: number): void {
+  const own = () => { said = `one ${n}`; return said; };
+  registry.push(own);
+}
+const setups = [setup];
+async function main() {
+  setups[0](1, 2);
+  while (true) {
+    console.log("runs " + registry[0]());
+    await sleep(10);
+  }
+}
+"#;
+
+/// A process that is handed its version keeps to that version's hook library, though the cache has the objects of
+/// more modules by then and a library of them all, as other builds made them meanwhile: the check behind the program
+/// builds what was handed over.
+#[test]
+fn a_version_handed_over_is_checked_with_its_library() {
+    let place = Place::new(GIVEN);
+    let hooks = std::fs::read_dir(place.app.join("cache/warm/hooks")).unwrap();
+    let has = |p: &PathBuf| {
+        let text = std::fs::read(p).unwrap_or_default();
+        String::from_utf8_lossy(&text)
+            .lines()
+            .any(|l| l.starts_with("entry velt_hook_string_repeat "))
+    };
+    let object = (hooks.map(|e| e.unwrap().path()).find(has)).expect("the module's object");
+    let aside = place.app.join("aside");
+    // The library of all modules, and the one without this module.
+    for without in [false, true] {
+        if without {
+            std::fs::rename(&object, &aside).unwrap();
+        }
+        let first = place.start();
+        says(&first, Mark::default(), REPLACED_LINKED);
+    }
+    let dev = place.start();
+    (dev.wait_stdout(Mark::default(), "runs one 1")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(count(&dev, "are compiled in"), 0, "{}", dev.transcript());
+    let mark = dev.mark();
+    place.save(&GIVEN.replace("`one ${n}`", "`two ${n} ${m}`"));
+    says(&dev, mark, "velt dev: hot-swapped ");
+    // (The restart is made ready when the old function has been in use for a second.)
+    std::fs::rename(&aside, &object).unwrap();
+    says(&dev, mark, "velt dev: restarted (");
+    says(&dev, mark, CHECKED);
+    assert_eq!(count(&dev, UNLIKE), 0, "{}", dev.transcript());
 }
 
 /// The library is there only after the process began: its modules stay compiled in, also in what a restart hands

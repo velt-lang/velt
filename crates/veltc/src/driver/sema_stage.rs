@@ -223,7 +223,9 @@ fn sema_once(
         .take()
         .and_then(std::sync::Arc::into_inner);
     if let Some(finder) = finder.or(of_unit) {
+        let before = sess.generator_inputs.len();
         sess.prebuilt = std_cache::prebuilt_found(finder, &mut sess.generator_inputs);
+        (sess.hook_inputs).push(before..sess.generator_inputs.len());
     }
     sess.native = crate::native::check_trust(
         &loaded.modules,

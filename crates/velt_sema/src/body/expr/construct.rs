@@ -168,6 +168,7 @@ impl FnCx<'_, '_> {
             let spans = targs.iter().enumerate().map(|(i, t)| (i, t.span));
             self.explicit_type_spans = Some((span, spans.collect()));
         }
+        self.holds_args(false);
         let ck = self.check_call(&c, slots, args, self.hint(exp), span);
         if !self.cx.scopes[self.module].is_std {
             // Also for a subclass, whose base class names the key type (`class Cache extends
@@ -207,7 +208,8 @@ impl FnCx<'_, '_> {
             args: ck.args,
         };
         let h = self.mk(kind, ck.ret, span);
-        self.proxy_new(d, h, span)
+        let h = self.proxy_new(d, h, span);
+        self.guarded_call(h, ck.guard)
     }
 
     /// Can `k` be the key type of a `WeakMap` or `WeakSet`, or a `WeakRef`'s target type
