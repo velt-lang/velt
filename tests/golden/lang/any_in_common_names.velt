@@ -1,0 +1,96 @@
+// `key in x` of an `any` for the names every object has, those every array has, and none of them: each
+// kind of value answers with its own members first, then what the kinds have in common.
+class Point {
+  x: number = 1;
+  toString(): string {
+    return "a point";
+  }
+  get far(): boolean {
+    return false;
+  }
+}
+
+class Named extends Point {
+  name: string = "n";
+}
+
+type Opt = { a: number; b?: string };
+
+const NAMES: string[] = [
+  "x",
+  "name",
+  "far",
+  "a",
+  "b",
+  "0",
+  "1",
+  "2",
+  "length",
+  "added",
+  "size",
+  "get",
+  "constructor",
+  "toString",
+  "toLocaleString",
+  "valueOf",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+  "push",
+  "map",
+  "indexOf",
+  "at",
+  "flat",
+  "toSorted",
+  "with",
+  "then",
+  "",
+  "tostring",
+  "toStrin",
+  "toStringg",
+  "hasOwnPropertx",
+  "constructo",
+];
+
+function answers(x: any): string {
+  return NAMES.filter((n) => n in x).join(" ");
+}
+
+function main() {
+  const opt: Opt = { a: 1 };
+  const both: Opt = { a: 1, b: "b" };
+  const pair: [number, string] = [1, "two"];
+  const record: Record<string, number> = { a: 1, size: 2 };
+  const all: [string, any][] = [
+    ["class", new Point()],
+    ["subclass", new Named()],
+    ["object", opt],
+    ["object with b", both],
+    ["numbers", [1, 2]],
+    ["strings", ["a"]],
+    ["empty", [] as Point[]],
+    ["tuple", pair],
+    ["record", record],
+    ["frozen", Object.freeze({ a: 1, x: 2 })],
+    ["frozen array", Object.freeze([1])],
+  ];
+  for (const [what, x] of all) {
+    console.log(`${what}: ${answers(x)}`);
+  }
+  // A symbol's member is there for the symbol and not for a string spelled so.
+  const list: any = [1];
+  console.log(
+    Symbol.iterator in list,
+    "[Symbol.iterator]" in list,
+    Symbol.iterator in (all[0][1] as any),
+  );
+  // A number names an element.
+  console.log(0 in list, 1 in list);
+}
+
+main();

@@ -1,12 +1,15 @@
 //! What the slots of an `any`'s table do with a key that names none of its type's members: a
 //! property `defineProperty` added to the object (any_added_props.rs), what every object has from
 //! `Object.prototype`, or none. That is the same for every type, so one function a slot does it
-//! (`Glue::AnyGetRest`, `AnySetRest` and `AnyCallRest`, each made once, for the type `any`), which the
-//! slot's own function of a type ends with.
+//! (`Glue::AnyGetRest`, `AnySetRest`, `AnyCallRest` and `AnyHasRest`, each made once, for the type `any`), which
+//! the slot's own function of a type ends with. `AnyHas` has one more for arrays and tuples, made for
+//! the type `any[]`, with what every array has from `Array.prototype`.
 
-use velt_sema::hir::{Nothing, TyId};
+use velt_sema::hir::{Nothing, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
+use super::any_has::{HAS_NO, HAS_YES};
+use super::any_has_builtin::ARRAY_PROTO;
 use super::any_member::{ST_NOT_FN, ST_OK, ST_UNSUPPORTED};
 use super::any_set::ST_MISSING;
 use super::glue::{Glue, VtableKey};
@@ -28,6 +31,31 @@ impl FnLower<'_, '_> {
     /// The end of an `AnyGet` slot: `out` is where the value goes.
     pub(super) fn get_rest(&mut self, data: Local, key: Local, out: Local) {
         self.rest(Glue::AnyGetRest, vec![arg(data), arg(key), arg(out)]);
+    }
+
+    /// The end of the `AnyHas` slot of an object type.
+    pub(super) fn has_rest(&mut self, data: Local, key: Local) {
+        self.rest(Glue::AnyHasRest, vec![arg(data), arg(key)]);
+    }
+
+    /// The end of the `AnyHas` slot of an array or tuple type.
+    pub(super) fn has_rest_of_array(&mut self, data: Local, key: Local) {
+        let any = self.cx.any_ty();
+        let array = self.cx.intern(TyKind::Array(any));
+        let st = self.call_glue(Glue::AnyHasRest, array, vec![arg(data), arg(key)]);
+        self.terminate(Terminator::Return(st));
+    }
+
+    /// The bodies of the two, for `any` and for `any[]`.
+    pub(super) fn has_rest_body(&mut self, data: Local, key: Local, ty: TyId) {
+        if matches!(self.cx.kind(ty), TyKind::Array(_)) {
+            self.has_known(key, ARRAY_PROTO);
+        } else if self.added_props() {
+            // A property `defineProperty` added (any_added_props.rs).
+            self.added_has(data, key, HAS_YES);
+        }
+        self.has_known(key, &OBJECT_PROTO);
+        self.ret_status(HAS_NO);
     }
 
     /// The end of the `AnySet` slot of `ty`: `*v` is taken.

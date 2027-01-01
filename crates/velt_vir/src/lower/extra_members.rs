@@ -79,10 +79,10 @@ impl FnLower<'_, '_> {
             return self.ret_status(VALUE);
         }
         let Some((d, _)) = self.plain_adt(ty).filter(|_| !self.is_proxy(ty)) else {
-            return self.builtin_member(key);
+            return self.builtin_member(data, key, ty);
         };
         if self.std_class(d) {
-            return self.builtin_member(key);
+            return self.builtin_member(data, key, ty);
         }
         let any_way = READ_USES_THIS | CALL_USES_THIS | ACCESSOR;
         self.any_subclass_dispatch_as(Glue::AnyMember, ty, d, &[data, key], (Ty::U8, any_way));
@@ -135,8 +135,14 @@ impl FnLower<'_, '_> {
     }
 
     /// The slot of a type of the language's or std's: its methods all use `this`, but for those
-    /// every object has.
-    fn builtin_member(&mut self, key: vir::Local) {
+    /// every object has. That is the same for each of them: made once, for the type `any`.
+    fn builtin_member(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
+        let any = self.cx.any_ty();
+        if ty != any {
+            let args = [data, key].map(|l| Operand::Copy(Place::local(l)));
+            let bits = self.call_glue(Glue::AnyMember, any, args.into());
+            return self.terminate(Terminator::Return(bits));
+        }
         for name in OBJECT_PROTO {
             let next = self.on_key(key, name);
             self.ret_status(0);

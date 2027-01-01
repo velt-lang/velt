@@ -224,6 +224,8 @@ pub(crate) enum Glue {
     /// What a slot does with a key that is no member of its type, once for all types
     /// (slot_rest.rs): `(data, key: *string, out: *any) -> u8`,
     AnyGetRest,
+    /// The same of `AnyHas`, and one for the type `any[]`: that of arrays and tuples.
+    AnyHasRest,
     /// `(data, key: *string, v: *any, after: *string) -> u8`,
     AnySetRest,
     /// `(data, desc, key: *string, argv, argc, out) -> u8`.
@@ -433,6 +435,7 @@ impl Glue {
             Glue::AnyApplyThis => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyCallHeld => (vec![Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyGetRest => (vec![Ptr, Ptr, Ptr], U8),
+            Glue::AnyHasRest => (vec![Ptr, Ptr], U8),
             Glue::AnySetRest => (vec![Ptr, Ptr, Ptr, Ptr], U8),
             Glue::AnyCallRest => (vec![Ptr, Ptr, Ptr, Ptr, U64, Ptr], U8),
             Glue::AnyDropArgs => (vec![Ptr, U64, U64], Unit),
@@ -562,6 +565,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.scopes.pop();
             }
             Glue::AnyDropArgs => lw.drop_args_body(args[0], args[1], args[2]),
+            Glue::AnyHasRest => {
+                lw.push_scope(super::ScopeKind::Block);
+                lw.has_rest_body(args[0], args[1], ty);
+                lw.scopes.pop();
+            }
             Glue::AnyGetRest | Glue::AnySetRest | Glue::AnyCallRest => {
                 lw.push_scope(super::ScopeKind::Block);
                 lw.rest_body(g, &args);

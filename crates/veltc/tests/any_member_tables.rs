@@ -105,3 +105,20 @@ fn what_all_types_do_alike_is_one_function() {
     // One type has the member the program calls by its name.
     assert_eq!(with("_Ganycallheld_"), 1);
 }
+
+/// The names that every object has are asked for by one function of the program, and those of every array by
+/// one more, whatever the types are.
+#[test]
+fn the_names_every_object_has_are_asked_for_once() {
+    let src = program(3, 12)
+        + "const lists: any[] = [[1], [\"a\"], [[true]]];\nfor (const l of lists) { console.log(\"at\" in l); }\n";
+    let all = functions(&src);
+    let rests = all.iter().filter(|(n, _)| n.starts_with("_Ganyhasrest_"));
+    assert_eq!(rests.count(), 2);
+    let of = of_types(&all, "anyhas");
+    assert_eq!(of.len(), 3);
+    for lines in of {
+        let asks = lines.iter().filter(|l| l.contains("_Ganyhasrest_")).count();
+        assert_eq!(asks, 1, "{lines:#?}");
+    }
+}

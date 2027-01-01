@@ -22,7 +22,7 @@ use velt_sema::hir::{self, DynMemberKind, TyId, TyKind};
 
 use super::any::{TAG_NULL, TAG_NUMBER, TAG_STRING, TAG_UNDEFINED};
 use super::any_glue::OBJECT_PROTO;
-use super::any_has_builtin::{ARRAY_PROTO, FN_OWN_UNKNOWN, FN_PROTO_NAMES, PROMISE_PROTO};
+use super::any_has_builtin::{FN_OWN_UNKNOWN, FN_PROTO_NAMES, PROMISE_PROTO};
 use super::any_proxy::ProxyKey;
 use super::glue::Glue;
 use super::hook_calls::{self as hooks, ty, HookTy};
@@ -32,7 +32,7 @@ use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty, STR_
 
 pub(super) const SLOT_HAS: i128 = 11;
 
-const HAS_NO: i128 = 0;
+pub(super) const HAS_NO: i128 = 0;
 pub(super) const HAS_YES: i128 = 1;
 pub(super) const HAS_UNSUPPORTED: i128 = 2;
 /// The key no program can spell that a frozen object answers `true` for.
@@ -258,17 +258,13 @@ impl FnLower<'_, '_> {
                 // `length` first: the common test costs one comparison.
                 self.has_known(key, &["length"]);
                 self.has_index_key(key, n, HAS_YES, HAS_NO);
-                self.has_known(key, ARRAY_PROTO);
-                self.has_known(key, &OBJECT_PROTO);
                 self.has_frozen_asked((data, key), ty);
-                self.ret_status(HAS_NO);
+                self.has_rest_of_array(data, key);
             }
             TyKind::Tuple(es) => {
                 self.has_known(key, &["length"]);
                 self.has_index_key(key, cint(es.len() as i128, Ty::U64), HAS_YES, HAS_NO);
-                self.has_known(key, ARRAY_PROTO);
-                self.has_known(key, &OBJECT_PROTO);
-                self.ret_status(HAS_NO);
+                self.has_rest_of_array(data, key);
             }
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
                 self.has_known(key, FN_PROTO_NAMES);
@@ -385,13 +381,8 @@ impl FnLower<'_, '_> {
         }
         // A key the object has that its type lacks (extra_keys.rs).
         self.extras_has((data, key), ty, HAS_YES);
-        // A property `defineProperty` added (any_added_props.rs).
-        if self.added_props() {
-            self.added_has(data, key, HAS_YES);
-        }
-        self.has_known(key, &OBJECT_PROTO);
         self.has_frozen_asked((data, key), ty);
-        self.ret_status(HAS_NO)
+        self.has_rest(data, key);
     }
 
     /// The answer to std's question whether the object or array is frozen (proxy_delete.velt,

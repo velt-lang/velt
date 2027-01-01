@@ -68,6 +68,7 @@ impl Glue {
             Glue::AnyApplyThis => "anyapplythis",
             Glue::AnyCallHeld => "anycallheld",
             Glue::AnyGetRest => "anygetrest",
+            Glue::AnyHasRest => "anyhasrest",
             Glue::AnySetRest => "anysetrest",
             Glue::AnyCallRest => "anycallrest",
             Glue::AnyDropArgs => "anydropargs",
