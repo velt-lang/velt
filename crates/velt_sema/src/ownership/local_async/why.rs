@@ -128,6 +128,15 @@ impl Why {
         }
     }
 
+    /// `self` at a node of a package's function (`package`), or of another's: what crosses in a
+    /// package crosses there, not in std alone. One kept in std stays std's wherever it gets.
+    pub(super) fn on_node(self, package: bool) -> Why {
+        Why {
+            std: self.std && (!package || self.kept),
+            ..self
+        }
+    }
+
     /// Is the value handed to another task, which runs a sync closure held in it on a copy of what
     /// it captured, so that a change the closure makes is refused: sent on a channel, run by a
     /// library's spawn, or installed on the workers? What a `Mutex` holds, a value the program spawns and one that settles a

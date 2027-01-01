@@ -219,7 +219,7 @@ fn infer_local_async_walked(cx: &mut Ctx) {
     // The values that settle promises: each crosses once its `transfer` may run off its task.
     let openers = settles::openers(cx, &g);
     p.settlers = settles::literals(&openers);
-    let mut settled = vec![false; g.settles.len()];
+    let mut settled = vec![settles::Opened::No; g.settles.len()];
     let mut untyped = untyped_calls::Untyped::default();
     settles::open(&g, &openers, &mut settled, &mut p);
     let mut seen = FxHashMap::default();
@@ -607,10 +607,7 @@ impl Propagation {
         if f == CROSSES && !self.carries[n] {
             return;
         }
-        let why = why.map(|w| Why {
-            std: w.std && !self.packages[n],
-            ..w
-        });
+        let why = why.map(|w| w.on_node(self.packages[n]));
         if let (CROSSES, false, Some(at)) = (f, self.by_type, self.settlers.get_mut(&n)) {
             // Along the graph, which has one node for all promises.
             if *at != settles::As::Any {
@@ -643,10 +640,12 @@ impl Propagation {
                 // And so does one with a package's part in it: it reaches packages' closures by
                 // their types too (`heap_reaches`).
                 let package = old.std && !new.std;
-                if whole || handed || shallower || package {
+                // And one that may leave std one that is kept there (`Why::kept`).
+                let free = old.kept && !new.kept;
+                if whole || handed || shallower || package || free {
                     self.why[n] = Some(Why {
                         std: old.std && new.std,
-                        ..if whole || handed || shallower {
+                        ..if whole || handed || shallower || free {
                             new
                         } else {
                             old
