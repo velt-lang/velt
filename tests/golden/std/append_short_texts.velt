@@ -1,0 +1,77 @@
+// `s += t` of short texts: each pair of lengths up to past what a text's own value holds (22 and 23
+// bytes), for a piece that is a literal, one in its value and one in a buffer, ASCII and not, added to
+// a text that starts empty, as a literal, in its value or in a buffer.
+const LITERALS = [
+  "",
+  "a",
+  "ab",
+  "abc",
+  "abcd",
+  "abcde",
+  "abcdef",
+  "abcdefg",
+  "abcdefgh",
+  "abcdefghi",
+  "abcdefghij",
+  "abcdefghijk",
+  "abcdefghijkl",
+  "abcdefghijklm",
+  "abcdefghijklmn",
+  "abcdefghijklmno",
+  "abcdefghijklmnop",
+  "abcdefghijklmnopq",
+  "abcdefghijklmnopqr",
+  "abcdefghijklmnopqrs",
+  "abcdefghijklmnopqrst",
+  "abcdefghijklmnopqrstu",
+  "abcdefghijklmnopqrstuv",
+  "abcdefghijklmnopqrstuvw",
+  "abcdefghijklmnopqrstuvwx",
+];
+const LONG = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(2);
+
+/** The first `n` letters in one of four forms: a literal, in a value, in a buffer, a part of one. */
+function text(form: number, n: number, wide: boolean): string {
+  if (wide) {
+    const all = "é" + LONG;
+    return n === 0 ? "" : form === 0 ? `é${LITERALS[n - 1]}` : all.slice(0, n);
+  }
+  if (form === 0) {
+    return LITERALS[n];
+  }
+  if (form === 1) {
+    return LONG.slice(0, n);
+  }
+  if (form === 2) {
+    return [...LITERALS[n]].join("");
+  }
+  return (LONG + LONG).slice(36, 36 + n);
+}
+
+function main() {
+  let sum = 0;
+  let wrong = 0;
+  for (let a = 0; a <= 24; a++) {
+    for (let b = 0; b <= 24; b++) {
+      for (let forms = 0; forms < 64; forms++) {
+        const first = text(forms % 4, a, forms >= 32);
+        const second = text((forms >> 2) % 4, b, forms % 32 >= 16);
+        let s = first;
+        s += second;
+        s += "!";
+        const held = s;
+        s += second;
+        if (s.length !== a + b + 1 + b || held.length !== a + b + 1 || s.indexOf("!") !== a + b) {
+          wrong++;
+        }
+        if (s !== [first, second, "!", second].join("") || held !== `${first}${second}!`) {
+          wrong++;
+        }
+        for (let i = 0; i < s.length; i++) {
+          sum = (sum * 31 + s.charCodeAt(i)) % 1000000007;
+        }
+      }
+    }
+  }
+  console.log(wrong, sum);
+}

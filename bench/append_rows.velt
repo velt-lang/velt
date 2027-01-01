@@ -79,6 +79,36 @@ function short(rounds: number): number {
   return n;
 }
 
+/** `rounds` times: an empty text given one piece of `bytes`, and a second of `more` if it isn't 0. */
+function first(bytes: number, more: number, rounds: number): number {
+  const list = pieces(bytes, false);
+  const next = pieces(more, false);
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    let s = "";
+    s += list[r & 1];
+    if (more > 0) {
+      s += next[r & 1];
+    }
+    n += s.length;
+  }
+  return n;
+}
+
+/** `rounds` times: five literals of three letters, which stay inside the text's value. */
+function literals(rounds: number): number {
+  const list = ["abc", "def"];
+  let n = 0;
+  for (let r = 0; r < rounds; r++) {
+    let s = "";
+    for (let i = 0; i < 5; i++) {
+      s += list[i & 1];
+    }
+    n += s.length;
+  }
+  return n;
+}
+
 function main() {
   const row = process.argv[2] ?? "";
   const rows: Record<string, () => number> = {
@@ -93,6 +123,10 @@ function main() {
     built_wide_100: () => built(100, true, 20000),
     added_wide_10: () => added(10, true, 20000),
     short_inline: () => short(1000000),
+    short_literals: () => literals(600000),
+    first_18: () => first(18, 0, 1500000),
+    first_108: () => first(108, 0, 1500000),
+    first_18_14: () => first(18, 14, 1500000),
     // No room: the old function, reached through the front.
     grown_ascii_10: () => grown(10, false, 20000),
     grown_ascii_100: () => grown(100, false, 20000),

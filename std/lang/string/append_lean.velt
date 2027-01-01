@@ -69,15 +69,45 @@ export function appendLean(s: Mut<string>, t: string): void {
         return;
       }
     }
-  } else if ((w2 & (INLINE | INLINE_WIDE)) == INLINE && (tw2 & (INLINE | INLINE_WIDE)) == INLINE) {
-    // A short ASCII text taking another that is in its value too, of up to 16 bytes (copied with
-    // nothing called), while the two fit in the value.
-    const len = ((w2 >> 56) & 0x1f) as usize;
-    const n = ((tw2 >> 56) & 0x1f) as usize;
-    if (n <= 16 && len + n <= (INLINE_MAX as usize)) {
-      appendInline(s, len, strDataAddress(t), n, len + n, 0);
-      return;
+  } else if ((w2 & INLINE) != 0) {
+    // A short ASCII text in its value taking ASCII text of up to 16 bytes (copied with nothing
+    // called), while the two fit in the value. Where they don't, `append` would end in `appendAny`.
+    if ((w2 & INLINE_WIDE) == 0) {
+      const len = ((w2 >> 56) & 0x1f) as usize;
+      if ((tw2 & INLINE) == 0) {
+        const tw1 = strWord1(t);
+        const n = (tw1 & 0xffffffff) as usize;
+        if ((tw1 >> 32) == (n as u64)) {
+          if (len + n > (INLINE_MAX as usize)) {
+            appendAny(s, t, false, n, n);
+            return;
+          }
+          if (n <= 16) {
+            appendInline(s, len, strWord0(t) as usize, n, len + n, 0);
+            return;
+          }
+        }
+      } else if ((tw2 & INLINE_WIDE) == 0) {
+        const n = ((tw2 >> 56) & 0x1f) as usize;
+        if (len + n > (INLINE_MAX as usize)) {
+          appendAny(s, t, true, n, n);
+          return;
+        }
+        if (n <= 16) {
+          appendInline(s, len, strDataAddress(t), n, len + n, 0);
+          return;
+        }
+      }
     }
+  } else if (w2 == 0) {
+    // The first piece of an empty text, or one added to a static text: nothing to write in place.
+    const inl = (tw2 & INLINE) != 0;
+    const tw1 = strWord1(t);
+    const n = inl ? ((tw2 >> 56) & 0x1f) as usize : (tw1 & 0xffffffff) as usize;
+    const units =
+      inl ? ((tw2 & INLINE_WIDE) == 0 ? n : ((tw2 >> 48) & 0xff) as usize) : (tw1 >> 32) as usize;
+    appendAny(s, t, inl, n, units);
+    return;
   }
   append(s, t);
 }
