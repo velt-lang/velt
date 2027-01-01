@@ -1,0 +1,7 @@
+parsed: b,isPrototypeOf true
+a record: b,isPrototypeOf true
+of strings: isPrototypeOf false
+without a prototype: b true
+with the key: b,isPrototypeOf true
+set: b,isPrototypeOf true set
+deleted: b

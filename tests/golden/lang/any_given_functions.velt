@@ -1,0 +1,15 @@
+// check: no leaks
+// An object held as an `any` and given where a type with a function, a `Date` or a `Map` in its fields is
+// expected is the object itself, not a copy (#6877).
+type Item = { n: number; onClick?: () => number; d: Date | null; m?: Map<string, number>; l?: (() => void)[] };
+const one: any = { n: 1, d: null }; const item: Item = one;
+one.n = 6; console.log(item.n); item.d = new Date(5); console.log(one.d.getTime());
+item.onClick = () => item.n * 2; console.log(one.onClick()); one.onClick = () => 42; console.log(item.onClick!());
+one.m = new Map([["a", 1]]); item.m!.set("b", 2); console.log(one.m.size);
+function up(i: Item): void { i.n++; } up(one); up(one); console.log(one.n, item.n);
+const items: any = [{ n: 1, d: null }, { n: 2, d: new Date(1), onClick: () => 3 }]; const its: Item[] = items;
+its[1]!.n = 9; items[0].n = 8; console.log(items[1].n, its[0]!.n, its[1]!.onClick!());
+class C { n = 1; d: Date | null = null; go(): number { return this.n; } }
+const c = new C(); const ca: any = c; const ci: Item = ca; ci.n = 5; console.log(c.go(), c.n);
+type Net = { n: number; next: Net | null; f?: () => void };
+const net: any = { n: 1, next: { n: 2, next: null } }; const nn: Net = net; nn.next!.n = 20; console.log(net.next.n);
