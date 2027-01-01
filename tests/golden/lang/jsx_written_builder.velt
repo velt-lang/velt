@@ -1,0 +1,34 @@
+/** @jsxImportSource ./_jsx_write/builder */
+// Markup of written JSX appended in place, to the `StringBuilder` a runtime gives for it
+// (docs/internals/contracts/jsx.md, `jsxMarkupBuilder`): the source's own tags and texts, escaped, and
+// never a value of the program.
+import { Out } from "./_jsx_write/builder/jsx-runtime";
+
+const NAME = "<b> & \"q\"";
+
+function Row(props: { n: number }) {
+  return (
+    <li class="row">
+      Row &lt; {props.n}
+      {props.n > 1 && <b>more</b>}
+    </li>
+  );
+}
+
+function main() {
+  const out = new Out();
+  const draw: (out: Out) => void = () => (
+    <ul title={NAME}>
+      a long text between tags, of more bytes than are copied one by one
+      {NAME}
+      {"<literal>"}
+      {[1, 2].map((n) => (
+        <Row n={n} />
+      ))}
+      <br />
+    </ul>
+  );
+  draw(out);
+  out.add("end");
+  console.log(out.pieces.join("\n"));
+}
