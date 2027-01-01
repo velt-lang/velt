@@ -43,6 +43,7 @@ impl FnCx<'_, '_> {
         };
         let c = self.fn_callable(ctor, "the base class constructor".into(), span);
         let slots = ctor_args.iter().map(|t| Some(*t)).collect();
+        self.holds_args(false);
         let ck = self.check_call(&c, slots, args, None, span);
         // What the base constructor makes of the class's own type parameters (#6841).
         for p in &c.params {
@@ -66,7 +67,8 @@ impl FnCx<'_, '_> {
             callee: Callee::Def(ctor, ck.type_args),
             args: all,
         };
-        self.mk(kind, self.cx.ty.unit, span)
+        let call = self.mk(kind, self.cx.ty.unit, span);
+        self.guarded_call(call, ck.guard)
     }
 
     /// The error for a `super(args)` that is not a root-level statement of a derived class's
