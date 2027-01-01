@@ -27,7 +27,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::cli::{DevArgs, DevMode, Emit};
 use crate::commands::{build_options, failure_code, report};
@@ -127,6 +127,22 @@ enum Outcome {
     Recovered(String, Vec<ReadFile>),
     /// The build failed; it read these files.
     Failed(Vec<ReadFile>),
+}
+
+/// How long a report may take to arrive after the process that sent it has ended.
+const LAST_REPORT: Duration = Duration::from_secs(1);
+
+/// The next report, waited for a moment; else how the process that is to send one, which `exited` says, ended.
+/// One whose build failed ends as soon as it has said so, so its report may come after the wait and before
+/// its end is seen: without the files it names, a save of the one that was missing would be seen by nobody.
+fn heard<T>(reports: &Receiver<T>, exited: impl FnOnce() -> Option<i32>) -> Result<T, Option<i32>> {
+    if let Ok(report) = reports.recv_timeout(POLL) {
+        return Ok(report);
+    }
+    let Some(code) = exited() else {
+        return Err(None);
+    };
+    reports.recv_timeout(LAST_REPORT).map_err(|_| Some(code))
 }
 
 impl Supervisor {
@@ -435,7 +451,7 @@ impl Supervisor {
                 candidate.kill(&self.dev_socket);
                 self.exit(code);
             }
-            match self.reports.recv_timeout(POLL) {
+            match heard(&self.reports, || candidate.exited()) {
                 // A report from a host given up on earlier.
                 Ok(built) if built.pid.is_some_and(|pid| pid != candidate.id()) => {}
                 // A host started ahead of need began at the first notice of the change, and may
@@ -467,18 +483,17 @@ impl Supervisor {
                 }
                 // The host printed the diagnostics and exits by itself.
                 Ok(built) => return Outcome::Failed(built.files),
-                Err(_) => {
-                    if let Some(code) = candidate.exited() {
-                        // What it reported came while something else was waited for.
-                        if quiet {
-                            self.say_ahead_did_not_build();
-                            return self.rebuild_jit(None);
-                        }
-                        crate::style::line(format_args!(
-                            "velt dev: the new version exited with code {code} before it was ready"
-                        ));
-                        return Outcome::Failed(vec![]);
+                Err(None) => {}
+                Err(Some(code)) => {
+                    // What it reported came while something else was waited for.
+                    if quiet {
+                        self.say_ahead_did_not_build();
+                        return self.rebuild_jit(None);
                     }
+                    crate::style::line(format_args!(
+                        "velt dev: the new version exited with code {code} before it was ready"
+                    ));
+                    return Outcome::Failed(vec![]);
                 }
             }
         }
