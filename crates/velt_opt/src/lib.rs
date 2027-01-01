@@ -151,13 +151,17 @@ mod copyprop;
 mod dce;
 mod dead_fills;
 mod dead_funcs;
+mod dead_zeros;
 mod debug_kept;
 mod debug_plan;
 mod decided_tests;
 mod divisions;
 mod dropped_zeros;
 mod enum_sroa;
+// Not used by a pass yet: what an environment in the frame needs first (its module docs).
 mod error_returns;
+#[cfg(test)]
+mod escapes;
 mod fits_pair;
 mod frame_slots;
 mod fresh;
