@@ -268,9 +268,9 @@ export function jsonMemberValue(v: any, i: i64): any {
 
 @inline("always")
 function readMember(v: any, names: string[] | null, i: i64): any {
-  // Only a program that may have such names carries what reads a key of an `any`.
+  // By name, through the hook that reads such an object's keys (std/reflect/many_names.velt).
   if (stdUsed("extraSource") && names != null) {
-    return v[names[i]];
+    return hookCall("extra_read", v, names[i]);
   }
   return anyReflectValue(v, i);
 }

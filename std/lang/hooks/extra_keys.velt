@@ -102,6 +102,11 @@ export function extraRead(src: any, key: string): any {
   return v === undefined && key === EXTRA_SOURCE ? share(src) : v;
 }
 
+/** `Object.keys(x)` of an object `x` that keeps keys its type lacks: what a walk of its entries asks once. */
+export function extraListed(x: any): string[] {
+  return Object.keys(x);
+}
+
 /** `x.k = value` through `any` of key `key` of an object that has `e`: written, or added last. */
 export function extraPut(e: ExtraKeys, key: string, value: any) {
   const i = indexIn(e.names, key);

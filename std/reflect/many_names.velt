@@ -5,7 +5,13 @@
 // entries asks here first, and reads by name where there is a list: otherwise a walk takes time with the
 // square of their number, which may be whatever a text from outside holds.
 
-import { anyReflectName, anyReflectOptional, anyReflectValue, stdUsed } from "velt/lang/intrinsics";
+import {
+  anyReflectName,
+  anyReflectOptional,
+  anyReflectValue,
+  hookCall,
+  stdUsed,
+} from "velt/lang/intrinsics";
 
 /** Up to how many entries a walk asks for each by its position. */
 const FEW: i64 = 8;
@@ -18,11 +24,14 @@ const KEEPS: i64 = -1;
  * lacks and `n` is more than a few; else null: `nameAt` and `valueAt` read by position then.
  */
 export function manyNames(v: any, n: i64): string[] | null {
-  // No object keeps any in a program without a conversion that lets one.
-  if (n <= FEW || !stdUsed("extraSource") || !anyReflectOptional(v, KEEPS)) {
-    return null;
+  // No object keeps any in a program without a conversion that lets one. The list by a hook of a
+  // module that such a program alone loads (std/lang/hooks/extra_keys.velt), as the read in `valueAt`:
+  // a std function that lists or reads the keys of an `any` itself has every type of a program given
+  // what answers that, also where no object keeps any.
+  if (stdUsed("extraSource") && n > FEW && anyReflectOptional(v, KEEPS)) {
+    return hookCall("extra_listed", v);
   }
-  return Object.keys(v);
+  return null;
 }
 
 /** The name of entry `i` of `v`, whose `manyNames` are `names`. */
@@ -32,9 +41,8 @@ export function nameAt(v: any, names: string[] | null, i: i64): string {
 
 /** The value of entry `i` of `v`, whose `manyNames` are `names`. */
 export function valueAt(v: any, names: string[] | null, i: i64): any {
-  // Only a program that may have such names carries what reads a key of an `any`.
   if (stdUsed("extraSource") && names != null) {
-    return v[names[i]];
+    return hookCall("extra_read", v, names[i]);
   }
   return anyReflectValue(v, i);
 }

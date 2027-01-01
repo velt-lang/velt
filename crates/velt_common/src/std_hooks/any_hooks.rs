@@ -98,6 +98,9 @@ macro_rules! with_any_hooks {
             /// `(src, key)`: a share of the value of that key of the source object the object
             /// keeps itself; `undefined` where it has none.
             extra_read => lang_hooks_extra_keys, "extraRead", sig((&any, &string) -> any), lowered, constructs(ExtraKeys);
+            /// `(x)`: `Object.keys(x)` of an object that keeps keys its type lacks, for a walk of its
+            /// entries (std/reflect/many_names.velt), which only a program with such an object asks.
+            extra_listed => lang_hooks_extra_keys, "extraListed", sig((&any) -> [string]), constructs(ExtraKeys);
             /// `(e, key, value)`: that key written through `any`, or added last.
             extra_put => lang_hooks_extra_keys, "extraPut", sig((&mut ExtraKeys, move string, move any) -> void), lowered, constructs(ExtraKeys);
             /// `(key, value)`: the keys of an object that had none its type lacks.
