@@ -191,6 +191,11 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
   adapter passes another reference to the props: their objects and elements, a pending async
   element included, are shared, not copied. Any other function value is passed as it is
   (`crates/velt_sema/src/body/expr/jsx/component_call.rs`).
+- **A second parameter.** When `jsxComponent`'s `component` takes two parameters, `component: (props: P,
+  out: Out) => R`, a component may take the second one too, as that type or one it is assignable to
+  (a class it extends): what the provider calls it with beside its props, whatever that is. One that
+  takes only its props goes on as it is; one whose second parameter is another type is refused (TS2786).
+  With a type parameter `R` for the result, the provider takes components that return nothing as well.
 - `jsxAsyncComponent` is only needed by providers that support async components; without it,
   an async component is an error ("the JSX provider '<source>' does not support async
   components").
@@ -229,7 +234,8 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
   its props like TS: typed values and children first, then arrow functions (children last when
   one of them is an arrow function). Children go into the
   children field: one child → the child itself, several → an array, each checked against the
-  field's type; children with no children field in `P` are an error.
+  field's type (of several arrays in it, `Part[] | Child[]`, the first that takes every element and text
+  among them, or beside a `{expr}` the one that takes what the others do); children with no children field in `P` are an error.
 - **Void elements:** a provider that writes some tags without an end tag declares them, as a
   string constant of space-separated tags (an error otherwise):
 
@@ -301,6 +307,12 @@ shape of Deno's precompile transform, with text folded into the strings):
 - Output is HTML: void elements (`area base br col embed hr img input link meta source track
   wbr`, or the provider's `jsxVoidElements` when it exports them) have no closing tag; any
   other self-closing element is written `<x></x>`.
+- **Order:** the parts run in source order, as `tsc`'s calls do. `jsxTemplate(strings, slots)`
+  evaluates every string before the slots, so a slot that is followed by a string with a dynamic
+  part (`<div><Card n={f()} />{g()}</div>`) is bound to a temporary first, with the strings before
+  it. A part that only reads a parameter, a `const` or a variable nothing assigns, of a primitive type,
+  is the same whenever it runs: it asks for no temporary (`<div><Card />{title}</div>`). So the
+  provider's `jsxEscape`, `jsxEscapeString` and `jsxAttr` must do nothing but give the text.
 - An element with an attribute spread or a `key` is not precompiled (it goes through `jsx`);
   its children may still be templates.
 - Precompiled output must be byte-identical to rendering the generic lowering (the golden
@@ -341,8 +353,7 @@ and dynamic `Text` children, in any combination (`<p>Count: {n}</p>` →
   type has a `string` member (other than a non-empty literal) and that is next to a slot,
   possibly through other such children, is a slot `Fragment([v], null)` itself, and the
   provider renders it as in the generic lowering. Numbers, booleans, `null` and static text are
-  never empty and stay in the strings. Like any slot, it is evaluated after the template's
-  strings.
+  never empty and stay in the strings.
 - A provider that exports a separator must render `true`, `false` and `null` as a non-empty
   placeholder that starts with `<` and ends with `>` (sigx: `<!---->`). The compiler does not
   check this. If it rendered them as `""`, a `null` would be a boundary inside a template
@@ -451,7 +462,7 @@ They return `void`. A set with parts missing is an error, and so are `jsxTextSep
 
 ### Which functions write
 - **An arrow function given where `(…, out: Out) => void` is expected**, `Out` the one of the
-  runtime of the file it is in. One that doesn't name the output, `(props) => <li/>`, gives it
+  runtime of the file it is in or a class that extends it. One that doesn't name the output, `(props) => <li/>`, gives it
   everything it returns. One that does, `(props, out) => …`, writes by hand: of what it returns only
   JSX, and a value that is or may be an element or a list of them, is written. `return;` writes nothing. An `async` one doesn't write.
 - **A function used as a tag that returns JSX**, `function Row(props) { return <li/>; }`. It is
@@ -460,6 +471,10 @@ They return `void`. A set with parts missing is an error, and so are `jsxTextSep
   have a default, that declares functions or types in its body, or that returns JSX from inside a
   `try`.
 - **The function of a written list** (below).
+
+JSX that would be made and dropped is an error in such a file: what an arrow function gives where a
+function type without a result is expected and the output is another (of a class that `Out` extends,
+say, whose other outputs this JSX can't be written to), and an element that is a statement by itself.
 
 ### What is written
 - `<C … />` is `C(props, out)` when `C` is a function of the second kind, or any value of a type
@@ -498,8 +513,8 @@ read after them. A captured function can't be held in another variable.)
 
 The goldens `lang/jsx_written_text` (a page as elements and written, with what ran),
 `lang/jsx_written_numbers` (an output that is no text), `lang/jsx_written_functions`,
-`lang/jsx_written_values`, `lang/jsx_written_async` and `lang/jsx_written_markup` (what is markup and what
-is not) show all of it, and
+`lang/jsx_written_values`, `lang/jsx_written_outputs`, `lang/jsx_written_async` and `lang/jsx_written_markup` (what is markup and what
+is not) show all of it, `lang/jsx_component_second` a component's second parameter, and
 `lang/errors/jsx_written_*` the messages.
 
 ## Attributes of every component (optional exports)

@@ -27,6 +27,7 @@ mod key;
 mod list_fold;
 mod messages;
 pub(crate) mod open_spread;
+mod order;
 mod precompile;
 mod props;
 mod provider;
@@ -164,7 +165,10 @@ impl FnCx<'_, '_> {
             self.jsx_loose(p, el);
             return self.error_expr(el.span);
         };
-        let key = self.jsx_key(p, el);
+        let key = match open.key.take() {
+            Some(key) => key,
+            None => self.jsx_key(p, el),
+        };
         let (names, values): (Vec<hir::Expr>, Vec<hir::Expr>) = attrs
             .into_iter()
             .map(|a| (self.str_lit(&a.name, a.value.span), a.value))

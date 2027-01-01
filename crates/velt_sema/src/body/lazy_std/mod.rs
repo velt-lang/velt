@@ -159,6 +159,7 @@ pub(crate) const HELPER_NAMES: &[&str] = &[
     velt_common::std_key!(proxy_plain),
     velt_common::std_key!(record_map),
     velt_common::std_key!(record_positions),
+    velt_common::std_key!(record_put),
     velt_common::std_key!(record_set),
     velt_common::std_key!(proxy_target),
     velt_common::std_key!(proxy_get),

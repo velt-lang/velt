@@ -88,7 +88,7 @@ impl FnCx<'_, '_> {
             let h = self.child_value(p, only, fty);
             return self.jsx_coerce(h, fty, &what);
         }
-        let Some(arr) = self.array_form(fty) else {
+        let Some(arr) = self.array_for(p, kids, fty) else {
             let shown = self.cx.display(fty);
             self.cx.error(
                 Diagnostic::error(
@@ -128,6 +128,45 @@ impl FnCx<'_, '_> {
             .map(|h| h.ty)
             .find(|t| !self.cx.ty.is_bottom(*t) && !self.cx.ty.has_error(*t))?;
         Some(self.cx.widened(first))
+    }
+
+    /// The array type of `t` ([`Self::array_form`]) that several children `kids` are given as. Of several in a
+    /// union (`Part[] | Child[]`), the first that takes every child whose type its syntax tells; beside
+    /// a `{expr}`, the one that takes what each of the others does, if there is one.
+    fn array_for(&mut self, p: &Provider, kids: &[&ast::JsxChild], t: TyId) -> Option<TyId> {
+        let first = self.array_form(t)?;
+        let core = self.cx.ty.core(t).unwrap_or(t);
+        let mut arrays: Vec<TyId> = self.cx.union_members(core).unwrap_or_default();
+        arrays.retain(|m| matches!(self.cx.ty.kind(*m), TyKind::Array(_)));
+        if arrays.len() < 2 {
+            return Some(first);
+        }
+        let mut told = vec![];
+        for kid in kids {
+            match kid {
+                ast::JsxChild::Text { .. } => told.push(self.cx.ty.str_),
+                ast::JsxChild::Element(_) => told.push(p.element),
+                _ => {}
+            }
+        }
+        let mut takes = |a: TyId, given: TyId| {
+            let elem = self.cx.ty.array_elem(a).unwrap_or(self.cx.ty.error);
+            self.fits(given, elem)
+        };
+        arrays.retain(|a| told.iter().all(|k| takes(*a, *k)));
+        if told.len() < kids.len() {
+            let elems: Vec<TyId> = arrays
+                .iter()
+                .filter_map(|a| self.cx.ty.array_elem(*a))
+                .collect();
+            let widest = (arrays.iter().zip(&elems))
+                .find(|(_, wide)| elems.iter().all(|e| self.fits(*e, **wide)))
+                .map(|(a, _)| *a);
+            if widest.is_some() {
+                return widest;
+            }
+        }
+        Some(arrays.first().copied().unwrap_or(first))
     }
 
     /// The array type `t` is or contains (`T[]`, `T[] | null`, a union with an array member).
