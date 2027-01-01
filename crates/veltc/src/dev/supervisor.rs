@@ -508,11 +508,13 @@ impl Supervisor {
         let mut sess = Session::new();
         sess.verbose = self.args.build.verbose;
         let versions = &mut self.versions;
-        let launch = build_exe(&self.args, &self.env, &mut sess, |exe| {
+        let mut manifests = vec![];
+        let launch = build_exe(&self.args, &self.env, &mut sess, &mut manifests, |exe| {
             next_output(versions, exe)
         });
         report(&sess, self.args.build.verbose);
-        let files = super::read_files(&sess);
+        let mut files = super::read_files(&sess);
+        files.extend(manifests.into_iter().map(ReadFile::from));
         let launch = match launch {
             Ok(launch) => launch,
             Err((err, output)) => {
@@ -701,10 +703,12 @@ pub(super) fn build_exe(
     args: &DevArgs,
     env: &[(OsString, OsString)],
     sess: &mut Session,
+    manifests: &mut Vec<PathBuf>,
     next: impl FnOnce(&Path) -> PathBuf,
 ) -> Result<Launch, (BuildError, Option<PathBuf>)> {
     let failed = |e| (BuildError::Failed(e), None);
     let mut opts = build_options(&args.build).map_err(failed)?;
+    *manifests = super::packages::edited_manifests(opts.packages.as_ref());
     opts.names_for = crate::commands::names_here(&args.build).map_err(failed)?;
     let target = opts.target();
     opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
