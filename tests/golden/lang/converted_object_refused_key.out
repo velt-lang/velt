@@ -1,0 +1,17 @@
+read parsed 4
+read instance 4
+call parsed 4
+call instance 4
+update parsed 4
+update instance 4
+write parsed 4
+write instance 4
+destructured parsed 4
+destructured instance 4
+Reflect.get parsed 4
+Reflect.get instance 4
+a [1] false
+b [{"c":2}] false
+u [null] false
+none [null] true
+length [null] true

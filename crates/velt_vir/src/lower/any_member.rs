@@ -627,7 +627,7 @@ impl FnLower<'_, '_> {
         }
         let st = match self.in_reflect {
             true => self.reflect_fn_method_read(st, &key, &out),
-            false => st,
+            false => self.mark_refused(st, &out),
         };
         // In `Reflect.get`, the read a proxy forwards to its target: a method of a class
         // instance, which a method call through a proxy with traps reads, is the common case.
