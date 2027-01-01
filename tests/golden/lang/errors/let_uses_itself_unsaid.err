@@ -1,0 +1,2 @@
+let_uses_itself_unsaid.velt:5:5: error: type annotation needed for `Obj`: a closure in its initializer uses it
+note: write its type, e.g. `let Obj: T = …`
