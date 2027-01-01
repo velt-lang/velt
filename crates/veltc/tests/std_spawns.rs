@@ -26,7 +26,6 @@ const WAYS: &[(&str, &str)] = &[
         "a `spawn` in `main`",
         r#"async function main() {
   const t = spawn(sets());
-  await yieldNow();
   waits();
   await t;
 }
@@ -37,7 +36,6 @@ const WAYS: &[(&str, &str)] = &[
         r#"async function main() {
   const go = (p: Promise<void>) => spawn(p);
   const t = go(sets());
-  await yieldNow();
   waits();
   await t;
 }
@@ -53,7 +51,6 @@ const WAYS: &[(&str, &str)] = &[
 async function main() {
   const s: any = new Starter();
   s.go();
-  await yieldNow();
   waits();
 }
 "#,
@@ -69,7 +66,6 @@ async function main() {
   {
     using e = new Ends();
   }
-  await yieldNow();
   waits();
 }
 "#,
@@ -82,7 +78,6 @@ async function main() {
 }
 async function main() {
   for await (const n of gives()) {
-    await yieldNow();
     waits();
   }
 }
@@ -93,7 +88,7 @@ async function main() {
         r#"function main() {
   setTimeout(() => {
     spawn(sets());
-    setTimeout(waits, 1);
+    waits();
   }, 1);
 }
 "#,
@@ -106,7 +101,6 @@ async function main() {
     spawn(sets());
   });
   jobs.get("go")?.();
-  await yieldNow();
   waits();
 }
 "#,
@@ -129,7 +123,6 @@ async function main() {
   for (const g of all) {
     g.go();
   }
-  await yieldNow();
   waits();
 }
 "#,
@@ -139,9 +132,9 @@ async function main() {
         r#"import { taskScope } from "velt/task";
 async function main() {
   await taskScope(async (s) => {
-    s.spawn(sets());
-    await yieldNow();
+    const t = s.spawn(sets());
     waits();
+    await t;
   });
 }
 "#,
@@ -199,7 +192,7 @@ fn a_program_that_never_spawns_still_counts_the_workers() {
 /// With four workers asked for, one does.
 #[test]
 fn a_program_that_never_spawns_runs_with_one() {
-    let src = r#"async function later(n: number): Promise<number> {
+    let src = r#"async function later(n: i64): Promise<i64> {
   await sleep(n);
   return n;
 }
