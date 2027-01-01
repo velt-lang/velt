@@ -172,6 +172,16 @@ pub(crate) fn check(cx: &mut Ctx) {
     if reads.is_empty() {
         return;
     }
+    // Before anything is asked of the whole program: a stored function can be refused only for a
+    // method (or a getter) of its name, of the name of a method it reads, or of its type.
+    let concerned = reads.iter().any(|r| {
+        let named = |n: &String| names.contains_key(n) || getters.iter().any(|(g, _)| g == n);
+        std::iter::once(&r.name).chain(&r.methods).any(named)
+            || (r.sig.as_ref()).is_some_and(|s| sigs.iter().any(|(_, _, m)| m == s))
+    });
+    if !concerned {
+        return;
+    }
     let keyed = Keyed::of(cx);
     let detached = Detached::of(cx);
     // The names of the methods the program may take as values: read by that name, or by a key.
