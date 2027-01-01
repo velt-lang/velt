@@ -22,7 +22,8 @@ import {
   MAP_LIVE_POSITIONS,
   MAP_MARK,
 } from "velt/lang/hooks/keys";
-import { inOrder, isArrayIndex, objectPrototypeKey, recordRefused } from "velt/lang/hooks/record";
+import { inOrder, isArrayIndex, objectPrototypeKey } from "velt/lang/hooks/record";
+import { recordRefused, symbolText } from "velt/lang/hooks/record";
 import {
   recordShapedClear,
   recordShapedIs,
@@ -99,8 +100,7 @@ export class Record<K, V> {
   // Field 1: a key that is an array index was added (or decoded), so the entries may not be in
   // JavaScript's order (`[RECORD_PERM]`).
   private unordered: bool = false;
-  // Field 2: the symbol-keyed entries, a table of their own as in Node, made when the first
-  // symbol key is written (`null` until then: the string-key methods never read it).
+  // Field 2: the symbol-keyed entries, a table of their own as in Node, made by the first write.
   private symbols: Map<symbol, V> | null = null;
   // Field 3: the accessors `Object.defineProperty` defined (`[RECORD_DEFINE_ACCESSOR]`), by key,
   // and the data properties with attributes an entry doesn't have (`[RECORD_DEFINE_DATA]`). Only a
@@ -161,7 +161,7 @@ export class Record<K, V> {
   /** The symbol key `key` set to `value` (a spread's copy; the table made by the first). */
   [RECORD_PUT_SYM](key: symbol, value: V) {
     if (stdUsed("recordFrozen")) {
-      this.refuseFrozen(String(key), this.symbols != null && this.symbols!.has(key), false);
+      this.refuseFrozen(symbolText(key), this.symbols != null && this.symbols!.has(key), false);
     }
     const t = this.symbols;
     if (t == null) {

@@ -185,3 +185,8 @@ export function recordRefused(key: string, has: bool, gone: bool): void {
     panic(`TypeError: Cannot add property ${key}, object is not extensible`);
   }
 }
+
+/** The symbol `key` in a message. (`String(key)` may throw, for what a symbol isn't.) */
+export function symbolText(key: symbol): string {
+  return `Symbol(${key.description ?? ""})`;
+}

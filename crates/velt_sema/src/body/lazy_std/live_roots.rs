@@ -95,6 +95,11 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
     if cx.freezes_arrays() {
         super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
     }
+    // A record's writes, which ask whether it was frozen through a view of it (velt_vir `frozen_mark.rs`).
+    let freezes = !cx.objects.frozen_keys.is_empty() || !cx.objects.freezable.is_empty();
+    if freezes && cx.sees_through_objects() {
+        super::note_std_uses(cx, vec!["recordFrozen".to_string()], vec![]);
+    }
     string_tag_root(cx);
     added_keys_root(cx);
     fn_views(cx);
