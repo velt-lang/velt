@@ -1,0 +1,16 @@
+/** @jsxImportSource ./_jsx_write/out */
+// A module of `jsx_written_functions`: its functions are tags elsewhere.
+import type { Child } from "./_jsx_write/core";
+
+export function Card(props: { title: string; children: Child }) {
+  return (
+    <div title={props.title}>
+      <Line />
+      {props.children}
+    </div>
+  );
+}
+
+function Line() {
+  return <i>line</i>;
+}
