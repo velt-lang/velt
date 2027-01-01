@@ -1,0 +1,22 @@
+// A mapped type over a type parameter's keys, given an object without fields, or nothing at all,
+// or the type argument.
+type Same<Z> = { [Q in keyof Z]: Z[Q] };
+
+function keys<Z>(o: Same<Z>): number {
+  return Object.keys(o as object).length;
+}
+
+function numbers<Z>(o: { [Q in keyof Z]: number }): number {
+  return Object.keys(o as object).length;
+}
+
+function some<Z>(o: Partial<Z>, n: number): number {
+  return Object.keys(o as object).length + n;
+}
+
+function optional<Z>(o?: Partial<Z>): string {
+  return o === undefined ? "none" : "some";
+}
+
+console.log(keys({}), numbers({}), some({}, 2), optional(), optional({}));
+console.log(keys<{ k: number; l: string }>({ k: 1, l: "z" }), numbers<{ a: string }>({ a: 1 }));

@@ -1,0 +1,26 @@
+// A type parameter that only stands in a mapped type over its keys isn't inferred through the
+// fields yet (#8336): the call says so, and never takes it for an `Error`.
+type Reducer<S> = (state: S, action: string) => S;
+
+function combine<S>(reducers: { [K in keyof S]: Reducer<S[K]> }): number {
+  return Object.keys(reducers).length;
+}
+
+const count = (n: number, a: string): number => (a === "add" ? n + 1 : n);
+combine({ count });
+
+type Same<Z> = { [Q in keyof Z]: Z[Q] };
+
+function same<Z>(o: Same<Z>): void {}
+same({ k: 1, l: "z" });
+const value = { k: 1 };
+same(value);
+
+function numbers<Z>(o: { [Q in keyof Z]: number }): void {}
+numbers({ k: 1 });
+
+function some<Z>(o: Partial<Z>): void {}
+some({ k: 1 });
+
+function read<Z>(o: Readonly<Z>, n: number): void {}
+read({ k: 1 }, 2);

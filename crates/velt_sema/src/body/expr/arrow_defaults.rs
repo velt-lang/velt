@@ -59,6 +59,7 @@ impl FnCx<'_, '_> {
         for (k, slot) in slots.iter_mut().enumerate() {
             if slot.is_some()
                 || c.defaults.get(k).is_some_and(|d| d.is_some())
+                || !constrained(k) && self.cx.open_mapped_slot(slot, &tys, given, k as u32)
                 || !constrained(k) && self.cx.give_common_error(slot, &tys, k as u32)
             {
                 continue;

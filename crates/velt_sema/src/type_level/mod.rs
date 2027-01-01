@@ -35,6 +35,7 @@ pub(crate) mod kept;
 pub(crate) mod key_kinds;
 mod mapped;
 mod mapped_keys;
+mod mapped_params;
 mod members;
 mod positional;
 mod relate;

@@ -60,6 +60,11 @@ impl Forms {
         &self.forms[i as usize].ty
     }
 
+    /// The name of parameter #`at` of form `i`.
+    pub(crate) fn form_param(&self, i: u32, at: usize) -> Option<&str> {
+        self.forms[i as usize].params.get(at).map(String::as_str)
+    }
+
     /// Form `i` as written with `args`, each as it is shown, in place of its parameters.
     pub(crate) fn shown(&self, i: u32, args: &[String]) -> String {
         let form = &self.forms[i as usize];
