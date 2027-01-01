@@ -8,7 +8,8 @@ use velt_common::{Diagnostics, FileId};
 
 use super::{read_data, Reader, Shape, Value, ValueKind};
 use crate::imports::{
-    check_condition, check_key, check_target, ImportMap, Variant, DEFAULT, STD_IMPORTS_FILE,
+    check_condition, check_key, check_target, hidden_by, ImportMap, Variant, DEFAULT,
+    STD_IMPORTS_FILE,
 };
 
 const STD_IMPORTS_SHAPE: Shape = Shape {
@@ -68,6 +69,7 @@ impl Reader<'_> {
         }
         let mut out = vec![];
         let mut after_default = false;
+        let mut earlier: Vec<&str> = vec![];
         for (condition, v) in fields {
             if after_default {
                 self.error(
@@ -78,6 +80,16 @@ impl Reader<'_> {
                     condition.span,
                 );
             }
+            if let Some(general) = hidden_by(&condition.name, &earlier) {
+                self.error(
+                    format!(
+                        "`{0}` comes after `{general}`, which every `{0}` build has: it never applies (put `{0}` before it)",
+                        condition.name
+                    ),
+                    condition.span,
+                );
+            }
+            earlier.push(&condition.name);
             after_default |= condition.name == DEFAULT;
             // Std's map (`src` false) names only the built-in conditions: std knows no host.
             self.check(check_condition(&condition.name, src), condition.span);
