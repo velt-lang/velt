@@ -1,0 +1,118 @@
+// Module constants that hold an object of a class whose fields never change: one object for every
+// task, whatever is done with it: kept, held as any, compared, a key of a map and of a set. And
+// objects beside them that may change, which keep each change.
+class Key {}
+
+class Injectable<T> {
+  readonly name: string;
+  readonly make: (() => T) | null;
+  constructor(name: string, make: (() => T) | null) {
+    this.name = name;
+    this.make = make;
+  }
+}
+
+class Named {
+  readonly name: string;
+  readonly #id: number;
+  constructor(name: string, id: number) {
+    this.name = name;
+    this.#id = id;
+  }
+  id(): number {
+    return this.#id;
+  }
+}
+
+class Pair {
+  readonly first: Injectable<number>;
+  readonly second: Named | null;
+  constructor(first: Injectable<number>, second: Named | null) {
+    this.first = first;
+    this.second = second;
+  }
+}
+
+class Offer {
+  readonly what: any;
+  readonly value: number;
+  readonly outer: Offer | null;
+  constructor(what: any, value: number, outer: Offer | null) {
+    this.what = what;
+    this.value = value;
+    this.outer = outer;
+  }
+  static find(from: Offer | null, what: any): Offer | null {
+    for (let o = from; o !== null; o = o.outer) {
+      if (o.what === what) {
+        return o;
+      }
+    }
+    return null;
+  }
+}
+
+class Counter {
+  n: number = 0;
+  readonly seen: string[] = [];
+}
+
+const plus = (by: number) => (): number => by + 1;
+const KEY = new Key();
+const OTHER = new Key();
+const router = new Injectable<number>("router", () => 7);
+const holder = new Injectable<string>("holder", null);
+const made = new Injectable<number>("made", plus(4));
+const named = new Named("a name that is long enough to be on the heap", 3);
+const pair = new Pair(router, named);
+const alone = new Pair(made, null);
+const alias = router;
+const counter = new Counter();
+
+function keep<T>(x: T): T {
+  return x;
+}
+
+async function work(k: number): Promise<number> {
+  let s = 0;
+  for (let i = 0; i < 300; i++) {
+    let offers: Offer | null = new Offer(router, i % 10, null);
+    offers = new Offer(holder, 1, offers);
+    offers = new Offer(KEY, 2, offers);
+    const found = Offer.find(offers, alias);
+    const byKey = Offer.find(offers, KEY);
+    const none = Offer.find(offers, OTHER);
+    const held = [named, keep(named), pair.second ?? named];
+    const keys = new Map<Named, number>([[named, i]]);
+    const all = new Set<Key>([KEY, keep(KEY)]);
+    s += (found === null ? 100000 : found.value) + (byKey === null ? 100000 : byKey.value);
+    s += none === null ? 0 : 100000;
+    s += held[1].id() + held[2].name.length + (keys.get(held[0]) ?? 100000) - i + all.size;
+    s += router.make!() + made.make!() + (holder.make === null ? 1 : 100000);
+    s += pair.first === router && alone.second === null ? alone.first.make!() : 100000;
+    counter.n += 1;
+    if (i % 50 === 0) {
+      counter.seen.push(`${k}`);
+      await null;
+    }
+  }
+  return s + k;
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 8; k++) {
+    tasks.push(spawn(work(k)));
+  }
+  console.log((await Promise.all(tasks)).join(" "));
+  console.log(counter.n, counter.seen.length, counter.seen.sort().join("").length);
+
+  const a: any = router;
+  const b: any = pair.first;
+  console.log(a === b, a === router, keep(KEY) === KEY, KEY === OTHER, alias === router);
+  console.log(router.name, holder.name, made.make!(), named.id(), named.name.length);
+  console.log(a.name, typeof a.make, "name" in a, Object.keys(a).join(), b instanceof Injectable);
+  console.log([KEY, OTHER].indexOf(OTHER), new Set<any>([KEY, OTHER, KEY]).size);
+}
+
+main();

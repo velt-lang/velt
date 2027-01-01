@@ -111,6 +111,7 @@ impl FnLower<'_, '_> {
         self.when(some, done);
         let word = Operand::Copy(self.count_place(held.clone()));
         let word = self.rvalue_temp(Ty::U64, Rvalue::Use(word));
+        self.leave_lasting(&held, class, done);
         let weak = self.cx.weak_capable(class);
         if only_cells {
             // With another holder it is reachable, until that one releases it.

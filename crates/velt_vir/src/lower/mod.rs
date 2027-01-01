@@ -306,6 +306,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_lasting;
 mod rc_tracked;
 mod receiver;
 mod record;

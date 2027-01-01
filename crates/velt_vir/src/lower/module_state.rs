@@ -12,8 +12,11 @@
 
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
+mod captured;
 mod fixed;
 mod lasting;
+mod lasting_class;
+mod lasting_deep;
 mod reassigned;
 mod unread;
 pub(super) use lasting::MayLast;
@@ -478,7 +481,7 @@ impl FnLower<'_, '_> {
                 }
                 false => {
                     if let Some(at) = lw.init_slot(d, i as u32, state) {
-                        lw.make_last(i as u32, &at);
+                        lw.make_last(i as u32, &at, state);
                     }
                 }
             }

@@ -1018,7 +1018,34 @@ without a count or with an atomic one, and functions whose environments last. Th
 is asked, called with the count `1 << 42`: it answers with the count `RC_IMMORTAL`, or, as every entry that
 doesn't know the question, with another one, and the count is put back (velt_vir `module_state/lasting.rs`).
 A read calls `schedModuleFixed` and looks at the function's first header word: not null, it calls
-`schedModuleState`, so a function whose captures change, or that captured an object, takes the lock.
+`schedModuleState`, so a function whose captures change, or that captured a list, takes the lock.
+
+A module constant that holds an object of a class whose fields never change (`const router = new
+Injectable("router", make)`) is read without the lock as well, whatever the program does with the object.
+The object is there until the process ends, so nobody needs its count: when the slot has been filled, glue
+of each class (`asklast`; of a class that others extend, the entry of the object's own in its table, slot
+-7) walks the value under the lock, asks the functions in it to last, and marks every object it meets: its
+count word becomes `3 << 62 | walk << 2 | 2`, `walk` the slot's number. **A count word with the mark is never
+written again**, by any thread. A retain and a release of an object of such a class look at the word's sign
+first and do nothing where it is set; a uniqueness test never finds 1; a transfer to another task gives the
+object itself; and the cycle collector, whose slot number goes out of the word when the mark comes, lets
+such an object join no set (`cycles_roots.velt` `add`), so it counts as referenced from outside. The mark is
+made of the bits `RC_WEAK` and `RC_GATED`, which no object of such a class has. An object met again is not
+walked again, so what is shared is walked once and a ring ends. When all in the value lasts, a word beside
+the slot gets the address of the module state's block, which a read loads (acquire): the one load says that the
+slot is initialized, that it lasts and where it is; while it is 0, a read takes the lock. A value with a function
+that doesn't last, or a walk more than 500 objects deep (a chain in the last field of its class counts as one),
+leaves it 0. With the leak counters on nothing is marked.
+
+Which classes have that test in their counts is one answer for a family, a class without a base and all that
+extend it, since a count through a base type doesn't know the object's class. It is asked of the classes as
+declared: a constant nothing assigns has a class of the family as its type, in a field of such a class, or
+holds a function that may have captured its object; none has a `dispose`; nothing else marks their count words
+or stands for the objects (weak references and weak maps, `Object.freeze`, a lock set, extra keys, a proxy);
+and each field is `#` or `readonly`, set in the constructor alone, and declared as a value without a count or
+with an atomic one, a class of such a family, or a function. Every other class counts as ever, and so does
+every class of a program without the executor and of a `velt dev` version (velt_vir
+`module_state/lasting_class.rs`, `module_state/lasting_deep.rs`, `rc_lasting.rs`).
 
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),

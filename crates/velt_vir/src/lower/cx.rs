@@ -279,6 +279,15 @@ pub(super) struct Cx<'h> {
     pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
+    /// The families of classes asked whether their objects stay as they were made, by their roots
+    /// (module_state/lasting_class.rs).
+    pub(super) clean_classes: FxHashMap<DefId, bool>,
+    /// A value asked whether it may last holds an object (module_state/lasting_deep.rs).
+    pub(super) deep_met: bool,
+    /// The words of the walks that mark objects: the slots', and those of all (the same).
+    pub(super) lasting_words: FxHashMap<u32, crate::vir::StaticId>,
+    /// The families whose objects module constants nothing assigns may hold (module_state/lasting_class.rs).
+    pub(super) constant_classes: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
     /// Memoized `keeps_param` answers (kept_params.rs).
     pub(super) kept_params: FxHashMap<(DefId, u32), bool>,
     /// Memoized `quiet` answers, per level (quiet.rs).
