@@ -502,6 +502,11 @@ fn a_loop_calls_std_s_hook_once() {
 /// (`_Gmodule_state(slot) -> ptr`, which calls the runtime's entry with the descriptor), as library
 /// code does, where the inliner leaves the call so that the descriptor stays out of it.
 fn state_func_loop_program(slot: i128) -> Program {
+    lookup_loop_program(super::MODULE_STATE, (slot, slot))
+}
+
+/// The same through the lookup function `name`: slot `slots.0` in the loop, `slots.1` after it.
+fn lookup_loop_program(name: &str, slots: (i128, i128)) -> Program {
     let mut env = env();
     let main_id = velt_vir::vir::FuncId(0);
     let state_id = velt_vir::vir::FuncId(1);
@@ -521,21 +526,21 @@ fn state_func_loop_program(slot: i128) -> Program {
     fb.goto(entry, head);
     fb.assign(head, c, bin(BinOp::Lt, copy_local(i), copy_local(n)));
     fb.branch(head, c, body, exit);
-    let call = |fb: &mut FuncBuilder, b: BlockId, p: Local| {
+    let call = |fb: &mut FuncBuilder, b: BlockId, slot: i128, p: Local| {
         fb.call(b, Callee::Func(state_id), vec![int(slot, U64)], Some(p))
     };
-    let b = call(&mut fb, body, p);
-    let s = Env::slot(&mut fb, b, p, slot);
+    let b = call(&mut fb, body, slots.0, p);
+    let s = Env::slot(&mut fb, b, p, slots.0);
     fb.assign(b, v, bin(BinOp::Add, copy_place(s.clone()), copy_local(i)));
     fb.push(b, Stmt::Assign(s, Rvalue::Use(copy_local(v))));
     fb.assign(b, i, bin(BinOp::Add, copy_local(i), int(1, I64)));
     fb.goto(b, head);
-    let b = call(&mut fb, exit, q);
-    let s = Env::slot(&mut fb, b, q, slot);
+    let b = call(&mut fb, exit, slots.1, q);
+    let s = Env::slot(&mut fb, b, q, slots.1);
     fb.push(b, Stmt::Assign(Place::local(r), Rvalue::Use(copy_place(s))));
     fb.ret(b, copy_local(r));
     assert_eq!(env.pb.add(fb.finish()), main_id);
-    let mut sf = FuncBuilder::internal(super::MODULE_STATE, &[U64], Ptr);
+    let mut sf = FuncBuilder::internal(name, &[U64], Ptr);
     let rp = sf.local(Ptr);
     let b = sf.block();
     let args = vec![
@@ -563,4 +568,25 @@ fn a_loop_calls_the_lookup_function_once() {
     let original = state_func_loop_program(2);
     let p = optimized(&original, true);
     assert!(matches!(run_main(&p, 3, 2), Err(Trap::NoReturn(_))));
+}
+
+/// The lookup that takes no lock is asked once for each slot: how many are initialized may only be read
+/// with acquire order there, which the word before the block is not.
+#[test]
+fn a_loop_calls_the_lookup_without_the_lock_once_for_each_slot() {
+    for (slots, asks) in [((1, 1), 1), ((0, 1), 2)] {
+        let original = lookup_loop_program(super::MODULE_FIXED, slots);
+        let p = optimized(&original, true);
+        for n in [1, 7] {
+            let (before, _) = run_main(&original, n, u64::MAX).expect("runs");
+            let (after, asked) = run_main(&p, n, u64::MAX).expect("runs");
+            assert_eq!(before, after, "n = {n}");
+            assert_eq!(asked, asks, "{slots:?}, n = {n}\n{p}");
+        }
+    }
+    // With the lock the word before the block says so for the higher one, or it is asked for too.
+    let original = lookup_loop_program(super::MODULE_STATE, (0, 1));
+    let p = optimized(&original, true);
+    let (_, asked) = run_main(&p, 7, u64::MAX).expect("runs");
+    assert_eq!(asked, 1, "{p}");
 }
