@@ -30,7 +30,7 @@ export class Navigator {
 
   /**
    * The platform as browsers name it: `"MacIntel"` on macOS, `"Win32"` on Windows, and
-   * `"Linux x86_64"` or `"Linux arm64"` on Linux, as Node gives them.
+   * `"Linux x86_64"` or `"Linux arm64"` on Linux (`"Android arm64"` on Android), as Node gives them.
    */
   get platform(): string {
     const p = platform();
@@ -41,7 +41,7 @@ export class Navigator {
       return "Win32";
     }
     const a = arch() == "x64" ? "x86_64" : arch();
-    return p == "linux" ? `Linux ${a}` : `${p} ${a}`;
+    return p == "linux" ? `Linux ${a}` : p == "android" ? `Android ${a}` : `${p} ${a}`;
   }
 
   /**

@@ -25,7 +25,7 @@ declare c("c") function calloc$zone(n: usize, size: usize): Ptr<u8> | null;
 declare c("c") function free$zone(p: Ptr<u8> | null): void;
 
 /** `open`'s flag that closes the file in a child process (this module's own: velt/os is not loaded). */
-const O_CLOEXEC: i32 = PLATFORM == "darwin" ? 0x1000000 : 0x80000;
+const O_CLOEXEC: i32 = PLATFORM == "darwin" || PLATFORM == "ios" ? 0x1000000 : 0x80000;
 /** Room for a path and its NUL at the block's start, and for what is read after it. */
 const PATH_ROOM: usize = 32;
 const ROOM: usize = 256;
