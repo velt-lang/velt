@@ -13,7 +13,10 @@
 //!   variable or a parameter (`const f = g.greet; { run: f }`).
 //!
 //! A value of `any` or of a type parameter, which may hold a function, and a function field read
-//! (`b.f`), are refused by the property's name only. A method that may read `this`:
+//! (`b.f`), are refused by the property's name only. A name says little: where the value has a
+//! function type of its own, a method of that name counts only when a value of its type may be
+//! one of the value's ([`may_be_value`]): `frame(): number` of some class is no
+//! `(of: string) => string`, whatever a field is called (#8408). A method that may read `this`:
 //!
 //! - a method of an object literal that uses `this` (`MethodValues::this_slots`);
 //! - a class's method (static or not) whose body uses `this` or `super`;
@@ -101,6 +104,9 @@ pub(crate) struct StoredRead {
     /// The value's parameter and result types, when it is a function: checked against the
     /// methods reading `this`.
     pub sig: Option<(Vec<TyId>, TyId)>,
+    /// The value's own function type, whatever it reads (a field too): a method of the
+    /// property's name that no value of this type can be doesn't count ([`may_be_value`]).
+    pub own: Option<(Vec<TyId>, TyId)>,
     /// The value is an `any` or a type parameter's, which may hold a function: checked by the
     /// property's name.
     pub dynamic: bool,
@@ -135,6 +141,7 @@ pub(crate) fn check(cx: &mut Ctx) {
         names,
         mut sigs,
         getters,
+        by_name,
     } = this_methods(cx);
     if names.is_empty() {
         return;
@@ -168,9 +175,17 @@ pub(crate) fn check(cx: &mut Ctx) {
         if !seen.insert((r.span.file, r.span.lo, r.span.hi)) {
             continue;
         }
-        let named = std::iter::once(&r.name)
-            .chain(&r.methods)
-            .find(|n| names.contains_key(n.as_str()) || getters.contains(n.as_str()));
+        // A method of the name, which a value of this function type may be.
+        let fits = |n: &str| match (&r.own, by_name.get(n)) {
+            (Some(own), Some(of)) => (of.iter()).any(|m| match m {
+                Some(m) => may_be_value(cx, m, own),
+                None => true,
+            }),
+            _ => true,
+        };
+        let named = std::iter::once(&r.name).chain(&r.methods).find(|n| {
+            names.contains_key(n.as_str()) && fits(n.as_str()) || getters.contains(n.as_str())
+        });
         // The first method (in source order) of the value's function type.
         let typed = match &r.sig {
             Some(sig) => sigs.iter().find(|(_, _, s)| s == sig).map(|(n, _, _)| n),
@@ -412,6 +427,8 @@ struct ThisMethods {
     sigs: Vec<(String, Span, Sig)>,
     /// The getters that may read `this`, with their types: no methods, but what they return may be.
     getters: Vec<(String, TyId)>,
+    /// The parameter and result types of the methods of each name; none: of a generic one.
+    by_name: FxHashMap<String, Vec<Option<Sig>>>,
 }
 
 /// The program's [`ThisMethods`]. Any interface's
@@ -422,6 +439,7 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
         mut names,
         mut sigs,
         mut getters,
+        mut by_name,
     } = ThisMethods::default();
     let params = |ps: &[crate::defs::ParamSig]| ps.iter().map(|p| p.ty).collect::<Vec<_>>();
     for &(d, slot) in &cx.object_impls.method_values.this_slots {
@@ -430,8 +448,10 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
                 continue;
             }
             names.insert(m.name.clone(), true);
-            if m.generics.names.is_empty() {
-                sigs.push((m.name.clone(), m.span, (params(&m.params), m.ret)));
+            let sig = (m.generics.names.is_empty()).then(|| (params(&m.params), m.ret));
+            by_name.entry(m.name.clone()).or_default().push(sig.clone());
+            if let Some(sig) = sig {
+                sigs.push((m.name.clone(), m.span, sig));
             }
         }
     }
@@ -451,8 +471,10 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
                         && !accessor(&m.name, m.is_getter, m.ret, &mut getters)
                     {
                         names.insert(m.name.clone(), true);
-                        if m.generics.names.is_empty() {
-                            sigs.push((m.name.clone(), m.span, (params(&m.params), m.ret)));
+                        let sig = (m.generics.names.is_empty()).then(|| (params(&m.params), m.ret));
+                        by_name.entry(m.name.clone()).or_default().push(sig.clone());
+                        if let Some(sig) = sig {
+                            sigs.push((m.name.clone(), m.span, sig));
                         }
                     }
                 }
@@ -470,10 +492,11 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
                         continue;
                     }
                     names.entry(name.clone()).or_insert(false);
-                    if let Some(f) = f {
-                        if f.generics.names.is_empty() {
-                            sigs.push((name.clone(), f.span, (params(&f.params), f.ret)));
-                        }
+                    let plain = f.filter(|f| f.generics.names.is_empty());
+                    let sig = plain.map(|f| (params(&f.params), f.ret));
+                    by_name.entry(name.clone()).or_default().push(sig.clone());
+                    if let (Some(f), Some(sig)) = (plain, sig) {
+                        sigs.push((name.clone(), f.span, sig));
                     }
                 }
             }
@@ -486,6 +509,47 @@ fn this_methods(cx: &Ctx) -> ThisMethods {
         names,
         sigs,
         getters,
+        by_name,
+    }
+}
+
+/// May a method with the parameter and result types `method`, read as a value, be a function
+/// value of the types `value`? Not where the value takes fewer arguments than the method, or
+/// where a parameter or the result of one is plainly no value of the other's: a number and a
+/// string, a list and a function. Anything a type doesn't say at once (a class, an interface, a
+/// union, a type parameter, a dynamic type) may be; a result nobody reads (`void`) may be any.
+pub(crate) fn may_be_value(cx: &Ctx, method: &Sig, value: &Sig) -> bool {
+    let (of, ret) = method;
+    let (to, to_ret) = value;
+    let unit = |t: TyId| matches!(cx.ty.kind(t), TyKind::Unit);
+    of.len() <= to.len()
+        && of.iter().zip(to).all(|(a, b)| may_be_same(cx, *a, *b))
+        && (unit(*to_ret) || may_be_same(cx, *ret, *to_ret))
+}
+
+/// May a value of type `a` be one of type `b`, going by the kinds of the two alone?
+fn may_be_same(cx: &Ctx, a: TyId, b: TyId) -> bool {
+    /// The kinds that say at once what a value is; none: it may be of several.
+    fn kind(cx: &Ctx, t: TyId) -> Option<u8> {
+        if cx.dynamic(t).is_some() {
+            return None;
+        }
+        Some(match cx.ty.kind(t) {
+            TyKind::Int(_) | TyKind::Float(_) => 0,
+            TyKind::Bool => 1,
+            TyKind::Str => 2,
+            TyKind::Unit => 3,
+            TyKind::Symbol => 4,
+            TyKind::Array(_) | TyKind::Tuple(_) => 5,
+            TyKind::Map(..) => 6,
+            TyKind::Promise(..) => 7,
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => 8,
+            _ => return None,
+        })
+    }
+    match (kind(cx, a), kind(cx, b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
     }
 }
 
@@ -501,5 +565,5 @@ fn accessor(name: &str, is_getter: bool, ty: TyId, getters: &mut Vec<(String, Ty
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     MethodValues { this_slots, reads, called, called_computed, read_computed, record_read_computed, field_reads }
-    StoredRead { name, read, span, methods, sig, dynamic, plain, partial_of }
+    StoredRead { name, read, span, methods, sig, own, dynamic, plain, partial_of }
 }

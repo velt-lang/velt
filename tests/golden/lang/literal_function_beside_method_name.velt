@@ -1,0 +1,46 @@
+// A function handed on in a literal (`{ frame: slots.frame }`) where a class elsewhere has a
+// method of that name that uses `this`, and a field is read from an `any` by a computed name
+// (#8408). The method, `frame(): number`, is no `(of: string) => string`: no value of the
+// property's type can be it, whatever the two are called. So with a private method that gives
+// nothing (`check(): void`) beside a property that gives a string.
+type Slots = { frame?: (of: string) => string; check?: (text: string) => string };
+type Tag = { slots?: Slots };
+
+function take(tag: Tag): string {
+  const frame = tag.slots?.frame?.("inner") ?? "no frame";
+  const check = tag.slots?.check?.("text") ?? "no check";
+  return `${frame}, ${check}`;
+}
+
+function handedOn(slots: Slots): string {
+  return take({ slots: { frame: slots.frame, check: slots.check } });
+}
+
+function read(of: any, name: string): any {
+  return of[name];
+}
+
+class Other {
+  n: number = 1;
+  frame(): number {
+    return this.n;
+  }
+  private check(): void {
+    if (this.n < 0) {
+      throw new Error("below zero");
+    }
+  }
+  twice(): number {
+    this.check();
+    return this.n * 2;
+  }
+}
+
+function main() {
+  const other = new Other();
+  console.log(other.frame(), other.twice());
+  console.log(read({ a: 1 }, "a"));
+  console.log(handedOn({ frame: (of) => `a frame of ${of}` }));
+  console.log(handedOn({ check: (text) => `checked ${text}` }));
+}
+main();
