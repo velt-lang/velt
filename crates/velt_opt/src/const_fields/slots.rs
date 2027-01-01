@@ -32,6 +32,9 @@
 //! closure with constant code. Running an initializer again (`velt test`, a library's start) stores
 //! the same.
 //!
+//! The initializers are tidied where they stand before they are read (`tidy`): the work the rounds'
+//! own passes would do on them later, done once and early.
+//!
 //! **When an environment is known.** It is made in the initializer, its pointer goes nowhere but into
 //! the slot's value, and the field was stored once, before that. After that only the function's own
 //! code reaches the field, so the copy is made only of code that reads it and never writes it, takes
@@ -39,6 +42,7 @@
 //!
 //! This file finds what the slots hold; `slot_reads` changes the functions that read them.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::rc::Rc;
 
@@ -50,6 +54,7 @@ use velt_vir::vir::{
 
 use super::fields::Known;
 use super::readonly::ReadOnly;
+use super::slot_envs::{self, Asked};
 use crate::away::Away;
 use crate::locals::Usage;
 use crate::visit::{stmt_places, term_places, PlaceUse};
@@ -186,65 +191,101 @@ impl Slots {
         })
     }
 
-    /// What the initializers put into the slots, as far as it is known.
-    pub(super) fn made(&mut self, program: &Program) -> Rc<FxHashMap<u32, Made>> {
-        let size = |f: &FuncId| {
-            let func = &program.funcs[f.0 as usize];
-            (
-                func.blocks.len(),
-                crate::inline::cost(func),
-                func.locals.len(),
-            )
-        };
-        let sizes: Vec<Size> = self.inits.iter().map(size).collect();
-        // One that is put away reads as empty: read it.
-        let packed = self
-            .inits
-            .iter()
-            .any(|f| program.funcs[f.0 as usize].is_packed());
-        match &self.read {
-            Some((then, made)) if *then == sizes && !packed => made.clone(),
-            _ => {
-                let made = Rc::new(self.read_inits(program));
-                self.read = Some((sizes, made.clone()));
-                made
+    /// What the initializers put into the slots, as far as it is known. They are read again only
+    /// when a round has changed one, and tidied first ([`tidy`]); one put away stays so.
+    pub(super) fn made(
+        &mut self,
+        program: &mut Program,
+        away: &mut Away,
+    ) -> Rc<FxHashMap<u32, Made>> {
+        if let Some((then, made)) = &self.read {
+            if *then == self.sizes(program) {
+                return made.clone();
             }
         }
+        let signatures = crate::callgraph::signatures(program);
+        for init in &self.inits {
+            let i = init.0 as usize;
+            let (was_away, mut func) = match program.funcs[i].whole() {
+                Cow::Owned(func) => (true, func),
+                Cow::Borrowed(func) => (false, func.clone()),
+            };
+            tidy(program, &signatures, &mut func);
+            program.funcs[i] = func;
+            if was_away {
+                away.put(program, *init);
+            }
+        }
+        let made = Rc::new(self.read_inits(program));
+        self.read = Some((self.sizes(program), made.clone()));
+        made
+    }
+
+    /// The initializers' sizes: others after a round that changed one.
+    fn sizes(&self, program: &Program) -> Vec<Size> {
+        let size = |f: &FuncId| {
+            let func = &program.funcs[f.0 as usize];
+            let cost = crate::inline::cost(func);
+            (func.blocks.len(), cost, func.locals.len())
+        };
+        self.inits.iter().map(size).collect()
     }
 
     fn read_inits(&self, program: &Program) -> FxHashMap<u32, Made> {
         // Per slot: how often it is stored into, and what the one store says.
         let mut stores: FxHashMap<u32, (u32, Option<Made>)> = FxHashMap::default();
         let mut unknown = FxHashSet::default();
-        let signatures = crate::callgraph::signatures(program);
         for init in &self.inits {
-            let func = tidy(
-                program,
-                &signatures,
-                &program.funcs[init.0 as usize].whole(),
-            );
+            let func = program.funcs[init.0 as usize].whole();
+            // The stores of this initializer: the slot and the statement.
+            let mut here: Vec<(u32, (usize, usize))> = vec![];
             for (bi, block) in func.blocks.iter().enumerate() {
                 for (si, stmt) in block.stmts.iter().enumerate() {
-                    let mut to = None;
                     stmt_places(stmt, &mut |p, how| {
                         if p.local != Local(0) || how == PlaceUse::Read {
                             return;
                         }
                         match slot_of(p, self.block) {
-                            Some((slot, [])) if how == PlaceUse::Write => to = Some(slot),
+                            Some((slot, [])) if how == PlaceUse::Write => {
+                                here.push((slot, (bi, si)))
+                            }
                             Some((slot, _)) => drop(unknown.insert(Some(slot))),
                             None => drop(unknown.insert(None)),
                         }
                     });
-                    let Some(slot) = to else { continue };
-                    let entry = stores.entry(slot).or_default();
-                    entry.0 += 1;
-                    entry.1 = stored(&func, (bi, si));
                 }
                 term_places(&block.term, &mut |p, how| {
                     if p.local == Local(0) && how != PlaceUse::Read {
                         unknown.insert(slot_of(p, self.block).map(|(slot, _)| slot));
                     }
+                });
+            }
+            let closures: Vec<_> = (here.iter()).map(|(_, at)| stored(&func, *at)).collect();
+            let asked = (closures.iter().zip(&here))
+                .filter_map(|(c, (_, at))| {
+                    let (closure, _, env) = c.as_ref()?;
+                    let asked = Asked {
+                        at: *at,
+                        closure: *closure,
+                    };
+                    match env {
+                        Operand::Copy(p) if p.proj.is_empty() => Some((p.local, asked)),
+                        _ => None,
+                    }
+                })
+                .collect();
+            let mut envs = slot_envs::known(&func, asked);
+            for ((slot, _), stored) in here.iter().zip(closures) {
+                let entry = stores.entry(*slot).or_default();
+                entry.0 += 1;
+                entry.1 = stored.map(|(closure, code, env)| Made {
+                    closure,
+                    code,
+                    bare: matches!(env, Operand::Const(Const::Int(n), _) if n.get() == 0),
+                    env: match env {
+                        Operand::Copy(p) if p.proj.is_empty() => envs.remove(&p.local),
+                        _ => None,
+                    },
                 });
             }
         }
@@ -260,29 +301,24 @@ impl Slots {
     }
 }
 
-/// A copy of initializer `func` as the passes of a round leave it when nothing changes any more:
-/// where the maker's body has just been inlined, the closure it made is still spread over copies and
-/// flags that the round after next would have taken away.
-fn tidy(
-    program: &Program,
-    signatures: &[crate::callgraph::Signature],
-    func: &Function,
-) -> Function {
-    let mut func = func.clone();
+/// Leaves initializer `func` as the passes of a round leave it when nothing changes any more: where
+/// the maker's body has just been inlined, the closure it made is still spread over copies and flags
+/// that only the round after next would have taken away. The rounds' own passes over it find that
+/// work done.
+fn tidy(program: &Program, signatures: &[crate::callgraph::Signature], func: &mut Function) {
     let fold = crate::constfold::Program::of(signatures);
     let aggs = &program.aggs;
     for _ in 0..TIDY_ROUNDS {
-        let mut changed = crate::constfold::run(&fold, &mut func);
-        changed |= crate::copyprop::run(&mut func);
-        changed |= crate::addr_forward::run(aggs, &mut func);
-        changed |= crate::sroa::run(aggs, &mut func);
-        changed |= crate::dce::run(aggs, &mut func);
-        changed |= crate::simplify_cfg::run(&mut func);
+        let mut changed = crate::constfold::run(&fold, func);
+        changed |= crate::copyprop::run(func);
+        changed |= crate::addr_forward::run(aggs, func);
+        changed |= crate::sroa::run(aggs, func);
+        changed |= crate::dce::run(aggs, func);
+        changed |= crate::simplify_cfg::run(func);
         if !changed {
             break;
         }
     }
-    func
 }
 
 /// How often [`tidy`] goes over an initializer at most.
@@ -398,91 +434,13 @@ fn writes<'r>(
 }
 
 /// What statement `at` (block, statement) of initializer `func` stores into a slot, if that is a
-/// closure with constant code.
-fn stored(func: &Function, at: (usize, usize)) -> Option<Made> {
+/// closure with constant code: the type of a function value, the code and the environment.
+fn stored(func: &Function, at: (usize, usize)) -> Option<(AggId, FuncId, &Operand)> {
     let Stmt::Assign(_, Rvalue::Aggregate(closure, ops)) = &func.blocks[at.0].stmts[at.1] else {
         return None;
     };
-    let [Operand::Const(Const::Func(code), _), env] = ops.as_slice() else {
-        return None;
-    };
-    Some(Made {
-        closure: *closure,
-        code: *code,
-        bare: matches!(env, Operand::Const(Const::Int(n), _) if n.get() == 0),
-        env: match env {
-            Operand::Copy(p) if p.proj.is_empty() => env_known(func, p.local, at, *closure),
-            _ => None,
-        },
-    })
-}
-
-/// The functions in the environment at `env`, which statement `at` of `func` puts into a closure:
-/// the fields stored once, before it in its block, with a closure of constant code. `None` when the
-/// pointer is used for anything but such stores and that closure.
-fn env_known(func: &Function, env: Local, at: (usize, usize), closure: AggId) -> Option<Known> {
-    let mut agg = None;
-    // Per field: how often it is stored into, and the function of the one store in `at`'s block
-    // before it.
-    let mut fields: FxHashMap<u32, (u32, Option<Known>)> = FxHashMap::default();
-    let mut defs = 0;
-    let mut ok = true;
-    for (bi, block) in func.blocks.iter().enumerate() {
-        for (si, stmt) in block.stmts.iter().enumerate() {
-            let mut reads = 0;
-            let mut write = None;
-            stmt_places(stmt, &mut |p, how| {
-                if p.local != env {
-                    return;
-                }
-                match (p.proj.as_slice(), how) {
-                    ([], PlaceUse::Read) => reads += 1,
-                    ([], PlaceUse::Write) => defs += 1,
-                    ([Proj::Deref(Ty::Agg(a)), Proj::Field(f)], PlaceUse::Write)
-                        if *agg.get_or_insert(*a) == *a =>
-                    {
-                        write = Some(*f)
-                    }
-                    _ => ok = false,
-                }
-            });
-            // Its only use as a value is the closure it goes into.
-            ok &= reads == usize::from((bi, si) == at);
-            if let (Some(f), Stmt::Assign(_, rv)) = (write, stmt) {
-                let entry = fields.entry(f).or_default();
-                entry.0 += 1;
-                entry.1 = match rv {
-                    Rvalue::Aggregate(c, ops) if *c == closure && bi == at.0 && si < at.1 => {
-                        match ops.as_slice() {
-                            [Operand::Const(code @ Const::Func(_), t), its] => {
-                                let mut fields = vec![(0, code.clone(), *t)];
-                                // One that captures nothing has no environment, which is known too.
-                                if let Operand::Const(none @ Const::Int(_), u) = its {
-                                    fields.push((1, none.clone(), *u));
-                                }
-                                Some(Known {
-                                    agg: closure,
-                                    fields,
-                                    nested: vec![],
-                                })
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-            }
-        }
-        term_places(&block.term, &mut |p, _| ok &= p.local != env);
+    match ops.as_slice() {
+        [Operand::Const(Const::Func(code), _), env] => Some((*closure, *code, env)),
+        _ => None,
     }
-    let mut nested: Vec<(u32, Known)> = (fields.into_iter())
-        .filter(|(_, (count, _))| *count == 1)
-        .filter_map(|(f, (_, known))| Some((f, known?)))
-        .collect();
-    nested.sort_by_key(|(f, _)| *f);
-    (ok && defs == 1 && !nested.is_empty()).then_some(Known {
-        agg: agg?,
-        fields: vec![],
-        nested,
-    })
 }

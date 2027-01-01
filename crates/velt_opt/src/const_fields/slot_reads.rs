@@ -100,8 +100,9 @@ pub(super) fn run(
     let Some(mut slots) = specs.slots.take() else {
         return false;
     };
-    let made = slots.made(program);
+    let made = slots.made(program, away);
     let changed = !made.is_empty() && change(program, specs, ro, away, (&slots, &made));
+    away.finish(program);
     specs.slots = Some(slots);
     changed
 }

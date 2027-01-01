@@ -12,6 +12,7 @@
 
 mod fields;
 mod readonly;
+mod slot_envs;
 mod slot_reads;
 mod slots;
 mod specialize;
