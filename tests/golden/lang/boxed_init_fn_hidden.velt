@@ -1,5 +1,5 @@
 // A function that an initializer makes an `any` (a field's, a static one's, a module constant's):
-// read out as a type that lists fewer parameters, then widened, it would lose an argument (#6363).
+// read out as a type that lists fewer parameters, then widened, it gets every argument (#6363).
 class Held {
   a: any = (n: number = 9) => n;
   static b: any = (s: string = "none") => s;

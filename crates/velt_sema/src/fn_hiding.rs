@@ -53,7 +53,8 @@
 //!
 //! So does the closure that a write or a call through `any` stores as a function type
 //! (`self.k = f` into a `Record<string, () => void>`, `body/expr/dynamic_fn_views.rs`), where the
-//! program widens a value of that type (#5946).
+//! program widens a value of that type (#5946). A conversion written in a body (`o.f as () =>
+//! void`) has its entry made with it, and gets it once all widenings are known (`entries`).
 //!
 //! A hide that stays where it is made matches no widening (`stays`): a function passed to a
 //! parameter of a function called by name, whose body only calls that parameter (`run(tick)`
@@ -65,10 +66,12 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 
 mod boxed;
+mod entries;
 mod follow;
 mod instances;
 
 use boxed::{boxed_fns, may_hide};
+pub(crate) use entries::settle_entries;
 use follow::{closure_vals, resolve, stays, values, Arg, Calls, Follow, Val};
 pub(crate) use instances::Sites;
 
@@ -113,6 +116,9 @@ pub(crate) enum Unwrap {
     No,
     /// One made from a rest function (a cast), or an arrow with a rest entry (#4681).
     Cast,
+    /// A dynamic value converted in a body, whose closure gets this rest entry where the program
+    /// widens a value of its type ([`settle_entries`]): then a `Cast`, else a `No`.
+    Waiting(DefId),
     /// One made from a rest wrapper converted to another function type taking no parameters,
     /// made only where the program makes one of `Cast`: a hide only in such a program.
     Derived,
@@ -194,8 +200,8 @@ impl Ctx<'_> {
     }
 
     /// A dynamic value converted to function type `ty` at `span` (module docs), by a closure with a
-    /// rest entry when `entered` (`body/expr/hidden_entry.rs` `dynamic_entry`).
-    pub(crate) fn note_dynamic_fn(&mut self, ty: TyId, span: Span, entered: bool) {
+    /// rest entry or without (`body/expr/hidden_entry.rs` `dynamic_entry`).
+    pub(crate) fn note_dynamic_fn(&mut self, ty: TyId, span: Span, unwrap: Unwrap) {
         if arity(self, ty).is_some() {
             (self.fn_hiding).push(Event::Hide {
                 ty,
@@ -203,10 +209,7 @@ impl Ctx<'_> {
                 closure: None,
                 dynamic: true,
                 rest: true,
-                unwrap: match entered {
-                    true => Unwrap::Cast,
-                    false => Unwrap::No,
-                },
+                unwrap,
                 within: self.checking.last().copied(),
             });
         }
@@ -334,7 +337,7 @@ pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
                 closure,
                 dynamic,
                 rest,
-                unwrap,
+                unwrap: entries::settled(cx, unwrap),
                 within,
             }),
             Event::Widen { .. } => None,
