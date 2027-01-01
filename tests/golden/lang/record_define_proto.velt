@@ -1,0 +1,82 @@
+// `Object.defineProperty` and `Reflect.defineProperty` make an own key `__proto__` of a record, as a
+// literal's computed key, a spread and `Object.fromEntries` do (#8421); an assignment makes none
+// (#6516). Once it is there, an assignment writes it.
+// check: no leaks
+const name: string = ["__proto__"][0];
+function show(what: string, r: Record<string, number>): void {
+  console.log(what, Object.keys(r).join(), typeof r[name] === "number" ? r[name] : "-", JSON.stringify(r), Object.hasOwn(r, name));
+}
+
+const defined: Record<string, number> = {};
+Object.defineProperty(defined, name, { value: 1, enumerable: true, writable: true, configurable: true });
+defined["b"] = 2;
+show("defineProperty", defined);
+
+const literal: Record<string, number> = {};
+Object.defineProperty(literal, "__proto__", { value: 1, enumerable: true, writable: true, configurable: true });
+show("by its name", literal);
+
+const reflected: Record<string, number> = {};
+console.log(Reflect.defineProperty(reflected, name, { value: 1, enumerable: true, writable: true, configurable: true }));
+show("Reflect.defineProperty", reflected);
+
+const held: any = {} as Record<string, number>;
+console.log(Reflect.defineProperty(held, name, { value: 3, enumerable: true, writable: true, configurable: true }));
+held.b = 4;
+show("held as any", held as Record<string, number>);
+
+const assigned: Record<string, number> = {};
+assigned[name] = 1;
+assigned["b"] = 2;
+show("assignment", assigned);
+
+show("fromEntries", Object.fromEntries([[name, 1], ["b", 2]]));
+show("spread", { ...defined });
+show("computed key", { [name]: 1, b: 2 });
+show("JSON.parse", JSON.parse('{"__proto__":1,"b":2}') as Record<string, number>);
+
+const hidden: Record<string, number> = {};
+Object.defineProperty(hidden, name, { value: 1, enumerable: false, writable: true, configurable: true });
+console.log("hidden", Object.keys(hidden).join(), hidden[name], Object.hasOwn(hidden, name));
+
+const again: Record<string, number> = {};
+Object.defineProperty(again, name, { value: 1, enumerable: true, writable: true, configurable: true });
+Object.defineProperty(again, name, { value: 5, enumerable: true, writable: true, configurable: true });
+again[name] = 7;
+show("defined twice, then assigned", again);
+delete again[name];
+show("deleted", again);
+again[name] = 9;
+show("assigned after the delete", again);
+
+// Another key is defined as before.
+const other: Record<string, number> = {};
+Object.defineProperty(other, "__proto", { value: 1, enumerable: true, writable: true, configurable: true });
+console.log(Reflect.defineProperty(other, "proto__", { value: 2, enumerable: true, writable: true, configurable: true }));
+show("other names", other);
+
+// A record with number keys keeps their order beside it.
+const numbered: Record<string, number> = { 10: 1, 2: 2, b: 3 };
+Object.defineProperty(numbered, name, { value: 4, enumerable: true, writable: true, configurable: true });
+numbered[1] = 5;
+show("number keys", numbered);
+
+// Defined while a for-in walks the record: the walk has the keys it started with.
+const walked: Record<string, number> = { a: 1, b: 2, c: 3 };
+const seen: string[] = [];
+for (const k in walked) {
+  seen.push(k);
+  if (k === "a") {
+    Object.defineProperty(walked, name, { value: 9, enumerable: true, writable: true, configurable: true });
+    Reflect.defineProperty(walked, "late", { value: 8, enumerable: true, writable: true, configurable: true });
+  }
+}
+const after: string[] = [];
+for (const k in walked) after.push(k);
+console.log(seen.join(), after.join(), Object.entries(walked).join("|"), Object.values(walked).join());
+
+// What was defined hidden, and may be defined again, is replaced.
+const replaced: Record<string, number> = {};
+Object.defineProperty(replaced, name, { value: 1, enumerable: false, writable: false, configurable: true });
+Object.defineProperty(replaced, name, { value: 2, enumerable: true, writable: true, configurable: true });
+show("hidden, then an entry", replaced);

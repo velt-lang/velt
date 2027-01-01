@@ -1,6 +1,7 @@
 // velt/net (internal): the listeners `velt dev`'s supervisor hands a program (std/net/tcp_sched.velt
 // `tcpListen`, `tcpListenTls`).
 
+import "velt/prelude/bits";
 import { IoResult } from "velt/native/result";
 import { hookCall } from "velt/lang/intrinsics";
 import { processEnv } from "velt/lang/hooks/process";

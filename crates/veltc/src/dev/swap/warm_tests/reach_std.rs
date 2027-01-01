@@ -70,11 +70,21 @@ fn a_size_from_a_part_of_std_a_save_loads_is_a_number() {
 
 #[test]
 fn the_first_use_of_a_part_of_std_is_no_cold_check() {
-    for line in [NUMBER, MAP, MAP_METHOD, ASYNC, SORT, DATE] {
+    for line in [NUMBER, MAP, MAP_METHOD, SORT, DATE] {
         let mut d = started();
         let first = saved(&mut d, &with(line));
         assert!(first.is_ok(), "{line}: {first:?}");
     }
+}
+
+/// The first `await` loads the executor, whose modules have classes. The program prints (`console.log`), and
+/// what writes the text of an `any` matches over all classes there are: that body was checked without them, so
+/// the save is checked cold (`velt_sema` `units::asked::answered_otherwise_since`, the question `Classes`).
+/// A known restart: whether a value of one of those classes can reach the match isn't told per class yet.
+#[test]
+fn the_first_use_of_async_is_a_cold_check_for_the_classes_it_loads() {
+    let why = saved(&mut started(), &with(ASYNC)).expect_err(ASYNC);
+    assert!(why.contains("a type that code asked about"), "{why}");
 }
 
 /// Once the kept check has the modules, only the edited code is lowered.

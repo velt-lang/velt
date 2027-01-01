@@ -275,6 +275,7 @@ impl Ctx<'_> {
             .cloned()
             .collect();
         let (mut own, mut told) = (Holders::default(), Holders::default());
+        let mut classes = Holders::default();
         // Of each object: could the program tell a copy of it, and has it each key written through
         // an `any`? A plain object without one keeps what is written beside its fields, as a copy
         // does; an instance of a class never does.
@@ -300,7 +301,13 @@ impl Ctx<'_> {
             let written = self.holds_written(t, &writes, &mut told);
             // One with code of its own only where the program writes a field of it: a view of such an
             // object costs more than the copy, which nobody tells from it otherwise.
-            if self.declared_by_std(t) || !written && self.runs_own_code(t, &mut own) {
+            // Nor one that holds an instance of a class of the program: the instance is read as itself
+            // wherever it is, and a view of all that can be given there made counted arrays of a program's
+            // lists (a type of options with a pair in it, under 50 sources).
+            if self.declared_by_std(t)
+                || self.runs_own_code(t, &mut own)
+                    && (!written || self.holds_own_class(t, &mut classes))
+            {
                 continue;
             }
             // May the keys written through an `any` be the object's?
@@ -346,6 +353,13 @@ impl Ctx<'_> {
     /// what an accessor answers, a copy doesn't show. `own`: what is known of others.
     fn runs_own_code(&mut self, t: TyId, own: &mut Holders) -> bool {
         own.holds(self, t, &mut |cx, x| cx.has_own_code(x))
+    }
+
+    /// Does an object of type `t`, or one within it, hold an instance of a class that std doesn't declare?
+    fn holds_own_class(&mut self, t: TyId, classes: &mut Holders) -> bool {
+        classes.holds(self, t, &mut |cx, x| {
+            cx.class_of(x).is_some() && !cx.declared_by_std(x)
+        })
     }
 
     /// [`Self::runs_own_code`] of an object of type `x` itself.
