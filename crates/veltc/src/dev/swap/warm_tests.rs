@@ -51,6 +51,7 @@ mod std_methods;
 mod std_modules;
 mod std_uses;
 mod tested;
+mod throws;
 mod two_in_one;
 mod views_kept;
 
