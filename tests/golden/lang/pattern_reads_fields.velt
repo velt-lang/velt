@@ -1,0 +1,149 @@
+// An object taken apart by a pattern, in a parameter or a declaration: each name has the field as it was
+// then, and what the pattern doesn't name is left alone.
+class Box {
+  n: number = 1;
+  next: Box | null = null;
+}
+
+type Props = { text: string; list: number[]; n: number; inner: { k: string; box: Box } };
+type Context = { props: Props; box: Box; other: Box };
+
+function make(text: string): Context {
+  const box = new Box();
+  box.next = box;
+  const props: Props = { text, list: [1, 2], n: 3, inner: { k: "k", box } };
+  return { props, box, other: new Box() };
+}
+
+const param = ({ props }: Context) => () => `${props.text} ${props.list.length}`;
+const nested = ({ props: { inner: { k }, n } }: Context) => k + n;
+const several = ({ box, props: { list } }: Context) => {
+  box.n += 1;
+  list.push(box.n);
+  return list.length;
+};
+
+function declared(c: Context): string {
+  const { props, other } = c;
+  let { n, text } = props;
+  n += 1;
+  text += "!";
+  c.props = make("replaced").props;
+  other.n = 9;
+  return `${props.text} ${n} ${text} ${c.props.text} ${c.other.n}`;
+}
+
+function changed(c: Context): string {
+  const { text, n, list } = c.props;
+  c.props.text = "changed";
+  c.props.n = 50;
+  c.props.list = [];
+  return `${text} ${n} ${list.length} ${c.props.text}`;
+}
+
+function kept(c: Context): Box {
+  const { inner } = c.props;
+  return inner.box;
+}
+
+function swapped(a: { x: string; y: string; z: string }): string {
+  let { x, y } = a;
+  ({ x, y } = { x: y, y: x });
+  a.x = "new";
+  return x + y + a.x + a.z;
+}
+
+async function later({ props, box }: Context): Promise<string> {
+  const { inner } = props;
+  await Promise.resolve();
+  box.n = 4;
+  return `${inner.k} ${inner.box.n} ${props.text}`;
+}
+
+function gone(): string[] {
+  const names: string[] = [];
+  for (const { props } of [make("one"), make("two")]) {
+    names.push(props.text);
+  }
+  const { props: { text } } = make("three".repeat(10));
+  names.push(text);
+  return names;
+}
+
+// A part that gets another value, or is written through its name, while the name lives.
+type Parts = { props: { k: string; v: number; list: number[] }; box: Box };
+
+function parts(): Parts {
+  return {
+    props: { k: "a key that is long enough for the heap", v: 1, list: [1] },
+    box: new Box(),
+  };
+}
+
+function through(c: Parts): string {
+  const { props } = c;
+  props.v = 5;
+  props.k = "changed";
+  props.list.push(2);
+  return `${c.props.v} ${c.props.k} ${c.props.list.length} ${props.v}`;
+}
+
+const written = ({ props }: Parts) => {
+  props.v = 6;
+  return props.v;
+};
+
+function replacedHere(c: Parts): string {
+  const { props } = c;
+  c.props = { k: "new", v: 9, list: [] };
+  return `${props.k} ${c.props.k}`;
+}
+
+function viaCall(c: Parts, f: () => void): string {
+  const { props: { k, list } } = c;
+  f();
+  return `${k} ${list.length}`;
+}
+
+function keptFor(c: Parts): () => string {
+  const { props } = c;
+  return () => props.k + props.list.length;
+}
+
+function given(c: Parts): { k: string; v: number; list: number[] } {
+  const { props } = c;
+  return props;
+}
+
+let held: Parts = parts();
+
+function other(): void {
+  held.props = { k: "q", v: 0, list: [] };
+  held = parts();
+  held.props.k = "again";
+}
+
+function whileNamed(): void {
+  const a = parts();
+  console.log(through(a), a.props.v, a.props.k);
+  console.log(written(a), a.props.v, replacedHere(a), a.props.k);
+  console.log(viaCall(held, other), held.props.k);
+  const k = keptFor(held);
+  held.props.k = "later";
+  const g = given(held);
+  held.props.k = "last";
+  console.log(k(), g.k);
+}
+
+async function main() {
+  const c = make("a text that is long enough for a heap of its own");
+  console.log(param(c)(), nested(c), several(c), c.box.n, c.props.list);
+  console.log(declared(make("d")));
+  console.log(changed(make("e")));
+  console.log(kept(make("f")).n, swapped({ x: "1", y: "2", z: "3" }));
+  console.log(await later(make("g")));
+  console.log(gone());
+  whileNamed();
+}
+
+main();

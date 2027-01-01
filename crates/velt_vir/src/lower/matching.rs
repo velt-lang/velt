@@ -391,6 +391,10 @@ impl FnLower<'_, '_> {
             }
             return;
         }
+        // What the pattern doesn't name of an object stored in place is left alone.
+        if self.let_pat_in_place(pat, init, ty) {
+            return;
+        }
         // A destructuring `const` of a place (`const { a } = o`) binds by reference into it.
         // When other owners or a closure may replace parts of it while the bindings live (it is,
         // or is reached through, a counted object, or lies in a shared cell), they take shares.
