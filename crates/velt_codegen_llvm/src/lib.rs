@@ -194,8 +194,8 @@ fn emit_object_for(
 
 /// [`emit_object_timed`] for large programs: one object per codegen unit, compiled by parallel
 /// clang processes (see `units`), at most one per core. `units`: how many (`None`: from the size
-/// of the program, one below 64 000 VIR statements). WebAssembly targets always get one
-/// object.
+/// of the program, one below 64 000 VIR statements). A WebAssembly target gets one object unless
+/// a count is named.
 pub fn emit_objects_timed(
     program: &vir::Program,
     opts: &CodegenOptions,
@@ -289,20 +289,24 @@ fn emit_objects_from(
     // (`VELT_CODEGEN_GROUPS` names another count, or `0` for the contiguous split of
     // `units::plan_apart`, for comparisons); a small one into the executor and the rest
     // (`units::plan_executor`) or not at all.
+    // A WebAssembly program is one unit unless a count is named (`VELT_CODEGEN_UNITS`, or
+    // `VELT_CODEGEN_GROUPS`, where `size` is the native split).
+    let wasm = triple.is_wasm();
     let groups = match std::env::var("VELT_CODEGEN_GROUPS").as_deref() {
-        Ok("size") | Err(_) => Some(units::GroupCount::BySize),
+        Ok("size") => Some(units::GroupCount::BySize),
+        Err(_) => (!wasm).then_some(units::GroupCount::BySize),
         Ok(n) => n
             .parse::<usize>()
             .ok()
             .filter(|&n| n > 1)
             .map(units::GroupCount::Fixed),
     }
-    .filter(|_| units.is_none() && !triple.is_wasm())
+    .filter(|_| units.is_none())
     .filter(|_| units::by_content(program));
-    let count = if triple.is_wasm() {
-        1
-    } else if groups.is_some() {
+    let count = if groups.is_some() {
         2
+    } else if wasm && units.is_none() {
+        1
     } else {
         units::unit_count(program, units)
     };
@@ -331,7 +335,10 @@ fn emit_objects_from(
         let ir =
             module::emit_unit_capped(program, &triple, opts.optimize, unit, &plan.shared, &caps)?;
         let start = Instant::now();
-        let (obj, hit) = clang::compile_cached(ir, &triple, opts.optimize, cache)?;
+        let (obj, hit) = match wasm {
+            true => (llc::compile(&ir, &triple, opts.optimize)?, false),
+            false => clang::compile_cached(ir, &triple, opts.optimize, cache)?,
+        };
         Ok((obj, hit, start.elapsed()))
     };
     let results = parallel(&plan.units, compile);
