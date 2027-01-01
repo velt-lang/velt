@@ -10,13 +10,13 @@
 //! there, would leave its first half in the output. Such an arrow makes its value first
 //! ([`value_first`]), and such a function has no second definition.
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 use velt_syntax::visit::{self, Visit};
 
 use super::component::synthetic;
 use super::write::{may_write, Writing};
-use crate::body::{FnCx, Want};
+use crate::body::{FnCx, LocalKind, Want};
 use crate::collect::jsx_written;
 use crate::defs::FnKind;
 use crate::hir::{self, TyId, TyKind};
@@ -72,8 +72,9 @@ impl FnCx<'_, '_> {
     fn writing_params(&mut self, t: TyId, at: Span) -> Option<Vec<TyId>> {
         let params = self.void_params(t)?;
         let last = *params.last()?;
-        let w = self.jsx_provider(at)?.writer?;
-        (last == w.out).then_some(params)
+        let out = self.jsx_provider(at)?.writer?.out;
+        let extends = |fx: &mut Self| fx.is_class(last) && fx.fits(last, out);
+        (last == out || extends(self)).then_some(params)
     }
 
     /// The parameters of function type `t`, or a value with that call signature, if it gives nothing.
@@ -84,6 +85,57 @@ impl FnCx<'_, '_> {
             TyKind::FnPtr { params, ret, .. } if *ret == self.cx.ty.unit => Some(params.clone()),
             _ => None,
         }
+    }
+
+    /// Is `t` a class?
+    pub(super) fn is_class(&self, t: TyId) -> bool {
+        self.adt_of(t).is_some_and(|(d, _)| self.is_class_def(d))
+    }
+
+    /// `e` as a statement, or what an arrow function gives where nothing is wanted of it, if it is JSX:
+    /// written, for one that is made up of a branch (`write::shown`); else an element that would be
+    /// made and dropped without a word, which is an error where the runtime writes.
+    pub(crate) fn jsx_statement(&mut self, e: &ast::Expr) -> Option<hir::Expr> {
+        if !holds_jsx(e) || jsx_written::asks(self.cx, self.module).is_none() {
+            return None;
+        }
+        let made_up = matches!(&e.kind, ast::ExprKind::Jsx(_) if e.id == ast::NodeId(u32::MAX));
+        if made_up {
+            return self.written_result(e);
+        }
+        self.dropped_jsx(e);
+        Some(self.expr(e, None, Want::Borrow))
+    }
+
+    fn dropped_jsx(&mut self, e: &ast::Expr) {
+        let Some(p) = self.jsx_provider(e.span) else {
+            return;
+        };
+        let Some(w) = p.writer else { return };
+        let wanted = (self.f.kinds.iter().zip(&self.f.locals).rev())
+            .find(|(k, _)| **k == LocalKind::Param)
+            .map(|(_, l)| l.ty)
+            .filter(|t| self.f.discards_value && self.is_class(*t));
+        let out = self.cx.display(w.out);
+        let Some(wanted) = wanted.map(|t| self.cx.display(t)) else {
+            let msg =
+                format!("this JSX is dropped: it writes to `{out}`, and nothing is wanted here");
+            return self.cx.err(msg, e.span);
+        };
+        let another = match wanted == out {
+            true => "another ",
+            false => "",
+        };
+        self.cx.error(
+            Diagnostic::error(
+                format!("this JSX is dropped: it writes to `{out}`, and what is wanted here writes to {another}`{wanted}`"),
+                e.span,
+            )
+            .with_note(format!(
+                "the file's JSX comes from \"{}\"; import the tags (`jsxImportSource`) and what takes them from one package",
+                p.source
+            )),
+        );
     }
 
     /// Binds [`OUT_PARAM`] to parameter `l` of the arrow being checked.
