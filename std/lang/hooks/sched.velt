@@ -423,6 +423,11 @@ export function schedModuleFixed(desc: usize, slot: u64): usize {
   return mod.fixed(desc, slot);
 }
 
+/** Are functions in module state made to last? 1: yes (sched_module.velt). */
+export function schedModuleLasting(): u8 {
+  return mod.lasting();
+}
+
 /** `velt_module_block`: the module state block without the slot check (the root's `main`). */
 export function schedModuleBlock(desc: usize): usize {
   return mod.block(desc);
