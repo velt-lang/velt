@@ -230,6 +230,17 @@ async function main() {
   console.log(draw("x"), draw("y"));
   captured(made((props) => <li>{props.to}</li>));
   console.log(perhaps());
+  // A `key` that this runtime isn't told of: what its index calls runs all the same.
+  log.length = 0;
+  const keys = [0, 1];
+  console.log(
+    view(() => (
+      <p>
+        <Hidden key={keys[say(1)]} n={3} />
+      </p>
+    )),
+    log.join(),
+  );
   const kit = { Named };
   console.log(
     view(() => (

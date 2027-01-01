@@ -17,6 +17,7 @@ use super::props::ElementProps;
 use super::provider::Provider;
 use super::write::{ident, only_reads, Writer, Writing};
 use super::write_fn::OUT_PARAM;
+use super::write_later::Later;
 use crate::body::{FnCx, LocalKind, Want};
 use crate::collect::jsx_written;
 use crate::hir::{self, Callee, DefId, ExprKind as H, StmtKind as S, TyId};
@@ -115,7 +116,15 @@ impl FnCx<'_, '_> {
             }
             WrittenBy::Second(_) => return None,
         };
-        let written = w.written;
+        // The `key` a runtime is told of is written before the component, and evaluated after the props.
+        let mut el = std::borrow::Cow::Borrowed(el);
+        let told = w
+            .key
+            .and_then(|d| Some((d, el.attrs.iter().find(|a| is_key(a))?.clone())));
+        if told.is_some() {
+            el.to_mut().attrs.retain(|a| !is_key(a));
+        }
+        let el = &*el;
         let Some(ElementProps { props, key, .. }) =
             self.component_props(p, el, &c, &tag, &mut lets)
         else {
@@ -139,22 +148,28 @@ impl FnCx<'_, '_> {
             let kind = S::Expr(key);
             lets.push(hir::Stmt { kind, span });
         }
-        args.push(ident(OUT_PARAM, el.span));
-        let ty = self.cx.fn_info(written).params.first().map(|p| p.ty);
-        let arrow = ast::ExprKind::Arrow {
-            type_params: vec![].into(),
-            params: vec![].into(),
-            ret: None,
-            throws: None,
-            body: ast::ArrowBody::Expr(Box::new(call_of(callee, args, el.span))),
-            is_async: false,
-        };
-        let h = self.closure(&synthetic(arrow, el.span), ty, true);
-        if let (H::Closure(c), true) = (&h.kind, takes_props) {
-            // As the runtime's adapter (`component_call`): it may be written again.
-            self.cx.fn_info_mut(*c).soft_moves.push(el.span);
+        let mut parts = vec![];
+        if let Some((d, ast::JsxAttr::Named { value, span, .. })) = told {
+            let (h, _) = self.attr_value(p, &value, None, span);
+            let (name, args) = (
+                "jsxWriteKey".to_string(),
+                vec![self.held_part(h, &mut lets)],
+            );
+            parts.push(Later::Call {
+                d,
+                name,
+                args,
+                span,
+            });
         }
-        let call = self.jsx_call(p, written, "jsxWritten", vec![h], el.span);
+        args.push(ident(OUT_PARAM, el.span));
+        parts.push(Later::Component(call_of(
+            callee,
+            &el.type_args,
+            args,
+            el.span,
+        )));
+        let call = self.written_by_parts(&w, p, parts, el.span);
         Some(self.with_lets(lets, call))
     }
 
@@ -288,7 +303,7 @@ impl FnCx<'_, '_> {
             args.push(self.named_props(props, lets, span));
         }
         args.push(ident(OUT_PARAM, span));
-        self.expr_stmt(&call_of(callee.clone(), args, span))
+        self.expr_stmt(&call_of(callee.clone(), &[], args, span))
     }
 
     /// `props` in a variable, declared in `lets`, that no source can name; and its name.
@@ -311,10 +326,16 @@ impl FnCx<'_, '_> {
     }
 }
 
-fn call_of(callee: ast::Expr, args: Vec<ast::Expr>, span: Span) -> ast::Expr {
+/// `callee<type_args>(args)`; the type arguments are those written at a tag, `<C<T> … />`.
+fn call_of(
+    callee: ast::Expr,
+    type_args: &[ast::TypeExpr],
+    args: Vec<ast::Expr>,
+    span: Span,
+) -> ast::Expr {
     let call = ast::ExprKind::Call {
         callee: Box::new(callee),
-        type_args: vec![],
+        type_args: type_args.to_vec(),
         args,
         optional: false,
     };
