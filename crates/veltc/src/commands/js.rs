@@ -185,7 +185,15 @@ impl Page {
     /// The form the TSX of file `i` is written in: shapes when its runtime has their functions, else the
     /// calls every runtime has.
     fn form(&self, i: usize) -> Tsx<'static> {
-        const SHAPES: [&str; 4] = ["template", "block", "child", "spread"];
+        const SHAPES: [&str; 7] = [
+            "template",
+            "block",
+            "child",
+            "spread",
+            "model",
+            "style",
+            "attributes",
+        ];
         let mut imports = self.files[i].imports.iter();
         let runtime = imports.find(|(spec, _)| spec == reach::RUNTIME);
         let gives = |to, n: &&str| reach::gives(&self.loaded, &self.files, to, n);

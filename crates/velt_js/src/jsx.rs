@@ -24,13 +24,38 @@ pub(crate) struct Writer<'c, 'a> {
 }
 
 /// What a value of a shape is, as its runtime numbers them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Anything,
     Text,
     Attribute,
     Handler,
     Model,
+    Style,
+    Spread,
+}
+
+impl Kind {
+    /// The function of the runtime that does what it asks, where only some pages have one.
+    fn function(self) -> Option<&'static str> {
+        match self {
+            Kind::Model => Some("model"),
+            Kind::Style => Some("style"),
+            Kind::Spread => Some("attributes"),
+            _ => None,
+        }
+    }
+
+    /// Of an attribute whose value is an expression.
+    fn of(name: &str) -> Kind {
+        let handler = |n: &str| n.starts_with(|c: char| c.is_ascii_uppercase());
+        match name {
+            "model" => Kind::Model,
+            "style" => Kind::Style,
+            _ if name.strip_prefix("on").is_some_and(handler) => Kind::Handler,
+            _ => Kind::Attribute,
+        }
+    }
 }
 
 /// The values of a shape being written.
@@ -50,8 +75,17 @@ impl Values {
 }
 
 /// The functions of a runtime, in the order they are imported.
-const NAMES: [&str; 8] = [
-    "jsx", "jsxs", "Fragment", "block", "child", "model", "spread", "template",
+const NAMES: [&str; 10] = [
+    "jsx",
+    "jsxs",
+    "Fragment",
+    "attributes",
+    "block",
+    "child",
+    "model",
+    "spread",
+    "style",
+    "template",
 ];
 
 impl<'c, 'a> Writer<'c, 'a> {
@@ -266,16 +300,7 @@ impl<'c, 'a> Writer<'c, 'a> {
         for a in &j.attrs {
             let mut o = Out::default();
             match a {
-                JsxAttr::Spread { expr, span } => {
-                    let shapes = matches!(self.how.tsx, Tsx::Shapes(_));
-                    let (open, close) = match shapes {
-                        true => (format!("...{}(", self.runtime("spread")), ")"),
-                        false => ("...".to_string(), ""),
-                    };
-                    o.own(&open, span.lo);
-                    o.add(self.expr(expr));
-                    o.own(close, span.hi);
-                }
+                JsxAttr::Spread { expr, span } => o = self.spread(expr, *span),
                 JsxAttr::Named { name, value, span } => {
                     let v = self.attribute(value.as_ref(), span.lo);
                     if is_key(name) {
@@ -306,6 +331,19 @@ impl<'c, 'a> Writer<'c, 'a> {
         out.own(")", at);
     }
 
+    /// `...x` among properties: of shapes what their runtime makes of `x`.
+    fn spread(&mut self, x: &'a ast::Expr, span: Span) -> Out {
+        let (open, close) = match self.how.tsx {
+            Tsx::Shapes(_) => (format!("...{}(", self.runtime("spread")), ")"),
+            Tsx::Calls(_) => ("...".to_string(), ""),
+        };
+        let mut out = Out::default();
+        out.own(&open, span.lo);
+        out.add(self.expr(x));
+        out.own(close, span.hi);
+        out
+    }
+
     fn attribute(&mut self, v: Option<&'a JsxAttrValue>, at: u32) -> Out {
         let mut out = Out::default();
         match v {
@@ -328,16 +366,22 @@ impl<'c, 'a> Writer<'c, 'a> {
             .iter()
             .map(|k| (*k as u8).to_string())
             .collect();
-        // A page without inputs needs nothing of what they do.
-        let model = match values.kinds.iter().any(|k| matches!(k, Kind::Model)) {
-            true => format!(", {}", self.runtime("model")),
-            false => String::new(),
+        // A page without any such value needs nothing of what does it.
+        let mut given: Vec<String> = vec![];
+        for kind in [Kind::Model, Kind::Style, Kind::Spread] {
+            if let Some(f) = kind.function().filter(|_| values.kinds.contains(&kind)) {
+                given.push(format!("{}: {}", kind as u8, self.runtime(f)));
+            }
+        }
+        let given = match given.is_empty() {
+            true => String::new(),
+            false => format!(", {{ {} }}", given.join(", ")),
         };
         let template = self.runtime("template");
         let mut top = Out::default();
         top.own(
             &format!(
-                "const {name} = {template}({shape}, [{}]{model}); ",
+                "const {name} = {template}({shape}, [{}]{given}); ",
                 kinds.join(", ")
             ),
             at,
@@ -359,36 +403,46 @@ impl<'c, 'a> Writer<'c, 'a> {
     /// `[tag, fixed, live, children]`.
     fn shape(&mut self, j: &'a JsxElement, values: &mut Values) -> String {
         let (mut fixed, mut live) = (vec![], vec![]);
+        // Beside a spread what stands later wins, so all of them are one object. It is the first value, so
+        // that an input has its `type` before its model is bound.
+        let spreads = j.attrs.iter().any(|a| matches!(a, JsxAttr::Spread { .. }));
+        let all = spreads.then(|| values.add(Out::default(), Kind::Spread));
+        live.extend(all.map(|v| format!("[\"...\", {v}]")));
+        let mut object: Vec<Out> = vec![];
         for a in &j.attrs {
             let (name, value, span) = match a {
                 JsxAttr::Named { name, value, span } => (name, value.as_ref(), span),
-                JsxAttr::Spread { expr, .. } => {
-                    let v = self.expr(expr);
-                    live.push(format!("[\"...\", {}]", values.add(v, Kind::Attribute)));
+                JsxAttr::Spread { expr, span } => {
+                    object.push(self.spread(expr, *span));
                     continue;
                 }
             };
             let text = name.to_source();
             let quoted = string(&text);
+            let kind = Kind::of(&text);
             match value {
                 _ if is_key(name) => values.key = Some(self.attribute(value, span.lo)),
+                _ if spreads && kind != Kind::Model => {
+                    let mut o = Out::default();
+                    o.own(&format!("{quoted}: "), span.lo);
+                    o.add(self.attribute(value, span.lo));
+                    object.push(o);
+                }
                 None => fixed.push(format!("{quoted}: \"\"")),
                 Some(JsxAttrValue::Str { value, .. }) => {
                     fixed.push(format!("{quoted}: {}", string(value)));
                 }
                 Some(_) => {
-                    let on = text.strip_prefix("on");
-                    let kind = if text == "model" {
-                        Kind::Model
-                    } else if on.is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase())) {
-                        Kind::Handler
-                    } else {
-                        Kind::Attribute
-                    };
                     let v = self.attribute(value, span.lo);
                     live.push(format!("[{quoted}, {}]", values.add(v, kind)));
                 }
             }
+        }
+        if let Some(v) = all {
+            let (at, out) = (j.span.lo, &mut values.values[v]);
+            out.own("{ ", at);
+            joined(object, at, out);
+            out.own(" }", at);
         }
         let mut children = vec![];
         self.shape_children(j, values, &mut children);
