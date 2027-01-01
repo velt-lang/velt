@@ -143,8 +143,7 @@ pub fn refusal(triple: &str) -> Option<String> {
                  Apple silicon, `aarch64-apple-ios-sim`"
             ));
         }
-        System::Ios { simulator: true } => return None,
-        System::Ios { simulator: false } | System::Android => system.name(),
+        System::Android => system.name(),
         _ => return None,
     };
     Some(format!(
@@ -216,7 +215,6 @@ mod tests {
     #[test]
     fn known_systems_without_support_are_refused_by_name() {
         for (triple, name) in [
-            ("aarch64-apple-ios", "does not build for iOS"),
             ("x86_64-apple-ios", "`aarch64-apple-ios-sim`"),
             ("aarch64-linux-android", "does not build for Android"),
         ] {
@@ -226,6 +224,7 @@ mod tests {
         for triple in [
             "x86_64-pc-windows-msvc",
             "aarch64-apple-darwin",
+            "aarch64-apple-ios",
             "aarch64-apple-ios-sim",
             "x86_64-unknown-linux-gnu",
             "aarch64-unknown-linux-musl",
