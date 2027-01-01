@@ -1,0 +1,57 @@
+// A request a server received has the method, URL and headers its server read, in a clone and in a
+// copy too, however many object files the program is built in (veltc's `std_cache.rs` builds it with
+// each of std's functions in one of its own), beside requests the program makes, whose URL is checked.
+import { RequestSource, serverRequest } from "velt/net/http";
+import { AbortSignal } from "velt/task";
+
+class Held implements RequestSource {
+  method(): string {
+    return "GET";
+  }
+  url(): string {
+    return "http://a.test/items?x=1";
+  }
+  header(name: string): string | null {
+    return name == "x-id" ? "7" : null;
+  }
+  hasHeader(name: string): bool {
+    return name == "x-id";
+  }
+  headers(): [string, string][] {
+    return [["x-id", "7"]];
+  }
+  hasBody(): bool {
+    return false;
+  }
+  async read(): Promise<u8[] | null> {
+    return null;
+  }
+  async body(): Promise<u8[]> {
+    return [];
+  }
+  signal(): AbortSignal | null {
+    return null;
+  }
+}
+
+function shown(r: Request): string {
+  return `${r.method} ${r.url} ${r.headers.get("x-id")}`;
+}
+
+function made(url: string): string {
+  try {
+    return new Request(url).url;
+  } catch (e) {
+    return `${e.name}: ${e.message}`;
+  }
+}
+
+const received = serverRequest(new Held());
+console.log(shown(received));
+console.log(shown(received.clone()));
+console.log(shown(new Request(received)));
+console.log(made("http://b.test/../c"));
+console.log(made(""));
+console.log(made("ab".slice(1, 1)));
+console.log(made("a text that is no URL and too long to be inline".slice(3, 3)));
+console.log(made("/a"));

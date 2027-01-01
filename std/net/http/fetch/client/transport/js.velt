@@ -58,10 +58,10 @@ function joined(headers: string[]): string throws IoError {
   const n = headers.length as i64;
   for (let i: i64 = 0; i + 1 < n; i += 2) {
     if (!validName(headers[i])) {
-      throw new IoError("EINVAL", `invalid header name "${headers[i]}"`);
+      throw new TypeError(`invalid header name "${headers[i]}"`);
     }
     if (!validValue(headers[i + 1])) {
-      throw new IoError("EINVAL", `invalid value of header ${headers[i]}`);
+      throw new TypeError(`invalid value of header ${headers[i]}`);
     }
   }
   return headers.join("\n");

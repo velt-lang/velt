@@ -46,9 +46,10 @@ function redirectMode(r: RequestRedirect): i64 {
 
 /**
  * Sends a request. Rejects with `IoError` when there is no response (`ECONNREFUSED`,
- * `ETIMEDOUT`, a TLS failure, an invalid URL or header: `EINVAL`), and with the signal's
- * `AbortError` (`TimeoutError` for `AbortSignal.timeout`) when it is aborted. An HTTP error
- * status is a response, not an error: check `res.ok`.
+ * `ETIMEDOUT`, a TLS failure), with the signal's `AbortError` (`TimeoutError` for
+ * `AbortSignal.timeout`) when it is aborted, and with a `TypeError` for an invalid URL, method or
+ * header. An HTTP error status is a response, not an error: check `res.ok`. A URL with a user name
+ * and password is accepted (Node refuses it).
  */
 @variant(
   "fetchPlain",
@@ -189,7 +190,7 @@ function outgoing(
   }
   const body = bodyParts(b);
   if (method == "GET" || method == "HEAD") {
-    throw new IoError("EINVAL", "Request with GET/HEAD method cannot have body.");
+    throw new TypeError("Request with GET/HEAD method cannot have body.");
   }
   let headers: string[] = [];
   const ct = sourceType(b) ?? impliedType(body.implied);

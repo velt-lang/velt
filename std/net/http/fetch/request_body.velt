@@ -90,7 +90,7 @@ class RequestChunks implements AsyncIterator<u8[]> {
     }
     const e = this.e;
     if (e.used && !e.drained) {
-      throw new IoError("EINVAL", "Invalid state: ReadableStream is locked");
+      throw new TypeError("Invalid state: ReadableStream is locked");
     }
     const body = e.drained ? null : e.body;
     const received = e.drained ? null : this.received;
