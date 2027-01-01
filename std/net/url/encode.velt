@@ -166,6 +166,15 @@ function startOf(b: u8[], n: usize): u8[] {
   return out;
 }
 
+/**
+ * The encoded bytes `out`, which are ASCII, as a text. A short result is read through first, as if it had to
+ * be checked: a copy of whole words right behind the writes of single bytes waits for each of them, which
+ * takes longer than the look.
+ */
+function encoded(out: u8[]): string {
+  return out.length < 32 ? strictUtf8(out) ?? "" : asciiText(out);
+}
+
 /** `s` percent-encoded with WHATWG set `set`; `FORM` also turns spaces into `+`. */
 export function encodeSet(s: string, set: i64): string {
   // Most texts need nothing: a look at the stored bytes before any copy. (A byte of a character
@@ -179,8 +188,10 @@ export function encodeSet(s: string, set: i64): string {
     return s.clone();
   }
   const b = bytesOf(s);
-  const out = startOf(b, at as usize);
-  for (let i = at as usize; i < b.length; i++) {
+  // (A copy of a few bytes costs more than writing them one by one.)
+  const from: usize = at < 16 ? 0 : at as usize;
+  const out = startOf(b, from);
+  for (let i = from; i < b.length; i++) {
     if (!inSet(b[i], set)) {
       out.push(b[i]);
     } else if (set == FORM && b[i] == SPACE) {
@@ -189,7 +200,7 @@ export function encodeSet(s: string, set: i64): string {
       pushEscape(out, b[i]);
     }
   }
-  return asciiText(out);
+  return encoded(out);
 }
 
 /**
@@ -213,15 +224,17 @@ export function encodeUri(s: string, keepReserved: bool): string | null {
     return null;
   }
   const b = bytesOf(s);
-  const out = startOf(b, at as usize);
-  for (let i = at as usize; i < b.length; i++) {
+  // (A copy of a few bytes costs more than writing them one by one.)
+  const from: usize = at < 16 ? 0 : at as usize;
+  const out = startOf(b, from);
+  for (let i = from; i < b.length; i++) {
     if (keptIn(b[i], low, high)) {
       out.push(b[i]);
     } else {
       pushEscape(out, b[i]);
     }
   }
-  return asciiText(out);
+  return encoded(out);
 }
 
 // Appends `%XX` (uppercase hex) for byte `b`.
