@@ -1,9 +1,22 @@
-// The generator of _null_proto_generator/index.velt: the code it writes makes a record without a
-// prototype, and looks at a value's constructor.
+// The generators of _null_proto_generator/index.velt: the code each writes holds something the
+// check of a whole program has to know of before it starts.
 import { InstanceRequest, Output } from "velt/generate";
 
+// A record without a prototype.
 export function make(req: InstanceRequest, out: Output): void {
   const t = req.model.type(req.args[0]);
   out.line(`const all: ${t.spelling} = Object.create(null);`);
   out.line(`return all;`);
+}
+
+// A test of a key that only this code tests: a function converted to a type without the property
+// keeps it.
+export function marked(req: InstanceRequest, out: Output): void {
+  out.line(`return "onlyHere" in ${req.params[0]};`);
+}
+
+// A read of a value's constructor.
+export function named(req: InstanceRequest, out: Output): void {
+  out.line(`const held: any = ${req.params[0]};`);
+  out.line(`return held.constructor.name;`);
 }
