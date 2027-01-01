@@ -33,10 +33,7 @@ pub(super) fn found(
             let Err(said) = link_names(req.target, &had, &link, tool, &dir) else {
                 break;
             };
-            let words: BTreeSet<&str> = (said.lines())
-                .filter(|l| l.contains("undefined symbol"))
-                .flat_map(|l| l.split(|c: char| c.is_whitespace() || "'`\"".contains(c)))
-                .collect();
+            let words = missing(&said);
             let before = had.len();
             had.retain(|name| !words.contains(symbol(req.target, name).as_str()));
             if had.len() == before {
@@ -52,6 +49,15 @@ pub(super) fn found(
         found.extend(had);
     }
     Ok(found)
+}
+
+/// The names a linker found nowhere, among other words of what it `said`: lld has `undefined symbol: f`
+/// for each, Apple's a heading and then `"_f", referenced from:`.
+fn missing(said: &str) -> BTreeSet<&str> {
+    (said.lines())
+        .filter(|l| l.contains("undefined symbol") || l.ends_with("\", referenced from:"))
+        .flat_map(|l| l.split(|c: char| c.is_whitespace() || "'`\"".contains(c)))
+        .collect()
 }
 
 /// The linker's arguments for system library `link` of a manifest, and for where this machine has it.
@@ -117,4 +123,29 @@ fn link_names(
     }
     args.extend(link.iter().cloned());
     tool.run(dir, &args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each linker's own words. The object that asks (`_velt_names`) is no missing name.
+    #[test]
+    fn the_missing_names_are_read_from_every_linker() {
+        let apple = "Undefined symbols for architecture arm64:\n  \"_one\", referenced from:\n      \
+                     _velt_names in names-4f2c1a.o\n  \"_two\", referenced from:\n      _velt_names in \
+                     names-4f2c1a.o\nld: symbol(s) not found for architecture arm64\nclang: error: linker \
+                     command failed with exit code 1 (use -v to see invocation)";
+        let words = missing(apple);
+        assert!(
+            words.contains("_one") && words.contains("_two"),
+            "{words:?}"
+        );
+        assert!(!words.contains("_velt_names"), "{words:?}");
+        let lld = "error: undefined symbol: one\n    note: referenced by names.o:(velt_names)\n\
+                   ld.lld: error: undefined symbol: 'two'";
+        let words = missing(lld);
+        assert!(words.contains("one") && words.contains("two"), "{words:?}");
+        assert!(!words.contains("velt_names"), "{words:?}");
+    }
 }

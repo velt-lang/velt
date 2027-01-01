@@ -1,12 +1,13 @@
-//! A package's C headers for Android: they are read by the clang of Android's NDK, which only a build for
-//! Android asks for. The NDK here is a directory made like one, whose clang is a script over zig's, so the
-//! test needs `VELT_ZIG`, as `c_headers.rs` does; without it it says so and passes.
+//! A package's C headers for a phone: they are read by the clang of Android's NDK, or by Xcode's for iOS,
+//! which only a build for it asks for. Here the NDK is a directory made like one and `xcrun` a program
+//! of ours, whose clang is a script over zig's, so the tests need `VELT_ZIG`, as `c_headers.rs` does; without it they say so and pass.
 
 #![cfg(unix)]
 
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::process::Output;
+use std::process::{Command, Output};
 
 mod no_window;
 mod test_dir;
@@ -47,7 +48,7 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-fn check(dir: &Path, target: &str, ndk: Option<&Path>, args: &[&str]) -> Output {
+fn build(dir: &Path, target: &str, ndk: Option<&Path>, args: &[&str]) -> Command {
     let mut velt = velt_cli::command();
     for name in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_HOME"] {
         velt.env_remove(name);
@@ -57,9 +58,8 @@ fn check(dir: &Path, target: &str, ndk: Option<&Path>, args: &[&str]) -> Output 
         .args(args)
         .current_dir(dir.join("app"))
         .env("NO_COLOR", "1")
-        .env("VELT_HOME", dir.join("home"))
-        .output()
-        .unwrap()
+        .env("VELT_HOME", dir.join("home"));
+    velt
 }
 
 fn text(o: &Output) -> String {
@@ -67,13 +67,8 @@ fn text(o: &Output) -> String {
     format!("{out}{err}")
 }
 
-#[test]
-fn a_build_for_android_reads_headers_with_the_ndk_s_clang() {
-    let Some(zig) = zig_env::zig("run clang") else {
-        return;
-    };
-    let tmp = test_dir::TestDir::new();
-    let dir = tmp.path();
+/// The packages `bind`, with a header and a C source, and `app`, which prints its numbers.
+fn project(dir: &Path) {
     let package = "import type { Package } from \"velt/package\";\n\nexport const pkg: Package = ";
     write(
         &dir.join("bind/package.velt"),
@@ -93,14 +88,36 @@ fn a_build_for_android_reads_headers_with_the_ndk_s_clang() {
         &dir.join("app/src/main.velt"),
         "import { numbers } from \"bind\";\n\nfunction main() {\n  console.log(numbers());\n}\n",
     );
+}
+
+/// Writes [`CLANG`] over `zig`, `first` its first lines, as the program `at`.
+fn clang(at: &Path, zig: &Path, first: &str) {
+    let text = CLANG.replace("ZIG", zig.to_str().unwrap());
+    write(at, &text.replacen('\n', &format!("\n{first}"), 1));
+    std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_build_for_android_reads_headers_with_the_ndk_s_clang() {
+    let Some(zig) = zig_env::zig("run clang") else {
+        return;
+    };
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    project(dir);
     let ndk = dir.join("ndk");
-    let clang = ndk.join("toolchains/llvm/prebuilt/this-host/bin/clang");
-    write(&clang, &CLANG.replace("ZIG", zig.to_str().unwrap()));
-    std::fs::set_permissions(&clang, std::fs::Permissions::from_mode(0o755)).unwrap();
+    clang(
+        &ndk.join("toolchains/llvm/prebuilt/this-host/bin/clang"),
+        &zig,
+        "",
+    );
     write(&ndk.join("source.properties"), "Pkg.Revision = 29.0.1\n");
 
     let android = "aarch64-linux-android";
-    let vir = |target: &str, ndk: Option<&Path>| check(dir, target, ndk, &["--emit", "vir"]);
+    let vir = |target: &str, ndk: Option<&Path>| {
+        let mut velt = build(dir, target, ndk, &["--emit", "vir"]);
+        velt.output().unwrap()
+    };
     let o = vir(android, None);
     let out = text(&o);
     assert!(!o.status.success(), "{out}");
@@ -128,4 +145,38 @@ fn a_build_for_android_reads_headers_with_the_ndk_s_clang() {
     let o = vir("x86_64-unknown-linux-gnu", Some(Path::new("/nowhere")));
     let out = text(&o);
     assert!(o.status.success() && !out.contains("29_i32"), "{out}");
+}
+
+#[test]
+fn a_build_for_ios_reads_headers_with_xcode_s_clang() {
+    let Some(zig) = zig_env::zig("run clang") else {
+        return;
+    };
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    project(dir);
+    // `xcrun --sdk iphonesimulator --show-sdk-version`, and `… clang <arguments>`.
+    let first = "[ \"$2\" = iphonesimulator ] || exit 1\n\
+                 if [ \"$3\" = --show-sdk-version ]; then echo 26.0; exit; fi\nshift 3\n";
+    clang(&dir.join("bin/xcrun"), &zig, first);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = [dir.join("bin")]
+        .into_iter()
+        .chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(path).unwrap();
+    let vir = |path: Option<&OsStr>| {
+        let mut velt = build(dir, "aarch64-apple-ios-sim", None, &["--emit", "vir"]);
+        velt.envs(path.map(|p| ("PATH", p))).output().unwrap()
+    };
+    // 29 is the header's for the script's system, and the length of `arm64-apple-ios17.4-simulator`.
+    let out = text(&vir(Some(&path)));
+    assert_eq!(out.matches("29_i32").count(), 2, "{out}");
+    if cfg!(not(target_os = "macos")) {
+        let o = vir(None);
+        let out = text(&o);
+        assert!(
+            !o.status.success() && out.contains("on a Mac with Xcode"),
+            "{out}"
+        );
+    }
 }

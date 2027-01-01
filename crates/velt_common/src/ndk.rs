@@ -88,9 +88,14 @@ impl Ndk {
         program(&self.toolchain, name)
     }
 
+    /// The directory with the system's headers and stub libraries.
+    pub fn sysroot(&self) -> PathBuf {
+        self.toolchain.join("sysroot")
+    }
+
     /// The stub libraries of the system for programs of `target`, those of [`API_LEVEL`].
     pub fn libraries(&self, target: &str) -> PathBuf {
-        let dir = self.toolchain.join("sysroot/usr/lib").join(target.trim());
+        let dir = self.sysroot().join("usr/lib").join(target.trim());
         dir.join(API_LEVEL.to_string())
     }
 }

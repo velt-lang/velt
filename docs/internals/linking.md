@@ -204,6 +204,16 @@ holds no file of the SDK or the NDK:
   program runs with pages of 4 KB too
   ([page sizes](https://developer.android.com/guide/practices/page-sizes)).
 
+- **`liblog.so`**: a stub with the one function std calls of Android's log
+  ([logging](https://developer.android.com/ndk/reference/group/logging)). Where stdout or stderr leads
+  to `/dev/null`, as in an app's process, each line is an entry of the log
+  (`std/lang/hooks/log_android.velt`); a program started from `adb shell` prints as on Linux.
+
+The kit is enough for a program in Velt alone. What a package brings of C needs Android's NDK, the one
+`ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` names or the newest in `$ANDROID_HOME/ndk` (`velt_common::ndk`):
+its clang reads the headers for `declare c const` and compiles C sources and crates, and its stubs of the
+system's other libraries (`links: ["android"]`) are linked with. Only a build for Android looks for one.
+
 No system linker can stand in for the kit: without one the link is an error. std's files for Android
 are Linux's, with a variant where bionic differs (`android` in `std/imports.velt`, before `linux`).
 

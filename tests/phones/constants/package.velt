@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "phone-constants",
+  version: "0.1.0",
+  description: "Constants of a phone's own C headers",
+  native: { c: { c: { headers: ["<errno.h>", "<fcntl.h>", "<math.h>"] } } },
+};

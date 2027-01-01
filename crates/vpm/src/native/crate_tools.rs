@@ -167,6 +167,12 @@ pub(super) fn configure(
         let cxx = script(scripts, "ndk-c++", &stripped(&cxx, remap, ""))?;
         let ar = ndk.program("llvm-ar").into_os_string();
         tools(cargo, target, [&linker, &cxx, &ar]);
+        let sysroot = ndk.sysroot();
+        // The author's own, with what this variable would hide.
+        let more = std::env::var(format!("{BINDGEN}_{name}")).or_else(|_| std::env::var(BINDGEN));
+        let more = more.unwrap_or_default();
+        let args = bindgen_args(zig.target_name(), &sysroot, &more);
+        cargo.env(format!("{BINDGEN}_{name}"), args);
     } else if target.contains("apple") {
         for variable in ["CFLAGS", "CXXFLAGS"] {
             let names = [format!("{variable}_{target}"), format!("{variable}_{name}")];
@@ -203,6 +209,19 @@ fn ios_bindgen(clang_target: &str, sdk: &str, set: Option<&str>) -> String {
         Some(set) => format!("{ours} {set}"),
         None => ours,
     }
+}
+
+/// bindgen's variable for clang's arguments, which it also reads with the target behind it.
+const BINDGEN: &str = "BINDGEN_EXTRA_CLANG_ARGS";
+
+/// What a crate's bindgen needs to read the headers in `sysroot` for `target`, as it has a clang of its own
+/// that knows neither; `more` is the author's own. It splits them as a shell does.
+fn bindgen_args(target: &str, sysroot: &Path, more: &str) -> String {
+    let args = format!(
+        "--target={target} --sysroot={}",
+        quote(&sysroot.display().to_string())
+    );
+    format!("{args} {more}").trim_end().to_string()
 }
 
 /// Names a build for `target` its C compiler, which is the linker too, its C++ compiler and its archiver.
@@ -653,6 +672,20 @@ mod tests {
         let ours = "--target=arm64-apple-ios17.4-simulator -isysroot '/X code/S.sdk'";
         assert_eq!(of(None), ours);
         assert_eq!(of(Some("-DX=1")), format!("{ours} -DX=1"));
+    }
+
+    #[test]
+    fn bindgen_is_told_the_target_and_its_headers() {
+        let args = |more| {
+            bindgen_args(
+                "aarch64-linux-android29",
+                Path::new("/my ndk/sysroot"),
+                more,
+            )
+        };
+        let ours = "--target=aarch64-linux-android29 --sysroot='/my ndk/sysroot'";
+        assert_eq!(args(""), ours);
+        assert_eq!(args("-DX=1"), format!("{ours} -DX=1"));
     }
 
     fn strings(list: &[&str]) -> Vec<String> {
