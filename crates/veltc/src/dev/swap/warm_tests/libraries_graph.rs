@@ -14,6 +14,7 @@ async function later(xs: number[]): Promise<number> {
 }
 async function main() {
   const m = kept();
+  seen += Number(\"0\");
   const on = m.get(\"a\");
   if (on !== undefined) on();
   const i = new Item(\"i\", () => { seen += 1; });

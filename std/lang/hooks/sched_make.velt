@@ -7,6 +7,7 @@ import * as jn from "./sched_join";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
 import * as isoF from "./sched_isolate_fields";
+import { modeOf } from "./sched_mode";
 import * as t from "./sched_task";
 import { refuseInRead } from "./sched_read";
 
@@ -195,7 +196,7 @@ export function liveUp(g: usize, e: usize): void {
     } else {
       m.inc(g + t.E_LIVE_X);
     }
-  } else if (m.ld32(g + t.E_MODE) !== 0) {
+  } else if (modeOf(g) !== 0) {
     m.inc(g + t.E_LIVE);
   } else {
     m.st(g + t.E_LIVE, m.ld(g + t.E_LIVE) + 1);
@@ -213,7 +214,7 @@ export function liveDown(g: usize, e: usize): usize {
     }
     return m.dec(g + t.E_LIVE_X) + m.loadRelaxed(g + t.E_LIVE);
   }
-  if (m.ld32(g + t.E_MODE) !== 0) {
+  if (modeOf(g) !== 0) {
     return m.dec(g + t.E_LIVE);
   }
   const n = m.ld(g + t.E_LIVE);

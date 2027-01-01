@@ -7,6 +7,7 @@
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import { modeSeen } from "./sched_mode";
 import * as q from "./sched_queue";
 import * as sf from "./sched_spawn_first";
 import * as t from "./sched_task";
@@ -45,7 +46,7 @@ function inputWokenInPoll(e: usize, k: usize, was: u32): void {
  */
 @noInline
 export function inputRequeue(e: usize, k: usize): void {
-  const now = m.load32Relaxed(e + t.E_MODE);
+  const now = modeSeen(e);
   q.lock(e, now);
   if (m.ld(e + t.E_SPAWNED) !== 0) {
     sf.spawnsFirst(e);

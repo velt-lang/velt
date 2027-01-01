@@ -520,11 +520,14 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "mutex_lock",
             "mutex_unlock",
             "panic_raise",
+            // A spawn, here and below: the program has none (`lazy_std::SCHED_JOBS`).
+            "sched_spawn",
             // The off-task hub (share_off.velt): a promise without the executor, or a function C
             // calls.
             "share_off",
             "share_off_id",
             "share_off_arm",
+            "sched_spawn_fut",
             // Tuple views: an `any` converted to or from a type holding a tuple in the program's
             // code (`Construct::TupleView`).
             "tuple_view_new",

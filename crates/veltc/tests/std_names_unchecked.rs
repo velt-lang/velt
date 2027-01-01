@@ -9,6 +9,7 @@ mod test_dir;
 const PLAIN: &str = "async function main() {\n  await yieldNow();\n  console.log(1);\n}\n";
 const TIMER: &str = "async function main() {\n  const done = new Promise<void>((resolve) => {\n    setTimeout(() => resolve(), 1);\n  });\n  await done;\n}\n";
 const INSTALL: &str = "import { installOnWorkers } from \"velt/task\";\nasync function main() {\n  await yieldNow();\n  const n = installOnWorkers(() => 1);\n  console.log(n !== undefined);\n}\n";
+const SPAWN: &str = "async function two() {\n  await yieldNow();\n}\nasync function main() {\n  await spawn(two());\n}\n";
 const SLEEP: &str = "async function main() {\n  await sleep(1);\n}\n";
 
 /// A name, code only a program with it needs, and a program with it.
@@ -31,6 +32,15 @@ const NAMES: &[(&str, &[&str], &str)] = &[
             "std/lang/hooks/fn_props_isolate::",
         ],
         INSTALL,
+    ),
+    (
+        "spawns",
+        &[
+            "std/lang/hooks/sched_spawn::",
+            "std/lang/hooks/sched_workers::startWorkers",
+            "std/lang/hooks/sched_monitor_lazy::",
+        ],
+        SPAWN,
     ),
     ("sleep", &["std/lang/hooks/sched::schedSleep"], SLEEP),
 ];

@@ -1,0 +1,31 @@
+// A program with timers and no `spawn` has one worker (#7066): a timer that comes due while the
+// code of `main` computes waits for it, as in Node, and so does what an `await` goes on with.
+function computes(ms: number): void {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {}
+}
+
+async function first(): Promise<string> {
+  await Promise.resolve();
+  console.log("a step of first");
+  return "first";
+}
+
+async function main() {
+  // timing: `main` computes past the time of these timers, which is what is checked.
+  setTimeout(() => console.log("10 ms"), 10);
+  // timing: as above.
+  setTimeout(() => console.log("1 ms"), 1);
+  const p = first();
+  computes(50);
+  console.log("computed");
+  console.log(await p);
+  // timing: as above.
+  const slow = new Promise<string>((resolve) => setTimeout(() => resolve("slow"), 20));
+  computes(50);
+  console.log("computed again");
+  console.log(await Promise.race([slow, p]));
+  console.log(await slow);
+}
+
+await main();

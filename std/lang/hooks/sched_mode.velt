@@ -1,0 +1,28 @@
+// velt/lang/hooks (internal): a worker's mode of the executor in Velt (sched_task.velt `E_MODE`), 0 as a
+// constant in a program that has the one worker.
+
+import { inline, stdUsed } from "velt/lang/intrinsics";
+import * as m from "./sched_mem";
+import { E_MODE } from "./sched_task";
+
+/**
+ * Worker `e`'s mode, read by its own thread (`E_MODE`). 0, the only thread at the executor, in a
+ * program that never spawns (`noteStdUse("spawns")`), whose other workers never start
+ * (sched_workers.velt `startAlone`).
+ */
+@inline("always")
+export function modeOf(e: usize): u32 {
+  if (stdUsed("spawns")) {
+    return m.ld32(e + E_MODE);
+  }
+  return 0;
+}
+
+/** `modeOf` of a worker whose thread may be another one. */
+@inline("always")
+export function modeSeen(e: usize): u32 {
+  if (stdUsed("spawns")) {
+    return m.load32Relaxed(e + E_MODE);
+  }
+  return 0;
+}

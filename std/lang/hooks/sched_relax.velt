@@ -33,6 +33,7 @@ import * as io from "./sched_io";
 import * as w from "./sched_io_write";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as mon from "./sched_monitor";
 import * as ow from "./sched_order_wait";
 import * as q from "./sched_queue";
@@ -324,7 +325,7 @@ function keeps(e: usize): bool {
 export function handOn(e: usize, g: usize): void {
   // The turn's work (sched_turn_ack.velt).
   const moving = ta.leaving();
-  const mode = m.ld32(e + t.E_MODE);
+  const mode = modeOf(e);
   q.lock(e, mode);
   let k = tq.takeAll(e);
   q.unlock(e, mode);
@@ -375,7 +376,7 @@ export function relax(g: usize): bool {
       return false;
     }
   }
-  const mode = m.ld32(g + t.E_MODE);
+  const mode = modeOf(g);
   q.lock(g, mode);
   const next = m.ld(g + t.E_NEXT);
   if (next !== 0) {
