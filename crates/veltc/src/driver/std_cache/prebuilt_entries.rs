@@ -69,6 +69,7 @@ pub(in crate::driver::std_cache) const FACTS: &[&str] = &[
     "nodeTimers",
     "reactorTls",
     "recordAccessors",
+    "recordFrozen",
     "stringTag",
     "thrownValue",
     "watchedClosures",

@@ -85,3 +85,6 @@ export const NULL_PROTO: u64 = 0x8000000000000000;
  * of a missing key that the record is a plain one.
  */
 export const DEFINES: u64 = 0x4000000000000000;
+
+/** The bit after that marks the entries of a frozen record (velt/lang/record/frozen). */
+export const FROZEN: u64 = 0x2000000000000000;

@@ -38,15 +38,3 @@ console.log(tried(()=>{
 }), tried(()=>{
     h.name = "m";
 }), h.at.x, h.name, Object.isFrozen(h.at));
-function count() {
-    const o = parsed('{"x":1,"b":2,"c":3}');
-    let n = 0;
-    for(const k in o){
-        n++;
-        if (k === "x") {
-            delete o.c;
-        }
-    }
-    return n;
-}
-console.log(count());

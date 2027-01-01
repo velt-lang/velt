@@ -1,0 +1,50 @@
+// velt/lang/record (internal): the frozen mark of a record (#8282). `Object.freeze` takes no `Record`
+// and no `any`, but an object type's value may be a view of a record: one cast from what `JSON.parse`
+// made. Freezing the view freezes the record (velt_vir `frozen_mark.rs`, `any_set.rs`,
+// `any_delete.rs`). The mark is a bit of its map, which a shaped record has empty. Loaded by
+// std/prelude/global/record_frozen.velt; lowering notes `recordFrozen` where a program freezes a view.
+
+import {
+  MAP_IS_MARKED,
+  MAP_MARK,
+  RECORD_FREEZE,
+  RECORD_HAS,
+  RECORD_IS_FROZEN,
+  RECORD_MAP,
+} from "velt/lang/hooks/keys";
+import { inline } from "velt/lang/intrinsics/decorators";
+import { FROZEN } from "velt/lang/map/layout";
+
+extend<K, V> Record<K, V> {
+  /** Marks the record frozen. */
+  [RECORD_FREEZE]() {
+    this[RECORD_MAP]();
+    if (this.entries != null) {
+      this.entries[MAP_MARK](FROZEN);
+    }
+  }
+
+  /** Is the record marked frozen? */
+  @inline("always")
+  [RECORD_IS_FROZEN](): bool {
+    return this.entries != null && this.entries[MAP_IS_MARKED](FROZEN);
+  }
+}
+
+/** `Object.freeze` of a view of the record `r`. */
+export function recordFreeze<V>(r: Record<string, V>): void {
+  r[RECORD_FREEZE]();
+}
+
+/** `Object.isFrozen` of a view of the record `r`. */
+export function recordIsFrozen<V>(r: Record<string, V>): bool {
+  return r[RECORD_IS_FROZEN]();
+}
+
+/** What a write of `key` in `r` is: 0 allowed, 1 a key of a frozen record, 2 one it lacks. */
+export function recordFrozenKey<V>(r: Record<string, V>, key: string): u8 {
+  if (!r[RECORD_IS_FROZEN]()) {
+    return 0;
+  }
+  return r[RECORD_HAS](key) ? 1 : 2;
+}

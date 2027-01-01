@@ -160,6 +160,11 @@ macro_rules! with_any_hooks {
             record_defined_own => lang_record_defined_any, "recordDefinedOwn", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_defined_set => lang_record_defined_any, "recordDefinedSet", sig(<A>(&mut Record(string, A), &string, &any) -> void), lowered;
             record_defined_delete => lang_record_defined_any, "recordDefinedDelete", sig(<A>(&mut Record(string, A), &string) -> bool), lowered;
+            /// A record frozen through a view of it (`velt_vir` `frozen_mark.rs`, `any_set.rs`, `any_delete.rs`).
+            record_freeze => lang_record_frozen, "recordFreeze", sig(<A>(&mut Record(string, A)) -> void), lowered;
+            record_is_frozen => lang_record_frozen, "recordIsFrozen", sig(<A>(&Record(string, A)) -> bool), lowered;
+            /// Whether a frozen record refuses a write of a key: 1 for one it has, 2 for another, else 0.
+            record_frozen_key => lang_record_frozen, "recordFrozenKey", sig(<A>(&Record(string, A), &string) -> u8), lowered;
             /// Whether a key a record held as an `any` lacks is a member it inherits (`velt_vir` `any_record.rs`).
             record_inherits => lang_hooks_record, "recordInherits", sig(<A>(&Record(string, A), &string) -> bool), lowered;
             record_own_get => lang_hooks_record, "recordOwnGet", sig(<A>(&Record(string, A), &string) -> any), lowered;

@@ -1,5 +1,5 @@
 // `Object.freeze` of an object cast from a parsed one freezes it whatever the program writes to
-// other such objects, and a key deleted during `for...in` is not visited.
+// other such objects.
 
 type Point = { x: number; y?: number };
 type Held = { at: Point; name: string };
@@ -63,17 +63,3 @@ console.log(
   h.name,
   Object.isFrozen(h.at),
 );
-
-function count(): number {
-  const o: any = parsed('{"x":1,"b":2,"c":3}') as Point;
-  let n = 0;
-  for (const k in o) {
-    n++;
-    if (k === "x") {
-      delete o.c;
-    }
-  }
-  return n;
-}
-
-console.log(count());

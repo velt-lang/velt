@@ -20,6 +20,7 @@ import {
   recordViewIs,
   recordViewProxy,
   recordViewSet,
+  stdUsed,
 } from "velt/lang/intrinsics";
 import {
   MAP_MARK,
@@ -209,6 +210,9 @@ extend<K, V> Record<K, V> {
       recordViewSet(this, key, value);
       return;
     }
+    if (stdUsed("recordFrozen")) {
+      this.refuseFrozen(String(key), this.symbols != null && this.symbols!.has(key), false);
+    }
     const t = this.symbols;
     if (t == null) {
       const made: Map<symbol, V> = new Map();
@@ -224,6 +228,9 @@ extend<K, V> Record<K, V> {
     if (recordViewIs(this) && recordViewProxy(this)) {
       recordViewDelete(this, key);
       return true;
+    }
+    if (stdUsed("recordFrozen")) {
+      this.refuseFrozen(String(key), this.symbols != null && this.symbols!.has(key), true);
     }
     const t = this.symbols;
     if (t != null) {

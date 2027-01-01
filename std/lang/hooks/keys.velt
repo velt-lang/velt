@@ -191,6 +191,9 @@ export const RECORD_HAS = Symbol("recordHas");
 export const RECORD_IN_ANY = Symbol("recordInAny");
 /** `Record`: what `isNullProto` does for the compiler. */
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
+/** `Record`: marks it frozen, and was it (velt/lang/record/frozen)? */
+export const RECORD_FREEZE = Symbol("recordFreeze");
+export const RECORD_IS_FROZEN = Symbol("recordIsFrozen");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
 /** `Record`: the keys a `for (k in r)` loop goes over, a list only the loop holds. */

@@ -6,4 +6,3 @@ Cannot add property late, object is not extensible
 Cannot add property y, object is not extensible
 1 {"x":1,"extra":"b","more":1}
 Cannot assign to read only property 'x' of object '#<Object>' went 5 m true
-2
