@@ -246,6 +246,9 @@ pub(super) struct Cx<'h> {
     /// Params given `noalias` or `frozen`, with their types, for `unfreeze_module_reach`
     /// (boxing/module_reach.rs); those of the function being declared until it is built.
     pub(super) unique_params: Vec<(FuncId, u32, TyId)>,
+    /// Those, and whether module state reached values of the type, for a save after which it has other slots
+    /// (`Cx::reached_otherwise`).
+    pub(super) was_unique: Vec<(FuncId, u32, TyId, bool)>,
     pub(super) declared_unique: Vec<(u32, TyId)>,
     /// Functions currently being built (eager builds of poll functions detect recursion).
     pub(super) building: FxHashSet<FuncId>,

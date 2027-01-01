@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use velt_vir::vir::Program;
+
 use super::super::compare::comparable;
 use super::super::warm_harness::lines;
 use crate::dev::edits::{located_since, Snapshot};
@@ -36,6 +38,9 @@ pub(super) struct Differential {
     /// then the one of the text as written. Otherwise they have the kept build's, as names the
     /// compiler makes (`<generator@1704>`) hold the offsets the room changes.
     pub(super) roomless: bool,
+    /// Each version also is what a process that is handed it asks of a build of its sources, with nothing to mend
+    /// (`swap/behind.rs`).
+    pub(super) handed: bool,
     /// What the running version counts.
     pub(super) seed: velt_vir::CountedSeed,
     /// The closures of the last version (`Session::closures`).
@@ -157,6 +162,7 @@ impl Differential {
             closures: sess.closures.take().unwrap_or_default(),
             seed: sess.counted_seed.take().expect("counted types"),
             roomless: false,
+            handed: false,
         })
     }
 
@@ -203,8 +209,12 @@ impl Differential {
                 .map(|(p, t)| (p.as_str(), t.as_str()))
                 .collect();
             if let Some(next) = Differential::start_from(&now, "main.velt", self.seed.clone()) {
-                let roomless = self.roomless;
-                *self = Differential { roomless, ..next };
+                let (roomless, handed) = (self.roomless, self.handed);
+                *self = Differential {
+                    roomless,
+                    handed,
+                    ..next
+                };
             }
             return Reload::Refused(why);
         };
@@ -264,6 +274,14 @@ impl Differential {
             program.funcs.iter().any(|f| f.is_packed()),
             "most bodies were put away"
         );
+        if self.handed {
+            let sources = cold.counted_seed.take().expect("counted types");
+            let counted = self.seed.clone().beyond(&sources);
+            assert!(counted.is_ok(), "{files:?}: {counted:?}");
+            let whole = |p: &Program| velt_codegen_cl::Whole::of(p);
+            let unlike = whole(&program).unlike(&whole(&built));
+            assert!(unlike.is_empty(), "{files:?}: {unlike:?}");
+        }
         let program = program.whole().into_owned();
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));

@@ -126,11 +126,12 @@ fn table_change(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 /// `module state gained a slot`, … when the state tuple's layout changed ([`layout_change`]
-/// leaves it out: it would call it an anonymous `tuple`).
+/// leaves it out).
 fn module_state_change(old: &Facts, new: &Facts) -> Option<String> {
     let before = old.module_state.as_ref()?.layout.as_ref()?;
     let after = new.module_state.as_ref()?.layout.as_ref()?;
-    if before.0 == after.0 {
+    // (A slot less may leave its place: velt_sema `closure_names/slots.rs`.)
+    if before == after {
         return None;
     }
     Some(match after.1.cmp(&before.1) {
@@ -144,26 +145,19 @@ fn layout_change(old: &Facts, new: &Facts) -> Option<String> {
     let mut names: Vec<&String> = old.layouts.keys().collect();
     names.sort();
     for name in names {
+        if name == velt_vir::STATE_AGG_NAME {
+            continue;
+        }
         let (Some(before), Some(after)) = (old.layouts.get(name), new.layouts.get(name)) else {
             continue;
         };
-        let lost = before
-            .keys()
-            .find(|s| !after.contains_key(*s) && !is_state(old, s));
-        let gained = after
-            .keys()
-            .find(|s| !before.contains_key(*s) && !is_state(new, s));
+        let lost = before.keys().find(|s| !after.contains_key(*s));
+        let gained = after.keys().find(|s| !before.contains_key(*s));
         if let (Some(lost), Some(gained)) = (lost, gained) {
             return Some(describe_layout_change(name, before[lost], after[gained]));
         }
     }
     None
-}
-
-/// Is `spelling` the layout of `facts`' module state (`module_state_change`)?
-fn is_state(facts: &Facts, spelling: &str) -> bool {
-    (facts.module_state.as_ref())
-        .is_some_and(|m| m.layout.as_ref().is_some_and(|l| l.0 == spelling))
 }
 
 /// `Point gained a field`, `the captures of main::{closure#0} changed`, … (from the field

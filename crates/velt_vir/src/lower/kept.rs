@@ -40,6 +40,10 @@ pub(super) use places::{files_of, InFile};
 
 #[path = "kept_askers.rs"]
 mod askers;
+
+#[path = "kept_impls.rs"]
+mod impls;
+
 #[path = "kept_changes.rs"]
 mod changes;
 use changes::changed_closures;
@@ -341,6 +345,11 @@ impl KeptLowering {
                     self.seed.refresh_closures(cx, &closures_changed);
                 }
                 self.seed.refresh_passing(cx, &built);
+                if old.is_some_and(|old| {
+                    old.defs.len() < cx.hir.all_defs(super::record::between()).len()
+                }) {
+                    self.seed.refresh_declared(cx);
+                }
                 if let Some(program) = self.hir.as_deref() {
                     self.seed.uses_std(program, None);
                 }
@@ -395,6 +404,8 @@ impl Cx<'_> {
                 "the edit gives the number of a function made after the bodies to `{name}`"
             ));
         }
+        let of_slots = self.more_slots(old)?;
+        let more_state = self.module_desc.is_none();
         let constants = |cx: &Self| -> Vec<DefId> {
             let known = cx.known_calls.iter();
             known.flat_map(|k| k.of_constants()).collect()
@@ -475,6 +486,7 @@ impl Cx<'_> {
             })
             .map(|(w, &id)| (id, w.clone()))
             .collect();
+        redo.extend(of_slots);
         let mut after: Vec<(vir::FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, _)| last(w))
             .map(|(w, &id)| (id, w.clone()))
@@ -503,7 +515,11 @@ impl Cx<'_> {
         // What lowering memoized of an edited function's body, which callers in other files read
         // when they were lowered: answered again, and compared below.
         let same_callees = self.read_again(old, again, moved)?;
-        let asked = self.forget_answers(files, literals, same_callees);
+        let more = match old {
+            Some(old) => self.more_impls(old)?,
+            None => vec![],
+        };
+        let asked = self.forget_answers(files, literals, same_callees, more);
         self.built_log = Some(vec![]);
         self.need_loud_slots();
         for (id, work) in &redo {
@@ -536,6 +552,8 @@ impl Cx<'_> {
         }
         let readers = self.same_answers(asked)?;
         self.build_readers_again(readers)?;
+        let others = self.reached_otherwise(more_state);
+        self.build_readers_again(others)?;
         self.build_fn_tables();
         // What lowering learns of the program as it goes (`boxing::Facts`) only grows: the same
         // facts after the edited functions are lowered again mean no other function would be
@@ -610,7 +628,7 @@ impl Cx<'_> {
     fn built_of(&self, work: &Work) -> Option<DefId> {
         match work {
             Work::ModuleSlot(i) => {
-                let state = self.hir.module_state()?;
+                let state = self.hir.module_state().filter(|m| !m.is_gone(*i))?;
                 state.slots.get(*i as usize).copied()
             }
             Work::Constant(d) => Some(*d),

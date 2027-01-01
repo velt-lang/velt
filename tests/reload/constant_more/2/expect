@@ -1,0 +1,4 @@
+action: restart
+reason: module state gained a slot
+get /add: n=1 2
+get /add: n=2 2

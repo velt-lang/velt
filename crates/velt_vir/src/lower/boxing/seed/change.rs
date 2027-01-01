@@ -53,6 +53,25 @@ impl CountedSeed {
         });
     }
 
+    /// Takes in the types and variables that `cx`'s program declares, after an edit that added some. Those that are
+    /// gone stay: the program that runs had them.
+    pub(in crate::lower) fn refresh_declared(&mut self, cx: &Cx<'_>) {
+        let mut now = super::Shapes::default();
+        for (def, i) in cx.hir.all_defs(record::between()).iter().zip(0..) {
+            let d = velt_sema::hir::DefId(i);
+            if !matches!(def, Def::Fn(_)) && !cx.is_left_over(d) && cx.is_used(d) {
+                for (key, shape) in cx.shapes_of(def) {
+                    now.0.entry(key).or_default().push(shape);
+                }
+            }
+        }
+        for (key, shapes) in now.0 {
+            if self.shapes.0.get(&key) != Some(&shapes) {
+                self.shapes.0.insert(key, shapes);
+            }
+        }
+    }
+
     /// A caller may still be waiting from before a name went away. Record
     /// only names of running versions, once each, including their membership
     /// in the sets checked for a normal save. No bodies or old seeds survive.

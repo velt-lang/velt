@@ -93,8 +93,8 @@ pub(crate) struct ModuleState {
     /// Keys of the functions that reach the block (pass the descriptor to the runtime: a slot's
     /// address, or the whole block's).
     pub users: Vec<String>,
-    /// The block's layout (the state tuple's structural spelling) and its slot count, read from
-    /// the descriptor's init or drop function; `None` if neither shows it.
+    /// The block's layout (its aggregate's structural spelling) and how many slots it has; `None` if no code
+    /// reads or writes one.
     pub layout: Option<(String, usize)>,
 }
 
@@ -417,22 +417,20 @@ fn module_state(
         }
     }
     users.sort();
-    // The descriptor's `init` (its word at offset 16) and `rest` (offset 40, the root file's
-    // slots) write the block as the state tuple; its `drop` (offset 24) reads it so when a slot
-    // has something to drop.
-    let at = |offset: u32| {
-        (data.relocs.iter()).find_map(|(at, t)| match t {
-            Const::Func(f) if *at == offset => program.funcs.get(f.0 as usize),
-            _ => None,
-        })
-    };
-    let state_agg = [16, 40, 24]
-        .into_iter()
-        .find_map(|o| at(o).and_then(|f| deref_agg(&f.whole())));
-    let layout = state_agg.map(|a| {
-        let fields = program.aggs.get(a.0 as usize).map_or(0, |l| l.fields.len());
-        (canon.agg(a).to_string(), fields)
+    // The block's own aggregate: of several, those of the versions before, the last of the descriptor's size. And how
+    // many slots it has: a name each, NUL-terminated (the word at offset 32).
+    let size = data
+        .bytes
+        .first_chunk::<8>()
+        .map(|b| u64::from_le_bytes(*b));
+    let state_agg = (program.aggs.iter().enumerate().rev())
+        .find(|(_, l)| l.name == velt_vir::STATE_AGG_NAME && Some(u64::from(l.size)) == size);
+    let names = (data.relocs.iter()).find_map(|(at, t)| match t {
+        Const::Static(s) if *at == 32 => program.statics.get(s.0 as usize),
+        _ => None,
     });
+    let slots = names.map_or(0, |n| n.bytes.iter().filter(|&&b| b == 0).count());
+    let layout = state_agg.map(|(i, _)| (canon.agg(AggId(i as u32)).to_string(), slots));
     Some(ModuleState {
         desc,
         key,

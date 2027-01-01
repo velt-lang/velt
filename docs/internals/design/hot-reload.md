@@ -259,8 +259,7 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    An edit that changes the layout (a module-level `let`
    added or removed, a slot whose type changes) restarts (`module state gained a slot`, `module
    state lost a slot`, `the type of a module state slot changed`), and so does a renamed slot:
-   the descriptor holds the slot names, and `main` reaches the descriptor (`main changed (it
-   already ran)`); see [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
+   a new name is a new slot; see [the Reference](https://veltlang.com/docs/reference/variables/#module-state).
    State in `shared(...)` or in class instances owned by `main` or handlers carries over. So do a
    static atomic (`const X = new Atomic<T>(literal)`, not module state) and a `ThreadLocal`'s
    key: the session owns one word or key per constant, named by its qualified name and type,

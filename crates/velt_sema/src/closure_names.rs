@@ -15,6 +15,10 @@
 //! to change.
 //!
 //! [`FnDef::name`]: crate::hir::FnDef::name
+//!
+//! The slots of the module state keep their places and keys with them ([`slots`]).
+
+mod slots;
 
 use std::cmp::Reverse;
 use std::collections::VecDeque;
@@ -28,9 +32,9 @@ use crate::hir::{Def, Program};
 
 const MARK: &str = "::{closure#";
 
-/// The closures of a version, by the function each is in directly.
+/// The closures of a version, by the function each is in directly, and the slots of its module state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ClosureNames(FxHashMap<String, Family>);
+pub struct ClosureNames(FxHashMap<String, Family>, slots::SlotNames);
 
 /// The closures of one function, in the order of the source.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -102,6 +106,7 @@ impl ClosureNames {
                 chunks::list(out, name.iter(), |out, n| chunks::number(out, *n));
             });
         });
+        self.1.write(&mut out);
         out
     }
 
@@ -131,8 +136,9 @@ impl ClosureNames {
             };
             Some((name, family))
         })?;
+        let slots = slots::SlotNames::read(&mut c)?;
         c.0.is_empty()
-            .then(|| ClosureNames(families.into_iter().collect()))
+            .then(|| ClosureNames(families.into_iter().collect(), slots))
     }
 }
 
@@ -339,7 +345,7 @@ impl ClosureNames {
         sm: &SourceMap,
         files: &[FileId],
     ) -> Option<ClosureNames> {
-        let mut now = self.clone();
+        let mut now = ClosureNames(self.0.clone(), slots::SlotNames::of(p));
         now.0.values_mut().for_each(|f| f.left.clear());
         for (parent, all) in closures(p, sm, |f| files.contains(&f)) {
             let family = now.0.get_mut(&parent)?;
@@ -352,11 +358,11 @@ impl ClosureNames {
         Some(now)
     }
 
-    /// Renames the closures of `p`, the version after this one, as the module docs say. Its names
-    /// are those then. `in_place`: the edit changed literals alone, and each closure is the one in its
-    /// place, as [`ClosureNames::with_literals`] has it.
+    /// Renames the closures of `p`, the version after this one, as the module docs say, and gives its
+    /// slots their places. Its names are those then. `in_place`: the edit changed literals alone, and
+    /// each closure is the one in its place, as [`ClosureNames::with_literals`] has it.
     pub fn renumber(&self, p: &mut Program, sm: &SourceMap, in_place: bool) -> ClosureNames {
-        let mut now = self.clone();
+        let mut now = ClosureNames(self.0.clone(), self.1.place(p));
         now.0.values_mut().for_each(|f| {
             f.here = false;
             f.left.clear();

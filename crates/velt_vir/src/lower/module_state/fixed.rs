@@ -55,7 +55,7 @@ impl FnLower<'_, '_> {
         self.cx.note_slot(slot);
         let access = self.cx.func(Work::ModuleAccess(Access::Fixed));
         let block = Place::local(self.temp(Ty::Ptr));
-        let args = vec![cint(slot.into(), Ty::U64)];
+        let args = vec![cint(i128::from(self.cx.state_key(slot)), Ty::U64)];
         self.call(vir::Callee::Func(access), args, Some(block), false);
         let saved = std::mem::take(&mut self.targs);
         let v = self.expr(f);

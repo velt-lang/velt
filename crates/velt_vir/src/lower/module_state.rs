@@ -13,8 +13,10 @@
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
 mod fixed;
+mod more_slots;
 mod reassigned;
 mod unread;
+pub(super) use more_slots::slot_index;
 pub(super) use reassigned::Reassigned;
 pub(super) use unread::Unread;
 
@@ -51,6 +53,17 @@ pub(super) enum Access {
     With,
     /// `(took: u8)`: after that callback's unlock, the lock `With` took goes.
     WithEnd,
+}
+
+/// Slots of the module state that one function initializes (`Work::ModuleInit`), which a version of
+/// `velt dev` after this one has too, with others before or between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Slots {
+    /// Those before the root file's: the state's own initializer.
+    Own,
+    /// The ones from the first to the second of these, in initialization order: of the root file, which
+    /// its `main` initializes.
+    Root(u32, u32),
 }
 
 impl Work {
@@ -174,16 +187,21 @@ impl Cx<'_> {
     /// may be a counted object or have a view's word (#7028).
     pub(super) fn module_state_ty(&mut self) -> Option<hir::TyId> {
         let ty = self.hir.module_state()?.ty;
+        Some(self.state_ty_of(ty))
+    }
+
+    /// [`Self::module_state_ty`] of the module state with the slots' types `ty`.
+    fn state_ty_of(&mut self, ty: hir::TyId) -> hir::TyId {
         let ty = self.canon(ty);
         let hir::TyKind::Tuple(mut slots) = self.kind(ty) else {
             super::ice("module state is not a tuple")
         };
         slots.push(self.intern(hir::TyKind::Never));
-        Some(self.intern(hir::TyKind::Tuple(slots)))
+        self.intern(hir::TyKind::Tuple(slots))
     }
 
     /// The descriptor `{ size, align, init, drop, names, rest, refresh }` of the program's module
-    /// state.
+    /// state, and for `velt dev` `keys`.
     pub(super) fn module_desc(&mut self) -> StaticId {
         record::named("module", || ().say());
         if let Some(d) = self.module_desc {
@@ -194,7 +212,8 @@ impl Cx<'_> {
             .hir
             .module_state()
             .unwrap_or_else(|| super::ice("module state slot without module state"));
-        let slots = ms.slots.clone();
+        let order = ms.in_order();
+        let slots: Vec<hir::DefId> = order.iter().map(|&i| ms.slots[i as usize]).collect();
         let ty = self
             .module_state_ty()
             .unwrap_or_else(|| super::ice("module state slot without module state"));
@@ -213,11 +232,11 @@ impl Cx<'_> {
             Ty::Agg(a) => (self.aggs[a.0 as usize].size, self.aggs[a.0 as usize].align),
             _ => super::ice("module state is not an aggregate"),
         };
-        let (deferred, len) = (ms.deferred, ms.slots.len() as u32);
-        let init = self.func(Work::ModuleInit(0, deferred));
+        let (deferred, len) = (ms.deferred, order.len() as u32);
+        let init = self.func(Work::ModuleInit(Slots::Own));
         let drop = self.module_drop_func();
         let names = self.static_bytes(names, 1);
-        let mut bytes = vec![0u8; 56];
+        let mut bytes = vec![0u8; if self.jit { 64 } else { 56 }];
         bytes[0..8].copy_from_slice(&(size as u64).to_le_bytes());
         bytes[8..16].copy_from_slice(&(align as u64).to_le_bytes());
         let mut relocs = vec![
@@ -227,13 +246,19 @@ impl Cx<'_> {
         ];
         // The root file's slots, for a block made for code swapped in (`velt dev`), whose
         // `main` does not run again: null when `init` does them all.
-        if deferred < len {
-            relocs.push((40, Const::Func(self.func(Work::ModuleInit(deferred, len)))));
+        if let Some(root) = self.root_slots(deferred, len) {
+            relocs.push((40, Const::Func(self.func(Work::ModuleInit(root)))));
         }
         // Where `velt dev` says which initializers a version runs again over the block of the one
         // before (velt_codegen_cl `dev/refresh.rs`); null in any other program.
         if self.jit {
             relocs.push((48, Const::Static(self.refresh_word())));
+            // The key of each of the names.
+            let keys = order
+                .iter()
+                .flat_map(|&i| u64::from(self.state_key(i)).to_le_bytes());
+            let keys = keys.collect();
+            relocs.push((56, Const::Static(self.static_bytes(keys, 8))));
         }
         let id = StaticId(self.statics.len() as u32);
         self.statics.push(StaticData {
@@ -328,7 +353,7 @@ impl FnLower<'_, '_> {
         };
         let f = self.cx.func(Work::ModuleAccess(access));
         let p = self.temp(Ty::Ptr);
-        let args = vec![cint(slot as i128, Ty::U64)];
+        let args = vec![cint(i128::from(self.cx.state_key(slot)), Ty::U64)];
         self.call(vir::Callee::Func(f), args, Some(Place::local(p)), false);
         Operand::Copy(Place::local(p))
     }
@@ -431,28 +456,40 @@ impl FnLower<'_, '_> {
         self.cx.reassigned().contains(&d)
     }
 
-    /// `(state: ptr)`: evaluate the initializers of slots `from..to` in order into their slots
+    /// `(state: ptr)`: evaluate the initializers of these slots in order into their slots
     /// (the block is zeroed: nothing old to drop). An error an initializer throws ends the
     /// process (`Uncaught`). After the last slot every slot may be read (`u64::MAX`).
-    pub(super) fn build_module_init(cx: &mut Cx<'_>, from: u32, to: u32) -> Function {
-        let (all, deferred) = cx
-            .hir
-            .module_state()
-            .map(|m| (m.slots.clone(), m.deferred))
-            .unwrap_or_default();
-        let len = all.len();
-        let slots = all
-            .get(from as usize..to as usize)
-            .unwrap_or_default()
-            .to_vec();
+    pub(super) fn build_module_init(cx: &mut Cx<'_>, which: Slots) -> Function {
+        let state = cx.hir.module_state();
+        let order = state.map_or(vec![], |m| m.in_order());
+        let at = |slot: u32| {
+            let at = order.iter().position(|&i| i == slot);
+            at.unwrap_or_else(|| super::ice("the initializer of a slot that is gone"))
+        };
+        // The state's own initializer, or a part of the root file's slots.
+        let (of, name) = match which {
+            Slots::Own => {
+                let to = state.map_or(0, |m| m.deferred as usize);
+                (0..to, "_Gmodule_init".to_string())
+            }
+            Slots::Root(first, last) => {
+                let (from, to) = (cx.state_key(first), cx.state_key(last) + 1);
+                (
+                    at(first)..at(last) + 1,
+                    format!("_Gmodule_init_{from}_{to}"),
+                )
+            }
+        };
+        let len = order.len();
         let mut lw = FnLower::bare(cx, vec![]);
         lw.init_locals = Some(0);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
         lw.push_scope(ScopeKind::Block);
-        for (i, d) in (from as usize..).zip(slots) {
+        for n in of {
+            let i = order[n];
             // Nothing reads it: only the last one's end counts, after which the block is whole.
-            let left_out = lw.cx.left_out(i as u32);
-            if left_out && i + 1 < len && !lw.cx.jit {
+            let left_out = lw.cx.left_out(i);
+            if left_out && n + 1 < len && !lw.cx.jit {
                 continue;
             }
             match lw.cx.jit {
@@ -460,28 +497,32 @@ impl FnLower<'_, '_> {
                 // For `velt dev`, whose reloads run a changed one alone: a function each, which does
                 // nothing for one left out.
                 true => {
-                    let f = lw.cx.func(Work::ModuleSlot(i as u32));
+                    let f = lw.cx.func(Work::ModuleSlot(i));
                     let args = vec![Operand::Copy(Place::local(state))];
                     lw.call(vir::Callee::Func(f), args, None, false);
                 }
-                false => lw.init_slot(d, i as u32, state),
+                false => {
+                    let slot = lw.cx.hir.module_state().map(|m| m.slots[i as usize]);
+                    let d = slot.unwrap_or_else(|| super::ice("a slot without module state"));
+                    lw.init_slot(d, i, state);
+                }
             }
             if !lw.dead() {
                 // Slots up to this one may be read from now on.
-                lw.slots_ready(state, ready_count(i + 1, len));
+                let ready = match n + 1 == len {
+                    // The whole block may be dropped at exit.
+                    true => i128::from(u64::MAX),
+                    false => i128::from(lw.cx.state_key(i)) + 1,
+                };
+                lw.slots_ready(state, ready);
             }
         }
         lw.pop_scope();
         lw.terminate(Terminator::Return(super::unit()));
-        // The state's own initializer, or a part of the root file's slots.
-        let name = match (from, to) {
-            (0, t) if t == deferred => "_Gmodule_init".to_string(),
-            _ => format!("_Gmodule_init_{from}_{to}"),
-        };
         lw.finish(name, vec![Ty::Ptr], Ty::Unit)
     }
 
-    /// The slots below `n` of the block at `state` may be read from now on, and no other.
+    /// The slots with a key below `n` of the block at `state` may be read from now on, and no other.
     pub(super) fn slots_ready(&mut self, state: vir::Local, n: i128) {
         let ready = self.cx.func(Work::ModuleAccess(Access::Ready));
         let args = vec![Operand::Copy(Place::local(state)), cint(n, Ty::U64)];
@@ -554,17 +595,10 @@ impl FnLower<'_, '_> {
     /// file's statements reach their declarations.
     pub(super) fn init_slots(&mut self, from: u32, to: u32) {
         let block = self.whole_block();
-        let f = self.cx.func(Work::ModuleInit(from, to));
+        let slots = (self.cx.root_slots(from, to))
+            .unwrap_or_else(|| super::ice("the initializers of no slot"));
+        let f = self.cx.func(Work::ModuleInit(slots));
         self.call(vir::Callee::Func(f), vec![block], None, false);
-    }
-}
-
-/// The `ready` count after slot `n - 1` of `len` is stored: `u64::MAX` after the last one (the
-/// whole block may be dropped at exit).
-fn ready_count(n: usize, len: usize) -> i128 {
-    match n == len {
-        true => u64::MAX as i128,
-        false => n as i128,
     }
 }
 

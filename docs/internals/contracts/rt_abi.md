@@ -933,9 +933,10 @@ struct ModuleDesc {
   uint64_t size, align;
   void (*init)(void *state);
   void (*drop)(void *state);
-  const char *names;   /* each slot's name, NUL-terminated, in slot order */
+  const char *names;   /* each slot's name, NUL-terminated, in the order of initialization */
   void (*rest)(void *state); /* the root file's slots, or NULL */
   void **refresh;     /* `velt dev`: the word with the last reload's record, else NULL */
+  const uint64_t *keys; /* there only where `refresh` isn't NULL: the number each of the names' slots is asked for by */
 };
 /* no runtime defines these: lowering calls std's hooks (#2196 9c): */
 void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);

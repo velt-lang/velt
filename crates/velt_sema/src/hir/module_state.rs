@@ -10,10 +10,18 @@ use super::{CTy, Callee, DefId, Expr, ExprKind, TyId};
 pub struct ModuleState {
     /// The state tuple: element `i` is the type of slot `i`.
     pub ty: TyId,
-    /// The global of each slot, in initialization order (Node's module evaluation order).
+    /// The global of each slot, in initialization order (Node's module evaluation order), but where
+    /// `keys` says another.
     pub slots: Vec<DefId>,
-    /// The first slot of the root file's declarations, which the entry `main` initializes where
-    /// they stand among its statements (`Intrinsic::InitSlots`, #1438); `slots.len()` when the
+    /// In a version of `velt dev` after the first (`crate::closure_names`), where a slot keeps its place and
+    /// a new one comes after the end: the number each is initialized by, lowest first. Empty: in the order of
+    /// `slots`. Additive.
+    pub keys: Vec<u32>,
+    /// The places there, ascending, of slots that are no more: nothing initializes or reads one, and what
+    /// `slots` has there is some other's. Additive.
+    pub gone: Vec<u32>,
+    /// How many slots come before the root file's declarations, which the entry `main` initializes
+    /// where they stand among its statements (`Intrinsic::InitSlots`, #1438): all of them when the
     /// state's initializer initializes every slot. Additive.
     pub deferred: u32,
     /// The slots of the modules `package.velt` lists in `workers.process` (#5224), ascending:
@@ -25,6 +33,45 @@ pub struct ModuleState {
     /// property the program gives one is the program's, not a worker's to change (#5423).
     /// Additive.
     pub fns: Vec<DefId>,
+}
+
+impl ModuleState {
+    /// So far apart are the keys of a first version's slots: a new one's has room between them.
+    pub(crate) const APART: u32 = 1 << 12;
+
+    /// The places of the slots there are, in initialization order.
+    pub fn in_order(&self) -> Vec<u32> {
+        let mut all: Vec<u32> = (0..self.slots.len() as u32).collect();
+        if !self.keys.is_empty() {
+            all.retain(|&i| !self.is_gone(i));
+            all.sort_by_key(|&i| self.keys[i as usize]);
+        }
+        all
+    }
+
+    /// Is place `i` one of [`Self::gone`]?
+    pub fn is_gone(&self, i: u32) -> bool {
+        self.gone.binary_search(&i).is_ok()
+    }
+
+    /// The number of slot `i` by which the running program knows it, its initializer's too: those of the
+    /// slots initialized before it are lower. `dev`: in a program for `velt dev`, whose next versions give
+    /// it to the same slot.
+    pub fn key(&self, i: u32, dev: bool) -> u32 {
+        match self.keys.get(i as usize) {
+            Some(&key) if dev => key,
+            Some(key) => self
+                .keys
+                .iter()
+                .zip(0..)
+                .filter(|&(k, i)| k < key && !self.is_gone(i))
+                .count() as u32,
+            None if dev && self.slots.len() < (u32::MAX / Self::APART) as usize => {
+                (i + 1) * Self::APART
+            }
+            None => i,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

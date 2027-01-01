@@ -52,7 +52,7 @@ pub(in crate::lower) struct Unread {
 }
 
 /// Is `w` a function built for every slot of the module state?
-fn of_all_slots(w: &Work) -> bool {
+pub(super) fn of_all_slots(w: &Work) -> bool {
     matches!(
         w,
         Work::ModuleInit(..) | Work::ModuleDrop | Work::ModuleCopy
@@ -98,6 +98,8 @@ impl Cx<'_> {
         };
         let open: Vec<bool> = (ms.slots.iter().zip(0..))
             .map(|(&d, i)| match silent.cx.hir.def(d) {
+                // (A place without a slot is never filled: nothing is left out there.)
+                hir::Def::Global(_) if ms.is_gone(i) => true,
                 hir::Def::Global(g) => {
                     let reads = |reads: u32| may_read(jit, reads, i);
                     !g.name.starts_with("std/") && silent.expr(&g.init, false).is_some_and(reads)
@@ -150,10 +152,11 @@ impl Cx<'_> {
     fn slot_names(&self) -> impl Iterator<Item = (u32, &'_ str)> {
         let hir = self.hir;
         let slots = hir.module_state().map_or(&[][..], |ms| &ms.slots);
+        let gone = move |i: u32| hir.module_state().is_some_and(|ms| ms.is_gone(i));
         (0..)
             .zip(slots)
             .filter_map(move |(i, &d)| match hir.def(d) {
-                hir::Def::Global(g) => Some((i, g.name.as_str())),
+                hir::Def::Global(g) if !gone(i) => Some((i, g.name.as_str())),
                 _ => None,
             })
     }
@@ -172,6 +175,9 @@ impl Cx<'_> {
         };
         let mut loud = vec![];
         for ((&d, i), _) in (ms.slots.iter().zip(0..).zip(&out)).filter(|(_, out)| **out) {
+            if ms.is_gone(i) {
+                continue;
+            }
             let hir::Def::Global(g) = silent.cx.hir.def(d) else {
                 continue;
             };
@@ -181,6 +187,39 @@ impl Cx<'_> {
             }
         }
         loud.into_iter().for_each(|i| self.unread.need(i));
+    }
+
+    /// After an edit that added the slots from place `first` on: which of them may be left out.
+    pub(super) fn open_slots(&mut self, first: u32) {
+        let hir = self.hir;
+        if self.unread.open.is_empty() {
+            return;
+        }
+        let Some(ms) = hir.module_state() else { return };
+        self.unread.proxies_known = true;
+        let mut silent = Silent {
+            cx: self,
+            memo: FxHashMap::default(),
+        };
+        let mut open = vec![];
+        for (&d, i) in ms.slots.iter().zip(0..).skip(first as usize) {
+            let reads = |reads: u32| may_read(true, reads, i);
+            open.push(match silent.cx.hir.def(d) {
+                hir::Def::Global(g) if !g.name.starts_with("std/") => {
+                    silent.expr(&g.init, false).is_some_and(reads)
+                }
+                _ => false,
+            });
+        }
+        for (i, open) in (first..).zip(open) {
+            self.unread.open.push(open);
+            self.unread.needed.push(false);
+            // (Its functions are built as of one left out, and again when it is found needed.)
+            self.unread.out.iter_mut().for_each(|out| out.push(true));
+            if !open {
+                self.unread.need(i);
+            }
+        }
     }
 
     /// The function being built reaches slot `slot`.
@@ -248,6 +287,7 @@ impl Cx<'_> {
         };
         let mut again: Vec<(FuncId, Work)> = (self.work_map.iter())
             .filter(|(w, f)| turned(w) && self.funcs[f.0 as usize].is_some())
+            .filter(|(w, _)| !self.initializes_gone(w))
             .map(|(w, &f)| (f, w.clone()))
             .collect();
         again.sort_by_key(|(f, _)| f.0);

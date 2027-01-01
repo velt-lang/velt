@@ -74,7 +74,7 @@ impl super::Cx<'_> {
     }
 
     fn has_ext_impls(&mut self, iface: DefId) -> bool {
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         impls
             .iter()
             .any(|i| self.hir.extension_impls().contains_key(i))
@@ -82,7 +82,7 @@ impl super::Cx<'_> {
 
     /// An impl of `iface<args>` for `ty` or a base class, for an interface without blocks.
     fn impl_shape_any(&mut self, iface: DefId, args: &[TyId], ty: TyId) -> bool {
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         for cand in self.self_and_bases(ty) {
             if impls
                 .iter()
@@ -131,7 +131,7 @@ impl super::Cx<'_> {
         index: &mut FxHashMap<ExistsKey, usize>,
     ) -> Vec<Vec<usize>> {
         let (iface, args, ty) = (key.0, key.1.clone(), key.2);
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         let mut alts = vec![];
         for cand in self.self_and_bases(ty) {
             let mut plain: Option<u32> = None;
