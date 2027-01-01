@@ -4,6 +4,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use velt_common::target::System;
+
 use crate::backend::Backend;
 use crate::cli::{BuildArgs, Emit};
 use crate::driver::{self, Artifact, BuildError, BuildOptions, Session};
@@ -121,6 +123,13 @@ pub fn run_command(args: &BuildArgs, prog_args: &[std::ffi::OsString]) -> ExitCo
 fn runnable_here(target: &str) -> Result<(), String> {
     if super::wasm::is_wasm(target) {
         return Ok(());
+    }
+    if System::of(target) == Some(System::Android) {
+        return Err(format!(
+            "`velt run` cannot run a `{target}` program: build it with `velt build --target \
+             {target}`, copy it to a device or an emulator (`adb push <program> /data/local/tmp`) \
+             and start it there (`adb shell /data/local/tmp/<program>`)"
+        ));
     }
     let host = velt_link::TargetOs::host();
     match velt_link::TargetOs::from_triple(target) {

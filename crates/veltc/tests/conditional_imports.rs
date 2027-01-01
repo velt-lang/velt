@@ -180,6 +180,13 @@ fn android_has_its_std_and_needs_its_kit() {
         .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(!o.status.success() && err.contains("link kit"), "{err}");
+    // Linux machines can't start one either, though the systems share their linker setup.
+    let o = velt(
+        dir,
+        &["run", "--target", "x86_64-linux-android", "main.velt"],
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && err.contains("adb push"), "{err}");
 }
 
 /// `velt check --std` checks every std file for the target given, those no build of that target

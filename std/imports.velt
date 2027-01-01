@@ -379,10 +379,7 @@ export const imports: Imports = {
    * velt/lang/bytes's largest allocation (std/lang/bytes/raw.velt): a 32-bit target's on
    * WebAssembly, none natively.
    */
-  "#bytes-limit": {
-    wasm: "./lang/bytes/limit_wasm.velt",
-    default: "./lang/bytes/limit_native.velt",
-  },
+  "#bytes-limit": { wasm: "./lang/bytes/limit_wasm.velt", default: "./lang/bytes/limit.velt" },
   "#sync-output": {
     threads: "./sync/output.velt",
     wasm: "./sync/output_wasm.velt",

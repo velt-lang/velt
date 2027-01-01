@@ -80,8 +80,8 @@ export function tmpdir(): string {
 
 /** The online CPUs, with /proc/stat's times in milliseconds. */
 export function cpus(): CpuInfo[] {
-  // SAFETY: no precondition.
   // The kernel's `USER_HZ`, the unit of /proc/stat's times.
+  // SAFETY: no precondition.
   const hz = unsafe { sysconf(SC_CLK_TCK) };
   return linuxCpus(hz > 0 && hz <= 1000 ? 1000 / hz : 10);
 }
