@@ -175,6 +175,34 @@ library does at run time:
 `scripts/smoke-clean.sh` builds and runs a hello HTTP server with `--static` where the
 host's musl target pack is installed (release.yml).
 
+## Android (`x86_64-linux-android`, `aarch64-linux-android`)
+
+Executables for API level 29 (Android 10) and later, dynamically linked against the device's C library,
+bionic. Level 29 is the first whose loader has real thread data (bionic's `docs/elf-tls.md`). The kit
+holds no file of the SDK or the NDK:
+
+- **Stub libraries.** `kit/android.txt` lists the symbols of `libc.so`, `libm.so` and `libdl.so` that an
+  app may call at that level, with their versions. `velt-kit lists android --root <bionic>` reads them
+  from bionic's own export maps (`libc/libc.map.txt`, `libm/libm.map.txt`, `libdl/libdl.map.txt`), in a
+  checkout of `android.googlesource.com/platform/bionic`; the stubs are made as glibc's are. The maps
+  give no sizes of data, so a program may not copy any (`-z nocopyreloc`): code reads it through the
+  global offset table.
+- **`crt1.o`** (`kit/crt/android.c`): `_start`, which hands the stack's address to bionic's
+  `__libc_init` with the program's destructors (the loader has run its constructors), `__dso_handle`,
+  `atexit` and `pthread_atfork`, and the note that names the API level. On arm64 it aligns the thread
+  data to 64 bytes: that leaves room for bionic's own slots behind the thread pointer, and the loader
+  refuses a program without it.
+- **The runtime** (`libvelt_support.a`) is built for the target with the headers of bionic, and has
+  LLVM's unwinder in it, from the sources in Rust's `rust-src` component: bionic exports one from API
+  level 30 on only.
+- Arguments: those of glibc's link with bionic's loader (`/system/bin/linker64`) and segments aligned to
+  16 KB (`-z max-page-size=16384 -z common-page-size=16384`), the page size of newer devices; such a
+  program runs with pages of 4 KB too
+  ([page sizes](https://developer.android.com/guide/practices/page-sizes)).
+
+No system linker can stand in for the kit: without one the link is an error. std's files for Android
+are Linux's, with a variant where bionic differs (`android` in `std/imports.velt`, before `linux`).
+
 ## macOS (`*-apple-darwin`)
 
 `ld64.lld` with the kit as the SDK (`-syslibroot`): `usr/lib/libSystem.tbd` and the `CoreFoundation`
@@ -201,6 +229,7 @@ the bundled linker; `VELT_LINKER=system` links it with Xcode's tools.
 |---|---|---|
 | `kit/windows/*.def` | `cargo run -p velt_link --bin velt-kit -- lists windows` | Windows |
 | `kit/linux/<arch>.txt` | `velt-kit lists linux [--root <unpacked debian:bullseye>] [--arch …]` | Debian 11 |
+| `kit/android.txt` | `velt-kit lists android --root <checkout of bionic>` | anywhere |
 | `kit/macos.txt` | `velt-kit lists macos` | macOS with Xcode or its command line tools |
 
 Every list holds all exports of its libraries, so it changes only with the baseline (glibc 2.31,
