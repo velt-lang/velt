@@ -1,0 +1,81 @@
+// A constant that its own initializer uses gets its type from what makes it. That type may name a class
+// with a method whose result isn't written: that result is the class's own, worked out when it is asked for,
+// whether something else asked for it before, after or not at all.
+
+import { Own } from "./_const_uses_itself/own";
+import { Block, Lists, Text, Tree as Exported } from "./_const_uses_itself/parts";
+
+class Of<T> {
+  constructor(readonly v: T) {}
+  get() {
+    return this.v;
+  }
+  both(w: T) {
+    return [this.v, w];
+  }
+}
+
+interface Shape {
+  label(): string;
+}
+
+class Round implements Shape {
+  name = "round";
+  label(): string {
+    return this.name;
+  }
+  other() {
+    return { name: this.name, twice: this.name + this.name };
+  }
+}
+
+class Asked {
+  g() {
+    return "asked";
+  }
+}
+
+type Draw<A> = (n: number, with_: A | null) => number;
+
+function make<A>(setup: (n: number, a: A | null) => () => number): Draw<A> {
+  return (n, a) => setup(n, a)();
+}
+
+function owned(setup: (n: number, own: Own | null) => () => number): Draw<Own> {
+  return (n, own) => setup(n, own)();
+}
+
+function asked(setup: (n: number, own: Asked | null) => () => number): Draw<Asked> {
+  return (n, own) => setup(n, own)();
+}
+
+const Tree = owned((n, own) => () => n === 0 ? own?.f() ?? 0 : Tree(n - 1, own));
+
+const first = new Asked().g();
+const Before = asked((n, own) => () => n === 0 ? own?.g().length ?? 0 : Before(n - 1, own));
+
+const Generic = make<Of<string>>(
+  (n, a) => () => n === 0 ? a?.both("b").join().length ?? 0 : Generic(n - 1, a),
+);
+
+const Seen = make<Shape>((n, a) => () => n === 0 ? a?.label().length ?? 0 : Seen(n - 1, a));
+
+const Stop = make<AbortSignal>((n, a) => () => n === 0 ? (a?.aborted ? 1 : 2) : Stop(n - 1, a));
+
+const Even = owned((n, own) => () => n === 0 ? 1 : Odd(n - 1, own));
+const Odd = owned((n, own) => () => n === 0 ? 0 : Even(n - 1, own));
+
+function inside(depth: number): number {
+  const Local = owned((n, own) => () => n === 0 ? own?.f() ?? -1 : Local(n - 1, own));
+  return Local(depth, new Own());
+}
+
+console.log(Tree(2, null), Tree(2, new Own()));
+console.log(first, Before(1, new Asked()));
+console.log(Generic(1, new Of("a")), new Of(1).both(2));
+const shape: Shape = new Round();
+console.log(Seen(1, shape), new Round().other());
+console.log(Stop(1, AbortSignal.abort()), Stop(1, null));
+console.log(Even(3, null), Odd(3, null), inside(2));
+console.log(Exported(2, new Own()), Exported(0, new Own()), Lists(2, null, [1, 2]));
+console.log(Block(4, new Own()), Text(3, null));
