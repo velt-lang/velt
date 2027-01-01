@@ -23,7 +23,7 @@ const OVERFLOW_MESSAGE: &str = "reference count overflow";
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// Another reference to the box at `ptr` (not null).
-    pub(super) fn rc_inc(&mut self, ptr: Operand) {
+    pub(in crate::lower) fn rc_inc(&mut self, ptr: Operand) {
         let add = AtomicCall::Rmw {
             op: Rmw::Add,
             bits: 64,
@@ -44,7 +44,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// Drops one reference to the box at `ptr` (not null): goes on in the current block when
     /// it was the last one (after the Acquire fence: the caller drops the value and frees the
     /// box), else jumps to `kept`.
-    pub(super) fn rc_dec(&mut self, ptr: Operand, kept: vir::BlockId) {
+    pub(in crate::lower) fn rc_dec(&mut self, ptr: Operand, kept: vir::BlockId) {
         let sub = AtomicCall::Rmw {
             op: Rmw::Sub,
             bits: 64,
@@ -54,6 +54,34 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let last = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, old, cint(1, Ty::U64)));
         self.when(last, kept);
         self.atomic_call(AtomicCall::Fence(Order::Acquire), vec![]);
+    }
+
+    /// One more reference to the (non-null) counted object `p` of a class whose objects count
+    /// atomically (module_state/atomic_class.rs).
+    pub(in crate::lower) fn retain_atomic(&mut self, p: Operand) {
+        let at = self.count_addr(p);
+        self.rc_inc(at);
+    }
+
+    /// One reference less to such an object: `last` runs (and must free it) when it was the only one.
+    pub(in crate::lower) fn release_atomic(&mut self, p: Operand, last: impl FnOnce(&mut Self)) {
+        let at = self.count_addr(p);
+        let join = self.new_block();
+        self.rc_dec(at, join);
+        last(self);
+        self.goto(join);
+        self.switch_to(join);
+    }
+
+    /// Is the one reference `p` the only one to such an object?
+    pub(in crate::lower) fn unique_atomic(&mut self, p: Operand) -> Operand {
+        let at = self.count_addr(p);
+        let load = AtomicCall::Load {
+            bits: 64,
+            order: Order::Acquire,
+        };
+        let n = self.atomic_call(load, vec![at]);
+        self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, n, cint(1, Ty::U64)))
     }
 
     /// `()`: the panic of a reference count past [`MAX_REFCOUNT`] (never returns, so the check

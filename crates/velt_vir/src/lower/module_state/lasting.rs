@@ -37,8 +37,14 @@ const ASK: i128 = 1 << 42;
 const LASTS: i128 = 1 << 40;
 
 /// The ways to the functions in a value that may last: the fields from it on, each with the type of the
-/// value it is a field of.
+/// value it is a field of; [`PAYLOAD`] in place of a field: what a nullable value of that type holds.
 pub(in crate::lower) type Functions = std::rc::Rc<[Vec<(TyId, u32)>]>;
+
+/// In a way: not a field, but the value a nullable one holds when it is not null.
+const PAYLOAD: u32 = u32::MAX;
+
+/// A nullable place and its type.
+type Nullable = Option<(Place, TyId)>;
 
 /// The slots that may hold a function that lasts, each with the ways to the functions in it.
 pub(in crate::lower) type MayLast = FxHashMap<u32, Functions>;
@@ -90,8 +96,20 @@ impl Cx<'_> {
             fns.push(at.clone());
             return true;
         }
+        // A function or nothing (`make: (() => T) | null`).
+        if let TyKind::Option(f, _) = *self.raw_kind(t) {
+            if matches!(self.raw_kind(f), TyKind::FnPtr { .. } | TyKind::Closure(_)) {
+                fns.push(at.iter().copied().chain([(t, PAYLOAD)]).collect());
+                return true;
+            }
+        }
+        // An object whose own count is atomic (atomic_class.rs), of these.
+        let object = match self.whole_object(t) {
+            true => Some(self.fields_of(t).to_vec()),
+            false => self.value_parts(t),
+        };
         // As deep as programs write tables of functions.
-        let Some(parts) = self.value_parts(t).filter(|_| at.len() < 4) else {
+        let Some(parts) = object.filter(|_| at.len() < 4) else {
             return false;
         };
         (0..).zip(parts).all(|(i, part)| {
@@ -125,15 +143,41 @@ fn slots_made(hir: Whole<'_>, assigned: &FxHashSet<DefId>) -> Vec<(u32, TyId)> {
 }
 
 impl FnLower<'_, '_> {
-    /// The functions in the value at `place`, by the ways to them.
-    fn functions_at(&mut self, place: &Place, ways: &[Vec<(TyId, u32)>]) -> Vec<Place> {
+    /// The functions in the value at `place`, by the ways to them; with each, the nullable place that
+    /// holds it and its type, when it is a function or nothing.
+    fn functions_at(&mut self, place: &Place, ways: &[Vec<(TyId, u32)>]) -> Vec<(Nullable, Place)> {
         (ways.iter())
             .map(|way| {
-                (way.iter()).fold(place.clone(), |at, &(t, i)| {
-                    self.unguarded_field_place(&at, t, i)
-                })
+                let mut nullable = None;
+                let at = (way.iter()).fold(place.clone(), |at, &(t, i)| match i {
+                    PAYLOAD => {
+                        nullable = Some((at.clone(), t));
+                        self.some_payload(&at, t)
+                    }
+                    _ => self.unguarded_field_place(&at, t, i),
+                });
+                (nullable, at)
             })
             .collect()
+    }
+
+    /// Goes on where `nullable` holds a function; the block to go on at after it, where it holds none
+    /// too.
+    fn unless_null(&mut self, nullable: Nullable) -> Option<vir::BlockId> {
+        let (at, t) = nullable?;
+        let some = self.option_is_some(&at, t);
+        let (there, after) = (self.new_block(), self.new_block());
+        self.branch(some, there, after);
+        self.switch_to(there);
+        Some(after)
+    }
+
+    /// The code after a function that [`Self::unless_null`] has tested.
+    fn after_null(&mut self, after: Option<vir::BlockId>) {
+        if let Some(after) = after {
+            self.goto(after);
+            self.switch_to(after);
+        }
     }
 
     /// The place of slot `slot`, which holds `functions`: reached with the lock only if one of them doesn't
@@ -147,11 +191,13 @@ impl FnLower<'_, '_> {
         self.call(vir::Callee::Func(fixed), args(), Some(block.clone()), false);
         let at = self.slot_in(Operand::Copy(block.clone()), slot);
         let (lock, done) = (self.new_block(), self.new_block());
-        for f in self.functions_at(&at, functions) {
+        for (nullable, f) in self.functions_at(&at, functions) {
+            let after = self.unless_null(nullable);
             let lasts = self.lasts(&f);
             let next = self.new_block();
             self.branch(lasts, next, lock);
             self.switch_to(next);
+            self.after_null(after);
         }
         self.goto(done);
         self.switch_to(lock);
@@ -205,8 +251,10 @@ impl FnLower<'_, '_> {
         );
         let done = self.new_block();
         self.when(Operand::Copy(Place::local(lasting)), done);
-        for f in self.functions_at(at, &functions) {
+        for (nullable, f) in self.functions_at(at, &functions) {
+            let after = self.unless_null(nullable);
             self.ask_to_last(&f);
+            self.after_null(after);
         }
         self.goto(done);
         self.switch_to(done);
@@ -338,9 +386,11 @@ impl FnLower<'_, '_> {
             let ep = self.operand_place(env.clone(), Ty::Ptr);
             let base = proj(&ep, Proj::Deref(Ty::Agg(ea)));
             for (field, fns) in functions {
-                for f in self.functions_at(&proj(&base, Proj::Field(field)), &fns) {
+                for (nullable, f) in self.functions_at(&proj(&base, Proj::Field(field)), &fns) {
+                    let after = self.unless_null(nullable);
                     let last = self.ask_to_last(&f);
                     self.when(last, end);
+                    self.after_null(after);
                 }
             }
         }

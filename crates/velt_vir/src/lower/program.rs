@@ -165,6 +165,8 @@ impl<'h> Cx<'h> {
             debug_std: false,
             untracked: Default::default(),
             tracked_size: FxHashMap::default(),
+            atomic_classes: FxHashMap::default(),
+            constant_classes: None,
             kept_params: FxHashMap::default(),
             quiet: Default::default(),
             started_returns: Default::default(),

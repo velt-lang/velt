@@ -1,7 +1,9 @@
 //! Reference counts of counted objects (docs/internals/design/semantics.md "Operations"): a
 //! counted object is a heap block `[count: u64][payload]` whose value is the address of the
 //! payload, so a pointer to it is exactly what the borrow ABI passes for an inline value. The
-//! count is plain (non-atomic): counted objects never cross threads (semantics.md "Threads").
+//! count is plain (non-atomic): counted objects never cross threads (semantics.md "Threads"); but
+//! for the objects of a class that a module constant holds for every task, whose counts are atomic
+//! (module_state/atomic_class.rs; the `_of` variants, given the object's type).
 //! Inline code only — no runtime calls on the hot paths — except for the lock set
 //! (boxing/locks.rs), whose objects readers of an `RwLock` share: their count operations go
 //! through read_mode.velt's `lk*` hooks, which leave the shared ones alone in a `read` callback (the `_of`
@@ -221,6 +223,9 @@ impl FnLower<'_, '_> {
     /// One more reference to the (non-null) counted object `p` of type `ty`. In read mode only
     /// a reader's own objects are counted (std's read_mode.velt).
     pub(super) fn retain_of(&mut self, p: Operand, ty: TyId) {
+        if self.cx.atomic_class(ty) {
+            return self.retain_atomic(p);
+        }
         if !self.cx.lock_counted(ty) {
             return self.retain(p);
         }
@@ -249,6 +254,9 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
+        if self.cx.atomic_class(ty) {
+            return self.release_atomic(p, last);
+        }
         // A tracked cycle-capable class: the plain release, the collector finding its garbage
         // among the objects it tracks from their allocation (`object_alloc`); an object in no
         // set (sent from another task) joins this task's when it stays shared.
@@ -334,6 +342,9 @@ impl FnLower<'_, '_> {
     /// Is the counted object `p` of type `ty` referenced once (a branch condition)? A reader of
     /// an `RwLock` never sees an object it shares as unique.
     pub(super) fn unique_of(&mut self, p: Operand, ty: TyId) -> Operand {
+        if self.cx.atomic_class(ty) {
+            return self.unique_atomic(p);
+        }
         if !self.cx.lock_counted(ty) {
             let c = Operand::Copy(self.count_place(p));
             if self.cx.tracked_class(ty) {
