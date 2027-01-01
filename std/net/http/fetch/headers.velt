@@ -25,7 +25,7 @@
 import { impliedType } from "velt/net/http/fetch/body";
 import { RequestSource } from "velt/net/http/fetch/source";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
-import { INSPECT } from "velt/lang/hooks/keys";
+import { INSPECT, RECORD_PUT } from "velt/lang/hooks/keys";
 import { isContentType, sameName, sortedHeaders, trimHttp } from "velt/net/http/fetch/header_text";
 
 /**
@@ -346,7 +346,10 @@ export class Headers {
     for (let i: usize = implied ? 2 : 0; i < list.length; i += 2) {
       const n = list[i];
       const before = out[n];
-      out[n.clone()] = before == null ? list[i + 1].clone() : `${before}, ${list[i + 1]}`;
+      out[RECORD_PUT](
+        n.clone(),
+        before == null ? list[i + 1].clone() : `${before}, ${list[i + 1]}`,
+      );
     }
     if (implied && list.length >= 2) {
       out["content-type"] = list[1].clone();

@@ -1,0 +1,51 @@
+// The output of `../out`, with places for the parts that aren't done yet.
+import * as core from "../core";
+import * as text from "../out/jsx-runtime";
+
+export * from "../core";
+export { jsxWriteAttr, jsxWriteMarkup, jsxWriteText } from "../out/jsx-runtime";
+
+/** An element that comes later. */
+class Waiting extends core.Element {
+  done: Promise<core.Element>;
+
+  constructor(done: Promise<core.Element>) {
+    super("");
+    this.done = done;
+  }
+}
+
+export class Out extends core.Out {
+  places: { at: number; done: Promise<core.Element> }[] = [];
+
+  async whole(): Promise<string> {
+    for (const place of this.places) {
+      this.parts[place.at] = (await place.done).text();
+    }
+    return this.parts.join("");
+  }
+}
+
+export function jsxAsyncComponent<P>(
+  component: (props: P) => Promise<core.Element>,
+  props: P,
+  key: string | null,
+  name: string,
+): core.Element {
+  return new Waiting(component(props));
+}
+
+export function jsxWritten(write: (out: Out) => void): core.Element {
+  const out = new Out();
+  write(out);
+  return new core.Element(out.parts.join(""));
+}
+
+export function jsxWriteChild(out: Out, child: core.Child): void {
+  if (child instanceof Waiting) {
+    out.places.push({ at: out.parts.length, done: child.done });
+    out.add("");
+  } else {
+    text.jsxWriteChild(out, child);
+  }
+}
