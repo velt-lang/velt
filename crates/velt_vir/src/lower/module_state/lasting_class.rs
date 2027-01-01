@@ -59,9 +59,34 @@ impl Cx<'_> {
         record::answer("lasting_class", root, |_| self.clean_family(root))
     }
 
+    /// May a counted value of type `t` last: an object, or a list?
+    pub(in crate::lower) fn may_be_lasting(&mut self, t: TyId) -> bool {
+        self.lasting_class(t) || self.lasting_list(t)
+    }
+
+    /// May the lists of type `t` last: does a constant hold one, and do its elements and it stay as they are?
+    pub(in crate::lower) fn lasting_list(&mut self, t: TyId) -> bool {
+        if self.jit || !self.executor_loaded() {
+            return false;
+        }
+        let t = self.canon(t);
+        if !matches!(self.raw_kind(t), TyKind::Array(_)) {
+            return false;
+        }
+        record::answer("lasting_list", t, |_| {
+            let _ = self.held_families();
+            self.constant_lists.contains(&t)
+        })
+    }
+
+    /// Does no code write a list of type `t` but into one it has just made?
+    fn list_unwritten(&mut self, _t: TyId) -> bool {
+        false
+    }
+
     /// May a constant hold an object that lasts?
     pub(super) fn objects_last(&mut self) -> bool {
-        !self.held_families().is_empty()
+        !self.held_families().is_empty() || !self.constant_lists.is_empty()
     }
 
     /// The classes of the family whose root is `root`.
@@ -122,6 +147,7 @@ impl Cx<'_> {
             .chain(self.captured_by_constants(&assigned))
             .collect();
         let mut todo = vec![];
+        self.constant_lists.clear();
         for t in held {
             self.family_held(t, &mut todo);
         }
@@ -152,6 +178,12 @@ impl Cx<'_> {
         match *self.raw_kind(t) {
             TyKind::Option(x, _) => self.family_held(x, all),
             TyKind::Adt(d, _) if self.is_class(t) => all.push(self.class_root(d)),
+            TyKind::Array(e) => {
+                let list = self.canon(t);
+                if self.stays_as_written(t) && self.constant_lists.insert(list) {
+                    self.family_held(e, all);
+                }
+            }
             _ => (self.value_parts(t).into_iter().flatten()).for_each(|p| self.family_held(p, all)),
         }
     }
@@ -228,8 +260,8 @@ impl Cx<'_> {
         self.field_stays(t, &mut vec![])
     }
 
-    /// Has a field declared with type `t` no count, an atomic one, or is it a function? A type
-    /// parameter may stand for anything: no.
+    /// Has a field declared with type `t` no count, an atomic one, or is it a function, or a list nobody
+    /// writes, or an object that lies in the field, of these? A type parameter may stand for anything: no.
     fn field_stays(&mut self, t: TyId, asked: &mut Vec<DefId>) -> bool {
         match *self.raw_kind(t) {
             TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Shared(_) => true,
@@ -241,7 +273,11 @@ impl Cx<'_> {
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Literal(_) => {
                 true
             }
-            _ => false,
+            TyKind::Array(e) => self.list_unwritten(t) && self.field_stays(e, asked),
+            _ => match self.value_parts(t) {
+                Some(parts) => parts.into_iter().all(|p| self.field_stays(p, asked)),
+                None => false,
+            },
         }
     }
 }

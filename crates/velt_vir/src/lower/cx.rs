@@ -288,6 +288,8 @@ pub(super) struct Cx<'h> {
     pub(super) lasting_words: FxHashMap<u32, crate::vir::StaticId>,
     /// The families whose objects module constants nothing assigns may hold (module_state/lasting_class.rs).
     pub(super) constant_classes: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
+    /// The types of the lists in them that may last (the same).
+    pub(super) constant_lists: rustc_hash::FxHashSet<TyId>,
     /// Memoized `keeps_param` answers (kept_params.rs).
     pub(super) kept_params: FxHashMap<(DefId, u32), bool>,
     /// Memoized `quiet` answers, per level (quiet.rs).

@@ -167,6 +167,7 @@ impl<'h> Cx<'h> {
             tracked_size: FxHashMap::default(),
             clean_classes: FxHashMap::default(),
             constant_classes: None,
+            constant_lists: FxHashSet::default(),
             deep_met: false,
             lasting_words: FxHashMap::default(),
             kept_params: FxHashMap::default(),

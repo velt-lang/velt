@@ -21,9 +21,10 @@ use super::lasting::Functions;
 use super::Access;
 use crate::atomic::{AtomicCall, Order};
 use crate::lower::glue::vtable::SLOT_ASK_LAST;
+use crate::lower::operand::proj;
 use crate::lower::{cint, Cx, FnLower, Glue, Work};
 use crate::vir::{
-    self, BinOp, Const, Operand, Place, Rvalue, StaticData, StaticId, Terminator, Ty,
+    self, BinOp, Const, Operand, Place, Proj, Rvalue, StaticData, StaticId, Terminator, Ty,
 };
 
 /// In a way, alone: not a field, but the whole value, of this type, walked.
@@ -264,6 +265,35 @@ impl FnLower<'_, '_> {
         self.when(last, no);
     }
 
+    /// Marks the list of type `t`, of elements `e`, at `place`, and walks its elements; goes to `no` where one
+    /// doesn't last.
+    fn ask_list(&mut self, place: &Place, (t, e): (TyId, TyId), no: vir::BlockId) {
+        let done = self.new_block();
+        let list = match self.cx.boxed(t) {
+            true => {
+                let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+                let some = self.non_null(p.clone());
+                self.when(some, done);
+                self.meet(p.clone(), t, [done, no]);
+                let payload = self.cx.payload_ty(t);
+                proj(&self.operand_place(p, Ty::Ptr), Proj::Deref(payload))
+            }
+            // It has one owner, and lies there.
+            false => place.clone(),
+        };
+        if !self.cx.counts_atomically(e, 0) {
+            let k = self.temp(Ty::U64);
+            self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+            let len = Operand::Copy(proj(&list, Proj::Field(1)));
+            self.count_loop(k, len, |lw, k| {
+                let at = lw.elem_place(&list, k, e);
+                lw.ask_part(&at, e, no);
+            });
+        }
+        self.goto(done);
+        self.switch_to(done);
+    }
+
     /// Asks what the value of type `t` at `place` holds to last, and goes to `no` where something doesn't.
     pub(super) fn ask_part(&mut self, place: &Place, t: TyId, no: vir::BlockId) {
         let t = self.cx.canon(t);
@@ -273,7 +303,9 @@ impl FnLower<'_, '_> {
         if self.cx.lasting_class(t) {
             return self.ask_object(place, t, no);
         }
+        let list = self.cx.lasting_list(t);
         match *self.cx.raw_kind(t) {
+            TyKind::Array(e) if list => self.ask_list(place, (t, e), no),
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
                 let last = self.ask_to_last(place);
                 self.when(last, no);
