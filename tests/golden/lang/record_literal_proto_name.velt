@@ -1,0 +1,20 @@
+// A computed name that is the text "__proto__" makes an own property, as in Node (#8421): the literal
+// is a record of its entries, as one with a name known only when the program runs is. Written
+// without brackets the name would set the prototype, which stays refused.
+// check: no leaks
+const a: Record<string, number> = { ["__proto__"]: 1, b: 2 };
+console.log(Object.keys(a).join(), JSON.stringify(a), Object.hasOwn(a, "__proto__"), a["__proto__"]);
+const untyped = { ["__proto__"]: "x", b: "y" };
+console.log(Object.keys(untyped).join(), JSON.stringify(untyped));
+const only = { ["__proto__"]: [1, 2] };
+console.log(Object.keys(only).join(), JSON.stringify(only), Object.entries(only).length);
+const spread = { ...a, ["__proto__"]: 3 };
+console.log(JSON.stringify(spread));
+const held: any = { ["__proto__"]: 1, c: 2 };
+console.log(Object.keys(held).join(), JSON.stringify(held), held.c);
+function give(r: Record<string, number>): string {
+  return Object.keys(r).join();
+}
+console.log(give({ ["__proto__"]: 1 }), give({ ["__proto__"]: 1, ["a"]: 2, [3]: 4 }));
+const other = { ["__proto"]: 1, ["proto__"]: 2 };
+console.log(other.__proto + other.proto__);

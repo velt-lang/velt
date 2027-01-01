@@ -350,7 +350,8 @@ impl<'a> Parser<'a> {
 
     /// `[key]: value` with any expression as the key (a symbol key or a module constant,
     /// `[KEY]`, is [`Self::parse_symbol_key`]'s). A string or integer literal key is the plain
-    /// key (`["a"]: 1` is `a: 1`). Any other key is known only at run time: the property is
+    /// key (`["a"]: 1` is `a: 1`), but for `["__proto__"]`, which makes a property where
+    /// `__proto__: v` names the prototype (#8421). Any other key is known only at run time: the property is
     /// written as a spread of a call of the prelude's [`COMPUTED_KEY_FN`], `...computedKey(key,
     /// value)`, which sema checks where a `Record` is built (the object has string keys).
     fn parse_computed_prop(&mut self) -> PResult<ObjectProp> {
@@ -369,6 +370,7 @@ impl<'a> Parser<'a> {
         self.expect(Tok::Colon)?;
         let value = self.parse_prop_value()?;
         let plain = match &key.kind {
+            ExprKind::Lit(Lit::Str(s)) if s == "__proto__" => None,
             ExprKind::Lit(Lit::Str(s)) => Some(s.clone()),
             ExprKind::Lit(lit) => number_key(lit),
             // `[-1]`: the key "-1" (and `[-0]` is "0", as `String(-0)` is).
