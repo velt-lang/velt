@@ -4,7 +4,7 @@
 // made for one thread. The C library's names for it are in heap_threads_c.velt.
 
 import { Ptr } from "velt/ffi/ptr";
-import { inline } from "velt/lang/intrinsics";
+import { inline, noInline } from "velt/lang/intrinsics";
 import { MARKS } from "#marks";
 import * as marks from "./heap_marks";
 import { give, place, ptr, regrow } from "./heap_spans";
@@ -44,8 +44,11 @@ export function blockRealloc(p: u64, old: u64, align: u64, size: u64): u64 {
   return regrow(p, old, align, size);
 }
 
-/** Gives back the live block `p` (of `size` bytes, allocated with `align`). */
-@inline("always")
+/**
+ * Gives back the live block `p` (of `size` bytes, allocated with `align`). A call, unlike in other
+ * heaps: `give` is long, and in each place that frees something it was a fifth of a large program's code.
+ */
+@noInline
 export function blockFree(p: u64, size: u64, align: u64): void {
   if (MARKS) {
     marks.count(true);
