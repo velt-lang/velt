@@ -270,15 +270,17 @@ pub(crate) fn make_dynamic_impls(cx: &mut Ctx) {
 
 /// A conversion function asks for each function type the program holds as `any` and for those it
 /// widens, and a generic target is converted to at the program's types: packages that convert so
-/// are not checked in std's unit, before there is a program (`units::at`).
+/// are not checked in std's unit, before there is a program (`units::at`). The check of a program notes it
+/// of the packages with it.
 fn refuse_in_unit(cx: &Ctx) {
-    if !cx.makes_unit() {
-        return;
-    }
-    let package = |m: usize| !cx.modules[m].is_std;
+    use crate::units::at::{self, VIEWS};
     let views = &cx.fn_views;
-    if views.generic.is_some_and(package) || views.pending.iter().any(|(_, m, _)| package(*m)) {
-        crate::units::at::refuse_packages(format_args!("one of them makes functions of an `any`"));
+    let pending = views.pending.iter().map(|(_, m, _)| *m);
+    let mut found = (views.generic.into_iter().chain(pending)).filter(|&m| !cx.modules[m].is_std);
+    if !cx.makes_unit() {
+        at::note_fit(cx, VIEWS, found);
+    } else if found.next().is_some() {
+        at::refuse_packages(format_args!("one of them {VIEWS}"));
     }
 }
 

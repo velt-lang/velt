@@ -1,7 +1,5 @@
-//! The contents of a package as far as they can be compiled into a program, for
-//! [`with_std`](crate::with_std): each file's name and checksum, and one of all of them. Compiled into
-//! veltc's build script too (`build.rs`), which has the tested package's own: it uses nothing of this
-//! crate.
+//! The contents of a package as far as they can be compiled into a program: each file's name and
+//! checksum, and one of all of them. What `velt cache warm-packages` made of a package is kept under it.
 
 use std::path::Path;
 

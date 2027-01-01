@@ -65,7 +65,7 @@ pub(crate) fn stage2() -> bool {
     AUTO.get().is_some() || std::env::var_os("VELT_UNITS").is_some_and(|v| v == "2")
 }
 
-/// The packages of the package store that the program depends on ([`UnitPackages`]) are checked with
+/// The fetched packages that the program depends on ([`UnitPackages`]) are checked with
 /// std, in its unit, before the program (#7066 part B): where checks and builds start from std's unit
 /// by themselves ([`units_auto`]), and with `VELT_UNITS_PACKAGES=1`; not with `off`.
 /// That unit is kept under a key of the packages' code too (`disk::packages_key`), so another
@@ -97,7 +97,7 @@ enum Packages {
 
 /// What a check by units does with the packages of the program.
 struct Which {
-    /// Those of the package store ([`UnitPackages::of_check`]).
+    /// Those whose files nobody edits ([`UnitPackages::of_check`]).
     stored: BTreeSet<String>,
     /// The unit of this check is std's alone.
     left_out: bool,
@@ -107,6 +107,8 @@ struct Which {
     used: bool,
     /// Is this check to be made again, over std's unit alone?
     again: Again,
+    /// The packages this check found that can be in no unit, by each pass that tells ([`note_fit`]).
+    fit: [Option<BTreeSet<String>>; 2],
 }
 
 /// Is a check whose unit had packages in it to be made again, with them left out ([`check_again`])?
@@ -128,6 +130,7 @@ static WHICH: std::sync::Mutex<Which> = std::sync::Mutex::new(Which {
     part: None,
     used: false,
     again: Again::No,
+    fit: [None, None],
 });
 
 fn which() -> std::sync::MutexGuard<'static, Which> {
@@ -141,7 +144,7 @@ pub struct UnitPackages {
 }
 
 impl UnitPackages {
-    /// Those of the package store whose files nobody edits, by name (vpm
+    /// Those whose files nobody edits, by name (vpm
     /// `PackageGraph::stored`); with `left_out` none, std's unit alone.
     pub fn of_check(stored: Option<BTreeSet<String>>, left_out: bool) -> Self {
         let which = &mut *which();
@@ -151,10 +154,28 @@ impl UnitPackages {
             part: None,
             used: false,
             again: Again::No,
+            fit: [None, None],
         };
         UnitPackages {
             outer: Some(std::mem::replace(which, check)),
         }
+    }
+
+    /// What the check found of the packages that may be in std's unit and that it checked with the program.
+    pub fn fit(&self) -> Fit {
+        let fit = &which().fit;
+        let found = |i: usize| fit[i].as_ref().is_some_and(|f| !f.is_empty());
+        match fit {
+            _ if found(0) => Fit::Not(CONVERTS),
+            _ if found(1) => Fit::Not(VIEWS),
+            [Some(_), Some(_)] => Fit::Known,
+            _ => Fit::Unknown,
+        }
+    }
+
+    /// The packages for which [`Self::fit`] is [`Fit::Not`].
+    pub fn unfit(&self) -> BTreeSet<String> {
+        which().fit.iter().flatten().flatten().cloned().collect()
     }
 
     /// The check is over: is it to be made again, with the packages left out ([`check_again`])?
@@ -225,8 +246,40 @@ fn ask_again(again: Again, why: std::fmt::Arguments) {
 /// made again with the packages out of the unit ([`check_again`]), and no unit with them is kept.
 /// Says why.
 pub(crate) fn refuse_packages(why: std::fmt::Arguments) {
-    super::made::refuse(why.to_string());
+    super::made::refuse(super::made::Refused::ForThem(why.to_string()));
     check_again(why);
+}
+
+/// Why packages aren't in a unit whose code asks what only a program has, which the check of a program with
+/// them tells as well as their own ([`note_fit`]): conversions to function types, and of an `any`.
+pub(crate) const CONVERTS: &str = "converts a function to a type with other parameters";
+pub(crate) const VIEWS: &str = "makes functions of an `any`";
+
+/// Can the packages of the program be in a unit, as its own check found?
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    /// It ended before that is told, for its errors.
+    #[default]
+    Unknown,
+    /// Nothing is known against them.
+    Known,
+    /// One of them does this, so that no unit has them.
+    Not(&'static str),
+}
+
+/// The pass that looks for `why` ([`CONVERTS`] or [`VIEWS`]) in all bodies of the program's check: does code of
+/// `file`, by `at` of a stored package, do it? A check that begins its rounds again says it again.
+pub(crate) fn note_fit(cx: &crate::ctx::Ctx, why: &str, found: impl Iterator<Item = usize>) {
+    let mut which = which();
+    if which.stored.is_empty() && packages() != Some(Packages::All) {
+        return;
+    }
+    let all = packages() == Some(Packages::All);
+    let found = (found.filter_map(|m| cx.modules.get(m)?.package.as_ref()))
+        .filter(|p| all || which.stored.contains(*p))
+        .cloned()
+        .collect();
+    which.fit[usize::from(why == VIEWS)] = Some(found);
 }
 
 /// Is this check to be made again with the packages out of the unit?

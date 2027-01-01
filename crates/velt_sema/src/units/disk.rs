@@ -289,12 +289,12 @@ pub(crate) unsafe fn load<'m>(
     Some((cx, at, on_disk))
 }
 
-/// The unit at `path` serves a check: its time says when it last did, by the hour, for the driver
-/// to keep those in use (veltc `units_dir`). One that can't be written keeps its time.
+/// The unit at `path` serves a check: its time says when it last did, by the minute, for the driver
+/// to keep those in use (veltc `units_dir`): somebody who edits a package has a unit made every few minutes. One that can't be written keeps its time.
 fn note_used(path: &Path) {
-    const HOUR: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
     let modified = std::fs::metadata(path).and_then(|m| m.modified());
-    if modified.is_ok_and(|t| t.elapsed().is_ok_and(|a| a > HOUR)) {
+    if modified.is_ok_and(|t| t.elapsed().is_ok_and(|a| a > MINUTE)) {
         let _ = (std::fs::File::options().write(true).open(path))
             .and_then(|f| f.set_modified(std::time::SystemTime::now()));
     }
@@ -358,5 +358,28 @@ pub(crate) fn save(path: &Path, cx: &Ctx) -> OnDisk {
     OnDisk {
         bytes,
         opened: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_unit_that_serves_a_check_is_the_last_used_one_within_a_minute() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.unit");
+        let age_after = |was: u64| {
+            let file = std::fs::File::create(&path).unwrap();
+            let time = SystemTime::now() - Duration::from_secs(was);
+            file.set_modified(time).unwrap();
+            note_used(&path);
+            let now = std::fs::metadata(&path).unwrap().modified().unwrap();
+            now.elapsed().unwrap_or_default().as_secs()
+        };
+        assert!(age_after(120) < 60);
+        // Not written for each check.
+        assert!(age_after(30) >= 30);
     }
 }

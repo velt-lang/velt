@@ -413,14 +413,22 @@ fn a_check_with_errors_leaves_its_rounds() {
 
 /// A module of some 50 KB that the check of a program goes through.
 fn large_module() -> String {
+    module_of(800)
+}
+
+/// One of `functions` functions, 16 of them a KB.
+fn module_of(functions: usize) -> String {
     let function = |k: usize| {
         format!("export function step{k}(n: number): number {{\n  return n * {k} + 1;\n}}\n")
     };
-    (0..800).map(function).collect()
+    (0..functions).map(function).collect()
 }
 
 /// A large program goes by the unit only after a whole check or build of few rounds: one of many
-/// never does, not even once, whether its size is its own or a package's.
+/// never does, not even once, whether its size is its own or a package's. A package that may be in the unit
+/// counts from 500 KB on while nothing is known of it (`units_pay::packages`): with a smaller one the first check
+/// goes over std's unit, which costs the program below 2.03 G instructions against 3.96 G whole (a release
+/// compiler, the package of 50 KB).
 #[test]
 fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
     let tmp = with_unit();
@@ -435,8 +443,11 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
     std::fs::create_dir_all(dir.join("steps/src")).unwrap();
     std::fs::create_dir_all(app.join("src")).unwrap();
     std::fs::write(dir.join("steps/package.velt"), package("steps", "")).unwrap();
-    std::fs::write(dir.join("steps/src/lib.velt"), large_module()).unwrap();
-    let on_it = ", dependencies: { steps: { path: \"../steps\" } }";
+    std::fs::write(dir.join("steps/src/lib.velt"), module_of(9600)).unwrap();
+    std::fs::create_dir_all(dir.join("small/src")).unwrap();
+    std::fs::write(dir.join("small/package.velt"), package("small", "")).unwrap();
+    std::fs::write(dir.join("small/src/lib.velt"), large_module()).unwrap();
+    let on_it = ", dependencies: { steps: { path: \"../steps\" }, small: { path: \"../small\" } }";
     std::fs::write(app.join("package.velt"), package("app", on_it)).unwrap();
     std::fs::write(app.join("src/steps.velt"), large_module()).unwrap();
     let many = rounds();
@@ -476,6 +487,12 @@ fn a_large_program_of_many_rounds_never_goes_by_the_unit() {
         goes(&check, true, "");
         goes(&check, true, "");
     }
+    let light = format!(
+        "import {{ step7 }} from \"small\";\n{many}{FETCHES}console.log(step7(1), typeof f);\n"
+    );
+    std::fs::write(app.join("src/light.velt"), light).unwrap();
+    let (ok, _, said) = velt_in(&app, dir, "cache", &["check", "src/light.velt"], None);
+    assert!(ok && said.contains(LOADED), "{said}");
 }
 
 /// A large program whose check takes one round whole and counts two by the unit goes by the unit once,

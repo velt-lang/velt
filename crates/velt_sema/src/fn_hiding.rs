@@ -753,18 +753,21 @@ fn report(
 /// unit, before there is a program (`units::at`). That leaves out one with the usual
 /// `new Promise<void>((resolve) => setTimeout(resolve, 1))`, whose `resolve` takes a parameter that a
 /// `() => void` hides, and not one that writes `() => resolve()`: a finer rule would let it in.
+/// The check of a program notes it of the packages with it, so that no unit is tried for them
+/// (`units::at::note_fit`).
 fn refuse_in_unit(cx: &Ctx, events: &[Event]) {
-    if !cx.makes_unit() {
-        return;
-    }
-    let of_std = |s: &Span| cx.modules.iter().any(|m| m.is_std && m.file == s.file);
-    let of_package = |e: &Event| {
+    use crate::units::at::{self, CONVERTS};
+    let files: rustc_hash::FxHashMap<_, usize> = (cx.modules.iter().enumerate())
+        .filter(|(_, m)| !m.is_std)
+        .map(|(i, m)| (m.file, i))
+        .collect();
+    let mut found = events.iter().filter_map(|e| {
         let (Event::Hide { span, .. } | Event::Widen { span, .. }) = e;
-        !of_std(span)
-    };
-    if events.iter().any(of_package) {
-        crate::units::at::refuse_packages(format_args!(
-            "one of them converts a function to a type with other parameters"
-        ));
+        files.get(&span.file).copied()
+    });
+    if !cx.makes_unit() {
+        at::note_fit(cx, CONVERTS, found);
+    } else if found.next().is_some() {
+        at::refuse_packages(format_args!("one of them {CONVERTS}"));
     }
 }

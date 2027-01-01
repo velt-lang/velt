@@ -608,6 +608,10 @@ fn asks_nothing(cx: &Ctx) -> bool {
     if !cx.ty.array_rests.is_empty() || upcasts.iter().any(|&(_, b)| cx.partial_of(b).is_some()) {
         return false;
     }
+    // What a package in the unit declares has its definition there, made when the unit was: the list says it.
+    if !cx.unit_sums.declared.is_empty() {
+        return false;
+    }
     let base = cx.unit_base as usize;
     let of_std = |i: usize| match (i < base).then(|| cx.unit_sums.places.get(i)).flatten() {
         // Told without reading it, which decodes it. An enum has no module, and declares nothing.
