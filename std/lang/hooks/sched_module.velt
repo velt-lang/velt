@@ -30,6 +30,7 @@
 // one thread, and its blocks no lock (module_blocks.velt).
 
 import { atomicAddress, atomicSpinHint, hookCall, noInline } from "velt/lang/intrinsics";
+import { statsAsked } from "#mem-lasting";
 import * as r from "#reactor";
 import * as ib from "./sched_isolate_blocks";
 import { isolated } from "./sched_isolate_pin";
@@ -73,6 +74,15 @@ const DESC = new Atomic<u64>(0);
 const BLOCK = new Atomic<u64>(0);
 const READY = new Atomic<u64>(0);
 
+/**
+ * `READY` for reads without the lock (`fixed`): 0 for good with the leak counters on, where the
+ * blocks go at the end (`dropAtExit`) while a task may still run.
+ */
+const FIXED = new Atomic<u64>(0);
+
+/** Are the leak counters on? 0: not asked yet, 1: no, 2: yes. */
+const COUNTED = new Atomic<u32>(0);
+
 /** How many slots of a block are initialized, in the word before it (module_blocks.velt). */
 const READY_BEFORE: usize = 8;
 
@@ -95,8 +105,8 @@ export function state(desc: usize, slot: u64): usize {
  * `velt dev`): `DESC` found is then never another's, so what was stored before it stands.
  */
 export function fixed(desc: usize, slot: u64): usize {
-  // Acquire, both: who raised `READY` wrote the slots below it before (`ready`, `keep`).
-  if (DESC.load("acquire") as usize === desc && slot < READY.load("acquire")) {
+  // Acquire, both: who raised `FIXED` wrote the slots below it before (`raise`).
+  if (DESC.load("acquire") as usize === desc && slot < FIXED.load("acquire")) {
     return BLOCK.load("relaxed") as usize;
   }
   return state(desc, slot);
@@ -117,12 +127,25 @@ function lookUp(desc: usize, slot: u64): usize {
   return p;
 }
 
+/** The slots below `n` of the block last looked up are initialized. */
+function raise(n: u64): void {
+  READY.store(n, "relaxed");
+  let counted = COUNTED.load("relaxed");
+  if (counted === 0) {
+    counted = statsAsked() ? 2 : 1;
+    COUNTED.store(counted, "relaxed");
+  }
+  if (counted === 1) {
+    FIXED.store(n, "release");
+  }
+}
+
 /** Keeps block `p` of `desc` as the block last looked up. */
 function keep(desc: usize, p: usize): void {
   // The descriptor last: a reader that finds it finds its block and count.
   DESC.store(0, "relaxed");
   BLOCK.store(p as u64, "relaxed");
-  READY.store(m.ld(p - READY_BEFORE) as u64, "release");
+  raise(m.ld(p - READY_BEFORE) as u64);
   DESC.store(desc as u64, "release");
 }
 
@@ -143,8 +166,7 @@ export function block(desc: usize): usize {
 export function ready(state: usize, n: u64): void {
   hookCall("module_ready", state, n);
   if (BLOCK.load("relaxed") as usize === state && DESC.load("relaxed") !== 0) {
-    // Release: `fixed` reads the slots below `n` without the lock.
-    READY.store(n, "release");
+    raise(n);
   }
 }
 

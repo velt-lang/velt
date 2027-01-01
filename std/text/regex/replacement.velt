@@ -1,0 +1,80 @@
+// velt/text (internal): JavaScript's GetSubstitution: what the text a match is replaced by consists
+// of, as places in it, which the engine's own `replace` (replace.velt) and `RegExpMatch.substitute`
+// put together.
+
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { findByte } from "velt/lang/string/byte_scan";
+import { GROUP, LEFT, NAMED, RIGHT } from "velt/text/regex/replacement_parts";
+import { emptyWords, pushWords } from "velt/text/regex/words";
+
+/**
+ * The parts of `replacement`, for a pattern of `groups` groups, some of them named or not (`named`),
+ * in a block of words (words.velt) that the caller frees: a pair each, where a text starts and
+ * ends (bytes), or one of the constants of replacement_parts.velt.
+ */
+export function placesOf(replacement: string, groups: usize, named: bool): u64 {
+  const n = strByteLen(replacement);
+  let list = emptyWords(8);
+  let from: usize = 0;
+  let i: usize = 0;
+  while (i + 1 < n) {
+    if (strByteAt(replacement, i as u64) != 0x24) {
+      i++;
+      continue;
+    }
+    const c = strByteAt(replacement, (i + 1) as u64);
+    if (c == 0x24) {
+      // `$$`: one `$`, which ends the text before it.
+      list = pushWords(list, from as i64, i as i64 + 1);
+      i += 2;
+      from = i;
+      continue;
+    }
+    let kind: i64 = 0;
+    let group: usize = 0;
+    let used: usize = 0;
+    if (c == 0x26 || c == 0x60 || c == 0x27) {
+      kind = c == 0x26 ? GROUP : c == 0x60 ? LEFT : RIGHT;
+      used = 2;
+    } else if (c >= 0x30 && c <= 0x39) {
+      const d1 = (c - 0x30) as usize;
+      let two: usize = 0;
+      if (i + 2 < n) {
+        const c2 = strByteAt(replacement, (i + 2) as u64);
+        two = c2 >= 0x30 && c2 <= 0x39 ? d1 * 10 + ((c2 - 0x30) as usize) : 0;
+      }
+      kind = GROUP;
+      if (two >= 1 && two <= groups) {
+        group = two;
+        used = 3;
+      } else if (d1 >= 1 && d1 <= groups) {
+        group = d1;
+        used = 2;
+      }
+    } else if (c == 0x3c && named) {
+      const close = findByte(replacement, 0x3e, i + 2, n);
+      if (close >= 0) {
+        kind = NAMED;
+        used = close as usize + 1 - i;
+      }
+    }
+    if (used == 0) {
+      i++;
+      continue;
+    }
+    // The text before it, when there is some.
+    if (i > from) {
+      list = pushWords(list, from as i64, i as i64);
+    }
+    list = pushWords(list, kind, group as i64);
+    if (kind == NAMED) {
+      list = pushWords(list, i as i64 + 2, (i + used) as i64 - 1);
+    }
+    i += used;
+    from = i;
+  }
+  if (n > from) {
+    list = pushWords(list, from as i64, n as i64);
+  }
+  return list;
+}

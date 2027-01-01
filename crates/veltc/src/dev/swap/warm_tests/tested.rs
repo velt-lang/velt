@@ -71,3 +71,29 @@ function main() {{ console.log(read(keep(new Bad(\"a\"))).message); }}
         assert!(matches!(out, Reload::Refused(_)), "{raise}: {out:?}");
     }
 }
+
+/// An edit that writes through an `any` may be the first whose refused write a `catch` gets
+/// (`refusals_caught`). Lowering goes by that, and the cold front end takes the edit; the check before
+/// stopped a debug compiler, which knew no one that read it.
+#[test]
+fn the_first_refused_write_that_a_catch_may_get_needs_a_cold_check() {
+    let src = "type P = { a: number; b: string };
+type Tree = { at: Leaf | null; n: number }; type Leaf = { of: Tree; n: number; many: Tree[] };
+type TreeV = { at: LeafV | null; n: number }; type LeafV = { of: TreeV; n: number };
+class Box<T> { constructor(public of: T, public next: Box<T> | null = null) {} }
+function hold<T>(x: T): any { const all: any = [new Box(x)]; return all; }
+function tree(t: Tree): void { const v = t as unknown as TreeV; v.n = 2; console.log(t.n, v.at === null); }
+async function later(xs: number[]): Promise<string[]> { return Promise.all(xs.map(async (x) => { await sleep(1); return `${x}`; })); }
+function fails(n: number): number { if (n > 90) throw new TypeError(\"no\"); return n; }
+const far = (t: Tree): number => 1;
+async function main() {
+  const p: P = { a: 1, b: \"b\" }; const t: Tree = { at: null, n: 1 }; t.at = { of: t, n: 3, many: [t] };
+  const held = hold(p);
+  try { console.log(fails(3), held[0].of.a, await later([1, 2]), await spawn(async () => [{ q: 1 }].length)); } catch (e) { console.log(e); }
+}
+";
+    let edited = src.replacen("=> 1;", "=> { const x: any = t; x.n = 4; return 1; };", 1);
+    assert_ne!(src, edited);
+    let out = reloads(src, &[edited]);
+    assert!(matches!(&out[..], [Reload::Refused(_)]), "{out:?}");
+}
