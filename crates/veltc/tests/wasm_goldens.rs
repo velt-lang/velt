@@ -40,6 +40,9 @@ mod env;
 /// A panic's line on WebAssembly builds no string.
 #[path = "wasm_goldens/panic_line.rs"]
 mod panic_line;
+/// A release module that `llc` takes in parts.
+#[path = "wasm_goldens/parts.rs"]
+mod parts;
 /// Standard output under WASI: std's writer.
 #[path = "wasm_goldens/stdout.rs"]
 mod stdout;
