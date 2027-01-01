@@ -234,7 +234,7 @@ pub(super) struct Cx<'h> {
     /// `LowerOptions::packs_after`, and how many functions the pass has built.
     pub(super) packs_after: Option<usize>,
     pub(super) packed: usize,
-    pub(super) work_map: FxHashMap<Work, FuncId>,
+    pub(super) work_map: super::module_state::trial::WorkMap,
     pub(super) queue: VecDeque<(FuncId, Work)>,
     /// The glues that depend on the types `any` values hold (`AnyIface`, any_iface.rs, and
     /// `AnyNumeric`, any_number.rs), built last, each with the number of such types then.

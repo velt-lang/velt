@@ -54,6 +54,7 @@ impl FnLower<'_, '_> {
 
     fn find_static_atomic(&mut self, d: hir::DefId) -> Option<StaticId> {
         if let Some(known) = self.cx.static_atomics.get(&d) {
+            super::module_state::waves::wave_asked("static atomic", &d);
             return *known;
         }
         let found = match self.cx.hir.def(d) {
@@ -105,6 +106,7 @@ impl FnLower<'_, '_> {
             });
             id
         });
+        super::module_state::waves::wave_told("static atomic", &d);
         self.cx.static_atomics.insert(d, id);
         id
     }

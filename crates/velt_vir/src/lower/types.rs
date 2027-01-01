@@ -215,7 +215,14 @@ impl<'h> Cx<'h> {
                     .collect();
                 out = match self.concrete_anon(&key) {
                     Some(dc) => self.intern(TyKind::Adt(dc, vec![])),
-                    None => *self.anon.reps.entry(key).or_insert(out),
+                    None => {
+                        super::module_state::waves::wave_chose(
+                            "shape",
+                            &key,
+                            self.anon.reps.contains_key(&key),
+                        );
+                        *self.anon.reps.entry(key).or_insert(out)
+                    }
                 };
             } else if let Some(u) = self.canon_union(d, &args) {
                 out = u;

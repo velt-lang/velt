@@ -103,6 +103,11 @@ impl Cx<'_> {
             }
         }
         let t = self.intern(TyKind::Adt(d, args.to_vec()));
+        super::module_state::waves::wave_chose(
+            "union",
+            &members,
+            self.anon.union_reps.contains_key(&members),
+        );
         Some(*self.anon.union_reps.entry(members).or_insert(t))
     }
 

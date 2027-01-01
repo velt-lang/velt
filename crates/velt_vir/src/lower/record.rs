@@ -309,9 +309,29 @@ fn note_named(what: &'static str, of: Said) {
 
 /// A table worked out once for the program, whose readers ask it one question at a time. What
 /// making it asks and tells is no function's that happens to need it first.
+#[track_caller]
 pub(super) fn table<T>(make: impl FnOnce(Overview<'_>) -> T) -> T {
     let _apart = on().then(apart);
-    make(Overview(std::marker::PhantomData))
+    timed("table", || make(Overview(std::marker::PhantomData)))
+}
+
+#[inline(always)]
+#[track_caller]
+pub(super) fn timed<T>(what: &str, make: impl FnOnce() -> T) -> T {
+    if super::module_state::trial::quiet() {
+        return make();
+    }
+    let at = std::panic::Location::caller();
+    let t = std::time::Instant::now();
+    let r = make();
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    if ms > 1.0 && std::env::var_os("VELT_LOWER_PROFILE").is_some() {
+        eprintln!(
+            "LEARNED {what}: {ms:.1} ms at {at}, in wave {}",
+            super::module_state::waves::wave_no()
+        );
+    }
+    r
 }
 
 /// For a function that reads what no list of questions covers: it is lowered in every build.
@@ -348,6 +368,7 @@ pub(super) fn own(why: &'static str) {
 #[inline]
 #[track_caller]
 pub(super) fn so_far() {
+    super::module_state::waves::wave_so_far(std::panic::Location::caller());
     if on() {
         let at = std::panic::Location::caller();
         RECORDER.with_borrow_mut(|r| {
@@ -378,6 +399,7 @@ pub(super) fn early_answers() -> Vec<String> {
 /// (`Cx`'s memos live for a pass). A kept function's questions are asked with the same code
 /// (keep/again.rs), so a build that keeps it is told the same.
 #[inline(always)]
+#[track_caller]
 pub(super) fn answer<T: Say>(
     what: &'static str,
     of: impl Say,
@@ -388,6 +410,7 @@ pub(super) fn answer<T: Say>(
 
 /// [`answer`] whose answer `say` spells.
 #[inline(always)]
+#[track_caller]
 pub(super) fn answer_as<T>(
     what: &'static str,
     of: impl Say,
@@ -397,7 +420,7 @@ pub(super) fn answer_as<T>(
     // What finding it tells is told where it is asked first: whoever asks again tells it too.
     let found = {
         let _apart = on().then(apart_answer);
-        find(Overview(std::marker::PhantomData))
+        timed(what, || find(Overview(std::marker::PhantomData)))
     };
     asked(what, || of.say(), || say(&found));
     found

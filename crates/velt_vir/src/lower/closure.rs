@@ -215,6 +215,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if matches!(self.cx.raw_kind(ty), TyKind::FnPtr { rest: true, .. }) {
             super::record::named("rest_closure", || def.say());
             debug_assert!(self.cx.is_closure_literal(def));
+            super::module_state::waves::wave_told("rest_closure", &def);
             self.cx.rest_closures.insert(def);
         }
         let adapt = self.closure_adapter(def, ty);
@@ -239,6 +240,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let read_callback = matches!(callback, Some((d, LkMode::Read)) if d == def);
         let parent = self.cx.cur_def;
         super::record::named("closure_parent", || (def, parent, read_callback).say());
+        super::module_state::waves::wave_told("closure_parent", &def);
         self.cx.closure_parents.insert(def, (parent, read_callback));
         // A `read` callback plain code calls captures that code's variables only; one nested
         // in such a callback also those of the callbacks around it (leave_levels.rs). A
