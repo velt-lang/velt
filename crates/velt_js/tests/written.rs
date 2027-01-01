@@ -309,11 +309,53 @@ fn tsx_as_shapes() {
 }
 
 #[test]
-fn a_spread_on_an_element_is_a_live_value() {
-    let source = "f(<a b=\"1\" {...p as any} c={2}/>);";
+fn the_attributes_beside_a_spread_are_one_value() {
+    // What stands later wins, a handler too; a model is a value of its own, after it, and a key is none.
+    let source = "f(<input key={k} b=\"1\" model={m} {...p as any} onInput={go} c={2} {...q} d/>);";
     let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
-    assert!(out.contains("[\"a\", { \"b\": \"1\" }, [[\"...\", 0], [\"c\", 1]], []], [2, 2])"));
-    assert!(out.ends_with("f(_block(_shape0, [p       , 2]));"), "{out}");
+    let shape = "_template([\"input\", {  }, [[\"...\", 0], [\"model\", 1]], []], [6, 4], \
+                 { 4: _model, 6: _attributes }); ";
+    assert!(out.contains(shape), "{out}");
+    let values =
+        "f(_block(_shape0, [{ \"b\": \"1\", ..._spread(p       ), \"onInput\": go, \"c\": 2, \
+                  ..._spread(q), \"d\": true }, m], k));";
+    assert!(out.ends_with(values), "{out}");
+}
+
+/// On both sides of the spread, and in the order in which they stand.
+#[test]
+fn a_handler_beside_a_spread_is_taken_and_run_in_its_place() {
+    let text = |source: &str| write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    let out = text("f(<b onClick={h()} {...p()}/>);");
+    assert!(
+        out.ends_with("[{ \"onClick\": h(), ..._spread(p()) }]));"),
+        "{out}"
+    );
+    let out = text("f(<b {...p()} onClick={h()}/>);");
+    assert!(
+        out.ends_with("[{ ..._spread(p()), \"onClick\": h() }]));"),
+        "{out}"
+    );
+    let out = text("f(<b onClick={h()} id={i()}/>);");
+    assert!(
+        out.contains("[[\"onClick\", 0], [\"id\", 1]], []], [3, 2]);"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_style_is_a_kind_of_its_own_when_it_is_an_expression() {
+    let text = |source: &str| write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    let out = text("f(<a style={s} id={i}/>);");
+    assert!(
+        out.contains("[[\"style\", 0], [\"id\", 1]], []], [5, 2], { 5: _style });"),
+        "{out}"
+    );
+    let out = text("f(<a style=\"color: red\"/>);");
+    assert!(
+        out.contains("{ \"style\": \"color: red\" }, [], []], []);"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -328,7 +370,7 @@ fn only_what_is_called_is_imported() {
     let source = "f(<input model={m}/>);";
     assert!(head(source).contains("model as _model"));
     let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
-    assert!(out.contains("[4], _model)"), "{out}");
+    assert!(out.contains("[4], { 4: _model })"), "{out}");
 }
 
 #[test]

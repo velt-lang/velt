@@ -39,17 +39,19 @@ pub enum Tsx<'a> {
     /// module: TypeScript's `react-jsx`.
     Calls(&'a str),
     /// One shape for each place in the source, made once, and the values that fill it, from the
-    /// `template`, `block`, `child`, `spread` and `model` of this module:
+    /// `template`, `block`, `child`, `spread`, `model`, `style` and `attributes` of this module:
     ///
     /// - `template([tag, fixed, live, children], kinds)`: `fixed` are the attributes that never
     ///   change, `live` the others as `[name, value's number]`, a child is a text, another such
     ///   list or a value's number, and the tag of a fragment is `""`. `kinds` says of each value
-    ///   what it is: 0 anything, 1 a text, 2 an attribute, 3 a handler (`on…`), 4 `model`. With one
-    ///   of the last, `template(…, kinds, model)`.
+    ///   what it is: 0 anything, 1 a text, 2 an attribute, 3 a handler (`on…`), 4 `model`, 5 a `style`,
+    ///   6 a spread. What does the last three is given by its kind to a template that has one:
+    ///   `template(…, kinds, { 4: model, 5: style, 6: attributes })`.
     /// - `block(shape, values, key)` is an element; `shape.still` one without values or key.
     /// - `child(component, props, key)`; `{...x}` among its props is `...spread(x)`.
     ///
-    /// `{...x}` on an element is live with the name `"..."`.
+    /// An element with `{...x}` has one value, its first, named `"..."`, for all its attributes but `key`
+    /// and `model`, its handlers too: an object in the order of the source, `{ "title": "a", ...spread(x) }`.
     ///
     /// Not settled yet: a runtime that takes this form is being written.
     Shapes(&'a str),
