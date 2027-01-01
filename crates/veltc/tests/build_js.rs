@@ -466,6 +466,40 @@ fn tsx_needs_a_runtime_a_page_has() {
 }
 
 #[test]
+fn a_runtime_that_is_not_found_is_one_error() {
+    let made = shop();
+    let dir = made.path();
+    let source =
+        |s: &str| PACKAGE.replace("importSource: \"ui\"", &format!("importSource: \"{s}\""));
+    write(dir, "package.velt", &source("nope"));
+    let said = refused(dir);
+    assert!(said.contains("`nope/jsx-runtime`"), "{said}");
+    assert!(!said.contains("has no runtime for a page"), "{said}");
+    // Std's own is one that a page hasn't, also when it is asked for.
+    write(dir, "package.velt", &source("velt/jsx"));
+    let said = refused(dir);
+    assert!(said.contains("has no runtime for a page"), "{said}");
+}
+
+#[test]
+fn a_style_or_data_is_no_module() {
+    let made = shop();
+    let dir = made.path();
+    write(dir, "src/page.css", "p { color: red }\n");
+    for (file, note) in [
+        ("./page.css", "link the style in the page's HTML"),
+        ("./data.json", "`fetch` it"),
+        ("./logo.svg", "the address that the server gives it"),
+    ] {
+        write(dir, "src/page.tsx", &format!("import \"{file}\";\n{PAGE}"));
+        let said = refused(dir);
+        let message = format!("`{file}` is no module: a page's script imports modules only");
+        assert!(said.contains(&message) && said.contains(note), "{said}");
+        assert!(!said.contains("tried `"), "{said}");
+    }
+}
+
+#[test]
 fn what_is_said_of_a_program_is_refused() {
     let made = shop();
     let dir = made.path();

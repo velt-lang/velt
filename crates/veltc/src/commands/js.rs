@@ -8,6 +8,7 @@
 //! linted as `velt check --ts-compat` does. The page's own files are the first one, and what a
 //! `#name` gives to `browser` with all that only it imports.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -131,6 +132,19 @@ impl Page {
     /// The files of the script that file `i` imports.
     pub(crate) fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.files[i].imports.iter().filter_map(|(_, to)| *to)
+    }
+
+    /// Is file `i` of another package than the program's?
+    pub(crate) fn is_package_s(&self, i: usize) -> bool {
+        self.loaded.modules[self.files[i].module].package.is_some()
+    }
+
+    /// The packages that the modules import and the script hasn't: whoever joins the modules finds
+    /// them, or the page says where they are.
+    pub(crate) fn external(&self) -> BTreeSet<&str> {
+        let imports = self.files.iter().flat_map(|f| &f.imports);
+        let left = imports.filter(|(_, to)| to.is_none());
+        left.map(|(spec, _)| spec.as_str()).collect()
     }
 
     /// `src/page.tsx` for a file of the program's own package, `<package>/<module>` for another's.

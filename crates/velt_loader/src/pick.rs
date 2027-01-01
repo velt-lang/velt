@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use velt_common::{Diagnostic, Severity, Span};
 
 use super::case::{respell, Case, DirNames};
+use super::for_js;
 use super::locate::{Origin, Target};
 use super::{shown_path, Loader};
 
@@ -130,6 +131,11 @@ impl Loader<'_, '_> {
         }
         for file in target.candidates.iter().flatten() {
             self.sm.miss(file);
+        }
+        if let Some(note) = self.opts.for_js.then(|| for_js::no_module(spec)).flatten() {
+            let msg = format!("`{spec}` is no module: a page's script imports modules only");
+            self.error(msg, vec![note.to_string()], span);
+            return;
         }
         let notes: Vec<String> = target
             .candidates

@@ -15,7 +15,8 @@
 //! - `error`: why the page still has the script of before, or what the check found;
 //! - `entry`: the address of the page's first file;
 //! - `files`: address -> the name of the text (`.map` after it is its source map). An address is
-//!   `/src/list.tsx`, and once the module changed `/src/list.tsx?v=<number>`. One given out stays.
+//!   `/src/list.tsx`, or `/@/tiny/list` for a package's module `tiny/list`, and once the module changed
+//!   `/src/list.tsx?v=<number>`. One given out stays.
 //!
 //! A module that changed, and all that import it directly or by others, get a new address, as a browser
 //! loads one address once. The page's first file is asked for by the address it had at first, which from then on
@@ -35,7 +36,7 @@ use crate::driver::{BuildError, Session};
 
 use super::handover::{reply_watching, Stream};
 use super::packages::manifest_files;
-use super::watch::{Watcher, POLL};
+use super::watch::{Watcher, POLL, SETTLE};
 
 mod check;
 use check::Check;
@@ -114,6 +115,8 @@ impl Script {
             dropped: vec![],
             entry: String::new(),
             error: None,
+            found: None,
+            left: BTreeSet::new(),
             begun: false,
         };
         let mut watcher = Watcher::default();
@@ -141,6 +144,7 @@ impl Script {
                     if let Some(found) = following.found() {
                         kept.set_error(found);
                     }
+                    kept.tell_found();
                 }
                 if watcher.poll().is_some() {
                     return true;
@@ -177,6 +181,7 @@ struct Known {
 }
 
 /// The script as the folder has it.
+#[derive(Default)]
 struct Kept {
     dir: PathBuf,
     listeners: Listeners,
@@ -197,6 +202,10 @@ struct Kept {
     dropped: Vec<String>,
     entry: String,
     error: Option<String>,
+    /// A mistake that isn't told yet, and when it was found.
+    found: Option<(Instant, String)>,
+    /// The packages that were said to be left to the page.
+    left: BTreeSet<String>,
     /// There is a script.
     begun: bool,
 }
@@ -204,12 +213,20 @@ struct Kept {
 impl Kept {
     /// Reads the script and writes what changed; the files it was read from.
     fn read(&mut self, entry: &Path, locked: bool, check: &Check) -> Vec<PathBuf> {
+        self.found = None;
         let start = Instant::now();
         check.stop();
         let manifests = manifest_files(Some(entry));
         match Page::read(Session::new(), entry, locked) {
             Ok(page) => {
                 let files = page.sources();
+                for package in page.external() {
+                    if self.left.insert(package.to_string()) {
+                        crate::style::line(format_args!(
+                            "velt dev: page: `{package}` is left to the page: give its address in an import map"
+                        ));
+                    }
+                }
                 match self.write(&page) {
                     Ok(0) => {}
                     Ok(n) => {
@@ -232,7 +249,10 @@ impl Kept {
                     BuildError::Diagnostics => sess.render_diagnostics(),
                     BuildError::Failed(msg) | BuildError::Ice(msg) => msg,
                 };
-                self.set_error(Some(said));
+                match self.begun {
+                    true => self.found = Some((Instant::now(), said)),
+                    false => self.set_error(Some(said)),
+                }
                 // What is mended is one of these, a file beside them, or one that an import misses.
                 let read = sess.sm.files().map(|(_, f)| f.path.clone());
                 let missed = sess.sm.missed().iter().cloned();
@@ -277,10 +297,15 @@ impl Kept {
             // A page that was sent when there was no script is loaded again.
             self.from = number;
         }
+        // `/@/tiny` for a package's, so that it isn't where the program has a page `/tiny`.
+        let first = |i: usize| match page.is_package_s(i) {
+            true => format!("/@/{}", names[i]),
+            false => format!("/{}", names[i]),
+        };
         for &i in &changed {
             let address = match self.begun {
-                true => format!("/{}?v={number}", names[i]),
-                false => format!("/{}", names[i]),
+                true => format!("{}?v={number}", first(i)),
+                false => first(i),
             };
             let own = own[i].clone();
             let was = (self.known).insert(names[i].clone(), Known { own, address });
@@ -306,7 +331,7 @@ impl Kept {
             self.text(address, &module.text, &module.map)?;
         }
         self.entry = entry;
-        let first = format!("/{}", names[0]);
+        let first = first(0);
         if self.entry != first {
             let from = serde_json::Value::from(self.entry.as_str());
             let mut text = format!("export * from {from};\n");
@@ -357,6 +382,14 @@ impl Kept {
     /// Takes the module at `address` out of the list, and its files away with the next one.
     fn unlist(&mut self, address: &str) {
         self.unlisted.extend(self.files.remove(address));
+    }
+
+    /// Tells of the mistake that was found, once nothing was saved for [`SETTLE`]: an editor may
+    /// have been in the middle of writing the file, which is empty or cut off then.
+    fn tell_found(&mut self) {
+        if let Some((_, said)) = self.found.take_if(|(at, _)| at.elapsed() >= SETTLE) {
+            self.set_error(Some(said));
+        }
     }
 
     /// Tells of `error`, or that there is none any more, unless that is known.
@@ -455,6 +488,23 @@ mod tests {
         listeners.tell(3);
         listeners.tell(4);
         assert_eq!([lines.next().unwrap(), lines.next().unwrap()], ["3", "4"]);
+    }
+
+    /// A file that is caught half written is no mistake to tell of.
+    #[test]
+    fn a_mistake_is_told_once_nothing_was_saved_for_a_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut kept = Kept {
+            dir: dir.path().into(),
+            ..Default::default()
+        };
+        kept.found = Some((Instant::now() + SETTLE, "wrong".into()));
+        kept.tell_found();
+        assert_eq!((kept.number, &kept.error), (0, &None));
+        kept.found = Some((Instant::now() - SETTLE, "wrong".into()));
+        kept.tell_found();
+        assert_eq!((kept.number, kept.error.as_deref()), (1, Some("wrong")));
+        assert!(kept.found.is_none());
     }
 
     #[test]

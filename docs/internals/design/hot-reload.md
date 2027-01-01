@@ -565,7 +565,9 @@ names is there: `number` (of the newest change), `changes` (`[number, addresses]
 before those that import it), `from` (the changes after this number are in the list), `error`, `entry` and
 `files` (address → text; its source map is that name and `.map`). A folder and not calls, so that it is the
 same in JIT and `--exe` mode, and an address, which comes from a network, is looked up in a list and never
-opened as a path. A module that changed gets a new address, `/src/list.tsx?v=<number>`, and so do all that
+opened as a path. A package's module `tiny/list` is at `/@/tiny/list`, where the program has no page of its
+own. What the script imports and Velt hasn't (an npm package) keeps its name, and is named once in the output: the
+page gives its address in an import map. A module that changed gets a new address, `/src/list.tsx?v=<number>`, and so do all that
 import it, directly or by others, as a browser loads one address once. A page is always sent with the
 first address of its first file: once that has a newer one, the first gives a module that only exports
 what the newest does.

@@ -41,7 +41,8 @@ const SEEN = new Atomic<u64>(0);
  * The module of the page's script at `address`, or null when there is none, and always without
  * `velt dev --js`: a program that is built sends the files of `velt build --js` instead.
  *
- * `address` begins with `/`: `script("/src/page.tsx")` is the page's first file, always the newest. A
+ * `address` begins with `/`: `script("/src/page.tsx")` is the page's first file, always the newest;
+ * `/@/tiny/list` is module `tiny/list` of a package. A
  * module names what it imports by address too, so a server that answers each request for one with
  * `text` (as `text/javascript`, not to be cached) sends the whole page.
  */

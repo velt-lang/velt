@@ -107,7 +107,9 @@ export function hello(s: string): string { return s + mark(); }
             ),
             ("main.velt", PROGRAM),
         ] {
-            write(dir.path(), file, text);
+            if !dir.path().join(file).exists() {
+                write(dir.path(), file, text);
+            }
         }
         let mut args = mode.to_vec();
         args.extend(["--js", "page/main.ts"]);
@@ -430,6 +432,74 @@ fn a_missing_file_in_a_new_folder_is_waited_for() {
     page.save("page/there/new.ts", "export const own: string = \"new\";\n");
     let list = page.once(|l| l["error"].is_null());
     assert_eq!(changes(&list), 1);
+}
+
+/// A package's module is at an address that no page of the program has; one that isn't Velt's to give is named
+/// once.
+#[test]
+fn packages_have_addresses_of_their_own() {
+    let dir = TestDir::new();
+    write(
+        dir.path(),
+        "tiny/package.velt",
+        "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"tiny\", version: \"0.1.0\" };
+",
+    );
+    write(
+        dir.path(),
+        "tiny/src/lib.ts",
+        "export { a } from \"./a\";\n",
+    );
+    write(
+        dir.path(),
+        "tiny/src/a.ts",
+        "export const a: string = \"a\";\n",
+    );
+    let chunky = "node_modules/chunky";
+    write(
+        dir.path(),
+        &format!("{chunky}/package.json"),
+        r#"{"name":"chunky","version":"1.0.0","type":"module","main":"i.js","types":"i.d.ts"}"#,
+    );
+    write(
+        dir.path(),
+        &format!("{chunky}/i.js"),
+        "export const c = 1;\n",
+    );
+    let types = "export declare const c: number;\n";
+    write(dir.path(), &format!("{chunky}/i.d.ts"), types);
+    write(
+        dir.path(),
+        "package.velt",
+        "import type { Package } from \"velt/package\";
+export const pkg: Package = {
+  name: \"app\",
+  version: \"0.1.0\",
+  dependencies: { tiny: { path: \"./tiny\" } },
+};
+",
+    );
+    let own = "export { a as own } from \"tiny\";\nexport { c } from \"chunky\";\n";
+    write(dir.path(), "page/own.ts", own);
+    let page = Page::start_in(dir, &[]);
+    let list = page.list();
+    let own = page.text(&list, "/page/own.ts");
+    assert!(
+        own.contains("from \"/@/tiny\"") && own.contains("from \"chunky\""),
+        "{own}"
+    );
+    assert!(page.text(&list, "/@/tiny").contains("from \"/@/tiny/a\""));
+    let list = page.change("tiny/src/a.ts", "export const a: string = \"b\";\n");
+    let n = list["number"].as_u64().unwrap();
+    let first = list["changes"][0][1][0].as_str().unwrap();
+    assert_eq!(first, format!("/@/tiny/a?v={n}"));
+    let said = page.dev.transcript();
+    assert_eq!(
+        said.matches("`chunky` is left to the page").count(),
+        1,
+        "{said}"
+    );
 }
 
 fn a_missing_module_is_waited_for(mode: &[&str]) {
