@@ -4,15 +4,15 @@
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
-import { byRank } from "velt/lang/hooks/by_rank";
+import { byRank, ranked } from "velt/lang/hooks/by_rank";
 import {
-  DEAD,
-  deadOf,
   forgotten,
+  gapsOf,
   indexKept,
+  isGap,
   keepIndex,
+  makeGap,
   nameIndexes,
-  oneDead,
   walked,
 } from "velt/lang/hooks/extra_index";
 import { ExtraKeys } from "velt/lang/hooks/extra_keys";
@@ -28,22 +28,22 @@ export const GONE: usize = 2;
 /** The index of `key` in the list `which` of `e`'s, or -1: `indexIn`, also of a long list. */
 @inline("always")
 export function among(e: ExtraKeys, which: usize, key: string): i64 {
-  // A short list is walked where it is, as it was before there were indexes: no share of the list,
-  // and the indexes are not looked at.
+  // No list has been long: one look tells, and each is walked as if there were no indexes.
+  if (e.at !== null) {
+    return amongLong(e, which, key);
+  }
   if (which === NAMES) {
-    return walked(e.names) ? indexIn(e.names, key) : amongLong(e, which, key);
+    return indexIn(e.names, key);
   }
   if (which === GONE) {
-    return walked(e.gone) ? indexIn(e.gone, key) : amongLong(e, which, key);
+    return indexIn(e.gone, key);
   }
   const order = e.order;
-  if (order === null) {
-    return -1;
-  }
-  return walked(order) ? indexIn(order, key) : amongLong(e, which, key);
+  return order === null ? -1 : indexIn(order, key);
 }
 
-/** `among` of a long list. */
+/** `among` of an object that had a long list. */
+@cold
 function amongLong(e: ExtraKeys, which: usize, key: string): i64 {
   const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
   return list === null ? -1 : indexKept(e.at, which, list, key);
@@ -78,6 +78,7 @@ export function forgets(e: ExtraKeys, which: usize) {
 }
 
 /** `follows` of a long list. */
+@cold
 function followsLong(e: ExtraKeys, which: usize) {
   const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
   if (list === null || walked(list)) {
@@ -85,30 +86,26 @@ function followsLong(e: ExtraKeys, which: usize) {
   }
   let at = e.at;
   if (at === null) {
-    at = nameIndexes(3);
+    at = nameIndexes();
     e.at = at;
   }
-  keepIndex(at[which], list);
+  keepIndex(at, which, list);
 }
 
 /** The key `key` is none of `e`'s any more, nor one the source tells of. */
 export function removed(e: ExtraKeys, key: string) {
   const at = among(e, NAMES, key);
   if (at >= 0 && !walked(e.names)) {
-    e.names[at as usize] = DEAD;
     e.values[at as usize] = undefined;
-    buried(e, NAMES);
+    buried(e, NAMES, at as usize);
   } else if (at >= 0) {
-    const names: string[] = [];
-    const values: any[] = [];
-    for (let i = 0; i < e.names.length; i++) {
-      if (e.names[i] !== key) {
-        names.push(e.names[i]);
-        values.push(e.values[i]);
-      }
+    const last = e.names.length - 1;
+    for (let i = at as usize; i < last; i++) {
+      e.names[i] = e.names[i + 1];
+      e.values[i] = e.values[i + 1];
     }
-    e.names = names;
-    e.values = values;
+    e.names.pop();
+    e.values.pop();
   }
   if (e.src !== undefined && among(e, GONE, key) < 0) {
     // `Object.keys` lists no symbol key, whose name starts with U+FFFF.
@@ -134,37 +131,37 @@ function sourceLists(src: any, key: string): bool {
 /** The key `key` is none of those a spread added to `e` in their order any more. */
 export function unordered(e: ExtraKeys, key: string) {
   const order = e.order;
-  const at = among(e, ORDER, key);
-  if (order === null || at < 0) {
-    return;
-  }
-  if (walked(order)) {
+  if (order === null || walked(order)) {
     e.order = without(order, key);
     return;
   }
-  order[at as usize] = DEAD;
-  e.order = order;
-  buried(e, ORDER);
+  const at = among(e, ORDER, key);
+  if (at >= 0) {
+    buried(e, ORDER, at as usize);
+  }
 }
 
 /**
- * A place of the long list `which` of `e` holds `DEAD` now. Once more than half of them do, the list is
- * made anew without them, and its index with it.
+ * Place `at` of the long list `which` of `e` is a gap now (`isGap`). Once more than half of them are, the
+ * list is made anew without them, and its index with it.
  */
-function buried(e: ExtraKeys, which: usize) {
+function buried(e: ExtraKeys, which: usize, at: usize) {
   follows(e, which);
   const all = e.at;
   const list = which === NAMES ? e.names : e.order;
   if (all === null || list === null) {
     return;
   }
-  if (oneDead(all[which]) * 2 <= list.length) {
+  const gaps = makeGap(all, which, at);
+  // The name's text is not kept.
+  list[at] = "";
+  if (gaps * 2 <= list.length) {
     return;
   }
   const names: string[] = [];
   const values: any[] = [];
   for (let i = 0; i < list.length; i++) {
-    if (list[i] !== DEAD) {
+    if (!isGap(all, which, i as usize)) {
       names.push(list[i]);
       if (which === NAMES) {
         values.push(e.values[i]);
@@ -187,8 +184,8 @@ export function living(e: ExtraKeys, which: usize): u64 {
     return 0;
   }
   const all = e.at;
-  const dead = all === null || walked(list) ? 0 : deadOf(all[which]);
-  return (list.length - dead) as u64;
+  const gaps = all === null ? 0 : gapsOf(all, which);
+  return (list.length - gaps) as u64;
 }
 
 /** `keys` as Node lists an object's: array indexes first, in ascending order. */
@@ -205,20 +202,15 @@ export function indexesFirst(keys: string[]): string[] {
 /** `indexesFirst` of keys some of which are array indexes. */
 @noInline
 function sortedFirst(keys: string[]): string[] {
-  const at: i64[] = [];
-  const indexes: i64[] = [];
+  const ranks: i64[] = [];
   for (let i = 0; i < keys.length; i++) {
     const n = arrayIndex(keys[i]);
     if (n >= 0) {
-      at.push(i as i64);
-      indexes.push(n as i64);
+      ranks.push(ranked(n as i64, i as i64));
     }
   }
-  if (indexes.length === 0) {
-    return keys;
-  }
   const out: string[] = [];
-  for (const i of byRank(at, indexes)) {
+  for (const i of byRank(ranks)) {
     out.push(keys[i as usize]);
   }
   for (const k of keys) {

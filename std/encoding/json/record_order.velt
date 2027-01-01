@@ -2,7 +2,7 @@
 // as `any`: JavaScript's, whole-number names first.
 
 import { entryCount, entryName } from "velt/reflect";
-import { byRank } from "velt/lang/hooks/by_rank";
+import { byRank, ranked } from "velt/lang/hooks/by_rank";
 
 /** The array index `s` names (canonical decimal, 0 to 2^32 - 2), or -1. */
 function arrayIndex(s: string): i64 {
@@ -27,22 +27,32 @@ function arrayIndex(s: string): i64 {
  */
 export function recordOrder(v: any): i64[] | null {
   const n = entryCount(v);
-  const idx: i64[] = [];
-  const rank: i64[] = [];
+  // Most records have no such name: nothing is made for them.
+  let first: i64 = 0;
+  let rank: i64 = -1;
+  while (first < n && rank < 0) {
+    rank = arrayIndex(entryName(v, first));
+    first++;
+  }
+  if (rank < 0) {
+    return null;
+  }
+  // (A list that starts with one element has room for one.)
+  const ranks: i64[] = [];
+  ranks.push(ranked(rank, first - 1));
   const rest: i64[] = [];
-  for (let i: i64 = 0; i < n; i++) {
+  for (let i = first; i < n; i++) {
     const r = arrayIndex(entryName(v, i));
     if (r >= 0) {
-      idx.push(i);
-      rank.push(r);
+      ranks.push(ranked(r, i));
     } else {
       rest.push(i);
     }
   }
-  if (idx.length == 0) {
-    return null;
+  const out = byRank(ranks);
+  for (let i: i64 = 0; i < first - 1; i++) {
+    out.push(i);
   }
-  const out = byRank(idx, rank);
   for (const i of rest) {
     out.push(i);
   }

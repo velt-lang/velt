@@ -21,7 +21,7 @@ import {
 } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { EXTRA_SOURCE } from "velt/lang/hooks/any_object";
-import { DEAD, indexFor, indexWith, walked } from "velt/lang/hooks/extra_index";
+import { indexFor, indexWith, isGap, walked } from "velt/lang/hooks/extra_index";
 import {
   among,
   follows,
@@ -195,11 +195,14 @@ export function extraKeyNames(
       }
     }
   }
+  // A list that was long may have gaps in the places of deleted names.
+  const all = e.at;
   const order = e.order;
   if (order !== null) {
-    for (const k of order) {
+    for (let i = 0; i < order.length; i++) {
+      const k = order[i];
       const added = indexIn(own, k) < 0 && among(e, NAMES, k) >= 0 && (symbols || !namesSymbol(k));
-      if (indexIn(have, k) >= 0 || added) {
+      if ((indexIn(have, k) >= 0 || added) && !(all !== null && isGap(all, ORDER, i as usize))) {
         out.push(k);
       }
     }
@@ -209,11 +212,13 @@ export function extraKeyNames(
       out.push(k);
     }
   }
-  // A long list may hold `DEAD` in the places of deleted names.
-  const marked = !walked(e.names);
-  for (const k of e.names) {
+  for (let i = 0; i < e.names.length; i++) {
+    if (all !== null && isGap(all, NAMES, i as usize)) {
+      continue;
+    }
+    const k = e.names[i];
     const there = indexIn(own, k) < 0 ? symbols || !namesSymbol(k) : indexIn(have, k) >= 0;
-    if (there && !(marked && k === DEAD) && indexWith(seen, out, k) < 0) {
+    if (there && indexWith(seen, out, k) < 0) {
       out.push(k);
     }
   }
@@ -242,13 +247,13 @@ export function extraShared(e: ExtraKeys): bool {
 @cold
 export function extraCopy(e: ExtraKeys): ExtraKeys {
   const own = new ExtraKeys(share(e.src));
-  // A long list without the places of deleted names (`DEAD`).
+  // A long list without its gaps (`isGap`).
   if (walked(e.names)) {
     own.names = e.names.slice();
     own.values = e.values.slice();
   } else {
     for (let i = 0; i < e.names.length; i++) {
-      if (e.names[i] !== DEAD) {
+      if (!isGap(e.at, NAMES, i as usize)) {
         own.names.push(e.names[i]);
         own.values.push(e.values[i]);
       }
@@ -260,9 +265,9 @@ export function extraCopy(e: ExtraKeys): ExtraKeys {
     own.order = order.slice();
   } else if (order !== null) {
     const kept: string[] = [];
-    for (const k of order) {
-      if (k !== DEAD) {
-        kept.push(k);
+    for (let i = 0; i < order.length; i++) {
+      if (!isGap(e.at, ORDER, i as usize)) {
+        kept.push(order[i]);
       }
     }
     own.order = kept;
@@ -347,7 +352,7 @@ export function extraTaken(
   }
   // `Object.keys` lists none of these.
   for (const k of from.names) {
-    if (namesSymbol(k) && k !== DEAD) {
+    if (namesSymbol(k)) {
       take(e, k, fields, from);
     }
   }
@@ -453,7 +458,7 @@ export function extraInspect(
 /** Adds those of `names` that name a symbol to `to`. */
 function addSymbols(to: string[], names: string[]) {
   for (const k of names) {
-    if (namesSymbol(k) && k !== DEAD) {
+    if (namesSymbol(k)) {
       to.push(k);
     }
   }

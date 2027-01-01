@@ -1,26 +1,51 @@
 // velt/lang/hooks (internal): a sort of its own for the whole-number names of an object, which JavaScript
-// lists first, upwards (std/encoding/json/record_order.velt, extra_keys.velt).
+// lists first, upwards (std/encoding/json/record_order.velt, extra_lists.velt).
+
+/** Up to how many are sorted by moving each to its place. */
+const SHORT: usize = 16;
+
+/** Place `at` of a list, whose name is the array index `rank` (below 2^32), for `byRank`. */
+export function ranked(rank: i64, at: i64): i64 {
+  return (((rank as u64) << 32) | (at as u64)) as i64;
+}
 
 /**
- * `of` in the order of `rank`, whose numbers are array indexes (below 2^32), none twice, upwards: a merge
- * sort from the bottom of one list, each rank with its place in `of` below it. `Array.sort` would be
- * checked in every program that writes an `any`.
+ * The places of `list` (`ranked`, of ranks none of which is there twice) in the order of their ranks,
+ * upwards. `Array.sort` would be checked in every program that writes an `any`.
  */
-export function byRank(of: i64[], rank: i64[]): i64[] {
-  const n = of.length as i64;
-  let from: u64[] = [];
-  for (let k: i64 = 0; k < n; k++) {
-    from.push(((rank[k] as u64) << 32) | (k as u64));
+export function byRank(list: i64[]): i64[] {
+  // Most objects have a few such names: these are moved to their places in the list itself.
+  const sorted = list.length <= SHORT ? list : merged(list);
+  if (list.length <= SHORT) {
+    for (let k: usize = 1; k < sorted.length; k++) {
+      const key = sorted[k];
+      let at = k;
+      while (at > 0 && (sorted[at - 1] as u64) > (key as u64)) {
+        sorted[at] = sorted[at - 1];
+        at--;
+      }
+      sorted[at] = key;
+    }
   }
-  for (let run: i64 = 1; run < n; run *= 2) {
-    const to: u64[] = [];
-    for (let at: i64 = 0; at < n; at += 2 * run) {
+  for (let k: usize = 0; k < sorted.length; k++) {
+    sorted[k] = sorted[k] & 0xffffffff;
+  }
+  return sorted;
+}
+
+/** `list` in order: a merge sort from the bottom. */
+function merged(list: i64[]): i64[] {
+  const n = list.length;
+  let from = list;
+  for (let run: usize = 1; run < n; run *= 2) {
+    const to: i64[] = [];
+    for (let at: usize = 0; at < n; at += 2 * run) {
       const middle = at + run < n ? at + run : n;
       const end = middle + run < n ? middle + run : n;
       let a = at;
       let b = middle;
       while (a < middle || b < end) {
-        if (b == end || (a < middle && from[a] < from[b])) {
+        if (b == end || (a < middle && (from[a] as u64) < (from[b] as u64))) {
           to.push(from[a]);
           a++;
         } else {
@@ -31,9 +56,5 @@ export function byRank(of: i64[], rank: i64[]): i64[] {
     }
     from = to;
   }
-  const out: i64[] = [];
-  for (const key of from) {
-    out.push(of[(key & 0xffffffff) as i64]);
-  }
-  return out;
+  return from;
 }
