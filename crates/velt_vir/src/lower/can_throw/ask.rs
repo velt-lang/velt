@@ -71,7 +71,10 @@ impl Cx<'_> {
         };
         let again = self.solve(crate::lower::record::between(), vec![]);
         if !had.same(&again) {
-            ice("what can throw is another in this pass");
+            let what = had.difference(&again).unwrap_or_default();
+            ice(format_args!(
+                "what can throw is another in this pass: {what}"
+            ));
         }
     }
 
