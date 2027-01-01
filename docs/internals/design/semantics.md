@@ -415,7 +415,9 @@ reaches it through one of the places above, never through a runtime hook of its 
   does a foreign loop's code between its `runReady()`s and calls of C, and a task that it starts
   while it holds the lock (a microtask, a `then`, a timer);
   the debug cell check (`std/lang/hooks/sched_cells.velt`) aborts on a use of a guarded cell
-  without the lock.
+  without the lock. A module constant that holds a function without captures, or a class, is
+  never changed and has no count: reading it is no use of module state (rt_abi.md "Module state"),
+  what the function reaches is.
 - **Isolates** (#5224). `installOnWorkers(value)` (velt/task) takes a snapshot of module state,
   the value included (it is kept in velt/task's module state), as a clone in one transfer, so
   what the value captures and what module state holds stay one object. Each worker gets its own

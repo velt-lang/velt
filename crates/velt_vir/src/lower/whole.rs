@@ -553,6 +553,10 @@ impl<'h> Views<'h> {
         ListOf("view_tested", &self.0.tested)
     }
 
+    pub(super) fn proxied_tags(self) -> ListOf<'h, (TyId, String)> {
+        ListOf("view_proxied_tags", &self.0.proxied_tags)
+    }
+
     pub(super) fn walked(self) -> ListOf<'h, (TyId, TyId, (String, u32))> {
         ListOf("view_walked", &self.0.walked)
     }
@@ -578,6 +582,7 @@ impl<'h> Views<'h> {
             "view_strings" => self.strings().ask(of),
             // (What it has is an answer of its own: any_set_tested.rs.)
             "view_tested" => <()>::unsay(of).map(|()| self.0.tested.is_empty().say()),
+            "view_proxied_tags" => <()>::unsay(of).map(|()| self.0.proxied_tags.is_empty().say()),
             "view_walked" => self.walked().ask(of),
             "views_anywhere" => <()>::unsay(of).map(|()| self.0.anywhere.say()),
             _ => None,
