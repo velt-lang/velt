@@ -29,6 +29,7 @@ use crate::resolve::TyEnv;
 use crate::types::collect_params;
 
 mod builtins;
+mod by_name;
 pub(crate) mod inline;
 pub(crate) mod instances;
 pub(crate) mod kept;
