@@ -7,9 +7,9 @@
 // The first half of the first pass chooses its blocks by position alone; from there on they
 // depend on the password (RFC 9106 §3.4), which is what makes guessing on a GPU slow.
 
-import { blockTrim } from "#heap-c";
-import { arrayZeroed, noInline } from "velt/lang/intrinsics";
+import { arrayZeroed } from "velt/lang/intrinsics";
 import { fillBlock, WORDS, workBlocks } from "velt/crypto/argon2_block";
+import { Memory } from "velt/crypto/argon2_memory";
 import { Blake2b, blake2bLong } from "velt/crypto/blake2b";
 
 /** What Argon2id is asked for. */
@@ -35,7 +35,7 @@ const SLICES: usize = 4;
 
 // The memory and where in it a segment lies.
 type Fill = {
-  blocks: u64[];
+  memory: Memory;
   /** Blocks in a segment and in a lane. */
   segment: usize;
   lane: usize;
@@ -45,26 +45,28 @@ type Fill = {
   work: u64[];
 };
 
-/** The Argon2id hash of `a`. Its memory goes back to the system, not into the next allocations. */
+/** The Argon2id hash of `a`. Its memory is the system's again when it returns. */
 export function argon2id(a: Argon2): u8[] {
-  const hash = filled(a);
-  blockTrim();
-  return hash;
-}
-
-@noInline
-function filled(a: Argon2): u8[] {
   const lanes = a.lanes as usize;
   const segment = (a.memory as usize) / (SLICES * lanes);
   const lane = SLICES * segment;
   const f: Fill = {
-    blocks: arrayZeroed<u64>(lanes * lane * WORDS),
+    memory: new Memory(lanes * lane * WORDS),
     segment,
     lane,
     lanes,
     passes: a.passes as usize,
     work: workBlocks(),
   };
+  try {
+    return filled(a, f);
+  } finally {
+    f.memory.end();
+  }
+}
+
+function filled(a: Argon2, f: Fill): u8[] {
+  const { lanes, lane } = f;
   const seed = seedOf(a);
   for (let l: usize = 0; l < lanes; l++) {
     firstBlock(f, seed, l, 0);
@@ -82,7 +84,7 @@ function filled(a: Argon2): u8[] {
   for (let i: usize = 0; i < WORDS; i++) {
     let x: u64 = 0;
     for (let l: usize = 0; l < lanes; l++) {
-      x = x ^ f.blocks[((l + 1) * lane - 1) * WORDS + i];
+      x = x ^ f.memory.words[((l + 1) * lane - 1) * WORDS + i];
     }
     for (let j: usize = 0; j < 8; j++) {
       last[8 * i + j] = ((x >> ((8 * j) as u64)) & 0xff) as u8;
@@ -119,7 +121,7 @@ function firstBlock(f: Fill, seed: u8[], l: usize, i: usize) {
     for (let j: usize = 8; j > 0; j--) {
       x = (x << 8) | (bytes[8 * w + j - 1] as u64);
     }
-    f.blocks[at + w] = x;
+    f.memory.set(at + w, x);
   }
 }
 
@@ -145,11 +147,18 @@ function fillSegment(f: Fill, pass: usize, slice: usize, l: usize) {
     }
     const at = slice * f.segment + i;
     const before = start + (at == 0 ? f.lane : at) - 1;
-    const choice = byPlace ? made[2 * WORDS + (i % WORDS)] : f.blocks[before * WORDS];
+    const choice = byPlace ? made[2 * WORDS + (i % WORDS)] : f.memory.words[before * WORDS];
     // The first segment sees its own lane only.
     const lane = pass == 0 && slice == 0 ? l : ((choice >> 32) % (f.lanes as u64)) as usize;
     const chosen = lane * f.lane + chosenBlock(f, pass, slice, i, lane == l, choice & 0xffffffff);
-    fillBlock(f.blocks, before * WORDS, chosen * WORDS, (start + at) * WORDS, pass > 0, f.work);
+    fillBlock(
+      f.memory.words,
+      before * WORDS,
+      chosen * WORDS,
+      (start + at) * WORDS,
+      pass > 0,
+      f.work,
+    );
   }
 }
 

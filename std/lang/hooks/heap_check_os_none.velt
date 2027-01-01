@@ -1,6 +1,8 @@
 // velt/lang/hooks (internal): the `#heap-os` variant of a target without std's checking allocator
 // (WebAssembly, whose builds take wasi-libc's `malloc` or the runtime's): never called.
 
+export { givePages, takePages } from "./pages_heap";
+
 /** No variables here. */
 export function envIsOne(name: usize): bool {
   return false;
