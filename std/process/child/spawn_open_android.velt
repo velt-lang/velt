@@ -107,5 +107,7 @@ export function addChdir(fa: usize, cwd: usize): i32 {
   return unsafe { add(Ptr.orNull<void>(fa), Ptr.orNull<u8>(cwd)) };
 }
 
+export { unfit } from "./spawn_unfit_android";
+
 /** The shell that runs an executable without a `#!` line: bionic's `_PATH_BSHELL`. */
 export const SHELL = "/system/bin/sh";

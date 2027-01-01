@@ -11,6 +11,7 @@ import { errnoAddress } from "#c-library";
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { Ptr } from "velt/ffi/ptr";
 import * as m from "velt/lang/hooks/mem_raw";
+import { inline } from "velt/lang/intrinsics/decorators";
 
 declare c("c") function pipe2(fds: Ptr<i32> | null, flags: i32): i32;
 declare c("c") function fcntl$spawn(fd: i32, cmd: i32, ...args: CVarArgs): i32;
@@ -180,3 +181,12 @@ export const SCRIPT_SHELL: bool = true;
 export const ENOEXEC: i32 = 8;
 /** The shell that runs an executable without a `#!` line. */
 export const SHELL = "/bin/sh";
+
+/**
+ * Why the program at address `file` can't be started from the directory `cwd`, before it is tried: 0, as
+ * `posix_spawn` itself says so here (Android's doesn't: spawn_unfit_android.velt).
+ */
+@inline("always")
+export function unfit(file: usize, cwd: usize): i32 {
+  return 0;
+}
