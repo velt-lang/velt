@@ -48,6 +48,8 @@ impl FnLower<'_, '_> {
                 | Glue::Hash
                 | Glue::BitsEq
                 | Glue::BitsHash
+                | Glue::HashBySecret
+                | Glue::BitsHashBySecret
                 | Glue::DataBitsEq
                 | Glue::DataBitsHash
         ) {

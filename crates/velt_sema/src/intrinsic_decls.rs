@@ -43,6 +43,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyIsPromise", Op(I::AnyIsPromise)),
     ("holdsDynamic", Op(I::HoldsDynamic)),
     ("holdsString", Op(I::HoldsString)),
+    ("ownHashBySecret", Op(I::OwnHashBySecret)),
     ("anyIsList", Op(I::AnyIsList)),
     ("anyIsBuffer", Op(I::AnyIsBuffer)),
     ("anyBytes", Op(I::AnyToExact)),

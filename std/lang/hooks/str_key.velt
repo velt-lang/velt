@@ -148,6 +148,11 @@ export unsafe function hashBySecretAt(at: usize, n: usize, secret: u64): u64 {
   return h;
 }
 
+/** The hash `h` of a key's parts so far (a bigint's limbs, a tuple's fields), with `part` mixed in by `secret`. */
+export function keyPartBySecret(h: u64, part: u64, secret: u64): u64 {
+  return foldBySecret(h ^ part, secret);
+}
+
 /** The 128-bit product of `x` and the secret, its halves xored. */
 function foldBySecret(x: u64, secret: u64): u64 {
   return Math.umulh(x, secret) ^ (x * secret);

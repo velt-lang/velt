@@ -694,7 +694,8 @@ enums! {
         285 => FnMayThrow,
         286 => AnyIsBuffer,
         287 => IsObject,
-        // The next new one is 288 (a tag is a `u16`, #4702).
+        288 => OwnHashBySecret,
+        // The next new one is 289 (a tag is a `u16`, #4702).
     }
 }
 

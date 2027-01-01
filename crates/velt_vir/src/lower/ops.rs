@@ -94,6 +94,20 @@ impl FnLower<'_, '_> {
             .op()
     }
 
+    /// The hash `h` of a key's parts so far with `part` mixed in by `secret` (`U64`s): std's
+    /// `keyPartBySecret` (std/lang/hooks/str_key.velt).
+    pub(super) fn key_part_by_secret(
+        &mut self,
+        h: Operand,
+        part: Operand,
+        secret: Operand,
+    ) -> Operand {
+        let (h, part) = (ty::U64::arg(h), ty::U64::arg(part));
+        hooks::key_part_by_secret(self, h, part, ty::U64::arg(secret))
+            .emit(self)
+            .op()
+    }
+
     /// String `==`/`!=`: `str_eq`; `<`/…: std's `strCompare(a, b) <op> 0` (the `str_compare`
     /// hook); `+` (from `s += t`): concat.
     fn str_binop(&mut self, op: hir::BinOp, l: Operand, r: Operand, result_ty: TyId) -> Operand {

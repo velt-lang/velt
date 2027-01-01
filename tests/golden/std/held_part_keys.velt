@@ -1,0 +1,94 @@
+// Map keys made of parts that an `unknown`, an `any` or an interface holds (struct values, vectors), beside
+// keys of every other kind, are found by their content while the map grows and after some were deleted.
+import { u64x2 } from "velt/simd";
+
+const PART: u64 = 0x517cc1b727220a95;
+
+function second(a: u64): u64 {
+  const h = a * PART;
+  return ((h << 5) | (h >> 59)) ^ 77;
+}
+
+interface HasSum {
+  sum(): u64;
+}
+
+struct Pair implements HasSum {
+  a: u64;
+  b: u64;
+  sum(): u64 {
+    return this.a + this.b;
+  }
+}
+
+struct Num {
+  x: number;
+  s: string;
+}
+
+class Obj {
+  constructor(public n: number) {}
+}
+
+function fill<K>(name: string, n: u64, key: (i: u64) => K): void {
+  const m = new Map<K, u64>();
+  for (let i: u64 = 0; i < n; i++) {
+    m.set(key(i), i);
+  }
+  let f = 0;
+  for (let i: u64 = 0; i < n; i++) {
+    f += m.get(key(i)) === i ? 1 : 0;
+  }
+  for (let i: u64 = 0; i < n; i += 2) {
+    m.delete(key(i));
+  }
+  let g = 0;
+  for (let i: u64 = 0; i < n; i++) {
+    g += m.has(key(i)) ? 1 : 0;
+  }
+  console.log(name, f, g, m.size);
+}
+
+function main(): void {
+  const objs: Obj[] = [];
+  for (let i = 0; i < 3000; i++) {
+    objs.push(new Obj(i));
+  }
+  fill("vector", 3000, (i) => u64x2.splat(i).withLane(1, second(i)));
+  fill("vector unknown", 3000, (i): unknown => u64x2.splat(i).withLane(1, second(i)));
+  fill("struct unknown", 3000, (i): unknown => {
+    const p: Pair = { a: i, b: second(i) };
+    return p;
+  });
+  fill("interface", 3000, (i): HasSum => {
+    const p: Pair = { a: i, b: second(i) };
+    return p;
+  });
+  fill("mixed", 3000, (i): any => {
+    const p: Pair = { a: i, b: second(i) };
+    const q: Num = { x: i as number, s: "n" };
+    return i % 7 == 0
+      ? p
+      : i % 7 == 1
+        ? q
+        : i % 7 == 2
+          ? `s${i}`
+          : i % 7 == 3
+            ? BigInt(i as number)
+            : i % 7 == 4
+              ? objs[i as usize]
+              : i % 7 == 5 ? (i as number) * 0.5 - 0.25 : i == 6 ? null : (i as i32);
+  });
+  const set = new Set<any>([1, "1", BigInt(1), null, undefined, NaN, true]);
+  console.log(
+    set.has(1 as i32),
+    set.has(1 as u8),
+    set.has("1"),
+    set.has(BigInt(1)),
+    set.has(NaN),
+    set.has(false),
+    set.size,
+  );
+}
+
+main();

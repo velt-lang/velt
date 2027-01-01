@@ -29,6 +29,9 @@ impl FnLower<'_, '_> {
                 return v;
             }
         }
+        if let Some(e) = self.nullable_bigint(ty) {
+            return self.nullable_bigint_same(a, b, ty, e);
+        }
         // `any` / `unknown` in generic code: `===` of the values they hold (any_eq.rs).
         if self.cx.is_dynamic(ty) {
             return self.any_same_places(a, b, self.any_cmp());
@@ -286,7 +289,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Identity of two objects of type `ty`.
-    fn identity(&mut self, a: &Place, b: &Place, ty: TyId) -> Operand {
+    pub(super) fn identity(&mut self, a: &Place, b: &Place, ty: TyId) -> Operand {
         let (x, y) = match self.cx.ty(ty) {
             // Class objects and counted boxes: the pointer is the object.
             Ty::Ptr => (Operand::Copy(a.clone()), Operand::Copy(b.clone())),
@@ -483,10 +486,18 @@ impl FnLower<'_, '_> {
 
     /// `Glue::BitsHash` of the `struct` value of type `ty` at the data pointer `data`, as
     /// `data_bits_eq` finds it.
-    pub(super) fn data_bits_hash(&mut self, data: crate::vir::Local, ty: TyId) -> Operand {
+    pub(super) fn data_bits_hash(
+        &mut self,
+        data: crate::vir::Local,
+        secret: Operand,
+        ty: TyId,
+    ) -> Operand {
         let p = self.any_value_place(data, ty);
         let p = self.addr(p);
-        self.call_glue(Glue::BitsHash, ty, vec![p])
+        match secret {
+            Operand::Const(..) => self.call_glue(Glue::BitsHash, ty, vec![p]),
+            _ => self.call_glue(Glue::BitsHashBySecret, ty, vec![p, secret]),
+        }
     }
 
     /// `Glue::DataBitsEq`: `data_bits_eq` as a function, an interface table's entry.
@@ -501,8 +512,15 @@ impl FnLower<'_, '_> {
     }
 
     /// `Glue::DataBitsHash`: `data_bits_hash` as a function, an interface table's entry.
-    pub(super) fn data_bits_hash_body(&mut self, data: crate::vir::Local, ty: TyId) {
-        let r = self.data_bits_hash(data, ty);
+    pub(super) fn data_bits_hash_body(
+        &mut self,
+        data: crate::vir::Local,
+        secret: Operand,
+        ty: TyId,
+    ) {
+        let by = secret.clone();
+        self.unless_known(secret, |cx| cx.data_bits_hash(data, by, ty));
+        let r = self.data_bits_hash(data, cint(0, Ty::U64), ty);
         self.terminate(crate::vir::Terminator::Return(r));
     }
 
