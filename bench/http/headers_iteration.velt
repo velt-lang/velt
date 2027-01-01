@@ -1,0 +1,37 @@
+// Iterating a `Headers` of a few names, for instruction counts: the row is the first argument.
+function made(names: number): Headers {
+  const h = new Headers();
+  for (let i = 0; i < names; i++) {
+    h.append(`x-name-${(i * 7) % names}`, `value ${i}`);
+  }
+  h.append("set-cookie", "a=1");
+  h.append("x-name-0", "again");
+  h.append("set-cookie", "b=2");
+  return h;
+}
+
+/** `rounds` times: every entry of a `Headers` of `names` names is read. */
+function walk(names: number, rounds: number): number {
+  const h = made(names);
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    for (const [name, value] of h) {
+      n += name.length + value.length;
+    }
+  }
+  return n;
+}
+
+function main() {
+  const row = process.argv[2] ?? "";
+  const rows: Record<string, () => number> = {
+    walk_3: () => walk(3, 200000),
+    walk_20: () => walk(20, 50000),
+  };
+  const run = rows[row];
+  if (run === undefined) {
+    console.log(`rows: ${Object.keys(rows).join(" ")}`);
+    return;
+  }
+  console.log(row, run());
+}
