@@ -97,6 +97,7 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
     }
     string_tag_root(cx);
     added_keys_root(cx);
+    velt_dev_root(cx);
     fn_views(cx);
 }
 
@@ -120,6 +121,17 @@ fn added_keys_root(cx: &mut Ctx) {
     let classes = &cx.object_impls.views.added_classes;
     if classes.iter().any(|name| name.starts_with(std)) {
         super::note_std_uses(cx, vec![ADDED_KEYS.to_string()], vec![]);
+    }
+}
+
+/// The `stdUsed` name of "`velt dev` runs this program" (`CheckOptions::supervised`): only then do its
+/// listeners come from the supervisor (std/net/tcp_sched.velt).
+pub(super) const VELT_DEV: &str = "veltDev";
+
+/// Notes [`VELT_DEV`] where live code waits for the answer.
+fn velt_dev_root(cx: &mut Ctx) {
+    if cx.lazy.supervised && (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == VELT_DEV) {
+        super::note_std_uses(cx, vec![VELT_DEV.to_string()], vec![]);
     }
 }
 
