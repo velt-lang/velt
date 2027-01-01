@@ -17,7 +17,7 @@
 
 import * as buf from "#stdout-buffer";
 import * as shared from "./stdout_shared";
-import * as wait from "#stdout-await";
+import * as wait from "#out-wait";
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
 import { endIsExit, osWrite, registerAtExit, registerThreadEnd } from "#stdout-os";
