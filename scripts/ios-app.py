@@ -8,9 +8,10 @@
 An app is a directory with the program and an Info.plist
 (developer.apple.com/documentation/bundleresources). The simulator asks for no signature beyond the
 one the linker writes. With --run it is installed on the device (a booted simulator's UDID, or
-`booted`) and started; what it prints is passed on. Once it printed TEXT, the screen is kept in
-FILE.png, its middle has to have the colour R,G,B, and the app is ended. Exit code 1 when TEXT didn't
-come within N seconds (30) or the colour is another one.
+`booted`) and started; what it prints is passed on. Once it printed TEXT, the middle of the screen has
+to get the colour R,G,B within 30 seconds (a slow machine still shows the launch screen for some); how
+long that took is printed, the last look is kept in FILE.png, and the app is ended. Exit code 1 when
+TEXT didn't come within N seconds (30) or the colour didn't.
 """
 
 import argparse
@@ -76,6 +77,24 @@ def middle(screenshot):
     return red, green, blue
 
 
+def look(args):
+    """Keeps the screen in the file asked for; why it is not as wanted, or None."""
+    began = time.monotonic()
+    wanted = tuple(int(part) for part in args.color.split(",")) if args.color else None
+    while True:
+        simctl("io", args.run, "screenshot", args.screenshot, stderr=subprocess.DEVNULL)
+        if wanted is None:
+            return None
+        found, took = middle(args.screenshot), time.monotonic() - began
+        print(f"the middle of the screen after {took:.1f} s: {found}", flush=True)
+        # Screens have colour profiles of their own.
+        if all(abs(a - b) <= 40 for a, b in zip(found, wanted)):
+            return None
+        if took > 30:
+            return f"the middle is {found}, not {wanted}"
+        time.sleep(1)
+
+
 def run(app, identifier, args):
     simctl("install", args.run, str(app))
     command = ["xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process"]
@@ -100,19 +119,11 @@ def run(app, identifier, args):
     failed = []
     if not said.wait(args.seconds) and args.until:
         failed.append(f"`{args.until}` didn't come within {args.seconds} s")
-    # What it painted last is on the screen a few frames later.
-    time.sleep(2)
+    if args.screenshot:
+        wrong = look(args)
+        failed += [wrong] if wrong else []
     if child.poll() is not None:
         failed.append(f"the app ended by itself ({child.returncode})")
-    if args.screenshot:
-        simctl("io", args.run, "screenshot", args.screenshot)
-        if args.color:
-            wanted = tuple(int(part) for part in args.color.split(","))
-            found = middle(args.screenshot)
-            print("the middle of the screen:", found, flush=True)
-            # Screens have colour profiles of their own.
-            if any(abs(a - b) > 40 for a, b in zip(found, wanted)):
-                failed.append(f"the middle is {found}, not {wanted}")
     subprocess.run(["xcrun", "simctl", "terminate", args.run, identifier], check=False)
     try:
         child.wait(10)
