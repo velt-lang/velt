@@ -1,0 +1,121 @@
+// velt/net (internal): the listeners `velt dev`'s supervisor handed this program
+// (std/net/tcp_sched.velt `tcpListen`): which of an address's sockets the next `listen` is for.
+//
+// The supervisor keeps a socket for each address and number, across restarts. A program's first
+// listener on an address has number 0 and each further one that is open at the same time the next
+// free number, so two on port 0 have a port each, as without `velt dev`, and one that is closed and
+// opened again has its port back. A second one on a fixed port asks for a socket the supervisor can't
+// bind: `EADDRINUSE`. After a restart the numbers go by the order the listeners are opened in.
+
+import { rawAlloc, slotForget, slotStore, slotTake } from "velt/lang/intrinsics";
+import * as tb from "velt/lang/hooks/sched_io_table";
+import { IoStatus } from "velt/native/status";
+import * as fs from "velt/net/fd_socket";
+
+// A listener, or one being asked for (`handle` 0 until `settled`).
+class Handed {
+  ticket: u64;
+  addr: string;
+  nth: u32;
+  shares: bool;
+  handle: u64 = 0;
+
+  constructor(ticket: u64, addr: string, nth: u32, shares: bool) {
+    this.ticket = ticket;
+    this.addr = addr;
+    this.nth = nth;
+    this.shares = shares;
+  }
+}
+
+class Listeners {
+  tickets: u64 = 0;
+  all: Handed[] = [];
+}
+
+type Slot = shared<Mutex<Listeners>>;
+
+// The address of the slot with the process's listeners, kept until it ends; 0 before the first.
+const AT = new Atomic<u64>(0);
+
+function withListeners<R>(f: (x: Listeners) => R): R {
+  let at = AT.load("acquire");
+  if (at === 0) {
+    const fresh = rawAlloc(8);
+    // SAFETY: a block just made, for one `shared` value, which any thread may use.
+    unsafe {
+      slotStore<Slot>(fresh, shared(new Mutex<Listeners>(new Listeners())));
+    }
+    at = AT.compareExchange(0, fresh as u64, "acqrel", "acquire");
+    at = at === 0 ? (fresh as u64) : at;
+  }
+  // SAFETY: the slot holds the value for good; the copy taken out is given up unused below.
+  const slot = unsafe { slotTake<Slot>(at as usize) };
+  try {
+    return slot.with(f);
+  } finally {
+    // SAFETY: the slot still owns it.
+    unsafe {
+      slotForget<Slot>(slot);
+    }
+  }
+}
+
+/** What `ask` gives: the number of the socket to ask for, and the ticket for `settled`. */
+export struct Asked {
+  nth: u32;
+  ticket: u64;
+}
+
+/**
+ * The socket of `addr` that the next listener is for. `shares`: it lets others bind its port
+ * (`reusePort`), so on a fixed port it has the first's socket, if that one said so too. Not for Windows,
+ * where listeners can't share a port: of two `accept` calls on copies of a socket, the one that finds
+ * the connection taken waits in the system call.
+ */
+export function ask(addr: string, shares: bool): Asked {
+  const joins = shares && !addr.endsWith(":0");
+  return withListeners((x) => {
+    x.all = x.all.filter((l) => l.handle === 0 || tb.lookup(l.handle) !== 0);
+    const same = x.all.filter((l) => l.addr === addr);
+    let nth: u32 = 0;
+    if (!(joins && same.every((l) => l.nth !== 0 || l.shares))) {
+      while (same.some((l) => l.nth === nth)) {
+        nth++;
+      }
+    }
+    x.tickets++;
+    x.all.push(new Handed(x.tickets, addr.clone(), nth, joins));
+    return { nth, ticket: x.tickets };
+  });
+}
+
+/** The listener asked for with `ticket` is `handle`; 0: there is none. */
+export function settled(ticket: u64, handle: u64) {
+  withListeners((x) => {
+    if (handle === 0) {
+      x.all = x.all.filter((l) => l.ticket !== ticket);
+      return;
+    }
+    for (const l of x.all) {
+      if (l.ticket === ticket) {
+        l.handle = handle;
+      }
+    }
+  });
+}
+
+/** The line that asks the supervisor for socket `nth` of `addr`. */
+export function request(addr: string, nth: u32): string {
+  return nth === 0 ? `listen ${addr}\n` : `listen#${nth} ${addr}\n`;
+}
+
+/** What the supervisor's `err <message>` means: an error of the OS by its number, as std's own. */
+export function refused(message: string): IoStatus {
+  const at = message.lastIndexOf("(os error ");
+  const number = at < 0 ? NaN : Number(message.slice(at + 10, message.lastIndexOf(")")));
+  if (Number.isNaN(number)) {
+    return { code: 99, message };
+  }
+  return { code: fs.osError(number as i32).code, message };
+}

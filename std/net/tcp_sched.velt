@@ -36,6 +36,7 @@ import * as fw from "velt/net/fd_write";
 import * as pool from "velt/net/fd_pool";
 import * as fa from "velt/net/fd_accept";
 import * as fs from "velt/net/fd_socket";
+import * as hd from "velt/net/fd_handed";
 import { IoError } from "velt/io/error";
 import { ioError } from "velt/native/error";
 import { isAborted } from "velt/task/signal_core";
@@ -74,23 +75,24 @@ export async function tcpListen(
   if (!devHandover()) {
     return await fs.listenOn(addr, reusePort, exclusive);
   }
-  const handed = await handedOver(addr);
-  if (handed.code !== 0) {
-    return handed;
-  }
-  return fs.adopt(handed.value as i32, io.F_LISTENER, io.READ);
+  // (With `exclusive`, one that shares its port too is only for where nobody has it yet.)
+  const asked = hd.ask(addr, reusePort && !exclusive && sys.SO_REUSEPORT !== 0);
+  const handed = await handedOver(hd.request(addr, asked.nth));
+  const l = handed.code !== 0 ? handed : fs.adopt(handed.value as i32, io.F_LISTENER, io.READ);
+  hd.settled(asked.ticket, l.code !== 0 ? 0 : l.value);
+  return l;
 }
 
 /**
- * The listener `velt dev`'s supervisor hands over for `addr` (std/dev/handover_posix.velt,
+ * The listener `velt dev`'s supervisor hands over for the line `request` (std/dev/handover_posix.velt,
  * handover_win32.velt): its round trip runs on the blocking pool, which the executor does not
  * count, so the process stays alive while the supervisor answers
  * (std/lang/hooks/sched_end.velt), whatever way the wait ends.
  */
-async function handedOver(addr: string): Promise<IoResult<u64>> {
+async function handedOver(request: string): Promise<IoResult<u64>> {
   schedKeepAliveAcquire();
   try {
-    return await handover.listener(addr);
+    return await handover.listener(request);
   } finally {
     schedKeepAliveRelease();
   }
@@ -98,8 +100,7 @@ async function handedOver(addr: string): Promise<IoResult<u64>> {
 
 /**
  * Whether listeners bound to one port with `reusePort` share its connections: where the OS spreads
- * them (`REUSEPORT_SPREADS`), and not under `velt dev`, whose supervisor hands over one listener
- * per address and ignores `reusePort`.
+ * them (`REUSEPORT_SPREADS`), and not under `velt dev`, where they are one socket.
  */
 export function reusePortSpreads(): bool {
   return sys.REUSEPORT_SPREADS && io.supported() && !devHandover();

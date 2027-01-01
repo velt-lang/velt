@@ -16,6 +16,7 @@ import { addressLoad, addressStore } from "velt/lang/intrinsics";
 import * as bl from "velt/lang/hooks/sched_blocking";
 import * as m from "velt/lang/hooks/sched_mem";
 import { cText } from "velt/net/fd_addr";
+import { refused } from "velt/net/fd_handed";
 import * as fs from "velt/net/fd_socket";
 import { CloseHandle, GetLastError, openPipe, ReadFile, WriteFile } from "velt/dev/pipe_win32";
 import * as r from "#reactor";
@@ -51,10 +52,10 @@ const B_REPLY: usize = B_OUT + MAX_LINE;
 const B_RECORD: usize = B_REPLY + MAX_LINE + 8;
 const B_SIZE: usize = B_RECORD + RECORD;
 
-/** The supervisor's listener for `addr` (a socket ready for the reactor), or the failure. */
-export async function listener(addr: string): Promise<IoResult<u64>> {
+/** The supervisor's listener for the line `request` (std/net/fd_handed.velt; a socket ready for the reactor), or the failure. */
+export async function listener(request: string): Promise<IoResult<u64>> {
   const name = getEnv("VELT_DEV_SOCKET") ?? "";
-  const line = utf8Encode(`listen ${addr}\n`);
+  const line = utf8Encode(request);
   if (line.length > MAX_LINE) {
     return fs.failed<u64>({ code: 4, message: "listen: address too long" }, 0);
   }
@@ -156,7 +157,7 @@ function finish(b: usize): IoResult<u64> {
   const line = cText(b + B_REPLY).trimEnd();
   if (!line.startsWith("ok ")) {
     const message = line.startsWith("err ") ? line.slice(4) : line;
-    return fs.failed<u64>({ code: 99, message: message }, 0);
+    return fs.failed<u64>(refused(message), 0);
   }
   const hex = line.slice(3);
   if ((hex.length as usize) !== 2 * RECORD || !decodeHex(hex, b + B_RECORD)) {

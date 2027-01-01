@@ -1061,7 +1061,15 @@ address exactly as the program passed it) and receives the listening socket, or
 The supervisor
 binds each address on its first request and returns the same socket to every later request and
 program version, so connections queue in the kernel backlog across restarts and port 0 keeps
-its port. Without the variable std binds the address itself.
+its port. A program with more than one listener open on an address asks for the others with
+`listen#<n> <addr>\n` (`n` from 1, the lowest number none of its open listeners has:
+std/net/fd_handed.velt), each a socket of its own: on port 0 each has its port, on a fixed port the second
+fails as it would without the supervisor (the `(os error <n>)` of the message gives the error's code).
+Listeners that share a fixed port (`reusePort`, not on Windows) are one socket, number 0. Nowhere else does a
+program get two copies of one: on Windows, of two `accept` calls on copies the one that finds the
+connection taken waits in the system call, though the socket is non-blocking. Versions don't overlap: the
+one before has exited when the next one runs. After a restart the numbers
+go by the order the listeners are opened in. Without the variable std binds the address itself.
 
 ### 13.2 Stopping
 In dev mode (`VELT_DEV_SOCKET` set) std handles a stop request while a server that joined the
