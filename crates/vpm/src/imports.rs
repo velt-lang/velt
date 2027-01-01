@@ -10,10 +10,10 @@
 //! ```
 //!
 //! A build has a set of conditions ([`conditions`]: `native` or `wasm`, the operating system or
-//! `wasi`/`js`, the condition of the host package a `--host` build is for (`crate::host`), always
-//! `default`). The first variant, in the order written, whose condition the
-//! build has wins; `default` matches every build and so comes last. A `#name` resolves only in
-//! the package that defines it (its own modules' imports); the compiler checks that the variants
+//! `wasi`/`js`, [`DEVELOPMENT`] when it is no `--release` one, the condition of the host package a
+//! `--host` build is for (`crate::host`), always `default`). The first variant, in the order
+//! written, whose condition the build has wins; `default` matches every build and so comes last. A
+//! `#name` resolves only in the package that defines it (its own modules' imports); the compiler checks that the variants
 //! of one name export the same API.
 
 use std::collections::BTreeMap;
@@ -32,12 +32,39 @@ pub const DEFAULT: &str = "default";
 /// `darwin`, `linux` and `win32` (Node's `process.platform` names) refine `native`; `ios` refines
 /// `darwin` and `android` refines `linux` ([`REFINED`]), whose files mostly serve both; and so do
 /// `x64` and `arm64` (Node's `process.arch` names), the processor; `wasi` (`wasm32-wasip1`) and
-/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`; [`BROWSER`] is `velt build --js`'s. A variant may also name a host package's condition (`crate::host`), which only
+/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`; [`BROWSER`] is `velt build --js`'s, and [`DEVELOPMENT`] that of every build but a `--release` one. A variant may also name a host package's condition (`crate::host`), which only
 /// a `--host` build for that package has, as Node's custom conditions.
 pub const CONDITIONS: &[&str] = &[
-    "native", "ios", "darwin", "android", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js",
-    BROWSER, DEFAULT,
+    "native",
+    "ios",
+    "darwin",
+    "android",
+    "linux",
+    "win32",
+    "x64",
+    "arm64",
+    "wasm",
+    "wasi",
+    "js",
+    BROWSER,
+    DEVELOPMENT,
+    DEFAULT,
 ];
+
+/// The condition of everything but a `--release` build: `velt dev`, `run`, `test`, `check`, the
+/// language server and a plain `velt build` (with `--js` too), for the packages a program depends on
+/// as for its own. The command alone sets it, on every target. The standard library's map doesn't
+/// name it, so std's unit is one for both kinds of build.
+pub const DEVELOPMENT: &str = "development";
+
+/// `conditions`, with [`DEVELOPMENT`] before [`DEFAULT`] when `on`.
+pub fn with_development(mut conditions: Vec<String>, on: bool) -> Vec<String> {
+    if on {
+        let at = conditions.len().saturating_sub(1);
+        conditions.insert(at, DEVELOPMENT.to_string());
+    }
+    conditions
+}
 
 /// The condition of the modules written as JavaScript for a page (`velt build --js`), which no
 /// target sets: `js` is a program compiled to WebAssembly, that runs on a server too.
@@ -220,6 +247,11 @@ fn condition_spelling(name: &str) -> bool {
 /// Check a variant's condition: a built-in one, or, when `hosts` (a package's map, not std's), a
 /// host package's (any name spelled as one).
 pub(crate) fn check_condition(condition: &str, hosts: bool) -> Result<(), String> {
+    if !hosts && condition == DEVELOPMENT {
+        return Err(format!(
+            "`{DEVELOPMENT}`: the standard library is the same in every kind of build"
+        ));
+    }
     if !hosts && STD_ONLY.contains(&condition) {
         return Ok(());
     }
@@ -252,7 +284,7 @@ pub(crate) fn check_condition(condition: &str, hosts: bool) -> Result<(), String
 pub(crate) fn check_host_condition(condition: &str) -> Result<(), String> {
     if CONDITIONS.contains(&condition) || STD_ONLY.contains(&condition) {
         return Err(format!(
-            "`{condition}` is a built-in condition, which the target sets: name the host's own"
+            "`{condition}` is a built-in condition, which the target or the command sets: name the host's own"
         ));
     }
     if !condition_spelling(condition) {
@@ -423,6 +455,20 @@ mod tests {
         let err = check_host_condition("js").unwrap_err();
         assert!(err.contains("built-in condition"), "{err}");
         assert!(check_condition("js", true).is_ok());
+    }
+
+    /// The command sets it, on every target; neither std's map nor a host package may name it.
+    #[test]
+    fn the_development_condition_is_a_package_s_on_every_target() {
+        for triple in ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"] {
+            let base = conditions(triple, None);
+            let with = with_development(base.clone(), true);
+            assert_eq!(with[with.len() - 2..], [DEVELOPMENT, DEFAULT], "{triple}");
+            assert_eq!(with_development(base.clone(), false), base);
+        }
+        assert!(check_condition(DEVELOPMENT, true).is_ok());
+        assert!(check_condition(DEVELOPMENT, false).is_err());
+        assert!(check_host_condition(DEVELOPMENT).is_err());
     }
 
     #[test]
