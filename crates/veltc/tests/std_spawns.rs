@@ -99,6 +99,42 @@ async function main() {
 "#,
     ),
     (
+        "a function out of a Map",
+        r#"async function main() {
+  const jobs = new Map<string, () => void>();
+  jobs.set("go", () => {
+    spawn(sets());
+  });
+  jobs.get("go")?.();
+  await yieldNow();
+  waits();
+}
+"#,
+    ),
+    (
+        "a method called through an interface",
+        r#"interface Goes {
+  go(): void;
+}
+class Here implements Goes {
+  go(): void {
+    spawn(sets());
+  }
+}
+class Nowhere implements Goes {
+  go(): void {}
+}
+async function main() {
+  const all: Goes[] = [new Nowhere(), new Here()];
+  for (const g of all) {
+    g.go();
+  }
+  await yieldNow();
+  waits();
+}
+"#,
+    ),
+    (
         "a task scope",
         r#"import { taskScope } from "velt/task";
 async function main() {
