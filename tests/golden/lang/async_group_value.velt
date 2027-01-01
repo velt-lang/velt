@@ -1,0 +1,88 @@
+// An async function that calls itself, or another one of its group, from a closure it makes, and
+// captures a local: the value given on has the form its type asks for, which throws by itself here, as
+// one function of the type does.
+
+type Step = (i: i64) => Promise<string>;
+type Around = (go: () => Promise<string>) => Promise<string>;
+
+const refuses: Step = (i) => {
+  if (i > 5) {
+    throw new Error(`refused ${i}`);
+  }
+  return Promise.resolve(`let through ${i}`);
+};
+
+async function told(f: () => Promise<string>): Promise<string> {
+  try {
+    return await f();
+  } catch (e) {
+    return `caught ${e}`;
+  }
+}
+
+async function inCallback(around: Around[]): Promise<string> {
+  const go = async (i: i64): Promise<string> => {
+    if (i < around.length) {
+      return await around[i](() => go(i + 1));
+    }
+    return `end ${i}`;
+  };
+  return await go(0);
+}
+
+async function declared(names: string[]): Promise<string> {
+  async function go(i: i64): Promise<string> {
+    if (i === names.length) {
+      throw new Error("over");
+    }
+    const next = () => go(i + 1);
+    return names[i] + await told(next);
+  }
+  return await go(0);
+}
+
+async function generic<T>(items: T[], shown: (x: T) => string): Promise<string> {
+  const go = async (i: i64): Promise<string> => {
+    const next: any = () => go(i + 1);
+    return i < items.length ? shown(items[i]) + ";" + await next() : "";
+  };
+  return await go(0);
+}
+
+async function writes(names: string[]): Promise<string> {
+  let calls = 0;
+  const go = async (i: i64): Promise<string> => {
+    calls += 1;
+    await sleep(1);
+    return i < names.length ? names[i] + await go(i + 1) : ` ${calls}`;
+  };
+  return await go(0);
+}
+
+async function eachOther(names: string[]): Promise<string> {
+  const plain = (i: i64): Promise<string> => {
+    const next = () => later(i);
+    return next();
+  };
+  const later = async (i: i64): Promise<string> => {
+    const next = () => plain(i + 1);
+    return i < names.length ? names[i] + "," + await next() : "end";
+  };
+  return await plain(0);
+}
+
+async function main() {
+  console.log(await told(() => refuses(1)), await told(() => refuses(6)));
+  const pass: Around = async (go) => await go();
+  const twice: Around = async (go) => (await go()) + "+" + await go();
+  console.log(await inCallback([]), await inCallback([pass]), await inCallback([pass, twice]));
+  const no: Around = () => {
+    throw new Error("no");
+  };
+  console.log(await told(() => inCallback([pass, no])));
+  console.log(await declared(["a", "b"]));
+  console.log(await generic([1, 2], (x) => `n${x}`), await generic(["x"], (x) => x));
+  console.log(await writes(["a", "b"]), await eachOther(["a", "b", "c"]));
+}
+
+main();
