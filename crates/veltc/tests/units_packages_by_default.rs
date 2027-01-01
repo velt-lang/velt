@@ -367,9 +367,19 @@ fn by_path(dir: &Path, native: &str, lib: &str, main: &str) -> (PathBuf, PathBuf
 /// Builds `app` until one starts from a unit with its packages: what each said. `None` on a machine without the
 /// memory for a maker.
 fn until_by_unit(app: &Path, home: &Path, units: &Path) -> Option<Vec<(bool, String)>> {
+    until_served(&["build", "src/main.velt", "-o", "app.out"], app, home, units)
+}
+
+/// The same of any command.
+fn until_served(
+    args: &[&str],
+    app: &Path,
+    home: &Path,
+    units: &Path,
+) -> Option<Vec<(bool, String)>> {
     let mut all = vec![];
     for _ in 0..8 {
-        all.push(try_build(app, home));
+        all.push(try_to(args, &[], app, home));
         let (_, said) = all.last().unwrap();
         if said.contains("the machine has") {
             eprintln!("skipped: {said}");
@@ -452,6 +462,47 @@ fn a_package_by_its_path_says_the_same_from_the_unit() {
     assert!(all.iter().all(|(ended_well, _)| *ended_well), "{all:?}");
     checks_the_same(&app, &home, true, &["headers checked"]);
     runs(&app, "[3,4]");
+    unit_makers::ended(&home.join("build-cache"));
+}
+
+/// A package whose one declaration without code is a C function, in a program that a check by the unit leaves most
+/// of std out of: the check compares the function with its header, as one by no unit does. (Its definition is in the
+/// unit, so such a check once found nothing to make a program for, ended well and said "headers listed".)
+#[test]
+fn a_check_by_the_unit_compares_a_package_s_c_function_with_its_header() {
+    let _turn = unit_turn::turn();
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    if std::env::var_os("VELT_ZIG").is_none_or(|z| z.is_empty()) {
+        eprintln!("skipped: set VELT_ZIG to a zig 0.17.1 to check C declarations");
+        return;
+    }
+    let native = ", native: { c: { c: { headers: [\"<string.h>\"] } } }";
+    let wrong = "import { CString } from \"velt/ffi\";\n\ndeclare c(\"c\") function strlen(s: CString): u32;\n\nexport function len(s: string): u32 {\n  // SAFETY: a CString is NUL-terminated.\n  return unsafe { strlen(new CString(s)) };\n}\n";
+    // Not one that a second check goes through whole: that one reads every definition.
+    let main = "import { len } from \"lib\";\nimport { twice } from \"other\";\n\nfunction main() {\n  console.log(len(\"abc\"), twice(2), JSON.stringify([1]), typeof fetch);\n}\n";
+    let (app, home, units) = by_path(&dir.join("c"), native, wrong, main);
+    let check = ["check", "src/main.velt"];
+    let told = "error: C function `strlen` returns `__size_t` in string.h";
+    for (lib, ends_well, says) in [
+        (wrong.to_string(), false, told),
+        (wrong.replace("u32", "usize"), true, "headers checked"),
+    ] {
+        put(&dir.join("c/lib/src/lib.velt"), &lib);
+        let Some(all) = until_served(&check, &app, &home, &units) else {
+            return;
+        };
+        assert!(all.len() >= 2, "{all:?}");
+        for (ended_well, said) in &all {
+            assert!(*ended_well == ends_well && said.contains(says), "{said}");
+        }
+        let by_unit = &all.last().unwrap().1;
+        assert!(
+            by_unit.contains(" to its unit") && !by_unit.contains("left 0 to its unit"),
+            "{by_unit}"
+        );
+        checks_the_same(&app, &home, ends_well, &[says]);
+    }
     unit_makers::ended(&home.join("build-cache"));
 }
 
