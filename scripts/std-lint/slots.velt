@@ -1,0 +1,97 @@
+// scripts/std-lint: a function value std keeps in raw memory is taken out as the type it was put
+// in as, by text. How a function value is called depends on its type: one of a type some function
+// of the program throws in hands back an error, and its caller makes room for it. The compiler
+// decides that for each type by itself and can't see that two places name the same memory, so a
+// value put in as `(p: Ptr<T>) => void` and called as `(p: Ptr<void>) => void` may write its
+// error where nobody made room.
+//
+// Each file puts and takes its own: a function type given to `slotTake` must be one that the file
+// gives to `slotPut`, `slotStore` or `slotTransfer`. One that is never called may be taken as any,
+// with a comment directly above that says `only dropped`.
+
+/** The type argument that opens at `from` in `text`, just after `<`; null when it doesn't close. */
+function typeArgument(text: string, from: i64): string | null {
+  let depth: i64 = 1;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (c == "<") {
+      depth++;
+    } else if (c == ">" && text[i - 1] != "=") {
+      depth--;
+      if (depth == 0) {
+        return text.slice(from, i);
+      }
+    }
+  }
+  return null;
+}
+
+/** The function type `written` is, without space: itself, or what it names in `text`; else null. */
+function functionType(text: string, written: string): string | null {
+  let type = written.trim();
+  const named = `\ntype ${type} = `;
+  const at = text.startsWith(named.slice(1)) ? -1 : text.indexOf(named);
+  if (at >= 0 || text.startsWith(named.slice(1))) {
+    const start = at + named.length;
+    type = text.slice(start, text.indexOf(";", start));
+  }
+  if (!type.startsWith("(") || !type.includes("=>")) {
+    return null;
+  }
+  return type
+    .split("")
+    .filter((c) => c != " " && c != "\n" && c != "\r")
+    .join("");
+}
+
+/** The places of `text` where `name` is called with a type argument, each with that. */
+function calls(text: string, name: string): [i64, string][] {
+  const out: [i64, string][] = [];
+  const opens = `${name}<`;
+  let at = text.indexOf(opens) as i64;
+  while (at >= 0) {
+    const from = at + (opens.length as i64);
+    const type = typeArgument(text, from);
+    if (type !== null) {
+      out.push([at, type]);
+    }
+    at = text.indexOf(opens, from) as i64;
+  }
+  return out;
+}
+
+/** Whether the comment directly above the line of `at` says that the value is only dropped. */
+function onlyDropped(text: string, at: i64): boolean {
+  const lines = text.slice(0, at).split("\n");
+  for (let i = lines.length - 2; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line.startsWith("//")) {
+      return false;
+    }
+    if (line.includes("only dropped")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** The lines (from 1) of `text` that take a function value out as a type it isn't put in as. */
+export function takenAsAnother(text: string): i64[] {
+  const out: i64[] = [];
+  const put = new Set<string>();
+  for (const name of ["slotPut", "slotStore", "slotTransfer"]) {
+    for (const [, type] of calls(text, name)) {
+      const f = functionType(text, type);
+      if (f !== null) {
+        put.add(f);
+      }
+    }
+  }
+  for (const [at, type] of calls(text, "slotTake")) {
+    const f = functionType(text, type);
+    if (f !== null && !put.has(f) && !onlyDropped(text, at)) {
+      out.push(text.slice(0, at).split("\n").length as i64);
+    }
+  }
+  return out;
+}

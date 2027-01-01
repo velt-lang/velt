@@ -27,7 +27,11 @@ const B_STATE: usize = 0;
 const B_PTR: usize = 8;
 const B_RELEASE: usize = 16;
 
-/** A release, as the block keeps it (a function value's layout doesn't depend on `T`). */
+/**
+ * A release, as the block keeps it: put there and taken out as this one type. How a function value
+ * is called depends on its type (whether it hands back an error), so one of `(p: Ptr<T>) => void`
+ * is not one of these, though a `Ptr<T>` and a `Ptr<void>` are the same word.
+ */
 type Release = (p: Ptr<void>) => void;
 
 /** The block's size: its state, its pointer and the release closure. */
@@ -94,10 +98,13 @@ export class NativeHandle<T> {
 export function handleBlock<T>(ptr: Ptr<T>, release: (p: Ptr<T>) => void): usize {
   const b = m.zeroed(blockSize());
   m.st(b + B_PTR, Ptr.addressOf(ptr));
-  // SAFETY: the block's room for the closure, holding none; taken once, by `releaseOnce`. A
-  // `Ptr<T>` and a `Ptr<void>` are the same word, so the closure is called with the pointer.
+  // SAFETY: the block's room for the closure, holding none; taken once, by `releaseOnce`, which
+  // gives it the pointer `ptr` was.
   unsafe {
-    slotPut<(p: Ptr<T>) => void>(b + B_RELEASE, release);
+    slotPut<Release>(b + B_RELEASE, (p) => {
+      // SAFETY: `ptr` again, a `Ptr<T>` (never 0).
+      release(unsafe { Ptr.orNull<T>(Ptr.addressOf(p)) }!);
+    });
   }
   m.st(b + B_STATE, OWNED as usize);
   return b;
