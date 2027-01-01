@@ -272,7 +272,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::GenNew(def, targs) => Self::build_gen_new(cx, *def, targs),
             Work::GenFree(def, targs) => Self::build_gen_free(cx, *def, targs),
             Work::GenTrace(def, targs) => Self::build_gen_trace(cx, *def, targs),
-            Work::ModuleInit(from, to) => Self::build_module_init(cx, *from, *to),
+            Work::ModuleInit(slots) => Self::build_module_init(cx, *slots),
             Work::ModuleSlot(slot) => Self::build_module_slot(cx, *slot),
             Work::ModuleSlotDrop(slot) => Self::build_module_slot_drop(cx, *slot),
             Work::Constant(d) => Self::build_constant(cx, *d),

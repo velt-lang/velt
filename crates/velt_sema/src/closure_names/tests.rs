@@ -274,7 +274,7 @@ fn a_fresh_build_may_lack_functions_the_running_version_kept() {
             };
             (name.to_string(), family)
         });
-        ClosureNames(families.collect())
+        ClosureNames(families.collect(), Default::default())
     };
     let running = names(&[("use", "a1 b1", 0), ("std/each", "c1", 0)]);
     let mut fresh = names(&[("use", "a1 b1", 0), ("std/each", "", 0)]);

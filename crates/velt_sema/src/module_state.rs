@@ -359,6 +359,8 @@ pub(crate) fn build(cx: &mut Ctx, entry: Option<DefId>) -> Option<hir::ModuleSta
     Some(hir::ModuleState {
         ty,
         slots,
+        keys: vec![],
+        gone: vec![],
         deferred,
         process,
         fns,

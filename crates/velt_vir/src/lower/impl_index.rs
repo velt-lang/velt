@@ -59,7 +59,7 @@ impl Head {
 impl Cx<'_> {
     /// The [`ImplIndex`] of `iface`, made once.
     pub(super) fn impl_index(&mut self, iface: DefId) -> Rc<ImplIndex> {
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         if let Some(index) = self.impl_indexes.get(&iface) {
             return index.clone();
         }

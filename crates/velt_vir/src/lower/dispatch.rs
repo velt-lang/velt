@@ -37,7 +37,7 @@ impl super::Cx<'_> {
         let hir::Def::Interface(idef) = self.hir.def(iface) else {
             ice("interface call on a non-interface")
         };
-        let impls = self.impls_of(iface);
+        let impls = self.impls_for(iface);
         let hir = self.hir;
         let methods = idef.methods[slot as usize]
             .default

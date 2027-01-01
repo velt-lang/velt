@@ -18,7 +18,7 @@ use std::collections::VecDeque;
 use rustc_hash::FxHashMap;
 
 use crate::hir::numbers::Numbers;
-use crate::hir::{Def, DefId, NewNumbers, Program, TyId, TyKind, TyTable};
+use crate::hir::{Def, DefId, ImplDef, NewNumbers, Program, TyId, TyKind, TyTable};
 use crate::interface::told_apart;
 use crate::units::codec::content_of;
 
@@ -52,13 +52,14 @@ pub(crate) fn align(
     files: &[velt_common::FileId],
 ) -> Result<(KeptNumbers, Aligned), String> {
     let first = first_moved(old, new);
-    if first == new.defs.len() && first == old.defs.len() && same_types(old, new) {
+    let same = first == new.defs.len() && first == old.defs.len() && same_types(old, new);
+    if same && old.impls == new.impls {
         return Ok((KeptNumbers::default(), Aligned::default()));
     }
     let (defs, places) = pair_defs(old, new, first);
     let mut to = NewNumbers {
         defs,
-        types: vec![],
+        ..NewNumbers::default()
     };
     let types = pair_types(kept, new, &mut to)?;
     let empty = places - new.defs.len();
@@ -66,11 +67,13 @@ pub(crate) fn align(
         return Err(format!("{empty} numbers are free: they start anew"));
     }
     let gone = left_alone(old, places, &to);
+    let (impls, unpaired) = pair_impls(old, new, &to);
+    to.impls = impls;
     new.number(&to, (places, types), (old, kept));
     let done = Aligned {
         moved: true,
         empty,
-        apart: gone.or_else(|| compare(old, new, first, files)),
+        apart: (gone.or(unpaired)).or_else(|| compare(old, new, first, files)),
     };
     Ok((KeptNumbers { defs: to.defs }, done))
 }
@@ -198,7 +201,7 @@ fn left_alone(old: &Program, places: usize, to: &NewNumbers) -> Option<String> {
 }
 
 /// What isn't the same of two programs with the same numbers, of all that a lowering kept from `old` goes by and
-/// nobody compares elsewhere: what the types and the implementations are made of, and from `first` on, where the
+/// nobody compares elsewhere: what the types are made of, and from `first` on, where the
 /// numbers were given by name, the code of the functions that no edit is in (`files`: theirs is lowered again). What
 /// other code sees of a function is compared by name (`crate::interface`).
 fn compare(
@@ -231,7 +234,12 @@ fn compare(
             of(was) == of(now)
         }
         (Def::Interface(was), Def::Interface(now)) => {
-            i < first || content_of(was) == content_of(now)
+            // (Where it is written moves with any line before it.)
+            let parts = |d: &crate::hir::InterfaceDef| {
+                let span = velt_common::Span::DUMMY;
+                content_of(&crate::hir::InterfaceDef { span, ..d.clone() })
+            };
+            i < first || parts(was) == parts(now)
         }
         (Def::Global(was), Def::Global(now)) => was.ty == now.ty,
         _ => std::mem::discriminant(was) == std::mem::discriminant(now),
@@ -251,7 +259,127 @@ fn compare(
             name(now)
         ));
     }
-    let as_before = new.impls.len() == old.impls.len()
-        && (new.impls.iter().zip(&old.impls)).all(|(a, b)| content_of(a) == content_of(b));
-    (!as_before).then(|| "other implementations, or in another order".into())
+    None
+}
+
+/// The number of each of `new`'s implementations in `old`, what is new after the end, and why it can't be told by
+/// them. The definitions and types they name have their numbers in `to`.
+fn pair_impls(old: &Program, new: &Program, to: &NewNumbers) -> (Vec<u32>, Option<String>) {
+    let mut now = new.impls.clone();
+    now.iter_mut().for_each(|imp| imp.number(to));
+    if now == old.impls {
+        return (vec![], None);
+    }
+    // By what it is for, and then by all of it.
+    let of = |imp: &ImplDef| (imp.iface, imp.ty);
+    let mut free: FxHashMap<(DefId, TyId), Vec<u32>> = FxHashMap::default();
+    for (i, imp) in (0u32..).zip(&old.impls) {
+        free.entry(of(imp)).or_default().push(i);
+    }
+    let mut places = old.impls.len() as u32;
+    let to_old: Vec<u32> = (now.iter())
+        .map(|imp| {
+            let same = free.get_mut(&of(imp)).and_then(|left| {
+                let at = left.iter().position(|&i| old.impls[i as usize] == *imp)?;
+                Some(left.remove(at))
+            });
+            same.unwrap_or_else(|| {
+                places += 1;
+                places - 1
+            })
+        })
+        .collect();
+    let why = |imp: &ImplDef, what: &str| {
+        let of = (old.defs.get(imp.iface.0 as usize)).map_or("an interface", name);
+        Some(format!("an implementation of `{of}` {what}"))
+    };
+    // One that is gone stays in its place: nothing is of its type any more, which is gone too, and the
+    // functions it names are there.
+    let stays: rustc_hash::FxHashSet<DefId> = to.defs.iter().copied().collect();
+    let gone = free.values().flatten().map(|&i| &old.impls[i as usize]);
+    for imp in gone {
+        let of_gone = matches!(old.types.kind(imp.ty), TyKind::Adt(d, _) if !stays.contains(d));
+        if !of_gone || !imp.methods.iter().all(|d| stays.contains(d)) {
+            return (to_old, why(imp, "is gone"));
+        }
+    }
+    // The first that fits a type is its implementation: of two that may fit one, the order is as it was.
+    let mut before: FxHashMap<DefId, (u32, Vec<usize>)> = FxHashMap::default();
+    for (i, (imp, &at)) in now.iter().zip(&to_old).enumerate() {
+        let (last, those) = before.entry(imp.iface).or_default();
+        let fits = |j: &usize| {
+            to_old[*j] > at && (now[*j].generics > 0 || imp.generics > 0 || now[*j].ty == imp.ty)
+        };
+        if *last > at && those.iter().any(fits) {
+            return (
+                to_old,
+                why(imp, "comes before another that may fit the same type"),
+            );
+        }
+        *last = at.max(*last);
+        those.push(i);
+    }
+    (to_old, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A program with the definitions `names`, a type of each and one implementation for each of `of`: whose it is
+    /// and what it has for a method.
+    fn program(names: &[&str], of: &[(u32, u32)]) -> Program {
+        let mut p = Program::default();
+        for n in names {
+            p.defs.push(Def::Enum(crate::hir::EnumDef {
+                name: n.to_string(),
+                generics: 0,
+                variants: vec![],
+                is_copy: true,
+                is_union: false,
+                span: velt_common::Span::new(velt_common::FileId(0), 0, 0),
+            }));
+        }
+        let types: Vec<TyId> = (0..names.len() as u32)
+            .map(|d| p.types.intern(TyKind::Adt(DefId(d), vec![])))
+            .collect();
+        p.impls = (of.iter())
+            .map(|&(d, m)| ImplDef {
+                ty: types[d as usize],
+                generics: 0,
+                iface: DefId(0),
+                iface_args: vec![],
+                methods: vec![DefId(m)],
+            })
+            .collect();
+        p
+    }
+
+    fn paired(old: &Program, new: &Program) -> (Vec<u32>, Option<String>) {
+        let (defs, places) = pair_defs(old, new, first_moved(old, new));
+        let mut to = NewNumbers {
+            defs,
+            ..NewNumbers::default()
+        };
+        assert!(places >= old.defs.len());
+        pair_types(&old.types, new, &mut to).expect("types");
+        pair_impls(old, new, &to)
+    }
+
+    #[test]
+    fn an_implementation_keeps_its_place() {
+        let old = program(&["I", "A", "B"], &[(1, 0), (2, 0)]);
+        // One more in front of them, whose class is new.
+        let new = program(&["I", "New", "A", "B"], &[(1, 0), (2, 0), (3, 0)]);
+        assert_eq!(paired(&old, &new), (vec![2, 0, 1], None));
+        // One that goes with its class.
+        let new = program(&["I", "B"], &[(1, 0)]);
+        assert_eq!(paired(&old, &new), (vec![1], None));
+        // The class is there without it.
+        let new = program(&["I", "A", "B"], &[(2, 0)]);
+        assert!(paired(&old, &new).1.is_some_and(|why| why.contains("gone")));
+        // By another method.
+        let new = program(&["I", "A", "B"], &[(1, 0), (2, 1)]);
+        assert!(paired(&old, &new).1.is_some_and(|why| why.contains("gone")));
+    }
 }

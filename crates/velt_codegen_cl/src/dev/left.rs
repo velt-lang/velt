@@ -195,7 +195,7 @@ impl Left {
             .filter(|(key, was)| signature(key).is_some_and(|now| now != *was))
             .map(|(key, _)| key)
             .min();
-        (classify::other_layout(&self.layouts, layouts, |_| false))
+        (classify::other_layout(&self.layouts, layouts))
             .or_else(|| classify::other_table(&self.tables, tables))
             .or_else(|| other.map(|key| classify::other_signature(key, Shared::Held)))
     }

@@ -260,12 +260,20 @@ impl Cx<'_> {
                 a
             }
             TyKind::Tuple(es) => {
+                let state = es
+                    .last()
+                    .is_some_and(|&t| *self.raw_kind(t) == TyKind::Never);
                 let mut tys = self.stored_tys(es);
                 // A tuple view type's word before the elements (tuple_view.rs).
                 if self.tuple_view(t) {
                     tys.insert(0, Ty::Ptr);
                 }
-                self.new_agg("tuple".into(), &tys)
+                let name = if state {
+                    crate::STATE_AGG_NAME
+                } else {
+                    "tuple"
+                };
+                self.new_agg(name.into(), &tys)
             }
             TyKind::Option(e, _) => {
                 let vt = self.ty(e);

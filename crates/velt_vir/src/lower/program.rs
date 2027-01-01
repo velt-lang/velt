@@ -106,10 +106,7 @@ impl<'h> Cx<'h> {
             statics: Grown::of(vec![]),
             module_desc: None,
             static_atomics: FxHashMap::default(),
-            slot_index: (hir.module_state().iter())
-                .flat_map(|m| m.slots.iter().enumerate())
-                .map(|(i, &d)| (d, i as u32))
-                .collect(),
+            slot_index: super::module_state::slot_index(hir),
             fut_header: None,
             sched_tasks: false,
             sched_used: false,
@@ -153,6 +150,7 @@ impl<'h> Cx<'h> {
             iface_glues: vec![],
             fn_tables: vec![],
             unique_params: vec![],
+            was_unique: vec![],
             declared_unique: vec![],
             building: FxHashSet::default(),
             built_log: None,

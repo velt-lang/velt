@@ -552,6 +552,16 @@ version since. So the finished program of a reload is given the numbers of the v
 - What is new comes after the end. A function that is gone leaves its place empty (`Def::Absent`); a type, and
   what a type is made of, stays in its place, where nothing names it, so one that comes back has its number.
   With more than 1,000 such places the numbers start anew and the program is lowered whole.
+- An implementation is paired by all it is made of: one that is gone stays in its place if its type is gone too, and
+  the order of two that may fit one type is as it was. Lowering asks about them by interface
+  (velt_vir `lower/kept_impls.rs`): who asked for one that has more now is lowered again.
+- The slots of the module state are laid out before, with the closures' numbers (`closure_names/slots.rs`), by the
+  names of their variables: code reaches a slot by its place in the block and by a key that says when it is
+  initialized, and both stay. A new slot comes after the end of the block, with a key between those of its
+  neighbours; a gone one leaves its place, where nothing is made, if what it held needs no type of the program to
+  be as large (a function, a text, a number, an array). Else they start anew. A splice builds again what is of all
+  slots (the descriptor, the initializers of several, the drop, `lower/module_state/more_slots.rs`) and the
+  functions whose params module state reaches now, or no longer (`Cx::reached_otherwise`).
 - The numbers are given by the lists of fields that std's unit is saved by (`hir/numbers.rs`), so a field that
   holds one can't be forgotten. Where no number moved there is no step.
 - What was paired is then compared, number by number: the parts of types, the implementations, and the code of

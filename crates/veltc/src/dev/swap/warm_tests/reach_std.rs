@@ -168,14 +168,14 @@ fn a_module_whose_classes_extend_others_is_loaded_by_a_cold_check() {
     }
 }
 
-/// The state every version shares has no place for it: the program is lowered whole, and starts again.
+/// What nothing in the program did before: it is lowered whole, and starts again.
 #[test]
 fn a_module_with_state_of_its_own_is_lowered_whole() {
     let mut d = started();
     let out = d.reload(&[("main.velt", &with(STORAGE))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
     let whole = d.whole.as_deref().unwrap_or_default();
-    assert!(whole.contains("module state"), "{whole}");
+    assert!(whole.contains("something new"), "{whole}");
 }
 
 #[test]

@@ -1383,6 +1383,10 @@ than a static atomic; #76, #802), is a `GlobalDef` with
 type); it is `None` when no global has a slot, and then nothing below is emitted. A global's
 slot number is its position in that list, a fact of the whole program that the definition
 doesn't hold, so a std global is the same definition in every program (#2943).
+In a version of `velt dev` after the first, a slot keeps its position and a new one comes after the end
+(velt_sema `closure_names/slots.rs`): `ModuleState::keys` has the order of initialization then, and `gone` the
+positions whose variable is no more; `in_order` and `key` answer for both. `deferred` and `InitSlots` count
+slots in the order of initialization.
 
 - `ExprKind::Global(d)` of a slot is a place, like a field: read (a copy for Copy types),
   borrowed (`m.set(k, v)`), assigned (`Assign { place: Global(d) }` drops the old value) and
@@ -1394,7 +1398,7 @@ doesn't hold, so a std global is the same definition in every program (#2943).
   behind it; `DESC` is `{ size, align, init, drop, names, rest }`, `init` the function evaluating
   every slot's `init` in order into the zeroed block (calling `velt_module_ready` after each),
   `drop` the tuple's drop glue, `names` the slots' names, `rest` below (null when `init` writes
-  every slot). A slot is never read from its initializer's stored data (a module constant table's
+  every slot). Under `velt dev` `i` is the slot's key, which rises with the order of initialization. A slot is never read from its initializer's stored data (a module constant table's
   `table_read`). `velt_main` touches the state before calling `main` (sync or async), so every
   initializer runs first, as in Node.
 - A slot of the program (not std's) that no lowered function reads, and whose initializer does

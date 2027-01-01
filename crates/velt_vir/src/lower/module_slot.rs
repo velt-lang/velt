@@ -21,7 +21,7 @@ pub const MODULE_ACCESS: [&str; 3] = ["_Gmodule_state", "_Gmodule_state_process"
 /// The function that copies the block for a worker, in a program whose workers have copies.
 pub const MODULE_COPY: &str = "_Gmodule_copy";
 
-/// The symbol of the initializer of slot `n` (`Work::ModuleSlot`), before `n`.
+/// The symbol of the initializer of a slot (`Work::ModuleSlot`), before its key.
 pub const SLOT_INIT: &str = "_Gmodule_slot_";
 
 /// The name behind the word that holds a reload's request (`tls::stable_id` of it is the word's):
@@ -110,7 +110,8 @@ impl FnLower<'_, '_> {
             lw.pop_scope();
         }
         lw.terminate(Terminator::Return(super::unit()));
-        lw.finish(format!("{SLOT_INIT}{i}"), vec![Ty::Ptr], Ty::Unit)
+        let key = lw.cx.state_key(i);
+        lw.finish(format!("{SLOT_INIT}{key}"), vec![Ty::Ptr], Ty::Unit)
     }
 
     /// `(state: ptr)`: drops slot `i` alone (`Work::ModuleSlotDrop`).
@@ -121,7 +122,8 @@ impl FnLower<'_, '_> {
             lw.drop_slot(i, state);
         }
         lw.terminate(Terminator::Return(super::unit()));
-        lw.finish(format!("_Gmodule_drop_slot_{i}"), vec![Ty::Ptr], Ty::Unit)
+        let key = lw.cx.state_key(i);
+        lw.finish(format!("_Gmodule_drop_slot_{key}"), vec![Ty::Ptr], Ty::Unit)
     }
 
     /// In a module state slot's initializer (`Work::ModuleSlot`): the address of the reload's record

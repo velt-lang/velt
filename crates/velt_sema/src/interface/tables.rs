@@ -136,7 +136,7 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         let head = (h.ty(*ty), generics, h.name(*iface));
         finish((head, h.tys(iface_args), h.names(methods.iter().copied())))
     };
-    let mut implementations = Parts::new("implementations");
+    let mut implementations = Parts::new(super::IMPLEMENTATIONS);
     for i in 0..impls.len() as u32 {
         implementations.add(&h.names_of_impl(i), imp(h, i));
     }
@@ -213,17 +213,20 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
         let hir::ModuleState {
             ty: _, // Of the slots' types.
             slots,
+            keys: _, // Their order too.
+            gone: _,
             deferred,
             process,
             // `Summary::listed`: one more or fewer is that one's.
             fns: _,
         } = m;
-        for (i, &d) in (0u32..).zip(slots) {
+        for (at, i) in (0u32..).zip(m.in_order()) {
+            let d = slots[i as usize];
             let ty = match &h.p.defs[d.0 as usize] {
                 hir::Def::Global(g) => h.ty(g.ty),
                 _ => 0,
             };
-            state.add(&[h.name(d)], (ty, i >= *deferred, process.contains(&i)));
+            state.add(&[h.name(d)], (ty, at >= *deferred, process.contains(&i)));
         }
     }
     // As a set: two stubs may share a name.
