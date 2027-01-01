@@ -29,7 +29,9 @@ impl Cx<'_> {
     pub(in crate::lower) fn self_entry(&mut self, def: DefId, targs: Vec<TyId>) -> FuncId {
         let f = self.fn_def(def);
         let this = f.params.first().map(|p| p.ty);
-        let modes: Vec<(PassMode, TyId)> = f.params.iter().map(|p| (p.mode, p.ty)).collect();
+        let modes: Vec<(PassMode, TyId)> = (self.passed_modes(def).into_iter())
+            .zip(f.params.iter().map(|p| p.ty))
+            .collect();
         let this_scalar = match this {
             Some(t) => {
                 let t = self.subst(t, &targs);
@@ -54,7 +56,7 @@ impl Cx<'_> {
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// Another reference to a borrowed incoming argument (param local `l`), passed as owned.
-    fn owned_copy(&mut self, l: vir::Local, vt: Ty, pty: TyId) -> Operand {
+    pub(in crate::lower) fn owned_copy(&mut self, l: vir::Local, vt: Ty, pty: TyId) -> Operand {
         let src = match vt {
             Ty::Agg(_) => Operand::Copy(Place {
                 local: l,
@@ -118,6 +120,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 f.captures.len()
             }
         };
+        let passed = lw.cx.passed_modes(def);
         // An owned receiver is copied once the params are declared (they come first).
         let mut owned_this = None;
         if matches!(kind, ThunkKind::SelfData | ThunkKind::SelfThrows(_)) {
@@ -127,7 +130,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .map(|p| p.ty)
                 .unwrap_or_else(|| crate::lower::ice("method without this"));
             let tt = lw.sub(this);
-            let owned = f.params[0].mode == PassMode::Owned && lw.cx.tracked(tt);
+            let owned = passed[0] == PassMode::Owned && lw.cx.tracked(tt);
             let reg = match by_ref_this(lw.cx, def, targs) {
                 true => None,
                 false => lw.cx.reg_param(def, tt, f.params[0].mode),
@@ -155,7 +158,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Params (and the out-pointer) must be the first locals; adapt them afterwards.
         let mut incoming = vec![];
         let by_ref = lw.cx.by_ref_param(def, targs);
-        for p in f.params.iter().skip(skip) {
+        for (at, p) in f.params.iter().enumerate().skip(skip) {
             // A rest parameter that is a tuple here: its elements, passed on as they come
             // (`rest_tuple_params.rs`).
             if let Some(ts) = lw.rest_tuple_of(def, f, p) {
@@ -190,7 +193,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             let adapt = if let Some(reg) = reg {
                 Incoming::Reg(reg)
-            } else if p.mode == PassMode::Owned
+            } else if passed[at] == PassMode::Owned
                 && lw.cx.tracked(pty)
                 // A closure with an environment takes its own references.
                 && !matches!(kind, ThunkKind::Closure(_))
