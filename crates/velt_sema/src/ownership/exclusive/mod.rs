@@ -543,10 +543,15 @@ impl Checker<'_, '_> {
                 uses[i].0.push(u);
             }
             if let Some(err) = first_conflict(&uses, &skip) {
-                // A closure may change an interface value the callee only reads, as one bound to a
-                // `const` first may (`ctx.run(() => ctx.add(2))`, #6517).
+                // A closure may change an interface value or an instance of a class the callee only
+                // reads, as one bound to a `const` first may (`ctx.run(() => ctx.add(2))`, #6517;
+                // `box.match({ ready: () => box.bump() })`): the object is counted then. One that
+                // only reads the instance leaves it as it is. Not an array, whose elements the
+                // callee may be walking.
                 for (_, c, outer) in shared {
-                    let inside = iface(outer);
+                    let ty = self.locals[outer.0 as usize].ty;
+                    let changed = || modifies_capture(self.cx, c, outer, 0, false);
+                    let inside = iface(outer) || self.cx.class_of(ty).is_some() && changed();
                     self.shares
                         .push((c, outer, Some(err.clone()), inside, inside));
                 }

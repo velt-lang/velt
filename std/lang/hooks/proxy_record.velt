@@ -31,6 +31,7 @@ import {
   RECORD_OWN_KEYS,
   RECORD_OWN_SYMBOLS,
   RECORD_PUT_SYM,
+  RECORD_PUT,
   RECORD_SET,
   RECORD_SET_KEYED,
   RECORD_VALUES,
@@ -72,7 +73,7 @@ extend<V> Record<string, V> {
     for (const k of this[RECORD_JSON_KEYS]()) {
       const v = this[RECORD_JSON_AT](k);
       if (v !== undefined) {
-        out[RECORD_SET](k, v as V);
+        out[RECORD_PUT](k, v as V);
       }
     }
     out.unordered = false;
@@ -172,7 +173,7 @@ function putPlain<V>(into: Record<string, V>, k: string | symbol, v: V): void {
   if (typeof k === "symbol") {
     into[RECORD_PUT_SYM](k as symbol, v);
   } else {
-    into[RECORD_SET](k as string, v);
+    into[RECORD_PUT](k as string, v);
   }
 }
 
