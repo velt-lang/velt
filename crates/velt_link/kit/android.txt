@@ -1638,3 +1638,4 @@ libc.so LIBC_Q F 0 pthread_sigqueue
 libc.so LIBC_Q F 0 reallocarray
 libc.so LIBC_Q F 0 timespec_get
 libc.so LIBC_DEPRECATED F 0 __system_property_wait_any
+liblog.so LIBLOG F 0 __android_log_write

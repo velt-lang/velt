@@ -99,12 +99,6 @@ pub(super) fn build_library(
     zig: &Tool,
     bundle: &Path,
 ) -> Result<CLibraryFiles, String> {
-    if super::c_build::compiled_by_xcode(req.target) {
-        return Err(format!(
-            "crate `{dir}` can't be built for `{}` yet: only C and Objective-C sources are",
-            req.target
-        ));
-    }
     let root = crate::relpath::plain(&crate::relpath::absolute(&req.root.join(dir)));
     for file in ["Cargo.toml", "Cargo.lock"] {
         if !root.join(file).is_file() {
@@ -147,7 +141,7 @@ pub(super) fn build_library(
     }
     if let (Some(to), Some(ext)) = (&files.static_lib, static_ext) {
         copy(found(ext)?, to)?;
-        if crate_tools::with_zig(req.target) {
+        if crate_tools::links(req.target) {
             crate_tools::add_cxx_library(&bundle.join(to), zig, bundle)?;
         }
         let exports = super::together::of_shared(&bundle.join(&files.shared))?.exports;

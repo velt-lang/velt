@@ -262,7 +262,7 @@ impl Kit {
             KitKind::LinuxMusl => MUSL_FILES.iter().map(|f| f.to_string()).collect(),
             KitKind::Android => ["crt1.o", "crt_shared.o"]
                 .into_iter()
-                .chain(android::LIBS.map(|(soname, _)| soname))
+                .chain(android::LIBS)
                 .map(String::from)
                 .collect(),
             KitKind::Ios => vec![crate::runtime_lib_name("aarch64-apple-ios").to_string()],
