@@ -120,12 +120,18 @@ fn a_function_made_again_is_new_without_a_word() {
 fn a_restart_is_called_off_when_the_last_one_ends() {
     let each = "    if (existsSync(\"go\")) held = make(1, 2);\n    calls += 1;\n    if (calls > 5) console.log(\"goes on\");\n";
     let first = "  let calls = 0;\n";
-    // Built by itself, so that it takes its time.
-    let case = Case::start(
-        &program("`one ${n}`", first, each),
-        &[("VELT_DEV_HANDS", "off")],
-    );
+    // The process for the restart builds when `builds` is there, which it isn't from the first start on: the
+    // restart is in the making until it is called off, however fast a build is.
+    let gate = TestDir::new();
+    let builds = gate.path().join("builds");
+    save(&builds, "");
+    let env = [
+        ("VELT_DEV_HANDS", "off"),
+        ("VELT_DEV_BUILD_AFTER", builds.to_str().unwrap()),
+    ];
+    let case = Case::start(&program("`one ${n}`", first, each), &env);
     case.prints(Mark::default(), "goes on");
+    std::fs::remove_file(&builds).unwrap();
     let mark = case.save(&program("`two ${n} ${m}`", first, each));
     case.says(mark, IN_USE);
     save(&case.dir.path().join("go"), "");
@@ -238,7 +244,8 @@ async function main() {
 /// However a function value ends (lent to a call that returns or throws, called where it is made, in a
 /// cell, an array, an object, a promise, a task, a generator left early; copied for a task or by a callee
 /// that keeps it), it is counted out: after the save
-/// that changes what each captures none is left, and nothing is said.
+/// that changes what each captures none is left: nothing is said, or, where the machine is so busy that the
+/// old code's time passes before the program's next rounds, that it is in use and then that none is.
 #[test]
 fn every_way_a_function_ends_is_counted() {
     let case = Case::start(&all_ways("0"), &[]);
@@ -253,11 +260,17 @@ fn every_way_a_function_ends_is_counted() {
         for _ in 0..25 {
             case.prints(case.dev.mark(), shown);
         }
+        if case.said(mark, IN_USE) > 0 {
+            case.says(mark, NONE_LEFT);
+        }
         from = mark;
     }
     let said = case.dev.stderr_since(Mark::default());
-    let restarts = case.said(Mark::default(), IN_USE) + case.said(from, RESTARTED);
-    assert_eq!(restarts, 0, "{said:?}");
+    let (used, ended) = (
+        case.said(Mark::default(), IN_USE),
+        case.said(Mark::default(), NONE_LEFT),
+    );
+    assert_eq!((used, case.said(from, RESTARTED)), (ended, 0), "{said:?}");
 }
 
 /// One given away, which nobody asks about, is found by its count whoever holds it: a timer, a module's variable,

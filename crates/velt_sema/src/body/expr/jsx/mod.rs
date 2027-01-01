@@ -27,12 +27,16 @@ mod key;
 mod list_fold;
 mod messages;
 pub(crate) mod open_spread;
+mod order;
 mod precompile;
 mod props;
 mod provider;
 mod sole_child;
 mod text_run;
 mod whole_spread;
+mod write;
+mod write_call;
+mod write_fn;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -41,6 +45,9 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H};
 use open_spread::Open;
 pub(crate) use provider::{Provider, Runtimes};
+pub(crate) use write::ASKS;
+pub(in crate::body::expr) use write_fn::value_first;
+pub(crate) use write_fn::{declares_items, Returned, Writes, OUT_PARAM};
 
 impl FnCx<'_, '_> {
     /// A JSX element or fragment expression.
@@ -158,7 +165,10 @@ impl FnCx<'_, '_> {
             self.jsx_loose(p, el);
             return self.error_expr(el.span);
         };
-        let key = self.jsx_key(p, el);
+        let key = match open.key.take() {
+            Some(key) => key,
+            None => self.jsx_key(p, el),
+        };
         let (names, values): (Vec<hir::Expr>, Vec<hir::Expr>) = attrs
             .into_iter()
             .map(|a| (self.str_lit(&a.name, a.value.span), a.value))

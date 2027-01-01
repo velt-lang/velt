@@ -100,6 +100,7 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
         .filter(|&d| !in_library(cx, d))
         .collect();
     let mut touched = Touched::default();
+    let mut installing = vec![];
     for d in fns {
         let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
             continue;
@@ -109,6 +110,9 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
         let sites = sites.1;
         if sites.is_empty() {
             continue;
+        }
+        if (sites.iter()).any(|(site, _)| matches!(site, Site::Installed(_))) {
+            installing.push(d);
         }
         let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
             continue;
@@ -135,6 +139,20 @@ pub(crate) fn check_changes_after_handover(cx: &mut Ctx) {
             cx.error(x);
         }
     }
+    super::super::installed_may::warn_changes_after_install(cx, installing);
+}
+
+/// The value `e`, a call of `installOnWorkers`, installs.
+pub(in crate::ownership::local_async) fn installed_value<'e>(
+    cx: &Ctx,
+    e: &'e Expr,
+) -> Option<&'e Expr> {
+    installed::value(cx, e)
+}
+
+/// Is a value of `ty` an object, of which every task has a copy of its own?
+pub(in crate::ownership::local_async) fn one_object(cx: &Ctx, ty: TyId) -> bool {
+    object(cx, ty) && !shares(cx, ty)
 }
 
 struct Body<'a, 'c> {
