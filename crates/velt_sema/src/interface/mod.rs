@@ -251,10 +251,12 @@ impl Summary {
                 Differs::Yes => Some(Change::Fact(a.what)),
             })
             .collect();
-        // A closure of an unchecked function has no definition in that version.
+        // A closure of an unchecked function has no definition in that version, nor has an unchecked method
+        // the entry by which an `any` calls it.
         let reached = |name: &String| {
             let outer = outer(name);
-            self.unchecked.contains(outer) || newer.unchecked.contains(outer)
+            let unchecked = |n: &str| self.unchecked.contains(n) || newer.unchecked.contains(n);
+            unchecked(outer) || method_of_entry(outer).is_some_and(|m| unchecked(&m))
         };
         let loaded = |name: &String| name.starts_with("std/");
         let only_one: Vec<&String> = (self.fns.keys().filter(|n| !newer.fns.contains_key(*n)))
@@ -289,6 +291,12 @@ impl Summary {
     pub fn functions(&self) -> usize {
         self.fns.values().map(Vec::len).sum()
     }
+}
+
+/// The method that `name` is the entry of for calls through `any` (`Date.<any setFullYear>`, `crate::any_defaults`).
+fn method_of_entry(name: &str) -> Option<String> {
+    let (class, method) = name.strip_suffix('>')?.rsplit_once(".<any ")?;
+    Some(format!("{class}.{method}"))
 }
 
 /// Is `name` the qualified name of a closure in the function `outer` (at any depth)?
