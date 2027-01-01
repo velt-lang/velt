@@ -1,0 +1,20 @@
+// The runtime `../out` that logs each element made by `jsx`, and writes the `key`s it gets.
+import * as core from "../core";
+import { type AttrValue, type Child, Element, log, type Out } from "../core";
+
+export * from "../out/jsx-runtime";
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  log.push(`jsx ${tag}`);
+  return core.jsx(tag, names, values, children, key);
+}
+
+export function jsxWriteKey(out: Out, key: string | number): void {
+  out.add(`[${key}]`);
+}

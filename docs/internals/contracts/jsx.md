@@ -451,7 +451,7 @@ export nothing in this section applies.
 | `Out` | a type, usually a class: the output | needed |
 | `jsxWriteText(out, text: string)` | a `string` child, and the text between tags, unescaped | needed |
 | `jsxWriteChild(out, child: Child)` | every other child: `null`, booleans, numbers, elements that are values, arrays | needed |
-| `jsxWritten(write: (out: Out) => void): Element` | what a function that only writes gives where JSX is a value, as an element | needed |
+| `jsxWritten(write: (out: Out) => void): Element` | what a function that only writes gives where JSX is a value, as an element; with `jsxWriteMarkup` also an intrinsic element that is a value | needed |
 | `jsxWriteAttr(out, name: string, value: AttrValue)` | an attribute of an intrinsic element; declared as `jsxWriteAttr<V>(out, name: string, value: V)`, a value that is a text, a number or a boolean by its type, also by a literal type, an enum or a smaller number type, as a `string`, `number` or `boolean`, a function as the function it is, and any other (one that may be `undefined`, a union, an object, an `any`) as an `AttrValue`; such a runtime tells them apart by `typeIs<V, …>()` and needs a case for `AttrValue` | for intrinsic elements: without these they are values, made by `jsx` |
 | `jsxWriteMarkup(out, markup: string)` | their parts known at compile time, folded and escaped as in a template ("SSR precompile"): tags, attributes written `a="text"`, and text between tags, without a `'`. Never the value of an expression, not of a literal or a constant either | with it, this one |
 | `jsxMarkupBuilder(out): StringBuilder` | nothing: it gives the `StringBuilder` of `velt/text` that `jsxWriteMarkup` appends to, and the same markup is appended there in place of that call, as fast as a program written by hand (`velt dev` makes the call). So nothing may hang on a call of `jsxWriteMarkup`: no state, and no look at what stood before. The function is called for each piece, and may give another builder each time | optional, with `jsxWriteMarkup` |
@@ -488,9 +488,16 @@ say, whose other outputs this JSX can't be written to), and an element that is a
 - `xs.map((x, i) => <li/>)` of an array, also with a block body, is `xs.forEach` with the same
   function, which writes, where an array in `Child` holds elements (`Part[]` for an `Element` that
   extends `Part`).
-- Everything else is a value, made as without these exports, and goes to `jsxWriteChild`: JSX in a
+- Everything else is a value, and goes to `jsxWriteChild`: JSX in a
   variable, a prop or `children`, an element with a spread, an `async` component (through
   `jsxAsyncComponent`), a component in a runtime with `IntrinsicAttributes`, another callback's JSX.
+- With `jsxWriteMarkup`, an intrinsic element that is a value (between a component's tags, in a
+  variable or a prop) is `jsxWritten((out) => …)` too, with a function that writes it, and `jsx` is not
+  called. What is in the element is evaluated where the element stands, in the order `jsx(…)` evaluates
+  it: attributes, children with the elements, conditions and lists among them, `key`. Only the writing
+  waits, and may happen more than once. An array or object in it is held, not copied: what is pushed to the
+  array later shows, as with `jsx(…)`. Not an element with a spread or an attribute of
+  `jsxRuntimeAttributes`, nor one with a `key` in a runtime without `jsxWriteKey`: `jsx` makes those.
 - JSX returned from inside a `try` is a value too: caught there, a throw would leave half of it in
   the output.
 
@@ -512,7 +519,7 @@ runs where it stands, before what follows it, as with a provider that calls comp
 
 The goldens `lang/jsx_written_text` (a page as elements and written, with what ran),
 `lang/jsx_written_numbers` (an output that is no text), `lang/jsx_written_functions`,
-`lang/jsx_written_values`, `lang/jsx_written_outputs`, `lang/jsx_written_async` and `lang/jsx_written_markup` (what is markup and what
+`lang/jsx_written_values`, `lang/jsx_written_held` (elements that are values), `lang/jsx_written_outputs`, `lang/jsx_written_async` and `lang/jsx_written_markup` (what is markup and what
 is not) show all of it, `lang/jsx_component_second` a component's second parameter, and
 `lang/errors/jsx_written_*` the messages.
 

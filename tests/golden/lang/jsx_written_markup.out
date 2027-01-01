@@ -50,9 +50,15 @@ narrow numbers:
   m ></b><b
   a n number 0.5
   m ></b><b
+  a n number 2
+  m ></b><b
   a n number 1
   a title string a
   m ></b></div>
+held:
+  m <i>
+  c m <pa id string rtla title string <i>a n number 250m ></p>
+  m </i>
 props:
   m <p
   a title string <c> & 'd'
