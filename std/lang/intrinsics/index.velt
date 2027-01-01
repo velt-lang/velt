@@ -192,6 +192,7 @@ export {
   fnMayThrow,
   holdsNull,
   isExactClass,
+  isObject,
   mayAlias,
   needsDrop,
   needsTransfer,
