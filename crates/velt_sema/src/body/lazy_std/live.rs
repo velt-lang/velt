@@ -435,7 +435,7 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             class_methods::forget_cause(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
-            extra_keys::note_dynamic(cx, d, &mut w, start.2);
+            extra_keys::note_dynamic(cx, d, &mut w, (start.2, refs));
             let program = program_code(cx, d);
             std_uses::note_thrown(cx, d, &w.types[start.0..], &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
@@ -491,7 +491,7 @@ fn program_code(cx: &Ctx, d: DefId) -> bool {
 
 /// What `w` found is live.
 fn add_walk(cx: &mut Ctx, w: Walk) {
-    cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
+    extra_keys::note_held(cx, &w);
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
     dynamic::compared_bytes(cx, &w.conversions);

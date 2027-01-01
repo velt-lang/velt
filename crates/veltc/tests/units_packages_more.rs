@@ -106,12 +106,11 @@ fn a_record_cast_to_a_package_s_type_is_what_it_is_whole() {
     check_programs("entries", &programs);
 }
 
-/// Keys an object has that its type lacks: given by the package, which is for the program to know, and
-/// given by the program to objects whose values the package lists.
+/// Keys an object has that its type lacks: given by the package, whose unit keeps which objects it
+/// gives one, and given by the program to objects whose values the package lists.
 #[test]
 fn keys_a_type_lacks_are_there_for_a_package_and_from_one() {
-    let why = Some("one of them gives an object a key its type lacks");
-    check_programs("keys", &[("marked", why)]);
+    check_programs("keys", &[("marked", None)]);
     check_programs("values", &[("plain", None), ("more", None)]);
 }
 

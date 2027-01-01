@@ -6,7 +6,7 @@
 //!   gives, which has JavaScript's order and leaves out an absent optional field:
 //!   `Object.keys(o).map((k) => k === "a" ? o.a : o.b)`. So does a literal with accessors or
 //!   methods, whose type is an interface of its own. An object with keys its type lacks is listed
-//!   as an `any` is (`kept_lists.rs`);
+//!   as an `any` is (`kept_lists.rs`). One of a type without fields has only such keys: `any[]`;
 //! - of a class instance, or a value of an interface, `any[]`: TypeScript gives neither an index
 //!   signature. They are listed as those of an `any` are.
 
@@ -47,6 +47,7 @@ impl FnCx<'_, '_> {
         callee: &ast::Expr,
         helper: &str,
         arg: &ast::Expr,
+        exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
         let t = self.trial_type(arg)?;
@@ -86,7 +87,7 @@ impl FnCx<'_, '_> {
             }
         };
         let value = match tys.is_empty() {
-            true => self.cx.ty.never,
+            true => self.beyond_value(helper, exp),
             false => self.cx.union_of(&tys, false, span),
         };
         let (str_, callee) = (self.cx.ty.str_, callee.clone());
@@ -101,6 +102,24 @@ impl FnCx<'_, '_> {
             let list = cx.expr_coerce(&call, out, Want::Move);
             cx.kept_list(o, list, entries, span)
         }))
+    }
+
+    /// The type of the values of an object whose type has no field: what is listed are keys it was
+    /// given beyond its type. They are what the list is expected to hold (`exp`), as TypeScript
+    /// infers them, else `any`.
+    fn beyond_value(&mut self, helper: &str, exp: Option<TyId>) -> TyId {
+        let list = exp.map(|e| self.cx.ty.core(e).unwrap_or(e));
+        let held =
+            list.and_then(|l| (self.cx.ty.array_elem(l)).or_else(|| self.cx.iterable_elem(l)));
+        let value = held.and_then(|t| match (helper, self.cx.ty.kind(t)) {
+            ("values", _) => Some(t),
+            (_, TyKind::Tuple(pair)) => pair.get(1).copied(),
+            _ => None,
+        });
+        value
+            .filter(|t| !self.cx.ty.mentions_param(*t) && !self.cx.ty.has_error(*t))
+            .or_else(|| self.any_ty())
+            .unwrap_or(self.cx.ty.never)
     }
 
     /// `Object.values(x)` / `Object.entries(x)` (`helper`) of an `any`, `object` or `Function`
