@@ -154,7 +154,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
         // By the form its type says, as where the closure is made (`closure_value`).
-        let code = match self.closure_adapter(def, ty) {
+        let adapter = self.closure_adapter(def, ty);
+        #[cfg(test)]
+        let adapter = adapter.filter(|_| !super::stored_forms::LEAVE_OUT.get());
+        let code = match adapter {
             Some(e) => Work::Thunk(ThunkKind::Closure(e), def, targs.clone()),
             None => Work::Fn(def, targs.clone()),
         };
