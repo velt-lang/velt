@@ -7,7 +7,7 @@ on:
     inputs:
       goldens:
         description: The goldens to run in the simulator (directories or files, separated by spaces).
-        default: tests/golden/m1 tests/golden/m2 tests/golden/m3 tests/golden/m4 tests/golden/bugs tests/golden/async_dispatch
+        default: tests/golden/std tests/golden/m1 tests/golden/m2 tests/golden/m3 tests/golden/m4 tests/golden/bugs tests/golden/async_dispatch
 
 permissions:
   contents: read
@@ -15,7 +15,7 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-26
-    timeout-minutes: 75
+    timeout-minutes: 120
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -98,6 +98,26 @@ jobs:
             xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/host" | tee "$RUNNER_TEMP/host.txt"
             diff "$RUNNER_TEMP/host.txt" library.out
           done
+      - name: Rust crates, debug and release
+        if: ${{ !cancelled() }}
+        run: |
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          velt="$PWD/target/debug/velt"
+          printf 'seconds 42\nsimulator 1\n' > "$RUNNER_TEMP/bound.out"
+          cp tests/ios/crate/crate.out "$RUNNER_TEMP/crate.out"
+          failed=0
+          for app in tests/ios/crate trial/bound; do
+            name=$(basename "$app")
+            for mode in "" --release; do
+              echo "== $name ${mode:-debug}"
+              (cd "$app" && "$velt" build $mode --target "$TARGET" -o "$RUNNER_TEMP/$name") &&
+                xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/$name" | tee "$RUNNER_TEMP/$name.txt" &&
+                diff "$RUNNER_TEMP/$name.txt" "$RUNNER_TEMP/$name.out" || failed=1
+              (cd "$app" && "$velt" build $mode --target aarch64-apple-ios -o "$RUNNER_TEMP/$name-device") &&
+                xcrun vtool -show-build "$RUNNER_TEMP/$name-device" | grep -E "platform|minos" || failed=1
+            done
+          done
+          exit $failed
       - name: for a device, linked only
         if: ${{ !cancelled() }}
         run: |
