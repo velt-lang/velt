@@ -1,0 +1,36 @@
+// velt/reflect (internal): the names of an object with many that its type lacks, listed once.
+//
+// Such an object (one converted from an `any`: std/lang/hooks/extra_keys.velt) makes the list of all its
+// names to answer `entryCount`, and again for the name or the value of each entry. Whoever walks the
+// entries asks here first, and reads by name where there is a list: otherwise a walk takes time with the
+// square of their number, which may be whatever a text from outside holds.
+
+import { anyReflectName, anyReflectOptional, anyReflectValue, stdUsed } from "velt/lang/intrinsics";
+
+/** Up to how many entries a walk asks for each by its position. */
+const FEW: i64 = 8;
+
+/** The index `anyReflectOptional` is asked with whether the object keeps keys its type lacks. */
+const KEEPS: i64 = -1;
+
+/**
+ * The names of the `n` entries of `v` (`entryCount`), when it is an object that keeps keys its type
+ * lacks and `n` is more than a few; else null: `nameAt` and `valueAt` read by position then.
+ */
+export function manyNames(v: any, n: i64): string[] | null {
+  // No object keeps any in a program without a conversion that lets one.
+  if (n <= FEW || !stdUsed("extraSource") || !anyReflectOptional(v, KEEPS)) {
+    return null;
+  }
+  return Object.keys(v);
+}
+
+/** The name of entry `i` of `v`, whose `manyNames` are `names`. */
+export function nameAt(v: any, names: string[] | null, i: i64): string {
+  return names == null ? anyReflectName(v, i) : names[i];
+}
+
+/** The value of entry `i` of `v`, whose `manyNames` are `names`. */
+export function valueAt(v: any, names: string[] | null, i: i64): any {
+  return names == null ? anyReflectValue(v, i) : v[names[i]];
+}

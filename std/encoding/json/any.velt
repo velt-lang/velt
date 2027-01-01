@@ -33,7 +33,9 @@ import {
 } from "velt/lang/intrinsics";
 import { jsonKeyLeftOut, jsonKeyListPause, jsonKeyListResume } from "velt/encoding/json/key_list";
 import { RuntimeType } from "velt/reflect/runtime_type";
-import { beginVisit, endVisit, entryCount, entryName, identity, typeOf } from "velt/reflect";
+import { beginVisit, endVisit, entryCount, identity, typeOf } from "velt/reflect";
+import { manyNames, nameAt } from "velt/reflect/many_names";
+import { recordOrder } from "velt/encoding/json/record_order";
 
 /** Whether the dynamic value `v` has a JSON form: not `undefined`, a function or a symbol. */
 export function jsonPresent(v: any): bool {
@@ -179,9 +181,10 @@ export function enter(w: StringBuilder, v: any): bool {
 /** What the getter `name` of the object `v` returns, read as `jsonMemberValue` reads it. */
 export function jsonGetter(v: any, name: string): any {
   const n = entryCount(v);
+  const names = manyNames(v, n);
   for (let i: i64 = 0; i < n; i++) {
-    if (entryName(v, i) == name) {
-      return jsonMemberValue(v, i);
+    if (nameAt(v, names, i) == name) {
+      return jsonMemberAt(v, names, i);
     }
   }
   return undefined;
@@ -259,16 +262,23 @@ function writeOwnHooked(w: StringBuilder, v: any, t: RuntimeType, key: string): 
 
 /** `entryValue(v, i)` (velt/reflect), which runs a getter: as `jsonHookResult` runs a `toJSON`. */
 export function jsonMemberValue(v: any, i: i64): any {
+  return jsonMemberAt(v, null, i);
+}
+
+/** `jsonMemberValue` of `v`, whose `manyNames` are `names`. */
+export function jsonMemberAt(v: any, names: string[] | null, i: i64): any {
   if (jsonFaulted()) {
     return undefined;
   }
+  // Read here, not in a function of another module: what a getter throws is kept only for this one's
+  // (velt_vir any_threw.rs).
   if (stdUsed("jsonKeyList")) {
     const list = jsonKeyListPause();
-    const x = anyReflectValue(v, i);
+    const x = names == null ? anyReflectValue(v, i) : v[names[i]];
     jsonKeyListResume(list);
     return x;
   }
-  return anyReflectValue(v, i);
+  return names == null ? anyReflectValue(v, i) : v[names[i]];
 }
 
 /**
@@ -349,81 +359,19 @@ function writeMembers(w: StringBuilder, v: any, order: i64[] | null): void {
   }
   w.append("{");
   let first = true;
+  const names = manyNames(v, n);
   const count = order == null ? n : (order.length as i64);
   for (let k: i64 = 0; k < count; k++) {
     const i = order == null ? k : order[k];
     // One a `JSON.stringify` key list leaves out is not read (a getter, a `toJSON`).
-    if (stdUsed("jsonKeyList") && jsonKeyLeftOut(entryName(v, i))) {
+    if (stdUsed("jsonKeyList") && jsonKeyLeftOut(nameAt(v, names, i))) {
       continue;
     }
-    const x = jsonMemberValue(v, i);
+    const x = jsonMemberAt(v, names, i);
     if (!jsonPresent(x)) {
       continue;
     }
-    first = !writeJsonMember(w, x, entryName(v, i), !first);
+    first = !writeJsonMember(w, x, nameAt(v, names, i), !first);
   }
   w.append("}");
-}
-
-/** The array index `s` names (canonical decimal, 0 to 2^32 - 2), or -1. */
-function arrayIndex(s: string): i64 {
-  const n = s.length as i64;
-  if (n == 0 || n > 10 || (n > 1 && s.charCodeAt(0) == 48)) {
-    return -1;
-  }
-  let v: i64 = 0;
-  for (let i: i64 = 0; i < n; i++) {
-    const c = s.charCodeAt(i);
-    if (c < 48 || c > 57) {
-      return -1;
-    }
-    v = v * 10 + (c - 48);
-  }
-  return v <= 4294967294 ? v : -1;
-}
-
-/**
- * The entry positions of the record `v` in JavaScript's key order (array indices first,
- * ascending, then the other keys in insertion order), or null for insertion order.
- */
-export function recordOrder(v: any): i64[] | null {
-  const n = entryCount(v);
-  const idx: i64[] = [];
-  const rank: i64[] = [];
-  const rest: i64[] = [];
-  for (let i: i64 = 0; i < n; i++) {
-    const r = arrayIndex(entryName(v, i));
-    if (r >= 0) {
-      idx.push(i);
-      rank.push(r);
-    } else {
-      rest.push(i);
-    }
-  }
-  if (idx.length == 0) {
-    return null;
-  }
-  const at: i64[] = [];
-  for (let k: i64 = 0; k < (idx.length as i64); k++) {
-    at.push(k);
-  }
-  // An insertion sort by rank: records seldom have many index keys, and `Array.sort` would be
-  // checked in every program that writes an `any`.
-  for (let k: i64 = 1; k < (at.length as i64); k++) {
-    const x = at[k];
-    let j = k - 1;
-    while (j >= 0 && rank[at[j]] > rank[x]) {
-      at[j + 1] = at[j];
-      j--;
-    }
-    at[j + 1] = x;
-  }
-  const out: i64[] = [];
-  for (const k of at) {
-    out.push(idx[k]);
-  }
-  for (const i of rest) {
-    out.push(i);
-  }
-  return out;
 }

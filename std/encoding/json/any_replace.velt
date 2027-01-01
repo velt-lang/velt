@@ -13,9 +13,9 @@ import {
   holdsJsonValue,
   jsonHookResult,
   jsonOwnResult,
+  jsonMemberAt,
   jsonMemberValue,
   jsonPresent,
-  recordOrder,
 } from "velt/encoding/json/any";
 import { writeJsonAnyReads } from "velt/encoding/json/any_raw";
 import {
@@ -31,7 +31,9 @@ import {
 import { pushRevived, setRevived } from "velt/encoding/json/value_ops";
 import { JsonValue } from "velt/prelude/json/json_value";
 import { JsonReplacer } from "velt/prelude/json/layout";
-import { entryCount, entryName, identity, typeOf } from "velt/reflect";
+import { recordOrder } from "velt/encoding/json/record_order";
+import { entryCount, identity, typeOf } from "velt/reflect";
+import { manyNames, nameAt } from "velt/reflect/many_names";
 import { RuntimeType } from "velt/reflect/runtime_type";
 import { jsonFaulted, jsonStop } from "velt/lang/hooks/json_fault";
 import { noInline, stdUsed } from "velt/lang/intrinsics";
@@ -339,14 +341,15 @@ function replaceRead(
     out = JsonValue.object();
     const order = kind == "record" ? recordOrder(v) : null;
     const n = entryCount(v);
+    const names = manyNames(v, n);
     const count = order == null ? n : (order.length as i64);
     for (let k: i64 = 0; k < count; k++) {
       const i = order == null ? k : order[k];
-      const x = jsonMemberValue(v, i);
+      const x = jsonMemberAt(v, names, i);
       if (!jsonPresent(x)) {
         continue;
       }
-      const name = entryName(v, i);
+      const name = nameAt(v, names, i);
       const raw = view == null ? null : view!.get(name);
       setRevived(out, name, replaceAny(x, null, name, raw, replacer, depth + 1, true, null, -1));
     }

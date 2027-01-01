@@ -8,8 +8,9 @@ import "velt/lang/hooks/any_sym";
 import { jsonFaulted, jsonThrew } from "velt/lang/hooks/json_fault";
 import { THIS_FN_APPLY } from "velt/lang/hooks/keys";
 import { share, stdUsed } from "velt/lang/intrinsics";
-import { entryCount, entryName } from "velt/reflect";
-import { jsonMemberValue } from "velt/encoding/json/any";
+import { entryCount } from "velt/reflect";
+import { manyNames, nameAt } from "velt/reflect/many_names";
+import { jsonMemberAt } from "velt/encoding/json/any";
 import { RuntimeType } from "velt/reflect/runtime_type";
 
 /**
@@ -66,9 +67,10 @@ function callWith(f: any, self: any, key: string): any {
 /** What the getter `toJSON` of `v` gives; what it throws is kept (`jsonMemberValue`). */
 function getterValue(v: any): any {
   const n = entryCount(v);
+  const names = manyNames(v, n);
   for (let i: i64 = 0; i < n; i++) {
-    if (entryName(v, i) == "toJSON") {
-      return jsonMemberValue(v, i);
+    if (nameAt(v, names, i) == "toJSON") {
+      return jsonMemberAt(v, names, i);
     }
   }
   // One whose type is a function's isn't listed.

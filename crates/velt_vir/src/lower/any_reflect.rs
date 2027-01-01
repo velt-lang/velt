@@ -271,6 +271,7 @@ impl FnLower<'_, '_> {
         self.reflect_entry(data, index, ty, &entries, None, Some(&vp));
         // Optional: asked of a type with an optional field only (else no entry is one).
         self.switch_to(blocks[OP_OPTIONAL as usize]);
+        self.reflect_keeps((data, index), ty);
         self.reflect_all_members((data, index), ty, &entries, None);
         if self.lists_optional(&entries) {
             self.reflect_extras((data, index), ty, OP_OPTIONAL, &tp);
