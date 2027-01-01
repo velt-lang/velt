@@ -1,0 +1,4 @@
+// velt/os (internal): the ios variant of `#os-platform` (std/imports.velt).
+
+/** The name of iOS, as Node's ports to it give `process.platform`. */
+export const PLATFORM: string = "ios";

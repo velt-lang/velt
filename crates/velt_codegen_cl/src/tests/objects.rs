@@ -161,16 +161,23 @@ fn host_object() {
 }
 
 /// Apple's linker rejects Mach-O objects without a known platform ("ld: unknown platform"), so
-/// every Mach-O object must carry `LC_BUILD_VERSION` with `PLATFORM_MACOS` and rustc's minimum OS.
+/// every Mach-O object must carry `LC_BUILD_VERSION` with its platform and the oldest system.
 #[test]
 fn macho_build_version() {
     use object::macho::MachHeader64;
-    use object::macho::{BuildVersionCommand, LC_BUILD_VERSION, PLATFORM_MACOS};
+    use object::macho::{
+        BuildVersionCommand, LC_BUILD_VERSION, PLATFORM_IOSSIMULATOR, PLATFORM_MACOS,
+    };
     use object::read::macho::MachHeader;
     use object::LittleEndian;
-    for (triple, minos) in [
-        ("aarch64-apple-darwin", 11 << 16),
-        ("x86_64-apple-darwin", (10 << 16) | (12 << 8)),
+    for (triple, platform, minos) in [
+        ("aarch64-apple-darwin", PLATFORM_MACOS, 11 << 16),
+        (
+            "x86_64-apple-darwin",
+            PLATFORM_MACOS,
+            (10 << 16) | (12 << 8),
+        ),
+        ("aarch64-apple-ios-sim", PLATFORM_IOSSIMULATOR, 15 << 16),
     ] {
         let opts = CodegenOptions {
             target: triple.into(),
@@ -190,7 +197,7 @@ fn macho_build_version() {
                 ));
             }
         }
-        assert_eq!(found, Some((PLATFORM_MACOS, minos)), "{triple}");
+        assert_eq!(found, Some((platform, minos)), "{triple}");
     }
 }
 
