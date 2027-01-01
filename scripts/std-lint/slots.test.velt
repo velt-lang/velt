@@ -1,0 +1,51 @@
+// scripts/std-lint (tests): function values in raw memory (slots.velt), run by veltc's
+// tests/std_lint.rs (`velt test scripts/std-lint`).
+import { describe, expect, it } from "velt/test";
+import { takenAsAnother } from "./slots";
+
+const RELEASE = "type Release = (p: Ptr<void>) => void;\n";
+
+describe("takenAsAnother", () => {
+  it("passes a function type put in and taken out, by its name or written out", () => {
+    const src = [
+      "slotPut<Release>(at, f);",
+      "slotTake<Release>(at);",
+      "slotTake<(p: Ptr<void>) => void>(at);",
+      "",
+    ].join("\n");
+    expect(takenAsAnother(RELEASE + src).length).toBe(0);
+    expect(takenAsAnother("// a header\n" + RELEASE + src).length).toBe(0);
+  });
+
+  it("reports one put in as a type of its own", () => {
+    const src = "slotPut<(p: Ptr<T>) => void>(at, f);\n\nconst r = slotTake<Release>(at);\n";
+    expect(takenAsAnother(RELEASE + src).join(",")).toBe("4");
+  });
+
+  it("reads what a name means, exported or on a line of its own", () => {
+    const names = [
+      "export type Put = (p: Ptr<u8>) => void;",
+      "export type Same =",
+      "  (p: Ptr<u8>) => void;",
+      "type Other = () => void;",
+      "slotPut<Put>(at, f);",
+      "",
+    ].join("\n");
+    expect(takenAsAnother(`${names}slotTake<Same>(at);\n`).length).toBe(0);
+    expect(takenAsAnother(`${names}slotTake<Other>(at);\n`).join(",")).toBe("6");
+    expect(takenAsAnother(`export ${RELEASE}slotTake<Release>(at);\n`).join(",")).toBe("2");
+  });
+
+  it("reports one nothing in the file puts in, unless it is only dropped", () => {
+    const take = "const f = unsafe { slotTake<() => void>(at) };\n";
+    expect(takenAsAnother(take).join(",")).toBe("1");
+    expect(takenAsAnother(`// SAFETY: once; it is only dropped.\n${take}`).length).toBe(0);
+    expect(takenAsAnother(`// only dropped\n\n${take}`).join(",")).toBe("3");
+  });
+
+  it("leaves other types alone", () => {
+    expect(takenAsAnother("slotTake<T>(at);\nslotTake<shared<Map<string, T>>>(at);\n").length).toBe(
+      0,
+    );
+  });
+});

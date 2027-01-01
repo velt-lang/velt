@@ -34,6 +34,7 @@ fn passes_its_tests(file: &str) {
 fn std_lint_rules_pass_their_tests() {
     passes_its_tests("scripts/std-lint/safety.test.velt");
     passes_its_tests("scripts/std-lint/catches.test.velt");
+    passes_its_tests("scripts/std-lint/slots.test.velt");
 }
 
 #[test]
