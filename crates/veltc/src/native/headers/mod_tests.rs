@@ -130,16 +130,6 @@ fn a_package_s_headers_are_included_by_their_path_in_it() {
     assert_eq!(missing, "header `native/b.h` is not in the package");
 }
 
-#[test]
-fn targets_map_to_zig_s() {
-    assert_eq!(
-        zig_target("x86_64-pc-windows-msvc"),
-        Some("x86_64-windows-gnu")
-    );
-    assert_eq!(zig_target("aarch64-apple-darwin"), Some("aarch64-macos"));
-    assert_eq!(zig_target("wasm32-wasip1"), None);
-}
-
 /// A remembered check is keyed on the library's `includes` too: other directories can make the
 /// same `#include <...>` find another file, which no digest of the files read would show.
 #[test]

@@ -67,6 +67,8 @@ fn system_link(target: &str, link: &str) -> Option<Vec<String>> {
             false => format!("-L{}/usr/lib", sdk.display()),
         };
         args.push(dir);
+    } else if super::system_cc::is_android(target) {
+        // The NDK's clang has the system's beside it.
     } else if target.contains("linux") {
         if !(cfg!(target_os = "linux") && target.starts_with(std::env::consts::ARCH)) {
             return None;

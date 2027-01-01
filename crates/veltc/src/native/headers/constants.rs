@@ -94,7 +94,7 @@ pub fn read(
             .1
             .push(decl);
     }
-    let Some(zig_target) = super::zig_target(target) else {
+    let Some(zig_target) = super::header_target(target) else {
         return read;
     };
     let mut values = Vec::new();
@@ -495,7 +495,7 @@ type Remembered = (BTreeMap<String, Probe>, Vec<(PathBuf, String)>);
 
 /// What clang says about `names` in a library's headers, read with its `defines` as its own
 /// sources are, and the files it read, remembered like a check's result (`still_holds`): while
-/// none of those files change, a target's C headers from zig among them.
+/// none of those files change, the target's C library headers among them.
 fn probes_of(
     root: &Path,
     read_with: LibraryHeaders,
@@ -512,7 +512,7 @@ fn probes_of(
     for dir in read_with.includes {
         h.update(format!("-I{dir}\0"));
     }
-    h.update(velt_toolchain::zig::VERSION);
+    h.update(super::clang::version(zig_target));
     h.update([0]);
     h.update(zig_target);
     h.update([0]);
@@ -537,10 +537,10 @@ fn probes_of(
     if let Some(known) = known.filter(|(_, read)| holds_still(read)) {
         return Ok(known);
     }
-    let zig = velt_toolchain::zig::zig(&home)?;
+    let clang = super::clang::Clang::find(&home, zig_target)?;
     let dir = super::work_dir(&home);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let result = probe::run_clang(&zig, &dir, root, read_with, names, zig_target, long_bits);
+    let result = probe::run_clang(&clang, &dir, root, read_with, names, long_bits);
     let _ = std::fs::remove_dir_all(&dir);
     let (probes, files, places) = result?;
     let read = sought::noted(files, places).ok_or("the headers changed while clang read them")?;
