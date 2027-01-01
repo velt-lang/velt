@@ -28,6 +28,7 @@ import {
   anyReflectHook,
   anyReflectValue,
   hookCall,
+  inline,
   share,
   stdUsed,
 } from "velt/lang/intrinsics";
@@ -265,6 +266,15 @@ export function jsonMemberValue(v: any, i: i64): any {
   return jsonMemberAt(v, null, i);
 }
 
+@inline("always")
+function readMember(v: any, names: string[] | null, i: i64): any {
+  // Only a program that may have such names carries what reads a key of an `any`.
+  if (stdUsed("extraSource") && names != null) {
+    return v[names[i]];
+  }
+  return anyReflectValue(v, i);
+}
+
 /** `jsonMemberValue` of `v`, whose `manyNames` are `names`. */
 export function jsonMemberAt(v: any, names: string[] | null, i: i64): any {
   if (jsonFaulted()) {
@@ -274,11 +284,11 @@ export function jsonMemberAt(v: any, names: string[] | null, i: i64): any {
   // (velt_vir any_threw.rs).
   if (stdUsed("jsonKeyList")) {
     const list = jsonKeyListPause();
-    const x = names == null ? anyReflectValue(v, i) : v[names[i]];
+    const x = readMember(v, names, i);
     jsonKeyListResume(list);
     return x;
   }
-  return names == null ? anyReflectValue(v, i) : v[names[i]];
+  return readMember(v, names, i);
 }
 
 /**

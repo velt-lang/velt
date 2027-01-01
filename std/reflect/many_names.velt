@@ -32,5 +32,9 @@ export function nameAt(v: any, names: string[] | null, i: i64): string {
 
 /** The value of entry `i` of `v`, whose `manyNames` are `names`. */
 export function valueAt(v: any, names: string[] | null, i: i64): any {
-  return names == null ? anyReflectValue(v, i) : v[names[i]];
+  // Only a program that may have such names carries what reads a key of an `any`.
+  if (stdUsed("extraSource") && names != null) {
+    return v[names[i]];
+  }
+  return anyReflectValue(v, i);
 }
