@@ -14,6 +14,8 @@
 //! are O(1), with no allocation, and neither depends on the program's other classes, so library
 //! code compiles the same whatever classes the program adds (#2943).
 
+mod cast_lent;
+
 use velt_sema::hir::{self, AdtKind, DefId, TyId, TyKind};
 
 use super::operand::proj;
