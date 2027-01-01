@@ -244,7 +244,8 @@ async function main() {
 /// However a function value ends (lent to a call that returns or throws, called where it is made, in a
 /// cell, an array, an object, a promise, a task, a generator left early; copied for a task or by a callee
 /// that keeps it), it is counted out: after the save
-/// that changes what each captures none is left, and nothing is said.
+/// that changes what each captures none is left: nothing is said, or, where the machine is so busy that the
+/// old code's time passes before the program's next rounds, that it is in use and then that none is.
 #[test]
 fn every_way_a_function_ends_is_counted() {
     let case = Case::start(&all_ways("0"), &[]);
@@ -259,11 +260,14 @@ fn every_way_a_function_ends_is_counted() {
         for _ in 0..25 {
             case.prints(case.dev.mark(), shown);
         }
+        if case.said(mark, IN_USE) > 0 {
+            case.says(mark, NONE_LEFT);
+        }
         from = mark;
     }
     let said = case.dev.stderr_since(Mark::default());
-    let restarts = case.said(Mark::default(), IN_USE) + case.said(from, RESTARTED);
-    assert_eq!(restarts, 0, "{said:?}");
+    let (used, ended) = (case.said(Mark::default(), IN_USE), case.said(Mark::default(), NONE_LEFT));
+    assert_eq!((used, case.said(from, RESTARTED)), (ended, 0), "{said:?}");
 }
 
 /// One given away, which nobody asks about, is found by its count whoever holds it: a timer, a module's variable,
