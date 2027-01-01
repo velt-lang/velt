@@ -139,6 +139,16 @@ export function isArrayIndex(s: string): bool {
   return c >= 48 && c <= 57 && arrayIndex(s) >= 0;
 }
 
+/** Is a key of `m` an array index? */
+export function holdsIndex<K, V>(m: Map<K, V>): bool {
+  for (const k of m.keys()) {
+    if (isArrayIndex(`${k}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * `xs` in the order of the positions `at` (a `Record`'s readers put its keys, values or entries in
  * JavaScript's order with it, std/prelude/record_order.velt), or `xs` itself when `at` is empty.
