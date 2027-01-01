@@ -190,8 +190,8 @@ impl FnLower<'_, '_> {
         Operand::Copy(out)
     }
 
-    /// Slot `slot` of the block at `state` has been filled: its function lasts from now on, if it can.
-    pub(super) fn make_last(&mut self, slot: u32, state: Local) {
+    /// Slot `slot`, at `at`, has been filled: its functions last from now on, if they can.
+    pub(super) fn make_last(&mut self, slot: u32, at: &Place) {
         let Some(functions) = self.cx.may_last(slot).filter(|_| !self.dead()) else {
             return;
         };
@@ -205,8 +205,7 @@ impl FnLower<'_, '_> {
         );
         let done = self.new_block();
         self.when(Operand::Copy(Place::local(lasting)), done);
-        let at = self.slot_in(Operand::Copy(Place::local(state)), slot);
-        for f in self.functions_at(&at, &functions) {
+        for f in self.functions_at(at, &functions) {
             self.ask_to_last(&f);
         }
         self.goto(done);

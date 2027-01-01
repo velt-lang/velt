@@ -477,8 +477,9 @@ impl FnLower<'_, '_> {
                     lw.call(vir::Callee::Func(f), args, None, false);
                 }
                 false => {
-                    lw.init_slot(d, i as u32, state);
-                    lw.make_last(i as u32, state);
+                    if let Some(at) = lw.init_slot(d, i as u32, state) {
+                        lw.make_last(i as u32, &at);
+                    }
                 }
             }
             if !lw.dead() {

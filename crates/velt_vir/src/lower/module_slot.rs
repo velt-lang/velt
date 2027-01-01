@@ -46,8 +46,8 @@ impl Cx<'_> {
 impl FnLower<'_, '_> {
     /// Evaluates the initializer of slot `i`, the global `d`, into its place in the block at `state`
     /// (what was there is not dropped). An error it throws ends the process (`Uncaught`), but in
-    /// a reload's run of it ([`Self::exit_initializer`]).
-    pub(super) fn init_slot(&mut self, d: hir::DefId, i: u32, state: vir::Local) {
+    /// a reload's run of it ([`Self::exit_initializer`]). Gives the slot's place, if it was filled.
+    pub(super) fn init_slot(&mut self, d: hir::DefId, i: u32, state: vir::Local) -> Option<Place> {
         let hir::Def::Global(g) = self.cx.hir.def(d) else {
             super::ice("module state slot is not a global")
         };
@@ -73,8 +73,10 @@ impl FnLower<'_, '_> {
                 self.detach(v, gty)
             }
         };
+        let mut filled = None;
         if !self.dead() {
             let p = self.slot_in(Operand::Copy(Place::local(state)), i);
+            filled = Some(p.clone());
             match weak {
                 Some(read) => self.weak_store(p, v, read),
                 None => self.store(p, v),
@@ -82,6 +84,7 @@ impl FnLower<'_, '_> {
         }
         self.pop_scope();
         self.pop_scope();
+        filled
     }
 
     /// `(state: ptr)`: [`Self::init_slot`] of slot `i` alone (`Work::ModuleSlot`).
