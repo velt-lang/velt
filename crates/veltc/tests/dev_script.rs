@@ -1,5 +1,5 @@
 //! `velt dev --js`: the folder a program finds its page's script in, after each kind of save. The page is
-//! read by its texts; nothing here waits for a time, only for what `velt dev` says or writes.
+//! read by its texts. And a module that is missing, in a page and in a program. Nothing here waits for a time, only for what `velt dev` says or writes.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -60,8 +60,9 @@ console.log("script " + (process.env.VELT_DEV_SCRIPT ?? "none"));
 "#;
 
 struct Page {
-    dir: TestDir,
+    // (Before its folder, as `velt dev` still writes there until it ends.)
     dev: Dev,
+    dir: TestDir,
     script: PathBuf,
     asked: Cell<u32>,
 }
@@ -371,12 +372,12 @@ fn old_changes_are_forgotten() {
     assert_eq!(page.ask(own(1)), "null");
     assert!(page.ask(own(2)).contains("own"));
     assert!(page.ask("/src/mark.ts").contains("mark"));
-    // Two texts a module: those of the list, and the few it named last before.
-    let texts = std::fs::read_dir(&page.script).unwrap().count();
-    assert!(
-        texts <= 2 * (list["files"].as_object().unwrap().len() + 3) + 2,
-        "{texts}"
-    );
+    // The texts are those of the list, and the few that the one before it named last.
+    let names = std::fs::read_dir(&page.script).unwrap();
+    let names = names.map(|f| f.unwrap().file_name().into_string().unwrap());
+    let texts = names.filter(|n| n.ends_with(".js")).count();
+    let listed = list["files"].as_object().unwrap().len();
+    assert!(texts <= listed + 3, "{texts} for {listed}");
 }
 
 /// A module that is imported no more isn't told of, and is another when it is imported again: what it imports
@@ -403,4 +404,55 @@ document.title = mark();
     let last = back["number"].as_u64().unwrap();
     let text = page.text(&back, &format!("/src/hello.ts?v={last}"));
     assert!(text.contains(&format!("/src/mark.ts?v={now}")), "{text}");
+}
+
+/// More errors than a pipe holds.
+#[test]
+fn a_long_list_of_errors_is_told() {
+    let page = Page::start(&[]);
+    let mut text = MARK.to_string();
+    for i in 0..1500 {
+        text += &format!("export function wrong{i}(): string {{ return {i}; }}\n");
+    }
+    page.save("src/mark.ts", &text);
+    let list = page.once(|l| l["error"].is_string());
+    let error = list["error"].as_str().unwrap();
+    assert!(error.len() > 70_000, "{}", error.len());
+    assert!(error.contains("src/mark.ts:1501:"), "{error}");
+}
+
+/// A file that an import misses, in a folder that isn't there either.
+#[test]
+fn a_missing_file_in_a_new_folder_is_waited_for() {
+    let page = Page::start(&[]);
+    page.change("page/own.ts", "export { own } from \"./there/new\";\n");
+    page.once(|l| l["error"].is_string());
+    page.save("page/there/new.ts", "export const own: string = \"new\";\n");
+    let list = page.once(|l| l["error"].is_null());
+    assert_eq!(changes(&list), 1);
+}
+
+fn a_missing_module_is_waited_for(mode: &[&str]) {
+    let dir = TestDir::new();
+    let text = "import { said } from \"./there/new\";\nconsole.log(\"said \" + said);\n";
+    write(dir.path(), "main.velt", text);
+    let dev = Dev::start(dir.path(), mode);
+    dev.wait_stderr(Default::default(), "velt dev: build failed")
+        .unwrap();
+    write(
+        dir.path(),
+        "there/new.velt",
+        "export const said: string = \"it\";\n",
+    );
+    assert_eq!(dev.stdout_after("said ").unwrap().trim(), "it");
+}
+
+#[test]
+fn a_missing_module_in_a_new_folder_is_waited_for_in_the_jit() {
+    a_missing_module_is_waited_for(&[]);
+}
+
+#[test]
+fn a_missing_module_in_a_new_folder_is_waited_for_with_executables() {
+    a_missing_module_is_waited_for(&["--exe"]);
 }

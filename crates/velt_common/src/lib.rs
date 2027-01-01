@@ -153,11 +153,22 @@ impl SourceFile {
 #[derive(Default)]
 pub struct SourceMap {
     files: Vec<SourceFile>,
+    missed: Vec<PathBuf>,
 }
 
 impl SourceMap {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Notes a file that an import names and that isn't there, so that who waits for a change can wait for it.
+    pub fn miss(&mut self, path: impl Into<PathBuf>) {
+        self.missed.push(path.into());
+    }
+
+    /// The files of [`Self::miss`].
+    pub fn missed(&self) -> &[PathBuf] {
+        &self.missed
     }
 
     pub fn add(&mut self, path: impl Into<PathBuf>, src: impl Into<String>) -> FileId {

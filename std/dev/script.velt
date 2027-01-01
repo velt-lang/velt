@@ -29,7 +29,7 @@ type List = {
   files: Record<string, string>;
 };
 
-/** How often a file that can't be read just now is tried again (Windows, as it is replaced). */
+/** How often a file that can't be read just now is tried again: it is being replaced, or was. */
 const TRIES: i32 = 100;
 
 /** 1 once the thread that calls them was started. */
@@ -47,13 +47,22 @@ const SEEN = new Atomic<u64>(0);
  */
 export function script(address: string): ScriptModule | null {
   const dir = folder();
-  const name = dir == null ? undefined : read(dir)?.files[address];
-  if (dir == null || name == undefined) {
+  if (dir == null) {
     return null;
   }
-  const text = textOf(`${dir}/${name}`);
-  const map = textOf(`${dir}/${name}.map`);
-  return text == null || map == null ? null : new ScriptModule(text, map);
+  for (let left = TRIES; left > 0; left--) {
+    const name = read(dir)?.files[address];
+    if (name == undefined) {
+      return null;
+    }
+    const text = textOf(`${dir}/${name}`);
+    const map = textOf(`${dir}/${name}.map`);
+    if (text != null && map != null) {
+      return new ScriptModule(text, map);
+    }
+    // Two changes came since the list was read, and the text it named is gone: a newer list has another.
+  }
+  return null;
 }
 
 /**

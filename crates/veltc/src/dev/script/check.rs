@@ -2,7 +2,7 @@
 //! of its own, given up when the next change comes. It takes as long as a check of the program does,
 //! and the page has the new text already.
 
-use std::io::Read;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,6 +15,8 @@ struct Running {
     locked: bool,
     /// What it writes is not used.
     out: PathBuf,
+    /// What it says. A file, as a pipe that nobody reads before the end would hold it up once full.
+    said: PathBuf,
     child: Option<Child>,
 }
 
@@ -24,6 +26,7 @@ impl Check {
             entry: entry.to_path_buf(),
             locked,
             out: dir.join("checked"),
+            said: dir.join("checked.txt"),
             child: None,
         })))
     }
@@ -52,8 +55,11 @@ impl Check {
         if running.locked {
             command.arg("--locked");
         }
+        let Ok(said) = File::create(&running.said) else {
+            return;
+        };
         command.stdin(Stdio::null()).stdout(Stdio::null());
-        let child = command.stderr(Stdio::piped()).spawn();
+        let child = command.stderr(said).spawn();
         #[cfg(windows)]
         if let Ok(child) = &child {
             super::super::job::kill_with_supervisor(child);
@@ -65,11 +71,9 @@ impl Check {
     pub fn found(&self) -> Option<Option<String>> {
         let mut running = self.lock();
         let status = running.child.as_mut()?.try_wait().ok()??;
-        let mut child = running.child.take()?;
-        let mut said = String::new();
-        if let Some(mut stderr) = child.stderr.take() {
-            let _ = stderr.read_to_string(&mut said);
-        }
+        running.child = None;
+        let said = std::fs::read(&running.said).unwrap_or_default();
+        let said = String::from_utf8_lossy(&said);
         // (One that was ended by somebody says nothing.)
         let failed = !status.success() && !said.trim().is_empty();
         Some(failed.then(|| said.trim_end().to_string()))

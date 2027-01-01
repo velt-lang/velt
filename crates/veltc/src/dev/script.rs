@@ -79,7 +79,12 @@ impl Listeners {
 pub(super) struct Script {
     dir: PathBuf,
     check: Check,
+    ended: Ended,
 }
+
+/// Whether `velt dev` ends. Held while the script is read and written, so that after it nothing is
+/// written and no check starts.
+type Ended = Arc<Mutex<bool>>;
 
 impl Script {
     /// Writes the script for the first time, as well as it goes, and has it followed.
@@ -114,16 +119,31 @@ impl Script {
         let mut watcher = Watcher::default();
         watcher.report_at_once(true);
         let (entry, following) = (entry.to_path_buf(), check.clone());
+        let ended = Ended::default();
+        let ends = ended.clone();
+        // Whether to go on.
         let mut read = move || {
             let snapshot = watcher.snapshot();
-            let files = kept.read(&entry, locked, &following);
+            let files = {
+                let ended = ends.lock().unwrap_or_else(PoisonError::into_inner);
+                if *ended {
+                    return false;
+                }
+                kept.read(&entry, locked, &following)
+            };
             watcher.set(files, &snapshot);
             loop {
-                if let Some(found) = following.found() {
-                    kept.set_error(found);
+                {
+                    let ended = ends.lock().unwrap_or_else(PoisonError::into_inner);
+                    if *ended {
+                        return false;
+                    }
+                    if let Some(found) = following.found() {
+                        kept.set_error(found);
+                    }
                 }
                 if watcher.poll().is_some() {
-                    return;
+                    return true;
                 }
                 watcher.wait(POLL);
             }
@@ -131,11 +151,9 @@ impl Script {
         std::thread::Builder::new()
             .name("velt-dev-script".into())
             .stack_size(8 << 20)
-            .spawn(move || loop {
-                read();
-            })
+            .spawn(move || while read() {})
             .map_err(|e| format!("cannot start the script's thread: {e}"))?;
-        Ok(Script { dir, check })
+        Ok(Script { dir, check, ended })
     }
 
     /// The folder for [`SCRIPT_ENV`].
@@ -145,6 +163,7 @@ impl Script {
 
     /// `velt dev` ends.
     pub fn end(&self) {
+        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = true;
         self.check.stop();
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -214,9 +233,13 @@ impl Kept {
                     BuildError::Failed(msg) | BuildError::Ice(msg) => msg,
                 };
                 self.set_error(Some(said));
-                // What is mended is one of these, or a file that isn't there yet, beside them.
+                // What is mended is one of these, a file beside them, or one that an import misses.
                 let read = sess.sm.files().map(|(_, f)| f.path.clone());
-                read.chain([entry.to_path_buf()]).chain(manifests).collect()
+                let missed = sess.sm.missed().iter().cloned();
+                read.chain(missed)
+                    .chain([entry.to_path_buf()])
+                    .chain(manifests)
+                    .collect()
             }
         }
     }

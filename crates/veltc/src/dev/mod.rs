@@ -94,7 +94,9 @@ fn diagnostics(sess: &crate::driver::Session, err: &crate::driver::BuildError) -
 /// has read yet (most of std's) is not read for this. Nor is there anything to watch of code that a
 /// generator wrote.
 fn read_files(sess: &crate::driver::Session) -> Vec<handover::ReadFile> {
-    files_of(sess, false)
+    let mut files = files_of(sess, false);
+    files.extend(sess.sm.missed().iter().cloned().map(Into::into));
+    files
 }
 
 /// [`read_files`] of a version built ahead of need, which the supervisor takes only while each file holds

@@ -128,6 +128,9 @@ impl Loader<'_, '_> {
             self.error(msg, notes, span);
             return;
         }
+        for file in target.candidates.iter().flatten() {
+            self.sm.miss(file);
+        }
         let notes: Vec<String> = target
             .candidates
             .iter()
