@@ -304,7 +304,8 @@ pub(crate) fn target(
                 let declared =
                     |new| packages.is_some_and(|p| p.dependency_root(importer, new).is_ok());
                 let message = match (vpm::manifest::renamed_import(&spec), packages) {
-                    (Some((new, import)), _) if declared(new) => {
+                    (Some(now), _) if declared(now.new) => {
+                        let (new, import) = (now.new, now.import);
                         format!("`{name}` is the package `{new}` now: import `{import}`")
                     }
                     (_, Some(p)) => p.not_provided(importer, &spec),
