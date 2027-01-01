@@ -11,26 +11,34 @@
 //!
 //! As before, through the slot:
 //! - in a program without the executor, which has one thread and no lock: its code stays the same;
-//! - where functions have an identity of their own (`Boxing::fn_identity`): the slot holds the one
-//!   environment that carries it, whose count is not atomic;
 //! - under `velt dev`, where a save may give the constant another function;
 //! - a slot the program assigns.
 //!
+//! Where the program compares functions or gives them properties (`Boxing::fn_identity`), a closure
+//! has an environment of its own to tell it from the next one its code makes. One that captures
+//! nothing and is made by an initializer of the module state, itself and not in a function or a call,
+//! is the only one its code ever makes ([`Cx::is_once_made`]): its code tells it from any other
+//! function, as a declared function's does, whose value has no environment either. So it has
+//! nothing that is counted there too.
+//!
 //! What the function itself reaches is its own matter: `() => n++` of a module `let` takes the lock
 //! at `n`. A function's properties (`f.x = 1`) take it too (any_fn_props.rs).
+
+use rustc_hash::FxHashSet;
 
 use velt_sema::hir::{self, ExprKind as E};
 
 use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::Access;
-use crate::lower::{cint, FnLower, Work};
+use crate::lower::whole::Whole;
+use crate::lower::{cint, record, Cx, FnLower, Work};
 use crate::vir::{self, Local, Operand, Place, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
     /// The function constant `d`, in slot `slot` of the module state, always holds, read without the
     /// lock (module docs). `None`: it is read through its slot.
     pub(in crate::lower) fn fixed_slot(&mut self, d: hir::DefId, slot: u32) -> Option<Operand> {
-        if self.cx.jit || !self.cx.executor_loaded() || self.cx.fn_identity() {
+        if self.cx.jit || !self.cx.executor_loaded() {
             return None;
         }
         let f = self.fixed_fn(d, 0)?;
@@ -42,7 +50,7 @@ impl FnLower<'_, '_> {
     pub(in crate::lower) fn fixed_part(&mut self, base: &hir::Expr, index: u32) -> Option<Operand> {
         let E::Global(d) = base.kind else { return None };
         let slot = self.slot_of(d)?;
-        if self.cx.jit || !self.cx.executor_loaded() || self.cx.fn_identity() {
+        if self.cx.jit || !self.cx.executor_loaded() {
             return None;
         }
         let part = self.fixed_class(d, 0)?.get(index as usize)?;
@@ -77,9 +85,8 @@ impl<'h> FnLower<'_, 'h> {
         let init = unshared(&g.init);
         match &init.kind {
             E::Closure(c) => {
-                let f = self.cx.fn_def(*c);
-                let plain = f.captures.is_empty() && f.generics == 0;
-                (plain && self.cx.marked_wrapper(*c).is_none()).then_some(init)
+                let once = self.cx.is_once_made(*c);
+                (once && self.cx.marked_wrapper(*c).is_none()).then_some(init)
             }
             E::FnRef(f, targs) => {
                 let (own, wanted) = self.fn_ref_errors(*f, targs, init.ty);
@@ -101,27 +108,7 @@ impl<'h> FnLower<'_, 'h> {
         }
         match &unshared(&g.init).kind {
             E::Global(of) => self.fixed_class(*of, depth + 1),
-            E::AdtLit {
-                def,
-                fields,
-                spread: None,
-                ..
-            } => {
-                let names = &self.cx.adt_def(*def).fields;
-                let hidden = names.iter().all(|f| f.name.starts_with('#'));
-                let fixed = hidden
-                    && self.cx.adt_def(*def).kind != hir::AdtKind::Class
-                    && fields.iter().all(|f| match &f.kind {
-                        E::Closure(c) => {
-                            let f = self.cx.fn_def(*c);
-                            f.captures.is_empty() && f.generics == 0
-                        }
-                        E::Lit(hir::Lit::Str(_)) => true,
-                        _ => false,
-                    });
-                fixed.then_some(&fields[..])
-            }
-            _ => None,
+            init => class_parts(self.cx.hir, init),
         }
     }
 
@@ -143,6 +130,71 @@ impl<'h> FnLower<'_, 'h> {
         self.terminate(Terminator::Return(block));
         ("_Gmodule_fixed", vec![Ty::U64], Ty::Ptr)
     }
+}
+
+impl Cx<'_> {
+    /// Is closure `d`, which captures nothing, made once by an initializer of the module state (module
+    /// docs)? Not under `velt dev`, where a save evaluates an initializer again.
+    pub(in crate::lower) fn is_once_made(&mut self, d: hir::DefId) -> bool {
+        if self.jit {
+            return false;
+        }
+        let hir = self.hir;
+        (self.once_made)
+            .get_or_insert_with(|| record::table(|_| once_made(hir)))
+            .contains(&d)
+    }
+}
+
+/// The closures [`Cx::is_once_made`] says yes to: the initializers themselves, and the parts of the
+/// class values.
+fn once_made(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
+    let mut out = FxHashSet::default();
+    let mut add = |e: &hir::Expr| {
+        if let E::Closure(c) = &e.kind {
+            if matches!(hir.def(*c), hir::Def::Fn(f) if f.captures.is_empty() && f.generics == 0) {
+                out.insert(*c);
+            }
+        }
+    };
+    for &slot in hir.module_state().iter().flat_map(|m| &m.slots) {
+        let hir::Def::Global(g) = hir.def(slot) else {
+            continue;
+        };
+        let init = unshared(&g.init);
+        add(init);
+        class_parts(hir, &init.kind)
+            .unwrap_or_default()
+            .iter()
+            .for_each(&mut add);
+    }
+    out
+}
+
+/// The parts of the class value `init` makes: all hidden, functions without captures and its name.
+fn class_parts<'h>(hir: Whole<'h>, init: &'h E) -> Option<&'h [hir::Expr]> {
+    let E::AdtLit {
+        def,
+        fields,
+        spread: None,
+        ..
+    } = init
+    else {
+        return None;
+    };
+    let hir::Def::Adt(adt) = hir.def(*def) else {
+        return None;
+    };
+    let hidden = adt.fields.iter().all(|f| f.name.starts_with('#'));
+    let class_value = hidden && adt.kind != hir::AdtKind::Class;
+    let plain = |f: &hir::Expr| match &f.kind {
+        E::Closure(c) => {
+            matches!(hir.def(*c), hir::Def::Fn(f) if f.captures.is_empty() && f.generics == 0)
+        }
+        E::Lit(hir::Lit::Str(_)) => true,
+        _ => false,
+    };
+    (class_value && fields.iter().all(plain)).then_some(&fields[..])
 }
 
 /// `e` without the shares around it: another reference to a value that has no count.

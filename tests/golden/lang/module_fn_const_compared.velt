@@ -1,0 +1,99 @@
+// Functions of module constants in a program that compares functions and gives them properties: an
+// arrow a module makes once is told from any other by its code, as a declared function is.
+import less, * as other from "./_module_fn_const_other";
+
+const add = (a: number, b: number): number => a + b;
+const same = add;
+function twice(n: number): number {
+  return n * 2;
+}
+const again = twice;
+
+let current = (): number => 1;
+const first = current;
+
+const greet = (name = "you", punctuation: string = "!"): string => `hello ${name}${punctuation}`;
+const later = async (n: number): Promise<number> => {
+  await Promise.resolve();
+  return n + 1;
+};
+const counting = function* (n: number) {
+  yield n;
+  yield n + 1;
+};
+const thrower = (n: number): number => {
+  if (n > 1) {
+    throw new RangeError(`no ${n}`);
+  }
+  return n;
+};
+const loose: (n: number) => number | string = thrower;
+
+type Handler = (s: string) => string;
+const onEvent: Handler = (s) => `got ${s}`;
+const made = (): Handler => (s) => `made ${s}`;
+
+class Bus {
+  handlers = new Set<Handler>();
+  on(h: Handler): void {
+    this.handlers.add(h);
+  }
+  off(h: Handler): boolean {
+    return this.handlers.delete(h);
+  }
+}
+
+interface Held {
+  run: (a: number, b: number) => number;
+}
+const inRecord: Held = { run: add };
+const inArray = [add, other.add];
+
+function capture(): () => boolean {
+  const mine = add;
+  return () => mine === add;
+}
+
+async function main() {
+  console.log(add === same, add === other.add, twice === other.twice, twice === again);
+  console.log(less(3), less === less, onEvent === other.listener);
+  current = () => 1;
+  console.log(first === current, first(), current());
+  current = first;
+  console.log(first === current);
+  console.log(greet(), greet("a"), greet === greet, greet.length, await later(1), [...counting(1)]);
+  console.log(made() === made(), loose === thrower);
+  try {
+    loose(2);
+  } catch (e) {
+    console.log(String(e));
+  }
+
+  const bus = new Bus();
+  bus.on(onEvent);
+  bus.on(other.listener);
+  bus.on(onEvent);
+  console.log(bus.handlers.size, [...bus.handlers].map((h) => h("x")));
+  console.log(bus.off(onEvent), bus.off(onEvent), bus.handlers.size, bus.handlers.has(other.listener));
+
+  console.log(inRecord.run === add, inArray.indexOf(add), inArray.indexOf(other.add), capture()());
+  const maybe: Held | null = inRecord;
+  console.log(maybe?.run === same, inArray.includes(same), [...inArray].reverse()[1] === add);
+
+  const seen: any = add;
+  seen.label = "mine";
+  seen.count = 1;
+  (same as any).count++;
+  console.log((add as any).label, (add as any).count, (other.add as any).label, seen === add);
+  (twice as any).label = "declared";
+  console.log((again as any).label, (other.twice as any).label);
+  console.log(add.name, again.name, onEvent.name, later.name, first.name, typeof seen, seen(1, 2));
+
+  const back = await spawn(async () => (add(2, 3) === 5 ? add : other.add));
+  console.log(back === add, (back as any).label);
+  const names = new Map<any, string>([[add, "add"], [other.add, "other"], [twice, "twice"]]);
+  console.log(names.get(same), names.get(other.add), names.get(again), names.size);
+  delete seen.label;
+  console.log("label" in (add as any), Object.keys(add as any));
+}
+main();
