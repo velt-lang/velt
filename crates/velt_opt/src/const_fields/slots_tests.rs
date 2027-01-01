@@ -291,6 +291,22 @@ fn a_function_without_an_environment_is_called_directly() {
     assert!(!p.funcs.iter().any(|f| f.symbol.contains("$made")));
 }
 
+/// Which constants get the copies a budget allows is no chance: those a loop calls, then those
+/// called from the most places, then as they stand in the source.
+#[test]
+fn copies_go_to_loops_first_then_to_the_most_called_then_in_source_order() {
+    let wanted = [
+        (7, (false, 1)),
+        (2, (false, 3)),
+        (9, (true, 1)),
+        (4, (false, 3)),
+        (1, (false, 1)),
+        (5, (true, 2)),
+    ];
+    let order = super::slot_reads::in_order(wanted.into_iter().collect());
+    assert_eq!(order, [5, 9, 2, 4, 1, 7]);
+}
+
 /// Whoever has the block may store into any slot.
 #[test]
 fn a_block_handed_on_by_an_initializer_stops_the_pass() {

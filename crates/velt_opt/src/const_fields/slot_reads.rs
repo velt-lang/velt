@@ -147,10 +147,8 @@ fn change(
     }
     // The copies, for the slots called from a loop first, then from the most places, then as the
     // constants stand in the source: which ones the budget reaches is no chance.
-    let mut order: Vec<(u32, (bool, u32))> = wanted.into_iter().collect();
-    order.sort_by_key(|(slot, (in_loop, places))| (!*in_loop, std::cmp::Reverse(*places), *slot));
     let mut target: FxHashMap<u32, FuncId> = FxHashMap::default();
-    for (slot, _) in order {
+    for slot in in_order(wanted) {
         let m = &made[&slot];
         let to = match &m.env {
             Some(known) => specs.clone_env(program, m.code, known, ro),
@@ -187,6 +185,14 @@ fn change(
         }
     }
     changed
+}
+
+/// The slots in the order their functions get copies: per slot, whether a loop calls it and from
+/// how many places it is called.
+pub(super) fn in_order(wanted: FxHashMap<u32, (bool, u32)>) -> Vec<u32> {
+    let mut order: Vec<(u32, (bool, u32))> = wanted.into_iter().collect();
+    order.sort_by_key(|(slot, (in_loop, places))| (!*in_loop, std::cmp::Reverse(*places), *slot));
+    order.into_iter().map(|(slot, _)| slot).collect()
 }
 
 /// The reads of known slots in a function.
