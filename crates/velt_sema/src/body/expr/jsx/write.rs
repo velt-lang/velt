@@ -244,7 +244,7 @@ impl FnCx<'_, '_> {
                     self.cx.ty.str_,
                     self.cx.ty.bool_,
                 ];
-                (reads_again(&h) && shown.contains(&t)).then(|| cond.clone())
+                (self.read_again(&h) && shown.contains(&t)).then(|| cond.clone())
             }
         }
     }
@@ -482,7 +482,7 @@ impl FnCx<'_, '_> {
             return self.write_key_later(t, el);
         }
         let key = self.jsx_key(t.p, el);
-        if !only_reads(&key) {
+        if !self.only_reads(&key) {
             self.end_markup(t, key.span);
             t.run(key);
         }
@@ -643,17 +643,24 @@ pub(super) fn may_write(e: &ast::Expr) -> bool {
     }
 }
 
-/// Is `h` a literal or a variable's or field's value, converted at most? Then nothing is lost
-/// when it is not evaluated.
-pub(super) fn only_reads(h: &hir::Expr) -> bool {
-    match &h.kind {
-        H::Lit(_) => true,
-        H::WrapSome(x) => only_reads(x),
-        H::Call {
-            callee: hir::Callee::Intrinsic(Intrinsic::ToString),
-            args,
-        } => args.iter().all(only_reads),
-        _ => reads_again(h),
+impl FnCx<'_, '_> {
+    /// Is `h` a literal or a variable's or field's value, converted at most? Then nothing is lost
+    /// when it is not evaluated.
+    pub(super) fn only_reads(&mut self, h: &hir::Expr) -> bool {
+        match &h.kind {
+            H::Lit(_) => true,
+            H::WrapSome(x) => self.only_reads(x),
+            H::Call {
+                callee: hir::Callee::Intrinsic(Intrinsic::ToString),
+                args,
+            } => args.iter().all(|x| self.only_reads(x)),
+            _ => self.read_again(h),
+        }
+    }
+
+    /// [`reads_again`], and not out of a `Proxy`, whose handler each read calls.
+    fn read_again(&mut self, h: &hir::Expr) -> bool {
+        reads_again(h) && !self.proxied_place(h)
     }
 }
 

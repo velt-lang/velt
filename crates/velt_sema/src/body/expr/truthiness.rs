@@ -615,7 +615,7 @@ impl FnCx<'_, '_> {
         // An `any` on the right makes the value an `any`, as for a conditional (`any_arms`): `s ||
         // o.name` with `s: string` is `o.name` as it is, a number or `undefined` too (#5458).
         let r = self.any_right(left.ty, r, rhs);
-        let (left, r, any) = self.any_logical_join(is_and, left, r);
+        let (left, r, any) = self.any_logical_join(is_and, left, r, exp);
         let (then, els) = if is_and { (r, left) } else { (left, r) };
         let (then, els, ty) = match any {
             Some(any) => (then, els, any),
