@@ -30,7 +30,7 @@ import { EXP_TAB } from "velt/lang/math/exp_table";
 import { POW_LOG } from "velt/lang/math/pow_log_table";
 import { hasFmaX86 } from "velt/lang/math/fma_check";
 import { powFast } from "velt/lang/math/pow_fast";
-import { FMA_EVERYWHERE } from "#math-fma";
+import { FMA_EVERYWHERE } from "#fma";
 import {
   A0,
   A1,
