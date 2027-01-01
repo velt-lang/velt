@@ -144,6 +144,44 @@ fn check<'a>(g: &'a vpm::PackageGraph) -> LoadOptions<'a> {
     }
 }
 
+/// A page's file is TypeScript with a runtime of its own: only functions both files declare are
+/// compared, and what only JavaScript has is read.
+#[test]
+fn a_page_s_variant_is_held_to_its_functions() {
+    let t = Tree::new();
+    t.write(
+        "app/src/main.velt",
+        "import { now, Kept } from \"#io\";\nfunction main() {}\n",
+    );
+    t.write(
+        "app/src/io/native.velt",
+        "export function now(): string { return \"\"; }\nexport class Kept { a: i64 = 1; }\n",
+    );
+    let page = |now: &str| {
+        let more = "export class Kept { b = 10n; }\nexport const only = class {};\n\
+                    export { x } from \"npm\";\n";
+        t.write("app/src/io/page.ts", &format!("{now}\n{more}"));
+    };
+    let root = t.path("app/src/main.velt");
+    let both: &[(&str, &str)] = &[
+        ("browser", "./src/io/page.ts"),
+        ("default", "./src/io/native.velt"),
+    ];
+    let g = graph(&t, map(&[("#io", both)]));
+    page("export function now(): string { return \"now\"; }");
+    let (_, d, _) = load(&root, check(&g));
+    assert!(d.is_empty(), "{:?}", messages(&d));
+    page("export function now(): number { return 1; }");
+    let (_, d, _) = load(&root, check(&g));
+    assert_eq!(
+        messages(&d),
+        ["`#io`: `now` has another signature in `./src/io/page.ts` than in `./src/io/native.velt`"]
+    );
+    page("export function now(): string { return ; ) }");
+    let (_, d, _) = load(&root, check(&g));
+    assert_eq!(d.len(), 1, "{:?}", messages(&d));
+}
+
 #[test]
 fn variants_must_export_the_same_api() {
     let t = Tree::new();

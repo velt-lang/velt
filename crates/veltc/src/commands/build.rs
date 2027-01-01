@@ -34,6 +34,9 @@ pub(crate) fn argv_env(args: &[String]) -> String {
 
 /// `velt build`.
 pub fn build_command(args: &BuildArgs) -> ExitCode {
+    if args.js {
+        return super::js::build_command(args);
+    }
     if args.json {
         return build_json(args);
     }

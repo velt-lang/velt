@@ -628,7 +628,8 @@ package directory inside it, which the record would still vouch for.
   `/`-separated segments of `[A-Za-z0-9_-]`; a value is a file or an object of conditions to files,
   kept in the order written (`Manifest::imports`, `GraphPackage::imports`). Conditions are the
   built-in `vpm::imports::CONDITIONS` (`native`, `darwin`, `linux`, `win32`, `x64`, `arm64`, `wasm`,
-  `wasi`, `js`, `default`; `x64` and `arm64` are a native target's processor, Node's `process.arch`
+  `wasi`, `js`, `browser`, `default`; `browser` is the condition of `velt build --js`, which no target
+  sets: `js` is WebAssembly in a JavaScript host, a server's too; `x64` and `arm64` are a native target's processor, Node's `process.arch`
   names) or any name spelled as a host package's condition (a lowercase letter, then lowercase
   letters, digits and `-`; Node's custom conditions), which only a `--host` build for that host
   package has (the root package's condition that is neither built-in nor a dependency's host
@@ -649,7 +650,9 @@ package directory inside it, which the record would still vouch for.
   workspace lists (`NpmResolver::is_npm_package`); below `node_modules` and a git dependency's
   provided packages always. Variants are compared through relative re-exports, local `export { a }`
   of imported bindings and `export *` (expanded breadth first, `default` left out; a name two stars
-  bring in with different signatures, or a star from outside the package, is an error). `velt
+  bring in with different signatures, or a star from outside the package, is an error). A `browser` variant is TypeScript with
+  types of its own: only functions that it and another variant both declare are compared, and `velt
+  build --js` checks that it has every name a page imports. `velt
   manifest --json` prints a name's variants as `[condition, file]` pairs, in order.
 - `hostModules`: the JavaScript of the host modules the package's `declare host("m")` functions
   import, `Record<string, string>` (`Manifest::host_modules`, `GraphPackage::host_modules`,
