@@ -134,6 +134,23 @@ describe("a package's tool", () => {
     expect(kit.through).toEqual(["acme/ship"]);
   });
 
+  it("may be of a package with the name of any file", async () => {
+    const s = await project();
+    // Its tools are built in `project.json`, beside what a tool is told of the project.
+    manifest(s, "json", "project/json", `  tools: { shape: "src/shape.velt" },\n`);
+    s.write("json/src/lib.velt", "export const n = 1;\n");
+    s.write("json/src/shape.velt", `function main() {\n  console.log("shaped");\n}\n`);
+    s.edit(
+      "app/package.velt",
+      "dependencies: {",
+      `dependencies: { "project/json": { path: "../json" },`,
+    );
+    await s.ok("app", ["install"]);
+    expect(await s.out("app", ["shape"])).toBe("shaped\n");
+    expect((await s.run("app", ["show"])).code).toBe(3);
+    expect(await s.out("app", ["shape"])).toBe("shaped\n");
+  });
+
   it("may be of a dev dependency", async () => {
     const s = await project();
     s.edit("app/package.velt", "dependencies:", "devDependencies:");

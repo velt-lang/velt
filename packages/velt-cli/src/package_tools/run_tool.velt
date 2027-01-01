@@ -28,6 +28,9 @@ const CWD_VAR: string = "VELT_TOOL_CWD";
 /** Tells a tool the path of a JSON file about the project (docs/internals/contracts/cli.md). */
 const INFO_VAR: string = "VELT_TOOL_INFO";
 
+/** That file, beside the packages' directories: no package's has a name that begins with a dot. */
+const INFO_FILE: string = ".project.json";
+
 /** Where the tools of the project at `root` are built. */
 export function toolsDirectory(root: string): string throws VpmError {
   const key = hexEncode(sha256(utf8Encode(root))).slice(0, 32);
@@ -56,7 +59,7 @@ export async function runTool(
     status("Building", `${found.name} (${packageLabel(found.of)})`);
   }
   await build(all, found, exe);
-  const info = join(home, "project.json");
+  const info = join(home, INFO_FILE);
   writeInfo(info, all);
   setEnv(CWD_VAR, startedIn);
   setEnv(INFO_VAR, info);
