@@ -277,11 +277,16 @@ impl<'p, 't> Solver<'p, 't> {
                         }
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
-                        // it runs. (Not of one an earlier pass found to throw.)
+                        // it runs, or, where it casts to a type it is given (`v as V`), what a
+                        // view refuses. (Not of one an earlier pass found to throw.)
                         if sure {
+                            let asked = match f.generics {
+                                0 => Source::Getter,
+                                _ => Source::View,
+                            };
                             for s in &mut found {
                                 if matches!(s, Source::Always) {
-                                    *s = Source::Getter;
+                                    *s = asked.clone();
                                 }
                             }
                         }
