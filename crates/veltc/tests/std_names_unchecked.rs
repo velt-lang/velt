@@ -94,3 +94,51 @@ fn the_executor_holds_no_any() {
         assert!(found.is_empty(), "{found:?}");
     }
 }
+
+const SUM: &str = r#"import { channel } from "velt/sync";
+
+class Message {
+  constructor(public kind: string, public data: any) {}
+}
+
+async function main() {
+  let clicks = 0;
+  const props: any = {
+    onClick: () => {
+      clicks += 1;
+    },
+  };
+  const m = new Message("a", 1);
+  m.data = m.data + 1;
+  const ch = channel<Message>(1);
+  await ch.send(SENT);
+  props.onClick();
+  console.log((await ch.receive())?.data, clicks);
+}
+"#;
+
+/// What a release build of `src` says, and whether it built.
+fn built(src: &str) -> (bool, String) {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--release", "--emit", "vir"])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .env("VELT_BUILD_CACHE", "off")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    (out.status.success(), said)
+}
+
+/// `any + 1` calls std's `anyAdd`, whose block for a bigint waits for a name and calls a function
+/// that is then never checked. That call gives nothing: the sum stored in a field that is sent
+/// is no closure of the program's, and a closure that is stored there still is one.
+#[test]
+fn a_call_that_waits_for_a_name_gives_the_program_nothing() {
+    let (ok, said) = built(&SUM.replace("SENT", "m"));
+    assert!(ok, "{said}");
+    let (ok, said) = built(&SUM.replace("SENT", "new Message(\"b\", props)"));
+    assert!(!ok && said.contains("modifies captured `clicks`"), "{said}");
+}

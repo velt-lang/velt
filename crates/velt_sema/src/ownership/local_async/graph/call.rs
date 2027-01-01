@@ -67,6 +67,9 @@ impl Walk<'_, '_> {
     pub(super) fn call(&mut self, e: &Expr, callee: &Callee, args: &[Expr], to: To) {
         match callee {
             Callee::Def(..) if takes_out(self.cx, e) => self.thrown_inside(e, &args[0], to),
+            // A call that never runs takes nothing and gives nothing: without the callee's
+            // definition its result would be one of unknown origin.
+            Callee::Def(g, _) if crate::body::lazy_std::left_unchecked(self.cx, *g) => {}
             Callee::Def(g, targs) => {
                 self.g.callers.entry(*g).or_default().push(self.d);
                 if !targs.is_empty() {

@@ -735,8 +735,8 @@ mod own_json;
 #[path = "live_std_uses.rs"]
 mod std_uses;
 pub(crate) use std_uses::{
-    enter_unnoted, in_unnoted, leave_unnoted, mark_hooks, never_made, note_facts, note_new_facts,
-    used_before, walk_again,
+    enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made, note_facts,
+    note_new_facts, used_before, walk_again,
 };
 
 #[path = "live_changes.rs"]
