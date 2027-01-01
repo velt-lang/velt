@@ -160,6 +160,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             jsx_list_fold: None,
             jsx_list_folded: false,
             jsx_row: None,
+            jsx_later: None,
             jsx_list_trial: false,
             this_calls: Default::default(),
             handed_back: Default::default(),
