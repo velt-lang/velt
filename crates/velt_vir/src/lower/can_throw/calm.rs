@@ -544,7 +544,10 @@ impl Body<'_, '_> {
                 match p.def(*d) {
                     // (`join` may be of elements that have no text: `Scan::call`.)
                     Def::Fn(f) => {
-                        if quiet_call(p, *d) || f.name.ends_with(".join") {
+                        if quiet_call(p, *d)
+                            || f.name.ends_with(".join")
+                            || velt_common::std_hooks::fault_variant(&f.name).is_some()
+                        {
                             return false;
                         }
                         self.runs.push(Node::Fn(*d));

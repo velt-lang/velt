@@ -61,7 +61,7 @@ impl FnLower<'_, '_> {
                 let any = self.cx.any_ty();
                 self.drop_glue(v.clone(), any);
             }
-            if !self.throw_type_error_key(&head, (&k, made), "')") {
+            if !self.refusing_an_any(|lw| lw.throw_type_error_key(&head, (&k, made), "')")) {
                 self.panic_with_key(&format!("TypeError: {head}"), &k, "')");
                 self.terminate(Terminator::Unreachable);
             }
