@@ -146,6 +146,12 @@ export class HandOff<T> {
     return null;
   }
 
+  /** Is the wait over without an item (the waiter left, or the hand-off ended)? `give` gets it back then. */
+  isOver(): bool {
+    const s = m.load32(this.block + B_STATE);
+    return s === LEFT || s === ENDED;
+  }
+
   /** Ends the hand-off: the waiter resumes with null; later gives get their item back. */
   end(): void {
     publishOutput();
