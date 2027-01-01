@@ -52,7 +52,7 @@ impl FnCx<'_, '_> {
     /// numbers of the members of its type: typed as it is written ([`Self::coerce_as_written`],
     /// [`Self::without_trap_vars`]), a union has fewer members than the variable the narrowing is
     /// of, without its error-set variables, so they have other numbers.
-    pub(super) fn typed_variants(&mut self, h: &hir::Expr) -> Option<Vec<u32>> {
+    pub(crate) fn typed_variants(&mut self, h: &hir::Expr) -> Option<Vec<u32>> {
         let live = self.narrowed_variants(h)?;
         let mut e = h;
         while let hir::ExprKind::UnwrapSome(base, _) = &e.kind {
