@@ -101,13 +101,14 @@ async function recordInstall(args: string[]): Promise<void> throws UsageError | 
   }
   const root = currentPackage();
   const loc = Locations.fromEnv();
-  const { version: toolchain, releaseTag } = toolchainInfo();
+  const { version: toolchain, commit, releaseTag } = toolchainInfo();
   const std = stdDirectory();
   const how: InstallOptions = {
     locked,
     update: false,
     target,
     toolchain,
+    commit,
     std,
     local: inheritedLocal(),
   };
