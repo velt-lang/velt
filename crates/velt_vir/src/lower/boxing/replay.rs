@@ -54,6 +54,7 @@ impl Facts {
         take(&mut self.tuple_writes, &mut out.tuple_writes, &one);
         take(&mut self.tuple_copies, &mut out.tuple_copies, &one);
         take(&mut self.list_writes, &mut out.list_writes, &one);
+        take(&mut self.writes_asked, &mut out.writes_asked, &one);
         take(&mut self.transfers, &mut out.transfers, &one);
         take(&mut self.fn_compared_keys, &mut out.fn_compared_keys, &key);
         take(&mut self.glue_compared, &mut out.glue_compared, &one);
@@ -150,6 +151,7 @@ impl Facts {
             &other.tuple_writes,
             &other.tuple_copies,
             &other.list_writes,
+            &other.writes_asked,
             &other.transfers,
             &other.captures,
             &other.vtable_types,
@@ -206,13 +208,14 @@ impl Facts {
     pub(in crate::lower) fn add_mapped(&mut self, other: &Facts, map: &FxHashMap<TyId, TyId>) {
         let m = |t: &TyId| *map.get(t).unwrap_or(t);
         let mut mf = |t: TyId| m(&t);
-        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 25] = [
+        let sets: [(&mut Notes<TyId>, &Notes<TyId>); 26] = [
             (&mut self.shares, &other.shares),
             (&mut self.identity, &other.identity),
             (&mut self.identity_borrows, &other.identity_borrows),
             (&mut self.tuple_writes, &other.tuple_writes),
             (&mut self.tuple_copies, &other.tuple_copies),
             (&mut self.list_writes, &other.list_writes),
+            (&mut self.writes_asked, &other.writes_asked),
             (&mut self.transfers, &other.transfers),
             (&mut self.captures, &other.captures),
             (&mut self.vtable_types, &other.vtable_types),

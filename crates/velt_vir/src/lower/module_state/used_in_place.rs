@@ -62,7 +62,7 @@ impl FnLower<'_, '_> {
 }
 
 impl Cx<'_> {
-    fn find_used_in_place(&mut self, d: DefId) -> bool {
+    pub(super) fn find_used_in_place(&mut self, d: DefId) -> bool {
         if self.used_in_place.is_none() {
             // Set first: what is asked below asks nothing of it.
             self.used_in_place = Some(UsedInPlace::default());

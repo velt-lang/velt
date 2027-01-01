@@ -15,7 +15,7 @@
 //!
 //! A walk that leads too deep (a chain in another field than the last of its class) ends early.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{self, TyId, TyKind};
 
 use super::lasting::Functions;
 use super::Access;
@@ -152,17 +152,10 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Body of `Glue::AskLast` for class `ty`, `(object: ptr) -> bool`: marks the object, which is of
-    /// exactly this class, and the objects it holds, and asks every function in them to last; whether all do.
-    /// The last field that holds an object of the same class is followed in a loop, so a chain of any
-    /// length is walked in one frame.
-    pub(in crate::lower) fn ask_last_body(&mut self, object: vir::Local, ty: TyId) {
-        let fields = self.cx.fields_of(ty).to_vec();
-        let same = |cx: &mut Cx<'_>, f: TyId| match *cx.raw_kind(f) {
-            TyKind::Option(x, _) => cx.canon(x) == ty && cx.traceable(ty),
-            _ => false,
-        };
-        let next = (0..fields.len()).rev().find(|&i| same(self.cx, fields[i]));
+    /// Body of `Glue::AskLast` for type `ty`, `(value: ptr) -> bool`: marks what the value is and holds, and
+    /// asks every function in it to last; whether all does. `value`: an object of exactly the class `ty`, or the
+    /// address of a list, an object of an object type, or a union.
+    pub(in crate::lower) fn ask_last_body(&mut self, value: vir::Local, ty: TyId) {
         let out = Place::local(self.temp(Ty::Bool));
         let no = Operand::Const(Const::Bool(false), Ty::Bool);
         self.assign(out.clone(), Rvalue::Use(no));
@@ -170,25 +163,51 @@ impl FnLower<'_, '_> {
         let was = self.atomic_call(LOAD, vec![depth.clone()]);
         let fits = Rvalue::Binary(BinOp::Lt, was.clone(), cint(DEPTH, Ty::U64));
         let fits = self.rvalue_temp(Ty::Bool, fits);
-        let (end, back) = (self.new_block(), self.new_block());
+        let (yes, back, end) = (self.new_block(), self.new_block(), self.new_block());
         self.when(fits, end);
         let deeper = Rvalue::Binary(BinOp::Add, was.clone(), cint(1, Ty::U64));
         let deeper = self.rvalue_temp(Ty::U64, deeper);
         self.atomic_call(STORE, vec![depth.clone(), deeper]);
-        let (head, yes) = (self.new_block(), self.new_block());
+        match self.cx.is_class(ty) {
+            true => self.ask_fields(value, ty, [yes, back]),
+            false => {
+                let at = self.deref_param(value, ty);
+                self.ask_value(&at, ty, [yes, back]);
+            }
+        }
+        self.switch_to(yes);
+        self.assign(out.clone(), Rvalue::Use(Self::ctrue()));
+        self.goto(back);
+        self.switch_to(back);
+        self.atomic_call(STORE, vec![depth, was]);
+        self.goto(end);
+        self.switch_to(end);
+        self.terminate(Terminator::Return(Operand::Copy(out)));
+    }
+
+    /// The object `object` of exactly the class `ty`: on to `yes` or `no`. The last field that holds an object of
+    /// the same class is followed in a loop, so a chain of any length is walked in one frame.
+    fn ask_fields(&mut self, object: vir::Local, ty: TyId, [yes, no]: [vir::BlockId; 2]) {
+        let fields = self.cx.fields_of(ty).to_vec();
+        let same = |cx: &mut Cx<'_>, f: TyId| match *cx.raw_kind(f) {
+            TyKind::Option(x, _) => cx.canon(x) == ty && cx.traceable(ty),
+            _ => false,
+        };
+        let next = (0..fields.len()).rev().find(|&i| same(self.cx, fields[i]));
+        let head = self.new_block();
         self.goto(head);
         self.switch_to(head);
         let at = Place::local(object);
         // (An object that has one owner has no count, and is met once.)
         if self.cx.counted(ty) {
-            self.meet(Operand::Copy(at.clone()), ty, [yes, back]);
+            self.meet(Operand::Copy(at.clone()), ty, [yes, no]);
         }
         for (i, &f) in fields.iter().enumerate() {
             if Some(i) == next {
                 continue;
             }
             let field = self.unguarded_field_place(&at, ty, i as u32);
-            self.ask_part(&field, f, back);
+            self.ask_part(&field, f, no);
         }
         match next {
             Some(i) => {
@@ -203,17 +222,59 @@ impl FnLower<'_, '_> {
             }
             None => self.goto(yes),
         }
-        self.switch_to(yes);
-        self.assign(out.clone(), Rvalue::Use(Self::ctrue()));
-        self.goto(back);
-        self.switch_to(back);
-        self.atomic_call(STORE, vec![depth, was]);
-        self.goto(end);
-        self.switch_to(end);
-        self.terminate(Terminator::Return(Operand::Copy(out)));
     }
 
-    /// Marks the counted object `p` of class `ty` and goes on; one that has a mark: to `yes` if it lasts as
+    /// The list, object or union of type `t` at `place`: on to `yes` or `no`.
+    fn ask_value(&mut self, place: &Place, t: TyId, [yes, no]: [vir::BlockId; 2]) {
+        let boxed = self.cx.boxed(t);
+        if boxed {
+            let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
+            let some = self.non_null(p.clone());
+            self.when(some, yes);
+            self.meet(p, t, [yes, no]);
+        }
+        let of = match *self.cx.raw_kind(t) {
+            TyKind::Array(e) => Some(e),
+            _ => None,
+        };
+        if let Some(e) = of {
+            if !self.cx.counts_atomically(e, 0) {
+                let list = match boxed {
+                    true => {
+                        let payload = self.cx.payload_ty(t);
+                        proj(place, Proj::Deref(payload))
+                    }
+                    false => place.clone(),
+                };
+                let k = self.temp(Ty::U64);
+                self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
+                let len = Operand::Copy(proj(&list, Proj::Field(1)));
+                self.count_loop(k, len, |lw, k| {
+                    let at = lw.elem_place(&list, k, e);
+                    lw.ask_part(&at, e, no);
+                });
+            }
+        } else if self.is_union(t) {
+            self.each_variant(place, t, false, |lw, _, parts| {
+                for (at, part) in parts {
+                    lw.ask_part(&at, part, no);
+                }
+            });
+        } else {
+            let fields = self.cx.fields_of(t).to_vec();
+            for (i, f) in (0..).zip(fields) {
+                let field = self.unguarded_field_place(place, t, i);
+                self.ask_part(&field, f, no);
+            }
+        }
+        self.goto(yes);
+    }
+
+    fn is_union(&self, t: TyId) -> bool {
+        matches!(self.cx.raw_kind(t), TyKind::Adt(d, _) if matches!(self.cx.hir.def(*d), hir::Def::Enum(_)))
+    }
+
+    /// Marks the counted object or list `p` of type `ty` and goes on; one that has a mark: to `yes` if it lasts as
     /// far as is known (module docs), else to `no`.
     fn meet(&mut self, p: Operand, ty: TyId, [yes, no]: [vir::BlockId; 2]) {
         let word = Operand::Copy(self.count_place(p.clone()));
@@ -265,35 +326,6 @@ impl FnLower<'_, '_> {
         self.when(last, no);
     }
 
-    /// Marks the list of type `t`, of elements `e`, at `place`, and walks its elements; goes to `no` where one
-    /// doesn't last.
-    fn ask_list(&mut self, place: &Place, (t, e): (TyId, TyId), no: vir::BlockId) {
-        let done = self.new_block();
-        let list = match self.cx.boxed(t) {
-            true => {
-                let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
-                let some = self.non_null(p.clone());
-                self.when(some, done);
-                self.meet(p.clone(), t, [done, no]);
-                let payload = self.cx.payload_ty(t);
-                proj(&self.operand_place(p, Ty::Ptr), Proj::Deref(payload))
-            }
-            // It has one owner, and lies there.
-            false => place.clone(),
-        };
-        if !self.cx.counts_atomically(e, 0) {
-            let k = self.temp(Ty::U64);
-            self.assign(Place::local(k), Rvalue::Use(cint(0, Ty::U64)));
-            let len = Operand::Copy(proj(&list, Proj::Field(1)));
-            self.count_loop(k, len, |lw, k| {
-                let at = lw.elem_place(&list, k, e);
-                lw.ask_part(&at, e, no);
-            });
-        }
-        self.goto(done);
-        self.switch_to(done);
-    }
-
     /// Asks what the value of type `t` at `place` holds to last, and goes to `no` where something doesn't.
     pub(super) fn ask_part(&mut self, place: &Place, t: TyId, no: vir::BlockId) {
         let t = self.cx.canon(t);
@@ -303,9 +335,21 @@ impl FnLower<'_, '_> {
         if self.cx.lasting_class(t) {
             return self.ask_object(place, t, no);
         }
-        let list = self.cx.lasting_list(t);
+        // In glue of its own: its values may hold others of its type.
+        let union = self.is_union(t) && !self.cx.boxed(t);
+        if union || self.cx.lasting_value(t) {
+            let value = self.addr(place.clone());
+            let ask = self.cx.func(Work::Glue(Glue::AskLast, t));
+            let out = Place::local(self.temp(Ty::Bool));
+            self.call(
+                vir::Callee::Func(ask),
+                vec![value],
+                Some(out.clone()),
+                false,
+            );
+            return self.when(Operand::Copy(out), no);
+        }
         match *self.cx.raw_kind(t) {
-            TyKind::Array(e) if list => self.ask_list(place, (t, e), no),
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
                 let last = self.ask_to_last(place);
                 self.when(last, no);
@@ -325,7 +369,8 @@ impl FnLower<'_, '_> {
                     let field = self.unguarded_field_place(place, t, i);
                     self.ask_part(&field, part, no);
                 }),
-                // Nothing that may last (`Cx::lasting_parts` says so before).
+                // Nothing that may last: a type a generic class is used with, or one whose values some code
+                // writes.
                 None => {
                     self.goto(no);
                     let after = self.new_block();

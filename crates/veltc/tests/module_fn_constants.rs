@@ -365,11 +365,9 @@ fn tasks_that_read_an_object_that_never_changes_run_beside_each_other() {
 fn an_object_that_may_change_is_read_with_the_lock() {
     let each = [
         ("class C {\n  n: number = 0;\n}\nconst c = new C();\nfunction bump(x: C): number {\n  return ++x.n;\n}", "bump(c)", "a field that is assigned"),
-        ("class C {\n  readonly all: number[] = [1];\n}\nconst c = new C();", "c.all.length", "a list"),
+        ("class C {\n  readonly all: number[] = [1];\n}\nconst c = new C();\nfunction add(x: C): number {\n  return x.all.push(1) > 0 ? 1 : 0;\n}", "add(c)", "a list some code pushes to"),
+        ("class G<T> {\n  readonly v: T;\n  constructor(v: T) {\n    this.v = v;\n  }\n}\nclass M {\n  n = 1;\n}\nconst g = new G<M>(new M());\nfunction bump(m: M): number {\n  return ++m.n;\n}", "bump(g.v)", "a field of a type parameter that is an object that changes"),
         ("class C {\n  readonly what: any;\n  constructor(what: any) {\n    this.what = what;\n  }\n}\nconst c = new C(1);", "c.what === 1 ? 1 : 0", "an any"),
-        ("class C {\n  readonly n: number = 1;\n}\nclass D extends C {\n  readonly all: number[] = [2];\n}\nconst c = new C();\nconst d = new D();", "c.n + d.all.length", "a subclass with a list"),
-        ("class B {\n  readonly all: number[] = [2];\n}\nclass D extends B {}\nclass E extends B {}\nconst d = new D();\nconst e: B = new E();", "d.all.length + e.all.length", "a base class with a list"),
-        ("class G<T> {\n  readonly v: T;\n  constructor(v: T) {\n    this.v = v;\n  }\n}\nconst g = new G<number>(1);", "g.v", "a field of a type parameter"),
         ("class C {\n  readonly n: number = 1;\n  [Symbol.dispose](): void {}\n}\nconst c = new C();", "c.n", "a dispose"),
         ("class B {\n  readonly a: A;\n  constructor(a: A) {\n    this.a = a;\n  }\n}\nclass A {\n  readonly b: B;\n  readonly n: number = 1;\n  constructor() {\n    this.b = new B(this);\n  }\n}\nconst a = new A();", "a.b.a.n", "a ring its constructor closes"),
         ("class C {\n  readonly f: () => C | null;\n  constructor(f: () => C | null) {\n    this.f = f;\n  }\n}\nfunction ring(): C {\n  let x: C | null = null;\n  const c = new C(() => x);\n  x = c;\n  return c;\n}\nconst c = ring();", "c.f() === c ? 1 : 0", "a ring through a function"),

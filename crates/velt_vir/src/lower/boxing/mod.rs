@@ -269,8 +269,11 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
-    /// The array types some code writes a list of that it has not just made (lists.rs).
-    written_lists: Set<TyId>,
+    /// The list and object types asked of ([`Cx::stays_unwritten`]) that no code of the last pass wrote a
+    /// value of but one it had just made (lists.rs)...
+    unwritten: Set<TyId>,
+    /// ... and those of them that a later pass did write, which may not last.
+    written_after: Set<TyId>,
     /// The function types with a parameter at `never` that a function may be held as which takes
     /// another type there (never_seen.rs): a call through one asks the function's code.
     pub(super) never_fns: Set<TyId>,
@@ -292,7 +295,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 17] {
+    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 18] {
         [
             &self.boxes,
             &self.interior,
@@ -306,7 +309,8 @@ impl Boxing {
             &self.record_shaped,
             &self.tuple_views,
             &self.frozen_arrays,
-            &self.written_lists,
+            &self.unwritten,
+            &self.written_after,
             &self.lock_values,
             &self.lock_boxes,
             &self.lock_exclusive,
@@ -569,8 +573,9 @@ pub(super) struct Facts {
     pub(super) frozen_arrays: Notes<TyId>,
     /// An element of an `any` is written, by other code than that of views and proxies (lists.rs).
     list_any_write: Note,
-    /// The array types of `Boxing::written_lists`.
+    /// The list and object types some code writes that it has not just made, and those asked of.
     list_writes: Notes<TyId>,
+    writes_asked: Notes<TyId>,
     /// The function types of `Boxing::never_fns`.
     pub(super) never_fns: Notes<TyId>,
 }

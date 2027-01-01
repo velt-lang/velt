@@ -26,12 +26,13 @@
 //!   program writes no field by name; none is assigned outside constructors, or by a constructor
 //!   after others may see the object; none is `weak` or kept out of line;
 //! - each field's declared type has no count or an atomic one (a number, a boolean, a text, a
-//!   `shared<T>`, `null`), is a class of such a family (also its own: a chain, a tree, a ring), or is a
-//!   function, which is asked to last with the object (lasting.rs).
+//!   `shared<T>`, `null`), is a class of such a family (also its own: a chain, a tree, a ring), is a
+//!   function, which is asked to last with the object (lasting.rs), a list or an object type whose values
+//!   nobody writes once they are made, or a union of these. One that names a type parameter may be: the walk
+//!   knows what it is in each object.
 //!
-//! What the compiler can't see keeps the lock: another type in a field (an `any`, an interface, a
-//! list, an object type, a type parameter), `velt dev`, a program without the executor, which has one
-//! thread and whose code stays as it is.
+//! What the compiler can't see keeps the lock: another type in a field (an `any`, an interface, a map),
+//! `velt dev`, a program without the executor, which has one thread and whose code stays as it is.
 
 use rustc_hash::FxHashSet;
 
@@ -59,25 +60,26 @@ impl Cx<'_> {
         record::answer("lasting_class", root, |_| self.clean_family(root))
     }
 
-    /// May a counted value of type `t` last: an object, or a list?
+    /// May a counted value of type `t` last: an object of a class, a list, an object of an object type?
     pub(in crate::lower) fn may_be_lasting(&mut self, t: TyId) -> bool {
-        self.lasting_class(t) || self.lasting_list(t)
+        self.lasting_class(t) || self.lasting_value(t)
     }
 
-    /// May the lists of type `t` last: does a constant hold one, and do its elements and it stay as they are?
-    pub(in crate::lower) fn lasting_list(&mut self, t: TyId) -> bool {
+    /// May the lists, or the counted objects, of type `t` last: does a constant hold one, and does nobody write
+    /// one once it is made?
+    pub(in crate::lower) fn lasting_value(&mut self, t: TyId) -> bool {
         if self.jit || !self.executor_loaded() {
             return false;
         }
         // In code that several types share, the one its questions are answered for (shape/).
         let t = self.ph_rep(t);
         let t = self.canon(t);
-        if !matches!(self.raw_kind(t), TyKind::Array(_)) {
+        if self.is_class(t) || !matches!(self.raw_kind(t), TyKind::Array(_) | TyKind::Adt(..)) {
             return false;
         }
-        record::answer("lasting_list", t, |_| {
+        record::answer("lasting_value", t, |_| {
             let _ = self.held_families();
-            self.constant_lists.contains(&t)
+            self.constant_values.contains(&t)
         })
     }
 
@@ -85,12 +87,12 @@ impl Cx<'_> {
     fn list_unwritten(&mut self, t: TyId) -> bool {
         // A list of a type parameter's values stands for lists of any type.
         let t = self.canon(t);
-        !self.mentions_params(t) && !self.list_written(t)
+        !self.mentions_params(t) && self.stays_unwritten(t)
     }
 
     /// May a constant hold an object that lasts?
     pub(super) fn objects_last(&mut self) -> bool {
-        !self.held_families().is_empty() || !self.constant_lists.is_empty()
+        !self.held_families().is_empty() || !self.constant_values.is_empty()
     }
 
     /// The classes of the family whose root is `root`.
@@ -134,7 +136,7 @@ impl Cx<'_> {
         }
         asked.push(root);
         let family = self.family(root);
-        (family.into_iter()).all(|c| self.class_stays(c, asked))
+        (family.into_iter()).fold(true, |all, c| self.class_stays(c, asked) && all)
     }
 
     /// The roots of the families whose objects module constants nothing assigns may hold: the classes
@@ -147,13 +149,18 @@ impl Cx<'_> {
         let hir = self.hir;
         let assigned = self.reassigned().clone();
         let found = record::table(|_| unassigned(hir, &assigned));
-        let held: Vec<TyId> = (found.into_iter())
-            .chain(self.captured_by_constants(&assigned))
-            .collect();
+        // (One that is only used in place is not counted as it is: used_in_place.rs.)
+        let mut held: Vec<TyId> = vec![];
+        for (d, t) in found {
+            if !self.find_used_in_place(d) {
+                held.push(t);
+            }
+        }
+        held.extend(self.captured_by_constants(&assigned));
         let mut todo = vec![];
-        self.constant_lists.clear();
+        self.constant_values.clear();
         for t in held {
-            self.family_held(t, &mut todo);
+            self.family_held(t, &mut todo, 0);
         }
         let mut all = FxHashSet::default();
         while let Some(root) = todo.pop() {
@@ -165,7 +172,7 @@ impl Cx<'_> {
                     continue;
                 };
                 for f in &a.fields {
-                    self.family_held(f.ty, &mut todo);
+                    self.family_held(f.ty, &mut todo, 0);
                 }
             }
         }
@@ -176,20 +183,65 @@ impl Cx<'_> {
         all
     }
 
-    /// Adds to `all` the root of the class whose objects a value of type `t` is, or is when it is not null,
-    /// and of those in the fields of an object that lies where it is held.
-    fn family_held(&mut self, t: TyId, all: &mut Vec<DefId>) {
-        match *self.raw_kind(t) {
-            TyKind::Option(x, _) => self.family_held(x, all),
-            TyKind::Adt(d, _) if self.is_class(t) => all.push(self.class_root(d)),
-            TyKind::Array(e) => {
-                let list = self.canon(t);
-                if self.stays_as_written(t) && self.constant_lists.insert(list) {
-                    self.family_held(e, all);
+    /// Adds to `all` the roots of the classes whose objects a value of type `t` is or holds in what lies in it,
+    /// and notes the lists and counted objects in it that may last.
+    fn family_held(&mut self, t: TyId, all: &mut Vec<DefId>, depth: u32) {
+        // As deep as programs nest types; a generic class may hold ever larger ones.
+        if depth > 12 {
+            return;
+        }
+        let depth = depth + 1;
+        let open = self.mentions_params(t);
+        let parts = match *self.raw_kind(t) {
+            TyKind::Option(x, _) => vec![x],
+            TyKind::Adt(d, ref args) if self.is_class(t) => {
+                let generic = !args.is_empty() && !open;
+                all.push(self.class_root(d));
+                // What the fields hold here; the declared types of all are asked with the family.
+                match generic {
+                    true => self.fields_of(t).to_vec(),
+                    false => vec![],
                 }
             }
-            _ => (self.value_parts(t).into_iter().flatten()).for_each(|p| self.family_held(p, all)),
+            _ if open => vec![],
+            TyKind::Array(e) => {
+                let list = self.canon(t);
+                match self.stays_as_written(t) && self.constant_values.insert(list) {
+                    true => vec![e],
+                    false => vec![],
+                }
+            }
+            TyKind::Adt(d, _) => match self.hir.def(d) {
+                hir::Def::Enum(e) => {
+                    let n = e.variants.len() as u32;
+                    (0..n).flat_map(|v| self.variant_tys(t, v)).collect()
+                }
+                _ => {
+                    let object = self.canon(t);
+                    match self.value_parts(t) {
+                        Some(parts) => parts,
+                        None if self.stays_as_written(t) && self.constant_values.insert(object) => {
+                            self.fields_of(t).to_vec()
+                        }
+                        None => vec![],
+                    }
+                }
+            },
+            _ => vec![],
+        };
+        for p in parts {
+            self.family_held(p, all, depth);
         }
+    }
+
+    /// Is `t` a union whose members may last, with one that has a count among them?
+    pub(super) fn union_may_last(&mut self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = *self.raw_kind(t) else {
+            return false;
+        };
+        matches!(self.hir.def(d), hir::Def::Enum(_))
+            && !self.counts_atomically(t, 0)
+            && self.stays_as_written(t)
     }
 
     /// The class `d` as it is declared: its type with its own parameters.
@@ -221,10 +273,10 @@ impl Cx<'_> {
         }
         let by_name = self.written_by_name(t);
         let readonly = self.readonly_fields(d);
-        (0u32..).zip(&a.fields).all(|(i, f)| {
+        (0u32..).zip(&a.fields).fold(true, |all, (i, f)| {
             let fixed = f.name.starts_with('#') || !by_name || readonly.contains(&f.name);
             let quiet = fixed && !f.weak && !f.cell && !self.assigned_in_class(t, i);
-            quiet && self.field_stays(f.ty, asked)
+            quiet && self.field_stays(f.ty, asked) && all
         })
     }
 
@@ -264,11 +316,12 @@ impl Cx<'_> {
         self.field_stays(t, &mut vec![])
     }
 
-    /// Has a field declared with type `t` no count, an atomic one, or is it a function, or a list nobody
-    /// writes, or an object that lies in the field, of these? A type parameter may stand for anything: no.
+    /// May what a field declared with type `t` holds last (module docs)?
     fn field_stays(&mut self, t: TyId, asked: &mut Vec<DefId>) -> bool {
         match *self.raw_kind(t) {
-            TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Shared(_) => true,
+            TyKind::FnPtr { .. } | TyKind::Closure(_) | TyKind::Shared(_) | TyKind::Param(_) => {
+                true
+            }
             TyKind::Option(x, _) => self.field_stays(x, asked),
             TyKind::Adt(d, _) if self.is_class(t) => {
                 let root = self.class_root(d);
@@ -277,30 +330,57 @@ impl Cx<'_> {
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Str | TyKind::Literal(_) => {
                 true
             }
-            // A list whose elements hold lists of the same type, a tree, has no end to ask to: no.
-            TyKind::Array(e) => {
-                if self.lists_walk.contains(&t) || !self.list_unwritten(t) {
-                    return false;
+            TyKind::Array(_) | TyKind::Adt(..) if self.mentions_params(t) => true,
+            TyKind::Array(e) => self.once((t, asked), |cx, asked| {
+                let unwritten = cx.list_unwritten(t);
+                cx.field_stays(e, asked) && unwritten
+            }),
+            TyKind::Adt(d, _) => self.once((t, asked), |cx, asked| {
+                if let hir::Def::Enum(e) = cx.hir.def(d) {
+                    let n = e.variants.len() as u32;
+                    let parts: Vec<TyId> = (0..n).flat_map(|v| cx.variant_tys(t, v)).collect();
+                    return cx.all_stay(parts, asked);
                 }
-                self.lists_walk.push(t);
-                let stays = self.field_stays(e, asked);
-                self.lists_walk.pop();
-                stays
-            }
-            _ => match self.value_parts(t) {
-                Some(parts) => parts.into_iter().all(|p| self.field_stays(p, asked)),
-                None => false,
-            },
+                if let Some(parts) = cx.value_parts(t) {
+                    return cx.all_stay(parts, asked);
+                }
+                let unwritten = cx.boxed(t) && cx.object_unwritten(t);
+                let parts = cx.fields_of(t).to_vec();
+                cx.all_stay(parts, asked) && unwritten
+            }),
+            _ => false,
         }
+    }
+
+    /// [`Self::field_stays`] of each of `parts`. All are asked, so that one more pass has the answer to all
+    /// (boxing/lists.rs `stays_unwritten`).
+    fn all_stay(&mut self, parts: Vec<TyId>, asked: &mut Vec<DefId>) -> bool {
+        (parts.into_iter()).fold(true, |all, p| self.field_stays(p, asked) && all)
+    }
+
+    /// `ask` of type `t`, whose values may hold others of the type: one met again while it is asked says yes, as
+    /// [`Self::clean_in`] does.
+    fn once(
+        &mut self,
+        (t, asked): (TyId, &mut Vec<DefId>),
+        ask: impl FnOnce(&mut Self, &mut Vec<DefId>) -> bool,
+    ) -> bool {
+        if self.values_asked.contains(&t) {
+            return true;
+        }
+        self.values_asked.push(t);
+        let is = ask(self, asked);
+        self.values_asked.pop();
+        is
     }
 }
 
-/// The types of the slots nothing assigns.
-fn unassigned(hir: Whole<'_>, assigned: &FxHashSet<DefId>) -> Vec<TyId> {
+/// The slots nothing assigns, with their types.
+fn unassigned(hir: Whole<'_>, assigned: &FxHashSet<DefId>) -> Vec<(DefId, TyId)> {
     let slots = hir.module_state().into_iter().flat_map(|m| &m.slots);
     slots
         .filter_map(|d| match hir.def(*d) {
-            hir::Def::Global(g) if !g.weak && !assigned.contains(d) => Some(g.ty),
+            hir::Def::Global(g) if !g.weak && !assigned.contains(d) => Some((*d, g.ty)),
             _ => None,
         })
         .collect()

@@ -208,8 +208,8 @@ pub(crate) enum Glue {
     ObjTrace,
     WeakRetain,
     WeakRelease,
-    /// `(object: ptr) -> bool`: marks an object of the class and what it holds as lasting, and asks the
-    /// functions in them to last (module_state/lasting_deep.rs).
+    /// `(value: ptr) -> bool`: marks an object of the class, or the value of the type at the address, and what it
+    /// holds as lasting, and asks the functions in them to last (module_state/lasting_deep.rs).
     AskLast,
     WeakBoxTrace,
     /// The trace of the box of a function value of the type (trace_env.rs).

@@ -90,6 +90,7 @@ macro_rules! with_fields {
             frozen_arrays
             list_any_write
             list_writes
+            writes_asked
             never_fns
         }
     };

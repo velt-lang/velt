@@ -114,7 +114,7 @@ impl Cx<'_> {
             TyKind::Option(x, _) => x,
             _ => t,
         };
-        if self.may_be_lasting(object) {
+        if self.may_be_lasting(object) || self.union_may_last(object) {
             self.deep_met = true;
             return true;
         }

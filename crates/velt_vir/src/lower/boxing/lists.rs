@@ -29,13 +29,14 @@ use std::rc::Rc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{
-    self, Callee, DefId, ExprKind as E, Intrinsic as I, LocalId, PassMode, StmtKind as S, TyId,
-    TyKind, UseMode,
+    self, AdtKind, Callee, DefId, ExprKind as E, Intrinsic as I, LocalId, PassMode, StmtKind as S,
+    TyId, TyKind, UseMode,
 };
 
 use super::Boxing;
 use crate::lower::frame_envs::children;
 use crate::lower::module_state::{makes_new_list, only_reads};
+use crate::lower::std_defs::not_there::Mark;
 use crate::lower::whole::Whole;
 use crate::lower::{record, Cx};
 
@@ -58,9 +59,53 @@ const ANY_METHODS: &str = "std/lang/hooks/any";
 pub(in crate::lower) type ListWrites = FxHashMap<DefId, Rc<[TyId]>>;
 
 impl Cx<'_> {
-    /// Does some code write a list of type `t` that it has not just made (module docs)?
-    pub(in crate::lower) fn list_written(&mut self, t: TyId) -> bool {
-        !self.asks_of_lists() || self.boxing.written_lists.contains(&t)
+    /// Does no code write a list of type `t`, or an object of it through an `any`, but one it has just made
+    /// (module docs)?
+    ///
+    /// Of a type that was never asked about the answer is no, and the next pass has the right one: only
+    /// a program with a constant that may last is lowered once more for it.
+    pub(in crate::lower) fn stays_unwritten(&mut self, t: TyId) -> bool {
+        if !self.asks_of_lists() {
+            return false;
+        }
+        self.facts.writes_asked.insert(t);
+        self.boxing.unwritten.contains(&t) && !self.boxing.written_after.contains(&t)
+    }
+
+    /// Does no code write a field of an object of type `t`, an object type that is no class's? So far as the
+    /// program names its fields; a write through an `any` is asked of the types that one holds. Nor is
+    /// its count word used for anything but its count.
+    pub(in crate::lower) fn object_unwritten(&mut self, t: TyId) -> bool {
+        let t = self.ph_rep(t);
+        let t = self.canon(t);
+        let TyKind::Adt(d, _) = *self.raw_kind(t) else {
+            return false;
+        };
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return false;
+        };
+        let plain = a.kind != AdtKind::Class && !a.is_copy && !a.c_type && !a.absent;
+        if !plain || a.dispose.is_some() || self.mentions_params(t) {
+            return false;
+        }
+        let quiet = a.fields.iter().all(|f| !f.weak && !f.cell);
+        let marked = self.marked(Mark::Assigned, d)
+            || self.marked(Mark::Freezable, d)
+            || self.keeps_extras(d)
+            || self.is_extra_keys(t)
+            || self.lock_counted(t)
+            || self.weak_capable(t)
+            || self.slot_target(t)
+            || self.runs_traps(t);
+        quiet && !marked && self.stays_unwritten(t)
+    }
+
+    /// Is a name of a field of `d` among those the program writes through an `any`?
+    fn names_written(&mut self, d: DefId) -> bool {
+        let hir::Def::Adt(a) = self.hir.def(d) else {
+            return true;
+        };
+        (a.fields.iter()).any(|f| self.facts.any_write_keys.contains(&f.name))
     }
 
     /// Is there a constant that may hold a list, in a field or a function too?
@@ -137,25 +182,36 @@ impl Cx<'_> {
                 self.facts.list_writes.insert(t);
             }
         }
-        // Written by an index through an `any` that holds one, or through what stands for it: a view, a
-        // proxy.
+        // Written by an index or a name through an `any` that holds one, or through what stands for it: a
+        // view, a proxy.
         let stands = !next.array_views.is_empty()
             || !next.record_views.is_empty()
             || !next.proxy_types.is_empty()
             || next.proxies_anywhere.get();
-        if stands || self.facts.list_any_write.get() || self.facts.any_delete.get() {
-            let held: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
-            for t in held {
-                let t = self.canon(t);
-                if matches!(self.kind(t), TyKind::Array(_)) {
-                    self.facts.list_writes.insert(t);
-                }
+        let all = stands || self.facts.list_any_write.get() || self.facts.any_delete.get();
+        let held: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
+        for t in held {
+            let t = self.canon(t);
+            let written = match self.kind(t) {
+                TyKind::Array(_) => all,
+                TyKind::Adt(d, _) => all || self.names_written(d),
+                _ => false,
+            };
+            if written {
+                self.facts.list_writes.insert(t);
             }
         }
         // The mark of a frozen list is in its count word, where the mark of one that lasts would be.
         let frozen: Vec<TyId> = self.facts.frozen_arrays.iter().copied().collect();
         (self.facts.list_writes).extend(frozen);
-        (next.written_lists).extend(self.facts.list_writes.iter().copied());
+        let asked: Vec<TyId> = self.facts.writes_asked.iter().copied().collect();
+        for t in asked {
+            if !self.facts.list_writes.contains(&t) {
+                next.unwritten.insert(t);
+            } else if self.boxing.unwritten.contains(&t) {
+                next.written_after.insert(t);
+            }
+        }
     }
 }
 

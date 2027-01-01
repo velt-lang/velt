@@ -326,3 +326,63 @@ const word = new Word(\"w\");",
     );
     meets(&declared, "word.text + texts(word.text)", "ww1w2w3");
 }
+
+/// Lists nobody writes in a field, of a class and of those around it, and what a generic class holds: the walk knows
+/// what it is in each object.
+#[test]
+fn tasks_that_read_lists_and_what_generic_classes_hold_run_beside_each_other() {
+    let list = "class B {\n  readonly all: number[] = [2];\n}\nclass D extends B {}\nclass E extends B {}\n\
+                const d = new D();\nconst e: B = new E();";
+    meets(list, "d.all.length + e.all.length", "2");
+    let generic = "type Given<T> = { kind: \"one\"; of: T } | { kind: \"all\"; list: T[] };
+class Foo {
+  readonly n: number;
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+class Pages<T> {
+  readonly given: Given<T> | null;
+  readonly first: T;
+  constructor(given: Given<T> | null, first: T) {
+    this.given = given;
+    this.first = first;
+  }
+}
+const n = process.argv.length;
+const foos = new Pages<Foo>({ kind: \"all\", list: [new Foo(n), new Foo(3)] }, new Foo(4));
+const texts = new Pages<string>({ kind: \"one\", of: \"a\" + n }, \"b\");
+function told<T>(p: Pages<T>, as: (x: T) => number): number {
+  const g = p.given;
+  return as(p.first) + (g === null ? 0 : g.kind === \"one\" ? as(g.of) : as(g.list[1]));
+}";
+    meets(
+        generic,
+        "told(foos, (f) => f.n) + told(texts, (t) => t.length)",
+        "10",
+    );
+}
+
+/// Objects of an object type that the program compares, so that they are counted, in a list and as a tree.
+#[test]
+fn tasks_that_read_objects_of_an_object_type_run_beside_each_other() {
+    let declared = "type Item = { text: string; items: Item[] };
+const n = process.argv.length;
+const items: Item[] = [{ text: \"a\" + n, items: [{ text: \"b\", items: [] }] }, { text: \"c\", items: [] }];
+function same(x: Item, y: Item): boolean {
+  return x === y;
+}
+function size(i: Item): number {
+  let s = i.text.length;
+  for (const x of i.items) {
+    s += size(x);
+  }
+  return s;
+}
+const first = (): Item => items[0];";
+    meets(
+        declared,
+        "size(first()) + (same(first(), items[0]) ? 1 : 0)",
+        "4",
+    );
+}

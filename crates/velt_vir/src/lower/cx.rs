@@ -178,8 +178,6 @@ pub(super) struct Cx<'h> {
     /// Whether a constant asks which lists are written, and what each definition writes
     /// (boxing/lists.rs).
     pub(super) lists_asked: Option<bool>,
-    /// The list types being asked whether they may last (module_state/lasting_class.rs).
-    pub(super) lists_walk: Vec<velt_sema::hir::TyId>,
     pub(super) list_writes_of: super::boxing::ListWrites,
     /// The constants that are only used in place (module_state/used_in_place.rs), once asked.
     pub(super) used_in_place: Option<module_state::UsedInPlace>,
@@ -296,8 +294,10 @@ pub(super) struct Cx<'h> {
     pub(super) lasting_words: FxHashMap<u32, crate::vir::StaticId>,
     /// The families whose objects module constants nothing assigns may hold (module_state/lasting_class.rs).
     pub(super) constant_classes: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
-    /// The types of the lists in them that may last (the same).
-    pub(super) constant_lists: rustc_hash::FxHashSet<TyId>,
+    /// The types of the lists and counted objects in them that may last (the same).
+    pub(super) constant_values: rustc_hash::FxHashSet<TyId>,
+    /// Those being asked whether they may (the same).
+    pub(super) values_asked: Vec<TyId>,
     /// Memoized `keeps_param` answers (kept_params.rs).
     pub(super) kept_params: FxHashMap<(DefId, u32), bool>,
     /// Memoized `quiet` answers, per level (quiet.rs).

@@ -463,7 +463,8 @@ impl Cx<'_> {
             tuple_views,
             frozen_arrays,
             // Not seeded: what the code of this version writes.
-            written_lists: _,
+            unwritten: _,
+            written_after: _,
             // Not seeded: what a call asks, no representation.
             never_fns: _,
             lock_values,
