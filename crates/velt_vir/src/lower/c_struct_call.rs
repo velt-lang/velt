@@ -380,7 +380,7 @@ impl FnLower<'_, '_> {
     }
 
     /// A slot of the aggregate of `words`.
-    fn words_slot(&mut self, words: &[Ty]) -> vir::Local {
+    pub(super) fn words_slot(&mut self, words: &[Ty]) -> vir::Local {
         let a = self.words_agg(words);
         self.temp(Ty::Agg(a))
     }

@@ -132,6 +132,10 @@ fn a_panic_in_a_c_function_pointer_does_not_unwind_into_c() {
 mod c_str;
 
 #[cfg(unix)]
+#[path = "c_callbacks/handles.rs"]
+mod handles;
+
+#[cfg(unix)]
 #[path = "c_callbacks/misuse.rs"]
 mod misuse;
 

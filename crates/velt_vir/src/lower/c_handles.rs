@@ -8,11 +8,13 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
+use super::operand::proj;
 use super::{cint, FnLower};
-use crate::vir::{BinOp, Operand, Rvalue, Terminator, Ty};
+use crate::vir::{BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 const HANDLE_ENTER: &str = velt_common::std_hook!(ffi_handle_enter);
 const HANDLE_LEAVE: &str = velt_common::std_hook!(ffi_handle_leave);
+const HANDLES_LEAVE: &str = velt_common::std_hook!(ffi_handles_leave);
 const HANDLE_CLOSED: &str = velt_common::std_hook!(ffi_handle_closed);
 
 /// std's `NativeHandle` (std/ffi/native_handle.velt).
@@ -69,14 +71,27 @@ impl FnLower<'_, '_> {
         ptrs
     }
 
-    /// Leaves the handles of `blocks` after their call.
+    /// Leaves the handles of `blocks` after their call. A release may throw, and the other handles are
+    /// left all the same: std does it for several.
     pub(super) fn leave_handles(&mut self, blocks: &[Operand]) {
-        if blocks.is_empty() {
-            return;
-        }
-        let leave = self.ffi_hook(HANDLE_LEAVE);
-        for b in blocks {
-            self.call_def(leave, vec![], vec![b.clone()], &[]);
+        match blocks {
+            [] => {}
+            [one] => {
+                let leave = self.ffi_hook(HANDLE_LEAVE);
+                self.call_def(leave, vec![], vec![one.clone()], &[]);
+            }
+            several => {
+                let leave = self.ffi_hook(HANDLES_LEAVE);
+                let words = self.words_slot(&vec![Ty::U64; several.len()]);
+                for (k, b) in several.iter().enumerate() {
+                    let word = proj(&Place::local(words), Proj::Field(k as u32));
+                    self.assign(word, Rvalue::Use(b.clone()));
+                }
+                let at = self.addr(Place::local(words));
+                let at = self.rvalue_temp(Ty::U64, Rvalue::Cast(at, Ty::U64));
+                let n = cint(several.len() as i128, Ty::U64);
+                self.call_def(leave, vec![], vec![at, n], &[]);
+            }
         }
     }
 }
