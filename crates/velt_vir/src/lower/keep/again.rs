@@ -250,6 +250,7 @@ impl<'h> Cx<'h> {
             never_taken: |()| () => cx.lw().never_taken();
             views_throw: |()| () => cx.views_throw();
             proxy_traps: |()| () => cx.proxy_traps();
+            any_proxies: |()| () => cx.any_proxies();
             text_throws: |t| TyId => cx.text_throws(t);
             held_throws: |()| () => cx.held_throws();
             cpu_check: |d| DefId => cx.cpu_check(d);
