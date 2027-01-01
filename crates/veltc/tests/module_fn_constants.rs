@@ -96,7 +96,11 @@ fn tasks_that_read_an_arrow_run_beside_each_other() {
 
 #[test]
 fn tasks_that_read_an_arrow_held_as_any_run_beside_each_other() {
-    meets("const add: any = (n: number): number => n + 1;", "add(1)", "2");
+    meets(
+        "const add: any = (n: number): number => n + 1;",
+        "add(1)",
+        "2",
+    );
 }
 
 #[test]
