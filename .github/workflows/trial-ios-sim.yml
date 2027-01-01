@@ -31,17 +31,6 @@ jobs:
           xcrun --sdk iphonesimulator --show-sdk-version
           xcrun simctl list runtimes
           xcrun simctl list devices available
-      - name: velt, and the simulator's runtime
-        run: |
-          cargo build --workspace
-          for target in "$TARGET" aarch64-apple-ios; do
-            rustup target add "$target"
-            cargo build -p velt_support --target "$target"
-            target/debug/velt-kit build --target "$target" \
-              --runtime "target/$target/debug/libvelt_support.a" --out "target/lib/targets/$target"
-          done
-          echo "VELT_ZIG=$(scripts/fetch-zig.sh "$HOME/.velt")" >> "$GITHUB_ENV"
-          echo "VELT_STD=$PWD/std" >> "$GITHUB_ENV"
       - name: a simulator
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c '
@@ -54,50 +43,14 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b | tail -n 2
           echo "DEVICE=$device" >> "$GITHUB_ENV"
-      - name: hello, debug and release
+      - name: which format texts the log can show
         run: |
-          for mode in "" --release; do
-            target/debug/velt build $mode --target "$TARGET" tests/golden/m1/hello.velt -o "$RUNNER_TEMP/hello"
-            xcrun vtool -show-build "$RUNNER_TEMP/hello"
-            otool -L "$RUNNER_TEMP/hello"
-            got=$(xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/hello")
-            echo "hello ${mode:-debug}: $got"
-            [ "$got" = "Hello, Velt!" ]
+          for flags in -O0 -O2; do
+            name="Try${flags#-}"
+            xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.4-simulator -w $flags trial/syslog.c -o "$RUNNER_TEMP/$name"
+            xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/$name"
+            sleep 3
+            echo "== $flags"
+            xcrun simctl spawn "$DEVICE" log show --last 2m --style compact --predicate "process == \"$name\"" | cut -c1-200
+            xcrun simctl spawn "$DEVICE" log show --last 2m --style compact --predicate "process == \"$name\"" | grep -c "xxEND" || true
           done
-      - name: what the platform says of itself
-        if: ${{ !cancelled() }}
-        run: |
-          target/debug/velt build --target "$TARGET" trial/facts.velt -o "$RUNNER_TEMP/facts"
-          xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/facts"
-      - name: an app's output in the system's log
-        if: ${{ !cancelled() }}
-        run: |
-          failed=0
-          turn=0
-          for mode in --release "" --release ""; do
-            turn=$((turn + 1))
-            name="Logs$turn"
-            echo "== $name ${mode:-debug}"
-            target/debug/velt build $mode --target "$TARGET" trial/log.velt -o "$RUNNER_TEMP/$name"
-            python3 scripts/ios-app.py "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.app" --id "com.example.$name"
-            xcrun simctl install "$DEVICE" "$RUNNER_TEMP/$name.app"
-            date +%T
-            xcrun simctl launch "$DEVICE" "com.example.$name"
-            for try in 1 2 3 4 5 6; do
-              sleep 5
-              xcrun simctl spawn "$DEVICE" log show --last 3m --info --debug --style compact \
-                --predicate "process == \"$name\"" > "$RUNNER_TEMP/$name.txt" 2>&1
-              if grep -qF "LOG the uncaught end" "$RUNNER_TEMP/$name.txt"; then break; fi
-            done
-            echo "looked $try times"
-            for text in "LOG one line" "LOG two" "LOG lines" "LOG the long line's end" "LOG an error" "LOG the uncaught end"; do
-              grep -qF "$text" "$RUNNER_TEMP/$name.txt" || { echo "not in the log: $text"; failed=1; }
-            done
-            echo "-- its whole log"; cut -c1-250 "$RUNNER_TEMP/$name.txt" | tail -n 40
-            echo "-- its output to a file"
-            xcrun simctl launch --stdout="$RUNNER_TEMP/$name.out" --stderr="$RUNNER_TEMP/$name.err" "$DEVICE" "com.example.$name" || true
-            sleep 5
-            cut -c1-100 "$RUNNER_TEMP/$name.out" "$RUNNER_TEMP/$name.err" || true
-            echo "-- crash reports"; find ~/Library/Logs/DiagnosticReports -name "$name*" -print -exec head -c 3000 {} \; || true
-          done
-          exit $failed
