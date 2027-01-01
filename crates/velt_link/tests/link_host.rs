@@ -282,6 +282,7 @@ fn link_and_run_on_host() {
         release: false,
         native: &[],
         c_libs: rust_std_libs(),
+        library: None,
     })
     .unwrap_err();
     assert!(

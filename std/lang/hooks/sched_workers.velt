@@ -5,7 +5,7 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
-import { exportedAddress, inline, noInline, strByteAt , stdUsed } from "velt/lang/intrinsics";
+import { exportedAddress, inline, noInline, strByteAt, stdUsed } from "velt/lang/intrinsics";
 import * as park from "#sched-park";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
