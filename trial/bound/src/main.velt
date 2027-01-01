@@ -1,0 +1,9 @@
+declare c("bound") function bound_seconds(): i64;
+declare c("bound") function bound_simulator(): i32;
+
+function main() {
+  // SAFETY: take nothing and keep nothing.
+  console.log("seconds", unsafe { bound_seconds() });
+  // SAFETY: as above.
+  console.log("simulator", unsafe { bound_simulator() });
+}

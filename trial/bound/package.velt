@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "ios-bound",
+  version: "0.1.0",
+  description: "A Rust crate with C code and bindgen",
+  native: { c: { bound: { crate: "native/bound" } }, targets: ["aarch64-apple-ios-sim"] },
+};
