@@ -760,14 +760,6 @@ impl Cx<'_> {
         }
         b
     }
-
-    /// Whether the lowering of this pass, started from a seed, has to be done again without it: a
-    /// lock's `read` may follow the seed ([`Cx::excludes_by_facts`]), or the seed's
-    /// program made proxies and this one makes none (module docs).
-    pub(in crate::lower) fn seed_outlived(&mut self, next: &Boxing) -> bool {
-        self.excludes_by_facts(next)
-            || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
-    }
 }
 
 /// The program-wide choices of `b`, as [`FLAGS`] names them.

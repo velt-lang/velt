@@ -4,7 +4,7 @@ use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::super::set_kinds::HoldsDefs;
 use super::names::Names;
-use super::{CountedSeed, ProxySeed, ARRAY_VIEWS, RECORD_VIEWS, TUPLE_VIEWS};
+use super::{Boxing, CountedSeed, ProxySeed, ARRAY_VIEWS, RECORD_VIEWS, TUPLE_VIEWS};
 use crate::lower::can_throw::{Standing, Viewed};
 use crate::lower::record;
 use crate::lower::Cx;
@@ -90,5 +90,15 @@ impl Cx<'_> {
             viewed.note_other();
         }
         viewed
+    }
+}
+
+impl Cx<'_> {
+    /// Whether the lowering of this pass, started from a seed, has to be done again without it: a
+    /// lock's `read` may follow the seed ([`Cx::excludes_by_facts`]), or the seed's
+    /// program made proxies and this one makes none (boxing/seed.rs).
+    pub(in crate::lower) fn seed_outlived(&mut self, next: &Boxing) -> bool {
+        self.excludes_by_facts(next)
+            || (next.proxies_anywhere.get() && !self.makes_proxies_anywhere())
     }
 }
