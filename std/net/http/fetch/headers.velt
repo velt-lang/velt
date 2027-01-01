@@ -4,15 +4,7 @@
 // One flat list, `[name, value, name, value, …]`, in insertion order: names are lowercased when
 // they are added (header names are case-insensitive), values have surrounding whitespace removed.
 // The `fetch` client parses a response's headers into that format, so they arrive as one array
-// without being copied again. Lookups scan the list: a message has a handful of headers, for which
-// a scan beats hashing. A received request's headers stay with its server (its `RequestSource`)
-// until something needs all of them: `get` and `has` look one name up there. The headers of a
-// response made here start with the `content-type` its body implies held as a number (`implied`),
-// which the server writes as it is; it becomes the list's first entry when something reads or
-// changes `content-type` or needs the whole list. The first header added to an empty `Headers` is
-// kept as it was given, outside the list (a new response usually gets one or two:
-// `res.headers.set("server", "velt")` makes no list and lowercases nothing); anything else moves it
-// into the list first.
+// without being copied again. What is kept outside the list: header_text.velt.
 //
 // As in the standard, `get` joins repeated headers with ", " and iteration yields the names in
 // sorted order with repeats joined, except `set-cookie`, whose values are yielded one by one
@@ -20,15 +12,13 @@
 // (`TypeError`, header_valid.velt). A fetched response's and a received request's headers are
 // immutable: changing them throws (`TypeError: immutable`).
 //
-// `throws never` on what throws these: a clause says what a function of the program's own with a written
-// clause has to name, and one that says `throws IoError` must still be able to read a header. The
-// error is thrown and caught all the same.
+// `throws never` on what throws these: a caller's own written clause needn't name them.
 
 import { impliedType } from "velt/net/http/fetch/body";
-import { checkEntry, checkName } from "velt/net/http/fetch/header_valid";
+import { checkEntry, checkName, immutable } from "velt/net/http/fetch/header_valid";
 import { RequestSource } from "velt/net/http/fetch/source";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
-import { cold, inline, noInline } from "velt/lang/intrinsics/decorators";
+import { inline } from "velt/lang/intrinsics/decorators";
 import { INSPECT } from "velt/lang/hooks/keys";
 import {
   isContentType,
@@ -47,22 +37,11 @@ export type HeadersInit =
   | Record<string, string>
   | (readonly (readonly [string, string])[]);
 
-/** Node's error for a change of headers that take none: a fetched response's. */
-@cold
-@noInline
-function immutable(): TypeError {
-  return new TypeError("immutable");
-}
-
 export class Headers {
-  // `[name, value, …]`: lowercase names, trimmed values; with `one`, the entries after the
-  // first. Null while there are none, so a new `Headers` allocates no list.
+  // `[name, value, …]`, trimmed; with `one`, the entries after the first. Null while there are none.
   private list: string[] | null = null;
   // The first entry, as it was given (name not lowercased, value not trimmed), while `one`: a
-  // response's first header (`res.headers.set("server", …)` on a new response) is stored here,
-  // without a list to allocate or a name to lowercase, and a server hands it to the runtime as
-  // it is (the runtime lowercases names and trims values). Anything that needs more than that
-  // moves it into the list first (`spill`).
+  // response's first header, which a server sends as it is. `spill` moves it into the list.
   private name0: string = "";
   private value0: string = "";
   private one: bool = false;
@@ -70,8 +49,7 @@ export class Headers {
   private frozen: bool = false;
   // The received request whose headers the list does not hold yet; null once loaded.
   private received: RequestSource | null = null;
-  // The `content-type` a response's body implies (`impliedType`), not in the list yet; 0 when
-  // there is none or it was moved there (std sets it).
+  // The `content-type` a response's body implies (`impliedType`) while it isn't in the list, or 0.
   private implied: u32 = 0;
 
   constructor(init: HeadersInit | null = null) throws never {

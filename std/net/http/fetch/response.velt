@@ -2,15 +2,11 @@
 // what a server handler returns (`serve`), or a response built with `new Response(body, init)`
 // / `Response.json(data)`.
 //
-// A fetched response holds the transport's response (`Fetched` of `#http-transport`: client/fetched.velt,
-// or client/transport/js_fetched.velt on JS hosts) whose head has arrived; its body is received by the first `text()`, `json()`, `bytes()` or
-// `arrayBuffer()`, or chunk by chunk through `res.body` (a second read throws, as in JS). A
-// compressed body (`content-encoding: gzip`, `deflate`, `br`) arrives decoded. Dropping the
-// response closes the connection of a body nobody read. The status text and headers are made
-// into strings the first time they are read (most programs read neither), and stay readable
-// after the body was read. A built response
-// makes no `Headers` until they are read: the `content-type` its body implies waits in
-// `headImplied`, and a server sends it from there.
+// A fetched response holds the transport's (`Fetched` of `#http-transport`), whose head has arrived. Its
+// body is received, decoded, by the first `text()`, `json()`, `bytes()` or `arrayBuffer()`, or chunk by
+// chunk through `res.body`; dropping the response closes the connection of a body nobody read. Status
+// text and headers are made when first read. A built response makes no `Headers` until then: the
+// `content-type` its body implies waits in `headImplied`, and a server sends it from there.
 //
 // `throws never` on what throws an error for wrong arguments: see headers.velt.
 
@@ -33,7 +29,7 @@ import { Fetched } from "#http-transport";
 import { ResponseParts } from "velt/net/http/fetch/parts";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { absoluteUrl } from "velt/net/http/fetch/request_url";
-import { cold, noInline } from "velt/lang/intrinsics/decorators";
+import { asStatus, isReason, refused, takes } from "velt/net/http/fetch/response_init_check";
 import { Remote } from "velt/net/http/fetch/response_remote";
 import { BodyCell } from "velt/net/http/fetch/response_cell";
 import {
@@ -46,37 +42,6 @@ import {
   serverParts,
   TEXT,
 } from "velt/net/http/fetch/response_body";
-
-/** `status` as JavaScript takes one: an `unsigned short`, so modulo 65536 (`65736` is 200). */
-function asStatus(status: i64): i64 {
-  return status & 0xffff;
-}
-
-/** Whether a response with a body may have `status`. */
-function takes(status: i64): bool {
-  return status >= 200 && status <= 599 && status != 204 && status != 205 && status != 304;
-}
-
-/** Whether `text` may follow a status: no character below a space but a tab, none above U+00FF, no DEL. */
-@noInline
-function isReason(text: string): bool {
-  for (let i: i64 = 0; i < (text.length as i64); i++) {
-    const c = text.charCodeAt(i) as i64;
-    if ((c < 32 && c != 9) || c == 127 || c > 255) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** Node's error for the options of a response with `status`, which the constructor refused. */
-@cold
-@noInline
-function refused(status: i64): RangeError | TypeError {
-  return status < 200 || status > 599
-    ? new RangeError('init["status"] must be in the range of 200 to 599, inclusive.')
-    : new TypeError(`Response constructor: Invalid response status code ${status}`);
-}
 
 export class Response {
   private headCode: i64 = 200;
@@ -341,9 +306,6 @@ export class Response {
     return remote;
   }
 
-  // `body` is in velt/net/http/fetch/streams, loaded with the streams it gives
-  // (std/prelude/global/fetch_body.velt).
-
   // Whether the response has a body to stream (`body` is not null).
   private streams(): bool {
     const code = this.headCode;
@@ -381,16 +343,14 @@ export class Response {
     return responseBytes(this);
   }
 
-  // `bytes()` and `arrayBuffer()` are in velt/net/http/fetch/typed, loaded with the typed arrays they
-  // give (std/prelude/global/fetch_bytes.velt).
+  // In files of their own: `body` (streams.velt), `bytes()` and `arrayBuffer()` (typed.velt).
 
   // The body's chunks, for `BodyStream` (std only); reading them uses the body up.
   private chunks(): AsyncIterator<u8[]> {
     return responseChunks(this);
   }
 
-  // What a server writes for this response (`responseParts`, parts.velt; `serverParts`,
-  // response_body.velt).
+  // What a server writes for this response (`responseParts`, parts.velt).
   private serverBody(): ResponseParts throws IoError {
     return serverParts(this);
   }

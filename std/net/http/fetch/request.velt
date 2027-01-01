@@ -1,9 +1,5 @@
-// velt/net/http (internal): the WHATWG `Request` (https://veltlang.com/docs/std/net/http/; `RequestInit` is in
-// request_init.velt): a request
-// `fetch` can send, made from a URL and the same options `fetch` takes, or one a server received
-// (`serverRequest`, source.velt).
-//
-// A received request reads its server's `RequestSource` lazily, as a fetched
+// velt/net/http (internal): the WHATWG `Request` (https://veltlang.com/docs/std/net/http/; `RequestInit`:
+// request_init.velt), one `fetch` can send or one a server received (`serverRequest`, source.velt). A received request reads its server's `RequestSource` lazily, as a fetched
 // `Response` does: its URL, method and headers are made the first time they are read, and its
 // body is received while it is read (`text()`, `json()`, `bytes()`, or chunk by chunk through
 // `req.body`). So a handler pays only for what it looks at, and the state only a request made

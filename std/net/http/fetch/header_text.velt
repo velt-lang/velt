@@ -1,5 +1,15 @@
 // velt/net/http (internal): the text of `Headers` (headers.velt): HTTP whitespace, header names
 // compared, and the entries in iteration order.
+//
+// The list of a `Headers`: lookups scan the list: a message has a handful of headers, for which
+// a scan beats hashing. A received request's headers stay with its server (its `RequestSource`)
+// until something needs all of them: `get` and `has` look one name up there. The headers of a
+// response made here start with the `content-type` its body implies held as a number (`implied`),
+// which the server writes as it is; it becomes the list's first entry when something reads or
+// changes `content-type` or needs the whole list. The first header added to an empty `Headers` is
+// kept as it was given, outside the list (a new response usually gets one or two:
+// `res.headers.set("server", "velt")` makes no list and lowercases nothing); anything else moves it
+// into the list first.
 
 import { inline } from "velt/lang/intrinsics/decorators";
 import { Headers } from "velt/net/http/fetch/headers";

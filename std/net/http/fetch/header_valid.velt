@@ -31,6 +31,13 @@ export function checkName(method: string, name: string) throws TypeError {
   }
 }
 
+/** Node's error for a change of headers that take none: a fetched response's. */
+@cold
+@noInline
+export function immutable(): TypeError {
+  return new TypeError("immutable");
+}
+
 // Is `s` letters, digits and `-`, and some?
 @inline("always")
 function plainName(s: string): bool {
