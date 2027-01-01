@@ -23,7 +23,57 @@ use super::super::local_async::targets::{
 use super::hidden::Hidden;
 use super::of_unit::Holding;
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+
+/// Is the call of `callee` (on a receiver of type `recv`) one through an interface that the
+/// program has no value of: no class or object type implements it (`Ctx::has_impl`) or an
+/// interface below it or one whose values convert to it, no `any` is converted to one of them,
+/// and no extern hands the program a value made outside it? Such a call never runs, so it has no
+/// targets at all, which is another answer than targets that aren't known: std's interface for
+/// the sessions of a TLS server, in a program that has std's TLS code for `fetch` and makes no
+/// server, says nothing of the program's own methods of that name (#8397).
+pub(in crate::ownership) fn never_runs(
+    cx: &Ctx,
+    lits: &Literals,
+    callee: &Callee,
+    recv: Option<TyId>,
+) -> bool {
+    let iface = match callee {
+        Callee::ParamMethod { iface, .. } => *iface,
+        Callee::Dyn { .. } => match recv.map(|t| cx.ty.kind(t)) {
+            Some(TyKind::Dyn(iface, _)) => *iface,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let (from_any, outside) = lits.made_elsewhere();
+    if outside {
+        return false;
+    }
+    // The interface, and those whose values convert to it.
+    let mut wanted = cx.converting_to(iface);
+    wanted.push(iface);
+    // Is `have`, or an interface above it, one of them?
+    let gives = |have: DefId| {
+        let mut seen = vec![];
+        let mut work = vec![have];
+        while let Some(i) = work.pop() {
+            if wanted.contains(&i) {
+                return true;
+            }
+            if seen.contains(&i) {
+                continue;
+            }
+            seen.push(i);
+            if let Some(info) = cx.iface(i) {
+                work.extend(info.parents.iter().map(|p| p.iface));
+            }
+        }
+        false
+    };
+    !from_any.iter().any(|&i| gives(i))
+        && !(cx.impls.iter()).any(|i| gives(i.iface) && cx.has_impl(i))
+}
 
 /// The functions and closures the program has, in definition order: by units, those of std's unit
 /// its code reaches (`lazy_std::walks`), told without reading the others, which decodes them.
@@ -159,6 +209,8 @@ impl Dispatch {
             let recv = args.first().map(|a| a.ty);
             let t = match targets_for(cx, lits, callee, recv) {
                 Some(t) => t,
+                // Through an interface the program has no value of: it runs nothing.
+                None if never_runs(cx, lits, callee, recv) => return,
                 None => {
                     let Some(t) = targets_by_name(cx, (lits, by_name), callee, recv) else {
                         return;
