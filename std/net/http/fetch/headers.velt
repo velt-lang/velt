@@ -15,7 +15,13 @@
 // `throws never` on what throws these: a caller's own written clause needn't name them.
 
 import { impliedType } from "velt/net/http/fetch/body";
-import { checkEntry, checkName, immutable } from "velt/net/http/fetch/header_valid";
+import {
+  checkEntry,
+  checkName,
+  entryError,
+  immutable,
+  plainEntry,
+} from "velt/net/http/fetch/header_valid";
 import { RequestSource } from "velt/net/http/fetch/source";
 import { arraySwap, arrayTruncate } from "velt/lang/intrinsics";
 import { inline } from "velt/lang/intrinsics/decorators";
@@ -179,10 +185,12 @@ export class Headers {
 
   /** Adds a value; a header that already has one gets another. */
   append(name: string, value: string) throws never {
-    if (this.frozen) {
-      throw immutable();
+    if (this.frozen || !plainEntry(name, value)) {
+      const e = entryError(this.frozen, "append", name, value);
+      if (e != null) {
+        throw e;
+      }
     }
-    checkEntry("append", name, value);
     this.appendEntry(name, value);
   }
 
@@ -207,10 +215,12 @@ export class Headers {
 
   /** Replaces every value of `name` with `value`. */
   set(name: string, value: string) throws never {
-    if (this.frozen) {
-      throw immutable();
+    if (this.frozen || !plainEntry(name, value)) {
+      const e = entryError(this.frozen, "set", name, value);
+      if (e != null) {
+        throw e;
+      }
     }
-    checkEntry("set", name, value);
     this.setEntry(name, value);
   }
 
