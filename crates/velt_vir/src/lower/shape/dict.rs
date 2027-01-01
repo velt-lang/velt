@@ -20,7 +20,7 @@ impl Cx<'_> {
         record::named("dictionary", || (inst, &targs).say());
         // What it holds is the shared body's to say, which is the program's own (`start_shared`).
         let _apart = record::apart();
-        if let Some(&s) = self.shapes.dicts.get(&(inst, targs.clone())) {
+        if let Some(s) = self.shapes.dicts.get(&(inst, targs.clone())) {
             return s;
         }
         // A dictionary starts with the names of its types, a `VeltStr` object that debuggers
@@ -36,13 +36,12 @@ impl Cx<'_> {
         };
         let mut bytes = vec![0u8; HEADER as usize];
         bytes[8..16].copy_from_slice(&super::super::strings::str_w1(&names).to_le_bytes());
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes,
             align: 8,
             relocs: vec![(0, Const::Static(text))],
             ..Default::default()
         });
-        let id = StaticId(self.statics.len() as u32 - 1);
         self.shapes.dicts.insert((inst, targs.clone()), id);
         let entries = self.shapes.insts[&inst].entries.clone();
         let site = self.user_site;
@@ -93,7 +92,7 @@ impl Cx<'_> {
     pub(in crate::lower) fn all_dicts(
         &self,
     ) -> impl Iterator<Item = (&(FuncId, Vec<TyId>), StaticId)> {
-        self.shapes.dicts.iter().map(|(k, s)| (k, *s))
+        self.shapes.dicts.iter()
     }
 
     /// The functions the dictionaries of shared instance `f` hold, which its body calls

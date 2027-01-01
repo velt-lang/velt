@@ -132,7 +132,7 @@ impl Cx<'_> {
     /// each as a static string's three words (`{ptr, units << 32 | len, 0}`, strings.rs).
     /// Memoized.
     fn shape_static(&mut self, keys: Vec<String>) -> vir::StaticId {
-        if let Some(&id) = self.shapes_made.get(&keys) {
+        if let Some(id) = self.shapes_made.get(&keys) {
             return id;
         }
         let n = keys.len();
@@ -150,8 +150,7 @@ impl Cx<'_> {
             relocs.push((at as u32, Const::Static(text)));
             bytes[at + 8..at + 16].copy_from_slice(&super::strings::str_w1(k).to_le_bytes());
         }
-        let id = vir::StaticId(self.statics.len() as u32);
-        self.statics.push(vir::StaticData {
+        let id = self.statics.add(vir::StaticData {
             bytes,
             align: 8,
             relocs,

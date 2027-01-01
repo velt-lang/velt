@@ -32,11 +32,10 @@ const IMMORTAL: i128 = 1 << 40;
 impl Cx<'_> {
     /// The writable word holding the box of the string literal `s` (0 until its first use).
     fn str_box_word(&mut self, s: &str) -> StaticId {
-        if let Some(&id) = self.str_box_words.get(s) {
+        if let Some(id) = self.str_box_words.get(s) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             relocs: vec![],

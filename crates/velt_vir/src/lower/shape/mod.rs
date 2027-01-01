@@ -30,6 +30,7 @@ mod glue;
 mod key;
 mod rewrite;
 
+use super::kept::grown::Made;
 use rustc_hash::FxHashMap;
 use velt_sema::hir::{DefId, TyId, TyKind};
 
@@ -121,7 +122,7 @@ pub(super) struct Shapes {
     pseudo: Vec<(FuncId, u32)>,
     /// The shared instances being lowered, innermost last.
     pub(super) current: Vec<FuncId>,
-    dicts: FxHashMap<(FuncId, Vec<TyId>), StaticId>,
+    dicts: Made<(FuncId, Vec<TyId>), StaticId>,
     /// Memo of `mentions_ph`, by type index: 0 not known yet, 1 no, 2 yes.
     mentions: std::cell::RefCell<Vec<u8>>,
     /// The types built from placeholders that shape questions were asked about (key.rs).

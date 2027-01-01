@@ -85,19 +85,18 @@ impl Cx<'_> {
         record::named("slot", || {
             Said::List(vec![Said::Imp(memo.0), memo.1.say(), memo.2.say()])
         });
-        if let Some(&s) = self.lay.slot_tables.get(&memo) {
+        if let Some(s) = self.lay.slot_tables.get(&memo) {
             return s;
         }
         let _apart = record::apart();
         // Never empty, for the backends: a slot no call reaches has one null entry.
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             relocs: vec![],
             mutable: None,
             ..Default::default()
         });
-        let id = StaticId(self.statics.len() as u32 - 1);
         self.lay.slot_tables.insert(memo, id);
         let keys = self
             .lay

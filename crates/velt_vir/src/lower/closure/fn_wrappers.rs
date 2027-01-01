@@ -32,7 +32,7 @@ use velt_sema::hir::{DefId, FnWrapped, PassMode, TyId, TyKind};
 use super::super::operand::proj;
 use super::super::{cfunc, cint, Cx, FnLower, ThunkKind, Work};
 use crate::vir::{
-    AggId, BinOp, Callee, Const, Local, Operand, Place, Proj, Rvalue, StaticData, StaticId, Ty,
+    AggId, BinOp, Callee, Const, Local, Operand, Place, Proj, Rvalue, StaticData, Ty,
 };
 
 /// The field of a wrapper's environment saying what the wrapped value is (`KIND_*`).
@@ -369,10 +369,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Memoized under a key no content has (alignment 0).
         let key = (format!("adapted function {}", plain.0).into_bytes(), 0);
         let id = match self.cx.static_map.get(&key) {
-            Some(&id) => id,
+            Some(id) => id,
             None => {
-                let id = StaticId(self.cx.statics.len() as u32);
-                self.cx.statics.push(StaticData {
+                let id = self.cx.statics.add(StaticData {
                     bytes: vec![0; size as usize],
                     align: 8,
                     relocs: vec![(at, Const::Func(plain))],

@@ -1,7 +1,7 @@
 //! The program-level lowering state (`Cx`), shared by every function's lowering
 //! (`FnLower::cx`); its methods are in the modules of the concerns they serve.
 
-use super::kept::grown::Grown;
+use super::kept::grown::{Grown, Made};
 use super::*;
 
 /// Program-level lowering state.
@@ -104,7 +104,7 @@ pub(super) struct Cx<'h> {
     /// another signature is that clash, reported, not an internal error.
     pub(super) c_symbols: FxHashMap<String, c_call::CDecl>,
     /// The statics of C variables (c_global.rs), by link symbol.
-    pub(super) c_globals: FxHashMap<String, StaticId>,
+    pub(super) c_globals: Made<String, StaticId>,
     /// `LowerOptions::jit`: C variables by their own symbols (c_global.rs).
     pub(super) jit: bool,
     /// The C declarations whose signature clash is reported (once each).
@@ -152,8 +152,8 @@ pub(super) struct Cx<'h> {
     /// Copy of the HIR type table, extended with substituted (monomorphic) types.
     pub(super) types: TyTable,
     pub(super) aggs: Grown<AggLayout>,
-    pub(super) externs: Vec<ExternFn>,
-    pub(super) extern_map: FxHashMap<String, ExternId>,
+    pub(super) externs: Grown<ExternFn>,
+    pub(super) extern_map: Made<String, ExternId>,
     /// The externs of variadic C calls passing a struct, one per call shape (`Cx::c_call_shape`).
     pub(super) c_shapes: Vec<ExternId>,
     /// The tuple types the function being built writes in place, and those of its `Copy`
@@ -185,7 +185,7 @@ pub(super) struct Cx<'h> {
     pub(super) prelude_type_error: Option<Option<hir::DefId>>,
     /// The prelude's top-level `await` mark (async_fn/suspend.rs).
     pub(super) tla_mark: Option<Option<hir::DefId>>,
-    pub(super) static_map: FxHashMap<(Vec<u8>, u32), StaticId>,
+    pub(super) static_map: Made<(Vec<u8>, u32), StaticId>,
     /// The unions a value may be `undefined` in, once asked for (undefined_union.rs).
     pub(super) undefined_unions: Option<std::rc::Rc<super::undefined_union::UndefinedUnions>>,
     /// Each module constant table's stored elements (`table_read`): data and length, else `None`.
@@ -222,7 +222,7 @@ pub(super) struct Cx<'h> {
     pub(super) statics_table: Option<StaticId>, // the process statics' table, its release to fill in
     /// The cycle collector's descriptor of each cycle-capable class a release site needed
     /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
-    pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_descs: Made<TyId, StaticId>,
     pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
@@ -302,19 +302,19 @@ pub(super) struct Cx<'h> {
     /// Their ids, by definition and type arguments.
     pub(super) callee_ids: FxHashMap<DefId, Vec<(Vec<TyId>, replaceable::CalleeId)>>,
     /// Interned static `VeltStr` objects (`static_str_object`).
-    pub(super) str_objects: FxHashMap<String, StaticId>,
+    pub(super) str_objects: Made<String, StaticId>,
     /// The static shapes of record literals, by their keys (record_shaped.rs).
-    pub(super) shapes_made: FxHashMap<Vec<String>, StaticId>,
+    pub(super) shapes_made: Made<Vec<String>, StaticId>,
     /// The descriptors of closures a transfer watches, by content (glue/closure_left.rs).
-    pub(super) watch_descs: FxHashMap<super::glue::closure_left::DescKey, StaticId>,
+    pub(super) watch_descs: Made<super::glue::closure_left::DescKey, StaticId>,
     /// A key is searched in a table of names, not compared with each (key_rows.rs): debug builds.
     pub(super) finds_keys_in_tables: bool,
     /// The tables of names a key is searched in, by their rows (key_rows.rs).
-    pub(super) key_tables: FxHashMap<Vec<(String, u32)>, StaticId>,
+    pub(super) key_tables: Made<Vec<(String, u32)>, StaticId>,
     /// The tables of the messages of failed conversions, by their texts (any_errors.rs).
-    pub(super) text_tables: FxHashMap<Vec<String>, StaticId>,
+    pub(super) text_tables: Made<Vec<String>, StaticId>,
     /// The words of static string boxes, by the literal (str_box.rs).
-    pub(super) str_box_words: FxHashMap<String, StaticId>,
+    pub(super) str_box_words: Made<String, StaticId>,
     /// The records of the compiler's symbols (`Intrinsic::SymbolStatic`, symbols.rs).
     pub(super) symbol_records: symbols::SymbolRecords,
     /// Types whose values carry a reference count in this pass (boxing/).

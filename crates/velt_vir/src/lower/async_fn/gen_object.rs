@@ -126,7 +126,7 @@ impl Cx<'_> {
         info: &AsyncInfo,
     ) -> StaticId {
         record::named("generator", || (def, targs).say());
-        if let Some(&s) = self.lay.gen_tables.get(&(def, targs.to_vec())) {
+        if let Some(s) = self.lay.gen_tables.get(&(def, targs.to_vec())) {
             return s;
         }
         let _apart = record::apart();
@@ -159,14 +159,13 @@ impl Cx<'_> {
         }
         let len = relocs.iter().map(|r| r.0 as usize + 8).max().unwrap_or(0);
         let bytes = vec![0; len];
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes,
             align: 8,
             relocs,
             mutable: None,
             ..Default::default()
         });
-        let id = StaticId(self.statics.len() as u32 - 1);
         self.lay.gen_tables.insert((def, targs.to_vec()), id);
         id
     }

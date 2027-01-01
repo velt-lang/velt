@@ -29,11 +29,10 @@ impl Cx<'_> {
     /// The static of link symbol `symbol` (aligned to `align`), one per symbol; `pointer`: it
     /// holds the variable's address ([`c_global_symbol`]).
     fn c_global_static(&mut self, symbol: String, align: u32, pointer: bool) -> StaticId {
-        if let Some(&id) = self.c_globals.get(&symbol) {
+        if let Some(id) = self.c_globals.get(&symbol) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![],
             align: if pointer { 8 } else { align },
             symbol: Some(symbol.clone()),

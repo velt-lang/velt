@@ -213,7 +213,7 @@ impl Cx<'_> {
         let mut tables: Vec<(StaticId, u32, TyId)> = (self.lay.vtables.iter())
             .filter_map(|(key, table)| match key {
                 VtableKey::Impl(index, t) if new.contains(&self.hir.imp(*index).iface) => {
-                    Some((*table, *index, *t))
+                    Some((table, *index, *t))
                 }
                 _ => None,
             })
@@ -253,7 +253,7 @@ impl Cx<'_> {
         };
         let mut tables: Vec<(StaticId, TyId)> = (self.lay.vtables.iter())
             .filter_map(|(key, table)| match key {
-                VtableKey::Impl(index, t) if *index == any => Some((*table, *t)),
+                VtableKey::Impl(index, t) if *index == any => Some((table, *t)),
                 _ => None,
             })
             .collect();

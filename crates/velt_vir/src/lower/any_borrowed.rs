@@ -73,13 +73,12 @@ impl Cx<'_> {
     /// from the std cache names a static by its content).
     pub(super) fn null_box(&mut self) -> StaticId {
         let key = (b"null box".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
         let mut bytes = vec![0; 16];
         bytes[2..6].copy_from_slice(b"null");
-        self.statics.push(crate::vir::StaticData {
+        let id = self.statics.add_own(|id| crate::vir::StaticData {
             bytes,
             align: 8,
             relocs: vec![(8, Const::Static(id))],

@@ -55,7 +55,7 @@ impl Cx<'_> {
     /// Does the pass so far do one of [`OBSERVERS`]' jobs, or declare an extern that does?
     pub(in crate::lower) fn observes_steps(&self) -> bool {
         !self.sched_observers.is_empty()
-            || (OBSERVERS.iter()).any(|s| self.extern_map.contains_key(*s))
+            || (OBSERVERS.iter()).any(|s| self.extern_map.get(*s).is_some())
     }
 
     /// Has the pass taken `await` steps that nothing of it observes? Known before the counted

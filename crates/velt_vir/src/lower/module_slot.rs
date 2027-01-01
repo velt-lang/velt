@@ -27,11 +27,10 @@ impl Cx<'_> {
     /// one for all versions of a session. Memoized under a key no content has (alignment 0).
     pub(super) fn refresh_word(&mut self) -> StaticId {
         let key = (b"module refresh".to_vec(), 0);
-        if let Some(&id) = self.static_map.get(&key) {
+        if let Some(id) = self.static_map.get(&key) {
             return id;
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes: vec![0; 8],
             align: 8,
             relocs: vec![],

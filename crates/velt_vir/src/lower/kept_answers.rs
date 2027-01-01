@@ -290,7 +290,7 @@ impl Cx<'_> {
         self.plain_returns = Default::default();
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
-        self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
+        self.lay.gen_tables.retain(|(d, _)| !edited(*d));
         // Of the whole program's code but for the values of literals, which none reads: kept as
         // they are where only such values changed.
         let whole = (!literals).then(|| Whole {
@@ -403,7 +403,7 @@ impl Cx<'_> {
     /// externs.
     fn observers(&self) -> usize {
         (async_fn::await_order::OBSERVERS.iter())
-            .filter(|s| self.extern_map.contains_key(**s) || self.sched_observers.contains(**s))
+            .filter(|s| self.extern_map.get(**s).is_some() || self.sched_observers.contains(**s))
             .count()
     }
 

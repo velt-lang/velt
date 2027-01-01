@@ -38,7 +38,7 @@ pub(super) struct Chain {
 impl Cx<'_> {
     /// The table of `rows`: each a name and its number.
     fn key_table(&mut self, rows: Vec<(String, u32)>) -> StaticId {
-        if let Some(&id) = self.key_tables.get(&rows) {
+        if let Some(id) = self.key_tables.get(&rows) {
             return id;
         }
         let mut bytes = vec![0u8; ROW * rows.len()];
@@ -54,8 +54,7 @@ impl Cx<'_> {
             };
             relocs.push((at as u32, Const::Static(self.static_bytes(text, 1))));
         }
-        let id = StaticId(self.statics.len() as u32);
-        self.statics.push(StaticData {
+        let id = self.statics.add(StaticData {
             bytes,
             align: 8,
             relocs,
