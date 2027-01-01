@@ -44,3 +44,36 @@ fn a_function_of_another_form_is_an_error_with_its_name_and_place() {
     assert!(place.starts_with("const go = async"), "{place}");
     assert!(error.notes[0].starts_with("please report it"), "{error:#?}");
 }
+
+/// The same of a function that a save has built again: its next version isn't spliced into the running one.
+#[test]
+fn a_save_that_makes_one_is_built_whole() {
+    let (before, sm) = super::std_src::check_src_map(SRC, None);
+    let edited = SRC.replace("\"end\"", "\"END\"");
+    let (after, now) = super::std_src::check_src_map(&edited, None);
+    let opts = |sm| crate::LowerOptions {
+        source_map: Some(sm),
+        ..Default::default()
+    };
+    let file = (after.defs.iter())
+        .find_map(|d| match d {
+            velt_sema::hir::Def::Fn(f) if f.name.ends_with("around") => Some(f.span.file),
+            _ => None,
+        })
+        .expect("the program's own function");
+    for left_out in [false, true] {
+        let kept = crate::KeptLowering::lower(Box::new(before.clone()), &opts(&sm));
+        let Ok((_, _, kept)) = kept else {
+            panic!("not lowered");
+        };
+        LEAVE_OUT.set(left_out);
+        let spliced = kept.splice(Box::new(after.clone()), None, (&[file], None), &opts(&now));
+        LEAVE_OUT.set(false);
+        let why = spliced.err().map(|(why, _)| why);
+        let said = why
+            .as_ref()
+            .is_some_and(|w| w.contains("called in another way"));
+        assert_eq!(said, left_out, "{why:?}");
+        assert_eq!(why.is_some(), left_out, "{why:?}");
+    }
+}

@@ -16,7 +16,7 @@
 //!   known by its name (entry.rs, glue/thunk.rs), which the verifier compares.
 //!
 //! A function lowered twice, for a late answer or in the next version of `velt dev`, says what its new
-//! code does alone.
+//! code does alone. Such a version compares what has to do with the functions that were built again.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
@@ -76,6 +76,8 @@ pub(super) struct Forms {
     converts: Vec<(VtableKey, (TyId, TyId))>,
     /// The table asked for next is one of those.
     converting: bool,
+    /// How many tables were read when all was compared last.
+    read: usize,
 }
 
 #[derive(Default)]
@@ -161,14 +163,18 @@ impl Cx<'_> {
 
     /// The error where a function in a value or a table has another form than its callers use, which
     /// is a fault of the compiler's. A build by units is lowered again from a whole check first
-    /// (`crate::refusing`).
-    pub(super) fn wrong_form(&self) -> Option<Diagnostic> {
+    /// (`crate::refusing`). `built`: the functions that were built since all was compared (`velt dev`'s
+    /// next version), where not all are to be.
+    pub(super) fn wrong_form(&mut self, built: Option<&FxHashSet<FuncId>>) -> Option<Diagnostic> {
         let converted = (self.forms.converts.iter())
             .filter(|(_, (from, to))| self.converts_iface(*from, *to))
             .map(|(table, _)| *table);
         let read: FxHashSet<VtableKey> =
             converted.chain(self.forms.asked.iter().copied()).collect();
-        let (func, words) = self.forms.wrong(&self.funcs, &self.aggs, &read)?;
+        // One more table that is read has functions in it that nobody was asked about.
+        let built = built.filter(|_| self.forms.read == read.len());
+        self.forms.read = read.len();
+        let (func, words) = self.forms.wrong(&self.funcs, &self.aggs, &read, built)?;
         refuse(&words);
         let mut work = self.work_map.iter().filter(|(_, id)| **id == func);
         let def = work.find_map(|(work, _)| work_def(work));
@@ -211,13 +217,22 @@ impl Forms {
     }
 
     /// The first function of `funcs` that has another form than its callers use, and both forms in words.
-    /// `read`: the tables that something reads.
+    /// `read`: the tables that something reads. `built`: only where one of these calls or is called.
     fn wrong(
         &self,
         funcs: &[Option<Function>],
         aggs: &[AggLayout],
         read: &FxHashSet<VtableKey>,
+        built: Option<&FxHashSet<FuncId>>,
     ) -> Option<(FuncId, String)> {
+        let is_built = |f: &FuncId| built.is_none_or(|b| b.contains(f));
+        let slots: Option<FxHashSet<&Slot>> = built.map(|_| {
+            let mut entries = self.entries.iter();
+            let of = entries
+                .by_ref()
+                .filter(|(_, fns)| fns.iter().any(|(f, _)| is_built(f)));
+            of.map(|(slot, _)| slot).collect()
+        });
         let layout = |t: Ty| match t {
             Ty::Agg(a) => Some(&aggs[a.0 as usize]),
             _ => None,
@@ -236,12 +251,16 @@ impl Forms {
                 f.symbol, f.params, f.ret, name(out), form.params, form.ret, name(form.out)
             )
             };
-        self.said.values().find_map(|said| {
-            let mut values = said.values.iter();
+        self.said.iter().find_map(|(by, said)| {
+            let all = built.is_none() || by.as_ref().is_some_and(is_built);
+            let mut values = (said.values.iter()).filter(|((f, _), _)| all || is_built(f));
             let value = values
                 .find_map(|((f, form), what)| Some((*f, words(differs(*f, form)?, form, what))));
+            let of = |slot: &Slot| all || slots.as_ref().is_some_and(|s| s.contains(slot));
+            let some = all || slots.as_ref().is_some_and(|s| !s.is_empty());
             value.or_else(|| {
-                said.calls.iter().find_map(|(slot, form)| {
+                let mut calls = (said.calls.iter()).filter(|(slot, _)| some && of(slot));
+                calls.find_map(|(slot, form)| {
                     let mut entries = self.entries.get(slot).into_iter().flatten();
                     entries.find_map(|(f, table)| {
                         table.is_none_or(|t| read.contains(&t)).then_some(())?;
@@ -417,11 +436,16 @@ mod tests {
             let mut value = forms();
             let said = value.said.entry(Some(by)).or_default();
             said.values.insert((id, called.clone()), "a closure");
-            let found = value.wrong(&funcs, &aggs, &FxHashSet::default());
+            let found = value.wrong(&funcs, &aggs, &FxHashSet::default(), None);
             assert_eq!(found.is_some(), wrong, "a value: {called:?}");
+            for (built, asked) in [(id, true), (by, true), (FuncId(8), false)] {
+                let built = [built].into_iter().collect();
+                let found = value.wrong(&funcs, &aggs, &FxHashSet::default(), Some(&built));
+                assert_eq!(found.is_some(), wrong && asked, "{built:?} was built again");
+            }
             value.start(by);
             assert_eq!(
-                value.wrong(&funcs, &aggs, &FxHashSet::default()),
+                value.wrong(&funcs, &aggs, &FxHashSet::default(), None),
                 None,
                 "said by code there is no more"
             );
@@ -431,21 +455,26 @@ mod tests {
             let mut table = forms();
             table.entries.insert(slot.clone(), vec![(id, None)]);
             assert_eq!(
-                table.wrong(&funcs, &aggs, &none),
+                table.wrong(&funcs, &aggs, &none, None),
                 None,
                 "a slot no call goes through"
             );
             let said = table.said.entry(Some(by)).or_default();
             said.calls.insert((slot.clone(), called.clone()));
-            let found = table.wrong(&funcs, &aggs, &none);
+            let found = table.wrong(&funcs, &aggs, &none, None);
             assert_eq!(found.is_some(), wrong, "a slot: {called:?}");
+            for (built, asked) in [(id, true), (by, true), (FuncId(8), false)] {
+                let built = [built].into_iter().collect();
+                let found = table.wrong(&funcs, &aggs, &none, Some(&built));
+                assert_eq!(found.is_some(), wrong && asked, "{built:?} was built again");
+            }
             table.entries.insert(slot, vec![(id, Some(key))]);
-            let unread = table.wrong(&funcs, &aggs, &none);
+            let unread = table.wrong(&funcs, &aggs, &none, None);
             assert_eq!(
                 unread, None,
                 "of a table that is there for a conversion nobody makes"
             );
-            let found = table.wrong(&funcs, &aggs, &[key].into_iter().collect());
+            let found = table.wrong(&funcs, &aggs, &[key].into_iter().collect(), None);
             assert_eq!(
                 found.is_some(),
                 wrong,

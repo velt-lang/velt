@@ -602,6 +602,9 @@ impl Cx<'_> {
             return Err(format!("the edit changes how `{name}` gives its result"));
         }
         let built = self.built_log.take().unwrap_or_default();
+        if let Some(d) = self.wrong_form(Some(&built.iter().copied().collect())) {
+            return Err(format!("lowering reports: {}", d.message));
+        }
         Ok(built.into_iter().map(|f| f.0 as usize).collect())
     }
 

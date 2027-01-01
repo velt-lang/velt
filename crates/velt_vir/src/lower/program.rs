@@ -254,7 +254,7 @@ impl<'h> Cx<'h> {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
-        let wrong = self.wrong_form();
+        let wrong = self.wrong_form(None);
         for (id, noted) in std::mem::take(&mut self.noted) {
             if let Some(f) = &mut self.funcs[id.0 as usize] {
                 f.note_refers(noted.refers);
@@ -281,7 +281,7 @@ impl<'h> Cx<'h> {
         self.fill_registry();
         self.prune_glue_slots();
         self.assert_all_built();
-        let wrong = self.wrong_form();
+        let wrong = self.wrong_form(None);
         let mut funcs = self.kept_functions(hand_over);
         super::keys::disambiguate(&mut funcs);
         let program = vir::Program {
