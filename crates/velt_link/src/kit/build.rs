@@ -138,13 +138,14 @@ fn bionic(opts: &Options, arch: Arch) -> Result<(), String> {
     if let Some(runtime) = opts.runtime {
         copy(runtime, &opts.out.join("libvelt_support.a"))?;
     }
-    compile_crt(
-        &opts.cc,
-        CRT_ANDROID,
-        &format!("{}-linux-android{}", arch.name(), android::API_LEVEL),
-        &["-fPIC"],
-        &opts.out.join("crt1.o"),
-    )
+    let triple = format!("{}-linux-android{}", arch.name(), android::API_LEVEL);
+    for (name, extra) in [
+        ("crt1.o", &["-fPIC"][..]),
+        ("crt_shared.o", &["-fPIC", "-DVELT_CRT_SHARED"]),
+    ] {
+        compile_crt(&opts.cc, CRT_ANDROID, &triple, extra, &opts.out.join(name))?;
+    }
+    Ok(())
 }
 
 /// A stub shared library in the kit for each of `sonames`, with the symbols `list` has of it.
@@ -629,7 +630,7 @@ mod tests {
         use object::{Object, ObjectSection, ObjectSymbol};
         let root = std::env::temp_dir().join(format!("velt-kit-c-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let objects: [(&str, &str, &[&str], &[&str]); 6] = [
+        let objects: [(&str, &str, &[&str], &[&str]); 7] = [
             (
                 CRT_WINDOWS,
                 "x86_64-pc-windows-msvc",
@@ -675,6 +676,12 @@ mod tests {
                 "x86_64-linux-android29",
                 &["-fPIC"],
                 &["_start", "__dso_handle", "atexit", "pthread_atfork"],
+            ),
+            (
+                CRT_ANDROID,
+                "aarch64-linux-android29",
+                &["-fPIC", "-DVELT_CRT_SHARED"],
+                &["__dso_handle", "atexit", "pthread_atfork"],
             ),
             (
                 CRT_ANDROID,

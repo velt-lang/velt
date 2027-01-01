@@ -3,9 +3,15 @@
  * `crtbegin_dynamic.o` and `crtend_android.o` provide. The C library is the device's bionic, linked
  * through the kit's stub shared libraries (API level 29 and later).
  *
- * Compiled once per toolchain into `crt1.o` by `velt-kit build` with clang, as `linux_gnu.c` is. It
- * includes no header and references nothing but bionic. See docs/internals/linking.md.
+ * With `-DVELT_CRT_SHARED` it is the startup object of a shared library (the NDK's `crtbegin_so.o`): the
+ * loader runs a library's constructors and destructors itself, so there is no entry.
+ *
+ * Compiled once per toolchain into `crt1.o` and `crt_shared.o` by `velt-kit build` with clang, as
+ * `linux_gnu.c` is. It includes no header and references nothing but bionic. See
+ * docs/internals/linking.md.
  */
+
+#ifndef VELT_CRT_SHARED
 
 typedef void (*fini_fn)(void);
 
@@ -85,11 +91,19 @@ __attribute__((used, noreturn)) static void velt_crt_start(void *args) {
     __libc_init(args, 0, main, &s);
 }
 
+#endif
+
 /*
  * `__dso_handle` identifies the executable to `__cxa_atexit` / `__cxa_thread_atexit_impl`: hidden
  * (each module has its own), and it points to itself.
  */
 __attribute__((visibility("hidden"))) void *__dso_handle = &__dso_handle;
+
+#ifdef VELT_CRT_SHARED
+/* A library that is unloaded: what it registered with `atexit` runs now, not at the process's end. */
+void __cxa_finalize(void *dso);
+__attribute__((destructor)) static void velt_crt_unload(void) { __cxa_finalize(&__dso_handle); }
+#endif
 
 /* bionic has these in the startup objects, not in libc.so: each module registers with its own handle. */
 int __cxa_atexit(void (*f)(void *), void *arg, void *dso);

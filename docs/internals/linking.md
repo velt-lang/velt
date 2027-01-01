@@ -192,9 +192,13 @@ holds no file of the SDK or the NDK:
   `atexit` and `pthread_atfork`, and the note that names the API level. On arm64 it aligns the thread
   data to 64 bytes: that leaves room for bionic's own slots behind the thread pointer, and the loader
   refuses a program without it.
+- **`crt_shared.o`**, the same source without an entry: the startup object of a shared library, which
+  an app loads. Its link (`elf_bionic_library_args`) exports the names of a version script alone and
+  binds the library's own calls inside (`-Bsymbolic`).
 - **The runtime** (`libvelt_support.a`) is built for the target with the headers of bionic, and has
   LLVM's unwinder in it, from the sources in Rust's `rust-src` component: bionic exports one from API
-  level 30 on only.
+  level 30 on only. Its thread data is of the general model, as Android's loader has no room for the
+  `initial-exec` one in a library loaded later; in a program the linker makes it the same code.
 - Arguments: those of glibc's link with bionic's loader (`/system/bin/linker64`) and segments aligned to
   16 KB (`-z max-page-size=16384 -z common-page-size=16384`), the page size of newer devices; such a
   program runs with pages of 4 KB too

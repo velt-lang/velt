@@ -14,7 +14,8 @@
 //! - **Linux (musl):** musl's crt objects and `libc.a` plus `libunwind.a` (the `self-contained`
 //!   copies the Rust toolchain ships), and the runtime built for musl: fully static executables.
 //! - **Android:** stub shared libraries of bionic (`libc.so`, `libm.so`, `libdl.so`;
-//!   `kit/android.txt`), `crt1.o` (`kit/crt/android.c`), and the runtime built for
+//!   `kit/android.txt`), `crt1.o` and, for a
+//!   shared library, `crt_shared.o` (`kit/crt/android.c`), and the runtime built for
 //!   Android, which has LLVM's unwinder in it: bionic has one from API level 30 only.
 //! - **macOS:** `.tbd` text stubs for `libSystem` and the two frameworks the runtime uses
 //!   (`kit/macos.txt`), laid out as an SDK (`-syslibroot`).
@@ -255,7 +256,8 @@ impl Kit {
                 .map(String::from)
                 .collect(),
             KitKind::LinuxMusl => MUSL_FILES.iter().map(|f| f.to_string()).collect(),
-            KitKind::Android => std::iter::once("crt1.o")
+            KitKind::Android => ["crt1.o", "crt_shared.o"]
+                .into_iter()
                 .chain(android::LIBS.map(|(soname, _)| soname))
                 .map(String::from)
                 .collect(),

@@ -113,8 +113,33 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
 /// the kit's stubs of bionic. The unwinder is LLVM's, in the runtime's archive with names no library
 /// sees, so bionic's own, there from API level 30 on, is never half of it.
 fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
+    let start = ["-pie", "--dynamic-linker", android::LOADER].map(OsString::from);
+    elf_bionic(req, kit, start.into(), "crt1.o")
+}
+
+/// A shared library for Android, which an app loads (`System.loadLibrary`): it exports what the
+/// version script `exports` names as global, and calls its own functions directly (`-Bsymbolic`:
+/// the objects' unwind tables name them by distance). The file's own name is its `DT_SONAME`. A name
+/// that nothing defines is an error here, not when the app starts.
+pub(crate) fn elf_bionic_library_args(
+    req: &LinkRequest,
+    kit: &Kit,
+    exports: &Path,
+) -> Vec<OsString> {
+    let mut start: Vec<OsString> = ["-shared", "-Bsymbolic", "-z", "defs"]
+        .map(OsString::from)
+        .into();
+    start.push(path_arg("--version-script=", exports));
+    if let Some(name) = req.output.file_name() {
+        start.extend(["-soname".into(), name.into()]);
+    }
+    elf_bionic(req, kit, start, "crt_shared.o")
+}
+
+/// What both have: `kind`, the arguments for the sort of file it is, and its startup object.
+fn elf_bionic(req: &LinkRequest, kit: &Kit, kind: Vec<OsString>, crt: &str) -> Vec<OsString> {
     let mut args = elf_common_args(req);
-    args.extend(["-pie", "--dynamic-linker", android::LOADER].map(OsString::from));
+    args.extend(kind);
     for size in ["max-page-size", "common-page-size"] {
         let value = format!("{size}={}", android::MAX_PAGE_SIZE);
         args.extend(["-z".into(), value.into()]);
@@ -126,7 +151,7 @@ fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     args.extend(["-z", "nocopyreloc"].map(OsString::from));
     args.push("--allow-shlib-undefined".into());
     args.extend(["-o".into(), req.output.into()]);
-    args.push(kit.file("crt1.o").into());
+    args.push(kit.file(crt).into());
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
