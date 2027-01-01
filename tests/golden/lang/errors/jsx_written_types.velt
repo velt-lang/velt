@@ -17,6 +17,19 @@ function Twice(props: { n: number }) {
   );
 }
 
+// Refused by a pass over the finished bodies.
+function Grown(props: { items: number[] }) {
+  const items = props.items;
+  return (
+    <p>
+      {items.map((item) => {
+        items.push(item);
+        return <b>{item}</b>;
+      })}
+    </p>
+  );
+}
+
 function main() {
   const a = <Hand n={1} />;
   const draw: (out: Out) => void = () => (
