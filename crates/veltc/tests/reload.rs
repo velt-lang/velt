@@ -24,6 +24,7 @@ mod reload_ahead;
 mod reload_bench;
 mod reload_collector;
 mod reload_elsewhere;
+mod reload_generators;
 mod reload_handed;
 mod reload_kept;
 mod reload_left;
