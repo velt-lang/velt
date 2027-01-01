@@ -204,16 +204,14 @@ fn module_state_edits_swap_unless_the_layout_changes() {
 /// `Node` is not counted: each one is handed over to the array.
 const UNCOUNTED: &str = "class Node { v: number = 0; }
 let saved: Node[] = [];
-function put(n: Node) { saved.push(n); }
-function make(): number { const a = new Node(); put(a); return saved.length; }
+function make(): number { const a = new Node(); saved.push(a); return saved.length; }
 async function main() { console.log(make()); await sleep(1); }
 ";
 
 /// [`UNCOUNTED`] after an edit that keeps using a `Node` after storing it twice: counted.
 const COUNTED: &str = "class Node { v: number = 0; }
 let saved: Node[] = [];
-function put(n: Node) { saved.push(n); }
-function make(): number { const a = new Node(); put(a); put(a); a.v += 1; return saved.length; }
+function make(): number { const a = new Node(); saved.push(a); saved.push(a); a.v += 1; return saved.length; }
 async function main() { console.log(make()); await sleep(1); }
 ";
 
@@ -242,6 +240,7 @@ fn host_reload(
 fn running(source: &str) -> (DevSession, super::Carried) {
     let mut sess = Session::new();
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    sess.keep_lowering = super::warm_enabled();
     sess.closures_before = Some(Default::default());
     let opts = BuildOptions {
         input: PathBuf::from("main.velt"),

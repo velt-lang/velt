@@ -58,6 +58,9 @@
 
 use rustc_hash::FxHashSet;
 
+mod lent;
+pub(super) use lent::lent_args;
+
 use velt_sema::hir::{self, AdtKind, PassMode, TyId, TyKind};
 
 use super::Cx;
