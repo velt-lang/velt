@@ -138,6 +138,29 @@ async function main() {
     ),
 ];
 
+/// The first lowering of a program with a `spawn` starts with the check's word that it spawns. It found that
+/// out only once it had the executor's code for a program without one, and lowered the program again
+/// ("pass 0 grew: any_call_keys 1->3").
+#[test]
+fn the_first_lowering_knows_that_the_program_spawns() {
+    let src = "async function later(n: number): Promise<number> { await null; return n + 1; }
+async function main() { console.log(await spawn(later(1))); }
+";
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), src).unwrap();
+    let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "-o", "main.out"])
+        .current_dir(dir.path())
+        .env("VELT_BUILD_CACHE", dir.path().join("cache"))
+        .env("VELT_LOWER_PROFILE", "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("velt-lower: pass 0: "), "{said}");
+    assert!(!said.contains("velt-lower: pass 0 grew"), "{said}");
+}
+
 /// What `src` prints, built for release and run with four workers; a run that hangs is ended.
 fn printed(way: &str, src: &str) -> String {
     printed_in(&test_dir::TestDir::new(), way, src)
