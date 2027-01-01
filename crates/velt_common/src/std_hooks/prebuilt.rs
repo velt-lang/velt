@@ -633,22 +633,23 @@ pub const REGEX: &str = "text_regex_engine";
 /// (their host functions are the glue's), it serves none, and nothing calls them there.
 pub const HOST_MODULES: &[&str] = &["lang_hooks_sched_host"];
 
-/// Whether a build for WebAssembly (`wasm`) or not, `release` or debug, links the executor's
-/// object ([`EXECUTOR`]) where it finds it: natively a debug build only, as a release build
-/// compiles the executor into the program, whose code inlines it.
-pub fn executor_object(wasm: bool, release: bool) -> bool {
-    wasm || !release
+/// Whether a `release` or debug build links the executor's object ([`EXECUTOR`]) where it finds it:
+/// a debug build only, as a release build compiles the executor into the program, whose code
+/// inlines it.
+pub fn executor_object(release: bool) -> bool {
+    !release
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
 /// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
-/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
-/// native build and in debug builds for WebAssembly, and every other.
+/// release build compiles it into the program, and every other. A release build for WebAssembly
+/// links none: its module is downloaded, and with the objects it was a third larger, and another
+/// one on a machine whose build cache held them.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
-        EXECUTOR => executor_object(wasm, release),
+        _ if wasm && release => false,
+        EXECUTOR => executor_object(release),
         TLS => !release,
-        REGEX => !(wasm && release),
         _ => true,
     }
 }

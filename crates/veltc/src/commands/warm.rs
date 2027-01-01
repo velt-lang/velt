@@ -266,8 +266,7 @@ fn failures(programs: &[String], hooks: &[String]) -> Option<String> {
 
 /// The WebAssembly targets whose prebuilt objects `velt cache warm` stores too: what builds for
 /// one link (velt_common `std_hooks/prebuilt.rs` `for_target`), among them the executor in
-/// Velt's (`EXECUTOR`), each one object for debug and release builds alike (the target's default
-/// CPU).
+/// Velt's (`EXECUTOR`). Debug builds link them; a release build for WebAssembly links none.
 const WASM_HOOK_TARGETS: &[&str] = &["wasm32-wasip1", "wasm32-unknown-unknown"];
 
 /// Whose prebuilt hook module objects [`prebuilt_hooks`] stores.
@@ -276,7 +275,7 @@ enum HooksOf {
     /// What every build links but those of [`HooksOf::Others`]: the default CPU's, also a debug
     /// build's with `--cpu native` and a release build's without `--cpu`.
     Debug,
-    /// What a release build with `--cpu native` links, and builds for [`WASM_HOOK_TARGETS`].
+    /// What a release build with `--cpu native` links, and debug builds for [`WASM_HOOK_TARGETS`].
     Others,
 }
 

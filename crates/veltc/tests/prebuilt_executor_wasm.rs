@@ -2,7 +2,8 @@
 //! `std_hooks/prebuilt.rs` `EXECUTOR`): where the build cache holds it, an async wasm32-wasip1
 //! program calls its entry points and loads none of the executor (nor module_blocks.velt, which
 //! the object serves too); where it doesn't, the program loads the executor as before. Same
-//! output either way, in debug and release builds. A program that also loads a std module holding
+//! output either way. A release build links no object: its module is the same whatever the cache
+//! holds. A program that also loads a std module holding
 //! executor internals (`AbortSignal`'s, std/task/signal_core.velt) links no object of it: the
 //! object's state would be in two copies.
 
@@ -221,8 +222,7 @@ const FILL: (&str, &str) = ("VELT_PREBUILT_HOOKS", "fill");
 const OFF: (&str, &str) = ("VELT_PREBUILT_HOOKS", "0");
 
 /// Without the object the executor is loaded (and, filling, the object stored); with it the
-/// program calls the object and loads none of the executor. Same output in debug and release
-/// builds, which link the same object.
+/// program calls the object and loads none of the executor. Same output.
 #[test]
 fn an_async_wasm_program_calls_the_executor_s_object() {
     if !ready() {
@@ -235,18 +235,16 @@ fn an_async_wasm_program_calls_the_executor_s_object() {
     let filled = velt(dir, "a.velt", TASKS, &[], &[FILL]);
     assert_eq!(text(&filled.stdout), TASKS_OUT);
     assert!(!linked(&filled), "{}", text(&filled.stderr));
-    for mode in [&[][..], &["--release"]] {
-        let served = velt(dir, "a.velt", TASKS, mode, &[]);
-        assert_eq!(text(&served.stdout), TASKS_OUT, "{mode:?}");
-        assert_linked(&served, &filled, &format!("{mode:?}"));
-        // The executor is some 20,000 lines of std, and the program loads none of them.
-        assert!(
-            std_lines(&served) + 15_000 < std_lines(&off),
-            "{mode:?}: {} std lines with the object, {} without",
-            std_lines(&served),
-            std_lines(&off)
-        );
-    }
+    let served = velt(dir, "a.velt", TASKS, &[], &[]);
+    assert_eq!(text(&served.stdout), TASKS_OUT);
+    assert_linked(&served, &filled, "served");
+    // The executor is some 20,000 lines of std, and the program loads none of them.
+    assert!(
+        std_lines(&served) + 15_000 < std_lines(&off),
+        "{} std lines with the object, {} without",
+        std_lines(&served),
+        std_lines(&off)
+    );
 }
 
 const JS_HOST: &str = "wasm32-unknown-unknown";
@@ -277,8 +275,7 @@ fn js_host(dir: &Path, src: &str, args: &[&str], env: &[(&str, &str)]) -> Output
 
 /// Under a JS host too the program calls the executor's object once the cache holds it, and loads
 /// none of the executor; the module still exports the entry points the glue calls between turns
-/// (`velt_turn`, `velt_settle`), which the object defines. Same output as without it, in debug
-/// and release builds.
+/// (`velt_turn`, `velt_settle`), which the object defines. Same output as without it.
 #[test]
 fn a_js_host_program_calls_the_executor_s_object() {
     if let Some(missing) = wasm_tools::missing_tools(JS_HOST, "node") {
@@ -293,23 +290,21 @@ fn a_js_host_program_calls_the_executor_s_object() {
     let filled = js_host(dir, TASKS, &[], &[FILL]);
     assert_eq!(text(&filled.stdout), TASKS_OUT);
     assert!(!linked(&filled), "{}", text(&filled.stderr));
-    for mode in [&[][..], &["--release"]] {
-        let served = js_host(dir, TASKS, mode, &[]);
-        assert_eq!(text(&served.stdout), TASKS_OUT, "{mode:?}");
-        assert_linked(&served, &filled, &format!("{mode:?}"));
+    let served = js_host(dir, TASKS, &[], &[]);
+    assert_eq!(text(&served.stdout), TASKS_OUT);
+    assert_linked(&served, &filled, "served");
+    assert!(
+        std_lines(&served) + 15_000 < std_lines(&off),
+        "{} std lines with the object, {} without",
+        std_lines(&served),
+        std_lines(&off)
+    );
+    let exports = exports(&std::fs::read(dir.join("target/velt/a.wasm")).unwrap());
+    for name in ["velt_turn", "velt_settle"] {
         assert!(
-            std_lines(&served) + 15_000 < std_lines(&off),
-            "{mode:?}: {} std lines with the object, {} without",
-            std_lines(&served),
-            std_lines(&off)
+            exports.iter().any(|e| e == name),
+            "no {name} export in {exports:?}"
         );
-        let exports = exports(&std::fs::read(dir.join("target/velt/a.wasm")).unwrap());
-        for name in ["velt_turn", "velt_settle"] {
-            assert!(
-                exports.iter().any(|e| e == name),
-                "{mode:?}: no {name} export in {exports:?}"
-            );
-        }
     }
 }
 
@@ -429,7 +424,7 @@ fn a_debug_build_with_the_object_checks_cells_in_the_executor_s_table() {
 
 /// Under WASI the executor's object calls the program's writer (std's, whose buffer is the
 /// program's): what the program printed goes out before an uncaught error's report, which ends
-/// the run with a failure, in debug and release builds.
+/// the run with a failure.
 #[test]
 fn the_executor_s_object_writes_through_the_program_s_writer() {
     if !ready() {
@@ -438,15 +433,43 @@ fn the_executor_s_object_writes_through_the_program_s_writer() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
     let filled = build(dir, "u.velt", UNCAUGHT, &[], &[FILL]);
-    for mode in [&[][..], &["--release"]] {
-        let served = build(dir, "u.velt", UNCAUGHT, mode, &[]);
-        assert_linked(&served, &filled, &format!("{mode:?}"));
-        let ran = run(dir, "u.velt");
-        assert!(!ran.status.success(), "{mode:?}");
-        assert_eq!(text(&ran.stdout), "start\nbefore\n", "{mode:?}");
-        let err = text(&ran.stderr);
-        assert!(err.contains("boom"), "{mode:?}: {err}");
+    let served = build(dir, "u.velt", UNCAUGHT, &[], &[]);
+    assert_linked(&served, &filled, "served");
+    let ran = run(dir, "u.velt");
+    assert!(!ran.status.success());
+    assert_eq!(text(&ran.stdout), "start\nbefore\n");
+    let err = text(&ran.stderr);
+    assert!(err.contains("boom"), "{err}");
+}
+
+/// A release build links no prebuilt object, whatever the build cache holds (here those of a debug
+/// build): its module is the same byte for byte, which is downloaded and was a third larger with the
+/// objects in it.
+#[test]
+fn a_release_module_is_the_same_whatever_the_cache_holds() {
+    if !ready() {
+        return;
     }
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    let module = || std::fs::read(dir.join("target/velt/a.wasm")).unwrap();
+    build(dir, "a.velt", TASKS, &["--release"], &[]);
+    let alone = module();
+    build(dir, "a.velt", TASKS, &[], &[FILL]);
+    let debug = build(dir, "a.velt", TASKS, &[], &[]);
+    assert!(
+        linked(&debug),
+        "the cache has no objects: {}",
+        text(&debug.stderr)
+    );
+    let release = build(dir, "a.velt", TASKS, &["--release"], &[]);
+    assert!(!linked(&release), "{}", text(&release.stderr));
+    assert!(
+        module() == alone,
+        "another module: {} and {} bytes",
+        alone.len(),
+        module().len()
+    );
 }
 
 /// `from`'s files below `to`.
