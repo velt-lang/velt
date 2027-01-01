@@ -19,6 +19,7 @@ mod closure_places;
 mod closures;
 mod comments;
 mod components;
+mod constant_circles;
 mod copied_constants;
 mod differential;
 mod errors_asked;
@@ -48,12 +49,15 @@ mod quiet;
 mod reach_std;
 mod readers;
 mod same_types;
+mod self_consts;
 mod sized_numbers;
 mod std_methods;
 mod std_modules;
 mod std_uses;
 mod tested;
+mod throws;
 mod two_in_one;
+mod views_kept;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

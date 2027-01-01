@@ -118,7 +118,7 @@ pub(crate) mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Changed, Delta, KeptLowering, Refused};
-pub use module_slot::{REFRESH, SLOT_INIT};
+pub use module_slot::{MODULE_ACCESS, MODULE_COPY, REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
@@ -347,7 +347,7 @@ mod static_atomic;
 mod std_defs;
 mod stdout;
 mod stmt;
-mod stored_forms;
+pub(crate) mod stored_forms;
 mod str_box;
 mod str_data;
 mod strbuf;
@@ -768,17 +768,16 @@ struct FnLower<'c, 'h> {
     held_targets: Vec<(usize, Operand)>,
     /// The `for (let …)` loops around the code (loop_cells.rs).
     for_heads: Vec<velt_sema::for_head::ForHead>,
-    /// How many loop conditions the code is in (async_fn/suspend.rs `awaits_anew`).
-    loop_conds: u32,
+    loop_conds: u32, // That the code is in (async_fn/suspend.rs `awaits_anew`).
     /// The object the target formed again lies in, by its HIR expression (assign_target.rs).
     pinned_base: Option<(usize, Place)>,
-    /// The body of a function of a user module (not the standard library's).
-    user_body: bool,
+    user_body: bool, // Of a function of a user module (not the standard library's).
     /// How an uncaught error is reported (frozen_mark.rs `UncaughtVia`).
     uncaught_glue: frozen_mark::UncaughtVia,
     /// Objects built from members around this conversion (`any_record_fill`, `any_object_fill`):
     /// a member is filled so up to `any_record::FILL_DEPTH` deep, so a type holding itself ends.
     record_fill: u32,
+    holds: Option<Place>, // Where a member's read says so for `any_object_fill` (`ST_HOLDS`).
     /// In `any_object_fill`: no value is a union of number literals' (`any_holds_literal_member`).
     copied_members: bool,
     /// The conversion takes a string as an object with its `length`, until `any_string_fill` asks.

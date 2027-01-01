@@ -711,7 +711,7 @@ fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
 /// How deeply `t` nests a type parameter (at most [`MAX_DEPTH`] + 1; 0 without one), an object
 /// type through its fields; a type met again on the way (a recursive type) adds nothing. `memo`
 /// holds what is known.
-fn depth(cx: &mut Ctx, t: TyId, memo: &mut FxHashMap<TyId, u32>) -> u32 {
+pub(crate) fn depth(cx: &mut Ctx, t: TyId, memo: &mut FxHashMap<TyId, u32>) -> u32 {
     if let Some(&d) = memo.get(&t) {
         return d;
     }

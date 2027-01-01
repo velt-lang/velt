@@ -156,6 +156,11 @@ impl Kept {
 }
 
 impl Kept {
+    /// The functions outside every other that reach one of `other` ([`Reach::up`]).
+    pub(crate) fn reached(&self, cx: &Ctx, other: &[DefId]) -> FxHashSet<DefId> {
+        self.reach.up(cx, other)
+    }
+
     /// Do the functions `other` reach one that runs without being named?
     fn reaches_unnamed(&self, cx: &Ctx, other: &[DefId]) -> bool {
         self.is_unnamed_in(cx, &self.reach.up(cx, other))

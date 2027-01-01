@@ -4,7 +4,7 @@
 use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use velt_vir::vir::{Const, Program, StaticData};
+use velt_vir::vir::{Const, Function, Program, StaticData};
 
 use crate::driver::{self, BuildOptions, Session};
 
@@ -56,7 +56,10 @@ fn difference(warm: &Program, cold: &Program) -> Option<String> {
 /// more (the ids are the kept lowering's), and numbers new static data after the kept data: compared without them.
 /// The cycle collector's list has the glue of theirs in it too, as a value made before may need it: those entries go
 /// out of the warm one's, and the rest, with the functions only they name, is compared.
+/// So do the closures it keeps count as values module state may hold, which one made before may be: the warm one may say
+/// less of a parameter (`noalias`, `frozen`) than the cold one, never more.
 pub(super) fn comparable(mut warm: Program, mut cold: Program) -> (String, String) {
+    say_no_more(&mut cold, &warm);
     let made: HashSet<String> = glue_list(&cold).into_iter().map(|e| e.glue).collect();
     let text = |p: &mut Program| {
         let mut list = glue_list(p);
@@ -69,6 +72,22 @@ pub(super) fn comparable(mut warm: Program, mut cold: Program) -> (String, Strin
         by_content(&p.to_string()) + &said
     };
     (text(&mut warm), text(&mut cold))
+}
+
+/// Takes from `p` what it says of a parameter alone being reached by it that `than` doesn't say.
+fn say_no_more(p: &mut Program, than: &Program) {
+    let said: HashMap<&str, &Function> = (than.funcs.iter())
+        .map(|f| (f.symbol.as_str(), f))
+        .collect();
+    for f in &mut p.funcs {
+        let Some(other) = said.get(f.symbol.as_str()) else {
+            continue;
+        };
+        for (attrs, other) in f.param_attrs.iter_mut().zip(&other.param_attrs) {
+            attrs.noalias &= other.noalias;
+            attrs.frozen &= other.frozen;
+        }
+    }
 }
 
 /// An entry of the cycle collector's list: a type's glue and what the list says of it.

@@ -10,11 +10,15 @@ use velt_vir::vir::{
     StaticId, Stmt, Terminator, Ty,
 };
 
-use super::roles;
+use super::left::{Layouts, Tables};
+use super::{roles, rounds};
 mod read;
+mod state;
 
 pub(crate) use read::Read;
 pub use read::{reader, FunctionRead};
+use state::module_state;
+pub(crate) use state::{state_passed, ModuleState};
 
 use velt_vir::fingerprint::{
     fingerprint, has_entry, hooks_as_entries, is_state_layout, Canon, Fingerprint, Mode,
@@ -26,7 +30,7 @@ pub(crate) struct FunctionFacts {
     /// Its index in the program.
     pub index: usize,
     /// Parameter and return types (scalars only, VIR invariant 2).
-    pub signature: (Vec<Ty>, Ty),
+    pub signature: Signature,
     pub fingerprint: Fingerprint,
     /// The same with a call of a std hook spelled alike through its function and through its entry in
     /// the hook library (`Canon::function_hooks_as_entries`): what tells whether it makes the
@@ -39,6 +43,8 @@ pub(crate) struct FunctionFacts {
     pub pinned_refs: Vec<String>,
     /// Keys of the functions whose address it takes.
     pub address_refs: Vec<String>,
+    /// What it calls by name in a loop ([`super::rounds`]).
+    pub called_again: Box<[u64]>,
 }
 
 /// Facts about a whole version.
@@ -75,68 +81,6 @@ pub(crate) struct Facts {
     /// lack: those made before keep their code ([`super::DevSession::may_leave`]). None but while the
     /// two are compared.
     pub leaving: Vec<String>,
-}
-
-/// The module state of a version (module-level `let`s, velt_vir lower/module_state.rs): one
-/// block the runtime keys by the address of the program's descriptor (`ModuleDesc`).
-#[derive(Clone, PartialEq)]
-pub(crate) struct ModuleState {
-    /// The descriptor's index in the program's statics.
-    pub desc: StaticId,
-    /// The descriptor by contents (size, alignment, slot names, which functions initialize and
-    /// drop the block) and the fingerprints of those functions, which spell the block's layout
-    /// and the initializers, a std hook's call the same through its function or its entry in
-    /// the hook library (`Canon::function_hooks_as_entries`): two versions with the same key can
-    /// share one block. The initializers are functions each (`velt_vir::SLOT_INIT`), which the
-    /// one of the whole block only calls: they are not in the key ([`super::refresh`]).
-    pub key: Vec<Fingerprint>,
-    /// Keys of the functions that reach the block (pass the descriptor to the runtime: a slot's
-    /// address, or the whole block's).
-    pub users: Vec<String>,
-    /// The block's layout (its aggregate's structural spelling) and how many slots it has; `None` if no code
-    /// reads or writes one.
-    pub layout: Option<(String, usize)>,
-    /// What [`ModuleState::takes`] asks.
-    block: Block,
-}
-
-/// A version's block of module state, for a version after it.
-#[derive(Clone, Default, PartialEq)]
-struct Block {
-    /// Its size, with room at its end, and alignment.
-    room: Vec<u8>,
-    /// Its places, each as what stands there.
-    places: Vec<String>,
-    /// The name of each slot, by its key.
-    names: std::collections::BTreeMap<u32, Vec<u8>>,
-    /// A worker may have a copy of it, which stays as it is.
-    copied: bool,
-}
-
-impl ModuleState {
-    /// May a worker have a copy of it? The copies stay as they are, and are read by the version they were made for.
-    pub fn copied(&self) -> bool {
-        self.block.copied
-    }
-
-    /// The names of its slots, in the order of initialization.
-    pub fn names(&self) -> impl PartialEq + '_ {
-        self.block.names.values().collect::<Vec<_>>()
-    }
-
-    /// Can a version whose module state is `next` go on with the block of this one, though other slots are in it:
-    /// some at the end, or fewer? Gives those that are new, whose initializers have to run.
-    pub fn takes(&self, next: &ModuleState) -> Option<Vec<u32>> {
-        let (old, new) = (&self.block, &next.block);
-        let same = |(key, name): (&u32, &Vec<u8>)| old.names.get(key).is_none_or(|n| n == name);
-        let fits = old.room == new.room
-            && !old.room.is_empty()
-            && !(old.copied || new.copied)
-            && new.places.starts_with(&old.places)
-            && new.names.iter().all(same);
-        let more = new.names.keys().filter(|k| !old.names.contains_key(k));
-        (fits && old.names != new.names).then(|| more.copied().collect())
-    }
 }
 
 impl Facts {
@@ -190,8 +134,7 @@ impl Facts {
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
         facts.main_code = main_code(program, &canon, &facts);
-        let hooks = StateHooks::new();
-        let passed = crate::bodies::each(&program.funcs, |f| hooks.passed(program, &f.whole()));
+        let passed = crate::bodies::each(&program.funcs, |f| state_passed(&f.whole()));
         facts.module_state = module_state(program, &canon, passed);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
@@ -219,6 +162,71 @@ impl Facts {
             prints.insert(canon.static_fingerprint(id));
         }
     }
+}
+
+/// How a function is called: its params, each pointer with the size of what it leads to, and what it returns.
+///
+/// A text, an object and whatever may be an error come back where a pointer says, and the machine's signature is then
+/// the same for all. The size tells whether the function may throw: such a result has a tag of its own in front, so it
+/// is always larger than the same one without. Two *types* of one size are told apart by name, before this is asked
+/// (velt_vir `boxing/shapes.rs`), for methods and closures too.
+///
+/// An async function gives back a promise, whose result whoever holds it reads where the function's step wrote it: so the
+/// form of that result counts as well ([`result_form`]).
+pub(super) type Signature = (Vec<(Ty, u64)>, Ty, u64);
+
+fn signature(program: &Program, func: &Function, refs: &[(u32, bool)]) -> Signature {
+    // (The frame of an async function's step has another size after almost every edit. A step is only given frames
+    // of its own version: `roles::is_pinned`.)
+    let size = |i: usize| match func.is_poll {
+        true => 0,
+        false => (func.param_attrs.get(i)).map_or(0, |a| a.dereferenceable),
+    };
+    let params = func.params.iter().enumerate();
+    let params = params.map(|(i, &ty)| (ty, size(i))).collect();
+    let steps = refs.iter().map(|&(f, _)| &program.funcs[f as usize]);
+    let step = steps
+        .into_iter()
+        .find(|f| roles::is_step_of(&f.symbol, &func.symbol));
+    (
+        params,
+        func.ret,
+        step.map_or(0, |f| result_form(program, &f.whole())),
+    )
+}
+
+/// The form of the result of the async function whose step is `step`: how many bytes it has for it, and whether it writes
+/// one that may be an error. Its state begins with the result, and the word that says where it goes on comes next, which
+/// is the state's first field. That word starts at a multiple of four, so the bytes alone don't tell a value of 15 from
+/// the same with a tag in front.
+fn result_form(program: &Program, step: &Function) -> u64 {
+    let state = deref_agg(step).and_then(|a| program.aggs[a.0 as usize].fields.first());
+    let tagged = |a: AggId| program.aggs[a.0 as usize].name.starts_with(RESULT);
+    let throws = deref_agg_of(step, &tagged).is_some();
+    state.map_or(0, |&(_, at)| u64::from(at)) << 1 | u64::from(throws)
+}
+
+/// What the layouts of a value that may be an error are called (velt_vir `type_name`).
+const RESULT: &str = "Result<";
+
+/// The layouts and the types' tables `program` has from these on ([`Facts::layouts`], [`Facts::type_tables`]).
+pub(super) fn added(
+    program: &Program,
+    canon: &Canon,
+    aggs: usize,
+    statics: usize,
+) -> (Layouts, Tables) {
+    let (mut layouts, mut tables) = (Layouts::default(), Tables::default());
+    for (i, layout) in program.aggs.iter().enumerate().skip(aggs) {
+        add_layout(&mut layouts, canon, AggId(i as u32), layout);
+    }
+    for (i, s) in program.statics.iter().enumerate().skip(statics) {
+        if let Some(name) = table_type(program, s) {
+            let prints = tables.entry(name.to_string()).or_default();
+            prints.insert(canon.static_fingerprint(StaticId(i as u32)));
+        }
+    }
+    (layouts, tables)
 }
 
 /// The functions whose bodies are out at once where they are gone through one after the other.
@@ -270,7 +278,7 @@ pub(crate) fn function_facts(
         .any(|&(f, _)| has_entry(&program.funcs[f as usize].symbol));
     let fn_facts = FunctionFacts {
         index,
-        signature: (func.params.clone(), func.ret),
+        signature: signature(program, func, &refs),
         fingerprint: print,
         makes: match calls_hook {
             true => hooks_as_entries(&text),
@@ -279,6 +287,7 @@ pub(crate) fn function_facts(
         unnumbered,
         pinned_refs,
         address_refs,
+        called_again: rounds::called_again(program, func),
     };
     (fn_facts, main)
 }
@@ -416,7 +425,7 @@ fn type_tables(
 /// The type that static `s` is a table of ([`Facts::type_tables`]). (The list of what the cycle
 /// collector looks through names the glue of many, and no value points at it.)
 fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
-    if s.address_free {
+    if s.address_free || state::is_descriptor(program, s) {
         return None;
     }
     s.relocs.iter().find_map(|(_, target)| match target {
@@ -428,151 +437,15 @@ fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
     })
 }
 
-/// The module state of `program`: its descriptor is the static every function reaching the
-/// block passes to `velt_module_state`, or on a native target to std's hooks instead (the
-/// executor in Velt's `schedModuleState` and `schedModuleBlock`, module_blocks.velt's
-/// `moduleState` and `moduleBlock` without it), which take it cast to a `usize`.
-/// `passed`: the descriptor each function passes ([`StateHooks::passed`]).
-fn module_state(
-    program: &Program,
-    canon: &Canon,
-    passed: Vec<Option<StaticId>>,
-) -> Option<ModuleState> {
-    let mut desc = None;
-    let mut users = vec![];
-    for (func, passed) in program.funcs.iter().zip(passed) {
-        if let Some(s) = passed {
-            desc = Some(s);
-            users.push(func.symbol.clone());
-        }
-    }
-    let desc = desc?;
-    let data = program.statics.get(desc.0 as usize)?;
-    let mut key = vec![canon.static_fingerprint(desc)];
-    // An initializer that calls a std hook makes the same values whether the hook's module is
-    // compiled into the program or in `velt dev`'s hook library, which a reload may move it into.
-    for (_, target) in &data.relocs {
-        if let Const::Func(f) = target {
-            let f = program.funcs.get(f.0 as usize);
-            key.extend(f.map(|f| canon.function_hooks_as_entries(&f.whole())));
-        }
-    }
-    users.sort();
-    // The block's own aggregate: of several, those of the versions before, the last. And its slots: a name each,
-    // NUL-terminated (the word at offset 32), and the key of each (at offset 56).
-    let state_agg =
-        (program.aggs.iter().enumerate().rev()).find(|(_, l)| l.name == velt_vir::STATE_AGG_NAME);
-    let table = |offset: u32| {
-        let found = data.relocs.iter().find_map(|(at, t)| match t {
-            Const::Static(s) if *at == offset => program.statics.get(s.0 as usize),
-            _ => None,
-        });
-        found.map_or(&[][..], |s| &s.bytes)
-    };
-    let names = table(32).split(|&b| b == 0).map(<[u8]>::to_vec);
-    let slots = table(32).iter().filter(|&&b| b == 0).count();
-    let keys = (table(56).as_chunks::<8>().0.iter()).map(|k| u64::from_le_bytes(*k) as u32);
-    let layout = state_agg.map(|(i, _)| (canon.agg(AggId(i as u32)).to_string(), slots));
-    let place = |(ty, offset): &(Ty, u32)| match ty {
-        Ty::Agg(a) => format!("{}@{offset}", canon.agg(*a)),
-        ty => format!("{ty:?}@{offset}"),
-    };
-    let block = Block {
-        room: data.bytes.get(..16).unwrap_or_default().to_vec(),
-        places: state_agg.map_or(vec![], |(_, l)| l.fields.iter().map(place).collect()),
-        names: keys.zip(names).collect(),
-        copied: program.funcs.iter().any(|f| f.symbol == "_Gmodule_copy"),
-    };
-    Some(ModuleState {
-        desc,
-        key,
-        users,
-        layout,
-        block,
-    })
-}
-
-/// The std hooks that code passes the module state's descriptor to ([`module_state`]), by the names of their
-/// functions, compiled into the program. Their entries in the hook library need no list ([`Self::passed`]).
-pub(crate) struct StateHooks([String; 6]);
-
-/// The functions of a program that reach the module state's block for the others (velt_vir
-/// `module_state.rs` `build_module_access`).
-const ACCESS: [&str; 3] = ["_Gmodule_state", "_Gmodule_state_process", "_Gmodule_block"];
-
-impl StateHooks {
-    pub fn new() -> StateHooks {
-        StateHooks([
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_block)),
-            // (Of a program whose workers have copies of it.)
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state_iso)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_block_iso)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(module_state)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(module_block)),
-        ])
-    }
-
-    /// The descriptor that `func`, one of `program`'s, reaches the block by, if it does.
-    pub fn passed(&self, program: &Program, func: &Function) -> Option<StaticId> {
-        // `velt_module_state(desc, slot)` for a slot, `velt_module_block(desc)` for the block.
-        let reaches = |e: usize| {
-            (program.externs.get(e))
-                .is_some_and(|e| e.symbol == "velt_module_state" || e.symbol == "velt_module_block")
-        };
-        // The library's entry of a hook, whichever it is: what such a function calls there is given the
-        // descriptor first. One that isn't known here would leave the program without module state.
-        let access = ACCESS.contains(&func.symbol.as_str());
-        let entry = |e: usize| {
-            let prefix = velt_common::std_hooks::prebuilt::PREFIX;
-            access && (program.externs.get(e)).is_some_and(|e| e.symbol.starts_with(prefix))
-        };
-        let hook = |f: usize| (program.funcs.get(f)).is_some_and(|f| self.0.contains(&f.symbol));
-        func.blocks.iter().find_map(|b| match &b.term {
-            Terminator::Call {
-                callee: Callee::Extern(e),
-                args,
-                ..
-            } if reaches(e.0 as usize) => match args.first() {
-                Some(Operand::Const(Const::Static(s), _)) => Some(*s),
-                _ => None,
-            },
-            Terminator::Call {
-                callee: Callee::Extern(e),
-                args,
-                ..
-            } if entry(e.0 as usize) => args.first().and_then(|a| cast_static(func, a)),
-            Terminator::Call {
-                callee: Callee::Func(f),
-                args,
-                ..
-            } if hook(f.0 as usize) => args.first().and_then(|a| cast_static(func, a)),
-            _ => None,
-        })
-    }
-}
-
-/// The static `arg` holds when it is a local `func` assigns a static's address cast to an
-/// integer (`desc as usize`, how module state passes its descriptor to the std hooks).
-fn cast_static(func: &Function, arg: &Operand) -> Option<StaticId> {
-    let Operand::Copy(p) = arg else {
-        return None;
-    };
-    func.blocks
-        .iter()
-        .flat_map(|b| &b.stmts)
-        .find_map(|s| match s {
-            Stmt::Assign(to, Rvalue::Cast(Operand::Const(Const::Static(s), _), _)) if to == p => {
-                Some(*s)
-            }
-            _ => None,
-        })
-}
-
 /// The aggregate `func` reads or writes its first parameter (the block) as.
 fn deref_agg(func: &Function) -> Option<AggId> {
+    deref_agg_of(func, &|_| true)
+}
+
+/// [`deref_agg`], the first that `wanted` takes.
+fn deref_agg_of(func: &Function, wanted: &dyn Fn(AggId) -> bool) -> Option<AggId> {
     let of = |p: &Place| match p.proj.first() {
-        Some(Proj::Deref(Ty::Agg(a))) if p.local.0 == 0 => Some(*a),
+        Some(Proj::Deref(Ty::Agg(a))) if p.local.0 == 0 && wanted(*a) => Some(*a),
         _ => None,
     };
     let operand = |o: &Operand| match o {

@@ -12,8 +12,8 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{TyId, TyKind};
 
-use crate::lower::any::TAG_UNDEFINED;
-use crate::lower::glue::{Glue, VtableKey};
+use crate::lower::any::{TAG_FUNCTION, TAG_UNDEFINED};
+use crate::lower::glue::Glue;
 use crate::lower::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
 use crate::lower::operand::proj;
 use crate::lower::{cint, record, Cx, FnLower, ScopeKind};
@@ -167,20 +167,31 @@ impl FnLower<'_, '_> {
         sources: &[TyId],
         yes: impl Fn(&mut Self),
     ) {
-        let Some(imp) = self.cx.hir.any_impl().filter(|_| !sources.is_empty()) else {
+        if sources.is_empty() || self.cx.hir.any_impl().is_none() {
             return;
-        };
+        }
         let (hit, no) = (self.new_block(), self.new_block());
-        for &s in sources {
+        // One function type stands for every function (velt_sema `function_pairs`).
+        let function = |s: &&TyId| matches!(self.cx.kind(**s), TyKind::FnPtr { .. });
+        let (functions, sources): (Vec<TyId>, Vec<TyId>) = sources.iter().partition(function);
+        if !functions.is_empty() {
+            let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+            let fun = cint(TAG_FUNCTION as i128, Ty::U64);
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, fun));
+            let next = self.new_block();
+            self.branch(is, hit, next);
+            self.switch_to(next);
+        }
+        for &s in &sources {
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
-            let want = self.vtable_addr(VtableKey::Impl(imp, s));
+            let want = self.table_mark_addr(s);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
             let next = self.new_block();
             self.branch(is, hit, next);
             self.switch_to(next);
         }
-        for &s in sources {
-            self.view_source_as_base(p, imp, s, hit);
+        for &s in &sources {
+            self.view_source_as_base(p, s, hit);
         }
         self.goto(no);
         self.switch_to(hit);
@@ -192,7 +203,7 @@ impl FnLower<'_, '_> {
     /// Where the `any` at `p` was made of an object of class `s` held as one of its base classes
     /// (#5492): on to `hit`. Its descriptor is the base class's, so the object's own class id
     /// tells; the glue of that descriptor goes by it too (`any_subclass_dispatch`).
-    fn view_source_as_base(&mut self, p: &Place, imp: u32, s: TyId, hit: BlockId) {
+    fn view_source_as_base(&mut self, p: &Place, s: TyId, hit: BlockId) {
         let d = match self.cx.kind(s) {
             TyKind::Adt(d, _) if self.cx.is_class(s) && self.cx.has_header(d) => d,
             _ => return,
@@ -200,7 +211,7 @@ impl FnLower<'_, '_> {
         let id = self.cx.class_id(d);
         for base in self.cx.self_and_bases(s).into_iter().skip(1) {
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
-            let want = self.vtable_addr(VtableKey::Impl(imp, base));
+            let want = self.table_mark_addr(base);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
             let (held, next) = (self.new_block(), self.new_block());
             self.branch(is, held, next);
