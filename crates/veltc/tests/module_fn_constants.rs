@@ -95,6 +95,11 @@ fn tasks_that_read_an_arrow_run_beside_each_other() {
 }
 
 #[test]
+fn tasks_that_read_an_arrow_held_as_any_run_beside_each_other() {
+    meets("const add: any = (n: number): number => n + 1;", "add(1)", "2");
+}
+
+#[test]
 fn tasks_that_read_a_declared_function_run_beside_each_other() {
     let declared =
         "function twice(n: number): number {\n  return n * 2;\n}\nconst again = twice;\n\

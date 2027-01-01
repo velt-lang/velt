@@ -27,6 +27,9 @@
 //! function, as a declared function's does, whose value has no environment either. So it has
 //! nothing that is counted there too.
 //!
+//! A function written there and held as `any` (`const f: any = (n) => n + 1`) is read the same way: the
+//! `any` is made at the read, of the one function.
+//!
 //! What the function itself reaches is its own matter: `() => n++` of a module `let` takes the lock
 //! at `n`. A function's properties (`f.x = 1`) take it too (any_fn_props.rs).
 
@@ -116,6 +119,14 @@ impl<'h> FnLower<'_, 'h> {
                 (own == wanted).then_some(init)
             }
             E::Global(of) => self.fixed_fn(*of, depth + 1),
+            // Held as `any`: the same function in it each time, whatever holds the `any` itself.
+            E::ToDyn { expr, .. } => match &unshared(expr).kind {
+                E::Closure(c) => {
+                    let once = self.cx.is_once_made(*c);
+                    (once && self.cx.marked_wrapper(*c).is_none()).then_some(init)
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -231,6 +242,9 @@ fn once_made(hir: Whole<'_>) -> FxHashSet<hir::DefId> {
         };
         let init = unshared(&g.init);
         add(init);
+        if let E::ToDyn { expr, .. } = &init.kind {
+            add(unshared(expr));
+        }
         class_parts(hir, &init.kind)
             .unwrap_or_default()
             .iter()

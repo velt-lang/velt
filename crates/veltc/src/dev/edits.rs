@@ -13,6 +13,7 @@ mod import_names;
 mod runs_once;
 mod touched;
 mod users;
+mod written;
 
 pub use touched::touched;
 
@@ -47,6 +48,10 @@ struct File {
     rest: String,
     /// The text of its top-level statements, which `rest` has too.
     script: Vec<String>,
+    /// Definitions in it overlap: `defs` has none, and `rest` is the whole text.
+    whole: bool,
+    /// The variables these statements change ([`written`]).
+    changes: Vec<String>,
     /// The items the parser made ([`made`]).
     made: Vec<String>,
 }
@@ -243,12 +248,32 @@ impl File {
             .filter(|(_, item)| !script(item))
             .collect();
         items.sort_by_key(|(_, item)| item.span.lo);
+        // `const A = 1, B = 2;` is an item for each, the first with all of the statement for its text: that ends
+        // where the next one starts.
+        let mut parts: Vec<(usize, ast::Item)> = vec![];
+        let starts: Vec<u32> = items.iter().map(|(_, item)| item.span.lo).collect();
+        for (k, (i, item)) in items.iter().enumerate() {
+            let next = starts.get(k + 1).copied().filter(|&lo| lo < item.span.hi);
+            if let (ast::ItemKind::Var(v), Some(lo)) = (&item.kind, next) {
+                if v.span.hi <= lo {
+                    let mut part = (*item).clone();
+                    part.span.hi = lo;
+                    parts.push((*i, part));
+                }
+            }
+        }
+        for (i, item) in &mut items {
+            if let Some((_, part)) = parts.iter().find(|(p, _)| p == i) {
+                *item = part;
+            }
+        }
         for item in module.items.iter().filter(|item| script(item)) {
             if let ast::ItemKind::Function(f) = &item.kind {
                 let text = |s: &ast::Stmt| src.get(s.span.lo as usize..s.span.hi as usize);
                 // One made by the parser, of nothing: the whole file.
                 let text = |s| text(s).filter(|t| !t.is_empty()).unwrap_or(src).to_string();
                 file.script = f.body.stmts.iter().map(text).collect();
+                file.changes = written::by(&module, &f.body);
             }
         }
         for (i, item) in items {
@@ -266,6 +291,7 @@ impl File {
                 // compare the whole text.
                 file.rest = src.to_string();
                 file.defs.clear();
+                file.whole = true;
                 return file;
             }
             file.rest.push_str(code(at, lo));
@@ -437,6 +463,21 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         }
     }
     Ok(changed)
+}
+
+impl Snapshot {
+    /// The module-level variables that the program's top-level statements changed when they ran, each file's by
+    /// their names in it ([`written`]).
+    pub fn changed_once(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .files
+            .values()
+            .flat_map(|f| f.changes.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
 }
 
 /// The functions and methods whose text differs from `old` to `new`, in the files of the program

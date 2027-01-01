@@ -232,6 +232,17 @@ fn all_goldens() -> Vec<PathBuf> {
     files
 }
 
+/// The goldens of these names.
+fn named(names: &[&str]) -> Vec<PathBuf> {
+    let mut files = all_goldens();
+    files.retain(|f| {
+        let name = f.file_stem().unwrap_or_default().to_string_lossy();
+        names.contains(&&*name)
+    });
+    assert_eq!(files.len(), names.len(), "{files:?}");
+    files
+}
+
 /// A few of the goldens, all over the list.
 #[test]
 fn some_goldens() {
@@ -243,13 +254,30 @@ fn some_goldens() {
 /// type parameters extend): what is made for them has two names.
 #[test]
 fn types_of_one_text_have_names_of_their_own() {
-    let mut files = all_goldens();
-    files.retain(|f| {
-        let name = f.file_stem().unwrap_or_default();
-        name == "overload_set_casts_generic" || name == "record_view_function_plain"
-    });
-    assert_eq!(files.len(), 2, "{files:?}");
-    compare(files);
+    compare(named(&[
+        "overload_set_casts_generic",
+        "record_view_function_plain",
+    ]));
+}
+
+/// Two programs with one closure each that changes a variable, at the same place of the same module and in files
+/// of other names: a task's report of the change names the file.
+#[test]
+fn a_file_s_name_in_a_report_is_asked_for() {
+    compare(named(&[
+        "shared_fn_panics_route_captured_array_let",
+        "shared_fn_panics_route_map_let",
+    ]));
+}
+
+/// One program has several functions of one symbol, which get a number each, and the other has one: what calls
+/// one of them has the number too.
+#[test]
+fn a_call_of_one_of_two_functions_of_one_symbol_is_the_program_s_own() {
+    compare(named(&[
+        "any_call_reads_first_reached",
+        "literal_accessor_contexts",
+    ]));
 }
 
 #[test]
