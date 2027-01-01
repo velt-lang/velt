@@ -54,3 +54,29 @@ const other: Record<string, number> = {};
 Object.defineProperty(other, "__proto", { value: 1, enumerable: true, writable: true, configurable: true });
 console.log(Reflect.defineProperty(other, "proto__", { value: 2, enumerable: true, writable: true, configurable: true }));
 show("other names", other);
+
+// A record with number keys keeps their order beside it.
+const numbered: Record<string, number> = { 10: 1, 2: 2, b: 3 };
+Object.defineProperty(numbered, name, { value: 4, enumerable: true, writable: true, configurable: true });
+numbered[1] = 5;
+show("number keys", numbered);
+
+// Defined while a for-in walks the record: the walk has the keys it started with.
+const walked: Record<string, number> = { a: 1, b: 2, c: 3 };
+const seen: string[] = [];
+for (const k in walked) {
+  seen.push(k);
+  if (k === "a") {
+    Object.defineProperty(walked, name, { value: 9, enumerable: true, writable: true, configurable: true });
+    Reflect.defineProperty(walked, "late", { value: 8, enumerable: true, writable: true, configurable: true });
+  }
+}
+const after: string[] = [];
+for (const k in walked) after.push(k);
+console.log(seen.join(), after.join(), Object.entries(walked).join("|"), Object.values(walked).join());
+
+// What was defined hidden, and may be defined again, is replaced.
+const replaced: Record<string, number> = {};
+Object.defineProperty(replaced, name, { value: 1, enumerable: false, writable: false, configurable: true });
+Object.defineProperty(replaced, name, { value: 2, enumerable: true, writable: true, configurable: true });
+show("hidden, then an entry", replaced);
