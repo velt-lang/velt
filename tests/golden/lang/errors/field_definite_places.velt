@@ -1,0 +1,8 @@
+// Where TypeScript refuses `x!: T`: a static field, one with a value, an interface's.
+class A {
+  static z!: number;
+  y!: number = 1;
+}
+interface I {
+  x!: number;
+}

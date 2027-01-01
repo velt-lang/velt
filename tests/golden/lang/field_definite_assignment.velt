@@ -1,0 +1,28 @@
+// `x!: T`: TypeScript's definite assignment assertion on a field. The constructor sets it, or a
+// default does; the `!` changes nothing else.
+class Clock {
+  now!: number;
+  private readonly name!: string;
+  marks!: Map<string, number>;
+  constructor(name: string) {
+    this.now = 5;
+    this.name = name;
+    this.marks = new Map([[name, 1]]);
+  }
+  text(): string {
+    return `${this.name} ${this.now} ${this.marks.size}`;
+  }
+}
+
+class Late extends Clock {
+  extra!: string | undefined;
+  constructor() {
+    super("late");
+    this.extra = "x";
+  }
+}
+
+const c = new Clock("a");
+c.now += 1;
+console.log(c.text(), Object.keys(c));
+console.log(new Late().text(), new Late().extra);

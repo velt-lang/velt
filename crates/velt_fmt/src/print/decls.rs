@@ -315,7 +315,13 @@ impl<'a> Printer<'a> {
                 return cat![private, is_static, readonly, sig, ";"];
             }
         }
-        let optional = if f.optional { "?" } else { "" };
+        // `x!: T` is not in the AST.
+        let after = &self.src[f.name.span.hi as usize..];
+        let optional = match f.optional {
+            true => "?",
+            false if after.trim_start().starts_with('!') => "!",
+            false => "",
+        };
         // `count = 0;`, `m = new Map([])`: the parser took the type from the initializer (its
         // span is in there), so none is written.
         let inferred = (f.default.as_ref()).is_some_and(|d| d.span.lo <= f.ty.span.lo);

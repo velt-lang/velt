@@ -126,6 +126,7 @@ pub fn parse_options(path: &Path) -> velt_syntax::ParseOptions<'static> {
         plain_ts: is_plain_ts(path),
         tsx: path.extension().is_some_and(|e| e == "tsx"),
         defines: None,
+        for_js: false,
     }
 }
 

@@ -88,6 +88,8 @@ pub(crate) struct Lexer<'a> {
     pub jsx_import_source: Option<String>,
     /// Byte ranges of the comments, in source order.
     pub comments: Vec<std::ops::Range<u32>>,
+    /// Read what only JavaScript has too ([`crate::ParseOptions::for_js`]).
+    for_js: bool,
 }
 
 /// Can byte `c` start an identifier?
@@ -158,6 +160,18 @@ impl<'a> Lexer<'a> {
             lt_ctx: Vec::new(),
             jsx_import_source: None,
             comments: Vec::new(),
+            for_js: false,
+        }
+    }
+
+    /// Before the first token: `10n` is a number, a first line `#!…` a comment.
+    pub(crate) fn read_for_js(&mut self) {
+        self.for_js = true;
+        if self.text[self.pos..].starts_with("#!") {
+            let line = self.text[self.pos..].find('\n');
+            let end = line.map_or(self.src.len(), |n| self.pos + n);
+            self.comments.push(self.pos as u32..end as u32);
+            self.pos = end;
         }
     }
 

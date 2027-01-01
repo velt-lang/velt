@@ -208,6 +208,13 @@ pub struct ParseOptions<'a> {
     /// expression of one of these names that nothing in its scope declares parses as the
     /// literal ([`scope::free_values`]).
     pub defines: Option<&'a std::collections::HashMap<String, ast::Lit>>,
+    /// The module is only written as JavaScript (`velt_js`), never compiled: what JavaScript has
+    /// and Velt hasn't is read too. `import(x)` is a call of the name `import`, `10n` a number with
+    /// the suffix `n`, a class expression an arrow without parameters whose block, with the
+    /// expression's own span, holds the class; `new (x).y(v)`
+    /// a call of `(x).y`; `typeof import("m")` is an empty query, and a first
+    /// line `#!…` a comment.
+    pub for_js: bool,
 }
 
 /// An ambient variable declaration: `declare const NAME: T;`, or `var NAME: T;` in
@@ -246,6 +253,9 @@ pub fn parse_with(file: FileId, src: &str, opts: &ParseOptions) -> Parsed {
                 let mut parser = parser::Parser::new(file, src);
                 parser.plain_ts = opts.plain_ts;
                 parser.typescript = opts.plain_ts || opts.tsx;
+                if opts.for_js {
+                    parser.read_for_js();
+                }
                 parser.define_at = Some(define_at);
                 parser.ambient = Some(vec![]);
                 parser.global_this_keys = keys;
