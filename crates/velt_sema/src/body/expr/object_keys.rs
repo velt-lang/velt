@@ -137,6 +137,7 @@ impl FnCx<'_, '_> {
         callee: &ast::Expr,
         type_args: &[ast::TypeExpr],
         args: &[ast::Expr],
+        exp: Option<TyId>,
         span: Span,
     ) -> Option<hir::Expr> {
         let ast::ExprKind::Member {
@@ -179,7 +180,7 @@ impl FnCx<'_, '_> {
         }
         if !keys {
             let h = (self.any_values(&prop.name, arg, span))
-                .or_else(|| self.object_values(callee, &prop.name, arg, span));
+                .or_else(|| self.object_values(callee, &prop.name, arg, exp, span));
             if h.is_some() {
                 return h;
             }
