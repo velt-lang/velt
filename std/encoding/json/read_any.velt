@@ -2,6 +2,7 @@
 // value the text holds, as JavaScript makes it (an object with the keys of the text, an array, a
 // string, a number, a boolean or `null`), which nothing is checked against.
 
+import { isArrayIndex, recordFromKeys } from "velt/lang/hooks/record";
 import type { Owned } from "velt/lang/intrinsics/modes";
 import { parsedKey, parsedLen, parsedPlain, parsedRecord } from "velt/lang/hooks/record_parsed";
 import { Seats } from "velt/encoding/json/seats";
@@ -66,12 +67,13 @@ function readObject(r: Reader): Record<string, any> throws JsonFail {
   if (!r.openObject()) {
     throw jsonFailed("value");
   }
-  const out: Record<string, any> = {};
+  const out = new Map<string, any>();
+  let indexed = false;
   let n: usize = 0;
   while (true) {
     const step = r.nextKey();
     if (step == STEP_END) {
-      return out;
+      return recordFromKeys(out, indexed);
     }
     if (step != STEP_MORE) {
       throw jsonFailed("value");
@@ -79,10 +81,11 @@ function readObject(r: Reader): Record<string, any> throws JsonFail {
     if (n == MANY) {
       // The values of an object with many keys may be alike, as a list's elements.
       const seats = new Seats();
-      return readKeys(r, seats, seats.add(), out, n, step);
+      return readKeys(r, seats, seats.add(), out, indexed, n, step);
     }
     const key = r.key();
-    out[key] = readJsonAny(r);
+    indexed = indexed || isArrayIndex(key);
+    out.set(key, readJsonAny(r));
     n++;
   }
 }
@@ -130,7 +133,7 @@ function readAt(r: Reader, seats: Seats, at: usize, n: usize): any throws JsonFa
     }
     const shape = seats.shape(here);
     return shape == 0
-      ? readKeys(r, seats, here, {}, 0, r.nextKey())
+      ? readKeys(r, seats, here, new Map<string, any>(), false, 0, r.nextKey())
       : readAlong(r, seats, here, shape);
   }
   if (token == TOKEN_ARRAY_START) {
@@ -163,34 +166,39 @@ function readAlong(
       seats.hit(at);
       return parsedRecord(shape, slots);
     }
-    return readKeys(r, seats, at, parsedPlain(shape, slots), n, step);
+    return readKeys(r, seats, at, parsedPlain(shape, slots), false, n, step);
   }
 }
 
 /**
- * The object `out`, which has `from` keys of the text so far, key by key; `first` is the step after them.
+ * The object with the entries `out`, of `from` keys of the text so far, key by key; `first` is the step
+ * after them, and `had` whether one of them is an array index.
  */
 function readKeys(
   r: Reader,
   seats: Seats,
   at: usize,
-  out: Owned<Record<string, any>>,
+  out: Owned<Map<string, any>>,
+  had: bool,
   from: usize,
   first: u8,
 ): Record<string, any> throws JsonFail {
+  let indexed = had;
   let n = from;
   let step = first;
   while (step == STEP_MORE) {
     const key = r.key();
-    out[key] = readAt(r, seats, at, n);
+    indexed = indexed || isArrayIndex(key);
+    out.set(key, readAt(r, seats, at, n));
     n++;
     step = r.nextKey();
   }
   if (step != STEP_END) {
     throw jsonFailed("value");
   }
-  seats.miss(at, out, n);
-  return out;
+  const made = recordFromKeys(out, indexed);
+  seats.miss(at, made, n);
+  return made;
 }
 
 /** The list `out` of the place `at`, whose elements so far are read. */

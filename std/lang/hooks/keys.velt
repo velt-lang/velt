@@ -289,6 +289,9 @@ export const PROTOTYPE_SAME_AS = Symbol("prototypeSameAs");
 export const PROTOTYPE_BASE = Symbol("prototypeBase");
 /** `Record`: a record of a map's entries in its order (the hook `recordFromMap`). */
 export const RECORD_FROM_MAP = Symbol("recordFromMap");
+
+/** `Record`: as `RECORD_FROM_MAP`, told whether a key is an array index (`recordFromKeys`). */
+export const RECORD_FROM_KEYS = Symbol("recordFromKeys");
 /** `Event`: a dispatch at a target starts; `false` while another one runs. */
 export const EVENT_BEGIN = Symbol("eventBegin");
 /** `Event`: the listeners of its target run from here on (`currentTarget`, `eventPhase`). */

@@ -61,6 +61,7 @@ import {
 } from "velt/lang/intrinsics";
 import type { Owned } from "velt/lang/intrinsics/modes";
 import { RECORD_SET, RECORD_UNSHAPE } from "velt/lang/hooks/keys";
+import { parsedHas } from "velt/lang/hooks/record_parsed_shapes";
 import {
   shapeTag,
   shapeWith,
@@ -257,7 +258,8 @@ const SHAPE_MAX: usize = 8;
  * to its slots, as Node adds it last; `true`. `false` when the shape can't take the key, which
  * then turns the record into a plain one: the shape is full, the key is held in a heap buffer (a
  * shape holds its keys' words without counting them: a static or inline string only), it may be
- * an array index (Node lists those first: any key starting with a digit), or it is `__proto__`.
+ * an array index (Node lists those first: any key starting with a digit), or it is `__proto__`; and when
+ * a shape of a text's objects would get a key made at run time (record_parsed_shapes.velt).
  */
 export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): bool {
   const s = recordShapedOf<K, V, RecordShaped<V>>(r);
@@ -282,12 +284,15 @@ export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): boo
       s.slots.push(value);
       return true;
     }
-    s.shape = ownShape(at, n, n + 1);
+    if (parsedHas(at)) {
+      return false;
+    }
+    s.shape = ownShape(at, n, SHAPE_MAX);
   } else {
     // SAFETY: `w` is this record's own shape, which only it holds.
     const cap = unsafe { addressLoad<u64>((at as usize) - 8) } as usize;
     if (cap <= n) {
-      s.shape = ownShape(at, n, n + 1);
+      s.shape = ownShape(at, n, SHAPE_MAX);
       // SAFETY: replaced above.
       unsafe {
         freeOwnShape(w);
@@ -317,13 +322,10 @@ export function recordShapedAppend<K, V>(r: Record<K, V>, key: K, value: V): boo
   return true;
 }
 
-/**
- * The entries of the shaped record whose `RecordShaped` is `s`, set into its map `m` in order: as many as
- * it has values (`parsedPlain`, record_parsed.velt, gives those of the first keys).
- */
+/** The entries of the shaped record whose `RecordShaped` is `s`, set into its map `m` in order. */
 export function recordShapedFill<K, V>(m: Map<K, V>, s: RecordShaped<V>) {
   const shape = shapeAt(s.shape);
-  const n = s.slots.length as usize;
+  const n = recordShapeLen(shape);
   for (let i: usize = 0; i < n; i++) {
     m.set(share(recordShapeKey<K>(shape, i)), share(s.slots[i]));
   }

@@ -1,12 +1,12 @@
 // velt/encoding/json (internal): the places in a text that objects come by more than once, as the
 // elements of a list do, and the shape they had (read_any.velt).
 
-import { PARSED_KEYS, parsedShape } from "velt/lang/hooks/record_parsed";
+import { PARSED_KEYS, parsedShape } from "velt/lang/hooks/record_parsed_shapes";
 
 /** How many objects whose keys aren't those expected a place takes in a row before it gives up. */
 const MISSES: u64 = 6;
 
-// The words of a place: its shape (std/lang/hooks/record_parsed.velt; 0 while none is known), the misses
+// The words of a place: its shape (std/lang/hooks/record_parsed_shapes.velt; 0 while none is known), the misses
 // left (at 0 its objects are read as if it were no place), and the places inside: of the value of each of
 // the first keys, and one for the values of all keys after them.
 const LEFT: usize = 1;

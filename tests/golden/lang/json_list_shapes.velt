@@ -1,0 +1,108 @@
+// check: no leaks
+// The objects of a list that JSON.parse reads into `any` share their keys: each stays an object of its own,
+// with its keys in the text's order, whatever the others have or get.
+function show(t: string): void {
+  const v: any = JSON.parse(t);
+  console.log(
+    JSON.stringify(v),
+    v.length,
+    v.map((o: any) => Object.keys(o).join()).join("|"),
+    v[v.length - 1].a,
+  );
+}
+
+show(
+  `[{"a":1,"b":2},{"a":3,"b":4},{"a":5},{"a":6,"c":7},{"b":1,"a":2},{},{"a":1,"b":2,"c":3},{"a":1,"b":2}]`,
+);
+show(
+  `[{"a":1,"a":2},{"a":1,"b":1,"a":3},{"2":1,"1":2,"a":0},{"a":1,"2":1,"1":2},{"":1,"a":2},{"":1,"a":3}]`,
+);
+show(`[{"a":{"x":1}},{"a":{"x":2,"y":{"x":1}}},{"a":[{"x":1},{"x":2}]},{"a":{"y":1}}]`);
+show(
+  `[{"a b c d e f g h i j k l m n o p q r s t":1,"a":1},{"a b c d e f g h i j k l m n o p q r s t":2,"a":2}]`,
+);
+show(
+  `[{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"a":10},{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"a":11}]`,
+);
+show(`[{"\\u0061":1,"é":2},{"a":3,"\\u00e9":4}]`);
+const rows: any = JSON.parse(`[{"a":1,"b":2},{"a":3,"b":4}]`);
+rows[0].c = 5;
+delete rows[1].a;
+rows[1].a = 9;
+rows[0].b = { z: 1 };
+console.log(
+  JSON.stringify(rows),
+  "a" in rows[1],
+  "q" in rows[0],
+  { ...rows[1], q: 1 },
+  JSON.parse(JSON.stringify(rows[0])),
+  rows,
+);
+for (const k in rows[0]) {
+  console.log(k, rows[0][k]);
+}
+try {
+  JSON.parse(`[{"a":1,"b":2},{"a":3,"b":4,}]`);
+} catch (e) {
+  console.log((e as Error).name);
+}
+try {
+  JSON.parse(`[{"a":1,"b":{"c":1}},{"a":3,"b":{"c":`);
+} catch (e) {
+  console.log((e as Error).name);
+}
+// Long lists, whose first objects teach the keys: one with other keys, fewer, more, or another order between.
+const odd = [
+  `{"id":1}`,
+  `{"id":1,"in":{"x":1},"z":0}`,
+  `{"in":{"x":1},"id":1}`,
+  `{}`,
+  `{"id":1,"id":2}`,
+  `{"id":[{"x":1},{"x":2}],"in":{"y":1}}`,
+  `7`,
+  `null`,
+  `[]`,
+];
+for (const o of odd) {
+  const t =
+    "[" +
+    Array.from({ length: 14 }, (_, i) => (i === 8 ? o : `{"id":${i},"in":{"x":${i}}}`)).join(",") +
+    "]";
+  const v: any = JSON.parse(t);
+  console.log(JSON.stringify(v) === t, JSON.stringify(v[8]), JSON.stringify(v[13]), v[9].in.x);
+}
+const many: any = JSON.parse(
+  "[" + Array.from({ length: 9 }, (_, i) => `{"id":${i},"name":"n${i}"}`).join(",") + "]",
+);
+delete many[5].id;
+many[6].added = 1;
+many[7]["k" + many.length] = 2;
+many[8] = { ...many[4], id: "x" };
+for (let i = 0; i < 9; i++) {
+  many[4]["d" + i] = i;
+}
+console.log(
+  many.map((o: any) => Object.keys(o).join()).join(" | "),
+  many[3].name,
+  many[5].name,
+  many[5].id,
+);
+
+// Several tasks read the same keys at once, and one list together.
+async function sum(t: string, n: number): Promise<number> {
+  let s = 0;
+  for (let k = 0; k < n; k++) {
+    for (const o of JSON.parse(t) as any[]) {
+      s += o.v + o.in.w;
+    }
+  }
+  return s;
+}
+
+const texts = [0, 1, 2, 3, 4, 5, 6, 7].map(
+  (i) =>
+    "[" +
+    Array.from({ length: 20 }, (_, k) => `{"k${i % 3}":0,"v":${k},"in":{"w":${i}}}`).join(",") +
+    "]",
+);
+console.log((await Promise.all(texts.map((t) => spawn(sum(t, 50))))).join());

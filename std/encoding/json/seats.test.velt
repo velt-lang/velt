@@ -1,0 +1,73 @@
+// The objects of a list read into `any` share a shape once two had the same keys.
+
+import { describe, expect, test } from "velt/test";
+import { recordShapedIs } from "velt/lang/intrinsics";
+import { parsedKept } from "velt/lang/hooks/record_parsed_shapes";
+import { shapeWith } from "velt/lang/hooks/record_shape_without";
+import { recordShapedShape } from "velt/lang/hooks/record_shaped";
+
+/** The kept shape of the object `v`, or 0. */
+function shapeOf(v: any): u64 {
+  const r = v as Record<string, any>;
+  return recordShapedIs(r) ? recordShapedShape(r) : 0;
+}
+
+function list(n: i64, object: (i: i64) => string): string {
+  const out: string[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    out.push(object(i));
+  }
+  return "[" + out.join(",") + "]";
+}
+
+describe("objects of a parsed list", () => {
+  test("have one shape from the fifth on", () => {
+    const rows: any = JSON.parse(list(8, (i) => `{"id":${i},"in":{"x":${i}}}`));
+    expect(shapeOf(rows[4]) != 0).toBe(true);
+    expect(shapeOf(rows[4]) == shapeOf(rows[7])).toBe(true);
+    expect(shapeOf(rows[5].in) != 0).toBe(true);
+    expect(shapeOf(rows[5].in) == shapeOf(rows[7].in)).toBe(true);
+    expect(JSON.stringify(rows[7])).toBe(`{"id":7,"in":{"x":7}}`);
+  });
+
+  test("another text's objects have the same shape", () => {
+    const a: any = JSON.parse(list(6, (i) => `{"same":${i},"keys":1}`));
+    const kept = parsedKept();
+    const b: any = JSON.parse(list(6, (i) => `{"same":${i},"keys":2}`));
+    expect(shapeOf(a[5]) == shapeOf(b[5]) && shapeOf(a[5]) != 0).toBe(true);
+    expect(parsedKept() == kept).toBe(true);
+  });
+
+  test("keys a shape can't hold give none", () => {
+    const kept = parsedKept();
+    for (const key of ["7", "0x", "__proto__", "a key longer than what a string holds itself"]) {
+      const rows: any = JSON.parse(list(8, (i) => `{"a":${i},"${key}":1}`));
+      expect(shapeOf(rows[7]) == 0).toBe(true);
+    }
+    const nine = list(8, () => `{"a":1,"b":1,"c":1,"d":1,"e":1,"f":1,"g":1,"h":1,"i":1}`);
+    expect(shapeOf((JSON.parse(nine) as any)[7]) == 0).toBe(true);
+    expect(parsedKept() == kept).toBe(true);
+  });
+
+  test("ever new keys keep nothing", () => {
+    const kept = parsedKept();
+    const rows: any = JSON.parse(list(3000, (i) => `{"k${i}":1,"z":{"y${i}":2}}`));
+    expect(rows[2999].k2999).toBe(1);
+    for (let i = 0; i < 3000; i++) {
+      const one: any = JSON.parse(`{"one${i}":[{"two${i}":1}]}`);
+      expect(Object.keys(one).length).toBe(1);
+    }
+    expect(parsedKept() == kept).toBe(true);
+  });
+
+  test("lists of ever new keys fill only the texts' own table", () => {
+    for (let t = 0; t < 2000; t++) {
+      const rows: any = JSON.parse(list(6, (i) => `{"t${t}":${i}}`));
+      expect(rows[5][`t${t}`]).toBe(5);
+    }
+    expect(parsedKept() > 100 && parsedKept() <= 128).toBe(true);
+    // A shape still leads to others: that table is another.
+    const rows: any = JSON.parse(list(6, (i) => `{"id":${i},"in":{"x":${i}}}`));
+    expect(shapeOf(rows[5]) != 0 && shapeWith(shapeOf(rows[5]), "added") != 0).toBe(true);
+  });
+});

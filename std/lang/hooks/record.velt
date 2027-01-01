@@ -10,6 +10,7 @@ import {
   PROTOTYPE_SAME_AS,
   RECORD_ENTRIES_OF,
   RECORD_FROM_MAP,
+  RECORD_FROM_KEYS,
   RECORD_GET,
   RECORD_HAS,
   RECORD_IS_NULL_PROTO,
@@ -160,6 +161,11 @@ export function inOrder<T>(xs: T[], at: usize[]): T[] {
  */
 export function recordFromMap<K, V>(m: Map<K, V>): Record<K, V> {
   return Record[RECORD_FROM_MAP](m);
+}
+
+/** `recordFromMap` of a map whose keys are looked at: `indexed` when one is an array index. */
+export function recordFromKeys<K, V>(m: Map<K, V>, indexed: bool): Record<K, V> {
+  return Record[RECORD_FROM_KEYS](m, indexed);
 }
 
 /**

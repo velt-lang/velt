@@ -69,6 +69,7 @@ import {
   RECORD_EXTEND_MAYBE,
   RECORD_EXTEND_SYMBOLS,
   RECORD_FROM_MAP,
+  RECORD_FROM_KEYS,
   RECORD_GET,
   RECORD_HAS,
   RECORD_IN_ANY,
@@ -206,6 +207,14 @@ export class Record<K, V> {
     const r = new Record<RK, RV>();
     r.entries = m;
     r[RECORD_DECODED]();
+    return r;
+  }
+
+  /** A record of the entries of `m`, in its order, `unordered` when a key is an array index. */
+  static [RECORD_FROM_KEYS]<RK, RV>(m: Map<RK, RV>, unordered: bool): Record<RK, RV> {
+    const r = new Record<RK, RV>();
+    r.entries = m;
+    r.unordered = unordered;
     return r;
   }
 
