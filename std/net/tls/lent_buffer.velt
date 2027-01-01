@@ -4,17 +4,19 @@
 //
 // - The stage: a connection behind a handle reads its socket onto it, opens the records there and hands
 //   the data over, all without a wait in between (fd_conn.velt). What is left then, a record of which a
-//   part has arrived, moves to a buffer of the connection's.
+//   part has arrived, moves to a small block of the connection's, or the stage becomes its buffer and the
+//   thread takes another.
 // - Those lent: for such a rest, for a stream that waits in the middle of its reads and writes
 //   (tls_stream.velt), and for sealing. Each thread keeps one of each kind for whoever needs one next,
 //   so neither a message nor a byte that trickles in allocates one; a second one needed meanwhile is
 //   allocated, and freed when it comes back to a thread that has its own.
 //
-// What held plaintext is cleared by who used it, so no connection finds another's bytes, and the
-// allocator gets none.
+// The bytes in a buffer the thread keeps stay until the next use writes over them, as those in a
+// connection's own buffer did: each user reads only what it has written. One that is freed is cleared
+// first, so the allocator gets no plaintext.
 
 import { inline, noInline, rawAlloc, slotStore, slotTake } from "velt/lang/intrinsics";
-import { bytesAt } from "velt/net/tls/bytes_at";
+import { bytesAt, clear } from "velt/net/tls/bytes_at";
 import * as b from "velt/net/tls/handle_block";
 
 /** The buffer records are read and opened in (`RecordReader`). */
@@ -66,27 +68,30 @@ export function inSpare(kind: usize, size: usize, p: usize): bool {
   return b.load(at, 8) != 0 && p >= from && p < from + size;
 }
 
-/**
- * Gives back a buffer of `lend`, which must hold no plaintext any more. Until this thread lends one of
- * the kind again its bytes stay as they are.
- */
+/** Gives back a buffer of `lend`: the thread's from here on, or freed when it has one. */
 @inline("always")
 export function giveBack(kind: usize, buf: u8[]) {
   const at = own() + kind;
-  if (b.load(at, 8) == 0) {
-    b.store(at, 8, 1);
-    b.store(at, 16, bytesAt(buf, 0));
-    // SAFETY: the slot was empty; the buffer has no other owner.
-    unsafe {
-      slotStore<u8[]>(at, buf);
-    }
+  if (b.load(at, 8) != 0) {
+    clear(bytesAt(buf, 0), buf.length);
+    return;
+  }
+  b.store(at, 8, 1);
+  b.store(at, 16, bytesAt(buf, 0));
+  // SAFETY: the slot was empty; the buffer has no other owner.
+  unsafe {
+    slotStore<u8[]>(at, buf);
   }
 }
 
-/** The address of this thread's stage, of `size` bytes, which stays where it is. */
+/** Where this thread's stage of `size` bytes is, until the next operation of an engine. */
+@inline("always")
 export function stageAt(size: usize): usize {
-  giveBack(STAGE, lend(STAGE, size));
-  return b.load(own() + STAGE, 16);
+  const at = own() + STAGE;
+  if (b.load(at, 8) == 0) {
+    giveBack(STAGE, Buffer.allocUnsafe(size));
+  }
+  return b.load(at, 16);
 }
 
 /** Takes this thread's stage, for as long as nothing waits; `leaveStage` puts it back. */
@@ -94,7 +99,7 @@ export function takeStage(size: usize): u8[] {
   return lend(STAGE, size);
 }
 
-/** Puts the stage back. */
+/** Puts the stage back, or another buffer of its size in its place. */
 export function leaveStage(stage: u8[]) {
   giveBack(STAGE, stage);
 }

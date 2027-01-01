@@ -19,7 +19,7 @@ import { tcpClose } from "#net-tcp";
 import { incompleteTail } from "velt/net/fd_utf8";
 import { isTls } from "velt/net/tls/fd_hook";
 import { CLOSE_NOTIFY, TlsFailure } from "velt/net/tls/alert";
-import { bytesAt, clear } from "velt/net/tls/bytes_at";
+import { bytesAt } from "velt/net/tls/bytes_at";
 import { READY, TlsSession, WAIT } from "velt/net/tls/fd_session";
 import * as b from "velt/net/tls/handle_block";
 import { BUFFER } from "velt/net/tls/record_size";
@@ -30,18 +30,6 @@ import { transportError } from "velt/net/tls/transport_error";
 const STEP: i32 = 0;
 const LOOK: i32 = 1;
 const FILL: i32 = 2;
-
-// The address of this thread's stage in the engine's object, once asked for.
-const STAGE = new ThreadLocal<u64>(0);
-
-function stageHere(): usize {
-  let at = STAGE.get() as usize;
-  if (at == 0) {
-    at = hookCall("tls_stage");
-    STAGE.set(at as u64);
-  }
-  return at;
-}
 
 /** A TLS stream over the reactor socket `fd`. */
 export class FdTlsConn implements TlsSession {
@@ -152,7 +140,7 @@ export class FdTlsConn implements TlsSession {
     while (true) {
       this.staged = false;
       if (!this.busy) {
-        const read = readAt(this.fd, stageHere(), BUFFER);
+        const read = readAt(this.fd, hookCall("tls_stage"), BUFFER);
         if (read.code !== 0) {
           throw this.lost(ioError(read.code, read.message));
         }
@@ -299,7 +287,6 @@ export class FdTlsConn implements TlsSession {
         hookCall("tls_keep", this.e, data + n, (have as usize) - n);
         this.busy = true;
       }
-      clear(data, have as usize);
       return;
     }
     b.store(h, b.TAKEN, n);

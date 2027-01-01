@@ -246,7 +246,7 @@ function readResting(x: End, most: usize): u8[] {
 
 // The bytes in the inbox of `x`, which reach it over the stage while it has nothing of its own, at most
 // `most` at a time, and are taken `take` at a time.
-function readStaged(x: End, stage: usize, most: usize, take: usize): u8[] {
+function readStaged(x: End, most: usize, take: usize): u8[] {
   const h = x.h as usize;
   const out: u8[] = [];
   let holds = true;
@@ -260,7 +260,7 @@ function readStaged(x: End, stage: usize, most: usize, take: usize): u8[] {
       const n = x.inbox.length < most ? x.inbox.length : most;
       // SAFETY: the stage has room for `BUFFER` bytes, and `most` is no more.
       unsafe {
-        addressCopy(stage, bytesAt(x.inbox, 0), n);
+        addressCopy(eng.stage(), bytesAt(x.inbox, 0), n);
       }
       x.inbox = x.inbox.slice(n as i64);
       got = n as i64;
@@ -330,17 +330,6 @@ function takeSome(out: u8[], x: End, n: usize) {
   }
 }
 
-// Whether this thread's spare buffer for reading, given back last, is clear.
-function spareIsClear(): bool {
-  const spare = lend(READING, BUFFER);
-  let clear = true;
-  for (const v of spare) {
-    clear = clear && v == 0;
-  }
-  giveBack(READING, spare);
-  return clear;
-}
-
 describe("a TLS engine that gives its buffers back while it waits", () => {
   it("loses nothing, wherever a record is cut", () => {
     const server = newServer(TEST_CERT, TEST_KEY, "");
@@ -364,7 +353,6 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
         expect(readResting(c, most)).toEqual(data);
       }
     }
-    expect(spareIsClear()).toBe(true);
     eng.free(c.h);
     eng.free(s.h);
     freeServer(server);
@@ -385,7 +373,6 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
     expect(eng.fill(s.h, 0)).toBe(2);
     b.store(s.h as usize, b.TAKEN, 2);
     expect(eng.rest(s.h)).toBe(true);
-    expect(spareIsClear()).toBe(true);
     expect(eng.fill(s.h, 0)).toBe(2);
     b.store(s.h as usize, b.TAKEN, 2);
     expect(eng.rest(s.h)).toBe(false);
@@ -403,7 +390,6 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
     const server = newServer(TEST_CERT, TEST_KEY, "");
     const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
     read(c, s, 4096);
-    const stage = eng.stage();
     for (const most of [1, 5, 6, 700, 1025, 5000, BUFFER] as usize[]) {
       for (const take of [1, 100, 100000] as usize[]) {
         const sent: u8[] = [];
@@ -418,34 +404,29 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
           }
           write(c, s, data);
         }
-        expect(readStaged(s, stage, most, take)).toEqual(sent);
+        expect(readStaged(s, most, take)).toEqual(sent);
       }
     }
-    // (The stage is the taker's to clear: fd_conn.velt.)
-    expect(spareIsClear()).toBe(true);
     eng.free(c.h);
     eng.free(s.h);
     freeServer(server);
   });
 
-  it("clears what a connection that ends had not taken", () => {
-    const server = newServer(TEST_CERT, TEST_KEY, "");
-    const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
-    const data = Buffer.alloc(5000);
-    data.fill(7);
-    write(c, s, data);
-    expect(drive(s, c, 100000, eng.fill)).toBe(5000);
-    eng.free(s.h);
-    expect(spareIsClear()).toBe(true);
-    eng.free(c.h);
-    freeServer(server);
+  it("clears a buffer that the thread has no room for", () => {
+    const one = lend(READING, BUFFER);
+    const two = lend(READING, BUFFER);
+    one.fill(7);
+    two.fill(9);
+    giveBack(READING, one);
+    giveBack(READING, two);
+    // The first is the thread's, for whoever reads next; the second goes.
+    expect([one[0], one[BUFFER - 1], two[0], two[BUFFER - 1]]).toEqual([7, 7, 0, 0]);
   });
 
   it("follows new keys that come while it waits", () => {
     const server = newServer(TEST_CERT, TEST_KEY, "");
     const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
     read(c, s, 4096);
-    const stage = eng.stage();
     // Each record but the first under new keys: a KeyUpdate goes before it.
     withHeld(c.h, (x) => {
       x.engine!.out.writeLimit = 1;
@@ -457,7 +438,7 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
       expect(readResting(s, most)).toEqual([1, 2, 3, 4, 5]);
       write(c, s, [6]);
       write(c, s, [7, 8]);
-      expect(readStaged(s, stage, most, 100)).toEqual([6, 7, 8]);
+      expect(readStaged(s, most, 100)).toEqual([6, 7, 8]);
       // A KeyUpdate alone: nothing to read, and the next record opens with the new keys.
       write(c, s, [9]);
       const both = s.inbox;
@@ -468,7 +449,6 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
       s.inbox = both.slice(update as i64);
       expect(readResting(s, most)).toEqual([9]);
     }
-    expect(spareIsClear()).toBe(true);
     eng.free(c.h);
     eng.free(s.h);
     freeServer(server);

@@ -82,7 +82,7 @@ export function ready(h: u64, got: i64): i64 {
  * 0: a caller that took all may read them there first and then call `fill` with how many came.
  *
  * Bytes that arrived on the thread's stage (`STAGED`) are opened there, and `DATA` lies there: the
- * caller takes it at once and clears it, and gives back what it doesn't take (`keep`).
+ * caller takes it at once and gives back what it doesn't take (`keep`).
  */
 export function fill(h: u64, got: i64): i64 {
   return runReading(h, got, true, (x, h) => {
@@ -138,7 +138,7 @@ export function keep(h: u64, p: usize, n: usize) {
   b.store(h as usize, b.HOLDS, 1);
 }
 
-/** The address of this thread's stage, `BUFFER` bytes, for bytes that arrive (`STAGED`). */
+/** Where this thread's stage is now, `BUFFER` bytes, for bytes that arrive (`STAGED`). */
 export function stage(): usize {
   return stageAt(BUFFER);
 }
