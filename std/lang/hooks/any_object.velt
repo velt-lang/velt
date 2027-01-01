@@ -8,7 +8,7 @@ import { anyDelete, anyIsPromise, anyReflectInfo, share, stdUsed } from "velt/la
 import { arrayIndex, objectPrototypeKey, OWN_ASKED } from "./record";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { classMember, classMembers } from "./class_own";
-import { RECORD_SET } from "velt/lang/hooks/keys";
+import { RECORD_PUT } from "velt/lang/hooks/keys";
 
 /**
  * `{ ...o }` of an `any` (or `object`) `o` in an object literal: the record `r` the literal
@@ -20,7 +20,7 @@ export function spreadAny(r: Record<string, any>, o: any): void {
     return;
   }
   for (const k of Object.keys(o)) {
-    r[RECORD_SET](k, anyMember(o, k));
+    r[RECORD_PUT](k, anyMember(o, k));
   }
 }
 
@@ -70,7 +70,7 @@ export function restAny(o: any, taken: any): any {
   const r: Record<string, any> = {};
   for (const k of Object.keys(o)) {
     if (!restTaken(taken, k)) {
-      r[RECORD_SET](k, anyMember(o, k));
+      r[RECORD_PUT](k, anyMember(o, k));
     }
   }
   return r;
