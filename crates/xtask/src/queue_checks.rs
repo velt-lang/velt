@@ -153,6 +153,27 @@ mod tests {
         assert!(!passes("null", one));
     }
 
+    #[test]
+    fn only_the_macos_unit_jobs_get_more_time() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(root.join(".github/workflows/queue-tests.yml")).unwrap();
+        let timeout = |job: &str| {
+            let header = format!("  {job}:");
+            text.lines()
+                .skip_while(|line| *line != header)
+                .skip(1)
+                .take_while(|line| line.is_empty() || line.starts_with("    "))
+                .find_map(|line| line.strip_prefix("    timeout-minutes: "))
+                .unwrap()
+        };
+        assert_eq!(timeout("build"), "${{ inputs.job-timeout }}");
+        assert_eq!(timeout("shard"), "${{ inputs.job-timeout }}");
+        assert_eq!(
+            timeout("unit"),
+            "${{ inputs.os == 'macos-latest' && 90 || inputs.job-timeout }}"
+        );
+    }
+
     /// The workflow's jobs fail closed, and the queue's result waits for them.
     #[test]
     fn the_queue_waits_for_the_build_and_every_shard() {
