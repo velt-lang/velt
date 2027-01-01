@@ -354,7 +354,7 @@ whether it is implemented, partly implemented, accepted or proposed.
   from std's unit in `VELT_UNITS_DISK`, and none may differ. The WebAssembly goldens
   (`crates/veltc/tests/wasm_goldens.rs`) run most of the M1-M4 and `lang` goldens on WebAssembly.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
-  README, the docs of `packages/http-server` and `packages/web`) is compiled
+  README, the docs of `packages/http-server` and `packages/http-router`) is compiled
   (`crates/veltc/tests/docs.rs`); the user documentation on the website checks its examples itself.
 - **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`; the
   HTTP server's reading of damaged requests, `tests/httpdiff/`), and **fuzzing** (`fuzz/`).

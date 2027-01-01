@@ -1,4 +1,4 @@
-// web (internal): `logger()`, a line per request.
+// http-router (internal): `logger()`, a line per request.
 
 import { Handler, Middleware } from "../types";
 import { pathOf } from "../path";

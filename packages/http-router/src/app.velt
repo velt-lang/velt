@@ -1,4 +1,4 @@
-// web (internal): `App`, method routes and onion middleware over the router. `handler()` composes
+// http-router (internal): `App`, method routes and onion middleware over the router. `handler()` composes
 // each route's layers once, so a request allocates no closure per layer.
 
 import { Context } from "./context";
@@ -187,7 +187,7 @@ async function notFoundDefault<V>(c: Context<V>): Promise<Response> {
 }
 
 async function errorDefault<V>(e: unknown, c: Context<V>): Promise<Response> {
-  console.error("web: a handler failed:", e);
+  console.error("http-router: a handler failed:", e);
   return new Response("Internal Server Error", { status: 500 });
 }
 

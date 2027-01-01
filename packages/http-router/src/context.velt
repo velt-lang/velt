@@ -1,4 +1,4 @@
-// web (internal): `Context`, what a route handler gets: the request, its parameters, the variables
+// http-router (internal): `Context`, what a route handler gets: the request, its parameters, the variables
 // middleware set, and helpers for a response.
 
 /** A request on its way through an app. `V` is the type of the variables middleware set. */
