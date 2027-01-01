@@ -76,8 +76,8 @@ on:
         default: "{}"
       job-timeout:
         description: >-
-          The time limit in minutes of the build, of each shard and of each unit tests' job. The
-          after-merge gate (main-gate.yml) gives them more than the trains' 60.
+          The time limit in minutes for the build, integration shards and unit jobs.
+          macOS unit jobs always get 90 minutes, as does the after-merge gate.
         type: number
         default: 60
     outputs:
@@ -242,7 +242,8 @@ jobs:
       matrix:
         shard: ${{ fromJSON(inputs.unit_shards != 'null' && inputs.unit_shards || '["none"]') }}
     runs-on: ${{ inputs.os }}
-    timeout-minutes: ${{ inputs.job-timeout }}
+    # On 1 January 2027 the build alone took 44m 27s on macOS, even with the tests split in two.
+    timeout-minutes: ${{ inputs.os == 'macos-latest' && 90 || inputs.job-timeout }}
     permissions:
       contents: read
       actions: write

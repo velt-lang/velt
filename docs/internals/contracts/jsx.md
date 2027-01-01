@@ -307,6 +307,12 @@ shape of Deno's precompile transform, with text folded into the strings):
 - Output is HTML: void elements (`area base br col embed hr img input link meta source track
   wbr`, or the provider's `jsxVoidElements` when it exports them) have no closing tag; any
   other self-closing element is written `<x></x>`.
+- **Order:** the parts run in source order, as `tsc`'s calls do. `jsxTemplate(strings, slots)`
+  evaluates every string before the slots, so a slot that is followed by a string with a dynamic
+  part (`<div><Card n={f()} />{g()}</div>`) is bound to a temporary first, with the strings before
+  it. A part that only reads a parameter, a `const` or a variable nothing assigns, of a primitive type,
+  is the same whenever it runs: it asks for no temporary (`<div><Card />{title}</div>`). So the
+  provider's `jsxEscape`, `jsxEscapeString` and `jsxAttr` must do nothing but give the text.
 - An element with an attribute spread or a `key` is not precompiled (it goes through `jsx`);
   its children may still be templates.
 - Precompiled output must be byte-identical to rendering the generic lowering (the golden
@@ -347,8 +353,7 @@ and dynamic `Text` children, in any combination (`<p>Count: {n}</p>` →
   type has a `string` member (other than a non-empty literal) and that is next to a slot,
   possibly through other such children, is a slot `Fragment([v], null)` itself, and the
   provider renders it as in the generic lowering. Numbers, booleans, `null` and static text are
-  never empty and stay in the strings. Like any slot, it is evaluated after the template's
-  strings.
+  never empty and stay in the strings.
 - A provider that exports a separator must render `true`, `false` and `null` as a non-empty
   placeholder that starts with `<` and ends with `>` (sigx: `<!---->`). The compiler does not
   check this. If it rendered them as `""`, a `null` would be a boundary inside a template
