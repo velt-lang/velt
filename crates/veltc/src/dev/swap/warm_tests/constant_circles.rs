@@ -73,3 +73,56 @@ function main() { app.run(); }
     let out = edit(src, "pressed(): void", "pressed()");
     assert!(matches!(out[0], Reload::Refused(_)), "{out:?}");
 }
+
+/// Of what `typeof` is asked, the checked code has only the text.
+#[test]
+fn a_constant_read_in_a_typeof() {
+    refused(
+        &edit(CALLED, "return k;", "return k + (typeof made).length;"),
+        WHY,
+    );
+    let value = "const f = () => typeof made; return k + f().length;";
+    refused(&edit(CALLED, "return k;", value), WHY);
+    let ty = "const seen: typeof made | null = null; return seen ?? k;";
+    refused(&edit(CALLED, "return k;", ty), WHY);
+    let held = "class S { static readonly made = mid(3); }
+function mid(k: number): number { return k + 1; }
+function main() { console.log(mid(1), S.made); }
+";
+    refused(&edit(held, "k + 1", "k + (typeof S.made).length"), WHY);
+}
+
+/// Functions that write no result type and call each other.
+#[test]
+fn functions_that_come_to_call_each_other() {
+    let src = "function even(k: number) { return k <= 0 ? k : odd(k - 1); }
+function odd(k: number) { return k <= 0 ? 0 : k; }
+function main() { console.log(even(4), odd(3)); }
+";
+    let (from, to) = ("0 : k;", "0 : even(k - 1);");
+    let why = "without a result type call each other";
+    refused(&edit(src, from, to), why);
+    let written = src.replace("odd(k: number)", "odd(k: number): number");
+    warm(&written, from, to);
+    warm(src, from, "0 : k + 1;");
+}
+
+/// One given as a value may be called where it is given to, whatever result it writes.
+#[test]
+fn a_constant_read_by_a_function_its_initializer_gives_on() {
+    for keyword in ["const", "let"] {
+        let src = format!(
+            "function id<T>(x: T, f: (x: T) => number): number {{ return f(x); }}
+{keyword} made = id(3, mid);
+function mid(k: number): number {{ return k + 1; }}
+function main() {{ console.log(mid(1), made); }}
+"
+        );
+        refused(&edit(&src, "return k + 1;", "return k + made;"), WHY);
+    }
+    let held = "let made = { f: mid, n: 1 };
+function mid(k: number): number { return k + 1; }
+function main() { console.log(made.f(1), made.n); }
+";
+    refused(&edit(held, "return k + 1;", "return k + made.n;"), WHY);
+}

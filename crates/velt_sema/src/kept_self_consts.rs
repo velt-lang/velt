@@ -1,14 +1,16 @@
-//! Does an edit make a module constant, or a `let`, depend on itself (`crate::kept_again`)? In
-//! `const made = mid(3)`, the body of `mid` is checked while `made` is, and a build from nothing refuses one that
-//! reads `made`, or keeps the constant in the module state when only a function value of its initializer does.
-//! Checked again alone, the edited body finds the constant done, so the reload looks for the way back itself and
-//! leaves such an edit to a whole check.
+//! Does an edit close a circle (`crate::kept_again`)? In `const made = mid(3)`, the body of `mid` is checked while
+//! `made` is, and a build from nothing refuses one that reads `made`, or keeps the constant in the module state
+//! when only a function value of its initializer does; a module `let` likewise. Functions that call each other and
+//! write no result type need one in a build from nothing. Checked again alone, the edited body finds the
+//! others done, so the reload looks for the way back itself and leaves such an edit to a whole check.
 //!
 //! Only what the edit names anew can close a circle: what was there is as the kept check had it.
 
 use rustc_hash::FxHashSet;
+use velt_syntax::ast;
+use velt_syntax::visit::{walk_expr, walk_fn, Visit};
 
-use crate::ctx::Ctx;
+use crate::ctx::{Ctx, Item};
 use crate::defs::{FnKind, FnSource};
 use crate::hir::{Callee, DefId, Expr, ExprKind as E};
 use crate::visit_ref::def_exprs;
@@ -21,10 +23,75 @@ pub(crate) fn names(cx: &Ctx, d: DefId) -> Names {
     let mut names = Names::default();
     let (init, any_call) = cx.global(d).map_or((false, false), |g| (true, g.mutable));
     add(cx, d, init, any_call, &mut names);
+    add_written(cx, d, &mut names);
     names
 }
 
-/// Adds what the code of `d` names. `init`: it is a constant's initializer or in one, whose function values
+/// Adds the module constants the source of `d` names: the check asks for the type of one in `typeof made`, of
+/// which the checked code has only the text, or nothing where it is a type. (A local of the name counts as one,
+/// which costs a whole check at most.)
+fn add_written(cx: &Ctx, d: DefId, names: &mut Names) {
+    struct Written<'a, 'm>(&'a Ctx<'m>, usize, &'a mut Names);
+    impl Written<'_, '_> {
+        fn def_of(&self, name: &str) -> Option<DefId> {
+            match self.0.scopes[self.1].items.get(name) {
+                Some(Item::Def(d)) => Some(*d),
+                _ => None,
+            }
+        }
+
+        /// The static field `name` of class `of` or of the nearest of its bases that has one.
+        fn static_field(&self, of: &str, name: &str) -> Option<DefId> {
+            let mut class = self.def_of(of)?;
+            for _ in 0..64 {
+                let a = self.0.adt(class)?;
+                if let Some(&d) = a.statics.get(name) {
+                    return Some(d);
+                }
+                class = self.0.class_of(a.base?)?.0;
+            }
+            None
+        }
+    }
+    impl Visit<'_> for Written<'_, '_> {
+        fn expr(&mut self, e: &ast::Expr) {
+            let named = match &e.kind {
+                ast::ExprKind::Ident(i) => self.def_of(&i.name),
+                ast::ExprKind::Member { object, prop, .. } => match &object.kind {
+                    ast::ExprKind::Ident(of) => self.static_field(&of.name, &prop.name),
+                    _ => None,
+                },
+                _ => None,
+            };
+            self.2.extend(named.filter(|d| self.0.global(*d).is_some()));
+        }
+
+        fn ty(&mut self, t: &ast::TypeExpr) {
+            let ast::TypeExprKind::Query(path) = &t.kind else {
+                return;
+            };
+            let named = match &path[..] {
+                [of, name, ..] => {
+                    (self.static_field(&of.name, &name.name)).or(self.def_of(&of.name))
+                }
+                [name] => self.def_of(&name.name),
+                [] => None,
+            };
+            self.2.extend(named.filter(|d| self.0.global(*d).is_some()));
+        }
+    }
+    if let Some(g) = cx.global(d) {
+        if let Some(init) = g.src.init {
+            walk_expr(init, &mut Written(cx, g.module, names));
+        }
+    } else if let Some(f) = cx.try_fn(d) {
+        if let Some(FnSource::Decl(decl)) = f.source.get() {
+            walk_fn(decl, &mut Written(cx, f.module, names));
+        }
+    }
+}
+
+/// Adds what the code of `d` names. `init`: it is a constant's initializer or in one, whose arrows
 /// (`value`) don't run with it: of what they call, only a result that isn't written is asked for. So of what a
 /// module `let`'s calls, which may be any call.
 fn add(cx: &Ctx, d: DefId, init: bool, value: bool, names: &mut Names) {
@@ -39,7 +106,8 @@ fn add(cx: &Ctx, d: DefId, init: bool, value: bool, names: &mut Names) {
         } if !value || infers_result(cx, *f) => {
             names.insert(*f);
         }
-        E::FnRef(f, _) if !init || infers_result(cx, *f) => {
+        // Called by what it is given to, in the initializer too.
+        E::FnRef(f, _) => {
             names.insert(*f);
         }
         E::Closure(c) => closures.push(*c),
@@ -58,32 +126,54 @@ fn infers_result(cx: &Ctx, f: DefId) -> bool {
     })
 }
 
-/// The constant through which the code of `d`, which named `before`, leads back to `d` by something it names
-/// anew.
-pub(crate) fn leads_back(cx: &Ctx, d: DefId, before: &Names) -> Option<DefId> {
-    let constant = |d: DefId| cx.global(d).map(|_| d);
-    // With the first constant on the way, `d` itself counted.
-    let own = constant(d);
-    let mut todo: Vec<(DefId, Option<DefId>)> = (names(cx, d).difference(before))
-        .map(|&n| (n, own.or_else(|| constant(n))))
+/// What a way from the edited code has gone through.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Way {
+    /// A module constant, the edited one counted.
+    constant: Option<DefId>,
+    /// Nothing but functions whose result isn't written.
+    inferred: bool,
+}
+
+/// Why a build from nothing may refuse the code of `d`, which named `before`: something it names anew leads back
+/// to `d`.
+pub(crate) fn leads_back(cx: &Ctx, d: DefId, before: &Names) -> Option<String> {
+    let on = |way: Way, n: DefId| Way {
+        constant: way.constant.or_else(|| cx.global(n).map(|_| n)),
+        inferred: way.inferred && infers_result(cx, n),
+    };
+    let none = Way {
+        constant: None,
+        inferred: true,
+    };
+    let own = on(none, d);
+    // (A call of itself is seen by its own check.)
+    let named = names(cx, d);
+    let mut todo: Vec<(DefId, Way)> = (named.difference(before))
+        .filter(|&&n| n != d || own.constant.is_some())
+        .map(|&n| (n, on(own, n)))
         .collect();
-    let mut seen: FxHashSet<(DefId, bool)> = FxHashSet::default();
-    while let Some((at, through)) = todo.pop() {
+    let mut seen: FxHashSet<(DefId, bool, bool)> = FxHashSet::default();
+    while let Some((at, way)) = todo.pop() {
         if at == d {
-            if through.is_some() {
-                return through;
+            if let Some(g) = way.constant.and_then(|c| cx.global(c)) {
+                let name = &g.name;
+                return Some(format!(
+                    "with the edit the module variable `{name}` may depend on itself"
+                ));
+            }
+            if way.inferred {
+                return Some(
+                    "the edit makes functions without a result type call each other".into(),
+                );
             }
             continue;
         }
         // Std's code names none of the program's.
-        if of_std(cx, at) || !seen.insert((at, through.is_some())) {
+        if of_std(cx, at) || !seen.insert((at, way.constant.is_some(), way.inferred)) {
             continue;
         }
-        let next = names(cx, at);
-        todo.extend(
-            next.into_iter()
-                .map(|n| (n, through.or_else(|| constant(n)))),
-        );
+        todo.extend(names(cx, at).into_iter().map(|n| (n, on(way, n))));
     }
     None
 }

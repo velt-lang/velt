@@ -60,11 +60,8 @@ pub(crate) fn check_again(
         }
     }
     for (d, named) in named {
-        if let Some(c) = leads_back(cx, d, &named) {
-            return Err(format!(
-                "with the edit the module variable `{}` may depend on itself",
-                name(cx, c)
-            ));
+        if let Some(why) = leads_back(cx, d, &named) {
+            return Err(why);
         }
     }
     crate::body::pure_init::as_asked(cx, &pure)?;
