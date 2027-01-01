@@ -118,7 +118,7 @@ pub(crate) mod passes;
 mod view_record;
 pub use boxing::CountedSeed;
 pub use kept::{other_types, Changed, Delta, KeptLowering, Refused};
-pub use module_slot::{REFRESH, SLOT_INIT};
+pub use module_slot::{MODULE_ACCESS, MODULE_COPY, REFRESH, SLOT_INIT};
 use passes::lower_program_kept;
 pub(crate) use passes::{lower_program, lower_program_cycle_sites, lower_program_seeded};
 pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};

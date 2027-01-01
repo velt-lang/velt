@@ -111,13 +111,7 @@ fn is_own(s: &vir::StaticData) -> bool {
 
 /// The functions that reach the module state's block, which the program's first piece has.
 fn reaches_state(symbol: &str) -> bool {
-    let of = [
-        "_Gmodule_state",
-        "_Gmodule_state_process",
-        "_Gmodule_block",
-        "_Gmodule_ready",
-    ];
-    of.contains(&symbol)
+    velt_vir::MODULE_ACCESS.contains(&symbol) || symbol == "_Gmodule_ready"
 }
 
 /// std's functions that must never wait for code: the handlers of signals and faults, which run in the middle
