@@ -55,7 +55,9 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
   at run time, so the runtime asks the supervisor for them over a channel named by
   `VELT_DEV_SOCKET` (a Unix socket carrying the listener with `SCM_RIGHTS`; on Windows a named
   pipe carrying `WSADuplicateSocketW` records). The supervisor binds on the first request and
-  returns the same socket to every later process (`crates/veltc/src/dev/handover/`).
+  returns the same socket to every later process (`crates/veltc/src/dev/handover/`). Each listener a
+  program has open is a socket of its own, as without `velt dev`; after a restart they go by the order they
+  are opened in (std/net/fd_handed.velt).
 - The old process gets a stop request, drains in-flight requests, and is killed after a grace
   period of 1.5 s (`VELT_DEV_STOP_GRACE_MS` overrides it). Interrupting the supervisor (Ctrl-C,
   SIGTERM, SIGHUP; console events on Windows) stops the program the same way and waits for it
