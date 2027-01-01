@@ -366,8 +366,10 @@ export class Headers {
     for (let i: usize = implied ? 2 : 0; i < list.length; i += 2) {
       const n = list[i];
       const before = out[n];
-      const value = before == null ? list[i + 1].clone() : `${before}, ${list[i + 1]}`;
-      out[RECORD_PUT](n.clone(), value);
+      out[RECORD_PUT](
+        n.clone(),
+        before == null ? list[i + 1].clone() : `${before}, ${list[i + 1]}`,
+      );
     }
     if (implied && list.length >= 2) {
       out["content-type"] = list[1].clone();
