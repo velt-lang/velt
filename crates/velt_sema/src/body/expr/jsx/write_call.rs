@@ -161,10 +161,11 @@ impl FnCx<'_, '_> {
     /// The tag `callee` as it is before its props are evaluated, as `jsx(C, props)` reads it: one that
     /// they may change, a `let` or a field, is held in a variable, declared in `lets`.
     fn held_tag(&mut self, callee: ast::Expr, lets: &mut Vec<hir::Stmt>) -> ast::Expr {
-        let h = match self.checked_alone(&callee) {
-            Some(h) if !self.tag_stays(&h) => self.expr(&callee, None, Want::Move),
-            _ => return callee,
-        };
+        let stays = self.checked_alone_as(&callee, |cx, h| cx.tag_stays(&h));
+        if stays != Some(false) {
+            return callee;
+        }
+        let h = self.expr(&callee, None, Want::Move);
         let name = ast::Ident {
             name: self.made_up_name("tag"),
             span: callee.span,
@@ -182,11 +183,10 @@ impl FnCx<'_, '_> {
         held
     }
 
-    /// Is `h` a variable that nothing assigns? One from around the function (no local of it when this is
-    /// asked) counts as such: a function that is captured can't be kept in another variable.
+    /// Is `h` a variable that nothing assigns, here or in the function it is captured from?
     fn tag_stays(&self, h: &hir::Expr) -> bool {
         match &h.kind {
-            H::Local(l, _) => (self.f.locals.get(l.0 as usize)).is_none_or(|l| !l.mutable),
+            H::Local(l, _) => !self.captured_from(*l, |f, l| f.locals[l.0 as usize].mutable),
             H::Global(d) => self.cx.global(*d).is_some_and(|g| !g.mutable),
             _ => false,
         }
