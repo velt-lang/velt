@@ -127,7 +127,8 @@ function appendShortWide(s: Mut<string>, t: string, n: usize): void {
     const plain =
       noEdWord(strWord0(t)) && noEdWord(strWord1(t)) && noEdWord(tw2 & 0x0000ffffffffffff);
     if (!plain) {
-      append(s, t);
+      // Where `append` ends for such a piece.
+      appendAny(s, t, true, n, ((tw2 >> 48) & 0xff) as usize);
       return;
     }
   }
