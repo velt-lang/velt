@@ -4,6 +4,9 @@
 //! so every function checked the rest of the chain twice: 14 links took over 12 s. The bodies a
 //! try had checked stay checked, so each function's body is checked once.
 
+#[path = "self_used_consts.rs"]
+mod self_used_consts;
+
 use super::common::programs::load_src;
 use super::{check_work, serial};
 

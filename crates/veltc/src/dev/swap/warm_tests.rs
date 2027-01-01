@@ -46,6 +46,7 @@ mod quiet;
 mod reach_std;
 mod readers;
 mod same_types;
+mod self_consts;
 mod sized_numbers;
 mod std_methods;
 mod std_modules;

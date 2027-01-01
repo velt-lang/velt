@@ -15,6 +15,7 @@ use crate::resolve::TyEnv;
 mod fields;
 #[path = "self_typed.rs"]
 mod self_typed;
+use self_typed::set_global_state;
 
 pub(super) use fields::{check_field_defaults, field_init};
 
@@ -136,11 +137,13 @@ pub(crate) fn printable(cx: &mut Ctx, t: TyId) -> bool {
 /// Check a module-level constant (on first use or in declaration order).
 pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     let Some(g) = cx.global(d) else { return };
-    match g.state {
-        BodyState::Done => return,
+    let (state, unknown) = (g.state, g.ty == cx.ty.error);
+    match state {
+        BodyState::Unchecked if !self_typed::stays_unknown(cx, d) => {}
+        BodyState::Done | BodyState::Unchecked => return,
         BodyState::InProgress => {
-            if g.ty == cx.ty.error {
-                recheck::read_open(cx, 0);
+            if unknown || cx.rec.typing_in_part.contains(&d) {
+                recheck::read_global(cx, d);
             }
             let Some(g) = cx.global(d) else { return };
             // Read in a function value of its own initializer (`const r: R = { m() { return r; } }`):
@@ -166,13 +169,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             if cx.fn_value_depth > 0 {
                 let (name, how) = (g.name.clone(), if chain.is_empty() { "" } else { &through });
                 let keyword = if g.mutable { "let" } else { "const" };
-                cx.error(
-                    Diagnostic::error(
-                        format!("type annotation needed for `{name}`: a closure in its initializer uses it{how}"),
-                        span,
-                    )
-                    .with_note(format!("write its type, e.g. `{keyword} {name}: T = …`")),
-                );
+                cx.error(self_typed::needs_type(&name, keyword, how, span));
                 cx.global_cycles += 1;
                 return;
             }
@@ -188,8 +185,8 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
             cx.global_cycles += 1;
             return;
         }
-        BodyState::Unchecked => {}
     }
+    let Some(g) = cx.global(d) else { return };
     let (module, qual, owner, mutable) = (g.module, g.qual_name.clone(), g.src.owner, g.mutable);
     // A `const` kept in module state from the start (`module_chunks`), like a `let`.
     let kept = g.stored;
@@ -241,7 +238,9 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         (Some(e), None) => {
             self_typed::self_typed(&mut fcx, d, e);
             fcx.note_key_use(e, super::expr::KeyUse::Inferred);
-            Some(fcx.untyped_global_init(e, mutable))
+            let h = fcx.untyped_global_init(e, mutable);
+            self_typed::report_unknown(&mut fcx, d, h.ty);
+            Some(h)
         }
         (None, Some(t)) if weak => Some(fcx.weak_global_null(t, decl_span)),
         // `let x: T | undefined;` and `static x: T | undefined;` start as `undefined`, as in
@@ -369,12 +368,6 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     super::once_errors::global_done(cx, d, mark.diags());
     recheck::leave_global(cx, d, closures);
     super::expr::finish_class_objects(cx);
-}
-
-fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
-    if let DefInfo::Global(g) = &mut cx.info[d.0 as usize] {
-        g.state = s;
-    }
 }
 
 /// Check `def`'s body now unless it is already checked or being checked. A body whose
