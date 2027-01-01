@@ -345,8 +345,9 @@ function runLocal(e: usize, mode: u32, first: usize): void {
     if (root !== 0 && (m.load32(root + t.T_FLAGS) & t.ROOT_DONE) !== 0) {
       return;
     }
-    // A library ends: the worker's loop stops it (sched_stop.velt).
-    if (stdUsed("library") && stop.ending()) {
+    // A library: worker 0's turn looks at its time after each step (sched_foreign_loop_turn.velt),
+    // and another worker's loop stops it at the end (sched_stop.velt).
+    if (stdUsed("library") && (e === g || stop.ending())) {
       return;
     }
     // Worker 0 of a JS host: its turn looks after each step whether the host waits for it

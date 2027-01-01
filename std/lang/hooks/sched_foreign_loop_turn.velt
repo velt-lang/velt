@@ -6,18 +6,28 @@
 // steps as its own loop does (sched.velt `schedBlockOn`) until its park would wait, which sends
 // it back to the foreign loop instead (sched_park.velt `hostWait`).
 
-import { noInline } from "velt/lang/intrinsics";
+import { noInline, stdUsed } from "velt/lang/intrinsics";
 import * as loop from "./sched_loop";
 import * as fl from "./sched_foreign_loop";
 import * as m from "./sched_mem";
 import * as mod from "./sched_module";
 import * as pk from "./sched_park";
+import * as q from "./sched_queue";
+import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
 
 /** `runReady()`'s outcomes when it can't run: off the first thread, outside a run, inside one. */
 export const OFF_FIRST: i64 = -2;
 export const NO_RUN: i64 = -3;
 export const UNDER_A_TASK: i64 = -4;
+
+/** How long a library's turn goes on starting tasks: 4 ms, as on a JS host (sched_host.velt). */
+const SLICE_NS: u64 = 4000000;
+
+/** Has worker 0 `e` a task to run now: queued, woken from elsewhere, or the last one again? */
+function ready(e: usize): bool {
+  return q.any(e) || (m.ld(e + t.E_AGAIN) | m.load(e + t.E_INBOX)) !== 0;
+}
 
 /**
  * What is ready on worker 0 runs, until it would wait: the ms until its next timer (-1: none).
@@ -51,6 +61,7 @@ export function runReady(): i64 {
   const had = mod.lend();
   fl.turnBegin();
   pk.resumed(e);
+  const over = stdUsed("library") ? sl.clock() + SLICE_NS : 0;
   while (!fl.wentBack()) {
     if (m.ld32(e + t.E_MODE) === 0 && m.ld(e + t.E_LAZY) === 0) {
       loop.turnSolo(e);
@@ -60,6 +71,10 @@ export function runReady(): i64 {
       loop.turnLazy(e);
     } else {
       loop.turn(e);
+    }
+    if (stdUsed("library") && !fl.wentBack() && ready(e) && sl.clock() >= over) {
+      // A library's host has its own work: the rest waits for its next call, due at once.
+      fl.back(0);
     }
   }
   const ms = fl.turnEnd();

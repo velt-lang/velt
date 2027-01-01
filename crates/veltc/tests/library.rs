@@ -55,11 +55,21 @@ int main(int argc, char **argv) {
   printf("keep %d", keep(4));
   printf(" %d\n", keep(5));
   int64_t ms = run();
+  int slices = 0, idle = 0;
   while (ms != -1) {
+    if (ms == 0) {
+      // A full slice: the rest is due at once, and each call gets somewhere.
+      int was = count();
+      ms = run();
+      slices++;
+      idle += count() == was;
+      continue;
+    }
     struct pollfd p = { fd(), POLLIN, 0 };
     if (polls) poll(&p, 1, (int)ms); else sem_wait(&due);
     ms = run();
   }
+  if (!strcmp(also, "slices")) printf("slices %d, for nothing %d\n", slices > 5, idle);
   pthread_t t;
   pthread_create(&t, 0, elsewhere, !strcmp(also, "elsewhere") ? &t : 0);
   pthread_join(t, 0);
@@ -136,6 +146,31 @@ async function main() {
     spawn(work(), { worker: i });
   }
   await sleep(20);
+}
+"#;
+
+/// Three tasks on the first thread, each of whose steps is longer than a turn's slice.
+const LONG: &str = r#"import { turns } from "host";
+
+let order = "";
+
+async function work(name: string) {
+  for (let i = 0; i < 4; i++) {
+    const from = performance.now();
+    while (performance.now() - from < 5) {}
+    order += name;
+    turns.add(1, "seqcst");
+    await yieldNow();
+  }
+  turns.add(1, "seqcst");
+}
+
+async function main() {
+  const all = ["a", "b", "c"].map((name) => spawn(work(name), { worker: 0 }));
+  for (const one of all) {
+    await one;
+  }
+  console.log(`order ${order}`);
 }
 "#;
 
@@ -289,4 +324,15 @@ fn the_host_hears_of_a_fault_before_the_process_ends() {
     let (out, code) = Built::new(WAITS).run(&["wake", "panic"]);
     assert!(out.contains("told: panic: from C at "), "{out}");
     assert_eq!(code, Some(101), "{out}");
+}
+
+#[test]
+fn a_turn_ends_between_two_tasks_once_its_time_is_over() {
+    let built = Built::new(LONG);
+    for mode in ["wake", "poll"] {
+        let (out, code) = built.run(&[mode, "slices"]);
+        assert!(out.contains("order abcabcabcabc\n"), "{mode}:\n{out}");
+        assert!(out.contains("slices 1, for nothing 0\n"), "{mode}:\n{out}");
+        assert_eq!(code, Some(0), "{mode}:\n{out}");
+    }
 }
