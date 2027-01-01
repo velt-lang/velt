@@ -18,7 +18,7 @@ import {
   noteStdUse,
 } from "velt/lang/intrinsics";
 import { strHashBySecret } from "velt/lang/hooks/str_key";
-import { osRandomU64 } from "velt/lang/random/os";
+import { drawSecret } from "velt/lang/map/spread";
 import { equalDynamic } from "velt/lang/equal/generated";
 
 /**
@@ -68,7 +68,7 @@ export function equalByName(a: any, b: any, deletesA: bool, deletesB: bool, deep
     } else {
       if (index == null || names == null) {
         const ns: string[] = [];
-        secret = osRandomU64() | 1;
+        secret = drawSecret();
         index = namesOf(b, m, ns, secret);
         names = ns;
       }

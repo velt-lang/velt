@@ -17,7 +17,7 @@ import {
   hash,
 } from "velt/lang/intrinsics";
 import { strHashBySecret } from "velt/lang/hooks/str_key";
-import { osRandomU64 } from "velt/lang/random/os";
+import { drawSecret } from "velt/lang/map/spread";
 import { equalDynamic } from "velt/lang/equal/generated";
 
 /**
@@ -47,7 +47,7 @@ export function equalCollections(a: any, b: any, set: bool, deep: bool): bool {
     kinds.push(keyKind(b, pb[j], namedB));
   }
   // A large index has a seed of its own, as a large `Map` may have.
-  const secret = n > SEEDED ? osRandomU64() | 1 : 0x9e3779b97f4a7c15;
+  const secret = n > SEEDED ? drawSecret() : 0x9e3779b97f4a7c15;
   const slots = primitiveIndex(b, pb, kinds, namedB, secret);
   for (let i: i64 = 0; i < n; i++) {
     const e = pa[i];
