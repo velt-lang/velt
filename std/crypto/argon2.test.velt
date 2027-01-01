@@ -1,0 +1,157 @@
+// velt/crypto (tests): BLAKE2b and Argon2id against RFC 7693, RFC 9106 and the vectors of Argon2's
+// reference implementation (phc-winner-argon2, src/test.c), and lengths and lanes that those leave
+// out, whose digests are the reference implementation's and Python's `hashlib.blake2b`.
+import { hexEncode } from "velt/encoding/hex";
+import { utf8Encode } from "velt/encoding/utf8";
+import { describe, expect, it } from "velt/test";
+import { argon2id } from "velt/crypto/argon2";
+import { Blake2b, blake2bLong } from "velt/crypto/blake2b";
+
+function repeated(byte: u8, n: usize): u8[] {
+  const out: u8[] = [];
+  for (let i: usize = 0; i < n; i++) {
+    out.push(byte);
+  }
+  return out;
+}
+
+function message(n: usize): u8[] {
+  const out: u8[] = [];
+  for (let i: usize = 0; i < n; i++) {
+    out.push(((i * 131 + 7) & 0xff) as u8);
+  }
+  return out;
+}
+
+function blake2b(data: u8[], n: usize): string {
+  const h = new Blake2b(n);
+  h.update(data);
+  return hexEncode(h.digest());
+}
+
+function hashed(
+  password: string,
+  salt: string,
+  passes: u32,
+  memory: u32,
+  lanes: u32,
+  length: u32,
+): string {
+  return hexEncode(
+    argon2id({
+      password: utf8Encode(password),
+      salt: utf8Encode(salt),
+      secret: [],
+      data: [],
+      memory,
+      passes,
+      lanes,
+      length,
+    }),
+  );
+}
+
+describe("Blake2b", () => {
+  it("gives RFC 7693's digest of abc", () => {
+    expect(blake2b(utf8Encode("abc"), 64)).toBe(
+      "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923",
+    );
+  });
+
+  it("hashes messages that end before, at and after a block's end", () => {
+    const starts: [usize, string][] = [
+      [0, "3345524abf6bbe1809449224b5972c41790b6cf2"],
+      [1, "105ecc26ae21e421275312c6c5b50e8a006dbc3b"],
+      [127, "c4a42f3f21691dc264d13c40b576f1796ac1b225"],
+      [128, "22a2cea7a348454243419903ea97e802d90ee592"],
+      [129, "f850bdf97f07cc68a9640561bd63d459bfbe1e89"],
+      [255, "d850efa513e9a07cf2c75d0501d01bdfccd5dfbd"],
+      [256, "06cc27ffc8c198f9b0e25ae7116d1792324280ed"],
+      [257, "945ff1e8bab44d29469b3c7a7af6603f925e1d11"],
+      [400, "de31dc26fd72b260f2a5d15267adddd17ed66149"],
+    ];
+    for (const [n, want] of starts) {
+      expect(`${n} ${blake2b(message(n), 20)}`).toBe(`${n} ${want}`);
+    }
+  });
+
+  it("gives the same digest however the message is cut", () => {
+    const m = message(300);
+    for (const step of [1, 64, 127, 128, 129] as usize[]) {
+      const h = new Blake2b(64);
+      for (let at: usize = 0; at < m.length; at += step) {
+        h.update(m.slice(at as i64, (at + step) as i64));
+        h.update([]);
+      }
+      expect(hexEncode(h.digest())).toBe(blake2b(m, 64));
+    }
+  });
+
+  it("makes digests of any length", () => {
+    // Up to 64 bytes it is one digest, of the length and the data.
+    for (const n of [1, 32, 64] as usize[]) {
+      const h = new Blake2b(n);
+      h.update32(n as u32);
+      h.update(message(10));
+      expect(hexEncode(blake2bLong(message(10), n))).toBe(hexEncode(h.digest()));
+    }
+    for (const n of [65, 96, 97, 1024] as usize[]) {
+      expect(blake2bLong(message(10), n).length).toBe(n);
+    }
+  });
+});
+
+describe("argon2id", () => {
+  it("gives RFC 9106's tag (§5.3), with a secret, data and four lanes", () => {
+    const tag = argon2id({
+      password: repeated(1, 32),
+      salt: repeated(2, 16),
+      secret: repeated(3, 8),
+      data: repeated(4, 12),
+      memory: 32,
+      passes: 3,
+      lanes: 4,
+      length: 32,
+    });
+    expect(hexEncode(tag)).toBe("0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659");
+  });
+
+  it("gives the reference implementation's hashes", () => {
+    expect(hashed("password", "somesalt", 2, 65536, 1, 32)).toBe(
+      "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7",
+    );
+    expect(hashed("password", "somesalt", 2, 256, 1, 32)).toBe(
+      "9dfeb910e80bad0311fee20f9c0e2b12c17987b4cac90c2ef54d5b3021c68bfe",
+    );
+    expect(hashed("password", "somesalt", 2, 256, 2, 32)).toBe(
+      "6d093c501fd5999645e0ea3bf620d7b8be7fd2db59c20d9fff9539da2bf57037",
+    );
+    expect(hashed("password", "somesalt", 1, 65536, 1, 32)).toBe(
+      "f6a5adc1ba723dddef9b5ac1d464e180fcd9dffc9d1cbf76cca2fed795d9ca98",
+    );
+    expect(hashed("password", "somesalt", 4, 65536, 1, 32)).toBe(
+      "9025d48e68ef7395cca9079da4c4ec3affb3c8911fe4f86d1a2520856f63172c",
+    );
+    expect(hashed("differentpassword", "somesalt", 2, 65536, 1, 32)).toBe(
+      "0b84d652cf6b0c4beaef0dfe278ba6a80df6696281d7e0d2891b817d8c458fde",
+    );
+    expect(hashed("password", "diffsalt", 2, 65536, 1, 32)).toBe(
+      "bdf32b05ccc42eb15d58fd19b1f856b113da1e9a5874fdcc544308565aa8141c",
+    );
+  });
+
+  it("takes the least memory, memory that is no whole number of parts, and any length", () => {
+    const long = "x".repeat(300);
+    const salt = "0123456789abcdef";
+    expect(hashed("", "somesalt", 1, 8, 1, 4)).toBe("00a6a5f9");
+    expect(hashed(long, salt, 3, 100, 3, 64)).toBe(
+      "e21328b0caa69215b2550950e5ad5cd048410ea8d0953a3fd920eb7d09c740f75443b5f360a76556b52759b147fc9f62fcbb7fd42790bdba4ac9939f2f3c56b5",
+    );
+    expect(hashed(long, salt, 3, 100, 3, 65)).toBe(
+      "508218cee5e6288cff7b691e1be9a8008f4455ff86a63dda9a975a87bfabda3e5f4b76a1546658d2ec32c3a02449b67748a6727ff6549776c007c0dd7b37751a1a",
+    );
+    expect(hashed("p", salt, 1, 1031, 1, 200)).toBe(
+      "8c156f09376b8af5a1a64a6ce5889fcec6f859454af9e9a207da046681b86aa9022f2a75564c77f02c49e52a54480f3e31f5d9b21db44a9cfca2a05a669153d092ffa7d1cca0c81c59e74af759ad3b1e101470cc105253ab987ab6cf9ffc2cfef78c23d2f74e964ae9b59c71fefa77c596829e1d6041aa784d173215cab99bec6203b15bd160a2756edc398f955b3d113c9c09ac11171432b97fc9763ee9e1b6068586252ae7f75334bf0ba55e924c397dc8ed83a184ad31707a05ea4e5bbdc0655f187910bf79e2",
+    );
+  });
+});
