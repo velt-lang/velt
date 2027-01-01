@@ -160,7 +160,7 @@ pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
 pub(super) fn note_held(cx: &mut Ctx, w: &Walk) {
     let held = w.into_any.iter().map(|&(t, _)| t);
     cx.lazy.dyn_held.extend(held.clone());
-    cx.added_keys.held(held);
+    cx.note_held_any(held);
 }
 
 /// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through

@@ -8,7 +8,7 @@
 //! fields that became an `any` (`let o: any = {}`, `fill({})`, a field `bag: any = {}`), which is
 //! there to be given keys and has no field a key could be: such objects keep keys in a program
 //! whose own live code writes through an `any` ([`empty_filled`]). The walk of live code tells both
-//! ([`AddedKeys::own_write`], [`AddedKeys::held`]), of all it reaches, not the check of a body: a package that
+//! ([`AddedKeys::own_write`], [`Ctx::note_held_any`]), of all it reaches, not the check of a body: a package that
 //! was checked before the program (`crate::units`) is walked with it. An object made with fields
 //! that only such a write reaches, and an instance of a class, which has the fields of its class,
 //! stay a `TypeError`. A program without a write pays nothing.
@@ -46,8 +46,11 @@ pub(crate) struct AddedKeys {
     pub proxies: bool,
     /// The program's own live code writes through an `any` ([`AddedKeys::own_write`]).
     own_writes: bool,
-    /// The types live code holds as an `any`.
+    /// The types live code holds as an `any`, with the types of their fields and elements: each
+    /// looked at once ([`Ctx::note_held_any`]).
     held: FxHashSet<TyId>,
+    /// The object types without fields among them.
+    empty: Vec<TyId>,
 }
 
 /// `const x = o as T`, of a constant `o` that is seen as `any`.
@@ -108,11 +111,6 @@ impl AddedKeys {
     /// (or one of std's `Reflect`, which writes for its caller).
     pub(crate) fn own_write(&mut self) {
         self.own_writes = true;
-    }
-
-    /// The walk of live code found values of the types `held` put into an `any`.
-    pub(crate) fn held(&mut self, held: impl Iterator<Item = TyId>) {
-        self.held.extend(held);
     }
 
     /// Is a member of the value of the cast at `span` assigned to?
@@ -201,38 +199,51 @@ fn cast_from(cx: &Ctx, made: Constant, init: &Expr, at: Declared) -> Option<Cast
 }
 
 /// The object types without fields, of the program's, whose objects live code holds as an `any`, by
-/// themselves or in a field or an element of what it holds (`{ in: {} }`, as deep as a fill goes),
-/// in a program whose live code writes through one (module docs): sorted.
+/// themselves or in a field or an element of what it holds (`{ in: {} }`), in a program whose own
+/// live code writes through one (module docs): sorted.
 fn empty_filled(cx: &Ctx) -> Vec<TyId> {
-    let mut out: Vec<TyId> = vec![];
-    let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    if !cx.added_keys.own_writes {
-        return out;
+    let writes = &cx.added_keys;
+    if !writes.own_writes || writes.empty.is_empty() {
+        return vec![];
     }
-    let mut todo: Vec<(TyId, u32)> = cx.added_keys.held.iter().map(|&t| (t, 0)).collect();
-    while let Some((t, depth)) = todo.pop() {
-        if depth > super::FILL_DEPTH || !seen.insert(t) {
-            continue;
-        }
-        match *cx.ty.kind(t) {
-            TyKind::Adt(d, _) if super::keeps(cx, d) => {
-                let fields = crate::any_iface_sites::key_sources::fields(cx, d);
-                if fields.is_empty() && cx.adt(d).is_some_and(|a| a.kind == AdtKind::Anon) {
-                    out.push(t);
-                }
-                // (A field of a type parameter's is an object of the program's only where the
-                // type it stands for is held as it is.)
-                todo.extend(fields.into_iter().map(|(_, f)| (f, depth + 1)));
-            }
-            TyKind::Array(e) | TyKind::Option(e, _) => todo.push((e, depth + 1)),
-            _ => {}
-        }
-    }
+    let keeps = |t: &TyId| matches!(*cx.ty.kind(*t), TyKind::Adt(d, _) if super::keeps(cx, d));
+    let mut out: Vec<TyId> = writes.empty.iter().copied().filter(keeps).collect();
     out.sort_unstable_by_key(|t| t.0);
     out
 }
 
 impl Ctx<'_> {
+    /// The walk of live code found values of the types `held` put into an `any`: notes the object
+    /// types without fields among them and among the types of the fields and the elements of the
+    /// object types they are ([`empty_filled`]). Each type is looked at once in a check.
+    pub(crate) fn note_held_any(&mut self, held: impl Iterator<Item = TyId>) {
+        let mut todo: Vec<TyId> = held.filter(|t| self.added_keys.held.insert(*t)).collect();
+        while let Some(t) = todo.pop() {
+            let inner: Vec<TyId> = match *self.ty.kind(t) {
+                TyKind::Adt(d, _) => {
+                    // (A class's objects have the fields of their class.)
+                    let object = |a: &crate::defs::AdtInfo| a.kind != AdtKind::Class;
+                    if !self.adt(d).is_some_and(object) {
+                        continue;
+                    }
+                    let fields = crate::any_iface_sites::key_sources::fields(self, d);
+                    let fields: Vec<TyId> = fields.into_iter().map(|(_, f)| f).collect();
+                    if fields.is_empty() {
+                        self.added_keys.empty.push(t);
+                    }
+                    fields
+                }
+                TyKind::Array(e) | TyKind::Option(e, _) => vec![e],
+                _ => continue,
+            };
+            todo.extend(
+                inner
+                    .into_iter()
+                    .filter(|f| self.added_keys.held.insert(*f)),
+            );
+        }
+    }
+
     /// Notes what object the constant `of`, declared with the value `init`, is made of, where it sees it as `any` or as a record.
     pub(crate) fn note_made_of(&mut self, of: Constant, init: &Expr, at: Declared) {
         let seen = self.dynamic(init.ty).is_some() || self.view_record(init.ty).is_some();
