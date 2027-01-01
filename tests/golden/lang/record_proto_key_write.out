@@ -1,0 +1,20 @@
+{ the: 1, of: 1, a: 1, constructor: 1 } 4 true false
+{
+  the: 'text the',
+  of: 'text of',
+  a: 'text a',
+  constructor: 'text constructor'
+} { the: false, of: false, a: false, constructor: true } { the: 3, of: 2, a: 1, constructor: 11 }
+{ ['__proto__']: 3, a: 2 } 3
+5 true false
+{ a: 2 }
+{ ['__proto__']: 8 } { ['__proto__']: 'x __proto__' }
+9 __proto__
+the,of,a,constructor,other false
+a 13
+7,x {"7":1,"x":1}
+7,x {"7":1,"x":2}
+the,of,a,constructor,other,b,__proto_,___proto__ 8 8
+q false
+q,__proto__
+7 q,__proto__
