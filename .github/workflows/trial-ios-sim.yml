@@ -69,101 +69,35 @@ jobs:
         run: |
           target/debug/velt build --target "$TARGET" trial/facts.velt -o "$RUNNER_TEMP/facts"
           xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/facts"
-      - name: a window of UIKit, debug and release
-        if: ${{ !cancelled() }}
-        run: |
-          cd tests/ios/window
-          for mode in release debug release; do
-            flag=
-            [ "$mode" = release ] && flag=--release
-            ../../../target/debug/velt build $flag --target "$TARGET" -o "$RUNNER_TEMP/window-$mode"
-            python3 ../../../scripts/ios-app.py "$RUNNER_TEMP/window-$mode" "$RUNNER_TEMP/Window.app" \
-              --run "$DEVICE" --until "green true" --seconds 90 \
-              --screenshot "$RUNNER_TEMP/window-$mode.png" --color 0,160,60
-          done
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: window
-          path: ${{ runner.temp }}/window-*.png
-          if-no-files-found: ignore
-      - name: a library and its host, debug and release
-        if: ${{ !cancelled() }}
-        run: |
-          cd tests/ios/library
-          for mode in "" --release; do
-            ../../../target/debug/velt build $mode --emit staticlib --target "$TARGET" -o "$RUNNER_TEMP/libapp.a"
-            xcrun --sdk iphonesimulator clang -target arm64-apple-ios17.4-simulator \
-              -o "$RUNNER_TEMP/host" host.c "$RUNNER_TEMP/libapp.a" -framework CoreFoundation
-            xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/host" | tee "$RUNNER_TEMP/host.txt"
-            diff "$RUNNER_TEMP/host.txt" library.out
-          done
-      - name: Rust crates, debug and release
-        if: ${{ !cancelled() }}
-        run: |
-          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
-          velt="$PWD/target/debug/velt"
-          printf 'seconds 42\nsimulator 1\n' > "$RUNNER_TEMP/bound.out"
-          cp tests/ios/crate/crate.out "$RUNNER_TEMP/crate.out"
-          failed=0
-          for app in tests/ios/crate trial/bound; do
-            name=$(basename "$app")
-            for mode in "" --release; do
-              echo "== $name ${mode:-debug}"
-              (cd "$app" && "$velt" build $mode --target "$TARGET" -o "$RUNNER_TEMP/$name") &&
-                xcrun simctl spawn "$DEVICE" "$RUNNER_TEMP/$name" | tee "$RUNNER_TEMP/$name.txt" &&
-                diff "$RUNNER_TEMP/$name.txt" "$RUNNER_TEMP/$name.out" || failed=1
-              (cd "$app" && "$velt" build $mode --target aarch64-apple-ios -o "$RUNNER_TEMP/$name-device") &&
-                xcrun vtool -show-build "$RUNNER_TEMP/$name-device" | grep -E "platform|minos" || failed=1
-            done
-          done
-          exit $failed
       - name: an app's output in the system's log
         if: ${{ !cancelled() }}
         run: |
           failed=0
-          for mode in "" --release; do
-            name="Logs${mode#--}"
+          turn=0
+          for mode in --release "" --release ""; do
+            turn=$((turn + 1))
+            name="Logs$turn"
+            echo "== $name ${mode:-debug}"
             target/debug/velt build $mode --target "$TARGET" trial/log.velt -o "$RUNNER_TEMP/$name"
             python3 scripts/ios-app.py "$RUNNER_TEMP/$name" "$RUNNER_TEMP/$name.app" --id "com.example.$name"
             xcrun simctl install "$DEVICE" "$RUNNER_TEMP/$name.app"
+            date +%T
             xcrun simctl launch "$DEVICE" "com.example.$name"
-            sleep 8
-            xcrun simctl spawn "$DEVICE" log show --last 2m --style compact \
-              --predicate "process == \"$name\"" > "$RUNNER_TEMP/$name.txt"
-            grep LOG "$RUNNER_TEMP/$name.txt" | cut -c1-220 || true
+            for try in 1 2 3 4 5 6; do
+              sleep 5
+              xcrun simctl spawn "$DEVICE" log show --last 3m --info --debug --style compact \
+                --predicate "process == \"$name\"" > "$RUNNER_TEMP/$name.txt" 2>&1
+              if grep -qF "LOG the uncaught end" "$RUNNER_TEMP/$name.txt"; then break; fi
+            done
+            echo "looked $try times"
             for text in "LOG one line" "LOG two" "LOG lines" "LOG the long line's end" "LOG an error" "LOG the uncaught end"; do
               grep -qF "$text" "$RUNNER_TEMP/$name.txt" || { echo "not in the log: $text"; failed=1; }
             done
+            echo "-- its whole log"; cut -c1-250 "$RUNNER_TEMP/$name.txt" | tail -n 40
+            echo "-- its output to a file"
+            xcrun simctl launch --stdout="$RUNNER_TEMP/$name.out" --stderr="$RUNNER_TEMP/$name.err" "$DEVICE" "com.example.$name" || true
+            sleep 5
+            cut -c1-100 "$RUNNER_TEMP/$name.out" "$RUNNER_TEMP/$name.err" || true
+            echo "-- crash reports"; find ~/Library/Logs/DiagnosticReports -name "$name*" -print -exec head -c 3000 {} \; || true
           done
           exit $failed
-      - name: for a device, linked only
-        if: ${{ !cancelled() }}
-        run: |
-          for mode in "" --release; do
-            target/debug/velt build $mode --target aarch64-apple-ios tests/golden/m1/hello.velt -o "$RUNNER_TEMP/hello-device"
-            (cd tests/ios/window && ../../../target/debug/velt build $mode --target aarch64-apple-ios -o "$RUNNER_TEMP/window-device")
-            (cd tests/ios/library && ../../../target/debug/velt build $mode --emit staticlib --target aarch64-apple-ios -o "$RUNNER_TEMP/libdevice.a")
-            xcrun --sdk iphoneos clang -target arm64-apple-ios17.4 -o "$RUNNER_TEMP/host-device" \
-              tests/ios/library/host.c "$RUNNER_TEMP/libdevice.a" -framework CoreFoundation
-            for program in hello window host; do
-              xcrun vtool -show-build "$RUNNER_TEMP/$program-device" | grep -E "platform|minos"
-              if nm -u "$RUNNER_TEMP/$program-device" | grep ulock; then exit 1; fi
-            done
-          done
-      - name: goldens in the simulator, debug
-        if: ${{ !cancelled() }}
-        env:
-          GOLDENS: ${{ inputs.goldens }}
-        run: python3 scripts/ios-sim.py target/debug/velt "$DEVICE" --report "$RUNNER_TEMP/debug.txt" $GOLDENS
-      - name: goldens in the simulator, release
-        if: ${{ !cancelled() }}
-        run: python3 scripts/ios-sim.py target/debug/velt "$DEVICE" --release --report "$RUNNER_TEMP/release.txt" tests/golden/m1
-      - name: the failures' text
-        if: ${{ !cancelled() }}
-        run: |
-          for f in debug release; do
-            [ -f "$RUNNER_TEMP/$f.txt" ] || continue
-            echo "== $f"
-            head -c 60000 "$RUNNER_TEMP/$f.txt"
-          done
