@@ -540,8 +540,10 @@ pub fn facts_on(object: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, list)| list)
 }
 
-/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
-/// program wait at chosen points. A program that notes one links no such object.
+/// The fact of a library (`velt build --emit lib`), which doesn't link the executor's object.
+pub const LIBRARY: &str = "library";
+
+/// The facts only std's own tests note (waits at chosen points), off in the executor's object: such a test links none.
 pub const TESTS_ONLY: &[&str] = &[
     "orderDeliverPause",
     "orderFlightPause",
