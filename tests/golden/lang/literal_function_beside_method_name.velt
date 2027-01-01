@@ -1,19 +1,25 @@
 // A function handed on in a literal (`{ frame: slots.frame }`) where a class elsewhere has a
 // method of that name that uses `this`, and a field is read from an `any` by a computed name
-// (#8408). The method, `frame(): number`, is no `(of: string) => string`: no value of the
-// property's type can be it, whatever the two are called. So with a private method that gives
-// nothing (`check(): void`) beside a property that gives a string.
-type Slots = { frame?: (of: string) => string; check?: (text: string) => string };
+// (#8408). No object of that class is ever in a dynamic value and nobody reads such a method
+// without calling it, so no stored function can be one: not `frame(): number` for a
+// `(of: string) => string`, not a private `check(): void`, and not `clear(): void` for a
+// `() => void`, whose type would fit.
+type Slots = {
+  frame?: (of: string) => string;
+  check?: (text: string) => string;
+  clear?: () => void;
+};
 type Tag = { slots?: Slots };
 
 function take(tag: Tag): string {
   const frame = tag.slots?.frame?.("inner") ?? "no frame";
   const check = tag.slots?.check?.("text") ?? "no check";
+  tag.slots?.clear?.();
   return `${frame}, ${check}`;
 }
 
 function handedOn(slots: Slots): string {
-  return take({ slots: { frame: slots.frame, check: slots.check } });
+  return take({ slots: { frame: slots.frame, check: slots.check, clear: slots.clear } });
 }
 
 function read(of: any, name: string): any {
@@ -34,6 +40,9 @@ class Other {
     this.check();
     return this.n * 2;
   }
+  clear(): void {
+    this.n = 0;
+  }
 }
 
 function main() {
@@ -42,5 +51,17 @@ function main() {
   console.log(read({ a: 1 }, "a"));
   console.log(handedOn({ frame: (of) => `a frame of ${of}` }));
   console.log(handedOn({ check: (text) => `checked ${text}` }));
+  let cleared = 0;
+  console.log(
+    handedOn({
+      clear: () => {
+        cleared += 1;
+      },
+    }),
+    cleared,
+  );
+  other.clear();
+  console.log(other.frame());
 }
+
 main();
