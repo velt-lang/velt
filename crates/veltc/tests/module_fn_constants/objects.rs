@@ -386,3 +386,30 @@ const first = (): Item => items[0];";
         "4",
     );
 }
+
+/// A constant that is a view of another object, a proxy, or an object with keys its type does not have: what it
+/// shows is not its own, so that it is read with the lock. One of the same type without that lasts.
+#[test]
+fn a_view_a_proxy_and_an_object_with_more_keys_are_read_with_the_lock() {
+    let shape = "type Shape = { name: string; n: number };\nconst n = process.argv.length;\n";
+    let each = [
+        ("const c = ([`a${n}`, 5] as any) as string[];", "c[0].length", "a view as a list"),
+        ("const c = ([`a${n}`, { name: \"b\", n }] as any) as [string, Shape];", "c[0].length", "a view as a tuple"),
+        ("const c = { name: \"a\", n, more: `b${n}` } as any as Shape;", "c.name.length + Object.keys(c).length", "more keys"),
+        ("const c = new Proxy<Shape>({ name: \"a\", n }, { get: (t: any, k: any) => t[k] });", "c.name.length", "a proxy"),
+        ("class Box {\n  readonly all: string[];\n  constructor(all: string[]) {\n    this.all = all;\n  }\n}\nconst c = new Box(([`a${n}`, 5] as any) as string[]);", "c.all[0].length", "a view in an object"),
+        ("const c: Shape[] = [{ name: \"a\", n }, { name: \"b\", n, more: `b${n}` } as any as Shape];", "c[1].name.length + Object.keys(c[1]).length", "more keys in a list"),
+    ];
+    std::thread::scope(|all| {
+        for (declared, used, what) in each {
+            all.spawn(move || {
+                let source = super::MEET
+                    .replace("DECLARED", &format!("{shape}{declared}"))
+                    .replace("USE", used)
+                    .replace("10_000", "300");
+                let out = super::said(&source, &[]);
+                assert!(out.contains("alone"), "{what}: {out}");
+            });
+        }
+    });
+}

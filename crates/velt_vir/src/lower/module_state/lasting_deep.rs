@@ -198,6 +198,7 @@ impl FnLower<'_, '_> {
         self.goto(head);
         self.switch_to(head);
         let at = Place::local(object);
+        self.itself(&at, ty, no);
         // (An object that has one owner has no count, and is met once.)
         if self.cx.counted(ty) {
             self.meet(Operand::Copy(at.clone()), ty, [yes, no]);
@@ -231,7 +232,10 @@ impl FnLower<'_, '_> {
             let p = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
             let some = self.non_null(p.clone());
             self.when(some, yes);
+            self.itself(place, t, no);
             self.meet(p, t, [yes, no]);
+        } else {
+            self.itself(place, t, no);
         }
         let of = match *self.cx.raw_kind(t) {
             TyKind::Array(e) => Some(e),
@@ -270,6 +274,50 @@ impl FnLower<'_, '_> {
         self.goto(yes);
     }
 
+    /// Goes to `no` where the value of type `t` at `place` is not itself what a read of it reads: a proxy or a
+    /// view, which shows another object, or an object with keys its type does not have, which others may
+    /// still write.
+    fn itself(&mut self, place: &Place, t: TyId, no: vir::BlockId) {
+        if self.cx.proxiable(t) {
+            let tagged = self.proxy_tagged(Operand::Copy(place.clone()));
+            self.unless(tagged, no);
+        }
+        let inline = match self.cx.boxed(t) {
+            true => {
+                let payload = self.cx.payload_ty(t);
+                proj(place, Proj::Deref(payload))
+            }
+            false => place.clone(),
+        };
+        if self.cx.array_view(t) {
+            let view = self.view_tagged(&inline);
+            self.unless(view, no);
+        } else if self.cx.tuple_view(t) {
+            let (view, _) = self.tuple_view_word(&inline);
+            self.unless(view, no);
+        }
+        if let Some(slot) = self.cx.extras_slot(t) {
+            let object = match self.cx.is_class(t) {
+                true => {
+                    let object = self.cx.obj_agg(t);
+                    proj(place, Proj::Deref(Ty::Agg(object)))
+                }
+                false => inline,
+            };
+            let keys = Operand::Copy(proj(&object, Proj::Field(slot)));
+            let keys = self.rvalue_temp(Ty::Ptr, Rvalue::Use(keys));
+            let some = self.non_null(keys);
+            self.unless(some, no);
+        }
+    }
+
+    /// To `to` if `cond`, else on.
+    fn unless(&mut self, cond: Operand, to: vir::BlockId) {
+        let on = self.new_block();
+        self.branch(cond, to, on);
+        self.switch_to(on);
+    }
+
     fn is_union(&self, t: TyId) -> bool {
         matches!(self.cx.raw_kind(t), TyKind::Adt(d, _) if matches!(self.cx.hir.def(*d), hir::Def::Enum(_)))
     }
@@ -304,6 +352,10 @@ impl FnLower<'_, '_> {
     /// Walks the object of class type `t` that `place` holds; goes to `no` where something in it doesn't
     /// last. One of a class that others extend is walked as its own class's, which its table tells.
     fn ask_object(&mut self, place: &Place, t: TyId, no: vir::BlockId) {
+        if self.cx.proxiable(t) {
+            let tagged = self.proxy_tagged(Operand::Copy(place.clone()));
+            self.unless(tagged, no);
+        }
         let object = Operand::Copy(place.clone());
         let last = match self.cx.traceable(t) {
             true => {
@@ -365,10 +417,13 @@ impl FnLower<'_, '_> {
                 self.switch_to(after);
             }
             _ => match self.cx.value_parts(t) {
-                Some(parts) => (0..).zip(parts).for_each(|(i, part)| {
-                    let field = self.unguarded_field_place(place, t, i);
-                    self.ask_part(&field, part, no);
-                }),
+                Some(parts) => {
+                    self.itself(place, t, no);
+                    for (i, part) in (0..).zip(parts) {
+                        let field = self.unguarded_field_place(place, t, i);
+                        self.ask_part(&field, part, no);
+                    }
+                }
                 // Nothing that may last: a type a generic class is used with, or one whose values some code
                 // writes.
                 None => {
