@@ -8,7 +8,7 @@
 // `struct epoll_event` is packed on x86-64 (12 bytes, data at 4) and natural elsewhere (16, data
 // at 8): the block records which at `open`.
 
-import { errnoAddress, mayOpenPidfd } from "#c-library";
+import { errnoAddress, mayOpenPidfd, SC_NPROCESSORS_ONLN as ONLINE_CORES } from "#c-library";
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { Ptr } from "velt/ffi/ptr";
 import { ARCH } from "#os-arch";
@@ -38,7 +38,7 @@ export const SEND_FLAGS: i32 = 0x4000;
 export const SOCKET_FLAGS: i32 = 0x80800;
 
 /** `sysconf`'s name of the online cores (`_SC_NPROCESSORS_ONLN`; 0: none). */
-export { SC_NPROCESSORS_ONLN } from "#c-library";
+export const SC_NPROCESSORS_ONLN: i32 = ONLINE_CORES;
 
 /** `pthread_attr_setdetachstate`'s detached state (`PTHREAD_CREATE_DETACHED`; 0: no pthreads). */
 export const PTHREAD_CREATE_DETACHED: i32 = 1;

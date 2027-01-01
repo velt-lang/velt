@@ -3,6 +3,7 @@
 // `<sys/socket.h>`, `<netdb.h>` and `<errno.h>`, and the runtime's error code of an `errno`
 // (std/native/error.velt).
 
+import { SC_OPEN_MAX as OPEN_MAX } from "#c-library";
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
 
 /** `AF_INET6`. */
@@ -109,4 +110,4 @@ export function noDescriptors(e: i32): bool {
 }
 
 /** `sysconf`'s name of the most descriptors a process may have open (`_SC_OPEN_MAX`; 0: none). */
-export { SC_OPEN_MAX } from "#c-library";
+export const SC_OPEN_MAX: i32 = OPEN_MAX;

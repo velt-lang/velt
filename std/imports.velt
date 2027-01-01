@@ -33,9 +33,9 @@ export const imports: Imports = {
   /**
    * What differs between the C libraries of Linux's kernel: the function that gives `errno`'s
    * address, `sysconf`'s names, and what a process may ask the kernel. Only files for that kernel
-   * import it: glibc and musl agree, Android's bionic has its own.
+   * import it (some are their own name's default): glibc and musl agree, Android's bionic has its own.
    */
-  "#c-library": { android: "./ffi/c_library/android.velt", linux: "./ffi/c_library/linux.velt" },
+  "#c-library": { android: "./ffi/c_library/android.velt", default: "./ffi/c_library/linux.velt" },
   /**
    * Where the calling thread's C `errno` is (velt/ffi's `errno` and `setErrno`): each C library
    * gives its address through a function of its own; a target without one has none.
