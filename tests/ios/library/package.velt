@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "ios-library",
+  version: "0.1.0",
+  description: "A program as a library for iOS, which a host written in C starts",
+  native: { c: {} },
+};
