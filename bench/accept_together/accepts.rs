@@ -13,6 +13,26 @@ use std::time::{Duration, Instant};
 
 const THREADS: usize = 4;
 
+/// Ends the connection with a reset, which leaves no port waiting: Windows has 16,384 for clients, and keeps
+/// one that closed first for two minutes.
+#[cfg(windows)]
+fn reset(c: TcpStream) {
+    use std::os::windows::io::AsRawSocket;
+    #[link(name = "ws2_32")]
+    extern "system" {
+        fn setsockopt(s: usize, level: i32, name: i32, value: *const u16, len: i32) -> i32;
+    }
+    // `SO_LINGER` (0x80) of `SOL_SOCKET` (0xffff): on, for no time.
+    let linger = [1u16, 0];
+    // SAFETY: an open socket and a `struct linger`.
+    unsafe { setsockopt(c.as_raw_socket() as usize, 0xffff, 0x80, linger.as_ptr(), 4) };
+}
+
+#[cfg(not(windows))]
+fn reset(c: TcpStream) {
+    drop(c);
+}
+
 fn run(copies: bool, rounds: u64) -> u64 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -68,12 +88,17 @@ fn run(copies: bool, rounds: u64) -> u64 {
     }
     let mut waits = 0;
     for n in 1..=rounds {
-        let c = TcpStream::connect(addr).unwrap();
+        let c = loop {
+            match TcpStream::connect(addr) {
+                Ok(c) => break c,
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
         let asked = Instant::now();
         while taken.load(SeqCst) < n && asked.elapsed() < Duration::from_secs(5) {
             std::thread::yield_now();
         }
-        drop(c);
+        reset(c);
         if n % 64 == 0 {
             // Nobody connects for a moment: is a thread still in a call?
             let quiet = now();
@@ -98,7 +123,7 @@ fn run(copies: bool, rounds: u64) -> u64 {
         if threads.iter().all(|t| t.is_finished()) {
             break;
         }
-        let _ = TcpStream::connect(addr);
+        let _ = TcpStream::connect(addr).map(reset);
         std::thread::sleep(Duration::from_millis(20));
     }
     println!(

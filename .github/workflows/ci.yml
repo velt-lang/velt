@@ -28,8 +28,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.6.0 -R "$GITHUB_REPOSITORY" -p velt-0.6.0-x86_64-pc-windows-msvc.zip
-          mkdir velt060 && (cd velt060 && unzip -q ../velt-0.6.0-x86_64-pc-windows-msvc.zip)
+          gh release download v0.6.0 -R "$GITHUB_REPOSITORY" -p velt-0.6.0-x86_64-pc-windows-msvc.tar.gz
+          mkdir velt060 && tar -xzf velt-0.6.0-x86_64-pc-windows-msvc.tar.gz -C velt060
           velt=$(find velt060 -name velt.exe | head -1)
           "$velt" build --release bench/accept_together/together.velt -o together.exe
           for workers in 2 4 8; do VELT_THREADS=$workers ROUNDS=10000 timeout 200 ./together.exe || echo "ended with $?"; done
