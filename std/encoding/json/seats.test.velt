@@ -1,4 +1,4 @@
-// The objects of a list read into `any` share a shape once two had the same keys.
+// velt/encoding/json (tests): the objects of a list read into `any` share a shape once two had the same keys.
 
 import { describe, expect, test } from "velt/test";
 import { recordShapedIs } from "velt/lang/intrinsics";
