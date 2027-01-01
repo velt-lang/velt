@@ -229,6 +229,18 @@ impl FnCx<'_, '_> {
         )
     }
 
+    /// [`Self::record_set_checked`] of a literal's computed key, which is an entry whatever it is.
+    pub(super) fn record_put_checked(
+        &mut self,
+        obj: hir::Expr,
+        key: RecordKey<'_>,
+        value: hir::Expr,
+        span: Span,
+    ) -> hir::Expr {
+        let put = velt_common::std_key!(record_put);
+        self.record_call_keyed_with(obj, put, key, &[], Some(value), span)
+    }
+
     /// [`Self::record_call_keyed`], with the parameter after the key given as a `checked`
     /// expression instead of in `rest`.
     fn record_call_keyed_with(
@@ -241,9 +253,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> hir::Expr {
         self.number_record_key(&obj, &key);
-        if method == velt_common::std_key!(record_set)
-            || method == velt_common::std_key!(record_delete)
-        {
+        if sets_key(method) || method == velt_common::std_key!(record_delete) {
             self.note_record_write(obj.ty, span);
             self.note_view_write(&obj, &key, span);
         }
@@ -591,4 +601,9 @@ impl FnCx<'_, '_> {
         let rec = self.cx.ty.intern(hir::TyKind::Adt(d, vec![str_, str_]));
         self.resolve_method(rec, name).is_some()
     }
+}
+
+/// Does `Record`'s method `method` give a key a value: a write, or an entry of a literal?
+pub(super) fn sets_key(method: &str) -> bool {
+    method == velt_common::std_key!(record_set) || method == velt_common::std_key!(record_put)
 }
