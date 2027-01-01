@@ -6,6 +6,12 @@ use velt_sema::hir;
 
 use super::CountedSeed;
 
+/// What std's executor notes where it starts without the other workers (std/lang/hooks/sched_workers.velt
+/// `startAlone`). No `stdUsed` asks for it: [`CountedSeed::workers_change`] does.
+pub(super) const ONE_WORKER: &str = "oneWorker";
+/// What std notes of a program with a `spawn`.
+pub(super) const SPAWNS: &str = "spawns";
+
 /// Whether a lowering started from a seed. Two that counted the same are equal however they began.
 #[derive(Clone, Copy, Debug, Default)]
 pub(in crate::lower) struct Started(pub(in crate::lower) bool);
@@ -40,7 +46,7 @@ impl CountedSeed {
     /// started as the executor is.
     pub(super) fn workers_change(&self, next: &Self) -> Option<String> {
         let has = |s: &Self, n: &str| s.std_uses.contains(n);
-        (has(self, "oneWorker") && !has(self, "spawns") && has(next, "spawns"))
+        (has(self, ONE_WORKER) && !has(self, SPAWNS) && has(next, SPAWNS))
             .then(|| "the program's first `spawn`: its worker threads start with it".to_string())
     }
 

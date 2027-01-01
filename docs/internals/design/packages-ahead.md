@@ -27,7 +27,8 @@ package with native code is left out.
 There are two such programs: one of all functions, and one of the plainest variant of each. The first counts what
 only TLS needs, say; lowering would ask for code of std that a plain server's check left out. So the start of a
 package is there twice, and a program takes the first that names no part of std it doesn't use itself
-(`hir::Program::std_noted`, `CountedSeed::is_start_of`). What a start has too much or lacks decides how many
+(`hir::Program::std_noted`, `CountedSeed::is_start_of`), a `spawn` aside, which both programs have and a program
+without one leaves out of its start. What a start has too much or lacks decides how many
 passes there are and what is counted without need, never what a program does (`velt_vir`
 `lower/boxing/seed/starter.rs`).
 
