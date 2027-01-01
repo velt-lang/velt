@@ -1,4 +1,4 @@
-//! The `any` of `x || a` with `x: T` and `a: any` (#5458). The value is `a`'s as it is, as in
+//! The `any` of `x || a` with `x: T` and `a: any` (#5458), and of `a && x`. The value is `a`'s as it is, as in
 //! TypeScript, where converting it to `T` would stop a program whose `a` holds something else.
 //! Its type is an `any` that remembers `T` ([`crate::types::Types::any_or`]), so inference spreads
 //! it: to a variable, a result type, an element. Most uses take an `any`. One that doesn't yet
@@ -419,6 +419,7 @@ impl FnCx<'_, '_> {
         if self.is_any(left.ty) {
             // `o.n && f()` is `o.n` where that is falsy, a `0` or `null` too: what is expected takes it,
             // not `f()`'s type.
+            let wanted = exp;
             let exp = exp.filter(|&e| is_and && e != r.ty && !self.cx.ty.has_error(e));
             if let Some(e) = exp.filter(|_| !self.cx.ty.is_bottom(r.ty)) {
                 let both = (
@@ -428,6 +429,14 @@ impl FnCx<'_, '_> {
                 if let (Ok(left), Ok(r)) = both {
                     return (left, r, Some(e));
                 }
+            }
+            // Where nothing is expected the value is an `any`, as in TypeScript, that remembers `r`'s type
+            // for what asks for it, as that of `left || r` with an `any` on the right does. A call that gives
+            // nothing is `undefined` there.
+            let typed = self.cx.dynamic(r.ty).is_none() && !self.cx.ty.is_bottom(r.ty);
+            if is_and && wanted.is_none() && typed && self.keeps_any(r.ty) {
+                let any = self.any_or(left.ty, r.ty);
+                return (self.coerce(left, any), self.coerce(r, any), Some(any));
             }
             return (left, r, None);
         }
