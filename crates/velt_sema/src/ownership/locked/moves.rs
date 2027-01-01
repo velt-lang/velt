@@ -15,7 +15,9 @@
 //! not used after the callback (`super::later`); and, when the `with` is in a loop, declared in
 //! that loop (each iteration has its own). A resource without `clone()` keeps its reference
 //! capture (moving it would make a shared one panic in the transfer instead of being an
-//! error). A callback that makes a closure or a promise keeps all of its captures as they are:
+//! error). So does a variable of which the callback only calls a function (`f()`, `job.run()`):
+//! nothing of it is stored, and in a transfer a closure that changes what it captured would be one
+//! that leaves its task. A callback that makes a closure or a promise keeps all of its captures as they are:
 //! those could keep a moved part beyond the lock.
 
 use rustc_hash::FxHashSet;
@@ -24,8 +26,11 @@ use velt_common::Span;
 
 use super::later::later_use;
 use super::values::Resolver;
+use crate::body::places::place_root;
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, Stmt, StmtKind as S};
+use crate::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, LocalId, PassMode, Stmt, StmtKind as S,
+};
 use crate::visit::{self, VisitMut};
 
 /// Make the captures of callback `c` (a literal written as `with`'s argument) that may move
@@ -62,6 +67,10 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
             candidates.push(k);
         }
     }
+    candidates.retain(|&k| {
+        let l = cb.captures[k].inner;
+        !only_called(&mut cb, l)
+    });
     cx.defs[c.0 as usize] = Some(Def::Fn(cb));
     let mut take = vec![];
     for k in candidates {
@@ -82,6 +91,34 @@ pub(super) fn into_lock(cx: &mut Ctx, res: &mut Resolver, c: DefId) -> FxHashSet
         }
     }
     moved
+}
+
+/// Does `f` nothing else with local `l` than call it, or a function in it?
+fn only_called(f: &mut FnDef, l: LocalId) -> bool {
+    struct Uses {
+        local: LocalId,
+        all: usize,
+        called: usize,
+    }
+    impl VisitMut for Uses {
+        fn expr(&mut self, e: &mut Expr) {
+            match &e.kind {
+                E::Local(l, _) if *l == self.local => self.all += 1,
+                E::Call {
+                    callee: Callee::Indirect(g),
+                    ..
+                } if place_root(g) == Some(self.local) => self.called += 1,
+                _ => {}
+            }
+        }
+    }
+    let mut uses = Uses {
+        local: l,
+        all: 0,
+        called: 0,
+    };
+    visit::block(&mut f.body.block, &mut uses);
+    uses.all == uses.called
 }
 
 /// Can local `l` of `f` move into callback `c` (made at `at`)? A `let` / `const` local or an
