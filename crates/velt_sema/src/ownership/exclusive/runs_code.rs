@@ -8,9 +8,9 @@
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::fn_values::FnValues;
 use super::stores::{primitive, Runs, Stores};
 use crate::ctx::Ctx;
-use crate::defs::FnKind;
 use crate::hir::{Def, DefId, PassMode, TyId, TyKind};
 
 /// May converting a value of type `t` (to text, to a number, to JSON, for `console.log`) run a
@@ -49,7 +49,7 @@ pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
 /// The classes and structs whose objects code of the program not known where it runs may write:
 /// those of [`hooked_classes`] with a hook whose `this` mutation inference made `BorrowMut` (a
 /// `toString` that assigns `this.c`, or `this.other.n`), declared by the class, a base or a
-/// subclass (#4475); those of the params a function value writes ([`fn_value_writes`], #4580);
+/// subclass (#4475); those of the params a function value writes ([`FnValues`], #4580);
 /// and every class or struct whose objects such code may reach below those: through fields,
 /// elements, payloads, type arguments and the types implementing an interface, any class of a
 /// reached class's hierarchy, and every class past a type operator sema left open. A class
@@ -70,7 +70,8 @@ pub(super) fn hooked_classes(cx: &Ctx) -> FxHashSet<DefId> {
 pub(crate) fn code_written(cx: &Ctx) -> CodeWritten {
     let has = |d: DefId| crate::body::lazy_std::walks(cx, d);
     let (types, ifaces) = all_borrowed_writes(cx, has);
-    written_from(cx, has, types, ifaces)
+    let by_code = by_code(cx, &FnValues::of(cx), has);
+    written_from(cx, by_code, types, ifaces)
 }
 
 /// Does function `d` change what it only borrows ([`borrowed_writes`])?
@@ -90,7 +91,7 @@ pub(super) fn borrowed_code_written(cx: &Ctx) -> CodeWritten {
         };
     }
     let (types, ifaces) = all_borrowed_writes(cx, |_| true);
-    written_from(cx, |_| false, types, ifaces)
+    written_from(cx, Default::default(), types, ifaces)
 }
 
 /// The types of the [`borrowed_writes`] of every function `keep` says, and the interfaces bounding one.
@@ -165,13 +166,13 @@ pub(super) fn written_by(cx: &Ctx, stores: &Stores, d: DefId) -> Option<CodeWrit
         types.extend(written.into_iter().map(|t| (t, vec![])));
         work.extend(r.callees.iter().copied().filter(|c| seen.insert(*c)));
     }
-    Some(written_from(cx, |_| false, types, ifaces))
+    Some(written_from(cx, Default::default(), types, ifaces))
 }
 
 /// The types of the params and captures that function `d` changes while it only borrows them: a
 /// closure's, a function value's, and one written with no mode that says so (through an upcast,
 /// a local that is the same object, one of its parts). Not one it only gives, as it is, to a
-/// function value: what those write counts on its own ([`fn_value_writes`]), and a value that only
+/// function value: what those write counts on its own ([`FnValues`]), and a value that only
 /// reads its param leaves it read-only.
 fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
     let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
@@ -194,24 +195,35 @@ fn borrowed_writes(cx: &Ctx, d: DefId) -> Vec<TyId> {
         .collect()
 }
 
-/// [`code_written`] of the hooks and function values that write and `keep` says (`keep` is asked of
+/// [`code_written`] of the hooks and function values (`values`) that write and `keep` says (`keep` is asked of
 /// each of those).
-pub(super) fn code_written_by(cx: &Ctx, keep: impl Fn(DefId) -> bool) -> FxHashSet<DefId> {
-    written_from(cx, keep, vec![], vec![]).classes
+pub(super) fn code_written_by(
+    cx: &Ctx,
+    values: &FnValues,
+    keep: impl Fn(DefId) -> bool,
+) -> FxHashSet<DefId> {
+    written_from(cx, by_code(cx, values, keep), vec![], vec![]).classes
 }
 
-/// [`code_written_by`], and what else is written: `types` and the types implementing `ifaces`.
-fn written_from(
+/// The classes with a hook that writes its object and `keep` says, and what the function values write that it says.
+fn by_code(
     cx: &Ctx,
+    values: &FnValues,
     keep: impl Fn(DefId) -> bool,
-    types: Vec<(TyId, Vec<TyId>)>,
-    ifaces: Vec<(DefId, Vec<TyId>)>,
-) -> CodeWritten {
+) -> (FxHashSet<DefId>, FnValueWrites) {
     let writes_this = |m: DefId| {
         (cx.fn_info(m).this.as_ref()).is_some_and(|t| t.mode == PassMode::BorrowMut) && keep(m)
     };
-    let writers = classes_with(cx, writes_this);
-    let (mut seeds, mut bound_ifaces) = fn_value_writes(cx, writes_this, &keep);
+    (classes_with(cx, writes_this), values.writes(cx, &keep))
+}
+
+/// [`code_written`] of what [`by_code`] found, and what else is written: `types` and the types implementing `ifaces`.
+fn written_from(
+    cx: &Ctx,
+    (writers, (mut seeds, mut bound_ifaces)): (FxHashSet<DefId>, FnValueWrites),
+    types: Vec<(TyId, Vec<TyId>)>,
+    ifaces: Vec<(DefId, Vec<TyId>)>,
+) -> CodeWritten {
     seeds.extend(types);
     bound_ifaces.extend(ifaces);
     if writers.is_empty() && seeds.is_empty() && bound_ifaces.is_empty() {
@@ -341,80 +353,9 @@ fn written_from(
     }
 }
 
-/// The types of the params and captures that the program's function values (closures, named
-/// functions and methods used as values) write: a call through a function value does not raise
-/// its caller's modes, so a param handed to one stays `Borrow` while the callee writes it
-/// (`LocalDef::mutable`, or a method's `this` inferred `BorrowMut`; #4580).
-/// Each with the type arguments of its instance, which it may write: a named function used as a
-/// value counts once per instance (`bumpT` as a `(x: C) => number` writes a `C`).
-/// Where the instance is not known, a type parameter a written type mentions stands for its
-/// bound ([`param_bounds`]): returned apart, the interfaces bounding one with their arguments.
-/// Only those `keep` says.
-fn fn_value_writes(
-    cx: &Ctx,
-    writes_this: impl Fn(DefId) -> bool,
-    keep: impl Fn(DefId) -> bool,
-) -> FnValueWrites {
-    let mut named: FxHashMap<DefId, Vec<Vec<TyId>>> = FxHashMap::default();
-    for (d, args, _) in &cx.fn_values {
-        named.entry(*d).or_default().push(args.clone());
-    }
-    let mut out = vec![];
-    let mut ifaces = vec![];
-    // By units, of std's unit the functions made values and its closures, as its summary lists
-    // them (reading every definition decodes it).
-    let all: Vec<usize> = match cx.units_stage {
-        crate::units::Stage::App => {
-            let base = cx.unit_base;
-            let mut v: Vec<usize> = (named.keys().chain(&cx.unit_sums.closures))
-                .filter(|d| d.0 < base && crate::body::lazy_std::exists(cx, **d))
-                .map(|d| d.0 as usize)
-                .chain(base as usize..cx.defs.len())
-                .collect();
-            v.sort_unstable();
-            v.dedup();
-            v
-        }
-        _ => (0..cx.defs.len()).collect(),
-    };
-    for i in all {
-        let d = DefId(i as u32);
-        let Some(Def::Fn(f)) = &cx.defs[i] else {
-            continue;
-        };
-        let instances = match named.get(&d) {
-            Some(args) => args.clone(),
-            None if cx.fn_info(d).kind == FnKind::Closure => vec![vec![]],
-            None => continue,
-        };
-        // Written: marked `mutable` when its function was demoted for being a value, or still
-        // `BorrowMut` (a generic function's value goes through a wrapper, which keeps it).
-        let locals = &f.body.locals;
-        let modes = &cx.fn_info(d).params;
-        let first = f.params.len().saturating_sub(modes.len());
-        let written: Vec<TyId> = (f.params.iter().enumerate())
-            .filter(|(k, p)| {
-                locals.get(p.local.0 as usize).is_some_and(|l| l.mutable)
-                    || (k.checked_sub(first).and_then(|k| modes.get(k)))
-                        .is_some_and(|m| m.mode == PassMode::BorrowMut)
-            })
-            .map(|(_, p)| p.ty)
-            .chain(f.self_ty.filter(|_| writes_this(d)))
-            .collect();
-        if written.is_empty() || !keep(d) {
-            continue;
-        }
-        for args in instances {
-            param_bounds(cx, d, &written, &args, &mut out, &mut ifaces);
-            out.extend(written.iter().map(|&t| (t, args.clone())));
-        }
-    }
-    (out, ifaces)
-}
-
 /// The types function values write, each with its instance's type arguments, and the interfaces
-/// bounding a type parameter they write, with the bound's arguments ([`fn_value_writes`]).
-type FnValueWrites = (Vec<(TyId, Vec<TyId>)>, Vec<(DefId, Vec<TyId>)>);
+/// bounding a type parameter they write, with the bound's arguments ([`FnValues::writes`]).
+pub(super) type FnValueWrites = (Vec<(TyId, Vec<TyId>)>, Vec<(DefId, Vec<TyId>)>);
 
 /// The bounds of the type parameters of function `d` that its `written` types mention, where
 /// instance `args` does not give the parameter a type of its own: a closure, whose type
@@ -424,7 +365,7 @@ type FnValueWrites = (Vec<(TyId, Vec<TyId>)>, Vec<(DefId, Vec<TyId>)>);
 /// types implementing `Inc` (pushed to `ifaces`), `U extends C` for `C` and its hierarchy (pushed
 /// to `out`). An unbounded parameter stands for nothing: such a value can only be written through
 /// a hook, which counts on its own.
-fn param_bounds(
+pub(super) fn param_bounds(
     cx: &Ctx,
     d: DefId,
     written: &[TyId],

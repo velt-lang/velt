@@ -29,6 +29,7 @@ use crate::visit::{self, VisitMut};
 use crate::visit_ref::{self, Visit};
 
 use super::fitting;
+use super::fn_values::FnValues;
 use super::iteration::contains;
 use super::keeps;
 use super::keeps_types::Args;
@@ -82,7 +83,7 @@ impl PartialEq for Replaced {
 }
 
 impl Replaced {
-    pub(super) fn of(cx: &Ctx, stores: &Stores) -> Replaced {
+    pub(super) fn of(cx: &Ctx, stores: &Stores, values: &FnValues) -> Replaced {
         if cx.makes_unit() {
             return Replaced {
                 any: true,
@@ -94,7 +95,7 @@ impl Replaced {
             };
         }
         let writers = RefCell::new(vec![]);
-        super::runs_code::code_written_by(cx, |d| {
+        super::runs_code::code_written_by(cx, values, |d| {
             if stores.of_fn(d).is_none_or(|p| !p.is_empty()) {
                 writers.borrow_mut().push(d);
             }
@@ -106,7 +107,7 @@ impl Replaced {
             .collect();
         let classes = match unknown.is_empty() {
             true => FxHashSet::default(),
-            false => super::runs_code::code_written_by(cx, |d| unknown.contains(&d)),
+            false => super::runs_code::code_written_by(cx, values, |d| unknown.contains(&d)),
         };
         let any = !classes.is_empty() || !fields.fields.is_empty() || fields.elems || fields.tuples;
         let mut below: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();

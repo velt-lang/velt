@@ -52,6 +52,7 @@ mod cursor_lets;
 mod cursor_params;
 mod elems_stay;
 mod fitting;
+mod fn_values;
 mod groups;
 pub(crate) mod intrinsic_code;
 mod iteration;
@@ -136,6 +137,7 @@ fn check_fns(cx: &mut Ctx, fns: &[DefId], tables: &Tables, two: bool) -> Vec<Def
         replaced,
         written,
         again: _,
+        values: _,
     } = tables;
     let disposes = Disposes::default();
     let captured = match two {

@@ -233,6 +233,50 @@ fn what_a_function_value_comes_to_replace_is_asked_of_the_whole_program() {
     );
 }
 
+/// What the program's function values write is kept of each and asked of the edited ones: a closure that comes to
+/// write another part, or nothing, or goes, and a function that comes to be a value, or is none any more.
+const VALUES: &str = "class C { s = \"\"; } class D { s = \"\"; }
+class Q { c = new C(); d = new D(); n = 0; }
+const all: ((q: Q) => void)[] = [];
+function near(q: Q): void { q.d = new D(); }
+function by(q: Q): void { let n = 1; n = 2; console.log(n, q.d.s); }
+function far(): void { let n = 1; HERE; console.log(n); }
+function top(q: Q): string { const s = q.d; console.log(s.s); all[0]?.(q); return q.d.s; }
+function main() { all.push((q) => { q.n = 1; }); all.push(by); far(); near(new Q()); console.log(top(new Q())); }";
+
+#[test]
+fn what_function_values_write_is_asked_of_the_edited_ones() {
+    const WHOLE: Option<&str> =
+        Some("whole: other places that code not known where it runs may write");
+    each(VALUES, &[("n = n * 2 - 1;", KEPT)]);
+    // In a function used as a value.
+    let named = VALUES
+        .replace("far(): void", "far(q: Q): void")
+        .replace("far();", "all.push(far);");
+    each(
+        &named,
+        &[
+            ("n = n * 2 - 1;", KEPT),
+            ("q.d = new D();", WHOLE),
+            ("q = new Q();", WHOLE),
+            ("n = q.d.s.length;", KEPT),
+        ],
+    );
+    // In a closure.
+    let inside = VALUES.replace(
+        "let n = 1; HERE; console.log(n);",
+        "all.push((q) => { let n = 1; HERE; q.n = n; });",
+    );
+    each(
+        &inside,
+        &[
+            ("n = n * 2 - 1;", KEPT),
+            ("q.d = new D();", WHOLE),
+            ("n = q.d.s.length;", KEPT),
+        ],
+    );
+}
+
 /// `far` replaces a part before the edit too, so its callers' modes stay as they were: that `top` has to count
 /// what it holds of the other part is known by what `mid` replaces alone.
 const ALREADY: &str = "class Q { s = \"a\"; t = \"b\"; }

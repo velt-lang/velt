@@ -11,6 +11,7 @@ use std::cell::RefCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::fn_values::FnValues;
 use super::reentrant_kept::{captures_again, Walks};
 use super::{captures_two, check_fns, let_borrow, overlap, runs_code, stores, Tables};
 use crate::ctx::Ctx;
@@ -147,7 +148,7 @@ impl Kept {
             }
             false => {
                 let ran = (&self.runs_code, &self.reaches_writes);
-                let (found, how) = match self.tables.again(cx, ran, &in_order) {
+                let (found, how) = match self.tables.again(cx, ran, &in_order, other) {
                     Some(found) => (found, "by those that reach it"),
                     None => (Tables::found(cx), "over the program"),
                 };
@@ -156,7 +157,9 @@ impl Kept {
             }
         };
         if crate::kept_rules::checks() {
-            if let Some(what) = tables.differs(cx) {
+            // The kept ones are compared with what the edited program says below.
+            let found = tables.differs(cx, how != "kept");
+            if let Some(what) = found {
                 panic!("ICE: the kept tables of check_exclusive ({how}) are other than a whole check's: {what}");
             }
         }
@@ -165,8 +168,18 @@ impl Kept {
         captures.put(cx);
         let as_before = match how {
             "kept" => {
-                overlap::Replaced::of(cx, &tables.stores) == self.tables.replaced
-                    && runs_code::borrowed_code_written(cx) == self.tables.written
+                let others = other.iter().chain(&in_order).copied();
+                let values = self.tables.values.again(cx, others);
+                let replaced = overlap::Replaced::of(cx, &tables.stores, &values);
+                let written = runs_code::borrowed_code_written(cx);
+                if crate::kept_rules::checks() {
+                    let whole = overlap::Replaced::of(cx, &tables.stores, &FnValues::of(cx));
+                    assert!(
+                        replaced == whole,
+                        "ICE: what the function values of an edited program write is other than a whole check's"
+                    );
+                }
+                replaced == self.tables.replaced && written == self.tables.written
             }
             _ => tables.replaced == self.tables.replaced && tables.written == self.tables.written,
         };
