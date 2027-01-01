@@ -26,7 +26,7 @@ pub(super) fn all() -> Look {
     }
 }
 
-fn module(src: &str) -> SourceModule {
+pub(crate) fn module(src: &str) -> SourceModule {
     let (ast, diags) = velt_syntax::parse_file(velt_common::FileId(1), src);
     assert!(!diags.iter().any(|d| d.is_error()), "{src}: {diags:?}");
     SourceModule {
@@ -57,6 +57,7 @@ fn yes(l: &Look) -> Vec<&'static str> {
         init_this,
         assigned_param,
         nested_fn,
+        self_const,
         nested_item,
     } = l;
     [

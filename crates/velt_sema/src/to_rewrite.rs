@@ -207,4 +207,4 @@ impl<'a> Visit<'a> for Finds<'a> {
 
 #[cfg(test)]
 #[path = "to_rewrite_tests.rs"]
-mod tests;
+pub(crate) mod tests;
