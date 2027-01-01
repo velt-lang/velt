@@ -71,13 +71,54 @@ pub(super) fn walk_since(cx: &mut Ctx) {
     }
 }
 
+/// The names std's own code notes (`noteStdUse(name)` in a function of std), of those its code waits
+/// for (`stdUsed(name)`): the walk that finds such a note is one that still checks what it reaches,
+/// so what waits for the name may stay unchecked until then ([`enter_unnoted`]). Every other name is
+/// noted by the check itself once its passes have run (`addedKeys`, `stringTag`, `ownToJSON`), or
+/// by lowering alone (`accessors`): then nothing can be checked any more, so what stands behind
+/// such a name is checked with the function around it. Sorted; `names_tests` holds it to std.
+pub(super) const NOTED_BY_STD: &[&str] = &[
+    "Date",
+    "ThisFn",
+    "askedSymbol",
+    "catchesPanics",
+    "classStatics",
+    "errorCause",
+    "extraSource",
+    "fetch-pool-reactor",
+    "foreignCalls",
+    "foreignLoop",
+    "frozenTarget",
+    "handedRejections",
+    "hostPromises",
+    "inputInPoll",
+    "isolates",
+    "jsonKeyList",
+    "nodeTimers",
+    "orderDeliverPause",
+    "orderFlightPause",
+    "orderGrantPause",
+    "orderTakePause",
+    "proxy",
+    "proxyArrayHoles",
+    "proxyPrimitive",
+    "reactorTls",
+    "recordAccessors",
+    "watchedClosures",
+    "yields",
+];
+
 /// The block after condition `cond`, or what follows it after `&&`, is checked next: when it is one
 /// of std's that waits for a name (`stdUsed(name)`, [`super::walk::std_guard`]) nothing noted yet,
-/// the functions it calls stay unchecked ([`in_unnoted`]). The walk checks them when it walks the
-/// code, a block once its name is noted. What to give [`leave_unnoted`] after it.
+/// and the name is one std's code notes ([`NOTED_BY_STD`]; or [`THROWN_MADE`], which has a round of
+/// its own), the functions it calls stay unchecked ([`in_unnoted`]). The walk checks them when it
+/// walks the code, a block once its name is noted. What to give [`leave_unnoted`] after it.
 pub(crate) fn enter_unnoted(cx: &mut Ctx, cond: &hir::Expr) -> Option<DefId> {
     let before = cx.lazy.unnoted;
-    let waits = super::walk::std_guard(cond).is_some_and(|n| !cx.lazy.live.std_noted.contains(n));
+    let waits = super::walk::std_guard(cond).is_some_and(|n| {
+        (n == THROWN_MADE || NOTED_BY_STD.binary_search(&n).is_ok())
+            && !cx.lazy.live.std_noted.contains(n)
+    });
     if waits {
         cx.lazy.unnoted = cx.checking.last().copied();
     }
@@ -345,4 +386,40 @@ fn live_thrown_value(cx: &mut Ctx) {
     let below = error.and_then(|e| cx.lazy.subclasses.get(&e));
     let class = below.and_then(|s| s.iter().copied().find(|&s| is_thrown_value(cx, s)));
     live_classes(cx, class);
+}
+
+#[cfg(test)]
+mod names_tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    /// The names in the calls of `call` (`stdUsed("name")`) in the files under `dir`.
+    fn names(dir: &Path, call: &str, out: &mut BTreeSet<String>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                names(&path, call, out);
+            } else if path.extension().is_some_and(|e| e == "velt") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for rest in text.split(call).skip(1) {
+                    if let Some(name) = rest.strip_prefix("(\"").and_then(|r| r.split('"').next()) {
+                        out.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`super::NOTED_BY_STD`] is the names std waits for that its own code notes, no more and no
+    /// fewer: a name only the check or lowering notes must not leave code unchecked (`writeAdded`
+    /// behind `addedKeys` was left so, and lowering built it), and one std notes need not be checked.
+    #[test]
+    fn the_names_that_may_wait_are_those_std_notes() {
+        let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+        let (mut asked, mut noted) = (BTreeSet::new(), BTreeSet::new());
+        names(&std, "stdUsed", &mut asked);
+        names(&std, "noteStdUse", &mut noted);
+        let both: Vec<&str> = asked.intersection(&noted).map(String::as_str).collect();
+        assert_eq!(both, super::NOTED_BY_STD);
+    }
 }
