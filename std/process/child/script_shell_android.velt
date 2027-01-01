@@ -1,0 +1,7 @@
+// velt/process/child (internal): `#script-shell` on Android, where Node (libuv through bionic's
+// `execvp`) runs an executable without a `#!` line through the shell, which is not in /bin.
+
+export { ENOEXEC, SCRIPT_SHELL } from "./script_shell_linux";
+
+/** bionic's `_PATH_BSHELL`. */
+export const SHELL = "/system/bin/sh";

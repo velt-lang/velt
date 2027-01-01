@@ -1,0 +1,21 @@
+// velt/fs (internal): `#copy-range` on Linux: the kernel's copy between two files.
+
+import { Ptr } from "velt/ffi/ptr";
+
+declare c("c", { errno: true }) function copy_file_range(
+  fdIn: i32,
+  offIn: Ptr<i64> | null,
+  fdOut: i32,
+  offOut: Ptr<i64> | null,
+  len: usize,
+  flags: u32,
+): isize;
+
+/**
+ * Copies up to `n` bytes from `src` to `dst`, from both files' positions, which it moves: how many, or
+ * -1 with the errno for `lastOsError`. Unsafe: both must be open descriptors the caller holds.
+ */
+export unsafe function copyRange(src: i32, dst: i32, n: usize): isize {
+  // SAFETY: as the caller says; with no offsets C keeps no pointer.
+  return unsafe { copy_file_range(src, null, dst, null, n, 0) };
+}

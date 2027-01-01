@@ -31,6 +31,7 @@ const PURE_C: &[&str] = &[
     "strlen",
     "__error",
     "__errno_location",
+    "__errno",
     "_errno",
     "GetLastError",
     "SetLastError",

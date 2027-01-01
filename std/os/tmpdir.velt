@@ -2,6 +2,7 @@
 // `os.tmpdir()` reads it (JavaScript in Node, not an OS call): the POSIX and the Windows rule,
 // which `#os-sys`' variants pick from.
 
+import { TMP_DEFAULT } from "#tmp-default";
 import { processEnv } from "velt/lang/hooks/process";
 
 /** The first of `names` set to a non-empty value, or "". */
@@ -19,7 +20,7 @@ function firstSet(names: string[]): string {
 export function posixTmpdir(): string {
   let path = firstSet(["TMPDIR", "TMP", "TEMP"]);
   if (path.length === 0) {
-    path = "/tmp";
+    path = TMP_DEFAULT;
   }
   if (path.length > 1 && path.endsWith("/")) {
     path = path.slice(0, -1);

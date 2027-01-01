@@ -1,0 +1,22 @@
+// velt/fs (internal): `#copy-range` on Android: bionic has the function from Android 14 (API level 34)
+// on, the kernel's system call is there before, and an app may make it.
+
+import { ARCH } from "#os-arch";
+import { CVarArgs } from "velt/ffi/c_var_args";
+
+declare c("c", { errno: true }) function syscall$copy(n: i64, ...args: CVarArgs): i64;
+
+/** `copy_file_range`'s number. */
+const COPY_FILE_RANGE: i64 = ARCH === "arm64" ? 285 : 326;
+
+/**
+ * Copies up to `n` bytes from `src` to `dst`, from both files' positions, which it moves: how many, or
+ * -1 with the errno for `lastOsError`. Unsafe: both must be open descriptors the caller holds.
+ */
+export unsafe function copyRange(src: i32, dst: i32, n: usize): isize {
+  const none: i64 = 0;
+  // SAFETY: as the caller says; the six arguments the call reads, with no offsets (NULL) and no flags.
+  return unsafe {
+    syscall$copy(COPY_FILE_RANGE, src as i64, none, dst as i64, none, n as i64, none)
+  } as isize;
+}

@@ -109,4 +109,4 @@ export function noDescriptors(e: i32): bool {
 }
 
 /** `sysconf`'s name of the most descriptors a process may have open (`_SC_OPEN_MAX`; 0: none). */
-export const SC_OPEN_MAX: i32 = 4;
+export { SC_OPEN_MAX } from "#c-library";

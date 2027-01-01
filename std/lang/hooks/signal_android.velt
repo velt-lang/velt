@@ -1,0 +1,22 @@
+// velt/lang/hooks (internal): the layout of `sigaction` for the executor in Velt's signals
+// (sched_signal.velt, #2649 step 4) on Android (bionic's <bits/signal_types.h>, arm64 and x86-64):
+// `sa_flags`, the handler, an 8-byte `sigset_t` and `sa_restorer` (32 bytes). The numbers are the
+// kernel's, as on Linux.
+
+/** Can signals be watched here? */
+export const SUPPORTED: bool = true;
+/** The size of `struct sigaction` (with room to spare), and where the handler and `sa_flags` are. */
+export const ACTION_SIZE: usize = 256;
+export const HANDLER_AT: usize = 8;
+export const FLAGS_AT: usize = 0;
+export {
+  MAP_ANON,
+  MAP_NORESERVE,
+  SA_ONSTACK,
+  SA_RESTART,
+  SA_SIGINFO,
+  SIGBUS,
+  SIGSEGV,
+  SIGUSR1,
+  SI_ADDR_AT,
+} from "./signal_linux";

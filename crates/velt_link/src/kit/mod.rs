@@ -13,6 +13,9 @@
 //!   (`kit/crt/linux_gnu.c`). Executables run on any glibc from 2.31 on.
 //! - **Linux (musl):** musl's crt objects and `libc.a` plus `libunwind.a` (the `self-contained`
 //!   copies the Rust toolchain ships), and the runtime built for musl: fully static executables.
+//! - **Android:** stub shared libraries of bionic (`libc.so`, `libm.so`, `libdl.so`;
+//!   `kit/android.txt`), `crt1.o` (`kit/crt/android.c`), and the runtime built for
+//!   Android, which has LLVM's unwinder in it: bionic has one from API level 30 only.
 //! - **macOS:** `.tbd` text stubs for `libSystem` and the two frameworks the runtime uses
 //!   (`kit/macos.txt`), laid out as an SDK (`-syslibroot`).
 //!
@@ -23,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 use velt_common::target::System;
 
+pub mod android;
 pub mod build;
 
 /// Version of the kit layout; a kit with another `kit.stamp` is not used.
@@ -53,6 +57,8 @@ pub enum KitKind {
     LinuxGnu,
     /// `{x86_64,aarch64}-unknown-linux-musl`.
     LinuxMusl,
+    /// `{x86_64,aarch64}-linux-android`, from API level 29 on ([`android`]).
+    Android,
     /// `{x86_64,aarch64}-apple-darwin`.
     MacOs,
 }
@@ -93,7 +99,8 @@ impl KitKind {
             System::MacOs => Some(KitKind::MacOs),
             System::Linux if target.contains("musl") => Some(KitKind::LinuxMusl),
             System::Linux => Some(KitKind::LinuxGnu),
-            System::Ios { .. } | System::Android | System::Wasi | System::Web => None,
+            System::Android => Some(KitKind::Android),
+            System::Ios { .. } | System::Wasi | System::Web => None,
         }
     }
 }
@@ -248,6 +255,10 @@ impl Kit {
                 .map(String::from)
                 .collect(),
             KitKind::LinuxMusl => MUSL_FILES.iter().map(|f| f.to_string()).collect(),
+            KitKind::Android => std::iter::once("crt1.o")
+                .chain(android::LIBS.map(|(soname, _)| soname))
+                .map(String::from)
+                .collect(),
             KitKind::MacOs => MACOS_LIBS.iter().map(|(_, p, _)| p.to_string()).collect(),
         };
         names.iter().map(|n| self.dir.join(n)).collect()
@@ -328,10 +339,12 @@ mod tests {
             ("x86_64-unknown-linux-gnu", Some(LinuxGnu)),
             ("aarch64-unknown-linux-gnu", Some(LinuxGnu)),
             ("x86_64-unknown-linux-musl", Some(LinuxMusl)),
+            ("aarch64-linux-android", Some(Android)),
+            ("x86_64-linux-android", Some(Android)),
+            ("armv7-linux-androideabi", None),
             ("aarch64-apple-darwin", Some(MacOs)),
             ("x86_64-apple-darwin", Some(MacOs)),
             ("aarch64-apple-ios-sim", None),
-            ("aarch64-linux-android", None),
             ("riscv64gc-unknown-linux-gnu", None),
             ("wasm32-wasip1", None),
         ];

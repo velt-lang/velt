@@ -1,0 +1,28 @@
+// velt/ffi (internal): what differs between the C libraries of one kernel, Linux's
+// (`#c-library`, std/imports.velt): here glibc's and musl's, which agree on it.
+
+import { Ptr } from "velt/ffi/ptr";
+import { inline } from "velt/lang/intrinsics/decorators";
+
+// The signature the compiler calls it with for `{ errno: true }` (velt_vir c_abi.rs): one C
+// symbol has one signature in a program.
+declare c("c") function __errno_location(): Ptr<i32>;
+
+/** Where the calling thread's `errno` is. Unsafe: as any C function, by its declaration. */
+@inline("always")
+export unsafe function errnoAddress(): Ptr<i32> {
+  // SAFETY: it takes nothing and returns the address of this thread's `errno`.
+  return unsafe { __errno_location() };
+}
+
+// `sysconf`'s names (`_SC_*`).
+export const SC_CLK_TCK: i32 = 2;
+export const SC_OPEN_MAX: i32 = 4;
+export const SC_PAGESIZE: i32 = 30;
+export const SC_NPROCESSORS_ONLN: i32 = 84;
+
+/** May a process ask for a pidfd? A kernel without them (before 5.3) says so itself. */
+@inline("always")
+export function mayOpenPidfd(): bool {
+  return true;
+}

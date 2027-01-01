@@ -25,7 +25,7 @@ import { Ptr } from "velt/ffi/ptr";
 import { strBytesOf } from "velt/ffi/str_bytes";
 import { addressStore, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 import * as r from "#spawn-open";
-import { addOpen, goesOn, nameError } from "#spawn-open";
+import { addChdir, addOpen, goesOn, nameError } from "#spawn-open";
 import { ENOEXEC, SCRIPT_SHELL, SHELL } from "#script-shell";
 import * as m from "velt/lang/hooks/mem_raw";
 import { CommandSpec } from "velt/process/child/spec";
@@ -49,10 +49,6 @@ declare c("c") function posix_spawn_file_actions_adddup2(
   fa: Ptr<posix_spawn_file_actions_t> | null,
   fd: i32,
   to: i32,
-): i32;
-declare c("c") function posix_spawn_file_actions_addchdir_np(
-  fa: Ptr<posix_spawn_file_actions_t> | null,
-  path: Ptr<u8> | null,
 ): i32;
 declare c("c") function posix_spawnattr_init(attr: Ptr<posix_spawnattr_t> | null): i32;
 declare c("c") function posix_spawnattr_destroy(attr: Ptr<posix_spawnattr_t> | null): i32;
@@ -350,10 +346,8 @@ export function start(spec: CommandSpec, modes: u32): Started {
     }
   }
   if (!failed && cwd !== 0) {
-    // SAFETY: as above.
-    unsafe {
-      posix_spawn_file_actions_addchdir_np(m.ptrTo<posix_spawn_file_actions_t>(fa), m.ptr(cwd));
-    }
+    out.error = addChdir(fa, cwd);
+    failed = out.error !== 0;
   }
   if (!failed) {
     const pid = m.zeroed(16);

@@ -5,6 +5,7 @@
 // pages backed by a file or shared memory; the rest of the resident pages are the process' own
 // (the kernel's `RssAnon`): what its allocator has committed and touched, which is `heapUsed`.
 
+import { SC_PAGESIZE } from "#c-library";
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { Ptr } from "velt/ffi/ptr";
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
@@ -28,8 +29,6 @@ const ROOM: usize = 160;
 /** `O_RDONLY | O_CLOEXEC` (the same on every Linux architecture). */
 const OPEN_FLAGS: i32 = 0x80000;
 
-/** `_SC_PAGESIZE` on Linux. */
-const SC_PAGESIZE: i32 = 30;
 
 /**
  * `[rss, heapUsed]` in bytes from one read of `/proc/self/statm`: its second field (resident

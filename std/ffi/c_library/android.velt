@@ -1,0 +1,32 @@
+// velt/ffi (internal): what differs between the C libraries of one kernel, Linux's
+// (`#c-library`, std/imports.velt): here Android's, bionic.
+
+import { Ptr } from "velt/ffi/ptr";
+import { inline } from "velt/lang/intrinsics/decorators";
+
+// The signature the compiler calls it with for `{ errno: true }` (velt_vir c_abi.rs): one C
+// symbol has one signature in a program.
+declare c("c") function __errno(): Ptr<i32>;
+declare c("c") function android_get_device_api_level(): i32;
+
+/** Where the calling thread's `errno` is. Unsafe: as any C function, by its declaration. */
+@inline("always")
+export unsafe function errnoAddress(): Ptr<i32> {
+  // SAFETY: it takes nothing and returns the address of this thread's `errno`.
+  return unsafe { __errno() };
+}
+
+// `sysconf`'s names (`_SC_*`, bits/sysconf.h), numbered as no other C library's.
+export const SC_CLK_TCK: i32 = 6;
+export const SC_OPEN_MAX: i32 = 11;
+export const SC_PAGESIZE: i32 = 39;
+export const SC_NPROCESSORS_ONLN: i32 = 97;
+
+/**
+ * May a process ask for a pidfd? From Android 12 (API level 31) on. An app runs under a filter of
+ * system calls (seccomp) that ends it at one its Android doesn't know, instead of `ENOSYS`.
+ */
+export function mayOpenPidfd(): bool {
+  // SAFETY: takes nothing and returns the device's API level.
+  return unsafe { android_get_device_api_level() } >= 31;
+}

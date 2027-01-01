@@ -1,0 +1,4 @@
+// velt/os (internal): `os.tmpdir()` with no variable set (`#tmp-default`).
+
+/** POSIX's. */
+export const TMP_DEFAULT = "/tmp";

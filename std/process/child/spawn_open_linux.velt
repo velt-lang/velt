@@ -7,11 +7,11 @@
 // C symbol has one signature in a program: these declarations are the reactor's
 // (std/lang/hooks/reactor_epoll.velt).
 
+import { errnoAddress } from "#c-library";
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { Ptr } from "velt/ffi/ptr";
 import * as m from "velt/lang/hooks/mem_raw";
 
-declare c("c") function __errno_location(): Ptr<i32>;
 declare c("c") function pipe2(fds: Ptr<i32> | null, flags: i32): i32;
 declare c("c") function fcntl$spawn(fd: i32, cmd: i32, ...args: CVarArgs): i32;
 
@@ -30,8 +30,8 @@ const F_DUPFD_CLOEXEC: i32 = 1030;
 
 /** The calling thread's `errno`. */
 export function errno(): i32 {
-  // SAFETY: `__errno_location` returns the thread's errno slot.
-  return m.ld32(Ptr.addressOf(unsafe { __errno_location() })) as i32;
+  // SAFETY: the thread's errno slot.
+  return m.ld32(Ptr.addressOf(unsafe { errnoAddress() })) as i32;
 }
 
 /**
@@ -152,4 +152,20 @@ export function addOpen(fa: usize, fd: i32, path: usize, flags: i32, mode: u32):
     flags,
     mode,
   ) };
+}
+
+declare c("c") function posix_spawn_file_actions_addchdir_np(
+  fa: Ptr<posix_spawn_file_actions_t> | null,
+  path: Ptr<u8> | null,
+): i32;
+
+/**
+ * Makes the child of file actions `fa` start in the directory `cwd` (a NUL-terminated path): 0, or
+ * the errno the spawn fails with.
+ */
+export function addChdir(fa: usize, cwd: usize): i32 {
+  // SAFETY: the caller's initialized file-actions object, which copies the path.
+  return unsafe {
+    posix_spawn_file_actions_addchdir_np(m.ptrTo<posix_spawn_file_actions_t>(fa), m.ptr(cwd))
+  };
 }

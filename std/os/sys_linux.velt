@@ -1,6 +1,7 @@
 // velt/os (internal): the machine facts on Linux (`#os-sys`' linux variant, std/imports.velt),
 // through the C library.
 
+import { SC_CLK_TCK, SC_NPROCESSORS_ONLN, SC_PAGESIZE } from "#c-library";
 import { Ptr } from "velt/ffi/ptr";
 import { addressLoad, addressStore, rawAlloc, rawFree } from "velt/lang/intrinsics";
 import { cpuQuota, parallelismOf } from "./cgroup";
@@ -20,15 +21,6 @@ declare c("c") function sysconf(name: i32): i64;
 
 /** `sizeof(cpu_set_t)`: 1024 bits. */
 const CPU_SET_BYTES: usize = 128;
-
-/** `_SC_NPROCESSORS_ONLN` on Linux. */
-const SC_NPROCESSORS_ONLN: i32 = 84;
-
-/** `_SC_CLK_TCK` on Linux: the kernel's `USER_HZ`, the unit of /proc/stat's times. */
-const SC_CLK_TCK: i32 = 2;
-
-/** `_SC_PAGESIZE` on Linux: cgroup v1's "no limit" is `LONG_MAX` rounded down to it. */
-const SC_PAGESIZE: i32 = 30;
 
 /** The CPUs this thread may run on (its affinity mask), or -1 when it can't be read. */
 function affinityCount(): i64 {
@@ -89,6 +81,7 @@ export function tmpdir(): string {
 /** The online CPUs, with /proc/stat's times in milliseconds. */
 export function cpus(): CpuInfo[] {
   // SAFETY: no precondition.
+  // The kernel's `USER_HZ`, the unit of /proc/stat's times.
   const hz = unsafe { sysconf(SC_CLK_TCK) };
   return linuxCpus(hz > 0 && hz <= 1000 ? 1000 / hz : 10);
 }

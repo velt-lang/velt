@@ -3,8 +3,9 @@
 
 /** Can signals be watched here? */
 export const SUPPORTED: bool = false;
-/** The size of `struct sigaction` (with room to spare) and where `sa_flags` is. */
+/** The size of `struct sigaction` (with room to spare), and where the handler and `sa_flags` are. */
 export const ACTION_SIZE: usize = 256;
+export const HANDLER_AT: usize = 0;
 export const FLAGS_AT: usize = 0;
 /** `SA_RESTART`: a system call a handler interrupts goes on. */
 export const SA_RESTART: i32 = 0;

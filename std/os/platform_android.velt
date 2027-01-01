@@ -1,0 +1,4 @@
+// velt/os (internal): the android variant of `#os-platform` (std/imports.velt).
+
+/** Node's `process.platform` name of Android. */
+export const PLATFORM: string = "android";

@@ -177,3 +177,19 @@ export function addOpen(fa: usize, fd: i32, path: usize, flags: i32, mode: u32):
     mode as u16,
   ) };
 }
+
+declare c("c") function posix_spawn_file_actions_addchdir_np(
+  fa: Ptr<posix_spawn_file_actions_t> | null,
+  path: Ptr<u8> | null,
+): i32;
+
+/**
+ * Makes the child of file actions `fa` start in the directory `cwd` (a NUL-terminated path): 0, or
+ * the errno the spawn fails with.
+ */
+export function addChdir(fa: usize, cwd: usize): i32 {
+  // SAFETY: the caller's initialized file-actions object, which copies the path.
+  return unsafe {
+    posix_spawn_file_actions_addchdir_np(m.ptrTo<posix_spawn_file_actions_t>(fa), m.ptr(cwd))
+  };
+}
