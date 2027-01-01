@@ -37,6 +37,7 @@ mod whole_spread;
 mod write;
 mod write_call;
 mod write_fn;
+mod write_later;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -48,6 +49,7 @@ pub(crate) use provider::{Provider, Runtimes};
 pub(crate) use write::ASKS;
 pub(in crate::body::expr) use write_fn::value_first;
 pub(crate) use write_fn::{declares_items, Returned, Writes, OUT_PARAM};
+pub(crate) use write_later::Later;
 
 impl FnCx<'_, '_> {
     /// A JSX element or fragment expression.
@@ -72,11 +74,14 @@ impl FnCx<'_, '_> {
             },
             None => self.jsx_fragment(p, el),
             Some(name) => match intrinsic_tag(name) {
-                Some(tag) => {
-                    self.intrinsic_type_args(el, &tag);
-                    self.void_children(p, el, &tag);
-                    self.jsx_intrinsic(p, el, &tag, name.span())
-                }
+                Some(tag) => match self.written_later(p, el, &tag, name.span()) {
+                    Some(h) => h,
+                    None => {
+                        self.intrinsic_type_args(el, &tag);
+                        self.void_children(p, el, &tag);
+                        self.jsx_intrinsic(p, el, &tag, name.span())
+                    }
+                },
                 None => self.jsx_component(p, el, name),
             },
         };
