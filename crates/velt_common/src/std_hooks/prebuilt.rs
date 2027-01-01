@@ -511,8 +511,7 @@ const THREAD_SHARED: &[(&str, &[&str])] = &[
 /// Per object: the std modules whose static atomics it may keep a copy of beside a program's own,
 /// as each copy only remembers what any thread works out again to the same value.
 const COPIED: &[(&str, &[&str])] = &[
-    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`, which `RwLock`'s
-    // code imports too).
+    // The performance counter's frequency, fixed at boot (Windows' `#sched-os`; `RwLock` has it too).
     (EXECUTOR, &["std/lang/hooks/os_win32"]),
     (REGEX, &["std/text/regex/kept"]), // (Patterns compiled once; a block says itself that it stays.)
 ];
