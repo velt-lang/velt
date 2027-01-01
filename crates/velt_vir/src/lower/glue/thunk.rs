@@ -274,9 +274,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ThunkKind::Unbound => crate::lower::ice("a method read as a value has code of its own"),
         };
         let sym = format!("_Gthunk_{tag}_{}", lw.cx.instance_symbol(&f.name, targs));
+        let attrs = lw.cx.sized_out(params.len(), abi.out);
+        let done = |lw: Self| {
+            let mut thunk = lw.finish(sym, params, abi.ret);
+            thunk.param_attrs = attrs;
+            thunk
+        };
         if own != throws {
             lw.adapt_errors(target, args, (ret, throws, own), out);
-            return lw.finish(sym, params, abi.ret);
+            return done(lw);
         }
         if let Some(out) = out {
             args.push(Operand::Copy(Place::local(out)));
@@ -298,7 +304,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         };
         lw.terminate(Terminator::Return(r));
-        lw.finish(sym, params, abi.ret)
+        done(lw)
     }
 
     /// Thunk body calling `target` (which throws `inner`) and returning its result as a
