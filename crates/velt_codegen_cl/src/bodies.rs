@@ -60,12 +60,11 @@ impl<'a> Program<'a> {
 pub(crate) struct Bodies(Vec<Mutex<Option<vir::Function>>>);
 
 impl Bodies {
-    /// Function `i`, for the one that compiles it; `None` where the program keeps it.
+    /// Function `i`, for the one that compiles it; `None` where the program keeps it. Its body
+    /// may be put away.
     pub(crate) fn take(&self, i: usize) -> Option<vir::Function> {
         let slot = self.0.get(i)?;
-        let mut func = slot.lock().unwrap_or_else(PoisonError::into_inner).take()?;
-        func.unpack();
-        Some(func)
+        slot.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 }
 

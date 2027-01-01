@@ -13,13 +13,20 @@
 //!   still give another program (a bit of a number): the caller keeps a checksum.
 
 mod locals;
+mod locs;
 mod packs;
+mod seen;
+#[cfg(test)]
+mod seen_tests;
 #[cfg(test)]
 mod tests;
 
 use super::*;
 use crate::math::MathOp;
 use crate::simd::{Ext, ExtSet};
+use locs::{dec_locs, enc_locs};
+use seen::{Eye, Field};
+pub use seen::{Seen, SeenLocal};
 
 /// About what a function takes, in bytes, with its part of the program's tables.
 pub(super) const FUNCTION: usize = 640;
@@ -91,70 +98,6 @@ pub(super) fn decode_body(packed: &Packed) -> Option<Body> {
 }
 
 type Body = (Vec<LocalDecl>, Vec<BasicBlock>, Vec<Vec<Option<SrcLoc>>>);
-
-/// [`Function::locs`]: each block's number of them, and before the first of a run how long it is, over
-/// the ends of blocks too, and which.
-fn enc_locs(locs: &[Vec<Option<SrcLoc>>], w: &mut Writer) {
-    w.int(locs.len() as u64);
-    let mut left = 0;
-    for (b, block) in locs.iter().enumerate() {
-        w.int(block.len() as u64);
-        let mut at = 0;
-        while let Some(loc) = block.get(at) {
-            if left == 0 {
-                left = run_of(locs, b, at);
-                w.int(left as u64);
-                loc.enc(w);
-            }
-            let here = left.min(block.len() - at);
-            (at, left) = (at + here, left - here);
-        }
-    }
-}
-
-/// How many in a row are the one block `b` has at `at`.
-fn run_of(locs: &[Vec<Option<SrcLoc>>], b: usize, at: usize) -> usize {
-    let loc = locs[b][at];
-    let mut n = 0;
-    let mut rest = &locs[b][at..];
-    for next in &locs[b + 1..] {
-        match rest.iter().position(|l| *l != loc) {
-            Some(end) => return n + end,
-            None => n += rest.len(),
-        }
-        rest = next;
-    }
-    n + rest.iter().position(|l| *l != loc).unwrap_or(rest.len())
-}
-
-/// What [`enc_locs`] wrote. There is one for each statement and each block's end, which take a byte each
-/// at least: more of them than there were bytes can't be true.
-fn dec_locs(r: &mut Reader) -> Vec<Vec<Option<SrcLoc>>> {
-    let blocks = r.length();
-    let mut out = Vec::with_capacity(blocks.min(RESERVE / size_of::<Vec<Option<SrcLoc>>>()));
-    let (mut left, mut loc) = (0, None);
-    for _ in 0..blocks {
-        let n = r.counted();
-        let mut block = Vec::with_capacity(n);
-        while block.len() < n {
-            if left == 0 {
-                (left, loc) = (usize::try_from(r.int()).unwrap_or(0), Codec::dec(r));
-                if left == 0 || r.failed {
-                    r.fail();
-                    return vec![];
-                }
-            }
-            let here = left.min(n - block.len());
-            block.resize(block.len() + here, loc);
-            left -= here;
-        }
-        out.push(block);
-    }
-    if left > 0 {
-        r.fail();
-    }
-    out
-}
 
 struct Writer {
     out: Vec<u8>,
@@ -278,6 +221,10 @@ impl<'a> Reader<'a> {
 trait Codec: Sized {
     fn enc(&self, w: &mut Writer);
     fn dec(r: &mut Reader) -> Self;
+    /// Goes over one ([`seen`]).
+    fn see(e: &mut Eye) {
+        Self::dec(&mut e.r);
+    }
 }
 
 impl Codec for u64 {
@@ -318,16 +265,23 @@ impl Codec for i64 {
 }
 
 macro_rules! ids {
-    ($($t:ident),*) => {$(
+    ($($t:ident $(: $see:expr)?),*) => {$(
         impl Codec for $t {
             #[inline]
             fn enc(&self, w: &mut Writer) { self.0.enc(w); }
             #[inline]
             fn dec(r: &mut Reader) -> Self { $t(u32::dec(r)) }
+            $(fn see(e: &mut Eye) { $see(e) })?
         }
     )*};
 }
-ids!(FuncId, ExternId, StaticId, AggId, BlockId, Local, DebugTyId);
+ids! {
+    FuncId: |e: &mut Eye| e.names(|n| Const::Func(FuncId(n))),
+    ExternId: |e: &mut Eye| e.names(|n| Const::Extern(ExternId(n))),
+    StaticId: |e: &mut Eye| e.names(|n| Const::Static(StaticId(n))),
+    AggId: |e: &mut Eye| e.aggregate(),
+    BlockId, Local, DebugTyId
+}
 
 impl Codec for bool {
     #[inline]
@@ -418,6 +372,10 @@ impl Codec for String {
             }
         }
     }
+    fn see(e: &mut Eye) {
+        let n = e.r.length();
+        e.r.take(n);
+    }
 }
 
 impl<T: Codec> Codec for Vec<T> {
@@ -437,6 +395,11 @@ impl<T: Codec> Codec for Vec<T> {
             }
         }
         out
+    }
+    fn see(e: &mut Eye) {
+        for _ in 0..e.r.length() {
+            T::see(e);
+        }
     }
 }
 
@@ -463,6 +426,12 @@ impl Codec for Place {
                 0 => ProjPath::new(),
                 _ => ProjPath::dec(r),
             },
+        }
+    }
+    #[inline]
+    fn see(e: &mut Eye) {
+        if e.r.int() & 1 != 0 {
+            Vec::<Proj>::see(e);
         }
     }
 }
@@ -504,6 +473,11 @@ impl<T: Codec> Codec for Option<T> {
     fn dec(r: &mut Reader) -> Self {
         bool::dec(r).then(|| T::dec(r))
     }
+    fn see(e: &mut Eye) {
+        if bool::dec(&mut e.r) {
+            T::see(e);
+        }
+    }
 }
 
 impl<T: Codec> Codec for Box<T> {
@@ -512,6 +486,9 @@ impl<T: Codec> Codec for Box<T> {
     }
     fn dec(r: &mut Reader) -> Self {
         Box::new(T::dec(r))
+    }
+    fn see(e: &mut Eye) {
+        T::see(e);
     }
 }
 
@@ -523,6 +500,10 @@ impl<A: Codec, B: Codec> Codec for (A, B) {
     fn dec(r: &mut Reader) -> Self {
         let a = A::dec(r);
         (a, B::dec(r))
+    }
+    fn see(e: &mut Eye) {
+        A::see(e);
+        B::see(e);
     }
 }
 
@@ -603,6 +584,10 @@ macro_rules! structs {
                 $(let $f = Codec::dec(r);)*
                 $t { $($f),* }
             }
+            fn see(e: &mut Eye) {
+                $(let $f = Field::new(); $f.see(e);)*
+                let _ = || $t { $($f: $f.value()),* };
+            }
         }
     )*};
 }
@@ -630,6 +615,16 @@ macro_rules! enums {
                         r.fail();
                         enums!(@zero r $t $($n $v $(($($a),*))? $({$($f),*})?;)*)
                     }
+                }
+            }
+            fn see(e: &mut Eye) {
+                match e.r.byte() {
+                    $($n => {
+                        $($(let $a = Field::new(); $a.see(e);)*)?
+                        $($(let $f = Field::new(); $f.see(e);)*)?
+                        let _ = || $t::$v $(($($a.value()),*))? $({$($f: $f.value()),*})?;
+                    })*
+                    _ => e.r.fail(),
                 }
             }
         }
