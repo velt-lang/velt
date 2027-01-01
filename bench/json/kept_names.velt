@@ -59,6 +59,19 @@ function read(names: number, rounds: number): number {
   return n;
 }
 
+/** `rounds` times: each of its names is deleted. */
+function drop(names: number, rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    const x: any = parsed(names) as Small;
+    for (const k of Object.keys(x)) {
+      delete x[k];
+    }
+    n += Object.keys(x).length + 1;
+  }
+  return n;
+}
+
 function main() {
   const row = process.argv[2] ?? "";
   const rows: Record<string, () => number> = {
@@ -70,10 +83,12 @@ function main() {
     write_3: () => write(3, 200000),
     write_12: () => write(12, 50000),
     write_30: () => write(30, 20000),
-    write_4000: () => write(4000, 100),
+    write_4000: () => write(4000, 20),
     read_3: () => read(3, 300000),
     read_30: () => read(30, 30000),
     read_4000: () => read(4000, 20),
+    delete_3: () => drop(3, 100000),
+    delete_4000: () => drop(4000, 5),
   };
   const run = rows[row];
   if (run === undefined) {

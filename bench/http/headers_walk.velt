@@ -1,0 +1,71 @@
+// How the time of walking and asking a `Headers` grows with the number of its names, by the
+// program's own clock: 1,000, 4,000 and 16,000 names, and as many values of one name.
+function made(n: number, same: boolean): Headers {
+  const h = new Headers();
+  for (let i = 0; i < n; i++) {
+    h.append(same ? "x" : `x${(i * 7919) % n}`, `${i}`);
+  }
+  return h;
+}
+
+function timed(what: string, f: (h: Headers) => number, same: boolean): void {
+  f(made(50, same));
+  const row: string[] = [];
+  for (const n of [1000, 4000, 16000]) {
+    const h = made(n, same);
+    const t0 = performance.now();
+    const r = f(h);
+    row.push(`${n}: ${Math.round((performance.now() - t0) * 10) / 10} ms (${r})`);
+  }
+  console.log(what, row.join(", "));
+}
+
+for (const same of [false, true]) {
+  const names = same ? "one name" : "names";
+  timed(`${names}: making`, (h) => 0, same);
+  timed(
+    `${names}: for of`,
+    (h) => {
+      let c = 0;
+      for (const [k, v] of h) {
+        c += k.length + v.length;
+      }
+      return c;
+    },
+    same,
+  );
+  timed(
+    `${names}: forEach`,
+    (h) => {
+      let c = 0;
+      h.forEach((v, k) => {
+        c += k.length + v.length;
+      });
+      return c;
+    },
+    same,
+  );
+  timed(`${names}: keys`, (h) => [...h.keys()].length, same);
+  timed(
+    `${names}: get each`,
+    (h) => {
+      let c = 0;
+      for (const k of [...h.keys()]) {
+        c += (h.get(k) ?? "").length;
+      }
+      return c;
+    },
+    same,
+  );
+  timed(
+    `${names}: has none`,
+    (h) => {
+      let c = 0;
+      for (let i = 0; i < 1000; i++) {
+        c += h.has(`none${i}`) ? 1 : 0;
+      }
+      return c;
+    },
+    same,
+  );
+}

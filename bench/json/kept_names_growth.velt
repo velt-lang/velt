@@ -1,0 +1,129 @@
+// How the time of each operation on an object with kept names grows with their number: N names
+// and 4 N, by the program's own clock. In step with the size, the second takes about 4 times the first.
+function timed(what: string, f: (n: number) => number, n: number): void {
+  f(100);
+  const t0 = performance.now();
+  const a = f(n);
+  const t1 = performance.now();
+  const b = f(4 * n);
+  const t2 = performance.now();
+  const ratio = (t2 - t1) / (t1 - t0);
+  console.log(
+    what,
+    n,
+    Math.round((t1 - t0) * 10) / 10,
+    "ms,",
+    4 * n,
+    Math.round((t2 - t1) * 10) / 10,
+    "ms, times",
+    Math.round(ratio * 10) / 10,
+    a + b,
+  );
+}
+
+function objectText(n: number, key: (i: number) => string): string {
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    parts.push(`"${key(i)}":${i}`);
+  }
+  return "{" + parts.join(",") + "}";
+}
+
+const N = 1000;
+const down = (n: number): string => objectText(n, (i) => `${n - i}`);
+const mixed = (n: number): string => objectText(n, (i) => (i % 2 === 0 ? `k${i}` : `${n - i}`));
+const names = (n: number): string => objectText(n, (i) => `key${i}`);
+const same = (n: number): string => objectText(n, (i) => "a");
+const size = (v: any): number => Object.keys(v).length;
+
+interface Small {
+  a?: number;
+}
+
+const big = (n: number): string => objectText(n, (i) => `key${n - i}`);
+for (const [what, text] of [
+  ["names", big],
+  ["integers up", (n: number) => objectText(n, (i) => `${i + 1}`)],
+  ["integers down", down],
+] as [string, (n: number) => string][]) {
+  timed(
+    what + ": only the conversion",
+    (n) => {
+      const s = JSON.parse(text(n)) as any as Small;
+      return s.a ?? 0;
+    },
+    N,
+  );
+  timed(
+    what + ": Object.keys of the typed",
+    (n) => {
+      const v: any = JSON.parse(text(n));
+      const s = v as Small;
+      return Object.keys(s).length;
+    },
+    N,
+  );
+  timed(
+    what + ": stringify of the typed",
+    (n) => {
+      const v: any = JSON.parse(text(n));
+      const s = v as Small;
+      return JSON.stringify(s).length;
+    },
+    N,
+  );
+  timed(
+    what + ": spread of the typed",
+    (n) => {
+      const v: any = JSON.parse(text(n));
+      const s = v as Small;
+      const c: any = { ...s };
+      return size(c);
+    },
+    N,
+  );
+  timed(
+    what + ": for in",
+    (n) => {
+      const v: any = JSON.parse(text(n));
+      const s = v as Small;
+      let c = 0;
+      for (const k in s) {
+        c++;
+      }
+      return c;
+    },
+    N,
+  );
+  timed(
+    what + ": each name deleted",
+    (n) => {
+      const x: any = JSON.parse(text(n)) as any as Small;
+      for (const k of Object.keys(x)) {
+        delete x[k];
+      }
+      return Object.keys(x).length;
+    },
+    N,
+  );
+  timed(
+    what + ": each name of a spread deleted",
+    (n) => {
+      const v: any = JSON.parse(text(n));
+      const x: any = { ...(v as Small) };
+      for (const k of Object.keys(x)) {
+        delete x[k];
+      }
+      return Object.keys(x).length;
+    },
+    N,
+  );
+  timed(
+    what + ": any passed to a typed parameter",
+    (n) => {
+      const f = (s: Small): number => JSON.stringify(s).length;
+      return f(JSON.parse(text(n)));
+    },
+    N,
+  );
+}
