@@ -17,7 +17,8 @@ import {
   anyReflectValue,
   noteStdUse,
 } from "velt/lang/intrinsics";
-import { strHash } from "velt/lang/hooks/str_key";
+import { strHashBySecret } from "velt/lang/hooks/str_key";
+import { osRandomU64 } from "velt/lang/random/os";
 import { equalDynamic } from "velt/lang/equal/generated";
 
 /**
@@ -38,6 +39,8 @@ export function equalByName(a: any, b: any, deletesA: bool, deletesB: bool, deep
   // compares an `any` to build).
   let names: string[] | null = null;
   let index: i64[] | null = null;
+  // What the index's hashes are made with: a seed of its own, as a large `Map` may have.
+  let secret: u64 = 1;
   // The entries of each side other than those listed as `""` holding `undefined`, and those.
   let live: i64 = 0;
   let blanks: i64 = 0;
@@ -65,10 +68,11 @@ export function equalByName(a: any, b: any, deletesA: bool, deletesB: bool, deep
     } else {
       if (index == null || names == null) {
         const ns: string[] = [];
-        index = namesOf(b, m, ns);
+        secret = osRandomU64() | 1;
+        index = namesOf(b, m, ns, secret);
         names = ns;
       }
-      j = findName(index, names, name);
+      j = findName(index, names, name, secret);
     }
     if (j < 0) {
       return false;
@@ -119,9 +123,9 @@ function blankLive(v: any, deletes: bool, blanks: i64, other: i64): bool {
  * A hash index of the names of the entries among `v`'s `m` that are not listed as `""` holding
  * `undefined`: open addressing (linear probing) in a power of two of slots, at least twice `m`,
  * each 0 or an entry's position plus 1. Each entry's name goes to `names`, which `findName`
- * compares with.
+ * compares with; their hashes take the seed `secret`, an odd number.
  */
-function namesOf(v: any, m: i64, names: string[]): i64[] {
+export function namesOf(v: any, m: i64, names: string[], secret: u64): i64[] {
   let size: i64 = 64;
   while (size < 2 * m) {
     size *= 2;
@@ -135,7 +139,7 @@ function namesOf(v: any, m: i64, names: string[]): i64[] {
     const name = anyReflectName(v, j);
     names.push(name);
     if (!listedBlank(name, anyReflectValue(v, j))) {
-      let h = (strHash(name) & (mask as u64)) as i64;
+      let h = (strHashBySecret(name, secret) & (mask as u64)) as i64;
       while (slots[h] != 0) {
         h = (h + 1) & mask;
       }
@@ -145,10 +149,10 @@ function namesOf(v: any, m: i64, names: string[]): i64[] {
   return slots;
 }
 
-/** The position of the entry named `name` in an index of `namesOf`, or -1. */
-function findName(slots: i64[], names: string[], name: string): i64 {
+/** The position of the entry named `name` in an index of `namesOf` by `secret`, or -1. */
+function findName(slots: i64[], names: string[], name: string, secret: u64): i64 {
   const mask = (slots.length as i64) - 1;
-  let h = (strHash(name) & (mask as u64)) as i64;
+  let h = (strHashBySecret(name, secret) & (mask as u64)) as i64;
   while (slots[h] != 0) {
     const at = slots[h] - 1;
     if (names[at] == name) {

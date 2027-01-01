@@ -8,15 +8,16 @@
 // Node. Only `i64[]`s are made: each other array type is code every program that compares an
 // `any` builds.
 
-import { f64Bits } from "velt/lang/intrinsics/bits";
 import {
   anyReflectCount,
   anyReflectHook,
   anyReflectInfo,
   anyReflectName,
   anyReflectValue,
+  hash,
 } from "velt/lang/intrinsics";
-import { strHash } from "velt/lang/hooks/str_key";
+import { strHashBySecret } from "velt/lang/hooks/str_key";
+import { osRandomU64 } from "velt/lang/random/os";
 import { equalDynamic } from "velt/lang/equal/generated";
 
 /**
@@ -45,13 +46,15 @@ export function equalCollections(a: any, b: any, set: bool, deep: bool): bool {
   for (let j: i64 = 0; j < n; j++) {
     kinds.push(keyKind(b, pb[j], namedB));
   }
-  const slots = primitiveIndex(b, pb, kinds, namedB);
+  // A large index has a seed of its own, as a large `Map` may have.
+  const secret = n > SEEDED ? osRandomU64() | 1 : 0x9e3779b97f4a7c15;
+  const slots = primitiveIndex(b, pb, kinds, namedB, secret);
   for (let i: i64 = 0; i < n; i++) {
     const e = pa[i];
     const k = keyKind(a, e, namedA);
     let j: i64 = -1;
     if (k != P_OBJECT) {
-      j = findPrimitive(slots, b, pb, kinds, namedB, a, e, namedA, k);
+      j = findPrimitive(slots, secret, b, pb, kinds, namedB, a, e, namedA, k);
       if (j < 0 || (!set && !sameValue(a, e, namedA, b, pb[j], namedB, deep))) {
         return false;
       }
@@ -65,6 +68,9 @@ export function equalCollections(a: any, b: any, set: bool, deep: bool): bool {
   }
   return true;
 }
+
+/** Past how many members the index of the primitive ones has a seed of its own. */
+const SEEDED: i64 = 32;
 
 /**
  * The entries of `v`'s `n` that start its live members: a set's slots, a keyed map's key slots
@@ -142,20 +148,17 @@ function keyKind(v: any, e: i64, named: bool): i64 {
 }
 
 /**
- * The hash of the primitive key of kind `k` at entry `e` of `v`: a number by its bits as
+ * The hash by the seed `secret` of the primitive key of kind `k` at entry `e` of `v`: a number as
  * SameValueZero tells numbers apart (`-0` as `0`, every `NaN` alike), a string by its text.
  */
-function keyHash(v: any, e: i64, named: bool, k: i64): u64 {
+function keyHash(v: any, e: i64, named: bool, k: i64, secret: u64): u64 {
   if (k == P_NUMBER) {
-    const x = anyReflectValue(v, e) as f64;
-    const bits = x != x ? 0x7ff8000000000000 : x == 0 ? 0 : f64Bits(x);
-    // splitmix64's finalizer: every bit of the double reaches the low bits the index masks.
-    let z = (bits ^ (bits >> 30)) * 0xbf58476d1ce4e5b9;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111eb;
-    return z ^ (z >> 31);
+    // The two halves of the product, so that every bit of the number reaches those the index takes.
+    const x = hash(anyReflectValue(v, e) as f64);
+    return Math.umulh(x, secret) ^ (x * secret);
   }
   if (k == P_STRING) {
-    return strHash(named ? anyReflectName(v, e) : (anyReflectValue(v, e) as string));
+    return strHashBySecret(keyText(v, e, named), secret);
   }
   return k as u64;
 }
@@ -179,9 +182,9 @@ function sameKey(v: any, e: i64, named: bool, w: any, f: i64, wNamed: bool, k: i
 /**
  * A hash index of the primitive members of `v` (at entries `pos`, of `kinds`): open addressing
  * (linear probing) in a power of two of slots, at least twice their number, each 0 or a member's
- * index plus 1.
+ * index plus 1, by hashes made with the seed `secret`.
  */
-function primitiveIndex(v: any, pos: i64[], kinds: i64[], named: bool): i64[] {
+export function primitiveIndex(v: any, pos: i64[], kinds: i64[], named: bool, secret: u64): i64[] {
   const n = pos.length as i64;
   let size: i64 = 16;
   while (size < 2 * n) {
@@ -196,7 +199,7 @@ function primitiveIndex(v: any, pos: i64[], kinds: i64[], named: bool): i64[] {
     if (kinds[j] == P_OBJECT) {
       continue;
     }
-    let h = (keyHash(v, pos[j], named, kinds[j]) & (mask as u64)) as i64;
+    let h = (keyHash(v, pos[j], named, kinds[j], secret) & (mask as u64)) as i64;
     while (slots[h] != 0) {
       h = (h + 1) & mask;
     }
@@ -211,6 +214,7 @@ function primitiveIndex(v: any, pos: i64[], kinds: i64[], named: bool): i64[] {
  */
 function findPrimitive(
   slots: i64[],
+  secret: u64,
   b: any,
   pb: i64[],
   kinds: i64[],
@@ -221,7 +225,7 @@ function findPrimitive(
   k: i64,
 ): i64 {
   const mask = (slots.length as i64) - 1;
-  let h = (keyHash(a, e, namedA, k) & (mask as u64)) as i64;
+  let h = (keyHash(a, e, namedA, k, secret) & (mask as u64)) as i64;
   while (slots[h] != 0) {
     const j = slots[h] - 1;
     if (kinds[j] == k && sameKey(b, pb[j], namedB, a, e, namedA, k)) {
