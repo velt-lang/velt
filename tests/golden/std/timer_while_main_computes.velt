@@ -12,12 +12,15 @@ async function first(): Promise<string> {
 }
 
 async function main() {
+  // timing: `main` computes past the time of these timers, which is what is checked.
   setTimeout(() => console.log("10 ms"), 10);
+  // timing: as above.
   setTimeout(() => console.log("1 ms"), 1);
   const p = first();
   computes(50);
   console.log("computed");
   console.log(await p);
+  // timing: as above.
   const slow = new Promise<string>((resolve) => setTimeout(() => resolve("slow"), 20));
   computes(50);
   console.log("computed again");
