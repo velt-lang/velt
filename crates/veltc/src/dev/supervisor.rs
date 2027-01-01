@@ -52,8 +52,10 @@ use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
 
+mod last_report;
 #[path = "panics.rs"]
 mod panics;
+use last_report::{heard, LAST_REPORT};
 use panics::{after_panic, lost_host_message};
 
 /// Supervisor state for one `velt dev` session.
@@ -127,22 +129,6 @@ enum Outcome {
     Recovered(String, Vec<ReadFile>),
     /// The build failed; it read these files.
     Failed(Vec<ReadFile>),
-}
-
-/// How long a report may take to arrive after the process that sent it has ended.
-const LAST_REPORT: Duration = Duration::from_secs(1);
-
-/// The next report, waited for a moment; else how the process that is to send one, which `exited` says, ended.
-/// One whose build failed ends as soon as it has said so, so its report may come after the wait and before
-/// its end is seen: without the files it names, a save of the one that was missing would be seen by nobody.
-fn heard<T>(reports: &Receiver<T>, exited: impl FnOnce() -> Option<i32>) -> Result<T, Option<i32>> {
-    if let Ok(report) = reports.recv_timeout(POLL) {
-        return Ok(report);
-    }
-    let Some(code) = exited() else {
-        return Err(None);
-    };
-    reports.recv_timeout(LAST_REPORT).map_err(|_| Some(code))
 }
 
 impl Supervisor {
@@ -439,6 +425,8 @@ impl Supervisor {
     /// build report, then replace the running one.
     fn rebuild_jit(&mut self, spare: Option<Running>) -> Outcome {
         let quiet = spare.is_some();
+        // (Without the report of one that was started ahead the program is built once more.)
+        let last = if quiet { Duration::ZERO } else { LAST_REPORT };
         let mut candidate = match spare.map_or_else(|| self.start_host(false), Ok) {
             Ok(candidate) => candidate,
             Err(msg) => {
@@ -451,7 +439,7 @@ impl Supervisor {
                 candidate.kill(&self.dev_socket);
                 self.exit(code);
             }
-            match heard(&self.reports, || candidate.exited()) {
+            match heard(&self.reports, last, || candidate.exited()) {
                 // A report from a host given up on earlier.
                 Ok(built) if built.pid.is_some_and(|pid| pid != candidate.id()) => {}
                 // A host started ahead of need began at the first notice of the change, and may

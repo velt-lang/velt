@@ -29,27 +29,6 @@ fn reports_a_change(watcher: &mut Watcher) -> bool {
     }
 }
 
-/// The report of a process that ends at once is heard, whenever it comes: before its end is seen, or after.
-#[test]
-fn a_report_that_comes_with_the_end_is_heard() {
-    let (tell, reports) = std::sync::mpsc::channel();
-    // While it is asked whether the process ended, as the wait for the report is over.
-    let ends = || {
-        tell.send("the files it read").unwrap();
-        Some(1)
-    };
-    assert_eq!(heard(&reports, ends), Ok("the files it read"));
-    // The thread that reads the channel has yet to take it.
-    let late = tell.clone();
-    let ends = move || {
-        std::thread::spawn(move || late.send("later").unwrap());
-        Some(1)
-    };
-    assert_eq!(heard(&reports, ends), Ok("later"));
-    assert_eq!(heard(&reports, || None), Err(None));
-    assert_eq!(heard(&reports, || Some(3)), Err(Some(3)));
-}
-
 /// Every file under `dir`.
 fn files_in(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
