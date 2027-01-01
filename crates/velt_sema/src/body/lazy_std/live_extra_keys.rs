@@ -138,15 +138,6 @@ pub(crate) fn takes_dynamic(cx: &Ctx) -> bool {
         || cx.lazy.dyn_held.iter().any(function)
 }
 
-/// The types live code holds as an `any`, in a program whose own live code writes through an `any`
-/// ([`note_dynamic`]): none otherwise (`crate::extra_keys::named`).
-pub(crate) fn held_where_written(cx: &Ctx) -> Vec<TyId> {
-    if !cx.lazy.own_any_write {
-        return vec![];
-    }
-    cx.lazy.dyn_held.iter().copied().collect()
-}
-
 /// Is `d` a function of std's `Reflect`, which writes for its caller (`Reflect.set(o, k, v)`)?
 fn of_reflect(cx: &Ctx, d: DefId) -> bool {
     let owner = match &cx.info[d.0 as usize] {
@@ -164,6 +155,14 @@ pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
     live.kinds & map != 0 || record.is_some_and(|r| live.adts.contains(&r))
 }
 
+/// The types of the values the walk `w` found put into an `any` or an interface value are held
+/// by live code (`Lazy::dyn_held`, and for `crate::extra_keys::named`).
+pub(super) fn note_held(cx: &mut Ctx, w: &Walk) {
+    let held = w.into_any.iter().map(|&(t, _)| t);
+    cx.lazy.dyn_held.extend(held.clone());
+    cx.added_keys.held(held);
+}
+
 /// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through
 /// `any`, and whether it is the program's own code and makes a proxy. std's code may hold one in
 /// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then.
@@ -177,7 +176,7 @@ pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize
     // What the program's own code writes may reach any object it holds as an `any`; std's writes
     // reach std's objects (a regex's `lastIndex`).
     if !written.is_empty() && (own || of_reflect(cx, d)) {
-        cx.lazy.own_any_write = true;
+        cx.added_keys.own_write();
     }
     for k in written {
         if !cx.lazy.live.any_written.contains(&k) {

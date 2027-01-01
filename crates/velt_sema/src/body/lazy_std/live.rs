@@ -491,7 +491,7 @@ fn program_code(cx: &Ctx, d: DefId) -> bool {
 
 /// What `w` found is live.
 fn add_walk(cx: &mut Ctx, w: Walk) {
-    cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
+    extra_keys::note_held(cx, &w);
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
     dynamic::compared_bytes(cx, &w.conversions);

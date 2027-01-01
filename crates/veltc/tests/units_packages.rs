@@ -37,6 +37,40 @@ console.log(String(b), b.toString("hex"), b.toString("base64"));
     assert_eq!(again.out, ran.out);
 }
 
+/// Only the package writes through an `any`, and only the program makes the empty objects it is
+/// given: they take the keys, as in a build of the whole (#8399).
+#[test]
+fn an_empty_object_of_the_program_takes_the_keys_a_package_writes() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(
+        dir,
+        "a",
+        "n",
+        r#"import { fill } from "lib";
+let o: any = {};
+console.log(JSON.stringify(fill(o, ["one", "three"])), JSON.stringify(fill({}, ["x"])));
+"#,
+    );
+    std::fs::write(
+        dir.join("lib/src/lib.velt"),
+        r#"export function fill(target: any, names: string[]): any {
+  for (const n of names) target[n] = n.length;
+  target.named = true;
+  return target;
+}
+"#,
+    )
+    .unwrap();
+    let ran = same(dir, ALL);
+    assert!(ran.ok, "{}", ran.said);
+    let both = "{\"one\":3,\"three\":5,\"named\":true} {\"x\":1,\"named\":true}\n";
+    assert_eq!(ran.out, both);
+    let again = run(dir, ALL);
+    assert!(again.ok && again.loaded > 0, "{}", again.said);
+    assert_eq!(again.out, ran.out);
+}
+
 #[test]
 fn the_unit_with_the_packages_serves_edits_of_the_program_alone() {
     let dir = test_dir::TestDir::new();

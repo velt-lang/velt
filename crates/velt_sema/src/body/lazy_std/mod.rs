@@ -78,7 +78,7 @@ pub(crate) use units_defs::{
     units_unreached_hooks, walked,
 };
 
-pub(crate) use live::extra_keys::{held_where_written, keeps_keys};
+pub(crate) use live::extra_keys::keeps_keys;
 pub(crate) use live::kept::{kept_check, walks as std_walks};
 pub(crate) use live::Walk;
 pub(crate) use live::{
@@ -316,8 +316,6 @@ pub(crate) struct Lazy {
     tag_named: Option<bool>,
     /// The program's own code puts an array, or a value holding one, into an `any`.
     dyn_array: bool,
-    /// The program's own live code writes through an `any` (`live_extra_keys::held_where_written`).
-    own_any_write: bool,
     /// Live types found unable to reach themselves (`live_constructs.rs` `may_cycle`), while
     /// the live classes, `dyn_held`, `dyn_generic`, `dyn_array`, the live instantiations of
     /// generic subclasses and the implementations of interfaces are `cycle_seen`; and whether one can, so the cycle hooks are reached.
@@ -386,7 +384,6 @@ impl Lazy {
             dyn_generic: false,
             tag_named: None,
             dyn_array: false,
-            own_any_write: false,
             cycle_closed: FxHashSet::default(),
             cycle_seen: ((0, 0), (false, false), (0, 0)),
             cycles: false,
@@ -764,7 +761,7 @@ crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
         record_conversion, generic_target, gives_list, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
-        dyn_generic, tag_named, dyn_array, own_any_write, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
+        dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,
         units_live_memo, units_live_constructs, units_loaded_memo,

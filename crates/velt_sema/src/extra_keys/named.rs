@@ -7,11 +7,11 @@
 //! A write through a value known only as an `any` names no type. It may reach an object without
 //! fields that became an `any` (`let o: any = {}`, `fill({})`, a field `bag: any = {}`), which is
 //! there to be given keys and has no field a key could be: such objects keep keys in a program
-//! whose live code writes through an `any` ([`empty_filled`]). That is read from what the walk of
-//! live code keeps of each function, not noted as bodies are checked, so a package that was
-//! checked before the program (`crate::units`) counts as one checked with it. An object made
-//! with fields that only such a write reaches, and an instance of a class, which has the fields
-//! of its class, stay a `TypeError`. A program without a write pays nothing.
+//! whose own live code writes through an `any` ([`empty_filled`]). The walk of live code tells both
+//! ([`AddedKeys::own_write`], [`AddedKeys::held`]), of all it reaches, not the check of a body: a package that
+//! was checked before the program (`crate::units`) is walked with it. An object made with fields
+//! that only such a write reaches, and an instance of a class, which has the fields of its class,
+//! stay a `TypeError`. A program without a write pays nothing.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
@@ -44,6 +44,10 @@ pub(crate) struct AddedKeys {
     pub cast_from: Vec<CastFrom>,
     /// The program makes proxies: every such cast is a view of the object.
     pub proxies: bool,
+    /// The program's own live code writes through an `any` ([`AddedKeys::own_write`]).
+    own_writes: bool,
+    /// The types live code holds as an `any`.
+    held: FxHashSet<TyId>,
 }
 
 /// `const x = o as T`, of a constant `o` that is seen as `any`.
@@ -98,6 +102,17 @@ impl AddedKeys {
     /// with the program: a package that does isn't checked before it, in std's unit (`units::fit`).
     pub(crate) fn writes(&self) -> bool {
         !self.known.is_empty() || !self.generic.is_empty()
+    }
+
+    /// The walk of live code reached a function of the program's own that writes through an `any`
+    /// (or one of std's `Reflect`, which writes for its caller).
+    pub(crate) fn own_write(&mut self) {
+        self.own_writes = true;
+    }
+
+    /// The walk of live code found values of the types `held` put into an `any`.
+    pub(crate) fn held(&mut self, held: impl Iterator<Item = TyId>) {
+        self.held.extend(held);
     }
 
     /// Is a member of the value of the cast at `span` assigned to?
@@ -191,9 +206,10 @@ fn cast_from(cx: &Ctx, made: Constant, init: &Expr, at: Declared) -> Option<Cast
 fn empty_filled(cx: &Ctx) -> Vec<TyId> {
     let mut out: Vec<TyId> = vec![];
     let mut seen: FxHashSet<TyId> = FxHashSet::default();
-    let mut todo: Vec<(TyId, u32)> = (crate::body::lazy_std::held_where_written(cx).into_iter())
-        .map(|t| (t, 0))
-        .collect();
+    if !cx.added_keys.own_writes {
+        return out;
+    }
+    let mut todo: Vec<(TyId, u32)> = cx.added_keys.held.iter().map(|&t| (t, 0)).collect();
     while let Some((t, depth)) = todo.pop() {
         if depth > super::FILL_DEPTH || !seen.insert(t) {
             continue;
