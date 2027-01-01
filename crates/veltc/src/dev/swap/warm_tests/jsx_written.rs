@@ -30,11 +30,15 @@ function main() {
 ";
 
 fn start() -> Differential {
+    start_with(MAIN, APP)
+}
+
+fn start_with(main: &str, app: &str) -> Differential {
     let of = |name: &str| golden(&format!("_jsx_write/{name}"));
     let (core, runtime, index) = (of("core"), of("out/jsx-runtime"), of("out/index"));
     let files = [
-        ("main.velt", MAIN),
-        ("app.velt", APP),
+        ("main.velt", main),
+        ("app.velt", app),
         ("_jsx_write/core.velt", &core),
         ("_jsx_write/out/jsx-runtime.velt", &runtime),
         ("_jsx_write/out/index.velt", &index),
@@ -43,7 +47,8 @@ fn start() -> Differential {
 }
 
 /// A text, an attribute, an element more and one less, a condition, a list's row: each is taken
-/// from the kept check, in both definitions of a tag. A text alone is a literal edit.
+/// from the kept check, in both definitions of a tag. One of what the source spells out alone, a text or
+/// an element with nothing to evaluate, is a literal edit.
 #[test]
 fn edits_of_written_jsx_reload_warm() {
     let mut d = start();
@@ -51,9 +56,9 @@ fn edits_of_written_jsx_reload_warm() {
     for (from, to, literal) in [
         (">Row: ", ">The row: ", true),
         ("<b>Names</b>", "<b>All of the names</b>", true),
-        ("id=\"row\"", "id=\"one\"", false),
+        ("id=\"row\"", "id=\"one\"", true),
         ("class={name}", "class={name} n={n}", false),
-        ("{name}</li>", "{name}<i>new</i></li>", false),
+        ("{name}</li>", "{name}<i>new</i></li>", true),
         ("<i>new</i></li>", "{n > 0 && <i>new</i>}</li>", false),
         (
             "{n > 0 && <i>new</i>}",
@@ -63,6 +68,43 @@ fn edits_of_written_jsx_reload_warm() {
         ("{n > 1 ? <i>new</i> : \"old\"}</li>", "</li>", false),
         ("<Row name={n} n={i} />", "<p>{i}</p>", false),
         ("<p>{i}</p>", "<Row name={n} n={i} />", false),
+    ] {
+        assert!(now.contains(from), "{from}");
+        now = now.replacen(from, to, 1);
+        let before = d.literals;
+        let out = d.reload(&[("app.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        let why = d.kept.as_ref().and_then(|k| k.more_than_literals());
+        assert_eq!(d.literals > before, literal, "{to}: {why:?}");
+    }
+}
+
+/// The same of an element between a component's tags, whose function is made where it stands.
+#[test]
+fn edits_of_an_element_that_is_a_value_reload_warm() {
+    let mut now = APP.replace(
+        "export function Plain",
+        "function Box(props: { children: Child }) {
+  return <div>{props.children}</div>;
+}
+export const Held = made((props: { n: number }) => {
+  return <Box><p title=\"t\">Held: {props.n}</p></Box>;
+});
+export function Plain",
+    );
+    now = now.replace(
+        "import { made }",
+        "import type { Child } from \"./_jsx_write/core\";\nimport { made }",
+    );
+    let main = MAIN.replace("<Plain n={1} />", "<Plain n={1} /><Held n={2} />");
+    let main = main.replace("import { List", "import { Held, List");
+    let mut d = start_with(&main, &now);
+    for (from, to, literal) in [
+        ("Held: ", "It holds: ", true),
+        ("title=\"t\"", "title={`t${props.n}`}", false),
+        ("{props.n}</p>", "{props.n}<b>{props.n + 1}</b></p>", false),
+        ("<b>{props.n + 1}</b></p>", "</p>", false),
+        ("{props.n}</p>", "{props.n > 1 && <i>many</i>}</p>", false),
     ] {
         assert!(now.contains(from), "{from}");
         now = now.replacen(from, to, 1);

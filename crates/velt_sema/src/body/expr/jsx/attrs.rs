@@ -306,7 +306,11 @@ impl FnCx<'_, '_> {
             TyKind::Float(FloatTy::F32) => true,
             _ => false,
         };
-        if exact {
+        if literal && exact {
+            // (No conversion of an `i64` by itself: only a literal's is known to fit.)
+            let span = h.span;
+            h = self.mk(H::Cast(Box::new(h)), f64_, span);
+        } else if exact {
             h = self.try_coerce(h, f64_).ok()?;
         }
         let function = matches!(self.cx.ty.kind(h.ty), TyKind::FnPtr { .. });
