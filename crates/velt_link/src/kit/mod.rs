@@ -15,6 +15,7 @@
 //!   copies the Rust toolchain ships), and the runtime built for musl: fully static executables.
 //! - **macOS:** `.tbd` text stubs for `libSystem` and the two frameworks the runtime uses
 //!   (`kit/macos.txt`), laid out as an SDK (`-syslibroot`).
+//! - **iOS:** nothing but the runtime built for it: Xcode links.
 //!
 //! The kit's files are written by [`build`] (`velt-kit build`, run when a toolchain is
 //! packaged); `kit.stamp`, written last, marks a complete kit.
@@ -55,6 +56,8 @@ pub enum KitKind {
     LinuxMusl,
     /// `{x86_64,aarch64}-apple-darwin`.
     MacOs,
+    /// `aarch64-apple-ios-sim`: the runtime library alone. Xcode links the program ([`crate::ios`]).
+    Ios,
 }
 
 /// CPU architectures with kits.
@@ -93,7 +96,8 @@ impl KitKind {
             System::MacOs => Some(KitKind::MacOs),
             System::Linux if target.contains("musl") => Some(KitKind::LinuxMusl),
             System::Linux => Some(KitKind::LinuxGnu),
-            System::Ios { .. } | System::Android | System::Wasi | System::Web => None,
+            System::Ios { .. } => Some(KitKind::Ios),
+            System::Android | System::Wasi | System::Web => None,
         }
     }
 }
@@ -248,6 +252,7 @@ impl Kit {
                 .map(String::from)
                 .collect(),
             KitKind::LinuxMusl => MUSL_FILES.iter().map(|f| f.to_string()).collect(),
+            KitKind::Ios => vec![crate::runtime_lib_name("aarch64-apple-ios").to_string()],
             KitKind::MacOs => MACOS_LIBS.iter().map(|(_, p, _)| p.to_string()).collect(),
         };
         names.iter().map(|n| self.dir.join(n)).collect()
@@ -330,7 +335,7 @@ mod tests {
             ("x86_64-unknown-linux-musl", Some(LinuxMusl)),
             ("aarch64-apple-darwin", Some(MacOs)),
             ("x86_64-apple-darwin", Some(MacOs)),
-            ("aarch64-apple-ios-sim", None),
+            ("aarch64-apple-ios-sim", Some(Ios)),
             ("aarch64-linux-android", None),
             ("riscv64gc-unknown-linux-gnu", None),
             ("wasm32-wasip1", None),

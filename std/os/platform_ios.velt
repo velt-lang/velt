@@ -1,0 +1,7 @@
+// velt/os (internal): the ios variant of `#os-platform` (std/imports.velt).
+
+/** The name of iOS, as Node's ports to it give `process.platform`. */
+export const PLATFORM: string = "ios";
+
+/** `open`'s flag that closes the file in a child process, in iOS' fcntl.h (macOS'). */
+export const O_CLOEXEC: i32 = 0x1000000;
