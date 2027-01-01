@@ -28,6 +28,8 @@ enum With {
     EnvKnownElsewhere,
     /// The initializer hands the state's block to another function.
     BlockHandedOn,
+    /// The slot holds a function without an environment: `const inc = (x) => x + 1`.
+    Bare,
     /// The captured function has an environment of its own.
     CaptureWithEnv,
 }
@@ -150,7 +152,10 @@ fn program(with: With) -> Program {
     };
     let captured = Rvalue::Aggregate(clo, captured);
     fb.push(b, Stmt::Assign(through(env, env_agg, &[3]), captured));
-    let made = Rvalue::Aggregate(clo, vec![func(wrapper), copy_local(env)]);
+    let made = match with {
+        With::Bare => Rvalue::Aggregate(clo, vec![func(inc), none()]),
+        _ => Rvalue::Aggregate(clo, vec![func(wrapper), copy_local(env)]),
+    };
     fb.push(b, Stmt::Assign(through(block, state, &[0]), made.clone()));
     if with == With::StoredTwice {
         fb.push(b, Stmt::Assign(through(block, state, &[0]), made));
@@ -276,6 +281,14 @@ fn a_slot_that_another_function_stores_into_is_read_as_before() {
 fn a_slot_stored_into_twice_is_read_as_before() {
     let p = optimized(With::StoredTwice);
     assert_eq!(called(&p, named(&p, "main")), None);
+}
+
+/// Nothing is called through an environment it doesn't have: no copy is needed.
+#[test]
+fn a_function_without_an_environment_is_called_directly() {
+    let p = optimized(With::Bare);
+    assert_eq!(called(&p, named(&p, "main")), Some("inc"));
+    assert!(!p.funcs.iter().any(|f| f.symbol.contains("$made")));
 }
 
 /// Whoever has the block may store into any slot.

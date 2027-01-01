@@ -278,17 +278,19 @@ impl Reads {
             };
             let target = &program.funcs[m.code.0 as usize];
             let fits = through.is_none_or(|(ps, ret)| *ps == target.params && ret == target.ret);
-            if code == Some(m.code) && m.env.is_some() && fits {
+            if code == Some(m.code) && (m.env.is_some() || m.bare) && fits {
                 calls.push((bi, slot));
             }
         }
         let mut changed = false;
         for (bi, slot) in calls {
             let m = &made[&slot];
-            let Some(known) = &m.env else { continue };
-            let Some(clone) = specs.clone_env(program, m.code, known, ro) else {
-                continue;
+            let clone = match &m.env {
+                Some(known) => specs.clone_env(program, m.code, known, ro),
+                // Nothing is called through an environment it doesn't have.
+                None => Some(m.code),
             };
+            let Some(clone) = clone else { continue };
             if let Terminator::Call { callee, .. } = &mut program.funcs[fi].blocks[bi].term {
                 changed |= *callee != Callee::Func(clone);
                 *callee = Callee::Func(clone);

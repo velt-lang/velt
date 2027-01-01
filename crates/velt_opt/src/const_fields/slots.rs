@@ -13,7 +13,9 @@
 //!   `specialize` passes on to the callee it is given to (`rows.sort(byAge)`);
 //! - a call of the slot's code with the slot's environment goes to a copy of the code made for the
 //!   functions that environment holds (`Specializations::clone_env`), where their calls are direct.
-//!   Where no copy is made the call stays as it is.
+//!   Where no copy is made the call stays as it is;
+//! - a call of a function without an environment (`const bump = (b) => …`, an arrow that captures
+//!   nothing) is a direct call of its code, as of a declared function.
 //!
 //! The value in the slot is left as it is, code and all: what tells functions apart by their code
 //! (`f.name`, a comparison) sees the one function. The lookup stays too, and with it the error of
@@ -81,6 +83,8 @@ pub(super) struct Made {
     pub(super) code: FuncId,
     /// The functions its environment holds.
     pub(super) env: Option<Known>,
+    /// It has no environment: an arrow that captures nothing (`const bump = (b) => …`).
+    pub(super) bare: bool,
 }
 
 /// `(*p as block).slot…`: the slot and what follows it.
@@ -365,14 +369,14 @@ fn stored(func: &Function, at: (usize, usize)) -> Option<Made> {
     let [Operand::Const(Const::Func(code), _), env] = ops.as_slice() else {
         return None;
     };
-    let env = match env {
-        Operand::Copy(p) if p.proj.is_empty() => env_known(func, p.local, at, *closure),
-        _ => None,
-    };
     Some(Made {
         closure: *closure,
         code: *code,
-        env,
+        bare: matches!(env, Operand::Const(Const::Int(n), _) if n.get() == 0),
+        env: match env {
+            Operand::Copy(p) if p.proj.is_empty() => env_known(func, p.local, at, *closure),
+            _ => None,
+        },
     })
 }
 
