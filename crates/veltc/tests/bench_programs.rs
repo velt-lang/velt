@@ -32,20 +32,21 @@ fn root() -> PathBuf {
         .expect("repo root")
 }
 
-/// The `.velt` files under `dir`, recursively, sorted; a file whose name starts with `_` is a
-/// module of a program, checked through the program that imports it (as in the goldens).
+/// The `.velt` files under `dir`, recursively, sorted; a file whose name starts with `_`, or is in such a
+/// directory, is a module of a program, checked through the program that imports it (as in the goldens).
 fn programs(dir: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
     let entries = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     for entry in entries {
         let path = entry.expect("directory entry").path();
+        let module = (path.file_name()).is_some_and(|n| n.to_string_lossy().starts_with('_'));
+        if module {
+            continue;
+        }
         if path.is_dir() {
             out.extend(programs(&path));
         } else if path.extension().is_some_and(|e| e == "velt")
-            && !path.file_name().is_some_and(|n| {
-                let n = n.to_string_lossy();
-                n.starts_with('_') || n == vpm::manifest::MANIFEST_FILE
-            })
+            && path.file_name() != Some(vpm::manifest::MANIFEST_FILE.as_ref())
         {
             out.push(path);
         }
