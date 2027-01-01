@@ -15,12 +15,7 @@ import { BodyStream } from "velt/net/http/fetch/body_stream";
 import { Headers } from "velt/net/http/fetch/headers";
 import { tee } from "velt/net/http/fetch/tee";
 import { RequestSource } from "velt/net/http/fetch/source";
-import {
-  checkedUrl,
-  receivedMark,
-  refuseCredentials,
-  gives,
-} from "velt/net/http/fetch/request_url";
+import { checkedUrl, refuseCredentials, gives } from "velt/net/http/fetch/request_url";
 import { INSPECT } from "velt/lang/hooks/keys";
 import { Extra } from "velt/net/http/fetch/request_extra";
 import { Sending } from "velt/net/http/fetch/request_sending";
@@ -111,7 +106,7 @@ export class Request {
 
   // A request a server received (`serverRequest`, source.velt).
   private static ofSource(received: RequestSource): Request {
-    const r = new Request(receivedMark(), undefined, false);
+    const r = new Request("", undefined, false);
     r.#received = received;
     return r;
   }
@@ -171,7 +166,7 @@ export class Request {
     if (this.bodyUsed) {
       throw new TypeError("unusable");
     }
-    const r = new Request(receivedMark(), undefined, false);
+    const r = new Request("", undefined, false);
     r.#target = this.url;
     r.#verb = this.method;
     r.#fields = new Headers(this.headers);
