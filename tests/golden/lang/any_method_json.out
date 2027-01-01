@@ -1,0 +1,7 @@
+4 1 true false
+{"a":1,"b":["x","y"]} 21
+{"a":3,"b":[]}
+{"x":1} [{"x":1,"y":2}]
+"s",[true]
+[1,null] list [ null]
+cell

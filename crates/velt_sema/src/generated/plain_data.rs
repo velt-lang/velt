@@ -22,6 +22,12 @@ const GENERATORS: [&str; 3] = [
     "velt/encoding/json/generate/write",
 ];
 
+/// Those of [`GENERATORS`] that write.
+const WRITERS: [&str; 2] = [
+    "velt/encoding/json/generate/fault",
+    "velt/encoding/json/generate/write",
+];
+
 /// Can the check do without the code of generated function `d` for the types `targs`? `plain`:
 /// types known to be plain data from earlier calls, grown by this one.
 pub(super) fn does_without(
@@ -30,15 +36,68 @@ pub(super) fn does_without(
     targs: &[TyId],
     plain: &mut FxHashSet<TyId>,
 ) -> bool {
-    let std = |d: DefId| cx.try_fn(d).is_some_and(|f| cx.modules[f.module].is_std);
     crate::std_known::in_use(cx)
         && (cx.generator_of(d)).is_some_and(|g| GENERATORS.contains(&g.spec.as_str()))
-        && std(d)
+        && of_std(cx, d)
         && !targs.is_empty()
         // Object types that hold the fields of the types extending them
         // (`crate::collect::extended_layouts`): what can be read depends on how they are used.
         && cx.objects.layouts.families.is_empty()
         && is_plain(cx, targs, plain)
+}
+
+/// Is function `d` one of std's?
+pub(super) fn of_std(cx: &Ctx, d: DefId) -> bool {
+    cx.try_fn(d).is_some_and(|f| cx.modules[f.module].is_std)
+}
+
+/// Can generated function `d` be generated for the types `targs` whatever the program does, so that
+/// asking for it refuses none? One of std's, of plain data; a writer also of the program's classes and
+/// of values that may be `undefined` in an object.
+pub(super) fn never_fails(
+    cx: &mut Ctx,
+    d: DefId,
+    targs: &[TyId],
+    plain: &mut FxHashSet<TyId>,
+) -> bool {
+    if targs.is_empty() || !of_std(cx, d) || !cx.objects.layouts.families.is_empty() {
+        return false;
+    }
+    let writes = (cx.generator_of(d)).is_some_and(|g| WRITERS.contains(&g.spec.as_str()));
+    is_plain(cx, targs, plain) || (writes && is_written(cx, targs))
+}
+
+/// Are values of the types `ts` data a writer takes ([`never_fails`])?
+fn is_written(cx: &mut Ctx, ts: &[TyId]) -> bool {
+    let undefined =
+        |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Option(_, n) if *n != Nothing::Null);
+    if ts.iter().any(undefined) {
+        return false;
+    }
+    let mut seen: FxHashSet<TyId> = FxHashSet::default();
+    let mut stack = ts.to_vec();
+    while let Some(t) = stack.pop() {
+        if !seen.insert(t) || parts(cx, t, &mut stack) {
+            continue;
+        }
+        match cx.ty.kind(t).clone() {
+            TyKind::Option(e, _) => stack.push(e),
+            TyKind::Adt(d, args) if !cx.declared_in_std(d) => {
+                let Some(a) = cx.adt(d).filter(|a| a.kind == AdtKind::Class) else {
+                    return false;
+                };
+                // A `toJSON` may give what has no JSON form, one of a subclass too.
+                let gives = a.methods.contains_key(crate::hooks::TO_JSON);
+                if a.base.is_some() || a.c_type || gives || cx.has_subclass(d) {
+                    return false;
+                }
+                let fields: Vec<TyId> = a.fields.iter().map(|f| f.ty).collect();
+                stack.extend(fields.into_iter().map(|f| cx.subst(f, &args)));
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Are the types `ts` plain data: numbers, booleans, strings, enums, `null`, and arrays, tuples,

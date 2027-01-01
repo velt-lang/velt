@@ -34,7 +34,7 @@ pub(crate) type Instance = (DefId, Vec<TyId>, Span);
 /// call may run (a vtable entry, an interface implementation's or default method) needs
 /// instances: those types only say which methods a body may dispatch to (`Dispatch`), and the
 /// calls of a method that needs none add nothing. When one does, everything is walked again
-/// with them.
+/// with them. So when a method does that a dynamic value may run by name (`crate::named_calls`).
 #[derive(Clone, Default)]
 pub(crate) struct Walked {
     full: bool,
@@ -202,7 +202,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
                     crate::inst_sites::collect_units(cx, &units)
                 });
                 let mut sites = FxHashMap::default();
-                let (found, method_needs) = crate::timings::pass("demand::propagate", || {
+                let (found, method_needs, _) = crate::timings::pass("demand::propagate", || {
                     propagate(cx, &uses, &[], &generated, &mut sites)
                 });
                 if !method_needs {
@@ -235,9 +235,12 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         }
         walked.uses.extend(new);
         let mut sites = FxHashMap::default();
-        let (found, method_needs) = crate::timings::pass("demand::propagate", || {
+        let (mut found, method_needs, needs) = crate::timings::pass("demand::propagate", || {
             propagate(cx, &walked.uses, &walked.margs, &generated, &mut sites)
         });
+        if full {
+            add_named(cx, &walked.uses, &needs, &mut found, &mut sites);
+        }
         walked.sites = sites;
         if full || !method_needs {
             return found;
@@ -378,7 +381,10 @@ fn may_reach(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls) -
         match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => match f.kind {
                 FnKind::Free | FnKind::Static | FnKind::Extern => false,
-                FnKind::Method => (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d),
+                FnKind::Method => {
+                    (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d)
+                        || runs_by_name(cx, *d)
+                }
                 FnKind::Ctor | FnKind::IfaceDefault | FnKind::Closure => true,
             },
             _ => true,
@@ -501,14 +507,17 @@ fn add_params(to: &mut Vec<u32>, params: &[u32]) -> bool {
     to.len() > n
 }
 
-/// The concrete instances `uses` reach, and whether a method needs instances.
+/// The instances each unit needs in terms of its type parameters, with their guard bits.
+type Needs = FxHashMap<DefId, Vec<(DefId, Vec<TyId>, u64)>>;
+
+/// The concrete instances `uses` reach, whether a method needs instances, and what each unit does.
 fn propagate(
     cx: &mut Ctx,
     uses: &[(DefId, crate::inst_sites::Uses)],
     margs: &[(String, Vec<TyId>)],
     generated: &FxHashSet<DefId>,
     sites: &mut FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
-) -> (Vec<Instance>, bool) {
+) -> (Vec<Instance>, bool, Needs) {
     let reads = uses
         .iter()
         .enumerate()
@@ -517,7 +526,7 @@ fn propagate(
     // Each need carries guard bits (`inst_sites::carry_guard`): a call inside a primitive guard
     // of a type parameter is not instantiated where that parameter is an object, so generic
     // recursion that grows its type argument there stops (#1251), as the JSON check does.
-    let mut needs: FxHashMap<DefId, Vec<(DefId, Vec<TyId>, u64)>> = FxHashMap::default();
+    let mut needs = Needs::default();
     let mut found: Vec<Instance> = vec![];
     let mut seen: FxHashSet<(DefId, Vec<TyId>)> = FxHashSet::default();
     let mut depths: FxHashMap<TyId, u32> = FxHashMap::default();
@@ -614,13 +623,51 @@ fn propagate(
         let mut targets: Option<FxHashSet<DefId>> = None;
         (needs.keys()).any(|d| match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) if f.kind == FnKind::IfaceDefault => true,
-            Some(DefInfo::Fn(f)) if f.kind == FnKind::Method => targets
-                .get_or_insert_with(|| dispatch_targets(cx))
-                .contains(d),
+            Some(DefInfo::Fn(f)) if f.kind == FnKind::Method => {
+                (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d)
+                    || runs_by_name(cx, *d)
+            }
             _ => false,
         })
     };
-    (found, method_needs)
+    (found, method_needs, needs)
+}
+
+/// May a dynamic value run method `d` by name, one of a class of the program's (`crate::named_calls`)?
+fn runs_by_name(cx: &Ctx, d: DefId) -> bool {
+    !super::plain_data::of_std(cx, d) && crate::glue_reach::members_by_name(cx)
+}
+
+/// Adds the instances that the methods run by name need to `found`, where nothing can keep them from being
+/// generated: whether a dynamic value runs one isn't known.
+fn add_named(
+    cx: &mut Ctx,
+    uses: &[(DefId, crate::inst_sites::Uses)],
+    needs: &Needs,
+    found: &mut Vec<Instance>,
+    sites: &mut FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
+) {
+    let needing = needs.keys().copied().filter(|d| runs_by_name(cx, *d));
+    let needing = needing.collect();
+    let Some(calls) = crate::named_calls::NamedCalls::of(cx, uses, needing) else {
+        return;
+    };
+    let mut plain = FxHashSet::default();
+    calls.each(cx, |cx, m, args| {
+        for (g, gt, need) in needs.get(&m).into_iter().flatten() {
+            let gt: Option<Vec<TyId>> = gt.iter().map(|t| instantiate(cx, *t, args)).collect();
+            let Some(gt) = gt.filter(|gt| !sites.contains_key(&(*g, gt.clone()))) else {
+                continue;
+            };
+            if crate::inst_sites::carry_guard(cx, *need, args, 0).is_some()
+                && super::plain_data::never_fails(cx, *g, &gt, &mut plain)
+            {
+                let at = cx.def_spans[m.0 as usize];
+                sites.insert((*g, gt.clone()), vec![at]);
+                found.push((*g, gt, at));
+            }
+        }
+    });
 }
 
 /// Every method a dynamic call may run: the vtable entries of the classes and the methods of
