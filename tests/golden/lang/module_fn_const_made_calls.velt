@@ -44,6 +44,10 @@ function part<P>(setup: (given: { props: P; out: string[] }) => () => void): (pr
     draw();
   };
 }
+// Another maker's function, for a variable that held a `pipe`.
+function twice(f: Op): Op {
+  return (n) => f(f(n));
+}
 function told(name: string, f: Op): Op {
   return (n) => {
     said.push(name);
@@ -119,6 +123,10 @@ function main() {
   changing = pipe((n) => n - 1, (n) => n * 3);
   console.log(changing(1));
   changing = step;
+  console.log(changing(1));
+  changing = twice((n) => n + 5);
+  console.log(changing(1));
+  changing = (n) => -n;
   console.log(changing(1));
 
   const held = [step, other, nested];
