@@ -199,7 +199,10 @@ function main() { console.log(page(\"a < b\", 2)); }
         ("{code}{n}", "{n > 1 ? code : n}"),
         ("type=\"text/plain\"", "type={code}"),
         ("it runs: {n > 1 ? code : n}", ""),
-        ("<script type={code} id=\"s\"></script>", "<pre>{code}</pre>"),
+        (
+            "<script type={code} id=\"s\"></script>",
+            "<pre>{code}</pre>",
+        ),
     ] {
         assert!(now.contains(from), "{from}");
         now = now.replacen(from, to, 1);
