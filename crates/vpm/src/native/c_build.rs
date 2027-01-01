@@ -90,6 +90,12 @@ pub struct CBuildRequest<'a> {
 /// a time checks and writes it.
 pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let name = &req.manifest.package.name;
+    if req.manifest.c_source_libraries(req.target).next().is_none() {
+        return Err(format!(
+            "package `{name}` has no C for {}: none of its libraries has `sources` or `platforms` for it",
+            req.target
+        ));
+    }
     let _lock = lock_bundle(req.out)?;
     let key_file = req.out.with_extension("key");
     let key = current_key(&req, &|path| std::fs::read(path))?;
@@ -124,7 +130,7 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
             req.target
         )
     })?;
-    let linked = compiles_c(req.manifest).then(|| linked_mark(&cache, zig_target));
+    let linked = compiles_c(req.manifest, req.target).then(|| linked_mark(&cache, zig_target));
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
@@ -163,8 +169,8 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
-fn compiles_c(manifest: &Manifest) -> bool {
-    (manifest.c_source_libraries()).any(|(_, library)| library.crate_dir.is_none())
+fn compiles_c(manifest: &Manifest, target: &str) -> bool {
+    (manifest.c_source_libraries(target)).any(|(_, library)| library.crate_dir.is_none())
 }
 
 /// The file in zig's `cache` that says that this zig linked for `zig_target` with it, so the target's
@@ -256,17 +262,17 @@ fn key(
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
     // Windows' always had it, and a crate's library is cargo's to link.
-    if !req.target.contains("windows") && compiles_c(req.manifest) {
+    if !req.target.contains("windows") && compiles_c(req.manifest, req.target) {
         add(STRIP.as_bytes());
     }
     // Only for several, so the key of a package with one library stays what it was.
-    if req.manifest.c_source_libraries().count() > 1 {
+    if req.manifest.c_source_libraries(req.target).count() > 1 {
         add(b"linked together");
     }
     add(req.target.as_bytes());
     add(req.manifest.package.name.as_bytes());
     add(req.manifest.package.version.as_bytes());
-    for (lib, library) in req.manifest.c_source_libraries() {
+    for (lib, library) in req.manifest.c_source_libraries(req.target) {
         let config = library.for_target(req.target);
         add(lib.as_bytes());
         for source in &config.sources {
@@ -432,8 +438,8 @@ fn build_libraries(
     let mut files = BTreeMap::new();
     let mut symbols = BTreeMap::new();
     let mut crates = BTreeSet::new();
-    let several = req.manifest.c_source_libraries().count() > 1;
-    for (lib, config) in req.manifest.c_source_libraries() {
+    let several = req.manifest.c_source_libraries(req.target).count() > 1;
+    for (lib, config) in req.manifest.c_source_libraries(req.target) {
         if config.crate_dir.is_some() {
             continue;
         }
@@ -444,7 +450,7 @@ fn build_libraries(
             symbols.insert(lib.clone(), read);
         }
     }
-    for (lib, config) in req.manifest.c_source_libraries() {
+    for (lib, config) in req.manifest.c_source_libraries(req.target) {
         let Some(dir) = &config.crate_dir else {
             continue;
         };
@@ -677,7 +683,7 @@ fn link_shared(
     tool: &Tool,
     bundle: &Path,
 ) -> Result<(), String> {
-    let library = (req.manifest.c_source_libraries()).find(|(name, _)| *name == lib);
+    let library = (req.manifest.c_source_libraries(req.target)).find(|(name, _)| *name == lib);
     let (_, library) = library.ok_or("ICE: a library that isn't the package's")?;
     let links = library.links_for(req.target);
     let sources = library.for_target(req.target).sources.len();

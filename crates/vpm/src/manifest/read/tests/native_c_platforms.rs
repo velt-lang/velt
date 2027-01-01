@@ -181,7 +181,7 @@ fn c_platforms_that_are_not_are_errors() {
     }
     let (message, _) = error(&platforms("win32: { links: [\"gdi32.lib\"] }"));
     assert!(message.contains("is a library's file"), "{message}");
-    // Without `sources` there is nothing to add to.
+    // Without `sources`, its own or under a condition, there is nothing that needs them.
     for lib in [
         "{ headers: [\"native/x.h\"], platforms: { linux: { defines: { A: \"1\" } } } }",
         "{ system: { default: \"x\" }, platforms: { linux: { links: [\"m\"] } } }",
@@ -191,6 +191,30 @@ fn c_platforms_that_are_not_are_errors() {
             message.contains("C library `x` has `platforms` but no `sources`"),
             "{message}"
         );
+    }
+}
+
+/// A library's C files may all be under `platforms`: it is built for the targets these name.
+#[test]
+fn a_library_may_have_its_sources_under_platforms_alone() {
+    let x = "headers: [\"native/x.h\"], defines: { A: \"1\" }, platforms: { darwin: { sources: [\"native/x.m\"] }, linux: { links: [\"m\"] } }";
+    let m = read(&with(&format!("native: {{ c: {{ x: {{ {x} }} }} }}")));
+    let lib = &m.c_libraries.as_ref().unwrap()["x"];
+    assert!(lib.is_built() && m.has_bundles());
+    let (mac, linux) = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu");
+    assert!(lib.is_built_for(mac) && !lib.is_built_for(linux));
+    assert_eq!(m.c_source_libraries(mac).count(), 1);
+    assert_eq!(m.c_source_libraries(linux).count(), 0);
+    assert_eq!(lib.for_target(mac).sources, ["native/x.m"]);
+    // It comes from one place all the same.
+    for (more, says) in [
+        ("crate: \"native/md\"", "lists `sources` and `crate`"),
+        ("system: { default: \"x\" }", "lists `sources` and `system`"),
+    ] {
+        let (message, _) = error(&with(&format!(
+            "native: {{ c: {{ x: {{ {more}, {x} }} }} }}"
+        )));
+        assert!(message.contains(says), "{message}");
     }
 }
 

@@ -57,7 +57,7 @@ pub(super) fn keep(req: &CBuildRequest, key: &str, dir: &Path) {
 }
 
 fn store<'a>(req: &CBuildRequest<'a>) -> Option<&'a dyn Kept> {
-    let mut libraries = req.manifest.c_source_libraries();
+    let mut libraries = req.manifest.c_source_libraries(req.target);
     let crates = libraries.any(|(_, l)| l.for_target(req.target).crate_dir.is_some());
     // Another library directory of zig's has another C library.
     let own_zig = std::env::var_os(ZIG_LIB_DIR).is_none();

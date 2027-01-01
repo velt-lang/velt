@@ -45,6 +45,11 @@ pub fn needs_redistributable(package: &str, library: &str, dlls: &[String]) {
     ));
 }
 
+/// The libraries of `c_libs` built from `sources`: each one's package and name.
+pub(super) fn built(c_libs: &[String]) -> impl Iterator<Item = (&str, &str)> {
+    (c_libs.iter()).filter_map(|l| l.strip_prefix(BUNDLED)?.rsplit_once('/'))
+}
+
 /// Is a library of `c_libs` built from `sources`?
 pub fn are_built(c_libs: &[String]) -> bool {
     c_libs.iter().any(|l| l.starts_with(BUNDLED))
@@ -62,7 +67,7 @@ pub(super) fn build_beside(
     };
     let manifest = Manifest::installed_at(&package.root)?;
     if !manifest
-        .c_source_libraries()
+        .c_source_libraries(target)
         .any(|(_, lib)| lib.crate_dir.is_some())
     {
         build(package, target, out, &manifest, stop)?;

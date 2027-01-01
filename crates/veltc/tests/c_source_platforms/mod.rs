@@ -49,6 +49,87 @@ fn platforms_add_sources_and_defines_on_their_targets() {
     assert!(text(&o).contains("tiny_platform"), "{}", text(&o));
 }
 
+/// A library whose C files are all under `platforms` is built where they are, and where there are none
+/// the check says so, for a target it is given too: the linker said "undefined symbol" before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_target_a_library_has_no_c_for_is_an_error_of_the_check() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = crate::zig_home::home(dir.path());
+    let app = project(dir.path());
+    let manifest = dir.path().join("tiny/package.velt");
+    let common = std::fs::read_to_string(&manifest).unwrap();
+    let linux = common.replace(
+        "sources: [\"native/tiny.c\"]",
+        "platforms: { linux: { sources: [\"native/tiny.c\"] } }",
+    );
+    assert_ne!(common, linux);
+    std::fs::write(&manifest, &linux).unwrap();
+    assert_eq!(run_host(&app, &home, &[], false), "42\n4\n9\n");
+    assert_eq!(run_host(&app, &home, &[], true), "42\n4\n9\n");
+    let says = |o: &Output, target: &str, has: &str| {
+        let said = text(o);
+        assert!(!o.status.success(), "{said}");
+        let want = format!("package `tiny` has no C for target `{target}`: its C library `tiny` has `sources` for `{has}` only");
+        assert_eq!(said.matches(&want).count(), 1, "{said}");
+        assert!(!said.contains("undefined"), "{said}");
+    };
+    let windows = "x86_64-pc-windows-msvc";
+    for command in ["check", "build"] {
+        let o = velt(&app, &home, &[], &[command, "--target", windows]);
+        says(&o, windows, "linux");
+    }
+    std::fs::write(&manifest, linux.replace("linux: {", "win32: {")).unwrap();
+    for command in ["check", "run"] {
+        let o = velt(&app, &home, &[], &[command]);
+        says(&o, &velt_codegen_cl::host_triple(), "win32");
+    }
+    let o = velt(&dir.path().join("tiny"), &home, &[], &["native", "build"]);
+    assert!(
+        text(&o).contains("package `tiny` has no C for"),
+        "{}",
+        text(&o)
+    );
+}
+
+/// A library with common sources and a target's own: what the linker misses on another target is
+/// followed by whose `platforms` have nothing for it.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_the_linker_misses_names_the_package_without_c_for_the_target() {
+    let Some(_zig) = zig() else { return };
+    let dir = test_dir::TestDir::new();
+    let home = crate::zig_home::home(dir.path());
+    let app = project(dir.path());
+    let tiny = dir.path().join("tiny");
+    let manifest = std::fs::read_to_string(tiny.join("package.velt")).unwrap();
+    let windows = manifest.replace(
+        "defines: {",
+        "platforms: { win32: { sources: [\"native/more.c\"] } }, defines: {",
+    );
+    assert_ne!(manifest, windows);
+    std::fs::write(tiny.join("package.velt"), windows).unwrap();
+    let header = format!("{HEADER}int tiny_more(void);\n");
+    std::fs::write(tiny.join("native/tiny.h"), header).unwrap();
+    let more = "#include \"tiny.h\"\nint tiny_more(void) { return 7; }\n";
+    std::fs::write(tiny.join("native/more.c"), more).unwrap();
+    let lib = format!("{LIB}\ndeclare c(\"tiny\") function tiny_more(): i32;\n\nexport function more(): i32 {{\n  // SAFETY: it takes nothing and reads nothing.\n  return unsafe {{ tiny_more() }};\n}}\n");
+    std::fs::write(tiny.join("src/lib.velt"), lib).unwrap();
+    let main = "import { more } from \"tiny\";\n\nconsole.log(more());\n";
+    std::fs::write(app.join("src/main.velt"), main).unwrap();
+    for how in [&["build"][..], &["build", "--release"]] {
+        let said = text(&velt(&app, &home, &[], how));
+        assert!(said.contains("tiny_more"), "{said}");
+        assert!(
+            said.contains(
+                "C library `tiny` of package `tiny` has `platforms` for `win32` and none for"
+            ),
+            "{said}"
+        );
+    }
+}
+
 /// Linux: the system library a package's C source calls (`links`) reaches the program in a debug
 /// build too, where only the package's shared library calls it: `velt run` ended with "undefined
 /// symbol" (#5712). A library made here, as no machine is sure to have another one's linker name.

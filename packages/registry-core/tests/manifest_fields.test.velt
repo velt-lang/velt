@@ -5,6 +5,8 @@ import { describe, expect, it } from "velt/test";
 import {
   checkNativeTarget,
   hasSources,
+  isBuilt,
+  isBuiltEverywhere,
   Manifest,
   ManifestError,
   readManifest,
@@ -178,6 +180,17 @@ describe("native.c", () => {
     );
   });
 
+  it("reads a library whose C files are all under `platforms`", () => {
+    const m = read(
+      `native: { targets: ["aarch64-apple-darwin"], c: { g: { headers: ["native/g.h"], defines: { A: "1" }, platforms: { darwin: { sources: ["native/cocoa.m"] }, linux: {} } } } }`,
+    );
+    const g = m.native!.libraries.get("g")!;
+    expect(g.sources).toEqual([]);
+    expect(isBuilt(g)).toBe(true);
+    expect(isBuiltEverywhere(g)).toBe(false);
+    expect(hasSources(m.native!)).toBe(true);
+  });
+
   it("reads a Rust crate under native/, a library the package builds", () => {
     const m = read(
       `native: { targets: ["x86_64-unknown-linux-gnu"], c: { md: { crate: "native/md/", headers: ["native/md/md.h"] }, root: { crate: "native", unchecked: true } } }`,
@@ -348,6 +361,18 @@ describe("native.c", () => {
     [
       `x: { crate: "native/md", platforms: { linux: { links: ["X11"] } } }`,
       "has `platforms` but no `sources`",
+    ],
+    [
+      `x: { crate: "native/md", platforms: { linux: { sources: ["native/a.c"] } } }`,
+      "lists `sources` and `crate`",
+    ],
+    [
+      `x: { platforms: { linux: { sources: ["native/a.c"] } }, system: { default: "x" } }`,
+      "lists `sources` and `system`",
+    ],
+    [
+      `x: { platforms: { linux: { sources: ["native/a.c"] } }, headers: ["src/a.h"] }`,
+      "is not under `native/`",
     ],
     ["x: { sytem: {} }", "unknown key `sytem`"],
     [`x: { sources: ["native/a.cc"] }`, "`native/a.cc` is not a C file"],

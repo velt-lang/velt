@@ -658,7 +658,8 @@ pub const C_LIBRARY: &[Field] = &[
               `default`) compile and link besides `sources`, `defines` and `includes`: \
               `{ darwin: { sources: [\"native/cocoa.m\"], links: [\"framework:Cocoa\"] } }`. \
               Every condition the build has applies, in the order written. Only for a library \
-              with `sources`.",
+              with `sources`, its own or here: one with none of its own is there only on \
+              the targets that have some here.",
     },
 ];
 
