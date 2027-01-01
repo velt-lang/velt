@@ -236,15 +236,28 @@ fn cargo_rustc(
             "`cargo rustc` failed:\n{}",
             compiler_errors(&stdout, &stderr)
         );
-        if stderr.contains("target may not be installed") {
-            e.push_str(&format!(
-                "\n(the Rust standard library for {} is installed with `rustup target add {}`)",
-                req.target, req.target
-            ));
+        // rustc's own words, which are among the rendered messages.
+        if e.contains("target may not be installed") {
+            e.push_str(&format!("\n({})", add_target(req.target, dir, root)));
         }
         return Err(e);
     }
     artifacts(&stdout, &req.root.join(C_SOURCES_DIR), dir)
+}
+
+/// What adds Rust's standard library for `target` to the toolchain that builds the crate at `root` (`dir`
+/// in the package), which a `rust-toolchain.toml` of the crate's may choose: rustup adds to the one of
+/// the directory it runs in.
+fn add_target(target: &str, dir: &str, root: &Path) -> String {
+    let own = ["rust-toolchain.toml", "rust-toolchain"];
+    let place = match own.iter().any(|f| root.join(f).is_file()) {
+        true => format!(
+            ", run in `{}`: the crate `{dir}` names a toolchain of its own",
+            root.display()
+        ),
+        false => String::new(),
+    };
+    format!("the Rust standard library for {target} is installed with `rustup target add {target}`{place}")
 }
 
 /// What the shared library records as its name: the library's file, found through the rpath.

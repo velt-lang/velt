@@ -163,6 +163,14 @@ pub(super) fn configure(
         let cxx = script(scripts, "ndk-c++", &stripped(&cxx, remap, ""))?;
         let ar = ndk.program("llvm-ar").into_os_string();
         tools(cargo, target, [&linker, &cxx, &ar]);
+        // bindgen reads C headers with a clang of its own, which knows neither target nor headers.
+        let sysroot = ndk.sysroot();
+        let (of_target, sysroot) = (zig.target_name(), sysroot.display());
+        // The author's own, with what this variable would hide.
+        let more = std::env::var(format!("{BINDGEN}_{name}")).or_else(|_| std::env::var(BINDGEN));
+        let more = more.unwrap_or_default();
+        let args = format!("--target={of_target} --sysroot=\"{sysroot}\" {more}");
+        cargo.env(format!("{BINDGEN}_{name}"), args.trim_end());
     } else if target.contains("apple") {
         for variable in ["CFLAGS", "CXXFLAGS"] {
             let names = [format!("{variable}_{target}"), format!("{variable}_{name}")];
@@ -179,6 +187,9 @@ pub(super) fn configure(
     }
     Ok(())
 }
+
+/// bindgen's variable for clang's arguments, which it also reads with the target behind it.
+const BINDGEN: &str = "BINDGEN_EXTRA_CLANG_ARGS";
 
 /// Names a build for `target` its C compiler, which is the linker too, its C++ compiler and its archiver.
 fn tools(cargo: &mut Command, target: &str, [cc, cxx, ar]: [&OsString; 3]) {
