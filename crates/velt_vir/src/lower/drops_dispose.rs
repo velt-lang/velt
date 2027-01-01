@@ -2,6 +2,7 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
+use super::replaceable::Scan;
 use super::Cx;
 
 impl Cx<'_> {
@@ -14,6 +15,32 @@ impl Cx<'_> {
         let d = self.mentions_ph(rep) || self.drops_dispose_in(rep, false, &mut Vec::new());
         self.dispose_types.insert(t, d);
         d
+    }
+
+    /// Notes in `s` what a drop of a value of `t` may run: a `dispose` of the program's, or only one of
+    /// std's, which writes nothing but std's own objects.
+    pub(super) fn note_drop(&mut self, t: TyId, s: &mut Scan) {
+        if self.drops_dispose(t) {
+            match self.drop_may_dispose(t) {
+                true => s.unknown = true,
+                false => s.ends = true,
+            }
+        }
+    }
+
+    /// Is `t` a type whose fields no `dispose` of std's writes: one of the program's, or a record, of
+    /// which std keeps none that a value is taken out of by its end?
+    pub(super) fn apart_from_std(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = *self.raw_kind(t) else {
+            return false;
+        };
+        match self.hir.def(d) {
+            hir::Def::Adt(a) => {
+                !a.name.starts_with("std/")
+                    || a.name == velt_common::std_item!(prelude_record, "Record")
+            }
+            _ => false,
+        }
     }
 
     /// `in_adt`: a type parameter in `t` is one of a definition whose type arguments are asked
