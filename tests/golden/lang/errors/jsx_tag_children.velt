@@ -1,0 +1,14 @@
+/** @jsxImportSource ./_jsx_tag_children */
+// The children of a tag are held against the `children` its props declare, as tsc does (#8422).
+const css: string = "c{}";
+const a = <style>other</style>;
+const b = <style>{css}</style>;
+const c = <style media="print">{"a{}"}{"b{}"}</style>;
+const d = <ul>text<li>1</li></ul>;
+const e = <ul><li>1</li></ul>;
+const f = <li><p>x</p></li>;
+const g = <br>x</br>;
+const h = <li></li>;
+const i = <div><slot>{1}</slot></div>;
+const j = <style>{missing}</style>;
+console.log(a, b, c, d, e, f, g, h, i, j);
