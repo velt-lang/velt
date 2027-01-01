@@ -1,0 +1,171 @@
+// The callback of a lock calls a function that changes a variable it captured. Nothing leaves the
+// task: the function is only called, so what it changes is what the code after the lock sees.
+class Count {
+  n = 1;
+}
+
+function assigned(): void {
+  let c = new Count();
+  const f = () => {
+    c = new Count();
+    c.n = 7;
+  };
+  const m = new Mutex({ n: 0 });
+  m.with((v) => {
+    f();
+    v.n += c.n;
+  });
+  console.log("assigned", c.n, m.with((v) => v.n));
+}
+
+function counted(): void {
+  let n = 0;
+  const next = () => ++n;
+  const m = new Mutex({ seen: [] as number[] });
+  m.with((v) => {
+    v.seen.push(next());
+    v.seen.push(next());
+  });
+  console.log("counted", n, m.with((v) => v.seen.join()));
+}
+
+function field(): void {
+  let text = "";
+  const job = {
+    name: "job",
+    run: (s: string) => {
+      text += s;
+    },
+  };
+  const m = new Mutex({ n: 0 });
+  m.with((v) => {
+    job.run("a");
+    job.run("b");
+    v.n++;
+  });
+  console.log("field", text);
+}
+
+// What the function keeps of the value, and what it gives, are not the value's.
+function kept(): void {
+  let last: number[] = [];
+  let made = new Count();
+  const keep = (xs: number[]) => {
+    last = xs;
+    made = new Count();
+    return made;
+  };
+  const m = new Mutex({ xs: [1], c: new Count() });
+  m.with((v) => {
+    v.c = keep([...v.xs, 2]);
+  });
+  last.push(3);
+  made.n = 5;
+  console.log("kept", last.join(), made.n, m.with((v) => `${v.xs.join()} ${v.c.n > 0}`));
+}
+
+class Store {
+  private m = new Mutex({ n: 0 });
+  private rw = new RwLock({ n: 0 });
+  change(f: () => void): number {
+    this.rw.write((v) => {
+      f();
+      v.n++;
+    });
+    return this.m.with((v) => {
+      f();
+      return ++v.n;
+    });
+  }
+}
+
+function inLoop(): void {
+  const s = new Store();
+  const names: string[] = [];
+  for (const name of ["a", "b"]) {
+    let times = 0;
+    const note = () => {
+      times++;
+      names.push(name + times);
+    };
+    const m = new Mutex({ n: 0 });
+    m.with((v) => {
+      note();
+      v.n++;
+    });
+    s.change(note);
+  }
+  console.log("loop", names.join());
+}
+
+function nested(): void {
+  let n = 0;
+  const up = () => {
+    n += 1;
+  };
+  const a = new Mutex({ n: 0 });
+  const b = new Mutex({ n: 0 });
+  a.with((x) => {
+    b.with((y) => {
+      up();
+      y.n++;
+    });
+    x.n++;
+  });
+  console.log("nested", n);
+}
+
+// By another name inside the callback.
+function renamed(): void {
+  let n = 0;
+  const f = () => {
+    n += 1;
+  };
+  const job = {
+    run: () => {
+      n += 10;
+    },
+  };
+  const m = new Mutex({ n: 0 });
+  m.with((v) => {
+    const g = f;
+    const h = g;
+    const r = job.run;
+    const j = job;
+    h();
+    g();
+    r();
+    j.run();
+    v.n++;
+  });
+  console.log("renamed", n);
+}
+
+// One that is stored goes along, as before.
+function stored(): void {
+  let n = 0;
+  const f = () => {
+    n++;
+  };
+  const m = new Mutex({ jobs: [] as (() => void)[] });
+  m.with((v) => {
+    v.jobs.push(f);
+  });
+  m.with((v) => {
+    for (const job of v.jobs) {
+      job();
+    }
+  });
+  console.log("stored", m.with((v) => v.jobs.length));
+}
+
+function main() {
+  assigned();
+  counted();
+  field();
+  kept();
+  inLoop();
+  nested();
+  renamed();
+  stored();
+}
