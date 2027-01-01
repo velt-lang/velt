@@ -6,7 +6,8 @@
 // Positions in a subject are byte offsets, as the matchers have them, but where a search starts,
 // which is the program's: a UTF-16 code unit.
 
-import { arrayWithCapacity, slotForget, strByteLen } from "velt/lang/intrinsics";
+import { arrayWithCapacity, slotForget, strByteLen, strLen } from "velt/lang/intrinsics";
+import { byteSlice } from "velt/lang/string/byte_slice";
 import {
   blockOf,
   copyOf,
@@ -16,15 +17,19 @@ import {
   searchOf,
 } from "velt/text/regex/engine_block";
 import { find, findAll } from "velt/text/regex/find";
-import { positionOf } from "velt/text/regex/offsets";
+import { flagBits } from "velt/text/regex/flag_bits";
+import { positionOf, textOf, unitOf } from "velt/text/regex/offsets";
 import { candidate } from "velt/text/regex/prefilter";
 import { Program, SCAN_FIRST } from "velt/text/regex/program";
 import { readMatches } from "velt/text/regex/straight";
 import { lookExec, lookTest, YES } from "velt/text/regex/quick";
 import { compileRegExp } from "velt/text/regex/regexp_compile";
-import { replaceMatches, splitPlaces } from "velt/text/regex/replace";
+import { escapePattern, replaceMatches, splitPlaces } from "velt/text/regex/replace";
+import { past } from "velt/text/regex/past";
+import { placesOf } from "velt/text/regex/replacement";
 import { Search } from "velt/text/regex/search";
-import { wordsOf } from "velt/text/regex/words";
+import { flagsText, sourceText } from "velt/text/regex/source_text";
+import { freeWords, slotAt, wordsOf } from "velt/text/regex/words";
 
 /** The block of `pattern` compiled with `flags`, or 0 (`regexFault` says why). */
 export function regexOpen(pattern: string, flags: string): u64 {
@@ -59,19 +64,65 @@ export function regexClose(h: u64): void {
   freeBlock(h);
 }
 
-/** The names of the groups of `h`, `""` for one without, each followed by a comma. */
-export function regexNames(h: u64): string {
+/** The name of group `g` (from 0) of `h`, `""` for one without. */
+export function regexName(h: u64, g: u64): string {
   const prog = programOf(h);
-  let out = "";
-  for (const n of prog.names) {
-    out += n;
-    out += ",";
-  }
+  const name = prog.names[g as usize].clone();
   // SAFETY: the block still owns it.
   unsafe {
     slotForget(prog);
   }
-  return out;
+  return name;
+}
+
+/** `pattern` as a regex literal's body (source_text.velt). */
+export function regexSource(pattern: string): string {
+  // A copy: it may give back what it is given, which a hook only borrows.
+  return sourceText(pattern.clone());
+}
+
+/** `flags` in JavaScript's order. */
+export function regexFlags(flags: string): string {
+  return flagsText(flags.clone());
+}
+
+/** A bit for each of `flags`, all bits for flags JavaScript refuses (flag_bits.velt). */
+export function regexFlagBits(flags: string): u64 {
+  return flagBits(flags) as u64;
+}
+
+/** `s` with every character that means something in a pattern escaped. */
+export function regexEscape(s: string): string {
+  return escapePattern(s);
+}
+
+/** What the text `replacement` for a match consists of (replacement.velt), in a block of words. */
+export function regexPlaces(replacement: string, groups: u64, named: bool): u64 {
+  return placesOf(replacement, groups as usize, named);
+}
+
+/** The code unit of the position at byte `at` of `s`. */
+export function regexUnit(s: string, at: u64): u64 {
+  return unitOf(s, at as usize) as u64;
+}
+
+/** The text of `s` between the positions at bytes `from` and `to`. */
+export function regexText(s: string, from: u64, to: u64): string {
+  if (strLen(s) == strByteLen(s)) {
+    // ASCII: any byte is a character's start, and a unit.
+    return byteSlice(s, from, to, to - from);
+  }
+  return textOf(s, from as usize, to as usize);
+}
+
+/** The text of `s` from code unit `from` to `to`, at most its length. */
+export function regexSlice(s: string, from: u64, to: u64): string {
+  return s.slice(from as i64, to as i64);
+}
+
+/** Where a search goes on after an empty match at code unit `at` of `s` (past.velt). */
+export function regexPast(s: string, at: u64, units: bool): u64 {
+  return past(s, at as i64, units) as u64;
 }
 
 /** Whether `s` has a match at or after code unit `from` (exactly there when `sticky`). */
@@ -108,6 +159,17 @@ export function regexExec(h: u64, s: string, from: u64, sticky: bool): u64 {
     slotForget(prog);
   }
   return found;
+}
+
+/** The code unit where the first match in `s` starts (at 0 when `sticky`), or -1. */
+export function regexSearch(h: u64, s: string, sticky: bool): i64 {
+  const list = regexExec(h, s, 0, sticky);
+  if (list == 0) {
+    return -1;
+  }
+  const at = slotAt(list, 0) as usize;
+  freeWords(list);
+  return unitOf(s, at) as i64;
 }
 
 function execIn(prog: Program, h: u64, s: string, from: usize, sticky: bool): u64 {
