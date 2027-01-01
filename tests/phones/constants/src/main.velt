@@ -1,0 +1,12 @@
+// Constants of the system's C headers, which differ between iOS and Android:
+//
+//   errno 35, create 512, pi 3.141592653589793   on iOS
+//   errno 11, create 64, pi 3.141592653589793    on Android
+
+declare c const EAGAIN: i32;
+declare c const O_CREAT: i32;
+declare c const M_PI: f64;
+
+function main() {
+  console.log(`errno ${EAGAIN}, create ${O_CREAT}, pi ${M_PI}`);
+}

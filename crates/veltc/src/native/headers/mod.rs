@@ -155,8 +155,8 @@ pub fn check(
         let Some(zig_target) = header_target(target) else {
             continue;
         };
-        // No registry package was checked for Android yet.
-        if zig_target.contains("android") && (package.fetched || clang::is_missing(target)) {
+        // No registry package was checked for a phone's system yet.
+        if clang::of_system(target) && (package.fetched || clang::is_missing(target)) {
             continue;
         }
         // A crate's header, written here from the crate (a published package has the record).
