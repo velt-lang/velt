@@ -93,33 +93,23 @@ impl FnCx<'_, '_> {
         for &(k, whole) in wider {
             let at = k as usize;
             let narrow = known.get(at).copied().flatten();
-            let Some(narrow) = narrow.filter(|t| slots[at].is_none() && *t != whole) else {
+            if slots[at].is_some() || narrow.is_none_or(|t| t == whole) {
                 continue;
-            };
+            }
             let mut named = vec![];
             crate::types::collect_params(&self.cx.ty, p_ty, &mut named);
             if !named.contains(&k) || !holds_arrow(arg) {
                 continue;
             }
-            // Once for each: a call in the arrow is asked the same in every check of this one.
-            let key = (arg.span, narrow);
-            let fits = match self.arrows_give.get(&key) {
-                Some(fits) => *fits,
-                None => {
-                    let expected = self.cx.subst_known(p_ty, known);
-                    let fits = self
-                        .trial_with(|s| match as_arrow(arg) {
-                            Some(a) if matches!(s.cx.ty.kind(expected), TyKind::FnPtr { .. }) => {
-                                s.closure(a, Some(expected), owned).ty
-                            }
-                            _ => s.expr(arg, Some(expected), Want::Move).ty,
-                        })
-                        .is_some();
-                    self.arrows_give.insert(key, fits);
-                    fits
+            let expected = self.cx.subst_known(p_ty, known);
+            // Remembered: a call in the arrow is asked the same in every check of this one.
+            let fits = self.remembered_trial(arg, expected, |s| match as_arrow(arg) {
+                Some(a) if matches!(s.cx.ty.kind(expected), TyKind::FnPtr { .. }) => {
+                    s.closure(a, Some(expected), owned).ty
                 }
-            };
-            if !fits {
+                _ => s.expr(arg, Some(expected), Want::Move).ty,
+            });
+            if fits.is_none() {
                 known[at] = Some(whole);
             }
         }
