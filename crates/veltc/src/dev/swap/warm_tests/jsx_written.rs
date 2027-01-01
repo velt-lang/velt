@@ -74,6 +74,51 @@ fn edits_of_written_jsx_reload_warm() {
     }
 }
 
+const BUILT: &str = "/** @jsxImportSource ./_jsx_write/builder */
+import { Out } from \"./_jsx_write/builder/jsx-runtime\";
+function draw(f: (out: Out) => void): string {
+  const out = new Out();
+  f(out);
+  out.add(\"\");
+  return out.pieces.join(\"|\");
+}
+export function page(n: number): string {
+  return draw(() => <p class=\"c\">Number: {n}<b>end</b></p>);
+}
+";
+
+/// A runtime with `jsxMarkupBuilder` is asked for it by a build alone: here its `jsxWriteMarkup` is
+/// called, and a text alone is a literal edit.
+#[test]
+fn a_text_of_a_runtime_with_a_builder_is_a_literal_edit() {
+    let main = "import { page } from \"./page\";
+function main() { console.log(page(1)); }
+";
+    let (core, runtime) = (
+        golden("_jsx_write/core"),
+        golden("_jsx_write/builder/jsx-runtime"),
+    );
+    let mut d = Differential::start(&[
+        ("main.velt", main),
+        ("page.velt", BUILT),
+        ("_jsx_write/core.velt", &core),
+        ("_jsx_write/builder/jsx-runtime.velt", &runtime),
+    ])
+    .expect("the program builds");
+    let mut now = BUILT.to_string();
+    for (from, to) in [
+        ("Number: ", "The number: "),
+        ("<b>end</b>", "<b>the end</b>"),
+    ] {
+        now = now.replacen(from, to, 1);
+        let before = d.literals;
+        let out = d.reload(&[("page.velt", &now)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+        let why = d.kept.as_ref().and_then(|k| k.more_than_literals());
+        assert!(d.literals > before, "{to}: {why:?}");
+    }
+}
+
 /// A function whose JSX could not be written gets a second definition, or loses it: a cold build.
 #[test]
 fn an_edit_that_gives_or_takes_a_written_definition_refuses() {
