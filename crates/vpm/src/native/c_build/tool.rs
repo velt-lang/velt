@@ -50,6 +50,11 @@ impl Tool<'_> {
         }
     }
 
+    /// Whether Xcode compiles and links in zig's place: for iOS.
+    pub(crate) fn is_xcode(&self) -> bool {
+        matches!(self.system, Some(SystemCc::Xcode(_)))
+    }
+
     /// The variables that keep zig's caches in one place.
     pub(crate) fn caches(&self) -> [(&'static str, PathBuf); 2] {
         let cache = crate::relpath::plain(&crate::relpath::absolute(self.cache));

@@ -21,7 +21,7 @@ use crate::native::{
     META_FILE,
 };
 
-mod apple_sdk;
+pub(super) mod apple_sdk;
 mod kept;
 mod runs;
 mod system_cc;
@@ -178,11 +178,6 @@ pub(crate) fn compiler_target(target: &str) -> Option<String> {
         true => Some(system_cc::target_name(target)),
         false => zig::build_target(target).map(str::to_string),
     }
-}
-
-/// Whether Xcode compiles the C sources for `target`, not zig.
-pub(super) fn compiled_by_xcode(target: &str) -> bool {
-    xcode::builds(target)
 }
 
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.

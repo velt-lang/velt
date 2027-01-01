@@ -6,6 +6,8 @@
 //!   newer glibc, whatever the machine's own, and links for the other architecture too. rustc and
 //!   build scripts take a program without arguments, so each is a small script beside cargo's
 //!   target directory. (On a Windows machine there are none, and cargo has the tools it finds.)
+//! - For iOS, rustc and the `cc` crate find Xcode's clang and its SDK themselves; they are told the
+//!   oldest system, and bindgen the SDK and the target ([`ios_bindgen`]).
 //! - rustc writes a path of this machine (a panic's place, debug information) as the one it has in
 //!   the package, in cargo's home or in Rust's sources ([`Remap`]), for every crate of the build.
 //! - The static library has no name but the crate's functions for others ([`keep_names`]), so a
@@ -16,7 +18,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::c_build::Tool;
+use velt_common::target::ios_oldest;
+
+use super::c_build::{apple_sdk, Tool};
 use crate::relpath::{absolute, plain};
 
 /// Part of a bundle's key: raised when the same crate and tools give another library.
@@ -176,8 +180,29 @@ pub(super) fn configure(
             }
             cargo.envs(names.map(|n| (n, flags.clone())));
         }
+        if zig.is_xcode() {
+            // rustc and the `cc` crate would each choose an oldest system of their own.
+            cargo.env("IPHONEOS_DEPLOYMENT_TARGET", ios_oldest());
+            // bindgen reads the first of these that is set, so the author's flags come along.
+            let all = "BINDGEN_EXTRA_CLANG_ARGS";
+            let first = format!("{all}_{target}");
+            let set = [first.clone(), format!("{all}_{name}"), all.to_string()];
+            let set = set.iter().find_map(|v| std::env::var(v).ok());
+            let sdk = quoted(&apple_sdk::find(target)?)?;
+            cargo.env(first, ios_bindgen(zig.target_name(), &sdk, set.as_deref()));
+        }
     }
     Ok(())
+}
+
+/// bindgen's arguments for iOS, with the author's own (`set`) after them: its clang is no part of Xcode,
+/// so it finds no headers alone, and older ones take Rust's `-sim` for clang's. `sdk` is a word of the shell's.
+fn ios_bindgen(clang_target: &str, sdk: &str, set: Option<&str>) -> String {
+    let ours = format!("--target={clang_target} -isysroot {sdk}");
+    match set {
+        Some(set) => format!("{ours} {set}"),
+        None => ours,
+    }
 }
 
 /// Names a build for `target` its C compiler, which is the linker too, its C++ compiler and its archiver.
@@ -374,7 +399,13 @@ pub(super) fn keep_names(
         link.push("-Wl,-exported_symbols_list,names.txt".to_string());
         link.extend(names.iter().map(|n| format!("-Wl,-u,{n}")));
         link.extend(objects);
-        run(Command::new("cc").args(&link).current_dir(dir))?;
+        if zig.is_xcode() {
+            // The Mac's own `cc` takes no objects for iOS.
+            let of_target = ["cc", "-target", zig.target_name()].map(str::to_string);
+            zig.run(dir, &[&of_target, &link[2..]].concat())?;
+        } else {
+            run(Command::new("cc").args(&link).current_dir(dir))?;
+        }
     } else if let Some((objcopy, libraries)) = objcopy {
         // The members of a C++ inline function's group go apart: a linker keeps one of two groups
         // of a name, and a name that is the object's own is missed when its group is left out.
@@ -612,6 +643,16 @@ mod tests {
             vec!["ours".into()],
             &env,
         )
+    }
+
+    /// A directory with a space stays one word, and the author's flags come last, where they win.
+    #[test]
+    fn bindgen_is_told_the_sdk_and_the_target_of_ios() {
+        let sdk = quoted(Path::new("/X code/S.sdk")).unwrap();
+        let of = |set| ios_bindgen("arm64-apple-ios17.4-simulator", &sdk, set);
+        let ours = "--target=arm64-apple-ios17.4-simulator -isysroot '/X code/S.sdk'";
+        assert_eq!(of(None), ours);
+        assert_eq!(of(Some("-DX=1")), format!("{ours} -DX=1"));
     }
 
     fn strings(list: &[&str]) -> Vec<String> {
