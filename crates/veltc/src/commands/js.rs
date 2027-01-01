@@ -1,4 +1,4 @@
-//! `velt build --js <file> [-o <dir>]`: the file and what it imports, written as JavaScript
+//! `velt build --js <file> [-o <dir>] [--release]`: the file and what it imports, written as JavaScript
 //! modules for a page (`velt_js`), with a source map each and `js.json`, the list of them.
 //! With `--release` the modules are written small, as a page is shipped: without comments and
 //! without the white space nothing needs (`velt_js::How::small`); the maps lead to the sources
