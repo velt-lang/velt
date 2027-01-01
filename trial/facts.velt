@@ -1,0 +1,41 @@
+// What a program for iOS says of the system it runs on, and that no child process starts.
+import { arch, availableParallelism, hostname, platform, release, tmpdir } from "velt/os";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { cwd } from "velt/process";
+import { exec, execSync } from "velt/process/child";
+
+function counted(n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    sum += i % 7;
+  }
+  return sum;
+}
+
+async function main() {
+  console.log(platform(), arch(), release(), availableParallelism(), hostname(), cwd());
+  const file = join(tmpdir(), "velt-facts.txt");
+  writeFileSync(file, "written");
+  console.log(file, readFileSync(file));
+  unlinkSync(file);
+  console.log(existsSync(file));
+  for (const start of ["exec", "execSync"]) {
+    try {
+      if (start == "exec") {
+        await exec("/bin/echo", ["child"]);
+      } else {
+        execSync("/bin/echo", ["child"]);
+      }
+      console.log(start, "started a child");
+    } catch (e) {
+      console.log(start, e.message);
+    }
+  }
+  const began = performance.now();
+  await new Promise<void>((done) => setTimeout(done, 50));
+  console.log("timer", performance.now() - began >= 49);
+  const sums = await Promise.all([1, 2, 3].map((n) => spawn(async () => counted(n * 1000000))));
+  console.log(sums.join(" "));
+  console.log(new Date(0).toISOString(), new Date(0).getTimezoneOffset());
+}
