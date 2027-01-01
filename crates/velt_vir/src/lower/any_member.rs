@@ -29,8 +29,8 @@ use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::late_answers::No;
 use super::operand::proj;
-use super::{ice, Cx, FnLower, Work};
-use crate::vir::{self, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use super::{cint, ice, Cx, FnLower, Work};
+use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_GET: i128 = 5;
 pub(super) const SLOT_INDEX: i128 = 6;
@@ -56,6 +56,10 @@ pub(super) const ST_NOT_FN: i128 = 2;
 pub(super) const ST_CLASS_CALL: i128 = 3;
 /// The function called threw: `*out` holds its error, boxed (any_threw.rs).
 pub(super) const ST_THREW: i128 = 4;
+
+/// Set in the status of `AnyGet` where the object has the key and it may hold `undefined`, in a program
+/// with a conversion that asks (any_object_fill.rs `KEEPS_UNDEFINED`): `ST_OK` to every other reader.
+pub(super) const ST_HOLDS: i128 = 128;
 
 /// The `stdUsed` name of "the program's own code indexes an `any`" ([`FnLower::note_own_index`]).
 pub(super) const ANY_INDEX: &str = "anyIndex";
@@ -180,7 +184,11 @@ impl Cx<'_> {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has.get() {
+        if self.boxing.any_has.get()
+            || self.std_used(super::any_object_fill::KEEPS_UNDEFINED)
+                && self.asks_proxies()
+                && self.is_prelude_proxy(ty)
+        {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
         if self.boxing.any_delete.get() {
@@ -623,6 +631,7 @@ impl FnLower<'_, '_> {
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
         let st = self.any_slot(desc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
+        let st = self.any_get_status(st);
         let st = self.any_get_again(st, (data, desc), (&key, &out));
         let st = self.any_read_threw(st, &out);
         if !stops {
@@ -642,6 +651,53 @@ impl FnLower<'_, '_> {
         self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
+    }
+
+    /// The status `st` of the slot of `AnyGet` without [`ST_HOLDS`], which goes to `self.holds` where a
+    /// conversion waits for it.
+    pub(super) fn any_get_status(&mut self, st: Operand) -> Operand {
+        if !self.cx.std_used(super::any_object_fill::KEEPS_UNDEFINED) {
+            return st;
+        }
+        let st = Operand::Copy(Place::local(self.copy_to_temp(st, Ty::U8)));
+        if let Some(holds) = self.holds.clone() {
+            let is = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_HOLDS, Ty::U8));
+            self.assign(holds, is);
+        }
+        let rest = Rvalue::Binary(BinOp::BitAnd, st, cint(ST_HOLDS - 1, Ty::U8));
+        self.rvalue_temp(Ty::U8, rest)
+    }
+
+    /// May a value of type `t` be `undefined`?
+    pub(super) fn reads_undefined(&self, t: TyId) -> bool {
+        self.cx.is_dynamic(t)
+            || match self.cx.raw_kind(t) {
+                TyKind::Option(_, n) => n.has_undefined(),
+                TyKind::Unit => true,
+                _ => false,
+            }
+    }
+
+    /// Ends the `AnyGet` body with the value of a key the object has (`there`: a `bool` that says
+    /// whether; `None`: it does), of type `t`: [`ST_HOLDS`] where that may be `undefined` and a
+    /// conversion asks.
+    pub(super) fn ret_read(&mut self, t: TyId, there: impl FnOnce(&mut Self) -> Option<Operand>) {
+        if !self.reads_undefined(t) || !self.cx.std_used(super::any_object_fill::KEEPS_UNDEFINED) {
+            return self.ret_status(ST_OK);
+        }
+        let Some(there) = there(self) else {
+            return self.ret_status(ST_HOLDS);
+        };
+        let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(there, Ty::U8));
+        let st = Rvalue::Binary(BinOp::Mul, st, cint(ST_HOLDS, Ty::U8));
+        let st = self.rvalue_temp(Ty::U8, st);
+        self.terminate(Terminator::Return(st));
+    }
+
+    /// [`Self::ret_read`] of a key the object has, with a value of any type.
+    pub(super) fn ret_found(&mut self) {
+        let any = self.cx.any_ty();
+        self.ret_read(any, |_| None);
     }
 
     pub(super) fn any_index_at(

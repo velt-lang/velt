@@ -1,0 +1,15 @@
+// check: no leaks
+// An object whose tag is written `as const` is the member of the union it says, also in a program with a
+// `Proxy`, where any object type may be a view of another (#5794).
+type S = { t: "a"; x: number } | { t: "b"; y: string } | { t: "c" };
+const a = { t: "a" as const, x: 1 }, b = { t: "b" as const, y: "s" }, c = { t: "c" as const };
+const name = (s: S): string => s.t === "a" ? "a" + s.x : s.t === "b" ? "b" + s.y : "c";
+console.log([name(a), name(b), name(c)].join());
+const all: S[] = [a, b, c]; console.log(all.map(name).join());
+const mk = (i: number) => ({ t: "b" as const, y: "m" + i }); console.log(name(mk(3)));
+type Act = { ok: true; v: number } | { ok: false; e: string };
+const yes = { ok: true as const, v: 3 }, no = { ok: false as const, e: "bad" };
+const res = (r: Act): string => r.ok ? "v" + r.v : r.e; console.log(res(yes), res(no));
+type Num = { k: 1; p: number } | { k: 2; q: number }; const two = { k: 2 as const, q: 8 }; const n2: Num = two; console.log(n2.k === 2 ? n2.q : -1);
+const px = new Proxy(all[1] as any, { get: (o, k) => (k === "y" ? "proxied" : o[k]) }) as S; console.log(name(px));
+const plain: { t: string; x: number } = { t: "zz", x: 4 }; const v = new Proxy(plain, {}); console.log(v.t, v.x);

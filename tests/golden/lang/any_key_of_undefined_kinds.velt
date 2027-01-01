@@ -1,0 +1,68 @@
+// A key that holds `undefined` is a key after a cast, whatever the object is: a class instance, one of a subclass,
+// a record, an object of another type, one that got it by a write (#7512).
+type P = { x?: number; y?: string | undefined };
+
+function t(v: any): string {
+  const p = v as P;
+  return ("x" in p) +
+    "," +
+    ("y" in p) +
+    "," +
+    Object.keys(p)
+      .filter((k) => k === "x" || k === "y")
+      .join();
+}
+
+class K {
+  x: number | undefined = undefined;
+  y?: string;
+}
+
+class L extends K {
+  z = 1;
+}
+
+class M {
+  x = 1;
+}
+
+class N extends M {
+  y: string | undefined = undefined;
+}
+
+const rec: Record<string, number | undefined> = { x: undefined };
+const ra: Record<string, any> = {};
+ra["y"] = undefined;
+const typed: { x: number | undefined; q: number } = { x: undefined, q: 1 };
+const opt: { x?: number; q?: number } = { q: 1 };
+const wide = { x: 1, y: undefined, more: [1] };
+const grown: any = { q: 1 };
+grown.y = undefined;
+const parsed: any = JSON.parse('{"x":1}');
+parsed.y = undefined;
+const made = Object.fromEntries(
+  [
+    ["x", undefined],
+    ["w", 2],
+  ] as [string, number | undefined][],
+);
+const fnull: any = { x: 5, y: null };
+for (const v of [
+  new K(),
+  new L(),
+  new M(),
+  new N(),
+  rec,
+  ra,
+  typed,
+  opt,
+  wide,
+  grown,
+  parsed,
+  made,
+]) {
+  console.log(t(v));
+}
+const m: M = new N();
+const held: any = m;
+console.log(t(held));
