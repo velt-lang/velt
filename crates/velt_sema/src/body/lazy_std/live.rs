@@ -318,20 +318,6 @@ pub(crate) fn demanded(cx: &mut Ctx) -> HookSet {
     }
 }
 
-/// Start this check with what an earlier round learned too late ([`too_late`]).
-pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
-    cx.lazy.live.present = assumed.constructs;
-    cx.lazy.live.assumed = assumed.defs.clone();
-    cx.lazy.record_conversion = assumed.record_conversion;
-    cx.lazy.live.tasks = assumed.tasks;
-    cx.lazy.live.jobs = assumed.jobs;
-    cx.lazy.live.module_state = assumed.module_state;
-    cx.lazy.live.promises = assumed.promises;
-    cx.lazy.live.host_text = assumed.host_text;
-    cx.lazy.stubs.demand_at_check(&assumed.hooks);
-    cx.lazy.stubs.not_linked = assumed.own.clone();
-}
-
 /// Work out what is live since the last step, checking what enters the set, and demand and check
 /// the hooks its constructs need, and what they reach. Gives the operands of the text conversions
 /// that count for the float hooks ([`constructs::note_program_code`]).
@@ -780,7 +766,7 @@ mod class_methods;
 #[path = "live_roots.rs"]
 pub(super) mod roots;
 pub(super) use constructs::def_name;
-pub(crate) use constructs::{ask_hook, too_late, Assumed};
+pub(crate) use constructs::{ask_hook, assume, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use extra_keys::{has_keyed_types, live_keepers, own_keepers, takes_dynamic};
 use impls::live_impls;

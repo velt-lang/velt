@@ -56,8 +56,7 @@ mod units_defs;
 
 pub(crate) use record_conversions::record_args;
 pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
-use sched_lists::SCHED_CELL_HOOKS;
-use sched_lists::SCHED_JOBS;
+use sched_lists::{sched_job_hooks, SCHED_CELL_HOOKS, SCHED_JOBS};
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
@@ -604,29 +603,6 @@ pub(super) fn units_restart(cx: &mut Ctx) {
     cx.lazy.share_off_hooks = false;
     cx.lazy.literal_method_hook = false;
     cx.lazy.float_text = false;
-}
-
-/// Adds the hooks of the jobs live code asks the executor for ([`SCHED_JOBS`]) to `found`, each the
-/// first time.
-fn sched_job_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let new = cx.lazy.live.jobs & !cx.lazy.sched_jobs;
-    if new == 0 {
-        return;
-    }
-    if cx.lazy.live.finishing {
-        // As the executor itself ([`sched_hooks`]): the next round has them.
-        cx.lazy.live.late.jobs |= new;
-        return;
-    }
-    cx.lazy.sched_jobs |= new;
-    if hook_stubs::executor_declared(cx) {
-        return;
-    }
-    let asked = |i: &usize| new & (1 << i) != 0;
-    let names: Vec<&str> = ((0..SCHED_JOBS.len()).filter(asked))
-        .map(|i| SCHED_JOBS[i].1)
-        .collect();
-    demanded::hooks(cx, &names, found);
 }
 
 /// Adds [`SCHED_HOOKS`] to `found` the first time, when live code runs on the executor in Velt (`live::Live::tasks`: async code, or an extern the executor serves). A

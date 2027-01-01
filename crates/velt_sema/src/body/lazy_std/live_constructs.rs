@@ -119,6 +119,20 @@ fn float_bit(cx: &mut Ctx, t: TyId, present: ConstructSet) -> ConstructSet {
     }
 }
 
+/// Start this check with what an earlier round learned too late ([`too_late`]).
+pub(crate) fn assume(cx: &mut Ctx, assumed: &Assumed) {
+    cx.lazy.live.present = assumed.constructs;
+    cx.lazy.live.assumed = assumed.defs.clone();
+    cx.lazy.record_conversion = assumed.record_conversion;
+    cx.lazy.live.tasks = assumed.tasks;
+    cx.lazy.live.jobs = assumed.jobs;
+    cx.lazy.live.module_state = assumed.module_state;
+    cx.lazy.live.promises = assumed.promises;
+    cx.lazy.live.host_text = assumed.host_text;
+    cx.lazy.stubs.demand_at_check(&assumed.hooks);
+    cx.lazy.stubs.not_linked = assumed.own.clone();
+}
+
 /// What a round starts with, for what the round before learned too late to act on: what only
 /// the passes after the bodies' check tell ([`too_late`], [`super::finish`]).
 #[derive(Clone, Default)]

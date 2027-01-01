@@ -350,7 +350,7 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // the program calls one.
     let [own, _] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
     // Nor those of the executor's jobs, which are live where the program asks for one
-    // (`super::super::sched_job_hooks`).
+    // (`super::super::sched_lists::sched_job_hooks`).
     let job = |name| super::super::SCHED_JOBS.iter().any(|j| j.1 == name);
     let looked = HOOKS.iter().filter(|h| {
         h.lowered
