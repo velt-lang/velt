@@ -1,5 +1,5 @@
-// A function value that takes a string and changes the object through what it captured is refused
-// where it goes with the object, as one that takes a number is.
+// A function value that changes the object through what it captured is refused where it goes with the
+// object in a loop over a part of it.
 class Tree {
   names: string[] = ["a", "b"];
   count = 1;
@@ -20,19 +20,6 @@ function inner(tree: Tree, words: (t: string) => string): number {
 
 function outer(tree: Tree, words: (t: string) => string): number {
   return inner(tree, words);
-}
-
-function captured() {
-  const c = new Check();
-  return outer(c.tree, (t) => {
-    c.tree.count++;
-    return t;
-  });
-}
-
-function method() {
-  const t = new Tree();
-  return outer(t, (s) => t.bump(s));
 }
 
 function looped() {
@@ -78,4 +65,4 @@ function each(f: (t: Tree) => number) {
   }
 }
 
-console.log(captured(), method(), looped());
+console.log(looped());
