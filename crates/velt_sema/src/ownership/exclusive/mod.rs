@@ -495,14 +495,16 @@ impl Checker<'_, '_> {
             // A closure capturing an object another argument lends the callee to change shares
             // it, as a `const` bound to it first would (`changed`).
             let object = |l: LocalId| by_reference(l) || iface(l);
+            let data = |l: LocalId| changed::data_object(self.cx, self.locals[l.0 as usize].ty);
             let kept = callee.is_some_and(|c| keeps_closure(self.cx, c));
             let mut tried = uses.clone();
-            if let Some(caps) = changed::share_changed_captures(&mut tried, kept, object) {
+            if let Some(caps) = changed::share_changed_captures(&mut tried, kept, object, data) {
                 if first_conflict(&tried, &skip).is_none() {
                     for (c, outer) in caps {
                         // The closure may call the interface value's own methods, which change it
                         // (`ctx.onMounted(() => ctx.onUnmounted(f))`, #6517), and a class instance's.
-                        let inside = kept || !by_reference(outer) || instance(outer);
+                        let inside =
+                            !data(outer) && (kept || !by_reference(outer) || instance(outer));
                         changed_shares.push((c, outer, Some(d.clone()), inside, true));
                     }
                     uses = tried;
