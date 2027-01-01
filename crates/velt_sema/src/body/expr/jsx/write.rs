@@ -574,12 +574,11 @@ impl FnCx<'_, '_> {
             Parts::Markup(_) => {
                 t.markup.push('>');
                 opens.push('>');
-                let raw = t.w.raw.filter(|r| r.has(self.cx, tag));
-                if let Some(raw) = raw {
-                    self.write_raw_children(t, &raw, el, (tag, &opens, fixed));
-                    t.markup.push_str(&format!("</{tag}>"));
-                } else if !t.p.is_void(tag) {
-                    self.write_children(t, el);
+                if !t.p.is_void(tag) {
+                    match t.w.raw.filter(|r| r.has(self.cx, tag)) {
+                        Some(raw) => self.write_raw_children(t, &raw, el, (tag, &opens, fixed)),
+                        None => self.write_children(t, el),
+                    }
                     t.markup.push_str(&format!("</{tag}>"));
                 }
             }

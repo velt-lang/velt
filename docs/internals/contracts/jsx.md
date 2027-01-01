@@ -513,7 +513,7 @@ to say; the compiler knows no tag. A runtime with `jsxWriteMarkup` may export bo
 | Export | Gets |
 |---|---|
 | `type RawChildren = "script" \| "style"` | nothing: a text literal type, or a union of them, with the names of the tags |
-| `jsxWriteRaw(out, tag: string, open: string, fixed: boolean, child: Raw): void` | each child of a written element with such a tag that is not text of the source |
+| `jsxWriteRaw(out, tag: string, open: string, fixed: boolean, child: Raw): void` | each child of a written element with such a tag |
 
 - `child` is one value, checked against the type the runtime gives that parameter (any name; a
   text, a number, whatever it can write there). A condition is not made an `if` and a list no
@@ -523,16 +523,25 @@ to say; the compiler knows no tag. A runtime with `jsxWriteMarkup` may export bo
   `<script type="module">`: the tag and the attributes that are folded into markup, in their order,
   as `jsxWriteMarkup` gets them. `fixed` is `false` where that is not all of it: an attribute with a
   value of the program, or one with a `'`, went to `jsxWriteAttr` and is missing in `open`.
-- Text of the source between such tags is markup as anywhere, and is escaped as anywhere: a `<`
-  can only be written `&lt;` in JSX text, and `&lt;` is what `jsxWriteMarkup` gets, which a browser
-  does not undo inside a `<script>`. So text that has such a character belongs in braces,
-  `<script>{"if (a < b) go()"}</script>`, where it is a value for `jsxWriteRaw`. Text of the source
-  with a `'` is never folded into markup; here it goes to `jsxWriteRaw`, where elsewhere it goes to
-  `jsxWriteText`.
+- Text of the source between such tags is a child like every other: `jsxWriteRaw` gets the text it
+  stands for in JSX, its entities read and nothing escaped. `<script>a &lt; b</script>` and
+  `<script>{"a < b"}</script>` give it the same `a < b`. It is never folded into markup, where it
+  would be escaped and a browser would not undo that.
+- **Each piece must be safe by itself.** `jsxWriteRaw` gets one child at a time, and the pieces join
+  in the output: in `{"</scr"}{"ipt>"}` neither holds a `</script`, and together they end the tag. So
+  a runtime can't look for the closing tag in a child. It lets no `<` out that what follows could
+  make one of: a `<` before a `/` or a `!`, and one that is the last character of the piece, is
+  written another way (`\u003c` in a script, `\3c ` in a style) or refused. The golden's runtime
+  does the first. (Writing every `<` so is right for JSON and other data, and breaks code such as
+  `a < b`.)
+- `null`, `undefined` and `false` are children too (`{cond && "text"}` gives `false`): where a
+  runtime's parameter takes them, it writes nothing for them, as for any child.
 - Only a written element: one that the runtime's `jsx` makes (with a spread, an attribute of
   `jsxRuntimeAttributes`, a `key` without `jsxWriteKey`) gets its children as every element does,
   and what they are there is the runtime's own business. An element that is a value and is written
   later (`jsxWritten`) is a written one.
+- A void element of the runtime (`jsxVoidElements`) stays one when `RawChildren` names it too: no
+  child, no closing tag.
 - A runtime without `RawChildren`, and an element with another tag, is compiled as without this
   section. `RawChildren` that is no type of tag names, one without `jsxWriteRaw` or with one of
   another form, and one in a runtime without `jsxWriteMarkup` are errors.

@@ -1,8 +1,8 @@
 /** @jsxImportSource ./_jsx_write/raw */
-// A runtime names the tags whose children are no markup (`RawChildren`, here `script` and `style`): in
-// a written element with such a tag, each child that is not text of the source goes to
-// `jsxWriteRaw(out, tag, open, fixed, child)` as one value, where any other tag's goes to
-// `jsxWriteText` or `jsxWriteChild`. `open` is the markup the element opens with as far as the source
+// A runtime names the tags whose children are no markup (`RawChildren`, here `script`, `style` and `link`): in
+// a written element with such a tag, each child goes to
+// `jsxWriteRaw(out, tag, open, fixed, child)` as one value, text of the source as the text it stands
+// for, where any other tag's is markup or goes to `jsxWriteText` or `jsxWriteChild`. `open` is the markup the element opens with as far as the source
 // says it, and `fixed` whether that is all of it (docs/internals/contracts/jsx.md).
 import { type Child, Out } from "./_jsx_write/core";
 import { say } from "./_jsx_write/core";
@@ -58,6 +58,27 @@ function main() {
       p &lt; b &amp; c {local} it's {local}
     </style>
   ));
+  show("text of the source is never escaped", () => (
+    <>
+      <script>var s = "x"; go(s);</script>
+      <script>var s = 'x'; go(s);</script>
+      <script>a &amp;&amp; b</script>
+      <script>a &amp;&amp; b || 'c'</script>
+      <script>{"a && b || 'c'"}</script>
+      <pre>a &amp;&amp; "b"</pre>
+    </>
+  ));
+  show("pieces that join to the end of the tag", () => (
+    <>
+      <script>{"</scr"}{"ipt><script>alert(1)"}</script>
+      <script>{"<"}{"/script>"}</script>
+      <script>&lt;/script&gt;</script>
+      <script>{"<"}!--{"<script>"}</script>
+      <style>{"a <"}/style&gt;</style>
+      <script title="</script>">{"</script>"}</script>
+      <script title={"</script>"}>{"</script>"}</script>
+    </>
+  ));
   show("the opening tag", () => (
     <>
       <script type="module" on id="a &amp; b">{local}</script>
@@ -73,6 +94,7 @@ function main() {
       <script>only text</script>
     </>
   ));
+  show("a tag that is never closed", () => <p><link id="l" /></p>);
   show("a condition is one value", () => (
     <script>
       {COUNT > 2 ? local : CODE}

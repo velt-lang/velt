@@ -1,16 +1,15 @@
 //! Tags whose children are no markup (docs/internals/contracts/jsx.md "Children that are no
 //! markup"): a runtime that writes markup may export a type [`TAGS`], a union of tag names, and a
-//! function [`WRITE`]. In a written element with such a tag, every child that is not text of the
-//! source goes to `jsxWriteRaw(out, tag, open, fixed, child)` as a value, in place of `jsxWriteText`
-//! and `jsxWriteChild`. Which tags these are, and what is done with a child, is the runtime's to say:
-//! the compiler knows no tag.
+//! function [`WRITE`]. In a written element with such a tag, every child, text of the source too, goes
+//! to `jsxWriteRaw(out, tag, open, fixed, child)` as a value, in place of `jsxWriteMarkup`,
+//! `jsxWriteText` and `jsxWriteChild`. Which tags these are, and what is done with a child, is the
+//! runtime's to say: the compiler knows no tag.
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::children::{child_span, real_children};
 use super::component::synthetic;
-use super::escape::escape_html;
 use super::provider::{function, type_export};
 use super::write::{Writer, Writing};
 use crate::body::{FnCx, Want};
@@ -116,9 +115,10 @@ fn tag_names(cx: &mut Ctx, ty: TyId) -> Option<Vec<String>> {
 }
 
 impl FnCx<'_, '_> {
-    /// The children of `<tag …>` whose children are no markup. Text of the source is markup as in any
-    /// element; every other child is a value for `jsxWriteRaw`, with the markup the element opens with as
-    /// far as the source says it (`open`), and whether that is all of it (`fixed`).
+    /// The children of `<tag …>` whose children are no markup. Each is a value for `jsxWriteRaw`, text of
+    /// the source as the text it stands for (entities read, nothing escaped: what reads such an element
+    /// undoes none), with the markup the element opens with as far as the source says it (`open`), and
+    /// whether that is all of it (`fixed`).
     pub(super) fn write_raw_children(
         &mut self,
         t: &mut Writing<'_>,
@@ -127,15 +127,6 @@ impl FnCx<'_, '_> {
         (tag, open, fixed): (&str, &str, bool),
     ) {
         for c in real_children(&el.children) {
-            if let ast::JsxChild::Text { value, span } = c {
-                if value.contains('\'') {
-                    let h = self.str_lit(value, *span);
-                    self.write_raw(t, raw, (tag, open, fixed), h);
-                } else {
-                    t.markup.push_str(&escape_html(value));
-                }
-                continue;
-            }
             if matches!(c, ast::JsxChild::Element(_)) && !self.fits(t.p.element, raw.child) {
                 self.element_refused(t, raw, tag, child_span(c));
                 continue;
