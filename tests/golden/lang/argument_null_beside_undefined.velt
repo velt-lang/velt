@@ -1,0 +1,52 @@
+// What an argument or an expected type says of `R` in `R | undefined`, its own `null` included.
+function f<R>(x: R | undefined, d: () => R): R {
+  return x === undefined ? d() : x;
+}
+
+function g<R>(x: R | null, d: () => R): R {
+  return x === null ? d() : x;
+}
+
+function h<R>(x: R | undefined): R | undefined {
+  return x;
+}
+
+function k<R>(x?: R): R[] {
+  return x === undefined ? [] : [x];
+}
+
+function b<R>(x: R | null | undefined, d: R): R {
+  return x ?? d;
+}
+
+function un(n: number): string | null | undefined {
+  return n === 0 ? null : n === 1 ? undefined : "s";
+}
+
+for (const n of [0, 1, 2]) {
+  const a = f(un(n), () => null);
+  console.log(a);
+  const d = h(un(n));
+  console.log(d);
+  console.log(k(un(n)));
+  console.log(b(un(n), "d"));
+  const m = new Map<string, string | null>([
+    ["a", null],
+    ["b", "x"],
+  ]);
+  console.log(h(m.get("a")), h(m.get("b")), h(m.get("c")));
+}
+
+class Sig<T> {
+  constructor(public v: T) {}
+  get(): T {
+    return this.v;
+  }
+  or<R>(f: (t: T) => R): R | undefined {
+    return f(this.v);
+  }
+}
+
+const s = new Sig<string | null>(null);
+const z: string | null | undefined = s.or((t) => t);
+console.log(z, s.or((t) => t));

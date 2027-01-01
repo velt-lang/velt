@@ -119,6 +119,8 @@ impl FnCx<'_, '_> {
         let at_expr = strip(inner);
         let at = at_expr.span;
         let outer = self.awaited_call.replace(at);
+        let whole = exp.filter(|t| self.cx.ty.core(*t).is_some());
+        self.awaited_whole = whole.map(|t| (at, self.cx.ty.promise(t)));
         // The promise of a variable just set (`p ??= open(); await p`), not its `undefined`.
         let payloads = self.payload_spans.len();
         self.mark_value(inner, false);

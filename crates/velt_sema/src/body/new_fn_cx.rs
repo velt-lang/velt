@@ -125,6 +125,8 @@ impl<'a, 'm> FnCx<'a, 'm> {
             unsafe_depth: 0,
             explicit_type_spans: None,
             signature_result_hint: None,
+            awaited_whole: None,
+            arrows_give: Default::default(),
             signature_unfixed: vec![],
             overload_any: Default::default(),
             in_signature_call: false,

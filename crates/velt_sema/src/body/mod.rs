@@ -445,6 +445,12 @@ pub(crate) struct FnCx<'a, 'm> {
     /// implementation (`overload_call::signature_value`), taken by that call
     /// (`signature_slots`): it fixes the implementation's type parameters nothing else fixes.
     pub signature_result_hint: Option<TyId>,
+    /// The call about to be checked is awaited where this promise is expected, whose value may be `null` or
+    /// `undefined`; the call's own expected type leaves that out.
+    pub awaited_whole: Option<(Span, TyId)>,
+    /// Whether an argument's arrows check where they may give neither `null` nor `undefined`
+    /// (`arrow_result_core`), by its place and the type they are to give.
+    pub arrows_give: FxHashMap<(Span, TyId), bool>,
     /// The implementation's type parameters that call left unfixed although its result
     /// mentions them (`signature_slots`).
     pub signature_unfixed: Vec<String>,

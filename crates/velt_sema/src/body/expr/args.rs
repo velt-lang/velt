@@ -62,6 +62,7 @@ impl FnCx<'_, '_> {
         let c_fn = std::mem::take(&mut self.c_args);
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
         let signature_result = self.signature_result_hint.take();
+        let awaited = self.awaited_whole.take().filter(|(at, _)| *at == span);
         let receiver = std::mem::take(&mut self.f32_receiver);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
@@ -113,7 +114,7 @@ impl FnCx<'_, '_> {
         // as an `i32`), but the arguments' own types decide the slots. Error types are not
         // inferred from it (the `Promise<T>` an `await` expects may reject with anything).
         let mut context = slots.clone();
-        let mut untold = None;
+        let (mut untold, mut wider) = (None, vec![]);
         // A bare `T` result expected as `R | undefined`: an arrow may give `T = R`.
         let ret_core = self.ret_core(c, exp);
         let whole = exp;
@@ -130,7 +131,10 @@ impl FnCx<'_, '_> {
         });
         if let Some(e) = exp {
             let e = self.cx.ty.without_error_types(e);
-            self.cx.match_context(c.ret, e, &mut context);
+            wider = self.cx.match_context(c.ret, e, &mut context);
+            if let Some(whole) = awaited {
+                wider.extend(self.awaited_wider(c, whole, &slots, &context));
+            }
             untold = self.untold_context(c, args, &slots, e);
         }
         let nulls = self.null_args(c, args);
@@ -171,7 +175,7 @@ impl FnCx<'_, '_> {
         }
         let args_before = self.cx.diags.len();
         self.cx.type_level.tuple_rest_miss = None;
-        let flags = (collect, system, ret_core, c_fn);
+        let flags = (collect, system, (ret_core, &wider[..]), c_fn);
         let at = (span, exp.zip(whole));
         let checked = self.args_told_apart(
             (c, args),
