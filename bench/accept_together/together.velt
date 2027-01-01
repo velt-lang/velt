@@ -1,0 +1,64 @@
+// Several workers accept on one listener while clients connect with pauses between them: how long does a
+// worker stand still? Each worker has tasks that only sleep; the longest they were late is told.
+import { connect, listen, TcpListener } from "velt/net";
+import { workerCount } from "velt/task";
+
+const ACCEPTORS = 8;
+const SLEEPERS = 32;
+const LATE = new Atomic<u64>(0);
+const TAKEN = new Atomic<u64>(0);
+const OVER = new Atomic<u64>(0);
+
+async function take(l: TcpListener) {
+  while (OVER.load() === 0) {
+    try {
+      const c = await l.accept();
+      TAKEN.add(1);
+      c.close();
+    } catch (e) {
+      return;
+    }
+  }
+}
+
+async function beat() {
+  while (OVER.load() === 0) {
+    const t = Date.now();
+    await sleep(10);
+    const late = (Date.now() - t - 10) as u64;
+    if (late > 1000 && late > LATE.load()) {
+      console.log(`a task slept ${late} ms too long after ${TAKEN.load()} connections`);
+    }
+    LATE.max(late);
+  }
+}
+
+async function main() {
+  const rounds = Number(process.env.ROUNDS ?? "20000");
+  const l = await listen("127.0.0.1:0");
+  for (let i = 0; i < ACCEPTORS; i++) {
+    spawn(take(l));
+  }
+  for (let i = 0; i < SLEEPERS; i++) {
+    spawn(beat());
+  }
+  let slow = 0;
+  for (let n = 1; n <= rounds; n++) {
+    const t = Date.now();
+    const c = await connect(`127.0.0.1:${l.port}`);
+    await c.read();
+    c.close();
+    if (Date.now() - t > 1000) {
+      slow++;
+    }
+    if (n % 64 === 0) {
+      await sleep(5);
+    }
+  }
+  await sleep(1500);
+  OVER.store(1);
+  console.log(
+    `${workerCount()} workers: ${TAKEN.load()} taken, ${slow} answered after over a second, the latest sleep ${LATE.load()} ms late`,
+  );
+  process.exit(0);
+}
