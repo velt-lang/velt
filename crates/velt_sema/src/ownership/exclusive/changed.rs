@@ -20,7 +20,8 @@
 
 use super::uses::{Access, Use};
 use super::ArgUses;
-use crate::hir::{DefId, LocalId};
+use crate::ctx::Ctx;
+use crate::hir::{AdtKind, DefId, LocalId, TyId, TyKind};
 
 /// The captures of whole variables holding an object (`by_reference`) that another argument
 /// passes the callee mutably borrowed or borrowed, taken out of `uses` to be shared: the
@@ -28,15 +29,19 @@ use crate::hir::{DefId, LocalId};
 /// when a use of such a variable rules it out (a move, a change while an argument is evaluated),
 /// or when there is none. `kept`: the callee only keeps the closures it is given, so one made
 /// inside an argument (the rest array of `hs.unshift(() => { this.n++; })`) is as one passed itself.
+///
+/// So are those of a data object (`data`) of which the callee changes what a part refers to, an array or
+/// an instance (`props.items.map((t) => props.row(t))`): the object holds the same parts before and after.
 pub(super) fn share_changed_captures(
     uses: &mut ArgUses,
     kept: bool,
     by_reference: impl Fn(LocalId) -> bool,
+    data: impl Fn(LocalId) -> bool,
 ) -> Option<Vec<(DefId, LocalId)>> {
     let capture = |u: &Use| -> Option<(DefId, LocalId)> {
         let (c, outer) = u.capture?;
         let whole = u.place.proj.is_empty() && u.access != Access::Unique;
-        (whole && by_reference(outer)).then_some((c, outer))
+        (whole && (by_reference(outer) || data(outer))).then_some((c, outer))
     };
     if kept {
         for (direct, nested) in uses.iter_mut() {
@@ -67,6 +72,7 @@ pub(super) fn share_changed_captures(
                     }
                     match w.access {
                         Access::Move if w.capture.is_none() => return None,
+                        Access::Unique if data(cap.1) && !in_part(w) => return None,
                         Access::Unique => lent = true,
                         _ => {}
                     }
@@ -83,6 +89,16 @@ pub(super) fn share_changed_captures(
         }
     }
     (!taken.is_empty()).then_some(taken)
+}
+
+/// Is `t` the type of a data object: one of fields, which is no class instance?
+pub(super) fn data_object(cx: &Ctx, t: TyId) -> bool {
+    matches!(cx.ty.kind(t), TyKind::Adt(d, _) if cx.adt(*d).is_some_and(|a| a.kind != AdtKind::Class))
+}
+
+/// Does `w` change only what a part of the variable refers to?
+fn in_part(w: &Use) -> bool {
+    w.identity && w.capture.is_none() && !w.place.proj.is_empty()
 }
 
 /// The captures of whole variables holding a class instance (`instance`) by closures that are

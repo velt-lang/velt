@@ -18,12 +18,14 @@ function Twice(props: { n: number }) {
 }
 
 // Refused by a pass over the finished bodies.
-function Same<T>(props: { items: T[]; show: (item: T) => string }) {
+function Grown(props: { items: number[] }) {
+  const items = props.items;
   return (
     <p>
-      {props.items.map((item) => (
-        <b>{props.show(item)}</b>
-      ))}
+      {items.map((item) => {
+        items.push(item);
+        return <b>{item}</b>;
+      })}
     </p>
   );
 }
