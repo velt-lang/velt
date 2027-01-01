@@ -52,11 +52,7 @@ export function writeEntry(fd: i32, text: usize): void {
     addressStore<u8>(format + HEADER, 37);
     addressStore<u8>(format + HEADER + 1, 115);
     addressStore<u8>(format + HEADER + 2, 0);
-    syslog$log(
-      fd === 1 ? NOTICE : ERROR,
-      Ptr.orNull<u8>(format + HEADER),
-      Ptr.orNull<u8>(text),
-    );
+    syslog$log(fd === 1 ? NOTICE : ERROR, Ptr.orNull<u8>(format + HEADER), Ptr.orNull<u8>(text));
   }
   freeBlock(format);
 }
