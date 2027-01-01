@@ -20,6 +20,11 @@ class Box {
   }
 }
 
+class Plain {
+  n: number = 0;
+  at: number = 7;
+}
+
 function box(): Box {
   log.push("box");
   return new Box();
@@ -52,6 +57,34 @@ function main() {
     view(() => (
       <p>
         <Gives key={nums[next(1)]} n={1} />
+      </p>
+    )),
+  );
+
+  // A `Proxy`'s handler is asked once for each.
+  const asked: Plain = new Proxy(new Plain(), {
+    get(target, name) {
+      log.push(`get ${String(name)}`);
+      return name === "n" ? 0 : target.at;
+    },
+  });
+  show("a proxy's field", view(() => <p>{asked.n && <b>x</b>}</p>));
+  show(
+    "as a key",
+    view(() => (
+      <p>
+        <Gives key={asked.at} n={1} />
+      </p>
+    )),
+  );
+
+  // A condition of type `any` gives a child of any kind.
+  const o: any = JSON.parse('{"zero":0,"empty":"","none":null,"yes":"yes"}');
+  show(
+    "an any",
+    view(() => (
+      <p>
+        {o.zero && <b>x</b>}|{o.empty && <b>x</b>}|{o.none && <b>x</b>}|{o.yes && <b>x</b>}
       </p>
     )),
   );
