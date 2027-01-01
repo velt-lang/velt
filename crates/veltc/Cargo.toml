@@ -27,6 +27,7 @@ vpm.workspace = true
 velt_opt.workspace = true
 velt_fmt.workspace = true
 velt_lsp.workspace = true
+velt_js.workspace = true
 velt_tscompat.workspace = true
 velt_lint.workspace = true
 velt_doc = { path = "../velt_doc" }

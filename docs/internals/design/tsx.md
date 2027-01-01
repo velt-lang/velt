@@ -213,6 +213,14 @@ and offers each fix as a preferred quick fix
 ([editors](https://veltlang.com/docs/tooling/editors/#code-shared-with-typescript)). In both, the
 files in scope are those in the folders, so an import leaving them is `outside-import`.
 
+**Writing the client's half.** `velt build --js src/page.tsx -o dist` writes a page's first file and
+what it imports as JavaScript modules ([the CLI](../contracts/cli.md)), without `tsc` or a bundler:
+types become white space, so lines and columns stay, and TSX the calls or shapes of its runtime. It
+always lints the files a page shares with the program, as errors. A `#name` gives a page a file of
+its own (`browser: "./src/clock.browser.ts"`), and an import of the server's file by its path is an
+error. (A file that takes nothing of std and that no `#name` names is like any other.) A page's own files
+are TypeScript that Velt only reads, but `.velt` files are Velt wherever they are; keep the first one outside `src/`, whose files `velt check` checks as Velt.
+
 ## Compilation
 
 - **Syntax** (`crates/velt_syntax`): `parser/jsx.rs` decides where an element starts and parses

@@ -80,6 +80,7 @@ pub(super) fn parse_build(
                     flag,
                 )?)?)
             }
+            "--js" if !is_run => b.js = true,
             "--emit" if !is_run => {
                 b.emit = parse_emit(&take_value(inline.as_deref(), &mut it, flag)?)?
             }
@@ -94,6 +95,9 @@ pub(super) fn parse_build(
                 }
             }
         }
+    }
+    if b.js {
+        refuse_with_js(&b, static_link)?;
     }
     if static_link {
         if b.host.is_some() {
@@ -111,6 +115,31 @@ pub(super) fn parse_build(
         )?);
     }
     Ok((b, prog_args))
+}
+
+/// What says how a program is compiled means nothing to modules that are written as they stand.
+fn refuse_with_js(b: &BuildArgs, static_link: bool) -> Result<(), String> {
+    let given = [
+        (b.target.is_some(), "--target"),
+        (b.host.is_some(), "--host"),
+        (static_link, "--static"),
+        (b.cpu.is_some(), "--cpu"),
+        (b.threads, "--threads"),
+        (b.backend.is_some(), "--backend"),
+        (b.emit != Emit::Exe, "--emit"),
+        (b.debug_info, "-g"),
+        (b.report_numbers, "--report"),
+    ];
+    match given.iter().find(|(given, _)| *given) {
+        Some((_, flag)) => Err(format!(
+            "`{flag}` says how a program is compiled; `velt build --js` writes JavaScript modules"
+        )),
+        None if b.input.is_none() => Err(
+            "`velt build --js` needs the page's first file: `velt build --js src/page.tsx -o <dir>`"
+                .into(),
+        ),
+        None => Ok(()),
+    }
 }
 
 /// The target of `--static` (with `--target <target>`, if given, on a `host_os`/`host_arch`

@@ -4,6 +4,7 @@
 
 use velt_common::FileId;
 use velt_js::{written, How, Tsx, Written};
+use velt_syntax::ast::Lit;
 use velt_syntax::{parse_with, ParseOptions};
 
 fn write(source: &str, tsx: Tsx) -> Result<Written, Vec<String>> {
@@ -230,6 +231,45 @@ fn what_only_javascript_has() {
     );
 }
 
+#[test]
+fn import_meta_stands_as_it_is() {
+    strips(
+        "f(a ? import.meta : b, import.meta.url as string);",
+        "f(a ? import.meta : b, import.meta.url );",
+    );
+}
+
+#[test]
+fn a_defined_name_is_its_value() {
+    let defines = [
+        ("__DEV__", Lit::Bool(false)),
+        ("__NAME__", Lit::Str("a\"b".into())),
+        (
+            "__N__",
+            Lit::Int {
+                value: 5u128.into(),
+                suffix: None,
+            },
+        ),
+    ];
+    let defines = defines.map(|(n, l)| (n.to_string(), l)).into();
+    let source =
+        "f(__DEV__, { __NAME__ }, (__DEV__) => __DEV__, true, null, __N__, __N__.toFixed());";
+    let options = ParseOptions {
+        defines: Some(&defines),
+        ..Default::default()
+    };
+    let module = parse_with(FileId(0), source, &options).module;
+    let how = How {
+        tsx: Tsx::Calls(""),
+        specifier: &|s| s.to_string(),
+    };
+    let out = written(&module, source, &how).expect("JavaScript").text;
+    let expected =
+        "f(false, { __NAME__: \"a\\\"b\" }, (__DEV__) => __DEV__, true, null, 5, (5).toFixed());";
+    assert_eq!(out, expected);
+}
+
 const PAGE: &str = "import { Row } from \"./row\";
 export const Page = (p: P) => <main class=\"a\" id={p.id as string}>
   Hello &amp; {p.name}
@@ -262,16 +302,58 @@ fn tsx_as_shapes() {
     let shape = "const _shape1 = _template([\"main\", { \"class\": \"a\" }, [[\"id\", 0]], \
                  [\"Hello & \", 1, 2, [\"i\", {  }, [[\"onClick\", 3]], [4]]]], [2, 0, 0, 3, 1]); ";
     assert!(out.contains(shape), "{out}");
-    let page = "_block(_shape1, [p.id          , p.name, _child(Row, { ...p.row, \
+    let page = "_block(_shape1, [p.id          , p.name, _child(Row, { ..._spread(p.row), \
                 children: [_shape0.still, (p.a, p.b)] }, 1), () => go(p ), `n ${p.n}`])";
     assert!(out.contains(page), "{out}");
     assert_eq!(out.lines().count(), PAGE.lines().count());
 }
 
 #[test]
+fn a_spread_on_an_element_is_a_live_value() {
+    let source = "f(<a b=\"1\" {...p as any} c={2}/>);";
+    let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    assert!(out.contains("[\"a\", { \"b\": \"1\" }, [[\"...\", 0], [\"c\", 1]], []], [2, 2])"));
+    assert!(out.ends_with("f(_block(_shape0, [p       , 2]));"), "{out}");
+}
+
+#[test]
+fn only_what_is_called_is_imported() {
+    let head = |source: &str| {
+        let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+        out.split(" from ").next().unwrap_or_default().to_string()
+    };
+    let two = "import { block as _block, template as _template }";
+    assert_eq!(head("f(<a b={1}/>);"), two);
+    // An input's model is given to its template.
+    let source = "f(<input model={m}/>);";
+    assert!(head(source).contains("model as _model"));
+    let out = write(source, Tsx::Shapes("ui")).expect("JavaScript").text;
+    assert!(out.contains("[4], _model)"), "{out}");
+}
+
+#[test]
+fn what_is_still_imported() {
+    let source = "import { a, type B, c as d } from \"m\";\nimport * as n from \"n\";\n\
+                  import { T } from \"t\";\nexport { e as f } from \"e\";\nexport * from \"s\";\n\
+                  let x: T = a(d, n);";
+    let out = write(source, Tsx::Calls("ui")).expect("JavaScript");
+    let names = |i: &velt_js::Imported| {
+        let names: Vec<&str> = i.names.iter().map(|n| n.0.as_str()).collect();
+        format!("{}: {}", i.from, names.join(" "))
+    };
+    let all: Vec<String> = out.imports.iter().map(names).collect();
+    assert_eq!(all, ["m: a c", "n: ", "e: e", "s: "]);
+    for (name, span) in out.imports.iter().flat_map(|i| &i.names) {
+        assert_eq!(&source[span.lo as usize..span.hi as usize], name);
+    }
+}
+
+#[test]
 fn names_tsx_adds_are_new_ones() {
     let out = js("const _jsx = 1; f(<a/>);");
-    assert!(out.contains("jsx as __jsx,") && out.ends_with("const _jsx = 1; f(__jsx(\"a\", {}));"));
+    assert!(
+        out.contains("{ jsx as __jsx }") && out.ends_with("const _jsx = 1; f(__jsx(\"a\", {}));")
+    );
 }
 
 #[test]
