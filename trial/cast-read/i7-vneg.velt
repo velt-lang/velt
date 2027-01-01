@@ -1,0 +1,10 @@
+function keep<F extends () => void>(f: F): F { return f; }
+const f = keep(() => 19);
+const bad: string = f();
+const g = (): number => 20;
+const wrong: string = keep(g)();
+function one<T extends (n: number) => void>(cb: T): any { return cb(1); }
+one((x: string) => x);
+one((x: number, y: number) => x + y);
+function calls<T extends () => void>(f: T): void { f(42); }
+function wrongResult<T extends () => void>(f: T): number { return f(); }

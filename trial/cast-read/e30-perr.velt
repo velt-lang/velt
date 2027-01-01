@@ -1,0 +1,20 @@
+class Offline extends Error {
+  code: number = 42;
+  retry: boolean = true;
+}
+
+class Busy extends Error {
+  code: number = 24;
+  retry: boolean = false;
+}
+
+function render(value: Error): number {
+  return JSON.stringify(value).length;
+}
+
+const values: Error[] = [new Offline("down"), new Busy("wait")];
+let lengthSum = 0;
+for (let i = 0; i < 25000; i++) {
+  lengthSum += render(values[i % 2]);
+}
+console.log(lengthSum);

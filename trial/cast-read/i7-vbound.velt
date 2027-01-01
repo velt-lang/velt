@@ -1,0 +1,8 @@
+function use<T extends () => void>(f: T): void {
+  f();
+}
+function bad<T extends () => void>(f: T): string {
+  return f();
+}
+use((n: number) => n);
+use(17);

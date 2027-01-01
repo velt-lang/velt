@@ -1,0 +1,32 @@
+// A key list reads the named properties in order, even a getter on the prototype (#8112).
+class Item {
+  n = 1;
+
+  get next(): number {
+    console.log("next");
+    return ++this.n;
+  }
+
+  get skipped(): number {
+    throw new Error("skipped");
+  }
+}
+
+class Row extends Item {
+  get first(): string {
+    console.log("first");
+    return JSON.stringify({ inside: 3 });
+  }
+}
+
+const row = new Row();
+console.log(JSON.stringify(row));
+console.log(JSON.stringify(row, ["first", "next", "missing", "n", "next"]));
+console.log(JSON.stringify({ row }, ["row", "n", "next"]));
+console.log(JSON.stringify([row], ["next", "n"]));
+try {
+  console.log(JSON.stringify(row, ["skipped", "next"]));
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(JSON.stringify(row));

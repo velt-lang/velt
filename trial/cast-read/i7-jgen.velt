@@ -1,0 +1,18 @@
+class Item<T> {
+  n = 0;
+  get self(): Item<T> {
+    console.log("read");
+    return this;
+  }
+  get empty(): unknown {
+    return undefined;
+  }
+}
+const one = new Item<number>();
+console.log(JSON.stringify(one, ["empty","n"]));
+try {
+  console.log(JSON.stringify(one, ["self"]));
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+console.log(JSON.stringify(one));

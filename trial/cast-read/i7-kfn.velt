@@ -1,0 +1,3 @@
+function read<T extends () => void>(f: T): any { return f(); }
+const generic = <T extends () => void>(f: T): any => read(() => f());
+console.log(generic(() => 12));

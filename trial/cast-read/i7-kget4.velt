@@ -1,0 +1,14 @@
+// check: no leaks
+function read<T extends () => void>(o: { readonly visit: T }): any {
+  const visit = o.visit;
+  return visit();
+}
+class Options {
+  gets: number = 0;
+  get visit(): () => number {
+    this.gets++;
+    return () => 17;
+  }
+}
+const o = new Options();
+console.log(read(o), o.gets);

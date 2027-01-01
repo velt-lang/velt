@@ -1,0 +1,48 @@
+// Method calls and field reads through `any` on objects of a class hierarchy: 1M `any` values
+// holding a base class and its subclasses, each call dispatched on the object's class.
+class Node {
+  constructor(public v: i64) {}
+  weight(): i64 {
+    return this.v;
+  }
+}
+class Twice extends Node {
+  override weight(): i64 {
+    return this.v * 2;
+  }
+}
+class Thrice extends Twice {
+  override weight(): i64 {
+    return this.v * 3;
+  }
+}
+class Neg extends Node {
+  override weight(): i64 {
+    return -this.v;
+  }
+}
+
+function main() {
+  const n = 1000000;
+  const xs: any[] = [];
+  for (let i = 0; i < n; i++) {
+    const k = i % 4;
+    if (k == 0) {
+      xs.push(new Node(i % 100));
+    } else if (k == 1) {
+      xs.push(new Twice(i % 100));
+    } else if (k == 2) {
+      xs.push(new Thrice(i % 100));
+    } else {
+      xs.push(new Neg(i % 100));
+    }
+  }
+  let total: number = 0;
+  for (let round = 0; round < 5; round++) {
+    for (const x of xs) {
+      total += x.weight() as number;
+      total += x.v as number;
+    }
+  }
+  console.log(total);
+}

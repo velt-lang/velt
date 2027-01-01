@@ -1,0 +1,32 @@
+function replace<T extends (n: number) => void>(f: T, g: T) {
+  const change = () => { f = g; return 4; };
+  f(change());
+  f(7);
+}
+function held<T extends (x: number) => void>(o: { f: T }, make: () => number) {
+  const f = o.f;
+  f(make());
+}
+function result<T extends (x: number) => void>(o: { f: T }, x: number): any {
+  const f = o.f;
+  return f(x);
+}
+function main() {
+  let total = 0;
+  const visit = (n: number) => { total += n; return total; };
+  const again = (n: number) => { total -= n; return total; };
+  replace(visit, again);
+  console.log(total);
+  const arg = () => { throw new RangeError("bad"); };
+  try { held({ f: visit }, arg); } catch { console.log("arg", total); }
+  const answer = (n: number): number => {
+    if (n < 0) throw new RangeError("bad");
+    return n + total;
+  };
+  try { console.log(result({ f: answer }, -1)); } catch { console.log("error", total); }
+  console.log(result({ f: answer }, 8));
+  console.log(result({ f: (n: number) => n > 1 }, 3));
+  console.log(result({ f: (n: number) => { total += n; } }, 2));
+  console.log(total);
+}
+main();

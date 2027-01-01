@@ -1,0 +1,15 @@
+type Callback = () => void;
+function invoke<T extends Callback>(o: {cb: T}): any {
+  const f = o.cb;
+  return f();
+}
+class Holder {
+  cb: Callback;
+  constructor(f: Callback) { this.cb = f; }
+}
+const implicit = { cb: () => 1 };
+const explicit: { cb: Callback } = { cb: () => 2 };
+const held = new Holder(() => 3);
+console.log(invoke(implicit));
+console.log(invoke(explicit));
+console.log(invoke(held));

@@ -1,0 +1,12 @@
+function each<T extends (x: number) => void>(xs: number[], options: { visit?: T }): void {
+  const visit = options.visit;
+  if (!visit) return;
+  xs.forEach(x => { visit(x); });
+}
+function run(): void {
+  let total = 0;
+  const add = (n: number) => { total += n; };
+  each([1, 2, 3], { visit: add });
+  console.log(total);
+}
+run();

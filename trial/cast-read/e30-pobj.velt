@@ -1,0 +1,12 @@
+type State = { code: number; retry: boolean };
+
+function render(value: State): number {
+  return JSON.stringify(value).length;
+}
+
+const values: State[] = [{ code: 42, retry: true }, { code: 24, retry: false }];
+let lengthSum = 0;
+for (let i = 0; i < 25000; i++) {
+  lengthSum += render(values[i % 2]);
+}
+console.log(lengthSum);

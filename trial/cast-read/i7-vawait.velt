@@ -1,0 +1,5 @@
+async function read<T extends () => void>(f: T): Promise<any> {
+  const r: any = await f();
+  return r;
+}
+console.log(await read(async () => 6), await read(() => 7));

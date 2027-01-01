@@ -1,0 +1,51 @@
+// Amounts in cents. Compute each line separately, including rounding.
+interface Product {
+  unitPrice(): i64;
+}
+class Article implements Product {
+  constructor(public cents: i64, public discountPercent: i64) {}
+  unitPrice(): i64 { return this.cents; }
+}
+class Service implements Product {
+  constructor(public rate: i64) {}
+  unitPrice(): i64 { return this.rate; }
+}
+interface Line {
+  total(): i64;
+}
+class Sale implements Line {
+  constructor(public product: Product, public quantity: i64) {}
+  total(): i64 {
+    const gross = this.product.unitPrice() * this.quantity;
+    const percent = (this.product as Article).discountPercent;
+    return gross - (gross * percent + 50) / 100;
+  }
+}
+class Labor implements Line {
+  constructor(public rate: i64, public minutes: i64) {}
+  total(): i64 {
+    const billable = this.minutes < 15 ? 15 : this.minutes;
+    return (billable * this.rate + 30) / 60;
+  }
+}
+class Freight implements Line {
+  constructor(public grams: i64, public base: i64) {}
+  total(): i64 {
+    const extra = this.grams > 500 ? this.grams - 500 : 0;
+    return this.base + (extra + 249) / 250 * 60;
+  }
+}
+function main() {
+  const lines: Line[] = [];
+  for (let i: i64 = 0; i < 1000; i++) {
+    if (i % 5 === 0) lines.push(new Labor(9100 + i, 5 + i % 120));
+    else if (i % 5 === 1) lines.push(new Freight(90 + i * 7, 450));
+    else lines.push(new Sale(new Article(1500 + i, i % 21), 1 + i % 9));
+  }
+  let sum: i64 = 0;
+  for (let pass = 0; pass < 10000; pass++) {
+    for (const line of lines) sum += line.total();
+  }
+  console.log(sum);
+}
+main();

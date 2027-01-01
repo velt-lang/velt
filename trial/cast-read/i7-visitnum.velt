@@ -1,0 +1,17 @@
+function each<T extends (x: number) => void>(xs: number[], options: { visit: T }): void {
+  const visit = options.visit;
+  xs.forEach(x => { visit(x); });
+}
+function sum(xs: number[], rounds: number): number {
+  let total = 0;
+  const scale = (x: number) => x * 3 + 1;
+  const keep = (x: number) => x % 4 !== 0;
+  const add = (x: number) => { total += x; return x + 1; };
+  for (let i = 0; i < rounds; i++) {
+    each(xs.map(scale).filter(keep), { visit: add });
+  }
+  return total;
+}
+const xs: number[] = [];
+for (let i = 0; i < 1024; i++) xs.push(i);
+console.log(sum(xs, 2000));

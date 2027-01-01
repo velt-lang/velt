@@ -1,0 +1,13 @@
+function each<T extends (n: number) => void>(o: { visit: T }, count: number): void {
+  const visit = o.visit;
+  for (let i = 0; i < count; i++) visit(i);
+}
+function run(count: number): number {
+  let sum = 0;
+  const add = (n: number) => { sum += n; };
+  const countAndReturn = (n: number) => { sum += n; return sum; };
+  each({ visit: add }, count);
+  each({ visit: countAndReturn }, count);
+  return sum;
+}
+console.log(run(1010));

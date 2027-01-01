@@ -1,0 +1,27 @@
+function read<T extends () => void>(o: { cb: T }): any {
+  return o.cb();
+}
+function invoke<T extends () => void>(o: { cb: T }): any {
+  const f = o.cb;
+  return f();
+}
+function pass<T extends () => void>(o: { cb: T }): T { return o.cb; }
+function pair<T extends () => void>(f: T, g: T): [any, any] {
+  return [f(), g()];
+}
+function two<T extends () => void>(fs: T[]): any {
+  return fs[1]();
+}
+function inc(): number { return ++n; }
+function action(): void { n++; }
+let n = 0;
+const opts = { cb: action };
+const update = { cb: inc };
+console.log(read({ cb: () => "one" }));
+console.log(invoke(update), invoke(opts), n);
+const f = pass(update);
+console.log(f === update.cb);
+console.log(pair(inc, action), n);
+console.log(two([inc, action]), n);
+console.log(two([action, inc]), n);
+console.log(pair(() => "a", () => {}));

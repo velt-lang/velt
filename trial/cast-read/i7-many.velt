@@ -1,0 +1,80 @@
+function send<T>(x: T): void {
+  const box: T[] = [x];
+  const v = box[0];
+  spawn(async () => { const kind = typeof v; });
+}
+
+function step0<T>(x: T): void { send(x); }
+
+async function main() {
+  let n = 0;
+  const jobs: (() => Promise<void>)[] = [async (): Promise<void> => { n++; }];
+  step0({ x0: 0 });
+  step0({ x1: 1 });
+  step0({ x2: 2 });
+  step0({ x3: 3 });
+  step0({ x4: 4 });
+  step0({ x5: 5 });
+  step0({ x6: 6 });
+  step0({ x7: 7 });
+  step0({ x8: 8 });
+  step0({ x9: 9 });
+  step0({ x10: 10 });
+  step0({ x11: 11 });
+  step0({ x12: 12 });
+  step0({ x13: 13 });
+  step0({ x14: 14 });
+  step0({ x15: 15 });
+  step0({ x16: 16 });
+  step0({ x17: 17 });
+  step0({ x18: 18 });
+  step0({ x19: 19 });
+  step0({ x20: 20 });
+  step0({ x21: 21 });
+  step0({ x22: 22 });
+  step0({ x23: 23 });
+  step0({ x24: 24 });
+  step0({ x25: 25 });
+  step0({ x26: 26 });
+  step0({ x27: 27 });
+  step0({ x28: 28 });
+  step0({ x29: 29 });
+  step0({ x30: 30 });
+  step0({ x31: 31 });
+  step0({ x32: 32 });
+  step0({ x33: 33 });
+  step0({ x34: 34 });
+  step0({ x35: 35 });
+  step0({ x36: 36 });
+  step0({ x37: 37 });
+  step0({ x38: 38 });
+  step0({ x39: 39 });
+  step0({ x40: 40 });
+  step0({ x41: 41 });
+  step0({ x42: 42 });
+  step0({ x43: 43 });
+  step0({ x44: 44 });
+  step0({ x45: 45 });
+  step0({ x46: 46 });
+  step0({ x47: 47 });
+  step0({ x48: 48 });
+  step0({ x49: 49 });
+  step0({ x50: 50 });
+  step0({ x51: 51 });
+  step0({ x52: 52 });
+  step0({ x53: 53 });
+  step0({ x54: 54 });
+  step0({ x55: 55 });
+  step0({ x56: 56 });
+  step0({ x57: 57 });
+  step0({ x58: 58 });
+  step0({ x59: 59 });
+  step0({ x60: 60 });
+  step0({ x61: 61 });
+  step0({ x62: 62 });
+  step0({ x63: 63 });
+  step0({ x64: 64 });
+  step0({ x65: 65 });
+  await jobs[0]();
+  console.log(n);
+}

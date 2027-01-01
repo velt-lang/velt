@@ -1,0 +1,3 @@
+function inner<T extends () => void>(f: T): any { return f(); }
+function outer<T extends () => void>(f: T): any { return inner(() => f()); }
+console.log(outer(() => 9));

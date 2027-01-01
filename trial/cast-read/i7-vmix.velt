@@ -1,0 +1,12 @@
+function g2<T extends () => void>(a: T, b: T): void { a(); b(); }
+function ga<T extends () => void>(xs: T[]): void { for (const x of xs) x(); }
+let seen = 0;
+function val(): number { seen++; return 1; }
+function action(): void { seen++; }
+g2(() => 1, () => {});
+g2(() => {}, () => 1);
+ga([() => 1, () => {}]);
+ga([() => 1, () => "s"]);
+g2(val, action);
+ga([val, action]);
+console.log(seen);

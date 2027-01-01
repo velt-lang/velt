@@ -1,0 +1,7 @@
+function result<T extends () => void>(f: T): any {
+  return f();
+}
+
+const read = (): number => 42;
+console.log(result(read));
+console.log(result(() => 17));

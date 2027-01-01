@@ -1,0 +1,61 @@
+// A regular surface sampled at the corner of each grid cell.
+interface Surface {
+  places: f32[];
+  name: string;
+}
+
+class Grid {
+  places: f32[] = [];
+  normals: f32[] = [];
+  name: string = "hill";
+
+  sample(n: i64): void {
+    for (let y: i64 = 0; y < n; y++) {
+      for (let x: i64 = 0; x < n; x++) {
+        this.places.push(x as f32);
+        this.places.push(y as f32);
+        this.places.push(((x * y) as f32) / (n as f32));
+      }
+    }
+  }
+
+  update(n: i64): void {
+    const p = this.places;
+    const out = this.normals;
+    for (let row: i64 = 0; row + 1 < n; row++) {
+      for (let col: i64 = 0; col + 1 < n; col++) {
+        const a = (row * n + col) * 3;
+        const b = a + 3;
+        const c = a + n * 3;
+        const x1 = p[b] - p[a];
+        const y1 = p[b + 1] - p[a + 1];
+        const z1 = p[b + 2] - p[a + 2];
+        const x2 = p[c] - p[a];
+        const y2 = p[c + 1] - p[a + 1];
+        const z2 = p[c + 2] - p[a + 2];
+        const x = y1 * z2 - z1 * y2;
+        const y = z1 * x2 - x1 * z2;
+        const z = x1 * y2 - y1 * x2;
+        const norm = Math.sqrt((x * x + y * y + z * z) as f64);
+        out.push(((x as f64) / norm) as f32);
+        out.push(((y as f64) / norm) as f32);
+        out.push(((z as f64) / norm) as f32);
+      }
+    }
+    this.places.length = ((n - 1) * n * 3) as number;
+  }
+}
+
+function report(value: any, normals: f32[]): void {
+  const shape = value as Surface;
+  let sum = 0.0;
+  for (let i: i64 = 2; i < (normals.length as i64); i += 3) {
+    sum += normals[i] as f64;
+  }
+  console.log(shape.name, shape.places.length, sum.toFixed(3));
+}
+
+const grid = new Grid();
+grid.sample(64);
+grid.update(64);
+report(grid, grid.normals);

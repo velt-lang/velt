@@ -1,0 +1,11 @@
+function both<T extends () => void>(f?: T, o?: { cb?: T }): any { return f?.(); }
+console.log(both(() => 1));
+function field<T extends () => void>(o: { cb: T }): any { const f = o.cb; return f(); }
+console.log(field({ cb: () => 2 }));
+function first<T extends () => void>(a: T, b: T): any { return a(); }
+console.log(first(() => 3, () => {}));
+function inner<T extends () => void>(f: T): any { return f(); }
+function block<T extends () => void>(f: T): any { return inner(() => { return f(); }); }
+console.log(block(() => 4));
+function local<T extends () => void>(f: T): any { const w = () => f(); return inner(w); }
+console.log(local(() => 5));

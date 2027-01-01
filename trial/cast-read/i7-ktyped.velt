@@ -1,0 +1,6 @@
+function typed<T extends () => void>(f: T): void {
+  const w = () => f();
+  const r: void = w();
+  console.log("called");
+}
+typed(() => 42);

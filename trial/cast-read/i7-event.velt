@@ -1,0 +1,12 @@
+class Feed<T extends (n: number) => void> {
+  constructor(public listener: T) {}
+  dispatch(n: number): void { const listener = this.listener; listener(n); }
+}
+function replay(): number {
+  let total = 0;
+  const onValue = (x: number) => { total += x; };
+  const feed = new Feed(onValue);
+  for (let i = 0; i < 1536000; i++) feed.dispatch(i % 1024);
+  return total;
+}
+console.log(replay());

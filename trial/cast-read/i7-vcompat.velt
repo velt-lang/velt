@@ -1,0 +1,12 @@
+function register<T extends () => void>(f: T): () => void { return f; }
+function run<T extends () => void>(f: T): void { const g: () => void = f; g(); }
+function run2<T extends () => void>(f: T): void { exec(f); }
+function exec(f: () => void): void { f(); }
+function run3<T extends () => void>(f: T): void { return f(); }
+let n = 0;
+const read = () => ++n;
+register(read)();
+run(read);
+run2(read);
+run3(read);
+console.log(n);

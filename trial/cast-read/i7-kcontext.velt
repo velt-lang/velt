@@ -1,0 +1,19 @@
+function first<T extends () => void>(a: T, b: T): T { return a; }
+function promise<T extends () => void>(f: T): void {
+  const w = () => f();
+  const g: () => void = w;
+  g();
+}
+function generic<T extends () => void>(x: T): T { return x; }
+function bad<T extends () => void>(f: T): void {
+  const w = () => f();
+  generic(w)();
+}
+let n = 0;
+function add(): string { n++; return "a"; }
+function log(): void { n++; }
+promise(add);
+bad(add);
+const cb: () => void = first(log, add);
+cb();
+console.log(n);

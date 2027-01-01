@@ -1,0 +1,28 @@
+interface Geometry {
+  extent(): i64;
+}
+class Rect implements Geometry {
+  constructor(public width: i64, public height: i64) {}
+  extent(): i64 { return this.width * this.height; }
+}
+class Point implements Geometry {
+  extent(): i64 { return 1; }
+}
+class Draw {
+  constructor(public geometry: Geometry) {}
+}
+function main() {
+  const commands: any[] = [];
+  for (let i: i64 = 1; i <= 256; i++) {
+    commands.push(new Draw(new Rect(i, 257 - i)));
+  }
+  let sum: i64 = 0;
+  for (let frame = 0; frame < 5000; frame++) {
+    for (const command of commands) {
+      const draw = command as Draw;
+      sum += (draw.geometry as Rect).width * (draw.geometry as Rect).height;
+    }
+  }
+  console.log(sum);
+}
+main();

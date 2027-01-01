@@ -1,0 +1,19 @@
+function named<T extends () => void>(x: { cb: T }): any {
+  const f = x.cb;
+  return f();
+}
+function use<T extends () => void>(x: { cb: T }): void {
+  const f = x.cb;
+  f();
+}
+function mixed<T extends () => void>(x: T, y: T): any { return x(); }
+function act(): void {}
+function count(): number { return 7; }
+const a = { cb: act };
+const b = { cb: count };
+console.log(named(a), named(b));
+use(a);
+use(b);
+console.log(named({cb: () => {}}), named({cb: () => 1}));
+console.log(mixed(act, count), mixed(count, act));
+console.log(mixed(() => {}, () => 1), mixed(() => 2, () => {}));

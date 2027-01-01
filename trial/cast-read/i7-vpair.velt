@@ -1,0 +1,3 @@
+function pair<T extends () => void>(a: T, b: T): any { a(); return b(); }
+function first<T extends () => void>(xs: T[]): any { return xs[0](); }
+console.log(pair(() => 1, () => 2), first([() => 3, () => 4]));

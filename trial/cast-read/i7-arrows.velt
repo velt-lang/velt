@@ -1,0 +1,13 @@
+function sum(xs: number[], rounds: number): number {
+  let total = 0;
+  const scale = (x: number) => x * 3 + 1;
+  const keep = (x: number) => x % 4 !== 0;
+  const add = (x: number) => { total += x; };
+  for (let i = 0; i < rounds; i++) {
+    xs.map(scale).filter(keep).forEach(add);
+  }
+  return total;
+}
+const xs: number[] = [];
+for (let i = 0; i < 1024; i++) xs.push(i);
+console.log(sum(xs, 2000));

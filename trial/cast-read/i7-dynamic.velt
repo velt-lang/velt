@@ -1,0 +1,37 @@
+class Named {
+  n = 8;
+  get before(): number {
+    console.log("before");
+    return this.n++;
+  }
+  get after(): number {
+    console.log("after");
+    return this.n;
+  }
+}
+class Child extends Named {
+  get value(): Named {
+    console.log("value");
+    return new Named();
+  }
+}
+class Carry {
+  toJSON(): Child {
+    return new Child();
+  }
+}
+class Self extends Named {
+  toJSON(): Self {
+    console.log("once");
+    return this;
+  }
+}
+const k = ["value", "before", "after", "n", "missing"];
+function show(v: any) {
+  console.log(JSON.stringify(v, k));
+}
+show(new Child());
+show(new Carry());
+show(new Self());
+console.log(JSON.stringify(new Carry(), k));
+console.log(JSON.stringify(new Self(), k));

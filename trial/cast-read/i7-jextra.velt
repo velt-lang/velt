@@ -1,0 +1,17 @@
+class Base {
+  x = 1;
+  get only(): number {
+    console.log("base");
+    return this.x;
+  }
+}
+class More extends Base {
+  get other(): number {
+    console.log("other");
+    return this.x++;
+  }
+}
+function erase(x: any) {
+  console.log(JSON.stringify(x, ["other", "x", "only"]));
+}
+erase(new More());

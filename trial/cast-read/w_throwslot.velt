@@ -1,0 +1,48 @@
+// One implementation throws by itself; the hot ones don't.
+interface Row {
+  size(): i64;
+}
+class A implements Row {
+  constructor(public x: i64) {}
+  size(): i64 {
+    if (this.x < 0) {
+      throw new RangeError("negative");
+    }
+    return this.x;
+  }
+}
+class B implements Row {
+  constructor(public x: i64) {}
+  size(): i64 {
+    return this.x;
+  }
+}
+class C implements Row {
+  constructor(public x: i64) {}
+  size(): i64 {
+    return this.x + 1;
+  }
+}
+function main() {
+  const rows: Row[] = [new A(3)];
+  for (let i: i64 = 0; i < 1000; i++) {
+    if (i % 2 === 0) {
+      rows.push(new B(i));
+    } else {
+      rows.push(new C(i));
+    }
+  }
+  let n: i64 = 0;
+  try {
+    n = rows[0].size();
+    rows.shift();
+    for (let r = 0; r < 20000; r++) {
+      for (const x of rows) {
+        n += x.size();
+      }
+    }
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(n);
+}

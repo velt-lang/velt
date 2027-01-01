@@ -1,0 +1,24 @@
+function read<T extends () => void>(x: { cb: T }): any {
+  const f = x.cb;
+  return f();
+}
+function choose<T extends () => void>(a: T, b: T): T { return a; }
+function callback<T extends () => void>(x: { cb: T }): T { return x.cb; }
+function keep<T extends () => void>(f: T): T { return f; }
+function ignore(): void {}
+let n = 0;
+const o = { cb: () => ++n };
+const fn = callback(o);
+console.log(fn === o.cb);
+const r: any = fn();
+console.log(r, n);
+const f = choose(() => "text", ignore);
+const text: any = f();
+console.log(text);
+function take<T extends () => void>(f: T, x: {cb: T}): any {
+  const v: any = f();
+  return v;
+}
+const a = () => ++n;
+console.log(take(a, {cb: ignore}), take(a, {cb: a}));
+console.log(read({cb:keep(a)}));

@@ -1,0 +1,41 @@
+// One implementation reads a field of an any; the hot ones don't.
+interface Row {
+  size(): i64;
+}
+class A implements Row {
+  constructor(public x: i64[]) {}
+  size(): i64 {
+    const a: any = { v: this.x[0] };
+    return a.v as i64;
+  }
+}
+class B implements Row {
+  constructor(public x: i64) {}
+  size(): i64 {
+    return this.x;
+  }
+}
+class C implements Row {
+  constructor(public x: i64) {}
+  size(): i64 {
+    return this.x + 1;
+  }
+}
+function main() {
+  const rows: Row[] = [new A([1, 2, 3])];
+  for (let i: i64 = 0; i < 1000; i++) {
+    if (i % 2 === 0) {
+      rows.push(new B(i));
+    } else {
+      rows.push(new C(i));
+    }
+  }
+  let n: i64 = rows[0].size();
+  rows.shift();
+  for (let r = 0; r < 20000; r++) {
+    for (const x of rows) {
+      n += x.size();
+    }
+  }
+  console.log(n);
+}

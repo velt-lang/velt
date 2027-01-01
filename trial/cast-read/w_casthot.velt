@@ -1,0 +1,48 @@
+// Every hot method casts an interface value to its class.
+interface Shape {
+  area(): i64;
+}
+class Sq implements Shape {
+  constructor(public s: i64) {}
+  area(): i64 {
+    return this.s * this.s;
+  }
+}
+class Dot implements Shape {
+  constructor(public d: i64) {}
+  area(): i64 {
+    return this.d;
+  }
+}
+interface Row {
+  size(): i64;
+}
+class B implements Row {
+  constructor(public x: Shape) {}
+  size(): i64 {
+    return (this.x as Sq).s;
+  }
+}
+class C implements Row {
+  constructor(public x: Shape) {}
+  size(): i64 {
+    return (this.x as Dot).d;
+  }
+}
+function main() {
+  const rows: Row[] = [];
+  for (let i: i64 = 0; i < 1000; i++) {
+    if (i % 2 === 0) {
+      rows.push(new B(new Sq(i)));
+    } else {
+      rows.push(new C(new Dot(i)));
+    }
+  }
+  let n: i64 = 0;
+  for (let r = 0; r < 20000; r++) {
+    for (const x of rows) {
+      n += x.size();
+    }
+  }
+  console.log(n);
+}

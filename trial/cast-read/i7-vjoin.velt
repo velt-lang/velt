@@ -1,0 +1,10 @@
+function keep<T extends () => void>(f: T): T { return f; }
+let n = 0;
+const a = [keep(() => ++n), keep(() => { n++; })];
+for (const x of a) x();
+const choose = n === 2;
+const c = choose ? keep(() => ++n) : keep(() => { n++; });
+c();
+const d = choose ? keep(() => { n++; }) : keep(() => ++n);
+d();
+console.log(n);

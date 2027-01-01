@@ -1,0 +1,12 @@
+type Num<T> = T extends { run(): number } ? "yes" : "no";
+class Read { value: string = "s"; run() { return this.value; } }
+class Call { run() { return text(); } }
+function text(): string { return "s"; }
+class Calc { run() { return "a" + "b"; } }
+class E {
+  a: Num<Read> = "no";
+  b: Num<Call> = "no";
+  c: Num<Calc> = "no";
+}
+const chosen = new E();
+console.log(chosen.a, chosen.b, chosen.c);

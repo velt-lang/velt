@@ -1,0 +1,20 @@
+type Action = (value: string) => void;
+function invoke<T extends Action>(f: T): any {
+  const x: any = f("hi");
+  return x;
+}
+function forward<F extends Action>(f: F): any {
+  return invoke(f);
+}
+function keep<F extends Action>(f: F): F {
+  return f;
+}
+function zero<F extends () => void>(f: F): any {
+  return f();
+}
+console.log(invoke(s => s + "!"));
+console.log(forward((x: string) => x.length));
+console.log(keep((x: string) => x.length)("hey"));
+console.log(zero<() => number>(() => 91));
+console.log(zero((): string | null => null));
+console.log(zero(() => undefined));

@@ -1,0 +1,10 @@
+function repeat<T extends (n: number) => void>(visit: T, count: number): void {
+  for (let i = 0; i < count; i++) visit(i);
+}
+function run(count: number): number {
+  let total = 0;
+  const add = (n: number) => { total += n; };
+  repeat(add, count);
+  return total;
+}
+console.log(run(11));

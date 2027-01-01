@@ -1,0 +1,3 @@
+const loose: any = 5;
+const n = loose as number;
+console.log(n + 1);

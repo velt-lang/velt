@@ -1,0 +1,13 @@
+class Row {
+  n = 1;
+  m = "ok";
+}
+
+const row = new Row();
+const names = ["m", "n"];
+let total = 0;
+for (let i = 0; i < 20000; i++) {
+  row.n = i;
+  total += JSON.stringify(row, names).length;
+}
+console.log(total);

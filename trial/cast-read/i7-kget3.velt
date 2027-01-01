@@ -1,0 +1,13 @@
+// check: no leaks
+class Options<T extends () => void> {
+  gets: number = 0;
+  callback: T;
+  constructor(f: T) { this.callback = f; }
+  get visit(): T { this.gets++; return this.callback; }
+  read(): any {
+    const visit = this.visit;
+    return visit();
+  }
+}
+const o = new Options(() => 17);
+console.log(o.read(), o.gets);

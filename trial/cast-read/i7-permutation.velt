@@ -1,0 +1,38 @@
+function send<T>(x: T): void {
+  const box: T[] = [x];
+  const v: any = box[0];
+  spawn(async () => { const kind = typeof v; });
+}
+function relay<A, B>(x: A, y: B, first: boolean): void {
+  send(x);
+  if (first) relay(y, x, false);
+}
+function fan<T>(x: T): void {
+  relay<[T, 0], [T, 20]>([x, 0], [x, 20], true);
+  relay<[T, 1], [T, 21]>([x, 1], [x, 21], true);
+  relay<[T, 2], [T, 22]>([x, 2], [x, 22], true);
+  relay<[T, 3], [T, 23]>([x, 3], [x, 23], true);
+  relay<[T, 4], [T, 24]>([x, 4], [x, 24], true);
+  relay<[T, 5], [T, 25]>([x, 5], [x, 25], true);
+  relay<[T, 6], [T, 26]>([x, 6], [x, 26], true);
+  relay<[T, 7], [T, 27]>([x, 7], [x, 27], true);
+  relay<[T, 8], [T, 28]>([x, 8], [x, 28], true);
+  relay<[T, 9], [T, 29]>([x, 9], [x, 29], true);
+  relay<[T, 10], [T, 30]>([x, 10], [x, 30], true);
+  relay<[T, 11], [T, 31]>([x, 11], [x, 31], true);
+  relay<[T, 12], [T, 32]>([x, 12], [x, 32], true);
+  relay<[T, 13], [T, 33]>([x, 13], [x, 33], true);
+  relay<[T, 14], [T, 34]>([x, 14], [x, 34], true);
+  relay<[T, 15], [T, 35]>([x, 15], [x, 35], true);
+  relay<[T, 16], [T, 36]>([x, 16], [x, 36], true);
+  relay<[T, 17], [T, 37]>([x, 17], [x, 37], true);
+  relay<[T, 18], [T, 38]>([x, 18], [x, 38], true);
+  relay<[T, 19], [T, 39]>([x, 19], [x, 39], true);
+}
+async function main() {
+  let n = 0;
+  const jobs: (() => Promise<void>)[] = [async (): Promise<void> => { n++; }];
+  fan(1);
+  await jobs[0]();
+  console.log(n);
+}

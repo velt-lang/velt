@@ -1,0 +1,22 @@
+class Feed<T extends (n: number) => void> {
+  listener: T;
+  constructor(listener: T) { this.listener = listener; }
+  dispatch(n: number): void {
+    const listener = this.listener;
+    listener(n);
+  }
+}
+function make(text: string, change: () => void): (n: number) => void {
+  return n => {
+    change();
+    console.log(text.slice(0, 3), n);
+  };
+}
+function run(): void {
+  const end = (n: number) => { console.log("new", n); };
+  const bus = new Feed(end);
+  bus.listener = make("old!".repeat(25), () => { bus.listener = end; });
+  bus.dispatch(5);
+  bus.dispatch(7);
+}
+run();
