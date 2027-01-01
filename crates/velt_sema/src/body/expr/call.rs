@@ -482,7 +482,7 @@ impl FnCx<'_, '_> {
             consts: vec![],
         };
         let noted = self.note_value_args(&f, args);
-        self.guard_async_defaults = closure.is_some_and(|d| self.async_fn(d));
+        self.holds_args(closure.is_some_and(|d| self.async_fn(d)));
         let mut ck = self.check_call(&c, vec![], args, None, span);
         let kept = self.cx.fn_sites.value_args.len() - noted;
         self.cx.fn_sites.value_args.truncate(kept);
@@ -607,7 +607,7 @@ impl FnCx<'_, '_> {
             return self.call_value(f, args, span);
         }
         let recv = match &object.kind {
-            ast::ExprKind::Super => return self.super_call(prop, args, exp, span),
+            ast::ExprKind::Super => return self.super_call(prop, type_args, args, exp, span),
             _ => match self.tried_object(object) {
                 Some(tried) => tried,
                 None => {

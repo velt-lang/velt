@@ -3,13 +3,29 @@
 //! handed it, and takes over once it is ready. It is given up when the last of those values ends before,
 //! and when a save comes, whose version it isn't.
 
+use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::child::Running;
 use super::handed;
 use super::listeners::Built;
 use super::supervisor::Supervisor;
+
+/// For tests: a file that has to be there before a process builds its version. Without it the restart stays in
+/// the making, for as long as the test needs.
+const BUILD_AFTER_ENV: &str = "VELT_DEV_BUILD_AFTER";
+
+/// Waits for the test's file, if there is one to wait for; not for ever, as the test may have ended.
+pub(super) fn wait_for_test() {
+    let Some(file) = std::env::var_os(BUILD_AFTER_ENV) else {
+        return;
+    };
+    let since = Instant::now();
+    while !Path::new(&file).exists() && since.elapsed() < Duration::from_secs(300) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
 
 /// The process that is made ready.
 pub(super) struct Behind {

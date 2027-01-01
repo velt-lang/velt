@@ -1,0 +1,28 @@
+// The same elements, and an output of text that JSX is written to.
+import { attr, childText, type AttrValue, type Child, Element, escape, Out } from "../core";
+
+export * from "../core";
+
+export function jsxWriteMarkup(out: Out, markup: string): void {
+  out.add(markup);
+}
+
+export function jsxWriteText(out: Out, text: string): void {
+  out.add(escape(text));
+}
+
+export function jsxWriteAttr(out: Out, name: string, value: AttrValue): void {
+  out.add(attr(name, value));
+}
+
+export function jsxWriteChild(out: Out, child: Child): void {
+  if (child instanceof Element) {
+    child.to(out);
+  } else {
+    out.add(childText(child));
+  }
+}
+
+export function jsxWritten(write: (out: Out) => void): Element {
+  return new Element("", write);
+}
