@@ -132,6 +132,12 @@ impl FnCx<'_, '_> {
 
     /// `h` in a variable, declared in `lets`, that no source can name.
     fn held_part(&mut self, h: hir::Expr, lets: &mut Vec<hir::Stmt>) -> Held {
+        // (A field keeps what it holds. A move out of it is a write to it for all that reads that field
+        // anywhere: a text read from one would be copied for a call that only reads it.)
+        let h = match h.kind {
+            H::Local(..) => h,
+            _ => self.share_if_place(h),
+        };
         let span = h.span;
         let name = ast::Ident {
             name: self.made_up_name("part"),
