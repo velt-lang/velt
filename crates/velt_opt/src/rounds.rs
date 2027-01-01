@@ -107,6 +107,13 @@ pub(crate) fn speed_round(
         changed |= t.time("enum_sroa", || enum_sroa::run(aggs, func));
         changed |= t.time("sroa", || sroa::run(aggs, func));
         changed |= t.time("dce", || dce::run(aggs, func));
+        // A local left with one assignment is followed by it at once: a closure made and called
+        // here is called directly in this round, for the next one to inline.
+        if t.time("dead_zeros", || crate::dead_zeros::run(func)) {
+            t.time("copyprop", || copyprop::run(func));
+            t.time("constfold", || constfold::run(&fold, func));
+            changed = true;
+        }
         changed |= t.time("thread_tags", || thread_tags::run(aggs, func));
         changed |= t.time("decided_tests", || decided_tests::run(func));
         changed |= t.time("simplify_cfg", || simplify_cfg::run(func));
