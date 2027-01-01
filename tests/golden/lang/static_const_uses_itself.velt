@@ -1,0 +1,33 @@
+// A static constant whose function values use it as its class's, in each order of the declarations.
+type F = (n: number) => () => number;
+function made(f: F) { return { at: (n: number) => f(n)(), times: 2 }; }
+class S {
+  static C = made((n) => () => n === 0 ? 1 : n * S.C.at(n - 1));
+  static D = made((n) => () => n === 0 ? 0 : S.E.at(n - 1) + 1);
+  static E = made((n) => () => n === 0 ? 0 : S.D.at(n - 1) + S.C.times);
+}
+class T extends S {
+  static G = made((n) => () => n === 0 ? 0 : T.G.at(n - 1) + T.C.at(n));
+}
+const outer = made((n) => () => n === 0 ? 5 : S.C.at(n) + outer.at(n - 1));
+function first() {
+  console.log(S.C.at(5), S.D.at(4), S.E.at(3), T.G.at(3), T.C.times, outer.at(3));
+}
+const outer2 = made((n) => () => n === 0 ? 5 : S2.C.at(n) + outer2.at(n - 1));
+class S2 {
+  static E = made((n) => () => n === 0 ? 0 : S2.D.at(n - 1) + S2.C.times);
+  static D = made((n) => () => n === 0 ? 0 : S2.E.at(n - 1) + 1);
+  static C = made((n) => () => n === 0 ? 1 : n * S2.C.at(n - 1));
+}
+class T2 extends S2 {
+  static G = made((n) => () => n === 0 ? 0 : T2.G.at(n - 1) + T2.C.at(n));
+}
+function second() {
+  console.log(S2.C.at(5), S2.D.at(4), S2.E.at(3), T2.G.at(3), T2.C.times, outer2.at(3));
+}
+class Base { static C = made((n) => () => n === 0 ? 1 : Sub.C.at(n - 1) + 1); }
+class Sub extends Base { static D = made((n) => () => n === 0 ? 2 : (Sub.C).at(n) + Sub.D.at(n - 1)); }
+class Q { static readonly Z = { go: (n: number): number => n === 0 ? 0 : Q.Z.go(n - 1) + Q.Z.step, step: 3 }; private static P = made((n) => () => n === 0 ? 0 : Q.P.at(n - 1) + 4); static p(): number { return Q.P.at(2); } }
+const C = made((n) => () => n === 0 ? 0 : Sub.C.at(n) + C.at(n - 1));
+function bases() { console.log(Sub.C.at(3), Sub.D.at(2), Q.Z.go(3), Q.p(), C.at(2)); }
+function main() { first(); second(); bases(); }

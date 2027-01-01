@@ -9,6 +9,8 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::method::Resolved;
+use crate::body::returns::ret_of;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, TyKind};
 
@@ -25,7 +27,7 @@ impl FnCx<'_, '_> {
         args: &[ast::Expr],
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !self.optional_fn_field(recv.ty, &prop.name) {
+        if !self.optional_fn_field(recv.ty, &prop.name, prop.span) {
             return Err(recv);
         }
         let r = self.in_place_receiver(object, recv);
@@ -116,12 +118,19 @@ impl FnCx<'_, '_> {
             || self.cx.record_view_member(t, name).is_some()
     }
 
-    /// Is field `name` of type `t` (and not a method of it) an optional function value?
-    fn optional_fn_field(&mut self, t: hir::TyId, name: &str) -> bool {
-        if self.cx.ty.opt_payload(t).is_some() || self.resolve_method(t, name).is_some() {
+    /// Is field or getter `name` of type `t` (and not a method of it) an optional function value?
+    fn optional_fn_field(&mut self, t: hir::TyId, name: &str, at: Span) -> bool {
+        if self.cx.ty.opt_payload(t).is_some() {
             return false;
         }
+        let getter = match self.resolve_method(t, name) {
+            // TypeScript narrows what a getter gives as it narrows a field.
+            Some(r) if self.is_getter(&r) => self.getter_gives(r, at),
+            Some(_) => return false,
+            None => None,
+        };
         let field = match self.field_of(t, name) {
+            _ if getter.is_some() => getter,
             Some((_, fty)) => Some(fty),
             // A field of an interface value (read through its slot), or a named member of a
             // type that is also a record.
@@ -151,6 +160,21 @@ impl FnCx<'_, '_> {
                 self.cx.dynamic(p),
                 Some(crate::any::Dynamic::Function | crate::any::Dynamic::Any)
             )
+    }
+
+    /// The type a read of getter `r` gives, at `at`.
+    fn getter_gives(&mut self, r: Resolved, at: Span) -> Option<hir::TyId> {
+        let (ret, args) = match r {
+            Resolved::Def { def, slots, .. } | Resolved::Virtual { def, slots, .. } => {
+                let args: Option<Vec<hir::TyId>> = slots.into_iter().collect();
+                (ret_of(self.cx, def, at), args?)
+            }
+            Resolved::Iface {
+                method, iface_args, ..
+            } => (method.ret, iface_args),
+            Resolved::Builtin(_) => return None,
+        };
+        Some(self.cx.subst(ret, &args))
     }
 
     fn callable_member(&self, m: hir::TyId) -> bool {

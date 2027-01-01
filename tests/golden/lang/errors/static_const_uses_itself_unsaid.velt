@@ -1,0 +1,7 @@
+// The type of a static constant that its own function values need is asked for as a static field's.
+class S {
+  static box = { n: 1, get: (k: number) => S.box.get(k) };
+}
+function main() {
+  console.log(S.box.n);
+}
