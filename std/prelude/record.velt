@@ -10,8 +10,7 @@
 // index marks the record `unordered`; then the readers (`[RECORD_KEY_NAMES]`, `[RECORD_VALUES]`, `[RECORD_ENTRIES]`,
 // and the JSON and formatting glue through `[RECORD_POSITIONS]`) sort the entries they read, without
 // changing the record (they borrow it; the order is record_order.velt's). A record without such keys pays one byte test per new
-// key (`isArrayIndex`). JSON reads
-// and writes a record as an object (a decoded record is checked for such keys once,
+// key (`isArrayIndex`). JSON reads and writes a record as an object (a decoded record is checked for such keys once,
 // `[RECORD_DECODED]`), and `console.log` shows it like one.
 
 // Doc comments adapted from TypeScript's lib.*.d.ts (Apache-2.0, © Microsoft); see NOTICE.
@@ -104,11 +103,8 @@ export class Record<K, V> {
   // symbol key is written (`null` until then: the string-key methods never read it).
   private symbols: Map<symbol, V> | null = null;
   // Field 3: the accessors `Object.defineProperty` defined (`[RECORD_DEFINE_ACCESSOR]`), by key,
-  // and the data properties it defined with attributes an entry doesn't have
-  // (`[RECORD_DEFINE_DATA]`: getter, setter if writable, configurable, `true`). They are not
-  // enumerable, so `Object.keys`, `JSON.stringify`, spreads and `console.log` skip them, as in
-  // Node. Only a program that defines such properties reads this field: sema calls the `Keyed`
-  // methods there for every key (`hir::Program::record_accessors`).
+  // and the data properties with attributes an entry doesn't have (`[RECORD_DEFINE_DATA]`). Only a
+  // program that defines such properties reads it (`hir::Program::record_accessors`).
   private accessors: Map<K | symbol, [(() => V) | null, ((value: V) => void) | null, bool, bool]> | null =
     null;
   // Field 4: for a view (#379, velt_vir lower/record_view.rs: an `any` converted to a record type
