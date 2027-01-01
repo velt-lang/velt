@@ -48,6 +48,15 @@ struct Entry<'a> {
     shared: bool,
 }
 
+/// A piece of metadata.
+struct Metadata<'a> {
+    line: &'a str,
+    /// The metadata it names.
+    inner: Vec<u32>,
+    /// The entries it names (the functions a call may reach).
+    names: Vec<u32>,
+}
+
 /// A module and where its parts are.
 pub(super) struct Parts<'a> {
     /// The lines every part starts with: target, types, comdats, attribute groups.
@@ -55,8 +64,7 @@ pub(super) struct Parts<'a> {
     /// The named metadata, which every part has.
     named: Vec<&'a str>,
     entries: Vec<Entry<'a>>,
-    /// Per number: the metadata's line, and the metadata it names.
-    metadata: HashMap<u32, (&'a str, Vec<u32>)>,
+    metadata: HashMap<u32, Metadata<'a>>,
     /// The entries by name.
     index: HashMap<&'a str, u32>,
     count: u32,
@@ -84,7 +92,7 @@ impl<'a> Parts<'a> {
         let (mut head, mut named) = (Vec::new(), Vec::new());
         let mut entries: Vec<(Kind, &'a str)> = Vec::new();
         let mut index: HashMap<&'a str, u32> = HashMap::new();
-        let mut metadata = HashMap::new();
+        let mut numbered: Vec<(u32, &'a str)> = Vec::new();
         let mut rest = module;
         while !rest.is_empty() {
             let end = rest.find('\n').unwrap_or(rest.len());
@@ -110,11 +118,8 @@ impl<'a> Parts<'a> {
                 }
                 Some(b'!') => {
                     if line[1..].starts_with(|c: char| c.is_ascii_digit()) {
-                        let (number, text) = line[1..].split_once(" = ")?;
-                        let mut inner = Vec::new();
-                        // Metadata that names a function or global would tie it to every part.
-                        scan(text, |_| None, &mut Vec::new(), &mut inner)?;
-                        metadata.insert(number.parse().ok()?, (line, inner));
+                        let (number, _) = line[1..].split_once(" = ")?;
+                        numbered.push((number.parse().ok()?, line));
                     } else if line.starts_with("!llvm.dbg.cu ") {
                         return None;
                     } else {
@@ -162,6 +167,15 @@ impl<'a> Parts<'a> {
                     part: u32::MAX,
                     shared: false,
                 })
+            })
+            .collect::<Option<_>>()?;
+        let metadata = (numbered.into_iter())
+            .map(|(number, line)| {
+                let (mut names, mut inner) = (Vec::new(), Vec::new());
+                let text = line.split_once(" = ")?.1;
+                scan(text, |n| index.get(n).copied(), &mut names, &mut inner)?;
+                let m = Metadata { line, inner, names };
+                Some((number, m))
             })
             .collect::<Option<_>>()?;
         Some(Parts {
@@ -235,6 +249,12 @@ impl<'a> Parts<'a> {
                 named.shared |= named.part != part;
             }
         }
+        // What metadata names goes with it to any part.
+        for m in self.metadata.values() {
+            for &n in &m.names {
+                self.entries[n as usize].shared = true;
+            }
+        }
         // An alias can't be declared from its line alone: its part's neighbours would need its type.
         if (self.entries.iter()).any(|e| e.kind == Kind::Alias && e.shared) {
             self.count = 1;
@@ -280,16 +300,26 @@ impl<'a> Parts<'a> {
         for l in &self.head {
             line(l);
         }
+        // The entries and the metadata the part names, each with what it names itself.
         let mut named = vec![false; self.entries.len()];
-        let mut metadata: Vec<u32> = Vec::new();
+        let mut todo: Vec<u32> = Vec::new();
+        let mut name = |names: &[u32], todo: &mut Vec<u32>| {
+            for &n in names {
+                let e = &self.entries[n as usize];
+                if !std::mem::replace(&mut named[n as usize], true) && e.kind == Kind::Declared {
+                    todo.extend(&e.metadata);
+                }
+            }
+        };
+        for l in &self.named {
+            scan(l, |_| None, &mut Vec::new(), &mut todo);
+        }
         for e in &self.entries {
             if e.kind == Kind::Declared || e.part != part {
                 continue;
             }
-            metadata.extend(&e.metadata);
-            for &n in &e.names {
-                named[n as usize] = true;
-            }
+            todo.extend(&e.metadata);
+            name(&e.names, &mut todo);
             match e.shared.then(|| hidden(e.text)).flatten() {
                 Some((before, after)) => {
                     let text = format!("{before}hidden {after}");
@@ -298,12 +328,18 @@ impl<'a> Parts<'a> {
                 None => line(&self.tagged(e.text, tag)),
             }
         }
+        let mut metadata = BTreeSet::new();
+        while let Some(number) = todo.pop() {
+            if let Some(m) = self.metadata.get(&number) {
+                if metadata.insert(number) {
+                    todo.extend(&m.inner);
+                    name(&m.names, &mut todo);
+                }
+            }
+        }
         for (e, _) in (self.entries.iter().zip(&named)).filter(|(_, &n)| n) {
             match e.kind {
-                Kind::Declared => {
-                    metadata.extend(&e.metadata);
-                    line(e.text);
-                }
+                Kind::Declared => line(e.text),
                 _ if e.part == part => {}
                 _ => {
                     let text = declaration(e).ok_or_else(|| {
@@ -316,18 +352,9 @@ impl<'a> Parts<'a> {
         }
         for l in &self.named {
             line(l);
-            scan(l, |_| None, &mut Vec::new(), &mut metadata);
         }
-        let mut done = BTreeSet::new();
-        while let Some(m) = metadata.pop() {
-            if let Some((_, inner)) = self.metadata.get(&m) {
-                if done.insert(m) {
-                    metadata.extend(inner);
-                }
-            }
-        }
-        for m in done {
-            line(self.metadata[&m].0);
+        for number in metadata {
+            line(&self.tagged(self.metadata[&number].line, tag));
         }
         Ok(out)
     }

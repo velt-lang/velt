@@ -33,6 +33,8 @@ define dso_local noundef i32 @velt_main() #0 {
 entry:
   %v = load i32, ptr @open, align 4, !tbaa !1
   %l = load i32, ptr addrspace(1) @low, align 4
+  %i = load ptr, ptr @also, align 4
+  call void %i(), !callees !6
   %f = call fastcc i32 @first(ptr @text, i32 %v), !range !4
   %o = add i32 %f, %l
   ret i32 %o
@@ -44,6 +46,12 @@ entry:
   store i32 2, ptr @open, align 4
   %p = load ptr, ptr @table, align 4
   %r = call i32 %p(ptr @table, i32 0)
+  ret void
+}
+
+define internal void @fourth() #1 {
+entry:
+  store i32 4, ptr @open, align 4
   ret void
 }
 
@@ -62,6 +70,7 @@ attributes #1 = { noinline nounwind "note"="@first" }
 !3 = !{!"unused"}
 !4 = !{i32 0, i32 9}
 !5 = !{i32 1}
+!6 = !{ptr @fourth}
 "##;
 
 fn cut(module: &str) -> Parts<'_> {
@@ -113,6 +122,11 @@ fn a_definition_is_in_one_part_and_declared_in_those_that_name_it() {
             texts.join("\n=====\n")
         );
     }
+    // Metadata takes along what it names.
+    let called = of("!6 = !{ptr @fourth}");
+    assert_eq!(called.len(), 1);
+    assert_eq!(of("declare hidden void @fourth() #1"), called);
+    assert_eq!(of("define hidden void @fourth() #1 {").len(), 1);
     // What a part doesn't name isn't in it, metadata neither.
     assert_eq!(
         of("declare i32 @outer(ptr, i32) local_unnamed_addr #1").len(),
@@ -178,7 +192,7 @@ fn a_module_with_something_else_is_not_cut() {
             "\n@open = ",
             "\n@b = global ptr blockaddress(@first, %entry)\n@open = ",
         ),
-        ("\n!3 = !{!\"unused\"}", "\n!3 = !{ptr @first}"),
+        ("\n!3 = !{!\"unused\"}", "\n!3 = !{ptr @nowhere}"),
         (
             "define internal void @third",
             "define available_externally void @third",
