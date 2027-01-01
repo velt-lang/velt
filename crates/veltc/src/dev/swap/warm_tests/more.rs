@@ -104,9 +104,17 @@ fn series(src: &str, place: &str, (more, n): (&str, &str), edit: (&str, &str)) -
 /// Constants, interfaces and type aliases, alone and with each other.
 #[test]
 fn constants_and_types_more_are_warm() {
-    let maker =
-        "function made<P>(f: (p: P) => number): (p: P) => number { return (p: P) => f(p); }\n";
-    let src = SRC.replacen("const SIZES", &format!("{maker}const SIZES"), 1);
+    // (As a library of components does it: the props are held as `any`, and seen as another type.)
+    let maker = "type Inside = { slots?: number };
+function inside(x: any): number { const i = x as Inside; i.slots = 1; return i.slots; }
+function made<P>(f: (p: P) => number): (p: P) => number {
+  return (p: P) => { const tag: any = p; return f(p) + (tag.slots !== undefined ? inside(tag) : 0); };
+}
+const First = made<{ first: number }>((p) => p.first);
+";
+    let src = SRC
+        .replacen("const SIZES", &format!("{maker}const SIZES"), 1)
+        .replace("log(two,", "log(two, First({ first: 1 }),");
     let mut cold = vec![];
     for (more, n, edit) in [
         ("const MOST = 40;", "MOST", ("40", "41")),
@@ -120,54 +128,46 @@ fn constants_and_types_more_are_warm() {
         ("interface Props { n: number; by?: number }\nconst Count = made<Props>((p) => p.n + (p.by ?? 1));", "Count({ n: 2, by: 3 })", ("p.n + ", "p.n - ")),
     ] {
         for place in ["let seen", "function main"] {
-            for why in series(&src, place, (more, n), edit) {
-                cold.push(format!("{more} before {place}: {why}"));
+            let found = series(&src, place, (more, n), edit);
+            // (Its props were the one type that this view was of: with them goes what the program's objects answer.)
+            let goes = ["gone: the edit changes the program's type tables"];
+            if more.contains("made<Props>") && found == goes {
+                continue;
             }
+            cold.extend(found.iter().map(|why| format!("{more} before {place}: {why}")));
         }
     }
     assert!(cold.is_empty(), "{cold:#?}");
 }
 
-/// In a program that views objects as other types a new type, or a constant that a call makes, may add a view:
-/// refused before anything is checked. Functions and other constants are taken.
+/// In a program that views objects as other types.
 #[test]
-fn one_that_may_add_views_is_refused_at_once() {
+fn one_more_beside_views_is_warm() {
     let src = "type P = { a: number; b: string }; type V = { a: number };
 function view(p: P): number { const v = p as unknown as V; v.a = 5; return p.a; }
 function made<P>(f: (p: P) => number): (p: P) => number { return (p: P) => f(p); }
 function main() { const two = view({ a: 1, b: \"b\" }); console.log(two); }
 ";
-    for (more, call, at_once) in [
+    for (more, call) in [
         (
             "interface Props { n: number }\nconst Count = made<Props>((p) => p.n);",
             "Count({ n: 2 })",
-            true,
         ),
         (
             "const Count = made<{ n: number }>((p) => p.n);",
             "Count({ n: 2 })",
-            true,
         ),
-        ("type Side = { left: number };", "3", true),
-        ("const MOST = 40;", "MOST", false),
-        ("const triple = (n: number) => n * 3;", "triple(3)", false),
-        (
-            "function triple(n: number) { return n * 3; }",
-            "triple(3)",
-            false,
-        ),
+        ("type Side = { left: number };", "3"),
+        ("const MOST = 40;", "MOST"),
+        ("const triple = (n: number) => n * 3;", "triple(3)"),
+        ("function triple(n: number) { return n * 3; }", "triple(3)"),
     ] {
         let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
         let next = src
             .replacen("function main", &format!("{more}\nfunction main"), 1)
             .replace("log(two", &format!("log({call}, two"));
         let out = d.reload(&[("main.velt", &next)]);
-        match &out {
-            Reload::Refused(why) if at_once => {
-                assert!(why.contains("may add views of objects"), "{more}: {why}");
-            }
-            _ => assert!(matches!(out, Reload::Warm) && !at_once, "{more}: {out:?}"),
-        }
+        assert!(matches!(out, Reload::Warm), "{more}: {out:?}");
     }
 }
 

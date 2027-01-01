@@ -300,6 +300,11 @@ impl FnLower<'_, '_> {
         super::record::answer("view_sources", ty, |o| {
             let mut pairs = self.cx.object_view_pairs(o);
             pairs.retain(|p| p.1 == ty);
+            // For `velt dev` in an order that no check's numbers change: a reload makes some of the types after
+            // others, and its code is a cold build's.
+            if self.cx.jit {
+                pairs.sort_by_cached_key(|p| self.cx.type_key(p.0));
+            }
             pairs.into_iter().map(|p| p.0).collect::<Vec<_>>()
         })
     }

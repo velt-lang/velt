@@ -260,23 +260,36 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     methods.sort_unstable();
     dynamic.all("free", h.names(arg_free_generic_fns.iter().copied()));
     dynamic.all("view", h.names(any_fn_views.iter().copied()));
-    let objects: Vec<(u64, u64)> = (object_views.pairs.iter())
-        .map(|&(s, t)| (h.ty(s), h.ty(t)))
-        .collect();
-    let uncopied: Vec<u64> = object_views.uncopied.iter().map(|&t| h.ty(t)).collect();
-    let unkept: Vec<(u64, u64)> = (object_views.unkept.iter())
-        .map(|&(s, t)| (h.ty(s), h.ty(t)))
-        .collect();
-    let extended = h.sorted_names(object_views.extended.iter().copied());
-    let tested: Vec<(u64, u64, &String)> = (object_views.tested.iter())
-        .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
-        .collect();
-    let walked: Vec<(u64, u64, &(String, u32))> = (object_views.walked.iter())
-        .map(|(s, t, f)| (h.ty(*s), h.ty(*t), f))
-        .collect();
-    let views = (objects, (tested, walked), (uncopied, unkept), extended);
+    // Each view of an object by the types it is of; of types that name none it is the program's.
+    let mut views: Vec<(Vec<hir::TyId>, u64)> = vec![];
+    for (which, pairs) in [
+        ("pair", &object_views.pairs),
+        ("unkept", &object_views.unkept),
+    ] {
+        for &(s, t) in pairs {
+            views.push((vec![s, t], finish((which, h.ty(s), h.ty(t)))));
+        }
+    }
+    for &t in &object_views.uncopied {
+        views.push((vec![t], finish(("uncopied", h.ty(t)))));
+    }
+    for (s, t, field) in &object_views.tested {
+        views.push((vec![*s, *t], finish(("tested", h.ty(*s), h.ty(*t), field))));
+    }
+    for (s, t, field) in &object_views.walked {
+        views.push((vec![*s, *t], finish(("walked", h.ty(*s), h.ty(*t), field))));
+    }
+    let mut unnamed = vec![];
+    for (types, says) in views {
+        match h.names_in(&types) {
+            names if names.is_empty() => unnamed.push(says),
+            names => dynamic.add(&names, says),
+        }
+    }
+    unnamed.sort_unstable();
+    dynamic.all("extended", h.names(object_views.extended.iter().copied()));
     dynamic.made((calls, read_first, methods));
-    dynamic.whole((array_methods_open, views, added_keys));
+    dynamic.whole((array_methods_open, unnamed, added_keys));
 
     let mut decorated = Parts::new("decorators");
     for (target, uses) in decorators {
