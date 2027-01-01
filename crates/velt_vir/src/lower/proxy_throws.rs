@@ -217,8 +217,7 @@ impl FnLower<'_, '_> {
         pty: TyId,
         args: Vec<(Place, TyId)>,
     ) -> Operand {
-        let f = self.cx.fn_def(r.def);
-        let modes: Vec<hir::PassMode> = f.params.iter().map(|p| p.mode).collect();
+        let modes = self.cx.passed_modes(r.def);
         let fid = self.cx.func_for(r.def, r.targs.clone());
         let this = self.any_this(obj, pty);
         // The borrowed arguments are dropped when this scope ends, also on the error's way out.

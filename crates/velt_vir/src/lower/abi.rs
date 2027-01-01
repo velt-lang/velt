@@ -403,6 +403,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         lw.lazy_returns = lw.cx.lazy_returns_of(def, f);
         lw.call_same_fn(def, f);
         lw.ask.passes = lw.cx.passes_asked(def);
+        lw.share_lent_params(def, f);
         lw.lower_body(f);
         lw.by_mode_done();
         lw.describe_locals(f, f.params.len());

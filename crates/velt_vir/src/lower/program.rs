@@ -71,6 +71,8 @@ impl<'h> Cx<'h> {
             c_symbols: Default::default(),
             c_globals: Default::default(),
             jit: false,
+            lent_params: FxHashMap::default(),
+            lent_args: 0,
             c_clashes_reported: Default::default(),
             ffi_hooks: Default::default(),
             std_calls: FxHashMap::default(),

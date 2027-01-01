@@ -29,6 +29,19 @@ impl FnLower<'_, '_> {
         let ty = self.sub(a.ty);
         self.own_value(v, ty)
     }
+
+    /// The aggregate `a` for a `Copy` parameter, which only reads it: a share of a counted tuple
+    /// in it is this scope's.
+    pub(super) fn copy_arg(&mut self, a: &hir::Expr) -> Operand {
+        let v = self.consume_read(a);
+        match self.dead() || !self.needs_drop(a.ty) {
+            true => v,
+            false => {
+                let ty = self.sub(a.ty);
+                self.own_value(v, ty)
+            }
+        }
+    }
 }
 
 /// A place moved into the call (the caller drops it after the call).
