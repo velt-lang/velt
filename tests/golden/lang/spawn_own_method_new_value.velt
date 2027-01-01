@@ -49,6 +49,19 @@ async function main(): Promise<void> {
       same.n += 5;
       return at.n;
     },
+    rows: [{ v: 1 }, { v: 2 }],
+    copied(): number {
+      let rows = this.rows;
+      rows = rows.map((r) => ({ ...r }));
+      rows[0].v = 9;
+      return rows[0].v;
+    },
+    anew(): number {
+      let rows = this.rows;
+      rows = [{ v: 5 }, ...rows];
+      rows[0].v += 1;
+      return rows[0].v;
+    },
     both(ends: boolean): number {
       let xs = this.xs;
       if (ends) {
@@ -67,6 +80,9 @@ async function main(): Promise<void> {
   console.log(await spawn(async () => own.more()), own.xs.length);
   console.log(await spawn(async () => own.grown()), own.at.n);
   console.log(await spawn(async () => own.both(true)), own.xs.length);
+  // What a new value holds may be new too.
+  console.log(await spawn(async () => own.copied()), own.rows[0].v);
+  console.log(await spawn(async () => own.anew()), own.rows[0].v);
 
   const shelf = new Shelf();
   console.log(await spawn(async () => shelf.top()), shelf.books.join());

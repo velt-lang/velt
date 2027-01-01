@@ -12,6 +12,17 @@ use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, StmtKind as S};
 use super::super::touched::Given;
 use super::{Flow, Node, Walk, Whose};
 
+/// What a change by a local's name is made to ([`Flow::newness`]).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum New {
+    /// What the local was named as, or what may be that.
+    No,
+    /// A new value itself: one of its own fields or elements.
+    Itself,
+    /// What a new value holds: a copy (`[...xs]`, `xs.filter(…)`, `{ ...p }`) holds what the old one does.
+    Holder,
+}
+
 /// What happens to the locals that are named as parts of other values.
 #[derive(Default)]
 pub(super) struct Renewed {
@@ -91,11 +102,11 @@ impl Flow {
         }
     }
 
-    /// Is local `w` at node `at` a new value on every way there, or was what it is a part of where it got
-    /// its name?
-    pub(super) fn is_new(&self, mut w: Whose, mut at: Node) -> bool {
+    /// Is local `w` at node `at`, changed `levels` steps in, a new value on every way there, or was what it
+    /// is a part of where it got its name?
+    pub(super) fn newness(&self, mut w: Whose, mut at: Node, mut levels: usize) -> New {
         for _ in 0..8 {
-            let Whose::Local(l) = w else { return false };
+            let Whose::Local(l) = w else { return New::No };
             let r = &self.renewed;
             let mut named = (r.named.iter()).filter(|x| x.0 == l).map(|x| x.1);
             let new: Vec<Node> = r.new.iter().filter(|x| x.0 == l).map(|x| x.1).collect();
@@ -107,14 +118,20 @@ impl Flow {
                     cut: &[],
                 });
                 // (Another name of it may be declared right where it is new.)
-                return !r.captured.contains(&l) && (!seen[at] || new.contains(&at));
+                let is = !r.captured.contains(&l) && (!seen[at] || new.contains(&at));
+                return match levels {
+                    _ if !is => New::No,
+                    0 | 1 => New::Itself,
+                    _ => New::Holder,
+                };
             }
-            let (Some((of, _)), Some(n)) = (self.parts.get(&l), named.next_back()) else {
-                return false;
+            let (Some((of, before)), Some(n)) = (self.parts.get(&l), named.next_back()) else {
+                return New::No;
             };
+            levels += before.len();
             (w, at) = (*of, n);
         }
-        false
+        New::No
     }
 
     /// Where local `l` may be a part of another value from: it is given something that isn't new, or it,

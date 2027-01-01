@@ -774,6 +774,9 @@ impl Build<'_, '_> {
         // (An object literal's own method is a function in a field, called with the object first.)
         let own = matches!(callee, Callee::Indirect(_));
         let method = i == 0 && into.is_some_and(|(d, _)| own || is_method(self.cx, d));
+        if !matches!(callee, Callee::Def(..)) {
+            self.flow.unnamed.insert(self.span);
+        }
         self.read_by(v, fields, into, method);
         self.noted(unshared(a), more, into);
     }

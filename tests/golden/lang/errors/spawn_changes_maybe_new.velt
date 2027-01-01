@@ -1,6 +1,8 @@
 // A name taken from an object that only may have a new value by the time it is changed (or has the part
 // again) is the object's part still: the task's change is lost, an error. Each in a class and in an
-// object literal. Where it is a new value on every way, lang/spawn_own_method_new_value.
+// object literal. A copy is a new value, but what it holds is what the old one does: a change of that is
+// one of the object's too (the last five, a class each). Where it is a new value on every way,
+// lang/spawn_own_method_new_value.
 function same(xs: number[]): number[] {
   return xs;
 }
@@ -71,6 +73,53 @@ class Either {
     let xs = this.xs;
     xs = this.n > 5 ? [...xs] : xs;
     xs.push(1);
+  }
+}
+
+class Sliced {
+  rows = [{ v: 1 }, { v: 2 }];
+  go(): void {
+    let rows = this.rows;
+    rows = rows.slice();
+    rows[0].v = 9;
+  }
+}
+
+class Filtered {
+  rows = [{ v: 1 }, { v: 2 }];
+  go(): void {
+    let rows = this.rows;
+    rows = rows.filter((r) => r.v > 0);
+    rows[0].v = 9;
+  }
+}
+
+class Spread {
+  rows = [{ v: 1 }, { v: 2 }];
+  go(): void {
+    let rows = this.rows;
+    rows = [...rows];
+    rows[1].v += 5;
+  }
+}
+
+class Looped {
+  rows = [{ v: 1 }, { v: 2 }];
+  go(): void {
+    let rows = this.rows;
+    rows = rows.slice();
+    for (const r of rows) {
+      r.v += 1;
+    }
+  }
+}
+
+class Inner {
+  p = { q: [1] };
+  go(): void {
+    let p = this.p;
+    p = { ...p };
+    p.q.push(5);
   }
 }
 
@@ -197,6 +246,36 @@ async function main(): Promise<void> {
     eitherOwn.go();
   });
   console.log(eitherOwn.xs.length);
+
+  const sliced = new Sliced();
+  await spawn(async () => {
+    sliced.go();
+  });
+  console.log(sliced.rows[0].v);
+
+  const filtered = new Filtered();
+  await spawn(async () => {
+    filtered.go();
+  });
+  console.log(filtered.rows[0].v);
+
+  const spread = new Spread();
+  await spawn(async () => {
+    spread.go();
+  });
+  console.log(spread.rows[0].v);
+
+  const looped = new Looped();
+  await spawn(async () => {
+    looped.go();
+  });
+  console.log(looped.rows[0].v);
+
+  const inner = new Inner();
+  await spawn(async () => {
+    inner.go();
+  });
+  console.log(inner.p.q.length);
 }
 
 main();

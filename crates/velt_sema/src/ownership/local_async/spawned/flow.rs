@@ -28,6 +28,7 @@ pub(super) use replaced::GivenTo;
 pub(super) use same::{own_values, sets_field_of, starts_differ};
 
 use build::build;
+use renewed::New;
 
 type Node = usize;
 
@@ -70,6 +71,10 @@ pub(super) struct Part {
     pub adds: bool,
     /// It may give it the value it has.
     pub same: bool,
+    /// How many steps into the value it is made: to one of its own fields or elements, one.
+    levels: usize,
+    /// It is made in what a new value holds (`xs = [...xs]; xs[0].n = 1`), which may be the old one's.
+    held: bool,
 }
 
 /// The call that starts a task, and the change the task makes.
@@ -137,6 +142,9 @@ pub(super) struct Flow {
     same: FxHashSet<Span>,
     /// The calls that change how many elements an array has.
     lengths: FxHashSet<Span>,
+    /// The calls that don't name the function they run (an object literal's own method, one of an
+    /// interface).
+    unnamed: FxHashSet<Span>,
     /// The expressions that are statements: nothing takes their value.
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
@@ -200,12 +208,15 @@ impl Flow {
         let mut found: Vec<Part> = vec![];
         for (w, a, adds) in &self.stores {
             if let Some(fields) = self.from(v, *w, &a.fields) {
-                let sure = self.runs(a.at) && !self.is_new(*w, a.at);
+                let levels = a.fields.len() + usize::from(a.method);
+                let of = self.newness(*w, a.at, levels);
                 found.push(Part {
                     fields,
-                    sure,
+                    sure: self.runs(a.at) && of != New::Itself,
                     adds: *adds,
                     same: self.same.contains(&a.span),
+                    levels,
+                    held: of == New::Holder,
                 });
             }
         }
@@ -215,13 +226,22 @@ impl Flow {
                     continue;
                 };
                 // Of a function that isn't a method, only that it may.
-                let sure = a.method && self.runs(a.at) && !self.is_new(*w, a.at);
+                let sure = a.method && self.runs(a.at);
+                let unnamed = self.unnamed.contains(&a.span);
                 for x in ask(into) {
+                    let levels = a.fields.len() + x.levels;
+                    let of = self.newness(*w, a.at, levels);
+                    let held = x.held || of == New::Holder;
+                    // What a new value holds may be new too: a program that runs such a method by an
+                    // unnamed call isn't refused for what may be right.
+                    let sure = sure && x.sure && of != New::Itself && !(unnamed && x.held);
                     found.push(Part {
                         fields: p.iter().cloned().chain(x.fields).collect(),
-                        sure: sure && x.sure,
+                        sure,
                         adds: x.adds,
                         same: x.same,
+                        levels,
+                        held,
                     });
                 }
             }
