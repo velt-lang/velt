@@ -367,3 +367,32 @@ fn a_host_links_the_static_library_into_itself() {
     assert!(out.contains("main is done n3,n1,n2 3\n"), "{out}");
     assert_eq!(o.status.code(), Some(0), "{out}");
 }
+
+#[test]
+fn a_build_leaves_the_library_alone() {
+    let dir = Built::new(WAITS).dir;
+    let app = dir.path().join("app");
+    let out = app.join("out");
+    for (kind, file) in [("lib", "libapp.so"), ("staticlib", "libapp.a")] {
+        for release in [&[][..], &["--release"]] {
+            let args = [&["--emit", kind][..], release].concat();
+            velt_build(dir.path(), &args, &format!("out/{file}"));
+            let left = std::fs::read_dir(&out).unwrap();
+            let left: Vec<_> = left.map(|f| f.unwrap().file_name()).collect();
+            assert_eq!(left, [file], "{args:?}");
+            std::fs::remove_dir_all(&out).unwrap();
+        }
+        // A link that fails: a directory stands where the library goes.
+        std::fs::create_dir_all(out.join(file).join("in the way")).unwrap();
+        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "src/main.velt", "--emit", kind, "-o"])
+            .arg(out.join(file))
+            .current_dir(&app)
+            .env("VELT_HOME", dir.path().join("home"))
+            .output()
+            .unwrap();
+        assert!(!o.status.success(), "{}", text(&o));
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1, "{kind}");
+        std::fs::remove_dir_all(&out).unwrap();
+    }
+}
