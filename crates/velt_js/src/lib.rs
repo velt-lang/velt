@@ -59,7 +59,8 @@ pub struct Written {
     pub map: Map,
 }
 
-/// `module`, parsed from `source`, as JavaScript.
+/// `module`, parsed from `source` (with `ParseOptions::for_js`, so that `import()`, `10n` and class
+/// expressions are read), as JavaScript.
 pub fn written(module: &ast::Module, source: &str, how: &How) -> Result<Written, Vec<Diagnostic>> {
     let cuts = cuts::of(module, source)?;
     let out = jsx::Writer::new(source, &cuts, how).module(module)?;

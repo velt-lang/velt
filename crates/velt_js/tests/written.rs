@@ -9,6 +9,7 @@ use velt_syntax::{parse_with, ParseOptions};
 fn write(source: &str, tsx: Tsx) -> Result<Written, Vec<String>> {
     let options = ParseOptions {
         tsx: true,
+        for_js: true,
         ..Default::default()
     };
     let parsed = parse_with(FileId(0), source, &options);
@@ -114,7 +115,7 @@ fn classes() {
         "export  class A  extends B  {}",
     );
     strips(
-        "class A {\n  private static readonly a?: B = 1;\n  declare b: 1;\n  c?: 1;\n  readonly = 2;\n}",
+        "class A {\n  private static readonly a?: B = 1;\n  declare b: 1;\n  c!: 1;\n  readonly = 2;\n}",
         "class A {\n static a  = 1;\n ;\n  c ;\n  readonly = 2;\n}",
     );
     strips(
@@ -163,8 +164,8 @@ fn enums_find_a_number_s_name_too() {
 #[test]
 fn an_enum_s_texts_and_its_second_part() {
     assert_eq!(
-        js("enum E { A = \"a\" + \"b\", B = A, C = (`c`) }"),
-        "var E = {}; E[\"A\"] = \"a\" + \"b\"; E[\"B\"] = E.A; E[\"C\"] = (`c`);"
+        js("const c = \"c\"; enum E { A = \"a\" + \"b\", B = A, C = (c) }"),
+        "const c = \"c\"; var E = {}; E[\"A\"] = \"a\" + \"b\"; E[\"B\"] = E.A; E[\"C\"] = (c);"
     );
     assert_eq!(
         js("export enum E { A }\nexport enum E { B = 1 }\n{ enum E { C } }"),
@@ -206,6 +207,26 @@ fn specifiers_are_the_caller_s() {
     assert_eq!(
         js("import a from './a';\nexport * from \"b\";\nexport { c } from \"./c\"; a();"),
         "import a from \"/assets/a\";\nexport * from \"b\";\nexport { c } from \"/assets/c\"; a();"
+    );
+}
+
+#[test]
+fn what_only_javascript_has() {
+    assert_eq!(
+        js("const p = import('./page'), n: bigint = 10n; import(p + \"./x\");"),
+        "const p = import(\"/assets/page\"), n         = 10n; import(p + \"./x\");"
+    );
+    strips(
+        "f(class<T> extends B<T> { a!: T }, class C implements D {});",
+        "f(class extends B { a }, class C {});",
+    );
+    strips(
+        "f(new (a as any).b[c!](d as E), new (g())!.h);",
+        "f(new (a ).b[c ](d ), new (g()) .h);",
+    );
+    strips(
+        "#!/usr/bin/env node\nlet a: 1;",
+        "#!/usr/bin/env node\nlet a ;",
     );
 }
 
