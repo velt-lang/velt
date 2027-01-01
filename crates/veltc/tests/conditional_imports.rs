@@ -120,7 +120,7 @@ fn a_target_it_does_not_build_for_is_refused() {
         &["check", "--std", "--target", "riscv64gc-unknown-linux-gnu"],
         &["check", "--target", "aarch64-apple-ios"],
         &["check", "--target", "aarch64-linux-android"],
-        &["build", "--target", "aarch64-apple-ios-sim"],
+        &["build", "--target", "aarch64-apple-ios"],
         &["build", "--target", "aarch64-linux-android"],
     ] {
         let o = velt(dir, args);

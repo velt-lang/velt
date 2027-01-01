@@ -46,9 +46,7 @@ impl Convention {
         let arm = matches!(triple.architecture, Architecture::Aarch64(_));
         match triple.operating_system {
             OperatingSystem::Windows => Convention::Windows { all_floats: arm },
-            OperatingSystem::Darwin(_) | OperatingSystem::MacOSX(_) if arm => {
-                Convention::AppleArm64
-            }
+            os if arm && crate::isa::is_apple(os) => Convention::AppleArm64,
             _ => Convention::Plain {
                 sysv_x86: triple.architecture == Architecture::X86_64,
             },
@@ -184,6 +182,7 @@ mod tests {
     fn each_target_has_its_variadic_convention() {
         let of = |t: &str| Convention::of(&t.parse().unwrap());
         assert_eq!(of("aarch64-apple-darwin"), Convention::AppleArm64);
+        assert_eq!(of("aarch64-apple-ios-sim"), Convention::AppleArm64);
         assert_eq!(
             of("x86_64-apple-darwin"),
             Convention::Plain { sysv_x86: true }

@@ -14,7 +14,7 @@
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { Ptr } from "velt/ffi/ptr";
 import { addressLoad, addressStore } from "velt/lang/intrinsics";
-import { O_CLOEXEC } from "#zone-cloexec";
+import { PLATFORM } from "#os-platform";
 import { zoneinfoId } from "./zone_path";
 
 declare c("c") function readlink$zone(path: Ptr<u8>, buf: Ptr<u8> | null, size: usize): isize;
@@ -24,6 +24,8 @@ declare c("c") function close$zone(fd: i32): i32;
 declare c("c") function calloc$zone(n: usize, size: usize): Ptr<u8> | null;
 declare c("c") function free$zone(p: Ptr<u8> | null): void;
 
+/** `open`'s flag that closes the file in a child process (this module's own: velt/os is not loaded). */
+const O_CLOEXEC: i32 = PLATFORM == "darwin" || PLATFORM == "ios" ? 0x1000000 : 0x80000;
 /** Room for a path and its NUL at the block's start, and for what is read after it. */
 const PATH_ROOM: usize = 32;
 const ROOM: usize = 256;
