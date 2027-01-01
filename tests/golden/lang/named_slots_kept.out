@@ -1,0 +1,10 @@
+head|foot|d default,head,foot
+-|foot|d default,foot
+-|-|d default,other
+default,head,x true ["defaultd","headhead","xx"]
+default,head,x [ 'x' ]
+[ 'd' ] head,x
+[ 'late' ] 4
+default,x,late
+[ 'x' ] true
+[ 'a' ] [ 'b' ] [ 'd' ]
