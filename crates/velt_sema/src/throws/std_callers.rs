@@ -3,7 +3,7 @@
 //! check infers them with the program's functions, so the app's inference takes them in
 //! ([`Ctx::std_throw_callers`]) and raises what std's check gave them (`units::raised`).
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::groups::Groups;
 use crate::ctx::Ctx;
@@ -72,6 +72,48 @@ impl Ctx<'_> {
             }
             self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
         }
+    }
+}
+
+/// std's functions that give a type what a call through `any` throws, where less was known to throw in std's
+/// unit (a `catch` of what `String(value)` throws, whose `value` may be the program's): in a program whose
+/// calls through `any` throw, [`Ctx::std_types_grown`] would find each at the end of the round, and the whole
+/// program would be checked again for it. Sorted.
+pub(crate) fn catches_any_calls(cx: &mut Ctx) -> Vec<DefId> {
+    if cx.units_stage != crate::units::Stage::App || !cx.any_calls_flagged() {
+        return vec![];
+    }
+    let all = [cx.common_error(), cx.any_type()];
+    let cx = &*cx;
+    let mut throwing: FxHashMap<DefId, bool> = FxHashMap::default();
+    let whole = |t: Option<TyId>| t.is_some() && all.contains(&t);
+    let mut out: Vec<DefId> = (cx.unit_sums.typed_throws.iter())
+        .filter(|(_, srcs)| {
+            (srcs.iter()).any(|(s, given)| !whole(*given) && calls_any(cx, s, &mut throwing))
+        })
+        .map(|(d, _)| *d)
+        .collect();
+    out.sort_unstable();
+    crate::timings::say(|| format!("units: {} bodies of std catch calls through any", out.len()));
+    out
+}
+
+/// Does `src`, of std's, lead to a call through `any`?
+fn calls_any(cx: &Ctx, src: &ThrowSrc, known: &mut FxHashMap<DefId, bool>) -> bool {
+    match src {
+        ThrowSrc::AnyCall(_) => true,
+        ThrowSrc::Call(d, ..) => {
+            if let Some(&yes) = known.get(d) {
+                return yes;
+            }
+            // (Of one on the way: the others around it say.)
+            known.insert(*d, false);
+            let srcs = cx.try_fn(*d).map_or(&[][..], |f| &f.throw_srcs);
+            let yes = cx.glue_bodies.contains(d) || srcs.iter().any(|s| calls_any(cx, s, known));
+            known.insert(*d, yes);
+            yes
+        }
+        _ => false,
     }
 }
 

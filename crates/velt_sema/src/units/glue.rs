@@ -94,9 +94,11 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
 /// reaches anew are. Whether any was checked.
 fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     let asked = super::asked::answered_otherwise(cx);
+    let caught = crate::throws::std_callers::catches_any_calls(cx);
     let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
         .chain(&cx.fn_sites.seeds.std_catches)
         .chain(&asked)
+        .chain(&caught)
         .copied()
         .filter(|d| d.0 < app)
         .collect();

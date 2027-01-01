@@ -52,7 +52,7 @@ mod site_twins;
 pub(crate) mod slot_generators;
 mod slot_reads;
 mod source_sites;
-mod std_callers;
+pub(crate) mod std_callers;
 mod std_values;
 mod store_origins;
 mod tdz_stops;
