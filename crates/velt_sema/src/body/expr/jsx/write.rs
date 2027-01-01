@@ -49,6 +49,8 @@ pub(crate) struct Writer {
     pub key: Option<DefId>,
     /// `jsxWritten(write)`: what a function that only writes gives, as a value.
     pub written: DefId,
+    /// The tags whose children are no markup (`write_raw.rs`), where the runtime names some.
+    pub(super) raw: Option<super::write_raw::RawChildren>,
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +130,7 @@ pub(super) fn writer(cx: &mut Ctx, t: usize, source: &str, at: Span) -> Option<O
         tags,
         key,
         written,
+        raw: None,
     }))
 }
 
@@ -571,9 +574,9 @@ impl FnCx<'_, '_> {
             Parts::Markup(_) => {
                 t.markup.push('>');
                 opens.push('>');
-                let raw = t.p.raw_children.as_ref().filter(|r| r.has(tag));
+                let raw = t.w.raw.filter(|r| r.has(self.cx, tag));
                 if let Some(raw) = raw {
-                    self.write_raw_children(t, raw, el, (tag, &opens, fixed));
+                    self.write_raw_children(t, &raw, el, (tag, &opens, fixed));
                     t.markup.push_str(&format!("</{tag}>"));
                 } else if !t.p.is_void(tag) {
                     self.write_children(t, el);

@@ -24,9 +24,10 @@ pub(crate) const TAGS: &str = "RawChildren";
 pub(crate) const WRITE: &str = "jsxWriteRaw";
 
 /// What a runtime says of tags whose children are no markup.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct RawChildren {
-    tags: Vec<String>,
+    /// The type that names the tags ([`tag_names`]).
+    tags: TyId,
     /// `jsxWriteRaw(out, tag, open, fixed, child)`.
     write: DefId,
     /// The type of its `child`.
@@ -34,8 +35,9 @@ pub(crate) struct RawChildren {
 }
 
 impl RawChildren {
-    pub(super) fn has(&self, tag: &str) -> bool {
-        self.tags.iter().any(|t| t == tag)
+    /// Is `tag` one of them? Asked only of an element of a runtime that names some.
+    pub(super) fn has(&self, cx: &mut Ctx, tag: &str) -> bool {
+        tag_names(cx, self.tags).is_some_and(|names| names.iter().any(|t| t == tag))
     }
 }
 
@@ -58,7 +60,8 @@ pub(super) fn raw_children(
         )));
         None
     };
-    let Some(tags) = type_export(cx, t, TAGS, at).and_then(|ty| tag_names(cx, ty)) else {
+    let tags = type_export(cx, t, TAGS, at).filter(|ty| tag_names(cx, *ty).is_some());
+    let Some(tags) = tags else {
         return refuse(
             cx,
             "which must be a type of tag names".to_string(),

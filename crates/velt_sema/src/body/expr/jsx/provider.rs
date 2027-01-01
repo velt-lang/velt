@@ -53,8 +53,6 @@ pub(crate) struct Provider {
     pub precompile: Option<Precompile>,
     /// What it writes its JSX with (`write.rs`), when it asks for that.
     pub writer: Option<Writer>,
-    /// The tags whose children are no markup (`write_raw.rs`), where it names some.
-    pub raw_children: Option<super::write_raw::RawChildren>,
     /// `jsxTextSeparator` (precompile only): markup written between adjacent text parts.
     pub text_separator: Option<String>,
     /// `jsxSoleEmpty` (precompile only): what a `null` or boolean sole child of an element
@@ -315,10 +313,10 @@ fn load(cx: &mut Ctx, m: usize, at: Span) -> Option<Provider> {
     )?
     .map(|list| list.split_whitespace().map(str::to_string).collect());
     let component_attrs = component_attrs(cx, t, &source, at)?;
-    let writer = super::write::writer(cx, t, &source, at)?;
-    let raw_children = super::write_raw::raw_children(cx, t, &source, at, writer.as_ref())?;
+    let mut writer = super::write::writer(cx, t, &source, at)?;
+    let raw = super::write_raw::raw_children(cx, t, &source, at, writer.as_ref())?;
+    writer.iter_mut().for_each(|w| w.raw = raw);
     Some(Provider {
-        raw_children,
         component_attrs,
         async_component: function(cx, t, "jsxAsyncComponent"),
         precompile,

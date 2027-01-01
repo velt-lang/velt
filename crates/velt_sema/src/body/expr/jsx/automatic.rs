@@ -206,7 +206,6 @@ pub(super) fn load(cx: &mut Ctx, m: usize, t: usize, source: String, at: Span) -
     };
     Some(Provider {
         writer: None,
-        raw_children: None,
         source,
         jsx: def,
         fragment: def,
