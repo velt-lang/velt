@@ -503,6 +503,7 @@ reload_goldens! {
     proxy_dropped
     returned_pair
     root_script_state
+    self_stored_function
     shared_counter
     signature_change
     struct_field

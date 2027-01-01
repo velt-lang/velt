@@ -1,0 +1,244 @@
+// A nested function that stores itself, or passes itself on, where it uses the variables around it: what it
+// reads is the value that was called, and it holds no reference to itself, so none of them stays allocated.
+// Those that capture nothing, or write no result type, are held by a variable they capture: few here.
+// check: unfreed blocks at most 20
+// check: heap blocks at most 36500
+
+type Call = () => number;
+type Same = () => unknown;
+
+class Target {
+  handlers: Call[] = [];
+
+  add(h: Call): void {
+    this.handlers.push(h);
+  }
+
+  remove(h: Call): boolean {
+    const i = this.handlers.indexOf(h);
+    if (i < 0) {
+      return false;
+    }
+    this.handlers.splice(i, 1);
+    return true;
+  }
+}
+
+// A handler that takes itself off when it runs.
+function once(t: Target, k: number): void {
+  const h = (): number => (t.remove(h) ? k : -1);
+  t.add(h);
+}
+
+let last: Call | null = null;
+
+function keep(f: Call): void {
+  last = f;
+}
+
+// Called until it has run `n` times, each time by what it stored.
+function ticks(n: number): number {
+  let left = n;
+  let ran = 0;
+  function tick(): number {
+    ran++;
+    left--;
+    if (left > 0) {
+      keep(tick);
+    } else {
+      last = null;
+    }
+    return ran;
+  }
+  keep(tick);
+  while (last != null) {
+    last();
+  }
+  return ran;
+}
+
+function arrow(k: number): Same {
+  const f = (): unknown => (k < 0 ? k : f);
+  return f;
+}
+
+function declared(k: number): Same {
+  function f(): unknown {
+    return k < 0 ? k : f;
+  }
+  return f;
+}
+
+function constant(): Same {
+  const one = 1;
+  function f(): unknown {
+    return one < 0 ? one : f;
+  }
+  return f;
+}
+
+function inBlock(k: number): Same {
+  {
+    const more = k + 1;
+    function f(): unknown {
+      return more < 0 ? more : f;
+    }
+    return f;
+  }
+}
+
+function inner(k: number): Same {
+  // Through a closure of its own.
+  function f(): unknown {
+    const g = (): unknown => (k < 0 ? k : f);
+    return g();
+  }
+  return f;
+}
+
+// The name it uses is the module's, though a block beside it has one of its own: it captures nothing.
+const apart = 3;
+function beside(): Same {
+  for (let n = 0; n < 1; n++) {
+    const apart = n;
+    if (apart > 0) {
+      console.log(apart);
+    }
+  }
+  function f(): unknown {
+    return apart < 0 ? apart : f;
+  }
+  return f;
+}
+
+function none(): Same {
+  function f(): unknown {
+    return f;
+  }
+  return f;
+}
+
+// No result type is written.
+function unwritten(k: number): () => number {
+  const held: unknown[] = [];
+  function f() {
+    if (held.length < k) {
+      held.push(f);
+      return held[0] === f ? 1 : 0;
+    }
+    held.length = 0;
+    return 2;
+  }
+  return f;
+}
+
+// A view that gives its handler away, which takes itself off.
+class View {
+  seen = 0;
+
+  handler(t: Target): Call {
+    const seen = [0];
+    const h = (): number => {
+      t.remove(h);
+      seen[0]++;
+      return seen[0];
+    };
+    return h;
+  }
+}
+
+// A new one each round.
+function rounds(n: number): number {
+  const t = new Target();
+  for (let i = 0; i < n; i++) {
+    const at = i * 2;
+    const h = (): number => {
+      t.remove(h);
+      return at;
+    };
+    t.add(h);
+  }
+  let sum = 0;
+  while (t.handlers.length > 0) {
+    sum += t.handlers[0]();
+  }
+  return sum;
+}
+
+// Two that take each other off.
+function pair(k: number): number {
+  const t = new Target();
+  const a = (): number => (t.remove(b) ? k : -1);
+  const b = (): number => (t.remove(a) ? k : -1);
+  t.add(a);
+  t.add(b);
+  return t.handlers[0]() + t.handlers.length;
+}
+
+// One that goes on by itself in timers, and one that is given to a task.
+async function timed(k: number): Promise<number> {
+  let left = k;
+  let ran = 0;
+  return await new Promise<number>((done) => {
+    const tick = (): void => {
+      ran++;
+      left--;
+      if (left > 0) {
+        setTimeout(tick, 0);
+      } else {
+        done(ran);
+      }
+    };
+    setTimeout(tick, 0);
+  });
+}
+
+async function sent(k: number): Promise<number> {
+  const f = (n: number): number => {
+    const g = f;
+    return n <= 0 ? k : g(n - 1);
+  };
+  return await spawn(async () => f(3));
+}
+
+async function main() {
+  const made: [string, (k: number) => Same][] = [
+    ["arrow", arrow],
+    ["declared", declared],
+    ["constant", () => constant()],
+    ["in a block", inBlock],
+    ["through a closure", inner],
+    ["a name of the module", () => beside()],
+    ["nothing captured", () => none()],
+  ];
+  for (const [name, make] of made) {
+    const a = make(1);
+    const b = make(1);
+    console.log(name, a() === a, b() === b, a() === b, a === b);
+  }
+  const u = unwritten(1);
+  console.log(u(), u());
+
+  let sum = 0;
+  for (let i = 0; i < 1000; i++) {
+    const t = new Target();
+    once(t, i);
+    once(t, 2);
+    sum += t.handlers[0]() + t.handlers[0]() + t.handlers.length;
+    sum += ticks(3);
+    const v = new View();
+    t.add(v.handler(t));
+    t.add(v.handler(t));
+    sum += t.handlers[t.handlers.length - 1]() + t.handlers.length;
+    sum += rounds(3);
+  }
+  console.log(sum, pair(1));
+  console.log(await timed(3), await sent(4));
+
+  const set = new Set<Same>();
+  const f = arrow(1);
+  set.add(f);
+  console.log(set.has(f() as Same), set.delete(f() as Same), set.size);
+}
+
+await main();

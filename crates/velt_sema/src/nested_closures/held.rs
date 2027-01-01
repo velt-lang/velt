@@ -96,7 +96,8 @@ fn fits(stmts: &[ast::Stmt], cands: &[Cand], before: &[bool], trial: &[bool]) ->
 /// Is `g` one function that reads itself as a value (`function inner() { return inner; }`)?
 /// It becomes the closure constant `const inner = () => { return inner; }`, which uses the
 /// constant it initializes: one value per evaluation of the declaration, and the one a read
-/// inside it gives (#4436). No recursive group: a group member's read of itself is a new value.
+/// inside it gives (#4436). No recursive group, unless it has an environment that tells its
+/// values apart ([`one_environment`]): a group member's read of itself is a new value otherwise.
 pub(super) fn self_held(stmts: &[ast::Stmt], cands: &[Cand], g: &[usize]) -> bool {
     let [a] = g else {
         return false;
@@ -106,4 +107,24 @@ pub(super) fn self_held(stmts: &[ast::Stmt], cands: &[Cand], g: &[usize]) -> boo
         && !c.inits
         && c.decorated.is_none()
         && body_holds(&stmts[c.at], &[c.name.name.as_str()])
+}
+
+/// Does the function `c`, which reads itself as a value, give the value that was called for it as the
+/// member of a recursive group? It does where it captures one of the variables `around` it: a read
+/// then is its code with the environment it runs with, as the value called is, and two evaluations of
+/// the declaration have two environments. It holds no reference to itself so, where a closure constant
+/// using itself is in the variable it captures: a cycle, for each evaluation. An async one holds its
+/// captures while it runs, not its environment, and its read is a new one.
+pub(super) fn one_environment(stmts: &[ast::Stmt], c: &Cand, around: &FxHashSet<String>) -> bool {
+    let ast::StmtKind::Item(item) = &stmts[c.at].kind else {
+        return false;
+    };
+    let ast::ItemKind::Function(f) = &item.kind else {
+        return false;
+    };
+    !f.sig.is_async
+        && group_misfit(stmts, c).is_none()
+        && c.free
+            .iter()
+            .any(|n| *n != c.name.name && around.contains(n))
 }

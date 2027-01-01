@@ -379,9 +379,15 @@ impl Rw {
         let mut keep = FxHashSet::default();
         let mut group_of: FxHashMap<usize, usize> = FxHashMap::default();
         let mut recursive: Vec<Vec<usize>> = vec![];
+        let mut around = Scan::declared(stmts.iter()).binds;
+        around.extend(self.scope.iter().cloned());
         for g in sccs(&idx, &edges) {
             let cyclic = g.len() > 1 || edges[&g[0]].contains(&g[0]);
-            if !cyclic || held::self_held(stmts, &cands, &g) {
+            let alone = || {
+                held::self_held(stmts, &cands, &g)
+                    && !held::one_environment(stmts, &cands[g[0]], &around)
+            };
+            if !cyclic || alone() {
                 continue;
             }
             if let Some(why) = g.iter().find_map(|&a| group_misfit(stmts, &cands[a])) {

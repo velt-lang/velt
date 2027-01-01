@@ -1,0 +1,32 @@
+// A handler that stores itself is swapped in: what was made of it before runs the new code, also where it is
+// called by what it stored. One that no longer names itself is another function: what was made before goes on.
+import { serve } from "velt/net/http/server";
+
+const made: (() => string)[] = [];
+const last: (() => string)[] = [];
+
+function handler(name: string): () => string {
+  const h = (): string => {
+    if (last.length < made.length) {
+      last.push(h);
+    }
+    return `new ${name}`;
+  };
+  return h;
+}
+
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => {
+    const path = new URL(req.url).pathname;
+    if (path === "/make") {
+      made.push(handler(path.slice(1, 2)));
+      return new Response(`${made.length}`);
+    }
+    if (path === "/last") {
+      return new Response(`${last.length} ${last.map((f) => f()).join(", ")}`);
+    }
+    return new Response(path === "/show" ? made.map((f) => f()).join(", ") : "here");
+  });
+  console.log(`listening on ${server.port}`);
+  await sleep(1000000000);
+}

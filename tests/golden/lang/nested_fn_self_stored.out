@@ -1,0 +1,11 @@
+arrow true true false false
+declared true true false false
+constant true true false false
+in a block true true false false
+through a closure true true false false
+a name of the module true true false false
+nothing captured true true false false
+1 2
+512500 2
+3 4
+true true 0
