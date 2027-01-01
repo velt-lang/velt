@@ -83,6 +83,7 @@ function firstLane(m: mask8x16): usize {
 
 // The first byte of `s` (`n` bytes) from `from` to escape, or `n`. The last bytes are a partial
 // block, zero in the lanes past them (zero is not a byte to escape).
+@inline("always")
 function nextSpecial(s: string, from: usize, n: usize): usize {
   let i = from;
   while (i + 16 <= n) {
@@ -283,6 +284,8 @@ function appendInto(buf: Mut<string>, text: string): void {
   // room for the text and the slack of its last block: a short text's blocks are stored past the
   // builder's text as they are looked at, and the builder is made longer once all are there. A
   // longer one is copied at once, which costs less than a store for each block.
+  // (That nothing else holds it is for std code that may share a builder's buffer: a string taken
+  // with `toString()` knows its own length and never reads past it, and copies before it grows.)
   if (cap != 0 && cap < SLICE) {
     const w1 = strWord1(buf);
     const len = (w1 & 0xffffffff) as usize;
