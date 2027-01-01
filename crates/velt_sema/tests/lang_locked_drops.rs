@@ -128,6 +128,33 @@ function empty(): void { shelf.with((s) => { s.all.length = 0; }); }";
     }
 }
 
+/// An object in an `any` whose type there says nothing of what it holds: its class is generic, and it is seen
+/// as an interface or as the class above it.
+#[test]
+fn an_object_of_a_generic_class_holds_what_it_is_made_with() {
+    let declared = "interface Any1 { size(): number }
+interface Has<T> { get(): T }
+class Of<T> implements Any1, Has<T> { constructor(private x: T) {} size(): number { return 1; } get(): T { return this.x; } }
+class Above { a = 1; }
+class Under<T> extends Above { constructor(public x: T) { super(); } }
+function seen<T>(x: T): Any1 { return new Of<T>(x); }
+function under<T>(x: T): Above { return new Under<T>(x); }
+function had<T>(x: T): Has<T> { return new Of<T>(x); }
+function end(x: unknown): void { const m = shared(new Mutex<unknown[]>([x])); m.with((b) => { b.length = 0; }); }";
+    for made in ["seen", "under", "had"] {
+        ok_src(&program(declared, &format!("end({made}(1));")));
+        refused(declared, &format!("end({made}(new Hold()));"));
+        refused(
+            declared,
+            &format!("end({made}(1)); end({made}({{ h: new Hold() }}));"),
+        );
+    }
+    refused(
+        declared,
+        "const h: Has<Hold> = new Of<Hold>(new Hold()); end(h);",
+    );
+}
+
 /// A method of a generic class whose types can't be for what an object of it is made with (`keyof
 /// void`), and which nobody calls on that one: the closer look writes them out and says nothing of it.
 #[test]

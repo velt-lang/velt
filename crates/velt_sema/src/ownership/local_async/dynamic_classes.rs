@@ -33,6 +33,8 @@ pub(crate) struct Held {
     pub(crate) classes: FxHashSet<DefId>,
     /// A function, also as a member of an object.
     pub(crate) functions: bool,
+    /// The classes are all there may be: each generic one is told what the program makes it with.
+    told: bool,
 }
 
 /// [`MadeWith`] of the program, from a graph of its code made for it.
@@ -42,7 +44,7 @@ pub(crate) fn made_with(cx: &mut Ctx) -> MadeWith {
     let mut graph = graph::build(cx);
     let below = types::subclass_map(cx);
     graph::finish_fn_fields(cx, &mut graph, &below);
-    let held = in_dynamic_values(cx, &graph, &below);
+    let held = in_dynamic_values(cx, &graph, &below).filter(|h| h.told);
     // Types that can't be for some type argument, which no code of the program has.
     cx.diags.truncate(told);
     MadeWith { graph, held }
@@ -102,6 +104,8 @@ fn in_dynamic_values(
     let mut out: FxHashSet<DefId> = FxHashSet::default();
     let mut seen_types: FxHashSet<TyId> = FxHashSet::default();
     let (mut seen, mut fns) = (FxHashMap::default(), FxHashMap::default());
+    let (mut ifaces, mut made) = (FxHashSet::default(), FxHashSet::default());
+    let mut told = true;
     if work.iter().any(|&t| types::mentions_param(cx, t)) {
         return None;
     }
@@ -127,12 +131,33 @@ fn in_dynamic_values(
             }
         }
         let mut classes: Vec<DefId> = vec![];
+        // Those an object may be of by another type, which doesn't say what it is made with: one below
+        // its class, or one that implements its interface.
+        let mut unsaid: Vec<DefId> = vec![];
         for t in seen.keys() {
-            if let TyKind::Adt(d, args) = cx.ty.kind(*t) {
-                work.extend(args);
-                classes.push(*d);
-                classes.extend(below.get(d).into_iter().flatten());
+            match cx.ty.kind(*t) {
+                TyKind::Adt(d, args) => {
+                    work.extend(args);
+                    classes.push(*d);
+                    unsaid.extend(below.get(d).into_iter().flatten());
+                }
+                TyKind::Dyn(i, args) if ifaces.insert(*i) => {
+                    work.extend(args);
+                    let impls = (cx.impls.iter()).filter(|m| m.iface == *i && cx.has_impl(m));
+                    unsaid.extend(impls.filter_map(|m| match cx.ty.kind(m.ty) {
+                        TyKind::Adt(d, _) => Some(*d),
+                        _ => None,
+                    }));
+                }
+                TyKind::Dyn(_, args) => work.extend(args),
+                _ => {}
             }
+        }
+        unsaid.sort_unstable();
+        unsaid.retain(|d| made.insert(*d));
+        for d in unsaid {
+            told &= made_with_types(cx, g, (d, below), &mut work);
+            classes.push(d);
         }
         for d in classes {
             if out.insert(d) {
@@ -144,7 +169,34 @@ fn in_dynamic_values(
     Some(Held {
         classes: out,
         functions: !fns.is_empty(),
+        told,
     })
+}
+
+/// Adds to `out` the type arguments the program makes objects of class `d`, or of one below it, with,
+/// if it is generic: an object that is seen by another type holds values of them. No where a call
+/// doesn't tell one.
+fn made_with_types(
+    cx: &mut Ctx,
+    g: &Graph,
+    (d, below): (DefId, &FxHashMap<DefId, Vec<DefId>>),
+    out: &mut Vec<TyId>,
+) -> bool {
+    let Some(sites) = class_insts(cx, g, d) else {
+        // Nothing makes one, or some class below isn't told.
+        let mut all = below.get(&d).into_iter().flatten().chain([&d]);
+        return !all.any(|c| g.news.get(c).is_some_and(|n| !n.is_empty()));
+    };
+    let mut told = true;
+    for (maker, args) in sites {
+        for t in args {
+            for t in instances(cx, g, maker, t) {
+                told &= !types::mentions_param(cx, t);
+                out.push(t);
+            }
+        }
+    }
+    told
 }
 
 /// The types of what the initializers of the program's constants, static members and fields make
