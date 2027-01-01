@@ -388,4 +388,44 @@ mod tests {
         declaration_files(dir, true, &mut got);
         assert_eq!(got, want);
     }
+    /// Every module is read with these values.
+    struct Values(BTreeMap<String, String>);
+
+    impl PackageResolver for Values {
+        fn dependency_root(&self, _importer: &Path, name: &str) -> Result<PathBuf, String> {
+            Err(vpm::graph::not_provided(name))
+        }
+
+        fn defines(&self) -> BTreeMap<String, String> {
+            self.0.clone()
+        }
+    }
+
+    /// A program that is loaded again takes the syntax of the load before ([`crate::ParsedFiles`]), and still
+    /// says that a value isn't of the declared type.
+    #[test]
+    fn a_second_load_holds_the_values_against_their_types_too() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("package.velt"), "").unwrap();
+        std::fs::write(tmp.path().join("env.d.ts"), "declare const N: number;\n").unwrap();
+        let root = tmp.path().join("main.velt");
+        std::fs::write(&root, "function main() { const n = N; }\n").unwrap();
+        let values = Values([("N".to_string(), "\"one\"".to_string())].into());
+        let mut parsed = crate::ParsedFiles::default();
+        for load in ["the first", "the second"] {
+            let (mut sm, mut diags) = (SourceMap::new(), vec![]);
+            let opts = crate::LoadOptions {
+                packages: Some(&values),
+                parsed: std::mem::take(&mut parsed).into(),
+                ..Default::default()
+            };
+            let mut loaded = crate::load_program(&mut sm, &root, opts, &mut diags).unwrap();
+            let said: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+            assert_eq!(said.len(), 1, "{load}: {said:?}");
+            assert!(said[0].contains("declared `number`"), "{load}: {said:?}");
+            // (A file it took is one it didn't parse.)
+            assert_eq!(loaded.state.parses, usize::from(load == "the first"));
+            parsed = loaded.parsed(&sm);
+        }
+    }
 }
