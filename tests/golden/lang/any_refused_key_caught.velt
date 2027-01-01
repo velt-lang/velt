@@ -36,7 +36,7 @@ for (const o of [new P(), { n: 1 }, rec, [1], "text", 5] as any[]) {
 
 const p: any = new Proxy({ n: 1 } as any, { get: (t: any, k: any) => Reflect.get(t, k) });
 const q: any = new Proxy(new P() as any, {});
-for (const key of ["hasOwnProperty", "n"]) {
+for (const key of ["hasOwnProperty", "constructor", "n"]) {
   console.log(key, said(() => p[key]), said(() => q[key]), said(() => Reflect.get({ n: 1 }, key)));
 }
 
@@ -44,4 +44,18 @@ try {
   console.log(await later(new P(), "toLocaleString"));
 } catch (e) {
   console.log("later", (e as Error).message);
+}
+
+// A proxy's trap answers for itself, or throws.
+const told: any = new Proxy({} as any, { get: (t: any, k: any) => `trap ${String(k)}` });
+const bad: any = new Proxy({} as any, {
+  get: (t: any, k: any) => {
+    throw new RangeError(`no ${String(k)}`);
+  },
+});
+console.log(told["constructor"], said(() => p["constructor"]).slice(0, 26));
+try {
+  console.log(bad["constructor"]);
+} catch (e) {
+  console.log(String(e));
 }

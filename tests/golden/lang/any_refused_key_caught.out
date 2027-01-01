@@ -29,5 +29,8 @@ hasOwnProperty true reading 'hasOwnProperty' through `any` is not supported for 
 __proto__ true reading '__proto__' through `any` is not supported for this value yet (#924)
 n undefined
 hasOwnProperty true reading 'hasOwnProperty' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823) true reading 'hasOwnProperty' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823) true reading 'hasOwnProperty' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823)
+constructor true reading 'constructor' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823) true reading 'constructor' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823) true reading 'constructor' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823)
 n number number number
 later reading 'toLocaleString' through `any` is not supported for this value yet (#924)
+trap constructor true reading 'constructor'
+RangeError: no constructor

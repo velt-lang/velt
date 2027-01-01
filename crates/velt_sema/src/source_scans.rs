@@ -43,25 +43,15 @@ fn creates_null(callee: &ast::Expr, args: &[ast::Expr]) -> bool {
         && matches!(arg.kind, E::Lit(Lit::Null))
 }
 
-/// Are `name` and `args` those of `Reflect.get(x, "constructor")`?
-pub(crate) fn gets_constructor(name: &str, args: &[ast::Expr]) -> bool {
-    name == "get" && args.get(1).is_some_and(names_constructor)
-}
-
-fn names_constructor(key: &ast::Expr) -> bool {
-    matches!(&key.kind, E::Lit(Lit::Str(k)) if k.as_str() == "constructor")
-}
-
-/// Does `e` read a `constructor` property (`x.constructor`, `x["constructor"]`, or by `Reflect.get`)?
-/// Only then does the prelude's
+/// Does `e` read a `constructor` property (`x.constructor`, `x["constructor"]`)? Only then does the
+/// prelude's
 /// `anyConstructor` hold the dispatch over the program's classes, whose objects are module
 /// state (`body::expr::ctor_objects`); other programs get none of it.
 fn reads_constructor(e: &ast::Expr) -> bool {
     match &e.kind {
         E::Member { prop, .. } => prop.name == "constructor",
-        E::Index { index, .. } => names_constructor(index),
-        E::Call { callee, args, .. } => {
-            matches!(&callee.kind, E::Member { prop, .. } if gets_constructor(&prop.name, args))
+        E::Index { index, .. } => {
+            matches!(&index.kind, E::Lit(Lit::Str(k)) if k.as_str() == "constructor")
         }
         // `new x.constructor(…)`, whose `x.constructor` is written as a type's path.
         E::New { class, .. } => {
@@ -88,7 +78,6 @@ impl<'a> Visit<'a> for Scan<'a> {
                 self.ctor_reads |= reads_constructor(e)
             }
             E::Call { callee, args, .. } => {
-                self.ctor_reads |= reads_constructor(e);
                 self.null_proto |= creates_null(callee, args);
                 self.accessors |= crate::defined_accessors::defines_accessor(e);
                 self.throws |= crate::ts_protocol::is_throw_call(e);

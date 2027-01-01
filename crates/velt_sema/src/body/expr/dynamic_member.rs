@@ -304,7 +304,7 @@ impl FnCx<'_, '_> {
         let kt = self.cx.widened(k.ty);
         if self.cx.dynamic(k.ty) == Some(Dynamic::Any) || kt == str_ {
             let k = if kt == str_ { self.coerce(k, str_) } else { k };
-            return Ok(self.keyed_get((obj, k), key, any, span));
+            return Ok(self.any_op(Intrinsic::AnyGet, vec![obj, k], any, span));
         }
         if self.cx.ty.is_numeric(kt) {
             let k = self.coerce_number(k, f64_);

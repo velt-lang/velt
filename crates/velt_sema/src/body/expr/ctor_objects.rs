@@ -138,8 +138,8 @@ impl FnCx<'_, '_> {
     }
 
     /// `x["constructor"]` of the dynamic `obj`, where `key` is what the index writes: `x.constructor`.
-    /// Not in a program with `Proxy`, where a `get` trap is asked for the key
-    /// ([`Self::keyed_get`]), nor in std, which reads an own `constructor` so.
+    /// Not in a program with `Proxy`, where a `get` trap is asked for the key, nor in std, which reads an
+    /// own `constructor` so.
     pub(super) fn keyed_constructor(
         &mut self,
         obj: hir::Expr,
@@ -152,23 +152,6 @@ impl FnCx<'_, '_> {
             return Err(obj);
         }
         self.dynamic_constructor(obj, span)
-    }
-
-    /// The read `obj[k]` through `any`, `key` being what the index writes, if it is a text: where that is
-    /// `constructor`, std's `Reflect.get`, to which a proxy's trap may pass it on, is told that the
-    /// program asks for one. (Every read by it would pay for the comparison.)
-    pub(super) fn keyed_get(
-        &mut self,
-        (obj, k): (hir::Expr, hir::Expr),
-        key: Option<&str>,
-        any: TyId,
-        span: Span,
-    ) -> hir::Expr {
-        let h = self.any_op(hir::Intrinsic::AnyGet, vec![obj, k], any, span);
-        match key == Some("constructor") && !self.cx.scopes[self.module].is_std {
-            true => self.noting_std_use("constructorKey", h),
-            false => h,
-        }
     }
 
     /// Is this the body of the hook `anyConstructor`, where `x.constructor` is the

@@ -106,13 +106,8 @@ impl FnCx<'_, '_> {
     /// that the program has one: `anyPrimitive` tests for a date before this dispatch only where it
     /// has none.
     fn noting_date_primitive(&mut self, v: hir::Expr) -> hir::Expr {
-        self.noting_std_use("datePrimitive", v)
-    }
-
-    /// `v`, telling std's `stdUsed(name)` that the program has one.
-    pub(super) fn noting_std_use(&mut self, name: &str, v: hir::Expr) -> hir::Expr {
         let (ty, span, unit) = (v.ty, v.span, self.cx.ty.unit);
-        let name = self.str_lit(name, span);
+        let name = self.str_lit("datePrimitive", span);
         let note = self.intrinsic(hir::Intrinsic::NoteStdUse, vec![name], unit, span);
         let note = hir::Stmt {
             kind: hir::StmtKind::Expr(note),

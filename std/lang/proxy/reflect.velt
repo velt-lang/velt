@@ -93,7 +93,7 @@ export class Reflect {
     if (inherited != null) {
       return inherited;
     }
-    return stdUsed("constructorKey") && key === "constructor" ? target.constructor : target[key];
+    return target[key];
   }
 
   /** `target[key] = value`; whether it was written: `false` where a frozen object refuses it. */

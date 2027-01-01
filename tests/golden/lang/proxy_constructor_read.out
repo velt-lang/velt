@@ -1,4 +1,0 @@
-true true true
-trap constructor 1 true
-true true
-caught RangeError: no constructor
