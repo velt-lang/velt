@@ -1,0 +1,19 @@
+// A generator function that changes a captured variable, where the check sees that it is sent to another task.
+async function main() {
+  let n = 0;
+  const steps = function* () {
+    n += 1;
+    yield n;
+  };
+  const slow = async function* () {
+    n += 1;
+    yield n;
+  };
+  await spawn(async () => {
+    for (const x of steps()) console.log(x);
+  });
+  await spawn(async () => {
+    for await (const x of slow()) console.log(x);
+  });
+  for (const x of steps()) console.log(x, n);
+}
