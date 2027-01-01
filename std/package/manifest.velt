@@ -308,7 +308,8 @@ export type CLibrary = {
   /// compile and link besides `sources`, `defines` and `includes`: `{ darwin: { sources:
   /// ["native/cocoa.m"], links: ["framework:Cocoa"] } }`. Every condition the build has applies,
   /// in the order written, but `darwin` not to iOS where there is an `ios`, nor `linux` to Android
-  /// where there is an `android`. Only for a library with `sources`.
+  /// where there is an `android`. Only for a library with `sources`, its own or here: one with none of
+  /// its own is there only on the targets that have some here.
   platforms?: Record<string, CPlatform>;
 };
 

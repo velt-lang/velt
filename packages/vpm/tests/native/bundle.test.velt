@@ -1,12 +1,18 @@
 // Bundles of prebuilt C libraries: their metadata names only their own files, and a package is
 // published with one for every target it lists.
 
-import { contentChecksum, packArchive } from "registry-core";
+import { contentChecksum, packArchive, readManifest } from "registry-core";
 import { utf8Encode } from "velt/encoding";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
 import { describe, expect, it } from "velt/test";
-import { bundleFiles, checkBundle, openBundleArchive, readBundle } from "../../src/native/bundle";
+import {
+  bundleFiles,
+  checkBundle,
+  checkHasLibraries,
+  openBundleArchive,
+  readBundle,
+} from "../../src/native/bundle";
 import { LibraryFiles, NativeMeta } from "../../src/native/native_meta";
 import { readIndex } from "../../src/registry/client";
 import { Locations } from "../../src/registry/locations";
@@ -49,6 +55,17 @@ describe("a bundle", () => {
       expect(bundleFiles(dir).length).toBe(3);
     }
     expect(thrown(() => bundleFiles(tempDir()))).toContain("is not a native bundle");
+  });
+
+  it("may lack a library that is built on some targets only", () => {
+    const has = (fields: string): string => {
+      const m = readManifest(
+        `import type { Package } from "velt/package";\n\nexport const pkg: Package = { name: "db", version: "1.0.0", native: { c: { db: { sources: ["native/db.c"] }, gui: { ${fields} } } } };\n`,
+      );
+      return thrown(() => checkHasLibraries(m, metaFor(LINUX), "it"));
+    };
+    expect(has(`platforms: { darwin: { sources: ["native/gui.m"] } }`)).toBe("");
+    expect(has(`sources: ["native/gui.c"]`)).toContain("it: the bundle has no C library `gui`");
   });
 
   it("from an older velt says who must do what", () => {

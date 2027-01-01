@@ -157,7 +157,7 @@ fn key_without_platforms(root: &Path, manifest: &Manifest, target: &str) -> Stri
     add(target.as_bytes());
     add(manifest.package.name.as_bytes());
     add(manifest.package.version.as_bytes());
-    for (lib, config) in manifest.c_source_libraries() {
+    for (lib, config) in manifest.c_source_libraries(target) {
         add(lib.as_bytes());
         config.sources.iter().for_each(|s| add(s.as_bytes()));
         for (name, value) in &config.defines {

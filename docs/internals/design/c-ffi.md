@@ -1115,7 +1115,12 @@ Every library is a logical name in `native.c`, with one source per target:
   matching entry in the order written, and the system libraries (`links`: `gdi32`,
   `framework:Cocoa`) the library needs there, which a program's link adds after it and a
   Windows DLL links itself (`CLibraryConfig::for_target`, `links_for`; GLFW's per-OS window
-  code). The header check reads the headers with the target's lists. Built by `velt native build`
+  code). A library may have all its C files under `platforms`: a target that none of those
+  with `sources` names has none of it, and a program that declares a function of it there is
+  refused by `velt check --target` and every build, which name the package, the library and the
+  targets it has (`CLibraryConfig::is_built_for`). Where a library has common sources too, only the
+  linker can know that a target misses some: its message then names the package whose
+  `platforms` have nothing for the target. The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
   package root with relative paths and `SOURCE_DATE_EPOCH=0`, and shared libraries are linked with

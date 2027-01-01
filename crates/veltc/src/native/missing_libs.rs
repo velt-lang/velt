@@ -1,5 +1,6 @@
 //! What a link that found no such system library says besides the linker's own message: which
-//! package links it (`links: ["z"]`, a C library's `system`) and what to install (#5793).
+//! package links it (`links: ["z"]`, a C library's `system`) and what to install (#5793). And of names
+//! nothing defines: which package's C library has less for the target than for others.
 
 use vpm::PackageGraph;
 
@@ -27,7 +28,42 @@ pub fn explain(
             .collect();
         out.push_str(&note(&library, &packages, target));
     }
+    if out.lines().any(undefined) {
+        for (package, library) in super::c_sources::built(c_libs) {
+            let of = (graph.iter().flat_map(|g| g.packages())).find(|p| p.name == package);
+            let has = of.and_then(|p| p.c_libraries.get(library));
+            let without = has.map_or(vec![], |lib| lib.platforms_without(target));
+            out.push_str(&nothing_for_target(package, library, &without, target));
+        }
+    }
     out
+}
+
+/// Does the linker's `line` say that a name is used and nowhere defined: `undefined symbol: f` (lld),
+/// ``undefined reference to `f'`` (GNU ld), `Undefined symbols for architecture` (Apple's),
+/// `unresolved external symbol f` (`link.exe`)?
+fn undefined(line: &str) -> bool {
+    let line = line.to_ascii_lowercase();
+    [
+        "undefined symbol",
+        "undefined reference",
+        "unresolved external",
+    ]
+    .iter()
+    .any(|says| line.contains(says))
+}
+
+/// What to say of `package`'s C library `library` where its `platforms` name other targets (`has`) and
+/// not this one: what is undefined may be theirs alone. Empty where there is nothing to say.
+fn nothing_for_target(package: &str, library: &str, has: &[&str], target: &str) -> String {
+    if has.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\nC library `{library}` of package `{package}` has `platforms` for `{}` and none for \
+         `{target}`: what is undefined may be C the package has for those alone",
+        has.join("`, `")
+    )
 }
 
 /// Does the linker's `line` say it found no library `name`: `unable to find library -lz` (lld),

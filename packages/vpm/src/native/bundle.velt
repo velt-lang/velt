@@ -12,7 +12,7 @@ import {
   ArchiveEntry,
   compareUtf8,
   hasSources,
-  isBuilt,
+  isBuiltEverywhere,
   Manifest,
   readArchive,
   shownPath,
@@ -189,7 +189,8 @@ export function checkBundle(
 
 /**
  * Throws unless the bundle of `meta` has every library `manifest` builds (from `sources` or a
- * `crate`): they come from one publish, but neither is taken on trust.
+ * `crate`): they come from one publish, but neither is taken on trust. One built on some targets only is
+ * for the compiler to miss, which knows a target's conditions.
  */
 export function checkHasLibraries(
   manifest: Manifest,
@@ -201,7 +202,7 @@ export function checkHasLibraries(
     return;
   }
   for (const [lib, library] of native.libraries) {
-    if (isBuilt(library) && !meta.libraries.has(lib)) {
+    if (isBuiltEverywhere(library) && !meta.libraries.has(lib)) {
       throw new VpmError(
         `${what}: the bundle has no C library \`${lib}\`, which package.velt builds from \`${library.crate != null ? "crate" : "sources"}\``,
       );

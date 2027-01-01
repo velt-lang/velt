@@ -24,6 +24,8 @@ pub(super) const DECLARES_C: &str = "platform:c";
 pub(super) struct Checked {
     /// The packages already reported as not allowed (one error each, at its first declaration).
     refused: HashSet<String>,
+    /// The packages' libraries already reported as without C for the target (the same).
+    without_c: HashSet<(String, String)>,
 }
 
 /// Check C declaration `f` (with `c`): where it is, that the program allows its package's
@@ -136,6 +138,28 @@ fn check_in_library(
         );
         return;
     };
+    if lib.is_built() && !lib.is_built_for(target) {
+        // Each declaration would say it again.
+        if checked
+            .without_c
+            .insert((package.name.clone(), library.to_string()))
+        {
+            let has: Vec<String> = (lib.platforms.iter().filter(|(_, p)| !p.sources.is_empty()))
+                .map(|(condition, _)| format!("`{condition}`"))
+                .collect();
+            diags.push(
+                Diagnostic::error(
+                    format!(
+                        "package `{}` has no C for target `{target}`: its C library `{library}` has `sources` for {} only, so `{name}` can't be {} there",
+                        package.name, has.join(", "), what.verb
+                    ),
+                    span,
+                )
+                .with_note("the package needs C files for that target in the library's `platforms` (or in its own `sources`, for every target); a program without it there imports another module for the target (`imports` in package.velt)"),
+            );
+        }
+        return;
+    }
     if !lib.is_built() && lib.system_for(target).is_none() {
         diags.push(
             Diagnostic::error(
