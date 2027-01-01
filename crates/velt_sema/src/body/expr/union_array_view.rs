@@ -291,7 +291,7 @@ impl FnCx<'_, '_> {
     }
 
     /// Is `t` a union with an array member?
-    pub(super) fn union_with_array(&mut self, t: TyId) -> bool {
+    pub(in crate::body) fn union_with_array(&mut self, t: TyId) -> bool {
         let Some(members) = self.cx.union_members(t) else {
             return false;
         };
@@ -303,7 +303,7 @@ impl FnCx<'_, '_> {
 
     /// The element types of the members `obj` (of a union type) may still hold, when they are
     /// two or more and all arrays.
-    fn array_union_elems(&mut self, obj: &hir::Expr) -> Option<Vec<TyId>> {
+    pub(in crate::body) fn array_union_elems(&mut self, obj: &hir::Expr) -> Option<Vec<TyId>> {
         let str_ = self.cx.ty.str_;
         let live = self.live_members(obj)?;
         if live.contains(&str_) {
