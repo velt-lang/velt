@@ -64,19 +64,25 @@ struct State {
     sockets: Sockets,
     stop_channels: StopChannels,
     offered: Offered,
+    /// Who is told of a page's script (`None`: there is none).
+    script: Option<super::script::Listeners>,
     reports: Box<dyn Fn(Report) + Send>,
 }
 
 impl Handover {
     /// Create the dev channel and serve requests on a background thread; build reports go to
-    /// `reports`.
-    pub fn start(reports: impl Fn(Report) + Send + 'static) -> Result<Handover, String> {
+    /// `reports`, programs that want to be told of a page's script to `script`.
+    pub fn start(
+        script: Option<super::script::Listeners>,
+        reports: impl Fn(Report) + Send + 'static,
+    ) -> Result<Handover, String> {
         let mut server = Server::bind().map_err(|e| e.to_string())?;
         let name = server.name().to_os_string();
         let state = State {
             sockets: Sockets::default(),
             stop_channels: StopChannels::default(),
             offered: Offered::default(),
+            script,
             reports: Box::new(reports),
         };
         let offered = state.offered.clone();
@@ -189,6 +195,12 @@ fn serve(stream: Stream, state: &State) {
                 (state.reports)(Report::Read(pid));
             }
         }
+        Ok(Request::WatchScript) => match &state.script {
+            Some(listeners) => listeners.add(stream),
+            None => {
+                let _ = handover::reply_err(&stream, "`velt dev` runs without `--js`");
+            }
+        },
         Ok(Request::WatchStop) => keep_stop_channel(stream, &state.stop_channels),
         Err(e) => {
             let _ = handover::reply_err(&stream, &e.to_string());
