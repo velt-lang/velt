@@ -1,0 +1,78 @@
+// `a && b` with an `any` on the left, where nothing is expected: an `any`, as in TypeScript. It is what
+// `a` holds when that is falsy, and it can still be used as what `b` is when it isn't.
+const o: any = JSON.parse('{"zero":0,"none":null,"empty":"","yes":"yes","one":1}');
+const ran: string[] = [];
+
+function n(v: number): number {
+  ran.push(`n${v}`);
+  return v;
+}
+
+class Part {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+  twice(): string {
+    return this.name + this.name;
+  }
+}
+
+function part(): Part {
+  return new Part("p");
+}
+
+function inferred(v: any) {
+  return v && n(7);
+}
+
+const zero = o.zero && n(1);
+const none = o.none && n(2);
+console.log(zero, none, o.empty && "text", o.absent && "text", o.yes && "text");
+console.log(`${o.none && n(3)} ${o.zero && "t"} ${o.one && n(4)}`);
+console.log((o.none && n(5)) ?? "nothing", (o.zero && n(5)) ?? "nothing", (o.zero && n(5)) || "or");
+console.log(
+  typeof (o.none && n(6)),
+  typeof (o.zero && "t"),
+  typeof (o.yes && "t"),
+  typeof (o.yes && n(6)),
+);
+console.log(inferred(0), inferred(null), inferred("x"), ran.join());
+
+// Used as what the right side is.
+const num = o.yes && n(8);
+console.log(num + 1, num * 2, num > 7, num.toFixed(1), Math.max(num, 9));
+const text = o.yes && "abc";
+console.log(text.toUpperCase(), text.length, text + "d", text === "abc", [...text].length);
+const p = o.yes && part();
+console.log(p.name, p.twice(), p instanceof Part);
+const typed: number = o.yes && n(9);
+const list = [1, 2, 3];
+const at = o.one && n(1);
+console.log(typed, list[at], list.slice(at).length);
+switch (text) {
+  case "abc":
+    console.log("case");
+    break;
+  default:
+    console.log("default");
+}
+let total = 0;
+for (let i = 0; i < 3; i++) {
+  total += o.one && n(i);
+}
+if (o.zero && n(10)) {
+  console.log("never");
+}
+console.log(total, !(o.zero && n(10)), o.zero && n(11) ? "a" : "b", (o.zero && n(1)) === 0);
+
+// A call that gives nothing: `undefined` only where it runs.
+function noted(): void {
+  ran.push("noted");
+}
+
+const quiet = o.zero && noted();
+const loud = o.one && noted();
+o.none && noted();
+o.one && noted();
+console.log(quiet, loud, o.none && noted(), ran.filter((r) => r === "noted").length);
