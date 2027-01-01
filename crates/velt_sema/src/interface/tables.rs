@@ -279,6 +279,9 @@ pub(super) fn facts(h: &mut Hashing) -> Vec<Fact> {
     for (s, t, field) in &object_views.walked {
         views.push((vec![*s, *t], finish(("walked", h.ty(*s), h.ty(*t), field))));
     }
+    for (t, field) in &object_views.proxied_tags {
+        views.push((vec![*t], finish(("proxied", h.ty(*t), field))));
+    }
     let mut unnamed = vec![];
     for (types, says) in views {
         match h.names_in(&types) {

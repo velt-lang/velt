@@ -179,8 +179,9 @@ pub(crate) fn told_apart(p: &hir::Program, of: &[usize]) -> Vec<(usize, u64)> {
 }
 
 /// Is `f` the name of `name` (`main`, `std/fs::readFile`) without its module? A variable's
-/// initializer is edited as `const x`.
+/// initializer is edited as `const x`, and a function's second definition with it.
 fn is_named(name: &str, f: &str) -> bool {
+    let name = crate::collect::jsx_written::name_of_first(name);
     let f = f.strip_prefix("const ").unwrap_or(f);
     name == f || name.strip_suffix(f).is_some_and(|m| m.ends_with("::"))
 }

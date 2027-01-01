@@ -136,6 +136,7 @@ impl Numbers for ObjectViews {
         let ObjectViews {
             pairs,
             tested,
+            proxied_tags,
             casts: _,
             getters,
             uncopied,
@@ -152,6 +153,7 @@ impl Numbers for ObjectViews {
             list(l, to);
         }
         list(tested, to);
+        list(proxied_tags, to);
         list(uncopied, to);
         list(walked, to);
     }

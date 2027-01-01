@@ -121,6 +121,7 @@ impl<'h> Cx<'h> {
             cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,
+            once_made: None,
             assigned_fields: None,
             fields_named: None,
             fn_writes_were: None,
