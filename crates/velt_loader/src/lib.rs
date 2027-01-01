@@ -56,6 +56,7 @@ mod case;
 mod conditional;
 mod dev_imports;
 mod edit_room;
+mod for_js;
 mod globals;
 mod import_meta;
 mod jsx;
@@ -159,7 +160,7 @@ pub fn load_program(
         .map(|o| o.iter().map(|(p, s)| (file_key(p), s.clone())).collect())
         .unwrap_or_default();
     let mut loader = Loader::new(sm, diags, &opts, overlay, LoadState::default());
-    if let Some(std) = &opts.std_root {
+    if let Some(std) = opts.std_root.as_ref().filter(|_| !opts.for_js) {
         match prelude_files(std) {
             Ok(files) => {
                 for file in files {
@@ -210,7 +211,7 @@ pub fn load_program(
         loader.add_extra_root(file, &origin, &mut queue);
         loader.resolve_all(&mut queue);
     }
-    if !opts.demand_std && !loader.stops() {
+    if !opts.demand_std && !opts.for_js && !loader.stops() {
         more::load_up_front(&mut loader, &mut queue);
     }
     if loader.stops() {
@@ -225,7 +226,10 @@ pub fn load_program(
     }
     loader.check_dev_imports();
     loader.check_variants();
-    loader.check_ambients();
+    // A page has names of its own, which `declare const` tells of.
+    if !opts.for_js {
+        loader.check_ambients();
+    }
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
     let std = opts.std_root.clone().unwrap_or_default();
@@ -324,6 +328,8 @@ struct Loader<'a, 'o> {
     variant_busy: std::collections::HashSet<(PathBuf, String)>,
     variant_star_busy: std::collections::HashSet<PathBuf>,
     variant_cut: bool,
+    /// The variant [`variants`] is reading is the page's ([`vpm::imports::BROWSER`]).
+    variant_page: bool,
     /// [`LoadState::parsed_alone`] and [`LoadState::parses`].
     parsed_alone: std::collections::HashSet<FileId>,
     parses: usize,
@@ -518,6 +524,7 @@ impl Loader<'_, '_> {
         let syntax = self.base.get(index).unwrap_or(&self.modules[index]);
         let items: Vec<(ast::Import, bool)> = (syntax.ast.items.iter())
             .filter_map(|item| match &item.kind {
+                ast::ItemKind::Import(imp) if self.opts.for_js && for_js::types_only(imp) => None,
                 ast::ItemKind::Import(imp) if !imp.from.is_empty() => {
                     Some((imp.clone(), item.exported))
                 }
@@ -544,6 +551,10 @@ impl Loader<'_, '_> {
                 wanted::names_taken(&imp),
                 written,
             ));
+        }
+        if self.opts.for_js {
+            let dynamic = for_js::dynamic_imports(&self.modules[index].ast);
+            imports.extend(dynamic.map(|(spec, span)| (spec, span, None, true)));
         }
         let first = self.resolved.insert(index);
         for (spec, span, names, written) in imports {
@@ -623,6 +634,8 @@ impl Loader<'_, '_> {
                         aliased = true;
                         ModuleRef::Relative { file }
                     }
+                    // One without a source Velt reads is for whoever joins the page's modules.
+                    Some(Err(_)) if self.opts.for_js => return None,
                     Some(Err((msg, notes))) => return self.error(msg, notes, span),
                     None => {
                         npm_missed = !classified.declared
@@ -653,6 +666,9 @@ impl Loader<'_, '_> {
                 return self.error(msg, notes, span);
             }
         };
+        if self.opts.for_js && matches!(target.origin, Origin::Std(_)) {
+            return None;
+        }
         let shown = pick::Shown {
             dir,
             relative: aliased || spec.starts_with('.'),

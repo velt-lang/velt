@@ -14,6 +14,10 @@
 //!   or std: that module's specifier and the name. A name that comes from `export *`, or that
 //!   no file on its chain declares, is an error: it cannot be compared.
 //!
+//! The page's variant (`browser`) is held to less: it may be TypeScript with a runtime and types of
+//! its own, which `tsc` checks. Only functions that both files declare themselves are compared;
+//! that a page has every name it imports, `velt build --js` checks.
+//!
 //! The first variant written is the reference the others are compared with. The check runs where
 //! [`super::LoadOptions::check_variants`] asks for it (`velt check`, `velt test`, the language
 //! server), for every `#name` the program imports.
@@ -28,6 +32,7 @@ use velt_syntax::ast::{self, ItemKind};
 use super::signature::{item_name, name_span, signature};
 
 use super::conditional::Resolved;
+use super::for_js;
 use super::Loader;
 
 /// The result of [`Loader::star_exports`] before it is shared: see [`StarResult`].
@@ -103,15 +108,35 @@ impl Loader<'_, '_> {
             return;
         }
         let mut apis: Vec<(&str, Api)> = vec![];
+        let mut page: Option<(&str, Api)> = None;
         let mut failed = false;
+        let page_s = |v: &&vpm::imports::Variant| v.condition == vpm::imports::BROWSER;
+        let beside_page = r.variants.iter().any(|v| page_s(&v))
+            && r.variants.iter().filter(|v| !page_s(v)).count() == 1;
         for v in &r.variants {
             let file = vpm::relpath::normalize(&r.base.join(v.target.trim_start_matches("./")));
             // The same file under two conditions is one API.
             if apis.iter().any(|(t, _)| *t == v.target) {
                 continue;
             }
-            // Every variant's problems are reported; the comparison needs them all.
-            match self.api(r, &v.target, &file) {
+            self.variant_page = v.condition == vpm::imports::BROWSER;
+            if self.variant_page {
+                // Its syntax errors are reported; what of it cannot be compared isn't.
+                let _ = self.table(&file);
+                let reported = self.diags.len();
+                page = self.api(r, &v.target, &file).map(|api| (&*v.target, api));
+                self.diags.truncate(reported);
+                continue;
+            }
+            // Every variant's problems are reported; the comparison needs them all. (Beside a page's
+            // alone it needn't be one that can be compared.)
+            let reported = self.diags.len();
+            let api = self.api(r, &v.target, &file);
+            if api.is_none() && beside_page {
+                self.diags.truncate(reported);
+                return;
+            }
+            match api {
                 Some(api) => apis.push((&v.target, api)),
                 None => failed = true,
             }
@@ -122,6 +147,18 @@ impl Loader<'_, '_> {
         let Some(((first, reference), rest)) = apis.split_first() else {
             return;
         };
+        if let Some((other, api)) = &page {
+            let declared =
+                |e: &&Export| e.sig.starts_with("function") || e.sig.starts_with("async function");
+            for (name, export) in reference.iter().filter(|(_, e)| declared(e)) {
+                if let Some(theirs) = api.get(name).filter(declared) {
+                    if theirs.sig != export.sig {
+                        self.diags
+                            .push(other_signature(r, name, (first, export), (other, theirs)));
+                    }
+                }
+            }
+        }
         for (other, api) in rest {
             for (name, export) in reference {
                 match api.get(name) {
@@ -135,19 +172,10 @@ impl Loader<'_, '_> {
                         )
                         .with_note(SAME_API),
                     ),
-                    Some(theirs) if theirs.sig != export.sig => self.diags.push(
-                        Diagnostic::error(
-                            format!(
-                                "`{}`: `{name}` has another signature in `{other}` than in `{first}`",
-                                r.name
-                            ),
-                            theirs.span,
-                        )
-                        .with_label(export.span, format!("the signature in `{first}`"))
-                        .with_note(format!("`{first}`: {}", export.sig))
-                        .with_note(format!("`{other}`: {}", theirs.sig))
-                        .with_note(SAME_API),
-                    ),
+                    Some(theirs) if theirs.sig != export.sig => {
+                        let error = other_signature(r, name, (first, export), (other, theirs));
+                        self.diags.push(error);
+                    }
                     Some(_) => {}
                 }
             }
@@ -548,7 +576,8 @@ impl Loader<'_, '_> {
             .read(file)
             .map_err(|e| (format!("cannot be read: {e}"), false))?;
         let id = self.sm.add(file, src);
-        let (module, diags) = velt_syntax::parse_file(id, self.sm.get(id).text());
+        let page = self.variant_page;
+        let (module, diags) = for_js::parse_variant(id, self.sm.get(id).text(), page);
         let failed = diags.iter().any(Diagnostic::is_error);
         self.diags.extend(diags);
         if failed {
@@ -556,6 +585,25 @@ impl Loader<'_, '_> {
         }
         Ok((id, module))
     }
+}
+
+/// `name` of `r` is one thing in one file (its path below the package, and the export) and another in
+/// the other.
+fn other_signature(
+    r: &Resolved,
+    name: &str,
+    (first, export): (&str, &Export),
+    (other, theirs): (&str, &Export),
+) -> Diagnostic {
+    let message = format!(
+        "`{}`: `{name}` has another signature in `{other}` than in `{first}`",
+        r.name
+    );
+    Diagnostic::error(message, theirs.span)
+        .with_label(export.span, format!("the signature in `{first}`"))
+        .with_note(format!("`{first}`: {}", export.sig))
+        .with_note(format!("`{other}`: {}", theirs.sig))
+        .with_note(SAME_API)
 }
 
 /// The note on every mismatch.

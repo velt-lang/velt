@@ -18,7 +18,7 @@ mod map;
 mod scan;
 mod used;
 
-use velt_common::Diagnostic;
+use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 pub use map::Map;
@@ -39,14 +39,17 @@ pub enum Tsx<'a> {
     /// module: TypeScript's `react-jsx`.
     Calls(&'a str),
     /// One shape for each place in the source, made once, and the values that fill it, from the
-    /// `template`, `block` and `child` of this module:
+    /// `template`, `block`, `child`, `spread` and `model` of this module:
     ///
     /// - `template([tag, fixed, live, children], kinds)`: `fixed` are the attributes that never
     ///   change, `live` the others as `[name, value's number]`, a child is a text, another such
     ///   list or a value's number, and the tag of a fragment is `""`. `kinds` says of each value
-    ///   what it is: 0 anything, 1 a text, 2 an attribute, 3 a handler (`on…`), 4 `model`.
+    ///   what it is: 0 anything, 1 a text, 2 an attribute, 3 a handler (`on…`), 4 `model`. With one
+    ///   of the last, `template(…, kinds, model)`.
     /// - `block(shape, values, key)` is an element; `shape.still` one without values or key.
-    /// - `child(component, props, key)`.
+    /// - `child(component, props, key)`; `{...x}` among its props is `...spread(x)`.
+    ///
+    /// `{...x}` on an element is live with the name `"..."`.
     ///
     /// Not settled yet: a runtime that takes this form is being written.
     Shapes(&'a str),
@@ -57,6 +60,19 @@ pub enum Tsx<'a> {
 pub struct Written {
     pub text: String,
     pub map: Map,
+    /// What it still imports, and exports of other modules.
+    pub imports: Vec<Imported>,
+}
+
+/// An import that JavaScript keeps, `import("…")` too, or an `export … from`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Imported {
+    pub from: String,
+    /// Where that stands.
+    pub span: Span,
+    /// The names it takes, as the other module exports them, each with its place. None for the whole
+    /// module (`import "./a"`, `import * as a`, `export * from`).
+    pub names: Vec<(String, Span)>,
 }
 
 /// `module`, parsed from `source` (with `ParseOptions::for_js`, so that `import()`, `10n` and class
@@ -67,5 +83,6 @@ pub fn written(module: &ast::Module, source: &str, how: &How) -> Result<Written,
     Ok(Written {
         text: out.text,
         map: Map { places: out.places },
+        imports: cuts.imports,
     })
 }

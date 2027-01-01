@@ -187,6 +187,7 @@ impl<'a, 'o> Loader<'a, 'o> {
             variant_busy: Default::default(),
             variant_star_busy: Default::default(),
             variant_cut: false,
+            variant_page: false,
             parsed_alone: state.parsed_alone,
             parses: state.parses,
             size: 0,

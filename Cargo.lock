@@ -1661,6 +1661,7 @@ dependencies = [
  "velt_common",
  "velt_doc",
  "velt_fmt",
+ "velt_js",
  "velt_link",
  "velt_lint",
  "velt_loader",

@@ -189,6 +189,8 @@ impl super::Loader<'_, '_> {
                     queue.push_back(target);
                 }
             }
+            // Std's runtime, which a page has not: nothing was reported.
+            None if self.opts.for_js => {}
             None => {
                 if let Some(d) = self.diags.pop() {
                     let note =
