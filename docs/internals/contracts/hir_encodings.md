@@ -991,7 +991,8 @@ functions with a written clause.
   `==` / `!=` (negated) on such operands.
   `Intrinsic::FnCapturesNothing(f)` (std only, `f` a function value, borrowed): a `bool`, lowered
   to `f.env == null`. Only closures without captures and named functions have a null env (a
-  program that compares function values gives every closure one), so true means `f` reaches no
+  program that compares function values gives every closure one but those a module's initializers make
+  once, velt_vir `module_state/fixed.rs`), so true means `f` reaches no
   variable of its caller. velt_opt folds it where the function value is known (const_fields
   propagates the env constant into specialized callees); elsewhere it is tested at run time.
   The stable sort sorts a short array of elements that need no drop in place when its
