@@ -2,6 +2,7 @@
 //! docs/internals/design/cycles.md): their count word also has the number of their slot in their
 //! owner's tracked set. The other counted objects are in rc.rs.
 
+use super::cells::CellCheck;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, FnLower};
@@ -82,6 +83,33 @@ impl FnLower<'_, '_> {
         self.switch_to(join);
     }
 
+    /// [`Self::release_tracked`] of the tracked cell `p` of a variable of type `ty` (`Cx::cycle_cell`).
+    pub(super) fn release_tracked_cell(&mut self, p: Operand, ty: TyId) {
+        let c = self.count_place(p.clone());
+        let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
+        let m = Rvalue::Binary(BinOp::Sub, n.clone(), cint(1, Ty::U64));
+        let m = self.rvalue_temp(Ty::U64, m);
+        let one = self.tracked_zero(m.clone());
+        let (last_bb, dec_bb, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.branch(one, last_bb, dec_bb);
+        self.switch_to(dec_bb);
+        self.assign(c, Rvalue::Use(m));
+        self.adopt(p.clone(), n, |lw| {
+            let desc = lw.cx.cycle_cell_desc(ty);
+            Operand::Const(Const::Static(desc), Ty::Ptr)
+        });
+        self.goto(join);
+        self.switch_to(last_bb);
+        let vt = self.cx.ty(ty);
+        let at = self.operand_place(p.clone(), Ty::Ptr);
+        self.drop_glue(proj(&at, Proj::Deref(vt)), ty);
+        self.cell_check(CellCheck::Free, vec![p.clone()]);
+        self.leave_set(p.clone());
+        self.counted_free(p, vt);
+        self.goto(join);
+        self.switch_to(join);
+    }
+
     /// The variable cell `cell`, whose value is of type `ty`, is about to be released. Where that leaves
     /// it to a closure, a tracked object in it joins the running task's set as if it were released
     /// itself: the variable may have been the only holder outside a cycle through that closure
@@ -98,11 +126,9 @@ impl FnLower<'_, '_> {
         let Some(only_cells) = self.cx.cells_hold(class) else {
             return;
         };
-        let count = Operand::Copy(self.count_place(cell.clone()));
-        let shared = Rvalue::Binary(BinOp::Ne, count, cint(1, Ty::U64));
-        let shared = self.rvalue_temp(Ty::Bool, shared);
         let done = self.new_block();
-        self.when(shared, done);
+        let one = self.cell_is_unique(cell.clone(), ty);
+        self.when_not(one, done);
         let at = self.operand_place(cell, Ty::Ptr);
         let held = Operand::Copy(proj(&at, Proj::Deref(Ty::Ptr)));
         let held = self.rvalue_temp(Ty::Ptr, Rvalue::Use(held));
@@ -134,11 +160,18 @@ impl FnLower<'_, '_> {
             true => self.without_weak(n),
             false => n,
         };
+        let q = p.clone();
+        self.adopt(p, n, |lw| lw.cycle_desc_of(q, ty));
+    }
+
+    /// The tracked block `p`, whose count word was `n`, joins the running task's set if it is in none,
+    /// with the descriptor `desc` gives.
+    fn adopt(&mut self, p: Operand, n: Operand, desc: impl FnOnce(&mut Self) -> Operand) {
         let none = Rvalue::Binary(BinOp::Le, n, cint(TRACKED_COUNT, Ty::U64));
         let none = self.rvalue_temp(Ty::Bool, none);
         let done = self.new_block();
         self.when(none, done);
-        let desc = self.cycle_desc_of(p.clone(), ty);
+        let desc = desc(self);
         let obj = ty::USize::arg(self.as_usize(p));
         let desc = ty::USize::arg(self.as_usize(desc));
         hooks::cycle_adopt(self, Construct::Cycles, obj, desc).emit(self);

@@ -238,6 +238,7 @@ impl<'h> Cx<'h> {
             fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
+            cycle_cell: |t| TyId => cx.cycle_cell(t);
             cycle_object: |t| TyId => cx.cycle_object(t);
             collected: |d| DefId => cx.collected_root(d);
             collections_run_code: |()| () => cx.collections_run_code();

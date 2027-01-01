@@ -16,6 +16,7 @@
 //! | ObjDropDisposed | `(obj: ptr)`                 | the same without its `[Symbol.dispose]()` hook, which ran already (`using`) |
 //! | CycleDispose | `(obj: ptr)`                    | a cycle-capable class object's `[Symbol.dispose]()` hook, alone (a collection's second pass, cycle_desc.rs) |
 //! | CycleFields | `(obj: ptr)`                     | its fields dropped, the block kept (the third pass) |
+//! | CycleCell   | `(cell: ptr)`                    | the same of a captured variable's cell          |
 //! | CycleGone | `(obj: ptr)`                       | the weak references to it cleared, for a class they may refer to |
 //! | QueuedDrop | `(b: ptr)`                        | drop the value in heap box `b` and free it, or the boxed value `b` (drop_depth.rs) |
 //! | AnyArrayLoop | `(b: ptr)`                      | drop the `any[]` box `b` (its last reference) and the ones it holds, in a loop (any_array_drop.rs) |
@@ -152,6 +153,7 @@ pub(crate) enum Glue {
     CycleDispose,
     /// `(obj)`: its fields dropped, the block kept, for its descriptor.
     CycleFields,
+    CycleCell,
     /// `(obj)`: the weak references to it cleared, for its descriptor.
     CycleGone,
     QueuedDrop,
@@ -412,7 +414,9 @@ impl Glue {
             | Glue::FnBoxTrace => (vec![Ptr, Ptr, Ptr], Unit),
             // Called at their address by std with the object as one 64-bit word on every target
             // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleGone => (vec![U64], Unit),
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleCell | Glue::CycleGone => {
+                (vec![U64], Unit)
+            }
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
             Glue::AnyTruthy => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
@@ -500,7 +504,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::DataBitsHash => lw.data_bits_hash_body(args[0], ty),
             Glue::ObjDrop => lw.obj_drop_body(args[0], ty),
             Glue::ObjDropDisposed => lw.obj_drop_disposed_body(args[0], ty),
-            Glue::CycleDispose | Glue::CycleFields | Glue::CycleGone => {
+            Glue::CycleDispose | Glue::CycleFields | Glue::CycleCell | Glue::CycleGone => {
                 lw.cycle_part_body(g, args[0], ty);
             }
             Glue::QueuedDrop => lw.queued_drop_body(args[0], ty),

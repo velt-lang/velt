@@ -656,7 +656,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.release_cell_ptr(cell.clone(), ty);
         self.goto(done);
         self.switch_to(look);
-        let one = self.count_is_one(cell.clone());
+        let one = self.cell_is_unique(cell.clone(), ty);
         self.branch(one, unique, shared);
         self.switch_to(shared);
         let cp = self.operand_place(cell.clone(), Ty::Ptr);
@@ -678,6 +678,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.goto(done);
         self.switch_to(unique);
         self.cell_check(CellCheck::Give, vec![cell.clone()]);
+        if self.cx.cycle_cell(ty) {
+            self.untrack_sent(cell.clone());
+        }
         let cp = self.operand_place(cell, Ty::Ptr);
         self.transfer_in_place(proj(&cp, Proj::Deref(vt)), ty);
         self.goto(done);

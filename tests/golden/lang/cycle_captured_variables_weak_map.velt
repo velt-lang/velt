@@ -1,0 +1,78 @@
+// check: no leaks
+// Cycles of closures and the variables they capture, in a program with weak maps and a weak set: one
+// of strings, one of functions of another type than the cycles', one whose values are the objects
+// that hold such functions. The maps' own entries go with their keys.
+// Expected output: Node's.
+type F = () => number;
+type Named = (s: string) => string;
+
+class Key {
+  n: number;
+
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+type Entry = { name: Named; key: Key };
+
+const names = new WeakMap<Key, string>();
+const namers = new WeakMap<Key, Named>();
+const entries = new WeakMap<Key, Entry>();
+const seen = new WeakSet<Key>();
+
+function late(k: number): F {
+  let f: F | null = null;
+  f = () => (f == null ? 1 : k);
+  return f;
+}
+
+function mutual(k: number): F {
+  const even = (n: number): number => (n < 1 ? k : odd(n - 1));
+  const odd = (n: number): number => (n < 1 ? -k : even(n - 1));
+  return () => even(3) + odd(3);
+}
+
+function object(k: number): F {
+  let p: { n: number; call: F } | null = null;
+  p = { n: k, call: () => (p == null ? 0 : p.n) };
+  return p.call;
+}
+
+function listed(k: number): F {
+  let fs: F[] = [];
+  fs = [() => fs.length + k];
+  return fs[0];
+}
+
+function keyed(k: number): number {
+  const key = new Key(k);
+  names.set(key, `k${k}`);
+  // A function in a weak map that reads its key, and one in an object that is a weak map's value.
+  namers.set(key, (s) => `${s}${key.n}`);
+  entries.set(key, { name: (s) => `${s}:${names.get(key) ?? ""}`, key });
+  seen.add(key);
+  const f = late(k);
+  const size = namers.get(key)!("n").length + entries.get(key)!.name("e").length;
+  return size + f() + (seen.has(key) ? 1 : 0);
+}
+
+function main() {
+  let total = 0;
+  const kept: F[] = [];
+  const keys: Key[] = [];
+  for (let i = 0; i < 3000; i++) {
+    total += late(i)() + mutual(i)() + object(i)() + listed(i)() + keyed(i);
+    if (i % 1000 === 0) {
+      const key = new Key(i);
+      keys.push(key);
+      names.set(key, `kept${i}`);
+      namers.set(key, (s) => s + names.get(key)!);
+      kept.push(late(i), mutual(i), object(i), listed(i));
+    }
+  }
+  console.log(total);
+  console.log(kept.map((f) => f()).join(), keys.map((k) => namers.get(k)!("=")).join());
+}
+
+main();

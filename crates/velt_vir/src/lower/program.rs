@@ -121,6 +121,7 @@ impl<'h> Cx<'h> {
             traces: Default::default(),
             statics_table: None,
             cycle_descs: Default::default(),
+            cycle_cell_descs: Default::default(),
             cycle_table: None,
             value_ids: FxHashMap::default(),
             reassigned_slots: None,

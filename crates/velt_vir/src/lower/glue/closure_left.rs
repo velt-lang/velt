@@ -156,7 +156,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     at,
                     release: Work::Glue(Glue::CellRelease, ty),
                     trace: (self.cx.refers(ty)).then_some(Work::Glue(Glue::WeakBoxTrace, ty)),
-                    flags: CELL,
+                    flags: match self.cx.cycle_cell(ty) {
+                        true => CELL | TRACKED,
+                        false => CELL,
+                    },
                 });
             }
         }

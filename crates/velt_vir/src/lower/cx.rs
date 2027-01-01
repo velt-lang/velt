@@ -223,6 +223,7 @@ pub(super) struct Cx<'h> {
     /// The cycle collector's descriptor of each cycle-capable class a release site needed
     /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
     pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_cell_descs: FxHashMap<TyId, StaticId>, // and of the tracked cells, by value
     pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.

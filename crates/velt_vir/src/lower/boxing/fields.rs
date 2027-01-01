@@ -80,6 +80,7 @@ fields! {
     iface_traced
     gen_types
     weak_envs
+    weak_cells
     closures_traced
     dyn_to_any
     class_instances

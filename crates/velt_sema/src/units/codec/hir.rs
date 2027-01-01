@@ -33,7 +33,7 @@ structs! {
         shares_captures, let_go, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share, counted }
+    Capture { outer, inner, mode, share, counted, late }
     SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }

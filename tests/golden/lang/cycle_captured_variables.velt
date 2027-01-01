@@ -1,0 +1,161 @@
+// check: no leaks
+// Cycles of closures and the variables they capture alone: a function that names itself through a
+// variable that gets it later, two that name each other (async ones too), an object in a variable that
+// its own function reads, a list, a map, a counter shared by two functions. What is kept stays live.
+// Expected output: Node's.
+type F = () => number;
+type Step = (n: number) => number;
+
+let out: F | null = null;
+
+function run(f: F): number {
+  out = f;
+  return f();
+}
+
+function lateNull(k: number): number {
+  let f: F | null = null;
+  f = () => (f == null ? 1 : k);
+  return run(f);
+}
+
+function self(k: number): F {
+  const f = (): number => {
+    if (k < 0) {
+      run(f);
+    }
+    return k;
+  };
+  return f;
+}
+
+function timer(): number {
+  let left = 3;
+  const tick = (): number => {
+    left--;
+    if (left > 0) {
+      run(tick);
+    }
+    return left;
+  };
+  return run(tick);
+}
+
+function mutual(k: number): Step {
+  const even: Step = (n) => (n < 1 ? k : odd(n - 1));
+  const odd: Step = (n) => (n < 1 ? -k : even(n - 1));
+  return even;
+}
+
+function three(k: number): F {
+  const a: Step = (n) => (n < 1 ? k : b(n - 1));
+  const b: Step = (n) => (n < 1 ? k + 1 : c(n - 1));
+  const c: Step = (n) => (n < 1 ? k + 2 : a(n - 1));
+  return () => a(4) + c(1);
+}
+
+function object(k: number): F {
+  let p: { n: number; call: F } | null = null;
+  p = { n: k, call: () => (p == null ? 0 : p.n) };
+  return p.call;
+}
+
+function listed(k: number): F {
+  let fs: F[] = [];
+  fs = [() => fs.length + k, () => fs[0]() * 2];
+  return fs[1];
+}
+
+function mapped(k: number): F {
+  let m: Map<string, F> | null = null;
+  m = new Map<string, F>([["a", () => (m == null ? 0 : m.size + k)]]);
+  return m.get("a")!;
+}
+
+function counter(): { up: F; get: F } {
+  let n = 0;
+  let get: F = () => n;
+  const up: F = () => {
+    n++;
+    return get();
+  };
+  get = () => n + (up === get ? 1 : 0);
+  return { up, get };
+}
+
+function nested(k: number): F {
+  let inner: F | null = null;
+  const make = (): F => () => (inner == null ? k : inner() + 1);
+  const first = make();
+  inner = () => (k > -1 ? k : first());
+  return first;
+}
+
+function swapped(k: number): number {
+  let f: F = () => k;
+  const g: F = () => f() + 1;
+  const old = f;
+  f = () => (k < 0 ? g() : old() + 2);
+  return g();
+}
+
+function generic<T>(v: T): () => T {
+  let get: (() => T) | null = null;
+  get = () => (get == null ? v : v);
+  return get;
+}
+
+function perRound(k: number): number {
+  let t = 0;
+  for (let i = 0; i < 3; i++) {
+    const a: F = () => (i > 5 ? b() : i + k);
+    const b: F = () => a() + 1;
+    t += b();
+  }
+  return t;
+}
+
+async function asyncOne(names: string[]): Promise<string> {
+  const go = async (i: number): Promise<string> => {
+    const next = go;
+    return i < names.length ? names[i] + (await next(i + 1)) : ".";
+  };
+  return go(0);
+}
+
+async function asyncTwo(names: string[]): Promise<string> {
+  const even = async (i: number): Promise<string> => {
+    const next = odd;
+    return i < names.length ? "e" + (await next(i + 1)) : ".";
+  };
+  const odd = async (i: number): Promise<string> => {
+    const next = even;
+    return i < names.length ? "o" + (await next(i + 1)) : ".";
+  };
+  return even(0);
+}
+
+async function main() {
+  let total = 0;
+  let text = 0;
+  const kept: F[] = [];
+  const steps: Step[] = [];
+  const N = 2000;
+  for (let i = 0; i < N; i++) {
+    total += lateNull(i) + self(i)() + timer() + mutual(i)(3) + three(i)();
+    total += object(i)() + listed(i)() + mapped(i)();
+    const c = counter();
+    total += c.up() + c.up() + c.get();
+    total += nested(i)() + swapped(i) + generic(i)() + generic("s")().length + perRound(i);
+    text += (await asyncOne(["a", "b"])).length + (await asyncTwo(["a", "b", "c"])).length;
+    if (i % 500 === 0) {
+      kept.push(self(i), object(i), listed(i), mapped(i), nested(i), three(i), counter().up);
+      steps.push(mutual(i));
+    }
+  }
+  console.log(total, text, out == null ? -1 : out());
+  console.log(kept.map((f) => f()).join(), steps.map((s) => s(2) + s(1)).join());
+  out = null;
+}
+
+await main();

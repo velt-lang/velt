@@ -226,7 +226,7 @@ struct ProxySeed {
 /// What each of [`CountedSeed::types`] decides about values of its types, for
 /// [`CountedSeed::representation_change`]; `None`: nothing live values carry (`interior` only
 /// changes which parameters are `noalias`, decided per version).
-const TYPE_SETS: [Option<&str>; 15] = [
+const TYPE_SETS: [Option<&str>; 16] = [
     Some("counted"),
     None,
     Some("held by identity as an interface"),
@@ -242,6 +242,7 @@ const TYPE_SETS: [Option<&str>; 15] = [
     None,
     None,
     Some("cycle-capable (released through the cycle collector)"),
+    Some("cycle-capable as a captured variable"),
 ];
 
 /// Which of [`CountedSeed::types`] are the arrays that may be views.
@@ -254,6 +255,8 @@ const RECORD_VIEWS: usize = 8;
 
 /// And the object types the collector tracks.
 const CYCLE_OBJECTS: usize = 14;
+/// And those whose captured variables' cells it tracks.
+const CYCLE_CELLS: usize = 15;
 
 /// Which of [`CountedSeed::defs`] are the cycle-capable class hierarchies.
 const CYCLE_CAPABLE: usize = 4;
@@ -441,6 +444,7 @@ impl Cx<'_> {
             env_traced,
             // Not seeded: found again by each lowering, like the weak sets.
             weak_envs: _,
+            weak_cells: _,
             // Said by `env_traced` (`with_seed`).
             closures_traced: _,
             built_classes,
@@ -545,6 +549,7 @@ impl Cx<'_> {
                 types(&mut direct_fns.all(o)),
                 types(&mut built_classes.whole(o).iter()),
                 types(&mut cycles.0.iter().flat_map(|c| c.objects.iter())),
+                types(&mut cycles.0.iter().flat_map(|c| c.cells.iter())),
             ],
             iface_tables,
             defs: vec![
@@ -662,11 +667,13 @@ impl Cx<'_> {
         b.lock_roots.extend(d(3, HoldsDefs::Roots));
         b.any_held.extend(d(5, HoldsDefs::Roots));
         let cycle_roots = d(CYCLE_CAPABLE, HoldsDefs::Roots);
+        let cells: FxHashSet<TyId> = t(CYCLE_CELLS, Holds::Any).into_iter().collect();
         let objects: FxHashSet<TyId> = t(CYCLE_OBJECTS, Holds::Boxed).into_iter().collect();
         if seed.any_walked
             || seed.collections_run_code
             || !cycle_roots.is_empty()
             || !objects.is_empty()
+            || !cells.is_empty()
         {
             let cycles = b.cycles.0.get_or_insert_with(Default::default);
             cycles.walked.extend(cycle_roots.iter().copied());
@@ -677,7 +684,13 @@ impl Cx<'_> {
             (held.only).extend(named_defs(Some(only), HoldsDefs::Roots));
             // Every pass finds the set anew (`Cx::cycle_analysis`), and keeps these.
             cycles.objects.extend(objects.iter().copied());
-            cycles.seeded = (cycle_roots.into_iter().collect(), seed.any_walked, objects);
+            cycles.cells.extend(cells.iter().copied());
+            cycles.seeded = (
+                cycle_roots.into_iter().collect(),
+                seed.any_walked,
+                objects,
+                cells,
+            );
             cycles.runs_code |= seed.collections_run_code;
         }
         let flags: [&mut Known<bool>; FLAG_COUNT] = [

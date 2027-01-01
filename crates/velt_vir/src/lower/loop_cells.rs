@@ -36,7 +36,7 @@ impl FnLower<'_, '_> {
                 continue;
             };
             let (renew, join) = (self.new_block(), self.new_block());
-            let one = self.count_is_one(Operand::Copy(Place::local(l)));
+            let one = self.cell_is_unique(Operand::Copy(Place::local(l)), ty);
             self.branch(one, join, renew);
             self.switch_to(renew);
             let old = self.copy_to_temp(Operand::Copy(Place::local(l)), Ty::Ptr);

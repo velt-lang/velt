@@ -216,10 +216,11 @@ impl<'p> Hashing<'p> {
             mode,
             share,
             counted,
+            late,
             ..
         } in captures
         {
-            (mode, share, counted).hash(&mut s);
+            (mode, share, counted, late).hash(&mut s);
         }
         let fresh = p.fresh_closures.get(&d).map(|c| match *c {
             hir::FreshClosure::New(t) => (0u8, self.ty(t), 0),

@@ -35,9 +35,27 @@ impl FnCx<'_, '_> {
                 mode,
                 share: false,
                 counted: false,
+                late: late || self.value_may_come_late(c.outer),
             });
         }
         out
+    }
+
+    /// May variable `l` of this frame be given a value after its declaration? Of a capture, the variable
+    /// it is of.
+    fn value_may_come_late(&self, mut l: LocalId) -> bool {
+        let frames = std::iter::once(&self.f).chain(self.outer.iter().rev());
+        for f in frames {
+            let of = f.captures.iter().find(|c| c.inner == l);
+            let Some(c) = of else {
+                return f.locals[l.0 as usize].mutable;
+            };
+            if f.late.caps.contains_key(&l) {
+                return true;
+            }
+            l = c.outer;
+        }
+        true
     }
 
     /// A non-escaping closure mutates enclosing variable `outer`; `replaced`: gives the variable

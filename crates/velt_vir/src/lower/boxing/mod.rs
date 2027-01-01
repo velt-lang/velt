@@ -228,6 +228,10 @@ pub(super) struct Boxing {
     /// Environments and captured variables' cells may be weakly held (some are traced): their
     /// releases take the three-way sequence (rc.rs `release_weak`).
     pub(super) weak_envs: Known<bool>,
+    /// The types of the captured variables whose cells the weak core may come to, by a closure that a
+    /// weak map's key or value leads to: such a cell's count word may get its marks, so the collector
+    /// tracks none of them (`Cx::walked_roots`). Sorted; found again by each lowering, as the weak sets.
+    pub(super) weak_cells: Known<Vec<TyId>>,
     /// The trace glue looks into some closure (`env_traced` has one).
     pub(super) closures_traced: Known<bool>,
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
