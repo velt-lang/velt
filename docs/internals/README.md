@@ -207,6 +207,7 @@ thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-li
 | `velt_lsp` | language server |
 | `velt_doc` | API docs (`velt doc`: HTML pages and JSON) |
 | `velt_tscompat` | `velt check --ts-compat`: the lint for code shared with TypeScript |
+| `velt_js` | a TypeScript or TSX module as JavaScript, with its source map, for the modules a browser runs too |
 | `velt_lint` | lint profiles, levels, `velt-allow` comments and fixes; the `perf/…` rules of `velt check --perf` |
 | `vpm` | what the compiler reads of packages: manifests, the lockfile, npm packages, C libraries, the graph an install recorded |
 | `velt_toolchain` | what it shares with `velt`: the pinned zig, the `velt` requirement, asking `velt` for an install |
