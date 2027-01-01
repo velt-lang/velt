@@ -1,60 +1,64 @@
-// velt/lang/hooks (internal): a sort of its own for the whole-number names of an object, which JavaScript
-// lists first, upwards (std/encoding/json/record_order.velt, extra_lists.velt).
+// velt/lang/hooks (internal): the whole-number names of an object, which JavaScript lists first, upwards
+// (std/encoding/json/record_order.velt, extra_lists.velt): which names these are, and a sort of their own.
 
-/** Up to how many are sorted by moving each to its place. */
-const SHORT: usize = 16;
+import { strByteAt, strByteLen } from "velt/lang/intrinsics";
 
-/** Place `at` of a list, whose name is the array index `rank` (below 2^32), for `byRank`. */
+/** The array index `name` is the text of (`"7"`, not `"07"`; 0 to 2^32 - 2), or -1. */
+export function arrayIndex(name: string): i64 {
+  const n = strByteLen(name) as u64;
+  if (n === 0 || n > 10 || (n > 1 && strByteAt(name, 0) === 48)) {
+    return -1;
+  }
+  let v: i64 = 0;
+  for (let i: u64 = 0; i < n; i++) {
+    const c = strByteAt(name, i) as i64;
+    if (c < 48 || c > 57) {
+      return -1;
+    }
+    v = v * 10 + (c - 48);
+  }
+  return v <= 4294967294 ? v : -1;
+}
+
+/** Place `at` of a list, whose name is the array index `rank`, for `byRank`. */
 export function ranked(rank: i64, at: i64): i64 {
   return (((rank as u64) << 32) | (at as u64)) as i64;
 }
 
 /**
- * The places of `list` (`ranked`, of ranks none of which is there twice) in the order of their ranks,
- * upwards. `Array.sort` would be checked in every program that writes an `any`.
+ * Makes `list` (`ranked`, of ranks none of which is there twice) the places in the order of their ranks,
+ * upwards: a heap sort, which needs no second list. `Array.sort` would be checked in every program that
+ * writes an `any`.
  */
-export function byRank(list: i64[]): i64[] {
-  // Most objects have a few such names: these are moved to their places in the list itself.
-  const sorted = list.length <= SHORT ? list : merged(list);
-  if (list.length <= SHORT) {
-    for (let k: usize = 1; k < sorted.length; k++) {
-      const key = sorted[k];
-      let at = k;
-      while (at > 0 && (sorted[at - 1] as u64) > (key as u64)) {
-        sorted[at] = sorted[at - 1];
-        at--;
-      }
-      sorted[at] = key;
-    }
-  }
-  for (let k: usize = 0; k < sorted.length; k++) {
-    sorted[k] = sorted[k] & 0xffffffff;
-  }
-  return sorted;
-}
-
-/** `list` in order: a merge sort from the bottom. */
-function merged(list: i64[]): i64[] {
+export function byRank(list: i64[]) {
   const n = list.length;
-  let from = list;
-  for (let run: usize = 1; run < n; run *= 2) {
-    const to: i64[] = [];
-    for (let at: usize = 0; at < n; at += 2 * run) {
-      const middle = at + run < n ? at + run : n;
-      const end = middle + run < n ? middle + run : n;
-      let a = at;
-      let b = middle;
-      while (a < middle || b < end) {
-        if (b == end || (a < middle && (from[a] as u64) < (from[b] as u64))) {
-          to.push(from[a]);
-          a++;
-        } else {
-          to.push(from[b]);
-          b++;
-        }
-      }
+  let start = n / 2;
+  let end = n;
+  while (end > 1) {
+    // First each of the upper half is let down to its place in the heap, then the largest goes last.
+    let key: i64 = 0;
+    if (start > 0) {
+      start--;
+      key = list[start];
+    } else {
+      end--;
+      key = list[end];
+      list[end] = list[0];
     }
-    from = to;
+    let at = start;
+    for (let below = 2 * at + 1; below < end; below = 2 * at + 1) {
+      if (below + 1 < end && (list[below] as u64) < (list[below + 1] as u64)) {
+        below++;
+      }
+      if ((list[below] as u64) <= (key as u64)) {
+        break;
+      }
+      list[at] = list[below];
+      at = below;
+    }
+    list[at] = key;
   }
-  return from;
+  for (let k: usize = 0; k < n; k++) {
+    list[k] = list[k] & 0xffffffff;
+  }
 }

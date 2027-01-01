@@ -4,7 +4,7 @@
 
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import { cold } from "velt/lang/intrinsics/decorators";
-import { byRank, ranked } from "velt/lang/hooks/by_rank";
+import { arrayIndex, byRank, ranked } from "velt/lang/hooks/by_rank";
 import {
   forgotten,
   gapsOf,
@@ -206,11 +206,12 @@ function sortedFirst(keys: string[]): string[] {
   for (let i = 0; i < keys.length; i++) {
     const n = arrayIndex(keys[i]);
     if (n >= 0) {
-      ranks.push(ranked(n as i64, i as i64));
+      ranks.push(ranked(n, i as i64));
     }
   }
   const out: string[] = [];
-  for (const i of byRank(ranks)) {
+  byRank(ranks);
+  for (const i of ranks) {
     out.push(keys[i as usize]);
   }
   for (const k of keys) {
@@ -219,12 +220,6 @@ function sortedFirst(keys: string[]): string[] {
     }
   }
   return out;
-}
-
-/** The array index `key` is the text of (`"7"`, not `"07"`), or -1. */
-function arrayIndex(key: string): f64 {
-  const n = Number(key);
-  return n >= 0 && n < 4294967295 && `${n}` === key && n % 1 === 0 ? n : -1;
 }
 
 /** Adds the key `k` to those the spread that made the object of `e` added, once. */
