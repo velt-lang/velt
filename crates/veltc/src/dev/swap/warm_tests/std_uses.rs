@@ -50,10 +50,6 @@ fn the_first_date_in_an_any_and_the_last() {
     let date = HELD.replace("return 7;", "return new Date(1705311000000);");
     let text = HELD.replace("return 7;", "return \"a text\";");
     let edits = [date.as_str(), HELD, &date, &text].map(str::to_string);
-    // (The first is checked cold: a `Date` is among the values an `any` holds then.)
     let out = reloads(HELD, &edits);
-    assert!(
-        out[1..].iter().all(|o| matches!(o, Reload::Warm)),
-        "{out:?}"
-    );
+    assert!(out.iter().all(|o| matches!(o, Reload::Warm)), "{out:?}");
 }
