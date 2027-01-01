@@ -5,7 +5,7 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
-import { exportedAddress, inline, noInline, noteStdUse, stdUsed, strByteAt } from "velt/lang/intrinsics";
+import { exportedAddress, inline, noInline, noteStdUse, stdUsed } from "velt/lang/intrinsics";
 import * as park from "#sched-park";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
@@ -21,6 +21,7 @@ import * as lk from "./sched_lock";
 import * as loop from "./sched_loop";
 import * as mk from "./sched_make";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as mon from "./sched_monitor";
 import * as nw from "./sched_node_wake";
 import * as sp from "./sched_spread";
@@ -28,11 +29,9 @@ import * as t from "./sched_task";
 import * as tb from "./sched_io_table";
 import * as tw from "./sched_turn_work";
 import * as wk from "./sched_wake";
+import * as wc from "./sched_worker_count";
 import { initOutput } from "./stdout";
 import { nameThreadN } from "./thread_name";
-
-/** The most workers `VELT_THREADS` may ask for (more is taken for a typo: the cores instead). */
-const MAX_WORKERS: usize = 4096;
 
 /** The executor, started on first use (by the worker: `main`'s thread). */
 @inline("always")
@@ -169,71 +168,6 @@ function startAlone(e: usize): void {
 }
 
 /**
- * The worker count: `VELT_THREADS` when it is a positive integer up to `MAX_WORKERS`, else
- * (unset, not a number, 0 or more than that) the cores this process may use (`th.cores`: its
- * affinity mask and CPU quota, #4562); 1 where no thread can start (`#sched-thread`).
- */
-function workerCount(): usize {
-  if (!th.SUPPORTED) {
-    return 1;
-  }
-  const v = processEnv("VELT_THREADS");
-  if (v !== undefined) {
-    let n: usize = 0;
-    let digits = 0;
-    for (const c of v.trim()) {
-      if (c < "0" || c > "9") {
-        digits = 0;
-        break;
-      }
-      n = n * 10 + ((strByteAt(c, 0) - 48) as usize);
-      digits++;
-      if (n > MAX_WORKERS) {
-        digits = 0;
-        break;
-      }
-    }
-    if (digits > 0 && n > 0) {
-      return n;
-    }
-  }
-  return th.cores();
-}
-
-/** One more than the number `v` writes in decimal digits (up to `MAX_WORKERS`); 0 for others. */
-function startLimitOf(v: string): usize {
-  if (v === "") {
-    return 0;
-  }
-  let n: usize = 0;
-  for (const c of v) {
-    if (c < "0" || c > "9" || n > MAX_WORKERS) {
-      return 0;
-    }
-    n = n * 10 + ((strByteAt(c, 0) - 48) as usize);
-  }
-  return n + 1;
-}
-
-/**
- * Does the monitor rescue stalled workers, with `n` workers configured? `VELT_RESCUE` decides
- * when it is set (`0` off, anything else on); unset, the rescue is on with more than one worker
- * and off with one: the only worker then has Node's model (a poll that runs on holds back the
- * rest, as on `main`'s executor in Velt) and no monitor thread, lock or lazy-mode look at all.
- * Never with one where a spare could not say which worker it is (`ZERO_ALONE`).
- */
-function rescues(n: usize): bool {
-  if (park.ZERO_ALONE && n === 1) {
-    return false;
-  }
-  const v = processEnv("VELT_RESCUE");
-  if (v === undefined) {
-    return n > 1;
-  }
-  return v.trim() !== "0";
-}
-
-/**
  * The parts of worker block `w` (worker `i` of those after worker 0 `e`, or worker 0 itself)
  * that do not depend on its thread: its microtask tickets (each worker's start at `i << 48`, so
  * tickets stay distinct across workers).
@@ -251,8 +185,8 @@ function setUp(e: usize, w: usize, i: usize): void {
  * run).
  */
 function startWorkers(e: usize): void {
-  const n = workerCount();
-  const rescue = th.SUPPORTED && rescues(n);
+  const n = wc.workerCount();
+  const rescue = th.SUPPORTED && wc.rescues(n);
   // The monitor runs with other workers, or to rescue the only one (with a spare: opt-in,
   // `VELT_RESCUE=1`).
   const monitor = th.SUPPORTED && (n > 1 || rescue);
@@ -320,7 +254,7 @@ function startWorkers(e: usize): void {
   CONFIGURED.store(n, "relaxed");
   const limit = processEnv("VELT_DEBUG_WORKER_STARTS");
   if (limit !== undefined) {
-    START_LIMIT.store(startLimitOf(limit.trim()), "relaxed");
+    START_LIMIT.store(wc.startLimitOf(limit.trim()), "relaxed");
   }
   if (demand) {
     m.st(e + t.E_COUNT, n);
@@ -491,7 +425,7 @@ function workerMain(arg: Ptr<u8> | null): Ptr<u8> | null {
     setHeldWord(w + t.E_HELD, w + t.E_TICK);
     // Awake: its first turn may take work no wake brought (an offer it steals, input it borrows).
     wk.awake(w);
-    if ((t.modeOf(w) & t.M_MONITOR) !== 0) {
+    if ((modeOf(w) & t.M_MONITOR) !== 0) {
       // The monitor may sleep, every park word read up while this thread had not run: it watches
       // this worker's polls from now on, as after a park (sched_park.velt `park`).
       mon.kick(m.ld(w + t.E_MAIN));

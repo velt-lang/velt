@@ -6,6 +6,7 @@ import { inline, stdUsed } from "velt/lang/intrinsics";
 import * as loop from "./sched_loop";
 import * as m from "./sched_mem";
 import * as mk from "./sched_make";
+import { modeOf } from "./sched_mode";
 import * as mod from "./sched_module";
 import * as rt from "./sched_root";
 import * as t from "./sched_task";
@@ -14,7 +15,7 @@ import * as t from "./sched_task";
 @inline("always")
 function alone(e: usize): bool {
   if (stdUsed("spawns")) {
-    return t.modeOf(e) === 0 && m.ld(e + t.E_LAZY) === 0;
+    return modeOf(e) === 0 && m.ld(e + t.E_LAZY) === 0;
   }
   return true;
 }

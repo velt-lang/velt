@@ -24,6 +24,7 @@
 
 import { stdUsed } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as mon from "./sched_monitor";
 import * as sc from "./sched_sleep_carry";
 import * as sp from "./sched_spread";
@@ -36,7 +37,7 @@ const MIN_TAKES: usize = 16;
 /** Does worker `e` hand the tasks of its inbox to worker 0 (`g`)? */
 export function gathers(e: usize, g: usize): bool {
   if (stdUsed("spawns")) {
-    if ((t.modeOf(e) & t.M_SPREAD) === 0) {
+    if ((modeOf(e) & t.M_SPREAD) === 0) {
       return false;
     }
     if (m.ld(e + t.E_IDLE_RUN) < MIN_TAKES) {

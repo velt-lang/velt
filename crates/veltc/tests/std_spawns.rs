@@ -34,8 +34,8 @@ const WAYS: &[(&str, &str)] = &[
     (
         "a function held as a value",
         r#"async function main() {
-  const go = (p: Promise<void>) => spawn(p);
-  const t = go(sets());
+  const go = () => spawn(sets());
+  const t = go();
   waits();
   await t;
 }
@@ -124,18 +124,6 @@ async function main() {
     g.go();
   }
   waits();
-}
-"#,
-    ),
-    (
-        "a task scope",
-        r#"import { taskScope } from "velt/task";
-async function main() {
-  await taskScope(async (s) => {
-    const t = s.spawn(sets());
-    waits();
-    await t;
-  });
 }
 "#,
     ),

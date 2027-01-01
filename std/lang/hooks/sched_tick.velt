@@ -9,6 +9,7 @@ import * as end from "./sched_end";
 import * as io from "./sched_io";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as hr from "./sched_node_handed";
 import * as out from "#sched-output";
 import * as pk from "./sched_park";
@@ -136,7 +137,7 @@ function ioTick(e: usize, b: usize, round: bool): void {
     sp.reclaim(e, offered);
   }
   if (m.load(e + t.E_INBOX) !== 0) {
-    const mode = t.modeOf(e);
+    const mode = modeOf(e);
     q.lock(e, mode);
     q.takeInbox(e);
     q.unlock(e, mode);
@@ -160,7 +161,7 @@ function ioTick(e: usize, b: usize, round: bool): void {
   m.st32(e + t.E_DISPATCH, 0);
   if (m.ld(e + t.E_SPAWNED) !== 0 && m.ld(e + t.E_IHEAD) !== 0) {
     // What the turn woke runs after the tasks spawned before it (#4455).
-    const mode = t.modeOf(e);
+    const mode = modeOf(e);
     q.lock(e, mode);
     sf.spawnsFirst(e);
     q.unlock(e, mode);
@@ -192,7 +193,7 @@ function reactorLook(e: usize, mode: u32): void {
   }
   m.st32(e + t.E_DISPATCH, 0);
   if (m.ld(e + t.E_SPAWNED) !== 0 && m.ld(e + t.E_IHEAD) !== 0) {
-    const qm = t.modeOf(e);
+    const qm = modeOf(e);
     q.lock(e, qm);
     sf.spawnsFirst(e);
     q.unlock(e, qm);
@@ -249,7 +250,7 @@ function fairLook(e: usize): void {
   m.st(e + t.E_FAIR_AT, now);
   m.st(e + t.E_FAIR_TURNS, 0);
   m.st(e + t.E_FAIR_TICK, m.ld(e + t.E_PROGRESS));
-  const mode = t.modeOf(e);
+  const mode = modeOf(e);
   q.lock(e, mode);
   q.tick(e, mode);
   q.unlock(e, mode);
@@ -266,7 +267,7 @@ function fairLook(e: usize): void {
  * tasks (the clock is read then, or for the spread's window: `E_NOW`).
  */
 export function turned(e: usize): void {
-  const mode = t.modeOf(e);
+  const mode = modeOf(e);
   if ((mode & t.M_SPREAD) === 0 && (m.ld(e + t.E_HEAD) === 0 || m.ld(e + t.E_IHEAD) === 0)) {
     if (m.ld(e + t.E_HEAD) === 0) {
       m.st(e + t.E_FAIR_DUE, 0);

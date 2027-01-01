@@ -10,6 +10,7 @@ import * as io from "./sched_io";
 import * as ld from "./sched_lead";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as hr from "./sched_node_handed";
 import * as mon from "./sched_monitor";
 import * as order from "./sched_order";
@@ -125,7 +126,7 @@ export function park(e: usize): void {
   if (io.anyDue(b)) {
     w.flushDue(b);
   }
-  const mode = t.modeOf(e);
+  const mode = modeOf(e);
   // Several workers: a task woken from another one may come within microseconds (sched_spin.velt).
   const spins = mode !== 0 && mode !== t.M_LAZY;
   if (stdUsed("spawns") && spins && sn.spin(e)) {
@@ -334,7 +335,7 @@ export function timersTick(e: usize, round: bool): void {
     const waited = round && dl.waitUnlocked();
     order.tick(e);
     if (waited && m.load(e + t.E_INBOX) !== 0) {
-      const mode = t.modeOf(e);
+      const mode = modeOf(e);
       q.lock(e, mode);
       q.takeInbox(e);
       q.unlock(e, mode);
@@ -438,7 +439,7 @@ export function resumed(e: usize): void {
   }
   m.st32(e + t.E_DISPATCH, 0);
   tick.turned(e);
-  const mode = t.modeOf(e);
+  const mode = modeOf(e);
   if (stdUsed("spawns") && mode !== 0) {
     // Asleep is not stalled: the monitor counts from now.
     m.st(e + t.E_PROGRESS, m.load(e + t.E_TICKS));

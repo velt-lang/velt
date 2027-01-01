@@ -10,6 +10,7 @@ import * as pr from "./process";
 import * as dbg from "./sched_debug";
 import * as ex from "./sched_exit";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as mon from "./sched_monitor";
 import * as pk from "#sched-park";
 import * as q from "./sched_queue";
@@ -33,7 +34,7 @@ import * as yr from "./sched_yield_round";
  */
 @inline("always")
 export function turn(e: usize): void {
-  const mode = t.modeOf(e);
+  const mode = modeOf(e);
   if (stdUsed("spawns") && mode !== 0) {
     turnShared(e, mode);
     return;
@@ -120,7 +121,7 @@ function joinWoken(e: usize): void {
   const k = m.ld(e + t.E_PWAKE);
   m.st(e + t.E_PWAKE, 0);
   if (m.loadRelaxed(e + t.E_PIO) === 0) {
-    q.pushRest(e, k, t.modeOf(e));
+    q.pushRest(e, k, modeOf(e));
   } else {
     q.pushIo(e, k);
   }
@@ -136,7 +137,7 @@ function joinPending(e: usize): void {
     k = next;
   }
   k = q.reverse(m.takeStack(e + t.E_PREST));
-  const mode = t.modeOf(e);
+  const mode = modeOf(e);
   while (k !== 0) {
     const next = m.ld(k + t.T_NEXT);
     q.pushRest(e, k, mode);
@@ -171,7 +172,7 @@ function adopt(e: usize): void {
   // shared came out after what the moved task printed next, or `main` itself on a spare (#4184).
   pr.setLazyWorker(0);
   wk.publishPrinted(e);
-  const mode = t.modeOf(e);
+  const mode = modeOf(e);
   q.lock(e, mode);
   // Not lazy any more before the stack is joined: a rescue that puts tasks back on it after the
   // join sees that and sends them to the inbox (sched_monitor.velt `lazyRescue`).
@@ -239,7 +240,7 @@ export function turnLazy(e: usize): bool {
 @noInline
 function adopted(e: usize): void {
   if (yr.marked(e)) {
-    ioCountdown(e, t.modeOf(e));
+    ioCountdown(e, modeOf(e));
   }
 }
 

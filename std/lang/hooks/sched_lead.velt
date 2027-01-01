@@ -32,6 +32,7 @@ import { noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
+import { modeSeen } from "./sched_mode";
 import * as ow from "./sched_order_wait";
 import * as q from "./sched_queue";
 import * as sp from "./sched_spread";
@@ -184,7 +185,7 @@ function lead(e: usize, ms: i64): void {
  */
 @noInline
 export function helped(e: usize, g: usize): void {
-  const mode = t.modeSeen(e);
+  const mode = modeSeen(e);
   q.lock(e, mode);
   const queued = q.len(e);
   q.unlock(e, mode);
@@ -363,7 +364,7 @@ export function takes(w: usize, h: usize, k: usize): bool {
     return false;
   }
   m.st(w + E_LENT, lent + 1);
-  const mode = t.modeSeen(w);
+  const mode = modeSeen(w);
   q.lock(w, mode);
   q.pushIo(w, k);
   q.unlock(w, mode);

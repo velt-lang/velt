@@ -10,6 +10,7 @@ import { noInline } from "velt/lang/intrinsics";
 import * as loop from "./sched_loop";
 import * as fl from "./sched_foreign_loop";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as mod from "./sched_module";
 import * as pk from "./sched_park";
 import * as t from "./sched_task";
@@ -52,7 +53,7 @@ export function runReady(): i64 {
   fl.turnBegin();
   pk.resumed(e);
   while (!fl.wentBack()) {
-    if (t.modeOf(e) === 0 && m.ld(e + t.E_LAZY) === 0) {
+    if (modeOf(e) === 0 && m.ld(e + t.E_LAZY) === 0) {
       loop.turnSolo(e);
     } else if (m.ld(e + t.E_LAZY) !== 0 && loop.alone(e)) {
       // A lazy worker 0's step (sched.velt `schedBlockOn`): false once the monitor made its queue

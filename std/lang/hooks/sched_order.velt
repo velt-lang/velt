@@ -46,6 +46,7 @@
 
 import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
 import * as lk from "./sched_lock";
+import { modeOf } from "./sched_mode";
 import * as dl from "./sched_order_deliver";
 import * as l from "./sched_order_list";
 import * as p from "./sched_order_pass";
@@ -116,7 +117,7 @@ function lower(b: usize, e: usize, h: usize, cur: usize, k: u32): bool {
   if (w !== 0 && w <= at) {
     return false;
   }
-  if ((k & lk.LK_ON) !== 0 && cur !== 0 && t.modeOf(e) !== 0) {
+  if ((k & lk.LK_ON) !== 0 && cur !== 0 && modeOf(e) !== 0) {
     m.or32(cur + t.T_SKIPPED, t.SK_SKIPPED);
     return false;
   }

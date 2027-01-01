@@ -6,6 +6,7 @@
 import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as dbg from "./sched_debug";
 import * as m from "./sched_mem";
+import { modeOf } from "./sched_mode";
 import * as hr from "./sched_node_handed";
 import * as q from "./sched_queue";
 import * as t from "./sched_task";
@@ -165,7 +166,7 @@ export function ack(w: usize, g: usize): bool {
       m.inc(t.main() + t.E_TURN_RACED);
     }
   }
-  const mode = t.modeOf(w);
+  const mode = modeOf(w);
   const debug = wk.counting();
   q.lock(w, mode);
   q.takeInbox(w);
