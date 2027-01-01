@@ -130,14 +130,22 @@ function lookUp(desc: usize, slot: u64): usize {
 /** The slots below `n` of the block last looked up are initialized. */
 function raise(n: u64): void {
   READY.store(n, "relaxed");
+  if (lasting() === 1) {
+    FIXED.store(n, "release");
+  }
+}
+
+/**
+ * May module state be read without the lock, and are the functions in it made never to end for that
+ * (velt_vir `module_state/lasting.rs`)? 0 with the leak counters on: the blocks go at the end then.
+ */
+export function lasting(): u8 {
   let counted = COUNTED.load("relaxed");
   if (counted === 0) {
     counted = statsAsked() ? 2 : 1;
     COUNTED.store(counted, "relaxed");
   }
-  if (counted === 1) {
-    FIXED.store(n, "release");
-  }
+  return counted === 1 ? 1 : 0;
 }
 
 /** Keeps block `p` of `desc` as the block last looked up. */
