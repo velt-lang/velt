@@ -704,6 +704,7 @@ pub(in crate::lower) fn only_reads(i: &I) -> bool {
         i,
         I::ArrayLen
             | I::SpreadLen
+            | I::KeepsKeys
             | I::MayAlias
             | I::IsExactClass
             | I::NeedsDrop

@@ -117,14 +117,14 @@ impl<'h> Lists<'h> {
             ..Found::default()
         };
         for &(local, t, how) in &self.writes {
-            match self.whose(local) {
+            match self.whose(local, t) {
                 Whose::Own => {}
                 Whose::Param(i) => *found.params.entry(i).or_default() |= how,
                 Whose::Held => add(&mut found.types, t, how),
             }
         }
         for &(local, t, f, i) in &self.given {
-            match self.whose(local) {
+            match self.whose(local, t) {
                 Whose::Own => {}
                 Whose::Param(of) => found.given.push((Some(of), t, f, i)),
                 Whose::Held => found.given.push((None, t, f, i)),
@@ -133,17 +133,26 @@ impl<'h> Lists<'h> {
         found
     }
 
-    /// Who answers for a write of the list in `local` (`None`: in no local).
-    fn whose(&self, local: Option<LocalId>) -> Whose {
+    /// Who answers for a write of the list of type `t` in `local` (`None`: in no local).
+    fn whose(&self, local: Option<LocalId>, t: TyId) -> Whose {
         let Some(l) = local else { return Whose::Held };
         if let Some(&i) = self.params.get(&l) {
             return Whose::Param(i);
         }
         let new = self.made.get(&l) == Some(&true);
-        match new && !(self.suspends && self.kept.contains(&l)) {
+        // (A write of a `Record` counts only where it is a view, which a new one never is.)
+        let alone = || !(self.suspends && self.kept.contains(&l)) || self.is_record(t);
+        match new && alone() {
             true => Whose::Own,
             false => Whose::Held,
         }
+    }
+
+    fn is_record(&self, t: TyId) -> bool {
+        let TyKind::Adt(d, _) = self.hir.types().kind(t) else {
+            return false;
+        };
+        matches!(self.hir.def(*d), hir::Def::Adt(a) if a.name == RECORD)
     }
 
     fn is_list(&self, t: TyId) -> bool {

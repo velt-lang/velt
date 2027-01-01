@@ -62,6 +62,10 @@ const ANY_METHODS: &str = "std/lang/hooks/any_array_";
 /// std's functions behind `{ ...x }` of what may be a proxy, each of which returns a new list.
 const SPREADS: &str = "std/lang/hooks/proxy_spread::proxySpread";
 
+/// std's functions behind `JSON.stringify`, whose bodies are made for each type: they only read the value.
+/// (A `toJSON` of the program is a method, which says itself what it writes.)
+const JSON_WRITERS: &str = "std/encoding/json/generated::writeJson";
+
 /// The class of a `Record<string, V>`.
 const RECORD: &str = "std/prelude/record::Record";
 
@@ -166,9 +170,7 @@ impl Cx<'_> {
             return self.facts.list_any_write.set();
         };
         let of_views = VIEW_WRITES.iter().any(|m| f.name.starts_with(m));
-        // (A name may be an element's: `x["1"]`.)
-        let element = |k: &str| k == "length" || k.starts_with(|c: char| c.is_ascii_digit());
-        if !of_views && key.is_none_or(element) {
+        if !of_views && key.is_none_or(may_be_element) {
             self.facts.list_any_write.set();
         }
     }
@@ -228,6 +230,14 @@ impl Cx<'_> {
         let mut writes = 0;
         while let Some(&(f, i)) = seen.get(next) {
             next += 1;
+            let name = match self.hir.def(f) {
+                hir::Def::Fn(f) => &f.name,
+                hir::Def::ExternFn(f) => &f.name,
+                _ => "",
+            };
+            if name.starts_with(JSON_WRITERS) {
+                continue;
+            }
             // What a function outside the program does is not known.
             if !matches!(self.hir.def(f), hir::Def::Fn(_)) {
                 writes = PUTS | CUTS;
@@ -315,7 +325,10 @@ impl Cx<'_> {
                 }
             }
         }
-        names.extend(self.facts.any_write_keys.iter().cloned());
+        // (Those of an element are `list_any_write`'s: what is left of them here std's views write, to
+        // lists. And `""` stands for a program that compares what an `any` holds.)
+        let keys = self.facts.any_write_keys.iter();
+        names.extend(keys.filter(|k| !may_be_element(k)).cloned());
         let held: Vec<TyId> = (self.facts.dyn_held.iter())
             .chain(&self.facts.proxied)
             .chain(&self.facts.proxy_targets)
@@ -412,6 +425,12 @@ impl Cx<'_> {
             (x, y) => x == y,
         }
     }
+}
+
+/// May a write of member `key` of an `any` be one of a list (`x.length = 0`, `x["1"] = v`), or is the key not
+/// known?
+fn may_be_element(key: &str) -> bool {
+    key.is_empty() || key == "length" || key.starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// Adds `how` to what `types` has of `t`.

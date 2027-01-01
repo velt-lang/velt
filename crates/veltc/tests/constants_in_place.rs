@@ -243,9 +243,21 @@ function some(from: number): Product[] {
   }
   out.sort((a, b) => b.id - a.id);
   return out;
+}
+// A record is made and filled in a program where others are views.
+async function sends(x: any): Promise<string> {
+  const head: Record<string, string> = { one: \"1\" };
+  const sent = [head, x as Record<string, string>];
+  await null;
+  const key = [\"two\"].join();
+  head[key] = \"2\";
+  return sent[0][\"two\"] + sent[1][\"one\"];
+}
+function size(x: any): number {
+  return x.length;
 }";
 
-const HANDED_ON: [(&str, &str); 9] = [
+const HANDED_ON: [(&str, &str); 11] = [
     // Their keys and values lie in lists of the same type, which are their own.
     ("new Set([PRODUCTS, PRODUCTS]).size", "1"),
     (
@@ -262,6 +274,8 @@ const HANDED_ON: [(&str, &str); 9] = [
         "JSON.stringify(PRODUCTS.slice(3))",
         "[{\"id\":3,\"name\":\"p3\"}]",
     ),
+    ("JSON.stringify(PRODUCTS).length", "85"),
+    ("(await sends({ one: \"3\" })) + size(PRODUCTS)", "234"),
 ];
 
 #[test]
@@ -307,6 +321,8 @@ fn a_list_of_a_type_that_is_written_is_read_with_the_lock() {
         ("by another name", "function act() {\n  let a: Product[] = [];\n  let b = a;\n  a = all();\n  b = a;\n  b.push({ id: 9, name: \"x\" });\n}"),
         ("through a view", "function act() {\n  const a: any = all();\n  const seen = a as { id: number }[];\n  seen.push({ id: 9 });\n}"),
         ("through a record", "function act() {\n  const a: any = all();\n  const seen = a as Record<string, any>;\n  seen[\"0\"] = null;\n}"),
+        ("through a record by a task", "const given: Record<string, any>[] = [];\nasync function puts() {\n  const a: any = all();\n  const seen = a as Record<string, any>;\n  given.push(seen);\n  await null;\n  seen[\"0\"] = null;\n}\nfunction act() {\n  void puts();\n}"),
+        ("by its toJSON", "class Shown {\n  items: Product[] = all();\n  toJSON(): number {\n    this.items.push({ id: 9, name: \"x\" });\n    return 1;\n  }\n}\nfunction act() {\n  JSON.stringify(new Shown());\n}"),
         ("frozen", "function act() {\n  Object.freeze(all());\n}"),
     ];
     let declared = "type Product = { id: number; name: string };\n\
@@ -332,7 +348,8 @@ function same(a: unknown, b: unknown): boolean {
   return a === b;
 }";
 
-const ROWS_HANDED_ON: [(&str, &str); 5] = [
+const ROWS_HANDED_ON: [(&str, &str); 6] = [
+    ("JSON.stringify(TABLE[2].by)", "{\"text\":\"them\"}"),
     ("pick(1).name", "row 2"),
     ("same(pick(1), TABLE[1])", "true"),
     ("same(pick(1), TABLE[2])", "false"),
@@ -391,6 +408,10 @@ fn rows_of_a_type_that_is_written_are_read_with_the_lock() {
         (
             "as an any with a new name",
             "const a: any = pick(0);\n  a.more = 1;",
+        ),
+        (
+            "as an any with an empty name",
+            "const a: any = pick(0);\n  a[\"\"] = 1;",
         ),
         (
             "as a record",
