@@ -511,6 +511,67 @@ export const pkg: Package = {
     );
 }
 
+/// A name with a blank, a letter outside ASCII, or a sign that means something in a URL has the address that a
+/// browser asks for (`new URL(name, page).pathname` in Node, where the name's own `#`, `?` and `%` are encoded). The one
+/// that somebody can write in the page by hand stays as it is. An address of no module is said.
+#[test]
+fn a_module_is_at_the_address_a_browser_asks_for() {
+    let mut names = vec![
+        ("my list", "my%20list"),
+        ("\u{fc}n\u{ef}", "%C3%BCn%C3%AF"),
+        ("a#b", "a%23b"),
+        ("100%", "100%25"),
+        ("[id]", "[id]"),
+        ("a+b&c=d;e,f@g!h'i(j)~k$l", "a+b&c=d;e,f@g!h'i(j)~k$l"),
+    ];
+    if cfg!(unix) {
+        names.push(("what?", "what%3F"));
+    }
+    let dir = TestDir::new();
+    let mut own = String::from("export const own: string = [");
+    let mut imports = String::new();
+    for (i, (name, _)) in names.iter().enumerate() {
+        let text = format!("export const n{i}: string = \"{i}\";\n");
+        write(dir.path(), &format!("page/{name}.ts"), &text);
+        imports += &format!("import {{ n{i} }} from \"./{name}\";\n");
+        own += &format!("n{i}, ");
+    }
+    write(
+        dir.path(),
+        "page/own.ts",
+        &format!("{imports}{own}].join();\n"),
+    );
+    let page = Page::start_in(dir, &[]);
+    let text = page.text(&page.list(), "/page/own.ts");
+    for (i, (name, asked)) in names.iter().enumerate() {
+        let address = format!("/page/{asked}.ts");
+        assert!(text.contains(&format!("from \"{address}\"")), "{text}");
+        let given = page.ask(&address);
+        assert!(
+            given.contains(&format!("const n{i} ")),
+            "{address}: {given}"
+        );
+        // So has the one it gets when it changes, which `scriptChange` names.
+        let list = page.change(
+            &format!("page/{name}.ts"),
+            &format!("export const n{i}: string = \"new {i}\";\n"),
+        );
+        let n = list["number"].as_u64().unwrap();
+        let newer = format!("{address}?v={n}");
+        assert!(page.ask(n - 1).contains(&newer), "{newer}");
+        assert!(page.ask(&newer).contains(&format!("new {i}")), "{newer}");
+    }
+    assert!(!page.dev.transcript().contains("no module is at"));
+    assert_eq!(page.ask("/page/none.ts"), "null");
+    assert_eq!(page.ask("/favicon.ico"), "null");
+    let said = page.dev.transcript();
+    assert!(
+        said.contains("velt dev: page: no module is at \"/page/none.ts\""),
+        "{said}"
+    );
+    assert!(!said.contains("favicon"), "{said}");
+}
+
 fn a_missing_module_is_waited_for(mode: &[&str]) {
     let dir = TestDir::new();
     let text = "import { said } from \"./there/new\";\nconsole.log(\"said \" + said);\n";
