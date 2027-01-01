@@ -13,11 +13,14 @@
 //! any getter ([`ACCESSORS`]), and what is walked (`for (const x of it)`, `[...it]`, `const [a] =
 //! it`) any generator of the program ([`WALKED`]).
 
+use std::cell::RefCell;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_syntax::ast::{self, ExprKind as E};
 use velt_syntax::visit::{self, Visit};
 
 use crate::ctx::Ctx;
+use crate::SourceModule;
 
 /// Std's methods that run no code of the program and write no element.
 const QUIET: &[&str] = &[
@@ -81,6 +84,17 @@ const ACCESSORS: &str = "<accessors>";
 /// Stands for the program's generators and its methods named by a symbol.
 const WALKED: &str = "<walked>";
 
+/// What a body asked, whose code goes by the answer.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Question {
+    /// [`Movers::may_move`], of a function or method by name.
+    Moves(String),
+    /// [`Movers::may_replace`].
+    Replaces(String, bool),
+    /// [`Movers::may_be_accessor`].
+    Accessor(String),
+}
+
 /// The functions that may move elements ([module docs](self)), by name.
 #[derive(Clone, Default)]
 pub(crate) struct Movers {
@@ -97,6 +111,12 @@ pub(crate) struct Movers {
     /// It also makes them for a key no declaration shows: in an object literal, by
     /// `defineProperty`.
     made_accessors: bool,
+    /// The questions so far, which a reload asks again ([`Ctx::same_movers`]).
+    asked: RefCell<FxHashSet<Question>>,
+    /// How many globals of std there were, which it takes for quiet.
+    globals: usize,
+    /// Does an edited module say something else of its functions and names ([`Ctx::movers_edited`])?
+    edited: bool,
 }
 
 impl Movers {
@@ -108,7 +128,7 @@ impl Movers {
             E::Paren(x) | E::NonNull(x) => return self.may_move(x),
             _ => return true,
         };
-        self.any || self.other.contains(name) || self.fns.get(name).copied().unwrap_or(true)
+        self.ask(Question::Moves(name.clone()))
     }
 
     /// May a function of the program called `name` put another element at an index or another
@@ -116,14 +136,27 @@ impl Movers {
     /// `value`: also a number, a string or a boolean, which clears nothing but may be of another
     /// type than a test saw.
     pub(crate) fn may_replace(&self, name: &str, value: bool) -> bool {
-        self.any
-            || self.fns.get(name).copied().unwrap_or(true)
-            || value && self.writers.contains(name)
+        self.ask(Question::Replaces(name.to_string(), value))
     }
 
     /// May a member called `name` be a getter of the program?
     pub(crate) fn may_be_accessor(&self, name: &str) -> bool {
-        self.made_accessors || self.accessors.contains(name)
+        self.ask(Question::Accessor(name.to_string()))
+    }
+
+    fn ask(&self, q: Question) -> bool {
+        let answer = self.answer(&q);
+        self.asked.borrow_mut().insert(q);
+        answer
+    }
+
+    fn answer(&self, q: &Question) -> bool {
+        let moves = |name: &String| self.any || self.fns.get(name).copied().unwrap_or(true);
+        match q {
+            Question::Moves(name) => moves(name) || self.other.contains(name),
+            Question::Replaces(name, value) => moves(name) || *value && self.writers.contains(name),
+            Question::Accessor(name) => self.made_accessors || self.accessors.contains(name),
+        }
     }
 
     fn of(cx: &Ctx) -> Self {
@@ -183,6 +216,9 @@ impl Movers {
             any,
             accessors: accessors.into_iter().map(str::to_string).collect(),
             made_accessors,
+            asked: RefCell::default(),
+            globals: cx.prelude.len(),
+            edited: false,
         }
     }
 }
@@ -200,10 +236,38 @@ impl Ctx<'_> {
     pub(crate) fn element_movers(&self) -> &Movers {
         self.element_movers.get_or_init(|| Movers::of(self))
     }
+
+    /// A reload puts `new` in the place of `old`.
+    pub(crate) fn movers_edited(&mut self, old: &SourceModule, new: &SourceModule) {
+        if let Some(movers) = self.element_movers.get_mut() {
+            movers.edited |= !old.is_std && Names::of(old) != Names::of(new);
+        }
+    }
+
+    /// Finds them anew, of the source a reload put in place. `false`: a question asked before has another
+    /// answer now, and a body the edit leaves alone may have asked it.
+    pub(crate) fn same_movers(&mut self) -> bool {
+        let Some(was) = self.element_movers.take() else {
+            return true;
+        };
+        if !was.edited && was.globals == self.prelude.len() {
+            self.element_movers = was.into();
+            return true;
+        }
+        let asked = was.asked.take();
+        if asked.is_empty() {
+            return true;
+        }
+        let now = Movers::of(self);
+        let same = asked.iter().all(|q| was.answer(q) == now.answer(q));
+        now.asked.replace(asked);
+        self.element_movers = now.into();
+        same
+    }
 }
 
 /// What the code of the functions of one name does.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct Code<'a> {
     moves: bool,
     /// Does it give a field or an element a value, of any type?
@@ -222,7 +286,7 @@ struct Code<'a> {
 }
 
 /// The functions of a module, and what its other names are.
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct Names<'a> {
     fns: FxHashMap<&'a str, Code<'a>>,
     other: FxHashSet<&'a str>,
@@ -233,6 +297,12 @@ struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
+    fn of(m: &'a SourceModule) -> Self {
+        let mut names = Names::default();
+        visit::walk_module(&m.ast, &mut names);
+        names
+    }
+
     /// `name` stands for the value of `e`.
     fn value(&mut self, name: &'a str, e: &'a ast::Expr) {
         match &e.kind {

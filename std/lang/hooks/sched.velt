@@ -418,6 +418,11 @@ export function schedModuleState(desc: usize, slot: u64): usize {
   return mod.state(desc, slot);
 }
 
+/** `schedModuleState` of a slot nothing changes once it is initialized: without the lock then. */
+export function schedModuleFixed(desc: usize, slot: u64): usize {
+  return mod.fixed(desc, slot);
+}
+
 /** `velt_module_block`: the module state block without the slot check (the root's `main`). */
 export function schedModuleBlock(desc: usize): usize {
   return mod.block(desc);
