@@ -1,7 +1,4 @@
-callback_changes_captured.velt:27:16: error: cannot use `c.tree` here: this call may modify `c` through another argument
-callback_changes_captured.velt:35:16: error: cannot use `t` here: this call may modify it through another argument
-callback_changes_captured.velt:42:28: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
-callback_changes_captured.velt:42:16: error: cannot use `check.tree` here: this call may modify `check` through another argument
-callback_changes_captured.velt:62:27: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
-callback_changes_captured.velt:77:30: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
-callback_changes_captured.velt:77:37: error: cannot use `check.tree` here: this call may modify `check` through another argument
+callback_changes_captured.velt:29:28: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
+callback_changes_captured.velt:49:27: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
+callback_changes_captured.velt:64:30: error: cannot modify `check` while a `for...of` loop iterates over `check.found`
+callback_changes_captured.velt:64:37: error: cannot use `check.tree` here: this call may modify `check` through another argument
