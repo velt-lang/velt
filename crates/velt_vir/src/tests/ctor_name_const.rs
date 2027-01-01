@@ -101,3 +101,51 @@ fn a_class_s_display_has_its_constant_texts() {
         assert_eq!(given, tag.map(|t| (8, t)), "{name}");
     }
 }
+
+/// How a value's class is written as text or turned into a primitive is one of a few plans, each in
+/// the function once: a class adds the test that picks its plan, not the plan's code (some 300
+/// statements before), and nothing at all when its base has the same plan.
+#[test]
+fn a_class_adds_a_test_to_the_text_of_an_any_not_a_copy_of_the_code() {
+    const HOOKS: [&str; 3] = ["anyString", "anyConcatText", "anyPrimitive"];
+    let size = |classes: usize, class: &str| -> Vec<usize> {
+        let mut src =
+            String::from("class Root {\n  toString(): string {\n    return \"r\";\n  }\n}\n");
+        let mut all = String::new();
+        for i in 0..classes {
+            let _ = writeln!(src, "class Other{i} {class}");
+            let _ = write!(all, "new Other{i}(), ");
+        }
+        let _ = writeln!(
+            src,
+            "const all: any[] = [new Root(), {all}];\nfor (const v of all) {{\n  \
+             console.log(String(v), v + \"\", v * 1);\n}}"
+        );
+        let v = lower_src(&src);
+        (HOOKS.iter())
+            .map(|hook| {
+                let name = format!("{}{hook}", hook.len());
+                let f = (v.funcs.iter())
+                    .find(|f| f.symbol.ends_with(&name))
+                    .unwrap_or_else(|| panic!("no `{hook}`"));
+                f.blocks.iter().map(|b| b.stmts.len() + 1).sum()
+            })
+            .collect()
+    };
+    let own = "{\n  toString(): string {\n    return \"o\";\n  }\n}";
+    for (hook, (few, many)) in HOOKS
+        .iter()
+        .zip(size(10, own).into_iter().zip(size(60, own)))
+    {
+        assert!(
+            many - few <= 50 * 12,
+            "`{hook}`: {few} statements with 10 classes, {many} with 60"
+        );
+    }
+    let sub = "extends Root {\n  n = 1;\n}";
+    assert_eq!(
+        size(10, sub),
+        size(60, sub),
+        "subclasses with the plan of their base"
+    );
+}

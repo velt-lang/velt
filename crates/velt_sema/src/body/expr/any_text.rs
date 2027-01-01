@@ -144,6 +144,7 @@ pub(crate) const TEXT_FNS: [&str; 6] = [
 ];
 
 /// How a class instance is written.
+#[derive(PartialEq)]
 pub(super) enum TextMethod {
     /// A `Proxy`: `ToPrimitive` with the hint through its traps (std/lang/proxy/traps.velt
     /// `proxyText`).
@@ -364,22 +365,19 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// `match (h) { InstanceOf(C) => <C's text method>, ..., _ => <fallback>(h) }` over the
-    /// classes with a method for `hint`.
+    /// `h` written by the text method its class has for `hint`, or by `<fallback>(h)`: each way
+    /// to write one is in the function once ([`Self::dynamic_class_plans`]).
     fn text_dispatch(&mut self, h: hir::Expr, span: Span, hint: Hint) -> hir::Expr {
         let init = self.share_if_place(h);
         self.with_temp("<text>", init, span, span, |lw, v| {
             let s = lw.expr(v, None, Want::Borrow);
             let str_ = lw.cx.ty.str_;
-            lw.dynamic_class_match_where(
+            lw.dynamic_class_plans(
                 s,
                 str_,
                 |v| hint.fallback((ty::Any::of(v), ty::Str::of(site_param(span)))),
-                |lw, c| lw.text_method(c, hint).is_some(),
-                |lw, c, read| match lw.text_method(c, hint) {
-                    Some(m) => lw.text_method_call(&m, read, &site_param(span)),
-                    None => lw.error_expr(span),
-                },
+                |lw, c| lw.text_method(c, hint),
+                |lw, m, read| lw.text_method_call(m, read, &site_param(span)),
                 span,
             )
         })

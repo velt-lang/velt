@@ -1,0 +1,114 @@
+// How a class instance in an `any` is written: by its class's `[Symbol.toPrimitive]`, `toString()`
+// and `valueOf()`, where a subclass may have another set of them than its base, in both directions.
+class Plain {
+  n = 1;
+}
+class Str {
+  toString(): string {
+    return "str";
+  }
+}
+class StrSame extends Str {
+  override toString(): string {
+    return "str-same:" + super.toString();
+  }
+}
+class StrLeft extends Str {
+  k = 2;
+}
+class StrVal extends Str {
+  valueOf(): number {
+    return 7;
+  }
+}
+class StrValBack extends StrVal {
+  override toString(): string {
+    return "back";
+  }
+}
+class Val {
+  valueOf(): number {
+    return 42;
+  }
+}
+class ValStr extends Val {
+  toString(): string {
+    return "val-str";
+  }
+}
+class ValPrim extends Val {
+  [Symbol.toPrimitive](hint: string): string {
+    return `prim-${hint}`;
+  }
+}
+class Prim {
+  [Symbol.toPrimitive](): number {
+    return 5;
+  }
+}
+class PrimStr extends Prim {
+  toString(): string {
+    return "never";
+  }
+}
+class Loose extends Plain {
+  toString(): any {
+    return {};
+  }
+  valueOf(): any {
+    return 9;
+  }
+}
+class Box<T> {
+  constructor(public v: T) {}
+  toString(): string {
+    return `box ${this.v}`;
+  }
+}
+class NumBox extends Box<number> {
+  valueOf(): number {
+    return this.v * 2;
+  }
+}
+class Tagged {
+  get [Symbol.toStringTag](): string {
+    return "Own";
+  }
+}
+class TaggedSub extends Tagged {}
+class Fail extends Error {}
+class Day extends Date {}
+
+const list: [string, any][] = [
+  ["Plain", new Plain()],
+  ["Str", new Str()],
+  ["StrSame", new StrSame()],
+  ["StrLeft", new StrLeft()],
+  ["StrVal", new StrVal()],
+  ["StrValBack", new StrValBack()],
+  ["Val", new Val()],
+  ["ValStr", new ValStr()],
+  ["ValPrim", new ValPrim()],
+  ["Prim", new Prim()],
+  ["PrimStr", new PrimStr()],
+  ["Loose", new Loose()],
+  ["Box string", new Box("a")],
+  ["Box number", new Box(3)],
+  ["NumBox", new NumBox(4)],
+  ["Tagged", new Tagged()],
+  ["TaggedSub", new TaggedSub()],
+  ["Fail", new Fail("no")],
+  ["Map", new Map<string, number>()],
+  ["object", { a: 1 }],
+  ["array", [1, [2, 3]]],
+  ["number", 1.5],
+  ["null", null],
+];
+for (const [name, v] of list) {
+  const less = v < 8;
+  console.log(
+    `${name}: ${String(v)} | ${v} | ${v + ""} | ${v * 1} ${less} | ${Object.prototype.toString.call(v)}`,
+  );
+}
+const day: any = new Day(0);
+console.log(Object.prototype.toString.call(day), day - 0, String(day) === day + "");

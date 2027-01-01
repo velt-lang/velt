@@ -50,6 +50,7 @@ fn method0(recv: ast::Expr, name: &str, span: Span) -> ast::Expr {
 }
 
 /// How an instance of a class converts.
+#[derive(PartialEq)]
 enum PrimMethod {
     /// A `Proxy`: `ToPrimitive` through its traps (std/lang/proxy/traps.velt `proxyPrimitive`).
     Proxy,
@@ -78,18 +79,17 @@ impl FnCx<'_, '_> {
                 let (hint, at) = (ident("hint", span), ident("at", span));
                 hooks::any_primitive_plain(ty::Any::of(v), ty::Str::of(hint), ty::Str::of(at))
             };
-            lw.dynamic_class_match_where(
+            lw.dynamic_class_plans(
                 s,
                 any,
                 fallback,
-                |lw, c| lw.prim_method(c).is_some(),
-                |lw, c, read| match lw.prim_method(c) {
-                    Some(m) if lw.extends_date(c) => {
-                        let v = lw.prim_method_call(&m, read, any, span);
-                        lw.noting_date_primitive(v)
+                |lw, c| Some((lw.prim_method(c)?, lw.extends_date(c))),
+                |lw, (m, date), read| {
+                    let v = lw.prim_method_call(m, read, any, span);
+                    match date {
+                        true => lw.noting_date_primitive(v),
+                        false => v,
                     }
-                    Some(m) => lw.prim_method_call(&m, read, any, span),
-                    None => lw.error_expr(span),
                 },
                 span,
             )

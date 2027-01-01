@@ -25,17 +25,20 @@ impl FnCx<'_, '_> {
         class: impl FnMut(&mut Self, DefId, ast::Expr) -> hir::Expr,
         span: Span,
     ) -> hir::Expr {
-        let s = match self.uses_proxy() {
-            true => {
-                let (any, s) = (self.any_ty().unwrap_or(s.ty), self.share_if_place(s));
-                let s = self.dynamic_operand(s, any);
-                hooks::proxy_target_of(ty::Any::of(s)).emit(self, any, span)
-            }
-            false => s,
-        };
+        let s = self.unproxied(s, span);
         let proxy = self.cx.prelude_adt("Proxy");
         let only = |_: &mut Self, c| Some(c) != proxy;
         self.dynamic_class_match_where(s, ret, fallback, only, class, span)
+    }
+
+    /// The dynamic `s`, or what it is a proxy of, through proxies of proxies; no trap is asked.
+    pub(in crate::body::expr) fn unproxied(&mut self, s: hir::Expr, span: Span) -> hir::Expr {
+        if !self.uses_proxy() {
+            return s;
+        }
+        let (any, s) = (self.any_ty().unwrap_or(s.ty), self.share_if_place(s));
+        let s = self.dynamic_operand(s, any);
+        hooks::proxy_target_of(ty::Any::of(s)).emit(self, any, span)
     }
 
     /// Is this the body of std's hook `name`, which holds a [`Self::dynamic_class_match`] for all
@@ -81,6 +84,35 @@ impl FnCx<'_, '_> {
         mut class: impl FnMut(&mut Self, DefId, ast::Expr) -> hir::Expr,
         span: Span,
     ) -> hir::Expr {
+        self.dynamic_held(s, ret, span, |lw, inner, read| {
+            let sty = inner.ty;
+            let mut arms = vec![];
+            for c in lw.dynamic_classes(only) {
+                arms.push(hir::Arm {
+                    pat: lw.pat(hir::PatKind::InstanceOf(c), sty, span),
+                    guard: None,
+                    body: class(lw, c, read.clone()),
+                });
+            }
+            arms.push(hir::Arm {
+                pat: lw.pat(hir::PatKind::Wildcard, sty, span),
+                guard: None,
+                body: fallback(read).check(lw, span),
+            });
+            let scrutinee = Box::new(inner);
+            lw.mk(H::Match { scrutinee, arms }, ret, span)
+        })
+    }
+
+    /// `match (s) { held => <body> }` of type `ret` for a dispatch over the program's classes:
+    /// `body` is given the value held, lent, and a name for it.
+    pub(in crate::body::expr) fn dynamic_held(
+        &mut self,
+        s: hir::Expr,
+        ret: TyId,
+        span: Span,
+        body: impl FnOnce(&mut Self, hir::Expr, ast::Expr) -> hir::Expr,
+    ) -> hir::Expr {
         // A library body with a dispatch over the program's classes is the program's glue.
         if self.cx.scopes[self.module].is_library {
             if let Some(d) = self.body_def {
@@ -94,6 +126,28 @@ impl FnCx<'_, '_> {
             scope.names.insert(name.clone(), l);
         }
         let read = synth(ast::ExprKind::Ident(ast::Ident { name, span }), span);
+        // The value's members are read through its descriptor.
+        self.note_dyn_members();
+        let inner = self.mk(H::Local(l, hir::UseMode::Borrow), sty, span);
+        let body = body(self, inner, read);
+        let pat = self.pat(hir::PatKind::Binding(l, mode), sty, span);
+        let kind = H::Match {
+            scrutinee: Box::new(s),
+            arms: vec![hir::Arm {
+                pat,
+                guard: None,
+                body,
+            }],
+        };
+        self.mk(kind, ret, span)
+    }
+
+    /// The classes of the program (the standard library's too) that a dynamic value may be an
+    /// instance of and `only` keeps, a class before its bases.
+    pub(in crate::body::expr) fn dynamic_classes(
+        &mut self,
+        only: impl Fn(&mut Self, DefId) -> bool,
+    ) -> Vec<DefId> {
         // A record view's source (`velt_vir` `record_view.rs`) is held only by the view's
         // record, and the state of `console.log`'s line breaking only by its own functions,
         // never in a dynamic value: listed, they would make the dispatch depend on whether
@@ -130,42 +184,7 @@ impl FnCx<'_, '_> {
         // one depth, whose order is that of their numbers: by units std's come before the program's.
         let proxy = self.cx.prelude_adt("Proxy");
         classes.sort_by_key(|&(depth, d)| (Some(d) != proxy, std::cmp::Reverse(depth), d.0));
-        let mut arms = vec![];
-        for (_, c) in classes {
-            let body = class(self, c, read.clone());
-            arms.push(hir::Arm {
-                pat: self.pat(hir::PatKind::InstanceOf(c), sty, span),
-                guard: None,
-                body,
-            });
-        }
-        // The value's members are read through its descriptor.
-        self.note_dyn_members();
-        let body = fallback(read).check(self, span);
-        arms.push(hir::Arm {
-            pat: self.pat(hir::PatKind::Wildcard, sty, span),
-            guard: None,
-            body,
-        });
-        let inner = self.mk(H::Local(l, hir::UseMode::Borrow), sty, span);
-        let m = self.mk(
-            H::Match {
-                scrutinee: Box::new(inner),
-                arms,
-            },
-            ret,
-            span,
-        );
-        let pat = self.pat(hir::PatKind::Binding(l, mode), sty, span);
-        let kind = H::Match {
-            scrutinee: Box::new(s),
-            arms: vec![hir::Arm {
-                pat,
-                guard: None,
-                body: m,
-            }],
-        };
-        self.mk(kind, ret, span)
+        classes.into_iter().map(|(_, d)| d).collect()
     }
 }
 

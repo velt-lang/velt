@@ -4,6 +4,7 @@
 //! `Object.prototype.toString.call(v)`, the `[object Tag]` string of each type `v` may have.
 
 mod class_dispatch;
+mod class_plans;
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
