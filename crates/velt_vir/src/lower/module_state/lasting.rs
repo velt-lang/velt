@@ -387,6 +387,7 @@ impl FnLower<'_, '_> {
         let f = self.cx.fn_def(def);
         let header = self.cx.env_header(def);
         let mut functions = vec![];
+        let mut deep = vec![];
         // Most say no at their first counted value: nothing else is asked about those.
         for (field, c) in (header..).zip(&f.captures) {
             let l = &f.body.locals[c.inner.0 as usize];
@@ -396,12 +397,16 @@ impl FnLower<'_, '_> {
             let ty = self.sub(l.ty);
             let mut fns = vec![];
             self.cx.deep_met = false;
-            if !self.cx.lasting_parts(ty, &mut vec![], &mut fns)
-                || std::mem::take(&mut self.cx.deep_met)
-            {
+            if !self.cx.lasting_parts(ty, &mut vec![], &mut fns) {
                 return;
             }
-            if !fns.is_empty() {
+            // An object that holds its own kind: asked as a whole (lasting_deep.rs).
+            if std::mem::take(&mut self.cx.deep_met) {
+                if !self.cx.deep_askable(ty, &mut vec![]) {
+                    return;
+                }
+                deep.push((field, ty));
+            } else if !fns.is_empty() {
                 functions.push((field, fns));
             }
         }
@@ -413,7 +418,7 @@ impl FnLower<'_, '_> {
         let (yes, no, end) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(asked, yes, no);
         self.switch_to(yes);
-        if !functions.is_empty() {
+        if !functions.is_empty() || !deep.is_empty() {
             let ea = self.cx.env_agg(def, targs);
             let ep = self.operand_place(env.clone(), Ty::Ptr);
             let base = proj(&ep, Proj::Deref(Ty::Agg(ea)));
@@ -424,6 +429,12 @@ impl FnLower<'_, '_> {
                     self.when(last, end);
                     self.after_null(after);
                 }
+            }
+            if !deep.is_empty() {
+                self.may_look();
+            }
+            for (field, t) in deep {
+                self.ask_part(&proj(&base, Proj::Field(field)), t, end);
             }
         }
         let own = cfunc(self.cx.func(Work::EnvDrop(def, targs.to_vec())));

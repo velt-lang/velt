@@ -7,6 +7,9 @@
 //! objects it holds, down a chain in a loop. Whether all of them last is kept in a word of the slot's
 //! own, which a read looks at: set, the slot is reached without the lock, else with it, as before.
 //! Nothing in such an object changes after it is made (atomic_class.rs), so the answer holds for good.
+//! An object that several others hold is walked for each of them, which may be without end (`t = new
+//! Tree(t, t)` a hundred times): a walk looks at [`LOOKS`] objects, and where there are more the slot
+//! keeps the lock. What a function captured is walked the same way, when the function is asked.
 
 use velt_sema::hir::{TyId, TyKind};
 
@@ -20,6 +23,13 @@ use crate::vir::{
 
 /// In a way, alone: not a field, but the whole value, of this type, asked by its glue.
 pub(super) const DEEP: u32 = u32::MAX - 1;
+
+/// How many objects one walk looks at: about a millisecond.
+const LOOKS: i128 = 1 << 18;
+
+/// In `Cx::lasting_words`, beside the slots: how many objects the walk may still look at. Initializers
+/// run one at a time, so there is one walk.
+const LEFT: u32 = u32::MAX;
 
 /// The type of the value that is asked as a whole, if `functions` say so.
 pub(super) fn deep_of(functions: &Functions) -> Option<TyId> {
@@ -107,6 +117,7 @@ impl FnLower<'_, '_> {
     /// Slot `slot`, at `at`, has been filled with an object of class type `t`: its functions are asked
     /// to last, and the slot's word says whether all do.
     pub(super) fn make_deep_last(&mut self, slot: u32, at: &Place, t: TyId) {
+        self.may_look();
         let all = self.ask_object(at, t);
         let done = self.new_block();
         self.when(all, done);
@@ -118,6 +129,28 @@ impl FnLower<'_, '_> {
         self.atomic_call(store, vec![word, cint(1, Ty::U64)]);
         self.goto(done);
         self.switch_to(done);
+    }
+
+    /// A walk starts: it may look at [`LOOKS`] objects.
+    pub(super) fn may_look(&mut self) {
+        let store = AtomicCall::Store {
+            bits: 64,
+            order: Order::Relaxed,
+        };
+        let left = self.lasting_word_at(LEFT);
+        self.atomic_call(store, vec![left, cint(LOOKS, Ty::U64)]);
+    }
+
+    /// The walk looks at one more object, or goes to `no` where it has looked at as many as it may.
+    fn look(&mut self, no: vir::BlockId) {
+        let (bits, order) = (64, Order::Relaxed);
+        let left = self.lasting_word_at(LEFT);
+        let now = self.atomic_call(AtomicCall::Load { bits, order }, vec![left.clone()]);
+        let some = Rvalue::Binary(BinOp::Ne, now.clone(), cint(0, Ty::U64));
+        let some = self.rvalue_temp(Ty::Bool, some);
+        self.when(some, no);
+        let less = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, now, cint(1, Ty::U64)));
+        self.atomic_call(AtomicCall::Store { bits, order }, vec![left, less]);
     }
 
     /// Body of `Glue::AskLast` for class `ty`, `(object: ptr) -> bool`: asks every function in the
@@ -135,6 +168,7 @@ impl FnLower<'_, '_> {
         self.assign(out.clone(), Rvalue::Use(Self::ctrue()));
         self.goto(head);
         self.switch_to(head);
+        self.look(no);
         let at = Place::local(object);
         for (i, &f) in fields.iter().enumerate() {
             if Some(i) == next {
@@ -176,7 +210,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Asks what the value of type `t` at `place` holds to last, and goes to `no` where something doesn't.
-    fn ask_part(&mut self, place: &Place, t: TyId, no: vir::BlockId) {
+    pub(super) fn ask_part(&mut self, place: &Place, t: TyId, no: vir::BlockId) {
         let t = self.cx.canon(t);
         let whole = self.cx.whole_object(t);
         match *self.cx.raw_kind(t) {

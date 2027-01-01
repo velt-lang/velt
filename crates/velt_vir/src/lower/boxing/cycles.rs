@@ -657,15 +657,7 @@ impl Cx<'_> {
                     TyKind::Dyn(..) => out.push(Node::Iface(t)),
                     _ => {}
                 }
-                let mut owned = self.owned_tys(t);
-                // What a field of an object built in order holds of such a family was made before
-                // it, so no ring closes through it (module_state/atomic_class.rs "Chains").
-                if self.is_class(t) && self.ordered_class(t) {
-                    let before: Vec<bool> = owned.iter().map(|&f| self.made_before(f)).collect();
-                    let mut before = before.into_iter();
-                    owned.retain(|_| !before.next().unwrap_or(false));
-                }
-                out.extend(owned.into_iter().map(Node::Ty));
+                out.extend(self.owned_tys(t).into_iter().map(Node::Ty));
                 // It may be an object of any subclass that was built, which owns what the
                 // subclass's fields hold. Only strict subclasses: "is a" is not "owns", and
                 // an edge to the class itself or to a base would close a cycle no object
@@ -689,14 +681,6 @@ impl Cx<'_> {
             }
         }
         out
-    }
-
-    /// Is a value of type `t` an object of a family built in order, or that or nothing?
-    fn made_before(&mut self, t: TyId) -> bool {
-        match self.kind(t) {
-            TyKind::Option(x, _) => self.is_class(x) && self.ordered_class(x),
-            _ => self.is_class(t) && self.ordered_class(t),
-        }
     }
 
     /// The types a value of `t` owns directly, by its static type.

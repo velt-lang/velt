@@ -30,14 +30,14 @@
 //! A class of such a family may hold its own family (`readonly next: Link | null`), and families may
 //! hold each other (a table of rows of lines): one met again while it is asked counts as clean, and
 //! they are all clean or none is. The cycle collector tracks a class that can reach itself, which
-//! marks the count words of its objects. Such families leave its graph when they are *built in
-//! order* ([`Cx::ordered_class`]): no constructor and no field's first value of them gives `this`
-//! away, so what a field of an object holds was made before the object, and nothing made before it
-//! holds it: no ring closes through those fields, and the cycle analysis gives them no edges
-//! (boxing/cycles.rs). A reference through a function's captures keeps its edge, so a family that a
-//! function closes a ring around (`let x; x = new C(() => x)`) stays tracked, with plain counts and
-//! the lock. A ring of the program's other objects around a node is collected as before: the node
-//! is a leaf of it.
+//! marks the count words of its objects. It looks only for rings with a reference that may be written
+//! later than its holder was made, as every ring has one. The fields of families that are *built in
+//! order* ([`Cx::ordered_class`]) are none: no constructor and no field's first value of them gives
+//! `this` away, so what a field of an object holds was made before the object (boxing/refs.rs
+//! `walk_parts`). So a chain alone isn't tracked. A family that other objects may close a ring through
+//! (`m.held = new C(() => m)`, `let x; x = new C(() => x)`) is, with plain counts and the lock. A ring of
+//! the program's other objects around a node that leads nowhere is collected as before: the node is a leaf
+//! of it.
 //!
 //! The functions in such a value can't be named by the fields that lead to them, so its constant
 //! is asked as a whole once its slot is filled (lasting_deep.rs).
@@ -225,21 +225,23 @@ impl Cx<'_> {
                     continue;
                 };
                 for f in &a.fields {
-                    let held = match *self.raw_kind(f.ty) {
-                        TyKind::Option(x, _) => x,
-                        _ => f.ty,
-                    };
-                    if let TyKind::Adt(d, _) = *self.raw_kind(held) {
-                        if self.is_class(held) {
-                            todo.push(self.class_root(d));
-                        }
-                    }
+                    self.family_held(f.ty, &mut todo);
                 }
             }
         }
         let all = std::rc::Rc::new(all);
         self.constant_classes = Some(all.clone());
         all
+    }
+
+    /// Adds to `all` the root of the class whose objects a value of type `t` is, or is when it is not null,
+    /// and of those in the fields of an object that lies where it is held.
+    fn family_held(&mut self, t: TyId, all: &mut Vec<DefId>) {
+        match *self.raw_kind(t) {
+            TyKind::Option(x, _) => self.family_held(x, all),
+            TyKind::Adt(d, _) if self.is_class(t) => all.push(self.class_root(d)),
+            _ => (self.value_parts(t).into_iter().flatten()).for_each(|p| self.family_held(p, all)),
+        }
     }
 
     /// The class `d` as it is declared: its type with its own parameters.

@@ -3,6 +3,8 @@
 //! other.
 
 mod no_window;
+#[path = "module_fn_constants/objects.rs"]
+mod objects;
 mod test_dir;
 
 /// Two tasks on two workers that each read constant `USE` and then wait, within one poll, for the

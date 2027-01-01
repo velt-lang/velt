@@ -323,7 +323,10 @@ impl Cx<'_> {
             Some(_) => self.edge_fields(t),
             None => vec![],
         };
-        let older = self.holds_older(t);
+        // (An object built in order, module_state/atomic_class.rs "Chains": its fields are never written
+        // after it, by name or otherwise.)
+        let older =
+            self.holds_older(t) || w.links.is_some() && self.is_class(t) && self.ordered_class(t);
         for (i, p) in parts.into_iter().enumerate() {
             w.later = match fields.get(i) {
                 _ if older => false,
