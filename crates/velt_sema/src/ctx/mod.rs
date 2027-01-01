@@ -266,8 +266,8 @@ pub(crate) struct Ctx<'m> {
     pub ctor_this_calls: Vec<crate::ctor_reads::ThisCall>,
     pub changes_held: FxHashSet<DefId>, // `hir::Program::changes_held` (local_async/record.rs)
     pub closure_changes: FxHashMap<DefId, (bool, Vec<(String, Span)>)>, // `hir::Program::closure_changes`
-    /// The classes that declare a `valueOf()` of their own, found when there were this many
-    /// definitions (body/expr/concat_sub_value_of.rs).
+    pub crossed_closures: FxHashSet<DefId>, // seen to go to another task (local_async/record.rs)
+    /// The classes with a `valueOf()` of their own, of so many definitions (concat_sub_value_of.rs).
     pub value_of_classes: (usize, Vec<DefId>),
     /// The same of a `[Symbol.toPrimitive]` (body/expr/to_primitive_text.rs).
     pub to_primitive_classes: (usize, Vec<DefId>),

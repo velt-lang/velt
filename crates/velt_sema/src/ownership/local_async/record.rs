@@ -8,11 +8,11 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, TyId, TyKind};
 use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
-use super::settled::body;
+use super::settled::{body, Asking};
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
 /// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
@@ -142,10 +142,21 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
 /// as documented, which the run time tells apart. Else only where an async closure changes something
 /// through it. Where anything leaves its task also each closure that captures something, for
 /// [`add_object_changes`].
-pub(super) fn record_closure_changes(cx: &mut Ctx, g: &super::graph::Graph, leaves: bool) {
+pub(super) fn record_closure_changes(
+    cx: &mut Ctx,
+    g: &super::graph::Graph,
+    flags: &[u8],
+    leaves: bool,
+) {
     let mut closures: Vec<DefId> = (g.nodes.iter())
         .filter_map(|n| match n {
             super::graph::Node::Lit(c) => Some(*c),
+            _ => None,
+        })
+        .collect();
+    cx.crossed_closures = (g.nodes.iter().zip(flags))
+        .filter_map(|(n, f)| match n {
+            super::graph::Node::Lit(c) if f & super::CROSSES != 0 => Some(*c),
             _ => None,
         })
         .collect();
@@ -187,27 +198,62 @@ pub(super) fn record_closure_changes(cx: &mut Ctx, g: &super::graph::Graph, leav
 
 /// Adds to what a closure of `Ctx::closure_changes` changes itself the objects it captured that it
 /// changes through a method or hands to a function that does (`FnInfo::known_captures`, found
-/// once modes are inferred), and drops the closures that then change nothing.
+/// once modes are inferred), and drops the closures that then change nothing. Of one the analysis saw
+/// cross each of them is asked for, as of a callback ([`super::changes`]): a function may be given such an
+/// object, or what holds it, and change something else.
 fn add_object_changes(cx: &mut Ctx) {
+    let crossed = std::mem::take(&mut cx.crossed_closures);
+    let mut ask: Option<Asking> = None;
     let mut all = std::mem::take(&mut cx.closure_changes);
-    all.retain(|&c, (alone, own)| {
-        let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-            return true;
+    let mut closures: Vec<DefId> = all.keys().copied().collect();
+    closures.sort_unstable();
+    for c in closures {
+        let (Some(Def::Fn(f)), Some(info)) = (&cx.defs[c.0 as usize], cx.try_fn(c)) else {
+            continue;
         };
-        let Some(info) = cx.try_fn(c) else {
-            return true;
+        let (is_async, through) = (f.is_async, !info.mutated_through.is_empty());
+        let Some((alone, own)) = all.get_mut(&c) else {
+            continue;
         };
         if *alone && !in_library(cx, c) {
-            for (i, k) in f.captures.iter().enumerate().take(64) {
-                let name = &f.body.locals[k.inner.0 as usize].name;
-                if info.known_captures & (1 << i) != 0 && own.iter().all(|(n, _)| n != name) {
-                    own.push((name.clone(), f.span));
+            let known = info.known_captures;
+            let more: Vec<(LocalId, String)> = (f.captures.iter().enumerate().take(64))
+                .filter(|(i, _)| known & (1 << i) != 0)
+                .map(|(_, k)| (k.inner, f.body.locals[k.inner.0 as usize].name.clone()))
+                .filter(|(_, name)| own.iter().all(|(n, _)| n != name))
+                .collect();
+            let span = f.span;
+            for (l, name) in more {
+                if !crossed.contains(&c) || changes_capture(cx, c, l, &mut ask) {
+                    own.push((name, span));
                 }
             }
         }
-        !own.is_empty() || (f.is_async && !info.mutated_through.is_empty())
-    });
+        if own.is_empty() && !(is_async && through) {
+            all.remove(&c);
+        }
+    }
     cx.closure_changes = all;
+}
+
+/// Does closure `c` change what its capture `l` is?
+fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Asking>) -> bool {
+    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+        return false;
+    };
+    let f = f.clone();
+    let ask = match ask {
+        Some(ask) => ask,
+        None => ask.insert(Asking::new(&super::WholeProgram::literals(cx))),
+    };
+    let ty = f.body.locals[l.0 as usize].ty;
+    let roots: Roots = [(l, (Root { local: l, ty }, true))].into_iter().collect();
+    ask.changes(
+        cx,
+        &f,
+        &roots,
+        (&FxHashSet::default(), &FxHashMap::default()),
+    )
 }
 
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?
