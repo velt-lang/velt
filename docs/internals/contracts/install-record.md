@@ -41,7 +41,9 @@ of the error when it ends with another code than 0; its stderr goes to the user.
 Hidden commands (`crates/veltc/src/cli/internal.rs`), their answer on stdout: `toolchain-info` (JSON:
 `version`, `releaseTag`, `host` and `std`, its standard library's directory),
 `doctor`, `publishable` (whether what the package exports imports only its `dependencies`; the errors on stderr),
-`target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
+`packages` (the project's packages and their tools as JSON, or `null` when they aren't installed as they
+are written) and `tool <file> <output>` (builds a tool of one of them as a program of the project), which
+install and fetch nothing, `target-packs [--check <dir> <triple>]`, `unchanged-tests <n> <dir>… <args>…` and `playground
 glue | build <dir> [--release]`. It also runs `manifest` (the line and column of a mistake in a
 manifest), `native headers`, `native build` and `clean --cache`.
 

@@ -24,6 +24,13 @@ pub enum Question {
     /// `publishable`: whether what the package here exports imports only its `dependencies`; else
     /// each import that doesn't, on stderr, and exit code 1.
     Publishable,
+    /// `packages`: the packages of the package here with the tools each brings, as JSON, or `null` when they
+    /// aren't installed as they are written. It installs nothing and asks no registry.
+    Packages,
+    /// `tool <file> <output>`: builds `file`, a tool of a package that the package here depends on, as a
+    /// program of the package here: with its versions, and nothing written beside the tool. Like
+    /// `packages`, it is for what is installed.
+    Tool { file: PathBuf, output: PathBuf },
     /// `playground glue`: the JavaScript that runs a module in the browser.
     PlaygroundGlue,
     /// `playground build <dir> [--release]`: `<dir>/main.velt` to `<dir>/main.wasm`.
@@ -50,6 +57,11 @@ pub(super) fn parse(sub: &str, args: Vec<String>) -> Result<Option<Question>, St
             }
         }
         ("publishable", []) => Question::Publishable,
+        ("packages", []) => Question::Packages,
+        ("tool", [file, output]) => Question::Tool {
+            file: file.into(),
+            output: output.into(),
+        },
         ("playground", ["glue"]) => Question::PlaygroundGlue,
         ("playground", ["build", dir, rest @ ..]) if matches!(rest, [] | ["--release"]) => {
             Question::PlaygroundBuild {
@@ -59,7 +71,7 @@ pub(super) fn parse(sub: &str, args: Vec<String>) -> Result<Option<Question>, St
         }
         (
             "toolchain-info" | "doctor" | "target-packs" | "unchanged-tests" | "publishable"
-            | "playground",
+            | "packages" | "tool" | "playground",
             _,
         ) => {
             return Err(format!(
@@ -106,6 +118,14 @@ mod tests {
             }
         );
         assert_eq!(ask(&["publishable"]), Question::Publishable);
+        assert_eq!(ask(&["packages"]), Question::Packages);
+        assert_eq!(
+            ask(&["tool", "a/src/pack.velt", "out/pack"]),
+            Question::Tool {
+                file: "a/src/pack.velt".into(),
+                output: "out/pack".into()
+            }
+        );
         assert_eq!(ask(&["playground", "glue"]), Question::PlaygroundGlue);
         for (args, release) in [
             (&["playground", "build", "d"][..], false),
@@ -117,6 +137,8 @@ mod tests {
         for bad in [
             &["doctor", "x"][..],
             &["publishable", "x"],
+            &["packages", "x"],
+            &["tool", "a.velt"],
             &["playground"],
             &["playground", "build", "d", "x"],
             &["unchanged-tests", "3", "a", "test"],
