@@ -172,6 +172,11 @@ impl Cx<'_> {
         if let Some(parts) = self.value_parts(t) {
             return depth < 4 && (parts.into_iter()).all(|p| self.counts_atomically(p, depth + 1));
         }
+        // An object whose own count is atomic (atomic_class.rs); what it holds is asked in turn.
+        if depth < 4 && self.is_class(t) && self.atomic_class(t) {
+            let parts = self.held_parts(t);
+            return (parts.into_iter()).all(|p| self.counts_atomically(p, depth + 1));
+        }
         match *self.raw_kind(t) {
             TyKind::Int(_)
             | TyKind::Float(_)

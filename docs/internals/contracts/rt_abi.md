@@ -1020,6 +1020,21 @@ doesn't know the question, with another one, and the count is put back (velt_vir
 A read calls `schedModuleFixed` and looks at the function's first header word: not null, it calls
 `schedModuleState`, so a function whose captures change, or that captured an object, takes the lock.
 
+A module constant that holds an object of a class whose fields never change (`const router = new
+Injectable("router", make)`) is read without the lock as well, whatever the program does with the object:
+the objects of such a class count atomically, each count the instruction a `shared<T>`'s box has, so tasks
+on several workers take and give back references to the one object, box it into an `any`, compare it and
+use it as a key. The answer is one for a family, a class without a base and all that extend it, since a
+count through a base type doesn't know the object's class, and it is asked of the classes as declared: a
+constant nothing assigns has a class of the family as its type, none has a `dispose`, nothing marks their
+count words (no weak reference or weak map, the cycle collector, `Object.freeze`, a lock set, extra keys,
+a proxy), and each field is `#` or `readonly`, set in the constructor alone, and declared as a value
+without a count or with an atomic one, a class of such a family, or a function; a field typed by a type
+parameter keeps the family plain. With a function in it the read is the one above, without the lock while
+the function lasts, where the constant's type is a class nothing extends. Every other class keeps its
+plain count, and so does every class of a program without the executor and of a `velt dev` version
+(velt_vir `module_state/atomic_class.rs`).
+
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
 which are module state: every callback sema does not list in `Program::lock_free_callbacks`

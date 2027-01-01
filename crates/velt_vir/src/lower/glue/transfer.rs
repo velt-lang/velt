@@ -376,8 +376,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // the full sequence, which frees it if this was its last reference.
             let p = self.operand_place(v, Ty::Ptr);
             self.drop_glue(p, ty);
-        } else if self.cx.lock_counted(ty) {
-            // Above 1, or a store object a reader never counted (locks.rs).
+        } else if self.cx.lock_counted(ty) || self.cx.atomic_class(ty) {
+            // Above 1, or a store object a reader never counted (locks.rs); or a count other threads
+            // change too (module_state/atomic_class.rs).
             self.release_of(v, ty, false, |_| {});
         } else {
             let c = self.count_place(v);

@@ -279,6 +279,11 @@ pub(super) struct Cx<'h> {
     pub(super) untracked: cyclic::Cyclic<DefId>,
     /// HIR nodes of the standard-library functions `tracks_caller` scanned (track_caller.rs).
     pub(super) tracked_size: FxHashMap<DefId, usize>,
+    /// The families of classes asked whether their objects count atomically, by their roots
+    /// (module_state/atomic_class.rs).
+    pub(super) atomic_classes: FxHashMap<DefId, bool>,
+    /// The classes of the module constants nothing assigns (the same).
+    pub(super) constant_classes: Option<std::rc::Rc<rustc_hash::FxHashSet<DefId>>>,
     /// Memoized `keeps_param` answers (kept_params.rs).
     pub(super) kept_params: FxHashMap<(DefId, u32), bool>,
     /// Memoized `quiet` answers, per level (quiet.rs).

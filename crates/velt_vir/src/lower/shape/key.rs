@@ -246,6 +246,8 @@ impl Cx<'_> {
             self.c_pointer(t),
             self.tracked(t),
             self.read_builds(t),
+            // Its counts are atomic instructions (module_state/atomic_class.rs).
+            self.atomic_class(t),
         ];
         answers
             .iter()

@@ -543,7 +543,8 @@ reaches it through one of the places above, never through a runtime hook of its 
   a program that shares pays only for the types it shares (`VELT_DEBUG_COUNTED=1` prints the
   counted types of a build).
 - Count operations appear only where JavaScript semantics require sharing; counts are
-  non-atomic except for strings and `shared<T>`; numbers and Copy structs are never counted;
+  non-atomic except for strings, `shared<T>` and the objects of a class that a module constant holds
+  and whose fields never change (rt_abi.md "Module state"); numbers and Copy structs are never counted;
   small strings never touch the heap.
 - **Gate.** A change to the memory model passes, on every primary platform: all end-to-end
   tests in debug and release; `bench/compare.ps1` and `bench/benchmarks-game/compare.ps1`
