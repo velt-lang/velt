@@ -25,8 +25,33 @@ import time
 TARGET = "aarch64-apple-ios-sim"
 REPO = pathlib.Path(__file__).resolve().parent.parent
 
+CHILD = "it starts a process, which iOS gives no app"
+FILES = "it has more files open than the 256 that `simctl spawn` gives"
+
 # Goldens that can't hold on iOS, by a part of their path, and why.
-NOT_HERE = {}
+NOT_HERE = {
+    "std/child_": CHILD,
+    "std/any_held_promises_io": CHILD,
+    "std/async_iterables": CHILD,
+    "std/fs_line_reads_fifo": CHILD,
+    "std/fs_stat_mode.velt": CHILD,
+    "std/fs_stat_owner.velt": CHILD,
+    "std/fs_stream_turn_parked": CHILD,
+    "std/http_server/fetch_env_proxy": CHILD,
+    "std/process_env_cwd.velt": CHILD,
+    "std/random_runs": CHILD,
+    "std/stdout_busy_": CHILD,
+    "std/task_woken_by_input_in_its_poll": CHILD,
+    "std/http_server/idle_server_gives_memory_back": FILES,
+    "std/net_listen_backlog": FILES,
+}
+
+
+def known_failing():
+    """The goldens that fail everywhere (golden.rs reads the same list)."""
+    lines = (REPO / "crates/veltc/tests/golden_known_failing.txt").read_text().splitlines()
+    fields = [line.split() for line in lines if line.startswith("tests/")]
+    return {f[0]: "known to fail: " + " ".join(f[1:]) for f in fields if len(f) == 2}
 
 
 def goldens(paths):
@@ -41,6 +66,9 @@ def goldens(paths):
             yield file.resolve()
 
 
+KNOWN = known_failing()
+
+
 def head(file):
     return file.read_text(encoding="utf-8").splitlines()[:10]
 
@@ -52,12 +80,16 @@ def skipped(file):
         if need and (need[1] or "windows" in need[2]):
             return "it requires " + need[2]
     name = str(file.relative_to(REPO))
-    return next((why for part, why in NOT_HERE.items() if part in name), None)
+    here = next((why for part, why in NOT_HERE.items() if part in name), None)
+    return here or KNOWN.get(name)
 
 
 def settings(file):
     """The variables a golden's run has (`// check: only with NAME=VALUE`)."""
     out = {}
+    if any(re.match(r"// check: .*blocks", line) for line in head(file)):
+        # As golden.rs: a budget of blocks doesn't depend on the machine's cores.
+        out["VELT_THREADS"] = "4"
     for line in head(file):
         only = re.match(r"// check: only with (.*)", line)
         if only:
