@@ -1,0 +1,75 @@
+// A `Headers` with many names is walked in the order of the names, the values of one name joined in the
+// order they were added and each `set-cookie` alone, as in Node: 20,000 names in an instant.
+function hashed(text: string): number {
+  let h = 7;
+  for (let i = 0; i < text.length; i++) {
+    h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0;
+  }
+  return h;
+}
+
+function show(what: string, h: Headers): void {
+  let walked = "";
+  for (const [name, value] of h) {
+    walked += `${name}=${value};`;
+  }
+  let each = "";
+  h.forEach((value, name) => {
+    each += `${name}=${value};`;
+  });
+  const keys = [...h.keys()];
+  const values = [...h.values()];
+  const entries = [...h.entries()];
+  console.log(
+    what,
+    keys.length,
+    values.length,
+    entries.length,
+    walked === each,
+    keys.slice(0, 4).join(),
+    values.slice(0, 3).join("|"),
+    hashed(walked),
+    hashed(keys.join()),
+    hashed(values.join("|")),
+  );
+}
+
+const few = new Headers();
+few.append("B", "2");
+few.append("a", "1");
+few.append("Set-Cookie", "x=1");
+few.append("b", "3");
+few.append("set-cookie", "y=2");
+few.append("A", "4");
+few.append("c", "");
+few.append("b", "");
+for (const [name, value] of few) {
+  console.log(name, JSON.stringify(value));
+}
+const shown = new Headers();
+shown.append("b", "2");
+shown.append("a", "1");
+shown.append("set-cookie", "x=1");
+shown.append("b", "3");
+shown.append("set-cookie", "y=2");
+shown.append("b", "");
+console.log(shown);
+show("few", few);
+
+for (const n of [1, 2, 30, 500, 20000]) {
+  const names = new Headers();
+  const repeated = new Headers();
+  const cookies = new Headers();
+  for (let i = 0; i < n; i++) {
+    names.append(`x-${(i * 7919) % 100003}`, `${i}`);
+    repeated.append(`x-${i % 7}`, `v${i}`);
+    cookies.append(i % 3 === 0 ? "set-cookie" : `k${i % 50}`, `c${i}`);
+  }
+  show(`names ${n}:`, names);
+  show(`repeated ${n}:`, repeated);
+  show(`cookies ${n}:`, cookies);
+  names.delete("x-7919");
+  names.set("x-0", "set");
+  names.append("a-first", "z");
+  show(`changed ${n}:`, names);
+}

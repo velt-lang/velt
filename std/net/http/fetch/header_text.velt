@@ -36,48 +36,39 @@ export function sameName(a: string, b: string): bool {
 }
 
 /**
- * The values of `name` (lowercase) in the flat list `[name, value, …]`, joined with ", "; ""
- * when there is none.
- */
-export function joinedValues(list: string[], name: string): string {
-  let out: string | null = null;
-  for (let i: usize = 0; i < list.length; i += 2) {
-    if (list[i] == name) {
-      const v = list[i + 1].clone();
-      out = out == null ? v : `${out}, ${v}`;
-    }
-  }
-  return out ?? "";
-}
-
-/**
  * `[name, value]` pairs of `h` as iteration yields them: sorted by name, repeats joined,
  * `set-cookie` values one by one. Read from the list, as in JS: a subclass's `get` and
  * `getSetCookie` are not called.
  */
 export function sortedHeaders(h: Headers): [string, string][] {
   const list = h.items();
-  const names: string[] = [];
+  // Where each name is in the list, sorted by name, those of one name in their order: the values of a
+  // name are neighbours then, and no name is looked for among the others.
+  const at: usize[] = [];
   for (let i: usize = 0; i < list.length; i += 2) {
-    const n = list[i];
-    if (n == "set-cookie" || !names.includes(n)) {
-      names.push(n.clone());
-    }
+    at.push(i);
   }
-  names.sort();
-  const out: [string, string][] = [];
-  // Where in the list the next `set-cookie` is looked for.
-  let cookie: usize = 0;
-  for (const n of names) {
-    if (n == "set-cookie") {
-      while (list[cookie] != "set-cookie") {
-        cookie += 2;
-      }
-      out.push([n, list[cookie + 1].clone()]);
-      cookie += 2;
-    } else {
-      out.push([n.clone(), joinedValues(list, n)]);
+  at.sort((a, b) => {
+    if (list[a] != list[b]) {
+      return list[a] < list[b] ? -1 : 1;
     }
+    return a < b ? -1 : 1;
+  });
+  const out: [string, string][] = [];
+  let k: usize = 0;
+  while (k < at.length) {
+    const n = list[at[k]];
+    let value = list[at[k] + 1].clone();
+    k++;
+    if (n != "set-cookie" && k < at.length && list[at[k]] == n) {
+      const values: string[] = [value];
+      while (k < at.length && list[at[k]] == n) {
+        values.push(list[at[k] + 1].clone());
+        k++;
+      }
+      value = values.join(", ");
+    }
+    out.push([n.clone(), value]);
   }
   return out;
 }
