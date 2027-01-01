@@ -100,7 +100,14 @@ fn every_command_but_a_release_one_has_the_condition() {
     let made = test_dir::TestDir::new();
     let root = made.path();
     program(root);
-    for envs in [&[][..], &[("VELT_UNITS_PACKAGES", "all")]] {
+    let units = root.join("units").to_string_lossy().into_owned();
+    let by_units = [
+        ("VELT_UNITS", "2"),
+        ("VELT_UNITS_PACKAGES", "all"),
+        ("VELT_UNITS_DISK", units.as_str()),
+        ("VELT_UNITS_MAKE", "1"),
+    ];
+    for envs in [&[][..], &by_units] {
         for _ in 0..2 {
             let run = |args: &[&str]| ok(velt(root, "app", args, envs));
             assert_eq!(run(&["run"]), format!("{DEVELOPMENT}\n"));
@@ -123,6 +130,18 @@ fn every_command_but_a_release_one_has_the_condition() {
             }
         }
     }
+    // The units of both kinds of build are kept beside each other: a turn makes none again.
+    let count = || {
+        let files = std::fs::read_dir(&units).unwrap().flatten();
+        let unit = |f: &std::fs::DirEntry| f.path().extension().is_some_and(|e| e == "unit");
+        files.filter(unit).count()
+    };
+    let made = count();
+    assert!(made >= 2, "{made} units");
+    for args in [&["check"][..], &["build", "--release"], &["build"]] {
+        ok(velt(root, "app", args, &by_units));
+    }
+    assert_eq!(count(), made);
 }
 
 /// A check reads the development file, and a release build is what reads the other one.
