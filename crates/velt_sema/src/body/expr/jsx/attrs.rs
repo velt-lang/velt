@@ -1,6 +1,6 @@
 //! Attributes of intrinsic elements: each is checked against the tag's field of
-//! `JSX.IntrinsicElements` (unknown names are errors, except names with `-` or `:` and every
-//! attribute of a custom element `<my-tag>`), then converted to `JSX.AttrValue`. Spread sources
+//! `JSX.IntrinsicElements` (unknown names are errors, except those with `-` or `:`, and every
+//! attribute of a custom element `<my-tag>` goes unchecked), then converted to `JSX.AttrValue`. Spread sources
 //! `{...obj}` contribute their fields; a later attribute overrides an earlier spread field in place.
 
 use velt_common::Span;
@@ -76,7 +76,7 @@ impl FnCx<'_, '_> {
         let tag_attrs = self.tag_attrs(p, tag, tag_span).ok()?;
         let mut out: Vec<Attr> = vec![];
         let mut spread = false;
-        for a in &el.attrs {
+        for (i, a) in el.attrs.iter().enumerate() {
             match a {
                 // `createElement(tag, { ...o, key })`: after a spread the key has its place.
                 _ if is_key(a) => {
@@ -97,7 +97,12 @@ impl FnCx<'_, '_> {
                             continue;
                         };
                         let written = h.ty;
-                        let value = self.attr_converted(p, h, fty, &name, tag);
+                        // One that a later attribute replaces only holds its place: as in `tsc`, its value isn't
+                        // checked.
+                        let value = match is_written(&el.attrs[i + 1..], &name) {
+                            true => self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, *span),
+                            false => self.attr_converted(p, h, fty, &name, tag),
+                        };
                         let attr = Attr {
                             name,
                             value,
@@ -241,12 +246,16 @@ impl FnCx<'_, '_> {
         name: &str,
         span: Span,
     ) -> Result<Option<TyId>, ()> {
-        let Some(tag) = tag.filter(|_| !name.contains('-') && !name.contains(':')) else {
+        let Some(tag) = tag else {
             return Ok(None);
         };
         if let Some(i) = tag.fields.iter().position(|(n, _)| n == name) {
             self.cx.rec_ref(span, Target::Field(tag.def, i as u32));
             return Ok(Some(tag.fields[i].1));
+        }
+        // As in `tsc`, a name with a hyphen that the type doesn't give is not held to an index signature.
+        if name.contains('-') || name.contains(':') {
+            return Ok(None);
         }
         let pattern =
             |(n, _): &&(String, TyId)| ast::key_pattern(n).is_some_and(|k| k.matches(name));
@@ -344,6 +353,12 @@ impl FnCx<'_, '_> {
     /// `h` converted to `JSX.AttrValue` (`to`). An `undefined` value leaves the attribute out,
     /// as a `null` does: a provider whose `JSX.AttrValue` has only `null` gets that.
     pub(super) fn attr_coerce(&mut self, h: hir::Expr, to: TyId, note: &str) -> hir::Expr {
+        // (`n?: number | null`: either leaves it out.)
+        let both = self.is_three_state(h.ty) && !self.is_three_state(to);
+        let h = match both && self.cx.ty.nothing_of(to).is_some() {
+            true => self.undefined_as_null(h),
+            false => h,
+        };
         let h = self.same_absence(h, to);
         self.jsx_coerce(h, to, note)
     }
@@ -372,6 +387,12 @@ impl FnCx<'_, '_> {
     pub(super) fn null_only(&self, t: TyId) -> bool {
         self.cx.ty.nothing_of(t) == Some(hir::Nothing::Null)
     }
+}
+
+/// Is an attribute `name` written among `attrs`? (A key is none.)
+fn is_written(attrs: &[ast::JsxAttr], name: &str) -> bool {
+    (attrs.iter().filter(|a| !is_key(a)))
+        .any(|a| matches!(a, ast::JsxAttr::Named { name: n, .. } if attr_name(n).0 == name))
 }
 
 /// Record attribute `attr`; a later one replaces an earlier spread field of the same name in

@@ -213,11 +213,12 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
 - **Intrinsic attributes:** each `name={value}` / `name="text"` / bare `name` (= `true`) is
   checked against the tag's field type in `IntrinsicElements`, then coerced to `AttrValue`.
   Unknown names are errors (TS wording: "Property 'clas' does not exist on type …"), except
-  names containing `-` or `:` (`data-*`, `aria-*`, `xlink:href`, custom attributes) and all
-  attributes of tags containing `-` or `:` (custom elements, `svg:rect`), which only need to be
-  `AttrValue`. A field that is not `T | null` is a required attribute (TS2741 when missing).
+  names containing `-` or `:` (`data-*`, `aria-*`, `xlink:href`, custom attributes): one the type
+  gives (`"stroke-width"?: number`) is checked as any other, as in `tsc`; another only needs to be
+  `AttrValue`, as do all attributes of tags containing `-` or `:` (custom elements, `svg:rect`). A field that is not `T | null` is a required attribute (TS2741 when missing).
   Spread `{...obj}` expands `obj`'s fields at compile time (its type must be an object type or a `Record`),
-  checked the same way; a later attribute overrides a spread field in place.
+  checked the same way; a later attribute overrides a spread field in place, whose value is not
+  checked then. A field of type `n?: T | null` leaves the attribute out for either.
   The names no type gives, a `Record`'s keys and those an object has that its type lacks, are known
   only at run time: the lists `jsx` is given take them in the place JavaScript gives each
   (`body/expr/jsx/open_spread.rs`, std/lang/hooks/attrs_spread.velt). Of these, a name no tag can
