@@ -130,8 +130,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// `code`: stdout is flushed first, after everything else the program does.
     fn exit_main(&mut self, code: Operand) {
         if self.cx.library {
-            // The host has the thread back; the end is `MainFinish`'s (`velt_end`).
-            self.flush_for_exit();
+            // The host has the thread back; the end is `MainFinish`'s (`velt_end`). No flush for an
+            // exit, after which what the other threads print is dropped: the program runs on.
             self.terminate(Terminator::Return(code));
             return;
         }

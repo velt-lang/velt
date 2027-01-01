@@ -1,0 +1,52 @@
+// velt/lang/hooks (internal): the log of iPhones and iPads (`#log-entry`), read with Xcode, the Mac's
+// Console, or `log` in the simulator: stdout's entries are notices, stderr's errors. `syslog` writes to
+// it; `os_log` is a macro of the compiler's, no function that could be called.
+
+import { CVarArgs } from "velt/ffi/c_var_args";
+import { Ptr } from "velt/ffi/ptr";
+import { strDataAddress } from "velt/lang/intrinsics";
+import { HEADER, freeBlock, newBlock } from "./stdout_block";
+
+declare c("c") function fcntl$log(fd: i32, cmd: i32, ...args: CVarArgs): i32;
+declare c("c") function memcmp$log(a: Ptr<u8> | null, b: Ptr<u8> | null, n: usize): i32;
+declare c("c") function syslog$log(priority: i32, format: Ptr<u8> | null, ...args: CVarArgs): void;
+
+/** `F_GETPATH` (sys/fcntl.h): the path of an open file, in `MAXPATHLEN` bytes. */
+const GETPATH: i32 = 50;
+const MAXPATHLEN: usize = 1024;
+/** `LOG_ERR` and `LOG_NOTICE` (syslog.h): the log keeps nothing below a notice. */
+const ERROR: i32 = 3;
+const NOTICE: i32 = 5;
+
+/** The bytes of a line in one entry: the log cuts a text at 1,024. */
+export const ROOM: usize = 1000;
+
+/** Whether `fd` (1 or 2) leads to /dev/null. */
+export function leadsNowhere(fd: i32): bool {
+  const block = newBlock(MAXPATHLEN);
+  if (block === 0) {
+    return false;
+  }
+  const nowhere = "/dev/null\0";
+  // SAFETY: the block has the bytes that the call may write; a path is compared with its NUL, 10 bytes
+  // of the block's and of the text's.
+  const log = unsafe {
+    fcntl$log(fd, GETPATH, Ptr.orNull<u8>(block + HEADER)) === 0 &&
+      memcmp$log(Ptr.orNull<u8>(block + HEADER), Ptr.orNull<u8>(strDataAddress(nowhere)), 10) === 0
+  };
+  freeBlock(block);
+  return log;
+}
+
+/** Writes the C string at `text`, of stream `fd`, as one entry. */
+export function writeEntry(fd: i32, text: usize): void {
+  const format = "%s\0";
+  // SAFETY: a format for the one C string that follows it.
+  unsafe {
+    syslog$log(
+      fd === 1 ? NOTICE : ERROR,
+      Ptr.orNull<u8>(strDataAddress(format)),
+      Ptr.orNull<u8>(text),
+    );
+  }
+}

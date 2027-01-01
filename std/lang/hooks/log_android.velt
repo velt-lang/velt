@@ -1,17 +1,12 @@
-// velt/lang/hooks (internal): a program's output in Android's log (`#out-log`, out_posix.velt's
-// other way out). An app's process has standard output and standard error at /dev/null, and what it has to
-// say is read with `adb logcat`; a program started from `adb shell` has the shell's. So each stream
-// is asked once where it leads, and goes to the log only from /dev/null.
-//
-// A line is an entry: stdout's an `I`, stderr's an `E`. The log has room for some 4,000 bytes in an
-// entry, so a longer line is several, cut between two characters.
+// velt/lang/hooks (internal): Android's log (`#log-entry`), read with `adb logcat`: stdout's entries are
+// an `I`, stderr's an `E`.
 //
 // The tag is the process's name, an app's package: the log takes it by itself from Android 11 on, or the
 // one the host gave it (`__android_log_set_default_tag`); before, it is handed over.
 
 import { Ptr } from "velt/ffi/ptr";
-import { addressLoad, addressStore, noInline, strDataAddress } from "velt/lang/intrinsics";
-import { HEADER, freeBlock, lenOf, newBlock, setLen } from "./stdout_block";
+import { strDataAddress } from "velt/lang/intrinsics";
+import { HEADER, freeBlock, newBlock } from "./stdout_block";
 
 declare c("c") function readlink$log(path: Ptr<u8> | null, buf: Ptr<u8> | null, n: usize): isize;
 declare c("c") function memcmp$log(a: Ptr<u8> | null, b: Ptr<u8> | null, n: usize): i32;
@@ -29,22 +24,10 @@ const ERROR: i32 = 6;
 /** The first Android whose log has a tag of its own: 11. */
 const DEFAULT_TAG: i32 = 30;
 /** The bytes of a line in one entry: the log's 4,068 less a tag's. */
-const ROOM: usize = 4000;
+export const ROOM: usize = 4000;
 
-/** There is a log: what follows is asked. */
-export const HAS_LOG: bool = true;
-
-/** Two bits a stream, at `2 * fd`: 0 not asked yet, 1 it leads somewhere, 2 to the log. */
-const LEADS = new Atomic<u32>(0);
-
-/** Whether what is written to `fd` (1 or 2) goes to the log. */
-export function toLog(fd: i32): bool {
-  const known = (LEADS.load("relaxed") >> ((fd as u32) * 2)) & 3;
-  return known === 0 ? ask(fd) : known === 2;
-}
-
-@noInline
-function ask(fd: i32): bool {
+/** Whether `fd` (1 or 2) leads to /dev/null. */
+export function leadsNowhere(fd: i32): bool {
   const block = newBlock(16);
   if (block === 0) {
     return false;
@@ -59,96 +42,13 @@ function ask(fd: i32): bool {
       memcmp$log(Ptr.orNull<u8>(block + HEADER), Ptr.orNull<u8>(strDataAddress(nowhere)), 9) === 0
   };
   freeBlock(block);
-  LEADS.or((log ? (2 as u32) : 1) << ((fd as u32) * 2), "relaxed");
   return log;
 }
 
-/** The line stdout is in the middle of (a block's address), 0 for none: changed by who writes stdout. */
-const OUT = new Atomic<u64>(0);
-/** This thread's line on stderr, where a `console.error` comes in parts. */
-const ERR = new ThreadLocal<u64>(0);
-
-/** Writes the `n` bytes at `p`, of stream `fd`, to the log: each line that ends in them. */
-@noInline
-export function logWrite(fd: i32, p: usize, n: usize): void {
-  let line = (fd === 1 ? OUT.exchange(0, "acquire") : ERR.get()) as usize;
-  let i: usize = 0;
-  while (i < n) {
-    // SAFETY: one of the caller's bytes.
-    const c = unsafe { addressLoad<u8>(p + i) };
-    i++;
-    if (c === 10) {
-      entry(fd, line, line === 0 ? 0 : lenOf(line));
-      if (line !== 0) {
-        setLen(line, 0);
-      }
-      continue;
-    }
-    if (line === 0) {
-      line = newBlock(ROOM + 1);
-      if (line === 0) {
-        break;
-      }
-    }
-    if (lenOf(line) === ROOM) {
-      cut(fd, line);
-    }
-    const len = lenOf(line);
-    // SAFETY: below the block's room. A NUL would end the entry's text: it is shown as a space.
-    unsafe {
-      addressStore<u8>(line + HEADER + len, c === 0 ? 32 : c);
-    }
-    setLen(line, len + 1);
-  }
-  if (line !== 0 && lenOf(line) === 0) {
-    freeBlock(line);
-    line = 0;
-  }
-  if (fd === 1) {
-    OUT.store(line as u64, "release");
-  } else {
-    ERR.set(line as u64);
-  }
-}
-
-/** Writes the full line at `line` up to its last whole character, and keeps the rest. */
-function cut(fd: i32, line: usize): void {
-  let end = ROOM;
-  // A character has up to 3 bytes after its first: those are `10xxxxxx`.
-  // SAFETY: inside the line.
-  while (end > ROOM - 4 && unsafe { addressLoad<u8>(line + HEADER + end - 1) } >= 0x80) {
-    end--;
-    // SAFETY: as above.
-    if (unsafe { addressLoad<u8>(line + HEADER + end) } >= 0xc0) {
-      break;
-    }
-  }
-  const rest = ROOM - end;
-  let kept: u32 = 0;
-  for (let k: usize = 0; k < rest; k++) {
-    // SAFETY: as above.
-    kept |= (unsafe { addressLoad<u8>(line + HEADER + end + k) } as u32) << ((k as u32) * 8);
-  }
-  entry(fd, line, end);
-  for (let k: usize = 0; k < rest; k++) {
-    // SAFETY: as above.
-    unsafe {
-      addressStore<u8>(line + HEADER + k, (kept >> ((k as u32) * 8)) as u8);
-    }
-  }
-  setLen(line, rest);
-}
-
-/** One entry: the first `n` bytes of the line at `line` (0: an empty one). */
-function entry(fd: i32, line: usize, n: usize): void {
-  const empty = "\0";
-  const text = line === 0 ? strDataAddress(empty) : line + HEADER;
-  // SAFETY: a line has room for the NUL after its bytes; the tag is null or the process's name, both
-  // C strings that stay.
+/** Writes the C string at `text`, of stream `fd`, as one entry. */
+export function writeEntry(fd: i32, text: usize): void {
+  // SAFETY: the tag is null or the process's name, a C string that stays; the text is one too.
   unsafe {
-    if (line !== 0) {
-      addressStore<u8>(text + n, 0);
-    }
     const tag = android_get_device_api_level$log() >= DEFAULT_TAG ? null : getprogname$log();
     __android_log_write$log(fd === 1 ? INFO : ERROR, tag, Ptr.orNull<u8>(text));
   }

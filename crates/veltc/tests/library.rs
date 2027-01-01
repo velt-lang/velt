@@ -149,6 +149,23 @@ async function main() {
 }
 "#;
 
+/// Prints on another thread than the host's, before and after `velt_start` returned.
+const ELSEWHERE: &str = r#"import { over, turns } from "host";
+
+async function other() {
+  for (let i = 1; i <= 3; i++) {
+    turns.add(1, "seqcst");
+    console.log(`line ${i} of another worker`);
+    await sleep(5);
+  }
+}
+
+async function main() {
+  await spawn(other(), { worker: 1 });
+  over.store(1, "seqcst");
+}
+"#;
+
 /// Three workers whose tasks never wait, still at it when `main` is done.
 const BUSY: &str = r#"import { over, turns } from "host";
 
@@ -309,6 +326,15 @@ fn a_host_gives_the_program_its_turns_by_wake_and_by_poll() {
         }
         assert_eq!(code, Some(0), "{mode}:\n{out}");
     }
+}
+
+#[test]
+fn what_another_thread_prints_is_written() {
+    let (out, code) = Built::new(ELSEWHERE).run(&["wake"]);
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("line ")).collect();
+    let all = [1, 2, 3].map(|i| format!("line {i} of another worker"));
+    assert_eq!(lines, all, "{out}");
+    assert_eq!(code, Some(0), "{out}");
 }
 
 #[test]
