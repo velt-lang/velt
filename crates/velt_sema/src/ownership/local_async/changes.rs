@@ -205,6 +205,8 @@ pub(super) fn changes(
     if roots.is_empty() {
         return;
     }
+    let apart = super::deep_copies::apart(cx, f, roots, memo);
+    let around = std::mem::replace(&mut memo.apart, apart);
     let taint = reached_locals(cx, f, roots, memo);
     super::views::held_views(cx, f, &taint, depth == 0, memo, out);
     let mut events = vec![];
@@ -389,6 +391,7 @@ pub(super) fn changes(
             }
         }
     }
+    memo.apart = around;
 }
 
 /// May parameter `i` of `k`, given what a root of type `root` holds, be a part of it

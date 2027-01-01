@@ -38,7 +38,7 @@ use crate::kept_again::{check_again, reaches_more};
 use crate::kept_c::CRead;
 use crate::kept_copies::{Copies, Shallow};
 use crate::kept_literals::{self, GpuCode, Reloaded};
-use crate::kept_owned::{Ends, Late, Loader, Owned};
+use crate::kept_owned::{place, Ends, Late, Loader, Owned, Place};
 use crate::kept_probe::{probe, Probed};
 use crate::kept_reload::{
     code_at, find_edited, find_fn, others_stay, same_at, same_nested_items, same_source, Code,
@@ -46,18 +46,6 @@ use crate::kept_reload::{
 use crate::kept_versions::{Version, Versions};
 use crate::std_load::StdLoads;
 use crate::SourceModule;
-
-/// The heap address and length of a module slice: what a kept check checks the driver's
-/// modules against.
-type Place = (usize, usize);
-
-fn place(modules: &[SourceModule]) -> Place {
-    match modules.len() {
-        // An empty slice's address means nothing: every empty one is the same place.
-        0 => (0, 0),
-        n => (modules.as_ptr() as usize, n),
-    }
-}
 
 thread_local! {
     /// The check's context after its bodies were checked (`crate::analyze`), the last round's.
@@ -526,6 +514,7 @@ impl KeptCheck {
                 for path in loader.late.globals {
                     cx.demand_std(path);
                 }
+                cx.js_api_with_loaded(kept.modules.len())?;
             }
             let (found, edited_modules) = find_edited(&cx, modules, edited)?;
             // What the source rewrites and scans find of the program: the same as the kept
@@ -640,6 +629,7 @@ impl KeptCheck {
                 // changed from here on.
                 let old = cx.modules[*m];
                 cx.modules[*m] = unsafe { &*(new as *const SourceModule) };
+                cx.movers_edited(old, new);
                 crate::kept_imports::bind_again(&mut cx, *m, old)?;
                 // Found by place in the module's text.
                 cx.decorator_scopes.borrow_mut().remove(m);

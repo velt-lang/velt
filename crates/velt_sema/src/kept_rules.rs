@@ -428,10 +428,10 @@ pub(crate) fn checks() -> bool {
 /// what is in the definitions by then (`union_views`), or of them only what an edit doesn't change (`any`,
 /// whose types it reads, and an edit may turn on a flag: members read by name), or what other tables say by
 /// then (`refusal_and_catch`, which `Ctx::settle_refusals` reads after the bodies), or read by the passes that
-/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`), or by lowering
-/// (`super_calls`), or as the program is given out (`delegate_closes`). Of `scopes`, which an import's names
-/// change (`crate::kept_imports`), it asks whether a module is std's.
-const UNREAD: [&str; 35] = [
+/// make copies of objects (`whole`), or by the bodies' check alone (`widening_values`, `js_api_modules`), or by
+/// lowering (`super_calls`), or as the program is given out (`delegate_closes`). Of `scopes`, which an import's
+/// names change (`crate::kept_imports`), it asks whether a module is std's.
+const UNREAD: [&str; 36] = [
     "adapter_uses",
     "any",
     "any_thread_callbacks",
@@ -450,6 +450,7 @@ const UNREAD: [&str; 35] = [
     "held_borrows_used",
     "hidden_throws",
     "iface_writes",
+    "js_api_modules",
     "key_orders",
     "lazy",
     "literal_orders",
