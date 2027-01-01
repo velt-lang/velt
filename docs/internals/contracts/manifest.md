@@ -37,7 +37,7 @@ export const pkg: Package = {
   lint: { perf: "warn" },       // optional: how loud the lint rules are
   build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
-  define: { __DEV__: "false" }, // optional: build-time constants (root package only)
+  define: { __DEV__: "false" }, // optional: build-time constants (for its own modules; the root package's for all)
   allowNative: ["velt/db/sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
   workers: {                    // optional: where its modules' state lives on workers
@@ -354,8 +354,12 @@ export const local: LocalPackage = {
 ## `define`
 - `define: Record<string, string>`: name (`[A-Za-z_$][A-Za-z0-9_$]*`) → the source of a literal
   (`vpm::manifest::define_literal`: `true`, `false`, `null`, a non-negative number, a string in
-  double quotes (JSON) or in single quotes without escapes). Only the root package's apply
-  (`vpm::PackageGraph::defines`). The loader parses each non-std module with them
+  double quotes (JSON) or in single quotes without escapes). A module is read with the `define`
+  of the package that contains it, and the root package's laid over it
+  (`velt_loader::PackageResolver::defines_of`): a dependency brings the values its own code
+  needs, the program decides where both name one, a dependency never sees another
+  dependency's, and the program gets no name from a dependency. That is so in every build,
+  `velt build --js` too. The loader parses each non-std module with them
   (`velt_syntax::parse_with`, `ParseOptions::defines`): an identifier expression (or
   shorthand property) of a defined name that nothing in its scope declares
   (`velt_syntax::scope::free_values`) is the literal.
@@ -373,7 +377,7 @@ export const local: LocalPackage = {
   `package.json` or `package.velt`: its own `.d.ts` files and those below `src/`, skipping
   `node_modules`, `target`, `dist`, hidden and symlinked directories and nested packages),
   ignoring those files' syntax errors. A name a module refers to (`free_values`; any module for
-  a global declaration, its own module otherwise) without a `define` is an error at its first
+  a global declaration, its own module otherwise) and is read without a `define` of is an error at its first
   declaration ("`X` is declared here but has no value"); so is a `define`
   whose literal is not of a declared `boolean`, `string` or `number`.
 

@@ -31,7 +31,8 @@
 //!   of an npm package in `node_modules` or the workspace, as its `package.json` `exports` name
 //!   it ([`vpm::npm`]).
 //!
-//! Non-std modules parse with the root package's `define` constants, and ambient
+//! Non-std modules parse with their own package's `define` constants and the root package's
+//! over them, and ambient
 //! `declare const`s come from modules and their packages' `.d.ts` files ([`ambient`]).
 //!
 //! The names an import spells must match the files on disk in case, on every OS ([`case`]); a
@@ -483,10 +484,12 @@ impl Loader<'_, '_> {
             modules
                 .iter()
                 .filter(|m| !m.is_std && owner.is_none_or(|f| f == m.file))
-                .any(|m| {
+                .filter(|m| {
                     globals::mentions(sm.get(m.file).text(), name)
                         && !velt_syntax::scope::free_values(&m.ast, &|n| n == name).is_empty()
                 })
+                .map(|m| m.file)
+                .collect::<Vec<_>>()
         };
         let found = self.ambient.check(&mentioned);
         self.diags.extend(found);

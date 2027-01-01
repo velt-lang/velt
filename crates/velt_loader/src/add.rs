@@ -60,7 +60,7 @@ impl Loader<'_, '_> {
                 } else {
                     self.parses += 1;
                     let opts = velt_syntax::ParseOptions {
-                        defines: self.ambient.defines(),
+                        defines: self.ambient.defines(self.opts.packages, path, file),
                         ..vpm::sources::parse_options(path)
                     };
                     let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
