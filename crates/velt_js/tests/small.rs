@@ -48,6 +48,16 @@ export function count(from: number, to: number): number {
 }
 
 #[test]
+fn a_first_line_for_the_shell_stays_a_line() {
+    let source =
+        "#!/usr/bin/env node\r\n// The answer.\r\nconst a: number = 42\r\nconsole.log(a)\r\n";
+    assert_eq!(
+        small(source),
+        "#!/usr/bin/env node\r\nconst a=42\nconsole.log(a)"
+    );
+}
+
+#[test]
 fn a_type_of_several_lines_leaves_nothing() {
     let source = "type Row = {
   id: number;

@@ -176,6 +176,10 @@ fn between(l: char, r: char, next: Option<char>, line: bool) -> &'static str {
     ];
     let signs = ONE.iter().any(|s| s.chars().eq([l, r]));
     let digit_next = next.is_some_and(|c| c.is_ascii_digit());
+    // After the line break of a first line `#!…`.
+    if l.is_whitespace() {
+        return "";
+    }
     if line {
         // After these a statement can't have ended, nor before those; `.then` goes on.
         let goes_on = "{([,;".contains(l)
