@@ -302,12 +302,14 @@ impl FnCx<'_, '_> {
             } => {
                 self.stmt_yields(expr);
                 let h = self.discarded_expr(expr);
+                let h = self.unused_splice(h);
                 self.discard_hand_back(h)
             }
             _ => {
                 self.stmt_yields(e);
                 let h = self.discarded_expr(e);
                 self.check_floating(e, &h);
+                let h = self.unused_splice(h);
                 self.discard_hand_back(h)
             }
         }
