@@ -1,0 +1,65 @@
+// check: no leaks
+// A method called by a name known at run time, in a program with a proxy: the program goes on, whether the
+// call is answered or refused.
+class C {
+  a = 1;
+  get twice(): number {
+    return this.a * 2;
+  }
+  add(x?: any): number {
+    return this.a + (x as number);
+  }
+}
+
+const names = JSON.parse('["toString","getTime","exec","add","constructor","none"]') as string[];
+const values: [string, () => any][] = [
+  ["instance", () => new C()],
+  ["date", () => new Date(0)],
+  ["pattern", () => /x/],
+  ["map", () => new Map([["a", 1]])],
+  ["proxy", () => new Proxy(JSON.parse('{"a":1}'), {})],
+];
+
+function call(o: any, k: string): any {
+  return o[k](1);
+}
+
+function callOptional(o: any, k: string): any {
+  return o[k]?.(1);
+}
+
+function held(o: any, k: string): any {
+  const f = o[k];
+  return f(1);
+}
+
+for (const run of [call, callOptional, held]) {
+  for (const [what, make] of values) {
+    let n = 0;
+    for (const k of names) {
+      try {
+        run(make(), k);
+      } catch (e) {
+        if (!(e instanceof TypeError)) {
+          throw e;
+        }
+      }
+      n++;
+    }
+    console.log(what, n);
+  }
+}
+
+function goesOn(what: string, run: () => any): void {
+  try {
+    run();
+  } catch (e) {
+    if (!(e instanceof TypeError)) {
+      throw e;
+    }
+  }
+  console.log(what);
+}
+goesOn("a date's class", () => (new Date(0) as any)["constructor"](1));
+goesOn("a pattern's class", () => (/x/ as any)["constructor"]("y"));
+goesOn("a pattern's class, if any", () => (/x/ as any)["constructor"]?.("y"));
