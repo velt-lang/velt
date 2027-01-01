@@ -305,19 +305,26 @@ impl FnLower<'_, '_> {
         }
         // A variable the function changes is in its environment itself where nobody else sees it, and in a
         // cell where somebody does.
-        let changes = self.keeps_changed(def) || !self.cell_captures(def).is_empty();
-        if changes || !self.weak_env_captures(def).is_empty() {
+        if self.keeps_changed(def) {
             return;
         }
+        let f = self.cx.fn_def(def);
+        let header = self.cx.env_header(def);
         let mut functions = vec![];
-        for (field, mode, ty) in self.value_captures(def) {
-            let mut fns = vec![];
-            if !self.cx.lasting_parts(ty, &mut vec![], &mut fns)
-                || !fns.is_empty() && mode != PassMode::Owned
-            {
+        // Most say no at their first counted value: nothing else is asked about those.
+        for (field, c) in (header..).zip(&f.captures) {
+            let l = &f.body.locals[c.inner.0 as usize];
+            if l.boxed || l.weak || !matches!(c.mode, PassMode::Copy | PassMode::Owned) {
                 return;
             }
-            functions.push((field, fns));
+            let ty = self.sub(l.ty);
+            let mut fns = vec![];
+            if !self.cx.lasting_parts(ty, &mut vec![], &mut fns) {
+                return;
+            }
+            if !fns.is_empty() {
+                functions.push((field, fns));
+            }
         }
         let env = Operand::Copy(Place::local(env));
         let count = self.count_place(env.clone());
@@ -327,7 +334,7 @@ impl FnLower<'_, '_> {
         let (yes, no, end) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(asked, yes, no);
         self.switch_to(yes);
-        if functions.iter().any(|(_, fns)| !fns.is_empty()) {
+        if !functions.is_empty() {
             let ea = self.cx.env_agg(def, targs);
             let ep = self.operand_place(env.clone(), Ty::Ptr);
             let base = proj(&ep, Proj::Deref(Ty::Agg(ea)));
