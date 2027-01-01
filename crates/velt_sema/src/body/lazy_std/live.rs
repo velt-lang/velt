@@ -435,7 +435,7 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             class_methods::forget_cause(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
-            extra_keys::note_dynamic(cx, d, &mut w, start.2);
+            extra_keys::note_dynamic(cx, d, &mut w, (start.2, refs));
             let program = program_code(cx, d);
             std_uses::note_thrown(cx, d, &w.types[start.0..], &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));

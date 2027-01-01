@@ -46,6 +46,9 @@ pub(crate) struct AddedKeys {
     pub proxies: bool,
     /// The program's own live code writes through an `any` ([`AddedKeys::own_write`]).
     own_writes: bool,
+    /// The functions of std's `Reflect` the program's own live code names, and the live ones that
+    /// write: one that is both writes for the program ([`AddedKeys::names_reflect`]).
+    reflect: [FxHashSet<DefId>; 2],
     /// The types live code holds as an `any`, with the types of their fields and elements: each
     /// looked at once ([`Ctx::note_held_any`]).
     held: FxHashSet<TyId>,
@@ -107,10 +110,23 @@ impl AddedKeys {
         !self.known.is_empty() || !self.generic.is_empty()
     }
 
-    /// The walk of live code reached a function of the program's own that writes through an `any`
-    /// (or one of std's `Reflect`, which writes for its caller).
+    /// The walk of live code reached a function of the program's own that writes through an `any`.
     pub(crate) fn own_write(&mut self) {
         self.own_writes = true;
+    }
+
+    /// It reached one of the program's own that names function `d` of std's `Reflect`, which may
+    /// write for it (`Reflect.set(o, k, v)`).
+    pub(crate) fn names_reflect(&mut self, d: DefId) {
+        self.reflect[0].insert(d);
+        self.own_writes |= self.reflect[1].contains(&d);
+    }
+
+    /// It reached function `d` of std's `Reflect`, which writes through an `any`. std's proxies
+    /// call some of them too, in a program that writes nothing.
+    pub(crate) fn reflect_writes(&mut self, d: DefId) {
+        self.reflect[1].insert(d);
+        self.own_writes |= self.reflect[0].contains(&d);
     }
 
     /// Is a member of the value of the cast at `span` assigned to?

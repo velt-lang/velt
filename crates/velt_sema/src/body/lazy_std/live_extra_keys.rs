@@ -165,8 +165,9 @@ pub(super) fn note_held(cx: &mut Ctx, w: &Walk) {
 
 /// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through
 /// `any`, and whether it is the program's own code and makes a proxy. std's code may hold one in
-/// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then.
-pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize) {
+/// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then. What
+/// `d` names is from `refs` on.
+pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, (into_any, refs): (usize, usize)) {
     super::counted::note_captures(cx, d);
     let own = program_code(cx, d);
     let mut written = std::mem::take(&mut w.any_written);
@@ -174,9 +175,19 @@ pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize
         KeySources::std_writes(&mut written);
     }
     // What the program's own code writes may reach any object it holds as an `any`; std's writes
-    // reach std's objects (a regex's `lastIndex`).
-    if !written.is_empty() && (own || of_reflect(cx, d)) {
-        cx.added_keys.own_write();
+    // reach std's objects (a regex's `lastIndex`). A function of `Reflect` writes for its caller:
+    // the program's code, or std's proxies, which every program that makes one has.
+    if own {
+        if !written.is_empty() {
+            cx.added_keys.own_write();
+        }
+        for r in &w.refs[refs..] {
+            if of_reflect(cx, *r) {
+                cx.added_keys.names_reflect(*r);
+            }
+        }
+    } else if !written.is_empty() && of_reflect(cx, d) {
+        cx.added_keys.reflect_writes(d);
     }
     for k in written {
         if !cx.lazy.live.any_written.contains(&k) {
