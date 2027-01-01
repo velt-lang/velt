@@ -388,7 +388,7 @@ with_proxied_hooks! {
     /// starts only there (program_thread.velt).
     program_thread => lang_hooks_program_thread, "programThread", sig(() -> void), lowered, prebuilt;
     /// Is this the program's thread? Asked by an `@export` that runs there alone.
-    on_program_thread => lang_hooks_program_thread, "isProgramThread", sig(() -> bool), lowered;
+    on_program_thread => lang_hooks_program_thread, "isProgramThread", sig(() -> bool), lowered, prebuilt;
     /// Does the library run: between its host's `velt_start` and `velt_end`? Asked by the same.
     library_runs => lang_hooks_sched_library, "runs", sig(() -> bool), lowered;
     /// The C function of an `@export` begins its call, then ends it (#2196): the tasks a C

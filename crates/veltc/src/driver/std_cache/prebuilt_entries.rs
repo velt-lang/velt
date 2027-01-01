@@ -81,7 +81,9 @@ pub(in crate::driver::std_cache) fn facts_are_on(
     read: &[String],
 ) -> Result<(), String> {
     let off = (read.iter()).find(|r| {
-        !noted.iter().any(|(_, n)| n == *r) && !prebuilt::TESTS_ONLY.contains(&r.as_str())
+        !noted.iter().any(|(_, n)| n == *r)
+            && !prebuilt::TESTS_ONLY.contains(&r.as_str())
+            && *r != prebuilt::LIBRARY
     });
     match off {
         Some(fact) => Err(format!(
