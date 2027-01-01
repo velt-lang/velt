@@ -25,6 +25,7 @@ use velt_sema::hir::{self, DefId, ExprKind as E, PassMode, TyId, TyKind};
 
 use super::super::hook_calls::{self as hooks};
 use super::fixed::unshared;
+use super::lasting_deep::{deep_of, DEEP};
 use super::Access;
 use crate::lower::operand::proj;
 use crate::lower::whole::Whole;
@@ -70,7 +71,13 @@ impl Cx<'_> {
                         .filter_map(|(slot, t)| {
                             let t = self.canon(t);
                             let mut fns = vec![];
-                            let lasts = self.lasting_parts(t, &mut vec![], &mut fns);
+                            self.deep_met = false;
+                            let mut lasts = self.lasting_parts(t, &mut vec![], &mut fns);
+                            // It holds its own kind: asked as a whole (lasting_deep.rs).
+                            if lasts && std::mem::take(&mut self.deep_met) {
+                                lasts = self.whole_object(t) && self.deep_askable(t, &mut vec![]);
+                                fns = vec![vec![(t, DEEP)]];
+                            }
                             (lasts && !fns.is_empty()).then(|| (slot, fns.into()))
                         })
                         .collect()
@@ -102,6 +109,18 @@ impl Cx<'_> {
                 fns.push(at.iter().copied().chain([(t, PAYLOAD)]).collect());
                 return true;
             }
+        }
+        // An object or nothing (`outer: Line | null`): the glue tests it where it asks.
+        if let TyKind::Option(x, _) = *self.raw_kind(t) {
+            if self.whole_object(x) {
+                self.deep_met = true;
+                return true;
+            }
+        }
+        // An object that holds its own kind, or one held deep in others: no way names all in it.
+        if self.whole_object(t) && (at.len() >= 4 || at.iter().any(|&(held, _)| held == t)) {
+            self.deep_met = true;
+            return true;
         }
         // An object whose own count is atomic (atomic_class.rs), of these.
         let object = match self.whole_object(t) {
@@ -190,6 +209,9 @@ impl FnLower<'_, '_> {
         let fixed = self.cx.func(Work::ModuleAccess(Access::Fixed));
         self.call(vir::Callee::Func(fixed), args(), Some(block.clone()), false);
         let at = self.slot_in(Operand::Copy(block.clone()), slot);
+        if deep_of(functions).is_some() {
+            return self.deep_slot(slot);
+        }
         let (lock, done) = (self.new_block(), self.new_block());
         for (nullable, f) in self.functions_at(&at, functions) {
             let after = self.unless_null(nullable);
@@ -251,7 +273,14 @@ impl FnLower<'_, '_> {
         );
         let done = self.new_block();
         self.when(Operand::Copy(Place::local(lasting)), done);
-        for (nullable, f) in self.functions_at(at, &functions) {
+        if let Some(t) = deep_of(&functions) {
+            self.make_deep_last(slot, at, t);
+        }
+        let ways = match deep_of(&functions) {
+            Some(_) => vec![],
+            None => self.functions_at(at, &functions),
+        };
+        for (nullable, f) in ways {
             let after = self.unless_null(nullable);
             self.ask_to_last(&f);
             self.after_null(after);
@@ -275,7 +304,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Makes the function at `place` last; whether it does.
-    fn ask_to_last(&mut self, place: &Place) -> Operand {
+    pub(super) fn ask_to_last(&mut self, place: &Place) -> Operand {
         let (env, _) = self.closure_env(place);
         let ask = self.cx.func(Work::ModuleAccess(Access::AskToLast));
         let out = Place::local(self.temp(Ty::Bool));
@@ -366,7 +395,10 @@ impl FnLower<'_, '_> {
             }
             let ty = self.sub(l.ty);
             let mut fns = vec![];
-            if !self.cx.lasting_parts(ty, &mut vec![], &mut fns) {
+            self.cx.deep_met = false;
+            if !self.cx.lasting_parts(ty, &mut vec![], &mut fns)
+                || std::mem::take(&mut self.cx.deep_met)
+            {
                 return;
             }
             if !fns.is_empty() {

@@ -191,6 +191,28 @@ impl<'h> Cx<'h> {
         out.names.extend(names);
     }
 
+    /// Does making an object of class `d` give it away before it is done: its constructor, a base's, or
+    /// a field's first value?
+    pub(in crate::lower) fn construction_gives_this(&mut self, d: DefId) -> bool {
+        crate::lower::record::answer("construction_gives_this", d, |_| {
+            if self.inits_give_this(d) {
+                return true;
+            }
+            let mut at = Some(d);
+            while let Some(c) = at {
+                let a = self.adt_def(c);
+                if let Some(ctor) = a.ctor {
+                    return self.gives_this_away(ctor, &[]);
+                }
+                at = match a.base.map(|t| self.raw_kind(t)) {
+                    Some(TyKind::Adt(b, _)) => Some(*b),
+                    _ => None,
+                };
+            }
+            false
+        })
+    }
+
     /// Does constructor `def` give its `this` away?
     fn gives_this_away(&mut self, def: DefId, inside: &[DefId]) -> bool {
         let hir = self.hir;
