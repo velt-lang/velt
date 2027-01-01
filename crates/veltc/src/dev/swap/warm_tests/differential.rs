@@ -236,22 +236,26 @@ impl Differential {
                 .expect("no panic");
         });
         assert!((self.kept.as_ref()).is_some_and(velt_sema::KeptCheck::is_prepared));
-        let mut cold = Session::new();
-        // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
-        cold.keep_lowering = true;
-        cold.packs_after = Some(0);
-        // From what the running version counts, as the check behind one that was handed over is.
         self.seed = warm.counted_seed.take().expect("counted types");
-        cold.counted_seed = Some(self.seed.clone());
-        cold.closures_before = Some(self.closures.clone());
-        cold.closures_in_place = warm.literals_only;
-        // What the running version's functions may assume of their arguments holds for the next one.
-        cold.dev_params = warm.dev_params.clone();
-        self.closures = warm.closures.take().unwrap_or_default();
-        if !self.roomless {
-            cold.edit_room = Some(velt_loader::EditRoom::of(&self.cold_files));
-        }
-        let built = driver::compile_for_jit(&mut cold, &self.opts);
+        let closures = warm.closures.take().unwrap_or_default();
+        let closures = std::mem::replace(&mut self.closures, closures);
+        let room = (!self.roomless).then(|| velt_loader::EditRoom::of(&self.cold_files));
+        let build = |seed: velt_vir::CountedSeed| {
+            let mut cold = Session::new();
+            // As the dev loop builds it: a lowering that is kept makes one pass less (`passes.rs`).
+            cold.keep_lowering = true;
+            cold.packs_after = Some(0);
+            cold.counted_seed = Some(seed);
+            cold.closures_before = Some(closures.clone());
+            cold.closures_in_place = warm.literals_only;
+            // What the running version's functions may assume of their arguments holds for the next one.
+            cold.dev_params = warm.dev_params.clone();
+            cold.edit_room = room.clone();
+            let built = driver::compile_for_jit(&mut cold, &self.opts);
+            (cold, built)
+        };
+        // From what the running version counts, as the check behind one that was handed over is.
+        let (cold, built) = build(self.seed.clone());
         let diags = cold.render_diagnostics();
         let built = built.unwrap_or_else(|e| panic!("warm, but cold fails: {e:?}\n{diags}"));
         let built = built.whole().into_owned();
@@ -267,9 +271,23 @@ impl Differential {
         let program = program.whole().into_owned();
         let whole = (std::env::var_os("VELT_SPLICE_DUMP").is_some())
             .then(|| (program.to_string(), built.to_string()));
-        let (warm_lines, cold_lines) = (lines(&program), lines(&built));
-        let (warm, cold) = comparable(program, built);
-        if warm != cold {
+        let (warm_lines, mut cold_lines) = (lines(&program), lines(&built));
+        let (warm, cold) = comparable(program.clone(), built);
+        // That build may count a type for the seed alone, which the warm program doesn't: then the warm one is
+        // what a build without the seed makes, and its values are laid out as the seed it hands on says.
+        let without_seed = (warm != cold).then(|| {
+            let (mut nothing, built) = build(Default::default());
+            let built = built.expect("built with the seed").whole().into_owned();
+            let places = lines(&built);
+            let (warm, built) = comparable(program, built);
+            let counted = nothing.counted_seed.take().expect("counted types");
+            let same = self.seed.representation_change(&counted).is_none()
+                && counted.representation_change(&self.seed).is_none();
+            (same && built == warm).then_some(places)
+        });
+        if let Some(Some(places)) = without_seed {
+            cold_lines = places;
+        } else if warm != cold {
             if let Some(dir) = std::env::var_os("VELT_SPLICE_DUMP") {
                 let dir = std::path::PathBuf::from(dir);
                 if let Some((w, c)) = &whole {
