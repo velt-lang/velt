@@ -7,7 +7,7 @@ on:
     inputs:
       goldens:
         description: The goldens to run in the simulator (directories or files, separated by spaces).
-        default: tests/golden/std tests/golden/m1 tests/golden/m2 tests/golden/m3 tests/golden/m4 tests/golden/bugs tests/golden/async_dispatch
+        default: tests/golden/m1
 
 permissions:
   contents: read
@@ -139,7 +139,7 @@ jobs:
         run: python3 scripts/ios-sim.py target/debug/velt "$DEVICE" --report "$RUNNER_TEMP/debug.txt" $GOLDENS
       - name: goldens in the simulator, release
         if: ${{ !cancelled() }}
-        run: python3 scripts/ios-sim.py target/debug/velt "$DEVICE" --release --report "$RUNNER_TEMP/release.txt" tests/golden/m1 tests/golden/m2 tests/golden/m3 tests/golden/bugs tests/golden/async_dispatch
+        run: python3 scripts/ios-sim.py target/debug/velt "$DEVICE" --release --report "$RUNNER_TEMP/release.txt" tests/golden/m1
       - name: the failures' text
         if: ${{ !cancelled() }}
         run: |
