@@ -50,6 +50,11 @@ pub(crate) struct AddedKeys {
     held: FxHashSet<TyId>,
     /// The object types without fields among them.
     empty: Vec<TyId>,
+    /// The program lists the values of an object of a type without fields where nothing says what
+    /// they are ([`AddedKeys::lists_any`]).
+    lists_empty: bool,
+    /// They are of any type: an earlier round found that such an object gets keys ([`grown`]).
+    pub lists_any: bool,
 }
 
 /// The keys (empty: one known when the program runs) such writes give. A unit keeps those of its
@@ -113,6 +118,14 @@ impl AddedKeys {
         {
             (casts(object).into_iter()).for_each(|at| _ = self.casts.insert(at, None));
         }
+    }
+
+    /// Are the values that `Object.values` and `Object.entries` list of an object of a type without
+    /// fields of any type? There are none, and the list fits every type, but in a program that gives
+    /// such an object keys, which checks its bodies once more with that known.
+    pub(crate) fn lists_any(&mut self) -> bool {
+        self.lists_empty = true;
+        self.lists_any
     }
 
     /// The walk of live code reached a function of the program's own that writes through an `any`.
@@ -363,7 +376,8 @@ pub(crate) fn any(cx: &Ctx) -> bool {
         })
 }
 
-/// Does such a write give a key to an object that an interface with methods, or an object literal
+/// Does such a write give a key to an object without fields whose values are listed ([`fills_empty`]), or
+/// to one that an interface with methods, or an object literal
 /// with some, is the type of, not known when the round started? What lists or tests the keys of
 /// such a value asks the object only where that is known (`FnCx::may_gain_keys`).
 pub(crate) fn grown(cx: &Ctx, assumed: &mut Assumed) -> bool {
@@ -374,17 +388,29 @@ pub(crate) fn grown(cx: &Ctx, assumed: &mut Assumed) -> bool {
             _ => false,
         });
     assumed.view_extends |= asks;
-    asks
+    let lists = cx.added_keys.lists_empty && !assumed.lists_any && fills_empty(cx);
+    assumed.lists_any |= lists;
+    asks || lists
+}
+
+/// Does the program give a key to an object of a type without fields?
+fn fills_empty(cx: &Ctx) -> bool {
+    let empty = |t: TyId| match *cx.ty.kind(t) {
+        TyKind::Adt(d, _) => cx.adt(d).is_some_and(|a| a.fields.is_empty()),
+        _ => false,
+    };
+    !empty_filled(cx).is_empty() || cx.keys_given.known.iter().any(|(t, _)| empty(*t))
 }
 
 /// Is a body noted here checked otherwise for what the program's objects get ([`grown`]), which a
 /// package's can't know before there is a program?
 pub(crate) fn asks_the_program(cx: &Ctx) -> bool {
-    (cx.keys_given.known.iter()).any(|(t, _)| match *cx.ty.kind(*t) {
-        TyKind::Dyn(..) => true,
-        TyKind::Adt(d, _) => cx.literal_structs.contains(&d),
-        _ => false,
-    })
+    cx.added_keys.lists_empty
+        || (cx.keys_given.known.iter()).any(|(t, _)| match *cx.ty.kind(*t) {
+            TyKind::Dyn(..) => true,
+            TyKind::Adt(d, _) => cx.literal_structs.contains(&d),
+            _ => false,
+        })
 }
 
 /// The object types implementing `iface`, or one extending it, that such a write of `key` reaches.

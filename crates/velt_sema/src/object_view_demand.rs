@@ -330,6 +330,7 @@ impl Ctx<'_> {
         self.object_impls.views.built = assumed.records_built;
         self.object_impls.views.record_stopped = assumed.record_stopped.clone();
         self.object_impls.views.extends = assumed.view_extends;
+        self.added_keys.lists_any = assumed.lists_any;
         self.object_impls.views.added_classes = match assumed.no_views {
             false => assumed.added_classes.clone(),
             true => vec![],
