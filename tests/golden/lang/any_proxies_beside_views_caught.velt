@@ -1,0 +1,18 @@
+// Proxies and views in one program: what a trap and a getter throw arrives in `try`, through both.
+type V = { n: number; s?: string };
+const raw: any = { n: 1, s: "a" };
+const v = raw as V; v.n = 2;
+function t(what: string, f: () => any): void { try { console.log(what, String(f())); } catch (e) { console.log(what, "caught", (e as Error).message.length > 0); } }
+class G { n = 1; get g(): number { throw new Error("late"); } }
+interface HasG { g: number }
+const gv = (new G() as any) as HasG; t("view", () => gv.g); t("view any", () => (gv as any).g);
+let boom = false;
+const h = { get(o: any, k: any): any { if (boom) throw new RangeError("trap"); return o[k]; }, has(o: any, k: any): boolean { if (boom) throw new RangeError("has"); return k in o; }, ownKeys(o: any): any { if (boom) throw new RangeError("keys"); return Reflect.ownKeys(o); } };
+const around: any = new Proxy(v as any, h); const typed = new Proxy(v, {}); const of = around as V;
+function read(o: any): any { return o.n; }
+function has(o: any): boolean { return "n" in o; }
+function keys(o: any): string { return Object.keys(o).join(); }
+for (const on of [false, true]) { boom = on;
+  t("around", () => around.n); t("read", () => read(around)); t("has", () => has(around)); t("keys", () => keys(around)); t("view of proxy", () => of.n); t("view of proxy as any", () => read(of)); t("typed", () => read(typed));
+  const xs: any[] = [around, of, v]; t("list", () => xs.map((x) => x.n).join()); t("one", () => read(xs[1])); }
+raw.n = 5; t("last", () => read(v) + read(typed));
