@@ -173,6 +173,10 @@ pub(super) fn build_on_current_thread(
 
     let t = Instant::now();
     let mut object_paths = Vec::with_capacity(objects.len());
+    let (own, mut paths) = (opts.emit.library().then(|| Objects::beside(&paths)), paths);
+    if let Some(own) = &own {
+        paths.object = own.0.join(paths.object.file_name().unwrap_or_default());
+    }
     // Each object is freed once written: the linker reads them from their files.
     for (i, obj) in objects.into_iter().enumerate() {
         let path = paths.unit_object(i);
@@ -224,4 +228,27 @@ fn exports(program: &vir::Program) -> Vec<String> {
         .map(|f| f.symbol.clone())
         .filter(|s| s != "velt_main")
         .collect()
+}
+
+/// The directory of a library's objects beside it, which goes with the build however it ends: no
+/// later build reads them, as a program's does, and a host's tools take what lies there.
+struct Objects(std::path::PathBuf);
+
+impl Objects {
+    fn beside(paths: &OutputPaths) -> Objects {
+        let name = format!(".objects-{}", std::process::id());
+        let mut of = paths
+            .executable
+            .file_name()
+            .unwrap_or_default()
+            .to_os_string();
+        of.push(name);
+        Objects(paths.executable.with_file_name(of))
+    }
+}
+
+impl Drop for Objects {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

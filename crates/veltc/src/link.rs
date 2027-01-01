@@ -77,8 +77,10 @@ pub fn link_executable(
         let _ = std::fs::remove_dir(dir);
     }
     linked?;
-    // Best effort: without a stamp the next build just links again.
-    let _ = std::fs::write(&stamp_path, stamp(&key, exe));
+    // Best effort: without a stamp the next build just links again. A library's objects are gone by then.
+    if library.is_none() {
+        let _ = std::fs::write(&stamp_path, stamp(&key, exe));
+    }
     Ok(Linked::Linked)
 }
 
