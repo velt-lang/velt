@@ -311,6 +311,16 @@ impl FnLower<'_, '_> {
             && !self.in_std()
     }
 
+    /// Must a generator made here of the program's function `def` be of the version there is by then? As
+    /// for an `await` ([`Self::awaits_anew`]): the loop this is in may never end, and code that holds the state
+    /// inline steps the version it was compiled with. An object comes from the function's entry, and is stepped
+    /// through its table. Only in files that are edited while the program runs: it takes an allocation a round.
+    pub(super) fn makes_anew(&self, def: DefId) -> bool {
+        let edited = self.cx.locs.as_ref().map(|l| &l.edited);
+        let file = self.cx.fn_def(def).span.file.0 as usize;
+        self.awaits_anew(def) && edited.is_some_and(|e| e.get(file) == Some(&true))
+    }
+
     /// Does this body know at an `await` of `def` whether functions were swapped since it began
     /// ([`Self::note_swaps`]), and can it call `def` with the values its state would store? Not
     /// where the entry takes a parameter another way or makes a copy of its own: such a call goes
