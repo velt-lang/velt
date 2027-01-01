@@ -97,3 +97,41 @@ async function main() {
     let out = reloads(src, &[edited]);
     assert!(matches!(&out[..], [Reload::Refused(_)]), "{out:?}");
 }
+
+/// A build that starts from what the running version counts may count a type for that alone (here `Error`, as
+/// one that a transfer copies); the reload's program is then what a build without that start makes.
+#[test]
+fn a_type_counted_for_the_start_alone_is_no_difference() {
+    let src = "type P = { a: number; b: string }; type V = { a: number };
+type Tree = { at: Leaf | null; n: number }; type Leaf = { of: Tree; n: number; many: Tree[] };
+type TreeV = { at: LeafV | null; n: number }; type LeafV = { of: TreeV; n: number };
+class Box<T> { constructor(public of: T, public next: Box<T> | null = null) {} }
+class Pair<A, B> { constructor(public a: A, public b: Box<B>) {} }
+function rows<T>(x: any): Box<T>[] { return x as Box<T>[]; }
+function pairs<A, B>(x: any): Pair<A, Box<B>>[] { return x as Pair<A, Box<B>>[]; }
+function maps<T>(x: any): Map<string, T[]> { return x as Map<string, T[]>; }
+function hold<T>(x: T): any { const all: any = [new Box(x)]; return all; }
+function view(p: P): void { const v = p as unknown as V; v.a = 5; console.log(p.a, v.a, p.b); }
+function tree(t: Tree): void { const v = t as unknown as TreeV; v.n = 2; console.log(t.n, v.at === null); }
+async function later(xs: number[]): Promise<string[]> { return Promise.all(xs.map(async (x) => { await sleep(1); return `${x}`; })); }
+function fails(n: number): number { if (n > 90) throw new TypeError(\"no\"); return n; }
+const far = (p: P, t: Tree, a: any): number => { let n = 1; return n + 2; };
+const other = (p: P, t: Tree): number => { let n = 1; return n + 3; };
+async function main() {
+  const p: P = { a: 1, b: \"b\" }; view(p); const t: Tree = { at: null, n: 1 }; tree(t); t.at = { of: t, n: 3, many: [t] };
+  const held = hold(p); const r = rows<V>(held); r[0].of.a = 3;
+  const m = new Map<string, P[]>(); m.set(\"k\", [p]); const mm: any = m; console.log(maps<P>(mm).size);
+  console.log(far(p, t, held), other(p, t));
+  try { console.log(fails(3), held[0].of.a, await later([1, 2]), await spawn(async () => [{ q: 1 }].length)); } catch (e) { console.log(e); }
+}
+";
+    let edited = src.replacen(
+        "return n + 2;",
+        "const l = [p] as unknown as V[]; l[0].a = 4; return n;",
+        1,
+    );
+    let next = edited.replacen("let n = 1;", "let n = 2;", 1);
+    assert!(edited != src && next != edited);
+    let out = reloads(src, &[edited, next, src.to_string()]);
+    assert!(out.iter().all(|r| matches!(r, Reload::Warm)), "{out:?}");
+}
