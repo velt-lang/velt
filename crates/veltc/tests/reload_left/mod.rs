@@ -73,7 +73,9 @@ fn what_std_has_no_use_for_any_more_stays_for_old_values() {
 }
 
 /// `both` calls `first`, makes the file `go.waits`, waits for the file `go`, and then calls `second`, which is
-/// `declared` and called by `call`.
+/// `declared` and called by `call`. What it gives is said on stderr, which is written at once: a line on stdout
+/// waits for the worker to go idle, and the next call waits without sleeping, so a worker that finds the timer of
+/// `sleep(1)` due already never wrote it.
 fn waits_between(go: &Path, declared: &str, call: &str) -> String {
     format!(
         "import {{ existsSync, unlinkSync, writeFileSync }} from \"velt/fs\";
@@ -95,14 +97,13 @@ function both(): string {{
   }}
 }}
 async function main() {{
-  while (true) {{ console.log(both()); await sleep(1); }}
+  while (true) {{ console.error(both()); await sleep(1); }}
 }}
 "
     )
 }
 
-/// Waits until a call of `both` waits (what it prints comes when the program sleeps), and lets the next one say so
-/// again.
+/// Waits until a call of `both` waits, and lets the next one say so again.
 fn until_it_waits(dev: &Dev, go: &Path) {
     let waits = go.with_extension("waits");
     let end = Instant::now() + Duration::from_secs(60);
@@ -144,7 +145,7 @@ fn a_call_that_is_under_way_calls_the_functions_it_began_with() {
         ok(dev.wait_stderr(mark, SWAPPED).map(drop));
         for prints in [was, is] {
             std::fs::write(&go, "").unwrap();
-            ok(dev.wait_stdout(mark, &format!("first {prints}")));
+            ok(dev.wait_stderr(mark, &format!("first {prints}")).map(drop));
             until_it_waits(&dev, &go);
         }
         let said = dev.stderr_since(mark);
@@ -212,7 +213,7 @@ const all = [made()];"
         );
         until_it_waits(&dev, &go);
         std::fs::write(&go, "").unwrap();
-        ok(dev.wait_stdout(mark, &format!("first {prints}")));
+        ok(dev.wait_stderr(mark, &format!("first {prints}")).map(drop));
     }
 }
 
