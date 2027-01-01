@@ -20,7 +20,7 @@ use crate::hir::{DefId, TyId, TyKind};
 /// (`late_consts`): most are of the unknown type (`Level(n - 1, null)`: a `null` for what?), and the
 /// check after it, which knows the type, reports the others.
 pub(super) fn self_typed(fcx: &mut FnCx, d: DefId, e: &velt_syntax::ast::Expr) {
-    let Some((name, left)) = fcx.cx.global(d).map(|g| (g.name.clone(), g.ty)) else {
+    let Some(left) = fcx.cx.global(d).map(|g| g.ty) else {
         return;
     };
     // A check that was undone left the type it gave. Of one known in part the trials make something.
@@ -30,7 +30,7 @@ pub(super) fn self_typed(fcx: &mut FnCx, d: DefId, e: &velt_syntax::ast::Expr) {
         t = unknown;
         set_type(fcx.cx, d, t);
     }
-    if !leads_back(fcx.cx, fcx.module, e, &name) {
+    if !leads_back(fcx.cx, d, e) {
         return;
     }
     if let Some(t) = fcx.written_call_type(e) {
@@ -137,11 +137,13 @@ pub(super) fn report_unknown(fcx: &mut FnCx, d: DefId, t: TyId) {
 /// `how`: through which functions, if any.
 pub(super) fn needs_type(name: &str, keyword: &str, how: &str, at: Span) -> Diagnostic {
     let what = "a closure in its initializer uses it";
+    // A static field is called by its class's name too.
+    let (keyword, field) = (name.rsplit_once('.')).map_or((keyword, name), |(_, f)| ("static", f));
     Diagnostic::error(
         format!("type annotation needed for `{name}`: {what}{how}"),
         at,
     )
-    .with_note(format!("write its type, e.g. `{keyword} {name}: T = …`"))
+    .with_note(format!("write its type, e.g. `{keyword} {field}: T = …`"))
 }
 
 pub(super) fn set_global_state(cx: &mut Ctx, d: DefId, s: BodyState) {
@@ -161,7 +163,7 @@ pub(super) fn stays_unknown(cx: &mut Ctx, d: DefId) -> bool {
     }
     let stays = cx.global(d).is_some_and(|g| {
         let init = g.src.init.filter(|_| g.src.ann.is_none());
-        init.is_some_and(|e| leads_back(cx, g.module, e, &g.name))
+        init.is_some_and(|e| leads_back(cx, d, e))
     });
     if stays {
         super::recheck::read_typing(cx, 0);
@@ -172,29 +174,32 @@ pub(super) fn stays_unknown(cx: &mut Ctx, d: DefId) -> bool {
 /// How many constants [`leads_back`] looks into.
 const LIMIT: usize = 64;
 
-/// Does a function value in `e` read module `m`'s constant `name`, itself or through one in the
+/// Does a function value in `e`, the initializer of constant `to`, read `to`, itself or through one in the
 /// initializer of another constant of the module that has no type yet? Inside such a trial of another
 /// constant only itself: that trial needs no type of this one, and constants that all read each other
 /// would each try the rest again in every try.
-fn leads_back(cx: &Ctx, m: usize, e: &velt_syntax::ast::Expr, name: &str) -> bool {
+fn leads_back(cx: &Ctx, to: DefId, e: &velt_syntax::ast::Expr) -> bool {
     let through = cx.typing_globals.is_empty();
+    let Some(m) = cx.global(to).map(|g| g.module) else {
+        return false;
+    };
     let mut seen = FxHashSet::default();
     let mut work = vec![e];
     let mut found = false;
     while let Some(e) = work.pop() {
-        names_in_fn_values(e, &mut |n| {
-            found |= n == name;
+        names_in_fn_values(e, &mut |of, n| {
+            let Some(d) = constant_named(cx, m, of, n).filter(|_| !found) else {
+                return;
+            };
+            found = d == to;
             if found || !through || seen.len() == LIMIT {
                 return;
             }
-            let Some(Item::Def(d)) = cx.scopes[m].items.get(n) else {
-                return;
-            };
-            let untyped = cx.global(*d).filter(|g| {
+            let untyped = cx.global(d).filter(|g| {
                 g.module == m && g.src.ann.is_none() && matches!(g.state, BodyState::Unchecked)
             });
             if let Some(init) = untyped.and_then(|g| g.src.init) {
-                if seen.insert(*d) {
+                if seen.insert(d) {
                     work.push(init);
                 }
             }
@@ -204,4 +209,26 @@ fn leads_back(cx: &Ctx, m: usize, e: &velt_syntax::ast::Expr, name: &str) -> boo
         }
     }
     false
+}
+
+/// What `name` is in module `m`, or `of.name`: a static field of class `of`, or of the nearest of its bases that
+/// has one.
+fn constant_named(cx: &Ctx, m: usize, of: Option<&str>, name: &str) -> Option<DefId> {
+    let item = |n: &str| match cx.scopes[m].items.get(n) {
+        Some(Item::Def(d)) => Some(*d),
+        _ => None,
+    };
+    let mut class = match of {
+        None => return item(name),
+        Some(of) => item(of)?,
+    };
+    // As deep as a static field is looked for.
+    for _ in 0..64 {
+        let a = cx.adt(class)?;
+        if let Some(&d) = a.statics.get(name) {
+            return Some(d);
+        }
+        class = cx.class_of(a.base?)?.0;
+    }
+    None
 }
