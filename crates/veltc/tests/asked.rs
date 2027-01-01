@@ -280,6 +280,16 @@ fn a_call_of_one_of_two_functions_of_one_symbol_is_the_program_s_own() {
     ]));
 }
 
+/// The keys an object keeps are compared with the `any` table of a type that one program holds as `any` and the
+/// other doesn't, which has only the table's mark (`Cx::table_mark`): the same code.
+#[test]
+fn a_table_s_mark_is_the_table_to_code_that_compares() {
+    compare(named(&[
+        "any_view_other_elements",
+        "can_throw_view_accessors",
+    ]));
+}
+
 #[test]
 #[ignore = "lowers every golden: by hand, for a change of what lowering asks (lower/record.rs)"]
 fn every_golden() {
