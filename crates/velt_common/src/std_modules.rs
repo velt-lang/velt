@@ -136,6 +136,7 @@ table! {
     lang_hooks_extra_keys => "lang/hooks/extra_keys",
     lang_hooks_extra_inspect => "lang/hooks/extra_inspect",
     lang_hooks_extra_into => "lang/hooks/extra_into",
+    lang_hooks_extra_names => "lang/hooks/extra_names",
     lang_hooks_timer_callback => "lang/hooks/timer_callback",
     lang_hooks_clock => "lang/hooks/clock",
     lang_hooks_date_zone_name => "lang/hooks/date_zone_name",

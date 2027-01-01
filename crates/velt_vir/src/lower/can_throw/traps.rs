@@ -136,7 +136,8 @@ impl Solver<'_, '_> {
     /// for its reads of typed fields only where a `get` or `set` trap or a getter may throw.)
     pub(super) fn finish_traps(&mut self) {
         use hir::DynMemberKind::{Getter, Setter};
-        self.out.trapped = self.proxies && self.yes.contains(&Node::Getter);
+        self.out.trapped =
+            self.proxies && (self.yes.contains(&Node::Getter) || self.yes.contains(&Node::View));
         if !self.out.trapped {
             return;
         }

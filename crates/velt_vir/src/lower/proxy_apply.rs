@@ -336,7 +336,7 @@ impl FnLower<'_, '_> {
         if self.dead() {
             return None;
         }
-        let (pty, r) = self.proxy_route(velt_common::std_key!(proxy_apply))?;
+        let (pty, r) = self.any_proxy_route(velt_common::std_key!(proxy_apply))?;
         let any = self.cx.any_ty();
         let avt = self.cx.ty(any);
         let st = self.temp(Ty::U8);
