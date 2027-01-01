@@ -44,7 +44,8 @@ async function add(n: i64): Promise<void> {
 }
 
 async function main() {
-  const workers: i64[] = [1, 2, 3];
+  // Every phone has two workers or more.
+  const workers: i64[] = [1, 0, 1];
   const work = workers.map((w) => spawn(add(10000), { worker: w }));
   for (let i = 0; i < 5; i++) {
     await sleep(10);
