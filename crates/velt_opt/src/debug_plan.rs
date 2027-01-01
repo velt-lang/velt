@@ -2,7 +2,9 @@
 //! needs of the whole program is found out first ([`DebugPlan::new`]), and then each function goes
 //! through all passes by itself, on any thread and in any order ([`DebugPlan::run`]).
 
-use velt_vir::vir::{AggLayout, Callee, ExternFn, FuncId, Function, Inline, Program, Terminator};
+use velt_vir::vir::{
+    AggLayout, Callee, Const, ExternFn, FuncId, Function, Inline, Program, Terminator,
+};
 
 use crate::{heap_calls, inline, numrep, numrep_cleanup, parallel, simplify_cfg, PassTimings};
 
@@ -80,15 +82,11 @@ impl DebugPlan {
 
     /// What [`DebugPlan::run`] goes by for `func` (function `id` as it is given to it) besides
     /// `func` itself and the declarations it names: what the rest of the program says of it. The
-    /// same answers and the same function make the same code.
-    pub fn asked(&self, id: FuncId, func: &Function) -> Asked {
-        let calls = func.blocks.iter().filter_map(|b| match &b.term {
-            Terminator::Call { callee, .. } => Some(callee),
-            _ => None,
-        });
-        let calls: Vec<&Callee> = calls.collect();
-        let mut makes = self.env.twins(&calls);
-        makes.extend(self.heap.answers(id, &calls));
+    /// same answers and the same function make the same code. `named`: all that its code names, of
+    /// which those it calls count.
+    pub fn asked(&self, id: FuncId, func: &Function, named: &[Const]) -> Asked {
+        let mut makes = self.env.twins(named);
+        makes.extend(self.heap.answers(id, named));
         Asked {
             done: self.done.get(id.0 as usize) == Some(&true),
             facts: self.env.facts(func),

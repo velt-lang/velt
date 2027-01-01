@@ -53,7 +53,7 @@ fn constants() -> Vec<Const> {
     all
 }
 
-fn types() -> Vec<Ty> {
+pub(super) fn types() -> Vec<Ty> {
     use Ty::*;
     vec![
         I8,
@@ -74,7 +74,7 @@ fn types() -> Vec<Ty> {
     ]
 }
 
-fn statements() -> Vec<Stmt> {
+pub(super) fn statements() -> Vec<Stmt> {
     use BinOp::*;
     let place = || Place {
         local: Local(2),
@@ -127,7 +127,7 @@ fn statements() -> Vec<Stmt> {
     all
 }
 
-fn terminators() -> Vec<Terminator> {
+pub(super) fn terminators() -> Vec<Terminator> {
     let callees = [
         Callee::Func(FuncId(1)),
         Callee::Extern(ExternId(2)),
@@ -270,7 +270,7 @@ fn debug_types() -> Vec<DebugTy> {
     kinds.into_iter().enumerate().map(ty).collect()
 }
 
-fn functions() -> Vec<Function> {
+pub(super) fn functions() -> Vec<Function> {
     let mut f = Function::new("f".into(), types(), Ty::Bool, Linkage::Export);
     let statements = statements();
     // Locations: none, the same again, and others.
