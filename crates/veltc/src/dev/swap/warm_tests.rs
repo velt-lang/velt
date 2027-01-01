@@ -18,6 +18,7 @@ mod checks;
 mod closure_places;
 mod closures;
 mod comments;
+mod constant_circles;
 mod copied_constants;
 mod differential;
 mod errors_asked;
