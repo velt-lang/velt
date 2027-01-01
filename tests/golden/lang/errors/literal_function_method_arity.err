@@ -1,0 +1,3 @@
+literal_function_method_arity.velt:26:18: error: the value of property `more` is a function not written in the literal, and a method named `more` may use `this`, so it is not supported yet
+literal_function_method_arity.velt:30:19: error: the value of property `maybe` is a function not written in the literal, and a method named `maybe` may use `this`, so it is not supported yet
+literal_function_method_arity.velt:34:16: error: the value of property `go` is a function not written in the literal, and a method named `go` may use `this`, so it is not supported yet

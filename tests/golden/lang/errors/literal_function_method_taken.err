@@ -1,0 +1,4 @@
+literal_function_method_taken.velt:9:34: error: the value of property `clear` is a function not written in the literal, and a method named `clear` may use `this`, so it is not supported yet
+literal_function_method_taken.velt:9:54: error: the value of property `reset` is a function not written in the literal, and a method named `reset` may use `this`, so it is not supported yet
+literal_function_method_taken.velt:38:14: error: the value of property `clear` is a function not written in the literal, and a method named `clear` may use `this`, so it is not supported yet
+literal_function_method_taken.velt:38:21: error: the value of property `reset` is a function not written in the literal, and a method named `reset` may use `this`, so it is not supported yet

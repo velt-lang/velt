@@ -1,0 +1,67 @@
+// A function handed on in a literal (`{ frame: slots.frame }`) where a class elsewhere has a
+// method of that name that uses `this`, and a field is read from an `any` by a computed name
+// (#8408). No object of that class is ever in a dynamic value and nobody reads such a method
+// without calling it, so no stored function can be one: not `frame(): number` for a
+// `(of: string) => string`, not a private `check(): void`, and not `clear(): void` for a
+// `() => void`, whose type would fit.
+type Slots = {
+  frame?: (of: string) => string;
+  check?: (text: string) => string;
+  clear?: () => void;
+};
+type Tag = { slots?: Slots };
+
+function take(tag: Tag): string {
+  const frame = tag.slots?.frame?.("inner") ?? "no frame";
+  const check = tag.slots?.check?.("text") ?? "no check";
+  tag.slots?.clear?.();
+  return `${frame}, ${check}`;
+}
+
+function handedOn(slots: Slots): string {
+  return take({ slots: { frame: slots.frame, check: slots.check, clear: slots.clear } });
+}
+
+function read(of: any, name: string): any {
+  return of[name];
+}
+
+class Other {
+  n: number = 1;
+  frame(): number {
+    return this.n;
+  }
+  private check(): void {
+    if (this.n < 0) {
+      throw new Error("below zero");
+    }
+  }
+  twice(): number {
+    this.check();
+    return this.n * 2;
+  }
+  clear(): void {
+    this.n = 0;
+  }
+}
+
+function main() {
+  const other = new Other();
+  console.log(other.frame(), other.twice());
+  console.log(read({ a: 1 }, "a"));
+  console.log(handedOn({ frame: (of) => `a frame of ${of}` }));
+  console.log(handedOn({ check: (text) => `checked ${text}` }));
+  let cleared = 0;
+  console.log(
+    handedOn({
+      clear: () => {
+        cleared += 1;
+      },
+    }),
+    cleared,
+  );
+  other.clear();
+  console.log(other.frame());
+}
+
+main();
