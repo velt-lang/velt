@@ -363,10 +363,11 @@ impl DevSession {
         let inits = self.inits.but_for(program, &change.at());
         // (The program's descriptor is the running one's: `Kept::change`.)
         let block = running.module_state.clone();
-        let state = match self.state_over((program, inits), &edits, block.as_ref(), &mut keys) {
-            Ok(state) => state,
-            Err(reason) => return Some(Ok(Reload::Restart(reason))),
-        };
+        let state =
+            match self.state_over((program, inits), (&edits, None), block.as_ref(), &mut keys) {
+                Ok(state) => state,
+                Err(reason) => return Some(Ok(Reload::Restart(reason))),
+            };
         let running = &mut self.running.as_mut()?.facts;
         let defined = change.indices(running, &keys);
         let part = (!keys.is_empty()).then(|| part::of(program, &defined));
@@ -474,6 +475,10 @@ impl DevSession {
         let facts = &next.facts;
         timings.push(("facts, whole", start.elapsed()));
         let share = classify::shares_module_state(running, facts);
+        // Other slots in the block that runs.
+        let more = (running.module_state.as_ref())
+            .zip(facts.module_state.as_ref())
+            .and_then(|(old, new)| old.takes(new));
         let edits = classify::changed_functions(running, facts);
         let same_sources = same_sources && (share || !classify::main_has_state(running, facts));
         let decision = match same_sources {
@@ -483,11 +488,11 @@ impl DevSession {
         match decision {
             Decision::Restart(reason) => Ok(Reload::Restart(reason)),
             Decision::Swap(mut keys) => {
-                let state = match share {
+                let state = match share || more.is_some() {
                     false => State::New,
                     true => match self.state_over(
                         (program, refresh::Inits::of(program)),
-                        &edits,
+                        (&edits, more.as_deref()),
                         facts.module_state.as_ref(),
                         &mut keys,
                     ) {

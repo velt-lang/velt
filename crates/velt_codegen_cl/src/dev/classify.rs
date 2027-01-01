@@ -2,8 +2,8 @@
 //! "Which edits hot-swap").
 //!
 //! A restart is needed when live state could meet code built for another shape of it:
-//! - the module state's layout changed (a module-level `let` added or removed, or a slot's type
-//!   changed): unchanged functions would read the running block by the old layout;
+//! - the module state's layout changed otherwise than by slots at its end (`facts::ModuleState::takes`):
+//!   unchanged functions would read the running block by the old layout;
 //! - a layout live data may have changed (a struct/class gained or lost a field, a closure's
 //!   captures changed): some layout name lost a structure *and* gained another;
 //! - the table of a type values may be held by changed (an `any` table's entries);
@@ -128,10 +128,14 @@ fn table_change(old: &Facts, new: &Facts) -> Option<String> {
 /// `module state gained a slot`, … when the state tuple's layout changed ([`layout_change`]
 /// leaves it out).
 fn module_state_change(old: &Facts, new: &Facts) -> Option<String> {
-    let before = old.module_state.as_ref()?.layout.as_ref()?;
-    let after = new.module_state.as_ref()?.layout.as_ref()?;
-    // (A slot less may leave its place: velt_sema `closure_names/slots.rs`.)
-    if before == after {
+    let (old, new) = (old.module_state.as_ref()?, new.module_state.as_ref()?);
+    if old.takes(new).is_some() {
+        return None;
+    }
+    let (before, after) = (old.layout.as_ref()?, new.layout.as_ref()?);
+    // (A slot less may leave its place: velt_sema `closure_names/slots.rs`. Other names in the same layout are other
+    // variables: a block of their own would start all others over.)
+    if before == after && old.names() == new.names() {
         return None;
     }
     Some(match after.1.cmp(&before.1) {

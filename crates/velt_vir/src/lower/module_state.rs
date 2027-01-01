@@ -237,7 +237,14 @@ impl Cx<'_> {
         let drop = self.module_drop_func();
         let names = self.static_bytes(names, 1);
         let mut bytes = vec![0u8; if self.jit { 64 } else { 56 }];
-        bytes[0..8].copy_from_slice(&(size as u64).to_le_bytes());
+        // For `velt dev` with room for the slots of later versions, which take the block over.
+        let room = |size: u64| (size + 1024).next_multiple_of(4096);
+        let size = if self.jit {
+            room(size.into())
+        } else {
+            size.into()
+        };
+        bytes[0..8].copy_from_slice(&size.to_le_bytes());
         bytes[8..16].copy_from_slice(&(align as u64).to_le_bytes());
         let mut relocs = vec![
             (16, Const::Func(init)),
