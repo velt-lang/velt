@@ -4,7 +4,7 @@ mod common;
 
 use common::hir_walk::func;
 use common::programs::{err_src, ok_src};
-use velt_sema::hir::PassMode;
+use velt_sema::hir::{Def, LocalId, PassMode};
 
 const FNS: &str = "
 function swap(a: i64[], b: i64[]): void { const t = a[0]; a[0] = b[0]; b[0] = t; }
@@ -491,4 +491,39 @@ fn a_read_of_what_javascript_holds_by_reference_keeps_the_rule() {
          f(y, () => { y.items.push(1); });",
     );
     assert!(r.contains("`y`"), "{r}");
+}
+
+/// How the closures of `run` take `bell` over, in the order they are made.
+fn bells(body: &str) -> Vec<(PassMode, bool)> {
+    let p = ok_src(&format!(
+        "class Bell {{ n: i64 = 0; fs: {{ f: () => void }}[] = [];
+           ring(b: {{ f: () => void }}): i64 {{ const n = this.n; b.f(); return n + this.n; }}
+           keep(b: {{ f: () => void }}): i64 {{ this.fs.push(b); return this.n; }}
+           bump(): void {{ this.n += 1; }} }}
+         const twice = (f: () => void): void => {{ f(); f(); }};
+         function run(): i64 {{ const bell = new Bell(); return {body}; }}
+         function main() {{ console.log(run()); }}"
+    ));
+    let closures = p.defs.iter().filter_map(|d| match d {
+        Def::Fn(f) if f.name.starts_with("run::{closure") => Some(f),
+        _ => None,
+    });
+    let of_bell = closures.flat_map(|f| {
+        let bell = |l: LocalId| f.body.locals[l.0 as usize].name == "bell";
+        (f.captures.iter())
+            .filter(move |c| bell(c.inner))
+            .map(|c| (c.mode, c.share))
+    });
+    of_bell.collect()
+}
+
+#[test]
+fn a_closure_that_changes_the_receiver_counts_it() {
+    const COUNTED: (PassMode, bool) = (PassMode::Owned, true);
+    // Run by the callee, and kept by it: with a reference of its own the instance outlives both.
+    assert_eq!(bells("bell.ring({ f: () => bell.bump() })"), [COUNTED]);
+    assert_eq!(bells("bell.keep({ f: () => bell.bump() })"), [COUNTED]);
+    // From a closure in it: the one the callee is given.
+    let nested = bells("bell.ring({ f: () => twice(() => bell.bump()) })");
+    assert!(nested.contains(&COUNTED), "{nested:?}");
 }
