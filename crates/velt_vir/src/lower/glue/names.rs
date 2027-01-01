@@ -18,6 +18,8 @@ impl Glue {
             Glue::Hash => "hash",
             Glue::BitsEq => "bitseq",
             Glue::BitsHash => "bitshash",
+            Glue::HashBySecret => "hashbysecret",
+            Glue::BitsHashBySecret => "bitshashbysecret",
             Glue::DataBitsEq => "databitseq",
             Glue::DataBitsHash => "databitshash",
             Glue::ObjDrop => "objdrop",
