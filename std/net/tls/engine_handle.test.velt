@@ -14,6 +14,7 @@ import {
   serverReady,
 } from "velt/net/tls/engine_server";
 import * as b from "velt/net/tls/handle_block";
+import { withHeld } from "velt/net/tls/held_engine";
 import { giveBack, lend, READING } from "velt/net/tls/lent_buffer";
 import { BUFFER } from "velt/net/tls/record_reader";
 
@@ -269,13 +270,8 @@ function readStaged(x: End, stage: usize, most: usize, take: usize): u8[] {
     let r = eng.fill(x.h, got);
     holds = b.load(h, b.HOLDS) != 0;
     if (r > 0 && b.load(h, b.WANT_LEN) > 0) {
-      // Where it says the next bytes may go is room for as many: they are written.
       expect(staged).toBe(false);
-      for (let i: usize = 0; i < b.load(h, b.WANT_LEN); i++) {
-        if (b.load(h, b.DATA) > b.load(h, b.WANT) + i || b.load(h, b.DATA) + (r as usize) <= b.load(h, b.WANT) + i) {
-          b.store(b.load(h, b.WANT) + (i & ~(7 as usize)), 0, b.load(b.load(h, b.WANT) + (i & ~(7 as usize)), 0));
-        }
-      }
+      fillRoom(h, r as usize);
     }
     if (r == b.MORE && holds) {
       // A part of a record: the rest of it goes where the engine wants it.
@@ -307,6 +303,19 @@ function readStaged(x: End, stage: usize, most: usize, take: usize): u8[] {
         holds = eng.rest(x.h);
       }
     }
+  }
+}
+
+// Writes zeros over all the room the engine offers for the next bytes but the `n` it gave: that is a caller's
+// to do who reads them there.
+function fillRoom(h: usize, n: usize) {
+  const junk = Buffer.alloc(b.load(h, b.WANT_LEN));
+  const want = b.load(h, b.WANT);
+  const before = b.load(h, b.DATA) - want;
+  // SAFETY: the engine says that `junk.length` bytes at `want` are the caller's, its data among them.
+  unsafe {
+    addressCopy(want, bytesAt(junk, 0), before);
+    addressCopy(want + before + n, bytesAt(junk, 0), junk.length - before - n);
   }
 }
 
@@ -429,6 +438,39 @@ describe("a TLS engine that gives its buffers back while it waits", () => {
     eng.free(s.h);
     expect(spareIsClear()).toBe(true);
     eng.free(c.h);
+    freeServer(server);
+  });
+
+  it("follows new keys that come while it waits", () => {
+    const server = newServer(TEST_CERT, TEST_KEY, "");
+    const [c, s, rc, rs] = pair(server, TEST_CA, "localhost", 4096);
+    read(c, s, 4096);
+    const stage = eng.stage();
+    // Each record but the first under new keys: a KeyUpdate goes before it.
+    withHeld(c.h, (x) => {
+      x.engine!.out.writeLimit = 1;
+    });
+    for (const most of [1, 27, 1024, 4096] as usize[]) {
+      write(c, s, [1, 2, 3]);
+      write(c, s, [4, 5]);
+      eng.rest(c.h);
+      expect(readResting(s, most)).toEqual([1, 2, 3, 4, 5]);
+      write(c, s, [6]);
+      write(c, s, [7, 8]);
+      expect(readStaged(s, stage, most, 100)).toEqual([6, 7, 8]);
+      // A KeyUpdate alone: nothing to read, and the next record opens with the new keys.
+      write(c, s, [9]);
+      const both = s.inbox;
+      const update: usize = 5 + 5 + 1 + 16;
+      expect(both.length).toBe(update + 5 + 1 + 1 + 16);
+      s.inbox = both.slice(0, update as i64);
+      expect(readResting(s, most)).toEqual([]);
+      s.inbox = both.slice(update as i64);
+      expect(readResting(s, most)).toEqual([9]);
+    }
+    expect(spareIsClear()).toBe(true);
+    eng.free(c.h);
+    eng.free(s.h);
     freeServer(server);
   });
 });

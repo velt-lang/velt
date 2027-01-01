@@ -1,0 +1,173 @@
+// check: no leaks
+// TLS connections that share the memory of their thread while they wait: what one reads or writes is its
+// own, however slowly the other side sends or reads and whoever used that memory in between.
+import { connect, connectTls, listenTls, startTls, TcpStream } from "velt/net";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
+
+// `n` bytes only connection `who` sends.
+function bytesOf(who: number, n: number): u8[] {
+  const out = Buffer.alloc(n as usize);
+  for (let i = 0; i < n; i++) {
+    out[i] = ((i * 7 + (i >> 8) + who * 31) & 255) as u8;
+  }
+  return out;
+}
+
+function same(a: u8[], b: u8[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function readExactly(conn: TcpStream, n: number, most: u64 = 0): Promise<u8[]> {
+  return await gather(() => conn.read(most), n);
+}
+
+async function gather(read: () => Promise<u8[]>, n: number): Promise<u8[]> {
+  const out: u8[] = [];
+  while (out.length < n) {
+    const part = await read();
+    if (part.length == 0) {
+      break;
+    }
+    for (const v of part) {
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+async function pair(port: number, accepted: () => Promise<TcpStream>): Promise<[TcpStream, TcpStream]> {
+  const coming = accepted();
+  const c = await connectTls(`localhost:${port}`, { ca: TEST_CA });
+  return [c, await coming];
+}
+
+// Passes on what `from` reads, until its end.
+async function pass(from: TcpStream, to: TcpStream) {
+  while (true) {
+    const part = await from.read();
+    if (part.length == 0) {
+      break;
+    }
+    await to.writeBytes(part);
+  }
+  await to.halfClose();
+}
+
+async function main() {
+  const server = await listenTls("127.0.0.1:0", { cert: TEST_CERT, key: TEST_KEY });
+  const accept = async (): Promise<TcpStream> => {
+    const s = await server.accept();
+    await s.alpnProtocol();
+    return s;
+  };
+  const pairs: [TcpStream, TcpStream][] = [];
+  for (let i = 0; i < 8; i++) {
+    pairs.push(await pair(server.port, accept));
+  }
+
+  // Each sends a byte in turn while the others wait, then all at once.
+  let right = 0;
+  for (let round = 0; round < 20; round++) {
+    for (let i = 0; i < 8; i++) {
+      await pairs[i][0].writeBytes([(round * 8 + i) as u8]);
+      const got = await pairs[i][1].read();
+      right += got.length == 1 && got[0] == ((round * 8 + i) as u8) ? 1 : 0;
+    }
+  }
+  console.log("one byte at a time:", right);
+  right = 0;
+  await Promise.all(pairs.map(async ([c, s], i) => {
+    for (const size of [1, 1000, 1100, 16384, 16385, 70000]) {
+      const data = bytesOf(i, size);
+      const sending = c.writeBytes(data);
+      const got = await readExactly(s, size, i % 2 == 0 ? 0 : 700);
+      await sending;
+      right += same(got, data) ? 1 : 0;
+      await s.writeBytes(got);
+      right += same(await readExactly(c, size), data) ? 1 : 0;
+    }
+  }));
+  console.log("all at once:", right);
+
+  // A reader that starts late: what the writer has left waits, while others write and read.
+  const [slow, writer] = pairs[0];
+  const much = bytesOf(99, 3000000);
+  const writing = spawn(async () => {
+    await writer.writeBytes(much);
+    return "written";
+  });
+  right = 0;
+  for (let i = 1; i < 8; i++) {
+    const data = bytesOf(i, 20000);
+    const sending = pairs[i][1].writeBytes(data);
+    right += same(await readExactly(pairs[i][0], 20000), data) ? 1 : 0;
+    await sending;
+  }
+  console.log("beside a slow reader:", right);
+  console.log("all of it:", same(await readExactly(slow, much.length, 5000), much));
+  console.log(await writing);
+
+  // One side is done: the other goes on sending, and the end comes after all of it.
+  const [done, sends] = pairs[1];
+  await done.halfClose();
+  console.log("the end:", (await sends.read()).length);
+  await sends.writeBytes(bytesOf(5, 40000));
+  await pairs[2][0].write("in between");
+  console.log(await pairs[2][1].readString());
+  await sends.writeBytes(bytesOf(6, 10));
+  await sends.halfClose();
+  const rest = await readExactly(done, 50000);
+  console.log("after it:", rest.length, same(rest, bytesOf(5, 40000).concat(bytesOf(6, 10))));
+
+  // Closed while the other waits, and data that came with the close.
+  const waiting = spawn(pairs[3][0].read());
+  await pairs[3][1].halfClose();
+  console.log("closed:", (await waiting).length);
+  await pairs[4][0].write("the last words");
+  pairs[4][0].shutdown();
+  console.log(await pairs[4][1].readString(), (await pairs[4][1].read()).length);
+
+  // TLS within TLS: both use the thread's memory for the same bytes. The outer server passes on what it
+  // opens, which is the inner connection's records.
+  const [outer, relay] = await pair(server.port, accept);
+  const onward = await connect(`127.0.0.1:${server.port}`);
+  const there = spawn(pass(relay, onward));
+  const back = spawn(pass(onward, relay));
+  const coming = accept();
+  const inner = await startTls(outer, { serverName: "localhost", ca: TEST_CA });
+  const far = await coming;
+  right = 0;
+  for (const size of [1, 1100, 40000, 200000]) {
+    const data = bytesOf(size, size);
+    const sending = inner.writeBytes(data);
+    const got = await readExactly(far, size, 3000);
+    await sending;
+    const answer = far.writeBytes(got);
+    right += same(await gather(() => inner.read(), size), data) ? 1 : 0;
+    await answer;
+  }
+  console.log("within another:", right);
+  await inner.halfClose();
+  console.log("its end:", (await far.read()).length);
+  far.shutdown();
+  await there;
+  await back;
+
+  for (const [c, s] of pairs) {
+    c.close();
+    s.close();
+  }
+  inner.close();
+  far.close();
+  server.close();
+}
+
+await main();
