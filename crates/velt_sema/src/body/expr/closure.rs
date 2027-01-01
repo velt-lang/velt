@@ -23,6 +23,7 @@ use velt_syntax::ast;
 
 use super::closure_captures::mutated_captures;
 use super::closure_sig::Expected;
+use super::jsx::{value_first, Writes};
 use crate::body::stmt_shapes::void_op;
 use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::fn_placeholder;
@@ -134,6 +135,12 @@ impl FnCx<'_, '_> {
             [one] => Some(*one),
             several => Some(self.member_by_trial(e, several, escaping)),
         };
+        let writes = self.arrow_writes(e, exp);
+        if writes != Writes::No {
+            if let Some(first) = value_first(e) {
+                return self.closure_in(&first, exp, escaping);
+            }
+        }
         // The rest entry of a hidden arrow (`hidden_entry.rs`): its parameters' types.
         let entry = self.take_rest_entry(e.span);
         if entry.is_none() {
@@ -245,6 +252,7 @@ impl FnCx<'_, '_> {
         // A future owns everything it uses: async closures always capture by value.
         frame.escaping = escaping || is_async;
         frame.discards_value = ret.is_none() && !is_async && ret_ty == Some(self.cx.ty.unit);
+        frame.jsx_out = writes;
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
         frame.never_end = ret.is_none() && (exp.is_none() || promise_callback || never_ctx);
         frame.never_ctx = never_ctx;
@@ -341,6 +349,13 @@ impl FnCx<'_, '_> {
             };
             let l = self.declare_local_mut(&name, *ty, LocalKind::Param, false);
             declared.push(l);
+        }
+        // (A list's function has it from around it.)
+        if let (true, Some(l)) = (
+            writes != Writes::No && self.jsx_row != Some(span),
+            declared.last(),
+        ) {
+            self.bind_output(*l);
         }
         self.rec_predicate(ret.map(|t| &**t));
         self.closure_never_prologue(params, &ptys, &mut locals);
@@ -573,7 +588,9 @@ impl FnCx<'_, '_> {
         match body {
             ast::ArrowBody::Expr(e) => {
                 let voided = self.f.ret == Some(self.cx.ty.unit) && void_op(e).is_some();
+                let written = self.written_result(e);
                 let h = match self.f.ret {
+                    _ if written.is_some() => written.expect("ICE: written JSX"),
                     Some(_) if self.f.discards_value => {
                         let h = self.expr_stmt(e);
                         self.note_dropped(h.ty);
