@@ -1,0 +1,27 @@
+false 0 0 a(b)?c g true
+true 3 0
+3 1 3 0
+http://x true
+//x true
+/x false
+HTTP: true
+ false
+1a: false
+gi true a(b)?c false
+SyntaxError SyntaxError SyntaxError SyntaxError
+2024 01 3
+2024 02 3
+2024 03 3
+[ 2, 0, 0 ] false
+a+b+c a+b-c [ 'a', 'b', 'c' ] [ 'xa', 'xb' ] [ '1', '2' ] 2
+a(b)?c g 5 i
+true g  true q
+3 0
+3000
+true true 1 (?:) a\/b /a\/b/g
+false  a\/b true true gy false true A
+a\/b\n[/] gy true true 0
+a\/b\n[/] gy true true 0
+a\/b\n[/] gy true true 0
+ü\/[^/]é (?:) g /[/]\//gi
+ü\/[^/]é (?:) g /[/]\//gi
