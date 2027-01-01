@@ -1,0 +1,97 @@
+// check: no leaks
+// A `NativeHandle`'s release is called in the form it was compiled in, whatever other functions of
+// its type do: how a function hands back an error is decided by its type, and another function of
+// the type `(p: Ptr<Quiet>) => void` throws here, one of `(p: Ptr<Calm>) => void` doesn't, and a
+// release of `(p: Ptr<Loud>) => void` throws itself.
+import { NativeHandle, Ptr } from "velt/ffi";
+
+declare c type Quiet;
+declare c type Calm;
+declare c type Loud;
+declare c("c") function malloc(n: usize): Ptr<void> | null;
+declare c("c") function free(p: Ptr<void>): void;
+
+/** `T`'s block from C's allocator. */
+function block<T>(): Ptr<T> {
+  // SAFETY: a fresh block nobody reads, as large as any size will do.
+  return unsafe { Ptr.orNull<T>(Ptr.addressOf(malloc(8)!)) }!;
+}
+
+/** Gives back a block of `block`. */
+function give<T>(p: Ptr<T>): void {
+  // SAFETY: from `malloc`, and each release runs once.
+  unsafe {
+    free(Ptr.orNull<void>(Ptr.addressOf(p))!);
+  }
+}
+
+class Holder {
+  #handle: NativeHandle<Quiet>;
+
+  constructor(name: string) {
+    this.#handle = new NativeHandle<Quiet>(block<Quiet>(), (p) => {
+      give<Quiet>(p);
+      console.log(`released ${name}`);
+    });
+  }
+
+  /** Lends the pointer to a function of the release's type, which may throw. */
+  touch(n: number): void {
+    // SAFETY: the pointer is used in the call only.
+    unsafe {
+      this.#handle.use((p) => {
+        if (n > 1) {
+          throw new Error(`too many: ${n}`);
+        }
+      });
+    }
+  }
+}
+
+function quiet(): void {
+  for (let i = 0; i < 3; i++) {
+    const h = new Holder(`quiet ${i}`);
+    try {
+      h.touch(i);
+      console.log("touched", i);
+    } catch (e) {
+      console.log((e as Error).message);
+    }
+  }
+}
+
+function calm(): void {
+  let seen = 0;
+  const h = new NativeHandle<Calm>(block<Calm>(), (p) => give<Calm>(p));
+  // SAFETY: as in `touch`.
+  unsafe {
+    h.use((p) => {
+      seen++;
+    });
+  }
+  h.dispose();
+  h.dispose();
+  console.log("calm", seen, h.closed);
+}
+
+function loud(n: number): void {
+  const h = new NativeHandle<Loud>(block<Loud>(), (p) => {
+    give<Loud>(p);
+    if (n > 0) {
+      throw new Error(`loud ${n}`);
+    }
+  });
+  try {
+    h.dispose();
+    console.log("disposed", n, h.closed);
+  } catch (e) {
+    console.log("caught", (e as Error).message, h.closed);
+  }
+}
+
+function main() {
+  quiet();
+  calm();
+  loud(0);
+  loud(1);
+}
