@@ -119,9 +119,7 @@ impl Loader<'_, '_> {
             return;
         }
         // An official package's name reads like a std module's.
-        if matches!(target.origin, Origin::Std(_))
-            && vpm::manifest::official_package(spec).is_some()
-        {
+        if matches!(target.origin, Origin::Std(_)) && vpm::graph::is_official(spec) {
             self.error(vpm::graph::not_provided(spec), vec![], span);
             return;
         }

@@ -1,0 +1,2 @@
+jsx_written_incomplete.velt:6:13: error: the JSX provider '_jsx_written_incomplete' exports `jsxWriteChild` but not all that writing to an output needs
+it needs a type `Out`, `jsxWriteText`, `jsxWriteChild` and `jsxWritten`; for intrinsic elements also `jsxWriteAttr`, and `jsxWriteMarkup` or both `jsxWriteOpen` and `jsxWriteClose`

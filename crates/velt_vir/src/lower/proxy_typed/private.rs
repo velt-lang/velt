@@ -1,6 +1,8 @@
 //! The fields of a class no trap of a proxy answers for: private ones (`#x`), and those of the classes
 //! of std that hold what JavaScript keeps in internal slots (`Map`, `Set`, `WeakMap`, `WeakSet`). A
-//! proxy has neither, so a read or a write through one is Node's `TypeError`.
+//! proxy has neither, so a read or a write through one is Node's `TypeError`. `StringBuilder` is one of
+//! those classes too, though JavaScript has none: its methods hand its buffer to code that appends in
+//! place, and the buffer read as a trap's answer would be a copy, which the text appended went to.
 //!
 //! Each method of those classes of std tests its receiver once, before its body
 //! ([`FnLower::refuse_proxied_slots`]): Node's message names the method called. The body then knows that
@@ -13,14 +15,15 @@ use velt_sema::hir::{self, DefId, FnDef, TyId, TyKind};
 use super::super::{Cx, FnLower};
 use crate::vir::{Operand, Place, Terminator, Ty};
 
-/// Does the class `a` keep what it holds in internal slots in JavaScript? No program names its fields: a
-/// trap would be asked for `seqOff`.
+/// Does the class `a` keep what it holds in internal slots in JavaScript, or as if it did (module docs)?
+/// No program names its fields: a trap would be asked for `seqOff`.
 pub(in crate::lower) fn own_slots(a: &hir::AdtDef) -> bool {
-    const SLOTS: [&str; 4] = [
+    const SLOTS: [&str; 5] = [
         velt_common::std_item!(prelude_map, "Map"),
         velt_common::std_item!(collections_set, "Set"),
         velt_common::std_item!(prelude_weak, "WeakMap"),
         velt_common::std_item!(prelude_weak_set, "WeakSet"),
+        velt_common::std_item!(text_string_builder, "StringBuilder"),
     ];
     SLOTS.contains(&a.name.as_str())
 }
@@ -170,10 +173,17 @@ impl FnLower<'_, '_> {
 
     /// Stop with Node's error for the method `name` of `class` called on a proxy.
     fn slots_error(&mut self, class: &str, name: &str) {
-        let method = slots_method_name(class, name);
-        self.panic_msg(&format!(
-            "TypeError: Method {method} called on incompatible receiver #<{class}>"
-        ));
+        // JavaScript has no `StringBuilder`, so no message for it either.
+        let text = match class {
+            "StringBuilder" => {
+                "TypeError: a StringBuilder can't be used through a proxy".to_string()
+            }
+            _ => {
+                let method = slots_method_name(class, name);
+                format!("TypeError: Method {method} called on incompatible receiver #<{class}>")
+            }
+        };
+        self.panic_msg(&text);
         self.terminate(Terminator::Unreachable);
     }
 

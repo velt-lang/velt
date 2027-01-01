@@ -363,3 +363,133 @@ console.log(\"lock\", rw.read((v) => v.n));
         ]);
     });
 }
+
+/// A file in which one statement declares two variables is told of an edited constant of another file as any is:
+/// its functions read the new one, and what is made of it is made again. Each beside what a fresh run shows.
+#[test]
+fn two_variables_of_one_statement_see_an_edited_constant() {
+    let each = |(declared, was, is): (&str, &str, &str)| {
+        let dir = TestDir::new();
+        put(&dir, "lib.velt", "export const K = 6;\n");
+        let program = format!(
+            "import {{ K }} from \"./lib\";
+{declared}
+function view(): string {{ return `shows ${{K}} ${{a}} ${{b}}`; }}
+let last = \"\";
+const show = () => {{
+  const now = view();
+  if (now !== last) {{ last = now; console.log(now); }}
+}};
+show();
+setInterval(show, 5);
+"
+        );
+        put(&dir, "main.velt", &program);
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+        (dev.wait_stdout(dev.mark(), was)).unwrap_or_else(|e| panic!("{declared}: {e}"));
+        let mark = dev.mark();
+        put(&dir, "lib.velt", "export const K = 7;\n");
+        (dev.wait_stdout(mark, is)).unwrap_or_else(|e| panic!("{declared}: {e}"));
+    };
+    let programs = [
+        ("let a = 1, b = 2;", "shows 6 1 2", "shows 7 1 2"),
+        ("let a = K, b = 2;", "shows 6 6 2", "shows 7 7 2"),
+        (
+            "export const a = 1, b = K * 2;",
+            "shows 6 1 12",
+            "shows 7 1 14",
+        ),
+        (
+            "const o = { a: K, n: 1 }, { a, n: b } = o;",
+            "shows 6 6 1",
+            "shows 7 7 1",
+        ),
+        (
+            "let a = 1, b = 2;\nfor (let i = 0, n = K; i < n; i++) { b += 1; }",
+            "shows 6 1 8",
+            "shows 7 1 9",
+        ),
+        (
+            "let a = K, b = 1;\n[a, b] = [b, a];",
+            "shows 6 1 6",
+            "shows 7 1 7",
+        ),
+    ];
+    let (a, b) = programs.split_at(3);
+    std::thread::scope(|s| {
+        s.spawn(|| a.iter().copied().for_each(each));
+        b.iter().copied().for_each(each);
+    });
+}
+
+/// A variable that holds state is made again when its own initializer is edited, or a constant in it, though one
+/// statement declares it with others, or a pattern does; one whose initializer names nothing edited keeps its own.
+/// Each edit is made and taken back, beside what a fresh run shows.
+#[test]
+fn a_variable_of_a_statement_of_several_is_made_again() {
+    let each = |(lib, from, to, was, is): (&str, &str, &str, &str, &str)| {
+        let dir = TestDir::new();
+        let main = "import { get } from \"./lib\";
+let last = \"\";
+setInterval(() => {
+  const now = `shows ${get()}`;
+  if (now !== last) { last = now; console.log(now); }
+}, 5);
+";
+        put(&dir, "main.velt", main);
+        put(&dir, "lib.velt", lib);
+        let dev = Dev::start_with_env(dir.path(), &["-v"], &[]);
+        (dev.wait_stdout(dev.mark(), was)).unwrap_or_else(|e| panic!("{lib}: {e}"));
+        let edited = lib.replacen(from, to, 1);
+        assert_ne!(edited, lib);
+        for (text, shown) in [(&*edited, is), (lib, was)] {
+            let mark = dev.mark();
+            put(&dir, "lib.velt", text);
+            (dev.wait_stdout(mark, shown)).unwrap_or_else(|e| panic!("{from} to {to}: {e}"));
+        }
+    };
+    let get = |rest: &str| format!("{rest}\nexport function get(): string {{ return ");
+    let two =
+        get("let n1 = 1, n2 = 2;\nlet up = 0, calls = 0;") + "`${n1} ${n2} ${++calls > 0}`; }\n";
+    let map = get("const A = 1, B = 2;\nconst z = A, m = new Map<string, number>([[\"x\", B]]);")
+        + "`${m.get(\"x\") ?? 0} ${z}`; }\n";
+    let seen =
+        get("const A = 1, /* two */ B: number = 2;\nlet k = A, seen = B;") + "`${seen} ${k}`; }\n";
+    let array =
+        get("const [a, b] = [1, 2], c = 3;\nlet k = c, seen = b;") + "`${seen} ${k} ${a}`; }\n";
+    let object = get("const o = { a: 1, b: 2 }, { a, b } = o;\nlet k = 1, seen = b;")
+        + "`${seen} ${k} ${a}`; }\n";
+    let edits = [
+        (
+            &*two,
+            "n2 = 2",
+            "n2 = 5",
+            "shows 1 2 true",
+            "shows 1 5 true",
+        ),
+        (&*map, "B = 2", "B = 7", "shows 2 1", "shows 7 1"),
+        (
+            &*map,
+            "[\"x\", B]",
+            "[\"x\", B * 3]",
+            "shows 2 1",
+            "shows 6 1",
+        ),
+        (&*seen, "number = 2", "number = 3", "shows 2 1", "shows 3 1"),
+        (
+            &*seen,
+            "number = 2",
+            "number = 2.5",
+            "shows 2 1",
+            "shows 2.5 1",
+        ),
+        (&*seen, "seen = B", "seen = B + 4", "shows 2 1", "shows 6 1"),
+        (&*array, "[1, 2]", "[1, 7]", "shows 2 3 1", "shows 7 3 1"),
+        (&*object, "b: 2", "b: 7", "shows 2 1 1", "shows 7 1 1"),
+    ];
+    let (a, b) = edits.split_at(4);
+    std::thread::scope(|s| {
+        s.spawn(|| a.iter().copied().for_each(each));
+        b.iter().copied().for_each(each);
+    });
+}

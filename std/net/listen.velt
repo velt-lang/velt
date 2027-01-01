@@ -25,7 +25,7 @@ export function spreadsConnections(): bool {
 /**
  * Whether listeners bound to one port with `reusePort` share its connections, the OS giving each
  * new connection to one of them (Linux, by a hash of the connection's addresses). Not on macOS
- * or Windows, nor under `velt dev`, whose supervisor keeps one listener per address: a server
+ * or Windows, nor under `velt dev`, where listeners that share a port are one socket: a server
  * there accepts on one listener from every worker instead.
  */
 export function reusePortSpreads(): bool {
@@ -37,7 +37,8 @@ export type ListenOptions = {
    * Let other listeners bind the same port (`SO_REUSEPORT`), each accepting its own share of the
    * connections where `reusePortSpreads()` (one listener per worker). Only sockets that set it,
    * of the same user, may share the port: a port another program listens on still fails with
-   * `EADDRINUSE`. Ignored where the OS has no such option (Windows) and under `velt dev`.
+   * `EADDRINUSE`. Ignored where the OS has no such option (Windows); under `velt dev` they are one
+   * socket.
    */
   reusePort?: bool;
   /**
