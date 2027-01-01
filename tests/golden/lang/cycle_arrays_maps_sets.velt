@@ -1,0 +1,127 @@
+// check: no leaks
+// Cycles of arrays, maps and sets with the functions they hold, and nothing else: a list whose function
+// reads the list, in a map, a record, a set, two lists that hold each other's, in a tuple, taken out of a
+// function, spread, sliced, sent to another task. What a variable or another list still holds is live.
+// Expected output: Node's.
+type Read = () => number;
+type Named = (s: string) => string;
+
+function list(n: number): Read[] {
+  const all: Read[] = [];
+  for (let i = 0; i < n; i++) {
+    all.push(() => all.length + i);
+  }
+  return all;
+}
+
+function emitter() {
+  const handlers: ((n: number) => void)[] = [];
+  return {
+    on(h: (n: number) => void): () => void {
+      handlers.push(h);
+      return () => {
+        handlers.splice(handlers.indexOf(h), 1);
+      };
+    },
+    emit(n: number): void {
+      for (const h of handlers) {
+        h(n);
+      }
+    },
+    chain(n: number): void {
+      handlers.push((k) => {
+        if (k < 0) {
+          handlers[0](n);
+        }
+      });
+    },
+  };
+}
+
+function two(): Read[] {
+  const a: Read[] = [];
+  const b: Read[] = [];
+  a.push(() => b.length, () => a.length * 10);
+  b.push(() => a.length);
+  return a;
+}
+
+function named(n: number): Map<string, Named> {
+  const m = new Map<string, Named>();
+  m.set("size", (s) => `${s}${m.size}`);
+  m.set("keys", (s) => `${s}${[...m.keys()].join("+")}${n}`);
+  return m;
+}
+
+function record(): Record<string, Read> {
+  const r: Record<string, Read> = {};
+  r.a = () => Object.keys(r).length;
+  r.b = () => r.a() * 2;
+  return r;
+}
+
+function group(n: number): Set<Read> {
+  const s = new Set<Read>();
+  for (let i = 0; i < n; i++) {
+    s.add(() => s.size * i);
+  }
+  return s;
+}
+
+function pairs(): [string, Read][] {
+  const p: [string, Read][] = [];
+  p.push(["length", () => p.length], ["first", () => p[0][0].length]);
+  return p;
+}
+
+const sum = (fs: Iterable<Read>): number => {
+  let s = 0;
+  for (const f of fs) {
+    s += f();
+  }
+  return s;
+};
+
+async function main() {
+  let total = 0;
+  let seen = 0;
+  const kept: Read[] = [];
+  const lists: Read[][] = [];
+  const maps: Map<string, Named>[] = [];
+  for (let i = 0; i < 5000; i++) {
+    const l = list(1 + (i % 3));
+    total += sum(l) + sum([...l, ...two()]) + sum(l.slice(1)) + sum(l.map((f) => () => f() + 1));
+    const e = emitter();
+    const off = e.on((n) => {
+      seen += n;
+    });
+    e.on((n) => {
+      seen += n * 2;
+    });
+    e.chain(i);
+    e.emit(i);
+    off();
+    e.emit(1);
+    const m = named(i);
+    total += m.get("keys")!("k").length + m.get("size")!("s").length;
+    total += record().b() + sum(group(3)) + sum(pairs().map((p) => p[1]));
+    if (i % 1000 === 0) {
+      kept.push(l[0], two()[1], record().b);
+      lists.push(two());
+      maps.push(m);
+      total += await (async () => {
+        const far = list(2);
+        await null;
+        return sum(far);
+      })();
+    }
+  }
+  console.log(total, seen);
+  console.log(
+    kept.map((f) => f()).join(),
+    lists.map(sum).join(),
+    maps.map((m) => m.get("keys")!("")).join(),
+  );
+}
+
+await main();

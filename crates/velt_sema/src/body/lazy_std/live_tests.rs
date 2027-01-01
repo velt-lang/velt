@@ -682,6 +682,11 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "type Gen<T> = { v: T; get?: () => T };\nfunction make<T>(v: T): Gen<T> { const g: Gen<T> = { v }; g.get = () => g.v; return g; }\nfunction main() { console.log(make(1).get!()); }",
         "type Box<T> = { v: T };\nfunction main() { let out = 0; const b: Box<(() => void) | null> = { v: null }; b.v = () => { out += b.v === null ? 1 : 2; }; b.v(); console.log(out); }",
         "function main() { const o: { of: unknown } = { of: null }; o.of = o; console.log(o.of === null); }",
+        // An array, a map or a set of functions that read it.
+        "function main() { const fs: (() => number)[] = []; fs.push(() => fs.length); console.log(fs[0]()); }",
+        "function main() { const m = new Map<string, () => number>(); m.set(\"a\", () => m.size); console.log(m.size); }",
+        "function main() { const s = new Set<() => number>(); s.add(() => s.size); console.log(s.size); }",
+        "type One = { n: number; cb?: () => number };\nfunction main() { const all: One[] = [{ n: 1 }]; all[0].cb = () => all.length; console.log(all[0].cb()); }",
         // What an `any` holds is a class whose type argument is one: a record is a `Map`.
         "function main() { const m: Record<string, unknown> = {}; m[\"self\"] = m; console.log(1); }",
         "interface Meta { name?: string; [key: string]: unknown; }\nfunction main() { const m: Meta = { name: \"m\" }; m[\"self\"] = m; console.log(m.name); }",
@@ -714,6 +719,9 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "type Opts = { n: number; map: (x: number) => number };\nfunction run(o: Opts): number { return o.map(o.n); }\nfunction main() { const k = 2; console.log(run({ n: 1, map: (x) => x + k })); }",
         "type Item = { n: number };\ntype Page = { items: Item[]; first?: Item };\nfunction main() { const p: Page = { items: [{ n: 1 }] }; p.first = p.items[0]; console.log(p.first?.n); }",
         "function main() { const m: Record<string, number> = { a: 1 }; const v: any = m; console.log(v.a); }",
+        // Handlers that read nothing of the list they are in, and a map of them.
+        "function main() { const k = 2; const fs: ((n: number) => number)[] = [(n) => n + k]; console.log(fs[0](1)); }",
+        "function main() { const k = 2; const m = new Map<string, () => number>(); m.set(\"a\", () => k); console.log(m.size); }",
     ] {
         let (present, _) = live(without);
         assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");

@@ -333,6 +333,16 @@ std's own object types: nearly every program has some, and none makes a cycle by
 that its holder keeps in place or alone, as most are: it is no block of its own, and what holds it is
 traced through it.
 
+**Arrays.** Many programs share some array, and few make a cycle of one, so an array type is tracked only
+where it lies on a cycle that no tracked class or object type is on, and no dynamic value (`walked_roots`
+looks once more at what those leave): a list whose function reads the list. Its box is an object type's in
+every other way. The type says what may be in it, not what is: an emitter whose `emit` has the type of its
+handlers has a tracked list, though nobody puts `emit` into it. Nor an array that may be a view, nor any in
+a program that holds `undefined` as an array (`undefined_array.rs`).
+
+`Map` and `Set` are classes of std, which the collector tracks anyway: sema asks for it where their type
+arguments lead back to them (`live_counted.rs` `Node::Of`), by which a cycle through the values of one goes.
+
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
 back to itself is a closure would cost at every release and free nothing.
@@ -674,7 +684,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 
 | Cycle through | Why |
 |---|---|
-| shared arrays, maps and sets only (`fs.push(() => fs.length)`), also when a tracked object hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
+| arrays alone that hold each other through a dynamic value (`const a: unknown[] = []; a.push(a)`), also when a tracked object hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
 | tracked objects, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
 | an object that two captured variables hold, both captured by its own closures, where nothing else on the cycle can hold one (`const a = new A(() => a.n + b.n); const b = a`) | the count of one cell looks like a holder outside |
 | closures and the variables they capture alone (`let f = () => f()`), without a tracked object, or with objects that only those variables hold (`let p: P \| null = null; p = { call: () => p!.n }`) | as for arrays: no collection starts from them |

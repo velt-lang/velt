@@ -69,8 +69,7 @@ impl Cx<'_> {
                 TyKind::Adt(d, _) if self.is_class(*t) => {
                     out.walked.contains(&self.class_root(d)) && self.drops_dispose(*t)
                 }
-                TyKind::Adt(..) => out.objects.contains(t) && self.drops_dispose(*t),
-                _ => false,
+                _ => out.objects.contains(t) && self.drops_dispose(*t),
             },
             _ => false,
         });
@@ -91,7 +90,8 @@ impl Cx<'_> {
         for n in &g.nodes {
             if let Node::Ty(t) = *n {
                 if self.counted(t)
-                    && (self.root_in(t, roots).is_some() || tys.contains(&t) && self.object_type(t))
+                    && (self.root_in(t, roots).is_some()
+                        || tys.contains(&t) && self.boxed_candidate(t))
                 {
                     starts.push(t);
                 }
@@ -117,30 +117,68 @@ impl Cx<'_> {
             }
         }
         let starts: Vec<usize> = (0..nodes.len()).collect();
-        let (comps, _) = cyclic_components(&starts, &mut |v| std::mem::take(&mut edges[v]));
-        let mut comp_of: Vec<Option<usize>> = vec![None; nodes.len()];
-        for (c, comp) in comps.iter().enumerate() {
-            comp.iter().for_each(|&i| comp_of[i] = Some(c));
-        }
-        let closed: FxHashSet<usize> = (later.iter())
-            .filter_map(|&(from, to)| comp_of[from].filter(|_| comp_of[from] == comp_of[to]))
-            .collect();
+        let closed = |edges: &mut dyn FnMut(usize) -> Vec<usize>| {
+            let (comps, _) = cyclic_components(&starts, edges);
+            let mut comp_of: Vec<Option<usize>> = vec![None; nodes.len()];
+            for (c, comp) in comps.iter().enumerate() {
+                comp.iter().for_each(|&i| comp_of[i] = Some(c));
+            }
+            let closed: FxHashSet<usize> = (later.iter())
+                .filter_map(|&(from, to)| comp_of[from].filter(|_| comp_of[from] == comp_of[to]))
+                .collect();
+            let all = comps.into_iter().enumerate();
+            all.filter(|(c, _)| closed.contains(c))
+                .flat_map(|(_, comp)| comp)
+                .collect::<Vec<usize>>()
+        };
         let mut walked = FxHashSet::default();
         let mut any = false;
         let mut objects = FxHashSet::default();
-        for (_, comp) in (comps.into_iter().enumerate()).filter(|(c, _)| closed.contains(c)) {
-            for i in comp {
-                match nodes[i] {
-                    RefNode::Ty(t) if self.counted(t) && self.object_type(t) => {
-                        objects.insert(t);
+        let mut left: Vec<bool> = vec![true; nodes.len()];
+        for i in closed(&mut |v| edges[v].clone()) {
+            match nodes[i] {
+                RefNode::Ty(t) if self.counted(t) && self.object_type(t) => {
+                    objects.insert(t);
+                    left[i] = false;
+                }
+                RefNode::Ty(t) if self.counted(t) => {
+                    if let Some(root) = self.root_in(t, roots) {
+                        walked.insert(root);
+                        left[i] = false;
                     }
-                    RefNode::Ty(t) if self.counted(t) => walked.extend(self.root_in(t, roots)),
-                    RefNode::Ty(_) | RefNode::Below(..) => {}
-                    RefNode::Held => any = true,
+                }
+                RefNode::Ty(_) | RefNode::Below(..) => {}
+                RefNode::Held => any = true,
+            }
+        }
+        // Arrays cost more to track, as more programs share some: only those on a cycle that none of
+        // the above is on, nor a dynamic value.
+        for (i, n) in nodes.iter().enumerate() {
+            left[i] &= *n != RefNode::Held;
+        }
+        let rest = closed(&mut |v| match left[v] {
+            true => edges[v].iter().copied().filter(|&to| left[to]).collect(),
+            false => vec![],
+        });
+        for i in rest {
+            if let RefNode::Ty(t) = nodes[i] {
+                if self.counted(t) && self.tracked_array(t) {
+                    objects.insert(t);
                 }
             }
         }
         (walked, any, objects)
+    }
+
+    /// Is `t` a type the collector may track by its box?
+    fn boxed_candidate(&mut self, t: TyId) -> bool {
+        self.object_type(t) || self.tracked_array(t)
+    }
+
+    /// Is `t` an array type whose arrays the collector may track: each one a block of its own, never a view
+    /// of another value's nor the one box of `undefined`?
+    fn tracked_array(&mut self, t: TyId) -> bool {
+        matches!(self.kind(t), TyKind::Array(_)) && !self.array_view(t) && !self.undefined_arrays()
     }
 
     /// Is `t` an object type of the program's, whose objects the collector may track? Not std's own: nearly

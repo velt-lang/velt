@@ -39,6 +39,7 @@ impl Cx<'_> {
             && !self.weak_graph()
             && !self.lock_counted(c)
             && !self.proxiable(c)
+            && !self.tracked_class(c)
     }
 }
 
