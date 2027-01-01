@@ -1,0 +1,40 @@
+// An object type converted from parsed JSON keeps the names its type lacks: 20,000 of them are written
+// and listed in an instant, whole numbers first, upwards, as in Node.
+interface Small {
+  a?: number;
+}
+
+function parsed(n: number, name: (i: number) => string): any {
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    parts.push(`"${name(i)}":${i}`);
+  }
+  return JSON.parse(`{${parts.join(",")}}`);
+}
+
+function show(what: string, text: string): void {
+  console.log(what, text.length, text.slice(0, 40), text.slice(-30));
+}
+
+const N = 20000;
+const ways: [string, (i: number) => string][] = [
+  ["names", (i) => `k${i}`],
+  ["downwards", (i) => `${N - i}`],
+  ["both", (i) => (i % 3 === 0 ? `n${i}` : `${(i * 7919) % 100003}`)],
+];
+for (const [what, name] of ways) {
+  const typed = parsed(N, name) as Small;
+  show(what, JSON.stringify(typed));
+  const held: any = { inner: typed };
+  show(what, JSON.stringify(held));
+  show(
+    what,
+    JSON.stringify(typed, (key: string, value: any): any => (value === 7 ? "seven" : value)),
+  );
+  console.log(what, Object.keys(typed).length, typed.a === undefined);
+}
+
+const few = parsed(3, (i) => ["b", "a", "1"][i]) as Small;
+console.log(JSON.stringify(few), few.a);
+few.a = 5;
+console.log(JSON.stringify(few), Object.keys(few).join());

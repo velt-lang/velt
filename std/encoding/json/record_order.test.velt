@@ -1,0 +1,34 @@
+// velt/encoding/json (internal): tests, run by `velt test std/`, of the order a record's entries are
+// written in (record_order.velt).
+import { describe, expect, it } from "velt/test";
+
+describe("the names of a record held as any", () => {
+  it("come whole numbers first, upwards, then the others as they were added", () => {
+    const names = ["b", "10", "9", "a", "4294967295", "0", "07", "3", "4294967294", "-1", "2"];
+    const want = ["0", "2", "3", "9", "10", "4294967294", "b", "a", "4294967295", "07", "-1"];
+    const record: Record<string, number> = {};
+    for (const k of names) {
+      record[k] = 1;
+    }
+    const text = `{${want.map((k) => `"${k}":1`).join(",")}}`;
+    const held: any = record;
+    expect(JSON.stringify(held)).toBe(text);
+  });
+
+  it("are in order for every number of them", () => {
+    for (let n = 1; n <= 40; n++) {
+      const record: Record<string, number> = {};
+      const want: string[] = [];
+      for (let i = 0; i < n; i++) {
+        record[`${(i * 23 + 7) % 41}`] = 1;
+      }
+      for (let i = 0; i < 41; i++) {
+        if (record[`${i}`] !== undefined) {
+          want.push(`"${i}":1`);
+        }
+      }
+      const held: any = record;
+      expect(JSON.stringify(held)).toBe(`{${want.join(",")}}`);
+    }
+  });
+});
