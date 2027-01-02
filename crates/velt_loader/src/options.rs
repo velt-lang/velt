@@ -80,6 +80,12 @@ pub struct LoadOptions<'a> {
     pub stop_above: Option<usize>,
     /// Does the source of the package of this name count for [`Self::stop_above`]? (`None`: each.)
     pub counts: Option<fn(&str) -> bool>,
+    /// The program is to be written as JavaScript (`velt build --js`): the build has the condition
+    /// `browser` and no target's, what only JavaScript has is parsed too
+    /// (`velt_syntax::ParseOptions::for_js`), `import("./page")` is followed, and nothing of std is
+    /// loaded: a module that imports a value of std has no entry for it in its
+    /// [`crate::SourceModule::imports`]. Imports that say `type` are not followed.
+    pub for_js: bool,
 }
 
 /// Are std function bodies kept encoded until the check reaches them (`velt_sema::lazy_bodies`)?
