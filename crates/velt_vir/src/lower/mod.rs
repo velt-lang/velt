@@ -6,8 +6,7 @@
 //!   `(DefId, type args)`, per-type glue, borrow-ABI thunks, async poll/drop functions, helpers).
 //! - [`FnLower`] builds one VIR function. For user functions abi.rs sets up params/locals and stmt.rs, expr.rs,
 //!   place.rs, call.rs, … lower the body; glue/ builds compiler-generated functions with the same CFG primitives
-//!   (cfg.rs). A stack of [`Scope`]s owns drop obligations, loop targets, `try` handlers and `finally` blocks, so
-//!   every exit edge emits exactly the cleanup it needs (drops.rs, errors.rs).
+//!   (cfg.rs). A stack of [`Scope`]s owns what each exit edge cleans up, and where it goes (drops.rs, errors.rs).
 //! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets a Bool flag (flags.rs).
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
 //! - Source locations (srcloc.rs): every statement records its HIR node's, and panics name theirs (track_caller.rs).

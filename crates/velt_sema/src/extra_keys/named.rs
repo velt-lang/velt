@@ -84,7 +84,8 @@ pub(crate) struct CastFrom {
 }
 
 /// A constant: a module's, or a local by where it is declared (its number is another in each closure that
-/// captures it).
+/// captures it). A `let` is one here too: what it is declared with is what most writes through it reach,
+/// and one that reaches another object is as if it weren't noted.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Constant {
     Global(DefId),
@@ -209,6 +210,18 @@ fn constant(e: &Expr, at: Declared) -> Option<Constant> {
         E::Global(d) => Some(Constant::Global(d)),
         _ => None,
     }
+}
+
+/// The names of the properties of the object literal that `seen` is made of on the spot, or in the
+/// declaration of a variable it names.
+pub(crate) fn literal_keys(cx: &Ctx, seen: &Expr, at: Declared) -> Vec<String> {
+    let adt = match converted(cx, seen, at).map(|t| cx.ty.kind(t)) {
+        Some(TyKind::Adt(d, _)) => cx.adt(*d).filter(|a| a.kind != AdtKind::Class),
+        _ => None,
+    };
+    (adt.into_iter())
+        .flat_map(|a| a.fields.iter().map(|f| f.name.clone()))
+        .collect()
 }
 
 /// The type of the object that `seen` is made of on the spot, or in the declaration of a constant it names.

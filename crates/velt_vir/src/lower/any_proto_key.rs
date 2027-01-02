@@ -34,6 +34,27 @@ impl FnLower<'_, '_> {
         self.switch_to(next);
     }
 
+    /// `o.toString = v` and the other names every object inherits (#8437), where `o` is of a type `ty`
+    /// that keeps added keys: a key like any other. Not a function, which JavaScript calls where it
+    /// makes the object a text or a number: on in the current block.
+    pub(super) fn any_set_own_proto(
+        &mut self,
+        (data, key, v): (vir::Local, vir::Local, vir::Local),
+        ty: velt_sema::hir::TyId,
+    ) {
+        let any = self.cx.any_ty();
+        let held = Operand::Copy(self.any_out(v));
+        let (_, desc) = self.any_parts(held, any);
+        let tag = self.any_tag_of(desc);
+        let function = Rvalue::Binary(BinOp::Eq, tag, super::cint(TAG_FUNCTION as i128, Ty::U64));
+        let function = self.rvalue_temp(Ty::Bool, function);
+        let (refused, kept) = (self.new_block(), self.new_block());
+        self.branch(function, refused, kept);
+        self.switch_to(kept);
+        self.extras_set((data, key, v), ty);
+        self.switch_to(refused);
+    }
+
     /// What isn't supported of the member `key` is a `TypeError` for the `catch` that takes one, as
     /// `o[k]` may meet any key at run time: `__proto__` (#6516), `constructor`, a method's name. Where
     /// none does, nothing is emitted, and what comes next stops the program.
