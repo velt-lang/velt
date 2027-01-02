@@ -375,10 +375,13 @@ mod tests {
             "main::{closure#0}",
             "is_even",
             "3a",
+            "acme/3d/64bit::Mesh.sides",
             "\u{e9}t\u{e9}",
         ] {
             assert_eq!(demangle(&mangle(name)), name);
         }
+        // A digit in front is escaped: `23d` would be read as a length of 23.
+        assert_eq!(mangle("x/3d::f"), "_V1xP4_33dN1f");
         assert_eq!(demangle("_V2idM3get_T3i64"), "id.get<i64>");
         assert_eq!(
             demangle("_V3sum_T15i64_2c_20string$poll"),
