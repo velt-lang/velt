@@ -1,0 +1,57 @@
+// Object.entries and Object.values of an object without fields, in a program that gives such an object no
+// key: the lists are empty and fit every type (#8399).
+const e = {};
+{
+  const m = new Map<string, string>([...Object.entries(e)]);
+  console.log(m.size);
+}
+{
+  const s = new Set<number>(Object.values(e));
+  console.log(s.size);
+}
+{
+  const a: number[] = [1];
+  a.push(...Object.values(e));
+  console.log(a.length);
+}
+{
+  function f(...n: number[]): number {
+    return n.length;
+  }
+  console.log(f(...Object.values(e)));
+}
+{
+  console.log(Object.entries(e).map(([k, v]: [string, number]) => v + 1).length);
+}
+{
+  const a: string[] = Object.values(e).filter((v) => v !== null);
+  console.log(a.length);
+}
+{
+  const a: string = Object.values(e).join(",");
+  console.log(a.length);
+}
+{
+  const a: number[] = Object.values(e).slice();
+  console.log(a.length);
+}
+{
+  const a: number[] = [];
+  for (const v of Object.values(e)) a.push(v);
+  console.log(a.length);
+}
+{
+  const a = [...Object.values(e), 1];
+  const b: number[] = a;
+  console.log(b.length);
+}
+{
+  const m = new Map<string, number>();
+  for (const [k, v] of Object.entries(e)) m.set(k, v);
+  console.log(m.size);
+}
+{
+  const [x = 1] = Object.values(e);
+  const n: number = x;
+  console.log(n);
+}

@@ -161,3 +161,19 @@ try { console.log(edited(1), same(1), calm(2), other(1)); } catch { console.log(
         assert_eq!((solved, why.is_none()), (solves, keeps), "{to}: {why:?}");
     }
 }
+
+/// A member of a recursive group that makes itself or another member a value makes a function a value,
+/// though it holds no closure literal: who calls that value goes by its type. (Lowering compares what can
+/// throw with and without the quiet functions.)
+#[test]
+fn a_member_of_a_group_made_a_value_is_not_quiet() {
+    for body in [
+        "function h(): number { n.push(h); return k; } h();",
+        "function a(): number { n.push(b); return k; } function b(): number { n.push(a); return k; } a();",
+    ] {
+        lower_src(&format!(
+            "function link(k: number): (() => number)[] {{ const n: (() => number)[] = []; {body} return n; }}
+console.log(link(3)[0]());"
+        ));
+    }
+}

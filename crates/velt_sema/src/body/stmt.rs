@@ -305,12 +305,14 @@ impl FnCx<'_, '_> {
             } => {
                 self.stmt_yields(expr);
                 let h = self.discarded_expr(expr);
+                let h = self.unused_splice(h);
                 self.discard_hand_back(h)
             }
             _ => {
                 self.stmt_yields(e);
                 let h = self.discarded_expr(e);
                 self.check_floating(e, &h);
+                let h = self.unused_splice(h);
                 self.discard_hand_back(h)
             }
         }
@@ -700,6 +702,9 @@ impl FnCx<'_, '_> {
             self.note_caught_copy(local, h);
         }
         self.note_index_local(local, v, init.as_ref());
+        if let Some(h) = &init {
+            self.note_local_made_of(local, h);
+        }
         if let (LocalKind::Const, Some(h)) = (kind, &init) {
             self.note_const_init(local, v, h);
             if ann.is_none() {

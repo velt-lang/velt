@@ -88,6 +88,7 @@ fn an_android_program_is_what_its_loader_takes() {
             release: false,
             native: &[],
             c_libs: &[],
+            library: None,
         };
         velt_link::link_bundled(&request(&output), &bundled).unwrap();
         check(&std::fs::read(&output).unwrap(), triple);

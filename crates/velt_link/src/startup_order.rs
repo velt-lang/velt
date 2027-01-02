@@ -1,16 +1,18 @@
 //! The order of a release program's functions on Linux: the ones a program runs to start, to
-//! serve its first requests and to idle (std's start, scheduler, reactor and heap, mimalloc,
-//! the HTTP server package's accept and parse paths) go first in `.text`, in the order they first
-//! run. The kernel maps the 64 KiB around each page of the program a fault reads (fault-around):
-//! scattered over `.text`, the 87 KB an idle hello server runs made 1.3 MB of it resident; next
-//! to each other, about 200 KB.
+//! serve requests and to idle (std's start, scheduler, reactor and heap, mimalloc, the HTTP server
+//! package's accept and parse paths) go first in `.text`, in the order they first run. The kernel
+//! maps the 64 KiB around each page of the program a fault reads (fault-around): scattered over
+//! `.text`, the 87 KB an idle hello server runs made 1.3 MB of it resident; next to each other,
+//! about 200 KB. One that runs and is not listed costs the 64 KiB around it, so the list has what
+//! an ordinary application's server runs, on several workers.
 //!
 //! The list (`startup_order/linux.txt`) is lld's `--symbol-ordering-file`, made by
-//! `bench/startup_order/gen.sh` from a trace of the HTTP hello server. It needs a section per
-//! function, which the LLVM backend gives Linux objects (`-ffunction-sections`). Only lld gets
-//! it, the bundled lld or the system's (`cc -fuse-ld=lld`): mold and GNU ld link as before. A
-//! name the program doesn't have is skipped without a warning (`--no-warn-symbol-ordering`), so
-//! a list older than the code it names only orders less.
+//! `bench/startup_order/gen.sh` from a trace of the HTTP hello server and one of a small
+//! application. It needs a section per function, which the LLVM backend gives Linux objects
+//! (`-ffunction-sections`). Only lld gets it, the bundled lld or the system's (`cc
+//! -fuse-ld=lld`): mold and GNU ld link as before. A name the program doesn't have is skipped
+//! without a warning (`--no-warn-symbol-ordering`), so a list older than the code it names only
+//! orders less.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -89,6 +91,7 @@ mod tests {
             release,
             native: &[],
             c_libs: &[],
+            library: None,
         };
         assert!(file(&req(false), TargetOs::Linux).is_none());
         assert!(file(&req(true), TargetOs::MacOs).is_none());

@@ -110,6 +110,12 @@ pub(super) struct Layouts {
     /// The `any` tables code has only compared an address with (`Cx::table_mark`): empty statics,
     /// which become the tables where a value of the type is held as `any` after all.
     pub(super) marks: FxHashMap<TyId, crate::vir::StaticId>,
+    /// The classes code of this pass allocates an object of, with their bases; the definitions of
+    /// those shared code allocates, at whatever type arguments; and the classes of the program whose
+    /// `any` table was asked for while none was allocated (`Cx::note_made`).
+    pub(super) made: FxHashSet<TyId>,
+    pub(super) made_defs: FxHashSet<DefId>,
+    pub(super) unmade_held: FxHashSet<TyId>,
     /// Instantiation tables of generic interface methods, per (impl, concrete type, slot), and
     /// the type argument lists of each slot (glue/generic_slots.rs).
     pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,

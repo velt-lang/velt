@@ -362,10 +362,11 @@ pub(crate) fn emit_function(
     };
     let _ = writeln!(
         out,
-        "{} {name}({}) {attrs}{}{}{features}{comdat}{personality}{define_dbg} {{",
+        "{} {name}({}) {attrs}{}{}{}{features}{comdat}{personality}{define_dbg} {{",
         prefix,
         params,
         allocator_group(function),
+        crate::module::module_export(function, target),
         inline_attrs(
             function,
             caps.too_large(index),

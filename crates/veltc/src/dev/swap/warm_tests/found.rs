@@ -146,7 +146,9 @@ fn an_edit_that_needs_another_round_refuses() {
             "freezable types",
         ),
     ] {
+        // (It names `freeze` already: the first use loads std's part for frozen records.)
         let src = "function main() {
+  const z = Object.freeze({ z: 1 });
   const o: any = { a: 1 };
   const xs = [{ a: 1 }];
   console.log(o.a);
