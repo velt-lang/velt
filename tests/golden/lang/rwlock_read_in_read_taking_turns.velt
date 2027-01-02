@@ -101,7 +101,9 @@ async function main() {
   const drawing = shared(new RwLock(new Drawing()));
   console.log(drawing.read((d) => drawing.read((e) => e.shapes[1].area()) + d.shapes[0].area()));
   const loose = shared(new RwLock(new Loose()));
-  console.log(loose.read((d) => loose.read((e) => `${e.extra.deep.length}`) + `${d.extra.deep[1]}`));
+  console.log(
+    loose.read((d) => loose.read((e) => `${e.extra.deep.length}`) + `${d.extra.deep[1]}`),
+  );
   // Of two locks, one inside the other.
   console.log(store.read((s) => drawing.read((d) => nameOf(store) + d.shapes.length + s.name)));
 

@@ -365,10 +365,7 @@ impl FnLower<'_, '_> {
             }
             (false, _) => (LockCall::MutexLock, LockCall::MutexUnlock),
             (true, true) => (LockCall::RwLockRead, LockCall::RwLockReadUnlock),
-            (true, false) if read => (
-                LockCall::RwLockReadAlone,
-                LockCall::RwLockReadAloneUnlock,
-            ),
+            (true, false) if read => (LockCall::RwLockReadAlone, LockCall::RwLockReadAloneUnlock),
             (true, false) => (LockCall::RwLockWrite, LockCall::RwLockWriteUnlock),
         };
         let lock = self.field_place(&mplace, mutex, 0);
