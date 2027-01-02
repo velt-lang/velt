@@ -46,6 +46,9 @@ impl FnLower<'_, '_> {
             }
             return Operand::Copy(obj);
         }
+        if !framed {
+            self.cycle_safepoint_literal(ty);
+        }
         // `new Atomic<string>(s)`: the box holding `s` (atomic_str.rs).
         if let TyKind::Adt(d, args) = self.cx.kind(ty) {
             if args.len() == 1

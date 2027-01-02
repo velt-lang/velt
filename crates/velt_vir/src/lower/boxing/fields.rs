@@ -59,8 +59,6 @@ fields! {
     any_number
     contexts
     any_applies
-    any_calls
-    any_indexes
     set_fns
     any_promise_types
     any_never_calls

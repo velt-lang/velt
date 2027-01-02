@@ -392,7 +392,7 @@ fn check_callback(
 ) {
     // A callback written at a `Mutex`'s `with` takes along what only it uses (`moves`).
     let moved = match direct && at_mutex {
-        true => moves::into_lock(cx, res, c),
+        true => moves::into_lock(cx, s, res, c),
         false => FxHashSet::default(),
     };
     let (mut bodies, resolved, named) = take_bodies(cx, res, c);
