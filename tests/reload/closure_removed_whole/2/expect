@@ -1,3 +1,2 @@
-action: restart
-reason: make::{closure#0} was removed, but live values may still call it
-stdout: B
+action: swap
+stdout: A, B, C

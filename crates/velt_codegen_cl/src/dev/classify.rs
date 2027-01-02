@@ -258,8 +258,27 @@ fn main_change(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
-    let gone = |k: &str| !new.funcs.contains_key(k) || new.unused.contains(k);
-    removed(old, gone)
+    removed(old, |k| is_gone(new, k))
+}
+
+pub(super) fn is_gone(new: &Facts, key: &str) -> bool {
+    !new.funcs.contains_key(key) || new.unused.contains(key)
+}
+
+/// Are the values of closure `key` counted, and those made before the version after `old` keep its code?
+pub(super) fn leaves(old: &Facts, key: &str) -> bool {
+    let name = roles::display(roles::within(key));
+    old.leaving.iter().any(|of| name.starts_with(of.as_str()))
+}
+
+/// The functions of the program's own whose address `old` takes and that are `gone`, but for those it counts.
+pub(super) fn given_away<'a>(
+    old: &'a Facts,
+    gone: &'a dyn Fn(&str) -> bool,
+) -> impl Iterator<Item = &'a String> {
+    (old.address_taken.iter())
+        .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
+        .filter(|k| !roles::is_of_std(k) && !leaves(old, k))
 }
 
 /// What is said where a function whose address `old` takes is `gone` from the version after it. Of the
@@ -267,14 +286,11 @@ fn removed_entry_point(old: &Facts, new: &Facts) -> Option<String> {
 /// for the values that may call it ([`super::left`]). A closure that captures something else now is another one
 /// from then on: a value of the one before runs its old code, which knows its environment (`Facts::leaving`).
 pub(crate) fn removed(old: &Facts, gone: impl Fn(&str) -> bool) -> Option<String> {
-    let key = (old.address_taken.iter().map(String::as_str))
-        .filter(|k| !roles::is_pinned(k) && !old.unused.contains(*k) && gone(k))
-        .filter(|k| !roles::is_of_std(k))
-        .filter(|k| {
-            let name = roles::display(roles::within(k));
-            !old.leaving.iter().any(|of| name.starts_with(of.as_str()))
-        })
-        .min_by_key(|k| (k.starts_with("_G"), *k))?;
+    let first = given_away(old, &gone).min_by_key(|k| (k.starts_with("_G"), *k))?;
+    let key = match old.notes_gone {
+        true => super::gone::stands(old, &gone)?,
+        false => first,
+    };
     let name = roles::display(roles::within(key));
     Some(format!(
         "{name} was removed, but live values may still call it"

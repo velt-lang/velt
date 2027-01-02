@@ -27,6 +27,7 @@ mod reload_compared;
 mod reload_elsewhere;
 mod reload_first;
 mod reload_generators;
+mod reload_gone;
 mod reload_handed;
 mod reload_keeps;
 mod reload_kept;

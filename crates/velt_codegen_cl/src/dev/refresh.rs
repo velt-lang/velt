@@ -202,9 +202,12 @@ impl DevSession {
         Ok(Told { word, words })
     }
 
-    /// A caller that restarts the program where [`Self::stopped`] says so.
+    /// A caller that restarts the program where [`Self::stopped`] or [`Self::gone_that_runs`] says so.
     pub fn restarts_behind(&mut self, does: bool) {
         self.restarts_behind = does;
+        if let Some(running) = &mut self.running {
+            running.facts.notes_gone = does;
+        }
     }
 
     /// The module-level value whose initializer threw the first time it ran, if the program stands still for want

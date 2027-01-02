@@ -52,6 +52,22 @@ impl Words {
     }
 }
 
+impl Words {
+    /// The next call is noted, as that of a function which wasn't called yet. Is there code to go on to?
+    pub fn watch(&self) -> bool {
+        let code = self.code.load(Ordering::Acquire);
+        if code != 0 {
+            self.called.store(0, Ordering::Relaxed);
+            self.starts_with(code);
+        }
+        code != 0
+    }
+
+    pub fn was_called(&self) -> bool {
+        self.called.load(Ordering::Relaxed) != 0
+    }
+}
+
 /// The code of a function without a body, which no piece will ever have: a call of one is a fault of the
 /// compiler's, and ends the process instead of waiting for ever.
 pub(super) extern "C" fn no_body() {

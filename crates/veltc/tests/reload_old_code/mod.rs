@@ -160,15 +160,21 @@ fn a_save_in_between_takes_the_place_of_the_restart() {
     assert!(!lines.iter().any(|l| l.contains("two 1 2")), "{lines:?}");
 }
 
-/// A function that captures nothing is not counted: where one was made, the save restarts at once.
+/// A function that captures nothing is not counted: once its old code is called, a while after the save, the
+/// program restarts.
 #[test]
-fn a_function_without_captures_restarts_at_once() {
+fn a_function_without_captures_restarts_when_it_is_called() {
     let case = Case::start(&program("\"one\"", "", ""), &[]);
     case.prints(Mark::default(), "one");
     let mark = case.save(&program("`two ${n}`", "", ""));
+    case.says(mark, SWAPPED);
+    case.says(
+        mark,
+        "is gone, and its old code is still called: the program restarts",
+    );
     case.says(mark, RESTARTED);
     case.prints(mark, "two 1");
-    assert_eq!(case.said(mark, SWAPPED) + case.said(mark, IN_USE), 0);
+    assert_eq!(case.said(mark, IN_USE), 0);
 }
 
 /// A program whose functions end in every way there is, each time around: all capture `plus`, and one more

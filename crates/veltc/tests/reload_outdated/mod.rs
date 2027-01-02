@@ -300,12 +300,14 @@ fn in_a_package(helper: fn(&str) -> String) {
     case.answers(mark, "a swaps 1", [false, false, false, true, true, false]);
 }
 
-/// A function without captures restarts the program, after which nothing is outdated.
+/// A function without captures that calls something in a loop, so that it may run at the save, restarts the
+/// program, after which nothing is outdated.
 #[test]
 fn after_a_restart_nothing_is_outdated() {
     let main = |setup: &str| main_of("./helper", setup, "a");
+    let looping = "return () => { let t = \"\"; for (const f of [() => \"o\", () => \"ne\"]) t += f(); return t; };";
     let case = Case::start(&[
-        ("main.velt", &main("return () => \"one\";")),
+        ("main.velt", &main(looping)),
         ("helper.velt", &helper("count + n")),
     ]);
     case.answers(Mark::default(), "a swaps 0", ALL_NEW);

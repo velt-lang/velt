@@ -8,6 +8,9 @@
 //! running program (`dev/restart_behind.rs`), and gives it up if the last of them ends first. It does the same
 //! for a program that stands still, as a module-level value it needs threw when it was made for the first time
 //! (velt_codegen_cl `DevSession::stopped`).
+//!
+//! A function that captures nothing has no environment, so nobody knows how many values of one that is gone there
+//! are. Of these it is seen whether one is called once the program had its time (velt_codegen_cl `dev/gone.rs`).
 
 use std::time::{Duration, Instant};
 
@@ -124,6 +127,20 @@ pub(super) struct Stale {
     pub broken: bool,
     /// Since when the program may come to module-level values it never made before.
     first: Option<Instant>,
+    /// Since when functions are gone that a value may call; and what became of their calls.
+    gone: Option<(Instant, Calls)>,
+    /// The program's root file, as people know it.
+    pub root: String,
+}
+
+/// What is known of the calls of functions that are gone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Calls {
+    /// The program has its time still.
+    NotAsked,
+    Noted,
+    /// There was one: the supervisor was told.
+    Seen,
 }
 
 impl Default for Stale {
@@ -135,15 +152,18 @@ impl Default for Stale {
             told: false,
             broken: false,
             first: None,
+            gone: None,
+            root: String::new(),
         }
     }
 }
 
 impl Stale {
     /// A version is swapped in, built from `files`, that leaves the closures `left` as well.
-    /// `first`: it makes module-level values for the first time.
-    pub fn swapped(&mut self, left: Left, files: &[ReadFile], first: bool) {
+    /// `first`: it makes module-level values for the first time. `gone`: a value may call a function that is gone.
+    pub fn swapped(&mut self, left: Left, files: &[ReadFile], (first, gone): (bool, bool)) {
         self.first = first.then(Instant::now);
+        self.gone = gone.then(|| (Instant::now(), Calls::NotAsked));
         let over = Some(Instant::now());
         (self.left.0).extend(left.0.into_iter().map(|old| Old { over, ..old }));
         self.files = files.to_vec();
@@ -158,6 +178,16 @@ impl Stale {
     /// A save came: the supervisor gave up what it made ready.
     pub fn saved(&mut self) {
         self.told = false;
+        if let Some((_, calls @ Calls::Seen)) = &mut self.gone {
+            *calls = Calls::Noted;
+        }
+    }
+
+    fn patience(&self, asks: bool) -> Duration {
+        self.patience.unwrap_or(match asks {
+            true => PATIENCE_WITH_ONE_THAT_ASKS,
+            false => PATIENCE,
+        })
     }
 
     /// When to look the next time; `None`: there is nothing to look at.
@@ -169,13 +199,65 @@ impl Stale {
                 false => later,
             });
         }
+        let called = (self.gone.filter(|_| !self.broken)).and_then(|(_, calls)| match calls {
+            Calls::NotAsked => Some(told),
+            Calls::Noted => Some(later),
+            Calls::Seen => None,
+        });
         let any = !self.left.0.is_empty() && !self.broken;
         let over = self.left.0.iter().any(|old| old.over.is_some());
-        any.then_some(match (over, self.told) {
+        let values = any.then_some(match (over, self.told) {
             (_, true) => told,
             (true, _) => first,
             _ => later,
+        });
+        values.into_iter().chain(called).min()
+    }
+
+    /// Looks whether a function that is gone is called. `watch`: has its calls noted from now on; `runs`: one that was
+    /// called since.
+    pub fn look_at_gone(
+        &mut self,
+        now: Instant,
+        watch: impl FnOnce(),
+        runs: impl FnOnce() -> Option<String>,
+        asks: bool,
+    ) -> Option<Told> {
+        let patience = self.patience(asks);
+        let (since, calls) = self.gone.as_mut().filter(|_| !self.told)?;
+        if *calls == Calls::NotAsked {
+            // (A page drawn again lets go of its old functions by calling some.)
+            if now.duration_since(*since) >= patience {
+                watch();
+                *calls = Calls::Noted;
+            }
+            return None;
+        }
+        let name = runs()?;
+        *calls = Calls::Seen;
+        self.told = true;
+        Some(Told::Stale {
+            reason: format!(
+                "{} is gone, and its old code is still called",
+                self.shown(&name)
+            ),
+            program: None,
         })
+    }
+
+    /// The function `name` (`ui/list::Row::{closure#2}`) as people know it: what it is called or is written in, and
+    /// its file.
+    fn shown(&self, name: &str) -> String {
+        let (of, inside) = match name.split_once("::{closure#") {
+            Some((of, _)) => (of, "a function in "),
+            None => (name, ""),
+        };
+        let (module, item) = of.rsplit_once("::").unwrap_or(("", of));
+        let file = match module {
+            "" => self.root.clone(),
+            module => format!("{module}.velt"),
+        };
+        format!("{inside}`{item}` ({file})")
     }
 
     /// Looks whether the program stands still for want of a value (`stopped`: why), which it `may` yet do.
@@ -197,8 +279,9 @@ impl Stale {
                 _ => old.over = old.over.or(Some(now)),
             }
         }
-        // (A program that stands still gives none back.)
-        if self.told && self.first.is_some() {
+        // (A program that stands still gives none back, and what was called once may be again.)
+        let seen = self.gone.is_some_and(|(_, calls)| calls == Calls::Seen);
+        if self.told && (self.first.is_some() || seen) {
             return None;
         }
         // The one that has lived longest.
@@ -206,10 +289,7 @@ impl Stale {
         let Some(old) = alive.min_by_key(|old| old.over) else {
             return std::mem::take(&mut self.told).then_some(Told::NoneLeft);
         };
-        let patience = self.patience.unwrap_or(match asks {
-            true => PATIENCE_WITH_ONE_THAT_ASKS,
-            false => PATIENCE,
-        });
+        let patience = self.patience(asks);
         let stays = |since| now.duration_since(since) >= patience;
         if self.told || !old.over.is_some_and(stays) {
             return None;
@@ -241,7 +321,7 @@ mod tests {
             patience: None,
             ..Stale::default()
         };
-        stale.swapped(Left(vec![one("a"), one("b")]), &[], false);
+        stale.swapped(Left(vec![one("a"), one("b")]), &[], (false, false));
         stale
     }
 
@@ -259,7 +339,7 @@ mod tests {
         assert_eq!(s.names(), ["a", "b"]);
         assert_eq!(s.look(Instant::now(), |_| 0, false), None);
         s.saved();
-        s.swapped(Left(vec![one("c")]), &[], false);
+        s.swapped(Left(vec![one("c")]), &[], (false, false));
         assert_eq!(s.names(), ["a", "b", "c"]);
     }
 
@@ -303,7 +383,7 @@ mod tests {
         assert_eq!(s.look(late, b, false), None);
         assert_eq!(s.look(late + PATIENCE, b, false), told(said));
         s.saved();
-        s.swapped(Left(vec![one("c")]), &[], false);
+        s.swapped(Left(vec![one("c")]), &[], (false, false));
         assert_eq!(s.look(late + PATIENCE, b, false), told(said));
     }
 
@@ -311,7 +391,7 @@ mod tests {
     #[test]
     fn a_program_that_stands_still_restarts() {
         let mut s = Stale::default();
-        s.swapped(Left(vec![one("a")]), &[], true);
+        s.swapped(Left(vec![one("a")]), &[], (true, false));
         assert_eq!(s.next_look(), Some(LOOKS[0]));
         assert_eq!(s.look_at_first(None, true), None);
         let why = || Some("it threw".to_string());
@@ -322,7 +402,7 @@ mod tests {
         assert_eq!(s.look_at_first(why(), true), told("it threw"));
         // One that made them all needs no look.
         let mut s = Stale::default();
-        s.swapped(Left::default(), &[], true);
+        s.swapped(Left::default(), &[], (true, false));
         assert_eq!(s.look_at_first(None, false), None);
         assert_eq!(s.next_look(), None);
     }
@@ -331,5 +411,38 @@ mod tests {
     fn nothing_is_looked_at_without_an_old_one() {
         assert_eq!(Stale::default().next_look(), None);
         assert_eq!(stale().next_look(), Some(LOOKS[0]));
+    }
+
+    /// The calls of functions that are gone: none is asked for before the program had its time, and one is said
+    /// once, however many are called and however often, until the next save.
+    #[test]
+    fn a_function_that_is_gone_and_called_asks_for_a_restart_once() {
+        let mut s = Stale {
+            patience: None,
+            root: "main.velt".into(),
+            ..Stale::default()
+        };
+        s.swapped(Left::default(), &[], (false, true));
+        let start = Instant::now();
+        let never = || -> Option<String> { panic!("asked too early") };
+        let mut watched = 0;
+        assert_eq!(s.look_at_gone(start, || watched += 1, never, false), None);
+        let late = start + PATIENCE * 2;
+        assert_eq!(s.look_at_gone(late, || watched += 1, never, true), None);
+        assert_eq!(s.look_at_gone(late, || watched += 1, never, false), None);
+        assert_eq!(watched, 1);
+        let look = |s: &mut Stale, name: Option<&str>| {
+            let again = || panic!("noted already");
+            s.look_at_gone(late, again, || name.map(String::from), false)
+        };
+        assert_eq!(look(&mut s, None), None);
+        let said = "a function in `Row` (ui/list.velt) is gone, and its old code is still called";
+        assert_eq!(look(&mut s, Some("ui/list::Row::{closure#2}")), told(said));
+        assert_eq!(look(&mut s, Some("ui/list::Row::{closure#2}")), None);
+        assert_eq!(s.look(late, |_| 0, false), None);
+        assert_eq!(s.next_look(), None);
+        s.saved();
+        let said = "`tick` (main.velt) is gone, and its old code is still called";
+        assert_eq!(look(&mut s, Some("tick")), told(said));
     }
 }

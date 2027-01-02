@@ -311,9 +311,14 @@ optimized from the running version's kept state; see [the warm front end](dev-wa
    ends first, that is given up. A save in between gives it up too, and the old ones of all versions
    count from then on, each with its second from the swap that left it. The count never says too few:
    what is not given back in the way of all others counts for good. A closure that is taken out and put
-   back is another one, with a number that no version has used. A closure that captures nothing has no
-   environment, so one that was made may live anywhere: then the save restarts at once. So it does under
-   `velt dev --control`, where the editor says when to restart.
+   back is another one, with a number that no version has used. A function that is gone and captures
+   nothing has no environment, so how many values of it live isn't known. Whether its old code still runs is
+   seen: a value calls it through its trampoline, and a second after the swap the slots of those that are gone
+   lead to a stub that notes a call and goes on to the old code (velt_codegen_cl `dev/gone.rs`). The first one
+   noted is said, by the function and its file, and the restart made ready as above; until there is one nothing
+   is said, and no other function's slot is touched. Code that runs at the save and goes on without a call can't
+   be seen so: where a function that is gone waits (an async one, a generator), or calls something in a loop,
+   the save restarts at once. So it does under `velt dev --control`, where the editor says when to restart.
 
 ## Compilation
 
@@ -361,7 +366,7 @@ order, each with its message:
 | the module state's layout changed | `module state gained a slot` |
 | the signature of a function whose address live data may hold changed | `the signature of greet changed` |
 | one of `main`'s keys changed | `main changed (it already ran)` |
-| a key of the program's own whose address was taken disappeared, or is used no more (a warm version keeps it) | `f was removed, but live values may still call it` |
+| a key of the program's own whose address was taken disappeared, or is used no more (a warm version keeps it), and its code may run on without a call (decision 6) | `f was removed, but live values may still call it` |
 | a function, a layout or a type's table that earlier versions had is there again, and otherwise | as of one that changed |
 | a closure's code is now what another one's of its function was (the names below were not kept) | `closures in main were added or reordered` |
 

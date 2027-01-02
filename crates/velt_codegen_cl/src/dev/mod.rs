@@ -25,6 +25,7 @@ mod alike;
 mod classify;
 pub(crate) mod entry_stubs;
 mod facts;
+mod gone;
 mod kept;
 pub(crate) mod late;
 mod left;
@@ -125,6 +126,8 @@ pub struct DevSession {
     first: Vec<(u32, String)>,
     /// [`Self::restarts_behind`].
     restarts_behind: bool,
+    /// The functions values may call that are gone ([`gone`]).
+    gone: gone::Gone,
     /// The names of what the last reload runs again ([`Self::made_again`]).
     again: Vec<String>,
     /// The initializers of the running version ([`refresh`]).
@@ -220,6 +223,7 @@ impl DevSession {
             notes: None,
             first: vec![],
             restarts_behind: false,
+            gone: Default::default(),
             again: vec![],
             inits: refresh::Inits::default(),
             replaced_from: None,
@@ -388,6 +392,7 @@ impl DevSession {
                 return Some(Err(missing));
             }
         }
+        let gone = change.given_away(running);
         kept.apply(running, program, change);
         self.left.no_longer_taken(kept.no_longer_taken());
         if let Some(old) = &whole {
@@ -420,6 +425,7 @@ impl DevSession {
         self.move_positions(program, Some(&changed.functions), &compiled);
         self.tell(keys.len());
         self.kept = Some(kept);
+        self.gone_are(gone);
         Some(Ok(Reload::Swapped {
             functions: keys.len(),
         }))
@@ -538,7 +544,9 @@ impl DevSession {
                 }
                 let compiled: FxHashSet<&str> = keys.iter().map(String::as_str).collect();
                 self.move_positions(program, changed.map(|c| &c.functions[..]), &compiled);
+                let (next, gone) = self.gone_from(next, same_sources);
                 let before = self.running.replace(next);
+                self.gone_are(gone);
                 self.leaves(before);
                 self.tell(keys.len());
                 Ok(Reload::Swapped {
