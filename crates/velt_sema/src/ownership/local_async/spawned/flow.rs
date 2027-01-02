@@ -207,10 +207,16 @@ impl Flow {
         let also = self.found.reads_for(v, s.written.is_some());
         let all = self.reads.get(&v).into_iter().flatten().chain(also);
         for r in all.filter(|r| r.meets(fields)) {
-            if s.written.is_some_and(|w| self.found.is_other(r, w)) {
+            if (s.written).is_some_and(|w| self.found.is_other(r, w) || self.makes_copy(r)) {
                 continue;
             }
             if r.touch(fields, ask).reads {
+                reads.push(r.at);
+            }
+        }
+        for (r, path) in s.written.iter().flat_map(|_| self.reads_of_copies(v)) {
+            let other = s.written.is_some_and(|w| found::are_apart(&path, w));
+            if r.meets(fields) && !other && r.touch(fields, ask).reads {
                 reads.push(r.at);
             }
         }

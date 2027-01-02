@@ -8,7 +8,7 @@ use velt_common::Span;
 
 use crate::hir::LocalId;
 
-use super::super::touched::{any_element, is_element, is_unnumbered};
+use super::super::touched::{any_element, is_any, is_element};
 use super::super::Whose;
 use super::{meet, Access, Flow, Node};
 
@@ -20,6 +20,14 @@ pub(super) struct Found {
     /// The names of parts, and the `const`s that are a copy of an array, with the same elements.
     pub parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     pub copies: FxHashMap<LocalId, (Whose, Vec<String>)>,
+    /// Where the elements of those copies begin in the array, if they are in their order.
+    pub starts: FxHashMap<LocalId, u64>,
+    /// The calls that are a part of a place that is read (`c.rows.slice(1)[0].v`): it says what they read.
+    pub through: FxHashSet<Span>,
+    /// The calls that ask which element a value is (`c.rows.includes(r)`), with how many fields lead to one.
+    pub which: FxHashMap<Span, usize>,
+    /// The calls that make one of `copies`: which.
+    pub made_at: FxHashMap<Span, LocalId>,
     /// The names of elements read through a copy that has no name (`for (const r of c.rows.slice())`), and of
     /// what `find` gives.
     pub of_copies: FxHashSet<LocalId>,
@@ -57,15 +65,56 @@ impl Found {
         self.stores.iter().filter(set).map(|x| x.1.at)
     }
 
-    /// Does `r` read another element than the one `written` is in, by their numbers?
+    /// Does `r` read another element than the one `written` is in, by their numbers, or nothing that is in one?
     pub fn is_other(&self, r: &Access, written: &[String]) -> bool {
-        let Some(path) = self.paths.get(&r.span) else {
-            return false;
-        };
-        let differ = path.iter().zip(written).find(|(a, b)| a != b);
-        let told = |f: &String| is_element(f) && !is_unnumbered(f);
-        meet(path, &r.fields) && differ.is_some_and(|(a, b)| told(a) && told(b))
+        if (self.which.get(&r.span)).is_some_and(|n| r.fields.len() < *n && *n < written.len()) {
+            return true;
+        }
+        if self.through.contains(&r.span) && r.into.is_none() && !r.fields.iter().any(|f| is_any(f))
+        {
+            return true;
+        }
+        let path = self.paths.get(&r.span);
+        path.is_some_and(|p| meet(p, &r.fields) && are_apart(p, written))
     }
+}
+
+/// Is `path` in another element than `written`?
+pub(super) fn are_apart(path: &[String], written: &[String]) -> bool {
+    let differ = path.iter().zip(written).find(|(a, b)| a != b);
+    differ.is_some_and(|(a, b)| told_apart(a, b))
+}
+
+/// Are elements `a` and `b` two by their numbers? The last one is taken for another than the first; than
+/// any other it may be the same.
+fn told_apart(a: &str, b: &str) -> bool {
+    let number = |f: &str| f.strip_prefix("[?")?.strip_suffix(']').map(str::to_string);
+    let (Some(a), Some(b)) = (number(a), number(b)) else {
+        return false;
+    };
+    match (a.parse::<i64>(), b.parse::<i64>()) {
+        (Ok(x), Ok(y)) => x != y && ((x < 0) == (y < 0) || x.min(y) == -1 && x.max(y) == 0),
+        (Ok(x), Err(_)) => is_before(x, &b),
+        (Err(_), Ok(y)) => is_before(y, &a),
+        _ => false,
+    }
+}
+
+/// Element `f` of a copy whose elements begin at `start`, as one of the array it was made of.
+fn moved(f: &str, start: Option<u64>) -> String {
+    let number = f.strip_prefix("[?").and_then(|f| f.strip_suffix(']'));
+    let n = number.and_then(|n| n.parse::<u64>().ok());
+    match (n, start) {
+        (Some(n), Some(s)) => any_element(n.checked_add(s).map(|n| n.to_string())),
+        (None, Some(s)) if s > 0 => any_element(Some(format!("{s}+"))),
+        _ => any_element(None),
+    }
+}
+
+/// Is element `n` none of those `from` a number on (`1+`)?
+fn is_before(n: i64, from: &str) -> bool {
+    let from = from.strip_suffix('+').and_then(|x| x.parse::<i64>().ok());
+    n >= 0 && from.is_some_and(|x| n < x)
 }
 
 impl Flow {
@@ -85,6 +134,58 @@ impl Flow {
             Some(fields) => Some((fields, false)),
             None => self.by_found(v, (w, a), levels).map(|f| (f, true)),
         }
+    }
+
+    /// Is `r`, a read of an array, only the making of a copy whose own reads
+    /// [`reads_of_copies`](Self::reads_of_copies) gives?
+    pub(super) fn makes_copy(&self, r: &Access) -> bool {
+        let copy = self.found.made_at.get(&r.span);
+        r.into.is_none() && copy.is_some_and(|x| self.is_followed(*x))
+    }
+
+    /// Is all that is done with copy `x` a read of it, and nothing of it has another name?
+    fn is_followed(&self, x: LocalId) -> bool {
+        let names = self.parts.values().chain(self.found.parts.values());
+        let mut names = names.chain(self.found.copies.values());
+        !self.reassigned(x) && self.keeps_elements(x) && !names.any(|(w, _)| *w == Whose::Local(x))
+    }
+
+    /// What is read of `v` by a copy of it or of a part (`const rest = c.rows.slice(1); rest[0].v`), as places
+    /// of `v`, with the numbers of the elements.
+    pub(super) fn reads_of_copies(&self, v: Whose) -> Vec<(Access, Vec<String>)> {
+        let mut out = vec![];
+        for (x, (of, before)) in &self.found.copies {
+            if *of != v || !self.is_followed(*x) {
+                continue;
+            }
+            let start = self.found.starts.get(x).copied();
+            let w = Whose::Local(*x);
+            let all = [&self.reads, &self.found.reads];
+            for a in all.iter().filter_map(|r| r.get(&w)).flatten() {
+                let mut path = a.fields.clone();
+                if let Some(p) = self
+                    .found
+                    .paths
+                    .get(&a.span)
+                    .filter(|p| p.len() <= path.len())
+                {
+                    path[..p.len()].clone_from_slice(p);
+                }
+                if let Some(f) = path.first_mut().filter(|f| is_element(f)) {
+                    *f = moved(f, start);
+                }
+                let on = |fields: &[String]| before.iter().chain(fields).cloned().collect();
+                let read = Access {
+                    fields: on(&a.fields),
+                    at: a.at,
+                    into: a.into,
+                    method: a.method,
+                    span: a.span,
+                };
+                out.push((read, on(&path)));
+            }
+        }
+        out
     }
 
     /// The part of a value that local `l` is a name for.
@@ -107,6 +208,14 @@ impl Flow {
         mut levels: usize,
     ) -> Option<Vec<String>> {
         let mut out = a.fields.clone();
+        if matches!(w, Whose::Local(x) if self.found.starts.contains_key(&x)) {
+            // With the numbers written there.
+            let path = self.found.paths.get(&a.span);
+            out = path
+                .filter(|p| p.len() == out.len())
+                .unwrap_or(&out)
+                .clone();
+        }
         for _ in 0..8 {
             if w == v {
                 return Some(out);
@@ -117,8 +226,9 @@ impl Flow {
                 if levels < 2 || !self.keeps_elements(x) {
                     return None;
                 }
+                let start = self.found.starts.get(&x);
                 if let Some(f) = out.first_mut() {
-                    *f = any_element(None);
+                    *f = moved(f, start.copied());
                 }
             }
             out.splice(0..0, before.iter().cloned());
