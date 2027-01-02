@@ -738,11 +738,11 @@ with_proxied_hooks! {
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool throws TypeError);
     /// `Object.entries(o)` of an `any` that may be a proxy.
-    any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)]);
+    any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)] throws TypeError);
     /// Whether `for (const k in o)` of an `any` visits `k` at its turn (`for_in_proxy.rs`).
     any_for_in_has => lang_hooks_proxy, "anyForInHas", sig((&any, move string) -> bool);
     /// The keys `for (const k in o)` of an `any` visits (`velt_sema` `for_in_proxy.rs`).
-    any_for_in_keys => lang_hooks_proxy, "anyForInKeys", sig((&any) -> [string]);
+    any_for_in_keys => lang_hooks_proxy, "anyForInKeys", sig((&any) -> [string] throws TypeError);
     /// `o[k]` of an `any` with a key that may be a symbol (`dynamic_member.rs`, `dynamic_write.rs`).
     any_get_key => lang_hooks_proxy, "anyGetKey", sig((move any, &any) -> any);
     /// `o[KEY]` of an `any` with a symbol constant `KEY` (`dynamic_member.rs`, `dynamic_write.rs`).
@@ -771,7 +771,7 @@ mod range_faults;
 mod text_faults;
 pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
-pub use range_faults::{literal_passes, range_fault, RangeFault, RANGE_FAULTS};
+pub use range_faults::{leaving_variant, literal_passes, range_fault, RangeFault, RANGE_FAULTS};
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]

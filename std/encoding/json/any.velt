@@ -44,14 +44,14 @@ export function jsonPresent(v: any): bool {
 /** `JSON.stringify` of a dynamic value itself: one without a JSON form is a `TypeError`. */
 export function checkJsonTop(v: any): void {
   if (!jsonPresent(v)) {
-    panic(
-      "TypeError: `JSON.stringify` of `undefined`, a function or a symbol returns `undefined`, which is not supported through `any` yet (#924)",
+    throw new TypeError(
+      "`JSON.stringify` of `undefined`, a function or a symbol returns `undefined`, which is not supported through `any` yet (#924)",
     );
   }
 }
 
 export function unsupported(): never {
-  panic("TypeError: `JSON.stringify` through `any` is not supported for this value yet (#924)");
+  throw new TypeError("`JSON.stringify` through `any` is not supported for this value yet (#924)");
 }
 
 /**

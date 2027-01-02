@@ -85,17 +85,8 @@ pub fn std_os_files(root: &Path) -> std::collections::BTreeMap<String, String> {
         "it picks each OS's files".to_string(),
     );
     for line in imports.lines().map(str::trim) {
-        for key in IMPORT_KEYS {
-            let Some(rest) = line.strip_prefix(key).and_then(|r| r.strip_prefix(':')) else {
-                continue;
-            };
-            if let Some(file) = rest.split('"').nth(1) {
-                let file = file.trim_start_matches("./");
-                out.insert(
-                    format!("std/{file}"),
-                    format!("std/imports.velt loads it for {key}"),
-                );
-            }
+        for (key, file) in picked(line) {
+            out.insert(file, format!("std/imports.velt loads it for {key}"));
         }
     }
     let mut files = vec![];
@@ -108,6 +99,19 @@ pub fn std_os_files(root: &Path) -> std::collections::BTreeMap<String, String> {
         }
     }
     out
+}
+
+/// The files a line of std/imports.velt picks by an [`IMPORT_KEYS`] key: one (`win32: "./a.velt",`), or
+/// those of an entry written on one line (`"#a": { win32: "./a.velt", default: "./b.velt" },`).
+fn picked(line: &str) -> Vec<(&'static str, String)> {
+    let inside = line.split_once('{').map_or(line, |(_, inside)| inside);
+    let parts = inside.split(',').filter_map(|part| {
+        let (key, file) = part.trim().split_once(':')?;
+        let key = IMPORT_KEYS.iter().find(|k| **k == key)?;
+        let file = file.split('"').nth(1)?;
+        Some((*key, format!("std/{}", file.trim_start_matches("./"))))
+    });
+    parts.collect()
 }
 
 /// Why Windows and macOS check everything, or `None` when the OS-sensitive subset is enough.

@@ -155,6 +155,7 @@ impl<'m> Ctx<'m> {
             ctor_this_calls: Vec::new(),
             changes_held: FxHashSet::default(),
             closure_changes: FxHashMap::default(),
+            crossed_closures: FxHashSet::default(),
             value_of_classes: (0, Vec::new()),
             to_primitive_classes: (0, Vec::new()),
             runs_code: FxHashSet::default(),

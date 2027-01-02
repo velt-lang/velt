@@ -4,6 +4,7 @@
 // the same memory. The glue has some ready, so a start is a message to the page's thread, which
 // hands it on. What the instance needs is made here: a stack and the thread-local values' block.
 
+import { inline, noteStdUse } from "velt/lang/intrinsics";
 import { place } from "./heap_spans";
 
 declare host("velt:threads") function count(): u32;
@@ -42,4 +43,10 @@ function run(f: usize, arg: usize): bool {
   }
   begin(f as u32, arg as u32, stack as u32, STACK as u32);
   return true;
+}
+
+/** A task is spawned, or the workers counted: the program has the code for several. */
+@inline("always")
+export function severalWorkers(): void {
+  noteStdUse("spawns");
 }
