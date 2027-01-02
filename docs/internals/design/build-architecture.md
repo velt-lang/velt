@@ -646,7 +646,7 @@ integrity hash, plus the content hash of its files for a path or git dependency)
 hash of every unit it imports, in import order; the target triple, CPU and feature mask; the
 options that change checking or code (release or debug, cell checks, debug info, backend,
 `VELT_LLVM_OPT` for code only); and the build's conditions and the root package's `define`
-constants. Because the key holds the imports' interface hashes and not their contents, an edit to
+constants (a package's own `define` is in its manifest, and so in its contents). Because the key holds the imports' interface hashes and not their contents, an edit to
 a unit's function bodies that leaves its interface unchanged does not change its dependents' keys.
 
 A function's code entry records the facts its lowering consulted (is this type counted? does the

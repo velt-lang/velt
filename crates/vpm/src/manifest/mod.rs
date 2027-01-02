@@ -155,7 +155,7 @@ pub struct Manifest {
     pub jsx: Option<JsxConfig>,
     /// `define`: build-time constants, name → the source of a literal (`"false"`,
     /// `"\"1.0.1\""`), as Vite's `define`: every use of the name as a value in the build's
-    /// modules is that literal ([`define_literal`]). Only the root package's apply.
+    /// modules is that literal ([`define_literal`]). A package's apply to its own modules, and the root package's to every module, over theirs.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub define: BTreeMap<String, String>,
     /// `tsCompat`: folders, relative to the package root, whose modules stay in the
