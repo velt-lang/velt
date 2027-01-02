@@ -1,0 +1,106 @@
+// The value of a key a record doesn't have, used: the `TypeError` is one a `catch` takes, of the
+// same function or of one that calls it (#7103).
+type Point = { b: number; f?: () => number };
+const points: Record<string, Point> = {};
+const lists: Record<string, number[]> = {};
+const nested: Record<string, Record<string, number>> = {};
+const calls: Record<string, () => number> = {};
+
+function said(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "no error");
+  } catch (e) {
+    console.log(name, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+// In the function that has the `catch`.
+try {
+  points["a"].b = 5;
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  console.log(points["a"].b);
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  lists["a"].push(1);
+} catch {
+  console.log("push");
+}
+
+// In one it calls.
+const key = "k" + String(points["x"] === undefined);
+said("read", () => console.log(points["a"].b));
+said("read by a variable", () => console.log(points[key].b));
+said("write", () => {
+  points["a"].b = 5;
+});
+said("update", () => {
+  points["a"].b += 5;
+});
+said("method", () => {
+  lists["a"].push(1);
+});
+said("element", () => console.log(lists["a"][0]));
+said("element write", () => {
+  lists["a"][0] = 1;
+});
+said("record in a record", () => console.log(nested["a"]["b"]));
+said("record in a record, write", () => {
+  nested["a"]["b"] = 5;
+});
+said("call", () => {
+  calls["a"]();
+});
+said("iterated", () => {
+  for (const x of lists["a"]) console.log(x);
+});
+said("taken apart", () => {
+  const { b } = points["a"];
+  console.log(b);
+});
+said("held", () => {
+  const p = points["a"];
+  console.log(p.b);
+});
+
+// The error passes a `finally`, and the promise of an async function takes it.
+function passes(): number {
+  try {
+    return lists["a"].length;
+  } finally {
+    console.log("finally");
+  }
+}
+said("finally", () => console.log(passes()));
+async function later(k: string): Promise<number> {
+  await null;
+  return points[k].b;
+}
+async function main(): Promise<void> {
+  try {
+    console.log(await later("a"));
+  } catch (e) {
+    console.log("later", (e as Error).message);
+  }
+  const all = await Promise.allSettled([later("a"), later("b")]);
+  console.log(all.map((r) => r.status).join());
+  points["a"] = { b: 1 };
+  console.log(await later("a"), points["a"].b);
+}
+main();
+
+// A key known at run time is named, as often as it is asked.
+const at = (r: Record<string, number[]>, k: string, i: number): number => r[k][i];
+for (const i of [0, 1, 20]) {
+  said("element " + String(i), () => console.log(at(lists, key, i)));
+}
+const name = "prop" + String(lists["x"] === undefined);
+said("named", () => console.log(nested[key][name]));
+said("named, write", () => {
+  nested[key][name] = 1;
+});
