@@ -33,6 +33,20 @@ fn declare_fields() {
 }
 
 #[test]
+fn declared_types() {
+    round_trips(
+        "declare interface A {\n  x: number;\n}\n\nexport declare interface B {\n  y: A;\n}\n",
+    );
+    round_trips("declare type C = string;\nexport declare type D = C[];\n");
+    round_trips(
+        "declare enum E {\n  One = 1,\n}\n\nexport declare const enum F {\n  Two = 2,\n}\n",
+    );
+    // The word in a comment is no modifier.
+    let got = format_source("export /* declare */ type G = string;\n").expect("formats");
+    assert_eq!(got, "export type G = string; /* declare */\n");
+}
+
+#[test]
 fn override_fields() {
     round_trips(
         "class B extends A {\n  override kind = \"b\";\n  override n: number = 2;\n  private override readonly x: string;\n}\n",

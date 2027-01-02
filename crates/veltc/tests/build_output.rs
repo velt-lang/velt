@@ -1,7 +1,8 @@
 //! `velt build -o` to something that is no ordinary file: the null device takes a program that is
 //! thrown away, as with `cc -o /dev/null`; a directory, a device or a pipe is refused. Neither puts a
 //! file in its place or beside it. (Through a link to the device: a build that took its place would
-//! break the machine for whoever runs the tests as root.)
+//! break the machine for whoever runs the tests as root.) Also where `velt run` puts programs, and
+//! a text that cannot be written.
 
 #![cfg(unix)]
 
@@ -120,4 +121,51 @@ fn an_output_that_is_no_file_is_refused() {
         let o = velt(p.path(), &["build", "main.velt", "-o", "out/link"]);
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     }
+}
+
+/// `--emit vir` and `--emit llvm` onto a full disk: what stands there is cut off, which must be said.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_text_that_cannot_be_written_is_an_error() {
+    let p = project();
+    for emit in ["--emit=vir", "--emit=llvm"] {
+        let full = std::fs::OpenOptions::new().write(true).open("/dev/full");
+        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", emit, "main.velt"])
+            .current_dir(p.path())
+            .env_remove("CLICOLOR_FORCE")
+            .stdout(full.unwrap())
+            .output()
+            .expect("run velt");
+        let err = refused(&o);
+        assert!(err.contains("error: cannot write the output: "), "{err}");
+    }
+}
+
+/// Two files of one name in two directories are two programs to `velt run`: neither takes the
+/// other's place below the current directory.
+#[test]
+fn files_of_two_directories_are_kept_apart() {
+    let p = project();
+    for dir in ["a", "b"] {
+        std::fs::create_dir(p.path().join(dir)).unwrap();
+        let text = format!("console.log(\"{dir}\");\n");
+        std::fs::write(p.path().join(dir).join("main.velt"), text).unwrap();
+    }
+    for file in ["a/main.velt", "b/main.velt", "main.velt"] {
+        let o = velt(p.path(), &["run", file]);
+        assert!(o.status.success(), "{o:?}");
+    }
+    let built = p.path().join("target/velt");
+    let mut said: Vec<String> = (names(&built).iter())
+        .map(|n| match built.join(n).is_dir() {
+            true => built.join(n).join("main"),
+            false => built.join(n),
+        })
+        .filter(|f| f.file_name().is_some_and(|n| n == "main") && f.is_file())
+        .map(|f| no_window::command(f).output().expect("run the program"))
+        .map(|o| String::from_utf8(o.stdout).unwrap())
+        .collect();
+    said.sort();
+    assert_eq!(said, ["a\n", "b\n", "ran\n"]);
 }

@@ -2,7 +2,7 @@
 //! literal types (`"circle"`, `-1`, `true`), object types (`{ kind: "circle"; r: f64 }`), `null`
 //! and `void`; `name?: T` (optional parameters and object-type fields) as `T | undefined`.
 
-use super::{Fail, PResult, Parser};
+use super::{param_queries, Fail, PResult, Parser};
 use crate::ast::*;
 use crate::lexer::{Kw, Tok};
 use velt_common::Span;
@@ -321,6 +321,7 @@ impl<'a> Parser<'a> {
     fn parse_type_query(&mut self) -> PResult<TypeExpr> {
         let lo = self.cur_lo();
         self.bump(); // typeof
+        self.queries += 1;
         let mut path = if self.at_import_type() {
             let head = self.parse_import_type_head()?;
             if !self.at(Tok::Dot) {
@@ -565,6 +566,8 @@ impl<'a> Parser<'a> {
     /// `(a: A, B, ...xs: T[]) => R [throws E]` (from `lo`) — parameter names (or destructuring
     /// patterns, `[a, b]: [A, B]`) are optional and dropped.
     fn parse_fn_type(&mut self, lo: u32) -> PResult<TypeExpr> {
+        let queries = self.queries;
+        let mut named = vec![];
         self.expect(Tok::LParen)?;
         let mut params = Vec::new();
         let mut rest = false;
@@ -585,6 +588,8 @@ impl<'a> Parser<'a> {
             let name_span = self.cur_span();
             // `x?: T`: an optional parameter, typed `T | undefined` as in a declaration.
             let mut optional = false;
+            let name = (self.at_ident_like() && matches!(self.nth(1), Tok::Colon | Tok::Question))
+                .then(|| self.text(name_span.lo, name_span.hi).to_string());
             if self.at_ident_like() && self.nth(1) == Tok::Colon {
                 self.bump();
                 self.bump();
@@ -619,17 +624,26 @@ impl<'a> Parser<'a> {
                 );
             }
             seen_optional |= optional;
-            params.push(if optional { optional_param(ty) } else { ty });
+            let ty = if optional { optional_param(ty) } else { ty };
+            if let (true, Some(name)) = (self.pack_numbers, name) {
+                named.push((name, params.len()));
+            }
+            params.push(ty);
             if !self.eat(Tok::Comma) {
                 break;
             }
         }
         self.expect(Tok::RParen)?;
         self.expect(Tok::FatArrow)?;
-        let ret = self.parse_ret_type_in(self.arrow_result)?;
+        let mut ret = self.parse_ret_type_in(self.arrow_result)?;
         let throws = self
             .parse_throws_clause_in(self.arrow_result)?
             .map(Box::new);
+        if self.queried_since(queries) {
+            let known = named.into_iter().map(|(n, i)| (n, params[i].clone()));
+            let mut known: param_queries::Params = known.collect();
+            param_queries::answer(params.iter_mut().chain([&mut ret]), &mut known);
+        }
         Ok(TypeExpr {
             kind: TypeExprKind::Function {
                 params,
