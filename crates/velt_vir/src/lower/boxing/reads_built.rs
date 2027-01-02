@@ -20,7 +20,7 @@ use crate::lower::{record, Cx, FnLower, LkMode};
 use crate::vir::Callee;
 
 impl FnLower<'_, '_> {
-    /// Record that this function's code makes an object of class `ty`, or the cell of a captured
+    /// Record that this function's code makes an object or a list of type `ty`, or the cell of a captured
     /// variable of type `ty`, when it may run in read mode.
     pub(in crate::lower) fn note_made_in_read(&mut self, ty: TyId) {
         let made = match self.mode {
