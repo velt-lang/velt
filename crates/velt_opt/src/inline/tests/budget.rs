@@ -248,6 +248,7 @@ fn a_share_too_small_for_a_call_goes_to_the_next_caller() {
 fn wants_of(p: &Program) -> Vec<u64> {
     let (mut state, sccs) = round(p, &Default::default());
     let budget = Budget {
+        rare_std_small: false,
         dropped: Default::default(),
         program: 0,
         remaining: 0,

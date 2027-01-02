@@ -33,10 +33,10 @@ pub(super) fn optimize_serving(
         return Ok(());
     }
     let t = Instant::now();
-    let level = if opts.release {
-        velt_opt::OptLevel::Speed
-    } else {
-        velt_opt::OptLevel::None
+    let level = match opts.release {
+        true if velt_codegen_llvm::is_wasm(&opts.target()) => velt_opt::OptLevel::Download,
+        true => velt_opt::OptLevel::Speed,
+        false => velt_opt::OptLevel::None,
     };
     let mut passes = velt_opt::PassTimings::new();
     velt_opt::optimize_served(program, level, &mut passes, served);

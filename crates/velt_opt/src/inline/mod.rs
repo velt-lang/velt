@@ -110,6 +110,7 @@ mod error_exits;
 mod facts;
 pub(crate) mod helpers;
 pub(crate) mod hints;
+mod rare_std;
 mod splice;
 mod statics;
 
@@ -538,7 +539,8 @@ fn inline_into(
     let local = budget.spends_own(&program.funcs[fi]);
     if local {
         let generated = program.funcs[fi].symbol.starts_with(GENERATED_STD);
-        budget.enter(caller, caller_cost, generated);
+        let rare = budget.rare_std_small && rare_std::is(&program.funcs[fi].symbol);
+        budget.enter(caller, caller_cost, generated, rare);
     }
     // Per block: whether it is in a loop, and whether to scan it. Inlining appends the
     // callee's blocks, so the blocks before them keep their numbers.

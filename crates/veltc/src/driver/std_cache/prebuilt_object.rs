@@ -226,7 +226,11 @@ fn world(
         super::share::by_meaning(&mut program, &code, target, cpu);
     }
     let mut finish = |program: &mut vir::Program| -> Result<_, String> {
-        velt_opt::optimize(program, velt_opt::OptLevel::Speed);
+        let level = match wasm {
+            true => velt_opt::OptLevel::Download,
+            false => velt_opt::OptLevel::Speed,
+        };
+        velt_opt::optimize(program, level);
         // The start-up check's work is compiled for the baseline CPU, here as in a program
         // (`velt_vir::start_up`).
         velt_vir::start_up::mark_prebuilt_baseline(program);

@@ -304,6 +304,9 @@ pub enum OptLevel {
     None,
     /// Release builds: the full pass pipeline.
     Speed,
+    /// Release builds for WebAssembly, whose programs are downloaded: `Speed`, but std's code that
+    /// runs rarely doesn't grow by what is inlined into it (`inline/rare_std.rs`).
+    Download,
 }
 
 /// Maximum number of rounds of the `Speed` pipeline; each round is cheap, and later rounds
@@ -345,7 +348,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             let plan = DebugPlan::new(program, t);
             plan.run_all(program, t);
         }
-        OptLevel::Speed => {
+        OptLevel::Speed | OptLevel::Download => {
             let disposes = borrowed_copies::counted::disposes(program);
             t.time("dead_funcs", || dead_funcs::run(program));
             t.time("gated_clones", || gated_clones::run(program));
@@ -380,6 +383,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             });
             t.time("error_returns", || error_returns::run(program));
             let mut budget = inline::Budget::for_program(program);
+            budget.rare_std_small = matches!(level, OptLevel::Download);
             let large = away::worth_it(budget.program);
             let drops = away::drops(budget.program);
             let mut specs = const_fields::Specializations::default();
@@ -684,7 +688,7 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
             t.time("heap_calls", || heap_calls::run(program, true));
         }
     }
-    let speed = matches!(level, OptLevel::Speed);
+    let speed = matches!(level, OptLevel::Speed | OptLevel::Download);
     // Call-site hints stand for one call site (`inline::hints`); `settle` ran at `Speed` only.
     t.time("inline_hints", || inline::hints::check(program, speed));
     t.time("dead_funcs", || dead_funcs::run(program));

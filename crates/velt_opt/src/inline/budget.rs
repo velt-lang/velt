@@ -50,6 +50,8 @@ pub(crate) struct Budget {
     /// Library functions spend allowances of their own ([`Budget::spends_own`]): in a program up
     /// to `BUDGET_KNEE`, not in a larger one.
     pub(super) own_allowances: bool,
+    /// std's code that runs rarely has no allowance (`rare_std.rs`, [`crate::OptLevel::Download`]).
+    pub(crate) rare_std_small: bool,
     /// What the functions dropped after earlier rounds called and took the address of
     /// ([`Budget::note_dropped`]).
     pub(super) dropped: Dropped,
@@ -77,6 +79,7 @@ impl Budget {
             hint_origins: FxHashMap::default(),
             made_direct: FxHashMap::default(),
             own_allowances: size <= BUDGET_KNEE,
+            rare_std_small: false,
             dropped: Dropped::default(),
         }
     }
@@ -147,9 +150,10 @@ impl Budget {
 
     /// Library function `caller` ([`local`]) of size `size`, a reader std generated for the
     /// program's types or not (`generated`), is visited: on its first visit it gets its
-    /// allowance.
-    pub(super) fn enter(&mut self, caller: FuncId, size: u64, generated: bool) {
+    /// allowance, none when it runs rarely (`rare`, in a program where such code is kept small).
+    pub(super) fn enter(&mut self, caller: FuncId, size: u64, generated: bool, rare: bool) {
         let allowance = match generated {
+            _ if rare => Own::default(),
             true => Own {
                 any: GENERATED_GROWTH * size + GENERATED_SLACK,
                 in_loops: 0,
