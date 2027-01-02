@@ -403,9 +403,9 @@ export function report(task: usize): void {
  * end instead (`inState`)? When the task reached module state, where it may have left the promise
  * for another task to claim in this turn (#4254); and, so that the rejections are reported in the
  * order they came, any task's while the executor's list holds one already (its first report ends
- * the process). A program whose module state can hold a promise carries `handedRejections`: what
- * it reads from there is a holder of a shared promise, whose hand-over notes it
- * (sched_share_hand.velt, #212). In one that doesn't, the checkpoint reports, as before.
+ * the process). A program whose module state can hold a promise carries `handedRejections`: its
+ * `main` says so (sched.velt `schedModulePromises`), as a promise moved out of there is handed over
+ * by nothing. In one that can't, the checkpoint reports.
  */
 @noInline
 function toTurnEnd(task: usize): bool {
