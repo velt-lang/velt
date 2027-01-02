@@ -1,0 +1,194 @@
+// velt/text (internal): the blocks (engine_block.velt) of the patterns that a program has as text of its own
+// (`/x/g`, `new RegExp("x", "g")`), compiled once for the process, as JavaScript's engines do: a literal in a
+// function gives a new `RegExp` each time, all of them over one block. A block here is never freed, and its
+// program is read by every thread without a lock and without a count.
+//
+// The table is a list of entries behind each of its buckets. An entry is only added, by one compare-and-swap of
+// the bucket, and never changes. Two threads that compile one pattern at the same time both add it at most
+// once: who comes second takes the other's.
+
+import {
+  addressAtomicCas,
+  addressAtomicLoad,
+  addressCopy,
+  addressLoad,
+  addressStore,
+  rawAlloc,
+  rawFree,
+  strByteLen,
+  strDataAddress,
+  strLen,
+  strWord0,
+  strWord1,
+  strWord2,
+} from "velt/lang/intrinsics";
+import { COUNTS, mode } from "velt/lang/hooks/heap_check_state";
+import { freeBlock, lasts } from "velt/text/regex/engine_block";
+import { flagBits } from "velt/text/regex/flag_bits";
+import { flagsText, sourceText } from "velt/text/regex/source_text";
+
+/** What the regexes of `pattern` with `flags` show (words.velt `SHOWN`), for the life of the process. */
+function shownOf(pattern: string, flags: string): usize {
+  const source = sourceText(pattern.clone());
+  const ordered = flagsText(flags.clone());
+  const shown = rawAlloc(40);
+  // SAFETY: a new block of five words.
+  unsafe {
+    addressStore<u64>(shown, lastingText(source));
+    addressStore<u64>(shown + 8, lengths(source));
+    addressStore<u64>(shown + 16, lastingText(ordered));
+    addressStore<u64>(shown + 24, lengths(ordered));
+    addressStore<u64>(shown + 32, flagBits(flags) as u64);
+  }
+  return shown;
+}
+
+/** The length word of a static string of the text `s` (a short one has its text in its words). */
+function lengths(s: string): u64 {
+  return (strLen(s) as u64) << 32 | (strByteLen(s) as u64);
+}
+
+/** Where the bytes of `s` stay for the life of the process. */
+function lastingText(s: string): u64 {
+  const n = strByteLen(s);
+  if (n == 0 || isStatic(s)) {
+    return strWord0(s);
+  }
+  const at = rawAlloc(n);
+  // SAFETY: a new block of `n` bytes, and as many of the string.
+  unsafe {
+    addressCopy(at, strDataAddress(s), n);
+  }
+  return at as u64;
+}
+
+/** The address of the buckets, 0 until the first pattern. */
+const TABLE = new Atomic<u64>(0);
+/** How many entries there are. */
+const COUNT = new Atomic<u32>(0);
+
+const BUCKETS: usize = 256;
+/** More than a program writes: a text made at run time may be a view of one of its own. */
+const MOST: u32 = 4096;
+
+// The words of an entry: the next one, the block, and of each text where it is and its length.
+const NEXT: usize = 0;
+const BLOCK: usize = 8;
+const PATTERN: usize = 16;
+const LENGTH: usize = 24;
+const FLAGS: usize = 32;
+const FLAGS_LENGTH: usize = 40;
+const SIZE: usize = 48;
+
+/** Is `s` text of the program itself, which stays where it is and as it is for the life of the process? */
+function isStatic(s: string): bool {
+  return strWord2(s) == 0;
+}
+
+/** Are the blocks of `pattern` with `flags` kept? Not with the leak counters on, which would count them. */
+export function keeps(pattern: string, flags: string): bool {
+  return isStatic(pattern) && isStatic(flags) && (mode() & COUNTS) == 0;
+}
+
+/** The kept block of `pattern` with `flags` ([`keeps`]), or 0. */
+export function keptBlock(pattern: string, flags: string): u64 {
+  const table = TABLE.load("acquire");
+  if (table == 0) {
+    return 0;
+  }
+  return blockIn(bucketOf(table, pattern, flags), pattern, flags);
+}
+
+/** Where the list of `pattern` with `flags` begins. */
+function bucketOf(table: u64, pattern: string, flags: string): usize {
+  const at = (strWord0(pattern) >> 3) ^ (strWord0(flags) << 2) ^ strWord1(pattern);
+  const mixed = at * 0x9e3779b97f4a7c15;
+  return (table as usize) + 8 * ((mixed >> 56) as usize);
+}
+
+/** The block of `pattern` with `flags` in the list that begins at `bucket`, or 0. */
+function blockIn(bucket: usize, pattern: string, flags: string): u64 {
+  // SAFETY: a word of the table, or of an entry, which was filled in before it was published and never changes.
+  unsafe {
+    let e = addressAtomicLoad<u64>(bucket, "acquire") as usize;
+    while (e != 0) {
+      if (
+        addressLoad<u64>(e + LENGTH) == strWord1(pattern) &&
+        addressLoad<u64>(e + PATTERN) == strWord0(pattern) &&
+        addressLoad<u64>(e + FLAGS_LENGTH) == strWord1(flags) &&
+        (strWord1(flags) == 0 || addressLoad<u64>(e + FLAGS) == strWord0(flags))
+      ) {
+        return addressLoad<u64>(e + BLOCK);
+      }
+      e = addressLoad<u64>(e + NEXT) as usize;
+    }
+  }
+  return 0;
+}
+
+/** The table, made by the first that needs it. */
+function table(): u64 {
+  const found = TABLE.load("acquire");
+  if (found != 0) {
+    return found;
+  }
+  const made = rawAlloc(8 * BUCKETS);
+  for (let k: usize = 0; k < BUCKETS; k++) {
+    // SAFETY: a new block of `BUCKETS` words.
+    unsafe {
+      addressStore<u64>(made + 8 * k, 0);
+    }
+  }
+  const before = TABLE.compareExchange(0, made as u64, "acqrel");
+  if (before == 0) {
+    return made as u64;
+  }
+  // SAFETY: nobody else has seen it.
+  unsafe {
+    rawFree(made, 8 * BUCKETS);
+  }
+  return before;
+}
+
+/**
+ * Keeps the new block `h` of `pattern` with `flags` ([`keeps`]): the block to use, which is another thread's
+ * where that kept one meanwhile. `h` itself, not kept, when there are as many as there may be.
+ */
+export function keepBlock(pattern: string, flags: string, h: u64): u64 {
+  if (COUNT.add(1) >= MOST) {
+    COUNT.sub(1);
+    return h;
+  }
+  const bucket = bucketOf(table(), pattern, flags);
+  const e = rawAlloc(SIZE);
+  // SAFETY: a new block; `h` is the caller's alone until the entry is published.
+  unsafe {
+    lasts(h, shownOf(pattern, flags));
+    addressStore<u64>(e + BLOCK, h);
+    addressStore<u64>(e + PATTERN, strWord0(pattern));
+    addressStore<u64>(e + LENGTH, strWord1(pattern));
+    addressStore<u64>(e + FLAGS, strWord0(flags));
+    addressStore<u64>(e + FLAGS_LENGTH, strWord1(flags));
+  }
+  while (true) {
+    // SAFETY: a word of the table, changed atomically alone; the entry is this call's until the swap.
+    const first = unsafe { addressAtomicLoad<u64>(bucket, "acquire") };
+    const other = blockIn(bucket, pattern, flags);
+    if (other != 0) {
+      COUNT.sub(1);
+      // SAFETY: neither was published. (What the block shows stays: a few bytes, once.)
+      unsafe {
+        rawFree(e, SIZE);
+      }
+      freeBlock(h);
+      return other;
+    }
+    // SAFETY: as above.
+    unsafe {
+      addressStore<u64>(e + NEXT, first);
+      if (addressAtomicCas<u64>(bucket, first, e as u64, "acqrel", "acquire") == first) {
+        return h;
+      }
+    }
+  }
+}

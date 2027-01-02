@@ -2,3 +2,6 @@
 
 /** Node's `process.platform` name of Windows. */
 export const PLATFORM: string = "win32";
+
+/** `open`'s flag that closes the file in a child process: nothing here opens files so. */
+export const O_CLOEXEC: i32 = 0;
