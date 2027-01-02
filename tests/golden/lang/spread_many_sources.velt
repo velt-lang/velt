@@ -1,0 +1,112 @@
+// Spreads of a type with many optional fields from three sources and more, with values that throw between
+// them, of plain objects and of proxies whose trap refuses one key (#6744). Node prints the same.
+// check: no leaks
+type St = { f0?: string; f1?: number; f2?: boolean; f3?: { x?: number; y?: number }; f4?: number | string; f5?: string[]; f6?: string | null; f7?: () => string; f8?: string; f9?: number; f10?: boolean; f11?: { x?: number; y?: number }; f12?: number | string; f13?: string[]; f14?: string | null; f15?: () => string; f16?: string; f17?: number; f18?: boolean; f19?: { x?: number; y?: number }; f20?: number | string; f21?: string[]; f22?: string | null; f23?: () => string; f24?: string; f25?: number; f26?: boolean; f27?: { x?: number; y?: number }; f28?: number | string; f29?: string[]; f30?: string | null; f31?: () => string; f32?: string; f33?: number; f34?: boolean; f35?: { x?: number; y?: number }; f36?: number | string; f37?: string[]; f38?: string | null; f39?: () => string; f40?: string; f41?: number; f42?: boolean; f43?: { x?: number; y?: number }; f44?: number | string; f45?: string[]; f46?: string | null; f47?: () => string; f48?: string; f49?: number; f50?: boolean; f51?: { x?: number; y?: number }; f52?: number | string; f53?: string[]; f54?: string | null; f55?: () => string; f56?: string; f57?: number; f58?: boolean; f59?: { x?: number; y?: number }; f60?: number | string; f61?: string[]; f62?: string | null; f63?: () => string; f64?: string; f65?: number; f66?: boolean; f67?: { x?: number; y?: number }; f68?: number | string; f69?: string[]; f70?: string | null; f71?: () => string; f72?: string; f73?: number; f74?: boolean; f75?: { x?: number; y?: number }; f76?: number | string; f77?: string[]; f78?: string | null; f79?: () => string; };
+let calls = 0;
+function g(x: number): number { calls += 1; if (x > 90) throw new Error(`g${x}`); return x; }
+function show(name: string, f: () => St): void { try { const r = f(); const a: string[] = [];
+  if (r.f0 !== undefined) a.push("0=" + JSON.stringify(r.f0));
+  if (r.f1 !== undefined) a.push("1=" + JSON.stringify(r.f1));
+  if (r.f2 !== undefined) a.push("2=" + JSON.stringify(r.f2));
+  if (r.f3 !== undefined) a.push("3=" + JSON.stringify(r.f3));
+  if (r.f4 !== undefined) a.push("4=" + JSON.stringify(r.f4));
+  if (r.f5 !== undefined) a.push("5=" + JSON.stringify(r.f5));
+  if (r.f6 !== undefined) a.push("6=" + JSON.stringify(r.f6));
+  if (r.f7 !== undefined) a.push("7=" + r.f7());
+  if (r.f8 !== undefined) a.push("8=" + JSON.stringify(r.f8));
+  if (r.f9 !== undefined) a.push("9=" + JSON.stringify(r.f9));
+  if (r.f10 !== undefined) a.push("10=" + JSON.stringify(r.f10));
+  if (r.f11 !== undefined) a.push("11=" + JSON.stringify(r.f11));
+  if (r.f12 !== undefined) a.push("12=" + JSON.stringify(r.f12));
+  if (r.f13 !== undefined) a.push("13=" + JSON.stringify(r.f13));
+  if (r.f14 !== undefined) a.push("14=" + JSON.stringify(r.f14));
+  if (r.f15 !== undefined) a.push("15=" + r.f15());
+  if (r.f16 !== undefined) a.push("16=" + JSON.stringify(r.f16));
+  if (r.f17 !== undefined) a.push("17=" + JSON.stringify(r.f17));
+  if (r.f18 !== undefined) a.push("18=" + JSON.stringify(r.f18));
+  if (r.f19 !== undefined) a.push("19=" + JSON.stringify(r.f19));
+  if (r.f20 !== undefined) a.push("20=" + JSON.stringify(r.f20));
+  if (r.f21 !== undefined) a.push("21=" + JSON.stringify(r.f21));
+  if (r.f22 !== undefined) a.push("22=" + JSON.stringify(r.f22));
+  if (r.f23 !== undefined) a.push("23=" + r.f23());
+  if (r.f24 !== undefined) a.push("24=" + JSON.stringify(r.f24));
+  if (r.f25 !== undefined) a.push("25=" + JSON.stringify(r.f25));
+  if (r.f26 !== undefined) a.push("26=" + JSON.stringify(r.f26));
+  if (r.f27 !== undefined) a.push("27=" + JSON.stringify(r.f27));
+  if (r.f28 !== undefined) a.push("28=" + JSON.stringify(r.f28));
+  if (r.f29 !== undefined) a.push("29=" + JSON.stringify(r.f29));
+  if (r.f30 !== undefined) a.push("30=" + JSON.stringify(r.f30));
+  if (r.f31 !== undefined) a.push("31=" + r.f31());
+  if (r.f32 !== undefined) a.push("32=" + JSON.stringify(r.f32));
+  if (r.f33 !== undefined) a.push("33=" + JSON.stringify(r.f33));
+  if (r.f34 !== undefined) a.push("34=" + JSON.stringify(r.f34));
+  if (r.f35 !== undefined) a.push("35=" + JSON.stringify(r.f35));
+  if (r.f36 !== undefined) a.push("36=" + JSON.stringify(r.f36));
+  if (r.f37 !== undefined) a.push("37=" + JSON.stringify(r.f37));
+  if (r.f38 !== undefined) a.push("38=" + JSON.stringify(r.f38));
+  if (r.f39 !== undefined) a.push("39=" + r.f39());
+  if (r.f40 !== undefined) a.push("40=" + JSON.stringify(r.f40));
+  if (r.f41 !== undefined) a.push("41=" + JSON.stringify(r.f41));
+  if (r.f42 !== undefined) a.push("42=" + JSON.stringify(r.f42));
+  if (r.f43 !== undefined) a.push("43=" + JSON.stringify(r.f43));
+  if (r.f44 !== undefined) a.push("44=" + JSON.stringify(r.f44));
+  if (r.f45 !== undefined) a.push("45=" + JSON.stringify(r.f45));
+  if (r.f46 !== undefined) a.push("46=" + JSON.stringify(r.f46));
+  if (r.f47 !== undefined) a.push("47=" + r.f47());
+  if (r.f48 !== undefined) a.push("48=" + JSON.stringify(r.f48));
+  if (r.f49 !== undefined) a.push("49=" + JSON.stringify(r.f49));
+  if (r.f50 !== undefined) a.push("50=" + JSON.stringify(r.f50));
+  if (r.f51 !== undefined) a.push("51=" + JSON.stringify(r.f51));
+  if (r.f52 !== undefined) a.push("52=" + JSON.stringify(r.f52));
+  if (r.f53 !== undefined) a.push("53=" + JSON.stringify(r.f53));
+  if (r.f54 !== undefined) a.push("54=" + JSON.stringify(r.f54));
+  if (r.f55 !== undefined) a.push("55=" + r.f55());
+  if (r.f56 !== undefined) a.push("56=" + JSON.stringify(r.f56));
+  if (r.f57 !== undefined) a.push("57=" + JSON.stringify(r.f57));
+  if (r.f58 !== undefined) a.push("58=" + JSON.stringify(r.f58));
+  if (r.f59 !== undefined) a.push("59=" + JSON.stringify(r.f59));
+  if (r.f60 !== undefined) a.push("60=" + JSON.stringify(r.f60));
+  if (r.f61 !== undefined) a.push("61=" + JSON.stringify(r.f61));
+  if (r.f62 !== undefined) a.push("62=" + JSON.stringify(r.f62));
+  if (r.f63 !== undefined) a.push("63=" + r.f63());
+  if (r.f64 !== undefined) a.push("64=" + JSON.stringify(r.f64));
+  if (r.f65 !== undefined) a.push("65=" + JSON.stringify(r.f65));
+  if (r.f66 !== undefined) a.push("66=" + JSON.stringify(r.f66));
+  if (r.f67 !== undefined) a.push("67=" + JSON.stringify(r.f67));
+  if (r.f68 !== undefined) a.push("68=" + JSON.stringify(r.f68));
+  if (r.f69 !== undefined) a.push("69=" + JSON.stringify(r.f69));
+  if (r.f70 !== undefined) a.push("70=" + JSON.stringify(r.f70));
+  if (r.f71 !== undefined) a.push("71=" + r.f71());
+  if (r.f72 !== undefined) a.push("72=" + JSON.stringify(r.f72));
+  if (r.f73 !== undefined) a.push("73=" + JSON.stringify(r.f73));
+  if (r.f74 !== undefined) a.push("74=" + JSON.stringify(r.f74));
+  if (r.f75 !== undefined) a.push("75=" + JSON.stringify(r.f75));
+  if (r.f76 !== undefined) a.push("76=" + JSON.stringify(r.f76));
+  if (r.f77 !== undefined) a.push("77=" + JSON.stringify(r.f77));
+  if (r.f78 !== undefined) a.push("78=" + JSON.stringify(r.f78));
+  if (r.f79 !== undefined) a.push("79=" + r.f79());
+  console.log(name, calls, a.join(" ")); } catch (e) { console.log(name, calls, (e as Error).message); } }
+const trap: ProxyHandler<St> = { get(o, k, r) { if (k === "f46") throw new RangeError(`trap ${String(k)}`); return Reflect.get(o, k, r); } };
+const s0: St = new Proxy<St>({ f0: "s8", f1: 1, f3: { x: 6 }, f4: 8, f5: ["l6"], f6: null, f7: () => "f2", f8: "s3", f9: 8, f10: true, f12: 8, f13: ["l1"], f14: null, f15: () => "f7", f16: "s2", f17: 6, f18: true, f20: 5, f21: ["l5"], f22: null, f23: () => "f0", f24: "s3", f25: 3, f27: { x: 5 }, f28: 1, f29: ["l3"], f30: null, f31: () => "f8", f32: "s2", f33: 4, f35: { x: 5 }, f36: 4, f37: ["l0"], f38: null, f39: () => "f7", f40: "s7", f41: 3, f42: true, f43: { x: 7 }, f44: 8, f45: ["l6"], f46: null, f49: 2, f50: true, f51: { x: 2 }, f52: 3, f53: ["l8"], f54: null, f55: () => "f5", f56: "s0", f57: 6, f58: true, f59: { x: 4 }, f60: 6, f61: ["l8"], f62: null, f63: () => "f3", f64: "s4", f65: 4, f66: true, f67: { x: 6 }, f68: 3, f69: ["l8"], f70: null, f71: () => "f7", f72: "s3", f73: 3, f75: { x: 8 }, f76: 5, f78: null }, trap);
+const s1: St = { f0: "s3", f1: 5, f2: true, f3: { x: 1 }, f4: 3, f6: null, f7: () => "f2", f8: "s7", f9: 2, f10: true, f11: { x: 0 }, f12: 2, f14: null, f15: () => "f5", f16: "s4", f17: 0, f18: true, f19: { x: 4 }, f20: 1, f21: ["l0"], f22: null, f23: () => "f3", f24: "s0", f25: 1, f26: true, f27: { x: 8 }, f28: 8, f29: ["l5"], f30: null, f31: () => "f6", f32: "s0", f33: 5, f34: true, f35: { x: 0 }, f36: 4, f37: ["l1"], f38: null, f39: () => "f3", f41: 7, f42: true, f43: { x: 6 }, f44: 3, f45: ["l2"], f46: null, f48: "s2", f49: 1, f50: true, f51: { x: 6 }, f52: 2, f53: ["l2"], f54: null, f55: () => "f5", f56: "s4", f58: true, f59: { x: 2 }, f61: ["l3"], f62: null, f63: () => "f7", f64: "s2", f65: 3, f66: true, f67: { x: 5 }, f68: 1, f69: ["l1"], f70: null, f71: () => "f6", f72: "s1", f74: true, f75: { x: 7 }, f76: 2, f77: ["l4"], f78: null, f79: () => "f8" };
+const s2: St = {  };
+const s3: St = { f13: ["l1"], f19: { x: 6 }, f28: 1, f44: 7, f45: ["l7"], f52: 5 };
+const s4: St = new Proxy<St>({  }, trap);
+function m0(p0: St, p1: St, p2: St, p3: St, p4: St): St { return { ...p0, ...p1, ...p2, f9: g(4), ...p3, f73: g(4), ...p4, f1: g(7) }; }
+show("m00", () => m0(s3, s3, s2, s4, s4));
+show("m01", () => m0(s2, s1, s2, s1, s2));
+function m1(p0: St): St { return { ...p0 }; }
+show("m10", () => m1(s2));
+show("m11", () => m1(s2));
+function m2(p0: St, p1: St, p2: St, p3: St, p4: St): St { return { ...p0, ...p1, ...p2, f1: g(4), ...p3, ...p4, f41: g(7) }; }
+show("m20", () => m2(s1, s1, s4, s4, s3));
+show("m21", () => m2(s2, s0, s0, s2, s0));
+function m3(p0: St, p1: St): St { return { ...p0, f41: g(95), ...p1 }; }
+show("m30", () => m3(s4, s1));
+show("m31", () => m3(s3, s3));
+function m4(p0: St): St { return { f49: g(2), ...p0 }; }
+show("m40", () => m4(s4));
+show("m41", () => m4(s1));
+function m5(p0: St, p1: St): St { return { f33: g(4), ...p0, ...p1 }; }
+show("m50", () => m5(s3, s4));
+show("m51", () => m5(s2, s2));

@@ -115,6 +115,29 @@ console.log(probe(p, {{ f1: \"b\" }}).length);
     )
 }
 
+/// One spread of `count` sources of 40 optional fields each, in a program whose proxies' traps may throw.
+fn sources(count: usize) -> String {
+    let ty = fields(40, |i| format!("f{i}?: string"));
+    let list = |of: fn(usize) -> String| (0..count).map(of).collect::<Vec<_>>().join(", ");
+    let (params, spread) = (
+        list(|i| format!("s{i}: Wide")),
+        list(|i| format!("...s{i}")),
+    );
+    format!(
+        "type Wide = {{ {ty} }};
+function probe({params}): Wide {{ return {{ {spread} }}; }}
+const p: Wide = new Proxy<Wide>({{ f0: \"a\" }}, {{
+  get(t, k, r) {{
+    if (k === \"no\") throw new RangeError(\"no\");
+    return Reflect.get(t, k, r);
+  }},
+}});
+console.log(probe({}).f0);
+",
+        list(|_| "p".into())
+    )
+}
+
 /// The lines each spread after the first adds to its function, a field.
 fn added(traps: bool) -> usize {
     (probe_lines(&spreads(3, traps)) - probe_lines(&spreads(1, traps))) / 2 / 40
@@ -141,4 +164,12 @@ fn a_spread_over_a_spread_is_linear() {
 fn a_spread_calls_a_function_of_its_type() {
     let (plain, traps) = (added(false), added(true));
     assert!(plain <= 15 && traps <= 32, "{plain} and {traps}");
+}
+
+/// However many sources one spread has: from the third on a field was 30 lines more for each, and the time to
+/// find out grew with the square of them all.
+#[test]
+fn a_spread_of_many_sources_calls_it_for_each() {
+    let each = (probe_lines(&sources(6)) - probe_lines(&sources(2))) / 4 / 40;
+    assert!(each <= 12, "{each} lines a field");
 }
