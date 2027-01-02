@@ -361,6 +361,13 @@ impl<'m> Kept<'m> {
         if surroundings(cx, self.from) != self.surroundings {
             return Err("other types or implementations");
         }
+        let unsaid = &self.kept_fns.unsaid;
+        if unsaid
+            .iter()
+            .any(|d| crate::body::lazy_std::is_live(cx, *d))
+        {
+            return Err("code of std runs that never did");
+        }
         let early = Functions {
             defs: std::mem::replace(&mut cx.defs, self.after.defs.clone()),
             info: std::mem::replace(&mut cx.info, self.after.info.clone()),
