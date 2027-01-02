@@ -1,0 +1,23 @@
+// A written `Promise<Promise<T>>` is `Promise<T>`, as a promise never holds another (#6288).
+async function load(): Promise<number> {
+  return 3;
+}
+async function resolved(): Promise<Promise<number>> {
+  return Promise.resolve(3);
+}
+async function value(): Promise<Promise<string>> {
+  return "text";
+}
+async function called(): Promise<Promise<number>> {
+  return load();
+}
+async function kept(): Promise<Promise<number>> {
+  const p = load();
+  return p;
+}
+const arrow = async (): Promise<Promise<number>> => load();
+async function deeper(): Promise<Promise<Promise<number>>> {
+  return load();
+}
+console.log(await resolved(), await value(), await called());
+console.log(await kept(), await arrow(), await deeper());

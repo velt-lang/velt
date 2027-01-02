@@ -282,7 +282,7 @@ pub(super) fn fill_sig(cx: &mut Ctx, d: DefId, sig: &ast::FnSig, owner: &Generic
         });
     }
     if sig.is_async && !sig.is_generator {
-        ret = async_ret(cx, ret, sig);
+        ret = super::async_ret::async_ret(cx, ret, sig);
         match kind {
             FnKind::Ctor => cx.err("constructors cannot be `async`", sig.name.span),
             FnKind::Extern => {}
@@ -398,24 +398,6 @@ pub(super) fn throws_clause(cx: &mut Ctx, sig: &ast::FnSig, env: &TyEnv) -> Opti
         written: ty.or(never),
         by_c: false,
     })
-}
-
-/// An async function's declared return type must be `Promise<T>` (omitted: `Promise<void>`).
-fn async_ret(cx: &mut Ctx, ret: TyId, sig: &ast::FnSig) -> TyId {
-    if matches!(cx.ty.kind(ret), TyKind::Promise(..)) || cx.ty.is_bottom(ret) {
-        return ret;
-    }
-    if let Some(t) = &sig.ret {
-        let found = cx.display(ret);
-        cx.error(
-            Diagnostic::error(
-                "the return type of an async function must be `Promise<T>`",
-                t.span,
-            )
-            .with_note(format!("write `Promise<{found}>`")),
-        );
-    }
-    cx.ty.promise(ret)
 }
 
 /// Params of async functions are moved into the future (https://veltlang.com/docs/reference/async/):
