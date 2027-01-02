@@ -122,12 +122,47 @@ impl FnCx<'_, '_> {
                 "`{f}` is read like a `{e}` only when `{e}` is bounded by `Frozen` (`{e} extends Frozen`, checked where the generic is used)"
             );
         }
+        let way = inner.and_then(|t| self.field_in_the_way(t));
+        let way = way.map_or_else(String::new, |(name, ty)| {
+            let locks = [self.cx.mutex_ty(), self.cx.rwlock_ty()];
+            let locked = (self.adt_of(ty)).is_some_and(|(d, _)| locks.contains(&Some(d)));
+            let (name, ty) = (self.cx.shown_name(&name), self.cx.display(ty));
+            match locked {
+                true => format!("; here it is `{name}: {ty}`: make it a `shared<{ty}>`"),
+                false => format!("; here it is `{name}: {ty}`"),
+            }
+        });
         format!(
             "`{f}` cannot be read like a `{e}`: other threads read it at the same time, so it \
              is read in place only when nothing in `{e}` could change it or run code on it \
              (it holds a `Mutex`, a weak reference, a promise, a function or interface value, a \
-             type parameter, or a class with subclasses or with a `clone()` of its own)"
+             type parameter, or a class with subclasses or with a `clone()` of its own){way}"
         )
+    }
+
+    /// [`Self::unreadable_shared_note`] for a read of `name` on a `t` that is such a `shared<T>`, when
+    /// its `T` has that field.
+    pub(super) fn shared_field_note(&mut self, t: hir::TyId, name: &str) -> Option<String> {
+        let TyKind::Shared(inner) = *self.cx.ty.kind(t) else {
+            return None;
+        };
+        let known = self.field_of(inner, name).is_some();
+        (known && self.unreadable_shared(t)).then(|| self.unreadable_shared_note(t))
+    }
+
+    /// The field of `t` that keeps a `shared` of it from being read in place, with its type.
+    fn field_in_the_way(&mut self, t: hir::TyId) -> Option<(String, hir::TyId)> {
+        // (A class with subclasses or a `clone()` is in the way itself.)
+        let (d, args) = self.adt_of(t)?;
+        if self.cx.has_subclass(d) || self.cx.own_clone(d).is_some() {
+            return None;
+        }
+        let fields = self.cx.adt(d)?.fields.iter();
+        let fields: Vec<_> = fields.map(|f| (f.name.clone(), f.ty)).collect();
+        fields.into_iter().find_map(|(name, ty)| {
+            let ty = self.cx.subst(ty, &args);
+            (!self.frozen_readable_here(ty)).then_some((name, ty))
+        })
     }
 
     /// Is `h` a value read out of a `shared<T>` (`frozen_view`)?

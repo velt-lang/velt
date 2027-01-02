@@ -1,0 +1,23 @@
+// A field of a `shared<T>` whose `T` can't be read in place: the error names the field in the way.
+class L {
+  n: i64 = 0;
+}
+
+class A {
+  readonly m: Mutex<L> = new Mutex(new L());
+  readonly k: i64 = 3;
+  three(): i64 {
+    return this.k;
+  }
+}
+
+class F {
+  readonly k: i64 = 3;
+  readonly f: () => void = () => {};
+}
+
+function f(a: shared<A>, b: shared<F>): i64 {
+  return a.k + a.three() + b.k + a.zz;
+}
+
+console.log(f(shared(new A()), shared(new F())));
