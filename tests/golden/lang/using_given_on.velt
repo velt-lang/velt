@@ -1,0 +1,98 @@
+// A `using` variable made for its block whose object something else comes to hold there: what an
+// override, an interface's method, a callback or its own constructor puts it into, or a closure.
+// Each finds it disposed after the block, and the last of them runs the hook no second time (#7738).
+class Res {
+  closed = 0;
+  constructor(readonly name: string) {}
+  keeps(into: Res[]): void {}
+  touch(): void {}
+  [Symbol.dispose](): void {
+    this.closed += 1;
+    console.log("close", this.name, this.closed);
+  }
+}
+
+class Enrolls extends Res {
+  override keeps(into: Res[]): void {
+    into.push(this);
+  }
+}
+
+class Registered {
+  closed = 0;
+  constructor(into: Registered[]) {
+    into.push(this);
+  }
+  [Symbol.dispose](): void {
+    this.closed += 1;
+  }
+}
+
+interface Shelf {
+  put(r: Res): void;
+}
+
+class Box implements Shelf {
+  held: Res | null = null;
+  put(r: Res): void {
+    this.held = r;
+  }
+}
+
+function byOverride(into: Res[]): void {
+  using r: Res = new Enrolls("by an override");
+  r.keeps(into);
+}
+
+function byInterface(s: Shelf): void {
+  using r = new Res("by an interface");
+  s.put(r);
+}
+
+function byCallback(give: (r: Res) => void): void {
+  using r = new Res("by a callback");
+  give(r);
+}
+
+function captured(): () => number {
+  using r = new Res("captured");
+  return () => r.closed;
+}
+
+function open(name: string, all: Res[]): Res {
+  const r = new Res(name);
+  all.push(r);
+  return r;
+}
+
+function opened(all: Res[]): void {
+  using r = open("by what opened it", all);
+}
+
+function alone(): void {
+  using r = new Res("alone");
+  r.touch();
+}
+
+function main() {
+  const all: Res[] = [];
+  byOverride(all);
+  byCallback((r) => {
+    all.push(r);
+  });
+  opened(all);
+  console.log(all.map((r) => `${r.name} ${r.closed}`).join(", "));
+  all.length = 0;
+  const box = new Box();
+  byInterface(box);
+  console.log(box.held!.name, box.held!.closed);
+  box.held = null;
+  console.log(captured()());
+  const registered: Registered[] = [];
+  {
+    using r = new Registered(registered);
+  }
+  console.log(registered[0].closed);
+  alone();
+  console.log("end");
+}
