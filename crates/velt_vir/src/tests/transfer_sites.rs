@@ -19,6 +19,7 @@ const ENTRIES: &[&str] = &[
     ".xfer_begin()",
     ".xfer_begin_fn(",
     ".xfer_begin_here(",
+    ".with_copies(",
     ".xfer_begin_root(",
     ".xfer_keep_begin()",
     ".xfer_share_begin()",
@@ -27,6 +28,7 @@ const ENTRIES: &[&str] = &[
     ".result_transfer(",
     ".thread_copy(",
     ".clone_keeping_identity(",
+    ".copy_value(",
     ".many_walk(",
     ".transfer_value(",
     ".transfer_as_copy(",
@@ -63,6 +65,8 @@ const READS: Cover = By(&[I::LockRead, I::SharedRead]);
 const LOCKS: Cover = By(&[I::MutexWith, I::LockRead, I::SharedRead]);
 /// A `Mutex.with` or an `RwLock.write` (and the read lowered with them).
 const WITH: Cover = By(&[I::MutexWith, I::LockRead]);
+/// A frozen value: what a `shared` holds, or an `RwLock` while it is read.
+const FROZEN: Cover = By(&[I::SharedRead, I::LockRead]);
 const SHARED: Cover = By(&[I::SharedNew]);
 const STORED: Cover = By(&[I::Transfer]);
 const PUT: Cover = By(&[I::SlotPut]);
@@ -205,13 +209,35 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".xfer_begin()",
         SHARED,
     ),
+    (
+        "async_fn/gen_send.rs",
+        "resume_input",
+        ".copy_value(",
+        FROZEN,
+    ),
+    (
+        "async_fn/sync.rs",
+        "shared_read_owned",
+        ".copy_value(",
+        FROZEN,
+    ),
+    ("closure.rs", "fill_env_from", ".copy_value(", FROZEN),
+    ("expr.rs", "consume", ".copy_value(", FROZEN),
+    ("frozen.rs", "frozen_borrow", ".copy_value(", FROZEN),
+    ("receiver.rs", "held_receiver", ".copy_value(", FROZEN),
+    (
+        "transfer.rs",
+        "copy_value",
+        ".clone_keeping_identity(",
+        Through(".copy_value("),
+    ),
     ("glue/transfer_env.rs", "own_cell", ".thread_copy(", ROOT),
     ("intrinsics.rs", "intrinsic", ".transfer_stored(", STORED),
     (
         "intrinsics.rs",
         "intrinsic",
-        ".clone_keeping_identity(",
-        By(&[I::Clone]),
+        ".copy_value(",
+        By(&[I::Clone, I::SharedRead, I::LockRead]),
     ),
     (
         "leave_levels.rs",
@@ -284,7 +310,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     (
         "transfer.rs",
         "clone_keeping_identity",
-        ".xfer_begin_here(",
+        ".with_copies(",
         Through(".clone_keeping_identity("),
     ),
     (

@@ -87,6 +87,21 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// A deep copy of a value that stays on this thread, made by `copy`: what it reaches twice is one
+    /// object in it. Inside a transfer to another task it is part of that.
+    pub(in crate::lower) fn with_copies(
+        &mut self,
+        copy: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        if !self.has_xfer() {
+            return copy(self);
+        }
+        _ = hooks::xfer_copy_begin(self, Construct::Transfer).emit(self);
+        let v = copy(self);
+        _ = hooks::xfer_copy_end(self, Construct::Transfer).emit(self);
+        v
+    }
+
     /// `f`, in a transfer to another task only: not outside one, nor in a copy that stays here
     /// ([`Self::xfer_begin_here`]).
     pub(in crate::lower) fn when_leaving(&mut self, f: impl FnOnce(&mut Self)) {

@@ -2,7 +2,8 @@
 // all it deferred (transfer_watch.velt), and which of them is reported (transfer_held.velt).
 
 import { addressStore, noInline, stateDrop } from "velt/lang/intrinsics";
-import { ASK, current } from "velt/lang/hooks/transfer";
+import { current } from "velt/lang/hooks/transfer";
+import { ASK } from "velt/lang/hooks/transfer_defer";
 import {
   askAbout,
   askerHolds,

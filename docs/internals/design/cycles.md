@@ -879,7 +879,9 @@ it is a leak, since counting alone frees no cycle. It is a lint rather than a se
 Transfers copy a graph with its sharing and cycles (`crates/velt_vir/src/lower/boxing/transfers.rs`,
 an identity map). `clone()` of a type that may hold a cycle through its data uses the same identity
 map: lowering copies it as a transfer does (`clone_keeping_identity`), so an object reached twice is
-copied once and a cycle stays a cycle. Whether a type may (`Cx::may_cycle`,
+copied once and a cycle stays a cycle. So is a type that holds no cycle but may reach one object twice
+(`copies_twice`, crates/velt_vir/src/lower/transfer/twice.rs): a counted one, by two paths or through a list or a map.
+Every other type is copied without the map. Whether a type may (`Cx::may_cycle`,
 crates/velt_vir/src/lower/transfer.rs) is decided from its type alone, before the cycle-capable set
 exists: its fields, elements, map entries and the fields of every subclass of a class it reaches
 lead back to it (a generic subclass counts as one that may), an interface value leads to each type

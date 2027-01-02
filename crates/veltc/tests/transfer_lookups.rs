@@ -2,6 +2,7 @@
 //! std/lang/hooks/transfer.velt) only when a transfer can reach that class. Spawning a closure,
 //! passing an interface value or a class hierarchy to a task must not switch the lookup on for
 //! unrelated shared classes, whose `.clone()` would pay a runtime call outside any transfer (#527).
+//! (A value that may reach one object twice is looked up in its own copies too: lower/transfer/twice.rs.)
 
 mod no_window;
 mod test_dir;
@@ -43,18 +44,21 @@ class Pt {
 }
 
 class Shape {
-  pts: Pt[] = [];
+  p: Pt;
+  constructor(p: Pt) {
+    this.p = p;
+  }
 }
 
 function cloneMany(): number {
-  const s = new Shape();
   const keep: Pt[] = [];
+  let n = 0;
   for (let i = 0; i < 4; i++) {
     const p = new Pt();
-    s.pts.push(p);
     keep.push(p);
+    n += new Shape(p).clone().p.x + 1;
   }
-  return s.clone().pts.length + keep.length;
+  return n + keep.length;
 }
 ";
 
