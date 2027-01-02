@@ -277,7 +277,10 @@ impl Scan<'_> {
                 return;
             }
             E::Assign { place, value } | E::CompoundAssign { place, value, .. } => {
-                self.changed(place);
+                // A closure made here: `runs_own` looks at what it captured (`o.f = () => n`).
+                if !matches!(strip(value).kind, E::Closure(_)) {
+                    self.changed(place);
+                }
                 self.expr(value);
                 // A variable itself is no use of one.
                 if !matches!(place.kind, E::Local(..)) {
