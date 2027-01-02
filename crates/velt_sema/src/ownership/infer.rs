@@ -599,6 +599,10 @@ fn shares_param(cx: &Ctx, f: DefId, param: usize, seen: &mut FxHashSet<(DefId, u
 /// Calls `on` with each parameter of `f` that its body shares (`None`), or passes on to a borrowed
 /// parameter of a function (that and the parameter's index).
 pub(super) fn param_shares(cx: &Ctx, f: DefId, on: &mut dyn FnMut(usize, Option<(DefId, usize)>)) {
+    // (As one nobody checked: `patch::modes_of`.)
+    if crate::body::lazy_std::never_runs(cx, f) {
+        return;
+    }
     // Read in place: `f` may be a finished unit's function (std's, in a check by units).
     let Some(Def::Fn(def)) = cx.defs.get(f.0 as usize).and_then(|d| d.as_ref()) else {
         return;

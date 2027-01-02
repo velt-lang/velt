@@ -370,11 +370,18 @@ pub(in crate::ownership) fn modes_of(cx: &Ctx, d: DefId) -> Vec<PassMode> {
         return m.clone();
     }
     let f = cx.fn_info(d);
+    // One that never runs says nothing of who would call it, checked or not: what throws is asked through code
+    // no program compiles too, and then it is checked.
+    let silent = !f.fixed_modes && crate::body::lazy_std::never_runs(cx, d);
     let mut modes: Vec<PassMode> = f
         .this
         .iter()
         .map(|t| t.mode)
         .chain(f.params.iter().map(|p| p.mode))
+        .map(|m| match m {
+            PassMode::Owned | PassMode::BorrowMut if silent => PassMode::Borrow,
+            m => m,
+        })
         .collect();
     if f.kind == crate::defs::FnKind::Extern {
         if let Some(m) = extern_written_param(&f.name).and_then(|i| modes.get_mut(i)) {

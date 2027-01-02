@@ -285,3 +285,30 @@ function main() {{ held.push({{ g: part(0) }}); console.log(turn().join()); }}
         assert!(matches!(out, Reload::Warm), "{more}: {out:?}");
     }
 }
+
+/// What a function used as a value throws is asked through code of std that no program compiles yet (what `Error`'s
+/// constructor does with a cause), and has it checked. Whether it was says nothing of the constructor, until a save is
+/// the first to read a cause.
+#[test]
+fn code_of_std_that_never_runs_says_nothing_of_its_callers() {
+    let program = |more: &str| {
+        format!(
+            "function fails(n: number): number {{
+  if (n > 90) throw new Error(\"many\", {{ cause: {{ n }} }});
+  return n;
+}}
+function main() {{
+  try {{ fails(99); }} catch (e) {{ console.log(e.message); {more} }}
+}}
+"
+        )
+    };
+    let (name, cause) = ("console.log(fails.name);", "console.log(e.cause);");
+    for start in ["", name] {
+        let mut d = Differential::start(&[("main.velt", &program(start))]).expect("it builds");
+        for more in [name, "", name, cause, name, ""] {
+            let out = d.reload(&[("main.velt", &program(more))]);
+            assert!(matches!(out, Reload::Warm), "{start} {more}: {out:?}");
+        }
+    }
+}
