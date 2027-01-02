@@ -2,6 +2,10 @@
 //! writes such an array asks by its header's length, which is 0 for a view and for an empty array,
 //! and calls these there. They are rare and stay out of line, so the code that uses a plain array is as
 //! small as in a program without views, and is inlined as there.
+//!
+//! What a view's code throws (a conversion, a proxy's trap) goes on from the caller where that has a way
+//! for it: such a call gives the error back beside its result ([`FnLower::view_part_error`]), and the
+//! caller asks for it after the call, on the rare way alone.
 
 use velt_sema::hir::TyId;
 
@@ -9,9 +13,9 @@ use super::super::glue::Glue;
 use super::super::hook_calls::{self as hooks, ty, HookTy};
 use super::super::operand::proj;
 use super::super::srcloc::ARG_LOC;
-use super::super::{cint, unit, FnLower, Work};
+use super::super::{cint, unit, FnLower, ScopeKind, Work};
 use super::{ViewFlush, ViewSync};
-use crate::vir::{self, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// One of them: its arguments are the header's address, and last the caller's place for its errors. What
 /// it gives goes where the argument before that points, so that the callers' registers can be left as
@@ -30,22 +34,32 @@ pub(crate) enum ViewPart {
 }
 
 impl ViewPart {
-    pub(in crate::lower) fn name(self) -> &'static str {
-        match self {
-            ViewPart::Elem(false) => "viewelem",
-            ViewPart::Elem(true) => "viewelemsigned",
-            ViewPart::Whole => "viewwhole",
-            ViewPart::Len => "viewlen",
-            ViewPart::Flush => "viewflush",
+    pub(in crate::lower) fn name(self, throws: bool) -> &'static str {
+        match (self, throws) {
+            (ViewPart::Elem(false), false) => "viewelem",
+            (ViewPart::Elem(true), false) => "viewelemsigned",
+            (ViewPart::Whole, false) => "viewwhole",
+            (ViewPart::Len, false) => "viewlen",
+            (ViewPart::Flush, false) => "viewflush",
+            (ViewPart::Elem(false), true) => "viewelemthrows",
+            (ViewPart::Elem(true), true) => "viewelemsignedthrows",
+            (ViewPart::Whole, true) => "viewwholethrows",
+            (ViewPart::Len, true) => "viewlenthrows",
+            (ViewPart::Flush, true) => "viewflushthrows",
         }
     }
 
-    pub(in crate::lower) fn sig(self) -> (Vec<Ty>, Ty) {
-        let params = match self {
+    /// `throws`: the error thrown, and whether there is one (a `u8`), go where the two arguments before
+    /// the last point.
+    pub(in crate::lower) fn sig(self, throws: bool) -> (Vec<Ty>, Ty) {
+        let mut params = match self {
             ViewPart::Elem(_) => vec![Ty::Ptr, Ty::U64, Ty::Ptr, Ty::Ptr],
             ViewPart::Whole | ViewPart::Len => vec![Ty::Ptr, Ty::Ptr, Ty::Ptr],
             ViewPart::Flush => vec![Ty::Ptr, Ty::Ptr],
         };
+        if throws {
+            params.extend([Ty::Ptr, Ty::Ptr]);
+        }
         (params, Ty::Unit)
     }
 
@@ -63,19 +77,21 @@ impl FnLower<'_, '_> {
     /// May the code a view of elements `e` runs in `part` (a proxy's trap, a getter, a conversion) throw an
     /// error that goes on from here, to a `catch` or out of this function?
     pub(super) fn view_part_throws(&mut self, part: ViewPart, e: TyId) -> bool {
-        if self.leaves_to().is_none() && !self.in_try() {
-            return false;
-        }
+        (self.leaves_to().is_some() || self.in_try()) && self.view_part_error(part, e).is_some()
+    }
+
+    /// The type of what the code a view of elements `e` runs in `part` throws.
+    fn view_part_error(&mut self, part: ViewPart, e: TyId) -> Option<TyId> {
         // (Asked of the hooks alone: these arguments go nowhere.)
         let view = ty::ArrayView::arg(cint(0, Ty::Ptr));
         match part {
             ViewPart::Elem(_) => {
                 let i = ty::USize::arg(cint(0, Ty::U64));
-                hooks::array_view_sync_at(self, [e], view, i).ends_by_throwing(self)
+                hooks::array_view_sync_at(self, [e], view, i).error(self)
             }
-            ViewPart::Whole => hooks::array_view_sync(self, [e], view).ends_by_throwing(self),
-            ViewPart::Len => hooks::array_view_len(self, [e], view).ends_by_throwing(self),
-            ViewPart::Flush => hooks::array_view_flush(self, [e], view).ends_by_throwing(self),
+            ViewPart::Whole => hooks::array_view_sync(self, [e], view).error(self),
+            ViewPart::Len => hooks::array_view_len(self, [e], view).error(self),
+            ViewPart::Flush => hooks::array_view_flush(self, [e], view).error(self),
         }
     }
 
@@ -90,21 +106,64 @@ impl FnLower<'_, '_> {
         // Of the rare way alone: what it gives is read out of it right after the call.
         let out = part.gives().map(|ty| Place::local(self.temp(ty)));
         args.extend(out.iter().map(|out| self.addr(out.clone())));
+        let e = self.elem_ty(t);
+        let throws = match self.view_part_throws(part, e) {
+            true => self.view_part_error(part, e),
+            false => None,
+        };
+        let thrown = throws.map(|throws| {
+            let vt = self.cx.ty(throws);
+            let (error, threw) = (Place::local(self.temp(vt)), Place::local(self.temp(Ty::U8)));
+            self.assign(threw.clone(), Rvalue::Use(cint(0, Ty::U8)));
+            args.extend([self.addr(error.clone()), self.addr(threw.clone())]);
+            (throws, error, threw)
+        });
         args.push(self.panic_at());
         // In the mode of the code that calls it: under a read lock counts have rules of their own.
-        let work = Work::Glue(Glue::View(part), t);
+        let work = Work::Glue(Glue::View(part, throws.is_some()), t);
         let f = self.cx.func_direct(work, self.mode);
         self.call(vir::Callee::Func(f), args, None, false);
+        if let Some((throws, error, threw)) = thrown {
+            let some = Rvalue::Binary(BinOp::Ne, Operand::Copy(threw), cint(0, Ty::U8));
+            let some = self.rvalue_temp(Ty::Bool, some);
+            let (left, on) = (self.new_block(), self.new_block());
+            self.branch(some, left, on);
+            self.switch_to(left);
+            self.fill_throw_loc();
+            self.route_error(Operand::Copy(error), throws);
+            if !self.dead() {
+                self.terminate(Terminator::Unreachable);
+            }
+            self.switch_to(on);
+        }
         if let (Some(to), Some(out)) = (to, out) {
             self.assign(to, Rvalue::Use(Operand::Copy(out)));
         }
     }
 
-    /// `Glue::View(part)` of the array type `t`.
-    pub(in crate::lower) fn view_glue(&mut self, part: ViewPart, args: &[vir::Local], t: TyId) {
+    /// `Glue::View(part, throws)` of the array type `t`.
+    pub(in crate::lower) fn view_glue(
+        &mut self,
+        (part, throws): (ViewPart, bool),
+        args: &[vir::Local],
+        t: TyId,
+    ) {
         self.caller_loc = Some(ARG_LOC);
         self.caller_arg = args.last().copied();
         self.in_view_glue = true;
+        let e = self.elem_ty(t);
+        let error = match throws {
+            true => self.view_part_error(part, e),
+            false => None,
+        };
+        let caught = error.map(|ty| {
+            let vt = self.cx.ty(ty);
+            let slot = self.new_local(vt, Some("threw".into()));
+            let handler = self.new_block();
+            self.push_scope(ScopeKind::Try { handler, slot, ty });
+            self.push_scope(ScopeKind::Block);
+            (vt, slot, handler)
+        });
         let payload = self.cx.payload_ty(t);
         let bx = Place::local(args[0]);
         let hdr = proj(&bx, Proj::Deref(payload));
@@ -130,9 +189,20 @@ impl FnLower<'_, '_> {
             }
         };
         if let Some(ty) = part.gives() {
-            let out = Place::local(args[args.len() - 2]);
+            let out = Place::local(args[args.len() - if throws { 4 } else { 2 }]);
             self.assign(proj(&out, Proj::Deref(ty)), Rvalue::Use(r));
         }
+        if caught.is_some() {
+            self.pop_scope();
+            self.scopes.pop();
+        }
         self.terminate(Terminator::Return(unit()));
+        if let Some((vt, slot, handler)) = caught {
+            self.switch_to(handler);
+            let to = |k: usize, ty| proj(&Place::local(args[args.len() - k]), Proj::Deref(ty));
+            self.assign(to(3, vt), Rvalue::Use(Operand::Copy(Place::local(slot))));
+            self.assign(to(2, Ty::U8), Rvalue::Use(cint(1, Ty::U8)));
+            self.terminate(Terminator::Return(unit()));
+        }
     }
 }
