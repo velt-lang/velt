@@ -148,8 +148,9 @@ export async function loadVelt(source, host = {}) {
           try {
             rt.exports.__stack_pointer.value = rt.stackTop;
             rt.exports.velt_flush();
-          } catch {
+          } catch (second) {
             // A second fault in the writer must leave the original failure visible.
+            write(2, new TextEncoder().encode(`velt: what was printed last is lost: ${second}\n`));
           }
         }
         if (trap) {
