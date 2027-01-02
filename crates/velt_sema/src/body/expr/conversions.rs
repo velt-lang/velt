@@ -7,8 +7,9 @@ use velt_syntax::ast;
 
 use super::ctor_objects::{arrow_param, call_ident, ident_expr};
 use super::setters::synth;
+use crate::body::places::is_place;
 use crate::body::{FnCx, Want};
-use crate::hir::{self, Callee, DefId, ExprKind as H, TyId, TyKind};
+use crate::hir::{self, Callee, DefId, ExprKind as H, Nothing, PatKind as P, TyId, TyKind};
 
 impl FnCx<'_, '_> {
     /// `String(x)`: the text of `x`, as `${x}` writes it (`String()` is `""`).
@@ -99,6 +100,10 @@ impl FnCx<'_, '_> {
         if t == ty.never {
             return self.coerce(h, f64);
         }
+        let h = match self.number_by_member(d, h, span) {
+            Ok(n) => return n,
+            Err(h) => h,
+        };
         // Anything else (an `any`, an `unknown`, `undefined`, a type parameter, an object) takes
         // JavaScript's `ToNumber`, as `+x` converts an `any`.
         let Some(any) = self.any_ty() else {
@@ -106,6 +111,86 @@ impl FnCx<'_, '_> {
         };
         let h = self.coerce(h, any);
         self.dynamic_number(h, span)
+    }
+
+    /// `Number(h)` of a union with primitives (`i64 | f64`, `string | number`), or of one that may be
+    /// missing (`number | undefined`): by the member it holds, so none of them is boxed as an
+    /// `any`. In a variable or a field the other members may be objects, which take `ToNumber`
+    /// (`typeof c === "number"` leaves a union with two number types as it is). `Err(h)` for any
+    /// other value.
+    fn number_by_member(
+        &mut self,
+        d: DefId,
+        h: hir::Expr,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let sty = h.ty;
+        let inner = self.cx.ty.core(sty).unwrap_or(sty);
+        let (def, members) = match self.cx.union_def(inner) {
+            Some((def, _)) => (Some(def), self.cx.union_members(inner).unwrap_or_default()),
+            None if inner != sty => (None, vec![inner]),
+            None => return Err(h),
+        };
+        let primitive = |s: &mut Self, m: TyId| {
+            let t = s.cx.widened(m);
+            let ty = &s.cx.ty;
+            t == ty.str_ || t == ty.bool_ || ty.is_numeric(t) || ty.is_storage_float(t)
+        };
+        let taken: Vec<bool> = members.iter().map(|m| primitive(self, *m)).collect();
+        let all = !members.is_empty() && !taken.contains(&false);
+        if !(all || taken.contains(&true) && is_place(&h)) {
+            return Err(h);
+        }
+        let f64 = self.cx.ty.f64;
+        let mut arms = vec![];
+        for n in (self.cx.ty.nothing_of(sty).into_iter()).flat_map(Nothing::each) {
+            let value = match n {
+                Nothing::Null => 0.0,
+                _ => f64::NAN,
+            };
+            arms.push(hir::Arm {
+                pat: self.one_nothing_pat(n, sty, span),
+                guard: None,
+                body: self.mk(H::Lit(hir::Lit::Float(value)), f64, span),
+            });
+        }
+        for (v, m) in members.into_iter().enumerate().filter(|(v, _)| taken[*v]) {
+            let (b, mode) = self.option_binding(&h, m, "<number>", false);
+            let mut pat = self.pat(P::Binding(b, mode), m, span);
+            if let Some(def) = def {
+                let variant = P::Variant {
+                    def,
+                    variant: v as u32,
+                    args: vec![pat],
+                };
+                pat = self.pat(variant, inner, span);
+            }
+            if inner != sty {
+                pat = self.present_pat(pat, sty, span);
+            }
+            let read = self.mk(H::Local(b, mode), m, span);
+            arms.push(hir::Arm {
+                pat,
+                guard: None,
+                body: self.number_of(d, read, span),
+            });
+        }
+        if let Some(any) = self.any_ty().filter(|_| !all) {
+            // The value the match is on, not the place again: `xs[next()]` runs `next` once.
+            let (b, mode) = self.option_binding(&h, sty, "<number>", false);
+            let read = self.mk(H::Local(b, mode), sty, span);
+            let other = self.coerce(read, any);
+            arms.push(hir::Arm {
+                pat: self.pat(P::Binding(b, mode), sty, span),
+                guard: None,
+                body: self.dynamic_number(other, span),
+            });
+        }
+        let kind = H::Match {
+            scrutinee: Box::new(h),
+            arms,
+        };
+        Ok(self.mk(kind, f64, span))
     }
 
     /// `Boolean(x)`: whether `x` is truthy (`Boolean()` is `false`).

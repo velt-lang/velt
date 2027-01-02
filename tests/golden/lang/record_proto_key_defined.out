@@ -1,0 +1,11 @@
+any ["__proto__","a"] {"__proto__":1,"a":2}
+record ["__proto__","a"] {"__proto__":1,"a":2}
+nested {"b":{"__proto__":1,"a":2}}
+reviver {"__proto__":2,"a":3}
+computed ["__proto__","b"]
+computed any ["__proto__","b"]
+cast ["__proto__","b"] ["__proto__","b"] ["__proto__","b"]
+proxy {"__proto__":1,"a":2} ["__proto__","a"]
+accessors ["g0","__proto__","a"]
+entries ["__proto__","c"]
+written ["a"]

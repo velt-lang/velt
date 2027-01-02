@@ -102,8 +102,9 @@ fn leading(
         for d in u.reads() {
             readers.entry(d).or_default().push(*f);
         }
+        let mut walked = FxHashSet::default();
         for (t, _) in u.types() {
-            each_class(cx, *t, &mut |_, d| {
+            each_class(cx, *t, &mut walked, &mut |_, d| {
                 classes.insert(d);
                 readers.entry(d).or_default().push(*f);
             });
@@ -148,8 +149,9 @@ fn carry(
         velt_common::give_up::point();
         let (f, u) = units[i];
         let mut found: Vec<TyId> = vec![];
+        let mut walked = FxHashSet::default();
         for (t, _) in u.types() {
-            each_class(cx, *t, &mut |t, d| {
+            each_class(cx, *t, &mut walked, &mut |t, d| {
                 found.extend(leads.contains(&d).then_some(t))
             });
         }
@@ -189,8 +191,13 @@ fn carry(
     named
 }
 
-/// Calls `f` with each generic class or struct type `t` names, and its definition.
-fn each_class(cx: &Ctx, t: TyId, f: &mut dyn FnMut(TyId, DefId)) {
+/// Calls `f` with each generic class or struct type `t` names, and its definition. Not with what a type of
+/// `walked` names: each type is looked at once, not once per way to it (a tuple of two of a tuple of two
+/// of…).
+fn each_class(cx: &Ctx, t: TyId, walked: &mut FxHashSet<TyId>, f: &mut dyn FnMut(TyId, DefId)) {
+    if !walked.insert(t) {
+        return;
+    }
     let kind = cx.ty.kind(t);
     if let TyKind::Adt(d, args) = kind {
         if !args.is_empty() {
@@ -198,7 +205,7 @@ fn each_class(cx: &Ctx, t: TyId, f: &mut dyn FnMut(TyId, DefId)) {
         }
     }
     for c in contents(kind) {
-        each_class(cx, c, f);
+        each_class(cx, c, walked, f);
     }
 }
 
@@ -206,19 +213,16 @@ fn each_class(cx: &Ctx, t: TyId, f: &mut dyn FnMut(TyId, DefId)) {
 #[derive(Default)]
 struct Types {
     found: Vec<(TyId, u32)>,
-    seen: FxHashSet<TyId>,
+    /// The types looked at.
+    walked: FxHashSet<TyId>,
 }
 
 impl Types {
     /// Adds the classes of `leads` that `t` names.
     fn add(&mut self, cx: &Ctx, t: TyId, steps: u32, leads: &FxHashSet<DefId>) {
-        if self.seen.contains(&t) {
-            return;
-        }
-        each_class(cx, t, &mut |t, d| {
-            if self.seen.insert(t) && leads.contains(&d) {
-                self.found.push((t, steps));
-            }
+        let found = &mut self.found;
+        each_class(cx, t, &mut self.walked, &mut |t, d| {
+            found.extend(leads.contains(&d).then_some((t, steps)))
         });
     }
 }

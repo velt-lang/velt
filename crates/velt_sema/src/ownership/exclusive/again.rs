@@ -83,7 +83,9 @@ impl Kept {
             return done;
         }
         let reach: FxHashSet<DefId> = reach.iter().copied().collect();
-        for (d, (_, def)) in self.changed.iter().filter(|(d, _)| !reach.contains(d)) {
+        // (One of `other` that isn't in reach is a closure that is gone.)
+        let stays = |d: &DefId| !reach.contains(d) && other.binary_search(d).is_err();
+        for (d, (_, def)) in self.changed.iter().filter(|(d, _)| stays(d)) {
             cx.defs[d.0 as usize] = Some(def.clone());
         }
         Ok(())
@@ -93,10 +95,12 @@ impl Kept {
         let fns: Vec<DefId> = cx.unit_fns();
         let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();
         // A body it changed is put back only over the one it was made of: one that isn't in reach is no
-        // other, so it is as it was when the kept check came here.
+        // other, so it is as it was when the kept check came here, or a closure that is gone.
         debug_assert!(
-            (self.changed.iter().filter(|(d, _)| !is_reached.contains(d)))
-                .all(|(d, (was, _))| content_of(&cx.defs[d.0 as usize]) == *was),
+            (self.changed.iter().filter(|(d, _)| !is_reached.contains(d))).all(|(d, (was, _))| {
+                content_of(&cx.defs[d.0 as usize]) == *was
+                    || other.binary_search(d).is_ok() && !fns.contains(d)
+            }),
             "ICE: a body `check_exclusive` changes is other, and not in reach"
         );
         cx.hooked_classes = runs_code::hooked_classes(cx);

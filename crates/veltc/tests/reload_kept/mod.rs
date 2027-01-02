@@ -325,7 +325,7 @@ fn a_damaged_file_is_thrown_away() {
 fn a_version_unlike_its_sources_is_taken_away() {
     let place = Place::started();
     let gate = place.cache.path().join("go");
-    std::fs::write(&gate, "another").unwrap();
+    save(&gate, "another");
     let gate = gate.to_string_lossy().into_owned();
     let dev = place.start(&[("VELT_DEV_BEHIND_AFTER", &gate)]);
     let mark = Mark::default();
@@ -357,7 +357,7 @@ fn code_that_was_not_called_is_made_behind_the_program() {
         let dev = place.start(env);
         assert_eq!(count(&dev, RUNS), 1, "{}", dev.transcript());
         prints(&dev, Mark::default(), "part1");
-        std::fs::write(&gate, "").unwrap();
+        save(&gate, "");
         prints(&dev, Mark::default(), "other1");
         says(&dev, Mark::default(), CHECKED);
         assert_eq!(count(&dev, MADE), usize::from(env.is_empty()));

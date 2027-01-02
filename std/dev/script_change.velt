@@ -1,0 +1,24 @@
+// velt/dev (internal): what `scriptChange` gives (std/dev/script.velt).
+
+/** What saves changed in a page's script. */
+export class ScriptChange {
+  constructor(
+    /**
+     * The number of the newest change. It only goes up, also when `velt dev` is started again, and
+     * not always by one.
+     */
+    readonly number: number,
+    /**
+     * The address of each module that is another now, `/src/list.tsx?v=4`, a module before those that
+     * import it. Empty when only `error` changed.
+     */
+    readonly modules: string[],
+    /**
+     * Why the page still has the text of before, or what `velt check` says of a file it shares with the
+     * program; null when all is well. It is of now: a mistake mended since isn't told.
+     */
+    readonly error: string | null,
+    /** The page has to be loaded again: what changed since it was sent is no longer known. */
+    readonly reload: boolean,
+  ) {}
+}
