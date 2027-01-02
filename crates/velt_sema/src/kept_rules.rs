@@ -121,6 +121,13 @@ impl Asked<'_> {
         }
     }
 
+    /// What was found of the lock checks goes by more than is kept of them: no reload goes by it.
+    pub(crate) fn forget_locks(&self) {
+        if let Asked::On(rules, ..) = self {
+            rules.draft.take();
+        }
+    }
+
     /// Notes whether the program converts an `any` to a type parameter somewhere.
     pub(crate) fn note_generic_conversions(&self, has: bool) {
         if let Asked::On(rules, ..) = self {
