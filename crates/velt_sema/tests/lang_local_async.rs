@@ -440,6 +440,78 @@ fn a_package_closure_crosses_only_where_the_package_hands_it_over() {
     }
 }
 
+/// A sync closure of a package runs on a copy of what it captured where the package gives it to a
+/// `NativeCallback` or a channel: a change it makes there is refused, as by the package's own check, and
+/// the error says whose code it is (#8568). One that changes nothing, or that only has the type of one
+/// that is given away, is not.
+#[test]
+fn a_package_s_sync_closure_that_loses_its_changes_is_refused() {
+    let checked = |body: &str, main: &str| {
+        let pack = format!(
+            "import {{ channel }} from \"velt/sync\";
+             import {{ CallbackContext, NativeCallback }} from \"velt/ffi\";
+             type Each = (i: i32, context: CallbackContext) => void;
+             export function each(f: (i: i32) => void): void {{ using c = new NativeCallback<Each>(f); }}
+             export function later(f: (i: i32) => void): void {{ each((i) => {{ f(i + 1); }}); }}
+             export function here(f: (i: i32) => void): void {{ f(1); }}
+             export function same<T>(x: T): T {{ return x; }}
+             class Sum {{ n: i32 = 0; add(i: i32): void {{ this.n += i; }} get(): i32 {{ return this.n; }} }}
+             export function total(): i32 {{ {body} }}"
+        );
+        let l = common::programs::load_with_package(
+            &pack,
+            &format!(
+                "import {{ channel }} from \"velt/sync\";
+                 import {{ here, same, total }} from \"./pack\";
+                 async function main() {{ {main} console.log(total()); }}
+                 main();"
+            ),
+        );
+        let (_, d) = l.check();
+        l.render(&d)
+    };
+    let sum = "let sum: i32 = 0;";
+    for (body, name) in [
+        ("each((i) => { sum += i; }); return sum;", "sum"),
+        ("later((i) => { sum += i; }); return sum;", "sum"),
+        ("const add = (i: i32) => { sum += i; }; each((i) => { add(i); }); return sum;", "sum"),
+        ("const h = { on: (i: i32) => { sum += i; } }; each(h.on); return sum;", "sum"),
+        ("const xs: i32[] = []; each((i) => { xs.push(i); }); return xs.length as i32;", "xs"),
+        ("const o = { n: sum }; each((i) => { o.n += i; }); return o.n;", "o"),
+        ("const s = new Sum(); each((i) => { s.add(i); }); return s.n;", "s"),
+        ("const m = new Map<string, i32>(); each((i) => { m.set(\"a\", i); }); return m.size as i32;", "m"),
+        ("const c = channel<(i: i32) => void>(1); c.trySend((i) => { sum += i; }); return sum;", "sum"),
+    ] {
+        let e = checked(&format!("{sum} {body}"), "");
+        assert!(e.contains(&format!("captured `{name}`")), "{body}: {e}");
+        assert!(e.contains("this is in the package `"), "{body}: {e}");
+        assert_eq!(e.matches("error:").count(), 1, "{body}: {e}");
+    }
+    for (body, main) in [
+        ("here((i) => { sum += i; }); return sum;", ""),
+        ("each((i) => { let n = i; n += 1; }); return sum;", ""),
+        (
+            "const s = new Sum(); each((i) => { s.get(); }); return sum;",
+            "",
+        ),
+        (
+            "const all = shared(0); each((i) => { all.add(i as i64); }); return sum;",
+            "",
+        ),
+        // Another of the type is given away: by the package, and by the program.
+        (
+            "each((i) => {}); const k = { on: (i: i32) => { sum += i; } }; here(k.on); return sum;",
+            "",
+        ),
+        (
+            "here(same((i: i32) => { sum += i; })); return sum;",
+            "const c = channel<(i: i32) => void>(1); await c.send(same((i: i32) => {}));",
+        ),
+    ] {
+        assert_eq!(checked(&format!("{sum} {body}"), main), "", "{body}");
+    }
+}
+
 /// What a task is given is followed back only through values that can hold a function. A text or an
 /// object of numbers holds none, and says nothing of what a function that stores in an `any` puts
 /// in others it gets (`put`); an object that has a function may, and so may one of a subclass.

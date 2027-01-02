@@ -50,6 +50,7 @@ use super::events::Event;
 use super::fn_names::callee_name;
 use super::held_types::shares;
 pub(super) use super::memo::Memo;
+use super::package_closures::{package_of, say_whose};
 use super::reach::{constructor, plain, reached_locals, reaches};
 use super::readers::reader;
 use super::record::writer;
@@ -58,6 +59,7 @@ use super::spawned::NewValues;
 use super::targets::{any_apply_skip, Read};
 use super::worker_callbacks::{named_fn_in, only_stores};
 use super::worker_uses::shared;
+use super::Crossing;
 
 /// Bodies deeper than this are not followed.
 pub(super) const MAX_DEPTH: u32 = 48;
@@ -70,6 +72,21 @@ pub(crate) fn check_crossing_changes(cx: &mut Ctx) {
     cx.local_async = Default::default();
     let mut list = std::mem::take(&mut cx.crossing_callbacks);
     super::worker_writes::check_worker_writes(cx, &mut list);
+    let of_package = |x: &Crossing| in_library(cx, x.closure);
+    let (packages, own): (Vec<Crossing>, Vec<Crossing>) = list.into_iter().partition(of_package);
+    check_list(cx, own);
+    // Their packages' functions are looked into, as by the check of the package itself.
+    cx.local_async.into_packages = true;
+    for x in packages {
+        let (before, package) = (cx.diags.len(), package_of(cx, x.closure));
+        check_list(cx, vec![x]);
+        say_whose(cx, before, &package.unwrap_or_default());
+    }
+    cx.local_async.into_packages = false;
+}
+
+/// [`check_crossing_changes`] of `list`.
+fn check_list(cx: &mut Ctx, list: Vec<Crossing>) {
     if list.is_empty() {
         return;
     }
@@ -572,8 +589,7 @@ fn call_changes(
         // joined over what may be called. A new value (`plugin.render(ctx)` of `new Ctx(app)`)
         // is changed only where one of the methods the call may run changes what it may hold,
         // followed like a function whatever the mode (`c.app.n++` borrows `c` only to read
-        // `app`); the library's are not looked into, and a call whose methods are not all known
-        // here changes it.
+        // `app`); the library's are not looked into, and a call whose methods are not all known here changes it.
         Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. }
             if mutable || !direct || mode.is_none() || memo.exact =>
         {
@@ -604,8 +620,7 @@ fn call_changes(
             }
             let targets = all.filter(|t| !t.iter().any(|&(g, _)| in_library(cx, g)));
             // Methods not all known here may change what a new value holds whatever the mode
-            // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the
-            // mode says so.
+            // (`c.app.n++` borrows `c` only to read `app`); the captured value itself, when the mode says so.
             let Some(targets) = targets else {
                 return (!memo.exact || mutable && direct).then(|| (base.to_string(), via));
             };
@@ -648,8 +663,7 @@ fn follow(
     depth: u32,
     memo: &mut Memo,
 ) -> Option<(String, String)> {
-    // For a change that is known, every one of them must make one: one that doesn't may be the one
-    // that runs.
+    // For a change that is known, every one of them must make one: one that doesn't may be the one that runs.
     let every = memo.exact;
     let mut first = None;
     for &(g, skip) in targets {
@@ -737,8 +751,7 @@ pub(super) fn param_changes(
     memo: &mut Memo,
 ) -> Option<String> {
     crate::check_work::add_change_walk();
-    // A body being walked further up (a recursive call) finds no change here; the walk up
-    // there finds it.
+    // A body being walked further up (a recursive call) finds no change here; the walk up there finds it.
     let f = body(cx, d, memo)?;
     let mut found = vec![];
     // A closure's leading params are its captures.
@@ -770,7 +783,11 @@ pub(super) fn param_changes(
 }
 
 pub(super) fn in_library(cx: &Ctx, d: DefId) -> bool {
-    cx.try_fn(d).is_some_and(|i| cx.scopes[i.module].is_library)
+    cx.try_fn(d)
+        .is_some_and(|i| match cx.local_async.into_packages {
+            true => cx.scopes[i.module].is_std,
+            false => cx.scopes[i.module].is_library,
+        })
 }
 
 /// The use mode of place `e`'s outermost node.
