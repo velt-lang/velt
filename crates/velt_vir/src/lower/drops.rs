@@ -631,6 +631,7 @@ impl FnLower<'_, '_> {
 
     /// A new (uninitialized) object of class `ty`: counted when the class is (boxing/).
     pub(super) fn object_alloc(&mut self, ty: TyId) -> Operand {
+        self.note_made_in_read(ty);
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
             let (size, _) = self.cx.size_align(oa);
