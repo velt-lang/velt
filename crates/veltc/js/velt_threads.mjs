@@ -149,6 +149,8 @@ function lacks() {
   if (threads === undefined && globalThis.crossOriginIsolated !== true) {
     return "the page is not cross-origin isolated (Cross-Origin-Opener-Policy: same-origin, Cross-Origin-Embedder-Policy: require-corp)";
   }
+  // WebKitGTK says it is isolated, and can be built without it.
+  if (typeof SharedArrayBuffer !== "function") return "this browser has no SharedArrayBuffer";
   // Worker 0 sleeps with it, in its event loop.
   if (typeof Atomics.waitAsync !== "function") return "this browser has no Atomics.waitAsync";
 }
