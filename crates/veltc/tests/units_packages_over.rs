@@ -327,6 +327,83 @@ console.log(said(() => when(new Date(0))), said(() => when(new Date(NaN))));
     );
 }
 
+/// A class whose objects a package alone disposes of while something else holds them, by a call and by a `using` whose
+/// object something else has: what drops one last runs the hook no more, in the program's code too
+/// (`hir::Program::disposed_explicitly`).
+#[test]
+fn what_a_package_disposes_of_is_not_disposed_of_again() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n", "");
+    let lib = r#"export class Door {
+  times = 0;
+  constructor(readonly name: string) {}
+  [Symbol.dispose](): void {
+    this.times += 1;
+    console.log("closed", this.name, this.times);
+  }
+}
+export class Gate extends Door {}
+export class Hatch {
+  constructor(readonly name: string) {}
+  [Symbol.dispose](): void {
+    console.log("shut", this.name);
+  }
+}
+const kept: Gate[] = [];
+
+export function close(d: Door): void {
+  d[Symbol.dispose]();
+}
+function open(name: string): Gate {
+  const g = new Gate(name);
+  kept.push(g);
+  return g;
+}
+export function visit(name: string): void {
+  using g = open(name);
+}
+export function last(): Gate | undefined {
+  return kept.pop();
+}
+"#;
+    std::fs::write(dir.join("lib/src/lib.velt"), lib).unwrap();
+    let app = r#"import { close, Door, Hatch, last, visit } from "lib";
+
+class Own {
+  [Symbol.dispose](): void {
+    console.log("own");
+  }
+}
+const held: Own[] = [];
+function owned(): Own {
+  const o = new Own();
+  held.push(o);
+  return o;
+}
+function rooms(): void {
+  const d = new Door("front");
+  close(d);
+  console.log(d.name, d.times);
+  visit("side");
+  const g = last();
+  console.log(g?.name, g?.times);
+  using h = new Hatch("roof");
+  using o = owned();
+  console.log(h.name);
+}
+rooms();
+console.log(held.length);
+held.pop();
+console.log("end");
+"#;
+    over(
+        dir,
+        app,
+        "closed front 1\nfront 1\nclosed side 1\nside 1\nroof\nown\nshut roof\n1\nend\n",
+    );
+}
+
 /// Without being told to, the process that makes the unit makes `http-server`'s so. Where this fails, a list of
 /// the unit was added or a package's code fills another: see that a unit made over std's has all of it, by the
 /// tests above and those with `VELT_UNITS_OVER=force`, and add it to velt_sema `units/over_lists.txt`. Until then
