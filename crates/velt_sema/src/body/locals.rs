@@ -46,7 +46,7 @@ impl FnCx<'_, '_> {
 
     /// Where the local that `e` is made of (`extra_keys::named::local_of`) is declared, in the code being
     /// checked or around it.
-    pub(super) fn made_of_local(&self, e: &hir::Expr) -> Option<Span> {
+    pub(in crate::body) fn made_of_local(&self, e: &hir::Expr) -> Option<Span> {
         let mut l = crate::extra_keys::named::local_of(self.cx, e)?;
         for f in std::iter::once(&self.f).chain(self.outer.iter().rev()) {
             let Some(c) = f.captures.iter().find(|c| c.inner == l) else {

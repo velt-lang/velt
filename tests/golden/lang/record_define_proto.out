@@ -1,0 +1,20 @@
+defineProperty __proto__,b 1 {"__proto__":1,"b":2} true
+by its name __proto__ 1 {"__proto__":1} true
+true
+Reflect.defineProperty __proto__ 1 {"__proto__":1} true
+true
+held as any __proto__,b 3 {"__proto__":3,"b":4} true
+assignment b - {"b":2} false
+fromEntries __proto__,b 1 {"__proto__":1,"b":2} true
+spread __proto__,b 1 {"__proto__":1,"b":2} true
+computed key __proto__,b 1 {"__proto__":1,"b":2} true
+JSON.parse __proto__,b 1 {"__proto__":1,"b":2} true
+hidden  1 true
+defined twice, then assigned __proto__ 7 {"__proto__":7} true
+deleted  - {} false
+assigned after the delete  - {} false
+true
+other names __proto,proto__ - {"__proto":1,"proto__":2} false
+number keys 1,2,10,b,__proto__ 4 {"1":5,"2":2,"10":1,"b":3,"__proto__":4} true
+a,b,c a,b,c,__proto__,late a,1|b,2|c,3|__proto__,9|late,8 1,2,3,9,8
+hidden, then an entry __proto__ 2 {"__proto__":2} true

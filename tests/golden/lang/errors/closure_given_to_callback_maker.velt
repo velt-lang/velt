@@ -1,0 +1,50 @@
+// A function that gives C a closure holding a function of its type parameters, called with the type of a
+// kept async closure: that one may run on another thread then, with a copy of what it captured.
+import { NativeCallback } from "velt/ffi";
+import type { CallbackContext } from "velt/ffi";
+
+type Call = (target: CallbackContext, n: i32) => void;
+
+class Finish<S, R> {
+  fn: (state: S) => R;
+  constructor(fn: (state: S) => R) {
+    this.fn = fn;
+  }
+}
+
+function defined<S, R>(end: (state: S) => R): NativeCallback<Call> {
+  const finish = new Finish<S, R>(end);
+  return new NativeCallback<Call>((n) => {
+    console.log(n, typeof finish.fn);
+  });
+}
+
+class Steps {
+  all: ((n: number) => Promise<void>)[] = [];
+  keep(step: (n: number) => Promise<void>): void {
+    this.all.push(step);
+  }
+}
+
+async function later(n: number): Promise<number> {
+  await null;
+  return n + 1;
+}
+
+async function main() {
+  let word = "pending";
+  const steps = new Steps();
+  steps.keep(async (n) => {
+    await null;
+    console.log(word, n);
+  });
+  word = "ready";
+  const given = defined<number, Promise<void>>((n) => steps.all[0](n));
+  console.log(typeof given);
+  console.log(await spawn(later(1)));
+  for (const step of steps.all) {
+    await step(3);
+  }
+}
+
+main();

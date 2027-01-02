@@ -3,6 +3,7 @@
 
 import {
   holdsString,
+  ownHashBySecret,
   arrayWithCapacity,
   hash,
   holdsDynamic,
@@ -100,7 +101,7 @@ export function mapLiveDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bo
     if (m.entryValues[e] != null || bitAt(live, e)) {
       const o = other.lookup(
         m.entryKeys[e],
-        hash(m.entryKeys[e]) * (holdsString(m.entryKeys[e]) ? FIB : other.secret),
+        hash(m.entryKeys[e]) * (ownHashBySecret(m.entryKeys[e]) ? FIB : other.secret),
       );
       if (o < 0) {
         return mapDeepEqualsByContent(m, other, deep);
@@ -167,7 +168,7 @@ export function mapDeepEqualsByContent<K, V>(m: Map<K, V>, other: Map<K, V>, dee
     if (m[MAP_LIVE_AT](e)) {
       const o = other.lookup(
         m.entryKeys[e],
-        hash(m.entryKeys[e]) * (holdsString(m.entryKeys[e]) ? FIB : other.secret),
+        hash(m.entryKeys[e]) * (ownHashBySecret(m.entryKeys[e]) ? FIB : other.secret),
       );
       if (o < 0) {
         misses.push(e);
@@ -300,7 +301,7 @@ export function mapDeepEquals<K, V>(m: Map<K, V>, other: Map<K, V>, deep: bool):
   }
   for (let e: usize = 0; e < m.entryKeys.length; e++) {
     if (holdsNull(nullAs<V>()) || m.entryValues[e] != null) {
-      const p = hash(m.entryKeys[e]) * (holdsString(m.entryKeys[e]) ? FIB : other.secret);
+      const p = hash(m.entryKeys[e]) * (ownHashBySecret(m.entryKeys[e]) ? FIB : other.secret);
       const o = other.lookup(m.entryKeys[e], p);
       if (o < 0) {
         return mapDeepEqualsByContent(m, other, deep);

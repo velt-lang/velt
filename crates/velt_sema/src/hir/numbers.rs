@@ -7,11 +7,18 @@ use velt_common::{FileId, Span};
 
 use super::*;
 
-/// The new number of each definition and type, by its number.
+/// The new number of each definition, type and implementation (`Program::impls`), by its number.
 #[derive(Clone, Debug, Default)]
 pub struct NewNumbers {
     pub defs: Vec<DefId>,
     pub types: Vec<TyId>,
+    pub impls: Vec<u32>,
+}
+
+impl NewNumbers {
+    fn of_impl(&self, i: u32) -> u32 {
+        self.impls.get(i as usize).copied().unwrap_or(i)
+    }
 }
 
 pub(crate) trait Numbers {
@@ -115,6 +122,10 @@ impl Numbers for spread_lit::Plan {
 impl Numbers for Expr {
     fn number(&mut self, to: &NewNumbers) {
         let Expr { kind, ty, span: _ } = self;
+        // The one place in code that names an implementation by its number.
+        if let ExprKind::ToDyn { impl_index, .. } = kind {
+            *impl_index = to.of_impl(*impl_index);
+        }
         kind.number(to);
         ty.number(to);
     }
@@ -206,6 +217,23 @@ impl<K: Numbers + std::hash::Hash + Eq> Numbers for FxHashSet<K> {
     }
 }
 
+/// `impls` in the places `to` gives them, and `before`'s where nothing gets one.
+fn placed_impls(impls: Vec<ImplDef>, to: &NewNumbers, before: &[ImplDef]) -> Vec<ImplDef> {
+    if to.impls.is_empty() {
+        return impls;
+    }
+    let len = impls.len().max(before.len());
+    let mut out: Vec<Option<ImplDef>> = (0..len).map(|i| before.get(i).cloned()).collect();
+    for (i, imp) in impls.into_iter().enumerate() {
+        let at = to.of_impl(i as u32) as usize;
+        if at >= out.len() {
+            out.resize(at + 1, None);
+        }
+        out[at] = Some(imp);
+    }
+    out.into_iter().flatten().collect()
+}
+
 /// A list of the program that may be one kept in order: it is in order then, too.
 fn list<T: Numbers + Ord>(list: &mut Vec<T>, to: &NewNumbers) {
     let sorted = list.is_sorted();
@@ -253,7 +281,7 @@ impl Program {
             fn_shapes,
             module_state,
             type_ops,
-            any_impl: _,
+            any_impl,
             unknown,
             object,
             function,
@@ -275,8 +303,7 @@ impl Program {
             closes_delegates: _,
             gives_cause: _,
             upcasts,
-            // By the number of an implementation, which stays.
-            upcast_impls: _,
+            upcast_impls,
             cpu_targets,
             type_names,
             generic_dyn_methods: _,
@@ -324,6 +351,14 @@ impl Program {
             d.number(to);
         }
         impls.number(to);
+        // One that is gone stays in its place (`crate::kept_numbers` asks that all it names does).
+        *impls = placed_impls(std::mem::take(impls), to, &before.impls);
+        if let Some(i) = any_impl {
+            *i = to.of_impl(*i);
+        }
+        *upcast_impls = (std::mem::take(upcast_impls).into_iter())
+            .map(|(i, js)| (to.of_impl(i), js.iter().map(|&j| to.of_impl(j)).collect()))
+            .collect();
         anon_shapes.number(to);
         union_shapes.number(to);
         // Looked up by the members in the order of their numbers (`anon::concrete_unions`), which are others now.
@@ -370,6 +405,8 @@ impl Program {
             let ModuleState {
                 ty,
                 slots,
+                keys: _,
+                gone: _,
                 deferred: _,
                 process: _,
                 fns,
@@ -388,7 +425,12 @@ impl Program {
         whole_copies.number(to);
         list(source_members, to);
         symbol_members.number(to);
-        extension_impls.values_mut().for_each(|b| b.number(to));
+        *extension_impls = (std::mem::take(extension_impls).into_iter())
+            .map(|(i, mut bounds)| {
+                bounds.number(to);
+                (to.of_impl(i), bounds)
+            })
+            .collect();
         dyn_bounds.number(to);
         named_errors.number(to);
         entries.number(to);
@@ -425,6 +467,7 @@ mod tests {
             let to = NewNumbers {
                 defs: vec![],
                 types: types.map(TyId).to_vec(),
+                impls: vec![],
             };
             p.number(&to, (0, 5), (&Program::default(), &TyTable::default()));
             p.union_shapes.keys().next().cloned().expect("the union")
@@ -441,6 +484,7 @@ mod tests {
         let to = NewNumbers {
             defs: vec![],
             types: vec![TyId(0), TyId(4)],
+            impls: vec![],
         };
         let mut args = Few::from(vec![TyId(1), TyId(0), TyId(7)]);
         args.number(&to);
@@ -454,6 +498,7 @@ mod tests {
         let to = NewNumbers {
             defs: [0, 5, 4].map(DefId).to_vec(),
             types: vec![],
+            impls: vec![],
         };
         let (was, now) = (
             vec![1, PLAN_SOURCE, 1, 1, 1, 2, 1, 1, 1, 1],
@@ -490,6 +535,7 @@ mod tests {
         let to = NewNumbers {
             defs: [0, 5, 4].map(DefId).to_vec(),
             types: vec![],
+            impls: vec![],
         };
         let mut before = Program::default();
         (0..6).for_each(|_| before.defs.push(Def::Absent));

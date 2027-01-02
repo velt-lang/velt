@@ -1,0 +1,69 @@
+// An object made wide and seen as a union is a view of it, which changes with the object. Converted to
+// unions of other interfaces with the same members, it is a view of each of them: known in one round of
+// the check, however many unions are on the way.
+type Name = "idle" | "ready";
+interface Base {
+  refresh(): string;
+}
+interface Idle extends Base {
+  readonly state: "idle";
+  readonly value: null;
+}
+interface Ready extends Base {
+  readonly state: "ready";
+  readonly value: string;
+}
+type State = Idle | Ready;
+type Second = (Idle & { readonly value: null }) | (Ready & { readonly value: string });
+interface Rest extends Base {
+  readonly state: "idle";
+  readonly value: null;
+}
+interface Done extends Base {
+  readonly state: "ready";
+  readonly value: string;
+}
+type Third = Rest | Done;
+interface Impl {
+  readonly state: Name;
+  readonly value: string | null;
+  refresh(): string;
+}
+
+function make(text: string): State {
+  let on = false;
+  const impl: Impl = {
+    get state() {
+      return on ? "ready" : "idle";
+    },
+    get value() {
+      return on ? text : null;
+    },
+    refresh() {
+      on = !on;
+      return "refreshed";
+    },
+  };
+  return impl as State;
+}
+
+function second(of: State): Second {
+  return of;
+}
+
+function third(of: Second): Third {
+  return of;
+}
+
+function main() {
+  const first = make("text");
+  const last = third(second(first));
+  console.log(first.state, last.state, last.value);
+  console.log(first.refresh(), first.state, last.state, last.value);
+  if (last.state === "ready") {
+    console.log(last.value.length);
+  }
+  console.log(last.refresh(), first.state, first.value, last.state);
+}
+
+main();

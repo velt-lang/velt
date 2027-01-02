@@ -35,6 +35,7 @@ mod questions;
 mod read;
 mod read_generators;
 mod record_views;
+mod renamed;
 mod scan;
 mod settlers;
 mod shapes;
@@ -91,6 +92,9 @@ enum Source {
     Promise(TyId),
     /// An operation on an `any` that may run an accessor or a trap of the program.
     Getter,
+    /// A read of what may be a view of an object, which may run one too, or find what isn't of the view's
+    /// type (`Solver::view_errors`). An `any` is never a view.
+    View,
     /// The text of an object, which its `toString` may write.
     Text,
     /// A call through a slot of an interface, or of a class (of the class that has it first).
@@ -132,10 +136,12 @@ impl Closures<'_> {
 }
 
 /// The answers of a program.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct CanThrow {
     /// By definition: does it throw whatever its type arguments are?
     fns: Vec<bool>,
+    /// By definition: the how manieth function it was that was found to throw, after one it throws by.
+    found: Vec<u32>,
     /// Do instances of one shape share a body (shape/mod.rs), and so an answer?
     shapes: bool,
     /// The types of the functions a generic function is given and calls.
@@ -150,6 +156,11 @@ pub(super) struct CanThrow {
     traps: bool,
     /// Does a proxy run code of the program at all?
     trapped: bool,
+    /// May an `any` hold a proxy? Only one the program makes: a view converted to an `any` is its object
+    /// again (any_view.rs).
+    proxy_in_any: bool,
+    /// May the trap of such a one throw, or a getter behind it?
+    trap_in_any: bool,
     /// May a function throw that an `any` can hold, or a member of what one holds?
     held: bool,
     /// May what writes an object's text throw?
@@ -172,6 +183,8 @@ pub(super) struct CanThrow {
     /// The value types of the promises that may reject, some in type parameters (promises.rs);
     /// `None`: any.
     promises: Option<Vec<TyId>>,
+    /// The functions a call of which has a part in `promises`; `None`: no call has.
+    promising: Option<FxHashSet<solve::Node>>,
     /// What a proxy may stand in for, by which this was found.
     standing: Standing,
     /// May a field's read or write throw at all in this program? Else `standing` says nothing.
@@ -188,13 +201,8 @@ pub(super) struct CanThrow {
 }
 
 impl CanThrow {
-    /// Are the two one answer?
-    pub(super) fn same(&self, other: &CanThrow) -> bool {
-        self.difference(other).is_none()
-    }
-
     /// In what the two are no one answer, with what one of them has alone. Not looked at: `values`, the
-    /// questions asked so far, and by what a proxy may stand in for they were found.
+    /// questions asked so far, in which order they were found, who calls what makes promises, and by what a proxy may stand in for they were found.
     pub(super) fn difference(&self, other: &CanThrow) -> Option<String> {
         fn apart<T: PartialEq + std::fmt::Debug>(name: &str, a: &T, b: &T) -> Option<String> {
             (a != b).then(|| format!("{name}: {a:?} | {b:?}"))
@@ -211,6 +219,7 @@ impl CanThrow {
         }
         let CanThrow {
             fns,
+            found: _,
             shapes,
             by,
             slots,
@@ -218,6 +227,8 @@ impl CanThrow {
             views,
             traps,
             trapped,
+            proxy_in_any,
+            trap_in_any,
             held,
             texts,
             bodies,
@@ -226,6 +237,7 @@ impl CanThrow {
             made,
             raw,
             promises,
+            promising: _,
             standing,
             runs_traps,
             arrays,
@@ -241,12 +253,23 @@ impl CanThrow {
         let types = |t: &Option<Vec<TyId>>| t.as_deref().map(|t| t.iter().copied().collect());
         let promises: (Option<FxHashSet<TyId>>, _) = (types(promises), types(&other.promises));
         let flags = [
-            views, traps, trapped, held, texts, runs_traps, records, shapes,
+            views,
+            traps,
+            trapped,
+            proxy_in_any,
+            trap_in_any,
+            held,
+            texts,
+            runs_traps,
+            records,
+            shapes,
         ];
         let others = [
             &other.views,
             &other.traps,
             &other.trapped,
+            &other.proxy_in_any,
+            &other.trap_in_any,
             &other.held,
             &other.texts,
             &other.runs_traps,

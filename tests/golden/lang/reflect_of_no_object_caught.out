@@ -1,0 +1,14 @@
+deleteProperty null TypeError Reflect.deleteProperty called on non-object
+deleteProperty text TypeError Reflect.deleteProperty called on non-object
+deleteProperty number TypeError Reflect.deleteProperty called on non-object
+ownKeys null TypeError Reflect.ownKeys called on non-object
+ownKeys text TypeError Reflect.ownKeys called on non-object
+ownKeys number TypeError Reflect.ownKeys called on non-object
+getOwnPropertyDescriptor null TypeError Reflect.getOwnPropertyDescriptor called on non-object
+getOwnPropertyDescriptor text TypeError Reflect.getOwnPropertyDescriptor called on non-object
+getOwnPropertyDescriptor number TypeError Reflect.getOwnPropertyDescriptor called on non-object
+defineProperty null TypeError Reflect.defineProperty called on non-object
+defineProperty text TypeError Reflect.defineProperty called on non-object
+defineProperty number TypeError Reflect.defineProperty called on non-object
+get null TypeError
+set null TypeError

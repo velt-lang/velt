@@ -213,11 +213,12 @@ function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, p
 - **Intrinsic attributes:** each `name={value}` / `name="text"` / bare `name` (= `true`) is
   checked against the tag's field type in `IntrinsicElements`, then coerced to `AttrValue`.
   Unknown names are errors (TS wording: "Property 'clas' does not exist on type …"), except
-  names containing `-` or `:` (`data-*`, `aria-*`, `xlink:href`, custom attributes) and all
-  attributes of tags containing `-` or `:` (custom elements, `svg:rect`), which only need to be
-  `AttrValue`. A field that is not `T | null` is a required attribute (TS2741 when missing).
+  names containing `-` or `:` (`data-*`, `aria-*`, `xlink:href`, custom attributes): one the type
+  gives (`"stroke-width"?: number`) is checked as any other, as in `tsc`; another only needs to be
+  `AttrValue`, as do all attributes of tags containing `-` or `:` (custom elements, `svg:rect`). A field that is not `T | null` is a required attribute (TS2741 when missing).
   Spread `{...obj}` expands `obj`'s fields at compile time (its type must be an object type or a `Record`),
-  checked the same way; a later attribute overrides a spread field in place.
+  checked the same way; a later attribute overrides a spread field in place, whose value is not
+  checked then. A field of type `n?: T | null` leaves the attribute out for either.
   The names no type gives, a `Record`'s keys and those an object has that its type lacks, are known
   only at run time: the lists `jsx` is given take them in the place JavaScript gives each
   (`body/expr/jsx/open_spread.rs`, std/lang/hooks/attrs_spread.velt). Of these, a name no tag can
@@ -451,9 +452,10 @@ export nothing in this section applies.
 | `Out` | a type, usually a class: the output | needed |
 | `jsxWriteText(out, text: string)` | a `string` child, and the text between tags, unescaped | needed |
 | `jsxWriteChild(out, child: Child)` | every other child: `null`, booleans, numbers, elements that are values, arrays | needed |
-| `jsxWritten(write: (out: Out) => void): Element` | what a function that only writes gives where JSX is a value, as an element | needed |
-| `jsxWriteAttr(out, name: string, value: AttrValue)` | an attribute of an intrinsic element | for intrinsic elements: without these they are values, made by `jsx` |
+| `jsxWritten(write: (out: Out) => void): Element` | what a function that only writes gives where JSX is a value, as an element; with `jsxWriteMarkup` also an intrinsic element that is a value | needed |
+| `jsxWriteAttr(out, name: string, value: AttrValue)` | an attribute of an intrinsic element; declared as `jsxWriteAttr<V>(out, name: string, value: V)`, a value that is a text, a number or a boolean by its type, also by a literal type, an enum or a smaller number type, as a `string`, `number` or `boolean`, a function as the function it is, and any other (one that may be `undefined`, a union, an object, an `any`) as an `AttrValue`; such a runtime tells them apart by `typeIs<V, …>()` and needs a case for `AttrValue` | for intrinsic elements: without these they are values, made by `jsx` |
 | `jsxWriteMarkup(out, markup: string)` | their parts known at compile time, folded and escaped as in a template ("SSR precompile"): tags, attributes written `a="text"`, and text between tags, without a `'`. Never the value of an expression, not of a literal or a constant either | with it, this one |
+| `jsxMarkupBuilder(out): StringBuilder` | nothing: it gives the `StringBuilder` of `velt/text` that `jsxWriteMarkup` appends to, and the same markup is appended there in place of that call, as fast as a program written by hand (`velt dev` makes the call). So nothing may hang on a call of `jsxWriteMarkup`: no state, and no look at what stood before. The function is called for each piece, and may give another builder each time | optional, with `jsxWriteMarkup` |
 | `jsxWriteOpen(out, tag: string)`, `jsxWriteClose(out, tag: string)` | before an element's attributes, and after its children (every element is closed, a void one too) | or these two |
 | `jsxWriteKey(out, key: string \| number)` | a `key`, just before the element or component that has it | optional |
 
@@ -487,22 +489,76 @@ say, whose other outputs this JSX can't be written to), and an element that is a
 - `xs.map((x, i) => <li/>)` of an array, also with a block body, is `xs.forEach` with the same
   function, which writes, where an array in `Child` holds elements (`Part[]` for an `Element` that
   extends `Part`).
-- Everything else is a value, made as without these exports, and goes to `jsxWriteChild`: JSX in a
+- Everything else is a value, and goes to `jsxWriteChild`: JSX in a
   variable, a prop or `children`, an element with a spread, an `async` component (through
   `jsxAsyncComponent`), a component in a runtime with `IntrinsicAttributes`, another callback's JSX.
+- With `jsxWriteMarkup`, an intrinsic element that is a value (between a component's tags, in a
+  variable or a prop) is `jsxWritten((out) => …)` too, with a function that writes it, and `jsx` is not
+  called. What is in the element is evaluated where the element stands, in the order `jsx(…)` evaluates
+  it: attributes, children with the elements, conditions and lists among them, `key`. Only the writing
+  waits, and may happen more than once. An array or object in it is held, not copied: what is pushed to the
+  array later shows, as with `jsx(…)`. Not an element with a spread or an attribute of
+  `jsxRuntimeAttributes`, nor one with a `key` in a runtime without `jsxWriteKey`: `jsx` makes those.
 - JSX returned from inside a `try` is a value too: caught there, a throw would leave half of it in
   the output.
 
 A runtime's written output must be what its elements give for the same JSX; the compiler chooses
 between the two.
 
+### Children that are no markup (optional exports)
+In some tags what stands between them is no markup: a browser reads the text of a `<script>` as it
+is, with no `&lt;` in it, and ends it at the first `</script>`. Which tags these are is the runtime's
+to say; the compiler knows no tag. A runtime with `jsxWriteMarkup` may export both of:
+
+| Export | Gets |
+|---|---|
+| `type RawChildren = "script" \| "style"` | nothing: a text literal type, or a union of them, with the names of the tags |
+| `jsxWriteRaw(out, tag: string, open: string, fixed: boolean, child: Raw, source: boolean): void` | each child of a written element with such a tag |
+
+- `child` is one value, checked against the type the runtime gives that parameter (any name; a
+  text, a number, whatever it can write there). A condition is not made an `if` and a list no
+  `forEach`: each `{…}` is evaluated and given whole, in source order. An element between such tags
+  is a value too, and an error where the parameter's type takes no `Element`.
+- `tag` is the tag's name. `open` is the markup the element opens with as far as the source says it,
+  `<script type="module">`: the tag and the attributes that are folded into markup, in their order,
+  as `jsxWriteMarkup` gets them. `fixed` is `false` where that is not all of it: an attribute with a
+  value of the program, or one with a `'`, went to `jsxWriteAttr` and is missing in `open`.
+- `source` is `true` where the child is text of the source itself: text between the tags, or a text
+  literal in braces, in quotes or as a template without values (`{"go()"}`). It is `false` for all else,
+  whatever it holds: a module's constant that is a literal, a name from another module, `"a" + b`, a
+  condition of two texts. So a runtime may trust `true`: who wrote the page wrote this text, and
+  nothing a user or a file gave is in it. (A name that package.velt's `define` gives a text is that text
+  in the source.) A `jsxWriteRaw` may leave this parameter out.
+- Text of the source between such tags is a child like every other: `jsxWriteRaw` gets the text it
+  stands for in JSX, its entities read and nothing escaped. `<script>a &lt; b</script>` and
+  `<script>{"a < b"}</script>` give it the same `a < b`. It is never folded into markup, where it
+  would be escaped and a browser would not undo that.
+- **Each piece must be safe by itself.** `jsxWriteRaw` gets one child at a time, and the pieces join
+  in the output: in `{"</scr"}{"ipt>"}` neither holds a `</script`, and together they end the tag. So
+  a runtime can't look for the closing tag in a child. It lets no `<` out that what follows could
+  make one of: a `<` before a `/` or a `!`, and one that is the last character of the piece, is
+  written another way (`\u003c` in a script, `\3c ` in a style) or refused. The golden's runtime
+  does the first. (Writing every `<` so is right for JSON and other data, and breaks code such as
+  `a < b`.)
+- `null`, `undefined` and `false` are children too (`{cond && "text"}` gives `false`): where a
+  runtime's parameter takes them, it writes nothing for them, as for any child.
+- Only a written element: one that the runtime's `jsx` makes (with a spread, an attribute of
+  `jsxRuntimeAttributes`, a `key` without `jsxWriteKey`) gets its children as every element does,
+  and what they are there is the runtime's own business. An element that is a value and is written
+  later (`jsxWritten`) is a written one.
+- A void element of the runtime (`jsxVoidElements`) stays one when `RawChildren` names it too: no
+  child, no closing tag.
+- A runtime without `RawChildren`, and an element with another tag, is compiled as without this
+  section. `RawChildren` that is no type of tag names, one without `jsxWriteRaw` or with one of
+  another form, and one in a runtime without `jsxWriteMarkup` are errors.
+
+The golden `lang/jsx_written_raw` shows it, and `lang/errors/jsx_written_raw_*` the messages.
+
 ### Order
 Everything runs in the order it is written, as TypeScript's `jsx()` calls run it: an element's
 attributes, its children, then its `key` (with `jsxWriteKey`, the `key` first). Each value is written
 before the next is evaluated, and a function used as a tag is read before its props are evaluated and
 runs where it stands, before what follows it, as with a provider that calls components at once.
-(One difference: a tag that is a `let` of the function around this one, which its own props assign, is
-read after them. A captured function can't be held in another variable.)
 - **After a throw** the output has what was written until then. A runtime that catches one, to show
   something in its place, takes its own output back to where it was (a mark before, a cut after); the
   golden's `guarded` does.
@@ -513,7 +569,7 @@ read after them. A captured function can't be held in another variable.)
 
 The goldens `lang/jsx_written_text` (a page as elements and written, with what ran),
 `lang/jsx_written_numbers` (an output that is no text), `lang/jsx_written_functions`,
-`lang/jsx_written_values`, `lang/jsx_written_outputs`, `lang/jsx_written_async` and `lang/jsx_written_markup` (what is markup and what
+`lang/jsx_written_values`, `lang/jsx_written_held` (elements that are values), `lang/jsx_written_outputs`, `lang/jsx_written_async` and `lang/jsx_written_markup` (what is markup and what
 is not) show all of it, `lang/jsx_component_second` a component's second parameter, and
 `lang/errors/jsx_written_*` the messages.
 

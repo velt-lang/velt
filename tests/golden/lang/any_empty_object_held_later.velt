@@ -1,0 +1,15 @@
+// An object made without fields that becomes an `any` later takes keys as one made as an `any`
+// does (#8399): by a `let`, and by a parameter.
+// check: no leaks
+function fill(t: any): void {
+  t.a = 1;
+  t["b".slice(process.argv.length * 0)] = 2;
+}
+const plain = {};
+fill(plain);
+let late: any = plain;
+late.c = 3;
+const other = {};
+let second: any = other;
+second[7] = "seven";
+console.log(JSON.stringify(late), JSON.stringify(plain), Object.keys(late).join(), JSON.stringify(second));

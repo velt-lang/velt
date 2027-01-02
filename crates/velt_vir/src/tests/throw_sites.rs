@@ -171,7 +171,19 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     (
         "any_proto_key.rs",
-        "throw_proto_key",
+        "refuse_any",
+        ".throw_type_error(",
+        OF_ANY,
+    ),
+    (
+        "any_proto_key.rs",
+        "throw_in_primitive",
+        ".call_type_error(",
+        OF_ANY,
+    ),
+    (
+        "any_proto_key.rs",
+        "throw_refused_key",
         ".throw_type_error_key(",
         OF_ANY,
     ),
@@ -290,7 +302,7 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     (
         "bigint_eq.rs",
-        "bigint_hash",
+        "bigint_hash_by",
         ".call_def(",
         Scan("const NO_PROXY"),
     ),

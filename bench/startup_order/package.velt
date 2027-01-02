@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+// The application that gen.sh traces, on the repository's HTTP server package.
+export const pkg: Package = {
+  name: "startup-order-bench",
+  version: "0.1.0",
+  dependencies: { "velt/net/http/server": { path: "../../packages/http-server" } },
+};

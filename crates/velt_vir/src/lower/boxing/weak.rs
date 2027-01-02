@@ -293,7 +293,7 @@ impl Cx<'_> {
             seeds.extend(next.dyn_types.all(record::between()).copied());
         }
         // One walk for all of them: what it met before is in `work` already.
-        let mut walk = RefsWalk::default();
+        let mut walk = RefsWalk::listing_cells();
         for s in seeds {
             self.walk_refs(Some(next), s, &mut walk);
         }
@@ -318,6 +318,11 @@ impl Cx<'_> {
             self.walk_object_refs(Some(&snapshot), t, &mut walk);
             work.append(&mut walk.found);
         }
+        // The cells of the closures that walk went through: the weak core may come to them.
+        let mut cells = walk.cells.take().unwrap_or_default();
+        cells.sort_unstable_by_key(|t| t.0);
+        cells.dedup();
+        next.weak_cells.set(cells);
         // Nothing is followed from the targets of `WeakRef`s and `weak` references.
         let targets: Vec<TyId> = self.facts.weak_ref_seeds.iter().copied().collect();
         let mut walk = RefsWalk::default();
