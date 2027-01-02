@@ -6,7 +6,7 @@
 use velt_sema::hir;
 
 use super::super::whole::Whole;
-use super::super::{cint, Cx, FnLower, FuncId, Work};
+use super::super::{cint, ice, Cx, FnLower, FuncId, Work};
 use super::unread::of_all_slots;
 use super::{Access, Slots};
 use crate::vir::{self, Const, Operand, Place, Rvalue, StaticId, Ty};
@@ -117,4 +117,16 @@ pub(in crate::lower) fn slot_index(hir: Whole<'_>) -> rustc_hash::FxHashMap<hir:
     (hir.module_state().iter())
         .flat_map(|m| m.in_order().into_iter().map(|i| (m.slots[i as usize], i)))
         .collect()
+}
+
+impl FnLower<'_, '_> {
+    /// `Intrinsic::InitSlots(from, to)`: the root file's slots `from..to`, where the root
+    /// file's statements reach their declarations.
+    pub(in crate::lower) fn init_slots(&mut self, from: u32, to: u32) {
+        let block = self.whole_block();
+        let slots =
+            (self.cx.root_slots(from, to)).unwrap_or_else(|| ice("the initializers of no slot"));
+        let f = self.cx.func(Work::ModuleInit(slots));
+        self.call(vir::Callee::Func(f), vec![block], None, false);
+    }
 }
