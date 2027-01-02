@@ -1,0 +1,31 @@
+// A field that is a union compared with a value of the field's indexed type, `T["id"]`: by what
+// each holds (#5916).
+interface HasId {
+  id: string | number;
+}
+function same<T extends HasId>(t: T, id: T["id"]): boolean {
+  return t.id === id;
+}
+function other<T extends HasId>(t: T, id: T["id"]): boolean {
+  return id !== t.id;
+}
+function find<T extends HasId>(xs: T[], id: T["id"]): T | undefined {
+  for (const x of xs) {
+    if (x.id === id) {
+      return x;
+    }
+  }
+  return undefined;
+}
+interface User {
+  id: string | number;
+  name: string;
+}
+const users: User[] = [
+  { id: 1, name: "ann" },
+  { id: "b", name: "bob" },
+];
+console.log(same(users[0], 1), same(users[0], "1"), same(users[1], "b"), same(users[1], 1));
+console.log(other(users[0], 1), other(users[1], "c"));
+console.log(find(users, 1)?.name, find(users, "b")?.name, find(users, 2)?.name);
+console.log(same({ id: 4 }, 4), same({ id: "x" }, "y"));

@@ -348,6 +348,9 @@ impl FnCx<'_, '_> {
                 _ => self.dynamic_operator(op_str(op), &l, &r, span),
             };
         }
+        if matches!(op, B::Eq | B::NotEq) && self.union_beside_indexed(l.ty, r.ty) {
+            return self.dynamic_eq(l, r, strict, op == B::NotEq, span);
+        }
         // Branded values are operands as their primitives.
         let (l, r) = (self.unbrand(l), self.unbrand(r));
         // So are values of a type parameter bounded by a primitive (`a + b` with `T extends
