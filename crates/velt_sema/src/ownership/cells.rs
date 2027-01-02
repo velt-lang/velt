@@ -7,7 +7,8 @@
 //!
 //! This pass marks those locals `LocalDef::boxed` — in the enclosing function and in each
 //! closure capturing them (transitively) — and turns moves out of them into shares or copies:
-//! a cell is never moved from, since a closure may still read it.
+//! a cell is never moved from, since a closure may still read it. Nor does the end of a `using`
+//! variable's block take the object out of its cell ([`dispose_shared`]).
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -15,7 +16,7 @@ use velt_common::{Diagnostic, Span};
 
 use crate::body::places::{place_root, set_place_mode};
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, UseMode};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyKind, UseMode};
 use crate::visit;
 
 use super::soft::{is_moved_place, make_share};
@@ -266,6 +267,27 @@ pub(crate) fn enclosing_fns_in(cx: &Ctx, defs: &[usize]) -> FxHashMap<DefId, Def
     out
 }
 
+/// Makes `e`, where it is the `dropDisposed(l)` that ends the block of `using` variable `l`
+/// (`body/expr/dispose_call.rs`), one of a share of the object: a closure may still read `l`, and the
+/// cell's last holder lets the object go. That drop runs no `[Symbol.dispose]()` again, as the class
+/// counts as one the program disposes of itself (`Ctx::disposed_explicitly`).
+fn dispose_shared(e: &mut Expr, l: LocalId) -> bool {
+    let E::Call {
+        callee: Callee::Intrinsic(Intrinsic::DropDisposed),
+        args,
+    } = &mut e.kind
+    else {
+        return false;
+    };
+    match args.as_mut_slice() {
+        [x] if matches!(x.kind, E::Local(v, _) if v == l) => {
+            make_share(x);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Make local `l` of function `d` a cell; returns the capture locals of the closures created in
 /// `d` that capture it.
 fn box_local(cx: &mut Ctx, d: DefId, l: LocalId) -> Vec<(DefId, LocalId)> {
@@ -274,9 +296,12 @@ fn box_local(cx: &mut Ctx, d: DefId, l: LocalId) -> Vec<(DefId, LocalId)> {
     };
     f.body.locals[l.0 as usize].boxed = true;
     let mut closures = vec![];
+    let mut disposed = false;
     visit::exprs_mut(&mut f.body.block, &mut |e: &mut Expr| {
         if let E::Closure(c) = e.kind {
             closures.push(c);
+        } else if dispose_shared(e, l) {
+            disposed = true;
         } else if is_moved_place(e) && place_root(e) == Some(l) {
             if cx.is_copy(e.ty) {
                 set_place_mode(e, UseMode::Copy);
@@ -285,6 +310,13 @@ fn box_local(cx: &mut Ctx, d: DefId, l: LocalId) -> Vec<(DefId, LocalId)> {
             }
         }
     });
+    if disposed {
+        let ty = f.body.locals[l.0 as usize].ty;
+        let class = cx.ty.core(ty).unwrap_or(ty);
+        if let TyKind::Adt(class, _) = *cx.ty.kind(class) {
+            cx.disposed_explicitly.insert(class);
+        }
+    }
     cx.defs[d.0 as usize] = Some(Def::Fn(f));
     let mut inner = vec![];
     for c in closures {
