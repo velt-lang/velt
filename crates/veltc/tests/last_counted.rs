@@ -33,6 +33,8 @@ fn run(dir: &Path, src: &str) -> (String, usize) {
     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
         .arg("run")
         .arg(&file)
+        // Its own `target/velt`: a program in no package is built below the current directory.
+        .current_dir(dir)
         .env("VELT_BUILD_CACHE", dir.join("cache"))
         // The build of an unchanged program is what is asked about.
         .env("VELT_BUILD_STAMP", "off")
@@ -388,6 +390,8 @@ fn a_program_that_left_a_part_of_std_starts_without_it() {
                     let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
                         .arg("run")
                         .arg(&file)
+                        // Its own `target/velt`: the programs of the other threads are `main` too.
+                        .current_dir(dir.path())
                         .env("VELT_BUILD_CACHE", dir.path().join("cache"))
                         .env("VELT_BUILD_STAMP", "off")
                         .env("VELT_LOWER_PROFILE", "1")

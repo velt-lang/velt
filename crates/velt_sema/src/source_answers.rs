@@ -82,6 +82,9 @@ pub(crate) fn ask_again(cx: &mut Ctx, edited: &[(usize, SourceModule)]) -> Resul
     if matches!(cx.tag_written.take(), (1.., false)) && cx.writes_string_tag() {
         return Err("the edit writes the program's first `[Symbol.toStringTag]`".into());
     }
+    if !crate::timings::pass("kept: element movers", || cx.same_movers()) {
+        return Err("the edit changes whether a function may move the elements of an array".into());
+    }
     Ok(())
 }
 

@@ -129,7 +129,7 @@ export class Fetched implements FetchedBody {
   /** Throws once a body has been read: each response's body is received once. */
   private claim() throws IoError {
     if (this.used) {
-      throw new IoError("EINVAL", "Body is unusable: Body has already been read");
+      throw new TypeError("Body is unusable: Body has already been read");
     }
     this.used = true;
   }
