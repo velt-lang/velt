@@ -21,7 +21,7 @@ use super::targets::Literals;
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef, LocalId, TyId};
 
-use super::changes::{changes, param_changes, Memo, Roots, MAX_DEPTH};
+use super::changes::{changes, param_changes, Found, Memo, Roots, MAX_DEPTH};
 use super::replies::{Bits, Question, Replies};
 
 /// The function, the parameter, whether the argument may be the captured value itself, and that
@@ -287,7 +287,7 @@ pub(super) fn changes_kept(cx: &mut Ctx, key: Key, depth: u32, memo: &mut Memo) 
     }
     if too_deep {
         s.cut();
-        return None;
+        return memo.whole.then(|| "…".to_string());
     }
     s.enter(key, depth);
     let r = param_changes(cx, key, depth, memo);
@@ -312,6 +312,9 @@ fn check_shared(cx: &mut Ctx, key: Key, depth: u32, n: usize, memo: &Memo) {
         held: memo.held,
         any_field: memo.any_field,
         deep: memo.deep,
+        whole: memo.whole,
+        certain: memo.certain,
+        exact: memo.exact,
         alone: true,
         ..Memo::default()
     };
@@ -361,6 +364,20 @@ impl Asking {
         }
     }
 
+    /// [`new`](Self::new), where only a walk that saw everything says no ([`Memo::whole`]).
+    pub(super) fn whole(lits: &Rc<Literals>) -> Asking {
+        let mut ask = Asking::new(lits);
+        ask.any.whole = true;
+        ask
+    }
+
+    /// [`new`](Self::new), where only a change that is certain to be one counts ([`Memo::certain`]).
+    pub(super) fn certain(lits: &Rc<Literals>) -> Asking {
+        let mut ask = Asking::new(lits);
+        (ask.any.certain, ask.any.exact) = (true, true);
+        ask
+    }
+
     /// Do the locals `roots` of body `f` reach a value that is changed ([`any_change`])? With the
     /// `modeless` ones and the constants that hold functions ([`Memo::fns`]).
     pub(super) fn changes(
@@ -368,16 +385,25 @@ impl Asking {
         cx: &mut Ctx,
         f: &FnDef,
         roots: &Roots,
-        (modeless, fns): (&FxHashSet<LocalId>, &FxHashMap<LocalId, DefId>),
+        named: (&FxHashSet<LocalId>, &FxHashMap<LocalId, DefId>),
     ) -> bool {
+        self.change(cx, f, roots, named).is_some()
+    }
+
+    /// The first change of [`changes`](Self::changes).
+    pub(super) fn change(
+        &mut self,
+        cx: &mut Ctx,
+        f: &FnDef,
+        roots: &Roots,
+        (modeless, fns): (&FxHashSet<LocalId>, &FxHashMap<LocalId, DefId>),
+    ) -> Option<Found> {
         let asked = |cx: &mut Ctx, ask: &mut Memo| {
             ask.modeless.clone_from(modeless);
             ask.fns.clone_from(fns);
-            any_change(cx, f, roots, ask)
+            first_change(cx, f, roots, ask)
         };
-        if !asked(cx, &mut self.any) {
-            return false;
-        }
+        asked(cx, &mut self.any)?;
         let lits = self.any.lits.clone();
         let sure = self.sure.get_or_insert_with(|| {
             // Where a new value may get one of the app's: `c.vars` of `new Ctx(app)` is its own.
@@ -388,6 +414,9 @@ impl Asking {
             Memo {
                 fed: Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied())),
                 types: self.any.types.clone(),
+                whole: self.any.whole,
+                certain: self.any.certain,
+                exact: self.any.exact,
                 ..asking(&lits)
             }
         });
@@ -414,9 +443,14 @@ impl Asking {
 /// answers are kept, find every change that one with a memory of its own does
 /// ([`super::changes::changes`]): where they find none, that one needn't look.
 pub(super) fn any_change(cx: &mut Ctx, f: &FnDef, roots: &Roots, ask: &mut Memo) -> bool {
+    first_change(cx, f, roots, ask).is_some()
+}
+
+/// The first change of [`any_change`].
+fn first_change(cx: &mut Ctx, f: &FnDef, roots: &Roots, ask: &mut Memo) -> Option<Found> {
     let mut found = vec![];
     changes(cx, f, roots, &FxHashMap::default(), 0, ask, &mut found);
-    !found.is_empty()
+    found.into_iter().next()
 }
 
 /// The body of `d` to walk while the context is asked. Taken out of it, so that the walk of one

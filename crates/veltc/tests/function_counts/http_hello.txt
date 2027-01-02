@@ -1,4 +1,4 @@
-4707 functions, 161822 statements
+4761 functions, 163217 statements
 1 70 <generated>/std/encoding/json/generated
 2 15 adopt glue
 3 10 anyhash glue
@@ -49,14 +49,14 @@
 2 65 std/lang/array
 45 2835 std/lang/bytes
 18 669 std/lang/cpu
-2167 53475 std/lang/hooks
+2215 54740 std/lang/hooks
 13 18 std/lang/intrinsics
 1 5 std/lang/iterator
 4 271 std/lang/map
-53 2692 std/lang/number
+55 2710 std/lang/number
 3 69 std/lang/promise
 33 2451 std/lang/sort
-238 12898 std/lang/string
+242 12995 std/lang/string
 5 83 std/lang/typed_array
 7 256 std/native
 113 5911 std/net
@@ -69,7 +69,7 @@
 10 431 std/process
 4 87 std/simd
 60 1636 std/sync
-94 4077 std/task
+94 4078 std/task
 1 12 std/text
 45 2931 std/time
 1 263 the program
@@ -83,5 +83,5 @@
 3 189 unclaimed glue
 158 11933 velt/net/http/server
 4 91 velt/net/http/server/h2
-250 17488 velt/net/http/server/http1
+250 17502 velt/net/http/server/http1
 6 267 velt/net/http/server/websocket

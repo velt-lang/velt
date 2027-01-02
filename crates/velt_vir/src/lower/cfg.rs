@@ -353,8 +353,7 @@ impl FnLower<'_, '_> {
             self.loc = at.filter(|l| ![UNKNOWN_LOC, ARG_LOC, STD_LOC].contains(l));
             let caller = self.caller_loc;
             self.caller_loc = at.filter(|l| *l == STD_LOC).or(caller);
-            let a = self.panic_text("division by zero");
-            self.panic_call(a);
+            self.panic_here("division by zero");
             self.caller_loc = caller;
         }
     }

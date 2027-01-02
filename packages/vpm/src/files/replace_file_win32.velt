@@ -3,7 +3,8 @@
 // registry reads it. A rename with POSIX semantics isn't refused; it takes the file's name while its
 // readers go on with the old one.
 
-import { renameSync } from "velt/fs";
+import { existsSync, renameSync } from "velt/fs";
+import { IoError } from "velt/io";
 import { isDirectory } from "./kind";
 import { posixRename } from "./posix_rename_win32";
 import { retryBusy } from "./retry_busy";
@@ -25,13 +26,33 @@ export function replaceFile(from: string, to: string): void {
   if (posixRename(from, to) == 0) {
     return;
   }
+  retryBusy(() => renameSync(from, to), pause);
+}
+
+/** How long a directory's rename is tried again, in milliseconds: a scanner looks at each new file. */
+const DIRECTORY_LIMIT: i64 = 5000;
+
+/**
+ * Renames the directory `from` to `to`, where nothing is. Windows refuses it while any file in it is
+ * open, as a virus scanner has each new one for a moment, so it tries again for a few seconds, unless
+ * something is at `to` by then: another process was first.
+ */
+export function moveDirectory(from: string, to: string): void {
   retryBusy(
-    () => renameSync(from, to),
-    (ms) => {
-      // SAFETY: it takes a number and touches no memory.
-      unsafe {
-        Sleep(ms as u32);
+    () => {
+      if (existsSync(to)) {
+        throw new IoError("EEXIST", `\`${to}\` is there already`);
       }
+      renameSync(from, to);
     },
+    pause,
+    DIRECTORY_LIMIT,
   );
+}
+
+function pause(ms: i64): void {
+  // SAFETY: it takes a number and touches no memory.
+  unsafe {
+    Sleep(ms as u32);
+  }
 }

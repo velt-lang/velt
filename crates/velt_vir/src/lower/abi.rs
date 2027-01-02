@@ -73,6 +73,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_fail: Default::default(),
             field_write: false,
             live_tag: None,
+            known_proxy: false,
             any_write: false,
             any_exact_args: false,
             keeps_members: false,

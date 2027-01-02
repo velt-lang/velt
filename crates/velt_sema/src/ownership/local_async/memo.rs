@@ -60,6 +60,13 @@ pub(super) struct Memo {
     /// Calls are followed however deep they go (`super::record`): what a walk cut short at
     /// [`super::changes::MAX_DEPTH`] found is not kept, so each closure walked all it reaches again.
     pub deep: bool,
+    /// Only a walk that saw everything says that nothing changes: one that is cut short says that
+    /// something does, and a parameter its function assigns is taken to be what it was given.
+    pub whole: bool,
+    /// Only a change that is certain counts: on every way through each function on the way there, where each
+    /// name of the object keeps the value it was given (another may be one of the other value), and of the
+    /// object itself (what a new value holds may be another).
+    pub certain: bool,
     /// Each type's walks are its own: no answer another type gave is taken.
     pub alone: bool,
     /// An answer another type gave is compared with a walk for the own type (`super::settled`).
@@ -99,6 +106,11 @@ impl WholeProgram {
         (cx.local_async.lits)
             .get_or_init(|| Rc::new(Literals::scan(cx)))
             .clone()
+    }
+
+    /// [`WholeProgram::literals`], where something asked for them before.
+    pub(super) fn known_literals(cx: &Ctx) -> Option<Rc<Literals>> {
+        cx.local_async.lits.get().cloned()
     }
 
     /// The fields fed by `keyed` or by a store the code writes; `None`: any may be. Asked as

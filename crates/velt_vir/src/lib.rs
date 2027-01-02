@@ -349,6 +349,10 @@ pub struct LowerOptions<'a> {
     /// `nativeThreads`, else the package's `native.c.<lib>.threads`), by library name: what
     /// `Intrinsic::NativeThreads` folds to (0 for a library not listed). Empty: none set.
     pub native_threads: &'a [(String, usize)],
+    /// What std's pattern compiler made of the regular expressions of the program (`hir::Program::std_noted`,
+    /// [`velt_sema::regex_noted`]), which the program then reads in place of compiling them: what
+    /// `Intrinsic::RegexImages` folds to. `None`: it compiles each when it runs.
+    pub regex_images: Option<&'a str>,
     /// The program runs in this process under the JIT (`velt dev`), not linked: a C variable is
     /// named by its own symbol, whose address the host resolves, also on Windows, where a linked
     /// program reaches it through the import library's `__imp_<name>` pointer (lower/c_global.rs).

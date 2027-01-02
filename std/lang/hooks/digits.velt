@@ -1,0 +1,32 @@
+// velt/lang/hooks (internal): a whole number's digits for the messages of a program's checks, in
+// every program, without std's number printing and without a string on the heap.
+
+import { strAsciiWords } from "velt/lang/intrinsics";
+
+/** The digits of `n`, `-` before them if `neg`. */
+export function digits(n: u64, neg: bool): string {
+  // The digits from the last, each byte placed in the three words of an inline string (at most
+  // 20 digits and a minus).
+  let a = n;
+  let len: u64 = neg ? 2 : 1;
+  for (let rest = a; rest >= 10; rest = rest / 10) {
+    len++;
+  }
+  let w0: u64 = neg ? 0x2d : 0;
+  let w1: u64 = 0;
+  let w2: u64 = 0;
+  let at = len;
+  while (at > (neg ? 1 : 0)) {
+    at--;
+    const d = 48 + a % 10;
+    a = a / 10;
+    if (at < 8) {
+      w0 = w0 | (d << (at * 8));
+    } else if (at < 16) {
+      w1 = w1 | (d << ((at - 8) * 8));
+    } else {
+      w2 = w2 | (d << ((at - 16) * 8));
+    }
+  }
+  return strAsciiWords(w0, w1, w2, len as usize);
+}

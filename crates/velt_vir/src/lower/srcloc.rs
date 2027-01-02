@@ -499,6 +499,18 @@ impl FnLower<'_, '_> {
         self.addr(vir::Place::local(joined))
     }
 
+    /// A panic with the text `msg` raised here, which says where (`panic_at`).
+    pub(super) fn panic_here(&mut self, msg: &str) {
+        if self.panic_loc() != Some(ARG_LOC) || !self.panics_in_parts() {
+            let text = self.panic_text(msg);
+            return self.panic_call(text);
+        }
+        let lit = self.panic_lit(msg);
+        let head = self.operand_addr(lit, Ty::Agg(vir::STR_AGG));
+        let at = self.panic_at();
+        self.panic_call_at(head, at);
+    }
+
     /// The literal of a panic's message known when compiling: a member key naming a symbol is
     /// U+FFFF and `Symbol(desc)` (`SYMBOL_KEY_PREFIX`), and the message shows `Symbol(desc)`, as
     /// Node's does. Every literal message goes through this (`panic_text`, `panic_msg`, `panic`'s
