@@ -213,6 +213,7 @@ impl Module<'_> {
         Json::Obj(vec![
             ("module", Json::str(&m.name)),
             ("specifier", Json::str(&specifier(&m.name))),
+            ("internal", Json::Bool(m.internal())),
             (
                 "file",
                 Json::opt(self.file_of.get(m.name.as_str()).copied()),
@@ -463,6 +464,10 @@ fn role(line: &str, at: usize, field: bool) -> &'static str {
         Implements,
         Type,
     }
+    let (line, at) = match decorators_end(line) {
+        end if end <= at => (&line[end..], at - end),
+        _ => (line, at),
+    };
     let bytes = line.as_bytes();
     let mut section = Section::Head;
     // Nesting of `()`, `[]`, `{}` (`depth`) and `<>` (`angles`) within the current section.
@@ -528,6 +533,38 @@ fn role(line: &str, at: usize, field: bool) -> &'static str {
     }
 }
 
+/// Where the decorators (`@x @ns.y(args) `) that `line` starts with end.
+fn decorators_end(line: &str) -> usize {
+    let bytes = line.as_bytes();
+    let mut end = 0;
+    while bytes.get(end) == Some(&b'@') {
+        let mut i = end + 1;
+        while i < bytes.len() && (is_word_byte(bytes[i]) || bytes[i] == b'.') {
+            i += 1;
+        }
+        let mut depth = 0i32;
+        while i < bytes.len() && (depth > 0 || bytes[i] == b'(') {
+            match bytes[i] {
+                quote @ (b'"' | b'\'' | b'`') => {
+                    i += 1;
+                    while i < bytes.len() && bytes[i] != quote {
+                        i += if bytes[i] == b'\\' { 2 } else { 1 };
+                    }
+                }
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth -= 1,
+                _ => {}
+            }
+            i += 1;
+        }
+        while bytes.get(i) == Some(&b' ') {
+            i += 1;
+        }
+        end = i;
+    }
+    end.min(line.len())
+}
+
 fn is_word_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c == b'$'
 }
@@ -572,7 +609,7 @@ const MODIFIERS: &[&str] = &[
 fn kind_and_modifiers(item: &DocItem) -> (&'static str, Vec<Json>) {
     let mut words: Vec<&str> = vec![];
     for line in item.signature.lines() {
-        for w in line.split_whitespace() {
+        for w in line[decorators_end(line)..].split_whitespace() {
             if !MODIFIERS.contains(&w) {
                 break;
             }
@@ -600,6 +637,28 @@ fn kind_and_modifiers(item: &DocItem) -> (&'static str, Vec<Json>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a type name is in a declaration does not depend on the decorators before it.
+    #[test]
+    fn roles_after_decorators() {
+        for decorators in [
+            "",
+            "@dd ",
+            "@dd @ns.route(\"/a)\", { re: [1, (2)] }) ",
+            "@dd(f(`)`), ')') ",
+        ] {
+            let sig = format!("{decorators}async function f(a: Input, b: Init): Result throws Bad");
+            let role_of = |name: &str| role(&sig, sig.rfind(name).expect("name"), false);
+            assert_eq!(
+                ["Input", "Init", "Result", "Bad"].map(role_of),
+                ["param", "param", "return", "throws"],
+                "{sig}"
+            );
+        }
+        // An unclosed one ends with the line.
+        assert_eq!(decorators_end("@dd(a"), 5);
+        assert_eq!(decorators_end("@dd(\"a"), 6);
+    }
 
     #[test]
     fn writes_json() {
