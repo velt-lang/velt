@@ -281,14 +281,18 @@ pub(crate) fn class_keeps(cx: &Ctx, d: DefId) -> bool {
 /// The names of the classes among `types`, which a view adds a field to, and of those that extend
 /// them (`Views::added_classes`).
 pub(crate) fn added_classes(cx: &Ctx, types: &[TyId]) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for &t in types {
-        let Some((d, _)) = cx.class_of(t).filter(|(d, _)| class_keeps(cx, *d)) else {
-            continue;
-        };
-        let all = std::iter::once(d).chain(crate::ownership::subclasses_now(cx, d));
-        out.extend(all.filter_map(|d| cx.adt(d).map(|a| a.qual_name.clone())));
+    let classes = types.iter().filter_map(|&t| cx.class_of(t).map(|c| c.0));
+    let classes: Vec<DefId> = classes.filter(|&d| class_keeps(cx, d)).collect();
+    if classes.is_empty() {
+        return vec![];
     }
+    let below = crate::ownership::subclass_map(cx);
+    let all = classes.iter().flat_map(|d| {
+        let below = below.get(d).into_iter().flatten().copied();
+        std::iter::once(*d).chain(below)
+    });
+    let names = all.filter_map(|d| cx.adt(d).map(|a| a.qual_name.clone()));
+    let mut out: Vec<String> = names.collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -449,6 +453,7 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
             alike.entry(field_names(cx, d)).or_default().push(d);
         }
     }
+    let mut below = None;
     for t in types {
         let TyKind::Adt(own, args) = cx.ty.kind(t).clone() else {
             continue;
@@ -456,7 +461,8 @@ pub(crate) fn extended(cx: &mut Ctx) -> Vec<DefId> {
         out.push(own);
         // An instance of a class may be one of a class that extends it.
         if class_keeps(cx, own) {
-            out.extend(crate::ownership::subclasses_now(cx, own));
+            let below = below.get_or_insert_with(|| crate::ownership::subclass_map(cx));
+            out.extend(below.get(&own).into_iter().flatten());
             continue;
         }
         for &d in alike.get(&field_names(cx, own)).into_iter().flatten() {
