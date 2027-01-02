@@ -687,6 +687,10 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "function main() { const m = new Map<string, () => number>(); m.set(\"a\", () => m.size); console.log(m.size); }",
         "function main() { const s = new Set<() => number>(); s.add(() => s.size); console.log(s.size); }",
         "type One = { n: number; cb?: () => number };\nfunction main() { const all: One[] = [{ n: 1 }]; all[0].cb = () => all.length; console.log(all[0].cb()); }",
+        // A variable that closures share and that may come to hold one of them.
+        "function main() { let f: (() => number) | null = null; f = () => (f == null ? 1 : 2); console.log(f()); }",
+        "function main() { const even = (n: number): number => (n < 1 ? 0 : odd(n - 1)); const odd = (n: number): number => (n < 1 ? 1 : even(n - 1)); const run = () => even(3); console.log(run()); }",
+        "function main() { let fs: (() => number)[] = []; fs = [() => fs.length]; console.log(fs[0]()); }",
         // What an `any` holds is a class whose type argument is one: a record is a `Map`.
         "function main() { const m: Record<string, unknown> = {}; m[\"self\"] = m; console.log(1); }",
         "interface Meta { name?: string; [key: string]: unknown; }\nfunction main() { const m: Meta = { name: \"m\" }; m[\"self\"] = m; console.log(m.name); }",
@@ -722,6 +726,10 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         // Handlers that read nothing of the list they are in, and a map of them.
         "function main() { const k = 2; const fs: ((n: number) => number)[] = [(n) => n + k]; console.log(fs[0](1)); }",
         "function main() { const k = 2; const m = new Map<string, () => number>(); m.set(\"a\", () => k); console.log(m.size); }",
+        // Variables that closures share and that hold no function, and a function in a constant whose
+        // value is there before any closure.
+        "function main() { let n = 0; let s = \"a\"; const up = () => { n++; s += \"b\"; return n + s.length; }; const get = () => n; console.log(up(), get()); }",
+        "function main() { const k = 2; const add = (n: number) => n + k; const twice = (n: number) => add(add(n)); const run = () => twice(1); console.log(run()); }",
     ] {
         let (present, _) = live(without);
         assert_eq!(present & Construct::Cycles.bit(), 0, "{without}: {present:#x}");
