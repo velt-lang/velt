@@ -1,0 +1,19 @@
+local 9
+object literal 9
+array and for...of 9
+interface 9
+any 9
+function result 9
+method result 9
+owned parameter 9
+function that changes it 9
+function two calls down 9
+method that changes it 9
+conditional 9
+getter that changes it 9
+array element 9
+written directly 9
+closure made inside 9
+RwLock.write 9
+used afterwards 9
+stored 9 in 9
