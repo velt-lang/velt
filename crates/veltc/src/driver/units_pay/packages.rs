@@ -35,7 +35,7 @@ pub(in crate::driver) fn find(opts: &BuildOptions) -> Option<Packages> {
     let paths_out = packages_left_out::paths_out(opts);
     let fetched = counted_apart(graph, &may, paths_out, true);
     let of = packages_left_out::found_of(graph, &fetched);
-    let known = packages_left_out::known(opts, &of);
+    let known = packages_left_out::known(opts, &of).filter(|_| !opts.release);
     let apart = Apart {
         names: counted_apart(graph, &may, paths_out, known.is_some()),
         most: match known {
@@ -43,6 +43,12 @@ pub(in crate::driver) fn find(opts: &BuildOptions) -> Option<Packages> {
             Some(false) => 0,
             None => MUCH_OF_PACKAGES,
         },
+    };
+    // A unit with packages is made in the user's cache by an earlier build, which a release build
+    // doesn't depend on: std's alone serves it.
+    let may = match opts.release {
+        true => ForUnit::default(),
+        false => may,
     };
     Some(Packages {
         may,

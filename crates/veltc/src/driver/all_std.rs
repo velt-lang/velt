@@ -75,7 +75,9 @@ pub(crate) fn by_units() -> bool {
 /// them and that pays (`units_lowering::load`)?
 pub(crate) fn auto(release: bool) -> bool {
     match Asked::now() {
-        Asked::Nothing => !release,
+        // What a release build makes depends on the toolchain and the program alone, so it goes by the
+        // unit the toolchain carries or by none (docs/internals/README.md "The same bytes").
+        Asked::Nothing => !release || super::units_key::carried(),
         _ => auto_asked(),
     }
 }
@@ -110,7 +112,7 @@ pub(crate) fn units_dir() -> Option<PathBuf> {
 /// target or compiler, a damaged file, a program that shapes std). It never makes one: `velt
 /// cache warm` does. Whichever check runs, it says the same.
 pub(crate) fn auto_units(scope: CheckScope) -> CheckScope {
-    velt_sema::units_auto(units_dir());
+    velt_sema::units_auto(units_dir().or_else(super::units_key::carried_for_release));
     if !super::units_key::kept_any() {
         // `auto` takes the whole-program check without a word.
         if always() {

@@ -80,8 +80,8 @@ impl Session {
 
 /// Load the program of a build in `scope`, which becomes the scope of a build by units when every
 /// build goes by units (`all_std::by_units`), and with a unit of std on disk where that pays
-/// ([`load_where_it_pays`]): a debug build unless `VELT_UNITS` says otherwise, a release build with
-/// `VELT_UNITS=auto`.
+/// ([`load_where_it_pays`]): a debug build unless `VELT_UNITS` says otherwise, and so a release build
+/// of a toolchain that carries a unit.
 ///
 /// A build by units lowers what a check by units checks (`all_std`). With a unit on disk a debug
 /// build calls what std's prebuilt objects define (`velt_sema::entries`); one that every build is
@@ -92,6 +92,7 @@ pub(super) fn load(
     dest: VirFor,
     scope: &mut CheckScope,
 ) -> Result<velt_loader::Loaded, BuildError> {
+    super::units_key::for_release(opts.release && !sess.generator_build);
     if sess.generator_build {
         // The executable host always brings the generator protocol, even when its short
         // root has none of the signs of a large build in `units_pay`. Use a prepared unit
@@ -126,7 +127,7 @@ pub(super) fn load(
         return super::load_stage(sess, opts, scope);
     }
     let mut by_units = all_std::auto_units(scope.clone());
-    // A debug build calls what std's prebuilt objects define, as a whole-program build does.
+    // A build calls what std's prebuilt objects define, as a whole-program build does.
     by_units.prebuilt = scope.prebuilt && !scope.jit;
     load_where_it_pays(sess, opts, scope, by_units, super::load_stage)
 }
