@@ -1,0 +1,20 @@
+// A parse that may allow comments says which character it stopped at (Node has no message for such a
+// text), however its options are given: here, in a variable, in a spread list, by `apply`.
+type P = { n: number };
+
+const text = '{"n": /* c */ ?}';
+const given: [string, JsonParseOptions] = [text, { comments: "skip" }];
+
+function said(run: () => P): void {
+  try {
+    console.log(run().n);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+}
+
+said(() => JSON.parse<P>(text, { comments: "skip" }));
+said(() => JSON.parse<P>(text, given[1]));
+said(() => JSON.parse<P>(...given));
+said(() => JSON.parse.apply(JSON, given));
+said(() => JSON.parse<P>(text));

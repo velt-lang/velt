@@ -453,6 +453,7 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.generator_value(def, Some(this_class), &slots, exp, span) {
             return Some(h);
         }
-        Some(self.fn_ref_slots(def, &what, slots, exp, span))
+        let f = self.fn_ref_slots(def, &what, slots, exp, span);
+        Some(self.noting_json_options(f, (d, &prop.name), None))
     }
 }

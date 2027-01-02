@@ -83,4 +83,25 @@ describe("nodeSyntaxMessage", () => {
       expect(nodeSyntaxMessage(c[0]) ?? "(valid)").toBe(c[1]);
     }
   });
+
+  it("cuts a text that is not ASCII at units, also between the halves of a pair", () => {
+    const high = String.fromCharCode(0xd83d);
+    const low = String.fromCharCode(0xde00);
+    const bad = "Unexpected token 'x', ";
+    const cases: [string, string][] = [
+      [`["é漢😀abcdefghijklmnop", x]`, `${bad}..."jklmnop", x]" is not valid JSON`],
+      [`["abcdefghijklm😀345678", x]`, `${bad}..."${low}345678", x]" is not valid JSON`],
+      [`["abcdefghijklm😀34567", x]`, `${bad}..."😀34567", x]" is not valid JSON`],
+      [`["abcdefghijklm😀3456", x]`, `${bad}..."m😀3456", x]" is not valid JSON`],
+      [`[x"é漢34567😀0123456789"]`, `${bad}"[x"é漢34567${high}"... is not valid JSON`],
+      [`[x"é漢345😀90123456789"]`, `${bad}"[x"é漢345😀9"... is not valid JSON`],
+      [
+        `["é345678901234", x, "漢2345${low}${high}0"]`,
+        `${bad}..."8901234", x, "漢2345${low}"... is not valid JSON`,
+      ],
+    ];
+    for (const c of cases) {
+      expect(nodeSyntaxMessage(c[0]) ?? "(valid)").toBe(c[1]);
+    }
+  });
 });
