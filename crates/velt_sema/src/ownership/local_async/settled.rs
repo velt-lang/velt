@@ -253,7 +253,7 @@ pub(super) fn changes_kept(cx: &mut Ctx, key: Key, depth: u32, memo: &mut Memo) 
     }
     if too_deep {
         s.cut();
-        return None;
+        return memo.whole.then(|| "…".to_string());
     }
     s.enter(key, depth);
     let r = param_changes(cx, key, depth, memo);
@@ -278,6 +278,7 @@ fn check_shared(cx: &mut Ctx, key: Key, depth: u32, n: usize, memo: &Memo) {
         held: memo.held,
         any_field: memo.any_field,
         deep: memo.deep,
+        whole: memo.whole,
         alone: true,
         ..Memo::default()
     };
@@ -327,6 +328,13 @@ impl Asking {
         }
     }
 
+    /// [`new`](Self::new), where only a walk that saw everything says no ([`Memo::whole`]).
+    pub(super) fn whole(lits: &Rc<Literals>) -> Asking {
+        let mut ask = Asking::new(lits);
+        ask.any.whole = true;
+        ask
+    }
+
     /// Do the locals `roots` of body `f` reach a value that is changed ([`any_change`])? With the
     /// `modeless` ones and the constants that hold functions ([`Memo::fns`]).
     pub(super) fn changes(
@@ -354,6 +362,7 @@ impl Asking {
             Memo {
                 fed: Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied())),
                 types: self.any.types.clone(),
+                whole: self.any.whole,
                 ..asking(&lits)
             }
         });

@@ -244,7 +244,7 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Asking>)
     let f = f.clone();
     let ask = match ask {
         Some(ask) => ask,
-        None => ask.insert(Asking::new(&super::WholeProgram::literals(cx))),
+        None => ask.insert(Asking::whole(&super::WholeProgram::literals(cx))),
     };
     let ty = f.body.locals[l.0 as usize].ty;
     let roots: Roots = [(l, (Root { local: l, ty }, true))].into_iter().collect();

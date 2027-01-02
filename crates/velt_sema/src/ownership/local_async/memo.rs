@@ -60,6 +60,9 @@ pub(super) struct Memo {
     /// Calls are followed however deep they go (`super::record`): what a walk cut short at
     /// [`super::changes::MAX_DEPTH`] found is not kept, so each closure walked all it reaches again.
     pub deep: bool,
+    /// Only a walk that saw everything says that nothing changes: one that is cut short says that
+    /// something does, and a parameter its function assigns is taken to be what it was given.
+    pub whole: bool,
     /// Each type's walks are its own: no answer another type gave is taken.
     pub alone: bool,
     /// An answer another type gave is compared with a walk for the own type (`super::settled`).

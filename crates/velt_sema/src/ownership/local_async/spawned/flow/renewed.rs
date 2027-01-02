@@ -5,12 +5,15 @@
 
 use rustc_hash::FxHashSet;
 
+use velt_common::Span;
+
 use crate::ctx::Ctx;
 use crate::fresh_returns::fresh_value;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, StmtKind as S};
 
 use super::super::touched::Given;
-use super::{Flow, Node, Walk, Whose};
+use super::super::unshared;
+use super::{Access, Flow, Node, Walk, Whose, START};
 
 /// What a change by a local's name is made to ([`Flow::newness`]).
 #[derive(Clone, Copy, PartialEq)]
@@ -31,6 +34,10 @@ pub(super) struct Renewed {
     /// Where one is given a new value, and where another one.
     new: Vec<(LocalId, Node)>,
     other: Vec<(LocalId, Node)>,
+    /// Where any other local is given a new value.
+    anew: Vec<(LocalId, Node)>,
+    /// Those of all these new values that hold nothing that was there before (`new C()`).
+    whole: FxHashSet<Node>,
     /// Where one goes as a whole to something that may keep it.
     given: Vec<(LocalId, Node)>,
     /// Those a closure captures, which may assign them, or keep what they were.
@@ -39,6 +46,7 @@ pub(super) struct Renewed {
 
 /// Is `value` a new one: also what a block fills that it declares as one (`[...xs, 9]`)?
 fn made_here(cx: &Ctx, value: &Expr) -> bool {
+    let value = unshared(value);
     if fresh_value(cx, value) {
         return true;
     }
@@ -54,6 +62,17 @@ fn made_here(cx: &Ctx, value: &Expr) -> bool {
     })
 }
 
+/// Does the new value `value` hold nothing but what is made for it: `new C(1)`, `{ n: 0, xs: [] }`?
+fn holds_nothing(value: &Expr) -> bool {
+    let all = |list: &[Expr]| list.iter().all(holds_nothing);
+    match &value.kind {
+        E::New { args, .. } | E::ArrayLit(args) | E::AdtLit { fields: args, .. } => all(args),
+        E::ToDyn { expr: x, .. } | E::Upcast(x) | E::WrapSome(x) => holds_nothing(x),
+        E::Lit(_) => true,
+        _ => false,
+    }
+}
+
 impl Flow {
     /// Local `l` is declared at node `at` as the part `of` a value.
     pub(super) fn names(&mut self, l: LocalId, of: (Whose, Vec<String>), at: Option<Node>) {
@@ -63,14 +82,73 @@ impl Flow {
 
     /// Local `l` was assigned `value`, at node `at`.
     pub(super) fn renews(&mut self, cx: &Ctx, l: Option<LocalId>, value: &Expr, at: Option<Node>) {
-        let Some(l) = l.filter(|l| self.parts.contains_key(l)) else {
-            return;
-        };
-        let list = match made_here(cx, value) {
-            true => &mut self.renewed.new,
-            false => &mut self.renewed.other,
+        let Some(l) = l else { return };
+        let r = &mut self.renewed;
+        let list = match (self.parts.contains_key(&l), made_here(cx, value)) {
+            (true, true) => &mut r.new,
+            (true, false) => &mut r.other,
+            (false, true) => &mut r.anew,
+            (false, false) => return,
         };
         list.extend(at.map(|n| (l, n)));
+        r.whole.extend(at.filter(|_| holds_nothing(value)));
+    }
+
+    /// Is what the body changes at `span` by the name of local `l`, `levels` steps in (`None`: not known),
+    /// only ever a new value of its own there (`o = new C(); o.n++`)?
+    pub(in super::super) fn changes_new(
+        &self,
+        l: LocalId,
+        span: Span,
+        levels: Option<usize>,
+    ) -> bool {
+        let v = Whose::Local(l);
+        let at = |list: Option<&Vec<Access>>| -> Vec<Node> {
+            let all = list.into_iter().flatten();
+            all.filter(|a| a.span == span).map(|a| a.at).collect()
+        };
+        let stores = self
+            .stores
+            .iter()
+            .filter(|(w, a, _)| *w == v && a.span == span);
+        let mut nodes: Vec<Node> = stores.map(|x| x.1.at).collect();
+        nodes.extend(at(self.reads.get(&v)));
+        nodes.extend(at(self.unknown.get(&v)));
+        let new = |n: &Node| match self.newness(v, *n, 1) {
+            New::No => self.given_anew(l, *n),
+            _ => Some(&self.renewed.new),
+        };
+        !nodes.is_empty()
+            && nodes.iter().all(|n| {
+                new(n).is_some_and(|list| {
+                    let mut given = list.iter().filter(|x| x.0 == l).peekable();
+                    levels.is_some_and(|k| k < 2)
+                        || given.peek().is_some()
+                            && given.all(|x| self.renewed.whole.contains(&x.1))
+                })
+            })
+    }
+
+    /// Where local `l`, no part of another value, is given new values, if every way to node `at` has one.
+    fn given_anew(&self, l: LocalId, at: Node) -> Option<&Vec<(LocalId, Node)>> {
+        let r = &self.renewed;
+        let new: Vec<Node> = (r.anew.iter()).filter(|x| x.0 == l).map(|x| x.1).collect();
+        let given = self.writes.get(&Whose::Local(l)).into_iter().flatten();
+        let others = (given
+            .filter(|(w, _)| w.fields.is_empty())
+            .map(|(w, _)| w.at))
+        .filter(|n| !new.contains(n));
+        let part: Vec<Node> = [START]
+            .into_iter()
+            .chain(others)
+            .chain(self.part_again(l))
+            .collect();
+        let seen = self.walk(Walk {
+            from: &part,
+            stop: &new,
+            cut: &[],
+        });
+        (!new.is_empty() && !r.captured.contains(&l) && !seen[at]).then_some(&r.anew)
     }
 
     /// `fields` of `v` go at node `at` to what may keep them.
