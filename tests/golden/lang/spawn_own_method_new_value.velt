@@ -1,0 +1,103 @@
+// A task calls a method that takes a part of its object, gives that name a new value and changes the new
+// one: nothing of the object changes, so the program that goes on using it is right. Of an object
+// literal and of a class, and where the task does it itself. Where the name may still be the part,
+// errors/spawn_changes_maybe_new.
+class Shelf {
+  books = [3, 1];
+  size = { n: 1 };
+  top(): number {
+    let all = this.books;
+    all = all.filter((x) => x > 0);
+    all.sort((a, b) => a - b);
+    return all[0];
+  }
+  grown(): number {
+    let size = this.size;
+    size = { n: size.n + 1 };
+    size.n += 5;
+    return size.n;
+  }
+}
+
+async function work(s: { books: number[] }): Promise<number> {
+  let all = s.books;
+  all = [...all, 9];
+  all.push(10);
+  return all.length;
+}
+
+async function main(): Promise<void> {
+  const own = {
+    xs: [3, 1],
+    at: { n: 1 },
+    top(): number {
+      let xs = this.xs;
+      xs = xs.filter((x) => x > 0);
+      xs.sort((a, b) => a - b);
+      return xs[0];
+    },
+    more(): number {
+      let xs = this.xs;
+      xs = [...xs, 9];
+      xs.push(10);
+      return xs.length;
+    },
+    grown(): number {
+      let at = this.at;
+      at = { n: at.n + 1 };
+      const same = at;
+      same.n += 5;
+      return at.n;
+    },
+    rows: [{ v: 1 }, { v: 2 }],
+    copied(): number {
+      let rows = this.rows;
+      rows = rows.map((r) => ({ ...r }));
+      rows[0].v = 9;
+      return rows[0].v;
+    },
+    anew(): number {
+      let rows = this.rows;
+      rows = [{ v: 5 }, ...rows];
+      rows[0].v += 1;
+      return rows[0].v;
+    },
+    both(ends: boolean): number {
+      let xs = this.xs;
+      if (ends) {
+        xs = [...xs, 9];
+      } else {
+        xs = xs.slice();
+      }
+      for (let i = 0; i < 2; i++) {
+        xs = xs.map((x) => x + 1);
+        xs.push(i);
+      }
+      return xs.length;
+    },
+  };
+  console.log(await spawn(async () => own.top()), own.xs.join());
+  console.log(await spawn(async () => own.more()), own.xs.length);
+  console.log(await spawn(async () => own.grown()), own.at.n);
+  console.log(await spawn(async () => own.both(true)), own.xs.length);
+  // What a new value holds may be new too.
+  console.log(await spawn(async () => own.copied()), own.rows[0].v);
+  console.log(await spawn(async () => own.anew()), own.rows[0].v);
+
+  const shelf = new Shelf();
+  console.log(await spawn(async () => shelf.top()), shelf.books.join());
+  console.log(await spawn(async () => shelf.grown()), shelf.size.n);
+  const given = { books: [3, 1] };
+  console.log(await spawn(work(given)), given.books.length);
+
+  const here = { xs: [3, 1] };
+  const first = await spawn(async () => {
+    let xs = here.xs;
+    xs = xs.filter((x) => x > 0);
+    xs.sort((a, b) => a - b);
+    return xs[0];
+  });
+  console.log(first, here.xs.join());
+}
+
+main();

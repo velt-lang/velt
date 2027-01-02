@@ -349,8 +349,8 @@ pub use units::made::{
 };
 pub use units::over::units_over_wanted;
 pub use units::{
-    late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
-    units_kept_any, units_std_modules,
+    late_error_planted, left_out_read, refuse_stubs, set_program_load, take_late_errors,
+    take_stubs_refused, units_kept_any, units_std_modules,
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 
