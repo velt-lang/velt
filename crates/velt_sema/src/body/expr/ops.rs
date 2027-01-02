@@ -353,8 +353,7 @@ impl FnCx<'_, '_> {
         }
         // Branded values are operands as their primitives.
         let (l, r) = (self.unbrand(l), self.unbrand(r));
-        // So are values of a type parameter bounded by a primitive (`a + b` with `T extends
-        // number`, #4025).
+        // So are values of a type parameter bounded by a primitive (`a + b` with `T extends number`, #4025).
         let (l, r) = (self.bound_operand(l), self.bound_operand(r));
         let (l, r) = self.bound_member_operands(op, l, r);
         // An enum value beside a value of its type is that string or number (`enum_values.rs`).
