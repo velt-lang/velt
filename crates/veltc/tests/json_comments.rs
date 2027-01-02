@@ -48,6 +48,8 @@ fn one_that_may_allow_them_has_it() {
         "const o: JsonParseOptions = { trailingCommas: true }; console.log(JSON.parse<P>(text, o).n);",
         "const o: JsonParseOptions = {}; console.log(JSON.parse<P>(text, { ...o, maxDepth: 3 }).n);",
         "function read<T>(t: string, o: JsonParseOptions): T { return JSON.parse<T>(t, o); } console.log(read<P>(text, {}).n);",
+        "const a: [string, JsonParseOptions] = [text, { comments: \"skip\" }]; console.log(JSON.parse<P>(...a).n);",
+        "const a: [string, JsonParseOptions] = [text, { comments: \"skip\" }]; const p: P = JSON.parse.apply(JSON, a); console.log(p.n);",
         // Given on as a function, which may be called with any.
         "const read: (t: string, o: JsonParseOptions | null) => JsonValue = JSON.parseValue; console.log(JSON.parse<P>(text).n, read(text, null).len());",
     ] {

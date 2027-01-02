@@ -29,9 +29,10 @@ function put(data: usize, k: usize, unit: u16) {
 // character is U+FFFD).
 export function utf16Units(src: string): u16[] {
   const n = strByteLen(src);
-  const out: u16[] = arrayWithCapacity(n);
-  // No character has more units than bytes: room for all, written one after the other.
-  arraySetLen(out, n);
+  // No character has more units than bytes, but one that the text ends in the middle of: room for all,
+  // written one after the other.
+  const out: u16[] = arrayWithCapacity(n + 1);
+  arraySetLen(out, n + 1);
   // SAFETY: `out` neither grows nor goes while `data` is used.
   const data = unsafe { arrayDataAddress(out) };
   let count: usize = 0;

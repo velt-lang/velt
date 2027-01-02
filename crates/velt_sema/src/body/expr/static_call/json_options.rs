@@ -22,7 +22,8 @@ impl FnCx<'_, '_> {
         args: Option<&[ast::Expr]>,
     ) -> hir::Expr {
         let plain = match args {
-            Some([_]) => true,
+            // (What a spread holds isn't seen here; `JSON.parse.apply(JSON, list)` is one.)
+            Some([text]) => !matches!(text.kind, ast::ExprKind::Spread(_)),
             Some([_, options]) => plainly_neither(options),
             _ => false,
         };
