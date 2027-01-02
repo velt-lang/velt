@@ -142,6 +142,15 @@ impl Ctx<'_> {
             _ => {}
         }
         if let TyKind::Option(sp, sn) = sk {
+            // `{ m?: string | null }` against `{ m?: infer T }`: the pattern takes the `undefined`, and
+            // the placeholder what is left, the `null` with it.
+            if let TyKind::Option(pp, pn) = pk {
+                let left = sn.each().filter(|n| !n.within(pn)).reduce(Nothing::join);
+                if let (true, Some(left)) = (self.binds_nothing(pp), left) {
+                    let rest = self.ty.intern(TyKind::Option(sp, left));
+                    return self.relate_at(rest, pp, slots, pattern);
+                }
+            }
             let nothings: &[Nothing] = match sn {
                 Nothing::Both => &[Nothing::Null, Nothing::Undefined],
                 Nothing::Null => &[Nothing::Null],

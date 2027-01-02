@@ -266,9 +266,13 @@ impl FnLower<'_, '_> {
         r
     }
 
-    /// How the current mode compares two `any`s (any_eq.rs).
+    /// How the current mode compares two `any`s (any_eq.rs). Inside a `struct`, whose floats compare by
+    /// their bits, a number an `any` holds does as well: a `NaN` is itself, and `0` is not `-0`.
     pub(super) fn any_cmp(&self) -> super::any_eq::AnyCmp {
         use super::any_eq::AnyCmp;
+        if self.bits_mode {
+            return AnyCmp::Value;
+        }
         match (self.value_mode, self.key_mode) {
             (true, _) => AnyCmp::Value,
             (false, true) => AnyCmp::Key,
@@ -561,6 +565,17 @@ impl super::Cx<'_> {
             TyKind::Option(..) | TyKind::Tuple(_) | TyKind::Result(..) => false,
             TyKind::Adt(d, _) => self.is_c_like_enum(d),
             _ => true,
+        }
+    }
+
+    /// May a `NaN` be a part of a `t` that compares by its parts?
+    pub(super) fn may_hold_nan(&self, t: TyId) -> bool {
+        match self.kind(t) {
+            TyKind::Tuple(ts) => ts.iter().any(|t| self.may_hold_nan(*t)),
+            TyKind::Option(e, _) => self.may_hold_nan(e),
+            TyKind::Float(_) => true,
+            TyKind::Adt(d, _) => matches!(self.hir.def(d), hir::Def::Enum(_)),
+            _ => self.is_dynamic(t),
         }
     }
 

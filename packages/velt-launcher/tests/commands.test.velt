@@ -64,9 +64,7 @@ describe("velt toolchain", () => {
     expect(await m.fails(loose, ["toolchain", "remove", "0.1.1"])).toContain("is the default");
     expect(await m.fails(loose, ["toolchain", "default", "0.1.0"])).toContain("not installed");
     await m.ok(loose, ["toolchain", "default", "0.2.0"]);
-    expect(await m.ok(loose, ["toolchain", "remove", "0.1.1"])).toContain(
-      "debug executables it built no longer run",
-    );
+    expect(await m.ok(loose, ["toolchain", "remove", "0.1.1"])).toBe("removed velt 0.1.1\n");
     expect(existsSync(m.toolchain("0.1.1"))).toBe(false);
     expect(await m.fails(loose, ["toolchain", "remove", "0.1.1"])).toContain("is not installed");
     releases.close();
@@ -138,12 +136,11 @@ describe("prune", () => {
     await installAll(m, ["0.1.0", "0.1.1", "0.1.2", "0.2.0"]);
     const dry = await m.ok(m.work, ["toolchain", "prune", "--dry-run"]);
     expect(dry).toMatch(
-      /^would remove velt 0\.1\.1 \(\d+ MB\)\nwould free \d+ MB; nothing was removed/,
+      /^would remove velt 0\.1\.1 \(\d+ MB\)\nwould free \d+ MB; nothing was removed\n$/,
     );
-    expect(dry).not.toContain("no longer run");
     expect(existsSync(m.toolchain("0.1.1"))).toBe(true);
     expect(await m.ok(m.work, ["toolchain", "prune"])).toMatch(
-      /^removed velt 0\.1\.1 \(\d+ MB\)\nfreed \d+ MB; /,
+      /^removed velt 0\.1\.1 \(\d+ MB\)\nfreed \d+ MB\n$/,
     );
     expect(await m.ok(m.work, ["toolchain", "list"])).toBe("   0.2.0\n   0.1.2\n*> 0.1.0\n");
     expect(await m.ok(m.work, ["toolchain", "prune"])).toContain("nothing to prune");
