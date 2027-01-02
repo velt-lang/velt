@@ -248,6 +248,10 @@ impl FnLower<'_, '_> {
             | K::UnwrapSome(base, _)
             | K::Upcast(base)
             | K::WrapSome(base) => self.held_by_caller(base),
+            K::ToDyn { expr, .. } => {
+                let held = self.held_by_caller(expr);
+                held && self.stored_as_interface(expr)
+            }
             K::Index { base, index, .. } => {
                 self.held_by_caller(base) && matches!(index.kind, K::Lit(_) | K::Local(..))
             }
