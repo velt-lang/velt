@@ -504,6 +504,11 @@ impl FnCx<'_, '_> {
         let open = exp.is_none_or(|e| e == self.cx.ty.error);
         let apart = open && self.spread_apart(rhs, payload, rhs.span);
         let d = self.expr(rhs, (!apart).then_some(hint), Want::Move);
+        // `o ?? f()` with an `f` that gives nothing: `undefined`, as in `logical_operands`.
+        let d = match d.ty == self.cx.ty.unit && exp != Some(d.ty) {
+            true => self.void_as_undefined(d),
+            false => d,
+        };
         let d = self.any_right(payload, d, rhs);
         self.nullish_match(s, (l, mode), payload, (d, apart), exp, span)
     }

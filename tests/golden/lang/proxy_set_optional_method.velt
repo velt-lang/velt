@@ -1,0 +1,49 @@
+// A `set` trap that writes `t[k] = v` on objects whose type has an optional method.
+interface Shape {
+  n: number;
+  hook?(k: string): void;
+}
+class Part implements Shape {
+  n = 1;
+  hook?(k: string): void;
+}
+type Generic<T> = { n: T; hook?(a: number): number; other?(): void };
+
+const o: Shape = { n: 1 };
+const p: Shape = new Proxy(o, {
+  set(t, k, v) {
+    t[k] = v;
+    t.hook?.(String(k));
+    return true;
+  },
+});
+p.n = 4;
+p.hook = (k) => console.log("changed", k);
+p.n = 5;
+console.log(p.n, o.n);
+
+const part = new Part();
+const q: Shape = new Proxy(part, {
+  get: (t, k, r) => Reflect.get(t, k, r),
+  set: (t, k, v, r) => Reflect.set(t, k, v, r),
+});
+q.n += 2;
+q.hook = (k) => console.log("hook", k, part.n);
+q.hook?.("q");
+
+function wrap<T extends object>(t: T, log: string[]): T {
+  return new Proxy(t, {
+    set(t: any, k, v) {
+      log.push(String(k));
+      t[k] = v;
+      return true;
+    },
+  });
+}
+const log: string[] = [];
+const g: Generic<string> = wrap({ n: "a" }, log);
+g.n = "b";
+g.hook = (a) => a * 2;
+console.log(g.n, g.hook(4), g.other === undefined, log);
+for (const k of ["n"] as const) g[k] = g[k] + "!";
+console.log(g.n);

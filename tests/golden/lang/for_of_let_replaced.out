@@ -1,0 +1,26 @@
+a!
+b!
+x1 11
+y2 12
+t! t
+new
+u! u
+new
+other 2
+y 3
+[ 'a', 'b' ] [
+  { name: 'x', n: 1, in: { text: 't' } },
+  { name: 'y', n: 3, in: { text: 'u' } }
+]
+ vk
+ wl
+ka
+la
+[ [ 'k', [ 'v' ] ], [ 'l', [ 'w' ] ] ]
+a12,b12
+aba ba
+A
+B
+q
+none
+[ 'q', null ]
