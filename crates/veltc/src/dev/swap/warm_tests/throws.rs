@@ -286,6 +286,26 @@ function main() {{ held.push({{ g: part(0) }}); console.log(turn().join()); }}
     }
 }
 
+/// A function that throws, put in and taken out again: it is no answer's any more.
+#[test]
+fn a_function_that_throws_and_is_gone_throws_no_more() {
+    let both = "type Held = { n: number };
+function hold(h: Held): string { return JSON.stringify(h); }
+function e(): string { const u: any = { w: 7, n: 7 }; return hold(u as Held); }
+function c(): string { const u: any = { w: 7, n: 7 }; return hold(u as Held); }
+export function shown(): string { return `${e()}${c()}`; }
+function main() { console.log(shown()); }
+";
+    let (c, _) = both.split_once("export").expect("`shown`");
+    let c = &c[c.find("function c").expect("`c`")..];
+    let one = both.replace(c, "").replace("${c()}", "");
+    let mut d = Differential::start(&[("main.velt", &one)]).expect("the program builds");
+    for text in [both, &one, both, &one] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}: {text}");
+    }
+}
+
 /// What a function used as a value throws is asked through code of std that no program compiles yet (what `Error`'s
 /// constructor does with a cause), and has it checked. Whether it was says nothing of the constructor, until a save is
 /// the first to read a cause.

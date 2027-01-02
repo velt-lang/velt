@@ -59,6 +59,8 @@ impl CountedSeed {
             unseeded_flags,
             keeping: _,
             slots: _,
+            sources: _,
+            tagged: _,
             lists,
             known: _,
             shapes: _,

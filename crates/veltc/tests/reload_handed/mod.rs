@@ -1,6 +1,7 @@
 //! A restart runs the version the last process built (docs/internals/design/hot-reload.md, "A version handed
 //! over"), and checks it behind the program.
 
+use super::reload_compared::filled_cache;
 use super::*;
 
 const RUNS: &str = "velt dev: runs the version handed over";
@@ -77,17 +78,7 @@ impl Case {
 #[test]
 fn a_restart_runs_what_the_last_process_built() {
     let dir = TestDir::new();
-    let cache = dir.path().join("cache").to_string_lossy().into_owned();
-    std::fs::write(dir.path().join("fill.velt"), "console.log(\"filled\");\n").unwrap();
-    // The objects the library is linked from.
-    let filled = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "fill.velt"])
-        .current_dir(dir.path())
-        .env("VELT_BUILD_CACHE", &cache)
-        .env("VELT_PREBUILT_HOOKS", "fill")
-        .output()
-        .expect("velt runs");
-    assert!(filled.status.success(), "{filled:?}");
+    let cache = filled_cache(&dir);
     for has_library in [false, true] {
         let case = Case::start(&program("", "one", ""), &[("VELT_BUILD_CACHE", &cache)]);
         let first = Mark::default();
