@@ -1,0 +1,8 @@
+lock_object_of_any_class.velt:45:11: error: the function passed to `with` may use module state: it uses `ended` (through `either` -> `Counts.[Symbol.dispose]`)
+lock_object_of_any_class.velt:49:11: error: the function passed to `with` may use module state: it uses `ended` (through `Counts.[Symbol.dispose]`)
+lock_object_of_any_class.velt:54:11: error: the function passed to `with` may use module state: it uses `ended` (through `Counts.[Symbol.dispose]`)
+lock_object_of_any_class.velt:58:11: error: the function passed to `with` may use module state: it uses `ended` (through `Counts.[Symbol.dispose]`)
+lock_object_of_any_class.velt:63:11: error: the function passed to `with` may use module state: it uses `ended` (through `Counts.[Symbol.dispose]`)
+lock_object_of_any_class.velt:68:11: error: the function passed to `with` may use module state: it calls a function value
+lock_object_of_any_class.velt:77:11: error: the function passed to `with` may use module state: it uses `ended` (through `make` -> `Counts.[Symbol.dispose]`)
+lock_object_of_any_class.velt:41:10: an `any` is converted to `{ is: "none" }` here, so a value of that type may be an object of any class

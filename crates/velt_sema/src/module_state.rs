@@ -28,6 +28,8 @@ mod finer;
 mod locked_plain;
 #[path = "locked_props.rs"]
 mod locked_props;
+#[path = "module_state_made.rs"]
+mod made;
 #[path = "module_state_order.rs"]
 mod order;
 #[path = "module_state_reach.rs"]
@@ -598,12 +600,19 @@ fn check_locked_access_of(cx: &mut Ctx) {
     }
     let mut reach = propagate(&facts);
     if reach::refuses(cx, &reach, withs.iter().map(|w| &w.0)) {
-        (facts, seen_as) = finer::facts(cx);
+        (facts, seen_as) = finer::facts(cx, false);
         reach = propagate(&facts);
     }
+    // Nearly no program comes here: one that is refused, and not before it is.
+    let literals = (reach::refuses(cx, &reach, withs.iter().map(|w| &w.0)) && !seen_as.is_empty())
+        .then(|| propagate(&finer::facts(cx, true).0));
+    let taken_back = |c: &DefId| literals.as_ref().is_some_and(|r| !r.contains_key(c));
     reach::refuse_in_exports(cx, &reach);
     let mut refused = vec![];
     for (cb, span, method) in withs {
+        if matches!(&cb.kind, E::Closure(c) | E::FnRef(c, _) if taken_back(c)) {
+            continue;
+        }
         // What it reaches, and the calls that lead there.
         let found = match &cb.kind {
             E::Closure(c) => reach.get(c).map(|r| (r.what.clone(), via(&reach, *c))),

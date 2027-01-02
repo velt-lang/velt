@@ -1,0 +1,81 @@
+// An object that may come from a conversion of an `any` may be of any class: its release may use module
+// state, which a lock's callback must not. A literal beside it changes nothing.
+type Got = { is: "some"; names: readonly string[] } | { is: "none" };
+
+const ended: i64[] = [];
+
+class Counts {
+  [Symbol.dispose](): void {
+    ended.push(1);
+  }
+}
+
+class Odd {
+  is: "some" = "some";
+  names: readonly string[] = [];
+  readonly counts: Counts = new Counts();
+}
+
+function make(names: string): Got {
+  return names === "" ? { is: "none" } : { is: "some", names: names.split(",") };
+}
+
+function same(g: Got): Got {
+  return g;
+}
+
+function either(n: string): Got {
+  return n === "" ? from(new Odd()) : make(n);
+}
+
+function dropped(g: Got): void {
+  const keep = [g];
+  keep.pop();
+}
+
+class Box {
+  constructor(public g: Got) {}
+}
+
+function from(x: any): Got {
+  return x as Got;
+}
+
+const lock = new Mutex<string[]>([]);
+lock.with((all) => {
+  const got = either("");
+  all.push(got.is);
+});
+lock.with((all) => {
+  let got = make("a");
+  got = from(new Odd());
+  all.push(got.is);
+});
+lock.with((all) => {
+  const got = same(from(new Odd()));
+  all.push(got.is);
+});
+lock.with((all) => {
+  const got = make("a");
+  const box = new Box(from(new Odd()));
+  all.push(got.is + box.g.is);
+});
+lock.with((all) => {
+  const got = make("a");
+  dropped(from(new Odd()));
+  all.push(got.is);
+});
+lock.with((all) => {
+  let got = make("a");
+  const set = () => {
+    got = from(new Odd());
+  };
+  set();
+  all.push(got.is);
+});
+const gots = new Mutex<Got[]>([]);
+gots.with((all) => {
+  all.push(make("a"));
+  const last = all.pop();
+  console.log(last?.is);
+});

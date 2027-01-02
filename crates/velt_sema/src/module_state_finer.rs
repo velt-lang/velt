@@ -20,10 +20,14 @@ pub(super) struct Finer {
     /// The classes an object held as an `any` may be of, with those above each; `None`: any.
     held: Option<FxHashSet<DefId>>,
     im: Implicit,
+    /// An object made from a literal is no other (module_state_made.rs).
+    pub(super) literals: bool,
 }
 
-/// The facts of every body, as `facts::scan` has them, by what the whole program tells.
-pub(super) fn facts(cx: &mut Ctx) -> (FxHashMap<DefId, Facts>, SeenAs) {
+/// The facts of every body, as `facts::scan` has them, by what the whole program tells. `literals`: also by
+/// which objects are made from literals. That look counts a union's members where the others don't, so it
+/// only ever takes back what they refuse.
+pub(super) fn facts(cx: &mut Ctx, literals: bool) -> (FxHashMap<DefId, Facts>, SeenAs) {
     // An edit anywhere may change what the program makes, not only one below a lock.
     cx.rules.forget_locks();
     // A type that can't be for some type argument (`keyof I` where a program has `void` for `I`) says so
@@ -37,7 +41,12 @@ pub(super) fn facts(cx: &mut Ctx) -> (FxHashMap<DefId, Facts>, SeenAs) {
     let functions = made.held.as_ref().is_some_and(|h| h.functions);
     let dynamic = held.as_ref().map(|of| (of, functions));
     let im = Implicit::new(cx, weak).known(cx, captures, dynamic);
-    let finer = Finer { made, held, im };
+    let finer = Finer {
+        made,
+        held,
+        im,
+        literals,
+    };
     let scanned = facts::scan_of(cx, true, Some(&finer));
     let (scanned, _) = scanned.expect("ICE: facts asked for were left out");
     cx.diags.truncate(told);

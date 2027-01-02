@@ -13,6 +13,7 @@ use velt_common::Span;
 
 use super::facts::{Edge, Facts};
 use super::finer::Finer;
+use super::made;
 use crate::ctx::Ctx;
 use crate::error_message::error_class;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
@@ -221,6 +222,14 @@ pub(super) fn note_any_uses(
         views: views(cx, &uses),
         held: FxHashMap::default(),
     };
+    // A value made from a literal is no object of another class: looked at where it matters.
+    let made = match finer.is_some_and(|f| f.literals) {
+        true => {
+            let bodies: Vec<DefId> = uses.iter().map(|(d, _)| *d).collect();
+            made::made(cx, &bodies, &|t| types.views.contains_key(&t))
+        }
+        false => made::Made::default(),
+    };
     let mut known = Known {
         cx,
         finer,
@@ -233,10 +242,14 @@ pub(super) fn note_any_uses(
             continue;
         };
         let mut names: Vec<&str> = u.called.iter().map(String::as_str).collect();
-        if known.any_dynamic(f.tys.iter().copied()) {
+        let others = (made.get(&d)).map(|of| others(known.cx, &f.tys, of));
+        let tys = others.as_ref().unwrap_or(&f.tys);
+        // In the look at literals, a body not told of may have any object in a union.
+        let untold = others.is_none() && finer.is_some_and(|f| f.literals);
+        if untold || known.any_dynamic(tys.iter().copied()) {
             // Not where the code calls such a method by its name: that may be the way.
             if !names_unsaid(known.cx, &f.written) {
-                seen_as.extend(known.types.seen_as(known.cx, &f.tys).map(|v| (d, v)));
+                seen_as.extend(known.types.seen_as(known.cx, tys).map(|v| (d, v)));
             }
             // An `unknown` holds what an `any` does.
             f.tys.insert(any);
@@ -262,6 +275,15 @@ pub(super) fn note_any_uses(
         }
     }
     seen_as
+}
+
+/// The types `tys` of a body's values but for those every value of which is made from a literal (what
+/// these hold in their place), and with those that a union of its own may hold.
+fn others(cx: &Ctx, tys: &FxHashSet<TyId>, of: &made::Values) -> FxHashSet<TyId> {
+    let held = of.made.iter().flat_map(|&t| held_in(cx, t));
+    let all = tys.iter().copied().chain(held);
+    let all = all.filter(|t| !of.made.contains(t));
+    all.chain(of.other.iter().copied()).collect()
 }
 
 /// Those of `methods` that an object held as an `any` may run, as far as `finer` tells.
