@@ -145,7 +145,13 @@ pub(super) fn patch_calls(
                             super::infer::kept_by_share(cx, t, at + i, a, &mut errors);
                         }
                     }
-                    _ => {}
+                    PassMode::Copy => {
+                        if let Some(d) = (shared_from.as_ref())
+                            .and_then(|(t, at)| super::infer::tuple_taken(cx, t, at + i, a))
+                        {
+                            crate::kept_consts::keep(cx, d);
+                        }
+                    }
                 }
             }
         }
@@ -350,7 +356,11 @@ pub(crate) fn kept_of_initializer(cx: &mut Ctx, init: &Expr) -> Vec<DefId> {
                 }
                 _ => false,
             };
-            if takes && !crate::body::moved_const::copied_value(cx, a.ty) {
+            if let (Some(t), Some(Some(PassMode::Copy))) =
+                (&target, modes.as_ref().map(|m| m.get(at + i)))
+            {
+                kept.extend(super::infer::tuple_taken(cx, t, at + i, a));
+            } else if takes && !crate::body::moved_const::copied_value(cx, a.ty) {
                 kept.extend(crate::body::moved_const::hir_root(cx, a).map(|(d, _)| d));
             }
         }
