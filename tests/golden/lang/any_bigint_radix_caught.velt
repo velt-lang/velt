@@ -1,0 +1,29 @@
+// check: no leaks
+// The RangeError of a bigint's `toString` through `any` leaves the function that calls it, as a
+// number's does.
+function text(v: any, radix: any): string {
+  return v.toString(radix);
+}
+function attempt(v: any, radix: any): void {
+  try {
+    console.log(text(v, radix));
+  } catch (e) {
+    console.log((e as Error).name + ": " + (e as Error).message);
+  }
+}
+for (const v of [BigInt(255), BigInt(-255), 255, "s", true]) {
+  for (const radix of [16, 2.9, undefined, 1, 99, NaN]) {
+    attempt(v, radix);
+  }
+}
+const direct: any = () => (BigInt(5) as any).toString(99);
+try {
+  direct();
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}
+async function later(v: any): Promise<string> {
+  await Promise.resolve(0);
+  return v.toString(37);
+}
+later(BigInt(1)).catch((e) => console.log("rejected", (e as Error).message));
