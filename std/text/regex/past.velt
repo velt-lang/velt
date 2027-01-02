@@ -1,0 +1,11 @@
+// velt/text (internal): the step of a search past an empty match (engine.velt).
+
+/** Where a search goes on after an empty match at code unit `at` of `s`: JavaScript's
+ * AdvanceStringIndex, one code unit on, or past a whole pair for a pattern of code points (not
+ * `units`). */
+export function past(s: string, at: i64, units: bool): i64 {
+  const high = s.charCodeAt(at);
+  const low = s.charCodeAt(at + 1);
+  const pair = high >= 0xd800 && high < 0xdc00 && low >= 0xdc00 && low < 0xe000;
+  return at + (pair && !units ? 2 : 1);
+}
