@@ -156,7 +156,7 @@ pub fn run(args: DevArgs) -> Result<std::convert::Infallible, String> {
         .spawn(read)
         .map_err(|e| format!("cannot start a thread: {e}"))?;
     let to = Mutex::new(tell.clone());
-    let hosts = Handover::start(move |report| {
+    let hosts = Handover::start(None, move |report| {
         if let Ok(to) = to.lock() {
             let _ = to.send(Heard::Host(report));
         }

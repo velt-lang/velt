@@ -8,6 +8,7 @@
 //! linted as `velt check --ts-compat` does. The page's own files are the first one, and what a
 //! `#name` gives to `browser` with all that only it imports.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -112,9 +113,38 @@ impl Page {
         })
     }
 
+    /// How many files the script has; the page's first is 0.
+    pub(crate) fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Where they were read.
+    pub(crate) fn sources(&self) -> Vec<PathBuf> {
+        let path = |f: &reach::File| self.sess.sm.get(f.file).path.clone();
+        self.files.iter().map(path).collect()
+    }
+
+    /// Does the program have some of them too?
+    pub(crate) fn shares(&self) -> bool {
+        !self.shared.is_empty()
+    }
+
     /// The files of the script that file `i` imports.
     pub(crate) fn imports(&self, i: usize) -> impl Iterator<Item = usize> + '_ {
         self.files[i].imports.iter().filter_map(|(_, to)| *to)
+    }
+
+    /// Is file `i` of another package than the program's?
+    pub(crate) fn is_package_s(&self, i: usize) -> bool {
+        self.loaded.modules[self.files[i].module].package.is_some()
+    }
+
+    /// The packages that the modules import and the script hasn't: whoever joins the modules finds
+    /// them, or the page says where they are.
+    pub(crate) fn external(&self) -> BTreeSet<&str> {
+        let imports = self.files.iter().flat_map(|f| &f.imports);
+        let left = imports.filter(|(_, to)| to.is_none());
+        left.map(|(spec, _)| spec.as_str()).collect()
     }
 
     /// `src/page.tsx` for a file of the program's own package, `<package>/<module>` for another's.
@@ -128,6 +158,11 @@ impl Page {
         let absolute = |p: &Path| vpm::relpath::normalize(&vpm::relpath::absolute(p));
         let path = &self.sess.sm.get(module.file).path;
         vpm::relpath::relative(&absolute(path), &absolute(&root))
+    }
+
+    /// Does file `i` export `name`?
+    pub(crate) fn gives(&self, i: usize, name: &str) -> bool {
+        reach::gives(&self.loaded, &self.files, i, name)
     }
 
     /// File `i` as JavaScript, with `address` of each file it imports.
