@@ -281,13 +281,14 @@ fn one_body_passes(cx: &mut ctx::Ctx) {
     timings::pass("ownership::validate_moves", || {
         ownership::validate_moves(cx)
     });
-    let moved = timings::pass("moves::check_all", || moves::check_all(cx));
+    let mut moved = timings::pass("moves::check_all", || moves::check_all(cx));
     timings::pass("ownership::clone_reused", || {
         ownership::clone_reused(cx, &moved.reused);
     });
     timings::pass("atomic_copies::check", || atomic_copies::check(cx));
     timings::pass("thread_locals::check", || thread_locals::check(cx));
     timings::pass("ownership::box_cells", || {
+        ownership::box_own_rings(cx, &mut moved.boxed);
         ownership::box_cells(cx, &moved.boxed);
         for (d, going) in moved.going {
             if let Some(hir::Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
