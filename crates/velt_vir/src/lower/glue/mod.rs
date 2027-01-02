@@ -94,6 +94,7 @@ mod transfer_env;
 pub(in crate::lower) use transfer_env::callers_captures;
 mod transfer_result;
 mod transfer_settle;
+mod unbuilt;
 pub(in crate::lower) mod vtable;
 
 pub(in crate::lower) use cycle_desc::static_addr;

@@ -584,7 +584,10 @@ fn lower_passes<'h>(
                 (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let ((program, wrong), cx) = match keep {
                 true => (cx.finish_kept(want_seed), Some(cx)),
-                false => (cx.finish(), None),
+                false => {
+                    cx.stop_unbuilt();
+                    (cx.finish(), None)
+                }
             };
             if wrong_guess {
                 again(pass, "something observes the await steps left out");

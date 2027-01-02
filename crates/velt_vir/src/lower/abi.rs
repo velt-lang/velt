@@ -278,6 +278,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Work::Constant(d) => Self::build_constant(cx, *d),
             Work::ModuleDrop => Self::build_module_drop(cx),
             Work::StaticsDrop => Self::build_statics_drop(cx),
+            Work::UnbuiltSlot(p, r) => Self::build_unbuilt_slot(cx, p, *r),
             Work::ModuleAccess(a) => Self::build_module_access(cx, *a),
             Work::ModuleCopy => Self::build_module_copy(cx),
             Work::CExport(i) => Self::build_c_export(cx, *i),

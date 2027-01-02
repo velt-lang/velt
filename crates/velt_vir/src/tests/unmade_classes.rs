@@ -195,3 +195,36 @@ console.log(v.id, v.tags.length);
         assert_eq!(out, want, "{src}");
     }
 }
+
+/// A value held as `any` of a type the compiler found nobody to make, which is a fault of its own, stops the
+/// program with a text that says so at its first use; the program that has none keeps its tables.
+#[test]
+fn a_value_whose_table_is_not_built_stops_the_program() {
+    let src = "interface Arms<T> { idle?: () => string; ready?: (v: T) => string }
+interface Match<T> { run(arms: Arms<T>): string }
+let seen: any = null;
+const NONE: Match<never> = { run(arms) { seen = [arms]; return \"none\"; } };
+const text: Match<string> = NONE;
+console.log(text.run({ idle: () => \"idle\", ready: (v) => v }));
+console.log(seen[0].idle());
+";
+    let p = super::std_src::check_src(src);
+    let stops =
+        |v: &crate::vir::Program| v.funcs.iter().any(|f| f.symbol.starts_with("_Ganyunbuilt"));
+    assert!(!stops(&super::lower_ok(&p)), "each table is built");
+    crate::lower::SEEN_UNNOTED.with(|n| n.set(true));
+    let (v, out) = (super::lower_ok(&p), super::run(&p));
+    crate::lower::SEEN_UNNOTED.with(|n| n.set(false));
+    assert!(stops(&v), "{v}");
+    assert_eq!(
+        (out.stdout.as_str(), out.code),
+        ("none\n", 101),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("a fault of the compiler"),
+        "{}",
+        out.stderr
+    );
+}
