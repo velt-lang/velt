@@ -105,6 +105,54 @@ function gone(): void {
   console.log(emitters[0]!.emit(2), calls, emitters.length);
 }
 
+type Pick<R> = (x: Item, i: i64) => R;
+
+/** The list goes while the callback, which the caller has or a field holds, still reads it. */
+function byName(s: Store, log: string[]): void {
+  const test: Pick<boolean> = (x, i) => {
+    log.push(x.id + i);
+    s.items = [];
+    return x.id.length > 9;
+  };
+  const text: Pick<string> = (x, i) => {
+    s.items = [];
+    return x.id + i;
+  };
+  const visit: Pick<void> = (x, i) => {
+    s.items = [];
+    log.push(x.id + i);
+  };
+  const again = (): Item[] => (s.items = ["one", "two", "three"].map((t, i) => new Item(t + t, i)));
+  again();
+  log.push("" + s.items.filter(test).length);
+  again();
+  log.push("" + (s.items.find(test) === undefined));
+  again();
+  log.push("" + s.items.findIndex(test));
+  again();
+  log.push("" + (s.items.findLast(test) === undefined));
+  again();
+  log.push("" + s.items.findLastIndex(test));
+  again();
+  log.push("" + s.items.some(test));
+  again();
+  log.push("" + s.items.every(test));
+  again();
+  log.push(s.items.map(text).join());
+  again();
+  s.items.forEach(visit);
+  again();
+  log.push("" + given(s, test), "" + s.items.length);
+  again();
+  const held = { test };
+  const read = held.test;
+  log.push("" + s.items.filter(read).length);
+}
+
+function given(s: Store, cb: Pick<boolean>): number {
+  return s.items.filter(cb).length;
+}
+
 function main(): void {
   gone();
   const s = new Store();
@@ -122,8 +170,8 @@ function main(): void {
 
   const b = bus();
   let sum = 0;
-  const offs = [1, 2, 3].map((k) =>
-    b.on((n) => {
+  const offs = [1, 2, 3].map(
+    (k) => b.on((n) => {
       sum += n * k;
     }),
   );
@@ -138,6 +186,10 @@ function main(): void {
   const rows = [["x", "y"], ["z"]];
   const all = rows;
   console.log(rows[0].map((r) => r + "!"), all[0].includes("y"), rows[1].indexOf("z"));
+  const log: string[] = [];
+  const t = new Store();
+  byName(t, log);
+  console.log(log.join(" "), t.items.length);
 }
 
 main();

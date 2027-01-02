@@ -20,6 +20,7 @@ fn counts(src: &str) -> usize {
 const SRC: &str = "class Row { constructor(public id: number, public name: string) {} }\n\
     class Store {\n  rows: Row[] = [];\n  seen = new Set<Row>();\n  at(id: number, name: string): number {\n    BODY\n  }\n}\n\
     const stores: Store[] = [];\nconst lists: Row[][] = [];\n\
+    const tests: ((r: Row, i: i64) => boolean)[] = [(r, i) => { stores[0].rows = []; return i > 9; }];\n\
     function main() {\n  const s = new Store();\n  stores.push(s);\n  lists.push(s.rows);\n  \
     s.rows.push(new Row(1, \"a\"));\n  s.seen.add(s.rows[0]);\n  lists[0].pop();\n  \
     console.log(s.at(1, \"a\"), stores.length);\n}\n";
@@ -52,4 +53,11 @@ fn a_callback_that_may_change_the_list_makes_it_counted() {
     ] {
         assert!(of(body) >= 1, "{body}");
     }
+}
+
+#[test]
+fn a_callback_in_a_variable_makes_it_counted() {
+    let n = of("const t = tests[0]; return this.rows.findIndex(t);");
+    // The function the variable holds is one.
+    assert!(n >= 2, "{n}");
 }

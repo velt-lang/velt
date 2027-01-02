@@ -12,9 +12,9 @@ use crate::lower::sequence::Later;
 use crate::lower::stabilize::Stabilize;
 use crate::lower::FnLower;
 
-/// The methods: they read the array, call what they are given, and let go of nothing that the
-/// array does not hold too.
-const WALKS: &[&str] = &[
+/// The methods that call what they are given first with the elements. They let go of nothing that
+/// the array does not hold too.
+const CALLS: &[&str] = &[
     velt_common::std_item!(prelude_array, "T[].every"),
     velt_common::std_item!(prelude_array, "T[].filter"),
     velt_common::std_item!(prelude_array, "T[].find"),
@@ -22,12 +22,16 @@ const WALKS: &[&str] = &[
     velt_common::std_item!(prelude_array, "T[].findLast"),
     velt_common::std_item!(prelude_array, "T[].findLastIndex"),
     velt_common::std_item!(prelude_array, "T[].forEach"),
+    velt_common::std_item!(prelude_array, "T[].map"),
+    velt_common::std_item!(prelude_array, "T[].some"),
+];
+
+/// The methods that call nothing they are given, a function that is searched for included.
+const WALKS: &[&str] = &[
     velt_common::std_item!(prelude_array, "T[].includes"),
     velt_common::std_item!(prelude_array, "T[].indexOf"),
     velt_common::std_item!(prelude_array, "T[].lastIndexOf"),
-    velt_common::std_item!(prelude_array, "T[].map"),
     velt_common::std_item!(prelude_array, "T[].slice"),
-    velt_common::std_item!(prelude_array, "T[].some"),
     MAP_STEP,
     SET_STEP,
 ];
@@ -44,16 +48,29 @@ const SET_STEP: &str = concat!(
 
 impl FnLower<'_, '_> {
     /// Does a call of the function `name` with `args` only walk its first argument (module docs)?
-    /// The others are closures written there that are quiet, and what this function holds.
+    /// What it calls is a closure written there that is quiet: one in a variable, a parameter or a
+    /// field may do anything. The other arguments are what this function holds, or run no code.
     pub(in crate::lower) fn only_walks(&mut self, name: &str, args: &[hir::Expr]) -> bool {
-        WALKS.contains(&name)
-            && !self.reads_may_run_code()
-            && args[1..].iter().all(|a| match &a.kind {
-                hir::ExprKind::Closure(d) => self.cx.quiet_as(*d, Quiet::Callback),
-                hir::ExprKind::Lit(_) => true,
-                hir::ExprKind::Local(l, _) => !self.info[l.0 as usize].in_cell,
-                _ => !self.needs_drop(a.ty) && self.runs_no_code(a),
-            })
+        let calls = CALLS.contains(&name);
+        if !(calls || WALKS.contains(&name)) || self.reads_may_run_code() {
+            return false;
+        }
+        let mut values = &args[1..];
+        if calls {
+            let Some((callback, rest)) = values.split_first() else {
+                return false;
+            };
+            if !matches!(&callback.kind, hir::ExprKind::Closure(d) if self.cx.quiet_as(*d, Quiet::Callback))
+            {
+                return false;
+            }
+            values = rest;
+        }
+        values.iter().all(|a| match &a.kind {
+            hir::ExprKind::Lit(_) => true,
+            hir::ExprKind::Local(l, _) => !self.info[l.0 as usize].in_cell,
+            _ => !self.needs_drop(a.ty) && self.runs_no_code(a),
+        })
     }
 
     /// What the operands after each of `args` may do, in a call whose borrows are kept as `how` says.
