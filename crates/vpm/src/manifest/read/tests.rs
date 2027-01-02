@@ -349,8 +349,8 @@ fn many_distinct_keys_are_read() {
     assert_eq!(read(&src).paths.len(), 4_000);
 }
 
-/// A Rust crate's `native` object (the old native ABI, velt-lang/velt#2563) is refused, saying
-/// what to do instead.
+/// The `native` object a Rust crate had before it was a library of `native.c`
+/// (velt-lang/velt#2563) is refused, saying what to write instead.
 #[test]
 fn a_rust_crates_native_object_is_refused() {
     let (message, covered) = error(&with("native: {}"));
@@ -362,7 +362,7 @@ fn a_rust_crates_native_object_is_refused() {
     for key in ["path: \"rust\"", "wasm: false"] {
         let (message, covered) = error(&with(&format!("native: {{ c: {{}}, {key} }}")));
         assert!(
-            message.contains("was a Rust crate's, and velt no longer builds Rust crates"),
+            message.contains("is gone: a Rust crate is a C library of the package"),
             "{key}: {message}"
         );
         assert!(key.starts_with(&covered), "{key}: {covered}");
