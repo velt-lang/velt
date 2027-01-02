@@ -405,6 +405,9 @@ pub(crate) struct FnCx<'a, 'm> {
     /// The call about to be checked is of an async function: its defaults that may throw
     /// reject the call's promise (`expr/async_defaults.rs`).
     pub guard_async_defaults: bool,
+    /// The call about to be checked can hold its arguments before its defaults run
+    /// (`expr/async_defaults.rs`, "The order").
+    pub order_defaults: bool,
     /// The span of the operand of the `await` being checked, and of a guarded call there whose
     /// held arguments `await_expr` puts first (`expr/async_defaults.rs`).
     pub awaited_call: Option<Span>,
@@ -595,6 +598,11 @@ pub(crate) struct FnCx<'a, 'm> {
     /// and whether it was.
     pub jsx_list_fold: Option<Span>,
     pub jsx_list_folded: bool,
+    /// The function of the list being written: it writes its rows (`expr/jsx/write.rs`).
+    pub jsx_row: Option<Span>,
+    /// What the function about to be checked writes, for an element that is a value
+    /// (`expr/jsx/write_later.rs`).
+    pub jsx_later: Option<Vec<expr::jsx::Later>>,
     /// A list is being checked for a fold: lists inside it are not tried (each try may check
     /// its rows twice).
     pub jsx_list_trial: bool,

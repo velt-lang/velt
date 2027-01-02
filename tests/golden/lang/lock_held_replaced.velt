@@ -1,0 +1,110 @@
+// The lock that a call of `with`, `read` or `write` holds stays the same until the call has ended, also
+// when what runs under it puts another one where it was read from: a field, an element.
+class Inner {
+  text = "a text of the lock's value on the heap";
+  n = 0;
+}
+
+function fill(): number {
+  const others: string[] = [];
+  for (let i = 0; i < 30; i++) {
+    others.push(`another text ${i} of the same length, about`);
+  }
+  return others.length;
+}
+
+function lock(): shared<Mutex<Inner>> {
+  return shared(new Mutex(new Inner()));
+}
+
+class Counter {
+  m: shared<Mutex<Inner>> = lock();
+  r: shared<RwLock<Inner>> = shared(new RwLock(new Inner()));
+  all: shared<Mutex<Inner>>[] = [lock()];
+  maybe: shared<Mutex<Inner>> | null = lock();
+
+  locked(f: () => void): string {
+    return this.m.with((v) => {
+      f();
+      v.n += fill();
+      return `${v.text} ${v.n}`;
+    });
+  }
+  read(f: () => void): string {
+    return this.r.read((v) => {
+      f();
+      return `${v.text} ${v.n + fill()}`;
+    });
+  }
+  write(f: () => void): string {
+    return this.r.write((v) => {
+      f();
+      v.n += fill();
+      return `${v.text} ${v.n}`;
+    });
+  }
+  element(f: () => void): string {
+    return this.all[0].with((v) => {
+      f();
+      v.n += fill();
+      return `${v.text} ${v.n}`;
+    });
+  }
+  narrowed(f: () => void): string {
+    return this.maybe === null
+      ? "none"
+      : this.maybe.with((v) => {
+        f();
+        v.n += fill();
+        return `${v.text} ${v.n}`;
+      });
+  }
+  swap(): void {
+    this.m = lock();
+    this.r = shared(new RwLock(new Inner()));
+    this.all = [];
+    this.maybe = null;
+  }
+  /** Replaced by the callback itself, and from a closure in it. */
+  own(): string {
+    const first = this.m.with((v) => {
+      this.m = lock();
+      v.n += fill();
+      return v.n;
+    });
+    const second = this.m.with((v) => {
+      (() => {
+        this.m = lock();
+      })();
+      v.n += fill() + 1;
+      return v.n;
+    });
+    return `${first} ${second} ${this.m.with((v) => v.n)}`;
+  }
+}
+
+function param(m: shared<Mutex<Inner>>, f: () => void): string {
+  return m.with((v) => {
+    f();
+    v.n += fill();
+    return `${v.text} ${v.n}`;
+  });
+}
+
+function main() {
+  const ways: ((c: Counter, f: () => void) => string)[] = [
+    (c, f) => c.locked(f),
+    (c, f) => c.read(f),
+    (c, f) => c.write(f),
+    (c, f) => c.element(f),
+    (c, f) => c.narrowed(f),
+    (c, f) => param(c.m, f),
+  ];
+  for (const way of ways) {
+    const c = new Counter();
+    console.log(way(c, () => c.swap()), c.all.length, c.maybe === null);
+  }
+  const direct = new Counter();
+  console.log(direct.locked(() => direct.swap()));
+  console.log(new Counter().own());
+}
