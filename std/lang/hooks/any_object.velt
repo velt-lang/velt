@@ -64,7 +64,7 @@ export function restTaken(taken: any, k: string): boolean {
 export function restFrom(o: any): void {
   if (o === null || o === undefined) {
     const what = o === null ? "null" : "undefined";
-    panic(`TypeError: Cannot destructure '${what}' as it is ${what}.`);
+    throw new TypeError(`Cannot destructure '${what}' as it is ${what}.`);
   }
 }
 
@@ -228,7 +228,7 @@ export function anyEntries(o: any): [string, any][] {
  */
 export function anyPrototype(v: any): ObjectPrototype | null {
   if (v === null || v === undefined) {
-    panic("TypeError: Cannot convert undefined or null to object");
+    throw new TypeError("Cannot convert undefined or null to object");
   }
   if (Array.isArray(v)) {
     return Array.prototype;
@@ -305,8 +305,8 @@ export function anyTagUnsupported(name: string): string {
  */
 export function anyCtorName(v: any): string {
   if (v === undefined || v === null) {
-    panic(
-      `TypeError: Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
+    throw new TypeError(
+      `Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
     );
   }
   if (Array.isArray(v)) {

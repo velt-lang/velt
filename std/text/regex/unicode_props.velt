@@ -1,7 +1,7 @@
 // velt/text (internal): the sets of Unicode property escapes (`\p{L}`, `\p{Script=Greek}`),
 // read from the generated tables (unicode_tables.velt) when a pattern names one.
 
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { stdUsed, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { CharSet } from "velt/text/regex/char_set";
 import {
   BINARY_COUNT,
@@ -66,6 +66,10 @@ function addTable(index: usize, set: CharSet): bool {
 /** The characters with property `name` (of value `value` when `hasValue`: `\p{sc=Grek}`), or
  * null when JavaScript knows no such property. */
 export function propertySet(name: string, value: string, hasValue: bool): CharSet | null {
+  // A program none of whose patterns can name one has no tables (velt_sema `regex_tables.rs`).
+  if (!stdUsed("regexTables")) {
+    panic("ICE: a pattern names a Unicode property, and the compiler saw none that may");
+  }
   const set = new CharSet();
   if (!hasValue) {
     const gc = indexOfName(GC_NAMES, name);
