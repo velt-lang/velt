@@ -97,6 +97,8 @@ pub(super) struct Cx<'h> {
     pub(super) not_there: super::std_defs::not_there::NotThere,
     /// The pools' sizes the manifests set, by C library (`LowerOptions::native_threads`).
     pub(super) native_threads: Vec<(String, usize)>,
+    /// The compiled patterns (`LowerOptions::regex_images`).
+    pub(super) regex_images: Option<String>,
     /// Calls of C and host functions the target lacks: (the declaration, the calling function, the
     /// user code being lowered then, `user_site`).
     pub(super) unavailable: Vec<(DefId, Option<DefId>, velt_common::Span)>,
@@ -431,6 +433,8 @@ pub(super) struct Cx<'h> {
     pub(super) asks_mode: FxHashSet<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     pub(super) closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
+    /// What `glue::callers_captures` said of each closure it was asked about.
+    pub(super) callers_captures: FxHashMap<DefId, Vec<u32>>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`
     /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
     /// represent (issue #930): reported, not lowered silently.

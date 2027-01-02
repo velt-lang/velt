@@ -375,6 +375,17 @@ impl CountedSeed {
             .or_else(|| self.workers_change(next))
     }
 
+    /// One reason of each kind [`CountedSeed::representation_change`] looks for, where that says the first.
+    pub fn representation_changes(&self, next: &CountedSeed) -> Vec<String> {
+        let kinds = [
+            Self::membership_change,
+            Self::choice_change,
+            Self::shape_change,
+            Self::tag_change,
+        ];
+        kinds.iter().filter_map(|of| of(self, next)).collect()
+    }
+
     /// A type whose objects live objects point to by its number has another one, or none.
     fn tag_change(&self, next: &Self) -> Option<String> {
         let moved = |(i, name): &(usize, &String)| next.tagged.get(*i) != Some(name);
@@ -383,16 +394,6 @@ impl CountedSeed {
             "what an object made of {} points to changed",
             shown_name(name)
         ))
-    }
-
-    /// One reason of each kind [`CountedSeed::representation_change`] looks for, where that says the first.
-    pub fn representation_changes(&self, next: &CountedSeed) -> Vec<String> {
-        let kinds = [
-            Self::membership_change,
-            Self::choice_change,
-            Self::shape_change,
-        ];
-        kinds.iter().filter_map(|of| of(self, next)).collect()
     }
 
     fn choice_change(&self, next: &Self) -> Option<String> {

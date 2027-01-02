@@ -95,6 +95,7 @@ fn warm_inner(
             require_main: scope.require_main,
             wasm32: super::wasm32(opts),
             library: opts.emit.library(),
+            regex_images: false,
             jit: scope.jit,
             supervised: scope.jit || opts.supervised,
             ..Default::default()

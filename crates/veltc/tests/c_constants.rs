@@ -395,7 +395,10 @@ fn values_are_recorded_per_target_and_a_fetched_package_uses_them() {
     let o = velt_in(&bind, &home, &["native", "headers"]);
     assert!(o.status.success(), "{}", output(&o));
     let record = vpm::c_headers::CHeaders::read(&bind).unwrap().unwrap();
-    assert_eq!(record.constants.len(), 8, "{record:?}");
+    // (Those of phones are there too where the machine has Android's NDK or Xcode.)
+    let of_phones = |target: &&String| record.phones.contains_key(*target);
+    let everywhere = record.constants.keys().filter(|t| !of_phones(t)).count();
+    assert_eq!(everywhere, 8, "{record:?}");
     let value = |target: &str| match &record.constant(target, "O_CREAT").unwrap().value {
         vpm::c_headers::CConstantValue::Int(v) => v.clone(),
         other => panic!("{other:?}"),

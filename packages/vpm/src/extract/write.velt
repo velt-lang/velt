@@ -1,7 +1,8 @@
 // vpm (internal): writing a checked tree into a staging directory, then renaming it into place,
 // so a failed write leaves nothing behind and a reader sees a whole tree or none.
 
-import { existsSync, lstatSync, mkdirSync, renameSync, symlinkSync } from "velt/fs";
+import { moveDirectory } from "#replace-file";
+import { existsSync, lstatSync, mkdirSync, symlinkSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { writeNewFile } from "../files/file_handle";
@@ -58,7 +59,7 @@ export function writeTree(tree: Tree, dest: string, options: WriteOptions = {}):
 }
 
 /** Whether anything is at `path`, a broken link too. */
-function isThere(path: string): bool {
+export function isThere(path: string): bool {
   try {
     lstatSync(path);
     return true;
@@ -82,16 +83,21 @@ function replace(staging: string, dest: string): void throws ExtractError {
   try {
     move(staging, dest);
   } catch (e) {
-    // Put back what was there.
-    move(aside, dest);
+    // Put back what was there, unless another process put its own there.
+    if (isThere(dest)) {
+      removeTree(aside);
+    } else {
+      move(aside, dest);
+    }
     throw e;
   }
   removeTree(aside);
 }
 
-function move(from: string, to: string): void throws ExtractError {
+/** Renames the directory `from` to `to`; fails when a directory that isn't empty is there. */
+export function move(from: string, to: string): void throws ExtractError {
   try {
-    renameSync(from, to);
+    moveDirectory(from, to);
   } catch (e) {
     throw new ExtractError(`cannot move \`${from}\` to \`${to}\`: ${(e as Error).message}`);
   }

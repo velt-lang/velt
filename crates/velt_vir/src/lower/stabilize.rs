@@ -37,6 +37,8 @@ pub(super) enum Stabilize {
     Direct(super::replaceable::CalleeId),
     /// A quiet callee (quiet.rs): the same facts recorded, no shares.
     Facts,
+    /// As `Facts`, and the arguments after the first do nothing it is held against (walk_args.rs).
+    Walks,
     IfView, // Quiet where the array it is given is no view: a view alone is shared.
     /// A runtime extern: plain borrows.
     No,

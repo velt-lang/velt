@@ -9,6 +9,9 @@
 //! - `s.search(re)` is an `i64`, as std's positions are, unless `re` may have its own
 //!   `[Symbol.search]`: then it is that method's `number`, as it returns it.
 
+#[path = "regex_tables.rs"]
+pub(crate) mod regex_tables;
+
 use velt_common::Diagnostic;
 use velt_syntax::ast::{self, ExprKind as E};
 

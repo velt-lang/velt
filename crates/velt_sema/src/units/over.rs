@@ -32,6 +32,9 @@ const STARTED_ANEW: &[&str] = &[
     // `module_state::check_locked_access`; none is the safe answer (`Ctx::forget_over`).
     "lock_free_callbacks",
     "viewless_callbacks",
+    // `lazy_std::live_units::walk_units_program`, which marks the hooks of `lazy.asked_hooks` again.
+    "lazy.live.live",
+    "lazy.live.todo",
     // Has lowering check itself, in a debug compiler.
     "lazy.live.check?",
 ];

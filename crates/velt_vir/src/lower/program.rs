@@ -66,6 +66,7 @@ impl<'h> Cx<'h> {
             cpu_checks: Default::default(),
             not_there: Default::default(),
             native_threads: vec![],
+            regex_images: None,
             unavailable: vec![],
             unreduced: vec![],
             rest_closures: Default::default(),
@@ -232,6 +233,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
+            callers_captures: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
             atomic_copies: vec![],
@@ -337,7 +339,7 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in the same mode.
+    /// The function for `work` called directly from code of read mode `mode`, which it runs in.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }
@@ -612,8 +614,7 @@ impl<'h> Cx<'h> {
 
     /// [`Self::extern_sym`] of a C function, `variadic` (`params` its fixed parameters) or not.
     /// c_call.rs checked its declaration against the symbol's extern so far; the compiler's
-    /// own variadic extern of a symbol the program declared otherwise is an error at that
-    /// declaration.
+    /// own variadic extern of a symbol the program declared otherwise is an error at that declaration.
     pub(super) fn extern_sym_c(
         &mut self,
         symbol: &str,
@@ -714,8 +715,7 @@ impl<'h> Cx<'h> {
     /// drop glue frees every box but this one (`dyn_drop_body`). It is a static of its own, never
     /// shared with other zero bytes, and its relocation (a pointer to itself, past the payload)
     /// gives it identity: std code served from the std cache refers to the program's box, not a
-    /// copy of its own (veltc `std_cache::statics::has_identity`). Memoized under a key no
-    /// content has (alignment 0).
+    /// copy of its own (veltc `std_cache::statics::has_identity`). Memoized under a key no content has (alignment 0).
     pub(super) fn undefined_box(&mut self) -> StaticId {
         let key = (b"undefined box".to_vec(), 0);
         if let Some(&id) = self.static_map.get(&key) {

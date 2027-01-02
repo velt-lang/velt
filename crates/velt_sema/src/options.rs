@@ -23,6 +23,9 @@ pub struct CheckOptions {
     /// `Ptr<T>`, `usize` and `isize` 8: a read or write through a `Ptr` of a type holding one
     /// isn't C's memory there, and is refused (`Ctx::c_memory_refused`, #3094).
     pub wasm32: bool,
+    /// The build makes the patterns' programs (velt_vir `LowerOptions::regex_images`): std's code that compiles
+    /// patterns is live only where one isn't known. Additive.
+    pub regex_images: bool,
     /// The build is for the `velt dev` JIT (velt_vir `LowerOptions::jit`), where code is swapped
     /// in: a `with` counts the `Mutex` it holds for std's module lock (#3467).
     pub jit: bool,
@@ -47,6 +50,9 @@ pub struct CheckOptions {
     /// The check is of the world of std's prebuilt object: the functions that can be its entries
     /// ([`crate::entries`]) are live. Additive.
     pub entry_world: bool,
+    /// For wasm32: a check that fails says its panic whole (`panicExit`), not in parts
+    /// (panic_parts.velt): a prebuilt object of std's leaves through the program's.
+    pub whole_panics: bool,
     /// The process ends with the build the check is for: what the check made and the program doesn't have
     /// is left to the system, as is std's unit's file, mapped. Giving both back took 7 ms of a small
     /// program's build. Additive.
@@ -64,12 +70,14 @@ impl Default for CheckOptions {
             units: false,
             std_key: None,
             wasm32: false,
+            regex_images: false,
             jit: false,
             supervised: false,
             std_stubs: false,
             check_only: false,
             make_std_known: false,
             entry_world: false,
+            whole_panics: false,
             ends: false,
             library: false,
         }
