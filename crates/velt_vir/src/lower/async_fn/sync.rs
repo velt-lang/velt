@@ -358,6 +358,10 @@ impl FnLower<'_, '_> {
         }
         let shared_read = read && rw && self.cx.shared_reads(vty);
         let (lock_fn, unlock_fn) = match (rw, shared_read) {
+            // A debug build's, which looks whether this thread runs a `read` callback too.
+            (false, _) if self.cx.lock_checks => {
+                (LockCall::MutexLockHeld, LockCall::MutexUnlockHeld)
+            }
             // Code that may run in a `read` callback, where a `with` stops the program (std's
             // `mutexLockChecked`); code only run outside one locks as before.
             (false, _) if self.mode != crate::lower::LkMode::Plain => {
@@ -365,6 +369,7 @@ impl FnLower<'_, '_> {
             }
             (false, _) => (LockCall::MutexLock, LockCall::MutexUnlock),
             (true, true) => (LockCall::RwLockRead, LockCall::RwLockReadUnlock),
+            (true, false) if read => (LockCall::RwLockReadAlone, LockCall::RwLockReadAloneUnlock),
             (true, false) => (LockCall::RwLockWrite, LockCall::RwLockWriteUnlock),
         };
         let lock = self.field_place(&mplace, mutex, 0);

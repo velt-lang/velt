@@ -1,0 +1,32 @@
+// A `read` of a lock whose readers take turns, inside the `read` of one whose readers share the value, stops the
+// program with a message that says `read`. Beside it, and the other way round, it runs.
+class Plain {
+  name = "plain";
+}
+
+class Hooked {
+  name = "hooked";
+  onChange: (() => void) | null = null;
+}
+
+type Hooks = shared<RwLock<Hooked>>;
+type Plains = shared<RwLock<Plain>>;
+
+function hookedName(hooked: Hooks): string {
+  return hooked.read((h) => h.name);
+}
+
+function plainName(plain: Plains): string {
+  return plain.read((p) => p.name);
+}
+
+function main() {
+  const plain: Plains = shared(new RwLock(new Plain()));
+  const hooked: Hooks = shared(new RwLock(new Hooked()));
+  console.log(hookedName(hooked), plainName(plain));
+  console.log(hooked.read((h) => h.name + plainName(plain)));
+  console.log(plain.read((p) => p.name + hookedName(hooked)));
+  console.log("not reached");
+}
+
+main();

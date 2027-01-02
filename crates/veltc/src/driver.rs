@@ -543,6 +543,7 @@ fn lower_checked(
         // find nothing, and under the executor in Velt its table (std's, #2832) would reach system
         // functions (`check_generator_host`).
         cell_checks: !opts.release && cfg!(debug_assertions) && !sess.generator_build,
+        lock_checks: !opts.release && !sess.generator_build,
         // Variables for debuggers in debug builds made for debugging that keep their line
         // information (they refer to its files); release builds with `-g` keep line information
         // only, and their optimizations stay as they are.

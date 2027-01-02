@@ -19,8 +19,7 @@ use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticDa
 const POSITION: char = '\u{0}';
 
 impl<'h> Cx<'h> {
-    /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
-    /// interned) and the counted types `boxing`.
+    /// A pass over `hir` with the type table so far (`types`) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
             rejecting: Default::default(),
@@ -55,6 +54,7 @@ impl<'h> Cx<'h> {
             any_call_unions: std::cell::OnceCell::new(),
             never_taken: std::cell::OnceCell::new(),
             cell_checks: false,
+            lock_checks: false,
             executor_object: false,
             entries: false,
             heap_hooks: false,

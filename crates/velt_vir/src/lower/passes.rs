@@ -282,6 +282,7 @@ fn lower_passes<'h>(
         cx.open_answered_shapes();
         cx.proxy_loaded = cx.find_proxy_class().is_some();
         cx.cell_checks = opts.cell_checks;
+        cx.lock_checks = opts.lock_checks;
         cx.heap_hooks = opts.heap_hooks;
         cx.heap_checks = opts.heap_hooks && opts.heap_checks;
         cx.library = opts.library;

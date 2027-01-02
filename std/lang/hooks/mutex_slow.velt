@@ -27,7 +27,7 @@ import {
   noInline,
 } from "velt/lang/intrinsics";
 import { SUPPORTED as THREADS } from "#sched-thread";
-import { mutexLock } from "./mutex";
+import { mutexLock, mutexUnlock } from "./mutex";
 import { fairDue, finishUnpark, hasMore, park, takeFirst } from "./park_table";
 import * as rm from "./read_mode";
 import * as rr from "./rw_read";
@@ -41,6 +41,9 @@ const PARKED: u64 = 2;
 /** The token of a thread woken with the lock handed over to it. */
 const HANDED: u32 = 1;
 
+/** What a thread that would wait for itself is told. */
+const WITHIN: string = "deadlock: `with` on a `Mutex` inside its own `with` callback";
+
 /** Rounds of spinning (1, 2, 4… pauses, 16 at most) before parking. */
 const SPINS: u32 = 10;
 
@@ -52,7 +55,7 @@ const SPINS: u32 = 10;
 @noInline
 export function mutexLockSlow(p: usize): void {
   if (!THREADS) {
-    stop("deadlock: Mutex locked again while held");
+    stop(WITHIN);
   }
   let spins: u32 = 0;
   let s = load(p);
@@ -127,6 +130,43 @@ export function mutexLockChecked(p: usize): void {
   mutexLock(p);
 }
 
+/**
+ * The lock words of the `Mutex`es this thread holds in a debug build, the last one first. Of more than
+ * these, one in another, it forgets the first: a `with` of that one waits, as in a release build.
+ */
+const HELD0 = new ThreadLocal<u64>(0);
+const HELD1 = new ThreadLocal<u64>(0);
+const HELD2 = new ThreadLocal<u64>(0);
+const HELD3 = new ThreadLocal<u64>(0);
+
+/**
+ * `m.with(f)`'s lock in a debug build (velt_vir `LowerOptions::lock_checks`), which knows what this thread
+ * holds: a `with` inside a `with` of the same `Mutex` would wait for itself, and stops the program with a
+ * message. In a release build it waits: the lock is one compare-and-swap, and keeps no holder.
+ */
+export function mutexLockHeld(p: usize): void {
+  const w = p as u64;
+  const a = HELD0.get();
+  // (A thread that holds none, which most do, has looked at one word.)
+  if (a !== 0 && (a === w || HELD1.get() === w || HELD2.get() === w || HELD3.get() === w)) {
+    stop(WITHIN);
+  }
+  mutexLockChecked(p);
+  HELD3.set(HELD2.get());
+  HELD2.set(HELD1.get());
+  HELD1.set(a);
+  HELD0.set(w);
+}
+
+/** The unlock after `mutexLockHeld`: `with` callbacks end in the order they nest, by a panic too. */
+export function mutexUnlockHeld(p: usize): void {
+  HELD0.set(HELD1.get());
+  HELD1.set(HELD2.get());
+  HELD2.set(HELD3.get());
+  HELD3.set(0);
+  mutexUnlock(p);
+}
+
 @noInline
 function refuse(): never {
   flushForExit();
@@ -178,6 +218,16 @@ export function rwWrite(p: usize, reader: usize): usize {
 /** The end of the write of the `RwLock` at `p`. */
 export function rwWriteUnlock(p: usize, reader: usize): void {
   rw.rwWriteUnlock(p, reader);
+}
+
+/** `rw.read(f)`'s lock of the `RwLock` at `p` where readers take turns. */
+export function rwReadAlone(p: usize, reader: usize): usize {
+  return rw.rwReadAlone(p, reader);
+}
+
+/** The end of the read of the `RwLock` at `p` that `rwReadAlone` returned `how` for. */
+export function rwReadAloneUnlock(p: usize, how: usize): void {
+  rw.rwReadAloneUnlock(p, how);
 }
 
 /** 1 when this thread runs a `read` callback (std's executor asks too, by role). */

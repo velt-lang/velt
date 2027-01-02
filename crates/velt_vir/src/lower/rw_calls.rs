@@ -21,12 +21,18 @@ pub(super) enum LockCall {
     MutexLockChecked,
     /// `mutexUnlock`.
     MutexUnlock,
+    /// `mutexLockHeld` / `mutexUnlockHeld`: a `with` in a debug build (`LowerOptions::lock_checks`).
+    MutexLockHeld,
+    MutexUnlockHeld,
     /// `rwRead` / `rwReadUnlock`: a shared `read`.
     RwLockRead,
     RwLockReadUnlock,
-    /// `rwWrite` / `rwWriteUnlock`: a `write`, or a `read` its value can't share.
+    /// `rwWrite` / `rwWriteUnlock`: a `write`.
     RwLockWrite,
     RwLockWriteUnlock,
+    /// `rwReadAlone` / `rwReadAloneUnlock`: a `read` of a value readers can't share.
+    RwLockReadAlone,
+    RwLockReadAloneUnlock,
     /// Read mode's calls (read_mode.velt).
     LkMode,
     LkWrite,
@@ -45,7 +51,11 @@ impl FnLower<'_, '_> {
     pub(super) fn rw_call(&mut self, r: LockCall, args: Vec<Operand>, dest: Option<Place>) {
         if matches!(
             r,
-            LockCall::MutexLock | LockCall::MutexLockChecked | LockCall::MutexUnlock
+            LockCall::MutexLock
+                | LockCall::MutexLockChecked
+                | LockCall::MutexUnlock
+                | LockCall::MutexLockHeld
+                | LockCall::MutexUnlockHeld
         ) {
             return self.mutex_call(r, args);
         }
@@ -70,6 +80,15 @@ impl FnLower<'_, '_> {
                 let (p, reader) = (word(self), word(self));
                 let call = hooks::rw_write(self, c, p, reader);
                 put(self, call, dest);
+            }
+            LockCall::RwLockReadAlone => {
+                let (p, reader) = (word(self), word(self));
+                let call = hooks::rw_read_alone(self, c, p, reader);
+                put(self, call, dest);
+            }
+            LockCall::RwLockReadAloneUnlock => {
+                let (p, how) = (word(self), word(self));
+                hooks::rw_read_alone_unlock(self, c, p, how).emit(self);
             }
             LockCall::RwLockReadUnlock => {
                 let (p, how) = (word(self), word(self));
@@ -125,6 +144,8 @@ impl FnLower<'_, '_> {
         match r {
             LockCall::MutexLock => hooks::mutex_lock(self, c, p).emit(self),
             LockCall::MutexLockChecked => hooks::mutex_lock_checked(self, c, p).emit(self),
+            LockCall::MutexLockHeld => hooks::mutex_lock_held(self, c, p).emit(self),
+            LockCall::MutexUnlockHeld => hooks::mutex_unlock_held(self, c, p).emit(self),
             _ => hooks::mutex_unlock(self, c, p).emit(self),
         };
     }
@@ -139,7 +160,9 @@ impl FnLower<'_, '_> {
             LockCall::RwLockRead
             | LockCall::RwLockWrite
             | LockCall::RwLockReadUnlock
-            | LockCall::RwLockWriteUnlock => {
+            | LockCall::RwLockWriteUnlock
+            | LockCall::RwLockReadAlone
+            | LockCall::RwLockReadAloneUnlock => {
                 ice("an RwLock read or write in a program sema demanded no RwLock hooks for")
             }
             LockCall::LkMode | LockCall::LkKeptAgain | LockCall::LkKeptBefore => cint(0, Ty::U8),

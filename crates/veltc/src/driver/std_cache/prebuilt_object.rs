@@ -149,6 +149,7 @@ fn world(
         edited_files: None,
         debug_as_shown: false,
         cell_checks: false,
+        lock_checks: false,
         debug_info: false,
         debug_std: false,
         target: Some(target),
