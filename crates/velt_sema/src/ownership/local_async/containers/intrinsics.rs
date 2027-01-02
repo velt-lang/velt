@@ -100,6 +100,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::AnyIsPromise
         | I::StrConcat
         | I::NativeThreads
+        | I::RegexImages
         | I::ThrowLoc
         | I::AnyTo
         | I::AnyToExact

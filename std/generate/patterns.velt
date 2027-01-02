@@ -1,0 +1,13 @@
+// velt/generate (internal): std's pattern compiler as a program that a build for WebAssembly runs (veltc
+// `generate/regex.rs`), for the regular expressions of the module it builds: from standard input their flags
+// and patterns, as a list of texts (image_read.velt), to standard output their image.
+
+import { readAllSync } from "velt/process";
+import { ImageReader } from "velt/text/regex/image_read";
+import { imageOf } from "velt/text/regex/image_write";
+
+/** What the host's `main` calls. */
+export function compilePatterns(): void {
+  const asked = new ImageReader(readAllSync());
+  process.stdout.write(imageOf(asked.strings()));
+}

@@ -142,6 +142,9 @@ impl Cx<'_> {
                     self.lay.unmade_held.insert(ty);
                     return self.mark_of(ty);
                 }
+                // The table's to tell, as it was for the mark until the type was made: whoever
+                // names the table in another program comes by here.
+                let _apart = record::apart();
                 self.note_dyn_held(ty);
             }
         }

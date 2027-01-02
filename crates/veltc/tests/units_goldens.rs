@@ -578,6 +578,7 @@ fn the_generators_know_the_types_that_keep_keys() {
         "lang/any_object_extra_keys_equal",
         "lang/any_object_extra_keys_spread",
         "lang/any_object_extra_keys_written",
+        "lang/record_view_deep_equal",
     ]);
 }
 

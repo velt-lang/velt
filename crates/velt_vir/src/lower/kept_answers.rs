@@ -24,6 +24,9 @@
 //!   A function that stores something else is the one difference that doesn't lower the program
 //!   whole: the functions that read its answer, or were built with one made of it, are lowered
 //!   again (`readers`).
+//! - `callers_captures`: which captures of a closure are variables of the code outside every `read`
+//!   (glue/transfer_env.rs), from the closures it is written in. Its glue, which goes by that, is
+//!   lowered again where a save puts the same closure elsewhere.
 //! - `value_params`: the params that may reach a function value (`velt_sema::value_params`), from
 //!   every body. Who was built with another answer is lowered again too.
 //! - `boxing.interior`: the types borrowed inside a counted object. One question goes by it
@@ -121,6 +124,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, DefId, TyId};
 
 use super::super::boxing::refs::RefsMemo;
+use super::super::glue::find_callers_captures;
 use super::super::record::between;
 use super::super::{
     async_fn, clone_ring, index_order, key_order, quiet, replaceable, write_effects, Cx,
@@ -138,6 +142,7 @@ pub(super) struct Asked {
     by_ref: FxHashSet<(DefId, Vec<TyId>)>,
     cpu_checks: FxHashMap<DefId, Option<bool>>,
     plain_returns: Vec<(DefId, bool)>,
+    callers_captures: FxHashMap<DefId, Vec<u32>>,
     /// The runtime functions that observe `await` steps the program called (`no_await_steps`).
     observers: usize,
     /// `None`: kept, as only literals changed.
@@ -197,6 +202,8 @@ pub(in crate::lower) enum About {
     Impls(DefId),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
+    /// `glue::callers_captures` of this closure.
+    Callers(DefId),
 }
 
 impl Cx<'_> {
@@ -297,6 +304,7 @@ impl Cx<'_> {
             .map(|(d, plain)| (*d, *plain))
             .collect();
         self.plain_returns = Default::default();
+        let callers_captures = std::mem::take(&mut self.callers_captures);
         let observers = self.observers();
         self.lay.value_wraps.retain(|(d, _), _| !edited(*d));
         self.lay.gen_tables.retain(|(d, _), _| !edited(*d));
@@ -324,6 +332,7 @@ impl Cx<'_> {
             by_ref,
             cpu_checks,
             plain_returns,
+            callers_captures,
             observers,
             whole,
             files: files.clone(),
@@ -402,10 +411,38 @@ impl Cx<'_> {
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
-        match asked.whole {
-            Some(was) => self.same_whole(was, &asked.files, &asked.more),
-            None => Ok(vec![]),
+        let mut changed: Vec<About> = (asked.more.iter()).map(|d| About::Impls(*d)).collect();
+        let mut early = FxHashSet::default();
+        for (d, was) in asked.callers_captures {
+            let since = self.callers_captures.get(&d).cloned();
+            // The glue of one that is gone stays as it was built, for when a save brings it back.
+            let now = match there(d) {
+                true => find_callers_captures(self, d),
+                false => was.clone(),
+            };
+            if now != was {
+                changed.push(About::Callers(d));
+            }
+            // Lowered again before the function that makes the closure was.
+            if since.is_some_and(|since| since != now) {
+                let readers = self.readers.get(&About::Callers(d)).into_iter().flatten();
+                early.extend(readers.flatten().copied());
+            }
+            self.callers_captures.insert(d, now);
         }
+        let mut again = match asked.whole {
+            Some(was) => self.same_whole(was, &asked.files, changed)?,
+            None => vec![],
+        };
+        if !early.is_empty() {
+            again.retain(|f| !early.contains(f));
+            again.extend(&early);
+            again.sort_unstable();
+            if let Some(built) = &mut self.built_log {
+                built.retain(|f| !early.contains(f));
+            }
+        }
+        Ok(again)
     }
 
     /// How many of the jobs that observe `await` steps (async_fn/await_order.rs) the program does:
@@ -424,7 +461,7 @@ impl Cx<'_> {
         &mut self,
         was: Whole,
         files: &Edited,
-        more: &[DefId],
+        mut changed: Vec<About>,
     ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
@@ -449,7 +486,6 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
-        let mut changed: Vec<About> = more.iter().map(|d| About::Impls(*d)).collect();
         if let (Some(was), Some(now)) = (was.fn_writes, &self.fn_writes) {
             let Some(others) = now.changed(&was, hir) else {
                 return differs("what the program stores");
@@ -497,7 +533,7 @@ impl Cx<'_> {
                 let Some(f) = reader else {
                     let d = match about {
                         About::Stores(callee) => self.callees[callee as usize].0,
-                        About::Writes(d, _) | About::Body(d) => d,
+                        About::Writes(d, _) | About::Body(d) | About::Callers(d) => d,
                         // Asked apart (kept.rs `trace_again`).
                         About::Traced(_) | About::Unique(_) => continue,
                         About::Reaches(..) => {

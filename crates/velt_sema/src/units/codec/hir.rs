@@ -695,8 +695,9 @@ enums! {
         286 => AnyIsBuffer,
         287 => IsObject,
         288 => OwnHashBySecret,
-        289 => AnyClassText,
-        // The next new one is 290 (a tag is a `u16`, #4702).
+        289 => RegexImages,
+        290 => AnyClassText,
+        // The next new one is 291 (a tag is a `u16`, #4702).
     }
 }
 

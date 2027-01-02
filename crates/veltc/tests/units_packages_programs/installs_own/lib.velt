@@ -1,0 +1,22 @@
+// Installs a function of its own on the workers, which runs those it is given.
+import { installOnWorkers } from "velt/task";
+
+export class Server {
+  private onRequest: ((n: number) => number)[] = [];
+
+  on(f: (n: number) => number): void {
+    this.onRequest.push(f);
+  }
+
+  async start(n: number): Promise<number> {
+    const all = this.onRequest;
+    const inst = installOnWorkers((k: number): number => {
+      let sum = 0;
+      for (const f of all) {
+        sum += f(k);
+      }
+      return sum;
+    });
+    return await inst.spawnOn(0, async (f: (k: number) => number) => f(n));
+  }
+}

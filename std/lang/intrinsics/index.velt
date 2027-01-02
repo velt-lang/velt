@@ -41,6 +41,7 @@ export {
   anyTrySet,
   holdsDynamic,
   noteStdUse,
+  regexImages,
   stdUsed,
 } from "velt/lang/intrinsics/any";
 export {

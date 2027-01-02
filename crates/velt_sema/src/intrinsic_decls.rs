@@ -58,6 +58,7 @@ pub(crate) const TABLE: &[(&str, DeclaredIntrinsic)] = &[
     ("anyToKept", Op(I::AnyTo)),
     ("noteStdUse", Op(I::NoteStdUse)),
     ("stdUsed", Op(I::StdUsed)),
+    ("regexImages", Op(I::RegexImages)),
     // array.velt
     ("arrayByteLength", Op(I::ArrayByteLength)),
     ("arrayClearPair", Op(I::ArrayClearPair)),

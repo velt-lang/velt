@@ -145,8 +145,8 @@ export function anyNewClass(name: string): any {
  */
 export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any, p: any): any {
   if (v === undefined || v === null) {
-    panic(
-      `TypeError: Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
+    throw new TypeError(
+      `Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
     );
   }
   if (Array.isArray(v)) {
