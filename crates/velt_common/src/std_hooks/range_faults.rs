@@ -95,7 +95,12 @@ pub const RANGE_FAULTS: [RangeFault; 22] = [
     fault(
         "std/prelude/date::Date.toISOString",
         "std/lang/hooks/range_date::toIsoStringOrThrow",
-        None,
+        // Of a date made of a literal right there (velt_sema `range_literals.rs`).
+        Some(ArgRange {
+            index: 0,
+            min: 0,
+            max: 8_640_000_000_000_000,
+        }),
     ),
     fault(
         "std/prelude/array_edit::T[].with",

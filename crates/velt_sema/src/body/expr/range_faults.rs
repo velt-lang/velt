@@ -11,6 +11,7 @@ use velt_common::std_hooks::{literal_passes, range_fault, HOOKS};
 use super::catch_any::AnyTry;
 use crate::body::FnCx;
 use crate::hir::{self, Callee, ExprKind as H, TyId, TyKind};
+use crate::range_literals::literals;
 
 /// The runtime faults a `try` body may raise, which its `catch` is typed for.
 #[derive(Clone, Copy)]
@@ -43,7 +44,10 @@ impl FnCx<'_, '_> {
         let Some(fault) = self.cx.try_fn(*d).and_then(|f| range_fault(&f.name)) else {
             return;
         };
-        if literal_passes(fault, &args.iter().map(literal).collect::<Vec<_>>()) {
+        if literal_passes(
+            fault,
+            &literals(args, &|d| self.cx.adt(d).map(|a| a.name.as_str())),
+        ) {
             return;
         }
         let variant = (HOOKS.iter())
@@ -86,18 +90,5 @@ impl FnCx<'_, '_> {
     fn error_class(&mut self, name: &str) -> Option<TyId> {
         let d = self.cx.prelude_adt(name)?;
         Some(self.cx.ty.intern(TyKind::Adt(d, vec![])))
-    }
-}
-
-/// The whole number of 0 or more argument `e` is written as, also as a `number` or a value of an
-/// optional parameter.
-pub(super) fn literal(e: &hir::Expr) -> Option<u128> {
-    match &e.kind {
-        H::Lit(hir::Lit::Int(v)) => Some(v.get()),
-        H::Lit(hir::Lit::Float(v)) => {
-            (*v >= 0.0 && v.fract() == 0.0 && *v < 1e9).then_some(*v as u128)
-        }
-        H::Cast(e) | H::WrapSome(e) => literal(e),
-        _ => None,
     }
 }

@@ -11,11 +11,11 @@ use velt_common::Span;
 use velt_syntax::ast;
 
 use super::assign_paths::is_pure_value;
-use super::range_faults::literal;
 use crate::body::places::{is_place, set_place_mode};
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, IntTy, Intrinsic, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, HookTy};
+use crate::range_literals::literal;
 
 /// The number of method `name` in std/lang/hooks/any_range.velt, and the arguments it takes of a
 /// string or a number; for `length`, what an array's may be set to.

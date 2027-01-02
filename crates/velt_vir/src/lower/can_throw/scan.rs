@@ -578,7 +578,7 @@ impl<'p> Scan<'p, '_> {
                         // (Of a class of its own: after `this`.)
                         self.makes_proxy(args.get(1), false);
                     }
-                    if crate::lower::fault_variants::ranged(f, args) {
+                    if crate::lower::fault_variants::ranged(self.p, f, args) {
                         self.source(Source::Always);
                     }
                     // Lowered here where an element may have no text (template/symbol_join.rs).

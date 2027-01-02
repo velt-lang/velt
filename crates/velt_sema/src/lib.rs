@@ -33,6 +33,7 @@ mod ctx_lookup;
 mod lib_dom_names;
 mod literal_ifaces_via_any;
 mod not_found_notes;
+pub mod range_literals;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;

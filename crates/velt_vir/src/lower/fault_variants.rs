@@ -12,7 +12,7 @@
 //!
 //! The `RangeError`s of std's methods (`RANGE_FAULTS`, #4186: `s.repeat(-1)`) go the same way.
 
-use velt_sema::hir::{self, DefId, Expr, ExprKind as E, Lit, PassMode, TyId, TyKind};
+use velt_sema::hir::{self, DefId, PassMode, TyId, TyKind};
 
 use super::{FnLower, ScopeKind};
 use crate::vir::Operand;
@@ -98,19 +98,13 @@ impl FnLower<'_, '_> {
 
 /// May the call of `f` with `args` raise an error of std's own: that of an argument
 /// out of range, not with a literal it takes, or one of `Proxy` and `Reflect`?
-pub(in crate::lower) fn ranged(f: &hir::FnDef, args: &[Expr]) -> bool {
+pub(in crate::lower) fn ranged(p: &hir::Program, f: &hir::FnDef, args: &[hir::Expr]) -> bool {
     use velt_common::std_hooks::{fault_variant, literal_passes, range_fault};
-    fn literal(e: &Expr) -> Option<u128> {
-        match &e.kind {
-            E::Lit(Lit::Int(v)) => Some(v.get()),
-            E::Lit(Lit::Float(v)) => {
-                (*v >= 0.0 && v.fract() == 0.0 && *v < 1e9).then_some(*v as u128)
-            }
-            E::Cast(e) | E::WrapSome(e) => literal(e),
-            _ => None,
-        }
-    }
+    let name = |d: DefId| match p.def(d) {
+        hir::Def::Adt(a) => Some(a.name.as_str()),
+        _ => None,
+    };
     fault_variant(&f.name).is_some()
         || range_fault(&f.name)
-            .is_some_and(|r| !literal_passes(r, &args.iter().map(literal).collect::<Vec<_>>()))
+            .is_some_and(|r| !literal_passes(r, &velt_sema::range_literals::literals(args, &name)))
 }
