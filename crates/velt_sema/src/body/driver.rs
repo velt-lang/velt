@@ -601,7 +601,11 @@ fn check_fn<'m>(cx: &mut Ctx<'m>, def: DefId, src: FnSource<'m>) -> hir::FnDef {
         FnSource::Default(_, b) => DeclBody::Read(b),
     };
     let body = &*held;
-    frame.scopes[0].hi = body.span.hi;
+    frame.scopes[0].hi = match src {
+        // A program's top level, whose last line may be one that is being typed (`face.`).
+        FnSource::Decl(d) if velt_syntax::is_script_main(&d.sig.name) => u32::MAX,
+        _ => body.span.hi,
+    };
     let defaults = match src {
         FnSource::Decl(d) => d
             .sig
