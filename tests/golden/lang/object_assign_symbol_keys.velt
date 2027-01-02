@@ -1,0 +1,21 @@
+// `Object.assign` onto a record copies a symbol key as the symbol, not as a text (#8491).
+const S = Symbol("s");
+const T = Symbol.for("t");
+type Tagged = { [S]: number; a: number; [T]?: string };
+const src: Tagged = { [S]: 1, a: 2 };
+const r: Record<string, any> = {};
+Object.assign(r, src);
+console.log(JSON.stringify(r), Object.keys(r).join(), r[S as any], S in r, T in r);
+const more: Tagged = { [S]: 3, a: 4, [T]: "there" };
+Object.assign(r, more, { b: 5 });
+console.log(JSON.stringify(r), r[S as any], r[T as any], Object.getOwnPropertySymbols(r).length);
+const n: Record<string, number> = { z: 1 };
+Object.assign(n, { [S]: 7, y: 2 });
+console.log(JSON.stringify(n), (n as any)[S]);
+class Held {
+  [S] = 9;
+  c = 1;
+}
+const o: Record<string, unknown> = {};
+Object.assign(o, new Held());
+console.log(Object.keys(o).join(), (o as any)[S]);
