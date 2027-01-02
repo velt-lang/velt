@@ -1,0 +1,9 @@
+get list, start, count, get list, start [ 1, 4 ]
+valueOf start, valueOf count [ 1, 4, 5 ]
+[ 3, 4, 5 ]
+get splice, get length, get constructor, get 1, get 2, set 1 c, get 3, set 2 d, delete 3, set length 3
+[ 'a', 'c', 'd' ]
+get splice, get length, get constructor, get 0, get 1, get 2, set 0 d, delete 2, delete 1, set length 1
+[ 'd' ]
+[ 'd' ]
+[ 'a', 'y' ]

@@ -1,0 +1,19 @@
+leaf first leaf n1 none
+each leaf first
+each leaf n2
+leaf first leaf n3 leaf first
+each leaf first
+each leaf n4
+leaf other leaf n1 none
+each leaf other
+each leaf n2
+true n5 n6
+first
+z
+leaf first leaf n7 leaf first
+each leaf first
+each leaf n8
+7
+AA
+AA
+A

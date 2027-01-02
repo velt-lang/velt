@@ -14,6 +14,7 @@ import { H2Options, h2Options, Http2, NoHttp2 } from "./h2/options";
 import { SpeaksH2 } from "./h2/serve";
 import { acceptEach, acceptOn, closeAll, OwnListeners } from "./accept";
 import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
+import { newSpares } from "./http1/spare";
 import { byteClasses } from "./http1/head_parser";
 import { HeadParts } from "./http1/head_parts";
 import { HttpRequest } from "./request";
@@ -270,6 +271,7 @@ async function serveOn<H extends Http2>(
       webSockets: webSockets,
       parts: shared(new HeadParts()),
       classes: shared(byteClasses()),
+      spares: newSpares(),
       told: shared(new Atomic<bool>(false)),
     } as Limits);
   if (dev != null) {
