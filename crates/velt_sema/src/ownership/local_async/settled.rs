@@ -280,6 +280,7 @@ fn check_shared(cx: &mut Ctx, key: Key, depth: u32, n: usize, memo: &Memo) {
         deep: memo.deep,
         whole: memo.whole,
         certain: memo.certain,
+        exact: memo.exact,
         alone: true,
         ..Memo::default()
     };
@@ -339,7 +340,7 @@ impl Asking {
     /// [`new`](Self::new), where only a change that is certain to be one counts ([`Memo::certain`]).
     pub(super) fn certain(lits: &Rc<Literals>) -> Asking {
         let mut ask = Asking::new(lits);
-        ask.any.certain = true;
+        (ask.any.certain, ask.any.exact) = (true, true);
         ask
     }
 
@@ -381,6 +382,7 @@ impl Asking {
                 types: self.any.types.clone(),
                 whole: self.any.whole,
                 certain: self.any.certain,
+                exact: self.any.exact,
                 ..asking(&lits)
             }
         });

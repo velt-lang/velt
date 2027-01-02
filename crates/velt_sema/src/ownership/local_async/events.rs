@@ -3,8 +3,8 @@
 
 use velt_common::Span;
 
-use crate::hir::{Callee, DefId, Expr, ExprKind as E};
-use crate::ownership::local_closures::walk::Visit;
+use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, Stmt, StmtKind as S};
+use crate::ownership::local_closures::walk::{self, Visit};
 
 /// What happens in a body, in the order it is written.
 pub(super) enum Event {
@@ -37,4 +37,77 @@ impl Visit for Events<'_> {
             _ => {}
         }
     }
+}
+
+/// What happens on every way through `body`: what stands before anything that may leave it, in no branch, no
+/// loop and no closure.
+pub(super) fn always(body: &Block) -> Vec<Event> {
+    let mut all = Always(vec![]);
+    all.block(body);
+    all.0
+}
+
+struct Always(Vec<Event>);
+
+impl Always {
+    /// Whether the code after `b` runs whenever it does.
+    fn block(&mut self, b: &Block) -> bool {
+        let on = b.stmts.iter().all(|s| self.stmt(s));
+        if let Some(v) = b.value.as_ref().filter(|_| on) {
+            self.expr(v);
+        }
+        on
+    }
+
+    /// [`block`](Self::block) of a statement.
+    fn stmt(&mut self, s: &Stmt) -> bool {
+        match &s.kind {
+            S::Let { init, .. } => init.iter().for_each(|e| self.expr(e)),
+            S::Expr(e) => self.expr(e),
+            S::LetPat { init: e, .. }
+            | S::ForOf { iter: e, .. }
+            | S::If { cond: e, .. }
+            | S::While { cond: e, .. } => self.expr(e),
+            S::Return(e) => e.iter().for_each(|e| self.expr(e)),
+            S::Block(b) => return self.block(b),
+            // (Its body may end at any call.)
+            S::Try { .. } | S::Break(_) | S::Continue(_) => {}
+        }
+        !leaves(s)
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Block(b) => {
+                self.block(b);
+            }
+            E::If { cond: x, .. } | E::Logical { lhs: x, .. } | E::Match { scrutinee: x, .. } => {
+                self.expr(x);
+            }
+            E::Closure(_) => {}
+            _ => {
+                walk::children(e, &mut |x| self.expr(x));
+                Events(&mut self.0).expr(e);
+            }
+        }
+    }
+}
+
+/// May statement `s` leave the code around it?
+fn leaves(s: &Stmt) -> bool {
+    struct Leaves(bool);
+    impl Visit for Leaves {
+        fn stmt(&mut self, s: &Stmt) {
+            self.0 |= matches!(
+                s.kind,
+                S::Return(_) | S::Break(_) | S::Continue(_) | S::Try { .. }
+            );
+        }
+        fn expr(&mut self, e: &Expr) {
+            self.0 |= matches!(e.kind, E::Throw(_));
+        }
+    }
+    let mut v = Leaves(false);
+    walk::stmt(s, &mut v);
+    v.0
 }

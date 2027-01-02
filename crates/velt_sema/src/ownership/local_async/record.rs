@@ -272,6 +272,10 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>
     if ask.certain.changes(cx, &f, &roots, named) {
         return true;
     }
+    // (`spawn(f())` runs a plain `f` here, which gives the promise of an async one: nothing it has crosses.)
+    if !f.is_async && cx.ty.promise_payload(cx.fn_info(c).ret).is_some() {
+        return false;
+    }
     // (An error there says it already.)
     let said = |d: &Diagnostic| {
         let at = d.labels.first().map(|l| l.span);

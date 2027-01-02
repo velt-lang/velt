@@ -63,8 +63,9 @@ pub(super) struct Memo {
     /// Only a walk that saw everything says that nothing changes: one that is cut short says that
     /// something does, and a parameter its function assigns is taken to be what it was given.
     pub whole: bool,
-    /// Only a change in a function where each name of the object keeps the value it was given counts, and of
-    /// the object itself: another may be one of the other value, and what a new value holds another object.
+    /// Only a change that is certain counts: on every way through each function on the way there, where each
+    /// name of the object keeps the value it was given (another may be one of the other value), and of the
+    /// object itself (what a new value holds may be another).
     pub certain: bool,
     /// Each type's walks are its own: no answer another type gave is taken.
     pub alone: bool,

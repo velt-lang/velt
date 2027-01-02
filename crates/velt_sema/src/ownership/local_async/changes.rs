@@ -216,8 +216,14 @@ pub(super) fn changes(
     super::views::held_views(cx, f, &taint, depth == 0, memo, out);
     // (Of a walk that is to see everything: a name that is given a new value is followed too.)
     let mut anew = NewValues::of(f);
-    let mut events = vec![];
-    walk::block(&f.body.block, &mut Events(&mut events));
+    let events = match memo.certain {
+        true => super::events::always(&f.body.block),
+        false => {
+            let mut events = vec![];
+            walk::block(&f.body.block, &mut Events(&mut events));
+            events
+        }
+    };
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
