@@ -411,10 +411,8 @@ impl FnLower<'_, '_> {
         );
         let done = self.new_block();
         self.when(nn, done);
-        let c = self.count_place(o);
-        let one = super::cint(super::rc::LOCAL | 1, Ty::U64);
-        let b = Rvalue::Binary(BinOp::Eq, Operand::Copy(c), one);
-        self.assign(Place::local(was), b);
+        let b = self.reader_alone(o, false);
+        self.assign(Place::local(was), Rvalue::Use(b));
         self.goto(done);
         self.switch_to(done);
         Some(was)

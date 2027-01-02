@@ -73,19 +73,12 @@ impl FnLower<'_, '_> {
     /// lock's value into it, the reason for the transfer). That stops the program, as a write
     /// to an object the callbacks no longer own does (#1541 tracks sharing it, as JavaScript does).
     fn stop_shared_made(&mut self, v: Operand) {
-        let c = self.count_place(v);
+        let c = self.count_place(v.clone());
         let mine = self.is_local(&c);
         let (check, stop, done) = (self.new_block(), self.new_block(), self.new_block());
         self.branch(mine, check, done);
         self.switch_to(check);
-        let once = self.rvalue_temp(
-            Ty::Bool,
-            Rvalue::Binary(
-                BinOp::Eq,
-                Operand::Copy(c),
-                cint(super::rc::LOCAL | 1, Ty::U64),
-            ),
-        );
+        let once = self.reader_alone(v, true);
         self.branch(once, done, stop);
         self.switch_to(stop);
         self.panic_msg(

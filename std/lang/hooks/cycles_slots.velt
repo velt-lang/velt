@@ -25,6 +25,8 @@ import { addressAtomicStore, inline, noInline } from "velt/lang/intrinsics";
 /** The count's bits in a tracked object's count word (2^34 references are 128 GB of pointers). */
 const COUNT_BITS: u64 = 34;
 export const COUNT: u64 = 0x3_ffff_ffff;
+/** The mark of an object an `RwLock`'s reader made, above the number (read_mode.velt `LOCAL`). */
+export const READERS: u64 = 1 << 62;
 /** A slot's bytes. */
 export const SLOT: usize = 16;
 /** From a slot's address to its number's place in a count word: `COUNT_BITS` less `SLOT`'s 4. */
@@ -97,10 +99,16 @@ export function numberOf(o: usize): usize {
   return ((ld64(o - 8) >> COUNT_BITS) as usize) & (NUMBERS - 1);
 }
 
-/** Takes the slot's number out of object `o`'s count word; its count stays. */
+/** Did a reader of an `RwLock` make object `o`, in the `read` under way? */
+@inline("always")
+export function made(o: usize): bool {
+  return (ld64(o - 8) & READERS) !== 0;
+}
+
+/** Takes the slot's number out of object `o`'s count word; its count and the marks above it stay. */
 @inline("always")
 export function clearNumber(o: usize): void {
-  st64(o - 8, ld64(o - 8) & (COUNT | RC_WEAK));
+  st64(o - 8, ld64(o - 8) & (COUNT | RC_WEAK | READERS));
 }
 
 /** Puts the number of slot `s` into the count word of object `o`, which has none. */

@@ -307,6 +307,7 @@ impl<'h> Cx<'h> {
             has_adapters: |()| () => cx.has_adapters();
             has_header: |d| DefId => cx.has_header(d);
             has_lock_set: |()| () => cx.has_lock_set();
+            reads_build: |()| () => cx.reads_build();
             has_subclasses: |d| DefId => cx.has_subclasses(d);
             held_fns: |()| () => cx.held_fns();
             hidden_wrapper_env: |()| () => cx.hidden_wrapper_env_agg();

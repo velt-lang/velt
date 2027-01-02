@@ -1,0 +1,88 @@
+// check: no leaks
+// What an `RwLock`'s reader makes and links into a ring is given back, and what the lock holds stays as
+// it is: a ring around the store's objects, one that stays in the caller's list, and
+// rings this task let go of before the `read`, which hold an object that is still used.
+class Node {
+  id: number;
+  next: Node | null = null;
+  kids: Node[] = [];
+  byName: Map<string, Node> = new Map();
+
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+}
+
+function ring(g: Graph, n: number) {
+  for (let i = 0; i < n; i++) {
+    g.nodes.push(new Node(i));
+  }
+  for (let i = 0; i < n; i++) {
+    g.nodes[i].next = g.nodes[(i + 1) % n];
+    g.nodes[i].byName.set("next", g.nodes[(i + 1) % n]);
+  }
+}
+
+// A ring of the reader's own that leads to every object of the store.
+function around(g: Graph): number {
+  const a = new Node(100);
+  const b = new Node(200);
+  a.next = b;
+  b.next = a;
+  for (const n of g.nodes) {
+    a.kids.push(n);
+    b.byName.set(`n${n.id}`, n);
+  }
+  b.next = g.nodes[0];
+  b.next = a;
+  return a.kids.length + b.byName.size;
+}
+
+// A ring of this task's own, let go of.
+function garbage(id: number, used: Node) {
+  const a = new Node(id);
+  a.next = a;
+  a.kids.push(used);
+}
+
+function sum(g: Graph): number {
+  let s = 0;
+  let at = g.nodes[0];
+  for (let i = 0; i < g.nodes.length; i++) {
+    s += at.id + at.byName.get("next")!.id;
+    at = at.next!;
+  }
+  return s;
+}
+
+function main() {
+  const store = shared(new RwLock<Graph>(new Graph()));
+  store.write((g) => ring(g, 5));
+  const used = new Node(7);
+  let total = 0;
+  for (let i = 0; i < 9000; i++) {
+    garbage(i, used);
+    total += store.read((g) => new Node(g.nodes.length).id);
+  }
+  console.log(total, store.read((g) => sum(g)));
+  for (let i = 0; i < 20; i++) {
+    total += store.read((g) => around(g));
+  }
+  console.log(total, store.read((g) => sum(g)));
+  console.log(used.id);
+  const kept: Node[] = [];
+  for (let i = 0; i < 20; i++) {
+    store.read((g) => {
+      const mine = new Node(300 + i);
+      let other = mine;
+      other = new Node(g.nodes.length);
+      kept.push(mine);
+      return other.id;
+    });
+  }
+  console.log(kept.length, kept[19].id, store.read((g) => sum(g)));
+}

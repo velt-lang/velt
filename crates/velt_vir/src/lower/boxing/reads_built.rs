@@ -55,6 +55,11 @@ impl Cx<'_> {
         self.boxing.gens_ask.contains(&def)
     }
 
+    /// Do readers of any `RwLock` of the program ([`Self::read_builds`])?
+    pub(in crate::lower) fn reads_build(&self) -> bool {
+        record::answer("reads_build", (), |_| !self.boxing.lock_builds.is_empty())
+    }
+
     /// Do readers of an `RwLock` of `v` build tracked objects around what it holds (module docs)?
     pub(in crate::lower) fn read_builds(&self, v: TyId) -> bool {
         self.boxing.lock_builds.contains(&self.ph_rep(v))
@@ -77,7 +82,8 @@ impl Cx<'_> {
         }
         made.retain(|&t| {
             let tracked = self.root_in(t, &cycles.walked).is_some() || cycles.objects.contains(&t);
-            tracked && !self.lock_counted(t)
+            // (A class whose objects nothing counts, a `Map` that one object holds, is in no set itself.)
+            tracked && self.counted(t)
         });
         if made.is_empty() {
             return vec![];

@@ -740,9 +740,8 @@ Readers of an `RwLock<T>` run on many threads at once without copies or atomic c
 an `RwLock` whose `T` reaches a function or interface value, a class in a hierarchy, a weak-capable
 or proxiable type, or a promise has no such readers: its `read` takes the lock exclusively).
 A `Record` reaches what its keys and values do, and in a program that defines a property of one
-(`Object.defineProperty`) a function too; a record type that may be shaped or a view, which a read
-of the whole record writes, has no such readers either, nor has a value of records whose objects can
-link to each other (the cycle collector tracks nothing readers share).
+(`Object.defineProperty`) a function too; a record type that may be a view, which a read
+of the whole record writes, has no such readers either.
 Between `rwRead` and its unlock the thread is in *read mode*, and the code it runs
 counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
 - bit 62 of a lock-set object's count word, `LOCAL`, marks an object made in read mode: only this

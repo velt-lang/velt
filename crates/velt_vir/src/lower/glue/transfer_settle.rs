@@ -68,10 +68,18 @@ impl FnLower<'_, '_> {
             let (own, other) = (self.new_block(), self.new_block());
             self.branch(same, own, other);
             self.switch_to(own);
-            let c = self.count_place(o.clone());
-            let less = Rvalue::Binary(BinOp::Sub, Operand::Copy(c.clone()), cint(1, Ty::U64));
-            let less = self.rvalue_temp(Ty::U64, less);
-            self.assign(c, Rvalue::Use(less));
+            let less = |lw: &mut Self, o: Operand| {
+                let c = lw.count_place(o);
+                let less = Rvalue::Binary(BinOp::Sub, Operand::Copy(c.clone()), cint(1, Ty::U64));
+                let less = lw.rvalue_temp(Ty::U64, less);
+                lw.assign(c, Rvalue::Use(less));
+            };
+            let (p, q) = (o.clone(), o.clone());
+            match self.cx.lock_counted(ty) {
+                // A reader's object joins no set as it is released.
+                true => self.lk_split(|lw| less(lw, p), |lw| _ = lw.defer_release(q, ty)),
+                false => less(self, p),
+            }
             self.assign(out.clone(), Rvalue::Use(copy.clone()));
             self.goto(done);
             self.switch_to(other);

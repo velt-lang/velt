@@ -5,8 +5,7 @@
 //! reach what the compiler cannot follow there (a function or interface value, a class in a
 //! hierarchy, a weak-capable, proxiable or freezable type, a promise) is *exclusive*: `read`
 //! takes the lock exclusively, as `write` does. So is one that reaches a record that may be a view,
-//! which a read of the whole writes (`Cx::read_writes`), and one of records whose objects can link to each other:
-//! no collector tracks what readers share, and it would have to free those.
+//! which a read of the whole writes (`Cx::read_writes`).
 
 use rustc_hash::FxHashSet;
 
@@ -96,7 +95,6 @@ impl Cx<'_> {
     ) -> bool {
         let mut seen = FxHashSet::default();
         let mut work = vec![v];
-        let mut records = false;
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
@@ -116,7 +114,6 @@ impl Cx<'_> {
                     if root != d || self.has_subclasses(d) || is_weak {
                         return false;
                     }
-                    records |= self.is_record(t);
                     if self.read_writes(b.unwrap_or(&self.boxing), t) {
                         return false;
                     }
@@ -135,7 +132,7 @@ impl Cx<'_> {
             };
             work.extend(parts);
         }
-        !(records && self.may_cycle(v))
+        true
     }
 
     /// May a read of a whole `t` (`JSON.stringify`, `Object.values`, a copy) write it? A record that is a
@@ -179,7 +176,6 @@ impl Cx<'_> {
     ) -> bool {
         let mut seen = FxHashSet::default();
         let mut work = vec![v];
-        let mut records = false;
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
@@ -205,7 +201,6 @@ impl Cx<'_> {
                         }
                         roots.insert(root);
                     }
-                    records |= self.is_record(t);
                     if self.read_writes(b, t) {
                         return false;
                     }
@@ -236,7 +231,7 @@ impl Cx<'_> {
             };
             work.extend(parts);
         }
-        !(records && self.may_cycle(v))
+        true
     }
 
     /// Does the program have a lock set (an `RwLock` whose readers run at once, also one whose

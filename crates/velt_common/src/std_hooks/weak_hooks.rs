@@ -85,8 +85,9 @@ macro_rules! with_weak_hooks {
             /// enough: is there more to do?
             cycle_step => lang_hooks_cycles, "cycleStep", sig(() -> bool), prebuilt;
             /// The callback of a lock ends, or a panic leaves it, and objects joined its own set
-            /// (cycles_due.velt `cycleUnlocked`).
-            cycle_callback_ends => lang_hooks_cycles, "cycleCallbackEnds", sig(() -> void), prebuilt;
+            /// (cycles_due.velt `cycleUnlocked`). Lowered where it throws an error.
+            cycle_callback_ends => lang_hooks_cycles, "cycleCallbackEnds", sig(() -> void), lowered,
+                constructs(Cycles), prebuilt;
             cycle_callback_left => lang_hooks_cycles, "cycleCallbackLeft", sig(() -> void), prebuilt;
             /// Everything the running owner's set has to collect.
             cycle_collect_all => lang_hooks_cycles, "cycleCollectAll", sig(() -> void), prebuilt;

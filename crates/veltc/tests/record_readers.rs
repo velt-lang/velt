@@ -1,6 +1,5 @@
 //! `RwLock.read` of a value that holds a `Record`: readers run at once, as of any other plain data
-//! (velt_vir `boxing/locks.rs`). Not where the program defines accessors, which hold functions, nor
-//! where the records can link to each other.
+//! (velt_vir `boxing/locks.rs`). Not where the program defines accessors, which hold functions.
 
 mod no_window;
 mod test_dir;
@@ -82,14 +81,14 @@ fn a_literal_makes_a_plain_record_where_a_store_may_hold_it() {
 }
 
 #[test]
-fn records_that_can_link_to_each_other_are_read_alone() {
+fn readers_of_records_that_link_to_each_other_run_at_once() {
     let src = "class Node { links: Record<string, Node> = {}; }
 class Graph { nodes: Record<string, Node> = {}; }
 const graph = shared(new RwLock<Graph>(new Graph()));
 graph.write((g) => { g.nodes[\"a\"] = new Node(); });
 console.log(graph.read((g) => Object.keys(g.nodes).length));
 ";
-    assert!(!at_once(src));
+    assert!(at_once(src));
 }
 
 #[test]

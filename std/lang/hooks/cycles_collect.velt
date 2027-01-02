@@ -15,6 +15,7 @@
 // an array of its object on to a live one, and what a closure captures the collector can't see: where
 // the garbage holds a block with members in it, those found live stay allocated, disposed of once.
 
+import { inReadCallback } from "./rw_self";
 import { addressCall3, addressCallWord, fnAddress, noInline } from "velt/lang/intrinsics";
 import {
   alloc,
@@ -81,7 +82,12 @@ const C_KEEPS: usize = 184;
  * tell (`collectBounded`), so it is not traced: it may have as many children.
  */
 const C_MOST: usize = 192;
-export const C: usize = 200;
+/**
+ * 1 in a search at the end of an `RwLock`'s `read` (cycles_due.velt `cycleLocked`): what the lock holds is
+ * read by other readers too, and no reader counts it. Only what this reader made may join (`READERS`).
+ */
+const C_READS: usize = 200;
+export const C: usize = 208;
 const SUBTRACT: usize = 0;
 const MARK: usize = 1;
 
@@ -114,7 +120,7 @@ function visit(ctx: u64, child: u64, t: u64): void {
   const n = ts.numberOf(o);
   if (n === 0) {
     const room = ld(c + C_ROOM);
-    if (ld(c + C_MODE) === SUBTRACT && room !== 0) {
+    if (ld(c + C_MODE) === SUBTRACT && room !== 0 && (ld(c + C_READS) === 0 || ts.made(o))) {
       st(c + C_ROOM, room - 1);
       const joined = ts.add(set, o, d);
       if (joined !== 0) {
@@ -221,6 +227,7 @@ function run(set: usize, compacted: usize, room: usize, state: usize, keeps: boo
   st(c + C_BLOCKS, 0);
   st(c + C_ROOM, room);
   st(c + C_KEEPS, keeps ? 1 : 0);
+  st(c + C_READS, inReadCallback() as usize);
   st(c + C_MOST, room === ts.NO_BOUND ? room : (n + room) * 4);
   // The rest is cyclic garbage.
   let dead = findLive(c, set) ? gather(set, 0) : 0;

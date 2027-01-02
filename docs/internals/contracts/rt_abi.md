@@ -245,12 +245,12 @@ for the object's life; compiled code reads it before each write of the type's fi
 `(c & !RC_FROZEN) == 1` (and its weak-capable release, below, compares the count without the bit
 the same way); a decrement keeps the bit; a uniqueness test compares the whole word with 1, so a
 frozen object is never unique; the transfer glue's copy of a frozen object is frozen. A
-freezable type is never in a lock set, so bits 61 and 62's read-mode meanings (`STORED`,
+freezable type is never in a lock set, so bits 33 and 62's read-mode meanings (`STORED`,
 `LOCAL`) never meet it. The runtime never reads the bit.
 
 **Count word.** A counted object's count word holds, from the top: bit 63 `RC_WEAK` and bit 62
-`RC_GATED` (weak references, below; bit 62 and bit 61 are `LOCAL` and `STORED` of a lock-set
-type's read mode instead), bit 60 `RC_FROZEN` (above), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
+`RC_GATED` (weak references, below; bit 62 and bit 33 are `LOCAL` and `STORED` of a lock-set
+type's read mode instead, whose count is below both, with a tracked object's number in between), bit 60 `RC_FROZEN` (above), and the count proper in bits 0..58 (std's `RC_COUNT`). A count at or above `RC_IMMORTAL`
 (`1 << 40`, velt_vir `undefined_array.rs` `IMMORTAL`) marks a block that is never freed (static
 data, the `undefined` box, the box a string literal held as `any` shares, velt_vir `str_box.rs`):
 the cold release paths in std never write such a word (it may be read-only), and the cycle
