@@ -44,7 +44,7 @@ import "velt/text/regex/string_methods";
 import { arrayWithCapacity, hookCall, isExactClass, noInline } from "velt/lang/intrinsics";
 
 /** `pattern` compiled with `flags`, or a `RegExpError`. */
-function opened(pattern: string, flags: string): shared<Cursor> {
+function opened(pattern: string, flags: string): shared<Cursor> throws RegExpError {
   const block: u64 = hookCall("regex_open", pattern, flags);
   if (block == 0) {
     const fault: string = hookCall("regex_fault", pattern, flags);

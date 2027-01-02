@@ -1,0 +1,32 @@
+// A program as a library for iOS (`velt build --emit staticlib`): host.c is linked with it, starts it
+// and gives it turns from the system's loop. What both print is library.out.
+
+import { export as cExport } from "velt/ffi";
+import { isFirstThread } from "velt/task";
+
+const done = new Atomic<bool>(false);
+
+/** Is `main` over? The host asks. */
+@cExport("app_done")
+function isDone(): bool {
+  return done.load();
+}
+
+async function sum(n: i64): Promise<i64> {
+  let total: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    total += i;
+  }
+  return total;
+}
+
+async function main() {
+  console.log("main begins", isFirstThread());
+  for (let i = 1; i <= 3; i++) {
+    await sleep(20);
+    console.log("timer", i);
+  }
+  console.log("another worker", await spawn(sum(10000000), { worker: 1 }));
+  console.log("main is done");
+  done.store(true);
+}

@@ -661,12 +661,13 @@ fn a_fetched_package_s_declarations_are_compared_with_its_record() {
         .unwrap();
     assert!(o.status.success(), "{}", output(&o));
     assert!(
-        output(&o).contains("2 C libraries against its headers on 8 targets"),
+        output(&o).contains("2 C libraries against its headers on "),
         "{}",
         output(&o)
     );
     let record = vpm::c_headers::CHeaders::read(&bind).unwrap().unwrap();
-    assert_eq!(record.checked.len(), 8);
+    // A machine with Android's NDK or with Xcode has phones' too (c_phones.rs).
+    assert!(record.checked.len() >= 8, "{:?}", record.checked.keys());
     let own = record.library("x86_64-windows-gnu", "own").unwrap();
     assert_eq!(own.declarations.len(), 2);
     assert_eq!(own.headers.keys().collect::<Vec<_>>(), ["native/own.h"]);

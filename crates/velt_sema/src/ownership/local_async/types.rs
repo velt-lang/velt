@@ -763,7 +763,7 @@ fn carries_fn_in(
 /// May a value of type `t` hold a function value: a function type, or a type with one among its
 /// parts, a type parameter, an interface or a dynamic value (`any`, `unknown`, `object`), whose
 /// contents aren't known? A `shared` value or a lock holds its own.
-pub(super) fn may_hold_fn(cx: &mut Ctx, t: TyId) -> bool {
+pub(in crate::ownership) fn may_hold_fn(cx: &mut Ctx, t: TyId) -> bool {
     may_hold_fn_in(cx, t, &mut rustc_hash::FxHashSet::default())
 }
 

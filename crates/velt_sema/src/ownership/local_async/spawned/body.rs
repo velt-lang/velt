@@ -101,6 +101,30 @@ impl Visit for Spawns<'_> {
     }
 }
 
+/// The closures that the program's `spawn`s are given themselves (`spawn(async () => { … })`).
+pub(in super::super) fn given_closures(cx: &Ctx) -> FxHashSet<DefId> {
+    fn closures(e: &Expr, out: &mut FxHashSet<DefId>) {
+        match &unshared(e).kind {
+            E::Closure(c) => _ = out.insert(*c),
+            E::If { then, els, .. } => {
+                closures(then, out);
+                closures(els, out);
+            }
+            E::Block(b) => b.value.iter().for_each(|v| closures(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = FxHashSet::default();
+    for d in cx.unit_fns() {
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+            let mut found = vec![];
+            walk::block(&f.body.block, &mut Spawns(&mut found));
+            found.iter().for_each(|(e, _)| closures(e, &mut out));
+        }
+    }
+    out
+}
+
 /// The functions a body calls by name, and the closures it makes.
 pub(super) struct Called<'a>(pub &'a mut FxHashSet<DefId>);
 

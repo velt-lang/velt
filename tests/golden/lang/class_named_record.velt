@@ -1,0 +1,31 @@
+// A class of the program named `Record`, with the first field std's has: printed, as JSON, as a text,
+// as an `any` and behind a lock it is a class like any other.
+class Record<K, V> {
+  entries: V[] = [];
+  last: K | null = null;
+
+  add(k: K, v: V) {
+    this.entries.push(v);
+    this.last = k;
+  }
+}
+
+class Store {
+  songs: Record<string, number> = new Record<string, number>();
+}
+
+function main() {
+  const r = new Record<string, number>();
+  r.add("a", 1);
+  r.add("b", 2);
+  console.log(r);
+  console.log(JSON.stringify(r), `${r}`);
+  const held: any = r;
+  console.log(held.last, held.entries.length, Object.keys(held).join());
+  const store = shared(new RwLock<Store>(new Store()));
+  store.write((s) => s.songs.add("c", 3));
+  console.log(store.read((s) => s.songs.entries.length));
+  const locked = shared(new Mutex<Store>(new Store()));
+  locked.with((s) => s.songs.add("d", 4));
+  console.log(locked.with((s) => s.songs.entries.join()));
+}

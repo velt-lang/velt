@@ -252,8 +252,7 @@ impl FnLower<'_, '_> {
         let (stop, go) = (self.new_block(), self.new_block());
         self.branch(u, stop, go);
         self.switch_to(stop);
-        let a = self.panic_text(msg);
-        self.panic_call(a);
+        self.panic_here(msg);
         self.switch_to(go);
     }
 

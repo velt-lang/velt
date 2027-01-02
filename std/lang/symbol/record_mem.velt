@@ -1,7 +1,7 @@
 // velt/lang/symbol (internal): the memory of the symbol records made at run time, by the registry
 // (registry.velt, one record at a time) and by `Symbol()` (record.velt, 4 KiB chunks), on a
 // target with a C library: from `calloc`, so a record that lives as long as the process stays
-// outside the leak counters (`#symbol-record`, std/imports.velt; record_mem_js.velt for the
+// outside the leak counters (`#sym-mem`, std/imports.velt; record_mem_js.velt for the
 // browser).
 
 import { Ptr } from "velt/ffi/ptr";
