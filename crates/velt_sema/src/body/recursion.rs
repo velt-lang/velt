@@ -42,6 +42,10 @@ pub(crate) struct RecState {
     pub(super) frames: u32,
     /// How many tries are being checked whose bodies are kept (`Mark::rollback_keeping_bodies`).
     pub keeping_tries: u32,
+    /// How many trials of constants that are done again the outermost has held (`driver::self_typed`).
+    pub(super) typing_tries: usize,
+    /// The constants such a trial knows in part.
+    pub(super) typing_in_part: Vec<DefId>,
     /// The defaults whose check was undone (`once_done.rs`).
     pub(super) once_left: Vec<super::recheck::once_done::OnceDone>,
     /// The functions of undone checks, left without a body (`recheck::drop_orphan`): no live code

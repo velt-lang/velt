@@ -256,6 +256,9 @@ impl FnCx<'_, '_> {
 
     /// Expression in statement position (value discarded).
     pub fn expr_stmt(&mut self, e: &ast::Expr) -> hir::Expr {
+        if let Some(h) = self.jsx_statement(e) {
+            return h;
+        }
         // `a && f();`: `if (a) f();` (`expr::logical_stmt`).
         if let Some(h) = (self.logical_stmt(e)).or_else(|| self.per_branch_statement(e)) {
             return h;
