@@ -1,0 +1,2 @@
+_top_level_await_lib.velt:5:18: error: top-level `await` in an imported module is not supported yet
+  = note: only the file the program starts from may `await` at the top level; put the code in an `async` function and call it from there

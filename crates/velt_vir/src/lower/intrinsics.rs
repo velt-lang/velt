@@ -150,6 +150,10 @@ impl FnLower<'_, '_> {
                 self.init_slots(from, to);
                 unit()
             }
+            (I::InitSlots(n, _), [v]) => {
+                self.fill_slot(n, v);
+                unit()
+            }
             (I::Print, _) => self.print(1, args),
             (I::SymbolStatic, [_, _, _]) => self.symbol_static(args),
             (I::SymbolRegistry, []) => self.symbol_registry(),

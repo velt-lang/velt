@@ -1,0 +1,11 @@
+// A file with a `main` of its own and no statements: `main` runs once the variables that await have their values.
+async function load(): Promise<number> { await yieldNow(); return 5; }
+const n = await load();
+const { a } = await (async () => ({ a: n + 1 }))();
+function shown() {
+  return n + a;
+}
+async function main() {
+  await yieldNow();
+  console.log("main", n, a, shown());
+}

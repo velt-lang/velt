@@ -1,0 +1,4 @@
+// Only the file the program starts from may await at the top level yet: the error names that, not a missing
+// `async`.
+import { read, v } from "./_top_level_await_lib";
+console.log(v, read());

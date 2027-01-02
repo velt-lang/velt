@@ -1,0 +1,6 @@
+// A variable a function reads, whose promise never settles: the program ends with 13, as in Node.
+const n = await new Promise<number>(() => {});
+function show() {
+  return n;
+}
+console.log("never", show());

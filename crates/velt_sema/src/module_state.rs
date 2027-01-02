@@ -14,7 +14,8 @@ use velt_common::Diagnostic;
 
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{self, DefId, ExprKind as E, TyKind};
+use crate::hir::{self, DefId, ExprKind as E, TyId, TyKind};
+use crate::visit::Detached;
 
 #[path = "module_state_reads.rs"]
 mod always;
@@ -377,7 +378,8 @@ pub(crate) fn build(cx: &mut Ctx, entry: Option<DefId>) -> Option<hir::ModuleSta
 /// evaluated last) are initialized there, each run of them before the first statement that
 /// follows it ([`hir::Intrinsic::InitSlots`]); a statement reaching a slot that is not
 /// initialized yet stops with Node's `ReferenceError`, as any read before initialization does.
-/// The first deferred slot (`slots.len()` when none is).
+/// The first deferred slot (`slots.len()` when none is). A slot whose initializer awaits is evaluated by `main`
+/// itself, which is `async` then (#1450): its `InitSlots` has the value.
 fn defer_root(cx: &mut Ctx, entry: Option<DefId>, slots: &[DefId]) -> u32 {
     let none = slots.len() as u32;
     let Some(main) = entry.filter(|_| crate::module_scripts::is_root_script(cx, cx.root)) else {
@@ -403,25 +405,45 @@ fn defer_root(cx: &mut Ctx, entry: Option<DefId>, slots: &[DefId]) -> u32 {
             false => cx.global(d).map_or(0, |g| g.src.span.lo),
         })
         .collect();
-    let unit = cx.ty.unit;
+    // Those that await are evaluated here, in `main` itself, each on its own.
+    let mut awaited: Vec<Option<(hir::Expr, Vec<Detached>)>> = (slots[from..].iter())
+        .map(|&d| {
+            let g = cx
+                .global(d)
+                .filter(|g| crate::module_scripts::awaits(cx, g))?;
+            let mut init = g.init.clone()?;
+            let locals = crate::visit::detached_locals(&mut init);
+            Some((init, locals))
+        })
+        .collect();
+    let (unit, unknown) = (cx.ty.unit, cx.ty.error);
     let Some(Some(hir::Def::Fn(f))) = cx.defs.get_mut(main.0 as usize) else {
         return none;
     };
     let stmts = std::mem::take(&mut f.body.block.stmts);
+    let locals = &mut f.body.locals;
     let mut out = Vec::with_capacity(stmts.len() + 2);
     let mut next = 0;
-    let init_to = |out: &mut Vec<hir::Stmt>, next: &mut usize, upto: Option<u32>| {
-        let start = *next;
-        while *next < starts.len() && upto.is_none_or(|lo| starts[*next] < lo) {
+    let mut init_to = |out: &mut Vec<hir::Stmt>, next: &mut usize, upto: Option<u32>| {
+        let before = |i: usize| i < starts.len() && upto.is_none_or(|lo| starts[i] < lo);
+        while before(*next) {
+            let start = *next;
             *next += 1;
-        }
-        if *next > start {
+            let args = match awaited[start].take() {
+                Some((init, own)) => vec![in_body(locals, init, own, unknown)],
+                None => {
+                    while before(*next) && awaited[*next].is_none() {
+                        *next += 1;
+                    }
+                    vec![]
+                }
+            };
             let (a, b) = ((from + start) as u32, (from + *next) as u32);
             let span = velt_common::Span::DUMMY;
             let call = hir::Expr {
                 kind: E::Call {
                     callee: hir::Callee::Intrinsic(hir::Intrinsic::InitSlots(a, b)),
-                    args: vec![],
+                    args,
                 },
                 ty: unit,
                 span,
@@ -442,6 +464,31 @@ fn defer_root(cx: &mut Ctx, entry: Option<DefId>, slots: &[DefId]) -> u32 {
     init_to(&mut out, &mut next, None);
     f.body.block.stmts = out;
     from as u32
+}
+
+/// `e`, an initializer checked outside any body with the temporaries `own`, in a body with `locals`, which
+/// get them.
+fn in_body(
+    locals: &mut Vec<hir::LocalDef>,
+    mut e: hir::Expr,
+    own: Vec<Detached>,
+    unknown: TyId,
+) -> hir::Expr {
+    let base = locals.len() as u32;
+    let map: Vec<hir::LocalId> = (base..).take(own.len()).map(hir::LocalId).collect();
+    locals.extend(own.iter().map(|d| hir::LocalDef {
+        name: d.name().into(),
+        ty: d.ty.unwrap_or(unknown),
+        mutable: d.mutable,
+        boxed: false,
+        weak: false,
+        cursor: false,
+        span: e.span,
+    }));
+    if !map.is_empty() {
+        crate::visit::remap_expr_locals(&mut e, &map);
+    }
+    e
 }
 
 impl crate::body::FnCx<'_, '_> {

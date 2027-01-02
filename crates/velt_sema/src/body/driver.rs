@@ -201,7 +201,11 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
     recheck::enter(cx);
     let mark = recheck::Mark::here(cx);
     let closures = (qual.clone(), cx.closure_counts.get(&qual).copied());
+    // One of the root file's slots may await: its initializer runs in the generated `main`.
+    let awaits = (cx.global(d)).is_some_and(|g| crate::module_scripts::awaits(cx, g));
     let mut fcx = detached(cx, module, &[]);
+    fcx.f.is_async = awaits;
+    fcx.f.top_level = awaits;
     fcx.fn_name = qual;
     fcx.owner = owner;
     fcx.any_uses.decided = fcx.cx.any_uses.get(&d).cloned().unwrap_or_default();

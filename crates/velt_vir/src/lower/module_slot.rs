@@ -127,7 +127,7 @@ impl FnLower<'_, '_> {
         lw.init_locals = Some(0);
         lw.in_module_slot = true;
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        if !lw.cx.left_out(i) {
+        if !lw.cx.left_out(i) && !lw.cx.slot_awaits(i) {
             lw.push_scope(ScopeKind::Block);
             lw.init_slot(d, i, state);
             lw.pop_scope();

@@ -90,6 +90,14 @@ impl Guard {
 }
 
 impl FnCx<'_, '_> {
+    /// Is the initializer of a module-level variable of an imported module being checked?
+    fn awaits_in_import(&self) -> bool {
+        self.detached
+            && self.owner.is_none()
+            && self.outer.is_empty()
+            && self.module != self.cx.root
+    }
+
     /// `await p`: only in async bodies; `p: Promise<T>` is consumed, the value is `T`.
     pub(crate) fn await_expr(
         &mut self,
@@ -101,6 +109,11 @@ impl FnCx<'_, '_> {
             self.cx.error(
                 Diagnostic::error("`await` is not allowed in a generator", span)
                     .with_note("a generator (`function*`) runs synchronously, one `next()` at a time: await the promise before calling the generator, or yield the promise for the caller to await"),
+            );
+        } else if !self.f.is_async && self.awaits_in_import() {
+            self.cx.error(
+                Diagnostic::error("top-level `await` in an imported module is not supported yet", span)
+                    .with_note("only the file the program starts from may `await` at the top level; put the code in an `async` function and call it from there"),
             );
         } else if !self.f.is_async {
             self.cx.error(

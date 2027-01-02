@@ -42,7 +42,7 @@ mod postfix;
 mod primary;
 mod recovery;
 mod result_types;
-mod script;
+pub(crate) mod script;
 pub(crate) mod script_names;
 mod setter_types;
 pub(crate) mod static_blocks;

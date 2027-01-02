@@ -56,6 +56,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.finish_default_exports(&mut items, &stmts);
+        stmts.extend(self.call_of_main(&items).filter(|_| stmts.is_empty()));
         if !stmts.is_empty() {
             self.finish_script(&mut items, stmts);
         }
