@@ -199,7 +199,7 @@ mod visit;
 mod vtable_loads;
 mod whole_copies;
 
-pub use callgraph::used_externs;
+pub use callgraph::{used_externs, used_from, Follow};
 pub use debug_kept::{
     debug_delta_heap_calls, optimize_debug_delta, optimize_debug_kept, DebugKept, Reader,
 };

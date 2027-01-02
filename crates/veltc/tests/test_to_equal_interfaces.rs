@@ -151,7 +151,6 @@ describe("interfaces", () => {
 "#;
 
 #[test]
-#[ignore = "#2922"]
 fn to_equal_compares_interface_values_by_their_objects() {
     let tmp = test_dir::TestDir::new();
     let dir = tmp.path();
