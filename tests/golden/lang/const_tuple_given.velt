@@ -1,0 +1,59 @@
+// A module constant tuple of plain values is one object, as an array is: what a function that is
+// given it changes or keeps shows in it, also once a closure or another function reads it (#2331).
+type Pair = [number, number];
+
+function second(x: Pair): void {
+  x[1] = 7;
+}
+const captured: Pair = [1, 2];
+const read = () => captured[1];
+second(captured);
+console.log(captured, read());
+
+function keep(x: Pair): { x: Pair } {
+  return { x };
+}
+const held: Pair = [1, 2];
+const box = keep(held);
+function first(): number {
+  return held[0];
+}
+box.x[0] = 9;
+console.log(held, first());
+
+const shape = { pos: [1, 2] as Pair };
+const y = () => shape.pos[1];
+second(shape.pos);
+console.log(shape, y());
+
+class Mover {
+  move(p: Pair): void {
+    p[0] += 1;
+  }
+}
+const at: Pair = [1, 2];
+const mover = new Mover();
+function moved(): number {
+  mover.move(at);
+  mover.move(at);
+  return at[0];
+}
+console.log(moved(), at);
+
+const mapped: Pair = [1, 2];
+const inMap = () => mapped[1];
+console.log(
+  [1].map((x) => {
+    second(mapped);
+    return x;
+  }),
+  mapped,
+  inMap(),
+);
+
+function sum(p: Pair): number {
+  return p[0] + p[1];
+}
+const plain: Pair = [3, 4];
+const total = () => sum(plain);
+console.log(total(), plain);

@@ -49,8 +49,8 @@ pub(super) fn patch_calls(
         let returns_promise = matches!(cx.ty.kind(e.ty), TyKind::Promise(..));
         let span = e.span;
         let mut modified = 0u64;
-        // The function called, and the index of its parameter the first argument fills.
-        let mut shared_from = None;
+        // What is called, and the index of its parameter the first argument fills.
+        let shared_from;
         let mut by_program = false;
         let (modes, args, unknown) = match &mut e.kind {
             E::Call { callee, args } => {
@@ -77,9 +77,7 @@ pub(super) fn patch_calls(
                     changed |= escape_literal_args(cx, args, &keeps, lent, borrowed);
                 }
                 let modes = call_modes(cx, callee, args);
-                if let Some(Target::Fn(d)) = call_target(cx, callee, args) {
-                    shared_from = Some((d, 0));
-                }
+                shared_from = call_target(cx, callee, args).map(|t| (t, 0));
                 let unknown = modes.is_none() && !matches!(callee, Callee::Intrinsic(_));
                 if let (true, Callee::Def(d, _)) = (frozen, &*callee) {
                     let info = cx.fn_info(*d);
@@ -101,7 +99,7 @@ pub(super) fn patch_calls(
                     if frozen {
                         modified = cx.fn_info(c).modified_params >> 1;
                     }
-                    shared_from = Some((c, 1));
+                    shared_from = Some((Target::Fn(c), 1));
                     (Some(told_modes(cx, c)[1..].to_vec()), args, false)
                 }
                 None => return,
@@ -143,11 +141,19 @@ pub(super) fn patch_calls(
                     PassMode::BorrowMut => changed |= borrow_mut(cx, a, &mut errors),
                     // A borrowed parameter the callee shares into what it keeps (`fill`).
                     PassMode::Borrow => {
-                        if let Some((f, at)) = shared_from {
-                            super::infer::kept_by_share(cx, f, at + i, a, &mut errors);
+                        if let Some((t, at)) = &shared_from {
+                            super::infer::kept_by_share(cx, t, at + i, a, &mut errors);
                         }
                     }
-                    _ => {}
+                    PassMode::Copy => {
+                        if let Some(d) = (shared_from.as_ref())
+                            .and_then(|(t, at)| super::infer::tuple_taken(cx, t, at + i, a))
+                        {
+                            // Under a lock's `with` say, no module state can be used: there it is
+                            // made again at each use, as before.
+                            crate::kept_consts::keep_for_fn(cx, d);
+                        }
+                    }
                 }
             }
         }
@@ -312,6 +318,83 @@ fn call_modes(cx: &mut Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<PassMo
     }
 }
 
+/// The module constants evaluated at each use that the initializer `init` of another one gives to
+/// a function that keeps or changes what it gets (`const api = new Api(config)`): `api` would hold
+/// another object than `config` is. [`patch_calls`] sees to the calls in a function; an
+/// initializer is no function's body.
+pub(crate) fn kept_of_initializer(cx: &mut Ctx, init: &Expr) -> Vec<DefId> {
+    let mut kept = vec![];
+    crate::visit_ref::exprs_in(init, &mut |e: &Expr| {
+        let (target, modes, args, at) = match &e.kind {
+            E::Call { callee, args } if args.iter().any(roots_global) => {
+                let (target, modes) = match callee {
+                    Callee::Intrinsic(_) => return,
+                    Callee::Indirect(f) => match &f.kind {
+                        E::Global(g) => match super::evidence::global_closure(cx, *g) {
+                            Some(c) => (Some(Target::Fn(c)), Some(modes_of(cx, c))),
+                            None => (None, None),
+                        },
+                        _ => (None, None),
+                    },
+                    _ => (call_target(cx, callee, args), call_modes(cx, callee, args)),
+                };
+                (target, modes, args, 0)
+            }
+            E::New { def, args, .. } if args.iter().any(roots_global) => {
+                let Some(c) = cx.adt(*def).and_then(|a| a.ctor) else {
+                    return;
+                };
+                (Some(Target::Fn(c)), Some(told_modes(cx, c)), args, 1)
+            }
+            _ => return,
+        };
+        for (i, a) in args.iter().enumerate() {
+            let takes = match modes.as_ref().map(|m| m.get(at + i)) {
+                // A function value of which nothing is known may keep it.
+                None => true,
+                Some(Some(PassMode::Owned | PassMode::BorrowMut)) => true,
+                Some(Some(PassMode::Borrow)) => {
+                    (target.as_ref()).is_some_and(|t| super::infer::target_shares(cx, t, at + i))
+                }
+                _ => false,
+            };
+            if let (Some(t), Some(Some(PassMode::Copy))) =
+                (&target, modes.as_ref().map(|m| m.get(at + i)))
+            {
+                kept.extend(super::infer::tuple_taken(cx, t, at + i, a));
+            } else if takes && !crate::body::moved_const::copied_value(cx, a.ty) {
+                kept.extend(crate::body::moved_const::hir_root(cx, a).map(|(d, _)| d));
+            }
+        }
+    });
+    kept
+}
+
+/// Is argument `a` a global or a part of one, by its outermost forms
+/// (`crate::body::moved_const::hir_root` tells which)?
+pub(crate) fn roots_global(a: &Expr) -> bool {
+    match &a.kind {
+        E::Global(_) => true,
+        E::Field { base, .. }
+        | E::Index { base, .. }
+        | E::UnwrapSome(base, _)
+        | E::UnwrapVariant { expr: base, .. }
+        | E::Upcast(base)
+        | E::Downcast(base)
+        | E::WrapSome(base) => roots_global(base),
+        E::If { then, els, .. } => roots_global(then) || roots_global(els),
+        _ => false,
+    }
+}
+
+/// The methods that implement slot `slot` of interface `iface`.
+pub(super) fn implementing(cx: &Ctx, iface: DefId, slot: u32) -> Vec<DefId> {
+    (cx.impls.iter())
+        .filter(|m| m.iface == iface && cx.has_impl(m))
+        .filter_map(|m| m.methods.get(slot as usize).copied())
+        .collect()
+}
+
 /// The defs (functions, interfaces) whose modes patching call `e` reads (for
 /// `super::worklist`).
 pub(super) fn call_reads(cx: &Ctx, e: &Expr, out: &mut Vec<DefId>) {
@@ -327,7 +410,14 @@ pub(super) fn call_reads(cx: &Ctx, e: &Expr, out: &mut Vec<DefId>) {
                         .filter_map(|m| m.methods.get(slot as usize).copied()),
                 );
             }
-            Some(Target::Fn(d) | Target::Iface(d, _)) => out.push(d),
+            Some(Target::Iface(d, slot)) => {
+                out.push(d);
+                // Whether one that implements it keeps a constant (`super::infer::target_shares`).
+                if args.iter().any(roots_global) {
+                    out.extend(implementing(cx, d, slot));
+                }
+            }
+            Some(Target::Fn(d)) => out.push(d),
             None => {}
         },
         E::New { def, .. } => out.extend(cx.adt(*def).and_then(|a| a.ctor)),
