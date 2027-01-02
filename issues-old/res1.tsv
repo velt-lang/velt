@@ -86,7 +86,7 @@
 5963	LATER	speed only; not measured	
 5956	NICE	(x as Pt).n === 4 still stops with type assertion failed where reads work; Node true	5956/p1.velt
 5937	DONE	ran throwing function, rejecting promise (Record and union) and throwing generator held as any: x, y, y, z caught as Node	5937/p1.velt 5937/p2.velt 5937/p3.velt
-5916	MUST	generic findById(items, id: T["id"]) over id: string | number stops with TypeError (value is not a string), Node ann bob (v0.6.0 too); other items still refused	5916/q1.velt 5916/p3.velt 5916/p1.velt
+5916	MUST	wrong result mended in #8613; the rest is refused with a message. Before: generic findById(items, id: T["id"]) over id: string | number stops with TypeError (value is not a string), Node ann bob (v0.6.0 too); other items still refused	5916/q1.velt 5916/p3.velt 5916/p1.velt
 5885	LATER	simple override/generator cases work; e.g. abstract Promise<{a}> implemented with a narrower object is still refused	5885/p3.velt
 5882	LATER	imported generic function works; enum, literal union, nullable interface bounds and readonly view still refused	5882/p2.velt 5882/p3.velt 5882/p4.velt 5882/p5.velt
 5909	LATER	sample of the listed goldens with the never-made Proxy: 31 same, key_order_generic prints other key order, for_in refused; sweep item also open	5909/run.log
