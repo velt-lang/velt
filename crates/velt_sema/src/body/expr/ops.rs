@@ -282,7 +282,7 @@ impl FnCx<'_, '_> {
             .then(|| {
                 (self.unique_symbol_eq(lhs, rhs, op == B::NotEq, span))
                     .or_else(|| self.asserted_eq(lhs, rhs, op == B::NotEq, span))
-                    .or_else(|| self.literal_eq(lhs, rhs, op == B::NotEq, span))
+                    .or_else(|| self.compared_literal((lhs, rhs), op == B::NotEq, strict, span))
             })
             .flatten();
         let operands = match lit_eq {
@@ -397,7 +397,7 @@ impl FnCx<'_, '_> {
         }
         // `a == b` on `T | null | undefined` values: `null == undefined`, as in JavaScript.
         if !strict && matches!(op, B::Eq | B::NotEq) {
-            let (l, r) = match self.loose_three_state_eq(l, r, op == B::NotEq, span) {
+            let (l, r) = match self.loose_eq((lhs, rhs), l, r, op == B::NotEq, span) {
                 Ok(h) => return h,
                 Err(lr) => *lr,
             };

@@ -1,0 +1,26 @@
+// A `==` of a union with a literal narrows, so a value of another kind that JavaScript takes as equal
+// (`"1" == 1`) is not equal here: said where the union may hold one (#1439).
+type NS = number | string;
+
+function told(v: NS, b: number | boolean, k: 1 | "1" | "auto"): void {
+  if (v == 1) console.log("one", v + 1);
+  if ("2.5" != v) console.log("not that text");
+  if (b == true) console.log("on");
+  if (v == "") console.log("empty");
+  if (k == 1) console.log("first");
+}
+
+function silent(v: NS, n: number, k: 0 | "auto", o: string | null): void {
+  if (v === 1) console.log("one");
+  if (v == "auto") console.log("no number's text");
+  if (n == 1) console.log("a number");
+  if (k == 0) console.log("nothing else is 0");
+  if (o == "1") console.log("a text");
+  switch (v) {
+    case 1:
+      console.log("one");
+  }
+}
+told("1", 1, "1");
+silent("1", 1, 0, "1");
+const wrong: number = "text";
