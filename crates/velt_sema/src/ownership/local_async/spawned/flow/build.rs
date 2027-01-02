@@ -46,6 +46,16 @@ pub(super) fn build(
     (b.flow, b.places)
 }
 
+fn plain(at: Node, fields: Vec<String>, span: Span) -> Access {
+    Access {
+        at,
+        fields,
+        into: None,
+        method: false,
+        span,
+    }
+}
+
 /// Where a jump out of a part of the body goes.
 enum Jump {
     Loop {
@@ -737,15 +747,7 @@ impl Build<'_, '_> {
             Given::Into(i) => (None, Some(i)),
             Given::Kept => {
                 if i > 0 {
-                    let at = self.step();
-                    let (into, method, span) = (None, false, self.span);
-                    let a = Access {
-                        at,
-                        fields,
-                        into,
-                        method,
-                        span,
-                    };
+                    let a = plain(self.step(), fields, self.span);
                     self.flow.kept.push((v, a));
                 }
                 return;
@@ -765,16 +767,8 @@ impl Build<'_, '_> {
                 return;
             }
             Given::Unknown => {
-                let at = self.step();
-                let list = self.flow.unknown.entry(v).or_default();
-                let (into, method) = (None, false);
-                return list.push(Access {
-                    at,
-                    fields,
-                    into,
-                    method,
-                    span: self.span,
-                });
+                let a = plain(self.step(), fields, self.span);
+                return self.flow.unknown.entry(v).or_default().push(a);
             }
         };
         fields.extend(more.map(str::to_string));
