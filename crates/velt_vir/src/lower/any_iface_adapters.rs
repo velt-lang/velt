@@ -7,28 +7,43 @@ use super::record::never_kept;
 use super::Cx;
 
 impl Cx<'_> {
-    /// The generic adapter sema made to `iface<to>`: its implementation and its struct.
+    /// The generic adapter sema made to `iface<to>`: its implementation and its struct. One made in a
+    /// generic function has a parameter where its target names the function's (`Ctx<any, S>`), which
+    /// stands for any type; one to these very arguments comes first.
     pub(super) fn dynamic_adapter(&self, iface: DefId, to: &[TyId]) -> Option<(u32, DefId)> {
         let o = never_kept("the adapter to an interface");
-        (self.hir.all_impls(o).iter().enumerate()).find_map(|(k, a)| {
-            if a.iface != iface || a.generics == 0 || a.iface_args != to || !self.is_adapter(a.ty) {
-                return None;
+        let mut open = None;
+        for (k, a) in self.hir.all_impls(o).iter().enumerate() {
+            if a.iface != iface || a.generics == 0 || !self.is_adapter(a.ty) {
+                continue;
             }
-            match self.kind(a.ty) {
-                TyKind::Adt(d, _) => Some((k as u32, d)),
-                _ => None,
+            let TyKind::Adt(d, _) = self.kind(a.ty) else {
+                continue;
+            };
+            if a.iface_args == to {
+                return Some((k as u32, d));
             }
-        })
+            let param = |x: &TyId| matches!(self.kind(*x), TyKind::Param(_));
+            // All parameters: the adapter of a `never`.
+            let fits = a.iface_args.len() == to.len()
+                && !a.iface_args.iter().all(param)
+                && (a.iface_args.iter().zip(to)).all(|(x, t)| x == t || param(x));
+            if fits && open.is_none() {
+                open = Some((k as u32, d));
+            }
+        }
+        open
     }
 
-    /// The instance of the adapter `(k, d)` to `iface<to>` for a value of `iface<from>`, and the
-    /// interface type it wraps: `from`'s arguments where `to`'s are dynamic, the others equal.
+    /// The instance of the adapter `(k, d)` to `iface<target>` for a value of `iface<from>`, and the
+    /// interface type it wraps: `from`'s arguments where `target`'s are dynamic, the others equal.
     /// `None` when the arguments differ elsewhere or one is a type the adapter's slots cannot
     /// box (a promise, `void`). No value is a `never`.
     pub(super) fn adapter_instance(
         &mut self,
         (k, d): (u32, DefId),
         from: &[TyId],
+        target: &[TyId],
     ) -> Option<(TyId, TyId)> {
         let imp = &self.hir.imp(k);
         let (iface, to) = (imp.iface, imp.iface_args.clone());
@@ -43,8 +58,10 @@ impl Cx<'_> {
         // interface's type doesn't name where all have one error type.
         let each = self.adt_def(d).generics as usize == from.len();
         let mut args = vec![];
-        for ((p, f), t) in pattern.iter().zip(from).zip(&to) {
+        for (((p, f), t), at) in pattern.iter().zip(from).zip(&to).zip(target) {
             match self.kind(*p) {
+                // An argument the function around the conversion names.
+                TyKind::Param(_) if p == t => args.push((f == at).then_some(*f)?),
                 TyKind::Param(_) if self.is_never(*f) || self.boxable(*f, 0) => args.push(*f),
                 _ if p == t && f == t => args.extend(each.then_some(*f)),
                 _ => return None,
