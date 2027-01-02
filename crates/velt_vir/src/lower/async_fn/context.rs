@@ -21,6 +21,8 @@ pub(in crate::lower) struct PollCtx {
     ty: TyId,
     /// The word the frame replaced at entry.
     prev: Local,
+    /// While the frame's release is lowered: a pad of a call in it has nothing else to drop.
+    releasing: bool,
 }
 
 impl FnLower<'_, '_> {
@@ -39,7 +41,12 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(ty);
         let frame = self.new_local(vt, Some("context".into()));
         let prev = self.new_local(Ty::U64, Some("context_prev".into()));
-        self.actx().ctx = Some(PollCtx { frame, ty, prev });
+        self.actx().ctx = Some(PollCtx {
+            frame,
+            ty,
+            prev,
+            releasing: false,
+        });
     }
 
     /// A body found without an `await` that suspends all the same would poll in another context.
@@ -116,17 +123,41 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// Where the machine ends (done, threw, cancelled): its frame is released.
+    /// Where the machine ends (done, threw, cancelled): its frame is released. What the scopes
+    /// own is dropped by then, though they are still open: the block may end several exits, each
+    /// from a place that owned something else (error_exits.rs `end_link`). So the pad of a call in
+    /// the release only ends the machine.
     pub(super) fn context_release(&mut self) {
-        if let Some(c) = self.poll_ctx() {
-            self.drop_glue(Place::local(c.frame), c.ty);
+        let Some(c) = self.poll_ctx() else {
+            return;
+        };
+        let kept = self.pad_kept(0);
+        // A cancel inside a drop or an awaited dispose has dropped those as well.
+        let outside = self.pads.take_outside();
+        for s in &mut self.scopes {
+            s.pad_keep = 0;
         }
+        self.actx().ctx = Some(PollCtx {
+            releasing: true,
+            ..c
+        });
+        self.drop_glue(Place::local(c.frame), c.ty);
+        self.actx().ctx = Some(c);
+        self.pads.put_outside(outside);
+        self.restore_pad_kept(0, kept);
+    }
+
+    /// Is the frame's release being lowered?
+    pub(in crate::lower) fn context_releasing(&self) -> bool {
+        self.poll_ctx().is_some_and(|c| c.releasing)
     }
 
     /// The end of an unwind out of the poll: the frame released and the replaced word current.
     pub(in crate::lower) fn context_unwound(&mut self) {
         if let Some(c) = self.poll_ctx() {
-            self.drop_glue(Place::local(c.frame), c.ty);
+            if !c.releasing {
+                self.drop_glue(Place::local(c.frame), c.ty);
+            }
             self.context_leave_poll(c);
         }
     }
