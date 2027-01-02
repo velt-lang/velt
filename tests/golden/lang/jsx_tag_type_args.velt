@@ -1,0 +1,47 @@
+/** @jsxImportSource ./_jsx_write/out */
+// The type arguments written at a tag, `<Tag<T> … />`, also where nothing in the props tells them: a
+// function that writes, in place and as a value, and one that gives an element.
+import { Out } from "./_jsx_write/core";
+import { view } from "./_jsx_write/out/index";
+
+function kind<T>(): string {
+  return typeIs<T, string>() ? "string" : typeIs<T, number>() ? "number" : "other";
+}
+
+function Writes<T>(props: { n: number }, out: Out): void {
+  out.add(`${kind<T>()} ${props.n};`);
+}
+
+function Typed<T>(props: { value: T }, out: Out): void {
+  out.add(`${kind<T>()} ${props.value};`);
+}
+
+function Gives<T>(props: { n: number }) {
+  return (
+    <b>
+      {kind<T>()} {props.n}
+    </b>
+  );
+}
+
+function main() {
+  console.log(
+    view(() => (
+      <p>
+        <Writes<string> n={1} />
+        <Typed<string | number> value="a" />
+        <Typed value={2} />
+        <Gives<number> n={3} />
+      </p>
+    )),
+  );
+  const values = [
+    <Writes<string> n={1} />,
+    <Typed<string | number> value="a" />,
+    <Typed value={2} />,
+    <Gives<number> n={3} />,
+  ];
+  console.log(values.map((v) => v.text()).join(""));
+}
+
+main();

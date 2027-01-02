@@ -5,6 +5,7 @@
 //! rebuilds, whether or not the program's own files changed, and an unchanged one costs a hash.
 
 use std::path::PathBuf;
+use velt_common::target::System;
 
 use vpm::graph::{CBundle, GraphPackage};
 use vpm::native::c_build::{self, CBuildRequest};
@@ -210,7 +211,8 @@ fn bundled<'g>(
 
 /// What the linker adds for the libraries of `c_libs` built from `sources`: the shared library in
 /// debug builds, and the static one in release builds so the executable stays self-contained
-/// (where there is one: not on Windows). A musl program is static: always that. With a library go
+/// (where there is one: not on Windows). A musl program is static, and one for iOS has no directory
+/// its libraries could be in but its app's: always that. With a library go
 /// those of its package that it calls, and the system libraries each needs: the package's
 /// `links`, and for a static one those its shared library is linked with.
 pub fn links(
@@ -223,7 +225,9 @@ pub fn links(
         native: Vec::new(),
         c_libs: c_libs.to_vec(),
     };
-    let wanted = release || target.contains("-musl");
+    let wanted = release
+        || target.contains("-musl")
+        || matches!(System::of(target), Some(System::Ios { .. }));
     for of in bundled(graph, c_libs, target)? {
         for library in &of.libraries {
             let files = &of.bundle.meta.c[library];

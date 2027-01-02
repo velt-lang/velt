@@ -513,6 +513,7 @@ const COPIED: &[(&str, &[&str])] = &[
     // The performance counter's frequency, fixed at boot (Windows' `#sched-os`, which `RwLock`'s
     // code imports too).
     (EXECUTOR, &["std/lang/hooks/os_win32"]),
+    (REGEX, &["std/text/regex/kept"]), // (Patterns compiled once; a block says itself that it stays.)
 ];
 
 /// The modules whose static atomics object `object` may keep a copy of ([`COPIED`]).
@@ -641,13 +642,14 @@ pub fn executor_object(wasm: bool, release: bool) -> bool {
 }
 
 /// Whether a `release` or debug build for WebAssembly (`wasm`) or not links object `object`: the
-/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) and that of regular expressions
-/// ([`REGEX`]) in debug builds only, as a release build compiles them into the program, and every
-/// other.
+/// executor's as [`executor_object`] says, the TLS engine's ([`TLS`]) in debug builds only, as a
+/// release build compiles it into the program, that of regular expressions ([`REGEX`]) in every
+/// native build and in debug builds for WebAssembly, and every other.
 pub fn linked_in(object: &str, wasm: bool, release: bool) -> bool {
     match object {
         EXECUTOR => executor_object(wasm, release),
-        TLS | REGEX => !release,
+        TLS => !release,
+        REGEX => !(wasm && release),
         _ => true,
     }
 }
