@@ -25,6 +25,7 @@ import { modeOf } from "./sched_mode";
 import * as mon from "./sched_monitor";
 import * as nw from "./sched_node_wake";
 import * as sp from "./sched_spread";
+import * as stop from "./sched_stop";
 import * as t from "./sched_task";
 import * as tb from "./sched_io_table";
 import * as tw from "./sched_turn_work";
@@ -433,6 +434,9 @@ function workerMain(arg: Ptr<u8> | null): Ptr<u8> | null {
       mon.kick(m.ld(w + t.E_MAIN));
     }
     while (true) {
+      if (stdUsed("library")) {
+        stop.look(w);
+      }
       loop.turn(w);
     }
     return null;
