@@ -591,6 +591,28 @@ fn well_known_symbol(id: &ast::Ident) -> Option<ast::Expr> {
 }
 
 impl FnCx<'_, '_> {
+    /// `Symbol.name` for the member `o[Symbol.name]` of an `any`, where a record held would keep it in
+    /// its table of symbol keys (`own_symbol_key`). std names such a member by its text.
+    pub(super) fn symbol_member(&self, id: &ast::Ident) -> Option<ast::Expr> {
+        let own = super::dynamic_write::own_symbol_key(&id.name);
+        well_known_symbol(id).filter(|_| own && !self.cx.scopes[self.module].is_std)
+    }
+
+    /// The written `o[Symbol.name]` of an `any` as an element ([`Self::symbol_member`]).
+    pub(super) fn symbol_target(&self, target: &ast::Expr) -> Option<ast::Expr> {
+        let ast::ExprKind::Member { object, prop, .. } = &super::dynamic_write::strip(target).kind
+        else {
+            return None;
+        };
+        let kind = ast::ExprKind::Index {
+            object: object.clone(),
+            index: Box::new(self.symbol_member(prop)?),
+            optional: false,
+            more: vec![],
+        };
+        Some(synth(kind, target.span))
+    }
+
     /// Does the prelude's `Record` have the method `name` (std/lang/record/symbols.velt
     /// adds the `Keyed` ones when the program loads it)?
     pub(super) fn has_record_method(&mut self, name: &str) -> bool {

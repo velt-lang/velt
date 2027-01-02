@@ -1,0 +1,46 @@
+// check: no leaks
+// A record held as `any` has the values of well-known symbols it was given in any way: in its literal, by
+// its own type, by `Object.assign`, through the `any`. They are symbol keys: no list of its keys has them.
+function shown(name: string, record: Record<string, any>): void {
+  const symbols = Object.getOwnPropertySymbols(record);
+  const r: any = record;
+  console.log(name, r[Symbol.toStringTag], Symbol.toStringTag in r, symbols.length, Object.keys(r).join());
+  console.log(JSON.stringify(r), String(r), `${r}`, Object.prototype.toString.call(r));
+}
+const given: Record<string, any> = { a: 1, [Symbol.toStringTag]: "Literal" };
+shown("literal", given);
+const typed: Record<string, any> = { b: 1 };
+typed[Symbol.toStringTag as any] = "Typed";
+shown("typed", typed);
+const assigned: Record<string, any> = {};
+Object.assign(assigned, { [Symbol.toStringTag]: "Assigned", c: 2 });
+shown("assigned", assigned);
+const written: Record<string, any> = { d: 1 };
+(written as any)[Symbol.toStringTag] = "Written";
+shown("written", written);
+(written as any)[Symbol.toStringTag] += "!";
+console.log((written as any)[Symbol.toStringTag]);
+console.log(delete (written as any)[Symbol.toStringTag], Symbol.toStringTag in written);
+shown("deleted", written);
+shown("none", { e: 1 } as Record<string, any>);
+
+const other: Record<string, any> = { [Symbol.hasInstance]: 5 };
+const held: any = other;
+console.log(held[Symbol.hasInstance], held[Symbol.species], Object.keys(held).length);
+held[Symbol.species] = "s";
+console.log(held[Symbol.species], Object.getOwnPropertySymbols(other).length, JSON.stringify(held));
+
+// A text of the same spelling is another key.
+held["[Symbol.species]"] = "text";
+console.log(held[Symbol.species], held["[Symbol.species]"], Object.keys(held).join());
+
+// Other values have the members their classes name.
+class Tagged {
+  get [Symbol.toStringTag](): string {
+    return "Class";
+  }
+}
+const t: any = new Tagged();
+console.log(t[Symbol.toStringTag], Symbol.toStringTag in t, String(t));
+const list: any = [1];
+console.log(list[Symbol.toStringTag], [...list].length);

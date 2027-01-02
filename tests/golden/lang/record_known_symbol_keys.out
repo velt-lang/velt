@@ -1,0 +1,19 @@
+literal Literal true 1 a
+{"a":1} [object Literal] [object Literal] [object Literal]
+typed Typed true 1 b
+{"b":1} [object Typed] [object Typed] [object Typed]
+assigned Assigned true 1 c
+{"c":2} [object Assigned] [object Assigned] [object Assigned]
+written Written true 1 d
+{"d":1} [object Written] [object Written] [object Written]
+Written!
+true false
+deleted undefined false 0 d
+{"d":1} [object Object] [object Object] [object Object]
+none undefined false 0 e
+{"e":1} [object Object] [object Object] [object Object]
+5 undefined 0
+s 2 {}
+s text [Symbol.species]
+Class true [object Class]
+undefined 1
