@@ -142,7 +142,7 @@ impl Cx<'_> {
 
     /// Is there a constant that may hold a list, in a field or a function too?
     fn asks_of_lists(&mut self) -> bool {
-        if self.jit || self.isolates || !self.executor_loaded() {
+        if self.jit || self.has_isolates() || !self.executor_loaded() {
             return false;
         }
         if self.lists_asked.is_none() {
