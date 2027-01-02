@@ -190,6 +190,52 @@ fn a_directory_of_the_user_s_is_refused() {
     assert!(module_path(Some(&dir), tmp.path(), &host).is_ok());
 }
 
+/// The objects and stamps an earlier velt left in the directory, one object for each codegen unit, are
+/// the build's own: they don't stop the next build, which takes them away. Nothing else goes.
+#[test]
+fn what_an_earlier_build_left_for_the_next_one_goes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let g = graph(tmp.path());
+    let host = resolve("host-edge", Some(&g), None, "app").unwrap();
+    let dir = tmp.path().join("out");
+    std::fs::create_dir_all(&dir).unwrap();
+    let left = [
+        "program.o",
+        "program.entry.o",
+        "program.cgu1.o",
+        "program.cgu12.o",
+        "program.wasm.build-stamp",
+        "program.wasm.link-stamp",
+    ];
+    let wasm = dir.join("program.wasm");
+    for name in left.iter().chain(&["program.wasm", "velt_web.mjs"]) {
+        std::fs::write(dir.join(name), "").unwrap();
+    }
+    // Without the marker the directory is the user's: refused, and nothing is removed.
+    assert!(module_path(Some(&dir), tmp.path(), &host).is_err());
+    remove_by_products(&wasm);
+    assert!(left.iter().all(|name| dir.join(name).is_file()));
+    std::fs::write(dir.join(MARKER), "# a host build's\n").unwrap();
+    assert!(module_path(Some(&dir), tmp.path(), &host).is_ok());
+    remove_by_products(&wasm);
+    assert!(!left.iter().any(|name| dir.join(name).exists()));
+    assert!(wasm.is_file() && dir.join("velt_web.mjs").is_file());
+    for mine in [
+        "program.cgu.o",
+        "program.cgux.o",
+        "program.cgu1.mjs",
+        "other.cgu1.o",
+    ] {
+        std::fs::write(dir.join(mine), "mine\n").unwrap();
+        assert!(
+            module_path(Some(&dir), tmp.path(), &host).is_err(),
+            "{mine}"
+        );
+        remove_by_products(&wasm);
+        std::fs::remove_file(dir.join(mine)).unwrap();
+    }
+}
+
 /// A directory another host's build wrote keeps the user's files that came after it: a second
 /// host whose entry has a user file's name is refused.
 #[test]

@@ -231,6 +231,49 @@ fn a_host_module_nothing_provides_is_an_error() {
     let _ = std::fs::remove_dir_all(&work);
 }
 
+/// A program of two codegen units is built into its folder again, unchanged and edited, also into one
+/// where an earlier velt left its objects. The folder, which is deployed, has none.
+#[test]
+fn a_program_of_two_units_is_built_into_its_folder_again() {
+    let Some((_, work)) = fixtures("again") else {
+        return;
+    };
+    let dir = work.join("single");
+    let folder = dir.join("target/velt/hello-workers");
+    let build = || {
+        let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "--release", "--host", HOST, "hello.velt"])
+            .current_dir(&dir)
+            .env("VELT_CODEGEN_UNITS", "2")
+            .output()
+            .expect("run velt");
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        assert!(o.status.success(), "{err}");
+        let left: Vec<String> = std::fs::read_dir(&folder)
+            .expect("the folder")
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.ends_with(".o") || n.ends_with("-stamp"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    };
+    build();
+    let objects = dir.join("target/velt/objects");
+    let of = std::fs::read_dir(&objects)
+        .expect("objects")
+        .flatten()
+        .next()
+        .expect("the program's");
+    assert!(of.path().join("program.cgu1.o").is_file(), "two units");
+    build();
+    for name in ["program.o", "program.cgu1.o", "program.wasm.build-stamp"] {
+        std::fs::write(folder.join(name), "an earlier velt's").expect("write");
+    }
+    let source = std::fs::read_to_string(dir.join("hello.velt")).expect("hello.velt");
+    std::fs::write(dir.join("hello.velt"), format!("{source}// edited\n")).expect("write");
+    build();
+    let _ = std::fs::remove_dir_all(&work);
+}
+
 /// `--host` naming no host package, with another target, outside a package, into a directory
 /// of the user's, and for `velt run`.
 #[test]
