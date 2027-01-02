@@ -41,6 +41,9 @@ use crate::lower::{record, Cx};
 /// read of it, and the keys and values of a `Map` or `Set`; the fields of a `Headers`, the pairs of a query, the
 /// path's parts as a URL is read, and the long texts of a value that is printed, all of which are texts copied
 /// into a list made there, and given out as a copy. (A server has each of these, and would write every `string[]`.)
+///
+/// Nothing asks whether a file under these names keeps to that: who adds one there, or a function to one, has to see
+/// that it changes no list it was given and gives out none it changes. (Golden `lang/constants_appended_to`.)
 const OWN_LISTS: [&str; 7] = [
     "std/lang/hooks/extra_keys::",
     "std/lang/hooks/array_view::",
