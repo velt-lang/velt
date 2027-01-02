@@ -3,10 +3,10 @@
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
 
-use crate::lower::any_member;
 use crate::lower::ask::{Known, Set, Sorted};
 use crate::lower::kept::About;
 use crate::lower::late_answers::No;
+use crate::lower::{any_member, any_reflect};
 use crate::lower::{record, Cx};
 
 /// What says whether a value converted to a dynamic type keeps its identity
@@ -175,9 +175,15 @@ impl Cx<'_> {
         self.facts.any_named_reads.set();
     }
 
-    /// Record that an `any` is reflected on (velt/reflect).
-    pub(in crate::lower) fn note_any_reflect(&mut self) {
+    /// Record that an `any` is asked `op` (velt/reflect, any_reflect.rs).
+    pub(in crate::lower) fn note_any_reflect(&mut self, op: i128) {
         self.facts.any_reflect.set();
+        match op {
+            any_reflect::OP_INFO => {}
+            any_reflect::OP_VALUE => self.facts.reflect_values.set(),
+            any_reflect::OP_HOOK => self.facts.reflect_hooks.set(),
+            _ => self.facts.reflect_names.set(),
+        }
     }
 
     /// Record that a method named `name` (`""`: any name) is called through `any`.
