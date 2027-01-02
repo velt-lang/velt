@@ -76,6 +76,46 @@ function swap(to: string): string {
   return to;
 }
 
+// The same of a `let` of the function around the one that draws.
+function captured(given?: (props: { to: string }, out: Out) => void): (to: string) => string {
+  let Tag = given ?? made((props: { to: string }) => <b>first {props.to}</b>);
+  const change = (to: string): string => {
+    const Before = Tag;
+    Tag = made((props) => (
+      <i>
+        {to}
+        <Before to={props.to} />
+      </i>
+    ));
+    return to;
+  };
+  console.log(
+    view(() => (
+      <p>
+        <Tag to="a" />
+        <Tag to="b" />
+        <Tag to={change("c")} />
+        <Tag to={change("d") + change("e")} />
+        <Tag to="f" />
+      </p>
+    )),
+  );
+  return (to) => view(() => <Tag to={change(to)} />);
+}
+
+// … that may be null.
+function perhaps(): string {
+  let Tag: ((props: { to: string }, out: Out) => void) | null = null;
+  const change = (to: string): string => {
+    Tag = Tag === null ? made((props) => <b>{props.to}</b>) : null;
+    return to;
+  };
+  const draw = () => view(() => <p>{Tag !== null && <Tag to={change("g")} />}</p>);
+  const none = draw();
+  change("");
+  return none + draw() + draw();
+}
+
 async function main() {
   console.log(
     view(() => (
@@ -186,6 +226,10 @@ async function main() {
   Swap = made((props) => <b>fourth {props.to}</b>);
   const value = <Swap to={swap("e")} />;
   console.log(view(() => <p>{value}</p>));
+  const draw = captured();
+  console.log(draw("x"), draw("y"));
+  captured(made((props) => <li>{props.to}</li>));
+  console.log(perhaps());
   const kit = { Named };
   console.log(
     view(() => (
