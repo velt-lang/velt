@@ -1,11 +1,11 @@
-// velt/lang/number (internal): `#powers` natively: the powers that printing and reading a
-// double multiply by, from their tables (pow10.velt, pow5.velt, some 10 KB each).
+// velt/lang/number (internal): `#powers` natively: the powers that printing a double multiplies by,
+// from their table (pow10.velt, some 10 KB). Those of reading one are fives.velt's: most programs
+// print numbers and read none, and a table is a file of 1,300 lines.
 
 import { inline } from "velt/lang/intrinsics";
 import { G, G_K_MIN } from "velt/lang/number/pow10";
-import { POW5, POW5_SMALLEST } from "velt/lang/number/pow5";
 
-/** 126 or 128 bits: the high word, then the low one. */
+/** 126 bits: the high word, then the low one. */
 export struct Power {
   hi: u64;
   lo: u64;
@@ -16,11 +16,4 @@ export struct Power {
 export function tenth(k: i64): Power {
   const at = ((k - G_K_MIN) * 2) as usize;
   return { hi: G[at], lo: G[at + 1] };
-}
-
-/** `5^q` for reading a double (eisel_lemire.velt), 128 bits. */
-@inline("always")
-export function five(q: i64): Power {
-  const at = ((q - POW5_SMALLEST) * 2) as usize;
-  return { hi: POW5[at], lo: POW5[at + 1] };
 }

@@ -5,7 +5,7 @@
 // rare case the product cannot settle the rounding, the caller takes the general parser.
 
 import { f64FromBits } from "velt/lang/intrinsics/bits";
-import { five } from "#powers";
+import { five } from "#fives";
 
 declare function velt_math_umulh(a: u64, b: u64): u64;
 declare function velt_math_clz64(x: u64): u64;

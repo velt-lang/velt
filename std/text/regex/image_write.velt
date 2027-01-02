@@ -114,7 +114,7 @@ export function programWritten(w: ImageWriter, p: Program): void throws never {
 
 /**
  * The image of `patterns`, the flags of each before it. Any may come: who calls this notes that the program
- * needs the Unicode tables (`noteStdUse("regexTables")`; the host veltc `generate/regex.rs` writes does).
+ * needs the Unicode tables (`regexTables`; the host veltc `generate/regex.rs` writes does).
  */
 export function imageOf(patterns: string[]): string {
   const all = new ImageWriter();
