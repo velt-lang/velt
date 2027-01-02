@@ -174,7 +174,6 @@ impl FnLower<'_, '_> {
             false => hooks::proxy_innermost,
         };
         hook(self, held).emit_to(self, inner.clone());
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let o = crate::lower::record::never_kept("the types that keep a frozen mark");
         let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs(o).len() as u32)
             .map(hir::DefId)
@@ -191,7 +190,7 @@ impl FnLower<'_, '_> {
                 continue;
             }
             let m = self.cx.canon(m);
-            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, m));
+            let want = self.table_mark_addr(m);
             let table = Operand::Copy(proj(&inner, Proj::Field(1)));
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table, want));
             let (yes, next) = (self.new_block(), self.new_block());
