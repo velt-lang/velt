@@ -1,0 +1,12 @@
+/** @jsxImportSource ./_jsx_wider_handler */
+// A handler written for a wider event type is taken as an attribute of a tag that gives a narrower one
+// (#8405).
+import { type El, type Ev, InputEv, Node } from "./_jsx_wider_handler/jsx-runtime";
+
+const over = (e: Ev<El>): void => {
+  console.log("over", e.target.id);
+  e.stop();
+};
+const made = <input onBlur={over} />;
+const props: any = (made as Node).props;
+props.onBlur(new InputEv({ id: "a", text: "t" }));

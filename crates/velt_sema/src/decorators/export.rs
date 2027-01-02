@@ -25,6 +25,16 @@ use crate::hir::{self, CTy, ConstTree, DecoratorTarget, DefId, TyKind};
 /// reserved names (std/ffi/velt_h.velt): native code completes a `Completion<R>` with them.
 const VELT_H_EXPORTS: &[&str] = &["velt_complete", "velt_fail", "velt_cancelled", "velt_alloc"];
 
+/// What a library's host calls (std/lang/hooks/sched_library.velt): the start, a turn, the
+/// descriptor to watch, the end.
+const LIBRARY_EXPORTS: &[&str] = &[
+    "velt_start",
+    "velt_run_ready",
+    "velt_fd",
+    "velt_end",
+    "velt_on_fault",
+];
+
 /// Functions that std hands to the C library by their address, besides the executor's (`std_sched_…`).
 /// No program's export has the name of one: the compiler builds those where std uses them.
 const STD_EXPORTS: &[&str] = &["std_rw_thread_end", "std_stdout_flush_at_exit"];
@@ -225,6 +235,9 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         Some(ConstTree::Str(s)) => (u.span, s.clone()),
         _ => return,
     };
+    let first = matches!(u.args.get(1), Some(ConstTree::Object(o)) if o.iter().any(|(k, v)| {
+        k == "thread" && matches!(v, ConstTree::Str(s) if s == "first")
+    }));
     if !applies(cx, d, sig, span) {
         return;
     }
@@ -238,6 +251,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
     let host_turn = (JS_HOST_EXPORTS.contains(&name.as_str())
         || name.starts_with("std_")
         || VELT_H_EXPORTS.contains(&name.as_str())
+        || LIBRARY_EXPORTS.contains(&name.as_str())
         || C_HEAP.contains(&name.as_str()))
         && match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => cx.modules.get(f.module).is_some_and(|m| m.is_std),
@@ -253,11 +267,11 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         );
         return;
     }
-    if let Some(first) = cx.c_exports.iter().find(|e| e.name == name) {
-        let first = first.span;
+    if let Some(other) = cx.c_exports.iter().find(|e| e.name == name) {
+        let other = other.span;
         cx.error(
             Diagnostic::error(format!("two functions are exported to C as `{name}`"), span)
-                .with_label(first, "first exported here"),
+                .with_label(other, "first exported here"),
         );
         return;
     }
@@ -278,6 +292,7 @@ pub(super) fn check(cx: &mut Ctx, role: Option<DefId>, d: DefId, sig: &ast::FnSi
         name,
         params,
         ret,
+        first,
         span,
     });
     cx.called_by_c(d, span);

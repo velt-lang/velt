@@ -544,7 +544,10 @@ impl Body<'_, '_> {
                 match p.def(*d) {
                     // (`join` may be of elements that have no text: `Scan::call`.)
                     Def::Fn(f) => {
-                        if quiet_call(p, *d) || f.name.ends_with(".join") {
+                        if quiet_call(p, *d)
+                            || f.name.ends_with(".join")
+                            || velt_common::std_hooks::fault_variant(&f.name).is_some()
+                        {
                             return false;
                         }
                         self.runs.push(Node::Fn(*d));
@@ -601,6 +604,8 @@ impl Body<'_, '_> {
                 };
                 return !matches!(args, [Expr { kind: E::Lit(Lit::Str(s)), .. }] if fails(s));
             }
+            // A member of a recursive group made a value: itself, or another (`n.f = h` in `h`).
+            I::ClosureSibling(_) => return false,
             I::Attempt | I::KeyRead | I::KeyWrite | I::AnyAccessor => return false,
             I::RecordViewGet | I::RecordViewSet | I::RecordViewDelete => return false,
             I::GeneratorEmbed | I::YieldDelegate => return false,
