@@ -1,0 +1,9 @@
+3 8 10 6
+14
+2
+101 102 8
+3 3 Point 2 true
+12 5 [ 2, 4, 6 ] [ 6, 8 ]
+RangeError: no 3
+16 [ 1, 2 ]
+11 function function

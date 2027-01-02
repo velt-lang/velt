@@ -43,6 +43,29 @@ impl<'m> Ctx<'m> {
         local.contains('.') || names.contains(local)
     }
 
+    /// Which modules are that API is asked anew, with those a reload loaded behind the first `had`. `Err`: one
+    /// the program imported before is of the API now, as a global the edit names gives it, so what the
+    /// code left alone reads of it would be another type.
+    pub(crate) fn js_api_with_loaded(&mut self, had: usize) -> Result<(), String> {
+        if self.modules.len() == had {
+            return Ok(());
+        }
+        let Some(before) = self.js_api_modules.take() else {
+            return Ok(());
+        };
+        let now = self.js_api_modules();
+        let other = |m: &usize| *m < had && before.get(m) != now.get(m);
+        let own = (self.import_targets.iter().zip(&self.modules)).filter(|(_, m)| !m.is_std);
+        let changed = own.flat_map(|(of, _)| of.values().copied()).find(other);
+        match changed {
+            Some(m) => Err(format!(
+                "a global the edit names makes `{}` a part of JavaScript's API",
+                self.modules[m].path
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn js_api_modules(&self) -> &FxHashMap<usize, Option<FxHashSet<String>>> {
         self.js_api_modules.get_or_init(|| {
             let modules = &self.modules;

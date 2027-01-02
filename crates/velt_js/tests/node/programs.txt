@@ -1,0 +1,929 @@
+=== ts
+const f = <T>(x: T) => x; console.log(f(1));
+--- prints
+1
+=== ts
+const f = <T,>(x: T): T => x; console.log(f(1));
+--- prints
+1
+=== ts
+const f = async <T,>(x: T): Promise<T> => x; f(3).then(console.log);
+--- prints
+3
+=== ts
+const f = <T extends { a: () => void }>(x: T, y?: T): x is T => true; console.log(f({ a() {} }));
+--- prints
+true
+=== ts
+class A { m?(): void; n?(x: number): void } console.log(Object.keys(new A()));
+--- prints
+[]
+=== ts
+class A { m?(x: number) { return x; } } console.log(new A().m!(2));
+--- prints
+2
+=== ts
+enum E { A = 'a' + 'b', B = `t`, C = A } console.log(JSON.stringify(E));
+--- prints
+{"A":"ab","B":"t","C":"ab"}
+=== ts
+enum E { A } enum E { B = 5 } console.log(JSON.stringify(E));
+--- prints
+{"0":"A","5":"B","A":0,"B":5}
+=== ts
+const enum E { A = 2, B } console.log(E.A + E.B);
+--- prints
+5
+=== ts
+export enum E { A = 'x', B = 'y' } console.log(E.A, JSON.stringify(E));
+--- prints
+x {"A":"x","B":"y"}
+=== ts
+enum F { X = 3 } enum E { A = F.X, B } console.log(JSON.stringify(E));
+--- prints
+{"3":"A","4":"B","A":3,"B":4}
+=== ts
+function f() { enum E { A, B } return E.B; } console.log(f());
+--- prints
+1
+=== ts
+enum E { A = 1.5, B, C = ~2, D = +3, F = (4) } console.log(JSON.stringify(E));
+--- prints
+{"3":"D","4":"F","A":1.5,"1.5":"A","B":2.5,"2.5":"B","C":-3,"-3":"C","D":3,"F":4}
+=== ts
+enum E { A = 'a', B = E.A } console.log(JSON.stringify(E));
+--- prints
+{"A":"a","B":"a"}
+=== ts
+enum E { A = Math.max(1, 2), B = 0x10, C } console.log(JSON.stringify(E));
+--- prints
+{"2":"A","16":"B","17":"C","A":2,"B":16,"C":17}
+=== ts
+enum E { } console.log(JSON.stringify(E));
+--- prints
+{}
+=== ts
+enum E { A = 1, /* c */ B = 2, // d
+ C }
+console.log(JSON.stringify(E));
+--- prints
+{"1":"A","2":"B","3":"C","A":1,"B":2,"C":3}
+=== ts
+enum E { __proto__ = 1, constructor = 2 } console.log(Object.keys(E));
+--- prints
+[ '1', '2', 'constructor' ]
+=== ts
+class A { get: string
+ x() { return 1; } } console.log(new A().x?.(), Object.keys(new A()));
+--- prints
+1 [ 'get' ]
+=== ts
+class A { static: number
+ x = 1 } console.log(Object.keys(new A()));
+--- prints
+[ 'static', 'x' ]
+=== ts
+class A { async: number
+ x() { return 2; } } console.log(new A().x());
+--- prints
+2
+=== ts
+class A { a: number
+ ['b'] = 1 } console.log(Object.keys(new A()));
+--- prints
+[ 'a', 'b' ]
+=== ts
+class A { a?: number
+ *g() { yield 1; } } console.log([...new A().g()]);
+--- prints
+[ 1 ]
+=== ts
+class A { a = 1 as number
+ ['b'] = 2 } console.log(Object.keys(new A()));
+--- prints
+[ 'a', 'b' ]
+=== ts
+class A { set: number = 3
+ get x() { return 4; } } console.log(new A().x);
+--- prints
+4
+=== ts
+class A { in: number; of?: string; readonly: boolean = true; declare = 5; private = 1; public x = 2 } console.log(Object.keys(new A()));
+--- prints
+[ 'in', 'of', 'readonly', 'declare', 'private', 'x' ]
+=== ts
+class A { static #p: number = 1; #q?: string; static f() { return A.#p; } } console.log(A.f());
+--- prints
+1
+=== ts
+abstract class A { abstract x: number; abstract get y(): number; abstract m(): void; z() { return 1; } } class B extends A { x = 1; get y() { return 2; } m() {} } console.log(new B().z());
+--- prints
+1
+=== ts
+class A { constructor(public a: number, private readonly b = a + 1, protected c?: string, d = 3) { console.log(this.a, this.b, this.c, d); } } new A(1);
+--- prints
+1 2 undefined 3
+=== ts
+class B { constructor(x: any) { console.log('B', x); } } class A extends B { constructor(public a: number, override readonly z = 1) { super({ a: a as any }); console.log(this.a, this.z); } } new A(1);
+--- prints
+B { a: 1 }
+1 1
+=== ts
+class B {} class A extends B { y = 2; constructor(public a: number) { 'use strict'; const q = 1; super(); console.log(this.a, this.y, q); } } new A(1);
+--- prints
+1 2 1
+=== ts
+class A { constructor(private x: number) {} get() { return this.x; } } console.log(new A(4).get());
+--- prints
+4
+=== ts
+class A { constructor(public x: number)
+ {
+ } } console.log(new A(4).x);
+--- prints
+4
+=== ts
+class B { constructor(public n: number) {} } class A extends B { constructor(public m: number) { super(m + 1) } } console.log(new A(1));
+--- prints
+A { n: 2, m: 1 }
+=== ts
+class A { b = 1; private constructor() {} static make() { return new A(); } } console.log(A.make().b);
+--- prints
+1
+=== ts
+class B { constructor(...x: any[]) {} } class A extends B { constructor(public a: number) { super(...[1, 2] as number[]); /* c */ } } console.log(new A(1).a);
+--- prints
+1
+=== ts
+class A { constructor(public a: number, { b }: { b: number }, [c]: number[] = [3]) { console.log(b, c, this.a); } } new A(1, { b: 2 });
+--- prints
+2 3 1
+=== ts
+const A = class<T> { x: number = 1; private y?: T; m<U>(a: U): U { return a; } }; console.log(new A<string>().m<number>(1));
+--- prints
+1
+=== ts
+class A implements Disposable { [Symbol.dispose](): void { console.log('d'); } } { using a: A = new A(); }
+--- prints
+!SyntaxError: Unexpected identifier 'a'
+=== ts
+class A { static async *g<T>(this: any, x: T): AsyncGenerator<T> { yield x; } } for await (const x of A.g(1)) console.log(x);
+--- prints
+1
+=== ts
+class A { get a(): number { return 1; } set a(v: number) { console.log(v); } } new A().a = 5;
+--- prints
+5
+=== ts
+class A { m(): this { return this; } n(x: this['m']): asserts x {} } console.log(typeof new A().m());
+--- prints
+object
+=== ts
+class A { m<const T extends readonly unknown[]>(x: T): T { return x; } } console.log(new A().m([1]));
+--- prints
+[ 1 ]
+=== ts
+class A { m(a: number): void
+ m(a: any) { console.log(a); } } new A().m(1);
+--- prints
+1
+=== ts
+const a = { x: 1 } satisfies { x: number }; console.log(a.x);
+--- prints
+1
+=== ts
+const a = [1, 2] as const satisfies readonly number[]; console.log(a);
+--- prints
+[ 1, 2 ]
+=== ts
+const a = (1 as any as string satisfies string) as any; console.log(a);
+--- prints
+1
+=== ts
+let a: any = { b: { c: [1] } }; a!.b!.c![0]!++; console.log(a!.b.c[0]!);
+--- prints
+2
+=== ts
+const a: any = null; console.log(a?.b!.c);
+--- prints
+undefined
+=== ts
+let i: any = 1; i!; i! += 2; console.log(i as number + 1);
+--- prints
+4
+=== ts
+const s = 'x' as string
+;[1].forEach(x => console.log(x, s));
+--- prints
+1 x
+=== ts
+const s = 1 as number
+/ 2; console.log(s);
+--- prints
+0.5
+=== ts
+const q: any = { f: 1 } as any
+console.log(q.f);
+--- prints
+1
+=== ts
+let t = 1 as number
+`x`;console.log(t);
+--- prints
+1
+=== ts
+let y = 5 satisfies number
+(() => console.log('z'))();
+--- prints
+z
+=== ts
+const f = () => 1 as number
+;(() => 0)(); console.log(f());
+--- prints
+1
+=== ts
+for (const x of [1, 2] as number[]) console.log(x);
+--- prints
+1
+2
+=== ts
+for (const [k, v] of Object.entries({ a: 1 } as Record<string, number>)) console.log(k, v);
+--- prints
+a 1
+=== ts
+for (let i: number = 0, j: number = 3; i < j!; i++) console.log(i);
+--- prints
+0
+1
+2
+=== ts
+const x = 1 as number < 2; console.log(x);
+--- prints
+true
+=== ts
+const x = (1 as number) < 2, y = 3 as number > 2; console.log(x, y);
+--- prints
+true true
+=== ts
+switch (1 as number) { case 1 as number: console.log('one'); }
+--- prints
+one
+=== ts
+const x = { a: 1 as number, b: <T,>(q: T) => q, c<T>(q: T) { return q; }, async d<T>(q: T): Promise<T> { return q; }, get e(): number { return 1; } }; console.log(x.b(2), x.c(3), x.e);
+--- prints
+2 3 1
+=== ts
+const u = typeof (1 as any) as string; console.log(u!);
+--- prints
+number
+=== ts
+throw_(); function throw_(): never | void { console.log('n'); }
+--- prints
+n
+=== ts
+function f(a: number): number;
+function f(a: string): string;
+function f(a: any) { return a; }
+console.log(f(1));
+--- prints
+1
+=== ts
+export function f(a: number): number; export function f(a: any) { return a; } console.log(f(1));
+--- prints
+1
+=== ts
+export default function <T>(a: T): T { return a; }
+--- prints
+=== ts
+export default class<T> { x?: T }
+--- prints
+=== ts
+export default abstract class A { abstract x: 1; y = 2 } console.log(1);
+--- prints
+1
+=== ts
+export default interface I { a: 1 }
+console.log(2);
+--- prints
+2
+=== ts
+interface I {} export default I; console.log(1);
+--- prints
+1
+=== ts
+type T = 1; export default T;
+--- prints
+=== ts
+const a = 1; type a = 2; export { a };
+--- prints
+=== ts
+interface A {} const A = 1; export { A }; export type { A as B };
+--- prints
+=== ts
+namespace N { export type A = 1 } let x: N.A = 1; console.log(x);
+--- prints
+1
+=== ts
+declare let a: any, b: number; declare function f(): void
+console.log(typeof a);
+--- prints
+undefined
+=== ts
+declare const a: { x: ';' }
+declare const b: () => void;
+console.log(1)
+--- prints
+1
+=== ts
+declare var process: any; console.log(typeof process);
+--- prints
+object
+=== ts
+var declare = 1; declare
+console.log(declare);
+--- prints
+1
+=== ts
+let type = 1; type = 2; console.log(type);
+--- prints
+2
+=== ts
+let as = 1, satisfies = 2, of = 3; console.log(as as number, satisfies satisfies number, of);
+--- prints
+1 2 3
+=== ts
+let abstract = 1; abstract
+class Q {} console.log(abstract);
+--- prints
+1
+=== ts
+import { readFileSync, type Stats } from 'node:fs'; let s: Stats; console.log(typeof readFileSync);
+--- prints
+function
+=== ts
+import type { Stats } from 'node:fs'; let s: Stats | undefined; console.log(s);
+--- prints
+undefined
+=== ts
+import type fs from 'node:fs'; import { type Stats } from 'node:fs'; console.log(1);
+--- prints
+1
+=== ts
+import fs, { Stats as S } from 'node:fs'; let s: S; console.log(typeof fs.readFileSync);
+--- prints
+function
+=== ts
+import * as fs from 'node:fs'; let a: typeof fs; console.log(1);
+--- prints
+1
+=== ts
+import { Stats } from 'node:fs'; export { Stats };
+--- prints
+=== ts
+import { Stats } from 'node:fs'; export type { Stats }; console.log(3);
+--- prints
+3
+=== ts
+import type { Stats } from 'node:fs'; export { Stats }; console.log(3);
+--- prints
+3
+=== ts
+import { type Stats } from 'node:fs'; export { Stats }; console.log(3);
+--- prints
+3
+=== ts
+import { type Stats } from 'node:fs'; export { type Stats as Q }; console.log(3);
+--- prints
+3
+=== ts
+export { type Stats, readFileSync as r } from 'node:fs';
+--- prints
+=== ts
+export type { Stats } from 'node:fs'; console.log(1);
+--- prints
+1
+=== ts
+export * as fs from 'node:fs';
+--- prints
+=== ts
+import { join } from 'node:path'; const o = { join }; console.log(typeof o.join);
+--- prints
+function
+=== ts
+import { join } from 'node:path'; enum E { A = join.length } console.log(E.A);
+--- prints
+0
+=== ts
+import { EventEmitter } from 'node:events'; class A extends EventEmitter<any> {} console.log(typeof A);
+--- prints
+function
+=== ts
+import { join } from 'node:path'; { const join = 1; console.log(join); }
+--- prints
+1
+=== ts
+import { join } from 'node:path'; type T = typeof join; function f(join: T) { return join; } console.log(f.length);
+--- prints
+1
+=== ts
+import { type } from 'node:os'; console.log(typeof type);
+--- prints
+function
+=== ts
+import { type type } from 'node:os'; console.log(1);
+--- prints
+1
+=== ts
+import { type as as t } from 'node:os'; let x: t; console.log(1);
+--- prints
+1
+=== ts
+import type from 'node:os'; console.log(typeof type);
+--- prints
+object
+=== ts
+import {/* a */ join, /* b */ type ParsedPath /* c */, } from 'node:path'; console.log(typeof join);
+--- prints
+function
+=== ts
+import path, {} from 'node:path'; console.log(typeof path);
+--- prints
+object
+=== ts
+import {} from 'node:path'; console.log(1);
+--- prints
+1
+=== ts
+let t: import('node:fs').Stats; console.log(typeof t);
+--- prints
+undefined
+=== ts
+function f(this: any, a?: number, ...b: string[]): void { console.log(a, b); } f.call(1, 2, 'a');
+--- prints
+2 [ 'a' ]
+=== ts
+function f({ a = 1 as number, b: { c }, ...r }: any = { b: {} }): void { console.log(a, c, r); } f();
+--- prints
+1 undefined {}
+=== ts
+const f = ([a, b]: [number, number]): number => a + b; console.log(f([1, 2]));
+--- prints
+3
+=== ts
+const f = (a: number, b = (x: string): string => x): void => console.log(a, b('s')); f(1);
+--- prints
+1 s
+=== ts
+const f = function* <T>(x: T): Generator<T> { yield x; }; console.log([...f(1)]);
+--- prints
+[ 1 ]
+=== ts
+const f = async function <T>(x: T): Promise<T> { return x; }; console.log(await f(1));
+--- prints
+1
+=== ts
+const f = (x: number): { a: number } => ({ a: x }); console.log(f(1));
+--- prints
+{ a: 1 }
+=== ts
+const f = (x: number): (y: number) => number => y => x + y; console.log(f(1)(2));
+--- prints
+3
+=== ts
+const f = (x: any): asserts x is string => {}; f(1); console.log(2);
+--- prints
+2
+=== ts
+const f = (
+  a: number, // one
+  b: number, /* two */
+): number => a + b;
+console.log(f(1, 2));
+--- prints
+3
+=== ts
+const f = (a: number)
+  : number => a; console.log(f(1));
+--- prints
+1
+=== ts
+const f = (a = ')', b: string = "("): string => a + b; console.log(f());
+--- prints
+)(
+=== ts
+const f = (a = /[)]/, b: string = '1'): any => a; console.log(f());
+--- prints
+/[)]/
+=== ts
+const f = (a = `)${1}`, b?: string) => a; console.log(f());
+--- prints
+)1
+=== ts
+const f = <T,>(a: T, b: T extends string ? 'a' : "b"): T => a; console.log(f('x', 'a'));
+--- prints
+x
+=== ts
+const f = a => a as number; console.log(f(1));
+--- prints
+1
+=== ts
+const f = async (x: number) => { await 1; return x!; }; console.log(await f(2));
+--- prints
+2
+=== ts
+function f(cb: (x: number) => void = (x: number): void => console.log(x)) { cb(1); } f();
+--- prints
+1
+=== ts
+const x: { a: number }[] = [{ a: 1 }], y: [a: number, b?: string] = [1]; console.log(x, y);
+--- prints
+[ { a: 1 } ] [ 1 ]
+=== ts
+let f: new () => void, g: abstract new () => object, h: `a${string}`; console.log(1);
+--- prints
+1
+=== ts
+let u: unique symbol | undefined; let a: 1 | 2 = 1, b: -1 = -1; console.log(a, b);
+--- prints
+1 -1
+=== ts
+var x: number = 1, x2; let y: Array<Array<number>>= [[1]]; console.log(x, y);
+--- prints
+1 [ [ 1 ] ]
+=== ts
+const a = 1 < 2, b = 3 >> 1, c = [1].map<number>(x => x)[0]! > 0; console.log(a, b, c);
+--- prints
+true 1 true
+=== ts
+label: for (const x of [1]) { const y: number = x; break label; } console.log(1);
+--- prints
+1
+=== ts
+try { throw 1; } catch (e: any) { console.log(e); } finally { const z: number = 1; }
+--- prints
+1
+=== ts
+try { throw { a: 1 }; } catch ({ a }: any) { console.log(a); }
+--- prints
+1
+=== ts
+if (true) type_: { let a: number = 1; console.log(a); }
+--- prints
+1
+=== ts
+const s = 'ünï → 😀' as string; const t: string = '😀'; console.log(s, t);
+--- prints
+ünï → 😀 😀
+=== ts
+const f = (x: number): x is 1 | 2 => true, g = 1; console.log(f(1), g);
+const z: number = 2;
+console.log(z);
+--- prints
+true 1
+2
+=== ts
+'use strict';
+const a: number = 1; console.log(a);
+--- prints
+1
+=== ts
+type A = {
+ a: 1 }
+(function () { console.log('iife'); })();
+--- prints
+iife
+=== ts
+interface A { a: 1 }
+[1].forEach(x => console.log(x));
+--- prints
+1
+=== ts
+const a = 1
+type T = 1
+;[2].forEach(x => console.log(x, a))
+--- prints
+2 1
+=== ts
+let a = 1
+interface T {}
++ 1; console.log(a);
+--- prints
+1
+=== ts
+if (1) { type Q = 1 } else console.log(2); console.log(3)
+--- prints
+3
+=== ts
+async function f() { const { a }: any = await Promise.resolve({ a: 1 }) as any; return a; } console.log(await f());
+--- prints
+1
+=== ts
+const re = /a<b>c/g as RegExp; console.log(re.test('a<b>c'));
+--- prints
+true
+=== ts
+const a = 6 as number / 2 / 1; console.log(a);
+--- prints
+3
+=== tsx
+const a = <div class="x">a {1 as number} b</div>; console.log(a);
+--- prints
+["div",{"class":"x","children":["a ",1," b"]},null]
+=== tsx
+const a = <a.b.c x={1}/>; 
+--- prints
+!ReferenceError: Cannot access 'a' before initialization
+=== tsx
+const a = <div key="k" {...{ z: 1 } as any}/>; console.log(a);
+--- prints
+["div",{"z":1},"k"]
+=== tsx
+const a = <>{/* c */}x{}</>; console.log(a);
+--- prints
+["F",{"children":"x"},null]
+=== tsx
+const a = <div>{...[1, 2]}</div>; console.log(a);
+--- prints
+["div",{"children":[1,2]},null]
+=== tsx
+const a = <div>
+  line one
+  two &amp; &#123; &nbsp;x
+  {'  '}
+  <b> k </b> z
+</div>; console.log(a);
+--- prints
+["div",{"children":["line one two & {  x","  ","[\"b\",{\"children\":\" k \"},null]"," z"]},null]
+=== tsx
+const f = <T,>(x: T) => <b>{x as any}</b>; console.log(f<number>(1));
+--- prints
+["b",{"children":1},null]
+=== tsx
+const s = `n ${<i>{`m ${<u a={`${1 as number}`}/>}`}</i>} e`; console.log(s);
+--- prints
+n ["i",{"children":"m [\"u\",{\"a\":\"1\"},null]"},null] e
+=== tsx
+const C = (p: { x?: number, children?: any }) => 'C' + p.x; const a = <C x={1!}><b/></C>; console.log(a);
+--- prints
+["C1",{"x":1,"children":"[\"b\",{},null]"},null]
+=== tsx
+const C = <T,>(p: { v: T }) => String(p.v); const a = <C<number> v={1}/>; console.log(a);
+--- prints
+["1",{"v":1},null]
+=== tsx
+const a = <svg:rect xlink:href="a" data-x aria-label="é &lt;"/>; console.log(a);
+--- prints
+["svg:rect",{"xlink:href":"a","data-x":true,"aria-label":"é <"},null]
+=== tsx
+const a = <div on={() => { const x: number = 1; return <b>{x!}</b>; }}>{[1, 2].map((x: number): any => <i key={x}>{x}</i>)}</div>; console.log(a);
+--- prints
+["div",{"children":["[\"i\",{\"children\":1},1]","[\"i\",{\"children\":2},2]"]},null]
+=== tsx
+const a = <div a={<b/>} c=<d/> />; console.log(a);
+--- prints
+["div",{"a":"[\"b\",{},null]","c":"[\"d\",{},null]"},null]
+=== tsx
+const a = (
+  // c
+  <div>
+    {/* c */}
+    {1 /* d */}
+    {
+      // e
+      2
+    }
+  </div>
+); console.log(a);
+--- prints
+["div",{"children":[1,2]},null]
+=== tsx
+const f = () => {
+  return <div
+    a={1}
+  >
+    x
+  </div>
+}
+console.log(f());
+--- prints
+["div",{"a":1,"children":"x"},null]
+=== tsx
+const a = <div>"q" 'r' \n {"\n"} `b`</div>; console.log(a);
+--- prints
+["div",{"children":["\"q\" 'r' \\n ","\n"," `b`"]},null]
+=== tsx
+const a = <div title="a
+b" x='\n'/>; console.log(a);
+--- prints
+["div",{"title":"a\nb","x":"\\n"},null]
+=== tsx
+const a = <this.x/>;
+--- prints
+!TypeError: Cannot read properties of undefined (reading 'x')
+=== tsx
+const x = 1; const a = <div>{x}{' '}{x && <b/>}{x ? <i/> : null}</div>; console.log(a);
+--- prints
+["div",{"children":[1," ","[\"b\",{},null]","[\"i\",{},null]"]},null]
+=== tsx
+const a = <div>{(1, 2)}</div>; console.log(a);
+--- prints
+["div",{"children":2},null]
+=== tsx
+import { Row } from './nope.js'; let r: typeof Row; const a = <row/>; console.log(a);
+--- prints
+["row",{},null]
+=== tsx
+const $x = (p: any) => '$'; const _y = (p: any) => '_'; console.log(<$x/>, <_y/>);
+--- prints
+["$",{},null] ["_",{},null]
+=== tsx
+const a = <div>a{/* x */ 'b' as string}c</div>, b: number = 1; console.log(a, b);
+--- prints
+["div",{"children":["a","b","c"]},null] 1
+=== tsx
+const a = <input disabled={true} value={undefined!}/>; console.log(a);
+--- prints
+["input",{"disabled":true},null]
+=== tsx
+const _jsx = 1, __jsx = 2; console.log(<a/>, _jsx);
+--- prints
+["a",{},null] 1
+=== tsx
+const a = <div>{'a'}</div>
+const b: number = 2
+;[b].forEach(x => console.log(x, a))
+--- prints
+2 ["div",{"children":"a"},null]
+=== tsx
+const a = <div>  </div>, b = <div>
+</div>, c = <div>a
+
+ b</div>; console.log(a, b, c);
+--- prints
+["div",{"children":"  "},null] ["div",{},null] ["div",{"children":"a b"},null]
+=== tsx
+const a = <div>&notanentity; &hearts; &#x41;</div>; console.log(a);
+--- prints
+["div",{"children":"&notanentity; ♥ A"},null]
+=== tsx
+const a = <a><b><c><d>{1}</d></c></b></a>; console.log(a);
+--- prints
+["a",{"children":"[\"b\",{\"children\":\"[\\\"c\\\",{\\\"children\\\":\\\"[\\\\\\\"d\\\\\\\",{\\\\\\\"children\\\\\\\":1},null]\\\"},null]\"},null]"},null]
+=== tsx
+const f = (a: any): any => <b>{a}</b>, g = 1 as any; console.log(f(g));
+--- prints
+["b",{"children":1},null]
+=== tsx
+enum E { A } const a = <b x={E.A as E}>{E[0]}</b>; console.log(a);
+--- prints
+["b",{"x":0,"children":"A"},null]
+=== tsx
+const a = <div style={{ a: 1 as number, b: 'c' }}/>; console.log(a);
+--- prints
+["div",{"style":{"a":1,"b":"c"}},null]
+=== ts
+import { ParsedPath } from 'node:path'; export type { ParsedPath }; console.log(3);
+--- prints
+3
+=== ts
+import { ParsedPath as P } from 'node:path'; export type { P as Q }; console.log(3);
+--- prints
+3
+=== ts
+import { ParsedPath } from 'node:path'; export { type ParsedPath }; console.log(3);
+--- prints
+3
+=== ts
+class A { get?: string
+ x() { return 1; } } console.log(Object.keys(new A()));
+--- prints
+[ 'get' ]
+=== ts
+class A { set: string
+ x(v: number) { return 1; } } console.log(new A().x?.(2));
+--- prints
+1
+=== ts
+class A { static get: number
+ x() { return 1; } } console.log(new A().x?.());
+--- prints
+1
+=== ts
+class A { get: string; x() { return 1; } } console.log(Object.keys(new A()));
+--- prints
+[ 'get' ]
+=== ts
+class A { static?: number
+ x = 1 } console.log(Object.keys(new A()));
+--- prints
+[ 'static', 'x' ]
+=== ts
+class A { get
+: string
+ x() { return 1; } } console.log(Object.keys(new A()));
+--- prints
+[ 'get' ]
+=== ts
+class A { readonly get: number
+ x() { return 1; } } console.log(Object.keys(new A()));
+--- prints
+[ 'get' ]
+=== ts
+abstract class A { abstract m?(): void; private n?<T>(x: T): T { return x; } q() { return this.n!(1); } } class B extends A {} console.log(new B().q());
+--- prints
+1
+=== ts
+class A { async m?(x: number): Promise<number> { return x; } } console.log(await new A().m!(2));
+--- prints
+2
+=== ts
+const A = class<T extends { a: 1 }> extends Array<T> { y = 1 }; console.log(new A().y);
+--- prints
+1
+=== ts
+const A = class { x: number = 1 }; console.log(new A().x);
+--- prints
+1
+=== ts
+enum E { A = 'a' as any, B = (`b`), C = 'x'.toUpperCase() as any } console.log(JSON.stringify(E));
+--- prints
+{"A":"a","a":"A","B":"b","C":"X","X":"C"}
+=== ts
+enum E { A = 'a' } enum F { B = E.A, C = `${E.A}c` } console.log(JSON.stringify(F));
+--- prints
+{"B":"a","C":"ac"}
+=== ts
+export enum E { A } export enum E { B = 1 } console.log(JSON.stringify(E));
+--- prints
+{"0":"A","1":"B","A":0,"B":1}
+=== ts
+let o: any = {}; o.a ??= 1 as number; o.b ||= <T,>(x: T) => x; console.log(o.b(1), o.a);
+--- prints
+1 1
+=== ts
+const f = (x?: number) => x; console.log(f(), f(1));
+--- prints
+undefined 1
+=== ts
+const x = 1 as number
+let y = 2 as number
+// c
+;(y as any)++; console.log(x, y);
+--- prints
+1 3
+=== ts
+const g = { a: [1] as number[] }; for (const k in g as object) console.log(k);
+--- prints
+a
+=== ts
+const c = true ? (1 as number) : 2 as number; const d = true ? (x: number): number => x : (y: number) => y; console.log(c, d(2));
+--- prints
+1 2
+=== ts
+const c = true ? (a: number) : number => a : null; console.log((c as any)(1));
+--- prints
+1
+=== ts
+type F = { (x: number): void; new (x: 1): F; readonly [k: string]: any; get a(): 1; m?(): void }
+console.log(1);
+--- prints
+1
+=== tsx
+const a = <div>{f}</div>; function f<T>(x?: T): void {} console.log(1);
+--- prints
+1
+=== tsx
+const x = <a>{
+ 1 as number
+}</a>
+;[1].map(y => console.log(y, x));
+--- prints
+1 ["a",{"children":1},null]
+=== tsx
+const f = (o: { a?: number }) => <b x={o.a!} {...o}>{o!.a as any}!</b>; console.log(f({ a: 1 }));
+--- prints
+["b",{"x":1,"a":1,"children":[1,"!"]},null]
+=== tsx
+const f = <T extends {}>(x: T) => <b>{String(x)}</b>; console.log(f(1));
+--- prints
+["b",{"children":"1"},null]
+=== tsx
+const e = <a b="&quot;&amp;&lt;">'{'{'}'</a>; console.log(e);
+--- prints
+["a",{"b":"\"&<","children":["'","{","'"]},null]
+=== tsx
+const e = <a>{"x" as string}{`y${<b/>}` as string}</a>; console.log(e);
+--- prints
+["a",{"children":["x","y[\"b\",{},null]"]},null]
+=== tsx
+const e = <a key={1 as number}/>; const g = <a key/>; console.log(e, g);
+--- prints
+["a",{},1] ["a",{},true]
+=== tsx
+const e = [<a/>, <b/>] as any[]; console.log(e);
+--- prints
+[ '["a",{},null]', '["b",{},null]' ]
+=== tsx
+const e = cond() ? <a/> : <b/>; function cond(): boolean { return 1 < 2 } console.log(e);
+--- prints
+["a",{},null]

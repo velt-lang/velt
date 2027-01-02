@@ -55,6 +55,7 @@ use touched::{container, element, Changed, Touched, ELEMENT};
 use uses::Uses;
 
 pub(crate) use handed_over::check_changes_after_handover;
+pub(super) use handed_over::{installed_value, one_object};
 pub(crate) use literal_edit::literals_tell;
 
 /// Of so many calls in one body it is asked what is lost: each goes through the whole body. Only

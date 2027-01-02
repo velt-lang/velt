@@ -1,0 +1,21 @@
+// Functions and classes a module constant holds as `any`, `unknown` or `Function`: each is one, which
+// `===`, a `Map` and its properties show, whether an arrow is written there or named.
+const a: any = (n: number): number => n + 1;
+const u: unknown = (n: number): number => n + 1;
+const f: Function = (n: number): number => n + 1;
+const o: any = { run: (n: number): number => n * 2 };
+const list: any[] = [(n: number): number => n];
+function declared(n: number): number { return n; }
+const d: any = declared;
+class K { n = 1; }
+const c: any = K;
+function main() {
+  a.tag = "a";
+  console.log(a === a, a.tag, a(1), u === u, f === f, o.run === o.run, list[0] === list[0], d === d, c === c);
+  d.tag = "d";
+  o.run.tag = "o";
+  console.log(d.tag, o.run.tag, typeof a);
+  const kept = new Map<any, string>([[a, "a"], [u, "u"], [list[0], "l"]]);
+  console.log(kept.get(a), kept.get(u), kept.get(list[0]), kept.size);
+}
+main();
