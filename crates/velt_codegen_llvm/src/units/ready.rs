@@ -212,10 +212,12 @@ impl Functions<'_> {
     }
 
     /// Leaves out of `objects` what the program runs faster with compiled here: small functions at the edge
-    /// of the code that is ([`SMALL`]), and all that read or write the state the program's own code does.
-    /// Of a static that no other object names LLVM knows every use, so it keeps a value of it in a
-    /// register past the calls that don't touch it (bench/async/context_get ran 2.4 % more instructions, whose
-    /// loop reads the scheduler's state, with eleven functions linked that it never calls).
+    /// of the code that is ([`SMALL`]).
+    ///
+    /// A static that an object names stays one that LLVM doesn't know every use of: loops that read the
+    /// scheduler's state spend a register or a load more (bench/async/context_get runs 2.4 % more instructions,
+    /// and takes the same time). Compiling all that shares state with the program's code here mends it, and
+    /// costs most of what the objects save in programs with tasks.
     fn leave_out(&self, objects: &mut [Option<Vec<u8>>]) {
         let (program, refs) = (self.program, &self.refs);
         let here = |objects: &[Option<Vec<u8>>]| -> Vec<usize> {
@@ -230,23 +232,6 @@ impl Functions<'_> {
                 if self.weight(self.root[g]) < SMALL {
                     objects[self.root[g]] = None;
                 }
-            }
-        }
-        // The program's own code, and what is compiled here of std that it calls.
-        let mut own = here(objects);
-        own.retain(|&f| !of_std(&program.funcs[f].symbol));
-        let calls = own
-            .iter()
-            .flat_map(|&f| refs.funcs[f].calls.keys().copied());
-        let called: Vec<usize> = calls.filter(|&g| objects[self.root[g]].is_none()).collect();
-        let statics_of = |f: usize| refs.funcs[f].statics.iter().copied();
-        let state: BTreeSet<usize> = (own.into_iter().chain(called))
-            .flat_map(statics_of)
-            .filter(|&s| program.statics[s].mutable.is_some())
-            .collect();
-        for f in 0..objects.len() {
-            if statics_of(f).any(|s| state.contains(&s)) {
-                objects[self.root[f]] = None;
             }
         }
     }
@@ -610,8 +595,7 @@ mod tests {
         assert!(ready.plan.shared.statics[table] && having(table) == 1);
     }
 
-    /// Small functions that the program's code calls are compiled with it, and so is what has a static that
-    /// the program's code has; the others are linked.
+    /// Small functions that the program's code calls are compiled with it; the others are linked.
     #[test]
     fn what_the_programs_code_is_near_to_is_compiled_with_it() {
         use crate::tests::builder::*;
@@ -660,7 +644,7 @@ mod tests {
         let here: Vec<&str> = (ready.plan.units.iter().flat_map(|u| &u.defines))
             .map(|&f| program.funcs[f].symbol.trim_start_matches("_V3stdP1a"))
             .collect();
-        assert_eq!(here, ["N5inner", "N7sharing", "N5small", "velt_main"]);
+        assert_eq!(here, ["N5inner", "N5small", "velt_main"]);
     }
 
     #[test]

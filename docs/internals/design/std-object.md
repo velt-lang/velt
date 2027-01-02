@@ -55,9 +55,8 @@ clang is given the rest (`crates/velt_codegen_llvm/src/units/ready.rs`).
   doesn't find it, and the function is compiled with the program.
 - **As fast as in one module.** Bodies up to a weight of 400 stand beside the function and beside the program's
   code, for LLVM to inline (`available_externally`), and what a function alone calls is compiled with it. Not
-  linked but compiled with the program are the small functions its code calls, and all functions of std
-  that read or write a static which the program's own code does: of a static that another object names LLVM
-  doesn't know every use, and code that reads it in a loop gets slower.
+  linked but compiled with the program are the small functions its code calls. A static that an object names
+  too is one LLVM doesn't know every use of, which costs a loop that reads it an instruction or two.
 - **For size** is what runs once or beside the program: the start-up checks, the monitor, reports.
 - **Linked from one archive**, of which the linker takes what is called.
 - **Made when a toolchain is packaged**, by `velt cache std-functions`, from the programs in
