@@ -1,0 +1,5 @@
+import { first, text } from "./table";
+
+export type Size = { w?: number };
+export const second = first;
+export const label = text;
