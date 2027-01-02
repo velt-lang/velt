@@ -352,8 +352,7 @@ impl FnLower<'_, '_> {
                 *l != super::srcloc::UNKNOWN_LOC && *l != super::srcloc::ARG_LOC
             };
             self.loc = at.filter(known);
-            let a = self.panic_text("division by zero");
-            self.panic_call(a);
+            self.panic_here("division by zero");
         }
     }
 }

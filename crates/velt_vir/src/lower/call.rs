@@ -249,7 +249,12 @@ impl FnLower<'_, '_> {
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
         let json = velt_common::std_hooks::is_json_fault(&f.name);
+        // (array_view/vectors.rs)
+        let vector = (frozen == 0 && !fault).then(|| self.vector_access_of(&f.name, args));
         let r = match fault {
+            _ if let Some(a) = vector.flatten() => self.vector_access(&a, &argv, ret, |lw| {
+                lw.finish_call(vir::Callee::Func(fid), argv.clone(), ret, throws)
+            }),
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
