@@ -5,13 +5,14 @@ use super::{has, has_closures, vir_and_stderr, vir_out};
 
 #[test]
 fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() {
-    // A program without the collector (no class on a cycle of class types) has no
-    // code that reads the set: a build computes it only for the report (and the lint), since on
-    // every build the analysis cost 2.3% of a debug build's lowering at 10k lines and 8.8% at 100k
-    // (#5278). Asking changes nothing in the program.
+    // A program without the collector (nothing in it can be on a cycle: this list's function holds
+    // another list) has no code that reads the set: a build computes it only for the report (and the
+    // lint), since on every build the analysis cost 2.3% of a debug build's lowering at 10k lines and
+    // 8.8% at 100k (#5278). Asking changes nothing in the program.
     let src = "function main() {
+                 const seen: number[] = [1];
                  const handlers: (() => number)[] = [];
-                 handlers.push((): number => handlers.length);
+                 handlers.push((): number => seen.length);
                  console.log(handlers[0]());
                }";
     let profile = ("VELT_LOWER_PROFILE", "1");
@@ -34,7 +35,7 @@ fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() 
     let line = (asked_err.lines())
         .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
         .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{asked_err}"));
-    assert!(has_closures(line), "{line}");
+    assert!(!has_closures(line), "{line}");
     assert_eq!(
         plain, asked,
         "the program's VIR depends on whether the set was asked for"
@@ -43,9 +44,10 @@ fn only_a_build_that_asks_for_the_set_computes_it_and_the_program_is_the_same() 
 
 #[test]
 fn a_program_with_the_collector_computes_the_set_on_every_build() {
-    // A cycle-capable class's allocation, release and free read the set (`Cx::tracked_class`),
-    // so a program that has the collector computes it on every pass, asked for or not.
-    let src = "class TreeNode {
+    // A cycle-capable class's allocation, release and free read the set (`Cx::tracked_class`), and so
+    // do a list's with a function that holds the list, so a program that has the collector computes it
+    // on every pass, asked for or not.
+    let class = "class TreeNode {
                  parent: TreeNode | null = null;
                  children: TreeNode[] = [];
                  add(c: TreeNode) { c.parent = this; this.children.push(c); }
@@ -56,22 +58,30 @@ fn a_program_with_the_collector_computes_the_set_on_every_build() {
                  root.add(kid);
                  console.log(kid.parent === root);
                }";
-    let profile = ("VELT_LOWER_PROFILE", "1");
-    let (plain, plain_err) = vir_and_stderr(src, &[profile]);
-    let (asked, asked_err) = vir_and_stderr(src, &[profile, ("VELT_DEBUG_COUNTED", "1")]);
-    assert!(
-        passes(&plain_err, "cycle-capable set computed") > 0,
-        "{plain_err}"
-    );
-    assert_eq!(passes(&plain_err, "set not computed"), 0, "{plain_err}");
-    let line = (asked_err.lines())
-        .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
-        .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{asked_err}"));
-    assert!(has(line.trim(), "class TreeNode"), "{line}");
-    assert_eq!(
-        plain, asked,
-        "the program's VIR depends on whether the set was asked for"
-    );
+    let list = "function main() {
+                  const handlers: (() => number)[] = [];
+                  handlers.push((): number => handlers.length);
+                  console.log(handlers[0]());
+                }";
+    let closures = "closure environments of `fn() => f64 throws never`";
+    for (src, name) in [(class, "class TreeNode"), (list, closures)] {
+        let profile = ("VELT_LOWER_PROFILE", "1");
+        let (plain, plain_err) = vir_and_stderr(src, &[profile]);
+        let (asked, asked_err) = vir_and_stderr(src, &[profile, ("VELT_DEBUG_COUNTED", "1")]);
+        assert!(
+            passes(&plain_err, "cycle-capable set computed") > 0,
+            "{plain_err}"
+        );
+        assert_eq!(passes(&plain_err, "set not computed"), 0, "{plain_err}");
+        let line = (asked_err.lines())
+            .find_map(|l| l.strip_prefix("velt: cycle-capable types:"))
+            .unwrap_or_else(|| panic!("no cycle-capable types reported:\n{asked_err}"));
+        assert!(has(line.trim(), name), "{line}");
+        assert_eq!(
+            plain, asked,
+            "the program's VIR depends on whether the set was asked for"
+        );
+    }
 }
 
 #[test]

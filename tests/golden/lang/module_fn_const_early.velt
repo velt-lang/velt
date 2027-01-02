@@ -1,0 +1,14 @@
+// A module constant that holds a function made by a call, called through a function of a module
+// this one imports and that imports it back, before the constant is initialized: the program stops
+// with Node's `ReferenceError`. (In Node a `catch` around the call takes it; here a module constant
+// read too early ends the program.)
+import { ask, first } from "./_module_fn_const_early_other";
+
+type Op = (n: number) => number;
+function pipe(f: Op, g: Op): Op {
+  return (n) => g(f(n));
+}
+
+export const early = pipe((n) => n + 1, (n) => n * 2);
+
+console.log("never", first, ask(), early(2));

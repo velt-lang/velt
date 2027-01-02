@@ -1,4 +1,4 @@
-4717 functions, 162099 statements
+4707 functions, 161822 statements
 1 70 <generated>/std/encoding/json/generated
 2 15 adopt glue
 3 10 anyhash glue
@@ -14,7 +14,7 @@
 9 57 dyndrop glue
 1 2 dynformat glue
 8 35 dynshare glue
-7 171 dyntransfer glue
+7 167 dyntransfer glue
 57 1880 env glue
 1 4 envreplaced glue
 1 19 fnkind glue
@@ -22,8 +22,8 @@
 2 36 format glue
 1 21 key glue
 4 260 main
-24 160 manycheck glue
-24 268 manycheckscoped glue
+21 137 manycheck glue
+21 233 manycheckscoped glue
 4 27 module glue
 37 1383 objclone glue
 86 3037 objdrop glue
@@ -42,33 +42,34 @@
 7 289 std/dev
 10 777 std/encoding
 12 1040 std/encoding/json
-9 382 std/ffi
+8 373 std/ffi
+1 10 std/ffi/c_library
 1 23 std/io
 5 199 std/lang
 2 65 std/lang/array
-44 2830 std/lang/bytes
+45 2835 std/lang/bytes
 18 669 std/lang/cpu
-2177 53776 std/lang/hooks
+2167 53475 std/lang/hooks
 13 18 std/lang/intrinsics
 1 5 std/lang/iterator
 4 271 std/lang/map
 53 2692 std/lang/number
 3 69 std/lang/promise
 33 2451 std/lang/sort
-236 12865 std/lang/string
+238 12898 std/lang/string
 5 83 std/lang/typed_array
 7 256 std/native
-112 5900 std/net
+113 5911 std/net
 7 169 std/net/http
 107 9015 std/net/http/fetch
 2 120 std/net/http/fetch/client
-63 7409 std/net/url
+65 7487 std/net/url
 84 3073 std/prelude
 1 32 std/prelude/json
 10 431 std/process
 4 87 std/simd
 60 1636 std/sync
-94 4119 std/task
+94 4077 std/task
 1 12 std/text
 45 2931 std/time
 1 263 the program

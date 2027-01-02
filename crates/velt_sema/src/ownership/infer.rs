@@ -152,6 +152,7 @@ fn fixpoint(
         let before = cx.diags.len();
         let mut forced = vec![];
         let mut flipped = false;
+        cx.kept_fns.visited = Some(d);
         let body_changed = with_body(cx, d, |cx, f| {
             let borrowed = super::fn_values::borrowed_fn_locals(cx, d, f);
             let patched =
@@ -160,6 +161,7 @@ fn fixpoint(
             forced = super::kept_fns::force_roots(cx, d, f);
             inferred
         });
+        cx.kept_fns.visited = None;
         forced.into_iter().for_each(|r| work.changed(r));
         errors.extend(cx.diags.drain(before..).map(|e| (position[&d], e)));
         // A binding `Flip` turned into a move is read by the next visit's `moved_roots`.
@@ -621,6 +623,9 @@ pub(super) fn param_shares(cx: &Ctx, f: DefId, on: &mut dyn FnMut(usize, Option<
             let Some(super::patch::Target::Fn(g)) = target else {
                 return;
             };
+            if crate::body::lazy_std::never_runs_in(cx, f, g) {
+                return;
+            }
             let mut modes = None;
             for (i, a) in args.iter().enumerate() {
                 let Some(k) = param(a) else { continue };

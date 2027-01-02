@@ -84,7 +84,7 @@ fn comments_of_all_shapes_are_warm() {
 /// One longer than the room above a definition moves what follows it; the version after has new room.
 #[test]
 fn a_comment_that_outgrows_its_room_takes_the_cold_front_end_once() {
-    let long = format!("// {}\n", "long ".repeat(120));
+    let long = format!("// {}\n", "long ".repeat(500));
     let out = reloads(
         SRC,
         &[
@@ -103,5 +103,5 @@ fn a_comment_that_may_mean_something_is_cold() {
         SRC,
         &[SRC.replacen("  area(): number;", "  // It.\n  area(): number;", 1)],
     );
-    refused(&out, "`#");
+    refused(&out, "`type ");
 }

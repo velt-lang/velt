@@ -418,8 +418,8 @@ fn std_does(cx: &Ctx, f: DefId) -> Option<Does> {
             "T[]",
             "forEach" | "filter" | "findIndex" | "findLastIndex" | "some" | "every" | "indexOf"
             | "lastIndexOf" | "includes" | "slice" | "swap" | "reverse" | "copyWithin" | "truncate"
-            | "length" | "get length" | "set length" | "toReversed" | "isEmpty" | "entries"
-            | "join" | "toString",
+            | "arrayCut" | "length" | "get length" | "set length" | "toReversed" | "isEmpty"
+            | "entries" | "join" | "toString",
         )
         | (
             "Map",
