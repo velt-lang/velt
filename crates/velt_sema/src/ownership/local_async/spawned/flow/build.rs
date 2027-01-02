@@ -4,8 +4,8 @@ use velt_common::Span;
 
 use crate::ctx::Ctx;
 use crate::hir::{
-    BinOp, Block, Callee, Def, DefId, Expr, ExprKind as E, Lit, LocalId, Pat, PatKind, Stmt,
-    StmtKind as S, TyId, TyKind,
+    BinOp, Block, Callee, Expr, ExprKind as E, Lit, LocalId, Pat, PatKind, Stmt, StmtKind as S,
+    TyId, TyKind,
 };
 
 use super::super::super::reach::bindings;
@@ -20,6 +20,7 @@ use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
 
 mod copied;
+pub(super) mod handles;
 mod on_workers;
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
@@ -228,25 +229,6 @@ impl Build<'_, '_> {
         });
     }
 
-    /// What closure `k` captured is read here.
-    fn captures(&mut self, k: DefId) {
-        let of: Vec<(LocalId, LocalId)> = match &self.cx.defs[k.0 as usize] {
-            Some(Def::Fn(k)) => k.captures.iter().map(|c| (c.outer, c.inner)).collect(),
-            _ => vec![],
-        };
-        for (outer, inner) in of {
-            let at = self.step();
-            let list = self.flow.reads.entry(Whose::Local(outer)).or_default();
-            list.push(Access {
-                at,
-                fields: vec![],
-                into: Some((k, inner)),
-                method: false,
-                span: self.span,
-            });
-        }
-    }
-
     fn stmt(&mut self, s: &Stmt) {
         match &s.kind {
             S::Let { local, init } => {
@@ -260,6 +242,7 @@ impl Build<'_, '_> {
                         self.flow.names(*local, of, self.cur);
                     }
                     self.also_named(*local, e);
+                    self.takes_handle(*local, e);
                 }
                 self.declare(vec![*local]);
             }
@@ -283,6 +266,7 @@ impl Build<'_, '_> {
             S::Return(e) => {
                 if let Some(e) = e {
                     self.expr(e);
+                    self.gives_back(e);
                 }
                 self.jump(END, self.jumps.len());
             }
@@ -337,6 +321,7 @@ impl Build<'_, '_> {
                     _ => self.expr(iter),
                 }
                 self.also_iterated(binding, iter);
+                self.takes(&bindings(binding), iter);
                 self.looped(label, |_| {}, (Some(binding), body, None), false);
             }
             S::Try {
@@ -671,6 +656,7 @@ impl Build<'_, '_> {
                     test = other;
                 }
                 self.cur = Some(end);
+                self.waited(scrutinee);
             }
             E::Await(x) => {
                 let i = self.flow.awaits.len();

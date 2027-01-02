@@ -25,6 +25,7 @@ mod renewed;
 mod replaced;
 mod same;
 
+pub(super) use build::handles::holder;
 pub(super) use later::Later;
 pub(super) use replaced::GivenTo;
 pub(super) use same::{own_values, sets_field_of, starts_differ};
@@ -97,6 +98,12 @@ pub(super) struct Spawned<'a> {
     pub whole: bool,
     /// The change is made before the call returns; else by the time the task was awaited.
     pub early: bool,
+    /// What is only warned about counts too: handles awaited by other names, and in a loop.
+    pub loose: bool,
+    /// What a task gave is no read of what it was given.
+    pub precise: bool,
+    /// What the call gives holds nothing of the value.
+    pub results: bool,
     /// Of a change that is [`Part::added`]: the fields as they are written, with the numbers of elements.
     pub written: Option<&'a [String]>,
 }
@@ -140,6 +147,15 @@ pub(super) struct Flow {
     /// The `await`s, and the locals each reads.
     awaits: Vec<(Node, Vec<LocalId>)>,
     reads: FxHashMap<Whose, Vec<Access>>,
+    /// The locals whose values others are made of or taken from, where those are promises or an
+    /// element of a loop ([`Flow::waits_for`]).
+    taken_from: FxHashMap<LocalId, Vec<LocalId>>,
+    /// Where a handle that may be missing was waited for (`await hs[0]`), and the locals it is read from.
+    waited: Vec<(Node, Vec<LocalId>)>,
+    /// The locals with what a task gave (`const r = await h`), and those its handle is read from.
+    results: FxHashMap<LocalId, Vec<LocalId>>,
+    /// What the closures a body gives back read of what they captured.
+    given_back: Vec<(Whose, Access)>,
     /// The values given to each as a whole, or to fields of it; `true` where it is declared.
     writes: FxHashMap<Whose, Vec<(Access, bool)>>,
     /// The calls each is given to of which it isn't known what they do.
@@ -206,7 +222,8 @@ impl Flow {
         let mut reads = vec![];
         let also = self.found.reads_for(v, s.written.is_some());
         let all = self.reads.get(&v).into_iter().flatten().chain(also);
-        for r in all.filter(|r| r.meets(fields)) {
+        let back = self.given_back.iter().filter(|x| s.loose && x.0 == v);
+        for r in all.chain(back.map(|x| &x.1)).filter(|r| r.meets(fields)) {
             if (s.written).is_some_and(|w| self.found.is_other(r, w) || self.makes_copy(r)) {
                 continue;
             }
@@ -481,7 +498,11 @@ impl Flow {
         let soon = match s.early {
             true => vec![],
             false => {
-                let mut stop = self.settled(c);
+                let mut stop = self.settled(c, s.loose);
+                let mut cut = cut.clone();
+                if s.loose {
+                    cut.extend(self.waited_out(call, &stop));
+                }
                 stop.push(call);
                 self.walk(Walk {
                     from: &self.next[call],
@@ -497,10 +518,106 @@ impl Flow {
     }
 
     /// The `await`s after which the task call `c` started is done.
-    fn settled(&self, c: &Call) -> Vec<Node> {
-        (self.awaits.iter().enumerate())
-            .filter(|(i, (_, by))| c.within.contains(i) || by.iter().any(|l| c.given.contains(l)))
+    fn settled(&self, c: &Call, loose: bool) -> Vec<Node> {
+        let given = |l: &LocalId| c.given.contains(l) || loose && self.waits_for(*l, &c.given);
+        let mut out: Vec<Node> = (self.awaits.iter().enumerate())
+            .filter(|(i, (_, by))| c.within.contains(i) || by.iter().any(given))
             .map(|(_, (n, _))| *n)
+            .collect();
+        let waited = self.waited.iter().filter(|(_, by)| by.iter().any(given));
+        out.extend(waited.filter(|_| loose).map(|(n, _)| *n));
+        out
+    }
+
+    /// Is local `l` what the task the call at `at` started gave (`const r = await hs[0]`)?
+    pub fn is_result(&self, at: Span, l: LocalId) -> bool {
+        let (call, by) = (self.calls.get(&at), self.results.get(&l));
+        let handles = call.zip(by);
+        handles.is_some_and(|(c, by)| by.iter().any(|h| self.waits_for(*h, &c.given)))
+    }
+
+    /// Is local `l` given what the call at `at` gives?
+    pub fn is_given(&self, at: Span, l: LocalId) -> bool {
+        self.calls.get(&at).is_some_and(|c| c.given.contains(&l))
+    }
+
+    /// Does the body read `fields` of its parameter or capture `l` before it gives them another value? `ask`: does
+    /// a function it gives the value to.
+    pub fn reads_first(
+        &self,
+        l: LocalId,
+        fields: &[String],
+        ask: &mut dyn FnMut(Into, &[String]) -> bool,
+    ) -> bool {
+        let v = Whose::Local(l);
+        let sets = self
+            .stores
+            .iter()
+            .filter(|(w, a, _)| *w == v && a.sets(fields));
+        let stop: Vec<Node> = sets.map(|x| x.1.at).collect();
+        let seen = self.walk(Walk {
+            from: &[START],
+            stop: &stop,
+            cut: &[],
+        });
+        let mut reads = self.reads.get(&v).into_iter().flatten();
+        reads.any(|r| {
+            let rest = &fields[r.fields.len().min(fields.len())..];
+            seen[r.at] && r.meets(fields) && r.into.is_none_or(|i| ask(i, rest))
+        })
+    }
+
+    /// Does the call at `s`, in the next turn of a loop, read `fields` of `v` as the turn before left them?
+    pub fn reads_again(
+        &self,
+        v: Whose,
+        s: Spawned,
+        ask: &mut dyn FnMut(Into, &[String]) -> bool,
+    ) -> bool {
+        let Some(c) = self.calls.get(&s.at) else {
+            return false;
+        };
+        let mut reads = self.reads.get(&v).into_iter().flatten();
+        reads.any(|r| {
+            let rest = &s.fields[r.fields.len().min(s.fields.len())..];
+            let own = c.before < r.at && r.at < c.at && r.meets(s.fields);
+            own && r.into.is_none_or(|i| ask(i, rest))
+        })
+    }
+
+    /// Is local `l` one of the handles in `given`, or made of them (`const h = hs[0]`, `for (const h of hs)`)?
+    fn waits_for(&self, l: LocalId, given: &[LocalId]) -> bool {
+        let (mut todo, mut seen) = (vec![l], vec![]);
+        while let Some(l) = todo.pop() {
+            if given.contains(&l) {
+                return true;
+            }
+            if seen.contains(&l) || seen.len() > 8 {
+                continue;
+            }
+            seen.push(l);
+            if let Some((Whose::Local(of), _)) = self.parts.get(&l) {
+                todo.push(*of);
+            }
+            todo.extend(self.taken_from.get(&l).into_iter().flatten());
+        }
+        false
+    }
+
+    /// The ways out of the loops behind `call` each of whose turns waits at one of `settled`: the program runs them
+    /// for what there is to wait for.
+    fn waited_out(&self, call: Node, settled: &[Node]) -> Vec<(Node, Node)> {
+        let waits = |l: &&Loop| {
+            let in_it = settled.iter().filter(|n| l.has(**n));
+            !l.has(call)
+                && in_it
+                    .into_iter()
+                    .any(|n| self.always(&[l.body.1], &[l.from], *n, &[]))
+        };
+        self.loops
+            .iter()
+            .filter(waits)
+            .filter_map(|l| l.exit)
             .collect()
     }
 

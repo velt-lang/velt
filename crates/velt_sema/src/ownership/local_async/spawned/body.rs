@@ -1,7 +1,7 @@
 //! What the check of spawned calls ([`super`]) looks for in a body: the `spawn`s, the calls that
 //! hand something to a task, and what a local is made with.
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
@@ -135,7 +135,8 @@ impl Visit for Called<'_> {
                 callee: Callee::Def(d, _),
                 ..
             }
-            | E::Closure(d) => {
+            | E::Closure(d)
+            | E::FnRef(d, _) => {
                 self.0.insert(*d);
             }
             _ => {}
@@ -150,8 +151,88 @@ pub(super) enum Handing {
     /// A call of a library's function given it, a closure (`xs.map((x) => spawn(work(x)))`): the
     /// other arguments.
     Callback(Vec<Expr>),
+    /// [`Callback`](Self::Callback), where the function goes by its name (`xs.map(start)`).
+    Named(Vec<Expr>),
     /// A call of the closure by the `const` that holds it (`go()`).
     Own,
+}
+
+/// Does function `d` give nothing but what a call gives (`(j) => spawn(run(j))`)?
+pub(super) fn gives_calls(cx: &Ctx, d: DefId) -> bool {
+    struct Given<'a>(&'a mut Vec<Expr>);
+    impl Visit for Given<'_> {
+        fn stmt(&mut self, s: &Stmt) {
+            if let S::Return(Some(e)) = &s.kind {
+                self.0.push(e.clone());
+            }
+        }
+    }
+    let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+        return false;
+    };
+    let mut given: Vec<Expr> = f.body.block.value.iter().map(|e| (**e).clone()).collect();
+    walk::block(&f.body.block, &mut Given(&mut given));
+    (given.iter()).all(|e| matches!(unshared(e).kind, E::Call { .. }))
+}
+
+/// The closure that each local has, by the function it is in: where it is declared as that, or is a name for such a
+/// local, and in the closures that capture one.
+pub(super) fn closure_names(cx: &Ctx, fns: &[DefId]) -> FxHashMap<(DefId, LocalId), DefId> {
+    struct Lets<'a>(&'a mut Vec<(LocalId, Expr)>, &'a mut Vec<DefId>);
+    impl Visit for Lets<'_> {
+        fn stmt(&mut self, s: &Stmt) {
+            if let S::Let {
+                local,
+                init: Some(e),
+            } = &s.kind
+            {
+                if matches!(unshared(e).kind, E::Closure(_) | E::Local(..)) {
+                    self.0.push((*local, unshared(e).clone()));
+                }
+            }
+        }
+        fn expr(&mut self, e: &Expr) {
+            if let E::Closure(k) = e.kind {
+                self.1.push(k);
+            }
+        }
+    }
+    let mut out = FxHashMap::default();
+    let mut bodies = vec![];
+    for &d in fns {
+        if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+            let (mut lets, mut made) = (vec![], vec![]);
+            walk::block(&f.body.block, &mut Lets(&mut lets, &mut made));
+            bodies.push((d, lets, made));
+        }
+    }
+    // (A name of a name of one, captured by a closure in a closure.)
+    for _ in 0..4 {
+        let before = out.len();
+        for (d, lets, made) in &bodies {
+            for (l, e) in lets {
+                let of = match e.kind {
+                    E::Closure(k) => Some(k),
+                    E::Local(x, _) => out.get(&(*d, x)).copied(),
+                    _ => None,
+                };
+                out.extend(of.map(|k| ((*d, *l), k)));
+            }
+            for k in made {
+                let Some(Def::Fn(f)) = &cx.defs[k.0 as usize] else {
+                    continue;
+                };
+                for c in &f.captures {
+                    let of = out.get(&(*d, c.outer)).copied();
+                    out.extend(of.map(|of| ((*k, c.inner), of)));
+                }
+            }
+        }
+        if out.len() == before {
+            break;
+        }
+    }
+    out
 }
 
 /// The calls of function `.0`, and those given it, a closure literal.
@@ -159,6 +240,8 @@ pub(super) struct CallsOf<'a> {
     pub of: DefId,
     /// The locals that hold it.
     pub held: Vec<LocalId>,
+    /// Those that have it as [`closure_names`] says: what is found by them is only warned about.
+    pub named: Vec<LocalId>,
     pub found: &'a mut Vec<(Handing, Span)>,
 }
 
@@ -180,6 +263,20 @@ impl Visit for CallsOf<'_> {
             return;
         };
         let itself = |x: &Expr| matches!(unshared(x).kind, E::Closure(k) if k == self.of);
+        let named = |x: &Expr| match unshared(x).kind {
+            E::Local(l, _) => self.held.contains(&l) || self.named.contains(&l),
+            E::FnRef(d, _) => d == self.of,
+            // Made to pass on fewer arguments than it is given (`xs.map(start)`).
+            E::Block(ref b) => {
+                (b.value.iter()).any(|v| matches!(v.kind, E::Closure(k) if k == self.of))
+            }
+            _ => false,
+        };
+        if let Callee::Indirect(g) = callee {
+            if matches!(unshared(g).kind, E::Local(l, _) if self.named.contains(&l)) {
+                self.found.push((Handing::Args(args.clone()), e.span));
+            }
+        }
         match callee {
             Callee::Def(d, _) if *d == self.of => {
                 self.found.push((Handing::Args(args.clone()), e.span));
@@ -187,6 +284,10 @@ impl Visit for CallsOf<'_> {
             _ if args.iter().any(itself) => {
                 let others = args.iter().filter(|a| !itself(a)).cloned().collect();
                 self.found.push((Handing::Callback(others), e.span));
+            }
+            _ if args.iter().any(named) => {
+                let others = args.iter().filter(|a| !named(a)).cloned().collect();
+                self.found.push((Handing::Named(others), e.span));
             }
             Callee::Indirect(g) => match unshared(g).kind {
                 E::Local(l, _) if self.held.contains(&l) => {

@@ -36,6 +36,14 @@ pub(super) fn as_added(mut fields: Vec<String>) -> Vec<String> {
     fields
 }
 
+/// [`as_added`], where `fields` may be that already.
+pub(super) fn as_warned(fields: Vec<String>) -> Vec<String> {
+    match is_added(&fields) {
+        true => fields,
+        false => as_added(fields),
+    }
+}
+
 /// Is `f` an element of an array, as a field?
 pub(super) fn is_element(f: &str) -> bool {
     f.starts_with('[')
@@ -210,11 +218,14 @@ pub(super) struct Touched {
 }
 
 impl Touched {
-    pub fn with(warned: bool) -> Touched {
-        Touched {
+    /// Asked anew, `warned` or not: only the bodies' graphs are kept.
+    pub fn again(&mut self, warned: bool) {
+        let flows = std::mem::take(&mut self.flows);
+        *self = Touched {
+            flows,
             warned,
             ..Touched::default()
-        }
+        };
     }
 
     pub fn flow(&mut self, cx: &Ctx, d: DefId) -> Option<Rc<Flow>> {
@@ -275,6 +286,16 @@ impl Touched {
         let c = c.unwrap_or_default();
         self.changes.insert(into, c.clone());
         c
+    }
+
+    /// Does `into` read `fields` of the value it is given before it gives them another?
+    pub fn reads_first(&mut self, cx: &Ctx, into: Into, fields: &[String], depth: usize) -> bool {
+        match self.flow(cx, into.0).filter(|_| depth < 8) {
+            Some(f) => f.reads_first(into.1, fields, &mut |i, rest| {
+                self.reads_first(cx, i, rest, depth + 1)
+            }),
+            None => false,
+        }
     }
 
     /// May what `d` changes change after the call returned?

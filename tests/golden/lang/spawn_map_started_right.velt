@@ -1,0 +1,185 @@
+// Tasks started in a `map` of which the program reads what they give, or of the elements only what no task
+// changes: no warning, and as in Node.
+const sleep = (ms: number): Promise<void> => new Promise((r) => {
+  setTimeout(() => r(), ms);
+});
+
+type Part = { v: number };
+type Job = { id: number; name: string; out: string; sub: Part };
+
+const mk = (id: number): Job => ({ id, name: `n${id}`, out: "none", sub: { v: 0 } });
+const mks = (): Job[] => [mk(1), mk(2)];
+
+async function work(j: Job): Promise<number> {
+  await sleep(1);
+  j.out = `done ${j.id}`;
+  j.sub.v = j.id * 10;
+  return j.id;
+}
+
+async function run(j: Job): Promise<Job> {
+  await sleep(1);
+  j.out = `done ${j.id}`;
+  j.sub.v = j.id * 10;
+  return j;
+}
+
+async function count(j: Job): Promise<number> {
+  await sleep(1);
+  j.sub.v++;
+  return j.sub.v;
+}
+
+class Kept {
+  constructor(public j: Job, public n: number) {}
+}
+
+class Pool {
+  jobs = mks();
+  done = 0;
+  async all(): Promise<number> {
+    const d = await Promise.all(this.jobs.map((j) => spawn(work(j))));
+    this.done += d.length;
+    return d.length;
+  }
+}
+
+async function objectId(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => ({ j, h: spawn(work(j)) }));
+  for (const x of hs) {
+    const n = await x.h;
+    console.log("objectId", x.j.name, n);
+  }
+  console.log("objectId", hs.map((x) => x.j.id).join());
+}
+
+async function objectResult(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => ({ j, h: spawn(run(j)) }));
+  for (const x of hs) {
+    const r = await x.h;
+    console.log("objectResult", x.j.id, r.out);
+  }
+}
+
+async function beforeWait(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => spawn(work(j)));
+  for (let i = 0; i < 2; i++) {
+    console.log("beforeWait", jobs[i].name);
+    await hs[i];
+  }
+}
+
+async function handlesName(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => spawn(work(j)));
+  for (let i = 0; i < hs.length; i++) {
+    const n = await hs[i];
+    console.log("handlesName", jobs[i].name, n);
+  }
+}
+
+async function namedId(): Promise<void> {
+  const jobs = mks();
+  const start = (j: Job) => spawn(run(j));
+  const d = await Promise.all(jobs.map(start));
+  console.log("namedId", d[1].out, jobs[1].id, jobs.length);
+}
+
+async function mapName(): Promise<void> {
+  const m = new Map<string, Job>([
+    ["a", mk(1)],
+    ["b", mk(2)],
+  ]);
+  const d = await Promise.all([...m.values()].map((j) => spawn(work(j))));
+  console.log("mapName", d.join(), m.get("a")!.name, m.size);
+}
+
+async function mapBack(): Promise<void> {
+  const m = new Map<string, Job>([
+    ["a", mk(1)],
+    ["b", mk(2)],
+  ]);
+  const d = await Promise.all([...m.values()].map((j) => spawn(run(j))));
+  m.set("a", d[0]);
+  console.log("mapBack", m.size);
+}
+
+async function poolSize(): Promise<void> {
+  const p = new Pool();
+  await p.all();
+  console.log("poolSize", p.jobs.length, p.jobs[0].name, p.done);
+}
+
+async function tupleId(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j): [Job, Promise<number>] => [j, spawn(work(j))]);
+  for (const [j, h] of hs) {
+    const n = await h;
+    console.log("tupleId", j.name, n);
+  }
+}
+
+async function instanceId(): Promise<void> {
+  const jobs = mks();
+  const d = await Promise.all(jobs.map(async (j) => new Kept(j, await spawn(work(j)))));
+  console.log("instanceId", d.map((x) => x.j.id + x.n).join());
+}
+
+async function closureId(): Promise<void> {
+  const jobs = mks();
+  const d = await Promise.all(
+    jobs.map(async (j) => {
+      const n = await spawn(work(j));
+      return () => j.id + n;
+    }),
+  );
+  console.log("closureId", d[0]());
+}
+
+async function patternOwn(): Promise<void> {
+  const jobs = mks();
+  const d = await Promise.all(
+    jobs.map(({ id, name, sub }) => spawn(run({ id, name, out: "", sub }))),
+  );
+  console.log("patternOwn", d[0].out, jobs[0].out);
+}
+
+async function roundsAgain(): Promise<void> {
+  const jobs = mks();
+  let t = 0;
+  for (let i = 0; i < 3; i++) {
+    const d = await Promise.all(jobs.map((j) => spawn(work(j))));
+    t += d[1];
+  }
+  console.log("roundsAgain", t);
+}
+
+async function roundsNew(): Promise<void> {
+  let jobs = mks();
+  for (let i = 0; i < 3; i++) {
+    jobs = await Promise.all(jobs.map((j) => spawn(run(j))));
+  }
+  console.log("roundsNew", jobs.length);
+}
+
+async function main(): Promise<void> {
+  await objectId();
+  await objectResult();
+  await beforeWait();
+  await handlesName();
+  await namedId();
+  await mapName();
+  await mapBack();
+  await poolSize();
+  await tupleId();
+  await instanceId();
+  await closureId();
+  await patternOwn();
+  await roundsAgain();
+  await roundsNew();
+}
+
+main();

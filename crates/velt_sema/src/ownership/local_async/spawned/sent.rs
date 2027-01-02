@@ -119,6 +119,9 @@ fn check_owners(
                     lit.captures.iter().any(|k| {
                         let var = Whose::Local(k.outer);
                         let s = Spawned {
+                            loose: false,
+                            precise: false,
+                            results: false,
                             at: w.span,
                             fields: &[],
                             whole: true,

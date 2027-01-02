@@ -51,3 +51,12 @@ fn a_change_under_a_condition_is_told_of() {
     assert_eq!(said, named);
     assert_eq!(named.len(), 14);
 }
+
+#[test]
+fn an_element_read_after_a_map_started_its_task_is_told_of() {
+    let (said, named) = warned("spawn_map_started");
+    assert_eq!(said, named);
+    assert_eq!(named.len(), 15);
+    let (said, _) = warned("spawn_map_started_right");
+    assert!(said.is_empty(), "{said:?}");
+}

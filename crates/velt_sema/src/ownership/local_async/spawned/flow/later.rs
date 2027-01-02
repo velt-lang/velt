@@ -100,7 +100,7 @@ impl Flow {
     /// somewhere, and `c` is before that?
     pub fn before_it_ends(&self, at: Span, c: &Later) -> bool {
         self.calls.get(&at).is_some_and(|x| {
-            let done = self.settled(x);
+            let done = self.settled(x, false);
             let after = self.walk(Walk {
                 from: &done,
                 stop: &[x.at],

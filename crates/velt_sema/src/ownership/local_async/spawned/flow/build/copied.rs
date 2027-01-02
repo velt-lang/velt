@@ -236,7 +236,7 @@ fn number(e: &Expr) -> Option<String> {
 
 /// [`place`] of `e`, also where it is in an element of a copy, or in one that a method gives; with the number of
 /// each element on the way, where it is written there.
-fn written(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
+pub(super) fn written(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     match &unshared(e).kind {
         E::Field { base, index, .. } => {
             let (v, mut fields) = written(cx, base)?;

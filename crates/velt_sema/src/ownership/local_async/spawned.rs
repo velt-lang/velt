@@ -42,6 +42,7 @@ mod body;
 pub(super) use body::given_closures;
 mod flow;
 mod handed_over;
+mod handed_to;
 mod literal_edit;
 mod own_method;
 mod report;
@@ -50,10 +51,12 @@ pub(super) use sent::check_sent;
 mod touched;
 mod uses;
 
-use body::{module_part, Called, CallsOf, Handing, InitOf, Spawns, Used};
+use body::{
+    closure_names, gives_calls, module_part, Called, CallsOf, Handing, InitOf, Spawns, Used,
+};
 use flow::{unshared, Spawned};
 use report::report;
-use touched::{as_added, container, element, is_added, is_element, Touched};
+use touched::{as_added, container, is_added, is_element, Touched};
 use uses::{part_of, Uses};
 
 pub(crate) use handed_over::check_changes_after_handover;
@@ -102,6 +105,10 @@ struct Lost {
     parts: Vec<Vec<String>>,
     /// The change is made before the call returns.
     early: bool,
+    /// It is made to each element of what is given (`jobs.map((j) => spawn(run(j)))`).
+    each: bool,
+    /// What the call gives is what the tasks give, and none of the elements ([`body::gives_calls`]).
+    results: bool,
 }
 
 /// Report the changes spawned calls lose (module docs). After the captures' and arguments' modes
@@ -129,16 +136,26 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
     // and more, and the fields' scan reads the whole program (`fed.rs`).
     let mut reported = FxHashSet::default();
     let on = (fns.as_slice(), sites.as_slice(), &lits);
-    if !check_sites(cx, on, None, true, &mut reported).0 {
+    let mut kept = Kept::default();
+    if !check_sites(cx, on, None, (true, &mut kept), &mut reported).0 {
         return;
     }
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
     let fed = Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
     let fed: Fed = (Rc::new(keyed), fed);
+    // (Asked with the fields now.)
+    kept.uses.clear();
     // The errors, then what is only warned about.
-    if check_sites(cx, on, Some(fed.clone()), false, &mut reported).1 {
-        check_sites(cx, on, Some(fed), true, &mut reported);
+    if check_sites(cx, on, Some(fed.clone()), (false, &mut kept), &mut reported).1 {
+        check_sites(cx, on, Some(fed), (true, &mut kept), &mut reported);
     }
+}
+
+/// What one look at the calls leaves to the next ([`check_sites`]): the order the bodies run in is the same.
+#[derive(Default)]
+struct Kept {
+    uses: FxHashMap<DefId, Uses>,
+    touched: Touched,
 }
 
 /// The fields that may hold a value stored in them ([`Memo::fed`], [`Memo::fed_sites`]).
@@ -161,11 +178,12 @@ fn check_sites(
     cx: &mut Ctx,
     (fns, sites, lits): Sites,
     fed: Option<Fed>,
-    warned: bool,
+    (warned, kept): (bool, &mut Kept),
     reported: &mut FxHashSet<(Span, String)>,
 ) -> (bool, bool) {
     let report = fed.is_some();
     let (keyed, fed) = fed.unwrap_or_default();
+    kept.touched.again(warned);
     let mut memo = Memo {
         fed,
         fed_sites: keyed,
@@ -182,8 +200,8 @@ fn check_sites(
         captured: FxHashMap::default(),
         grew: vec![],
         reported,
-        uses: FxHashMap::default(),
-        touched: Touched::with(warned),
+        uses: &mut kept.uses,
+        touched: &mut kept.touched,
     };
     for (d, operand, at) in sites {
         in_body(cx, *d, *at, &mut all, |s| s.operand(operand));
@@ -201,18 +219,40 @@ fn check_sites(
             }
         }
     }
+    // What is called by a name that a closure has in another one is only warned about.
+    let named = match warned && !all.grew.is_empty() {
+        true => closure_names(cx, fns),
+        false => FxHashMap::default(),
+    };
+    for ((d, _), k) in &named {
+        let list = callers.entry(*k).or_default();
+        if !list.contains(d) {
+            list.push(*d);
+        }
+    }
     while let Some(g) = all.grew.pop() {
         for &d in callers.get(&g).into_iter().flatten() {
             let mut calls = vec![];
             if let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] {
+                let named = (named.iter()).filter(|(at, k)| at.0 == d && **k == g);
+                let named = named.map(|(at, _)| at.1).collect();
                 let (held, found) = (vec![], &mut calls);
-                walk::block(&f.body.block, &mut CallsOf { of: g, held, found });
+                walk::block(
+                    &f.body.block,
+                    &mut CallsOf {
+                        of: g,
+                        held,
+                        named,
+                        found,
+                    },
+                );
             }
+            let results = warned && gives_calls(cx, g);
             for (args, at) in calls {
                 let of = all.handed.get(&g).cloned().unwrap_or_default();
                 let captured = all.captured.get(&g).cloned().unwrap_or_default();
                 in_body(cx, d, at, &mut all, |s| {
-                    s.handed_on(&args, &of);
+                    s.handed_on(&args, &of, results);
                     s.captured_on(&args, &captured);
                 });
             }
@@ -235,8 +275,8 @@ struct All<'m> {
     /// The functions whose entry in `handed` or `captured` grew: their calls are to be looked at.
     grew: Vec<DefId>,
     reported: &'m mut FxHashSet<(Span, String)>,
-    uses: FxHashMap<DefId, Uses>,
-    touched: Touched,
+    uses: &'m mut FxHashMap<DefId, Uses>,
+    touched: &'m mut Touched,
 }
 
 /// Runs `find` on the body of `d` (taken out of `cx.defs` meanwhile), and reports what it found at
@@ -312,7 +352,12 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 None => continue,
             },
         };
-        if name.starts_with(['#', '<']) {
+        // (A parameter without a name is only handed on, as a warning: a pattern's, or of a closure that
+        // passes its arguments to another.)
+        let hidden = name.starts_with(['#', '<']);
+        let handed = matches!(x.root, Whose::Local(l) if param(l).is_some_and(|p| p >= captures));
+        if hidden && !(handed && touched.warned) {
+            touched.left |= handed;
             continue;
         }
         let mut used = None;
@@ -341,11 +386,20 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             let s = Spawned {
                 at,
                 fields: &changed.fields,
-                whole,
+                whole: whole || touched.warned && x.each,
+                loose: touched.warned,
+                // (Not when it is only asked whether there is anything: that answer is for the errors too.)
+                precise: *say && touched.warned,
+                results: x.results,
                 early: x.early,
                 written: added.then_some(written.as_slice()),
             };
             let mut how = uses.after(x.root, s, &mut |i, rest| touched.of(cx, i, rest));
+            // The next turn gives the same elements to tasks again: lost where those read them.
+            if let (Some(Used::NextTurn), true) = (how, s.precise && !whole && x.each) {
+                let mut ask = |i, rest: &[String]| touched.reads_first(cx, i, rest, 0);
+                how = how.filter(|_| uses.reads_again(x.root, s, &mut ask));
+            }
             // (Of an element another may be read there.)
             let asks = !added || !written.iter().any(|f| is_element(f));
             if let (None, Whose::Local(l), true) = (how, x.root, asks) {
@@ -357,6 +411,8 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 used = Some((how, changed));
                 break;
             }
+            // (What is only warned about may say more.)
+            touched.left |= *say;
             let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
             if !uses.set_after(x.root, at, &changed.fields, ask) {
                 parts.push(match added {
@@ -366,6 +422,9 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             }
         }
         if let Some((how, changed)) = used {
+            if hidden {
+                continue;
+            }
             *lost = true;
             if *say && reported.insert((x.at, name.clone())) {
                 report(cx, (&name, ty), at, &x, (how, &changed), touched.warned);
@@ -490,9 +549,17 @@ impl Search<'_, '_, '_> {
                     None => continue,
                 },
             };
-            let Some(c) = self.changed(callee, args, i, (direct, ty)) else {
+            let Some(mut c) = self.changed(callee, args, i, (direct, ty)) else {
                 continue;
             };
+            if let Whose::Local(l) = root {
+                if self.f.body.locals[l.0 as usize]
+                    .name
+                    .starts_with(['#', '<'])
+                {
+                    self.keep_given(&mut c.parts, a);
+                }
+            }
             let base = match (root, text(self.cx, &self.names(), unshared(a))) {
                 (Whose::Global(g), t) => match self.cx.global(g) {
                     Some(v) => t.replacen('…', &v.name, 1),
@@ -509,6 +576,8 @@ impl Search<'_, '_, '_> {
                 ty: unshared(a).ty,
                 parts: c.parts,
                 early: c.early,
+                each: false,
+                results: false,
             });
         }
     }
@@ -682,6 +751,8 @@ impl Search<'_, '_, '_> {
                 ty: k.body.locals[inner.0 as usize].ty,
                 parts: parts.remove(&inner).unwrap_or_default(),
                 early,
+                each: false,
+                results: false,
             });
         }
     }
@@ -697,77 +768,13 @@ impl Search<'_, '_, '_> {
         let now = match call {
             Handing::Own => true,
             Handing::Callback(args) => args.first().is_some_and(|a| container(self.cx, a.ty)),
-            Handing::Args(_) => false,
+            Handing::Args(_) | Handing::Named(_) => false,
         };
         for x in of.iter().filter(|_| now) {
             let Whose::Local(l) = x.root else { continue };
             let root = self.whose(l);
             self.found.push(Lost { root, ..x.clone() });
         }
-    }
-
-    /// A call of a function that hands the parameters `of` to a task.
-    fn handed_on(&mut self, call: &Handing, of: &[(usize, Use)]) {
-        for (p, u) in of {
-            let given: Vec<&Expr> = match call {
-                Handing::Args(args) => args.get(*p).into_iter().collect(),
-                // An array's method gives its callback what the array holds.
-                Handing::Callback(args) => (args.iter().take(1))
-                    .filter(|a| container(self.cx, a.ty))
-                    .collect(),
-                Handing::Own => vec![],
-            };
-            let parts = matches!(call, Handing::Callback(_));
-            for a in given {
-                match u {
-                    Use::Runs => match self.literal(a) {
-                        Some(c) if self.is_async(c) => self.closure(c),
-                        Some(_) => {}
-                        None => {
-                            if let E::Local(l, _) = unshared(a).kind {
-                                self.runs.push(l);
-                            }
-                        }
-                    },
-                    Use::Changes(rest, via, changed, early) => {
-                        self.changes_given(a, parts, (rest, via), (changed, *early));
-                    }
-                }
-            }
-        }
-    }
-
-    fn changes_given(
-        &mut self,
-        a: &Expr,
-        parts: bool,
-        (rest, via): (&str, &str),
-        (changed, early): (&[Vec<String>], bool),
-    ) {
-        let Some((r, direct)) = reaches(self.cx, a, &self.taint, self.memo) else {
-            return;
-        };
-        // Of a new value holding it (`start({ c })`), what is changed is not told apart.
-        if !direct && !parts {
-            return;
-        }
-        let base = match parts {
-            true => "…".to_string(),
-            false => text(self.cx, &self.names(), unshared(a)),
-        };
-        self.found.push(Lost {
-            root: Whose::Local(r.local),
-            place: format!("{base}{rest}"),
-            via: via.to_string(),
-            at: a.span,
-            given: flow::place(self.cx, a).filter(|_| !parts),
-            ty: match parts {
-                true => element(self.cx, a.ty).unwrap_or(a.ty),
-                false => unshared(a).ty,
-            },
-            parts: changed.to_vec(),
-            early,
-        });
     }
 
     fn names(&self) -> Vec<String> {

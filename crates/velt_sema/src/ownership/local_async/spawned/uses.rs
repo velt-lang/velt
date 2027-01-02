@@ -17,7 +17,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 use super::super::changes::{Memo, Root, Roots};
 use super::super::reach::{is_part, plain, reached_locals, reaches};
 use super::body::{declared, locals_of, Used};
-use super::flow::{meet, touch, Ask, Flow, Place, Read, Spawned};
+use super::flow::{meet, member, touch, Ask, Flow, Place, Read, Spawned};
 use super::touched::{element, is_element, Changed, Into, Touched};
 use super::{unshared, Lost, Whose};
 
@@ -38,6 +38,8 @@ struct Held {
     ty: TyId,
     fields: Vec<String>,
     into: Option<Into>,
+    /// The fields to that of what `into` is given, where that holds it (`hs.map((x) => x.j.out)`).
+    before: Vec<String>,
 }
 
 type Reads = Vec<Held>;
@@ -123,6 +125,16 @@ impl Uses {
         Some((Changed::new(cx, ty, fields), whole))
     }
 
+    /// [`Flow::reads_again`].
+    pub fn reads_again(
+        &self,
+        v: Whose,
+        s: Spawned,
+        ask: &mut dyn FnMut(Into, &[String]) -> bool,
+    ) -> bool {
+        self.flow.reads_again(v, s, ask)
+    }
+
     /// Is local `l` given another value somewhere? What holds the first one, and who gave it to a
     /// parameter, doesn't see a change of the other.
     pub fn reassigned(&self, l: LocalId) -> bool {
@@ -174,7 +186,21 @@ impl Uses {
         }
         let mut reads = vec![];
         for r in &self.through[&l] {
-            let fields = changed.from(r.ty).unwrap_or_default();
+            let Some(fields) = changed
+                .from(r.ty)
+                .or(r.before.is_empty().then_some(&[][..]))
+            else {
+                continue;
+            };
+            let fields = &[&r.before, fields].concat();
+            // (What the task gave isn't what it was given.)
+            let gave = |l: &LocalId| {
+                self.flow.is_result(s.at, *l) || s.results && self.flow.is_given(s.at, *l)
+            };
+            let result = s.precise && r.by.iter().any(gave);
+            if result || !r.before.is_empty() && !s.loose {
+                continue;
+            }
             let reads_it = meet(&r.fields, fields)
                 && touch(&r.fields, r.into, fields, &mut |i, rest| {
                     touched.of(cx, i, rest)
@@ -205,13 +231,14 @@ impl Uses {
                 continue;
             }
             let by = locals_of(cx, e);
-            for (t, into) in gives_part(cx, e, ty, &taint, memo) {
+            for (before, t, into) in gives_part(cx, e, ty, &taint, memo) {
                 out.push(Held {
                     at: p.at,
                     by: by.clone(),
                     ty: t,
                     fields: vec![],
                     into: Some(into),
+                    before,
                 });
             }
             let itself = matches!(e.kind, E::Local(x, _) if x == l);
@@ -225,11 +252,30 @@ impl Uses {
                     ty: e.ty,
                     fields: p.fields.clone(),
                     into: p.into,
+                    before: vec![],
                 });
             }
         }
         out
     }
+}
+
+/// The fields of a value of type `t` that are a `root`, or an element of one: which, and their types.
+fn holds(cx: &mut Ctx, t: TyId, root: TyId) -> Vec<(Vec<String>, TyId)> {
+    let of = [Some(root), element(cx, root)];
+    let count = match cx.ty.kind(t) {
+        TyKind::Tuple(ts) => ts.len(),
+        TyKind::Adt(d, _) => cx.adt(*d).map_or(0, |a| a.fields.len()),
+        _ => 0,
+    };
+    (0..count)
+        .filter_map(|i| {
+            let name = member(cx, t, i as u32);
+            let types = Changed::new(cx, t, vec![name.clone()]).types;
+            let ty = *types.get(1)?;
+            of.contains(&Some(ty)).then(|| (vec![name], ty))
+        })
+        .collect()
 }
 
 /// The parameters, with their types, to which call `e` gives a part of the value `taint` follows, of
@@ -240,7 +286,7 @@ fn gives_part(
     root: TyId,
     taint: &Roots,
     memo: &mut Memo,
-) -> Vec<(TyId, Into)> {
+) -> Vec<(Vec<String>, TyId, Into)> {
     let E::Call { args, .. } = &e.kind else {
         return vec![];
     };
@@ -263,7 +309,10 @@ fn gives_part(
         };
         for (t, into) in params {
             if is_part(cx, t, root, memo) {
-                out.push((t, into));
+                out.push((vec![], t, into));
+            } else {
+                let found = holds(cx, t, root);
+                out.extend(found.into_iter().map(|(before, t)| (before, t, into)));
             }
         }
     }
