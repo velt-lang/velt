@@ -268,6 +268,34 @@ fn every_std_module_serializes_and_its_links_resolve() {
         .find(|m| m["module"] == "std/fs")
         .expect("std/fs");
     assert_eq!(fs["specifier"], "velt/fs");
+    // Files no program can import are marked; public modules and the prelude's are not.
+    let internal = |name: &str| {
+        let m = modules.iter().find(|m| m["module"] == name);
+        m.unwrap_or_else(|| panic!("no module {name}"))["internal"]
+            .as_bool()
+            .expect("internal")
+    };
+    assert!(!internal("std/fs") && !internal("std/collections"));
+    assert!(internal("std/collections/btree/leaf") && internal("std/lang/hooks/sched"));
+    for m in modules {
+        let (name, file) = (m["module"].as_str(), m["file"].as_str());
+        let (name, file) = (name.expect("module"), file.expect("file"));
+        let public = velt_common::std_modules::importable(file) || name.starts_with("std/prelude");
+        assert_eq!(internal(name), !public, "{name}");
+        for e in m["exports"].as_array().expect("exports") {
+            let sig = e["signature"].as_str().expect("signature");
+            assert!(!sig.starts_with('@'), "{name}: {sig}");
+        }
+    }
+    // What `fetch` takes is a parameter's, what it gives the return type's.
+    let fetch = export(&doc, "std/net/http", "fetch", "function");
+    let role_of = |name: &str| {
+        let spans = fetch["spans"].as_array().expect("spans");
+        let span = spans.iter().find(|s| s["target"]["name"] == name);
+        span.unwrap_or_else(|| panic!("no `{name}` in {fetch}"))["role"].clone()
+    };
+    assert_eq!(role_of("RequestInit"), "param");
+    assert_eq!(role_of("Response"), "return");
     assert!(fs["exports"].as_array().is_some_and(|e| !e.is_empty()));
     let (broken, unresolved) = check_links(&doc);
     assert!(broken.is_empty(), "{}", broken.join("\n"));
