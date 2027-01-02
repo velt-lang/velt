@@ -79,6 +79,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let f = lw.cx.fn_def(def);
         if f.is_async {
             lw.push_scope(ScopeKind::Block);
+            lw.state_promises();
             let code = lw.run_async_main(def);
             lw.sched_finish(&code);
             if !lw.cx.library {
@@ -96,6 +97,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // wait (`Cx::drain`): whether the program runs on the executor is known after `main`.
         lw.cx.drain(false);
         let code = if lw.cx.reaches_tasks() {
+            lw.state_promises();
             let s = lw.temp(sync_root_ty(abi.ret, abi.out, throws));
             let root = super::cfunc(lw.cx.func(Work::SyncMainRoot));
             match lw.run_root(root, s) {
