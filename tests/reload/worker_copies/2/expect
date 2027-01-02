@@ -1,0 +1,2 @@
+action: restart
+get /both: 2 7, 2 7
