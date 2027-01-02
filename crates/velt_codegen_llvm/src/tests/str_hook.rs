@@ -64,3 +64,28 @@ fn a_str_equals_whose_address_is_taken_keeps_its_body() {
         assert!(ir.contains("@velt.str_eq("), "{ir}");
     }
 }
+
+/// The entry of a prebuilt object is declared with what its definition says of its strings'
+/// addresses, which a call across objects can't see: a copy is then written where it is wanted.
+#[test]
+fn a_prebuilt_string_hook_is_declared_with_its_attributes() {
+    let mut pb = ProgramBuilder::new();
+    let clone = pb.ext("velt_hook_str_clone", &[Ptr, Ptr], Unit, false);
+    let append = pb.ext("velt_hook_str_append", &[Ptr, Ptr], Unit, false);
+    let mut fb = FuncBuilder::export("velt_main", &[], I32);
+    let (from, to) = (fb.local(Ptr), fb.local(Ptr));
+    let b = fb.block();
+    let args = || vec![copy_local(from), copy_local(to)];
+    let b = fb.call(b, Callee::Extern(clone), args(), None);
+    let b = fb.call(b, Callee::Extern(append), args(), None);
+    fb.ret(b, int(0, I32));
+    pb.add(fb.finish());
+    let ir = crate::emit_ir(&pb.finish(), "x86_64-unknown-linux-gnu").unwrap();
+    let (lent, size) = ("ptr nocapture readonly nonnull", "dereferenceable(24)");
+    for declared in [
+        format!("@velt_hook_str_clone({lent} {size}, ptr noalias nocapture nonnull {size})"),
+        format!("@velt_hook_str_append(ptr nocapture nonnull {size}, {lent} {size})"),
+    ] {
+        assert!(ir.contains(&declared), "{declared}\n{ir}");
+    }
+}
