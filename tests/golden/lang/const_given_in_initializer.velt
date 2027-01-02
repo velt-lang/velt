@@ -1,0 +1,112 @@
+// A module constant given to a function that keeps it, in the initializer of another constant, a
+// `let` or a static: both hold the one object, as in Node (#1926).
+type State = { count: number };
+
+class Service {
+  state: State;
+
+  constructor(state: State) {
+    this.state = state;
+  }
+
+  hit(): void {
+    this.state.count++;
+  }
+}
+
+const config: State = { count: 0 };
+const service = new Service(config);
+const other = new Service(config);
+
+function same(s: State): State {
+  return s;
+}
+const passed: State = { count: 0 };
+const back = same(passed);
+
+function hidden(s: State): any {
+  const held: any = s;
+  return held;
+}
+const raw: State = { count: 0 };
+const any1 = hidden(raw);
+
+const wrap = (s: State): { s: State } => ({ s });
+const arrow: State = { count: 0 };
+const wrapped = wrap(arrow);
+
+const list = [1, 2];
+function keepList(xs: number[]): { xs: number[] } {
+  return { xs };
+}
+const lists = keepList(list);
+
+const parts = { a: { n: 1 }, xs: [1] };
+class Parts {
+  a: { n: number };
+  xs: number[];
+
+  constructor(a: { n: number }, xs: number[]) {
+    this.a = a;
+    this.xs = xs;
+  }
+}
+const ofParts = new Parts(parts.a, parts.xs);
+
+interface Keeper {
+  keep(s: State): { s: State };
+}
+class Plain implements Keeper {
+  keep(s: State): { s: State } {
+    return { s };
+  }
+}
+const keeper: Keeper = new Plain();
+const given: State = { count: 0 };
+const kept = keeper.keep(given);
+const inBody: State = { count: 0 };
+
+const forLet: State = { count: 0 };
+let variable = new Service(forLet);
+
+const forStatic: State = { count: 0 };
+class Holder {
+  static one = new Service(forStatic);
+}
+
+const filled: number[] = [];
+function fill(xs: number[]): number {
+  xs.push(xs.length);
+  return xs.length;
+}
+const first = fill(filled);
+const second = fill(filled);
+
+function main(): void {
+  service.hit();
+  other.hit();
+  console.log(config.count, service.state === other.state, service.state === config);
+  back.count = 5;
+  console.log(passed.count);
+  any1.count = 5;
+  console.log(raw.count);
+  wrapped.s.count = 5;
+  console.log(arrow.count);
+  lists.xs.push(3);
+  console.log(list);
+  ofParts.a.n = 5;
+  ofParts.xs.push(2);
+  console.log(parts);
+  kept.s.count = 5;
+  console.log(given.count);
+  const k = keeper.keep(inBody);
+  k.s.count = 5;
+  console.log(inBody.count);
+  variable.hit();
+  variable = new Service({ count: 7 });
+  console.log(forLet.count, variable.state.count);
+  Holder.one.hit();
+  console.log(forStatic.count);
+  console.log(filled, first, second);
+}
+main();
