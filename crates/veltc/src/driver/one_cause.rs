@@ -127,7 +127,7 @@ fn as_one(at: Span, said: &str, all: &[&Diagnostic]) -> Diagnostic {
 mod tests {
     use velt_common::{Diagnostic, FileId, Span};
 
-    use super::grouped;
+    use super::{grouped, CAUSES, STAYS};
 
     fn at(lo: u32) -> Span {
         Span {
@@ -144,6 +144,20 @@ mod tests {
             at(cause),
             format!("but it is stored in {holder}, which reaches `spawn` here"),
         )
+    }
+
+    /// The causes are found by the words of the check's labels: a label worded anew would put its errors
+    /// back to one each, and no other test would say so.
+    #[test]
+    fn every_cause_is_one_the_check_says() {
+        let labels = include_str!("../../../velt_sema/src/ownership/local_async/labels.rs");
+        for (label, _) in CAUSES {
+            let said = format!("\"{label}\"");
+            assert!(labels.contains(&said), "no label is {said} any more");
+        }
+        let stays = include_str!("../../../velt_sema/src/ownership/mod.rs");
+        let said = format!("\"{}\"", STAYS.trim_start_matches(", "));
+        assert!(stays.contains(&said), "no error ends with {said} any more");
     }
 
     #[test]
