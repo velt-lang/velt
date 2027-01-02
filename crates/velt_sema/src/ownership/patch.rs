@@ -281,6 +281,19 @@ fn generic_params(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<bool> {
         .collect()
 }
 
+/// The one method of the program that a call `callee(args)` through an interface runs, where one
+/// alone implements it.
+pub(super) fn sole_method(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<DefId> {
+    let Some(Target::Iface(iface, slot)) = call_target(cx, callee, args) else {
+        return None;
+    };
+    let mut methods = (cx.impls.iter())
+        .filter(|m| m.iface == iface)
+        .filter_map(|m| m.methods.get(slot as usize).copied());
+    let first = methods.next()?;
+    methods.next().is_none().then_some(first)
+}
+
 /// Where a call's callee modes come from, when known statically.
 pub(super) enum Target {
     Fn(DefId),

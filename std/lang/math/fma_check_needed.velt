@@ -1,4 +1,4 @@
-// velt/lang/math (internal): `#math-fma`'s default variant (std/imports.velt): x86-64, whose
+// velt/lang/math (internal): `#fma`'s default variant (std/imports.velt): x86-64, whose
 // default level has no FMA (velt/lang/math/fma_check asks the CPU), and WebAssembly, which has
 // none.
 

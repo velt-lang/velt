@@ -1,4 +1,4 @@
-// `xs.with(i, v)` with `i` out of range panics with JS's RangeError message (exit code 101).
+// `xs.with(i, v)` with `i` out of range ends the program with JS's RangeError (exit code 1).
 function main(): void {
   const xs = [1, 2, 3];
   console.log(xs.with(-3, 0));

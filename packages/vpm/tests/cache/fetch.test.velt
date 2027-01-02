@@ -5,11 +5,12 @@ import { ArchiveEntry, contentChecksum, packArchive, Version } from "registry-co
 import { utf8Encode } from "velt/encoding";
 import { existsSync, readDirSync, readFileSync, renameSync, writeFileSync } from "velt/fs";
 import { join } from "velt/path";
-import { setEnv } from "velt/process";
+import { pid, setEnv } from "velt/process";
 import { describe, expect, it } from "velt/test";
 import { fetchNative, fetchPackage } from "../../src/cache/fetch";
 import { packageChecksum } from "../../src/cache/contents";
-import { placeFiles } from "../../src/files/place";
+import { FileLock } from "../../src/files/file_lock";
+import { placeFiles, placeShared } from "../../src/files/place";
 import { Locations } from "../../src/registry/locations";
 import { publish } from "../../src/registry/publish";
 import { bundle, LINUX } from "../native/_bundles";
@@ -19,10 +20,76 @@ import { RegistryServer } from "../registry/_server";
 
 const ONE: Version = Version.parse("1.0.0");
 
-/** The names in the cache of `loc`, without staging directories, which none may leave behind. */
+/**
+ * The names in the cache of `loc`, without the files by which processes take turns to replace a
+ * package. A staging directory, which none may leave behind, is one of them.
+ */
 function cached(loc: Locations): string[] {
-  return existsSync(loc.cache) ? readDirSync(loc.cache) : [];
+  const names = existsSync(loc.cache) ? readDirSync(loc.cache) : [];
+  return names.filter((name: string): bool => !name.endsWith(".lock"));
 }
+
+describe("placing what several processes write", () => {
+  const files = (text: string): ArchiveEntry[] => [{ path: "a/f", bytes: utf8Encode(text) }];
+
+  it("writes it where nothing is, and keeps what another process put there", async () => {
+    const dest = join(tempDir(), "p");
+    let looks = 0;
+    await placeShared(files("mine"), dest, () => {
+      looks++;
+      return true;
+    });
+    expect([looks, readFileSync(join(dest, "a/f"))]).toEqual([0, "mine"]);
+    await placeShared(files("second"), dest, () => true);
+    expect(readFileSync(join(dest, "a/f"))).toBe("mine");
+    expect(
+      readDirSync(join(dest, "..")).filter((n: string): bool => n.includes("partial")),
+    ).toEqual([]);
+  });
+
+  it("replaces what isn't right, and looks again when its turn comes", async () => {
+    const dest = join(tempDir(), "p");
+    placeFiles(files("wrong"), dest);
+    const isRight = (): bool => readFileSync(join(dest, "a/f")) != "wrong";
+    const both = [
+      placeShared(files("one"), dest, isRight),
+      placeShared(files("two"), dest, isRight),
+    ];
+    await Promise.all(both);
+    expect(readFileSync(join(dest, "a/f"))).toBe("one");
+  });
+
+  it("looks twice before it takes one for wrong", async () => {
+    const dest = join(tempDir(), "p");
+    placeFiles(files("first"), dest);
+    let looks = 0;
+    await placeShared(files("second"), dest, () => ++looks > 1);
+    expect([looks, readFileSync(join(dest, "a/f"))]).toEqual([2, "first"]);
+  });
+
+  it("says why one can't be replaced", async () => {
+    const parent = tempDir();
+    const dest = join(parent, "p");
+    placeFiles(files("wrong"), dest);
+    // Where the old one would go is taken.
+    put(parent, `.p.partial-${pid()}-0.old/f`, "");
+    const said = await fails(async () => await placeShared(files("right"), dest, () => false));
+    expect(said).toContain(`cannot write \`${dest}\`: cannot move \`${dest}\` to`);
+    expect(readFileSync(join(dest, "a/f"))).toBe("wrong");
+  });
+
+  it("says so when it waits long for another one", async () => {
+    const path = join(tempDir(), "lock");
+    const first = await FileLock.take(path);
+    let told = 0;
+    const second = await FileLock.take(path, () => {
+      told++;
+      first.release();
+    });
+    second.release();
+    expect(told).toBe(1);
+  });
+});
 
 describe("fetching from a directory", () => {
   it("copies, verifies and repairs", async () => {

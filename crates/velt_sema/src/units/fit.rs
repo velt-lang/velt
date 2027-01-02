@@ -8,9 +8,12 @@
 //! rest packages take this coarse rule until they are too (#7066 part B).
 
 use super::Stage;
+use crate::any_iface_sites::std_def;
 use crate::body::lazy_std::Assumed;
-use crate::ctx::Ctx;
-use crate::hir::DefId;
+use crate::ctx::{Ctx, Item};
+use crate::hir::{Callee, DefId, ExprKind as E};
+
+const INSTALL: &str = velt_common::std_item!(task_install, "installOnWorkers");
 
 /// What of the program (or, in the unit's own stage, of the packages) the unit's bodies don't
 /// know, the first there is, after the rounds that ended in `cx` with `assumed`.
@@ -43,6 +46,10 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
     let found = found.or_else(|| {
         (no_program && cx.whole.hides()).then_some("copies an object whose type hides keys")
     });
+    // Which functions get to the workers that way is followed through the bodies of the program and its
+    // packages together (`ownership::local_async`'s `worker_*`).
+    let found =
+        found.or_else(|| installs_on_workers(cx).then_some("installs functions on the workers"));
     if found.is_some() || no_program {
         return found;
     }
@@ -76,6 +83,30 @@ pub(crate) fn unknown_to_packages(cx: &Ctx, assumed: &Assumed) -> Option<&'stati
         .filter_map(|i| cx.iface(DefId(i as u32)))
         .any(|i| (i.parents.iter()).any(|p| p.iface.0 < cx.unit_base && of_package(p.iface)));
     extends.then_some("extends a package's object type")
+}
+
+/// Does the code being checked, std's own left out, call `installOnWorkers`, or take it as a value?
+fn installs_on_workers(cx: &Ctx) -> bool {
+    let Some(Item::Def(install)) = cx.std_def(INSTALL) else {
+        return false;
+    };
+    let mut found = false;
+    for d in cx.unit_defs().into_iter().map(|i| DefId(i as u32)) {
+        if found || std_def(cx, d) {
+            continue;
+        }
+        crate::visit_ref::def_exprs(cx, d, &mut |e| {
+            found |= match &e.kind {
+                E::Call {
+                    callee: Callee::Def(f, _),
+                    ..
+                }
+                | E::FnRef(f, _) => *f == install,
+                _ => false,
+            };
+        });
+    }
+    found
 }
 
 /// Does the program implement an interface, a package's or std's, whose methods or fields the code of

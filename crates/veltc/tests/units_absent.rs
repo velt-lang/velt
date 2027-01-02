@@ -52,10 +52,13 @@ fn a_match_over_the_classes_of_a_value_is_no_longer_by_units() {
 #[test]
 fn a_debug_build_from_the_unit_lowers_no_more_for_them() {
     let dir = test_dir::TestDir::new();
+    // (It reads and writes the `cause` of an error, which every program from the unit that makes one can: a whole
+    // build leaves that out where nothing does.)
     let src = "async function tick(): Promise<void> { await null; }\nawait tick();\n\
                function prototypeOf(v: unknown): unknown { return Object.getPrototypeOf(v); }\n\
                function madeBy(v: any): any { return v.constructor; }\n\
-               console.log(prototypeOf({}) === Object.prototype, madeBy({}) === Object);\n";
+               console.log(prototypeOf({}) === Object.prototype, madeBy({}) === Object);\n\
+               const e = new TypeError(\"x\");\ne.cause = 1;\nconsole.log(e.cause);\n";
     std::fs::write(dir.path().join("main.velt"), src).unwrap();
     let run = |args: &[&str], units: &str| {
         let out = no_window::command(env!("CARGO_BIN_EXE_velt"))

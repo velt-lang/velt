@@ -457,7 +457,7 @@ never freed. On wasm32 each table address takes the
 first half of its 8-byte slot.
 
 Symbols are std code (`std/lang/symbol/`); the runtime has none. `Symbol(desc)` at run time
-makes a record in `record.velt`, carved from a 4 KiB chunk of `#symbol-record`'s memory (one
+makes a record in `record.velt`, carved from a 4 KiB chunk of `#sym-mem`'s memory (one
 chunk at a time per thread): the C library's `calloc`, outside the leak counts, or in the browser
 the compiled code's allocator, which does not zero it, so `record.velt` writes all four words
 itself. The description moves into the record's first three words, which keep that reference
@@ -1193,7 +1193,8 @@ std/host/rt.velt, under the glue's names (`@export`, allowed for these in std on
 program loads with a `HostRef`, with a live host function whose values include a string or a
 `u8[]` (velt_sema `lazy_std`), or by running the executor on `wasm32-unknown-unknown` (the
 `sched_hooks` demand: the executor's own host functions pass strings); velt_link exports each
-one a module defines.
+one a module defines, and for a release module only those that the host functions it still imports
+need, as the turns only for one that runs tasks (crates/velt_link/src/wasm_host.rs).
 
 std declares host functions of its own, whose module the glue provides itself, before (and
 overridable by) the embedder's `imports`: `velt:fetch` (std/net/http/fetch/client/transport/
