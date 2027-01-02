@@ -89,6 +89,7 @@ impl Boxing {
             iface_traced,
             env_traced,
             weak_envs,
+            weak_cells,
             closures_traced
         );
         out.join(", ")
