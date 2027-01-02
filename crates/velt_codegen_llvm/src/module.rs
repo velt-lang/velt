@@ -6,6 +6,8 @@ use rustc_hash::FxHashSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+use velt_common::hook_sig::{Mode, Sig, T};
+use velt_common::std_hooks::{prebuilt, HOOKS};
 use velt_vir::vir::{self, Linkage};
 
 use crate::debug::DebugInfo;
@@ -164,10 +166,10 @@ pub(crate) fn emit_unit_capped(
         )?);
     }
     out.push('\n');
-    // WebAssembly programs are one unit.
+    let defines_main = unit_defines_main(program, unit);
     out.push_str(&match target.threads {
-        true => crate::function::thread_blocks(program),
-        false => crate::function::tls_globals(program, unit_defines_main(program, unit)),
+        true => crate::function::thread_blocks(program, defines_main),
+        false => crate::function::tls_globals(program, defines_main, target.library),
     });
     let eh_definitions = crate::eh::definitions(program, target, personality_of(program, unit));
     out.push_str(&eh_definitions);
@@ -577,7 +579,7 @@ fn plain_declaration(program: &vir::Program, e: &vir::ExternFn) -> CodegenResult
             .map(|(k, &t)| crate::c_struct::param(e, k, t))
             .collect::<CodegenResult<Vec<_>>>()
             .map(|ps| ps.join(", ")),
-        None => signature_params(&e.params),
+        None => hook_params(e).unwrap_or_else(|| signature_params(&e.params)),
     }
     .map_err(|err| format!("codegen: extern `{}`: {err}", e.symbol))?;
     // A variadic C function: LLVM passes the further arguments with the target's variadic
@@ -602,6 +604,31 @@ fn plain_declaration(program: &vir::Program, e: &vir::ExternFn) -> CodegenResult
     ))
 }
 
+/// The parameters of `e` where it is the entry of a prebuilt object (velt_common `prebuilt.rs`, "How
+/// each value crosses"): what the definition of such a function says of its strings' addresses, which
+/// a call across objects can't see. None is kept, a `&string` is only read, and a text is given in
+/// space nothing else points at: LLVM then has it written where the caller wants it.
+fn hook_params(e: &vir::ExternFn) -> Option<CodegenResult<String>> {
+    let Sig::Fn(sig) = &HOOKS[prebuilt::of_symbol(&e.symbol)?].sig else {
+        return None;
+    };
+    let given = (sig.params.iter().map(|p| p.mode)).map(|mode| match mode {
+        Mode::Borrow => " nocapture readonly nonnull dereferenceable(24)",
+        Mode::BorrowMut => " nocapture nonnull dereferenceable(24)",
+        Mode::Value | Mode::Owned => "",
+    });
+    let text = (sig.ret == T::Str).then_some(" noalias nocapture nonnull dereferenceable(24)");
+    let attrs: Vec<&str> = given.chain(text).collect();
+    if attrs.len() != e.params.len() {
+        return None;
+    }
+    let each = e.params.iter().zip(attrs);
+    let parts: CodegenResult<Vec<String>> = each
+        .map(|(&t, a)| Ok(format!("{}{a}", abi_type(t)?)))
+        .collect();
+    Some(parts.map(|p| p.join(", ")))
+}
+
 /// The attributes that make a host function's declaration the WebAssembly import it is
 /// (`vir::HostImport`); none for any other extern.
 fn import_attrs(e: &vir::ExternFn) -> String {
@@ -613,6 +640,17 @@ fn import_attrs(e: &vir::ExternFn) -> String {
         escape_bytes(h.module.as_bytes()),
         escape_bytes(h.name.as_bytes())
     )
+}
+
+/// The attribute that makes the program's own `@export` function an export of a module for a JS host,
+/// which keeps it in the link; none for any other function.
+pub(crate) fn module_export(func: &vir::Function, target: &Target) -> String {
+    let exported =
+        target.os == crate::target::Os::WasmBrowser && velt_vir::wasm::is_program_export(func);
+    match exported {
+        true => format!(" \"wasm-export-name\"=\"{}\"", func.symbol),
+        false => String::new(),
+    }
 }
 
 /// The metadata id of the custom section listing the host functions: far above the ids debug

@@ -1,0 +1,113 @@
+// velt/process/child (internal): `#spawn-open` on Android: Linux's, but for the lookup's `PATH` and
+// `faccessat`, and for a child's working directory.
+
+import { CFunction } from "velt/ffi/c_function";
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "velt/lang/hooks/mem_raw";
+
+export {
+  EAGAIN,
+  EINTR,
+  ENOEXEC,
+  LONG_ENTRY_TRIES_CWD,
+  PATH_MAX,
+  SCRIPT_SHELL,
+  SPAWN_FLAGS,
+  addOpen,
+  dupAboveStdio,
+  errno,
+  goesOn,
+  nameError,
+  nonBlocking,
+  pipeCloexec,
+  pollFds,
+  spawnInherit,
+} from "./spawn_open_linux";
+
+declare c("c") function faccessat$android(fd: i32, path: Ptr<u8> | null, mode: i32, flag: i32): i32;
+
+/** `AT_FDCWD` (<fcntl.h>). */
+const AT_FDCWD: i32 = -100;
+/** Where a program is looked up when the child's environment has no `PATH`. */
+export const DEFAULT_PATH = "/system/bin:/system/xbin:/vendor/bin";
+
+/**
+ * Whether the NUL-terminated path at address `path` exists: 0, or -1 with `errno` set. With the real
+ * ids: bionic refuses `AT_EACCESS`, as no process there has other effective ones.
+ */
+export function exists(path: usize): i32 {
+  // SAFETY: the caller's NUL-terminated path.
+  return unsafe { faccessat$android(AT_FDCWD, m.ptr(path), 0, 0) };
+}
+
+type AddChdir = (fa: Ptr<void> | null, path: Ptr<u8> | null) => i32;
+
+declare c("c") function dlsym$chdir(
+  library: Ptr<void> | null,
+  name: readonly u8[],
+): CFunction<AddChdir> | null;
+
+/** `posix_spawn_file_actions_addchdir_np` and its NUL. */
+const ADD_CHDIR: u8[] = [
+  112,
+  111,
+  115,
+  105,
+  120,
+  95,
+  115,
+  112,
+  97,
+  119,
+  110,
+  95,
+  102,
+  105,
+  108,
+  101,
+  95,
+  97,
+  99,
+  116,
+  105,
+  111,
+  110,
+  115,
+  95,
+  97,
+  100,
+  100,
+  99,
+  104,
+  100,
+  105,
+  114,
+  95,
+  110,
+  112,
+  0,
+];
+/** No such function in this Android. */
+const ENOSYS: i32 = 38;
+
+/**
+ * Makes the child of file actions `fa` start in the directory `cwd` (a NUL-terminated path): 0, or
+ * the errno the spawn fails with. bionic has the function for it from Android 14 (API level 34) on,
+ * so it is looked up; before that a child with a directory of its own is refused, rather than started
+ * in this process's.
+ */
+export function addChdir(fa: usize, cwd: usize): i32 {
+  // SAFETY: a NUL-terminated name, looked up in every library of the program (`RTLD_DEFAULT`, 0);
+  // the function of that name has this signature (<spawn.h>).
+  const add = unsafe { dlsym$chdir(null, ADD_CHDIR) };
+  if (add === null) {
+    return ENOSYS;
+  }
+  // SAFETY: the caller's initialized file-actions object, which copies the path.
+  return unsafe { add(Ptr.orNull<void>(fa), Ptr.orNull<u8>(cwd)) };
+}
+
+export { unfit } from "./spawn_unfit_android";
+
+/** The shell that runs an executable without a `#!` line: bionic's `_PATH_BSHELL`. */
+export const SHELL = "/system/bin/sh";

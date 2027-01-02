@@ -171,7 +171,19 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
     ),
     (
         "any_proto_key.rs",
-        "throw_proto_key",
+        "refuse_any",
+        ".throw_type_error(",
+        OF_ANY,
+    ),
+    (
+        "any_proto_key.rs",
+        "throw_in_primitive",
+        ".call_type_error(",
+        OF_ANY,
+    ),
+    (
+        "any_proto_key.rs",
+        "throw_refused_key",
         ".throw_type_error_key(",
         OF_ANY,
     ),
@@ -207,6 +219,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "view_call_error",
         ".throw_type_error(",
         OF_ANY,
+    ),
+    (
+        "array_view/past.rs",
+        "view_call",
+        ".route_error(",
+        Scan("fn viewed_array"),
     ),
     (
         "array_view_ops.rs",

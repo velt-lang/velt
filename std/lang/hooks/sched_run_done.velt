@@ -13,6 +13,7 @@ import * as mk from "./sched_make";
 import * as mod from "./sched_module";
 import * as ls from "./sched_yield_list";
 import * as m from "./sched_mem";
+import { isSolo } from "./sched_mode";
 import * as micro from "./sched_micro";
 import * as nc from "./sched_node_catch";
 import * as node from "./sched_node";
@@ -26,8 +27,10 @@ import * as wk from "./sched_wake";
 /**
  * Task `k`'s root is done: its result to the join handle, its awaiter woken; with the slot's
  * locks on, at the poll's end (`jn.polledFlags`); at a lazy worker 0 (sched_lock.velt) in line,
- * without the slot's lock (`jn.joinDoneLazy`).
+ * without the slot's lock (`jn.joinDoneLazy`). In line always: a call for each task cost 1.3 % where
+ * a program spawns many that end at once (bench/async/spawn_many).
  */
+@inline("always")
 export function rootDone(e: usize, k: usize): void {
   // Its root set of the cycle collector, if it made one: collected before the join completes, so
   // what awaits the task finds its garbage gone.
@@ -60,7 +63,7 @@ export function rootDone(e: usize, k: usize): void {
   t.flags(k, t.ROOT_DONE, 0);
   // The join handle may be polled or dropped on another thread meanwhile: the slot's lock (no
   // lock with one thread at the executor: sched_task.velt `E_SOLO`, sched_lock.velt `LK_NONE`).
-  if (m.ld32(e + t.E_SOLO) !== 0) {
+  if (isSolo(e)) {
     const s = m.ld32(k + t.T_JOIN_STATE);
     if ((s & t.J_FOREIGN) !== 0) {
       return jn.joinDone(e, k, lk.LK_ON);
@@ -138,7 +141,7 @@ function finish(e: usize, k: usize): void {
   micro.free(k);
   // Not the root of `main`, or that root counted as live (a C thread's task: sched_foreign.velt).
   const foreign = (m.ld32(k + t.T_JOIN_STATE) & t.J_FOREIGN) !== 0;
-  if (m.ld32(e + t.E_SOLO) === 0) {
+  if (!isSolo(e)) {
     const g = m.ld(e + t.E_MAIN);
     if (e !== g) {
       // What it printed is published before worker 0 can see it was the last live task and end

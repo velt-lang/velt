@@ -1,0 +1,87 @@
+// What a header may hold (fields.velt `checkField`), and the copies of a head's parts (http1/out.velt),
+// 16 bytes at a time: each byte at each place, as one by one.
+import { describe, expect, it } from "velt/test";
+import { checkField, isTchar } from "../src/fields";
+import { HeadParts } from "../src/http1/head_parts";
+import { Out } from "../src/http1/out";
+
+/// Whether `checkField` takes `name` bytes of `x` and then `value` bytes of `v`, with byte `c` at `at`,
+/// `slack` bytes before the array ends.
+function taken(name: i64, value: i64, at: i64, c: i64, slack: i64): bool {
+  const b: u8[] = Buffer.alloc((name + value + slack) as usize);
+  for (let i: i64 = 0; i < name + value; i++) {
+    b[i] = i < name ? 120 : 118;
+  }
+  b[at] = c as u8;
+  try {
+    checkField(b, 0, name, name, name + value);
+    return true;
+  } catch (e) {
+    expect(e instanceof TypeError).toBe(true);
+    return false;
+  }
+}
+
+describe("a header's bytes", () => {
+  it("are refused in a name and in a value as one by one", () => {
+    let wrong = 0;
+    for (const [name, value] of [
+      [1, 0],
+      [5, 3],
+      [15, 15],
+      [16, 16],
+      [17, 33],
+      [40, 50],
+    ]) {
+      for (const slack of [0, 1, 15, 16, 40]) {
+        for (let at = 0; at < name + value; at++) {
+          for (let c = 0; c < 256; c++) {
+            const good = at < name ? isTchar(c as u8) : c == 9 || (c >= 32 && c != 127);
+            if (taken(name as i64, value as i64, at as i64, c as i64, slack as i64) != good) {
+              wrong++;
+            }
+          }
+        }
+      }
+    }
+    expect(wrong).toBe(0);
+  });
+
+  it("past the end of the value are nobody's", () => {
+    // A line feed right after the value, in the same 16 bytes.
+    const b: u8[] = Buffer.from(`name: value\n${"\n".repeat(20)}`);
+    checkField(b, 0, 4, 6, 11);
+    expect(() => checkField(b, 0, 4, 6, 12)).toThrow("invalid");
+    expect(() => checkField(b, 0, 5, 6, 11)).toThrow("invalid");
+  });
+});
+
+describe("the bytes of a response", () => {
+  it("name each type and the length as their parts do", () => {
+    const parts = new HeadParts();
+    expect(parts.sized.length).toBe(parts.types.length);
+    for (let i = 0; i < parts.types.length; i++) {
+      const want = Buffer.concat([parts.typeHead, parts.types[i], parts.lengthHead]);
+      expect(parts.sized[i].toString()).toBe(want.toString());
+    }
+  });
+
+  it("are those given, whatever their number", () => {
+    for (let n = 0; n < 100; n++) {
+      const part: u8[] = Buffer.alloc(n);
+      for (let i = 0; i < n; i++) {
+        part[i] = (i + 1) as u8;
+      }
+      const out = new Out();
+      out.byte(200 as u8);
+      out.bytes(part);
+      out.byte(201 as u8);
+      const want: u8[] = [200];
+      for (let i = 0; i < n; i++) {
+        want.push((i + 1) as u8);
+      }
+      want.push(201);
+      expect(out.buf.slice(0, out.length)).toEqual(want);
+    }
+  });
+});

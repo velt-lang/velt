@@ -391,6 +391,10 @@ impl FnLower<'_, '_> {
             }
             return;
         }
+        // What the pattern doesn't name of an object stored in place is left alone.
+        if self.let_pat_in_place(pat, init, ty) {
+            return;
+        }
         // A destructuring `const` of a place (`const { a } = o`) binds by reference into it.
         // When other owners or a closure may replace parts of it while the bindings live (it is,
         // or is reached through, a counted object, or lies in a shared cell), they take shares.
@@ -568,7 +572,6 @@ impl FnLower<'_, '_> {
 
     /// A panic for a union view that reached a match with no arm for it.
     fn view_panic(&mut self) {
-        let a = self.panic_text("TypeError: a union view reached a use that needs its member");
-        self.panic_call(a);
+        self.panic_here("TypeError: a union view reached a use that needs its member");
     }
 }

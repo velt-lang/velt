@@ -11,7 +11,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use sha2::{Digest, Sha256};
 use velt_toolchain::zig;
@@ -22,12 +21,17 @@ use crate::native::{
     META_FILE,
 };
 
-mod apple_sdk;
+pub(super) mod apple_sdk;
 mod kept;
 mod runs;
+mod system_cc;
 mod system_names;
+mod tool;
+mod xcode;
+
 pub use kept::Kept;
 pub use runs::{leave_cores, Stop};
+pub(super) use tool::Tool;
 
 /// What every source is compiled with. A change here rebuilds every library ([`key`]).
 ///
@@ -90,6 +94,12 @@ pub struct CBuildRequest<'a> {
 /// a time checks and writes it.
 pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let name = &req.manifest.package.name;
+    if req.manifest.c_source_libraries(req.target).next().is_none() {
+        return Err(format!(
+            "package `{name}` has no C for {}: none of its libraries has `sources` or `platforms` for it",
+            req.target
+        ));
+    }
     let _lock = lock_bundle(req.out)?;
     let key_file = req.out.with_extension("key");
     let key = current_key(&req, &|path| std::fs::read(path))?;
@@ -118,13 +128,17 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     let home = crate::locations::velt_home()?;
     let zig = zig::zig(&home)?;
     let cache = home.join("cache").join("zig").join("build-cache");
-    let zig_target = zig::build_target(req.target).ok_or_else(|| {
+    let target = compiler_target(req.target).ok_or_else(|| {
         format!(
             "package `{name}`'s C sources can't be built for {}: zig has no such target",
             req.target
         )
     })?;
-    let linked = compiles_c(req.manifest).then(|| linked_mark(&cache, zig_target));
+    let system =
+        system_cc::SystemCc::find(req.target).map_err(|e| format!("package `{name}`: {e}"))?;
+    // What zig's first link for a target takes longer for is zig's own.
+    let linked = (compiles_c(req.manifest, req.target) && system.is_none())
+        .then(|| linked_mark(&cache, &target));
     if linked.as_ref().is_some_and(|mark| !mark.exists()) {
         (req.first_for_target)();
     }
@@ -132,7 +146,8 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
         let tool = Tool {
             zig: &zig,
             cache: &cache,
-            target: zig_target,
+            target: &target,
+            system: system.as_ref(),
             velt_h: req.velt_h,
             stop: req.stop,
         };
@@ -162,9 +177,18 @@ pub fn build(req: CBuildRequest) -> Result<NativeLib, String> {
     place(req, &key)
 }
 
+/// `target` as the compiler of its C sources names it: zig, or the system's own ([`system_cc`]). `None`
+/// for one that neither has.
+pub(crate) fn compiler_target(target: &str) -> Option<String> {
+    match system_cc::builds(target) {
+        true => Some(system_cc::target_name(target)),
+        false => zig::build_target(target).map(str::to_string),
+    }
+}
+
 /// Whether zig compiles a library of the package: cargo builds a crate's, without zig's C runtime.
-fn compiles_c(manifest: &Manifest) -> bool {
-    (manifest.c_source_libraries()).any(|(_, library)| library.crate_dir.is_none())
+fn compiles_c(manifest: &Manifest, target: &str) -> bool {
+    (manifest.c_source_libraries(target)).any(|(_, library)| library.crate_dir.is_none())
 }
 
 /// The file in zig's `cache` that says that this zig linked for `zig_target` with it, so the target's
@@ -256,17 +280,17 @@ fn key(
     add(zig::VERSION.as_bytes());
     add(CFLAGS.join(" ").as_bytes());
     // Windows' always had it, and a crate's library is cargo's to link.
-    if !req.target.contains("windows") && compiles_c(req.manifest) {
+    if !req.target.contains("windows") && compiles_c(req.manifest, req.target) {
         add(STRIP.as_bytes());
     }
     // Only for several, so the key of a package with one library stays what it was.
-    if req.manifest.c_source_libraries().count() > 1 {
+    if req.manifest.c_source_libraries(req.target).count() > 1 {
         add(b"linked together");
     }
     add(req.target.as_bytes());
     add(req.manifest.package.name.as_bytes());
     add(req.manifest.package.version.as_bytes());
-    for (lib, library) in req.manifest.c_source_libraries() {
+    for (lib, library) in req.manifest.c_source_libraries(req.target) {
         let config = library.for_target(req.target);
         add(lib.as_bytes());
         for source in &config.sources {
@@ -298,11 +322,16 @@ fn key(
         }
         if apple_sdk::needed(req.target, &config, &links) {
             let name = &req.manifest.package.name;
-            let sdk = apple_sdk::find()
+            let sdk = apple_sdk::find(req.target)
                 .map_err(|e| format!("package `{name}`, C library `{lib}`: {e}"))?;
             add(b"sdk");
             add(apple_sdk::version(&sdk).as_bytes());
         }
+    }
+    // Another NDK's compiler and headers may build other code.
+    if let Some(ndk) = system_cc::ndk(req.target)? {
+        add(b"ndk");
+        add(ndk.revision.as_bytes());
     }
     // velt.h's functions are inline: a library built against one copy of it has its table's
     // layout compiled in.
@@ -326,97 +355,6 @@ pub fn native_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-pub(super) struct Tool<'a> {
-    zig: &'a Path,
-    cache: &'a Path,
-    target: &'a str,
-    /// velt.h's directory, searched for `<velt.h>` ([`CBuildRequest::velt_h`]).
-    velt_h: Option<&'a Path>,
-    stop: &'a Stop,
-}
-
-impl Tool<'_> {
-    /// zig itself, absolute: what runs it has other directories.
-    pub(super) fn zig_path(&self) -> PathBuf {
-        crate::relpath::plain(&crate::relpath::absolute(self.zig))
-    }
-
-    /// The target as zig names it.
-    pub(super) fn target_name(&self) -> &str {
-        self.target
-    }
-
-    /// The variables that keep zig's caches in one place.
-    pub(super) fn caches(&self) -> [(&'static str, PathBuf); 2] {
-        let cache = crate::relpath::plain(&crate::relpath::absolute(self.cache));
-        ["ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR"].map(|name| (name, cache.clone()))
-    }
-
-    /// `zig <args>` in `dir`, with zig's caches in one place and the clock fixed (C's `__DATE__`
-    /// and `__TIME__`, a DLL's timestamp). `Err` holds what it printed.
-    pub(super) fn run(&self, dir: &Path, args: &[String]) -> Result<(), String> {
-        self.output(dir, args).map(drop)
-    }
-
-    /// What [`Tool::run`] prints on stderr when it succeeds.
-    pub(super) fn output(&self, dir: &Path, args: &[String]) -> Result<String, String> {
-        // No verbatim directory (`\\?\E:\pkg`, a canonical path on Windows): a relative path
-        // under it, `-I.`'s `./native/x.h` too, would keep its `/`, which a verbatim path doesn't
-        // read as a separator.
-        let mut command = Command::new(self.zig);
-        command.args(args).current_dir(crate::relpath::plain(dir));
-        for (name, _) in std::env::vars_os().filter(|(name, _)| steers(name)) {
-            command.env_remove(name);
-        }
-        command.envs(self.caches()).env("SOURCE_DATE_EPOCH", "0");
-        let (done, stderr) = runs::run(&mut command, self.stop)
-            .map_err(|e| format!("cannot run `{}`: {e}", self.zig.display()))?;
-        if done {
-            return Ok(stderr);
-        }
-        Err(format!(
-            "`zig {}` failed:\n{}",
-            args.first().map(String::as_str).unwrap_or(""),
-            stderr.trim()
-        ))
-    }
-}
-
-/// Does the variable `name` change what zig, clang or lld make of the same arguments? They add this
-/// machine's directories to every include (`CPATH`), options to every compile (`CCC_OVERRIDE_OPTIONS`),
-/// another C library (`ZIG_LIBC`). None is in a bundle's key, so none reaches them. (`ZIG_LIB_DIR` says where
-/// zig is installed: [`kept`].)
-fn steers(name: &std::ffi::OsStr) -> bool {
-    const NAMES: [&str; 17] = [
-        "CPATH",
-        "C_INCLUDE_PATH",
-        "CPLUS_INCLUDE_PATH",
-        "OBJC_INCLUDE_PATH",
-        "OBJCPLUS_INCLUDE_PATH",
-        "LIBRARY_PATH",
-        "COMPILER_PATH",
-        "GCC_EXEC_PREFIX",
-        "SDKROOT",
-        "MACOSX_DEPLOYMENT_TARGET",
-        "DEPENDENCIES_OUTPUT",
-        "SUNPRO_DEPENDENCIES",
-        "INCLUDE",
-        "LIB",
-        "LIBPATH",
-        "CL",
-        "_CL_",
-    ];
-    let name = name.to_string_lossy().to_uppercase();
-    let starts = |with: &str| name.starts_with(with);
-    NAMES.contains(&name.as_str())
-        || ["CCC_", "CLANG_", "RC_DEBUG_", "LLD_"]
-            .into_iter()
-            .any(starts)
-        || starts("ZIG_") && name != ZIG_LIB_DIR
-}
-
-const ZIG_LIB_DIR: &str = "ZIG_LIB_DIR";
-
 /// Build every library of the package into the bundle directory `bundle`: the C sources are compiled,
 /// the crates built, and each C library is linked after the libraries of the package it calls
 /// ([`together`]). An error has the library it is of.
@@ -432,8 +370,8 @@ fn build_libraries(
     let mut files = BTreeMap::new();
     let mut symbols = BTreeMap::new();
     let mut crates = BTreeSet::new();
-    let several = req.manifest.c_source_libraries().count() > 1;
-    for (lib, config) in req.manifest.c_source_libraries() {
+    let several = req.manifest.c_source_libraries(req.target).count() > 1;
+    for (lib, config) in req.manifest.c_source_libraries(req.target) {
         if config.crate_dir.is_some() {
             continue;
         }
@@ -444,7 +382,7 @@ fn build_libraries(
             symbols.insert(lib.clone(), read);
         }
     }
-    for (lib, config) in req.manifest.c_source_libraries() {
+    for (lib, config) in req.manifest.c_source_libraries(req.target) {
         let Some(dir) = &config.crate_dir else {
             continue;
         };
@@ -508,7 +446,7 @@ fn compile_library(
     }
     let links = library.links_for(req.target);
     let sdk = match apple_sdk::needed(req.target, config, &links) {
-        true => Some(apple_sdk::find()?),
+        true => Some(apple_sdk::find(req.target)?),
         false => None,
     };
     compile_all(req.root, config, (tool, sdk.as_deref()), &objects)?;
@@ -565,13 +503,13 @@ fn compile_all(
         tool.run(root, &args)
             .map_err(|e| format!("compiling `{source}`: {e}"))?;
         let list = std::fs::read_to_string(&deps).map_err(|e| {
-            format!("compiling `{source}`: zig wrote no list of the files it read: {e}")
+            format!("compiling `{source}`: the compiler wrote no list of the files it read: {e}")
         })?;
-        check_reads(root, (tool.zig, sdk, tool.velt_h), source, &list)
+        check_reads(root, (&tool.headers(), sdk, tool.velt_h), source, &list)
     })
 }
 
-/// `zig cc`'s arguments for `source` of `config`, against the macOS SDK `sdk` if given
+/// `zig cc`'s arguments (and the [`system_cc`]'s) for `source` of `config`, against Apple's SDK `sdk` if given
 /// ([`apple_sdk`]).
 fn compile_args(
     zig_target: &str,
@@ -588,7 +526,7 @@ fn compile_args(
     args.extend(defines_args(&config.defines));
     args.extend(includes_args(&config.includes));
     args.extend(sdk.map(apple_sdk::compile_args).unwrap_or_default());
-    // A `.m` (only under `platforms.darwin`) is Objective-C by its extension.
+    // A `.m` (only under an Apple system's `platforms`) is Objective-C by its extension.
     args.extend(["-c".to_string(), source.to_string()]);
     args.extend(["-o".to_string(), object.to_string()]);
     args.extend(["-MD", "-MT", "deps", "-MF", deps].map(str::to_string));
@@ -596,26 +534,26 @@ fn compile_args(
 }
 
 /// Refuse a file that compiling `source` read (`list`, clang's dependency list) outside the
-/// package's `native/` and zig's own headers: the build's key covers only `native/`, and only
+/// package's `native/` and the compiler's own headers (in `toolchain`): the build's key covers only `native/`, and only
 /// `native/` is published, so a file elsewhere (`#include "../inc/x.h"`, `-I.`'s package root)
-/// would neither rebuild the library when it changes nor reach those who rebuild it. The macOS
+/// would neither rebuild the library when it changes nor reach those who rebuild it. Apple's
 /// SDK's headers (`sdk`, [`apple_sdk`]) are the system's, as zig's are. velt.h (in `velt_h`, the
 /// toolchain's) is read too: the build's key covers it.
 fn check_reads(
     root: &Path,
-    (zig, sdk, velt_h): (&Path, Option<&Path>, Option<&Path>),
+    (toolchain, sdk, velt_h): (&Path, Option<&Path>, Option<&Path>),
     source: &str,
     list: &str,
 ) -> Result<(), String> {
     let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
     let native = canonical(&root.join(C_SOURCES_DIR));
-    let toolchain = canonical(zig).parent().map(Path::to_path_buf);
+    let toolchain = canonical(toolchain);
     let sdk = sdk.map(canonical);
     let velt_h = velt_h.map(|d| canonical(&d.join(VELT_H)));
     for file in dependency_paths(list) {
         let path = canonical(&root.join(&file));
         let inside = path.starts_with(&native)
-            || toolchain.as_ref().is_some_and(|t| path.starts_with(t))
+            || path.starts_with(&toolchain)
             || sdk.as_ref().is_some_and(|s| path.starts_with(s))
             || velt_h.as_ref() == Some(&path);
         if !inside {
@@ -677,7 +615,7 @@ fn link_shared(
     tool: &Tool,
     bundle: &Path,
 ) -> Result<(), String> {
-    let library = (req.manifest.c_source_libraries()).find(|(name, _)| *name == lib);
+    let library = (req.manifest.c_source_libraries(req.target)).find(|(name, _)| *name == lib);
     let (_, library) = library.ok_or("ICE: a library that isn't the package's")?;
     let links = library.links_for(req.target);
     let sources = library.for_target(req.target).sources.len();
@@ -697,7 +635,12 @@ fn link_shared(
         let file = called.import_lib.as_ref().unwrap_or(&called.shared);
         args.push(absolute(&bundle.join(file))?);
     }
-    args.push(STRIP.to_string());
+    if tool.system.is_none_or(|cc| cc.strips()) {
+        args.push(STRIP.to_string());
+    }
+    if system_cc::is_android(req.target) {
+        args.push(system_cc::ANDROID_LINK.to_string());
+    }
     if req.target.contains("apple") {
         args.push(format!("-Wl,-install_name,@rpath/{file}"));
         // A function the program exports (`@export("c_name")`, #2203 step 5) is the library's

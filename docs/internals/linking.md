@@ -175,6 +175,48 @@ library does at run time:
 `scripts/smoke-clean.sh` builds and runs a hello HTTP server with `--static` where the
 host's musl target pack is installed (release.yml).
 
+## Android (`x86_64-linux-android`, `aarch64-linux-android`)
+
+Executables for API level 29 (Android 10) and later, dynamically linked against the device's C library,
+bionic. Level 29 is the first whose loader has real thread data (bionic's `docs/elf-tls.md`). The kit
+holds no file of the SDK or the NDK:
+
+- **Stub libraries.** `kit/android.txt` lists the symbols of `libc.so`, `libm.so` and `libdl.so` that an
+  app may call at that level, with their versions. `velt-kit lists android --root <bionic>` reads them
+  from bionic's own export maps (`libc/libc.map.txt`, `libm/libm.map.txt`, `libdl/libdl.map.txt`), in a
+  checkout of `android.googlesource.com/platform/bionic`; the stubs are made as glibc's are. The maps
+  give no sizes of data, so a program may not copy any (`-z nocopyreloc`): code reads it through the
+  global offset table.
+- **`crt1.o`** (`kit/crt/android.c`): `_start`, which hands the stack's address to bionic's
+  `__libc_init` with the program's destructors (the loader has run its constructors), `__dso_handle`,
+  `atexit` and `pthread_atfork`, and the note that names the API level. On arm64 it aligns the thread
+  data to 64 bytes: that leaves room for bionic's own slots behind the thread pointer, and the loader
+  refuses a program without it.
+- **`crt_shared.o`**, the same source without an entry: the startup object of a shared library, which
+  an app loads. Its link exports the names the program gives its host alone and
+  binds the library's own calls inside (`-Bsymbolic`).
+- **The runtime** (`libvelt_support.a`) is built for the target with the headers of bionic, and has
+  LLVM's unwinder in it, from the sources in Rust's `rust-src` component: bionic exports one from API
+  level 30 on only. Its thread data is of the general model, as Android's loader has no room for the
+  `initial-exec` one in a library loaded later; in a program the linker makes it the same code.
+- Arguments: those of glibc's link with bionic's loader (`/system/bin/linker64`) and segments aligned to
+  16 KB (`-z max-page-size=16384 -z common-page-size=16384`), the page size of newer devices; such a
+  program runs with pages of 4 KB too
+  ([page sizes](https://developer.android.com/guide/practices/page-sizes)).
+
+- **`liblog.so`**: a stub with the one function std calls of Android's log
+  ([logging](https://developer.android.com/ndk/reference/group/logging)). Where stdout or stderr leads
+  to `/dev/null`, as in an app's process, each line is an entry of the log
+  (`std/lang/hooks/log_lines.velt`, `log_android.velt`); a program started from `adb shell` prints as on Linux.
+
+The kit is enough for a program in Velt alone. What a package brings of C needs Android's NDK, the one
+`ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` names or the newest in `$ANDROID_HOME/ndk` (`velt_common::ndk`):
+its clang reads the headers for `declare c const` and compiles C sources and crates, and its stubs of the
+system's other libraries (`links: ["android"]`) are linked with. Only a build for Android looks for one.
+
+No system linker can stand in for the kit: without one the link is an error. std's files for Android
+are Linux's, with a variant where bionic differs (`android` in `std/imports.velt`, before `linux`).
+
 ## macOS (`*-apple-darwin`)
 
 `ld64.lld` with the kit as the SDK (`-syslibroot`): `usr/lib/libSystem.tbd` and the `CoreFoundation`
@@ -195,12 +237,50 @@ needs, with those they re-export, are first copied without such targets (`macos_
 A native package's library that needs another system library or framework fails to link with
 the bundled linker; `VELT_LINKER=system` links it with Xcode's tools.
 
+## iOS (`aarch64-apple-ios`, `aarch64-apple-ios-sim`)
+
+Programs for iPhones and iPads, and for the iOS simulator of a Mac with Apple silicon. A Mac with Xcode links them, and no other machine (`velt_link::refuse_link_here`;
+`--emit obj` works everywhere): a program for a phone calls UIKit, and its stubs, the simulator and
+the signing are Xcode's. There is no link kit that stands in for the SDK, and nothing of it is
+copied.
+
+- **The linker** is Xcode's clang, `xcrun --sdk iphonesimulator clang -target
+  arm64-apple-ios17.4-simulator` (`ios.rs`; for a device `iphoneos` and `arm64-apple-ios17.4`), or `$VELT_LINKER` with the same arguments after the
+  SDK's.
+- **The target pack** (`lib/targets/aarch64-apple-ios-sim/`, and the device's in the same way) is the runtime library and the stamp
+  (`KitKind::Ios`). From a checkout, on a Mac: `rustup target add aarch64-apple-ios-sim`, `cargo build
+  -p velt_support --target aarch64-apple-ios-sim`, then `velt-kit build --target
+  aarch64-apple-ios-sim --runtime target/aarch64-apple-ios-sim/debug/libvelt_support.a --out
+  target/lib/targets/aarch64-apple-ios-sim`. Releases have none yet.
+- **The oldest system** is iOS 17.4 (`velt_common::target::IOS_OLDEST`), the first with
+  [`os_sync_wait_on_address`](https://developer.apple.com/documentation/os/os_sync_wait_on_address),
+  the public one of the calls a sleeping worker waits with, or `$IPHONEOS_DEPLOYMENT_TARGET` when it
+  is newer. clang is told it in the triple, which also has to say `-simulator`: it takes the `-sim`
+  of Rust's triple for a device.
+- **std** uses its macOS files (`darwin`) but where `std/imports.velt` names an `ios` one: no child
+  process starts (`ENOTSUP`), and `platform()` is `"ios"`.
+- **The log:** where stdout or stderr leads to `/dev/null`, as in an app nobody started from a console
+  or a debugger, each line is an entry of the system's log, by `syslog`
+  (`std/lang/hooks/log_ios.velt`): a notice from stdout, an error from stderr, where a panic's text goes.
+- **The processor:** code for the simulator is for a Mac's, M1 and later; for a device it uses what
+  every iPhone and iPad has (clang's default, ARMv8.0), or what `--cpu` names (`apple-a12`).
+- **A device** runs only signed code, and signing is not velt's: the program goes into an app, which
+  Xcode or `codesign` signs with a certificate and a provisioning profile of its author's. It also runs
+  no code made on the device, so `velt dev`, whose programs are compiled in memory, has no target.
+- **Running one:** `xcrun simctl spawn booted <program>` starts it in the booted simulator, without an
+  app around it. `scripts/ios-sim.py` runs goldens this way.
+- **An app** is a directory with the program and an Info.plist: `scripts/ios-app.py` makes one, runs
+  it in the simulator and keeps its screen. `tests/ios/window` is a program for it: UIKit's loop on
+  the first thread in `ForeignLoop.run`, with one window, and the executor's turns from a run loop
+  source and timer.
+
 ## Refreshing the lists
 
 | List | Command | Where |
 |---|---|---|
 | `kit/windows/*.def` | `cargo run -p velt_link --bin velt-kit -- lists windows` | Windows |
 | `kit/linux/<arch>.txt` | `velt-kit lists linux [--root <unpacked debian:bullseye>] [--arch …]` | Debian 11 |
+| `kit/android.txt` | `velt-kit lists android --root <checkout of bionic>` | anywhere |
 | `kit/macos.txt` | `velt-kit lists macos` | macOS with Xcode or its command line tools |
 
 Every list holds all exports of its libraries, so it changes only with the baseline (glibc 2.31,

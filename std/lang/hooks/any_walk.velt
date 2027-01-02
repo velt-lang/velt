@@ -49,7 +49,7 @@ function otherWalk(x: any, helper: bool): AnyWalk {
       return new AnyWalk(it, false);
     }
   }
-  return panic(
-    "TypeError: `for...of` through `any` iterates arrays, strings, Maps and Sets; this value is none, which is not supported yet (#924)",
+  throw new TypeError(
+    "`for...of` through `any` iterates arrays, strings, Maps and Sets; this value is none, which is not supported yet (#924)",
   );
 }

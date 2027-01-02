@@ -844,7 +844,9 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
 - **No module state**: C may call it on a thread Velt did not start, which has no task to give
   the module lock back at the end of a step. So module state (module-level `let`s and kept
   constants) is not reachable from an export, directly or through what it calls; the decorator
-  reports the path.
+  reports the path. One exported with `{ thread: "first" }` may use it: C calls it on the program's first
+  thread alone, and a call on another thread stops the program with a message that names the
+  function, as does one before a [library](library.md)'s start or after its end.
 - **The name** is a C identifier of at most 255 bytes, given to one function of the program; it
   cannot start with `velt_` (the runtime's) or `rust_`, be reserved by C (`__…`, `_` and a
   capital), be `main`, a C keyword or one of the C library's common functions and objects, or
@@ -900,7 +902,12 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   and one the program loads with `dlopen` find it (tests/c_export_loaded.rs). On Linux a release
   link keeps an export that a shared library of the link calls and strips any other; a library
   loaded later doesn't find the executable's functions there.
-- **WebAssembly**: using the decorator is an error there.
+- **WebAssembly**: a module for a browser (`wasm32-unknown-unknown`, with `--threads` or without) keeps the
+  program's exports as its own (LLVM's `wasm-export-name`), called or not. JavaScript calls one with
+  numbers, an `i64` as a `BigInt` and for a `bool` anything but 0 as true, once `main` ran: what modules made stays after `main`'s end. Several
+  threads of a page call in as [wasm-threads.md](wasm-threads.md) "A page with workers of its own" says.
+  One that takes or gives a C struct, or is named `memory` as the module's memory is, is an error; so is
+  any for WASI, whose modules have no C callers to link with.
 
 ### Buffers C keeps: `PinnedBuffer<T>` and leases
 
@@ -1054,6 +1061,15 @@ native: {
   package may commit the file; one without it is checked where it is used, as one's own is, with the pinned
   zig and the headers of the commit, and what passed is remembered. Any other fetched package's declarations must be in the record for the
   build's target, and each recorded header it ships must have its digest. Users of a published package never run clang.
+- **Phones in the record.** Android's headers come with its NDK and those of iOS with Xcode, so the record
+  gets a phone's entry on a machine that has them: one key more in the same file. Elsewhere an entry that
+  was there is kept while all it was read with is what it was (the package's headers and their list,
+  `defines`, `includes`, `platforms`, the oldest system, the modules that declare C: a digest beside the
+  entry), and the command says
+  which phones are missing and where to run it. A package whose check fails for a phone alone is recorded
+  without it, with a warning, unless `native.targets` names that phone. A build for a phone of a
+  fetched package without an entry warns that its functions were not checked; a `declare c const` has no
+  value then, which is an error. Both name the package and the machine its author publishes it from.
 - **Every C library a package declares functions of lists `headers` or says `unchecked: true`.**
   `velt check` and the `allowNative` error show which libraries are unchecked.
 - **std** has no manifest, so `velt native headers --std` checks the std files listed in
@@ -1115,7 +1131,12 @@ Every library is a logical name in `native.c`, with one source per target:
   matching entry in the order written, and the system libraries (`links`: `gdi32`,
   `framework:Cocoa`) the library needs there, which a program's link adds after it and a
   Windows DLL links itself (`CLibraryConfig::for_target`, `links_for`; GLFW's per-OS window
-  code). The header check reads the headers with the target's lists. Built by `velt native build`
+  code). A library may have all its C files under `platforms`: a target that none of those
+  with `sources` names has none of it, and a program that declares a function of it there is
+  refused by `velt check --target` and every build, which name the package, the library and the
+  targets it has (`CLibraryConfig::is_built_for`). Where a library has common sources too, only the
+  linker can know that a target misses some: its message then names the package whose
+  `platforms` have nothing for the target. The header check reads the headers with the target's lists. Built by `velt native build`
   with the pinned `zig cc` for any target from any machine (macOS 11 on arm64 and 10.12 on
   x86_64, glibc 2.17). The build is reproducible: `-O2 -g0 -fPIC -ffunction-sections`, run in the
   package root with relative paths and `SOURCE_DATE_EPOCH=0`, and shared libraries are linked with
@@ -1381,8 +1402,13 @@ must not depend on code elsewhere.
   `CFunction` of code that captures nothing.
 - `declare c const` cannot be a string; a macro of a string literal is an error.
 - `va_list` parameters (`vprintf`) cannot be declared.
-- `sources` are C, and Objective-C under `platforms.darwin`, which compiles only where a macOS
-  SDK is (a Mac, or `SDKROOT`). Frameworks cannot be built from `sources`, and header lists are
+- `sources` are C, and Objective-C under `platforms.darwin` and `platforms.ios`, which compiles
+  only where a macOS SDK is (a Mac, or `SDKROOT`), for iOS only on a Mac with Xcode: its clang and
+  its SDK compile every source there, C too, as zig has no C library headers for iOS. An `ios`
+  entry stands for the `darwin` one, which isn't added to it (`android` for `linux` in the same
+  way). Programs for iOS link the static library in debug builds too. A Rust crate for
+  iOS is built on a Mac with Xcode too; rustc needs the target's standard library (`rustup target add
+  aarch64-apple-ios-sim`). Frameworks cannot be built from `sources`, and header lists are
   not per build condition.
 - On Windows, an export cannot be called by name from a package's C sources (the DLL cannot call
   into the executable), and `velt dev` cannot find the out-of-line stdio functions. Under

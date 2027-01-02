@@ -5,14 +5,26 @@
 //! glue/many.rs). The walk is [`super::changes`]'s, once per closure, so it only runs for a program
 //! that puts a function in `shared(...)`.
 
+mod again;
+mod says;
+
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
+use velt_common::{Diagnostic, Severity};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, TyId, TyKind};
+use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, TyId, TyKind};
+use crate::timings::pass;
 use crate::visit;
 
 use super::changes::{callee_changes, changes, in_library, Memo, Root, Roots};
-use super::settled::body;
+use super::fed::Field;
+use super::keyed::{Keyed, Site};
+use super::labels::share_fix;
+use super::settled::{body, Asking};
+use super::targets::Literals;
+pub(crate) use again::{left as captures_left, Kept as KeptCaptures};
 
 /// Does function `d` write its argument `i` where neither the argument's mode nor its parameter
 /// says so? The hooks that delete or define a member of an `any`, a typed array's method writing its elements through the array's buffer, and
@@ -49,51 +61,78 @@ pub(super) fn any_writer(name: &str) -> Option<&'static str> {
 }
 
 /// Put every closure and class `clone()` that changes what it holds in `Ctx::changes_held` (module
-/// docs).
+/// docs), by the answers a kept check gave where they hold ([`again`]).
 pub(crate) fn record_changed_captures(cx: &mut Ctx) {
     crate::body::lazy_std::prepare_walk(cx);
     cx.local_async = Default::default();
     add_object_changes(cx);
+    again::run(cx);
+}
+
+/// The closures and class `clone()`s that may change what they hold: those asked about.
+pub(super) struct Holders {
+    pub closures: Vec<DefId>,
+    /// With the type of what each clones.
+    pub clones: Vec<(DefId, TyId)>,
+}
+
+/// Does anything ask for them, and for the closures among them?
+pub(super) fn asked_for(cx: &mut Ctx) -> Option<bool> {
     // In a check by units (`crate::units`) a unit's closures get the flag whatever the program
     // shares (D2: a finished unit's facts can't depend on a later unit), and only the unit's
     // closures are looked at; a whole-program check looks only when it shares a function.
-    let base = cx.unit_base;
     let by_units = cx.units_stage != crate::units::Stage::Both;
     if !by_units && !shares_a_function(cx) {
-        return;
+        return None;
     }
     // Of the closures only lowering reads it; a plain check keeps no more than std's unit. The
     // `clone()`s below then don't see what a closure in a field changes: of theirs the check itself
     // reads `RegExp`'s alone (`ownership/many.rs`), which holds no closure.
-    let read = crate::body::lazy_std::lowers(cx) || cx.makes_unit();
-    let closures: Vec<DefId> = (base..cx.defs.len() as u32)
-        .filter(|_| read)
-        .map(DefId)
-        .filter(|d| matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if !f.captures.is_empty()))
-        .collect();
-    let clones: Vec<(DefId, TyId)> = (base..cx.defs.len() as u32)
-        .map(DefId)
-        .filter_map(|d| match &cx.defs[d.0 as usize] {
-            Some(Def::Fn(f)) if f.name.ends_with(".clone") && f.self_ty.is_some() => {
-                f.self_ty.map(|t| (d, t))
-            }
-            _ => None,
-        })
-        .collect();
-    // Only closures and library clone methods ask what their bodies change. A clone
-    // defined by the program counts as a change without inspecting its body.
-    if closures.is_empty() && clones.iter().all(|&(m, _)| !in_library(cx, m)) {
-        cx.changes_held.extend(clones.into_iter().map(|(m, _)| m));
-        return;
+    Some(crate::body::lazy_std::lowers(cx) || cx.makes_unit())
+}
+
+/// Those among the definitions `of`; `read`: the closures too.
+pub(super) fn holders(cx: &Ctx, of: impl Iterator<Item = DefId>, read: bool) -> Holders {
+    let (mut closures, mut clones) = (vec![], vec![]);
+    for d in of {
+        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
+            continue;
+        };
+        if read && !f.captures.is_empty() {
+            closures.push(d);
+        }
+        if let Some(this) = f.self_ty.filter(|_| f.name.ends_with(".clone")) {
+            clones.push((d, this));
+        }
     }
+    Holders { closures, clones }
+}
+
+/// What the walks of closures ask, with what was found of the whole program.
+pub(super) fn asking(cx: &mut Ctx, closures: &[DefId]) -> (Memo, Keyed) {
     crate::check_work::add_capture_setup();
-    let lits = super::WholeProgram::literals(cx);
-    let keyed = super::keyed::keyed_fields(cx, &lits, &closures);
-    let fed = std::rc::Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
-    let fed_sites = std::rc::Rc::new(keyed);
+    let lits = pass("captures: function values", || {
+        super::WholeProgram::literals(cx)
+    });
+    let mut keyed = pass("captures: stores by key", || {
+        super::keyed::keyed(cx, &lits, closures)
+    });
+    let fed = pass("captures: fields fed", || {
+        Rc::new(super::WholeProgram::fed(cx, keyed.fields.keys().copied()))
+    });
+    let fed_sites = Rc::new(std::mem::take(&mut keyed.fields));
+    (walks(lits, fed, fed_sites), keyed)
+}
+
+/// The memory of the walks, which know that of the program.
+pub(super) fn walks(
+    lits: Rc<Literals>,
+    fed: Rc<Option<FxHashSet<Field>>>,
+    fed_sites: Rc<FxHashMap<Field, Site>>,
+) -> Memo {
     // One for all of them: only whether there is a change is asked, and they call into the same
     // functions.
-    let mut memo = Memo {
+    Memo {
         fed,
         fed_sites,
         lits,
@@ -101,37 +140,35 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
         deep: true,
         checked: super::settled::checks(),
         ..Memo::default()
+    }
+}
+
+/// Does closure `c` change what it captured?
+pub(super) fn closure_changes(cx: &mut Ctx, c: DefId, memo: &mut Memo) -> bool {
+    velt_common::give_up::point();
+    let Some(f) = body(cx, c, memo) else {
+        return false;
     };
-    for c in closures {
-        velt_common::give_up::point();
-        let assigned = cx.try_fn(c).is_some_and(|i| i.assigns_capture);
-        let Some(f) = body(cx, c, &memo) else {
-            continue;
-        };
-        let roots: Roots = (f.captures.iter())
-            .filter(|k| !f.body.locals[k.inner.0 as usize].name.starts_with('#'))
-            .map(|k| {
-                let ty = f.body.locals[k.inner.0 as usize].ty;
-                (k.inner, (Root { local: k.inner, ty }, true))
-            })
-            .collect();
-        let mut found = vec![];
-        if !assigned {
-            let params = FxHashMap::default();
-            changes(cx, &f, &roots, &params, 0, &mut memo, &mut found);
-        }
-        if assigned || !found.is_empty() {
-            cx.changes_held.insert(c);
-        }
+    if cx.try_fn(c).is_some_and(|i| i.assigns_capture) {
+        return true;
     }
-    for (m, this) in clones {
-        let changes = !in_library(cx, m) || {
-            callee_changes(cx, m, 0, (true, this), 1, &mut memo).is_some()
-        };
-        if changes {
-            cx.changes_held.insert(m);
-        }
-    }
+    let roots: Roots = (f.captures.iter())
+        .filter(|k| !f.body.locals[k.inner.0 as usize].name.starts_with('#'))
+        .map(|k| {
+            let ty = f.body.locals[k.inner.0 as usize].ty;
+            (k.inner, (Root { local: k.inner, ty }, true))
+        })
+        .collect();
+    let mut found = vec![];
+    let params = FxHashMap::default();
+    changes(cx, &f, &roots, &params, 0, memo, &mut found);
+    !found.is_empty()
+}
+
+/// Does the class `clone()` `m`, of a value of type `this`, change it? One defined by the program
+/// counts as a change without a look at its body.
+pub(super) fn clone_changes(cx: &mut Ctx, (m, this): (DefId, TyId), memo: &mut Memo) -> bool {
+    !in_library(cx, m) || callee_changes(cx, m, 0, (true, this), 1, memo).is_some()
 }
 
 /// Records in `Ctx::closure_changes` the closures that change what they captured, for the report
@@ -140,27 +177,35 @@ pub(crate) fn record_changed_captures(cx: &mut Ctx) {
 /// that does). A plain one of the program where anything `leaves` its task: also one the analysis saw
 /// cross (`flags`), which it may not have refused; what the program gives its own `spawn` runs on a copy
 /// as documented, which the run time tells apart. Else only where an async closure changes something
-/// through it. Where anything leaves its task also each closure not seen to cross that captures
-/// something, for [`add_object_changes`].
+/// through it. Where anything leaves its task also each closure that captures something, for
+/// [`add_object_changes`].
 pub(super) fn record_closure_changes(
     cx: &mut Ctx,
     g: &super::graph::Graph,
     flags: &[u8],
     leaves: bool,
 ) {
-    let mut closures: Vec<(DefId, bool)> = (g.nodes.iter().zip(flags))
-        .filter_map(|(n, f)| match n {
-            super::graph::Node::Lit(c) => Some((*c, f & super::CROSSES != 0)),
+    let mut closures: Vec<DefId> = (g.nodes.iter())
+        .filter_map(|n| match n {
+            super::graph::Node::Lit(c) => Some(*c),
             _ => None,
         })
         .collect();
-    closures.extend(g.skipped.iter().map(|&c| (c, false)));
+    cx.crossed_closures = (g.nodes.iter().zip(flags))
+        .filter_map(|(n, f)| match n {
+            super::graph::Node::Lit(c) if f & super::CROSSES != 0 => Some(*c),
+            _ => None,
+        })
+        .collect();
+    closures.extend(&g.skipped);
     let is_async = |cx: &Ctx, c: DefId| match &cx.defs[c.0 as usize] {
-        Some(Def::Fn(f)) if !f.is_generator => Some(f.is_async),
+        // (A call of a generator function runs nothing yet, and the generator changes the variable on the task
+        // that made it, as a plain closure would.)
+        Some(Def::Fn(f)) => Some(f.is_async && !f.is_generator),
         _ => None,
     };
     let mut through = FxHashSet::default();
-    for &(c, _) in &closures {
+    for &c in &closures {
         if is_async(cx, c) == Some(true) {
             let info = cx.fn_info(c);
             if info.mutated_captures.is_empty() && info.mutated_through.is_empty() {
@@ -174,13 +219,13 @@ pub(super) fn record_closure_changes(
     if through.is_empty() && !leaves {
         return;
     }
-    for &(c, crosses) in &closures {
+    for &c in &closures {
         let plain = is_async(cx, c) == Some(false);
         if !plain && (is_async(cx, c).is_none() || cx.closure_changes.contains_key(&c)) {
             continue;
         }
         let own = &cx.fn_info(c).mutated_captures;
-        let alone = leaves && (!crosses || plain && !own.is_empty()) && !in_library(cx, c);
+        let alone = leaves && !in_library(cx, c);
         if alone || own.iter().any(|m| through.contains(m)) {
             let own = own.clone();
             cx.closure_changes.insert(c, (alone, own));
@@ -190,27 +235,111 @@ pub(super) fn record_closure_changes(
 
 /// Adds to what a closure of `Ctx::closure_changes` changes itself the objects it captured that it
 /// changes through a method or hands to a function that does (`FnInfo::known_captures`, found
-/// once modes are inferred), and drops the closures that then change nothing.
+/// once modes are inferred), and drops the closures that then change nothing. Of one the analysis saw
+/// cross each of them is asked for, as of a callback ([`super::changes`]): a function may be given such an
+/// object, or what holds it, and change something else.
 fn add_object_changes(cx: &mut Ctx) {
+    let crossed = std::mem::take(&mut cx.crossed_closures);
+    let mut ask: Option<Crossed> = None;
     let mut all = std::mem::take(&mut cx.closure_changes);
-    all.retain(|&c, (alone, own)| {
-        let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
-            return true;
+    let mut closures: Vec<DefId> = all.keys().copied().collect();
+    closures.sort_unstable();
+    for c in closures {
+        let (Some(Def::Fn(f)), Some(info)) = (&cx.defs[c.0 as usize], cx.try_fn(c)) else {
+            continue;
         };
-        let Some(info) = cx.try_fn(c) else {
-            return true;
+        let (is_async, through) = (f.is_async, !info.mutated_through.is_empty());
+        let Some((alone, own)) = all.get_mut(&c) else {
+            continue;
         };
         if *alone && !in_library(cx, c) {
-            for (i, k) in f.captures.iter().enumerate().take(64) {
-                let name = &f.body.locals[k.inner.0 as usize].name;
-                if info.known_captures & (1 << i) != 0 && own.iter().all(|(n, _)| n != name) {
-                    own.push((name.clone(), f.span));
+            let known = info.known_captures;
+            let more: Vec<(LocalId, String)> = (f.captures.iter().enumerate().take(64))
+                .filter(|(i, _)| known & (1 << i) != 0)
+                .map(|(_, k)| (k.inner, f.body.locals[k.inner.0 as usize].name.clone()))
+                .filter(|(_, name)| own.iter().all(|(n, _)| n != name))
+                .collect();
+            let span = f.span;
+            for (l, name) in more {
+                if !crossed.contains(&c) || changes_capture(cx, c, l, &mut ask) {
+                    own.push((name, span));
                 }
             }
         }
-        !own.is_empty() || (f.is_async && !info.mutated_through.is_empty())
-    });
+        if own.is_empty() && !(is_async && through) {
+            all.remove(&c);
+        }
+    }
     cx.closure_changes = all;
+}
+
+/// What closures that cross are asked ([`add_object_changes`]).
+struct Crossed {
+    whole: Asking,
+    certain: Asking,
+    /// The closures `spawn` is given itself, once one is asked about: what those lose is told by
+    /// `super::spawned`.
+    given: Option<FxHashSet<DefId>>,
+}
+
+/// Does closure `c` change what its capture `l` is? Where that isn't known, as it is changed by a name that is
+/// given another value too, no: the program runs, with a warning at the change.
+fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>) -> bool {
+    let Some(Def::Fn(f)) = &cx.defs[c.0 as usize] else {
+        return false;
+    };
+    let f = f.clone();
+    let ask = match ask {
+        Some(ask) => ask,
+        None => {
+            let lits = super::WholeProgram::literals(cx);
+            ask.insert(Crossed {
+                whole: Asking::whole(&lits),
+                certain: Asking::certain(&lits),
+                given: None,
+            })
+        }
+    };
+    let local = &f.body.locals[l.0 as usize];
+    let (name, ty) = (local.name.clone(), local.ty);
+    let roots: Roots = [(l, (Root { local: l, ty }, true))].into_iter().collect();
+    let (none, no_fns) = (FxHashSet::default(), FxHashMap::default());
+    let named = (&none, &no_fns);
+    let Some((_, span, _, via, _)) = ask.whole.change(cx, &f, &roots, named) else {
+        return false;
+    };
+    if ask.certain.changes(cx, &f, &roots, named) {
+        return true;
+    }
+    // (`spawn(f())` runs a plain `f` here, which gives the promise of an async one: nothing it has crosses.)
+    if !f.is_async && cx.ty.promise_payload(cx.fn_info(c).ret).is_some() {
+        return false;
+    }
+    let given = ask
+        .given
+        .get_or_insert_with(|| super::spawned::given_closures(cx));
+    if given.contains(&c) {
+        return false;
+    }
+    // (An error there says it already.)
+    let said = |d: &Diagnostic| {
+        let at = d.labels.first().map(|l| l.span);
+        d.severity == Severity::Error
+            && at.is_some_and(|s| s.file == f.span.file && f.span.lo <= s.lo && s.hi <= f.span.hi)
+    };
+    if cx.diags.iter().any(said) {
+        return false;
+    }
+    let by = via.map_or_else(|| "this".to_string(), |call| format!("`{call}`"));
+    let msg = format!(
+        "{by} may change `{name}` in a closure that runs on another task: the change would be made to a copy of it"
+    );
+    let note = format!(
+        "Node changes the one object. Return what the task computes and use that, or {}",
+        share_fix(cx, &name, ty)
+    );
+    cx.error(Diagnostic::warning(msg, span).with_note(note));
+    false
 }
 
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?

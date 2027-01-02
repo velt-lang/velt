@@ -21,7 +21,7 @@ use super::targets::Literals;
 use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, FnDef, LocalId, TyId};
 
-use super::changes::{changes, param_changes, Memo, Roots, MAX_DEPTH};
+use super::changes::{changes, param_changes, Found, Memo, Roots, MAX_DEPTH};
 use super::replies::{Bits, Question, Replies};
 
 /// The function, the parameter, whether the argument may be the captured value itself, and that
@@ -38,6 +38,8 @@ struct Walk {
     open: usize,
     /// What it asked about the captured value's type, and those it is made of did.
     asked: RefCell<Bits>,
+    /// It, or one it is made of, looked [`Settled::sideways`].
+    side: bool,
     /// How many calls down it started, and the most it went.
     depth: u32,
     deepest: u32,
@@ -50,6 +52,8 @@ struct Answer {
     change: Option<String>,
     /// How many calls further down its walk went.
     height: u32,
+    /// Its walk looked [`Settled::sideways`].
+    side: bool,
 }
 
 /// How many answers of a function other types are compared with. Where most types reply differently,
@@ -68,6 +72,8 @@ pub(super) struct Settled {
     /// The walks that found none and read one still under way: which, in the order they ended.
     open: Vec<Key>,
     opened: FxHashMap<Key, usize>,
+    /// A walk that is in no function called looked [`Settled::sideways`].
+    side: bool,
     /// Was a walk cut short? With [`Memo::deep`] the stack did that, and nothing of the way down is
     /// kept: the walks after it end at [`MAX_DEPTH`], or each would go down there again.
     was_cut: bool,
@@ -111,6 +117,9 @@ impl Settled {
             if let Some(w) = self.walking.last_mut() {
                 w.asked.borrow_mut().add(&a.asked);
                 w.deepest = w.deepest.max(depth + a.height);
+                w.side |= a.side;
+            } else {
+                self.side |= a.side;
             }
             return Some(a.change.clone());
         }
@@ -128,7 +137,7 @@ impl Settled {
     }
 
     /// `change` is the answer for `key`, whose walk asked `asked`.
-    fn keep(&mut self, key: Key, asked: &Bits, change: Option<String>, height: u32) {
+    fn keep(&mut self, key: Key, asked: &Bits, change: Option<String>, height: u32, side: bool) {
         let yes = self.replies.borrow().yes(key.3, asked);
         let answers = self.done.entry((key.0, key.1, key.2)).or_default();
         self.by_type.borrow_mut().insert(key, answers.len());
@@ -137,6 +146,7 @@ impl Settled {
             yes,
             change,
             height,
+            side,
         });
     }
 
@@ -145,6 +155,25 @@ impl Settled {
         if let Some(w) = self.walking.last_mut() {
             w.deepest = w.deepest.max(depth);
         }
+    }
+
+    /// The walk under way goes on in functions the code it is in doesn't name: those of the program's
+    /// function values that fit a call, or those its object literals store in a field.
+    pub(super) fn sideways(&mut self) {
+        match self.walking.last_mut() {
+            Some(w) => w.side = true,
+            None => self.side = true,
+        }
+    }
+
+    /// Did a walk look sideways since this was asked?
+    pub(super) fn looked_sideways(&mut self) -> bool {
+        std::mem::take(&mut self.side)
+    }
+
+    /// Was a walk cut short, whose "none" may be wrong?
+    pub(super) fn was_cut(&self) -> bool {
+        self.was_cut
     }
 
     /// The walk under way was cut short.
@@ -165,6 +194,7 @@ impl Settled {
             on: usize::MAX,
             open: self.open.len(),
             asked: RefCell::default(),
+            side: false,
             depth,
             deepest: depth,
         });
@@ -179,6 +209,7 @@ impl Settled {
             on,
             open,
             asked,
+            side,
             depth,
             deepest,
         }) = self.walking.pop()
@@ -187,8 +218,11 @@ impl Settled {
         };
         let asked = asked.into_inner();
         // The one it is within is made of it.
-        if let Some(w) = self.walking.last() {
+        if let Some(w) = self.walking.last_mut() {
             w.asked.borrow_mut().add(&asked);
+            w.side |= side;
+        } else {
+            self.side |= side;
         }
         self.went(deepest);
         let height = deepest - depth;
@@ -212,11 +246,11 @@ impl Settled {
                     self.opened.remove(&k);
                     // It read some of what this one is made of.
                     if none {
-                        self.keep(k, &asked, None, height);
+                        self.keep(k, &asked, None, height, side);
                     }
                 }
                 if none || r.is_some() {
-                    self.keep(key, &asked, r, height);
+                    self.keep(key, &asked, r, height, side);
                 }
             }
         }
@@ -253,7 +287,7 @@ pub(super) fn changes_kept(cx: &mut Ctx, key: Key, depth: u32, memo: &mut Memo) 
     }
     if too_deep {
         s.cut();
-        return None;
+        return memo.whole.then(|| "…".to_string());
     }
     s.enter(key, depth);
     let r = param_changes(cx, key, depth, memo);
@@ -278,6 +312,9 @@ fn check_shared(cx: &mut Ctx, key: Key, depth: u32, n: usize, memo: &Memo) {
         held: memo.held,
         any_field: memo.any_field,
         deep: memo.deep,
+        whole: memo.whole,
+        certain: memo.certain,
+        exact: memo.exact,
         alone: true,
         ..Memo::default()
     };
@@ -327,6 +364,20 @@ impl Asking {
         }
     }
 
+    /// [`new`](Self::new), where only a walk that saw everything says no ([`Memo::whole`]).
+    pub(super) fn whole(lits: &Rc<Literals>) -> Asking {
+        let mut ask = Asking::new(lits);
+        ask.any.whole = true;
+        ask
+    }
+
+    /// [`new`](Self::new), where only a change that is certain to be one counts ([`Memo::certain`]).
+    pub(super) fn certain(lits: &Rc<Literals>) -> Asking {
+        let mut ask = Asking::new(lits);
+        (ask.any.certain, ask.any.exact) = (true, true);
+        ask
+    }
+
     /// Do the locals `roots` of body `f` reach a value that is changed ([`any_change`])? With the
     /// `modeless` ones and the constants that hold functions ([`Memo::fns`]).
     pub(super) fn changes(
@@ -334,16 +385,25 @@ impl Asking {
         cx: &mut Ctx,
         f: &FnDef,
         roots: &Roots,
-        (modeless, fns): (&FxHashSet<LocalId>, &FxHashMap<LocalId, DefId>),
+        named: (&FxHashSet<LocalId>, &FxHashMap<LocalId, DefId>),
     ) -> bool {
+        self.change(cx, f, roots, named).is_some()
+    }
+
+    /// The first change of [`changes`](Self::changes).
+    pub(super) fn change(
+        &mut self,
+        cx: &mut Ctx,
+        f: &FnDef,
+        roots: &Roots,
+        (modeless, fns): (&FxHashSet<LocalId>, &FxHashMap<LocalId, DefId>),
+    ) -> Option<Found> {
         let asked = |cx: &mut Ctx, ask: &mut Memo| {
             ask.modeless.clone_from(modeless);
             ask.fns.clone_from(fns);
-            any_change(cx, f, roots, ask)
+            first_change(cx, f, roots, ask)
         };
-        if !asked(cx, &mut self.any) {
-            return false;
-        }
+        asked(cx, &mut self.any)?;
         let lits = self.any.lits.clone();
         let sure = self.sure.get_or_insert_with(|| {
             // Where a new value may get one of the app's: `c.vars` of `new Ctx(app)` is its own.
@@ -354,6 +414,9 @@ impl Asking {
             Memo {
                 fed: Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied())),
                 types: self.any.types.clone(),
+                whole: self.any.whole,
+                certain: self.any.certain,
+                exact: self.any.exact,
                 ..asking(&lits)
             }
         });
@@ -380,9 +443,14 @@ impl Asking {
 /// answers are kept, find every change that one with a memory of its own does
 /// ([`super::changes::changes`]): where they find none, that one needn't look.
 pub(super) fn any_change(cx: &mut Ctx, f: &FnDef, roots: &Roots, ask: &mut Memo) -> bool {
+    first_change(cx, f, roots, ask).is_some()
+}
+
+/// The first change of [`any_change`].
+fn first_change(cx: &mut Ctx, f: &FnDef, roots: &Roots, ask: &mut Memo) -> Option<Found> {
     let mut found = vec![];
     changes(cx, f, roots, &FxHashMap::default(), 0, ask, &mut found);
-    !found.is_empty()
+    found.into_iter().next()
 }
 
 /// The body of `d` to walk while the context is asked. Taken out of it, so that the walk of one

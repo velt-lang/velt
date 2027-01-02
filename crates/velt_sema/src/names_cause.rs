@@ -248,18 +248,32 @@ fn is_reason_as(cx: &Ctx, d: DefId) -> bool {
     matches!(&cx.defs[d.0 as usize], Some(Def::Fn(f)) if f.name == name)
 }
 
-/// The types of the causes the program's code gives its errors; `None` where one may be anything.
-pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
-    if !gives_cause(cx) {
-        return Some(vec![]);
-    }
-    let (options, set) = (options(cx)?, of_error(cx, SETTER)?);
-    let mut out = vec![];
-    let mut known = true;
-    let mut give = |x: &hir::Expr| out.push(crate::weak_threads::peel(x).ty);
-    // Whether one is what a `catch` took, which is one of the values the program throws.
-    let mut caught = false;
-    crate::names_errors::each_expr(cx, &mut |f, e| match &e.kind {
+/// The causes some code gives its errors ([`causes_given`]).
+#[derive(Default, Hash, PartialEq, Eq)]
+pub(crate) struct Causes {
+    types: Vec<TyId>,
+    /// One may be anything.
+    any: bool,
+    /// One is what a `catch` took, which is one of the values the program throws.
+    caught: bool,
+}
+
+/// What [`causes_given`] asks of each expression: the options a cause is given in, and the setter.
+fn asked(cx: &Ctx) -> Option<(DefId, DefId)> {
+    Some((options(cx)?, of_error(cx, SETTER)?))
+}
+
+/// The causes `e`, in function `f`, gives.
+fn causes_in(
+    cx: &Ctx,
+    (options, set): (DefId, DefId),
+    f: Option<&hir::FnDef>,
+    e: &hir::Expr,
+    out: &mut Causes,
+) {
+    let Causes { types, any, caught } = out;
+    let mut give = |x: &hir::Expr| types.push(crate::weak_threads::peel(x).ty);
+    match &e.kind {
         hir::ExprKind::AdtLit { fields, .. } if is_options(cx, e.ty, options) => {
             fields.iter().for_each(&mut give)
         }
@@ -271,13 +285,38 @@ pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
             Callee::Def(m, _) if is_reason_as(cx, *m) => {
                 let (again, others): (Vec<_>, Vec<_>) =
                     (args.iter()).partition(|x| crate::values_thrown::was_caught(cx, f, x));
-                caught |= !again.is_empty();
+                *caught |= !again.is_empty();
                 others.into_iter().for_each(&mut give);
             }
-            _ => known &= !to_options(cx, e, options),
+            _ => *any |= to_options(cx, e, options),
         },
         _ => {}
-    });
+    }
+}
+
+/// The causes the code of definition `d` gives, for a reload, which asks the edited ones alone.
+pub(crate) fn causes_of(cx: &Ctx, d: DefId) -> Option<Causes> {
+    let asked = asked(cx)?;
+    let mut out = Causes::default();
+    crate::names_errors::exprs_of(cx, d, &mut |f, e| causes_in(cx, asked, f, e, &mut out));
+    out.types.sort_unstable_by_key(|t| t.0);
+    out.types.dedup();
+    Some(out)
+}
+
+/// The types of the causes the program's code gives its errors; `None` where one may be anything.
+pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
+    if !gives_cause(cx) {
+        return Some(vec![]);
+    }
+    let asked = asked(cx)?;
+    let mut found = Causes::default();
+    crate::names_errors::each_expr(cx, &mut |f, e| causes_in(cx, asked, f, e, &mut found));
+    let Causes {
+        types: mut out,
+        any,
+        caught,
+    } = found;
     if caught {
         out.extend(crate::values_thrown::values_thrown(cx)?);
     }
@@ -288,7 +327,7 @@ pub(crate) fn causes_given(cx: &Ctx) -> Option<Vec<TyId>> {
         class.is_some_and(|d| error.is_some_and(|e| cx.class_extends(d, e)))
     };
     out.retain(|&t| !is_error(t));
-    known.then_some(out)
+    (!any).then_some(out)
 }
 
 /// The definitions of `cx`, std's unit, that convert an `any` to the options a cause is given in

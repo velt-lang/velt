@@ -6,12 +6,10 @@
 //!   `(DefId, type args)`, per-type glue, borrow-ABI thunks, async poll/drop functions, helpers).
 //! - [`FnLower`] builds one VIR function. For user functions abi.rs sets up params/locals and stmt.rs, expr.rs,
 //!   place.rs, call.rs, … lower the body; glue/ builds compiler-generated functions with the same CFG primitives
-//!   (cfg.rs). A stack of [`Scope`]s owns drop obligations, loop targets, `try` handlers and `finally` blocks, so
-//!   every exit edge emits exactly the cleanup it needs (drops.rs, errors.rs).
+//!   (cfg.rs). A stack of [`Scope`]s owns what each exit edge cleans up, and where it goes (drops.rs, errors.rs).
 //! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets a Bool flag (flags.rs).
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
-//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's location,
-//!   and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
+//! - Source locations (srcloc.rs): every statement records its HIR node's, and panics name theirs (track_caller.rs).
 
 mod abi;
 mod adapters;
@@ -46,6 +44,7 @@ mod any_get_builtin;
 mod any_glue;
 mod any_has;
 mod any_has_builtin;
+mod any_holds;
 mod any_iface;
 mod any_iface_adapters;
 mod any_index_key;
@@ -125,6 +124,7 @@ pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
 mod c_call;
 mod c_callback;
 mod c_export;
+pub(crate) use c_export::js_host_export;
 mod c_export_struct;
 pub(crate) mod c_global;
 mod c_handles;
@@ -283,6 +283,7 @@ mod numbering;
 mod operand;
 mod ops;
 mod option_text;
+mod panic_parts;
 mod param_any;
 mod param_attrs;
 mod part_copies;
@@ -306,6 +307,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_lasting;
 mod rc_tracked;
 mod receiver;
 mod record;
@@ -419,10 +421,9 @@ use crate::LowerOptions;
 
 pub(crate) use cfg::successors;
 pub(crate) use glue::Glue;
-// The VIR interpreter (tests) formats like the runtime.
 use glue::VtableKey;
 #[cfg(test)]
-pub(crate) use glue::{inspect_key, inspect_quote};
+pub(crate) use glue::{inspect_key, inspect_quote}; // the VIR interpreter formats like the runtime
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]

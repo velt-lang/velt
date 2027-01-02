@@ -1,0 +1,32 @@
+// velt/lang/hooks (internal): a thread's sleep on a word of memory on macOS (`#ulock`):
+// `__ulock_wait`, which every macOS that programs run on has (its public sister is from 14.4).
+
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "./mem_raw";
+
+/** `UL_COMPARE_AND_WAIT | ULF_NO_ERRNO`: wait while the 32-bit word holds the value. */
+const COMPARE_AND_WAIT: u32 = 0x01000001;
+
+declare c("c") function __ulock_wait(
+  op: u32,
+  addr: Ptr<u8> | null,
+  value: u64,
+  timeoutUs: u32,
+): i32;
+declare c("c") function __ulock_wake(op: u32, addr: Ptr<u8> | null, wakeValue: u64): i32;
+
+/** Sleeps while the `u32` at `word` is `expected`, at most `us` microseconds (0: no such limit). */
+export function waitOn(word: usize, expected: u32, us: u32): void {
+  // SAFETY: an aligned word of the caller's, alive at the call.
+  unsafe {
+    __ulock_wait(COMPARE_AND_WAIT, m.ptr(word), expected as u64, us);
+  }
+}
+
+/** Wakes one thread sleeping on the `u32` at `word`, if any. */
+export function wakeOne(word: usize): void {
+  // SAFETY: a wake only names the address.
+  unsafe {
+    __ulock_wake(COMPARE_AND_WAIT, m.ptr(word), 0);
+  }
+}

@@ -7,6 +7,7 @@ use crate::{lower_seeded, CountedSeed, LowerOptions};
 
 use super::std_src::check_src;
 
+mod cells;
 mod envs;
 mod starts;
 
@@ -711,9 +712,13 @@ async function main() {
 fn a_version_that_stops_proxying_is_a_representation_change() {
     let v2 = PROXY_V1.replace("wrap<State>(", "(");
     assert!(change(PROXY_V1, &v2).is_some());
-    // One that proxies something else keeps the types carried over.
-    let v2 = v2.replace("console.log(", "wrap({ a: 1 });\n  console.log(");
-    assert_eq!(change(PROXY_V1, &v2), None);
+    // One that proxies something else keeps the types carried over. (Each holds an error as an `any`: the
+    // first pass over a seed takes a conversion to throw, and so to hand one on, before it knows better.)
+    let failed =
+        "const failed: any = new Error(\"x\");\n  console.log(failed.message);\n  console.log(";
+    let v1 = PROXY_V1.replace("console.log(", failed);
+    let v2 = v2.replace("console.log(", &format!("wrap({{ a: 1 }});\n  {failed}"));
+    assert_eq!(change(&v1, &v2), None);
 }
 
 /// Classes held through a proxy: only the reads of their fields lead from one to the next.

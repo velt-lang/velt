@@ -1,0 +1,108 @@
+// A generator function that changes a variable it captured follows the rule of every other function: sent to
+// another task while the task that made it still has the variable, it is reported, as each task would change a copy
+// of its own. On its own task, or gone to the other one with all that has the variable, it runs.
+// requires: unwinding
+import { channel } from "velt/sync";
+import { catchPanic } from "velt/task";
+
+type Steps = { go: () => Generator<number>; count: () => number };
+
+function steps(): Steps {
+  let n = 0;
+  return {
+    go: function* () {
+      for (let i = 0; i < 3; i++) {
+        n += 1;
+        yield n;
+      }
+    },
+    count: () => n,
+  };
+}
+
+function told(p: unknown): string {
+  return (p as Error).message.replace(/ \(at [^)]*\)/, "").replace(/: each.*/, "");
+}
+
+function walk(go: any): number {
+  let sum = 0;
+  const g = go();
+  for (let i = 0; i < 3; i++) {
+    sum += g.next().value;
+  }
+  return sum;
+}
+
+async function text(from: ReadableStream<string>): Promise<string> {
+  let all = "";
+  for await (const part of from) all += part;
+  return all;
+}
+
+async function main() {
+  let n = 0;
+  const typed = function* () {
+    while (true) {
+      n += 1;
+      yield n;
+    }
+  };
+  const held: any = { go: typed };
+  const method: any = {
+    *go() {
+      while (true) {
+        n += 1;
+        yield n;
+      }
+    },
+  };
+  const loose: any = typed;
+  const ways: [string, () => Promise<number>][] = [
+    ["an any", async () => await spawn(async () => walk(loose))],
+    ["an object", async () => await spawn(async () => walk(held.go))],
+    ["a method", async () => await spawn(async () => walk(method.go))],
+    ["a worker", async () => await spawn((async () => walk(loose))(), { worker: 0 })],
+    [
+      "a channel",
+      async () => {
+        const c = channel<any>(1);
+        const to = c.clone();
+        const sum = spawn(async () => walk(await to.receive()));
+        await c.send({ ...held }.go);
+        return await sum;
+      },
+    ],
+  ];
+  for (const [name, way] of ways) {
+    try {
+      const got = await catchPanic(way);
+      console.log(name, "|", got, n);
+    } catch (p) {
+      console.log(name, "|", told(p), n);
+    }
+  }
+  // On the task that made them.
+  const slow = async function* () {
+    for (let i = 0; i < 3; i++) {
+      n += 1;
+      yield n;
+    }
+  };
+  console.log(walk(typed), walk(held.go), walk(method.go), n);
+  for await (const x of slow()) console.log(x, n);
+  const parts = async function* () {
+    for (const part of ["a", "b"]) {
+      n += 1;
+      yield part + n;
+    }
+  };
+  console.log(await text(ReadableStream.from(parts())), n);
+  // Sent with all that has the variable: it is the other task's.
+  const all = await spawn(async () => {
+    const s = steps();
+    for (const x of s.go()) {}
+    return s;
+  });
+  for (const x of all.go()) {}
+  console.log(all.count());
+}

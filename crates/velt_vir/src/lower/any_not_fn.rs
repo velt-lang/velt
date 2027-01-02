@@ -86,7 +86,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The call of std's `h`, which only throws a `TypeError`, with `args`: it ends the block.
-    fn call_type_error(&mut self, h: hir::DefId, args: Vec<Operand>, te: TyId) {
+    pub(super) fn call_type_error(&mut self, h: hir::DefId, args: Vec<Operand>, te: TyId) {
         let fid = self.cx.func_for(h, vec![]);
         let (ret, throws) = self.cx.call_sig(h, &[]);
         let throws = throws.or(Some(te));
@@ -415,7 +415,9 @@ impl FnLower<'_, '_> {
         self.branch(is, yes, no);
         self.switch_to(yes);
         // The message is dropped on the error's way out: the call that throws never returns.
-        if !self.throw_text_by(velt_common::std_hook!(class_call_error), out.clone()) {
+        // In std's code too: a class given to `map` as its callback.
+        let hook = velt_common::std_hook!(class_call_error);
+        if !self.refusing_an_any(|lw| lw.throw_text_by(hook, out.clone())) {
             let str_ty = self.cx.intern(TyKind::Str);
             let msg = self.any_unbox(&out, any_ty, str_ty);
             let m = Place::local(self.copy_to_temp(msg, Ty::Agg(STR_AGG)));

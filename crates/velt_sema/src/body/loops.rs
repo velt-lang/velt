@@ -224,6 +224,9 @@ impl FnCx<'_, '_> {
         if p.await_each {
             return self.for_await(iter, p, out);
         }
+        if self.for_of_union(iter, p, out) {
+            return;
+        }
         let it = self.for_of_source(iter);
         // (What a `shared` holds is read where it is, never held in a variable: through the view.)
         let by_index = self.reads_array_union(&it) && !frozen_source(self.cx, &it);

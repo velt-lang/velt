@@ -134,8 +134,8 @@ export function anyText(v: any, at: string): string {
       return "a function";
     }
     // JavaScript writes the function's source text, which a compiled function doesn't keep.
-    panic(
-      `TypeError: \`String\` of a function through \`any\` is not supported yet (#924) at ${at}`,
+    throw new TypeError(
+      `\`String\` of a function through \`any\` is not supported yet (#924) at ${at}`,
     );
   }
   if (Array.isArray(v)) {
@@ -195,27 +195,17 @@ export function anyJoin(v: any, sep: string, at: string): string {
 }
 
 /**
- * `xs.join(sep)` of an `any` `xs` (issue #1462): an array held is written as `anyJoin`
- * writes it, with `sep` as `String(sep)` writes it (`","` when it is `undefined`, as in
- * JavaScript); another value's own `join` is called.
+ * `xs.join(sep)` of an array `xs` held as `any` (issue #1462; velt_sema `any_join.rs` asks whether it is
+ * one): written as `anyJoin` writes it, with `sep` as `String(sep)` writes it (`","` when it is
+ * `undefined`, as in JavaScript).
  */
 export function anyJoinMethod(v: any, sep: any, at: string): any {
-  if (Array.isArray(v)) {
-    return anyJoin(v, sep === undefined ? "," : anyString(sep, at), at);
-  }
-  return v.join(sep);
+  return anyJoin(v, sep === undefined ? "," : anyString(sep, at), at);
 }
 
-/**
- * `xs.join()` of an `any` `xs`, with no argument written: an array held is joined with `","`;
- * another value's own `join` is called with none, where `xs.join(undefined)` passes one
- * (a `join(...parts: string[])` joins nothing, #3812).
- */
+/** `xs.join()` of an array `xs` held as `any`, with no argument written. */
 export function anyJoinNone(v: any, at: string): any {
-  if (Array.isArray(v)) {
-    return anyJoin(v, ",", at);
-  }
-  return v.join();
+  return anyJoin(v, ",", at);
 }
 
 /**

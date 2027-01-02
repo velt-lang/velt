@@ -42,9 +42,11 @@ use super::{all_std, BuildOptions, CheckScope, Session};
 
 mod bodies;
 mod checks;
+pub(super) mod packages;
 mod places;
 use bodies::Used;
 use checks::Checks;
+use packages::own_size;
 
 /// A first build that discovers async code in an import has only the load to go by.
 /// Keep a plain async function (192 std modules on Linux) below the limit and a file
@@ -98,7 +100,7 @@ pub(super) fn pays(
         return true;
     }
     let std = std_loaded(loaded);
-    let size = own_size(sess, loaded);
+    let size = own_size(sess, opts, loaded);
     let note = &note.for_size(loaded.stopped || size > LARGE_PROGRAM);
     if let (true, Some(why)) = (loaded.stopped, note.not_for_large()) {
         velt_sema::units_say(format_args!(
@@ -224,26 +226,14 @@ fn root_text(opts: &BuildOptions) -> String {
 /// Does the text of the program's root file have what brings much of std ([`bodies::names_much`]), or
 /// the word `async` or `await` and something that brings more of std than every program has: an
 /// import or a request, and for a build, which wants less of it, JSON or a `catch`? A server's root
-/// file starts it, so it has them.
+/// file starts it, so it has them. For a check also what prints a dynamic value
+/// ([`bodies::prints_dynamic`]).
 fn names_much(scope: &CheckScope, text: &str) -> bool {
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
     let much = has(&["import", "fetch("]) || !scope.check_only && has(&["JSON", "catch"]);
-    (has(&["async", "await"]) && much || bodies::names_much(scope.check_only, text))
+    let prints = || scope.check_only && bodies::prints_dynamic(text);
+    (has(&["async", "await"]) && much || bodies::names_much(scope.check_only, text) || prints())
         && !has(&["get message("])
-}
-
-/// Does the source of the package `name` count for the size of a program? Not of those the measurements
-/// above had: the server's and the databases' drivers, whose checks take few rounds.
-pub(super) fn counts(name: &str) -> bool {
-    name != "velt/net/http/server" && !name.starts_with("velt/db/")
-}
-
-/// The bytes of the program's source files and its packages' ([`counts`]), as they were written: without
-/// the room `velt dev` makes for edits.
-fn own_size(sess: &Session, loaded: &Loaded) -> usize {
-    let own = (loaded.modules.iter())
-        .filter(|m| !m.is_std && m.package.as_ref().is_none_or(|p| counts(p)));
-    own.map(|m| sess.sm.get(m.file).written().len()).sum()
 }
 
 /// How much of the program's source tells that it goes whole, where that is told by nothing else: a load for
@@ -254,8 +244,8 @@ pub(super) fn stops_above(note: &Note) -> Option<usize> {
 }
 
 /// Is it more than [`LARGE_PROGRAM`]?
-pub(super) fn is_large(sess: &Session, loaded: &Loaded) -> bool {
-    own_size(sess, loaded) > LARGE_PROGRAM
+pub(super) fn is_large(sess: &Session, opts: &BuildOptions, loaded: &Loaded) -> bool {
+    own_size(sess, opts, loaded) > LARGE_PROGRAM
 }
 
 /// The build cache's kind for the notes.
@@ -575,7 +565,7 @@ impl Rounds {
         };
         (asked && !sess.generator_build).then(|| {
             let (note, text) = (note(), root_text(opts));
-            let large = is_large(sess, loaded);
+            let large = is_large(sess, opts, loaded);
             let note = note.for_size(large);
             let note = match large && !scope.check_only {
                 true => note.asking_checks(opts),

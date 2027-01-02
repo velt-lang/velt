@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -19,12 +20,25 @@ use crate::locations::Locations;
 use crate::lockfile::{locked_sources, LOCK_FILE};
 use crate::manifest::Manifest;
 use crate::native::{NativeLib, NativeOrigin};
+use crate::other_release;
 use crate::tree_stamp::{Fetched, TreeCheck, TreeKind};
-use crate::with_std;
 use crate::workspace::{self, WorkspaceFile, WORKSPACE_FILE};
 
 /// The format this reads (`RECORD_FORMAT` of record.velt).
-const FORMAT: u32 = 4;
+const FORMAT: u32 = 5;
+
+/// The commit this compiler was built of ([`set_commit`]).
+static COMMIT: OnceLock<&str> = OnceLock::new();
+
+/// This compiler was built of `commit`: a record that a `velt` of another one wrote is written again, as it may
+/// find another thing in the same files (the targets a package's C is built for). Said once, at the start.
+pub fn set_commit(commit: &'static str) {
+    let _ = COMMIT.set(commit);
+}
+
+fn commit() -> &'static str {
+    COMMIT.get().copied().unwrap_or_default()
+}
 
 /// The environment variable that says which `package.local.velt` files count, as the record writes it:
 /// `auto` (or unset), `none`, one file, or `held:` with those that `velt dev` started with. `velt`
@@ -39,6 +53,7 @@ pub const FROM_SOURCE_VAR: &str = "VELT_NATIVE_FROM_SOURCE";
 struct Record {
     format: u32,
     velt: String,
+    commit: String,
     target: Option<String>,
     registry: String,
     cache: String,
@@ -200,8 +215,7 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
         let own = &manifest.package;
         let source = (sources.get(&package.name)).filter(|_| package.fetched);
         let source = source.map(String::as_str);
-        added.with_std = with_std::tested(&own.name, &own.version, source, &record.registry);
-        added.other_release = with_std::other_release(&own.name, source);
+        added.other_release = other_release::other_release(&own.name, source);
     }
     graph.set_fetched(fetched);
     if record.local_found {
@@ -236,6 +250,7 @@ impl Record {
     fn is_current(&self, root: &Path, opts: OpenOptions, loc: &Locations) -> bool {
         self.format == FORMAT
             && self.velt == env!("CARGO_PKG_VERSION")
+            && self.commit == commit()
             && self.target.as_deref() == opts.target
             && same_place(&self.registry, &loc.describe())
             && path(&self.cache) == path(&loc.cache.to_string_lossy())
