@@ -1,0 +1,2 @@
+/** What the words of the name of `T` are made into (gen.velt). */
+export declare generated("./gen") function words<T>(value: T): string;
