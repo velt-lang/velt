@@ -217,6 +217,7 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
             if let Some(fast) = &fast {
                 let mut cmd = unix_linker();
                 cmd.args(&fast.args).args(&args);
+                cmd.args(fast_ld::fold_equal(req.release));
                 // Kept to the end of the link, as `fast`.
                 let order = startup_order::file(req, os).filter(|_| fast.lld);
                 if let Some(order) = &order {
