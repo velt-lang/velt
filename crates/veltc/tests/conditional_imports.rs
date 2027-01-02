@@ -119,9 +119,8 @@ fn a_target_it_does_not_build_for_is_refused() {
         &["check", "--target", "bogus-triple"][..],
         &["check", "--std", "--target", "riscv64gc-unknown-linux-gnu"],
         &["check", "--target", "x86_64-apple-ios"],
-        &["check", "--target", "aarch64-linux-android"],
         &["build", "--target", "x86_64-apple-ios"],
-        &["build", "--target", "aarch64-linux-android"],
+        &["check", "--target", "armv7-linux-androideabi"],
         // Systems beside one it builds for.
         &["build", "--target", "aarch64-apple-tvos"],
         &["build", "--target", "aarch64-apple-ios-macabi"],
@@ -136,33 +135,6 @@ fn a_target_it_does_not_build_for_is_refused() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/lang/conditional_imports");
     let o = velt_with_home(&golden, &dir.join(".home"), &["check"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-}
-
-/// Android's triples have `linux` in their name, and a build took them for a Linux machine's: std's
-/// Linux files, glibc and its loader, without a word.
-#[test]
-fn a_build_for_android_is_refused() {
-    let tmp = test_dir::TestDir::new();
-    let dir = tmp.path();
-    write(
-        dir,
-        "main.velt",
-        "function main() {\n  console.log(\"hi\");\n}\n",
-    );
-    for target in ["aarch64-linux-android", "x86_64-linux-android"] {
-        for args in [
-            &["build", "main.velt", "--target", target][..],
-            &["build", "main.velt", "--release", "--target", target],
-            &["build", "main.velt", "--emit=vir", "--target", target],
-            &["run", "--target", target, "main.velt"],
-        ] {
-            let o = velt(dir, args);
-            let err = String::from_utf8_lossy(&o.stderr);
-            assert!(!o.status.success(), "{args:?}: {err}");
-            let said = format!("unsupported target `{target}`: velt does not build for Android");
-            assert!(err.contains(&said), "{args:?}: {err}");
-        }
-    }
 }
 
 /// std's own `#name`s pass the comparison: a program that reads and writes a file reaches
@@ -185,6 +157,41 @@ fn std_variants_a_file_program_reaches_check_on_every_target() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(o.status.success(), "{target:?}: {err}");
     }
+}
+
+/// std checks for Android, whose variants no other test on this machine reads; and a program for it
+/// needs the link kit, as this machine's linker would take its own C library.
+#[test]
+fn android_has_its_std_and_needs_its_kit() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    for target in ["aarch64-linux-android", "x86_64-linux-android"] {
+        let o = velt(dir, &["check", "--std", "--target", target]);
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    write(
+        dir,
+        "main.velt",
+        "function main() {\n  console.log(1);\n}\n",
+    );
+    let o = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["build", "main.velt", "--target", "aarch64-linux-android"])
+        .current_dir(dir)
+        .env("VELT_HOME", dir.join(".home"))
+        .env("VELT_LINKER", "system")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    // Its runtime is asked for first, where that was never built here.
+    let missing = err.contains("link kit") || err.contains("no runtime for");
+    assert!(!o.status.success() && missing, "{err}");
+    // Linux machines can't start one either, though the systems share their linker setup.
+    let o = velt(
+        dir,
+        &["run", "--target", "x86_64-linux-android", "main.velt"],
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(!o.status.success() && err.contains("adb push"), "{err}");
 }
 
 /// `velt check --std` checks every std file for the target given, those no build of that target
