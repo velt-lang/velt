@@ -95,6 +95,7 @@ fn every_name_lowering_looks_up_is_a_helper() {
         "__error",
         "__main_void",
         "__C_specific_handler",
+        "__errno",
         "__errno_location",
         "__TEXT",
         "__gcc_except_tab",

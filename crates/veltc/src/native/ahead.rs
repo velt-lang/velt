@@ -56,7 +56,12 @@ impl Ahead {
             let Some(CBundle::FromSource(out)) = &package.c_bundle else {
                 continue;
             };
-            let built = |name: &str| package.c_libraries.get(name).is_some_and(|l| l.is_built());
+            let built = |name: &str| {
+                package
+                    .c_libraries
+                    .get(name)
+                    .is_some_and(|l| l.is_built_for(target))
+            };
             if begun.contains(&out.as_path()) || !libraries(module).any(built) {
                 continue;
             }

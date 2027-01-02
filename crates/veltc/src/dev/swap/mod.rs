@@ -15,7 +15,7 @@ use velt_codegen_cl::{DevSession, Reload};
 
 use super::ahead::Word;
 use super::handed;
-use super::native::{source_files, Fingerprint};
+use super::native::{watched_files, Fingerprint};
 use ahead::Changed;
 pub use behind::Behind;
 pub use carried::Carried;
@@ -114,7 +114,7 @@ pub fn serve_reloads(
                     // Native libraries are never swapped (or unloaded): start over.
                     Reloaded::Restart {
                         reason: "a native library changed".into(),
-                        files: (source_files(opts.packages.as_ref()).into_iter())
+                        files: (watched_files(opts.packages.as_ref()).into_iter())
                             .map(Into::into)
                             .collect(),
                     }
@@ -727,7 +727,7 @@ fn lowered(program: &velt_vir::vir::Program, changed: Option<&[usize]>, whole: &
 /// them.
 fn files_read(sess: &Session, opts: &BuildOptions, carried: &Carried) -> Vec<ReadFile> {
     let mut files = super::read_files(sess);
-    let named = source_files(opts.packages.as_ref()).into_iter();
+    let named = watched_files(opts.packages.as_ref()).into_iter();
     files.extend(named.map(Into::into));
     let mut library = crate::driver::prebuilt_library_entries();
     library.extend(carried.kept.iter().flat_map(|k| k.library_files.clone()));

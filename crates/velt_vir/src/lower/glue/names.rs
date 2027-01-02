@@ -26,6 +26,7 @@ impl Glue {
             Glue::ObjDropDisposed => "objdropdisposed",
             Glue::CycleDispose => "cycledispose",
             Glue::CycleFields => "cyclefields",
+            Glue::CycleCell => "cyclecell",
             Glue::CycleGone => "cyclegone",
             Glue::QueuedDrop => "queueddrop",
             Glue::AnyArrayLoop => "anyarrayloop",

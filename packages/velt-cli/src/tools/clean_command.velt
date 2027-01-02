@@ -4,6 +4,7 @@
 import { ArgReader } from "../args/arg_reader";
 import { UsageError } from "../args/usage_error";
 import { currentPackage } from "../package/current";
+import { toolsDirectory } from "../package_tools/run_tool";
 import { status } from "../terminal/style";
 import { lstatSync, readDirSync, rmSync } from "velt/fs";
 import { join } from "velt/path";
@@ -23,9 +24,20 @@ export function parseClean(args: string[]): bool throws UsageError {
   return cache;
 }
 
-/** Deletes the `target/` of the package around the current directory. */
+/** Deletes the `target/` of the package around the current directory, and the tools built for it. */
 export function cleanPackage(): void throws VpmError {
-  const target = join(currentPackage(), "target");
+  const root = currentPackage();
+  const tools = toolsDirectory(root);
+  if (isDirectory(tools)) {
+    try {
+      rmSync(tools, { recursive: true });
+    } catch (e) {
+      throw new VpmError(
+        `cannot remove \`${tools}\`: ${(e as Error).message} (is a tool from it still running?)`,
+      );
+    }
+  }
+  const target = join(root, "target");
   if (!isDirectory(target)) {
     status("Clean", `nothing to remove (${target} does not exist)`);
     return;
