@@ -16,3 +16,16 @@ jsx_tag_children.velt:11:12: error: Property 'children' is missing in type '{}' 
 jsx_tag_children.velt:12:23: error: Type 'f64' is not assignable to type 'Element | undefined'.
   = note: in the children of <slot>
 jsx_tag_children.velt:13:19: error: cannot find `missing` in this scope
+jsx_tag_children.velt:14:16: error: This JSX tag's 'children' prop expects type '[Element, Element] | undefined' which requires multiple children, but only a single child was provided.
+jsx_tag_children.velt:15:16: error: Type '[Element, Element, Element]' is not assignable to type '[Element, Element] | undefined'.
+  = note: Source has 3 element(s) but target allows only 2.
+  = note: in the children of <two>
+jsx_tag_children.velt:16:24: error: Type 'string' is not assignable to type 'Element'.
+  = note: in the children of <two>
+jsx_tag_children.velt:17:20: error: Type 'string' is not assignable to type 'Element'.
+  = note: in the children of <named>
+jsx_tag_children.velt:18:18: error: Type 'Element' is not assignable to type 'Text'.
+  = note: in the children of <named>
+jsx_tag_children.velt:19:18: error: Type '[Element, Element]' is not assignable to type '[Element, Element, Element] | undefined'.
+  = note: Source has 2 element(s) but target requires 3.
+  = note: in the children of <three>

@@ -3,3 +3,6 @@
 <p>text 1 <b-x>1two<p>false</p></b-x></p>
 <div>12<slot><div id="d">in</div></slot></div>
 <slot><li>1</li></slot> 1
+<two><p>1</p><p>2</p></two> <two><li>2</li><li>3</li></two>
+<named>n<p>1</p></named> <named>5<p>1</p></named>
+<some><p>1</p><p>2</p><p>3</p></some> <some>text</some>

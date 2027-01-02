@@ -24,3 +24,6 @@ const count = (): Element => {
   return <li>{made}</li>;
 };
 console.log((<slot>{count()}</slot>).html, made);
+console.log((<two><p>1</p><p>2</p></two>).html, (<two>{count()}{count()}</two>).html);
+console.log((<named>n<p>1</p></named>).html, (<named>{5}<p>1</p></named>).html);
+console.log((<some><p>1</p><p>2</p><p>3</p></some>).html, (<some>text</some>).html);

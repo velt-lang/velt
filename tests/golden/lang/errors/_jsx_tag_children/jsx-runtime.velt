@@ -18,6 +18,10 @@ export type IntrinsicElements = {
   style: { media?: string; children?: "a{}" | "b{}" };
   br: { children?: never };
   slot: { children?: Element };
+  two: { children?: [Element, Element] };
+  three: { children?: [Element, Element, Element] };
+  named: { children: [Text, Element] };
+  some: { children?: readonly [Element, ...Element[]] | Text };
 };
 
 function show(c: Child): string {
