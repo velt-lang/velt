@@ -153,6 +153,12 @@ impl FnLower<'_, '_> {
                 self.goto(done);
                 self.switch_to(done);
             }
+            TyKind::Closure(_) => self.trace_fn_value(&place, ty, tv),
+            // A generic function value: its data is the box of a closure (trace_env.rs).
+            TyKind::Dyn(..) if self.cx.is_generic_fn_value(ty) => {
+                let data = Operand::Copy(proj(&place, Proj::Field(0)));
+                self.trace_fn_box(data, ty, tv);
+            }
             TyKind::Adt(..) if self.cx.is_class(ty) => self.trace_uncounted(place, ty, tv),
             // A dynamic value when `object` is weakly held (issue #926) or may be on a cycle a
             // collection walks: its descriptor says.

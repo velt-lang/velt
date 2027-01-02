@@ -153,7 +153,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
-        let code = cfunc(self.cx.func(Work::Fn(def, targs.clone())));
+        // By the form its type says, as where the closure is made (`closure_value`).
+        let adapter = self.closure_adapter(def, ty);
+        #[cfg(test)]
+        let adapter = adapter.filter(|_| !super::stored_forms::LEAVE_OUT.get());
+        let code = match adapter {
+            Some(e) => Work::Thunk(ThunkKind::Closure(e), def, targs.clone()),
+            None => Work::Fn(def, targs.clone()),
+        };
+        let code = cfunc(self.cx.func(code));
         self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {
@@ -298,7 +306,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             self.note_closure_code(def, &code, ty);
             // A marked one's environment holds its header: a rest entry (closure/fn_wrappers.rs).
-            if self.cx.fn_identity() || self.cx.marked_wrapper(def).is_some() {
+            // One made once is told from others by its code, as a declared function is.
+            let identity = self.cx.fn_identity() && !self.cx.is_once_made(def);
+            if identity || self.cx.marked_wrapper(def).is_some() {
                 return self.identity_closure(def, ty, code, borrowed || in_frame, kept);
             }
             match in_frame {
