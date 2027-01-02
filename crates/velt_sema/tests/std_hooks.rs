@@ -498,7 +498,8 @@ fn every_hook_resolves_with_its_signature() {
 /// (`velt_common` `hook_sig.rs`). This program holds an `any`, arrays and functions, and has no
 /// class object, no reference to a host value, no `**`, no `catchUnwind`, no weak collection, no
 /// `RwLock`, no tuple converted to or from `any`, no `NativeCallback` and
-/// no `get message()` on an error class, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
+/// no `get message()` on an error class, and no call of an array's method that few programs call
+/// through `any`, which the unchecked hooks wait for. Its `any` may hold a float, so the float writers are
 /// checked (`TextFloat`).
 #[test]
 fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
@@ -638,6 +639,16 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "added_delete",
             "added_any",
             // The array in the program's `any` is not a Buffer.
+            "any_arr_flat",
+            "any_arr_find_last",
+            "any_arr_find_last_index",
+            "any_arr_to_reversed",
+            "any_arr_to_sorted",
+            "any_arr_to_spliced",
+            "any_arr_with",
+            "any_arr_keys",
+            "any_arr_values",
+            "any_arr_entries",
             "any_bytes_to_string",
             "any_bytes_write",
             "any_bytes_equals",

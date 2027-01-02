@@ -766,7 +766,7 @@ mod class_methods;
 #[path = "live_roots.rs"]
 pub(super) mod roots;
 pub(super) use constructs::def_name;
-pub(crate) use constructs::{ask_hook, assume, too_late, Assumed};
+pub(crate) use constructs::{ask_hook, ask_list_method, assume, too_late, Assumed};
 use constructs::{demanded_for, evaluate, format_bit, hook_class};
 pub(crate) use extra_keys::{has_keyed_types, live_keepers, own_keepers, takes_dynamic};
 use impls::live_impls;

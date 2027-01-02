@@ -82,6 +82,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/any_record",
     // Built-in methods of an `any` and views of one as an array (lazy_std/live_dynamic.rs).
     "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_more",
     "std/lang/hooks/any_methods",
     "std/lang/hooks/any_string_patterns",
     "std/lang/hooks/array_view",

@@ -97,8 +97,16 @@ pub const SHARE_OFF_MODULE_ENTRY: &str = "lang_hooks_share_off";
 
 /// The modules of the methods of `Object.prototype` an object held as `any` answers
 /// (std/lang/hooks/any_own.velt, any_own_proxy.velt): their hooks are live only in a program that
-/// calls one (velt_sema `Ctx::calls_object_method`), wherever std is loaded.
-pub const OWN_MODULE_ENTRIES: [&str; 2] = ["lang_hooks_any_own", "lang_hooks_any_own_proxy"];
+/// calls one (velt_sema `Ctx::calls_object_method`), wherever std is loaded. So are the methods of
+/// an array held as `any` that few programs call, each where the program names it.
+pub const OWN_MODULE_ENTRIES: [&str; 3] = [
+    "lang_hooks_any_own",
+    "lang_hooks_any_own_proxy",
+    LATER_LISTS,
+];
+
+/// The module of those methods of an array (std/lang/hooks/any_array_more.velt).
+pub const LATER_LISTS: &str = "lang_hooks_any_array_more";
 
 // The table: these rows, then each `*_hooks.rs` file's (the `with_*_hooks!` chain), to `hooks!`.
 with_proxied_hooks! {

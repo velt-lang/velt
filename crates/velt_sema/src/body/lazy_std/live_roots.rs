@@ -366,8 +366,9 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     let share_off = velt_common::std_hooks::SHARE_OFF_MODULE_ENTRY;
     // Nor those of a method of `Object.prototype` called through an `any`: the call asks for them
     // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
-    // the program calls one.
-    let [own, _] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    // the program calls one. Nor an array's methods few programs call through an `any`, each asked
+    // for by a call that names it (`ask_list_method`).
+    let [own, _, lists] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
     // Nor those of the executor's jobs, which are live where the program asks for one
     // (`super::super::sched_lists::sched_job_hooks`).
     let job = |name| super::super::SCHED_JOBS.iter().any(|j| j.1 == name);
@@ -377,6 +378,7 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
             && h.module_entry != blocks
             && h.module_entry != share_off
             && h.module_entry != own
+            && h.module_entry != lists
             && !job(h.qualified())
     });
     looked

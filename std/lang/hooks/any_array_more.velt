@@ -1,0 +1,175 @@
+// velt/lang/hooks (internal): the methods of arrays called through `any` that few programs call
+// (issue #924): `flat`, `findLast`, `findLastIndex`, the copying forms (`toReversed`, `toSorted`,
+// `toSpliced`, `with`) and the iterators. Loaded with the first call that names one of them
+// (velt_sema dynamic_member.rs); any_array_methods.velt has the others, and says how arguments and
+// elements are converted. What a copying form gives is an `any[]`, as what it is given needn't be of
+// the array's type.
+
+import { anyArg, anyComparatorError, anyFnArg, anyIntArg } from "./any_methods";
+import { anySort } from "./any_array_sort";
+import { arrayWithCapacity, hookCall } from "velt/lang/intrinsics";
+import { IteratorCursor } from "velt/lang/map/cursor";
+import { MapPlace } from "velt/lang/map/place";
+import { MapWalk } from "velt/lang/map/walk";
+
+/** The elements of `a` as `any`, in a list of their own. */
+function copied<T>(a: T[]): any[] {
+  const out: any[] = arrayWithCapacity(a.length);
+  for (const x of a) {
+    out.push(x);
+  }
+  return out;
+}
+
+/** Adds `x` to `out`, and the elements of an array in its place, `depth` levels of them. */
+function flatten(out: any[], x: any, depth: i64): void {
+  if (depth < 0 || !(Array.isArray(x) || hookCall("any_is_array_proxy", x))) {
+    out.push(x);
+    return;
+  }
+  const n = x.length as number;
+  for (let i = 0; i < n; i++) {
+    flatten(out, x[i], depth - 1);
+  }
+}
+
+export function anyArr_flat<T>(a: T[], args: any[]): any {
+  const depth = anyIntArg(args, 0, 1);
+  const out: any[] = [];
+  const n = a.length;
+  for (let i: usize = 0; i < n && i < a.length; i++) {
+    flatten(out, a[i], depth < 0 ? -1 : depth - 1);
+  }
+  return out;
+}
+
+/** The position of the last element `f` holds for, or -1. */
+function lastPlace<T>(a: T[], f: any): i64 {
+  for (let i = a.length as i64 - 1; i >= 0; i--) {
+    const e: any = (i as usize) < a.length ? a[i as usize] : undefined;
+    if (f(e, i as number, a)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function anyArr_findLast<T>(a: T[], args: any[]): any {
+  const f = anyFnArg(args, 0);
+  for (let i = a.length as i64 - 1; i >= 0; i--) {
+    const e: any = (i as usize) < a.length ? a[i as usize] : undefined;
+    if (f(e, i as number, a)) {
+      return e;
+    }
+  }
+  return undefined;
+}
+
+export function anyArr_findLastIndex<T>(a: T[], args: any[]): any {
+  return lastPlace(a, anyFnArg(args, 0)) as number;
+}
+
+export function anyArr_toReversed<T>(a: T[], args: any[]): any {
+  const out = copied(a);
+  out.reverse();
+  return out;
+}
+
+export function anyArr_toSorted<T>(a: T[], args: any[]): any throws TypeError {
+  const f = anyArg(args, 0);
+  if (f !== undefined && typeof f !== "function") {
+    throw new TypeError(anyComparatorError(f));
+  }
+  const out = copied(a);
+  anySort(out, f);
+  return out;
+}
+
+export function anyArr_toSpliced<T>(a: T[], args: any[]): any {
+  const out = copied(a);
+  const given = args.length as i64;
+  const start = anyIntArg(args, 0, 0);
+  const count = given === 0 ? 0 : given === 1 ? 9223372036854775807 : anyIntArg(args, 1, 0);
+  out.splice(start, count, ...args.slice(2));
+  return out;
+}
+
+export function anyArr_with<T>(a: T[], args: any[]): any throws RangeError {
+  const at = anyIntArg(args, 0, 0);
+  const i = at < 0 ? at + (a.length as i64) : at;
+  if (i < 0 || i >= (a.length as i64)) {
+    throw new RangeError(`Invalid index : ${at}`);
+  }
+  const out = copied(a);
+  out[i as usize] = anyArg(args, 1);
+  return out;
+}
+
+/**
+ * What an iterator of an array held as `any` reads it through, as it goes: the place's `pos` is the
+ * next index to look at, `at` the one it is at. The iterator is a `MapIterator`, which a loop, a
+ * spread and `Array.from` through `any` know; only its printed name differs from Node's.
+ */
+class AnyArrayWalk<T> implements MapWalk<any> {
+  private items: T[];
+  private keys: bool;
+  private elements: bool;
+
+  constructor(items: T[], keys: bool, elements: bool) {
+    this.items = items;
+    this.keys = keys;
+    this.elements = elements;
+  }
+
+  advance(c: IteratorCursor): bool {
+    const i = c.place.pos;
+    if (i >= this.items.length) {
+      return false;
+    }
+    c.place = { ...c.place, at: i, pos: i + 1 };
+    return true;
+  }
+
+  read(c: IteratorCursor): any {
+    const i = c.place.at;
+    if (!this.elements) {
+      return i as number;
+    }
+    const e: any = i < this.items.length ? this.items[i] : undefined;
+    if (!this.keys) {
+      return e;
+    }
+    const pair: any[] = [i as number, e];
+    return pair;
+  }
+
+  rest(c: IteratorCursor): any[] {
+    const out: any[] = [];
+    while (this.advance(c)) {
+      out.push(this.read(c));
+    }
+    return out;
+  }
+
+  pairs(): bool {
+    return this.keys && this.elements;
+  }
+}
+
+/** The iterator over `a`: its indexes (`keys`), its elements, or both as pairs. */
+function walking<T>(a: T[], keys: bool, elements: bool): any {
+  const place: MapPlace = { pos: 0, at: 0, next: 0, renumbers: 0, off: 0, segEnd: 0, found: false };
+  return new MapIterator<any>(new AnyArrayWalk<T>(a, keys, elements), { place: place });
+}
+
+export function anyArr_keys<T>(a: T[], args: any[]): any {
+  return walking(a, true, false);
+}
+
+export function anyArr_values<T>(a: T[], args: any[]): any {
+  return walking(a, false, true);
+}
+
+export function anyArr_entries<T>(a: T[], args: any[]): any {
+  return walking(a, true, true);
+}

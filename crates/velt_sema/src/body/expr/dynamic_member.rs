@@ -384,11 +384,11 @@ impl FnCx<'_, '_> {
         }
         let user = !self.cx.scopes[self.module].is_std;
         if user {
+            crate::body::lazy_std::ask_list_method(self.cx, &prop.name);
             let names = &mut self.cx.method_facts.call_names;
             names.insert(prop.name.clone());
             if args.iter().any(crate::read_first::may_run_code) {
-                let names = &mut self.cx.method_facts.call_first;
-                names.insert(prop.name.clone());
+                (self.cx.method_facts.call_first).insert(prop.name.clone());
             }
         }
         let key = self.key_lit(&prop.name, prop.span);
