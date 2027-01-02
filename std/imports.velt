@@ -379,6 +379,8 @@ export const imports: Imports = {
    * and `memset`, or a Velt loop on the JS host, which has no C library.
    */
   "#bytes-move": { js: "./lang/bytes/move_js.velt", default: "./lang/bytes/move_c.velt" },
+  /** The scan of a regular expression that looks at sixteen bytes a step (std/text/regex/prefilter.velt). */
+  "#regex-wide": { wasm: "./text/regex/wide_few.velt", default: "./text/regex/wide.velt" },
   /**
    * velt/lang/bytes's largest allocation (std/lang/bytes/raw.velt): a 32-bit target's on
    * WebAssembly, none natively.
