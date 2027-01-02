@@ -573,8 +573,7 @@ fn names_one_of(modules: &[&str], name: &str) -> bool {
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
 /// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array
-/// view's and the typed record view's checks at a caught conversion convert their elements
-/// inside a `try` (#5294).
+/// view's and the typed record view's checks at a caught conversion convert their elements in a `try` (#5294).
 pub const CAST_CATCH_MODULES: [&str; 3] = [
     "std/lang/hooks/array_view",
     "std/lang/hooks/any_record",
