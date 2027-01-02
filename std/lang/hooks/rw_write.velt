@@ -32,6 +32,7 @@ import {
   INSIDE,
   ld64,
   ld64Acq,
+  ld64Sc,
   lockSlow,
   MAX_INHIBIT,
   MUTEX,
@@ -46,6 +47,18 @@ import {
 
 /** `until` while a writer revoked the bias and does not hold `lock` yet: no reader biases it. */
 const NEVER: u64 = 18446744073709551615;
+
+/** The low bits of `W_OWNER` beside the record. */
+const OWNER_BITS: usize = 7;
+
+/** In a thread's record: the `RwLock` it waits for to hold it alone, or 0. Other threads read it. */
+const R_WAITS: usize = 224;
+
+/** 1 once a thread stops the program for waiting for itself (`waitAlone`). */
+const STOPPED = new Atomic<u32>(0);
+
+/** In that word: a thread looks at the lock. */
+const PINNED: u64 = 1;
 
 /**
  * `rw.write(f)` on the `RwLock` at `p`: the lock alone; this thread's record, for the unlock.
@@ -77,7 +90,7 @@ function writeBusy(p: usize, r: usize): void {
         : "deadlock: `write` on an `RwLock` inside its own `write` callback",
     );
   }
-  writeSlow(p);
+  waitAlone(p, r);
 }
 
 /** Ends the write that `rwWrite` returned `reader` for. */
@@ -103,15 +116,121 @@ export function rwReadAlone(p: usize, reader: usize): usize {
     if (outer !== 0) {
       return aloneAgain(r, outer);
     }
-    readAloneBusy(p);
+    readAloneBusy(p, r);
   }
   own(p, (r | READS) as u64);
   return r;
 }
 
 @noInline
-function readAloneBusy(p: usize): void {
+function readAloneBusy(p: usize, r: usize): void {
+  waitAlone(p, r);
+}
+
+/**
+ * Waits for the `RwLock` at `p`, busy, to hold it alone. A thread that holds one alone may wait for another
+ * in a callback nested in the first, and the other's thread for this one's: none of them would go on.
+ * So each says what it waits for, and looks: the last of them to wait finds the ring and stops the program.
+ */
+function waitAlone(p: usize, r: usize): void {
+  waits(r, p);
+  // (Two that see it at once: one says so, the other waits for the end.)
+  if (waitsForItself(p, r) && STOPPED.exchange(1, "relaxed") === 0) {
+    h.stop(
+      "deadlock: callbacks of `RwLock`s nested in each other wait for each other's lock (readers of a value that holds a function, an `any` or an object of a class with subclasses take turns): lock them in the same order everywhere, or keep both values in one `RwLock`",
+    );
+  }
   writeSlow(p);
+  waits(r, 0);
+}
+
+/**
+ * The thread of record `r` waits for the `RwLock` at `p` (0: for none). Not while another thread looks at the
+ * lock it waited for (`PINNED`): the lock lives as long as this thread waits for it.
+ */
+function waits(r: usize, p: usize): void {
+  const a = r + R_WAITS;
+  while (true) {
+    const was = ld64(a) & ~PINNED;
+    // Sequentially consistent: of threads that wait for each other, the last one's look comes after
+    // the stores of all.
+    if (cas64Sc(a, was, p as u64) === was) {
+      return;
+    }
+    atomicSpinHint();
+  }
+}
+
+/** The record of the thread that holds the `RwLock` at `p` alone, or 0. */
+function holder(p: usize): usize {
+  return (ld64Sc(p + W_OWNER) as usize) & ~OWNER_BITS;
+}
+
+/** The record of the thread that holds what the one of record `r` waits for, or 0. */
+function holderFor(r: usize): usize {
+  const a = r + R_WAITS;
+  while (true) {
+    const p = ld64Sc(a) & ~PINNED;
+    if (p === 0) {
+      return 0;
+    }
+    if (cas64Sc(a, p, p | PINNED) === p) {
+      const of = holder(p as usize);
+      // SAFETY: a word of a record, which are never freed; only who pinned it changes it now.
+      unsafe {
+        addressAtomicStore<u64>(a, p, "release");
+      }
+      return of;
+    }
+    atomicSpinHint();
+  }
+}
+
+/** The longest ring of waiting threads looked for. */
+const RING: u32 = 16;
+
+/**
+ * Does the thread that holds the `RwLock` at `p` wait, through others or itself, for the one of record
+ * `r`, which is about to wait for it? Only where none of them can go on. What `r` holds it holds all along,
+ * so one seen waiting for that stays as it is, with what it holds; one seen waiting for that one's in the
+ * next walk does too; and so on. So as many walks as there are threads, and one, each finding the same
+ * threads, prove it.
+ */
+function waitsForItself(p: usize, r: usize): bool {
+  const n = ring(p, r, 0, false);
+  return n !== 0 && ringStays(p, r, n);
+}
+
+@noInline
+function ringStays(p: usize, r: usize, n: u32): bool {
+  const seen = m.lastingZeroed((RING as usize) * 8);
+  let stays = ring(p, r, seen, true) === n;
+  for (let i: u32 = 0; i <= n && stays; i++) {
+    stays = ring(p, r, seen, false) === n;
+  }
+  m.lastingRelease(seen);
+  return stays;
+}
+
+/**
+ * How many threads wait, one for the next, from the holder of the `RwLock` at `p` to `r`; 0: it doesn't get
+ * there, or not by the threads listed at `seen`, unless that is 0 or `lists` has them listed there.
+ */
+function ring(p: usize, r: usize, seen: usize, lists: bool): u32 {
+  let of = holder(p);
+  for (let n: u32 = 1; n <= RING && of !== 0; n++) {
+    const at = seen + ((n - 1) as usize) * 8;
+    if (lists) {
+      m.st(at, of);
+    } else if (seen !== 0 && m.ld(at) !== of) {
+      return 0;
+    }
+    if (of === r) {
+      return n;
+    }
+    of = holderFor(of);
+  }
+  return 0;
 }
 
 /** `rwReadAlone` on a thread that holds the lock alone already, for `outer`. */

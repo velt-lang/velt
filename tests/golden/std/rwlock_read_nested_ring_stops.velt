@@ -1,0 +1,42 @@
+// check: only with VELT_THREADS=4
+// Two tasks read two `RwLock`s in each other, in opposite orders, where readers take turns (the values hold
+// objects by their interface). Each holds the one the other waits for: the program stops and says so.
+interface Shape {
+  size(): number;
+}
+
+class Square implements Shape {
+  size(): number {
+    return 4;
+  }
+}
+
+class Line implements Shape {
+  size(): number {
+    return 2;
+  }
+}
+
+class Store {
+  shapes: Shape[] = [new Square(), new Line()];
+}
+
+const inside = new Atomic(0);
+
+async function nested(a: shared<RwLock<Store>>, b: shared<RwLock<Store>>): Promise<number> {
+  return a.read((x) => {
+    inside.add(1);
+    while (inside.load() < 2) {}
+    return x.shapes[0].size() + b.read((y) => y.shapes[1].size());
+  });
+}
+
+async function main() {
+  const a = shared(new RwLock(new Store()));
+  const b = shared(new RwLock(new Store()));
+  const one = spawn(nested(a, b));
+  const two = spawn(nested(b, a));
+  console.log((await one) + (await two));
+}
+
+main();

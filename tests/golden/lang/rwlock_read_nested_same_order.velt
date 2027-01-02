@@ -1,0 +1,63 @@
+// check: also with VELT_THREADS=8
+// Tasks read `RwLock`s in each other, always in the same order, where readers take turns, and write them: they
+// wait for each other, and none for itself.
+interface Shape {
+  size(): number;
+}
+
+class Square implements Shape {
+  size(): number {
+    return 4;
+  }
+}
+
+class Line implements Shape {
+  size(): number {
+    return 2;
+  }
+}
+
+class Store {
+  shapes: Shape[] = [new Square(), new Line()];
+  n = 0;
+}
+
+type Lock = shared<RwLock<Store>>;
+
+async function work(id: number, ls: Lock[]): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 2000; r++) {
+    const i = (id + r) % 3;
+    if (r % 7 === 0) {
+      ls[i + 1].write((x) => {
+        x.n++;
+      });
+    }
+    sum += ls[i].read(
+      (x) =>
+        x.shapes[0].size() +
+        ls[i + 1].read(
+          (y) => y.shapes[1].size() + (i < 2 ? ls[3].read((z) => z.shapes[0].size()) : 1),
+        ),
+    );
+  }
+  return sum;
+}
+
+async function main() {
+  const ls: Lock[] = [];
+  for (let i = 0; i < 4; i++) {
+    ls.push(shared(new RwLock(new Store())));
+  }
+  const tasks: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    tasks.push(spawn(work(i, ls)));
+  }
+  let sum = 0;
+  for (const t of tasks) {
+    sum += await t;
+  }
+  console.log(sum, ls.map((l) => l.read((x) => x.n)).join());
+}
+
+main();
