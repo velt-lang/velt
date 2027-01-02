@@ -251,6 +251,7 @@ fn types_resolve_per_target() {
         ret: CType::Void,
         params: vec![void_ptr.clone()],
         variadic: false,
+        convention: None,
     })));
     assert_eq!(h.resolve("void (*)(void *)", 64), takes_void_ptr);
     assert_eq!(h.resolve("void (*const)(void *)", 64), takes_void_ptr);
@@ -338,6 +339,48 @@ fn structs_are_found_by_tag_and_typedef() {
     assert!(h.record("either").unwrap().0.union);
     assert!(h.record("tight").unwrap().0.packed);
     assert!(h.record("nothing").is_none());
+}
+
+/// Windows' headers declare most callbacks `__attribute__((cdecl))`, which clang prints after the
+/// parameters: none of it is the last one's. A convention of another target is kept.
+#[test]
+fn attributes_after_a_function_pointer_are_not_its_last_parameter() {
+    let h = Headers::default();
+    let sig = |written: &str, long_bits: u32| match h.resolve(written, long_bits) {
+        CType::FunctionPointer(Some(sig)) => *sig,
+        other => panic!("{written}: {other:?}"),
+    };
+    for (plain, list) in [
+        ("int (*)(const void *, const void *)", 2),
+        ("void (*)(void)", 0),
+        ("void (*const)(const char *, ...)", 1),
+    ] {
+        for attributes in [
+            "__attribute__((cdecl))",
+            "__attribute__((__cdecl__)) __attribute__((noreturn))",
+        ] {
+            let with = sig(&format!("{plain} {attributes}"), 32);
+            assert_eq!(with, sig(plain, 32), "{plain} {attributes}");
+            assert_eq!((with.params.len(), with.convention), (list, None));
+        }
+    }
+    let of = |attribute: &str, long_bits| {
+        sig(
+            &format!("int (*)(int) __attribute__(({attribute}))"),
+            long_bits,
+        )
+        .convention
+    };
+    assert_eq!(of("ms_abi", 32), None);
+    assert_eq!(of("ms_abi", 64).as_deref(), Some("ms_abi"));
+    assert_eq!(of("sysv_abi", 64), None);
+    assert_eq!(of("sysv_abi", 32).as_deref(), Some("sysv_abi"));
+    assert_eq!(of("vectorcall", 32).as_deref(), Some("vectorcall"));
+    // A pointer to one, which C writes a callback into.
+    assert_eq!(
+        h.resolve("void (**)(void *) __attribute__((cdecl))", 32),
+        h.resolve("void (**)(void *)", 32)
+    );
 }
 
 /// A struct defined inside another one has its own line, not the outer struct's.
