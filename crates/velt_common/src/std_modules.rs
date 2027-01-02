@@ -464,9 +464,8 @@ macro_rules! std_dir {
 }
 
 /// The modules that implement `Proxy` and `Reflect` (std/lang/proxy, apart from the array
-/// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user
-/// module's do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap
-/// sites (`ProxyHandler`).
+/// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user module's
+/// do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap sites (`ProxyHandler`).
 pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/proxy",
     "std/lang/proxy/descriptor",

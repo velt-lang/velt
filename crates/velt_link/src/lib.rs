@@ -205,7 +205,7 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
         }
         TargetOs::Ios => {
             let mut cmd = ios::linker(req.target);
-            cmd.args(unix_args(req, os));
+            cmd.args(unix_args(req, os)?);
             run_linker(cmd)
         }
         TargetOs::Linux | TargetOs::MacOs => {
@@ -603,9 +603,11 @@ mod tests {
                 release: false,
                 native: &[],
                 c_libs: &libs,
+                library: None,
             },
             TargetOs::Ios,
-        );
+        )
+        .unwrap();
         let args: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
         assert!(args[1].starts_with("arm64-apple-ios") && args[1].ends_with("-simulator"));
         assert!(!args.iter().any(|a| a.contains("macosx")), "{args:?}");
