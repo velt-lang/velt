@@ -4,8 +4,8 @@ use super::demanded;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
-/// What [`panic_hooks`] adds.
-const PANIC_HOOKS: &[&str] = &[
+/// What [`panic_hooks`] adds: no helpers of a program for another target (`super::is_helper`).
+pub(super) const PANIC_HOOKS: &[&str] = &[
     velt_common::std_hook!(panic_starts),
     velt_common::std_hook!(panic_text),
     velt_common::std_hook!(panic_whole),

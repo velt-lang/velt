@@ -189,6 +189,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && !SCHED_HOOKS.contains(&qualified)
                 && !SCHED_JOBS.iter().any(|j| j.1 == qualified)
                 && !HOST_HOOKS.contains(&qualified)
+                && !panic_parts::PANIC_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
                 && !velt_common::std_hooks::OWN_MODULE_ENTRIES.contains(&h.module_entry)

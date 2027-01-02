@@ -351,6 +351,9 @@ fn listed_hooks(cx: &Ctx) -> std::rc::Rc<Vec<ListedHook>> {
     }
 }
 
+/// The module of a panic's message in parts.
+const PANIC_PARTS: &str = "lang_hooks_panic_parts";
+
 /// [`listed_hooks`], looked up.
 fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // Not module_blocks.velt's (`super::super::module_hooks`): they are live once the program has
@@ -372,6 +375,8 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
             && h.module_entry != blocks
             && h.module_entry != share_off
             && h.module_entry != own
+            // A panic in parts is WebAssembly's (`super::super::panic_parts`).
+            && (cx.wasm32 || h.module_entry != PANIC_PARTS)
             && !job(h.qualified())
     });
     looked
