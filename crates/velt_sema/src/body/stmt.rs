@@ -129,7 +129,8 @@ impl FnCx<'_, '_> {
         if self.f.late.checks.len() > checks {
             // Reads of a `const` whose initializer may still run (`late_consts`).
             let late = self.f.late.checks.split_off(checks);
-            let late = self.late_check_stmts(late, s.span);
+            let code = (&mut out[at..], None);
+            let late = self.place_late_checks(late, &self.f.late.caps, code, s.span);
             out.splice(at..at, late);
         }
         self.f.stmt_depth -= 1;
