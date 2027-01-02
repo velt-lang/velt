@@ -139,6 +139,19 @@ pub(crate) fn in_unnoted(cx: &Ctx) -> bool {
     cx.lazy.unnoted.is_some() && cx.lazy.unnoted == cx.checking.last().copied()
 }
 
+/// Does live function `f` call `d` only where nothing compiles it, behind a name std's own code would note
+/// ([`NOTED_BY_STD`])? It knows `d` as nobody checked it then, though it may be checked: what throws is asked through
+/// such a block too. Not where `f` waits for another name besides, which may be noted once nobody asks.
+pub(crate) fn never_runs_in(cx: &Ctx, f: DefId, d: DefId) -> bool {
+    use super::super::{deferred, is_live};
+    if is_live(cx, d) || !is_live(cx, f) || !deferred(cx, d) {
+        return false;
+    }
+    let guards = &cx.lazy.live.std_guarded;
+    let mut names = guards.iter().filter(|(_, of)| *of == f).peekable();
+    names.peek().is_some() && names.all(|(n, _)| NOTED_BY_STD.binary_search(&&**n).is_ok())
+}
+
 /// Was function `d` of std never checked? Then only a block nothing compiles calls it
 /// ([`in_unnoted`]), and it never runs: a live one is checked by the walk.
 pub(crate) fn left_unchecked(cx: &Ctx, d: DefId) -> bool {
