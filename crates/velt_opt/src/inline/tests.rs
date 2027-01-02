@@ -188,7 +188,7 @@ fn budget_caps_growth() {
         brought: FxHashMap::default(),
         hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
-        own_allowances: true,
+        small: true,
     };
     run(&mut p, &mut budget, crate::Served::default());
     assert_valid(&p);

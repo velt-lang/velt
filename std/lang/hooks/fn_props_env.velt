@@ -19,6 +19,7 @@ import {
   addressCall,
   addressLoad,
   fnAddress,
+  inline,
   ptrFromAddress,
   rawAlloc,
   rawFree,
@@ -97,6 +98,7 @@ function doesLast(env: usize): bool {
 }
 
 /** Whether `env` may have properties: an identity, one that lasts, or an environment `adopt` took. */
+@inline("always")
 export function mayHaveProps(env: usize): bool {
   return word(env, 0) === (fnAddress(envDrop) as u64) || isIdentity(env) || doesLast(env);
 }

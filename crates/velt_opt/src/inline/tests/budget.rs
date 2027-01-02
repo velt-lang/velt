@@ -126,13 +126,13 @@ fn each_standard_library_function_spends_its_own_allowance() {
         run(&mut p, &mut budget, crate::Served::default());
         assert_valid(&p);
         let left = |f: FuncId| calls_to(&p.funcs[f.0 as usize], small);
-        // Its size plus `LOCAL_SLACK` pays for one call outside a loop.
+        // Its size plus its slack pays for one call outside a loop.
         assert_eq!((left(a), left(b)), (3, 3), "each inlines one");
     }
 }
 
-/// A library function's allowance is its size plus `LOCAL_SLACK` for any call, and
-/// `LOCAL_LOOPS` more for its calls in loops: a callee too big for the first is inlined into a
+/// A library function's allowance in a small program is its size plus some slack for any call, and
+/// more for its calls in loops: a callee too big for the first is inlined into a
 /// loop and stays a call outside one. Every library function's code then grows about as much as
 /// it did with the shared budget, which velt_opt's later passes pay for in every build: with
 /// `LOOP_COST` for any call, examples/apps/todo-api's warm release build retired 7.7% more
@@ -258,7 +258,7 @@ fn wants_of(p: &Program) -> Vec<u64> {
         brought: FxHashMap::default(),
         hint_origins: FxHashMap::default(),
         made_direct: FxHashMap::default(),
-        own_allowances: true,
+        small: true,
     };
     wants(p, &mut state, &budget, &sccs)
 }
@@ -361,7 +361,7 @@ fn a_share_counts_what_free_callees_add() {
 #[test]
 fn a_share_is_not_set_aside_for_a_large_library_callee() {
     // The same step in std, past `SHARE_COST` (by its own calls: its allowance, its size plus
-    // `LOCAL_SLACK`, doesn't grow it that far): a library callee that big gets nothing set aside.
+    // its slack, doesn't grow it that far): a library callee that big gets nothing set aside.
     let (p, main, step) = stepping("_V3stdP4stepN4step", SHARE_COST as usize);
     let wants = wants_of(&p);
     let mut q = p.clone();
@@ -407,41 +407,51 @@ fn large_programs_grow_by_a_quarter_past_the_knee() {
     assert!(growth_for(360_000) < 360_000 / 2);
 }
 
-/// A program past the knee shares one budget among all its functions, the library's too, as the
-/// knee was set for: a library function that inlines one call from its own allowance in a small
-/// program inlines none when the shared budget has nothing left, and a program's size decides
-/// which (examples/http_hello's warm release build retired 16% more instructions with
-/// allowances of their own past the knee).
-#[test]
-fn library_functions_of_a_large_program_share_its_budget() {
+/// A program of `pad` statements with a library function that calls a small callee twice in a loop
+/// and four times outside, and another that calls one `greedy` times: what the first has left of each.
+fn library_calls_left(pad: usize, greedy: usize) -> (usize, usize) {
     let mut pb = ProgramBuilder::new();
     let small = pb.add(adder("small", 35, Linkage::Internal));
-    let lib = pb.add(caller_named("_V3stdP3libN1a", &[small], 4, Linkage::Export));
-    let p = pb.finish();
-    assert!(Budget::for_program(&p).own_allowances, "a small program");
-    for own in [true, false] {
-        let mut q = p.clone();
-        let mut budget = Budget::for_program(&q);
-        budget.remaining = 0;
-        budget.own_allowances = own;
-        run(&mut q, &mut budget, crate::Served::default());
-        assert_valid(&q);
-        let left = calls_to(&q.funcs[lib.0 as usize], small);
-        assert_eq!(left, if own { 3 } else { 4 }, "own allowances: {own}");
-    }
-    // Past the knee (a padding function makes the program that large).
-    let mut pb = ProgramBuilder::new();
-    let small = pb.add(adder("small", 35, Linkage::Internal));
-    pb.add(caller_named("_V3stdP3libN1a", &[small], 4, Linkage::Export));
-    pb.add(adder(
-        "_V4mainN3pad",
-        BUDGET_KNEE as usize,
-        Linkage::Internal,
+    let hot = pb.add(adder("hot", 45, Linkage::Internal));
+    pb.add(caller_named(
+        "_V3stdP3libN6greedy",
+        &[small],
+        greedy,
+        Linkage::Export,
     ));
-    assert!(
-        !Budget::for_program(&pb.finish()).own_allowances,
-        "a large program"
-    );
+    let plain = pb.add(caller_named("_V3stdP3libN1a", &[small], 4, Linkage::Export));
+    let looping = pb.add(looping_caller_named("_V3stdP3libN4loop", &[hot]));
+    pb.add(adder("_V4mainN3pad", pad, Linkage::Internal));
+    let mut p = pb.finish();
+    inline(&mut p);
+    let left = |f: FuncId, callee| calls_to(&p.funcs[f.0 as usize], callee);
+    (left(plain, small), left(looping, hot))
+}
+
+/// A library function of a large program has an allowance of its own too, a smaller one: it inlines the
+/// calls in its loop, and outside one fewer than in a small program; and as many whatever other code the
+/// program holds (sharing one budget, a statement more anywhere changed it, and its codegen unit with
+/// it).
+#[test]
+fn library_functions_of_a_large_program_have_an_allowance_of_their_own() {
+    let large = BUDGET_KNEE as usize;
+    assert_eq!(library_calls_left(10, 0), (3, 0), "a small program");
+    for (pad, greedy) in [(large, 0), (large + 1, 1), (4 * large, 20), (large, 3_000)] {
+        assert_eq!(library_calls_left(pad, greedy), (4, 0), "{pad}, {greedy}");
+    }
+}
+
+/// The program's own code of a large program shares what its own size allows: the library's size adds
+/// nothing, as its functions spend nothing of it.
+#[test]
+fn the_budget_of_a_large_program_is_of_its_own_code() {
+    let mut pb = ProgramBuilder::new();
+    let main = pb.add(adder("_V4main", 1_000, Linkage::Export));
+    let big = BUDGET_KNEE as usize;
+    pb.add(adder("_V3stdP3libN3big", big, Linkage::Internal));
+    let p = pb.finish();
+    let own = cost(&p.funcs[main.0 as usize]);
+    assert_eq!(Budget::for_program(&p).remaining, own + BUDGET_SLACK);
 }
 
 /// Past the knee the called-once rule reads live call counts (`Budget::count_copy`), as main's
@@ -451,7 +461,7 @@ fn library_functions_of_a_large_program_share_its_budget() {
 /// call glue (124.3M instructions against main's 25.2M).
 #[test]
 fn past_the_knee_a_callees_last_caller_finds_it_called_once() {
-    for own in [true, false] {
+    for small in [true, false] {
         let mut pb = ProgramBuilder::new();
         let mid = pb.add(adder("mid", 30, Linkage::Internal));
         let first = pb.add(caller_named("first", &[mid], 1, Linkage::Export));
@@ -459,17 +469,13 @@ fn past_the_knee_a_callees_last_caller_finds_it_called_once() {
         let mut p = pb.finish();
         let size = cost(&p.funcs[mid.0 as usize]);
         let mut budget = Budget::for_program(&p);
-        budget.own_allowances = own;
+        budget.small = small;
         budget.remaining = 100_000;
         run(&mut p, &mut budget, crate::Served::default());
         assert_valid(&p);
         let left = |f: FuncId| calls_to(&p.funcs[f.0 as usize], mid);
-        assert_eq!((left(first), left(second)), (0, 0), "own counts: {own}");
-        let copies = if own { 2 } else { 1 };
-        assert_eq!(
-            100_000 - budget.remaining,
-            copies * size,
-            "own counts: {own}"
-        );
+        assert_eq!((left(first), left(second)), (0, 0), "small: {small}");
+        let copies = if small { 2 } else { 1 };
+        assert_eq!(100_000 - budget.remaining, copies * size, "small: {small}");
     }
 }
