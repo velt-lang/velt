@@ -588,13 +588,16 @@ fn waits_once_marked(marker: &Path) -> String {
 /// A run still going at the shard's deadline is killed with every process it started (the test
 /// file's process holds the output pipes too: reading them would wait for it), and the report
 /// names the file that hangs, not yet reported, and not the one that passed. The first run, the
-/// marker not there yet, builds both files and passes, so the second starts at once.
+/// marker not there yet, builds both files and passes, so the second starts at once. The marker is
+/// in a directory of its own: a new file beside the tests has the second run check and build them
+/// again, half a second's work on an idle machine and many times that on a busy one (#8456).
 #[test]
 fn a_run_past_the_deadline_is_killed_and_names_the_file_that_hangs() {
     let src = test_dir::TestDir::new();
     let quick = src.path().join("a_quick.test.velt");
     let hangs = src.path().join("b_hangs.test.velt");
-    let marker = src.path().join("hang");
+    let marked = test_dir::TestDir::new();
+    let marker = marked.path().join("hang");
     std::fs::write(
         &quick,
         "import { describe, expect, it } from \"velt/test\";\n\ndescribe(\"quick\", () => {\n  \

@@ -512,12 +512,14 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
                     | Intrinsic::IsUnique
                     | Intrinsic::HoldsNull
                     | Intrinsic::IsExactClass
+                    | Intrinsic::IsObject
                     | Intrinsic::MayHoldPrimitive
                     | Intrinsic::AnyMethodCalled
                     | Intrinsic::NoteStdUse
                     | Intrinsic::StdUsed
                     | Intrinsic::HoldsDynamic
                     | Intrinsic::HoldsString
+                    | Intrinsic::OwnHashBySecret
                     | Intrinsic::HoldsDynamicOrClass
             )
         );
