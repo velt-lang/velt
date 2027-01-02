@@ -4,5 +4,5 @@ ada with key 42
 42
 acme/auth/keys, module store
 /app/home
-velt/web, module Page
+velt/net/http/router, module Page
 a/b

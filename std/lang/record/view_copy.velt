@@ -3,7 +3,7 @@
 // source's own keys (of a proxy, its `ownKeys` trap alone, strings and symbols), then each key's
 // descriptor, and for an enumerable one its value and the write, in turn.
 
-import { RECORD_PUT_SYM, RECORD_SET } from "velt/lang/hooks/keys";
+import { RECORD_PUT, RECORD_PUT_SYM } from "velt/lang/hooks/keys";
 import {
   recordViewGet,
   recordViewHas,
@@ -46,7 +46,7 @@ function putString<K, V>(into: Record<K, V>, k: string, v: V) {
   if (recordViewIs(into)) {
     recordViewSet(into, k, v);
   } else {
-    into[RECORD_SET](k as K, v);
+    into[RECORD_PUT](k as K, v);
   }
 }
 
