@@ -115,8 +115,7 @@ impl Build<'_, '_> {
         self.cur = Some(n);
     }
 
-    /// Leaves for `target`, a node outside of the innermost `inside` jumps, through each `finally`
-    /// on the way.
+    /// Leaves for `target`, a node outside of the innermost `inside` jumps, through each `finally` on the way.
     fn jump(&mut self, target: Node, inside: usize) {
         let outer = self.jumps.len() - inside;
         let through: Vec<usize> = (outer..self.jumps.len())
