@@ -1,0 +1,204 @@
+// A value that may be null, or of a wider type than expected, in an arm of a call that gives `R | undefined`:
+// `R` is what the arm gives, as in TypeScript.
+type Here = string | bigint | null;
+type Child = Child[] | Here;
+
+function here(): Here {
+  return "a";
+}
+
+function show(c: Child | undefined): void {
+  console.log(c);
+}
+
+function matchUndef<R>(ready: { arm: () => R }): R | undefined {
+  return ready.arm();
+}
+
+function matchNull<R>(ready: { arm: () => R }): R | null {
+  return ready.arm();
+}
+
+function matchBare<R>(arm: () => R): R | undefined {
+  return arm();
+}
+
+function matchBothn<R>(ready: { arm: () => R }): R | null | undefined {
+  return ready.arm();
+}
+
+function matchBlock<R>(ready: { arm: () => R }): R | undefined {
+  return ready.arm();
+}
+
+function matchTwo<R>(a: { x: () => R; y: () => R }): R | undefined {
+  return a.x();
+}
+
+function matchTwo2<A, B>(a: { x: () => A; y: () => B }): A | B | undefined {
+  return a.x();
+}
+
+class MMethod {
+  match<R>(a: { x: () => R }): R | undefined {
+    return a.x();
+  }
+  static s<R>(x: () => R): R | undefined {
+    return x();
+  }
+}
+
+function matchNested<R>(ready: { arm: () => R }): R | undefined {
+  return ready.arm();
+}
+
+interface PropsIface {
+  children?: Child;
+  n: number;
+}
+
+function matchIface<R>(ready: { arm: () => R }): R | undefined {
+  return ready.arm();
+}
+
+function matchRet<R>(ready: { arm: () => R }): R | undefined {
+  return ready.arm();
+}
+
+function fRet(): Child | undefined {
+  return matchRet({ arm: () => here() });
+}
+
+function matchParam<T, R>(t: T, a: { x: (t: T) => R }): R | undefined {
+  return a.x(t);
+}
+
+function matchMethod2<R>(ready: { arm(): R; other?(): R }): R | undefined {
+  return ready.arm();
+}
+
+async function matchPromiseu<R>(a: { x: () => R }): Promise<R | undefined> {
+  return a.x();
+}
+
+async function psPromiseu(p: Promise<Child | undefined>): Promise<void> {
+  show(await p);
+}
+
+async function matchAsync<R>(a: { x: () => Promise<R> }): Promise<R | undefined> {
+  return await a.x();
+}
+
+async function psAsync(p: Promise<Child | undefined>): Promise<void> {
+  show(await p);
+}
+
+async function main(): Promise<void> {
+  console.log("undef");
+  {
+    show(matchUndef({ arm: () => here() }));
+  }
+  console.log("null");
+  {
+    show(matchNull({ arm: () => here() }));
+  }
+  console.log("bare");
+  {
+    show(matchBare(() => here()));
+  }
+  console.log("bothn");
+  {
+    show(matchBothn({ arm: () => here() }));
+  }
+  console.log("block");
+  {
+    let n = 1;
+    show(
+      matchBlock({
+        arm: () => {
+          if (n > 1) {
+            return here();
+          }
+          return ["x", here()];
+        },
+      }),
+    );
+    show(
+      matchBlock({
+        arm: () => {
+          if (n === 1) {
+            return here();
+          }
+          return "z";
+        },
+      }),
+    );
+  }
+  console.log("two");
+  {
+    show(matchTwo<Child>({ x: () => here(), y: () => ["q"] }));
+    show(matchTwo({ x: () => "s", y: () => "t" }));
+    show(matchTwo({ x: () => here(), y: () => "t" }));
+  }
+  console.log("two2");
+  {
+    show(matchTwo2({ x: () => here(), y: () => ["q"] }));
+    show(matchTwo2({ x: () => "s", y: () => here() }));
+  }
+  console.log("method");
+  {
+    const m = new MMethod();
+    show(m.match({ x: () => here() }));
+    show(MMethod.s(() => here()));
+  }
+  console.log("nested");
+  {
+    show(matchNested({ arm: () => matchNested({ arm: () => here() }) }));
+  }
+  console.log("iface");
+  {
+    const p: PropsIface = { n: 1, children: matchIface({ arm: () => here() }) };
+    show(p.children);
+  }
+  console.log("ret");
+  {
+    show(fRet());
+    const g: Child | undefined = matchRet({ arm: here });
+    show(g);
+  }
+  console.log("param");
+  {
+    show(matchParam(here(), { x: (t) => t }));
+    show(matchParam([1, 2], { x: (t) => String(t.length) }));
+  }
+  console.log("method2");
+  {
+    show(
+      matchMethod2({
+        arm() {
+          return here();
+        },
+      }),
+    );
+    show(
+      matchMethod2({
+        arm() {
+          return here();
+        },
+        other: () => here(),
+      }),
+    );
+  }
+  console.log("promiseu");
+  {
+    await psPromiseu(matchPromiseu({ x: () => here() }));
+    show(await matchPromiseu({ x: () => here() }));
+  }
+  console.log("async");
+  {
+    await psAsync(matchAsync({ x: async () => here() }));
+    show(await matchAsync({ x: async () => here() }));
+  }
+}
+
+await main();

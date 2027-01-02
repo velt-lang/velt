@@ -1,0 +1,48 @@
+// velt/net/http (internal): what the constructor of `Response` takes: a status, its text, and a body with
+// it (response.velt).
+
+import { cold, noInline } from "velt/lang/intrinsics/decorators";
+import { checkWide } from "velt/net/http/fetch/header_valid";
+
+/** `status` as JavaScript takes one: an `unsigned short`, so modulo 65536 (`65736` is 200). */
+export function asStatus(status: i64): i64 {
+  return status & 0xffff;
+}
+
+/** Whether a response with a body may have `status`. */
+export function takes(status: i64): bool {
+  return status >= 200 && status <= 599 && status != 204 && status != 205 && status != 304;
+}
+
+/** Whether `text` may follow a status: no character below a space but a tab, none above U+00FF, no DEL. */
+@noInline
+export function isReason(text: string): bool {
+  for (let i: i64 = 0; i < (text.length as i64); i++) {
+    const c = text.charCodeAt(i) as i64;
+    if ((c < 32 && c != 9) || c == 127 || c > 255) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Node's error for the options of a response with `status`, which the constructor refused. */
+@cold
+@noInline
+export function refused(status: i64): RangeError | TypeError {
+  return status < 200 || status > 599
+    ? new RangeError('init["status"] must be in the range of 200 to 599, inclusive.')
+    : new TypeError(`Response constructor: Invalid response status code ${status}`);
+}
+
+/** Node's error for a status text that `isReason` refuses. */
+@cold
+@noInline
+export function badReason(text: string): TypeError {
+  try {
+    checkWide(text);
+  } catch (e) {
+    return e as TypeError;
+  }
+  return new TypeError("Invalid statusText");
+}

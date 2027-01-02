@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use no_window::command;
 use veltc::dev::handover::{self, Request, Server};
+use veltc::driver::{self, Artifact, BuildOptions, Session};
 
 mod no_window;
 mod test_dir;
@@ -41,18 +42,21 @@ async function main() {
 const REFUSED: &str = "127.0.0.1:1";
 const REFUSAL: &str = "this address is not handed over";
 
-fn build(dir: &Path) -> PathBuf {
-    std::fs::write(dir.join("served.velt"), PROGRAM).unwrap();
-    let exe = dir.join(format!("served{}", if cfg!(windows) { ".exe" } else { "" }));
-    let o = command(env!("CARGO_BIN_EXE_velt"))
-        .arg("build")
-        .arg(dir.join("served.velt"))
-        .arg("-o")
-        .arg(&exe)
-        .output()
-        .unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    exe
+/// Builds [`PROGRAM`], as `velt dev --exe` does when it is `supervised`.
+fn build(dir: &Path, supervised: bool) -> PathBuf {
+    let input = dir.join("served.velt");
+    std::fs::write(&input, PROGRAM).unwrap();
+    let opts = BuildOptions {
+        input,
+        output: Some(dir.join(format!("served{}", std::env::consts::EXE_SUFFIX))),
+        supervised,
+        ..BuildOptions::default()
+    };
+    let mut sess = Session::new();
+    match driver::build(&mut sess, &opts) {
+        Ok(Artifact::Executable(exe)) => exe,
+        other => panic!("{other:?}\n{}", sess.render_diagnostics()),
+    }
 }
 
 /// How long the program may run: a regression that leaves it (or the test's supervisor) waiting
@@ -122,7 +126,7 @@ fn inherited_sockets(pid: u32) -> Vec<String> {
 #[test]
 fn a_program_serves_the_socket_the_supervisor_hands_over() {
     let dir = test_dir::TestDir::new();
-    let exe = build(dir.path());
+    let exe = build(dir.path(), true);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     // Made before the program runs: it waits in the backlog of the socket handed over.
@@ -140,11 +144,11 @@ fn a_program_serves_the_socket_the_supervisor_hands_over() {
             #[cfg(target_os = "linux")]
             inherited.extend(inherited_sockets(handover::peer_pid(&stream).unwrap()));
             match handover::read_request(&stream).unwrap() {
-                Request::Listen(addr) if addr == REFUSED => {
+                Request::Listen(addr, 0) if addr == REFUSED => {
                     handover::reply_err(&stream, REFUSAL).unwrap();
                     asked.push(addr);
                 }
-                Request::Listen(addr) => {
+                Request::Listen(addr, 0) => {
                     handover::reply_ok(&stream, &listener).unwrap();
                     asked.push(addr);
                 }
@@ -173,7 +177,7 @@ fn a_program_serves_the_socket_the_supervisor_hands_over() {
 #[test]
 fn a_channel_nobody_serves_fails_the_listen() {
     let dir = test_dir::TestDir::new();
-    let exe = build(dir.path());
+    let exe = build(dir.path(), true);
     let socket = if cfg!(windows) {
         r"\\.\pipe\velt-dev-nobody-serves-this".into()
     } else {
@@ -185,4 +189,46 @@ fn a_channel_nobody_serves_fails_the_listen() {
         err.contains("velt dev: cannot reach the supervisor: "),
         "{err}"
     );
+}
+
+/// A server that a program under `velt dev` starts has the channel's name in its environment too, and
+/// its listeners are its own: only a program that `velt dev` built has the code that asks for others.
+#[test]
+fn a_program_velt_dev_did_not_build_listens_itself() {
+    let dir = test_dir::TestDir::new();
+    let exe = build(dir.path(), false);
+    let mut child = command(&exe)
+        .env("VELT_DEV_SOCKET", "nobody-serves-this")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    let port = line.trim().strip_prefix("port ").expect("listens");
+    assert_ne!(port.parse::<u16>().unwrap(), 0);
+}
+
+/// Of the supervisor's part no other program has any code, and so none of what it reaches.
+#[test]
+fn only_a_program_velt_dev_builds_has_the_code() {
+    for supervised in [false, true] {
+        let opts = BuildOptions {
+            input: PathBuf::from("main.velt"),
+            root_source: Some(PROGRAM.to_string()),
+            supervised,
+            ..BuildOptions::default()
+        };
+        let mut sess = Session::new();
+        let program = driver::compile(&mut sess, &opts)
+            .unwrap_or_else(|e| panic!("{e:?}\n{}", sess.render_diagnostics()));
+        let has = |name: &str| program.funcs.iter().any(|f| f.symbol.contains(name));
+        assert!(has("listenOn"));
+        for name in ["tcp__handed", "fd__handed", "handover__"] {
+            assert_eq!(has(name), supervised, "{name}");
+        }
+    }
 }
