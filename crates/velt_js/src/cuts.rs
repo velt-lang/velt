@@ -483,9 +483,19 @@ impl<'a> Cuts<'a> {
     fn ambient(&mut self, module: &ast::Module) {
         let mut at = 0;
         let ends = [Span::new(module.span.file, self.src.len() as u32, 0)];
-        let spans = module.items.iter().map(|i| i.span);
+        // The statements of a module are one item, whose place is from the first to the last of them: one
+        // may stand between two.
+        let mut spans: Vec<Span> = vec![];
+        for item in &module.items {
+            match &item.kind {
+                ItemKind::Function(f) if is_statements(&f.sig, &f.body) => {
+                    spans.extend(f.body.stmts.iter().map(|s| s.span));
+                }
+                _ => spans.push(item.span),
+            }
+        }
+        spans.retain(|s| s.lo < s.hi);
         // In order of the text: the parser puts the statements of a module last.
-        let mut spans: Vec<Span> = spans.filter(|s| s.lo < s.hi).collect();
         spans.sort_by_key(|s| s.lo);
         for s in spans.iter().chain(&ends) {
             while let Some((lo, word)) = scan::word(self.src, at).filter(|w| w.0 < s.lo) {

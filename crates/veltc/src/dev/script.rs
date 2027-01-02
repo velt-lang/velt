@@ -16,7 +16,8 @@
 //! - `entry`: the address of the page's first file;
 //! - `files`: address -> the name of the text (`.map` after it is its source map). An address is
 //!   `/src/list.tsx`, or `/@/tiny/list` for a package's module `tiny/list`, and once the module changed
-//!   `/src/list.tsx?v=<number>`. One given out stays.
+//!   `/src/list.tsx?v=<number>`. It is written as a browser asks for it (`/src/my%20list.tsx`,
+//!   [`asked`]). One given out stays.
 //!
 //! A module that changed, and all that import it directly or by others, get a new address, as a browser
 //! loads one address once. The page's first file is asked for by the address it had at first, which from then on
@@ -173,6 +174,32 @@ impl Script {
     }
 }
 
+/// The path `name` of a module as a browser asks for it: what a URL's path doesn't hold as it is, by the URL
+/// standard, is percent-encoded, and so are `#`, `?` and `%`, which mean something else there. No more than
+/// that is, so that the address somebody writes in a page by hand is the one the list has.
+fn asked(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for b in name.bytes() {
+        match b {
+            0..=b' '
+            | 0x7f..
+            | b'"'
+            | b'#'
+            | b'%'
+            | b'<'
+            | b'>'
+            | b'?'
+            | b'\\'
+            | b'^'
+            | b'`'
+            | b'{'
+            | b'}' => out += &format!("%{b:02X}"),
+            _ => out.push(char::from(b)),
+        }
+    }
+    out
+}
+
 /// What a module was when it was last written.
 struct Known {
     /// Its text with the names of its imports, not their addresses: what the person changed.
@@ -299,8 +326,8 @@ impl Kept {
         }
         // `/@/tiny` for a package's, so that it isn't where the program has a page `/tiny`.
         let first = |i: usize| match page.is_package_s(i) {
-            true => format!("/@/{}", names[i]),
-            false => format!("/{}", names[i]),
+            true => format!("/@/{}", asked(&names[i])),
+            false => format!("/{}", asked(&names[i])),
         };
         for &i in &changed {
             let address = match self.begun {
