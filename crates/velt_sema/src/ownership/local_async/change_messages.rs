@@ -42,21 +42,35 @@ pub(super) fn report(
         Some(v) => format!(" (through `{v}`)"),
         None => String::new(),
     };
-    let fix = share_fix(cx, name, ty);
+    // A property of the captured object that is only read, whose getter changes the object (a signal
+    // that notes who reads it): said as the read it is.
+    let read =
+        via.filter(|v| direct && !v.ends_with(['…', ')']) && v.starts_with(&format!("{name}.")));
+    let fix = match read {
+        Some(v) => format!(
+            "read `{v}` before, and use what it gave in the {what}; or {}",
+            share_fix(cx, name, ty)
+        ),
+        None => share_fix(cx, name, ty),
+    };
     // A field of a new value fed by key: name the value and where it was stored, not a field
     // the captured value does not have (#2081).
     let msg = match site {
         // Each worker runs its own copy of an installed value (#5224, E3).
         _ if x.installed => {
-            format!("this {what} changes {field}{through}, but each worker runs its own copy of it")
+            match read {
+                Some(v) => format!("this {what} reads `{v}`, which changes {field}, but each worker runs its own copy of it"),
+                None => format!("this {what} changes {field}{through}, but each worker runs its own copy of it"),
+            }
         }
         Some(s) => format!(
             "this {what} changes `{place}`, which may be a value reached from captured `{name}`: {} stores one there by key, {MUST_STAY}",
             s.text
         ),
-        None => format!(
-            "this {what} changes {field}{through}, {MUST_STAY}"
-        ),
+        None => match read {
+            Some(v) => format!("this {what} reads `{v}`, which changes {field}, {MUST_STAY}"),
+            None => format!("this {what} changes {field}{through}, {MUST_STAY}"),
+        },
     };
     let mut d = Diagnostic::error(msg, at).with_label(x.at, x.label.clone());
     if let Some(made) = x.made_dyn {
@@ -89,6 +103,10 @@ pub(super) fn written_call(cx: &Ctx, d: DefId, (name, method): (&str, bool), bas
         Some(s) if method && s.contains("Set") => return format!("{base}[…] = …"),
         _ if method && name == SET_INDEX => return format!("{base}[…] = …"),
         _ if method && name.starts_with('[') => return format!("{base}{name}(…)"),
+        // Read as a property.
+        _ if method && cx.try_fn(d).is_some_and(|f| f.is_getter) => {
+            return format!("{base}.{name}");
+        }
         _ if method => return format!("{base}.{name}(…)"),
         _ => {}
     }

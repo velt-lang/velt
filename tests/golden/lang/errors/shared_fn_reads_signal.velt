@@ -1,0 +1,30 @@
+// A closure that only reads a signal, whose getter notes each read: the error says that it reads, and
+// what helps first is to read the value before the closure is made.
+class Signal<T> {
+  #v: T;
+  #reads: number[] = [];
+
+  constructor(v: T) {
+    this.#v = v;
+  }
+
+  get value(): T {
+    this.#reads.push(1);
+    return this.#v;
+  }
+
+  peek(): T {
+    this.#reads.push(2);
+    return this.#v;
+  }
+}
+
+function main(): void {
+  const times = new Signal<number>(3);
+  const read = shared((): number => times.value + 1);
+  console.log(read());
+  const count = new Signal<number>(4);
+  const peek = shared((): number => count.peek() + 1);
+  console.log(peek());
+}
+main();
