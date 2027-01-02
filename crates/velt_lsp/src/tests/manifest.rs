@@ -76,7 +76,6 @@ fn completion_and_hover_come_from_the_schema() {
             "imports",
             "hostModules",
             "host",
-            "tools",
             "jsx",
             "define",
             "allowNative",

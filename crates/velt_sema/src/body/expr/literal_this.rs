@@ -242,7 +242,6 @@ impl FnCx<'_, '_> {
             span,
             methods,
             sig,
-            own: self.fn_sig(h.ty),
             dynamic,
             plain,
             partial_of: None,

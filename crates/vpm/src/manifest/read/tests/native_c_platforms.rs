@@ -115,50 +115,6 @@ fn a_target_takes_every_platform_entry_it_has_the_condition_of() {
 }
 
 /// A manifest with library `x` built from `native/a.c` and `platforms: { <platforms> }`.
-/// A library that says what it does on iOS isn't given its macOS sources there; one that doesn't is
-/// built as on macOS, and so for Android and Linux.
-#[test]
-fn a_system_s_own_entry_stands_for_its_relative_s() {
-    let sources = |platforms: &str, target: &str| {
-        let m = read(&with(&format!(
-            "native: {{ c: {{ x: {{ sources: [\"native/a.c\"], platforms: {{ {platforms} }} }} }} }}"
-        )));
-        let lib = &m.c_libraries.as_ref().unwrap()["x"];
-        (lib.for_target(target).sources, lib.links_for(target))
-    };
-    let mac = "darwin: { sources: [\"native/mac.m\"], links: [\"framework:Cocoa\"] }";
-    let ios = "ios: { sources: [\"native/ios.m\"], links: [\"framework:UIKit\"] }";
-    let both = format!("{mac}, {ios}, native: {{ links: [\"z\"] }}");
-    let simulator = "aarch64-apple-ios-sim";
-    assert_eq!(
-        sources(&both, simulator),
-        (
-            strings(&["native/a.c", "native/ios.m"]),
-            strings(&["framework:UIKit", "z"])
-        )
-    );
-    assert_eq!(
-        sources(&both, "aarch64-apple-darwin"),
-        (
-            strings(&["native/a.c", "native/mac.m"]),
-            strings(&["framework:Cocoa", "z"])
-        )
-    );
-    assert_eq!(
-        sources(mac, simulator).0,
-        strings(&["native/a.c", "native/mac.m"])
-    );
-    let linux = "linux: { sources: [\"native/l.c\"] }, android: { sources: [\"native/n.c\"] }";
-    assert_eq!(
-        sources(linux, "aarch64-linux-android").0,
-        strings(&["native/a.c", "native/n.c"])
-    );
-    assert_eq!(
-        sources(linux, "x86_64-unknown-linux-gnu").0,
-        strings(&["native/a.c", "native/l.c"])
-    );
-}
-
 fn platforms(platforms: &str) -> String {
     with(&format!(
         "native: {{ c: {{ x: {{ sources: [\"native/a.c\"], platforms: {{ {platforms} }} }} }} }}"
@@ -173,14 +129,14 @@ fn c_platforms_that_are_not_are_errors() {
         "{message}"
     );
     assert_eq!(covered, "macos");
-    // Objective-C only under `darwin` and `ios`, never in the library's own `sources`.
+    // Objective-C only under `darwin`, never in the library's own `sources`.
     for condition in ["linux", "win32", "native", "default"] {
         let (message, covered) = error(&platforms(&format!(
             "{condition}: {{ sources: [\"native/b.m\"] }}"
         )));
         assert!(
             message.contains(&format!(
-                "`native/b.m` under `{condition}`: only macOS and iOS compile an Objective-C file"
+                "`native/b.m` under `{condition}`: an Objective-C file is macOS-only"
             )),
             "{message}"
         );
@@ -190,7 +146,7 @@ fn c_platforms_that_are_not_are_errors() {
         "native: { c: { x: { sources: [\"native/a.c\", \"native/b.m\"] } } }",
     ));
     assert!(
-        message.contains("`native/b.m` is an Objective-C file, which only macOS and iOS compile"),
+        message.contains("`native/b.m` is an Objective-C file, which only macOS compiles"),
         "{message}"
     );
     let (message, _) = error(&platforms("darwin: { sources: [\"native/b.cpp\"] }"));
@@ -205,13 +161,13 @@ fn c_platforms_that_are_not_are_errors() {
     assert!(message.contains("is not an include directory"), "{message}");
     let (message, _) = error(&platforms("linux: { defines: { \"a-b\": \"1\" } }"));
     assert!(message.contains("is not a C macro name"), "{message}");
-    // A framework only under `darwin` and `ios`; a link is a library's name, never a flag or a file.
+    // A framework only under `darwin`; a link is a library's name, never a flag or a file.
     for condition in ["linux", "win32", "native", "default"] {
         let (message, covered) = error(&platforms(&format!(
             "{condition}: {{ links: [\"framework:Cocoa\"] }}"
         )));
         assert!(
-            message.contains("only macOS and iOS have frameworks: put it under `darwin` or `ios`"),
+            message.contains("a framework is macOS-only: put it under `darwin`"),
             "{condition}: {message}"
         );
         assert_eq!(covered, "\"framework:Cocoa\"");
@@ -225,7 +181,7 @@ fn c_platforms_that_are_not_are_errors() {
     }
     let (message, _) = error(&platforms("win32: { links: [\"gdi32.lib\"] }"));
     assert!(message.contains("is a library's file"), "{message}");
-    // Without `sources`, its own or under a condition, there is nothing that needs them.
+    // Without `sources` there is nothing to add to.
     for lib in [
         "{ headers: [\"native/x.h\"], platforms: { linux: { defines: { A: \"1\" } } } }",
         "{ system: { default: \"x\" }, platforms: { linux: { links: [\"m\"] } } }",
@@ -235,30 +191,6 @@ fn c_platforms_that_are_not_are_errors() {
             message.contains("C library `x` has `platforms` but no `sources`"),
             "{message}"
         );
-    }
-}
-
-/// A library's C files may all be under `platforms`: it is built for the targets these name.
-#[test]
-fn a_library_may_have_its_sources_under_platforms_alone() {
-    let x = "headers: [\"native/x.h\"], defines: { A: \"1\" }, platforms: { darwin: { sources: [\"native/x.m\"] }, linux: { links: [\"m\"] } }";
-    let m = read(&with(&format!("native: {{ c: {{ x: {{ {x} }} }} }}")));
-    let lib = &m.c_libraries.as_ref().unwrap()["x"];
-    assert!(lib.is_built() && m.has_bundles());
-    let (mac, linux) = ("aarch64-apple-darwin", "x86_64-unknown-linux-gnu");
-    assert!(lib.is_built_for(mac) && !lib.is_built_for(linux));
-    assert_eq!(m.c_source_libraries(mac).count(), 1);
-    assert_eq!(m.c_source_libraries(linux).count(), 0);
-    assert_eq!(lib.for_target(mac).sources, ["native/x.m"]);
-    // It comes from one place all the same.
-    for (more, says) in [
-        ("crate: \"native/md\"", "lists `sources` and `crate`"),
-        ("system: { default: \"x\" }", "lists `sources` and `system`"),
-    ] {
-        let (message, _) = error(&with(&format!(
-            "native: {{ c: {{ x: {{ {more}, {x} }} }} }}"
-        )));
-        assert!(message.contains(says), "{message}");
     }
 }
 

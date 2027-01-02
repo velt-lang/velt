@@ -38,7 +38,7 @@ how long a new executable takes to start (`packages/velt-cli/src/tools/hello.vel
 
 `velt dev [<file>]` builds and runs like `velt run`, then stays up as a **supervisor**:
 
-- It **watches** the files the loader actually read (plus `package.velt`, those of the packages that can be edited here, and the lockfile), not a
+- It **watches** the files the loader actually read (plus `package.velt` and the lockfile), not a
   directory glob, so imports into std or path dependencies are covered. A new source file
   (`.velt`, `.ts`, `.tsx`) in one of their directories counts too: it may be the module a failed
   build was missing. Changes come from OS notifications (the `notify` crate, each checked against
@@ -608,7 +608,7 @@ rebuild, so neither waits for the other; a file that both have goes both ways.
 The texts are in the folder `VELT_DEV_SCRIPT` names, by `js.json`, which is replaced whole once all it
 names is there: `number` (of the newest change), `changes` (`[number, addresses]` of each that brought modules, one
 before those that import it), `from` (the changes after this number are in the list), `error`, `entry` and
-`files` (address → text; its source map is that name and `.map`). An address is written as a browser asks for it, percent-encoded (`/src/my%20list.tsx`). A folder and not calls, so that it is the
+`files` (address → text; its source map is that name and `.map`). A folder and not calls, so that it is the
 same in JIT and `--exe` mode, and an address, which comes from a network, is looked up in a list and never
 opened as a path. A package's module `tiny/list` is at `/@/tiny/list`, where the program has no page of its
 own. What the script imports and Velt hasn't (an npm package) keeps its name, and is named once in the output: the

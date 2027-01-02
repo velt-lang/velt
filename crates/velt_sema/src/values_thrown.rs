@@ -119,8 +119,7 @@ fn given(
 fn count(cx: &Ctx, f: Option<&hir::FnDef>, x: &hir::Expr, out: &mut Option<Vec<TyId>>) {
     let x = crate::weak_threads::peel(x);
     // What a `catch` took is counted where it was thrown.
-    // And of one that an error was reported for (`throw new Lost();`) nothing is known, nor needed.
-    if was_caught(cx, f, x) || is_error(cx, x) || cx.ty.has_error(x.ty) {
+    if was_caught(cx, f, x) || is_error(cx, x) {
         return;
     }
     let anything = cx.dynamic(x.ty).is_some() || cx.has_type_params(x.ty);
