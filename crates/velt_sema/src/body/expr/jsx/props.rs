@@ -16,9 +16,16 @@ use super::children::{child_span, real_children};
 use super::component::{Component, TypeParams};
 use super::key::{is_key, KEY};
 use super::provider::Provider;
+use super::whole_spread::Two;
 use crate::body::FnCx;
 use crate::hir::{self, DefId, TyId};
 use crate::ide::record::Target;
+
+mod extra;
+
+/// What a spread gives a field after an arrow function: the field, whether the source may lack it,
+/// the spread's attribute, and [`FnCx::over_earlier`]'s two.
+pub(super) type OverArrow = ((usize, bool), usize, Two);
 
 /// The props being built.
 pub(super) struct Filled {
@@ -41,6 +48,10 @@ pub(super) struct Filled {
     lost: Vec<(Span, Vec<String>)>,
     /// Fields given by a written attribute (a second one is an error).
     written: Vec<usize>,
+    /// The names given by arrow functions, which are checked last, with their attribute's index, and
+    /// what the spreads after one give its field.
+    pub(super) arrows: Vec<(usize, String)>,
+    pub(super) over_arrow: Vec<OverArrow>,
     /// The component's type arguments inferred so far.
     pub(super) slots: Vec<Option<TyId>>,
     /// `JSX.IntrinsicAttributes` (its def and fields besides `key`): attributes are checked
@@ -160,6 +171,8 @@ impl FnCx<'_, '_> {
             plan: vec![],
             lost: vec![],
             written: vec![],
+            arrows: vec![],
+            over_arrow: vec![],
             slots,
             common,
             extra: vec![],
@@ -173,6 +186,14 @@ impl FnCx<'_, '_> {
         // Arrow functions last, as in TypeScript: their parameter types come from the other
         // props and the children (unless a child is an arrow function too).
         let arrow_child = el.children.iter().any(is_arrow_child);
+        filled.arrows = (attrs.iter())
+            .filter_map(|(seq, a)| match a {
+                ast::JsxAttr::Named { name, .. } if is_arrow_attr(a) => {
+                    Some((*seq, attr_name(name).0))
+                }
+                _ => None,
+            })
+            .collect();
         for arrows in [false, true] {
             for (seq, a) in attrs.iter().filter(|(_, a)| is_arrow_attr(a) == arrows) {
                 self.prop_attr(p, a, *seq, d, &shown, &mut filled);
@@ -362,75 +383,6 @@ impl FnCx<'_, '_> {
         }
     }
 
-    /// Value `h` of attribute `n` for the provider, checked against its
-    /// `JSX.IntrinsicAttributes` type and converted to `JSX.AttrValue`. `at` is where it was
-    /// given: (attribute index, `None` for a written attribute or whether the spread source's
-    /// field is optional). A later value of a name replaces an earlier one in its place, as in
-    /// an object; an optional spread field that is absent keeps the earlier one.
-    fn push_extra(
-        &mut self,
-        p: &Provider,
-        filled: &mut Filled,
-        (n, span): (&str, Span),
-        h: hir::Expr,
-        (seq, spread): (usize, Option<bool>),
-    ) {
-        let Some((_, _, ty, shown)) = Self::common_field(filled, n) else {
-            return;
-        };
-        let given = h.ty;
-        let h = self.common_coerce(h, ty, shown);
-        let note = format!(
-            "attributes of `JSX.IntrinsicAttributes` are passed to the JSX provider '{}' as `JSX.AttrValue`",
-            p.source
-        );
-        let earlier = filled.extra.iter().position(|e| e.name == n);
-        if let Some(i) = earlier {
-            if spread.is_none() && !filled.extra[i].spread {
-                self.cx.err(
-                    "JSX elements cannot have multiple attributes with the same name.",
-                    span,
-                );
-            }
-        }
-        let maybe_absent = spread == Some(true) && self.cx.ty.opt_payload(h.ty).is_some();
-        let (value, absent_if_null) = match earlier {
-            // `{ "client:load": false, ...o }` stays `false` while `o["client:load"]` is
-            // absent: the earlier value, evaluated in its place, is the default.
-            Some(i) if maybe_absent => {
-                let prev = std::mem::replace(&mut filled.extra[i].value, self.error_expr(span));
-                let mut stmts = vec![];
-                let prev = match is_constant(&prev) {
-                    true => prev,
-                    false => self.moved_temp(prev, &mut stmts),
-                };
-                filled.staged.push((filled.extra[i].seq, stmts));
-                // Both may be absent: still a `T | null` (the same field's type).
-                let still = filled.extra[i].absent_if_null;
-                let over = self.nullish_exprs(h, prev, span);
-                match still {
-                    true => (over, true),
-                    false => (self.attr_coerce(over, p.attr_value, &note), false),
-                }
-            }
-            None if maybe_absent => (h, true),
-            _ => (self.attr_coerce(h, p.attr_value, &note), false),
-        };
-        filled.given.push((n.to_string(), given));
-        let extra = Extra {
-            name: n.to_string(),
-            span,
-            value,
-            spread: spread.is_some(),
-            seq,
-            absent_if_null,
-        };
-        match earlier {
-            Some(i) => filled.extra[i] = extra,
-            None => filled.extra.push(extra),
-        }
-    }
-
     /// A prop that `JSX.IntrinsicAttributes` also declares: its value must fit both types, as
     /// TypeScript intersects them.
     fn check_common_too(&mut self, filled: &Filled, n: &str, ty: TyId, span: Span) {
@@ -546,11 +498,16 @@ impl FnCx<'_, '_> {
                     None => self.plan_sources(&fields),
                 };
                 filled.plan.push((seq, items));
-                // Whether the source has each field that an earlier attribute gave a value.
+                // Whether the source has each field that an earlier attribute gives a value.
                 let there: Vec<Option<hir::Expr>> = (fields.iter())
                     .map(|(n, _, src)| {
-                        let i = filled.fields.iter().position(|(f, _)| f == n)?;
-                        filled.values[i].as_ref()?;
+                        let Some(i) = filled.fields.iter().position(|(f, _)| f == n) else {
+                            filled.extra.iter().find(|e| e.name == *n)?;
+                            return self.source_guard(src, expr.span);
+                        };
+                        if filled.values[i].is_none() && !filled.after_arrow(seq, n) {
+                            return None;
+                        }
                         (src.given.clone()).or_else(|| self.source_guard(src, expr.span))
                     })
                     .collect();
@@ -558,11 +515,21 @@ impl FnCx<'_, '_> {
                 for ((name, h, optional), there) in held.into_iter().zip(there) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
                         self.check_common_too(filled, &name, h.ty, h.span);
+                        if filled.after_arrow(seq, &name) {
+                            let two = (there.clone(), h.clone());
+                            filled.over_arrow.push(((i, optional), seq, two));
+                        }
                         let h = self.over_earlier(filled, (i, optional), (there, h));
                         self.set_prop(filled, (i, seq), name, h);
                     } else {
                         let span = h.span;
-                        self.push_extra(p, filled, (&name, span), h, (seq, Some(optional)));
+                        self.push_extra(
+                            p,
+                            filled,
+                            (&name, span),
+                            h,
+                            (seq, Some((optional, there))),
+                        );
                     }
                 }
                 filled.staged.push((seq, lets));
@@ -608,6 +575,7 @@ impl FnCx<'_, '_> {
                 let (h, _) = self.attr_value(p, value, Some(exp), *span);
                 self.check_common_too(filled, &n, h.ty, h.span);
                 self.set_prop(filled, (i, seq), n, h);
+                self.spreads_over_arrow(filled, i);
             }
         }
     }

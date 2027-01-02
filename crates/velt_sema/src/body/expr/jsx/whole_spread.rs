@@ -19,7 +19,7 @@ use crate::hir::{self, TyId};
 use crate::hook_calls::{self as hooks, ty, HookTy};
 
 /// Whether a spread's source has a field, when that is asked, and the field's value.
-type Two = (Option<hir::Expr>, hir::Expr);
+pub(super) type Two = (Option<hir::Expr>, hir::Expr);
 
 impl FnCx<'_, '_> {
     /// The plan's parts for all keys of the spread source `base` (where `there`, of one that may be
@@ -120,5 +120,26 @@ impl FnCx<'_, '_> {
             }
             None => self.nullish_exprs(h, prev, span),
         }
+    }
+
+    /// Field `i` was given an arrow function, which is checked after the spreads that come after
+    /// it: what they give takes its place here.
+    pub(super) fn spreads_over_arrow(&mut self, filled: &mut Filled, i: usize) {
+        for (at, seq, two) in std::mem::take(&mut filled.over_arrow) {
+            if at.0 != i {
+                filled.over_arrow.push((at, seq, two));
+                continue;
+            }
+            let h = self.over_earlier(filled, at, two);
+            filled.values[i] = Some(h);
+            filled.seq[i] = Some(seq);
+        }
+    }
+}
+
+impl Filled {
+    /// Whether attribute `seq` comes after an arrow function for `name`.
+    pub(super) fn after_arrow(&self, seq: usize, name: &str) -> bool {
+        (self.arrows.iter()).any(|(at, n)| *at < seq && n == name)
     }
 }
