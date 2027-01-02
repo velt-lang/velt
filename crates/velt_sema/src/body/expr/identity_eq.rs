@@ -7,6 +7,15 @@ use crate::hir::{self, DefId, TyId, TyKind};
 use crate::units::asked::Question;
 
 impl FnCx<'_, '_> {
+    /// Is one of `l` and `r` a union and the other a type computed from a type parameter
+    /// (`T["id"]`)? Which member that is, only an instance says, so the two are compared by what
+    /// they hold (#5916).
+    pub(super) fn union_beside_indexed(&self, l: TyId, r: TyId) -> bool {
+        let union = |t: TyId| self.cx.union_def(t).is_some();
+        let indexed = |t: TyId| matches!(self.cx.ty.kind(t), TyKind::Op(..));
+        (union(l) && indexed(r)) || (indexed(l) && union(r))
+    }
+
     /// `a === b` between an interface value and a class or struct value (or a base and a
     /// subclass value) whose types overlap, as TypeScript allows (#365): the side that converts to the other's type
     /// does (an interface value points at the object itself), so the two compare by identity.
