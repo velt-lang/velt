@@ -543,12 +543,19 @@ impl FnLower<'_, '_> {
         let ty = self.sub(ty);
         let (data, desc) = self.any_receiver(o);
         let kt = self.sub(k.ty);
+        let avt = self.cx.ty(ty);
+        if let hir::ExprKind::Lit(hir::Lit::Str(name)) = &k.kind {
+            if let (false, Some(key)) = (self.dead(), self.name_key(name)) {
+                let out = self.temp(avt);
+                let oa = self.addr(Place::local(out));
+                self.any_get_name(&data, &desc, name, (key, oa));
+                return self.own_value(Operand::Copy(Place::local(out)), ty);
+            }
+        }
         let kv = self.expr(k);
         if self.dead() {
-            let vt = self.cx.ty(ty);
-            return self.zero_value(vt);
+            return self.zero_value(avt);
         }
-        let avt = self.cx.ty(ty);
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
         if self.cx.is_dynamic(kt) {
