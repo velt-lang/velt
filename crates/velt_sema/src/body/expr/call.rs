@@ -38,7 +38,38 @@ impl FnCx<'_, '_> {
         self.note_method_call(names, &h);
         self.note_moved_elements(callee);
         self.note_range_fault(&h);
+        self.warn_promise_of_promise(&h);
         h
+    }
+
+    /// Warns of a call of the program's generic function whose type argument is a promise and
+    /// whose result is a promise of it (`timed(load)` with `timed<T>(fn: () => T): Promise<T>` and
+    /// an async `load`): JavaScript joins the two, `await` gives the inner promise here (#6288).
+    fn warn_promise_of_promise(&mut self, h: &hir::Expr) {
+        let Some(inner) = self.cx.ty.promise_payload(h.ty) else {
+            return;
+        };
+        if self.cx.ty.promise_payload(inner).is_none() {
+            return;
+        }
+        let H::Call {
+            callee: Callee::Def(g, targs),
+            ..
+        } = &h.kind
+        else {
+            return;
+        };
+        let of_std = (self.cx.try_fn(*g)).is_none_or(|f| self.cx.scopes[f.module].is_std);
+        if of_std || targs.is_empty() || self.cx.scopes[self.module].is_std {
+            return;
+        }
+        let found = self.cx.display(inner);
+        let d = velt_common::Diagnostic::warning(
+            format!("this call gives a promise of a promise: `await` gives the `{found}` inside, where JavaScript gives its value"),
+            h.span,
+        )
+        .with_note("a type parameter of the function stands for a promise here: name the value instead, `fn: () => Promise<T>` in place of `fn: () => T`, and `await` it in the function");
+        self.cx.error(d);
     }
 
     #[allow(clippy::too_many_arguments)] // as `call`
