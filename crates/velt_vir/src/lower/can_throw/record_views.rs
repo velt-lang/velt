@@ -20,8 +20,8 @@ pub(super) fn record_value<'h>(
     let Def::Adt(a) = def(*d) else {
         return None;
     };
-    let record = a.fields.first().is_some_and(|f| f.name == "entries")
-        && a.name.rsplit([':', '.']).next() == Some("Record");
+    // By its whole name: a class of the program may be called `Record` too.
+    let record = a.name == velt_common::std_item!(prelude_record, "Record");
     args.get(1).copied().filter(|_| record)
 }
 
@@ -68,7 +68,7 @@ pub(super) fn never(p: &Program, views: &Viewed, t: TyId) -> bool {
 }
 
 impl Cx<'_> {
-    pub(super) fn is_record(&self, t: TyId) -> bool {
+    pub(in crate::lower) fn is_record(&self, t: TyId) -> bool {
         record_value(|d| self.hir.def(d), &self.types, t).is_some()
     }
 

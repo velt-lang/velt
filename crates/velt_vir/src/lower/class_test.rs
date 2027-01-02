@@ -5,11 +5,11 @@
 //! ids of its bases from the root down and its own. Each class vtable (and each interface vtable
 //! of a class) stores the id of its concrete class in its first word (`SLOT_CLASS_ID`,
 //! glue/vtable.rs; 0 for other types) and its display in the next (`SLOT_DISPLAY`; an empty one
-//! for other types). `x instanceof C`, for a class `C` at depth `d` that some class extends, reads
-//! the word of `x`'s display at index `1 + min(d, depth of x's class)`: `C`'s id there means `x`'s
+//! for other types), behind two words for its texts (class_ids/texts.rs). `x instanceof C`, for a class
+//! `C` at depth `d` that some class extends, reads the id of `x`'s display at `min(d, depth of x's class)`: `C`'s id there means `x`'s
 //! class is `C` or extends it. (Where `x`'s class is shallower, that word is `x`'s own class's id,
 //! which is not `C`'s: ids are unique.) Displays are padded with ids 0 to `FIXED_DEPTHS` ids, so
-//! for `d` below it the index is `1 + d`, a constant, and the depth is not read: one load from the
+//! for `d` below it the index is `d`, a constant, and the depth is not read: one load from the
 //! table, one from the display, one compare. A class nothing extends is tested by its id alone. Both
 //! are O(1), with no allocation, and neither depends on the program's other classes, so library
 //! code compiles the same whatever classes the program adds (#2943).
@@ -32,6 +32,9 @@ pub(super) const ASK_OBJECT: u64 = u64::MAX;
 /// `===` on interface values compares two values of one struct type by content through it
 /// (same.rs `dyn_values_same`).
 pub(in crate::lower) const VALUE_IDS: u64 = 1 << 48;
+
+/// The words of a display before its depth.
+const HEAD: i128 = super::class_ids::TEXTS as i128;
 
 /// Which word of a table [`FnLower::class_word_of`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,14 +76,16 @@ impl Cx<'_> {
         }
     }
 
-    /// The display of a table of the concrete type `ty`: its class's, or the empty one.
-    pub(in crate::lower) fn display_of(&mut self, ty: TyId) -> crate::vir::StaticId {
+    /// The display of a table of the concrete type `ty` (`any`: its `any` table): its class's, or one
+    /// without ids.
+    pub(in crate::lower) fn display_of(&mut self, ty: TyId, any: bool) -> crate::vir::StaticId {
         match self.kind(ty) {
             TyKind::Adt(d, _)
                 if self.adt_def(d).kind == AdtKind::Class && !self.adt_def(d).c_type =>
             {
                 self.class_display(d)
             }
+            _ if any => self.kind_display(ty),
             _ => self.empty_display(),
         }
     }
@@ -151,10 +156,12 @@ impl FnLower<'_, '_> {
         let key = self.cx.class_key(class);
         let off = match key.depth {
             // Every display has a word there (`FIXED_DEPTHS`): no need for the object's depth.
-            d if d < super::class_ids::FIXED_DEPTHS => cint(8 * (1 + d as i128), Ty::U64),
+            d if d < super::class_ids::FIXED_DEPTHS => cint(8 * (HEAD + 1 + d as i128), Ty::U64),
             d => {
                 // min(d, depth) without a branch: depth ^ ((d ^ depth) & -(d < depth)).
-                let dp = self.operand_place(display.clone(), Ty::Ptr);
+                let at = Rvalue::Binary(BinOp::PtrAdd, display.clone(), cint(8 * HEAD, Ty::U64));
+                let at = self.rvalue_temp(Ty::Ptr, at);
+                let dp = self.operand_place(at, Ty::Ptr);
                 let depth = Rvalue::Use(Operand::Copy(proj(&dp, Proj::Deref(Ty::U64))));
                 let depth = self.rvalue_temp(Ty::U64, depth);
                 let want = cint(d as i128, Ty::U64);
@@ -168,7 +175,7 @@ impl FnLower<'_, '_> {
                 let pick = self.rvalue_temp(Ty::U64, pick);
                 let min = Rvalue::Binary(BinOp::BitXor, depth, pick);
                 let min = self.rvalue_temp(Ty::U64, min);
-                let one = cint(1, Ty::U64);
+                let one = cint(HEAD + 1, Ty::U64);
                 let index = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Add, min, one));
                 let eight = cint(8, Ty::U64);
                 self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Mul, index, eight))

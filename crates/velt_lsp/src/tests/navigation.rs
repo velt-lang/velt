@@ -355,6 +355,38 @@ fn completion_offers_scope_items_and_keywords() {
     client.shutdown();
 }
 
+/// The line being typed is the last one, after statements of the program's top level (#7198).
+#[test]
+fn completion_on_the_last_line_of_a_script() {
+    let mut client = Client::start();
+    let mut complete = |name: &str, text: &str| {
+        let doc = uri(name);
+        client.open(&doc, text);
+        client.diagnostics(&doc);
+        let (line, col) = text
+            .lines()
+            .fold((0, 0), |(n, _), l| (n + 1, l.len() as u32));
+        labels(&client.request("textDocument/completion", at(&doc, line - 1, col)))
+    };
+    let class = "class User {\n  name = \"\";\n  age = 1;\n}\nconst u = new User();\n";
+    for (i, last) in [
+        "u.",
+        "u.age = 2;\nu.",
+        "console.log(u);\nu.",
+        "console.log(u);\nconst n = u.",
+        "console.log(u);\n\n  u?.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let items = complete(&format!("last_{i}.velt"), &format!("{class}{last}"));
+        assert_eq!(items, ["name", "age"], "after {last:?}");
+    }
+    let names = complete("last_name.velt", &format!("{class}console.log(1);\nu"));
+    assert!(names.contains(&"u".to_string()), "{names:?}");
+    client.shutdown();
+}
+
 #[test]
 fn completion_after_a_dot_lists_members() {
     let mut client = Client::start();

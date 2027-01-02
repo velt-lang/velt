@@ -34,6 +34,7 @@ function probe(m: usize, key: usize): usize {
 }
 
 /** The value of `key` in the map held at `field`, or 0. */
+@inline("always")
 export function mapGet(field: usize, key: usize): usize {
   const m = ld(field);
   if (m === 0) {

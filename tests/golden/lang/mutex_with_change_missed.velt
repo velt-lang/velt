@@ -1,0 +1,101 @@
+// An object that a lock's callback stores into the value and changes afterwards, where something outside
+// has it too: the value has an object of its own, so one of the two misses the change. The
+// compiler warns. It says nothing where the change comes first, or in the other branch, or where what is
+// stored is another object.
+class Item {
+  n = 0;
+}
+
+class Db {
+  items: Item[] = [];
+}
+
+function held(m: Mutex<Db>, keep: Item[]): void {
+  const it = new Item();
+  keep.push(it);
+  m.with((v) => {
+    v.items.push(it);
+    it.n = 1;
+  });
+}
+
+function named(m: Mutex<Db>, keep: Item[]): void {
+  const it = new Item();
+  keep.push(it);
+  m.with((v) => {
+    const u = it;
+    v.items.push(u);
+    u.n = 2;
+  });
+}
+
+function ofTheCaller(m: Mutex<Db>, it: Item): void {
+  m.with((v) => {
+    v.items.push(it);
+    it.n = 3;
+  });
+}
+
+function written(rw: RwLock<Db>, keep: Item[]): void {
+  const it = new Item();
+  keep.push(it);
+  rw.write((v) => {
+    if (v.items.length == 0) {
+      v.items.push(it);
+    }
+    it.n = 4;
+  });
+}
+
+function before(m: Mutex<Db>, keep: Item[]): void {
+  const it = new Item();
+  keep.push(it);
+  m.with((v) => {
+    it.n = 5;
+    v.items.push(it);
+  });
+}
+
+function otherBranch(m: Mutex<Db>, keep: Item[]): void {
+  const it = new Item();
+  keep.push(it);
+  m.with((v) => {
+    if (v.items.length > 100) {
+      v.items.push(it);
+    } else {
+      it.n = 6;
+    }
+  });
+}
+
+function another(m: Mutex<Db>, keep: Item[]): void {
+  const it = new Item();
+  const own = new Item();
+  const list: Item[] = [];
+  keep.push(it);
+  m.with((v) => {
+    v.items.push(own);
+    list.push(it);
+    own.n = 7;
+    const u = it;
+    u.n = own.n + list.length;
+  });
+}
+
+function main() {
+  const m = new Mutex(new Db());
+  const rw = new RwLock(new Db());
+  const keep: Item[] = [];
+  held(m, keep);
+  named(m, keep);
+  const mine = new Item();
+  ofTheCaller(m, mine);
+  written(rw, keep);
+  before(m, keep);
+  otherBranch(m, keep);
+  another(m, keep);
+  console.log(m.with((v) => v.items.length), rw.read((v) => v.items.length));
+  console.log(keep[3].n, m.with((v) => v.items[3].n), keep[4].n, keep[5].n, m.with((v) => v.items[4].n));
+}
+
+main();

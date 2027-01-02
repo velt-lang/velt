@@ -64,6 +64,7 @@ impl super::Cx<'_> {
     pub(super) fn uncopied(&mut self, ty: TyId) -> bool {
         super::record::answer("uncopied", ty, |o| {
             let ty = self.canon(ty);
+            self.note_reader(super::kept::About::Views(ty));
             let all = self.hir.object_views().uncopied().all(o);
             all.iter().any(|&t| self.canon(t) == ty)
         })
@@ -298,8 +299,17 @@ impl FnLower<'_, '_> {
             return vec![];
         }
         super::record::answer("view_sources", ty, |o| {
+            let at = self.cx.canon(ty);
+            self.cx.note_reader(super::kept::About::Views(at));
             let mut pairs = self.cx.object_view_pairs(o);
-            pairs.retain(|p| p.1 == ty);
+            // (Types of one shape are one.)
+            let mut seen = rustc_hash::FxHashSet::default();
+            pairs.retain(|p| p.1 == ty && seen.insert(p.0));
+            // For `velt dev` in an order that no check's numbers change: a reload makes some of the types after
+            // others, and its code is a cold build's.
+            if self.cx.jit {
+                pairs.sort_by_cached_key(|p| self.cx.type_key(p.0));
+            }
             pairs.into_iter().map(|p| p.0).collect::<Vec<_>>()
         })
     }

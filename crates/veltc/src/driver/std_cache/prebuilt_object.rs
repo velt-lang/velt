@@ -37,7 +37,7 @@ use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 use super::prebuilt_crossing::{crosses, keeps_no_argument};
 use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::sema_stage::check_program;
-use crate::driver::{BuildOptions, CheckScope, Session};
+use crate::driver::{outside, BuildOptions, CheckScope, Session};
 
 /// A compiled object, its entry points' signatures and the std files it was compiled from.
 pub(super) struct Built {
@@ -117,6 +117,8 @@ fn world(
     // Std code, checked as a generator host's root is; it links nothing.
     let mut sess = Session::new();
     sess.generator_build = true;
+    // (The executor has the panics' state, and writes them itself.)
+    sess.whole_panics = module_entry != prebuilt::EXECUTOR;
     if with_entries {
         sess.entry_world = true;
     }
@@ -131,6 +133,7 @@ fn world(
     let names = state_names(&hir);
     let mut own = own_state(&names, prebuilt::private(module_entry));
     own.extend(own_state(&names, prebuilt::copied(module_entry)));
+    own.extend(own_state(&names, prebuilt::COPIED_BY_ALL));
     // Thread-local values the program shares, under the same symbols (`prebuilt.rs` "State").
     let mut own_tls = own_state(&names, prebuilt::thread_shared(module_entry));
     own_tls.extend(own.iter().copied());
@@ -153,6 +156,7 @@ fn world(
         pads: false,
         no_cpu_extensions: false,
         native_threads: &[],
+        regex_images: None,
         counted_seed: None,
         jit: false,
         // The objects allocate as the program does: through std's hooks (mimalloc, or on
@@ -193,11 +197,18 @@ fn world(
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
     let code = super::share::code(&program);
+    let of_hooks = (hooks.iter()).filter_map(|&i| {
+        let own = velt_vir::mangle::mangle(HOOKS[i].qualified());
+        let at = program.funcs.iter().position(|f| f.symbol == own)?;
+        Some((at, prebuilt::symbol(&HOOKS[i])))
+    });
+    let reach = outside::entry_lines(&program, of_hooks.chain(roots.iter().cloned()));
     let mut entries = entry_points(
         &mut program,
         &hooks,
         prebuilt::kept_exports(module_entry, host),
     )?;
+    entries.extend(reach);
     import_process_statics(&mut program);
     if with_entries {
         entries.extend(super::prebuilt::entries::export(
@@ -461,6 +472,10 @@ fn entry_points(
         f.linkage = Linkage::Export;
         // Its callers are any program's: no whole-program facts about its pointers.
         unknown_callers(f);
+        // But the space for its text is the caller's fresh one, as of every function's result.
+        if let (T::Str, Some(out)) = (sig.ret, f.param_attrs.last_mut()) {
+            out.noalias = true;
+        }
         entries.push(super::prebuilt::entry_line(&f.symbol, &f.params, f.ret));
         is_entry[at] = true;
     }

@@ -193,7 +193,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         ".throw_type_error_text(",
         Scan("I::RecordViewSet | I::RecordViewDelete"),
     ),
-    ("any_reflect.rs", "any_reflect_body", ".call_hook(", Handed),
+    (
+        "any_reflect_asked.rs",
+        "reflect_hook",
+        ".call_hook(",
+        Handed,
+    ),
     (
         "any_set_site.rs",
         "throw_write_refused",
@@ -219,6 +224,12 @@ const SITES: &[(&str, &str, &str, Cover)] = &[
         "view_call_error",
         ".throw_type_error(",
         OF_ANY,
+    ),
+    (
+        "array_view/past.rs",
+        "view_call",
+        ".route_error(",
+        Scan("fn viewed_array"),
     ),
     (
         "array_view_ops.rs",

@@ -226,6 +226,7 @@ mod extra_keys;
 mod extra_lists;
 mod extra_members;
 mod extra_names;
+mod extra_order;
 mod extra_spread;
 mod extra_tags;
 mod fn_rest_tuple;
@@ -283,6 +284,7 @@ mod numbering;
 mod operand;
 mod ops;
 mod option_text;
+mod panic_parts;
 mod param_any;
 mod param_attrs;
 mod part_copies;
@@ -420,14 +422,13 @@ use crate::LowerOptions;
 
 pub(crate) use cfg::successors;
 pub(crate) use glue::Glue;
-// The VIR interpreter (tests) formats like the runtime.
 use glue::VtableKey;
 #[cfg(test)]
-pub(crate) use glue::{inspect_key, inspect_quote};
+pub(crate) use glue::{inspect_key, inspect_quote}; // the VIR interpreter formats like the runtime
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
-pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, WALK_ANSWERS};
+pub(crate) use lower_profile::{CYCLE_EDGES, LEFT_OUT, PASSES, SEEN_UNNOTED, WALK_ANSWERS};
 
 /// Per-function lowering state.
 struct FnLower<'c, 'h> {
@@ -511,8 +512,7 @@ struct FnLower<'c, 'h> {
     made_here: FxHashMap<LocalId, (hir::DefId, Vec<TyId>)>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
-    /// The value just read is a variable's own, which lends it (checked_place.rs).
-    checked_lent: bool,
+    checked_lent: bool, // The value just read is a variable's own, lent: checked_place.rs.
     /// While evaluating a place only to read it (`FieldPresent`): no write barrier.
     read_target: bool,
     /// The field read lowered next is about to be changed in place, reached by running code
@@ -525,13 +525,13 @@ struct FnLower<'c, 'h> {
     /// through, written back after the store (array_view.rs), each with what of it is: only the
     /// element written when the target is an element of it.
     view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
-    /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
-    mirror_drop: bool,
+    mirror_drop: bool, // The next array dropped is a view's mirror, no view (`Glue::MirrorDrop`).
     any_context: Option<String>, // Lowering an `AnyTo` with a text: how its `TypeError` starts.
     origins: proxy_close::Origins, // What the `const`s of type `any` hold: proxy_close/origin.rs.
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.
+    known_proxy: bool, // Making an `any` of a source that is a proxy: spread_source.rs.
     any_write: bool,   // Converting what a write through `any` stores as an integer: any_number.rs.
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).
@@ -610,8 +610,7 @@ struct FnLower<'c, 'h> {
     lazy_returns: Vec<*const hir::Expr>,
     /// A `spawn`'s question whether a function is async (async_fn/ask.rs).
     ask: async_fn::Ask,
-    /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
-    /// is (any_awaited.rs).
+    /// The next call through `any` lowered is awaited at once, and, in its slot, whether it is (any_awaited.rs).
     awaited_call: bool,
     awaited_result: Option<Operand>,
     /// The next promise conversion lowered is an operand's before a later one that awaits: its

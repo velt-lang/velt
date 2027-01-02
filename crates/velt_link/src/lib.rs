@@ -48,6 +48,7 @@ mod shared;
 mod startup_order;
 mod system;
 pub mod wasm;
+mod wasm_host;
 
 pub use archive::{archive_index, write_archive};
 pub use hook_library::{hook_library_extension, link_hook_library, HostExports};
@@ -217,6 +218,7 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
             if let Some(fast) = &fast {
                 let mut cmd = unix_linker();
                 cmd.args(&fast.args).args(&args);
+                cmd.args(fast_ld::fold_equal(req.release));
                 // Kept to the end of the link, as `fast`.
                 let order = startup_order::file(req, os).filter(|_| fast.lld);
                 if let Some(order) = &order {
@@ -283,22 +285,6 @@ pub fn link_bundled(req: &LinkRequest, b: &bundled::Bundled) -> Result<(), Strin
     }
     native::check_files(req.native)?;
     link_with_bundled(req, b, os)
-}
-
-/// Link `req`'s objects into a shared library for Android, which an app loads, with the version
-/// script `exports`: the names it lists as global are the only ones the file exports.
-pub fn link_bionic_library(
-    req: &LinkRequest,
-    b: &bundled::Bundled,
-    exports: &Path,
-) -> Result<(), String> {
-    if b.kit.kind != kit::KitKind::Android {
-        return Err(format!("`{}` is not an Android target", req.target));
-    }
-    native::check_files(req.native)?;
-    let mut cmd = b.command(lld::flavor(b.kit.kind));
-    cmd.args(lld::elf_bionic_library_args(req, &b.kit, exports));
-    run_linker(cmd)
 }
 
 fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> Result<(), String> {

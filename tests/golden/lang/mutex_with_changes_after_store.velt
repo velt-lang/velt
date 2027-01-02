@@ -1,0 +1,494 @@
+// check: no leaks
+// A callback that stores a captured object into the locked value and changes it afterwards (`v.items.push(it);
+// it.n = 9`), in a `Mutex`'s `with` and an `RwLock`'s `write`: the value has the change, as in JavaScript. One
+// that something else holds too is changed before it is stored here: both have the change then.
+class Item {
+  n = 0;
+  tags: string[] = [];
+  next: Item | null = null;
+}
+
+class Box {
+  constructor(public it: Item) {}
+}
+
+class Db {
+  items: Item[] = [];
+  boxes: Box[] = [];
+  last: Item | null = null;
+}
+
+function add(d: Db, x: Item): void {
+  d.items.push(x);
+}
+
+function touch(x: Item): void {
+  x.n = 9;
+}
+
+function addAndTouch(d: Db, x: Item): void {
+  d.items.push(x);
+  x.n = 9;
+}
+
+function make(): Item {
+  return new Item();
+}
+
+function text(d: Db): string {
+  const all = [...d.items, ...d.boxes.map((b) => b.it)];
+  if (d.last != null) {
+    all.push(d.last);
+  }
+  return all.map((x) => `${x.n + (x.next?.n ?? 0)}${x.tags.join("")}`).join();
+}
+
+function mutex0(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(it);
+    it.n = 9;
+  });
+  console.log("Mutex: push, change", m.with(text));
+}
+
+function mutex1(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(it);
+    touch(it);
+  });
+  console.log("Mutex: push, function changes", m.with(text));
+}
+
+function mutex2(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    add(v, it);
+    it.n = 9;
+  });
+  console.log("Mutex: function stores, change", m.with(text));
+}
+
+function mutex3(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    addAndTouch(v, it);
+  });
+  console.log("Mutex: function stores and changes", m.with(text));
+}
+
+function mutex4(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.last = it;
+    it.n = 9;
+  });
+  console.log("Mutex: field, change", m.with(text));
+}
+
+function mutex5(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.boxes.push(new Box(it));
+    it.n = 9;
+  });
+  console.log("Mutex: in a new object, change", m.with(text));
+}
+
+function mutex6(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(it);
+    it.next = new Item();
+    it.next.n = 9;
+  });
+  console.log("Mutex: part put in after", m.with(text));
+}
+
+function mutex7(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(it);
+    it.tags.push("a", "b");
+  });
+  console.log("Mutex: list in it", m.with(text));
+}
+
+function mutex8(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(it);
+    v.items[0].n = 8;
+    it.n++;
+  });
+  console.log("Mutex: changed by both", m.with(text));
+}
+
+function mutex9(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.last = it;
+    v.items.push(it);
+    it.n = 9;
+    v.last!.n++;
+  });
+  console.log("Mutex: twice in it", m.with(text));
+}
+
+function mutex10(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    for (let i = 0; i < 2; i++) {
+      v.items.push(it);
+      it.n += 2;
+    }
+  });
+  console.log("Mutex: loop", m.with(text));
+}
+
+function mutex11(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    if (v.items.length == 0) {
+      v.items.push(it);
+    }
+    it.n = 9;
+  });
+  console.log("Mutex: under an if", m.with(text));
+}
+
+function mutex12(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    try {
+      v.items.push(it);
+    } finally {
+      it.n = 9;
+    }
+  });
+  console.log("Mutex: finally", m.with(text));
+}
+
+function mutex13(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    v.items.push(it);
+    it.n = 9;
+    v.items.forEach((x) => {
+      x.n++;
+    });
+  });
+  console.log("Mutex: forEach after", m.with(text));
+}
+
+function mutex14(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    const u = it;
+    v.items.push(u);
+    u.n = 9;
+  });
+  console.log("Mutex: under another name", m.with(text));
+}
+
+function mutex15(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  m.with((v) => {
+    it.n = 4;
+    v.items.push(it);
+    it.n += 5;
+  });
+  console.log("Mutex: change, push, change", m.with(text));
+}
+
+function mutex16(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const keep = [it];
+  m.with((v) => {
+    it.n = 9;
+    v.items.push(it);
+  });
+  console.log("Mutex: changed, pushed, held", keep[0].n, m.with(text));
+}
+
+function rw0(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.items.push(it);
+    it.n = 9;
+  });
+  console.log("RwLock: push, change", m.write(text));
+}
+
+function rw1(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.items.push(it);
+    touch(it);
+  });
+  console.log("RwLock: push, function changes", m.write(text));
+}
+
+function rw2(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    add(v, it);
+    it.n = 9;
+  });
+  console.log("RwLock: function stores, change", m.write(text));
+}
+
+function rw3(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    addAndTouch(v, it);
+  });
+  console.log("RwLock: function stores and changes", m.write(text));
+}
+
+function rw4(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.last = it;
+    it.n = 9;
+  });
+  console.log("RwLock: field, change", m.write(text));
+}
+
+function rw5(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.boxes.push(new Box(it));
+    it.n = 9;
+  });
+  console.log("RwLock: in a new object, change", m.write(text));
+}
+
+function rw6(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.items.push(it);
+    it.next = new Item();
+    it.next.n = 9;
+  });
+  console.log("RwLock: part put in after", m.write(text));
+}
+
+function rw7(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.items.push(it);
+    it.tags.push("a", "b");
+  });
+  console.log("RwLock: list in it", m.write(text));
+}
+
+function rw8(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.items.push(it);
+    v.items[0].n = 8;
+    it.n++;
+  });
+  console.log("RwLock: changed by both", m.write(text));
+}
+
+function rw9(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.last = it;
+    v.items.push(it);
+    it.n = 9;
+    v.last!.n++;
+  });
+  console.log("RwLock: twice in it", m.write(text));
+}
+
+function rw10(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    for (let i = 0; i < 2; i++) {
+      v.items.push(it);
+      it.n += 2;
+    }
+  });
+  console.log("RwLock: loop", m.write(text));
+}
+
+function rw11(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    if (v.items.length == 0) {
+      v.items.push(it);
+    }
+    it.n = 9;
+  });
+  console.log("RwLock: under an if", m.write(text));
+}
+
+function rw12(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    try {
+      v.items.push(it);
+    } finally {
+      it.n = 9;
+    }
+  });
+  console.log("RwLock: finally", m.write(text));
+}
+
+function rw13(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    v.items.push(it);
+    it.n = 9;
+    v.items.forEach((x) => {
+      x.n++;
+    });
+  });
+  console.log("RwLock: forEach after", m.write(text));
+}
+
+function rw14(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    const u = it;
+    v.items.push(u);
+    u.n = 9;
+  });
+  console.log("RwLock: under another name", m.write(text));
+}
+
+function rw15(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  m.write((v) => {
+    it.n = 4;
+    v.items.push(it);
+    it.n += 5;
+  });
+  console.log("RwLock: change, push, change", m.write(text));
+}
+
+function rw16(): void {
+  const m = new RwLock(new Db());
+  const it = new Item();
+  const keep = [it];
+  m.write((v) => {
+    it.n = 9;
+    v.items.push(it);
+  });
+  console.log("RwLock: changed, pushed, held", keep[0].n, m.write(text));
+}
+
+// Every round has an object of its own.
+function rounds(): void {
+  const m = new Mutex(new Db());
+  for (let i = 1; i <= 3; i++) {
+    const it = make();
+    m.with((v) => {
+      v.items.push(it);
+      it.n = i;
+    });
+  }
+  console.log("rounds", m.with(text));
+}
+
+// The value has the change also where the callback throws after it.
+function throws(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  try {
+    m.with((v) => {
+      v.items.push(it);
+      it.n = 9;
+      throw new Error("full");
+    });
+  } catch (e) {
+    console.log("throws", m.with(text));
+  }
+}
+
+// What the callback returns is a copy made once it has run.
+function returns(): void {
+  const m = new Mutex(new Db());
+  const it = new Item();
+  const got = m.with((v) => {
+    v.items.push(it);
+    it.n = 9;
+    return it;
+  });
+  console.log("returns", got.n, m.with(text));
+}
+
+mutex0();
+mutex1();
+mutex2();
+mutex3();
+mutex4();
+mutex5();
+mutex6();
+mutex7();
+mutex8();
+mutex9();
+mutex10();
+mutex11();
+mutex12();
+mutex13();
+mutex14();
+mutex15();
+mutex16();
+rw0();
+rw1();
+rw2();
+rw3();
+rw4();
+rw5();
+rw6();
+rw7();
+rw8();
+rw9();
+rw10();
+rw11();
+rw12();
+rw13();
+rw14();
+rw15();
+rw16();
+rounds();
+throws();
+returns();

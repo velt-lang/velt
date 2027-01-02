@@ -6,7 +6,7 @@
 use velt_syntax::ast::{self, ExprKind as E, StmtKind as S};
 
 use super::{ident, synth, Walk, GLOBAL_THIS};
-use crate::global_this::keys::listed_keys;
+use crate::global_this::{keys::listed_keys, Site};
 
 impl Walk<'_> {
     /// The variable `index` names and the keys the asserted type `t` lists, when `index` is a
@@ -210,7 +210,8 @@ impl Walk<'_> {
     }
 
     /// `delete (globalThis as T)[k]` (or `.K`, `[KEY]`): `globalThis.deleteKey<keys, T>(k)`,
-    /// which checks the key as a read does and reports that deleting is not supported yet.
+    /// which checks the key as a read does and gives the property's variable `undefined`; with a key known
+    /// only at run time it reports that this isn't supported yet.
     pub(super) fn delete_property(&mut self, e: &mut ast::Expr) -> bool {
         let E::Unary {
             op: ast::UnaryOp::Delete,
@@ -262,6 +263,19 @@ impl Walk<'_> {
                 span,
             },
         };
+        // The property may have no other use: its variable is declared for this one.
+        if let E::Lit(ast::Lit::Str(k)) = &key.kind {
+            if keys.contains(k) {
+                self.sites.push(Site {
+                    module: self.module,
+                    key: k.clone(),
+                    ty: Some(t.clone()),
+                    span: place.span,
+                    written: false,
+                    defined: false,
+                });
+            }
+        }
         let mut key = key;
         self.expr(&mut key, false);
         *e = synth(

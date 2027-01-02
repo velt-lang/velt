@@ -81,6 +81,8 @@ pub(crate) use graph::{libraries_left, Libraries};
 mod held_types;
 mod hits;
 mod holds;
+mod in_lock;
+pub(crate) use in_lock::LockChanges;
 mod installed_may;
 mod instances;
 mod keyed;
@@ -128,7 +130,7 @@ mod worker_uses;
 mod worker_writes;
 
 pub(crate) use keyed::components;
-pub(super) use types::subclass_map;
+pub(super) use types::{may_hold_fn, subclass_map};
 pub(crate) use types::{subclasses_from, subclasses_now};
 
 use rustc_hash::FxHashMap;

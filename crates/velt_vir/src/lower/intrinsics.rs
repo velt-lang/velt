@@ -380,6 +380,9 @@ impl FnLower<'_, '_> {
                 if hir::panic_type_error(args, one).is_some_and(|m| self.throw_type_error(m)) {
                     return unit();
                 }
+                if self.panic_template(a) {
+                    return unit();
+                }
                 // A literal message shows a symbol key as Node does (`panic_lit`).
                 let v = match &a.kind {
                     hir::ExprKind::Lit(hir::Lit::Str(s)) => self.panic_lit(s),
@@ -390,6 +393,10 @@ impl FnLower<'_, '_> {
                 if !self.names_place() && (tracked || !self.panic_suffix().is_empty()) {
                     // The process ends right after: the concatenation is never freed.
                     let at = self.panic_at();
+                    if self.panics_in_parts() {
+                        self.panic_call_at(p, at);
+                        return unit();
+                    }
                     let str_ty = self.cx.str_ty();
                     let msg = self.concat(p, at, str_ty);
                     p = self.operand_addr(msg, STR);
@@ -428,13 +435,7 @@ impl FnLower<'_, '_> {
             (I::Clone, [a]) => {
                 let v = self.expr(a);
                 let t = self.sub(a.ty);
-                // A value that may hold a cycle is copied as a transfer copies it: an object
-                // reached twice once, a cycle as a cycle (#508). A function may have captured the
-                // object that holds it (an arrow in a class field, clone_ring.rs).
-                let c = match self.cx.may_cycle(t) || self.cx.clone_rings(t) {
-                    true => self.clone_keeping_identity(v, t),
-                    false => self.clone_value(v, t),
-                };
+                let c = self.copy_value(v, t);
                 self.own_value(c, t)
             }
             (I::KeyOf, [a]) => {
@@ -536,6 +537,10 @@ impl FnLower<'_, '_> {
             }
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
+            (I::RegexImages, []) => {
+                let images = self.cx.regex_images.clone().unwrap_or_default();
+                self.str_lit(&images)
+            }
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {
                     self.cx.note_std_use(n);
@@ -593,6 +598,7 @@ impl FnLower<'_, '_> {
             }
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
+            (I::AnyClassText, [x, which]) => self.any_class_text(x, which, ty),
             (I::Identity, [x]) => self.identity_of(x),
             (I::ToAny, [x]) => self.boxed_any(x),
             (I::AnyReflectInfo, [a]) => self.any_reflect(a, super::any_reflect::OP_INFO, None, ty),
@@ -646,7 +652,7 @@ impl FnLower<'_, '_> {
                 let c = match self.frozen_root(a) {
                     true => {
                         self.note_frozen_copy(a);
-                        self.clone_value(v, t)
+                        self.copy_value(v, t)
                     }
                     false => self.share_value(v, t),
                 };

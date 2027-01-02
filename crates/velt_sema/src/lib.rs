@@ -34,6 +34,7 @@ mod lib_dom_names;
 mod literal_ifaces_via_any;
 mod named_calls;
 mod not_found_notes;
+pub mod range_literals;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;
@@ -306,6 +307,7 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
 pub use body::expr::made_up::program_is_made_up;
+pub use body::expr::regex_overrides::regex_tables::{regex_noted, REGEX_TEXT};
 #[cfg(debug_assertions)]
 pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};
@@ -319,7 +321,7 @@ pub use kept::{KeptCheck, PendingKept, Refused};
 pub use kept_answers::Took;
 pub use kept_imports::IMPORTS;
 pub use kept_literals::{LiteralEdit, Reloaded};
-pub use kept_more::MORE;
+pub use kept_more::{GONE, MORE};
 pub use kept_numbers::Aligned;
 pub use kept_owned::Late;
 pub use kept_reload::{body_name, member_name};
@@ -349,8 +351,8 @@ pub use units::made::{
 };
 pub use units::over::units_over_wanted;
 pub use units::{
-    late_error_planted, left_out_read, set_program_load, take_late_errors, take_stubs_refused,
-    units_kept_any, units_std_modules,
+    late_error_planted, left_out_read, refuse_stubs, set_program_load, take_late_errors,
+    take_stubs_refused, units_kept_any, units_std_modules,
 };
 pub use visit::{init_this_of, is_init_method, rebase_detached_locals};
 

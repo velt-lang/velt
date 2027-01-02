@@ -1,0 +1,87 @@
+// The compiler's commands start the compiler at once where `velt` would only hand them on.
+
+import { realpathSync } from "velt/fs";
+import { platform } from "velt/os";
+import { join } from "velt/path";
+import { afterEach, describe, expect, it } from "velt/test";
+import { fromHost } from "vpm";
+import { put } from "../../vpm/tests/toolchain/_world";
+import { ownVersion } from "../src/own_version";
+import { Env, Machine, placeProgram, printed } from "./support/machine";
+import { fakeVelt } from "./support/programs";
+import { closeOpenReleases, Releases } from "./support/releases";
+
+afterEach(closeOpenReleases);
+
+/** A machine with the toolchains `versions`, each with a compiler. */
+async function withCompilers(versions: string[]): Promise<Machine> {
+  const m = await Machine.with(await Releases.of(versions));
+  for (const version of versions) {
+    await m.ok(m.work, ["toolchain", "install", version]);
+    placeProgram(await fakeVelt(), join(m.toolchain(version), "bin/veltc"));
+  }
+  return m;
+}
+
+describe("the launcher", () => {
+  const own = ownVersion().toString();
+  const plain: string[][] = [
+    ["build"],
+    ["build", "src/main.velt", "-o", "-strange", "--release"],
+    ["check", "a.velt", "b.velt"],
+    ["test"],
+    ["run", "src/main.velt", "--local", "-p", "--exit=0"],
+    ["dev"],
+  ];
+
+  it("starts its own version's compiler with the arguments given", async () => {
+    if (platform() == "win32") {
+      return;
+    }
+    const m = await withCompilers([own]);
+    const app = m.package("app", null);
+    const velt = fromHost(realpathSync(join(m.toolchain(own), "bin/velt")));
+    for (const args of plain) {
+      for (const plus of [[], [`+${own}`]] as string[][]) {
+        const out = await m.ok(app, [...plus, ...args]);
+        expect(printed(out, "program")).toBe(`veltc cli=${velt}`);
+        expect(printed(out, "args")).toBe(args.join(" "));
+        expect(printed(out, "selected")).toContain(own);
+        expect(printed(out, "launcher")).toContain("bin/velt");
+      }
+    }
+  });
+
+  it("asks velt where it has more to do", async () => {
+    const m = await withCompilers([own, "0.1.0"]);
+    const app = m.package("app", null);
+    const asks = async (dir: string, args: string[], env: Env = {}): Promise<void> => {
+      const out = await m.ok(dir, args, env);
+      expect(printed(out, "program").split(" ")[0]).not.toContain("veltc");
+    };
+    for (const args of [
+      ["build", "--local", "none"],
+      ["build", "-p", "app"],
+      ["check", "--workspace"],
+      ["check", "--jsno"],
+      ["test", "--help"],
+      ["build", "--", "src/main.velt"],
+      ["fmt"],
+      ["install"],
+      ["help"],
+    ]) {
+      await asks(app, args);
+    }
+    await asks(app, ["build"], { VELT_LOCAL: "none" });
+    await asks(app, ["build"], { VELT_COMPILER: "veltc" });
+    // Another version's velt may do more than this launcher knows.
+    await asks(app, ["build"], { VELT_TOOLCHAIN: "0.1.0" });
+    // At a workspace's root a command is for every member, unless it has a file.
+    put(m.work, "velt.workspace.velt", "");
+    await asks(m.work, ["check"]);
+    if (platform() != "win32") {
+      const file = await m.ok(m.work, ["check", "app/src/main.velt"]);
+      expect(printed(file, "program").split(" ")[0]).toBe("veltc");
+    }
+  });
+});

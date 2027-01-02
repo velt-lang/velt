@@ -209,6 +209,7 @@ extend string {
    * Returns true if this string has `prefix` at `position` (a code-unit index, clamped to the
    * string). Otherwise returns false.
    */
+  @inline("always")
   startsWith(prefix: string, position: i64 = 0): bool {
     if (position <= 0) {
       return hookCall("string_starts_with", this, prefix);

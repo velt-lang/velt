@@ -535,10 +535,14 @@ impl FnCx<'_, '_> {
             || self.is_regexp_match(elem);
         let getters = self.calls_getters(p.pattern, elem);
         let by_position = array_pat && by_position;
-        if by_position || getters || self.split_nested(p.pattern, elem).is_some() {
+        let consume = self.consumes(&it, elem);
+        if by_position
+            || getters
+            || self.split_nested(p.pattern, elem).is_some()
+            || !consume && self.replaces_held(&p, elem)
+        {
             return self.for_of_destructuring(it, p, out);
         }
-        let consume = self.consumes(&it, elem);
         self.push_scope_until(p.span.hi);
         let mutable = p.kind == ast::VarKind::Let;
         let ctx = match consume {

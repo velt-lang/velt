@@ -1,10 +1,17 @@
 // velt/lang/hooks (internal): classes as plain values (velt_sema `body/expr/ctor_objects.rs`,
-// #926): the objects of classes and of kinds of values, and `x.constructor` of an `any`.
+// #926): the objects of classes and of kinds of values, and what the class of the value in an
+// `any` says: `x.constructor`, its name, its prototype and its tag.
 
 import { anyHasOwn } from "./any_object";
 import { panicKeyText } from "./panic";
-import { anyIsPromise, noteStdUse, strByteAt, strByteLen } from "velt/lang/intrinsics";
-import { cold } from "velt/lang/intrinsics/decorators";
+import {
+  anyClassText,
+  anyIsPromise,
+  noteStdUse,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
+import { cold, inline } from "velt/lang/intrinsics/decorators";
 import { byteSlice } from "velt/lang/string/byte_slice";
 
 /**
@@ -138,8 +145,8 @@ export function anyNewClass(name: string): any {
  */
 export function anyCtor(v: any, o: any, a: any, n: any, s: any, b: any, f: any, p: any): any {
   if (v === undefined || v === null) {
-    panic(
-      `TypeError: Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
+    throw new TypeError(
+      `Cannot read properties of ${v === null ? "null" : "undefined"} (reading 'constructor')`,
     );
   }
   if (Array.isArray(v)) {
@@ -206,4 +213,54 @@ export function anyCtorLocal(name: string): any {
 /** `v.constructor` of an instance of standard library class `name`, which JavaScript doesn't name. */
 export function anyCtorUnsupported(name: string): any {
   panic(`TypeError: \`constructor\` of a ${name} through \`any\` is not supported yet (#926)`);
+}
+
+/**
+ * `Object.getPrototypeOf(v)` of an `any`, `unknown` or `object` `v`: sema writes the dispatch over the
+ * program's classes (velt_sema `object_prototypes.rs`) into this body, once.
+ */
+export function anyPrototypeOf(v: any): ObjectPrototype | null {
+  return Object.getPrototypeOf(v);
+}
+
+/**
+ * `Object.prototype.toString.call(v)` of an `any` (or `object`) `v`: the text in the table of its class
+ * (velt_vir `class_ids/texts.rs`), which has none for a class with a tag of its own.
+ */
+@inline("always")
+export function anyInstanceTag(v: any): string {
+  const text = anyClassText(v, 1);
+  return text === undefined ? anyInstanceTagByClass(v) : text;
+}
+
+/** `anyInstanceTag`: sema writes the dispatch over the program's classes (velt_sema `object_own.rs`) into this body, once. */
+export function anyInstanceTagByClass(v: any): string {
+  return Object.prototype.toString.call(v);
+}
+
+/** `anyInstanceTag` in a program with `Proxy`, of a `v` whose traps gave no tag: a proxy has its target's. */
+@inline("always")
+export function anyTargetTag(v: any): string {
+  const text = anyClassText(v, 1);
+  return text === undefined ? anyTargetTagByClass(v) : text;
+}
+
+/** `anyTargetTag` by the dispatch over the program's classes, which sema writes into this body. */
+export function anyTargetTagByClass(v: any): string {
+  return Object.prototype.toString.call(v);
+}
+
+/**
+ * `v.constructor.name` of an `any` (or `object`) `v`, and of an instance of a class with subclasses: the
+ * name in the table of its class (velt_vir `class_ids/texts.rs`), where it has one.
+ */
+@inline("always")
+export function anyConstructorName(v: any): string {
+  const name = anyClassText(v, 0);
+  return name === undefined ? anyConstructorNameByClass(v) : name;
+}
+
+/** `anyConstructorName`: sema writes the dispatch over the program's classes (velt_sema `ctor_name.rs`) into this body, once. */
+export function anyConstructorNameByClass(v: any): string {
+  return v.constructor.name;
 }

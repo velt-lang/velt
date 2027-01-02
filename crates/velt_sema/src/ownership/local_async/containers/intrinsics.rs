@@ -100,6 +100,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::AnyIsPromise
         | I::StrConcat
         | I::NativeThreads
+        | I::RegexImages
         | I::ThrowLoc
         | I::AnyTo
         | I::AnyToExact
@@ -116,6 +117,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::ToAny
         | I::SpreadParam
         | I::AnyReflectInfo
+        | I::AnyClassText
         | I::AnyReflectCount
         | I::AnyReflectName
         | I::AnyReflectOptional

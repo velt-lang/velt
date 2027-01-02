@@ -294,6 +294,7 @@ fn lower_passes<'h>(
         cx.entries = opts.entries;
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.native_threads = opts.native_threads.to_vec();
+        cx.regex_images = opts.regex_images.map(str::to_string);
         cx.jit = opts.jit;
         cx.unwinding.always = opts.pads;
         cx.no_await_steps = no_await_steps;
@@ -339,6 +340,9 @@ fn lower_passes<'h>(
         }
         // `VELT_LOWER_ALL_SLOTS`: constants nothing reads stay in too (tests compare both).
         let leaves = (!keep || cx.jit) && std::env::var_os("VELT_LOWER_ALL_SLOTS").is_none();
+        if let Some(seed) = opts.counted_seed.filter(|_| cx.jit) {
+            cx.extra_order.after(seed);
+        }
         match leaves_out {
             _ if !leaves => {}
             true => {
@@ -584,7 +588,10 @@ fn lower_passes<'h>(
                 (cx.hir.entry()).and_then(|d| cx.asyncs.get(&(d, vec![])).map(|i| i.poll));
             let ((program, wrong), cx) = match keep {
                 true => (cx.finish_kept(want_seed), Some(cx)),
-                false => (cx.finish(), None),
+                false => {
+                    cx.stop_unbuilt();
+                    (cx.finish(), None)
+                }
             };
             if wrong_guess {
                 again(pass, "something observes the await steps left out");

@@ -2,6 +2,7 @@
 //! with the place written as the program wrote it.
 
 use velt_common::{Diagnostic, Span};
+use velt_syntax::operators::SET_INDEX;
 
 use crate::ctx::Ctx;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, StmtKind as S, TyId, TyKind};
@@ -100,6 +101,8 @@ pub(super) fn written_call(cx: &Ctx, d: DefId, (name, method): (&str, bool), bas
     match symbol {
         Some(s) if method && s.contains("Delete") => return format!("delete {base}[…]"),
         Some(s) if method && s.contains("Set") => return format!("{base}[…] = …"),
+        _ if method && name == SET_INDEX => return format!("{base}[…] = …"),
+        _ if method && name.starts_with('[') => return format!("{base}{name}(…)"),
         // Read as a property.
         _ if method && cx.try_fn(d).is_some_and(|f| f.is_getter) => {
             return format!("{base}.{name}");

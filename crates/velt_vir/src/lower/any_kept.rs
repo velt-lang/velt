@@ -43,6 +43,8 @@ impl super::Cx<'_> {
     /// (`ObjectViews::unkept`).
     pub(super) fn unkept_sources(&mut self, ty: TyId) -> Vec<TyId> {
         super::record::answer("unkept_sources", ty, |o| {
+            let at = self.canon(ty);
+            self.note_reader(super::kept::About::Views(at));
             let all = self.hir.object_views().unkept().all(o);
             if all.is_empty() {
                 return vec![];

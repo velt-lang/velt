@@ -24,6 +24,9 @@ thread_local! {
 thread_local! {
     /// Passes `lower_program` has run on this thread (tests of the counted seed).
     pub(crate) static PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Leaves out what `Cx::note_seen_as` notes, for the test of a value whose `any` table is not
+    /// built (glue/unbuilt.rs).
+    pub(crate) static SEEN_UNNOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What a test takes out of the finished set of counted types (boxing/needed.rs): a type or class
     /// as `needed_names` names it, or a lock's value or a generator (`lock_builds Item[]`,
     /// `gens_ask held`).

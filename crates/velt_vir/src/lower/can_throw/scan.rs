@@ -556,8 +556,7 @@ impl<'p> Scan<'p, '_> {
     /// Does the call of a method read it past every trap: is its receiver of a class that no proxy
     /// stands in for? (A `Record`'s own refuse for themselves.)
     fn method_no_trap(&self, callee: &Callee, args: &[Expr]) -> bool {
-        let record =
-            |d: DefId| matches!(self.p.def(d), Def::Adt(a) if a.name.ends_with("::Record"));
+        let record = |d: DefId| matches!(self.p.def(d), Def::Adt(a) if a.name == velt_common::std_item!(prelude_record, "Record"));
         self.method(callee, args)
             .is_some_and(|(d, _)| !record(d) && self.stands_for_none(d))
     }
@@ -581,8 +580,7 @@ impl<'p> Scan<'p, '_> {
                         // (Of a class of its own: after `this`.)
                         self.makes_proxy(args.get(1), false);
                     }
-                    // (Its variant throws: fault_variants.rs.)
-                    if velt_common::std_hooks::fault_variant(&f.name).is_some() {
+                    if crate::lower::fault_variants::ranged(self.p, f, args) {
                         self.source(Source::Always);
                     }
                     // Lowered here where an element may have no text (template/symbol_join.rs).
@@ -795,5 +793,5 @@ pub(super) fn quiet(i: I) -> bool {
         || matches!(i, AnyRecordSymbols | AnySymbolField | AnyProxyTarget)
         || matches!(i, AnyPromise | AnyIsPromise | AnyAccessor | AnyHasAccessor)
         || matches!(i, AnyToExact | AnyReflectInfo | AnyReflectCount)
-        || matches!(i, AnyReflectName | AnyReflectOptional)
+        || matches!(i, AnyReflectName | AnyReflectOptional | AnyClassText)
 }

@@ -40,6 +40,12 @@ pub(super) struct Cx<'h> {
     pub(super) fn_views: Option<rustc_hash::FxHashMap<(TyId, bool), DefId>>,
     /// The fields a view looks at as it is made (any_view/walk.rs), once looked up.
     pub(super) walked: Option<super::any_view::walk::WalkedFields>,
+    /// The save at hand counted types more (kept_askers.rs).
+    pub(super) counts_more: bool,
+    /// How many types there were before the save at hand, in a program that is kept: those after came with it.
+    pub(super) known_types: usize,
+    /// The order of the types that objects with extra keys are made of (extra_order.rs).
+    pub(super) extra_order: super::extra_order::ExtraOrder,
     /// The roots of the class hierarchies whose dispose hooks may keep `this`
     /// (`type_kinds::keeping_roots`), found on first use.
     pub(super) keeps_roots: std::cell::OnceCell<rustc_hash::FxHashSet<velt_sema::hir::DefId>>,
@@ -91,6 +97,8 @@ pub(super) struct Cx<'h> {
     pub(super) not_there: super::std_defs::not_there::NotThere,
     /// The pools' sizes the manifests set, by C library (`LowerOptions::native_threads`).
     pub(super) native_threads: Vec<(String, usize)>,
+    /// The compiled patterns (`LowerOptions::regex_images`).
+    pub(super) regex_images: Option<String>,
     /// Calls of C and host functions the target lacks: (the declaration, the calling function, the
     /// user code being lowered then, `user_site`).
     pub(super) unavailable: Vec<(DefId, Option<DefId>, velt_common::Span)>,
@@ -193,6 +201,8 @@ pub(super) struct Cx<'h> {
     pub(super) writes_were: Option<std::rc::Rc<replaceable::FieldWrites>>,
     /// The types of what the program's own closures captured, once asked (clone_ring.rs).
     pub(super) captured_types: Option<FxHashSet<TyId>>,
+    /// What was said of the types asked about by them, in a program that is kept (`Cx::clone_rings`).
+    pub(super) rings: FxHashMap<TyId, bool>,
     /// The types whose keys are listed in another order than declared, once asked (key_order.rs).
     pub(super) key_orders: Option<key_order::KeyOrders>,
     /// What each function may store, with what it calls, once asked (write_effects.rs).
@@ -423,6 +433,8 @@ pub(super) struct Cx<'h> {
     pub(super) asks_mode: FxHashSet<FuncId>,
     /// Each closure literal's function, and whether it is a `read` callback in read mode.
     pub(super) closure_parents: FxHashMap<DefId, (Option<DefId>, bool)>,
+    /// What `glue::callers_captures` said of each closure it was asked about.
+    pub(super) callers_captures: FxHashMap<DefId, Vec<u32>>,
     /// Functions whose instances made an option of an option with another nothing (`T | null`
     /// at `T = U | undefined`, or the reverse; types.rs `intern`), which this phase cannot
     /// represent (issue #930): reported, not lowered silently.

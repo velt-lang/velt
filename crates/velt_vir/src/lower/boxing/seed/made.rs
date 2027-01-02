@@ -173,16 +173,18 @@ impl Cx<'_> {
     }
 
     /// [`CountedSeed::made`] of `types`: those lowering made, and those among their parts, in the
-    /// order it made them.
+    /// order it made them. `all`: those the checked program has too. An edit may take out what names one
+    /// there, and lowering makes it all the same: the running program's values are counted.
     pub(super) fn made_types(
         &self,
         types: impl Iterator<Item = TyId>,
         names: &Names,
+        all: bool,
     ) -> Vec<(String, Made, Vec<String>)> {
         let mut out: BTreeMap<u32, (String, Made, Vec<String>)> = BTreeMap::new();
         let mut work: Vec<TyId> = types.collect();
         while let Some(t) = work.pop() {
-            if (t.0 as usize) < self.hir.types().len() {
+            if !all && (t.0 as usize) < self.hir.types().len() {
                 continue;
             }
             let (what, parts) = match self.raw_kind(t) {

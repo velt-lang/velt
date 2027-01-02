@@ -36,6 +36,10 @@ impl FnCx<'_, '_> {
         if !self.error_rules() || h.ty == self.cx.ty.never || self.is_error(h.ty) {
             return h;
         }
+        // An operand with an error of its own says what is wrong there.
+        if self.cx.ty.has_error(h.ty) {
+            return h;
+        }
         let dynamic = self.cx.dynamic(h.ty).is_some();
         let ts = self.cx.modules[self.module].ast.typescript;
         // A type parameter, or a union with a dynamic member, says no more than `unknown` does.
