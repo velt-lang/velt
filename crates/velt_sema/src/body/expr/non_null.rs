@@ -66,15 +66,21 @@ impl FnCx<'_, '_> {
             }
             return h;
         }
-        let msg = "non-null assertion failed: the value is null";
+        // In a `try` the error is one its `catch` takes, as a failed `x as T`'s is. In other code it ends
+        // the program: a function that walks a tree by `n.left!` would be one that throws.
+        let msg = match self.f.catch_depth > 0 && !self.cx.scopes[self.module].is_std {
+            true => "type assertion failed: the value is null or undefined",
+            false => "non-null assertion failed: the value is null",
+        };
         let read = h.span;
         let h = self.non_null_present(h, msg, exp, keep, span);
         self.same_array_read(h.span, read);
         h
     }
 
-    /// The payload of the nullable value `h`, or a panic with `msg` when it is nullish; with
-    /// `keep`, a place is borrowed, not consumed.
+    /// The payload of the nullable value `h`, or a panic with `msg` when it is nullish, which a `catch`
+    /// takes where it is Node's `TypeError` (`hir::failed_presence`, #2691); with `keep`, a place is
+    /// borrowed, not consumed.
     pub(crate) fn checked_present(
         &mut self,
         h: hir::Expr,
@@ -106,6 +112,8 @@ impl FnCx<'_, '_> {
             kind,
             span,
         };
+        // The `catch` around it takes an error, whatever else the `try` does.
+        self.note_cast_fault();
         let panic = mk(ast::ExprKind::Call {
             callee: Box::new(mk(ast::ExprKind::Ident(ast::Ident {
                 name: "panic".into(),
