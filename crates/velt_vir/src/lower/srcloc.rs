@@ -40,6 +40,14 @@ pub(super) const ARG_LOC: SrcLoc = SrcLoc {
     col: 0,
 };
 
+/// Any place in std's own code, where the build doesn't tell them apart
+/// (`LowerOptions::std_places_short`): a fault there is ` at std`.
+pub(super) const STD_LOC: SrcLoc = SrcLoc {
+    file: u32::MAX,
+    line: 2,
+    col: 0,
+};
+
 /// Line tables of every source file, plus the paths reported in `vir::Program::files`.
 pub(super) struct LocMap {
     /// Display path per `FileId` (forward slashes), for debug info.
@@ -52,6 +60,8 @@ pub(super) struct LocMap {
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
+    /// `LowerOptions::std_places_short`.
+    short_std: bool,
     /// Those edited while the program runs (`LowerOptions::edited_files`), per `FileId`; none: empty.
     pub(super) edited: Rc<[bool]>,
     /// Each file as the source map has it: the path the names above are made of, the text its lines
@@ -192,6 +202,7 @@ impl LocMap {
             shown,
             line_starts,
             std_files,
+            short_std: opts.std_places_short,
             edited: edited.into(),
             of,
         }
@@ -391,7 +402,9 @@ impl FnLower<'_, '_> {
     /// The location a panic raised here reports: the tracked caller's call site, else the
     /// current location.
     pub(super) fn panic_loc(&self) -> Option<SrcLoc> {
-        self.caller_loc.or(self.loc)
+        let at = self.caller_loc.or(self.loc)?;
+        let short = (self.cx.locs.as_ref()).is_some_and(|m| m.short_std && m.is_std_loc(at));
+        Some(if short { STD_LOC } else { at })
     }
 
     /// Whether the code being lowered now is standard-library code (not a caller-tracking
@@ -410,6 +423,7 @@ impl FnLower<'_, '_> {
             (Some(_), Some(ARG_LOC)) => {
                 super::ice("panic_suffix in an instance that takes its caller's location")
             }
+            (Some(_), Some(STD_LOC)) => " at std".into(),
             (Some(_), Some(l)) if l != UNKNOWN_LOC => {
                 format!(" at {}", self.cx.described(l).unwrap_or_default())
             }
@@ -421,7 +435,10 @@ impl FnLower<'_, '_> {
     /// so not in an instance that takes its caller's location at run time.
     pub(super) fn site_text(&mut self) -> Operand {
         let place = self.panic_place().filter(|&l| l != ARG_LOC);
-        let text = place.and_then(|l| self.cx.described(l));
+        let text = match self.panic_loc() {
+            Some(STD_LOC) => Some("std".into()),
+            _ => place.and_then(|l| self.cx.described(l)),
+        };
         let text = text.unwrap_or_else(|| "an unknown location".into());
         let id = self.cx.position_object(&text, place);
         Operand::Const(vir::Const::Static(id), Ty::Ptr)
@@ -429,7 +446,7 @@ impl FnLower<'_, '_> {
 
     /// The place [`Self::panic_suffix`] names.
     fn panic_place(&self) -> Option<SrcLoc> {
-        self.panic_loc().filter(|&l| l != UNKNOWN_LOC)
+        (self.panic_loc()).filter(|&l| l != UNKNOWN_LOC && l != STD_LOC)
     }
 
     /// Is this the function of std whose panic names a place of the program itself, the report of a
