@@ -188,7 +188,7 @@ macro_rules! with_any_hooks {
             /// A key deleted from a view's source (a field of a fixed shape: Node's `TypeError`, #4472).
             record_view_delete_one => lang_hooks_any_record, "recordViewDeleteOne", sig((&mut RecordViewSource, move string) -> void throws TypeError), lowered;
             /// A view's mirror rebuilt from its source before a read of the whole record.
-            record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A)), lowered;
+            record_view_sync_all => lang_hooks_any_record, "recordViewSyncAll", sig(<A>(&RecordViewSource) -> Map(string, A) throws TypeError), lowered;
             /// At a conversion to a typed view whose `TypeError` a `catch` takes: each source value
             /// converted once; `undefined`, or the first failure's message (#5294).
             record_view_check => lang_hooks_any_record, "recordViewCheck", sig(<A>(&RecordViewSource) -> any), lowered;
@@ -270,7 +270,7 @@ macro_rules! with_any_hooks {
             /// Node's `TypeError` of `key in v` where `v` is no object, thrown (`velt_vir` `any_proto_key.rs`).
             in_type_error => lang_hooks_class_object, "inTypeError", sig((&string, &any) -> any throws TypeError), lowered;
             /// `v.constructor` of an `any` holding no class instance (`velt_sema` `ctor_objects.rs`).
-            any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any);
+            any_ctor => lang_hooks_class_object, "anyCtor", sig((&any, move any, move any, move any, move any, move any, move any, move any) -> any throws TypeError);
             /// `r.constructor` of an `any` holding a record.
             any_record_ctor => lang_hooks_class_object, "anyRecordCtor", sig((move any, move any) -> any);
             /// `v.constructor` of an `any` without an own `constructor`: sema writes the class dispatch.

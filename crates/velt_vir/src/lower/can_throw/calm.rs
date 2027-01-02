@@ -546,6 +546,7 @@ impl Body<'_, '_> {
                     Def::Fn(f) => {
                         if quiet_call(p, *d)
                             || f.name.ends_with(".join")
+                            || velt_common::std_hooks::range_fault(&f.name).is_some()
                             || velt_common::std_hooks::fault_variant(&f.name).is_some()
                         {
                             return false;

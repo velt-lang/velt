@@ -3,7 +3,8 @@
 //! #4186), in a `try` with a `catch` of the same function: a runtime fault, which adds nothing to
 //! what the function throws. Its `catch` is typed as one that takes a `RangeError`, as a call
 //! through `any`'s takes a `TypeError` (catch_any.rs), and the variant that throws is loaded for
-//! lowering to call (velt_vir `fault_variants.rs`). A call anywhere else stops the program.
+//! lowering to call (velt_vir `fault_variants.rs`), also for a call outside of a `try`, whose error
+//! leaves the function.
 
 use velt_common::std_hooks::{literal_passes, range_fault, HOOKS};
 
@@ -29,7 +30,7 @@ pub(crate) struct Faults {
 impl FnCx<'_, '_> {
     /// Counts the call `h` when it may raise a `RangeError` a `catch` here takes (module docs).
     pub(in crate::body) fn note_range_fault(&mut self, h: &hir::Expr) {
-        if self.f.catch_depth == 0 || self.cx.scopes[self.module].is_std {
+        if self.cx.scopes[self.module].is_std {
             return;
         }
         let H::Call {
@@ -56,7 +57,7 @@ impl FnCx<'_, '_> {
                 velt_common::std_hook!(any_empty_or_throw),
                 velt_common::std_hook!(any_member_or_throw),
             ];
-            if !typed.contains(&fault.variant) {
+            if self.f.catch_depth > 0 && !typed.contains(&fault.variant) {
                 self.f.range_faults += 1;
             }
         }

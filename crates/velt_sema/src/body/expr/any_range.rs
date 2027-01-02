@@ -74,7 +74,9 @@ impl FnCx<'_, '_> {
         let spread = |a: &ast::Expr| matches!(a.kind, ast::ExprKind::Spread(_));
         // Asked before they are bound: a bound function is an `any`.
         let refuses = self.refuses(name, &boxed);
-        if self.f.catch_depth == 0
+        // (What the method itself throws leaves the slot. `length` and a date's text have no such method.)
+        let here = self.f.catch_depth > 0 || matches!(name, "length" | "toISOString");
+        if !here
             || self.cx.scopes[self.module].is_std
             || args.iter().any(spread)
             || !(may_fault(name, &boxed) || refuses)

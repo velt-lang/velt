@@ -5,7 +5,8 @@
 //! The type of the function says nothing of the error, so a callback or a task may call it. A call
 //! in a `try` with a `catch` of the same function types that `catch` as one that takes a
 //! `RangeError` (velt_sema `range_faults.rs`), and lowering calls the variant where the `catch`
-//! does (velt_vir `fault_variants.rs`). A call whose checked argument is a literal in range raises
+//! does, or where the function may throw: its caller's `catch` takes the error then (velt_vir
+//! `fault_variants.rs`). A call whose checked argument is a literal in range raises
 //! nothing and changes nothing.
 
 use crate::pure_std::ArgRange;

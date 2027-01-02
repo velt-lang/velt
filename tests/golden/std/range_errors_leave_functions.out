@@ -1,0 +1,18 @@
+arrow 2.5
+arrow true toFixed() digits argument must be between 0 and 100
+map true Invalid count value: -1
+interface true toFixed() digits argument must be between 0 and 100
+constructor true Invalid count value: -2
+getter true Invalid string length
+date 1970-01-01T00:00:00.000Z
+date true Invalid time value
+radix true toString() radix argument must be between 2 and 36
+precision true toPrecision() argument must be between 1 and 100
+code point true Invalid code point -1
+with true Invalid index : 200
+length true Invalid array length
+generator true Invalid count value: -1
+async qq
+task qq
+async Invalid count value: -3
+task Invalid count value: -4

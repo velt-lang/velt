@@ -1,9 +1,9 @@
 // velt/lang/hooks (internal): the errors of built-in methods called through `any` with an argument
 // they don't take (`v.toFixed(n)`, `v.length = n`), where a `catch` of the calling function takes
-// them (velt_common `std_hooks/range_faults.rs`, #4186). The methods themselves run in the slot of
-// the value's type, which stops the program for such an argument; so the compiler puts a check
-// before the call. `any…Pass` is the check where no `catch` takes the error, which finds nothing
-// (the method stops the program then); `any…OrThrow` throws Node's error. An argument that is an
+// them (velt_common `std_hooks/range_faults.rs`, #4186). The compiler puts a check before the call:
+// the methods themselves throw too (any_methods.velt), from the slot of the value's type, but not
+// `length` and a date's `toISOString()`. `any…Pass` is the check where nothing takes the error,
+// which finds nothing; `any…OrThrow` throws Node's error. An argument that is an
 // object isn't looked at: the method converts it, which runs the program's code, once.
 
 import { padTooLong } from "velt/lang/hooks/range_text";

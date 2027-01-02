@@ -1,0 +1,82 @@
+// check: no leaks
+// The `RangeError` of an argument out of range reaches the `catch` of any caller: through a callback, an
+// interface, a method, a getter, an async function, a task and a generator, none of which says that it throws.
+interface Written {
+  write(n: number): string;
+}
+
+class Line implements Written {
+  text: string;
+  constructor(n: number) {
+    this.text = "-".repeat(n);
+  }
+  get wide(): string {
+    return this.text.padEnd(3e9, "=");
+  }
+  write(n: number): string {
+    return (1.5).toFixed(n);
+  }
+}
+
+function said(what: string, f: () => unknown): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, e instanceof RangeError, (e as Error).message);
+  }
+}
+
+const fixed: (n: number) => string = (n) => (2.5).toFixed(n);
+const line: Written = new Line(2);
+const day = (t: number): string => new Date(t).toISOString();
+const ranks = new Map<string, number>([["a", 200]]);
+
+said("arrow", () => fixed(1));
+said("arrow", () => fixed(101));
+said("map", () => [1, -1].map((n) => "ab".repeat(n)).join());
+said("interface", () => line.write(-1));
+said("constructor", () => new Line(-2));
+said("getter", () => new Line(1).wide);
+said("date", () => day(0));
+said("date", () => day(NaN));
+said("radix", () => (255).toString(ranks.get("a")! as number));
+said("precision", () => (255).toPrecision(ranks.get("a")! as number));
+said("code point", () => String.fromCodePoint(ranks.get("a")! - 201));
+said("with", () => [1, 2].with(ranks.get("a")! as number, 3).length);
+said("length", () => {
+  const list = [1, 2];
+  list.length = -ranks.get("a")!;
+  return list.length;
+});
+
+function* lines(n: number): Generator<string> {
+  yield "first";
+  yield "z".repeat(n);
+}
+
+said("generator", () => {
+  let all = "";
+  for (const s of lines(-1)) {
+    all += s;
+  }
+  return all;
+});
+
+async function later(n: number): Promise<string> {
+  await null;
+  return "q".repeat(n);
+}
+
+for (const n of [2, -3]) {
+  try {
+    console.log("async", await later(n));
+    console.log("task", await spawn(later(n)));
+  } catch (e) {
+    console.log("async", (e as Error).message);
+  }
+}
+try {
+  console.log("task", await spawn(later(-4)));
+} catch (e) {
+  console.log("task", (e as Error).message);
+}
