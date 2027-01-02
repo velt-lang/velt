@@ -85,7 +85,11 @@
 
 #[path = "entry_modules.rs"]
 mod entry_modules;
+#[path = "prebuilt_facts.rs"]
+mod facts;
+
 pub use entry_modules::{entry_module, ENTRY_MODULES};
+pub use facts::{facts_on, LIBRARY, TESTS_ONLY};
 
 use super::{Hook, BLOCKS_MODULE_ENTRY, HOOKS};
 use crate::hook_sig::{FnSig, Mode, Sig, T};
@@ -201,6 +205,7 @@ const PRIVATE: &[(&str, &[&str])] = &[
             "std/lang/hooks/cycles_garbage",
             "std/lang/hooks/cycles_group",
             "std/lang/hooks/cycles_holds",
+            "std/lang/hooks/cycles_kept",
             "std/lang/hooks/cycles_notes",
             "std/lang/hooks/cycles_owner_sched",
             "std/lang/hooks/cycles_roots",
@@ -522,33 +527,6 @@ pub fn copied(object: &str) -> &'static [&'static str] {
         .find(|(m, _)| *m == object)
         .map_or(&[], |(_, list)| list)
 }
-
-/// Per object: the facts of a program its code reads (`stdUsed(name)`, which lowering answers
-/// from the `noteStdUse(name)` the program reaches) that code outside its modules notes. The
-/// object is compiled once for every program, so its world notes them all: a guard turned on
-/// takes the general path, right for any program (the executor's Node timer order, empty in a
-/// program without Node timers). A fact its modules note needs no entry: the object reaches them.
-const FACTS_ON: &[(&str, &[&str])] = &[
-    // Noted by std/prelude/timers.velt and std/task/signal_timeout.velt; std/task/catch_sched.velt.
-    (EXECUTOR, &["nodeTimers", "catchesPanics"]),
-    (REGEX, &["regexTables"]), // By the check: velt_sema `regex_tables.rs`.
-];
-
-/// The facts object `object` is compiled with on ([`FACTS_ON`]): none for most.
-pub fn facts_on(object: &str) -> &'static [&'static str] {
-    (FACTS_ON.iter())
-        .find(|(m, _)| *m == object)
-        .map_or(&[], |(_, list)| list)
-}
-
-/// The facts only std's own tests note, off in the executor's object: what they switch on makes a
-/// program wait at chosen points. A program that notes one links no such object.
-pub const TESTS_ONLY: &[&str] = &[
-    "orderDeliverPause",
-    "orderFlightPause",
-    "orderGrantPause",
-    "orderTakePause",
-];
 
 /// The modules whose thread-local values the object of prebuilt module `module_entry` uses as the
 /// program's (module docs, "State"): none for most.

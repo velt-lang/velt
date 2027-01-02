@@ -1,0 +1,143 @@
+// The buffers of a connection that waits go to the next request of its worker (http1/spare.velt): none
+// is kept, and no connection sees a byte of another.
+import { AbortController } from "velt/task";
+import { connect, listen, TcpStream } from "velt/net";
+import { describe, expect, it } from "velt/test";
+import { connection, Limits } from "../src/http1/connection";
+import { byteClasses } from "../src/http1/head_parser";
+import { HeadParts } from "../src/http1/head_parts";
+import { Buffers, INPUT_SIZE, OUTPUT_SIZE } from "../src/http1/buffers";
+import { newSpares, Spares } from "../src/http1/spare";
+import { NoHttp2 } from "../src/h2/options";
+import { HttpRequest } from "../src/request";
+import { HttpResponse } from "../src/response";
+
+function limits(spares: Spares): Limits {
+  return {
+    headMs: 10000,
+    requestMs: 10000,
+    writeMs: 10000,
+    maxHeaders: 100,
+    connections: null,
+    webSockets: null,
+    parts: shared(new HeadParts()),
+    classes: shared(byteClasses()),
+    spares,
+    told: shared(new Atomic<bool>(false)),
+  } as Limits;
+}
+
+/// Serves `conn` as the server does, with the buffers of `spares`: each answer is the request's path.
+function serve(conn: TcpStream, spares: Spares): Promise<bool> {
+  const path = async (req: HttpRequest, res: HttpResponse) => {
+    res.send(req.path());
+  };
+  const stop = new AbortController().signal;
+  return spawn(
+    connection(conn, path, 65536, 65536, 10000, limits(spares), stop, null, new NoHttp2(), false),
+  );
+}
+
+/// The next answer's body, which ends in `!`-free text of `length` bytes.
+async function answer(c: TcpStream, length: number): Promise<string> {
+  let got = "";
+  while (true) {
+    const at = got.indexOf("\r\n\r\n");
+    if (at >= 0 && got.length >= at + 4 + length) {
+      return got.slice(at + 4);
+    }
+    const piece = await c.read();
+    if (piece == null) {
+      return `closed after ${got}`;
+    }
+    got += piece.toString();
+  }
+}
+
+/// The pair that a connection which waits has given, once it has.
+async function given(spares: Spares): Promise<Buffers | null> {
+  const end = performance.now() + 5000;
+  while (performance.now() < end) {
+    const b = spares.with((s) => s.take());
+    if (b != null) {
+      return b;
+    }
+    await yieldNow();
+  }
+  return null;
+}
+
+describe("the buffers of a connection that waits", () => {
+  it("are there for the next request of the worker", async () => {
+    const l = await listen("127.0.0.1:0");
+    const c = await connect(`127.0.0.1:${l.port}`);
+    const spares = newSpares();
+    const served = serve(await l.accept(), spares);
+    await c.write("GET /one HTTP/1.1\r\nHost: a\r\n\r\n");
+    expect(await answer(c, 4)).toBe("/one");
+    let b = await given(spares);
+    // The pair from before the request may have been seen first, without a buffer for an answer.
+    while (b != null && b.output.length == 0) {
+      b = await given(spares);
+    }
+    expect(b?.input.length as i64).toBe(INPUT_SIZE);
+    expect(b?.output.length as i64).toBe(OUTPUT_SIZE);
+    // It has none, and takes new ones.
+    await c.write("GET /two HTTP/1.1\r\nHost: a\r\n\r\n");
+    expect(await answer(c, 4)).toBe("/two");
+    c.close();
+    await served;
+  });
+
+  it("show nothing of the connection that had them", async () => {
+    const l = await listen("127.0.0.1:0");
+    const spares = newSpares();
+    const first = await connect(`127.0.0.1:${l.port}`);
+    const one = serve(await l.accept(), spares);
+    const second = await connect(`127.0.0.1:${l.port}`);
+    const two = serve(await l.accept(), spares);
+    for (let pad = 0; pad < 32; pad++) {
+      // As many bytes as the start of the second's request, and the end of the head after them: read
+      // on past its own bytes, the second's request would be whole.
+      const fill = "p".repeat(pad);
+      const start = `GET /${fill} HTTP/1.1\r\nHost: first\r\n`;
+      await first.write(`${start}\r\n`);
+      expect(await answer(first, 1 + pad)).toBe(`/${fill}`);
+      const other = `GET /${"q".repeat(pad)} HTTP/1.1\r\nHost: other\r\n`;
+      await second.write(other);
+      expect(await second.readableWithin(10)).toBe(false);
+      await second.write("X-More: 1\r\n\r\n");
+      expect(await answer(second, 1 + pad)).toBe(`/${"q".repeat(pad)}`);
+    }
+    first.close();
+    second.close();
+    await one;
+    await two;
+  });
+
+  it("are copied where something still holds them", () => {
+    const spares = newSpares();
+    const mine: u8[] = Buffer.alloc(INPUT_SIZE as usize);
+    const b = new Buffers();
+    b.input = mine;
+    spares.with((s) => s.give(b));
+    const taken = spares.with((s) => s.take());
+    expect(taken?.input.length as i64).toBe(INPUT_SIZE);
+    if (taken != null) {
+      taken.input[0] = 7;
+    }
+    expect(mine[0]).toBe(0);
+  });
+
+  it("are not kept when they grew large", () => {
+    const b = new Buffers();
+    b.input = Buffer.alloc(16400);
+    b.output = Buffer.alloc(16384);
+    b.trim();
+    expect([b.input.length, b.output.length]).toEqual([16400, 16384]);
+    b.input = Buffer.alloc(32784);
+    b.output = Buffer.alloc(32768);
+    b.trim();
+    expect([b.input.length, b.output.length]).toEqual([0, 0]);
+  });
+});

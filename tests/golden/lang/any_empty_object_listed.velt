@@ -1,0 +1,38 @@
+// What Object.entries and Object.values give for an object of a type without fields: the keys it was
+// given through an `any` (#8399).
+function put(t: any): void { t.a = 1; t["b"] = "x"; }
+const e = {};
+put(e);
+console.log(JSON.stringify(Object.entries(e)), JSON.stringify(Object.values(e)));
+for (const [a, b] of Object.entries(e)) { console.log(a, b); }
+for (const v of Object.values(e)) { console.log(v); }
+function list(l: [string, any][]): void { for (const [k, v] of l) console.log(k, v, typeof v); }
+list(Object.entries(e));
+const plain = {};
+console.log(Object.entries(plain).length, Object.values(plain).length, JSON.stringify(Object.entries(plain)));
+Object.entries(plain).forEach(([k, v]) => console.log(k, v));
+const f = {};
+(f as any).a = { deep: [1, 2] };
+for (const [a, b] of Object.entries(f)) { console.log(a, JSON.stringify(b)); }
+console.log(Object.values(f).map((v) => JSON.stringify(v)).join());
+console.log(Object.fromEntries(Object.entries(e)));
+const m = new Map(Object.entries(e));
+console.log(m.get("a"), m.size);
+interface Empty {}
+const g: Empty = {};
+put(g);
+console.log(JSON.stringify(Object.entries(g)), Object.values(g).length);
+type T = {};
+function of(t: T): string { let s = ""; for (const [k, v] of Object.entries(t)) s += `${k}=${v};`; return s; }
+const h: T = {};
+put(h);
+console.log(of(h), of({}));
+const [first] = Object.entries(e);
+console.log(first[0], first[1]);
+const sum = Object.values(e).reduce((n, v) => n + String(v), "");
+console.log(sum, Object.entries(e).map(([k, v]) => k + v).join("|"));
+console.log(JSON.stringify({ ...e }), Object.keys(e).join());
+const late = {};
+const parts = Object.values(late);
+put(late);
+console.log(parts.length, Object.values(late).includes(1), Object.values(late).indexOf("x"));

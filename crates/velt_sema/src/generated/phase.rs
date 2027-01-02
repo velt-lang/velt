@@ -127,6 +127,7 @@ pub(crate) fn run(cx: &mut Ctx) {
     // The demand and its keys, computed again only once checked code may have added to them:
     // the modules generated for a demand are demanded by it.
     let mut known: Option<(Vec<demand::Instance>, Vec<Key>)> = None;
+    let mut looked_late = false;
     loop {
         let (found, keyed) = match known.take() {
             Some(k) => k,
@@ -198,6 +199,28 @@ pub(crate) fn run(cx: &mut Ctx) {
                 break;
             }
             continue;
+        }
+        // What a given module waits for may be asked for only after this phase ([`demand::of_unit::late`]). Looked for once,
+        // and only what has code is taken: nothing is generated, or refused, for the rest.
+        if !pending.is_empty() && !std::mem::replace(&mut looked_late, true) {
+            let late = demand::of_unit::late(cx);
+            let waits: FxHashSet<&str> = (gen.instances.iter())
+                .filter(|i| pending.iter().any(|(_, path)| i.body_module == *path))
+                .map(|i| i.fingerprint.as_str())
+                .collect();
+            let keyed_late = keys(cx, &mut builder, &late);
+            let walks = &mut cx.gen.binding.handles.walks;
+            let mut more = false;
+            for (key, _, tys) in keyed_late {
+                if waits.contains(key.as_str()) && !walks.contains_key(&key) {
+                    walks.insert(key, tys);
+                    more = true;
+                }
+            }
+            if more {
+                known = Some((found, keyed));
+                continue;
+            }
         }
         // Nothing more to collect: the driver generates what is still missing, if it can now.
         let Some(generator) = cx.gen.generate else {
@@ -285,7 +308,9 @@ fn generate<'m>(
 /// Whether generated module `m` holds something one of the source rewrites a check makes before
 /// it starts would change (`crate::check_timed`): a closure, a nested declaration, `globalThis`,
 /// `Object.defineProperty`, an item other than a function, a constant or a type alias, or two
-/// declarations of one name. Such code is checked in a check of its own.
+/// declarations of one name; or something the scan of the program's modules tells the whole check
+/// (`crate::source_scans::tells_the_check`: `Object.create(null)`, #8421). Such code is checked in
+/// a check of its own.
 pub fn needs_rewrite(m: &velt_syntax::ast::Module) -> bool {
     use velt_syntax::ast::{ExprKind, ItemKind, StmtKind};
     use velt_syntax::visit::{walk_module, Visit};
@@ -319,7 +344,7 @@ pub fn needs_rewrite(m: &velt_syntax::ast::Module) -> bool {
     }
     let mut f = Finder(false);
     walk_module(m, &mut f);
-    f.0
+    f.0 || crate::source_scans::tells_the_check(m)
 }
 
 /// Bind instance `inst` (of a collected module) to its generated body.

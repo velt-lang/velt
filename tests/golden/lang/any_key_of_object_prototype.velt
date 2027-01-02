@@ -1,0 +1,25 @@
+// The names of Object.prototype are keys like any other when a program sets them.
+function key(n: number): string {
+  return n === 0 ? "toString" : n === 1 ? "valueOf" : "hasOwnProperty";
+}
+function main(): void {
+  const o: any = { a: 1 };
+  o[key(0)] = 1;
+  console.log(o[key(0)], Object.keys(o).join(), JSON.stringify(o));
+  o[key(1)] = "v";
+  console.log(o[key(1)], Object.keys(o).join(), JSON.stringify(o));
+  o.constructor = null;
+  console.log(o.constructor, "constructor" in o, JSON.stringify(o));
+  delete o[key(0)];
+  console.log(Object.keys(o).join(), Object.hasOwn(o, key(0)), Object.hasOwn(o, key(1)));
+  const counts: any = {};
+  for (const w of ["a", "constructor", "a", "toString", "constructor"]) {
+    counts[w] = Object.hasOwn(counts, w) ? counts[w] + 1 : 1;
+  }
+  console.log(JSON.stringify(counts));
+  console.log(counts);
+  for (const k in counts) console.log(k, counts[k]);
+  const copy = { ...counts };
+  console.log(JSON.stringify(copy), JSON.stringify(Object.entries(counts)));
+}
+main();

@@ -205,6 +205,7 @@ impl FnCx<'_, '_> {
             self.cx.match_ty(c.ret, e, &mut slots);
             self.cx.match_through_impl(c.ret, e, &mut slots);
         }
+        self.prefer_bounds(c, &mut slots, &explicit, &checked);
         // An argument that is already an error (reported) leaves its slots unknown: no second
         // error about inferring them. So does one holding an error type when checking the
         // arguments reported one (a callback returning a call that broke a bound); an
@@ -262,6 +263,7 @@ impl FnCx<'_, '_> {
             } else {
                 h
             };
+            let h = self.frameless_arg(h, args.get(hargs.len()), target);
             let arg_ty = h.ty;
             self.note_undefined_arg(p.default.is_some(), arg_ty, (hargs.len(), span));
             // A cast's value may be its operand's, whose span is not the argument's.

@@ -42,11 +42,11 @@ export class Head {
   bodyEnd: i64 = 0;
   bodyLength: i64 = 0;
 
-  /// The connection's buffer goes back to the allocator while the connection waits (its request
-  /// was answered, `Parser.idle`): no range of it is left, so nothing reads it after it was
-  /// given to another connection.
-  detach() {
-    this.buf = [];
+  /// The connection's buffer goes to another connection while this one waits (its request was
+  /// answered, `Parser.idle`): no range of it is left, so nothing reads it from here on.
+  /// `none` is empty.
+  detach(none: u8[]) {
+    this.buf = none;
     this.heads.length = 0;
     this.methodStart = 0;
     this.methodEnd = 0;
