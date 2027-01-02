@@ -1,0 +1,46 @@
+// `xs[i] ?? d` with a default of another type than the elements, which TypeScript types as both.
+const scores = [1, 2];
+const names = ["a", "b"];
+console.log(scores[4] ?? "none", scores[1] ?? "none");
+console.log(names[4] ?? 5, names[1] ?? 5, names[4] ?? -1, names[4] ?? false);
+console.log(names[4] ?? null, names[0] ?? null, scores[4] ?? undefined);
+const shown = scores[7] ?? "gone";
+console.log(shown, typeof shown);
+const either: number | string = scores[7] ?? "gone";
+console.log(either);
+const text: string | null = names[9] ?? null;
+console.log(text === null);
+
+function of(xs: number[], i: number) {
+  return xs[i] ?? "none";
+}
+
+console.log(of(scores, 0), of(scores, 2), of(scores, -1));
+console.log(`${scores[4] ?? "none"}-${scores[0] ?? "none"}`);
+
+class Box {
+  constructor(public name: string) {}
+}
+
+const boxes = [new Box("x")];
+console.log((boxes[3] ?? "no box") === "no box", boxes[3] ?? 7);
+const kept = boxes[0] ?? "no box";
+console.log(typeof kept === "string" ? kept : kept.name);
+const other = "other";
+console.log(scores[5] ?? other, [[1]][1] ?? "no row", names[5] ?? [1]);
+
+// A string and a typed array.
+const word = "abc";
+console.log(word[7] ?? 5, word[1] ?? 5);
+const bytes = new Uint8Array([3]);
+console.log(bytes[1] ?? "end", bytes[0] ?? "end");
+let calls = 0;
+
+function next(): number {
+  calls++;
+  return 9;
+}
+
+console.log(scores[next()] ?? "none", calls);
+// Of the same type, as before.
+console.log(scores[4] ?? 0, names[4] ?? "z", scores[4] ?? scores[0]);

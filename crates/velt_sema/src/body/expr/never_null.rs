@@ -10,6 +10,8 @@
 //!
 //! And `x ?? d` on a value that is nothing else: `d`.
 
+mod other_default;
+
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp as B, ExprKind as E};
 
@@ -60,6 +62,11 @@ impl FnCx<'_, '_> {
         let ty = s.ty;
         let tested = self.tested_nullish == Some(span);
         if let Some((stmts, cond, read)) = self.element_test(lhs) {
+            if self.another_default(rhs, ty) {
+                let element = self.element_as_option(&cond, &read, ty, span);
+                let e = self.nullish_checked(element, rhs, exp, span);
+                return self.with_temps_value(stmts, e);
+            }
             // `(xs[i] ?? xs[j]) || d` (`past_end`).
             let ty = match self.value_asked(rhs)
                 && !self
@@ -284,16 +291,7 @@ impl FnCx<'_, '_> {
             return self.never_null_nullish(lhs, s, rhs, (exp, want), span);
         }
         // The element as a `T | undefined`, which is `undefined` for either.
-        let (b, ty) = (self.cx.ty.bool_, s.ty);
-        let opt = self.cx.ty.option_of(ty, hir::Nothing::Undefined);
-        let cond = self.expr(&cond, Some(b), Want::Move);
-        let read = self.expr(&read, Some(ty), Want::Move);
-        let kind = hir::ExprKind::If {
-            cond: Box::new(cond),
-            then: Box::new(self.mk(hir::ExprKind::WrapSome(Box::new(read)), opt, span)),
-            els: Box::new(self.mk(hir::ExprKind::Lit(hir::Lit::Null), opt, span)),
-        };
-        let element = self.mk(kind, opt, span);
+        let element = self.element_as_option(&cond, &read, s.ty, span);
         let e = self.nullish_checked(element, rhs, exp, span);
         self.with_temps_value(stmts, e)
     }
