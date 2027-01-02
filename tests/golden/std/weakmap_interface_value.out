@@ -5,6 +5,6 @@ subclass, key freed: true
 in an array reads 3
 in an array, key freed: true
 struct reads 105
-struct, key kept: true
+struct, key kept: false
 held, reads 4 alive: true
 maps in use: false false
