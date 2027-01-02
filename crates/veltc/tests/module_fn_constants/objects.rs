@@ -363,6 +363,39 @@ function told<T>(p: Pages<T>, as: (x: T) => number): number {
     );
 }
 
+/// What a server's own code writes of `Headers`, a URL, its query and a printed object is no list of the
+/// program's: a list of objects with a `string[]` each is still read without the lock.
+#[test]
+fn tasks_that_read_lists_of_texts_beside_a_server_s_own_run_beside_each_other() {
+    let items = "type Item = { id: number; tags: string[] };
+function makeItems(): Item[] {
+  const out: Item[] = [];
+  for (let i = 0; i < 60; i++) {
+    out.push({ id: i, tags: [\"new\", `t${i}`] });
+  }
+  return out;
+}
+const ITEMS: Item[] = makeItems();
+function page(items: readonly Item[]): number {
+  let n = 0;
+  for (const it of items) {
+    n += it.tags.join(\", \").length;
+  }
+  return n;
+}
+function server(): string {
+  const h = new Headers({ a: \"1\" });
+  h.append(\"a\", \"2\");
+  h.set(\"b\", \"3\");
+  h.delete(\"b\");
+  const u = new URL(\"../c?x=1&y=2\", \"http://h/a/b\");
+  u.searchParams.append(\"z\", \"3\");
+  return `${h.get(\"a\")} ${u.pathname} ${[...u.searchParams.keys()].join()}`;
+}
+console.error({ text: server(), list: [\"x\".repeat(90), \"y\"] });";
+    meets(items, "`${page(ITEMS)} ${server()}`", "470 1, 2 /c x,y,z");
+}
+
 /// Objects of an object type that the program compares, so that they are counted, in a list and as a tree.
 #[test]
 fn tasks_that_read_objects_of_an_object_type_run_beside_each_other() {

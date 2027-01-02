@@ -34,6 +34,7 @@ mod lib_dom_names;
 mod literal_ifaces_via_any;
 mod named_calls;
 mod not_found_notes;
+pub mod range_literals;
 mod reserved;
 pub(crate) use reserved::{reserved_key, reserved_key_message, reserved_prefixes};
 mod alias_expand;
@@ -306,6 +307,7 @@ pub fn node_global_names() -> impl Iterator<Item = &'static str> {
     body::expr::NODE_GLOBALS.iter().map(|(n, _)| *n)
 }
 pub use body::expr::made_up::program_is_made_up;
+pub use body::expr::regex_overrides::regex_tables::{regex_noted, REGEX_TEXT};
 #[cfg(debug_assertions)]
 pub use check_work::compare_views;
 pub use check_work::{check_work, CheckWork};

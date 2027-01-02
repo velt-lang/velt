@@ -25,8 +25,7 @@ impl FnLower<'_, '_> {
             _ => "null",
         };
         let msg = self.narrowed_read_error(inner, word);
-        let a = self.panic_text(&msg);
-        self.panic_call(a);
+        self.panic_here(&msg);
         self.switch_to(ok);
         true
     }

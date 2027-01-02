@@ -64,6 +64,7 @@ impl<'h> Cx<'h> {
             cpu_checks: Default::default(),
             not_there: Default::default(),
             native_threads: vec![],
+            regex_images: None,
             unavailable: vec![],
             unreduced: vec![],
             rest_closures: Default::default(),
@@ -549,8 +550,7 @@ impl<'h> Cx<'h> {
         self.func(Work::Fn(def, targs))
     }
 
-    /// Whether the code built so far starts promises or tasks (a synchronous `main` then runs as a
-    /// task, entry.rs).
+    /// Does the code built so far start promises or tasks (a synchronous `main` is a task then, entry.rs)?
     pub(super) fn reaches_tasks(&self) -> bool {
         self.sched_tasks
     }

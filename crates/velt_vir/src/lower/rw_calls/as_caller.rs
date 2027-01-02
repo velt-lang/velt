@@ -309,6 +309,18 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The argument `a` of a call that runs for the caller, where it is made here (`made_for_caller`), else
+    /// as it is passed anywhere (`passed_on`).
+    pub(in crate::lower) fn made_arg(&mut self, a: &hir::Expr) -> Option<Operand> {
+        if !self.new_for_call(a) {
+            return self.passed_on(a);
+        }
+        self.read_info.args_for_caller = false;
+        let v = self.made_for_caller(a);
+        self.read_info.args_for_caller = true;
+        Some(v)
+    }
+
     /// `call`, whose result is a `ret`, run for the caller (module docs): the thread is told
     /// before it and, on every way out, after it; what it returns is handed to the reader.
     pub(in crate::lower) fn run_as_caller(

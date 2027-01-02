@@ -496,3 +496,85 @@ fn a_host_function_off_worker_0_stops_the_program() {
             .into()
     });
 }
+
+const ERROR_WORKERS: usize = 4;
+
+/// Every line tests/wasm_threads/error_lines.velt writes, sorted: the order is the threads' own.
+fn error_lines() -> Vec<String> {
+    let mut out = vec![];
+    for w in 0..ERROR_WORKERS {
+        let even = w % 2 == 0;
+        for k in 0..200 {
+            out.extend([
+                format!("worker {w}"),
+                format!("worker {w} {k} {even}"),
+                format!("worker {w} of {ERROR_WORKERS}"),
+                if even {
+                    format!("worker {w}")
+                } else {
+                    "undefined".into()
+                },
+                even.to_string(),
+                format!("{k}.5"),
+                k.to_string(),
+                (9_000_000_000_000_000_000 - w as u64).to_string(),
+                "no values 7".into(),
+            ]);
+        }
+    }
+    out.sort();
+    out
+}
+
+fn check_error_lines(run: &mut std::process::Command) {
+    let out: Output =
+        (run.env("VELT_THREADS", ERROR_WORKERS.to_string()).output()).expect("run it");
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{:?}: {text}", out.status);
+    let mut found: Vec<&str> = text.lines().collect();
+    found.sort_unstable();
+    let want = error_lines();
+    let wrong: Vec<&&str> = (found.iter())
+        .filter(|l| want.binary_search_by(|w| w.as_str().cmp(l)).is_err())
+        .take(5)
+        .collect();
+    assert!(wrong.is_empty(), "no line of the program: {wrong:?}");
+    assert!(found == want, "{} lines of {}", found.len(), want.len());
+}
+
+/// A line of `console.error` or `console.warn` comes out whole where several threads write to stderr
+/// at once, as in Node, whose worker threads hand theirs to the main thread line by line: stderr has
+/// no buffer, so the line has to be one write. Written piece by piece, most lines of this program
+/// had another thread's text in them.
+#[test]
+fn a_line_to_stderr_is_whole() {
+    let Some(module) = module("error_lines", &[]) else {
+        return;
+    };
+    let glue = module.with_file_name("velt_threads.mjs");
+    check_error_lines(
+        no_window::command("node")
+            .arg(wasm_tools::for_node(&glue))
+            .arg(wasm_tools::for_node(&module)),
+    );
+    let _ = std::fs::remove_dir_all(module.parent().expect("a directory"));
+}
+
+/// The same program natively, whose lines broke the same way.
+#[test]
+fn a_line_to_stderr_is_whole_natively() {
+    let dir = work_dir::work_dir(&wasm_tools::root(), "stderr-lines");
+    std::fs::create_dir_all(&dir).expect("work dir");
+    let program = dir.join(format!("error_lines{}", std::env::consts::EXE_SUFFIX));
+    let source = wasm_tools::root().join("crates/veltc/tests/wasm_threads/error_lines.velt");
+    let built = no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .arg("build")
+        .arg(source)
+        .arg("-o")
+        .arg(&program)
+        .output()
+        .expect("run velt");
+    let said = String::from_utf8_lossy(&built.stderr);
+    assert!(built.status.success(), "{said}");
+    check_error_lines(&mut no_window::command(&program));
+}

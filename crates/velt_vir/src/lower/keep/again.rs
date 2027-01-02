@@ -202,6 +202,7 @@ impl<'h> Cx<'h> {
             adopt: |p| TyId => cx.adopt_agg(p);
             all_state: |t| TyId => cx.all_state_agg(t);
             body_throws: |d| DefId => cx.body_throws(d);
+            asks_of_lists: |()| () => cx.asks_of_lists();
             calls_members: |()| () => cx.calls_members();
             class_built: |t| TyId => cx.class_built(None, t);
             class_loaded: |n| String => cx.class_loaded(&n);
@@ -394,7 +395,8 @@ impl<'h> Cx<'h> {
 }
 
 fn level_of(level: u32) -> Option<Quiet> {
-    [Quiet::Strict, Quiet::Borrows, Quiet::PlainArrays]
+    use Quiet::*;
+    [Strict, Borrows, PlainArrays, Callback]
         .into_iter()
         .find(|q| *q as u32 == level)
 }

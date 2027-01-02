@@ -194,12 +194,12 @@ impl FnLower<'_, '_> {
         }
         let mut argv = pre;
         // A quiet callee (quiet.rs) cannot reach what a borrow goes through: no shares. Nor can one quiet
-        // for borrows, but it may move the buffer of an array it pushes onto, and an argument in it.
+        // for borrows, but it may move the buffer of an array it pushes onto.
         let quiet = self.cx.quiet(def);
-        let how = match quiet
-            || self.cx.quiet_for_borrows(def) && !args.iter().any(|a| self.in_array_buffer(a))
-        {
+        let lends = self.cx.quiet_for_borrows(def) && !args.iter().any(|a| self.in_array_buffer(a));
+        let how = match quiet || lends {
             true => Stabilize::Facts,
+            false if self.only_walks(&f.name, args) => Stabilize::Walks,
             false if self.quiet_for_plain_array(def, args) => Stabilize::IfView,
             false => Stabilize::Direct(self.cx.callee_id(def, &targs)),
         };
@@ -252,7 +252,12 @@ impl FnLower<'_, '_> {
         // A frozen write's error, `ToString`'s or `JSON.stringify`'s, outside typed throw sets
         // (frozen_mark.rs): the call's own, not its arguments'.
         let json = velt_common::std_hooks::is_json_fault(&f.name);
+        // (array_view/vectors.rs)
+        let vector = (frozen == 0 && !fault).then(|| self.vector_access_of(&f.name, args));
         let r = match fault {
+            _ if let Some(a) = vector.flatten() => self.vector_access(&a, &argv, ret, |lw| {
+                lw.finish_call(vir::Callee::Func(fid), argv.clone(), ret, throws)
+            }),
             true if json => self.json_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             true => self.frozen_fault(|lw| lw.finish_call(callee, argv, ret, throws)),
             false => self.finish_call(callee, argv, ret, throws),
@@ -362,7 +367,7 @@ impl FnLower<'_, '_> {
             ice("argument count does not match parameter count");
         }
         let mut argv: Vec<Operand> = vec![];
-        let later = self.later_each(args);
+        let later = self.later_args(args, how);
         let outer = self.start_borrows();
         let mut recv = self.proxy_recv.take();
         let kept = std::mem::take(&mut self.kept_args);
@@ -506,7 +511,7 @@ impl FnLower<'_, '_> {
                     let v = match how {
                         Stabilize::IfView if lent => self.borrow_if_plain(a),
                         _ if lent && how != Stabilize::No => {
-                            let share = how != Stabilize::Facts;
+                            let share = !matches!(how, Stabilize::Facts | Stabilize::Walks);
                             let reach = self.arg_reach(how, args, modes, i, changed);
                             let v = self.stable_borrow_in(a, &args[i + 1..], share, reach);
                             // A frozen one changes for nobody, and is not counted (frozen.rs);
@@ -606,12 +611,7 @@ impl FnLower<'_, '_> {
                 (Some(PassMode::Borrow), false) if self.inline_table(a) => {
                     self.table_read(a).map(Operand::Copy)
                 }
-                _ if self.read_info.args_for_caller && self.new_for_call(a) => {
-                    self.read_info.args_for_caller = false;
-                    let v = self.made_for_caller(a);
-                    self.read_info.args_for_caller = true;
-                    Some(v)
-                }
+                _ if self.read_info.args_for_caller => self.made_arg(a),
                 _ => self.passed_on(a),
             };
             self.view_widen = self.converted_early(a, &args[i + 1..]);

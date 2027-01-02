@@ -98,17 +98,36 @@ pub(super) fn run(
 fn prepare(root: &Path, src: &str, packages: Option<&vpm::PackageGraph>) -> Result<Host, String> {
     match executable(root, src, packages) {
         Some(built) => built,
-        None => {
-            let inputs = InputsFile::new();
-            let mut command = jit_command(root, src)?;
-            command.env(INPUTS_ENV, &inputs.0);
-            Ok(Host {
-                command,
-                files: vec![],
-                inputs: Some(inputs),
-                _lock: None,
-            })
+        None => by_jit(root, src),
+    }
+}
+
+/// The host that `velt __generate-host` compiles and runs, which no linker makes.
+fn by_jit(root: &Path, src: &str) -> Result<Host, String> {
+    let inputs = InputsFile::new();
+    let mut command = jit_command(root, src)?;
+    command.env(INPUTS_ENV, &inputs.0);
+    Ok(Host {
+        command,
+        files: vec![],
+        inputs: Some(inputs),
+        _lock: None,
+    })
+}
+
+/// [`run`] of a host of std's own, `serves`, which a machine that can't link or start one has by the JIT.
+pub(super) fn run_anyhow(
+    root: &Path,
+    src: &str,
+    serves: &[(String, String)],
+    input: &str,
+) -> Result<(Vec<u8>, Vec<String>), process::RunError> {
+    match run(root, src, serves, None, (input, false)) {
+        Err(process::RunError::Failed(why)) => {
+            let host = by_jit(root, src).map_err(process::RunError::Failed)?;
+            host.run(input).map_err(|_| process::RunError::Failed(why))
         }
+        ran => ran,
     }
 }
 

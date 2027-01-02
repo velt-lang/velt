@@ -11,6 +11,14 @@ use super::{fill, may_throw};
 /// `any` is.
 const THIS_FN: &str = concat!(velt_common::std_item!(lang_this_fn, "ThisFn"), ".");
 
+/// Is `name` one of std's methods of a value held as `any` (any_builtin.rs)?
+fn any_method(name: &str) -> bool {
+    let item = name
+        .strip_prefix("std/lang/hooks/")
+        .and_then(|n| n.split_once("::"));
+    item.is_some_and(|(_, item)| velt_common::std_hooks::any_methods::is_any_method(item))
+}
+
 impl Solver<'_, '_> {
     /// What makes [`Node::Held`] throw, by the types an `any` can hold (`Program::any_held`). Of a
     /// proxy it can be any trap.
@@ -24,6 +32,14 @@ impl Solver<'_, '_> {
         for i in 0..p.defs.len() {
             let d = DefId(i as u32);
             if matches!(p.def(d), Def::Fn(f) if !self.is_calm(d) && f.name.starts_with(THIS_FN)) {
+                self.edge(Node::Fn(d), Node::Held);
+            }
+        }
+        // A built-in method a value has through `any` refuses what it doesn't take
+        // (std/lang/hooks/any_methods.velt): those the program calls are the ones with code.
+        for i in 0..p.defs.len() {
+            let d = DefId(i as u32);
+            if matches!(p.def(d), Def::Fn(f) if !self.is_calm(d) && any_method(&f.name)) {
                 self.edge(Node::Fn(d), Node::Held);
             }
         }
