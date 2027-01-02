@@ -146,6 +146,16 @@ impl Away {
         self.notes(i).is_some_and(|n| !n.constant_fields)
     }
 
+    /// Whether function `i` was put away and calls none of `callees` directly.
+    pub(crate) fn calls_none(&self, i: usize, callees: &[FuncId]) -> bool {
+        let calls = |n: &Notes| {
+            callees
+                .iter()
+                .any(|c| n.refers.calls.binary_search(c).is_ok())
+        };
+        self.notes(i).is_some_and(|n| !calls(n))
+    }
+
     /// What the functions of `program` refer to.
     pub(crate) fn refers<'a>(&'a self, program: &'a Program) -> Refers<'a> {
         Refers(self, program)

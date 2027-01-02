@@ -1,0 +1,15 @@
+// What Object.values and Object.entries list of an object of a type without fields has the type that is
+// expected there (#8399).
+type T = {};
+const plain: T = {};
+const xs: number[] = Object.values(plain);
+console.log(xs.length);
+const ys: [string, number][] = Object.entries(plain);
+console.log(ys.length);
+const m: Map<string, number> = new Map(Object.entries(plain));
+console.log(m.size);
+const r: Record<string, string> = Object.fromEntries(Object.entries(plain));
+console.log(Object.keys(r).length);
+function sum(l: number[]): number { return l.reduce((a, b) => a + b, 0); }
+console.log(sum(Object.values(plain)), [...Object.values(plain), 1].length);
+for (const v of Object.values(plain)) { const s: string = v; console.log(s); }

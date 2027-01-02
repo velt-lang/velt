@@ -134,6 +134,7 @@ table! {
     lang_hooks_fn_props => "lang/hooks/fn_props",
     lang_hooks_added_props => "lang/hooks/added_props",
     lang_hooks_extra_keys => "lang/hooks/extra_keys",
+    lang_hooks_extra_source => "lang/hooks/extra_source",
     lang_hooks_extra_inspect => "lang/hooks/extra_inspect",
     lang_hooks_extra_into => "lang/hooks/extra_into",
     lang_hooks_extra_names => "lang/hooks/extra_names",
@@ -213,6 +214,7 @@ table! {
     lang_hooks_sched_cells => "lang/hooks/sched_cells",
     lang_hooks_sched_foreign_loop => "lang/hooks/sched_foreign_loop",
     lang_hooks_sched_foreign_loop_turn => "lang/hooks/sched_foreign_loop_turn",
+    lang_hooks_sched_library => "lang/hooks/sched_library",
     lang_hooks_sched_host => "lang/hooks/sched_host",
     lang_hooks_sched_io => "lang/hooks/sched_io",
     lang_hooks_sched_node_report => "lang/hooks/sched_node_report",
@@ -270,6 +272,7 @@ table! {
     lang_record => "lang/record",
     lang_record_any_syms => "lang/record/any_syms",
     lang_record_defined_any => "lang/record/defined_any",
+    lang_record_frozen => "lang/record/frozen",
     lang_record_reflect => "lang/record/reflect",
     lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",
@@ -461,9 +464,8 @@ macro_rules! std_dir {
 }
 
 /// The modules that implement `Proxy` and `Reflect` (std/lang/proxy, apart from the array
-/// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user
-/// module's do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap
-/// sites (`ProxyHandler`).
+/// methods of array.velt): their operations on `any` throw what a proxy's traps throw, as a user module's
+/// do (sema `proxy.rs`, lowering's `proxy_routes`), and their function types are trap sites (`ProxyHandler`).
 pub const PROXY_MODULES: [&str; 6] = [
     "std/lang/proxy",
     "std/lang/proxy/descriptor",
@@ -571,8 +573,7 @@ fn names_one_of(modules: &[&str], name: &str) -> bool {
 
 /// The standard library modules whose own `catch` takes a conversion's `TypeError`, as a user
 /// module's does (#4712; sema `note_cast_fault`, lowering's `type_error_routed`): the array
-/// view's and the typed record view's checks at a caught conversion convert their elements
-/// inside a `try` (#5294).
+/// view's and the typed record view's checks at a caught conversion convert their elements in a `try` (#5294).
 pub const CAST_CATCH_MODULES: [&str; 3] = [
     "std/lang/hooks/array_view",
     "std/lang/hooks/any_record",
@@ -630,8 +631,7 @@ pub fn prelude_order(index_src: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The std folders user code never imports: the prelude (implicit) and `lang/` (what
-/// implements the language).
+/// The std folders user code never imports: the prelude (implicit) and `lang/` (what the language is made of).
 const NOT_IMPORTABLE: [&str; 2] = ["prelude", "lang"];
 
 /// Whether user code (any module not loaded from std) may import the std file at `rel_file`

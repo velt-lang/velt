@@ -71,7 +71,7 @@ structs! {
     // `process` (#5224) and `keys` came without a new `FORMAT`: std's unit holds no program's module state.
     ModuleState { ty, slots, keys, gone, deferred, process, fns }
     Decorator { def, args, span }
-    CExport { def, name, params, ret, span }
+    CExport { def, name, params, ret, first, span }
 }
 
 enums! {

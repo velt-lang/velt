@@ -426,7 +426,7 @@ fn walk_set(cx: &mut Ctx) {
             roots::forget_own_atomic(cx, d, &mut w.types, start.0);
             class_methods::forget_cause(cx, d, &mut w.types, start.0);
             super::hook_stubs::demand_hook_calls(cx, d);
-            extra_keys::note_dynamic(cx, d, &mut w, start.2);
+            extra_keys::note_dynamic(cx, d, &mut w, (start.2, refs));
             let program = program_code(cx, d);
             std_uses::note_thrown(cx, d, &w.types[start.0..], &mut w.std_noted);
             let boxed = sets::boxed(cx, &w, (start.2, prints));
@@ -482,7 +482,7 @@ fn program_code(cx: &Ctx, d: DefId) -> bool {
 
 /// What `w` found is live.
 fn add_walk(cx: &mut Ctx, w: Walk) {
-    cx.lazy.dyn_held.extend(w.into_any.iter().map(|&(t, _)| t));
+    extra_keys::note_held(cx, &w);
     cx.lazy.live.held.roots.extend(&w.formats);
     cx.lazy.live.held.targs.extend(&w.targs);
     dynamic::compared_bytes(cx, &w.conversions);
@@ -735,8 +735,8 @@ mod own_json;
 #[path = "live_std_uses.rs"]
 mod std_uses;
 pub(crate) use std_uses::{
-    enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made, note_facts,
-    note_new_facts, used_before, walk_again,
+    enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made,
+    never_runs_in, note_facts, note_new_facts, used_before, walk_again,
 };
 
 #[path = "live_changes.rs"]
