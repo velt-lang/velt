@@ -1,0 +1,113 @@
+// An outside object that a function only hands back goes into the locked value as a copy, as one stored by its name
+// does. Where it is used afterwards that is warned about: a change of one is none of the other. No word where the
+// function makes a new object, gives one of the value, or nothing uses the variable any more.
+class Node {
+  next: Node | null = null;
+  constructor(public id: number) {}
+  self(): Node {
+    return this;
+  }
+  copy(): Node {
+    return new Node(this.id);
+  }
+}
+class Store {
+  head: Node | null = null;
+  nodes = [new Node(1)];
+}
+function same(n: Node): Node {
+  return n;
+}
+function any<T>(x: T): T {
+  return x;
+}
+function either(first: boolean, a: Node, b: Node): Node {
+  return first ? a : b;
+}
+function fresh(n: Node): Node {
+  return new Node(n.id);
+}
+
+function warned(m: Mutex<Store>): void {
+  const a = new Node(10);
+  m.with((s) => {
+    s.head = same(a);
+    s.head!.id = 11;
+  });
+  console.log("function", a.id);
+
+  const b = new Node(20);
+  m.with((s) => {
+    const own = (): Node => b;
+    s.nodes.push(own());
+    s.nodes[s.nodes.length - 1].id = 21;
+  });
+  console.log("closure", b.id);
+
+  const c = new Node(30);
+  m.with((s) => {
+    const through = (n: Node): Node => same(any(n));
+    s.head = through(c.self());
+    s.head!.id = 31;
+  });
+  console.log("method and generic", c.id);
+
+  const d = new Node(40);
+  m.with((s) => {
+    s.head = either(s.nodes.length > 0, d, s.nodes[0]);
+    s.head!.id = 41;
+  });
+  console.log("one of two", d.id);
+
+  const e = new Node(50);
+  m.with((s) => {
+    const pick = (i: number): Node => (i > 5 ? s.nodes[0] : e);
+    s.nodes.push(pick(0));
+  });
+  e.id = 51;
+  console.log("value's or outside", m.with((s) => s.nodes[s.nodes.length - 1].id));
+
+  const f = new RwLock<Store>(new Store());
+  const g = new Node(60);
+  f.write((s) => {
+    s.head = same(g);
+    s.head!.id = 61;
+  });
+  console.log("write", g.id);
+}
+
+function silent(m: Mutex<Store>): void {
+  const a = new Node(70);
+  m.with((s) => {
+    s.head = fresh(a);
+    s.nodes.push(a.copy());
+    s.nodes.push(same(a).copy());
+    s.nodes.push(same(a.clone()));
+  });
+  console.log("new", a.id);
+
+  const b = new Node(80);
+  m.with((s) => {
+    const own = (): Node => b;
+    s.head = own();
+  });
+
+  const c = new Node(90);
+  const list: Node[] = [];
+  m.with((s) => {
+    const first = (): Node => s.nodes[0];
+    s.head = same(first());
+    s.head!.id = 2;
+    list.push(same(c));
+    list[0].id = 91;
+  });
+  console.log("kept outside", c.id, m.with((s) => s.nodes[0].id));
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  warned(m);
+  silent(m);
+}
+
+main();

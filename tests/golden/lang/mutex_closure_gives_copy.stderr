@@ -1,0 +1,1 @@
+mutex_closure_gives_copy.velt:62:3: warning: `mine` is still used after `with` may have stored it in the locked value, which got a copy

@@ -75,6 +75,34 @@ impl<K: Copy + Eq + Hash> Links<K> {
         out
     }
 
+    /// The variables that what `k` is, is a part of or holds may be in, `k` first.
+    pub(super) fn reached(&self, k: K) -> Vec<K> {
+        let mut out = vec![k];
+        let mut i = 0;
+        while let Some(k) = out.get(i) {
+            let links = self.of.get(k).into_iter().flatten();
+            let more: Vec<K> = links.map(|l| l.0).filter(|k| !out.contains(k)).collect();
+            out.extend(more);
+            i += 1;
+        }
+        out
+    }
+
+    /// May `k` be a part of one that `is` tells, or that one: not only hold it?
+    pub(super) fn part_of(&self, k: K, is: impl Fn(K) -> bool) -> bool {
+        let (mut seen, mut todo) = (FxHashSet::default(), vec![k]);
+        while let Some(k) = todo.pop() {
+            if is(k) {
+                return true;
+            }
+            if seen.insert(k) {
+                let links = self.of.get(&k).into_iter().flatten();
+                todo.extend(links.filter(|l| l.1 != Link::Holds).map(|l| l.0));
+            }
+        }
+        false
+    }
+
     /// The variables among [`Links::stored`]'s that a store into `k` of what reaches the
     /// parameters `b` tells something new of: not those an earlier one of the same led to.
     pub(super) fn given(&mut self, k: K, part: bool, b: u64) -> Vec<K> {

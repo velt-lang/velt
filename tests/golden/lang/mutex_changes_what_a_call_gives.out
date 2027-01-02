@@ -1,0 +1,9 @@
+[
+  'map 1',      'at 1',
+  'find 1',     'closure 1',
+  'optional 1', 'interface 1',
+  'argument 1', 'index 1',
+  'loop 1',     'each 1'
+]
+10 4,4,4,4,4,4,4,4,4,4
+3 5,6,7

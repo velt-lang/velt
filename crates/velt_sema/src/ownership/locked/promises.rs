@@ -109,7 +109,9 @@ impl Promises<'_, '_, '_, '_> {
         }
         if let Callee::Indirect(c) = callee {
             // A function kept in the value: its promise may use what it captured.
-            if self.reaches_value(c) && super::kept::may_promise_captures(self.cx, c.ty) {
+            if self.reaches_value(c)
+                && super::kept::may_promise_captures(self.cx, c.ty, &self.r.promise_makers)
+            {
                 self.found.push(Made::Kept(e.span));
                 return;
             }

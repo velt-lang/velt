@@ -1,0 +1,82 @@
+// An object of a `with` callback's own (`r`) whose methods make things, keep them and put them outside too: they go
+// into the locked value as copies from then on, and nothing is refused. So for an object that a method of the value
+// made, keeps and gives back: what it is given goes in as a copy, with a warning where the original is used later.
+class Job {
+  tags: string[] = [];
+  constructor(public id: number) {}
+}
+interface Adds {
+  jobs: Job[];
+  addTo(id: number, to: Job[]): Job;
+}
+class Batch implements Adds {
+  jobs: Job[] = [];
+  add(id: number): Job {
+    const job = new Job(id);
+    this.jobs.push(job);
+    return job;
+  }
+  addTo(id: number, to: Job[]): Job {
+    const job = this.add(id);
+    to.push(job);
+    return job;
+  }
+}
+class Store {
+  jobs: Job[] = [];
+  first: Job = new Job(1);
+  done(job: Job, out: Job[]): void {
+    const i = this.jobs.findIndex((j) => j.id === job.id);
+    if (i >= 0) {
+      this.jobs.splice(i, 1);
+    }
+    out.push(job);
+  }
+  create(id: number): Job {
+    const job = new Job(id);
+    this.jobs.push(job);
+    return job;
+  }
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  const out: Job[] = [];
+  m.with((s) => {
+    const r = new Batch();
+    r.addTo(2, out);
+    s.jobs.push(...r.jobs);
+    const q: Adds = new Batch();
+    s.jobs.push(q.addTo(3, out));
+    const late = new Batch();
+    const job = late.add(4);
+    s.jobs.push(job);
+    job.id = 40;
+    late.addTo(5, out);
+    const mixed = new Batch();
+    mixed.jobs.push(s.first);
+    mixed.addTo(6, out);
+    s.done(s.jobs[0]!, out);
+  });
+  const ids = (): string => m.with((s) => [s.first, ...s.jobs].map((j) => j.id).join());
+  console.log(out.map((j) => j.id).join(), ids());
+  for (const j of out) {
+    j.id += 100;
+  }
+  console.log(ids());
+
+  const tags = ["a"];
+  m.with((s) => {
+    const job = s.create(7);
+    job.tags = tags;
+    job.id = 70;
+  });
+  tags.push("b");
+  const more = ["c"];
+  m.with((s) => {
+    s.create(8).tags = more;
+  });
+  more.push("d");
+  console.log(m.with((s) => s.jobs.slice(-2).map((j) => `${j.id}:${j.tags.join()}`)));
+}
+main();
