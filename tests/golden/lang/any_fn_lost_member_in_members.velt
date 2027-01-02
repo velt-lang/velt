@@ -1,0 +1,7 @@
+// The same where the function becomes a plain one inside the literal of another function with members.
+type F = (() => number) & { tag: string };
+const g: F = Object.assign(() => 1, { tag: "t" });
+type G = (() => number) & { plain: () => number };
+const k: G = Object.assign(() => 2, { plain: g });
+const p: any = k.plain;
+console.log(p.tag);

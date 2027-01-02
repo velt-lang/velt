@@ -12,14 +12,14 @@
 //! function's own (fn_shapes.rs), the other built-in members of functions (`call`, ...) are not
 //! supported yet, and another key is `undefined`, as in Node. Writing `name` or `length` (read-only
 //! in JavaScript) is not supported either. In a program without writes through `any` no function
-//! has properties, and the slots are the ones they were before.
+//! has properties: a key that isn't the function's own is `undefined` there too.
 //!
 //! A property `Object.defineProperty` made (std's `addedDefine`, which writes a descriptor to the
 //! function through `any`) keeps its attributes in the table: a read of an accessor calls its
 //! getter, and a write the attributes refuse returns `ST_FN_READ_ONLY` or a status after it
 //! (any_set.rs), for which the write site throws Node's `TypeError`.
 
-use velt_sema::hir::{Nothing, TyId, TyKind};
+use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any_glue::OBJECT_PROTO;
 use super::any_has_builtin::{FN_OWN_UNKNOWN, FN_PROTO_NAMES};
@@ -28,8 +28,45 @@ use super::any_set::ST_FN_READ_ONLY;
 use super::app_fn_values::{CHANGED_READ, ST_FN_CHANGED};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower, ScopeKind};
+use super::{cint, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
+
+/// The hidden field of a function with members that holds the function (velt_sema `callables.rs`).
+const CALL_FIELD: &str = "#call";
+
+/// The address of the expression whose value `e` is, or a share of it.
+fn read_within(mut e: &hir::Expr) -> usize {
+    loop {
+        e = match &e.kind {
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::Share),
+                args,
+            } if args.len() == 1 => &args[0],
+            hir::ExprKind::Block(b) if b.value.is_some() => b.value.as_ref().map_or(e, |v| v),
+            _ => return std::ptr::from_ref(e) as usize,
+        };
+    }
+}
+
+impl Cx<'_> {
+    /// The members of the functions the program made plain ones of ([`FnLower::note_bared_fn`]), sorted.
+    pub(in crate::lower) fn bared_names(&mut self) -> Vec<String> {
+        super::record::answer("bared_names", (), |o| {
+            let bared: Vec<TyId> = self.boxing.bared_fns.all(o).copied().collect();
+            let mut names: Vec<String> = vec![];
+            for t in bared {
+                if let TyKind::Adt(d, _) = self.kind(t) {
+                    let fields = &self.adt_def(d).fields;
+                    names.extend(fields.iter().map(|f| f.name.clone()));
+                }
+            }
+            names.retain(|n| !n.starts_with('#'));
+            names.sort();
+            names.dedup();
+            names
+        })
+    }
+}
 
 impl FnLower<'_, '_> {
     /// Is `ty` a function type whose values may carry properties (a program with writes
@@ -185,6 +222,18 @@ impl FnLower<'_, '_> {
         self.store(out.clone(), v);
         self.ret_found();
         self.switch_to(absent);
+        self.fn_get_own_only(data, key, out, ty);
+    }
+
+    /// The end of the `AnyGet` slot body of a function type, and all of it in a program where no
+    /// function has properties: what the function has itself, and `undefined` for another key.
+    pub(super) fn fn_get_own_only(
+        &mut self,
+        data: vir::Local,
+        key: vir::Local,
+        out: &Place,
+        ty: TyId,
+    ) {
         self.fn_own_get(data, key, out, ty);
         // What every function has from JavaScript itself or `Function.prototype`, not
         // supported through `any` yet.
@@ -193,6 +242,56 @@ impl FnLower<'_, '_> {
         self.has_names(key, &OBJECT_PROTO, ST_UNSUPPORTED);
         self.any_nothing_into(Nothing::Undefined, out);
         self.ret_status(ST_OK);
+    }
+
+    /// `literal`, that of an object of the type `t` with the values `fields`. A function with members made
+    /// of another one takes its function, and the members beside it: that read makes no plain function.
+    pub(super) fn keeping_members<R>(
+        &mut self,
+        (t, fields): (TyId, &[hir::Expr]),
+        literal: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let t = self.sub(t);
+        let called = match self.cx.kind(t) {
+            TyKind::Adt(d, _)
+                if (self.cx.adt_def(d).fields.first()).is_some_and(|f| f.name == CALL_FIELD) =>
+            {
+                fields.first().map_or(0, read_within)
+            }
+            _ => self.called,
+        };
+        let outer = std::mem::replace(&mut self.called, called);
+        let r = literal(self);
+        self.called = outer;
+        r
+    }
+
+    /// `e` reads field `index` of `base`. Where that is the function of a function with members, and `e` is
+    /// not what a call calls, it is a plain function from then on, without the members.
+    pub(super) fn note_bared_fn(&mut self, e: &hir::Expr, base: &hir::Expr, index: u32) {
+        if std::ptr::from_ref(e) as usize == self.called {
+            return;
+        }
+        let t = self.sub(base.ty);
+        let TyKind::Adt(d, _) = self.cx.kind(t) else {
+            return;
+        };
+        // An element of a union of tuples is read so too: such a union is an enum, and holds no function's.
+        let hir::Def::Adt(def) = self.cx.hir.def(d) else {
+            return;
+        };
+        if def.fields[index as usize].name == CALL_FIELD {
+            self.cx.facts.bared_fns.insert(t);
+        }
+    }
+
+    /// In the `AnyGet` slot body of a function type, in a program where no function has properties: the
+    /// members of the functions the program made plain ones of. A function that lacks one can't be told
+    /// from one that lost it, so such a key is not supported. Continues in the block for another key.
+    pub(super) fn bared_members(&mut self, key: vir::Local) {
+        let names = self.cx.bared_names();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        self.has_names(key, &names, ST_UNSUPPORTED);
     }
 
     /// The start of the `AnyCall` slot body of a function type: a property holding a function
