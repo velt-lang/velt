@@ -373,6 +373,7 @@ fn build(
     let c_callbacks = c_callbacks(&cx);
     let string_sites = cx.string_sites();
     let code_written = crate::ownership::code_written(&cx);
+    let proxied_tags = cx.proxied_tags();
     let mut extended = crate::extra_keys::extended(&mut cx);
     let (extra_keys, extra_sources) =
         crate::extra_keys::program_types(&mut cx, &hooks_demanded, &mut extended);
@@ -444,7 +445,8 @@ fn build(
         std::mem::forget((info, scopes, unit_sums));
     }
     let any_fn_views = fn_views.into_program();
-    let object_views = (object_impls.views).into_program(extended, string_sites);
+    let mut object_views = (object_impls.views).into_program(extended, string_sites);
+    object_views.proxied_tags = proxied_tags;
     let own_object_changes = (closure_changes.values()).any(|(alone, changes)| {
         *alone && !changes.is_empty() && changes.iter().all(|(name, _)| name == "this")
     });

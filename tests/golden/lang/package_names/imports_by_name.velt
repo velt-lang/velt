@@ -7,8 +7,8 @@ import { store } from "acme/auth/keys/store";
 import { Session } from "acme/auth/session";
 import { author } from "acme/author";
 import { join } from "velt/path";
-import { route } from "velt/web";
-import { page } from "velt/web/Page";
+import { route } from "velt/net/http/router";
+import { page } from "velt/net/http/router/Page";
 
 function main() {
   console.log(who());

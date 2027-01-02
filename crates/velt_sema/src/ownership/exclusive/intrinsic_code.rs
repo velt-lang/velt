@@ -186,6 +186,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::WeakRead
         | I::HoldsNull
         | I::IsExactClass
+        | I::IsObject
         | I::NullAs
         | I::Truthy
         | I::IsNull
@@ -193,6 +194,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::MayHoldPrimitive
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnMayThrow

@@ -50,6 +50,7 @@ pub(super) fn load_options<'a>(
         parsed: Default::default(),
         stop_above: None,
         apart: None,
+        for_js: false,
     }
 }
 

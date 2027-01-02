@@ -78,6 +78,12 @@ pub struct LoadOptions<'a> {
     /// The bytes of the program's source, its packages' as [`Self::apart`] says, above which the load
     /// ends where it is ([`crate::Loaded::stopped`]): what it is for doesn't serve a program that large.
     pub stop_above: Option<usize>,
+    /// The program is to be written as JavaScript (`velt build --js`): the build has the condition
+    /// `browser` and no target's, what only JavaScript has is parsed too
+    /// (`velt_syntax::ParseOptions::for_js`), `import("./page")` is followed, and nothing of std is
+    /// loaded: a module that imports a value of std has no entry for it in its
+    /// [`crate::SourceModule::imports`]. Imports that say `type` are not followed.
+    pub for_js: bool,
     /// The packages whose source doesn't count as the others' for [`Self::stop_above`].
     pub apart: Option<Apart>,
 }

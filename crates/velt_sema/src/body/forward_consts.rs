@@ -637,7 +637,7 @@ impl FnCx<'_, '_> {
         }
         let mark = super::recheck::Mark::here(self.cx);
         let frames = self.trial_frames();
-        let err = self.cx.ty.error;
+        let (err, defs) = (self.cx.ty.error, self.cx.info.len());
         self.push_scope();
         let trial = self.forward.push(name.span);
         self.declare_local(name, err, LocalKind::Const);
@@ -654,7 +654,7 @@ impl FnCx<'_, '_> {
         }
         self.forward.start();
         let h = self.expr(init, None, Want::Move);
-        let incomplete = self.incomplete_ty(h.ty, 0);
+        let incomplete = self.incomplete_ty(h.ty, defs, 0);
         let outer = self.forward.pop(trial);
         mark.rollback(self.cx);
         self.restore_trial_frames(frames);

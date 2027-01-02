@@ -59,7 +59,12 @@ fn push_instance(cx: &Ctx, p: &mut Propagation, t: TyId, w: Why) {
     }
     // A type parameter may hold any closure; a dynamic type (`unknown`, `any`, `object`,
     // `Function`) what the program made dynamic (#2865: `keepAndSpawn<unknown>(job)`).
-    if types::mentions_param(cx, t) {
+    if types::mentions_param(cx, t) && types::fn_like(cx, t) {
+        // A function value is one closure of its shape, whatever its type parameters stand for
+        // (`(who: W) => boolean` in a method nothing calls): it holds no value of their types. The
+        // closures that match it cross (a type parameter matches anything), not every closure.
+        p.roots.push((t, w));
+    } else if types::mentions_param(cx, t) {
         // Its type, a type parameter, says nothing to the reader: the label names the boundary.
         p.push_wild(w);
     } else if types::is_dynamic(cx, t) && matches!(w.made_dyn, Some((_, None))) {
