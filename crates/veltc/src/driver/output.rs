@@ -243,8 +243,10 @@ pub fn run_output(input: &Path, target: &str) -> Option<PathBuf> {
     if vpm::manifest::find_package_root(dir).is_some() {
         return None;
     }
-    let dir = vpm::relpath::absolute(dir);
-    if dir == vpm::relpath::absolute(Path::new(".")) {
+    // By the real paths: one of the two may go through a link (macOS's `/var` is `/private/var`).
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| vpm::relpath::absolute(p));
+    let dir = real(dir);
+    if dir == real(Path::new(".")) {
         return None;
     }
     let mut hash = std::hash::DefaultHasher::new();
@@ -473,6 +475,26 @@ mod tests {
         assert_eq!(run_output(Path::new("./main.velt"), LINUX), None);
         std::fs::write(dir.path().join("package.velt"), "").unwrap();
         assert_eq!(of("a", "main.velt", LINUX), None);
+    }
+
+    /// A temporary directory on macOS is named `/var/…`, and the current one is `/private/var/…` then.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_current_directory_is_the_current_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = |name: &str, to: &Path| {
+            let at = dir.path().join(name);
+            std::os::unix::fs::symlink(to, &at).unwrap();
+            run_output(&at.join("main.velt"), LINUX)
+        };
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        let a = run_output(&dir.path().join("a/main.velt"), LINUX);
+        assert!(a.is_some());
+        assert_eq!(link("other", &dir.path().join("a")), a);
+        // (The tests run in a package, whose files have another place.)
+        let package = vpm::manifest::find_package_root(Path::new(".")).is_some();
+        assert!(!package, "the test needs a directory in no package");
+        assert_eq!(link("here", &std::env::current_dir().unwrap()), None);
     }
 
     #[test]
