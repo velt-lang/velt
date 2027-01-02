@@ -421,10 +421,9 @@ use crate::LowerOptions;
 
 pub(crate) use cfg::successors;
 pub(crate) use glue::Glue;
-// The VIR interpreter (tests) formats like the runtime.
 use glue::VtableKey;
 #[cfg(test)]
-pub(crate) use glue::{inspect_key, inspect_quote};
+pub(crate) use glue::{inspect_key, inspect_quote}; // the VIR interpreter formats like the runtime
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
