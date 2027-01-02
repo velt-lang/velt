@@ -1,0 +1,36 @@
+// velt/lang/hooks (internal): what other threads do at a worker of the executor in Velt
+// (sched_task.velt `E_MODE`): 0 where the program's thread is its only one. Where no thread can
+// start (`#sched-thread`, WebAssembly for one thread), it is 0 when compiling too, so the code for
+// several workers isn't built: each function that asks does it here.
+
+import { inline } from "velt/lang/intrinsics";
+import * as th from "#sched-thread";
+import * as m from "./sched_mem";
+import { E_LAZY, E_MODE, E_SOLO } from "./sched_task";
+
+/** Can there be several workers, each with a thread? */
+export const SEVERAL: bool = th.SUPPORTED;
+
+/** The mode of worker `e`, read by its own thread. */
+@inline("always")
+export function of(e: usize): u32 {
+  return SEVERAL ? m.ld32(e + E_MODE) : 0;
+}
+
+/** The mode of worker `e`, read by any thread. */
+@inline("always")
+export function ofAny(e: usize): u32 {
+  return SEVERAL ? m.load32Relaxed(e + E_MODE) : 0;
+}
+
+/** Is worker 0 `e` lazy (sched_task.velt `E_LAZY`), read by its own thread? */
+@inline("always")
+export function lazy(e: usize): bool {
+  return SEVERAL && m.ld(e + E_LAZY) !== 0;
+}
+
+/** Is worker `e` the only thread at the executor (sched_task.velt `E_SOLO`)? */
+@inline("always")
+export function solo(e: usize): bool {
+  return !SEVERAL || m.ld32(e + E_SOLO) !== 0;
+}

@@ -21,6 +21,7 @@ import { inline, noInline } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
+import * as md from "./sched_mode";
 import * as t from "./sched_task";
 import { idOf } from "./sched_id";
 
@@ -298,7 +299,7 @@ function join(k: usize, s: usize): void {
   // No wake queues a running task, so its home may change now (sched_spread.velt `anchor`).
   const home = m.ld(k + t.T_HOME);
   if (h !== home) {
-    if ((m.load32(h + t.E_RETIRED) & t.R_AWAY) !== 0) {
+    if (md.SEVERAL && (m.load32(h + t.E_RETIRED) & t.R_AWAY) !== 0) {
       // A spare retiring or retired runs no task (sched_relax.velt): the source comes here.
       moveTo(s, m.ld(s + io.S_IOB), m.ld(home + t.E_IO));
       return;

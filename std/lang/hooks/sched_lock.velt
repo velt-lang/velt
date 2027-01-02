@@ -21,6 +21,7 @@
 
 import { inline, noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
+import * as md from "./sched_mode";
 import * as st from "./sched_stats";
 
 /** The modes (see the module docs). */
@@ -48,13 +49,13 @@ export function setMode(mode: u32): void {
  */
 @inline("always")
 export function noneForGood(): bool {
-  return NONE_SET.load("relaxed") !== 0;
+  return !md.SEVERAL || NONE_SET.load("relaxed") !== 0;
 }
 
 /** The mode (`LK_NONE` tells a caller it may take a path without locks or counts). */
 @inline("always")
 export function mode(): u32 {
-  return MODE.load("relaxed");
+  return md.SEVERAL ? MODE.load("relaxed") : LK_NONE;
 }
 
 /**
@@ -64,6 +65,9 @@ export function mode(): u32 {
  */
 @inline("always")
 export function kind(): u32 {
+  if (!md.SEVERAL) {
+    return LK_NONE;
+  }
   const mode = MODE.load("relaxed");
   // Bit tests, here and in the callers: one instruction each.
   if ((mode & LK_LAZY) !== 0) {

@@ -21,6 +21,7 @@ import * as lk from "./sched_lock";
 import * as loop from "./sched_loop";
 import * as mk from "./sched_make";
 import * as m from "./sched_mem";
+import * as md from "./sched_mode";
 import * as mon from "./sched_monitor";
 import * as nw from "./sched_node_wake";
 import * as sp from "./sched_spread";
@@ -138,7 +139,9 @@ function startOn(e: usize): void {
     // A run that finds a task in transit is an ICE (sched_turn_transit.velt).
     tw.checksOn();
     // The test pause of a join handle's drop (sched_debug.velt `HANDLE_PAUSE`, #3438).
-    dbg.handlePauseSetup();
+    if (th.SUPPORTED) {
+      dbg.handlePauseSetup();
+    }
   }
   t.install(e);
   startWorkers(e);
@@ -270,7 +273,7 @@ function startWorkers(e: usize): void {
   }
   m.st(e + t.E_HELP, sp.HELP);
   m.st(e + t.E_W_START, sp.now());
-  for (let i: usize = 1; i < n + spares; i++) {
+  for (let i: usize = 1; th.SUPPORTED && i < n + spares; i++) {
     const w = m.lastingZeroed(t.E_SIZE);
     setUp(e, w, i);
     mk.joinTable(w, mk.JT_SHARED);
@@ -282,7 +285,7 @@ function startWorkers(e: usize): void {
     m.st32(w + t.E_PARK, 1);
     m.st(ws + 8 * i, w);
   }
-  const lead = n > 1 && processEnv("VELT_SCHED_LEAD") === "1";
+  const lead = th.SUPPORTED && n > 1 && processEnv("VELT_SCHED_LEAD") === "1";
   if (lead) {
     // One idle worker waits for every worker's I/O (sched_lead.velt), only when asked for: on a
     // machine whose cores are busy with other processes, each event of a sleeping worker waited
@@ -294,14 +297,14 @@ function startWorkers(e: usize): void {
   // worker's I/O (sched_lead.velt): with it, all start now.
   const demand = n > 1 && monitor && !lead;
   CONFIGURED.store(n, "relaxed");
-  const limit = processEnv("VELT_DEBUG_WORKER_STARTS");
+  const limit = th.SUPPORTED ? processEnv("VELT_DEBUG_WORKER_STARTS") : undefined;
   if (limit !== undefined) {
     START_LIMIT.store(startLimitOf(limit.trim()), "relaxed");
   }
   if (demand) {
     m.st(e + t.E_COUNT, n);
   } else {
-    for (let i: usize = 1; i < n; i++) {
+    for (let i: usize = 1; th.SUPPORTED && i < n; i++) {
       if (!mayStart(i) || !startThread(t.worker(i))) {
         NO_MORE.store(1, "relaxed");
         break;
@@ -466,7 +469,7 @@ function workerMain(arg: Ptr<u8> | null): Ptr<u8> | null {
   setHeldWord(w + t.E_HELD, w + t.E_TICK);
   // Awake: its first turn may take work no wake brought (an offer it steals, input it borrows).
   wk.awake(w);
-  if ((m.ld32(w + t.E_MODE) & t.M_MONITOR) !== 0) {
+  if ((md.of(w) & t.M_MONITOR) !== 0) {
     // The monitor may sleep, every park word read up while this thread had not run: it watches
     // this worker's polls from now on, as after a park (sched_park.velt `park`).
     mon.kick(m.ld(w + t.E_MAIN));

@@ -10,6 +10,7 @@ import { flushIdle, publishOutput } from "./stdout";
 import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
+import * as md from "./sched_mode";
 import * as nc from "./sched_node_catch";
 import * as out from "#sched-output";
 import * as q from "./sched_queue";
@@ -89,7 +90,9 @@ const COUNTING = new Atomic<u64>(0);
 
 /** The executor starts with the block counters on (sched_workers.velt): wakes are counted. */
 export function countWakes(): void {
-  wp.read();
+  if (md.SEVERAL) {
+    wp.read();
+  }
   COUNTING.store(1, "relaxed");
 }
 
@@ -226,7 +229,7 @@ function freePanicked(t: usize): void {
 @inline("always")
 export function schedule(t: usize): void {
   const w = tk.here();
-  if (w !== 0 && m.ld32(w + tk.E_SOLO) !== 0) {
+  if (w !== 0 && md.solo(w)) {
     // The only thread at the executor (its home): input during a reactor turn, else the second queue.
     if ((m.ld32(w + tk.E_DISPATCH) & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
@@ -236,7 +239,7 @@ export function schedule(t: usize): void {
     return;
   }
   let h = m.ld(t + tk.T_HOME);
-  if (w !== h && w !== 0 && m.load32Relaxed(w + tk.E_MODE) === 0) {
+  if (w !== h && w !== 0 && md.ofAny(w) === 0) {
     // Woken on a lazy worker 0, homed on a spare that retired (sched_relax.velt): homed here.
     m.st(t + tk.T_HOME, w);
     h = w;
@@ -244,8 +247,8 @@ export function schedule(t: usize): void {
   if (w === h) {
     const d = m.ld32(w + tk.E_DISPATCH);
     // Relaxed: the monitor changes it (sched_monitor_lazy.velt `lazyDuties`).
-    const mode = m.load32Relaxed(w + tk.E_MODE);
-    if (mode === 0 && m.ld(w + tk.E_LAZY) !== 0 && m.ld(w + tk.E_CURRENT) !== 0) {
+    const mode = md.ofAny(w);
+    if (mode === 0 && md.lazy(w) && m.ld(w + tk.E_CURRENT) !== 0) {
       if (d === 0 && m.ld(w + tk.E_PANY) === 0) {
         // The poll's first wake, its own: queued at the look after the poll (`E_PWAKE`).
         m.st(w + tk.E_PWAKE, t);
@@ -289,7 +292,7 @@ export function schedule(t: usize): void {
   ) {
     // Taken from there as well: see above.
     publishPrinted(w);
-    q.pushNext(w, t, m.load32Relaxed(w + tk.E_MODE));
+    q.pushNext(w, t, md.ofAny(w));
     return;
   }
   toInbox(h, t);
@@ -303,7 +306,7 @@ export function schedule(t: usize): void {
  */
 @inline("always")
 export function scheduleNew(w: usize, t: usize): void {
-  if (w !== 0 && m.ld32(w + tk.E_SOLO) !== 0) {
+  if (w !== 0 && md.solo(w)) {
     // The only thread at the executor: no lock, its spawns counted (sched_tick.velt `interval`).
     q.pushRest(w, t, 0);
     tk.bump(w + tk.E_RLEN, 1);
@@ -312,8 +315,8 @@ export function scheduleNew(w: usize, t: usize): void {
   }
   const h = m.ld(t + tk.T_HOME);
   if (w === h) {
-    const mode = m.load32Relaxed(h + tk.E_MODE);
-    if (mode === 0 && m.ld(h + tk.E_LAZY) !== 0 && m.ld(h + tk.E_CURRENT) !== 0) {
+    const mode = md.ofAny(h);
+    if (mode === 0 && md.lazy(h) && m.ld(h + tk.E_CURRENT) !== 0) {
       // The poll's first `PEND_STACKED` spawns on `E_PREST` (`pendStacked`), the rest on the plain
       // list (sched_task.velt `E_PLIST`), in line.
       m.st(h + tk.E_PANY, m.ld(h + tk.E_PANY) | tk.PANY_MORE);
@@ -389,7 +392,7 @@ function pendOn(w: usize, k: usize, at: usize): void {
 
 /** Queues task `t` on worker `e`'s second queue (the end of a poll that woke it, a root's start). */
 export function push(e: usize, t: usize): void {
-  const mode = m.load32Relaxed(e + tk.E_MODE);
+  const mode = md.ofAny(e);
   q.lock(e, mode);
   q.pushRest(e, t, mode);
   q.unlock(e, mode);
