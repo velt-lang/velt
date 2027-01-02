@@ -1,0 +1,7 @@
+// What module_fn_const_compared.velt compares its own with.
+export const add = (a: number, b: number): number => a + b;
+export function twice(n: number): number {
+  return n * 2;
+}
+export const listener = (s: string): string => `heard ${s}`;
+export default (n: number): number => n - 1;
