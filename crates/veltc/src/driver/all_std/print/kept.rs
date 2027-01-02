@@ -1,5 +1,5 @@
 //! The list of std's files that its print was made of, kept in the build cache: while each directory has the
-//! time it had, its names are the same, and only the files' sizes and times are asked for. Listing the
+//! time it had ([`dir_time`]), its names are the same, and only the files' sizes and times are asked for. Listing the
 //! directories and hashing what they have took twice as long as that.
 
 use std::ffi::OsStr;
@@ -16,6 +16,32 @@ use super::THREADS;
 const KIND: &str = "std-list";
 
 const HEADER: &str = "velt-std-list 1";
+
+/// When a directory's names last changed: the time of its last change, which no program can put back as `tar`
+/// and `cp -a` do with its modification time. Windows has only that one; a list it deceives goes when a build
+/// lists std itself ([`drop_other`]).
+pub(super) fn dir_time(dir: &Path) -> Option<u128> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = std::fs::metadata(dir).ok()?;
+        let (secs, nanos) = (
+            u128::try_from(m.ctime()).ok()?,
+            u128::try_from(m.ctime_nsec()).ok()?,
+        );
+        Some(secs * 1_000_000_000 + nanos)
+    }
+    #[cfg(not(unix))]
+    probe::stat(dir).map(|(_, time)| time)
+}
+
+/// Removes the list at `at` if it has another print than `print`, which a build made of what it listed.
+pub(super) fn drop_other(at: &Path, print: &str) {
+    let kept = std::fs::read_to_string(at).unwrap_or_default();
+    if kept.lines().nth(2).is_some_and(|k| k != print) {
+        let _ = std::fs::remove_file(at);
+    }
+}
 
 /// What a directory's part of the list says: its time and its modules. `None` where the list can't tell
 /// whether it is as it was: a time too near, a link, a name the text has no place for.
@@ -63,12 +89,18 @@ impl List {
         }
     }
 
+    /// It as a file has it; `None` where it can't tell whether std is as it was.
+    fn text(&self, std: &Path, print: &str) -> Option<String> {
+        let std = std.to_str().filter(|_| !self.untold)?;
+        let (dirs, n) = (&self.text, self.dirs);
+        Some(format!("{HEADER}\n{std}\n{print}\n{dirs}end {n}\n"))
+    }
+
     /// Keeps it at `at` for the next one, with the `print` made of it. Best effort.
     pub(super) fn keep(&self, at: &Path, std: &Path, print: &str) {
-        let Some(std) = std.to_str().filter(|_| !self.untold) else {
+        let Some(text) = self.text(std, print) else {
             return;
         };
-        let text = format!("{HEADER}\n{std}\n{print}\n{}end {}\n", self.text, self.dirs);
         if at
             .parent()
             .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
@@ -130,14 +162,17 @@ fn unchanged(entries: &[Entry]) -> bool {
                 return;
             };
             for &(size, time, dir, name) in some.iter().take(AT_ONCE) {
-                path.clear();
-                path.push_str(dir);
-                if size.is_some() {
-                    path.push(std::path::MAIN_SEPARATOR);
-                    path.push_str(name);
-                }
-                let now = probe::stat(Path::new(&path));
-                if !now.is_some_and(|(s, t)| t == time && size.is_none_or(|size| s == size)) {
+                let same = match size {
+                    Some(size) => {
+                        path.clear();
+                        path.push_str(dir);
+                        path.push(std::path::MAIN_SEPARATOR);
+                        path.push_str(name);
+                        probe::stat(Path::new(&path)) == Some((size, time))
+                    }
+                    None => dir_time(Path::new(dir)) == Some(time),
+                };
+                if !same {
                     changed.store(true, Ordering::Relaxed);
                 }
             }
@@ -158,27 +193,55 @@ fn unchanged(entries: &[Entry]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{tests::*, walked};
+    use super::super::{tests::*, walked, walked_at};
     use super::*;
+    use std::time::{Duration, SystemTime};
 
-    /// A std whose files and directories are an hour old, and the list of it.
+    /// A std, and the list of it as made an hour later (the time of a directory's last change can't be set).
     fn listed() -> (tempfile::TempDir, PathBuf) {
         let std = std_of(&FILES);
-        let at = std.path().join("target/list");
-        aged(std.path());
-        let (print, list) = walked(std.path()).expect("settled files");
-        list.keep(&at, std.path(), &print);
-        assert_eq!(holds(&at, std.path()), Some(print));
+        let at = std.path().join("list");
+        std::fs::write(&at, "").unwrap();
+        make(std.path(), &at);
         (std, at)
     }
 
-    fn aged(dir: &Path) {
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
-            if entry.path().is_dir() {
-                aged(&entry.path());
-            }
+    fn make(std: &Path, at: &Path) {
+        let later = SystemTime::now() + Duration::from_secs(3600);
+        let (print, list) = walked_at(std, later).expect("settled files");
+        // (Written in place: a new file would change its directory.)
+        std::fs::write(at, list.text(std, &print).expect("a list")).unwrap();
+        assert_eq!(holds(at, std), Some(print));
+    }
+
+    /// A file moved away and back, each time with its directory's old modification time put back.
+    #[test]
+    fn a_time_put_back_deceives_no_list_for_long() {
+        let (std, at) = listed();
+        let (file, dir) = (std.path().join("b/c.velt"), std.path().join("b"));
+        let away = std.path().join("target/c.velt");
+        let time = std::fs::metadata(&dir).unwrap().modified().unwrap();
+        let moved = |from: &Path, to: &Path| {
+            std::fs::rename(from, to).unwrap();
+            set_time(&dir, time);
+        };
+        moved(&file, &away);
+        if cfg!(unix) {
+            assert_eq!(holds(&at, std.path()), None);
         }
-        hour_ago(dir);
+        make(std.path(), &at);
+        moved(&away, &file);
+        if cfg!(unix) {
+            assert_eq!(holds(&at, std.path()), None);
+        }
+        // A build lists std itself: a list of another print goes, one of the same stays.
+        let print = walked(std.path()).expect("settled files").0;
+        drop_other(&at, &print);
+        assert!(!at.exists());
+        std::fs::write(&at, "").unwrap();
+        make(std.path(), &at);
+        drop_other(&at, &print);
+        assert!(at.exists());
     }
 
     /// Each change a walk would see ends the list: in a file, and by the directory's time of what comes, goes

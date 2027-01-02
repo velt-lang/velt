@@ -67,7 +67,11 @@ pub(super) fn of<'a>(std: &Path, files: impl Iterator<Item = (&'a Path, Stat)>) 
         dir.add(file.file_name()?.as_encoded_bytes(), stat)?;
     }
     let made = (dirs.into_iter()).map(|(path, dir)| (path.to_path_buf(), dir.print.finish().0));
-    Some(all(std, made.collect()))
+    let print = all(std, made.collect());
+    if let Some(at) = kept::path(std) {
+        kept::drop_other(&at, &print);
+    }
+    Some(print)
 }
 
 /// More threads than this wait for each other in the file system.
@@ -98,12 +102,16 @@ pub(crate) fn now(std: &Path) -> Option<String> {
 
 /// The same by a walk over its directories, with the list of them.
 fn walked(std: &Path) -> Option<(String, kept::List)> {
+    walked_at(std, SystemTime::now())
+}
+
+/// [`walked`] with the time it is.
+fn walked_at(std: &Path, now: SystemTime) -> Option<(String, kept::List)> {
     let work = Mutex::new(Work {
         todo: vec![std.to_path_buf()],
         ..Work::default()
     });
     let more = Condvar::new();
-    let now = SystemTime::now();
     let lock = || work.lock().unwrap_or_else(PoisonError::into_inner);
     let run = || loop {
         let mut w = lock();
@@ -155,9 +163,7 @@ struct Listed {
 /// What `dir` has: nothing where it is a package of its own (`below` std). `None` where the print can't be made.
 fn list(dir: &Path, below: bool, now: SystemTime) -> Option<Listed> {
     // Before it is listed: what comes into it from here on gives it a later time.
-    let time = vpm::probe::stat(dir)
-        .map(|(_, time)| time)
-        .filter(|&t| vpm::probe::is_settled_at(t, now));
+    let time = kept::dir_time(dir).filter(|&t| vpm::probe::is_settled_at(t, now));
     let entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
     let mut entries: Vec<_> = (entries.into_iter()).map(|e| (e.file_name(), e)).collect();
     let package = |(name, _): &(std::ffi::OsString, _)| {
@@ -225,7 +231,13 @@ mod tests {
     }
 
     pub(super) fn hour_ago(path: &Path) {
-        let time = SystemTime::now() - std::time::Duration::from_secs(3600);
+        set_time(
+            path,
+            SystemTime::now() - std::time::Duration::from_secs(3600),
+        );
+    }
+
+    pub(super) fn set_time(path: &Path, time: SystemTime) {
         let mut open = std::fs::File::options();
         // A directory can't be opened for writing.
         #[cfg(unix)]
