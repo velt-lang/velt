@@ -15,6 +15,8 @@ pub struct OwnCode {
 pub struct OwnUses {
     /// A regular expression.
     pub regex: bool,
+    /// `Proxy` or `Reflect`, which ask what an object of any type has.
+    pub reflects: bool,
     /// `JSON.parse` or `JSON.stringify`.
     pub json: bool,
     /// An `async` function.

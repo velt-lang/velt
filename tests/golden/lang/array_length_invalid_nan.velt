@@ -1,5 +1,5 @@
 // `NaN` is not a valid array length.
-// Node throws `RangeError: Invalid array length`; Velt panics with the same text, and the
+// It throws Node's `RangeError: Invalid array length`, and the
 // array is unchanged (array_length_invalid_*.velt: a fraction, a `number` variable, `NaN`).
 function main() {
   const zs = [1, 2];
