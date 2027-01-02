@@ -66,7 +66,8 @@ impl Place {
             std,
         };
         // (A program that uses all it can: the build stores every object it misses.)
-        place.save(TASKS);
+        let texts = "ticks += 1;\n    console.log(\"ab\".repeat(Number(ticks)).charCodeAt(0));";
+        place.save(&TASKS.replace("ticks += 1;", texts));
         let out = no_window::command(env!("CARGO_BIN_EXE_velt"))
             .args(["build", "main.velt", "-o", "filled"])
             .current_dir(&place.app)
@@ -200,6 +201,56 @@ setInterval(show, 5);
         says(&dev, mark, "velt dev: made again: w");
     }
     assert_eq!(count(&dev, "restarted"), 0, "{}", dev.transcript());
+}
+
+/// Workers with a copy of module state each (`installOnWorkers`): a changed constant restarts the program, which
+/// makes what was made of it again for the workers too. It went on with the old values and said that it was
+/// swapped. Any other edit is swapped in, and the state stays.
+#[test]
+fn a_changed_constant_reaches_workers_with_their_own_module_state() {
+    let program = |k: u32, by: u32| {
+        format!(
+            "import {{ installOnWorkers }} from \"velt/task\";
+const K = {k};
+function make(n: number): {{ n: number; all: number[] }} {{ return {{ n: n * 2, all: [n] }}; }}
+const made = make(K);
+let rounds = 0;
+function seen(): number {{ return made.n + {by}; }}
+async function main() {{
+  installOnWorkers(() => {{ seen(); }});
+  let last = \"\";
+  while (true) {{
+    rounds++;
+    const now = `shows ${{seen()}} ${{await spawn((async () => seen())(), {{ worker: 1 }})}}`;
+    if (now !== last) {{ last = now; console.log(`${{now}} ${{rounds > 1 ? \"kept\" : \"started\"}}`); }}
+    await sleep(5);
+  }}
+}}
+"
+        )
+    };
+    let place = Place::linked(&program(6, 0));
+    for (library, env) in [(1, &[][..]), (0, &[("VELT_PREBUILT_HOOKS", "0")][..])] {
+        place.save(&program(6, 0));
+        let dev = place.start_with(env);
+        let shows = |mark: Mark, line: &str| {
+            (dev.wait_stdout(mark, line)).unwrap_or_else(|e| panic!("{env:?}: {e}"));
+        };
+        shows(Mark::default(), "shows 12 12 started");
+        assert_eq!(count(&dev, TAKEN), library, "{}", dev.transcript());
+        for (k, by, line) in [
+            (6, 1, "shows 13 13 kept"),
+            (7, 1, "shows 15 15 started"),
+            (7, 2, "shows 16 16 kept"),
+        ] {
+            let mark = dev.mark();
+            place.save(&program(k, by));
+            shows(mark, line);
+        }
+        let why = "restarted (`made` would be made again, and workers have copies of it";
+        assert_eq!(count(&dev, why), 1, "{}", dev.transcript());
+        assert_eq!(count(&dev, "restarted ("), 1, "{}", dev.transcript());
+    }
 }
 
 /// A save that brings a closure has the kept check look for what is live anew, with no build to ask: that the

@@ -218,7 +218,7 @@ fn target_std_files(opts: &BuildOptions) -> Result<(PathBuf, Vec<PathBuf>), Buil
     let mut files = std_files(&std)?;
     if let Ok(src) = std::fs::read_to_string(&imports) {
         let map = vpm::manifest::read::read_std_imports(velt_common::FileId(0), &src);
-        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target());
+        let unused = unselected_variants(&std, &map.unwrap_or_default(), &opts.target(), false);
         // Only a file named as an unused variant is resolved and compared (thousands of std
         // files, a handful of variants).
         let names: std::collections::HashSet<&std::ffi::OsStr> =
@@ -247,7 +247,9 @@ pub(crate) fn load(
     let next = std::mem::take(&mut sess.next_load);
     load.parsed = next.parsed.into();
     load.stop_above = next.stop_above;
-    load.counts = Some(super::units_pay::counts);
+    let packages = super::units_pay::packages::find(opts);
+    load.apart = packages.as_ref().map(|p| p.apart.clone());
+    sess.packages = packages.into();
     let diags = &mut sess.diagnostics;
     let mut loaded = velt_loader::load_program(&mut sess.sm, &opts.input, load, diags)
         .map_err(BuildError::Failed)?;
@@ -509,14 +511,16 @@ pub(crate) fn std_files(std: &Path) -> Result<Vec<PathBuf>, BuildError> {
     Ok(files.map(|(file, _)| file).collect())
 }
 
-/// The files of `imports` (variants relative to `base`) that a build for `target` uses for no
-/// `#name`, as [`file_key`]s.
+/// The files of `imports` (variants relative to `base`) that a build for `target` (`development`: no
+/// `--release` one) uses for no `#name`, as [`file_key`]s.
 pub(crate) fn unselected_variants(
     base: &Path,
     imports: &vpm::imports::ImportMap,
     target: &str,
+    development: bool,
 ) -> Vec<PathBuf> {
     let conditions = vpm::imports::conditions(target, None);
+    let conditions = vpm::imports::with_development(conditions, development);
     let file = |t: &str| file_key(&base.join(t.trim_start_matches("./")));
     let used: Vec<PathBuf> = imports
         .values()

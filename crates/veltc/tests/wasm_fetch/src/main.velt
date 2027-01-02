@@ -23,7 +23,7 @@ const B = base();
 /** A response whose body is never read, kept until the program ends: it keeps nothing running. */
 let kept: Response | null = null;
 
-/** What a failed `fetch` threw: an `IoError`'s code, or the abort error as it prints. */
+/** What a failed `fetch` threw: an `IoError`'s code, a `TypeError`, or the abort error as it prints. */
 function failure(e: unknown): string {
   if (e instanceof IoError) {
     return `IoError ${e.code}`;
@@ -33,6 +33,9 @@ function failure(e: unknown): string {
   }
   if (e instanceof AbortError) {
     return `AbortError: ${e.message}`;
+  }
+  if (e instanceof TypeError) {
+    return "TypeError"; // (The message is the host's.)
   }
   return "something else";
 }

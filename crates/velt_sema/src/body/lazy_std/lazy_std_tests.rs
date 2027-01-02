@@ -171,8 +171,8 @@ fn every_std_definition_lowering_names_is_a_root() {
     // program settles, can_throw/settlers.rs; `proxyNewAny` and `literalObject`: which code makes a
     // proxy whose traps run the program's, can_throw/traps.rs; `isGone`: a map's test of a deleted key,
     // which throws nothing, can_throw/which.rs; `StringBuilder`: a class whose fields no proxy answers for,
-    // proxy_typed/private.rs), never looks up: a call of one is checked code calling
-    // a checked function.
+    // proxy_typed/private.rs; `sourceGet`: in its own code a refused read is marked, extra_refused.rs),
+    // never looks up: a call of one is checked code calling a checked function.
     const RECOGNIZED: &[(&str, &str)] = &[
         ("std/lang/string/positions", "sliceWide"),
         ("std/lang/string/positions", "cutWide"),
@@ -194,6 +194,7 @@ fn every_std_definition_lowering_names_is_a_root() {
         ("std/lang/hooks/proxy", "proxyNewAny"),
         ("std/lang/map/gone", "isGone"),
         ("std/lang/hooks/proxy_literal", "literalObject"),
+        ("std/lang/hooks/extra_source", "sourceGet"),
     ];
     let missing: Vec<_> = (names.iter())
         .filter(|(m, name)| !RECOGNIZED.contains(&(m.as_str(), name.as_str())))

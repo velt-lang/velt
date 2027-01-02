@@ -20,8 +20,8 @@ use crate::locations::Locations;
 use crate::lockfile::{locked_sources, LOCK_FILE};
 use crate::manifest::Manifest;
 use crate::native::{NativeLib, NativeOrigin};
+use crate::other_release;
 use crate::tree_stamp::{Fetched, TreeCheck, TreeKind};
-use crate::with_std;
 use crate::workspace::{self, WorkspaceFile, WORKSPACE_FILE};
 
 /// The format this reads (`RECORD_FORMAT` of record.velt).
@@ -215,8 +215,7 @@ fn read(root: &Path, opts: OpenOptions, loc: &Locations) -> Option<Opened> {
         let own = &manifest.package;
         let source = (sources.get(&package.name)).filter(|_| package.fetched);
         let source = source.map(String::as_str);
-        added.with_std = with_std::tested(&own.name, &own.version, source, &record.registry);
-        added.other_release = with_std::other_release(&own.name, source);
+        added.other_release = other_release::other_release(&own.name, source);
     }
     graph.set_fetched(fetched);
     if record.local_found {

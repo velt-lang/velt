@@ -253,17 +253,17 @@ fn is_cpu_start(symbol: &str) -> bool {
 }
 
 /// std's writer of standard output and standard error (std/lang/hooks/stdout.velt and the
-/// files behind `#stdout-sys`, #2196): printing is not input, as the deleted runtime's writer was
-/// not. What it calls besides `write` doesn't change what the program
-/// computes either: whether stdout is a terminal (line flushing), `VELT_STDOUT_STATS`, waiting on
-/// a full pipe or for its lock at an exit, `sched_yield` at its lock, the flushes it
-/// registers for the end of the process and of a thread, the clock it times a wait by, and ending
-/// the process on a closed pipe as `SIGPIPE` would. So is the wait of a thread that comes second
-/// to report an uncaught error (`#uncaught-wait`): it lasts until the process ends.
+/// files behind `#stdout-sys`, #2196): printing is not input. What it calls besides `write` doesn't
+/// change what the program computes either: whether stdout is a terminal (line flushing),
+/// `VELT_STDOUT_STATS`, waiting on a full pipe or for its lock at an exit, `sched_yield` at its lock,
+/// the flushes it registers for the end of the process and of a thread, the clock it times a wait by,
+/// and ending the process on a closed pipe as `SIGPIPE` would. So is the wait of a thread that comes
+/// second to report an uncaught error (`#uncaught-wait`): it lasts until the process ends.
 fn is_output_writer(symbol: &str) -> bool {
     /// The writer's files as their symbols name them, through the `N` before the item: the
     /// mangling doubles an underscore, and the length counts it doubled.
-    const FILES: [&str; 22] = [
+    const PHONES: [&str; 3] = ["10log__linesN", "12log__androidN", "8log__iosN"];
+    const FILES: [&str; 19] = [
         "6stdoutN",
         "11out__nativeN",
         "11out__hookedN",
@@ -272,9 +272,6 @@ fn is_output_writer(symbol: &str) -> bool {
         "10out__posixN",
         "11out__darwinN",
         "10out__linuxN",
-        "10log__linesN",
-        "12log__androidN",
-        "8log__iosN",
         "10out__win32N",
         "16out__exit__win32N",
         "9out__wasiN",
@@ -287,12 +284,9 @@ fn is_output_writer(symbol: &str) -> bool {
         "15uncaught__posixN",
         "15uncaught__win32N",
     ];
-    if symbol == "std_stdout_flush_at_exit" {
-        return true;
-    }
-    symbol
-        .strip_prefix("_V3stdP4langP5hooksP")
-        .is_some_and(|rest| FILES.iter().any(|f| rest.starts_with(f)))
+    symbol == "std_stdout_flush_at_exit"
+        || (symbol.strip_prefix("_V3stdP4langP5hooksP"))
+            .is_some_and(|rest| FILES.iter().chain(&PHONES).any(|f| rest.starts_with(f)))
 }
 
 /// std's checking allocator (heap_check*.velt, its fault handlers, heap.velt's start, end, exit):
@@ -581,6 +575,18 @@ mod tests {
         reaches(&program)
     }
 
+    fn compiled(source: String, target: &str) -> Program {
+        let opts = crate::driver::BuildOptions {
+            input: "main.velt".into(),
+            root_source: Some(source),
+            target: Some(target.into()),
+            ..Default::default()
+        };
+        let mut sess = crate::driver::Session::new();
+        crate::driver::compile(&mut sess, &opts)
+            .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()))
+    }
+
     /// A map may draw a secret (std/lang/map/spread.velt), which nothing a program computes shows.
     #[test]
     fn the_secret_of_a_map_is_no_input() {
@@ -589,15 +595,7 @@ mod tests {
                 "function main() {{\n  const m = new Map<string, number>();\n  \
                  m.set(`k${{m.size}}`, {value});\n  console.log(m.get(\"k0\"));\n}}\n"
             );
-            let opts = crate::driver::BuildOptions {
-                input: "main.velt".into(),
-                root_source: Some(source),
-                target: Some(target.into()),
-                ..Default::default()
-            };
-            let mut sess = crate::driver::Session::new();
-            crate::driver::compile(&mut sess, &opts)
-                .unwrap_or_else(|_| panic!("{}", sess.render_diagnostics()))
+            compiled(source, target)
         };
         for target in [
             "aarch64-apple-darwin",
@@ -615,6 +613,25 @@ mod tests {
             let random = program("Math.random()", target);
             assert!(reaches(&random).contains("random numbers"), "{target}");
         }
+    }
+
+    /// So may a deep comparison (std/lang/equal).
+    #[test]
+    fn the_secret_of_a_comparison_is_no_input() {
+        let source = r#"import { expect } from "velt/test";
+function main() {
+  expect({ x: 1 } as unknown).toEqual({ x: 1 } as unknown);
+  expect(new Set<unknown>([1]) as unknown).toEqual(new Set<unknown>([1]) as unknown);
+}
+"#;
+        let program = compiled(source.into(), "x86_64-unknown-linux-gnu");
+        let by = |part: &str| program.funcs.iter().any(|f| f.symbol.contains(part));
+        assert!(
+            by("equalByName") && by("equalCollections"),
+            "it compares an `unknown`"
+        );
+        let found = super::generator_reaches(&program);
+        assert!(!found.contains("random numbers"), "{found}");
     }
 
     /// Calls on a descriptor are covered by what produced it: a program that only uses sockets or
@@ -741,7 +758,8 @@ mod tests {
     /// whose name only starts like one of them (`stdout_x`) or another module's item is not.
     #[test]
     fn the_writer_s_items_are_those_of_its_files() {
-        for file in [
+        let phones = ["log_lines", "log_android", "log_ios"];
+        let files = [
             "stdout",
             "out_native",
             "out_hooked",
@@ -750,9 +768,6 @@ mod tests {
             "out_posix",
             "out_darwin",
             "out_linux",
-            "log_lines",
-            "log_android",
-            "log_ios",
             "out_win32",
             "out_exit_win32",
             "out_wasi",
@@ -764,7 +779,8 @@ mod tests {
             "stdout_lock",
             "uncaught_posix",
             "uncaught_win32",
-        ] {
+        ];
+        for file in files.into_iter().chain(phones) {
             let name = file.replace('_', "__");
             let symbol = format!("_V3stdP4langP5hooksP{}{name}N5flush", name.len());
             assert!(super::is_output_writer(&symbol), "{symbol}");

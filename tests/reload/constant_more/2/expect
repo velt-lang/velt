@@ -1,0 +1,5 @@
+action: swap
+jit get /add: n=3 2
+jit get /add: n=4 2
+exe get /add: n=1 2
+exe get /add: n=2 2

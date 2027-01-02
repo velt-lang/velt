@@ -275,6 +275,9 @@ impl FnLower<'_, '_> {
             let in_place = self.cx.atomic_within(ty, &mut Default::default());
             return self.shared_read_in(&args[0], hold, in_place);
         }
+        if let Some(v) = self.lent_cast(e) {
+            return v;
+        }
         self.projection_base(e, hold)
     }
 

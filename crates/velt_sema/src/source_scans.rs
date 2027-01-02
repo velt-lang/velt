@@ -43,12 +43,16 @@ fn creates_null(callee: &ast::Expr, args: &[ast::Expr]) -> bool {
         && matches!(arg.kind, E::Lit(Lit::Null))
 }
 
-/// Does `e` read a `constructor` property (`x.constructor`)? Only then does the prelude's
+/// Does `e` read a `constructor` property (`x.constructor`, `x["constructor"]`)? Only then does the
+/// prelude's
 /// `anyConstructor` hold the dispatch over the program's classes, whose objects are module
 /// state (`body::expr::ctor_objects`); other programs get none of it.
 fn reads_constructor(e: &ast::Expr) -> bool {
     match &e.kind {
         E::Member { prop, .. } => prop.name == "constructor",
+        E::Index { index, .. } => {
+            matches!(&index.kind, E::Lit(Lit::Str(k)) if k.as_str() == "constructor")
+        }
         // `new x.constructor(…)`, whose `x.constructor` is written as a type's path.
         E::New { class, .. } => {
             matches!(&class.kind, K::Named { path, .. }
@@ -70,7 +74,9 @@ impl<'a> Visit<'a> for Scan<'a> {
     fn expr(&mut self, e: &'a ast::Expr) {
         self.unions.expr(e);
         match &e.kind {
-            E::Member { .. } | E::New { .. } => self.ctor_reads |= reads_constructor(e),
+            E::Member { .. } | E::Index { .. } | E::New { .. } => {
+                self.ctor_reads |= reads_constructor(e)
+            }
             E::Call { callee, args, .. } => {
                 self.null_proto |= creates_null(callee, args);
                 self.accessors |= crate::defined_accessors::defines_accessor(e);
@@ -113,6 +119,20 @@ pub(crate) struct Found {
     pub void_members_kept: bool,
     /// The keys the modules test with `in` ([`Scan`]).
     pub in_keys: std::collections::BTreeSet<String>,
+}
+
+/// Does `m` hold something the scan of a program's modules tells the whole check ([`Found`])? A
+/// generated module that does is checked as a module of the program, which is scanned
+/// (`crate::generated::needs_rewrite`): added to a check under way, the check would not know.
+pub(crate) fn tells_the_check(m: &ast::Module) -> bool {
+    let mut scan = Scan::default();
+    walk_module(m, &mut scan);
+    scan.null_proto
+        || scan.ctor_reads
+        || scan.accessors
+        || scan.throws
+        || !scan.in_keys.is_empty()
+        || nullable_unions::keep_void(std::iter::once(&scan.unions.found()))
 }
 
 /// Scan the program's own modules once for every round of the check, each module on its own

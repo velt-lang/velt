@@ -4,7 +4,7 @@
 mod before;
 
 pub(super) use before::summarize;
-use before::{align_numbers, other_interfaces, stand_for};
+use before::{align_numbers, is_small, other_interfaces, stand_for};
 
 use std::path::{Path, PathBuf};
 
@@ -21,6 +21,9 @@ use super::{
 
 /// The "function" of a file whose code is what it was: only its lines are others (comments, blank lines).
 pub const PLACES: &str = "";
+
+/// Before the name of a function that wasn't there.
+pub const MORE: &str = velt_sema::MORE;
 
 /// What a reload's change detection gives (`compile_for_jit_warm`'s `edited`): each edited
 /// function with its file ([`PLACES`] too), or why the edit needs the cold front end.
@@ -312,15 +315,6 @@ fn warm_lowered(
     sess.dev_program = None;
     sess.debug_kept = None;
     Ok(None)
-}
-
-/// Is the program's own code (std's files left out) so little that a cold check is quick? One is made
-/// of an edit that could be checked warm, once, for what only a cold check looks for
-/// (`std_cache/prebuilt_jit.rs` "Warm reloads").
-fn is_small(kept: &velt_sema::KeptCheck, files: &velt_common::SourceMap) -> bool {
-    const SMALL: usize = 100_000;
-    let own = files.files().filter(|(id, _)| !kept.std_files.contains(id));
-    own.map(|(_, f)| f.text().len()).sum::<usize>() < SMALL
 }
 
 /// A copy of a build's source files, under the same ids (`compile_for_jit_warm`'s `cold_files`).

@@ -260,12 +260,12 @@ impl Kit {
                 .map(String::from)
                 .collect(),
             KitKind::LinuxMusl => MUSL_FILES.iter().map(|f| f.to_string()).collect(),
+            KitKind::Ios => vec![crate::runtime_lib_name("aarch64-apple-ios").to_string()],
             KitKind::Android => ["crt1.o", "crt_shared.o"]
                 .into_iter()
                 .chain(android::LIBS)
                 .map(String::from)
                 .collect(),
-            KitKind::Ios => vec![crate::runtime_lib_name("aarch64-apple-ios").to_string()],
             KitKind::MacOs => MACOS_LIBS.iter().map(|(_, p, _)| p.to_string()).collect(),
         };
         names.iter().map(|n| self.dir.join(n)).collect()
