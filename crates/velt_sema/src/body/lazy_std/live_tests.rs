@@ -635,7 +635,7 @@ fn a_check_nothing_lowers_has_no_cycle_collector() {
 /// cycle a collection can walk: a parent pointer, an array of its own objects, two classes that
 /// hold each other, through a struct, a union, a type argument, a base class or an interface, a
 /// callback where a closure captures what leads back, or a class with an `any` that one of its own
-/// objects is put into. A program whose classes hold one another in one direction, or hold only
+/// objects is put into. Object types as classes. A program whose classes hold one another in one direction, or hold only
 /// callbacks that capture none of them and dynamic values that lead nowhere, never loads it.
 #[test]
 fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
@@ -675,6 +675,13 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         // A generic function, and one that another function holds.
         "class Bus { same: (<T>(v: T) => T) | null = null; n = 0; }\nfunction main() { const b = new Bus(); b.same = <T>(v: T): T => { b.n++; return v; }; console.log(b.same(1)); }",
         "class Bus { on: (() => number) | null = null; n = 0; }\nfunction main() { const b = new Bus(); const same = <T>(v: T): T => (b.n > 0 ? v : v); b.on = () => same(1); console.log(b.on()); }",
+        // Objects of object types and interfaces, without a class.
+        "type Props = { n: number; cb?: () => number };\nfunction main() { const p: Props = { n: 1 }; p.cb = () => p.n; console.log(p.cb()); }",
+        "interface Node { n: number; next?: Node; }\nfunction main() { const a: Node = { n: 1 }; a.next = a; console.log(a.n); }",
+        "type Left = { right?: Right };\ntype Right = { left: Left };\nfunction main() { const a: Left = {}; a.right = { left: a }; console.log(a.right.left === a); }",
+        "type Gen<T> = { v: T; get?: () => T };\nfunction make<T>(v: T): Gen<T> { const g: Gen<T> = { v }; g.get = () => g.v; return g; }\nfunction main() { console.log(make(1).get!()); }",
+        "type Box<T> = { v: T };\nfunction main() { let out = 0; const b: Box<(() => void) | null> = { v: null }; b.v = () => { out += b.v === null ? 1 : 2; }; b.v(); console.log(out); }",
+        "function main() { const o: { of: unknown } = { of: null }; o.of = o; console.log(o.of === null); }",
         // What an `any` holds is a class whose type argument is one: a record is a `Map`.
         "function main() { const m: Record<string, unknown> = {}; m[\"self\"] = m; console.log(1); }",
         "interface Meta { name?: string; [key: string]: unknown; }\nfunction main() { const m: Meta = { name: \"m\" }; m[\"self\"] = m; console.log(m.name); }",
@@ -701,9 +708,11 @@ fn a_class_on_a_cycle_of_classes_demands_the_cycle_collector() {
         "class Cfg { v: any = 1; }\nfunction main() { console.log(new Cfg().v); }",
         "class Leaf { n = 1; }\nclass Cfg { v: any = null; }\nfunction main() { const c = new Cfg(); c.v = new Leaf(); console.log(c.v.n); }",
         "class Fail extends Error { why = 1; }\nfunction main() { try { throw new Fail(\"x\"); } catch (e) { console.log((e as any).message); } }",
-        // No collection starts from an array or an object alone, so the collector would free neither.
+        // No collection starts from an array alone, so the collector would not free it.
         "function main() { const a: unknown[] = []; a.push(a); console.log(a.length); }",
-        "function main() { const o: { of: unknown } = { of: null }; o.of = o; console.log(o.of === null); }",
+        // Options with a callback that captures none of them, and objects that hold one another in one direction.
+        "type Opts = { n: number; map: (x: number) => number };\nfunction run(o: Opts): number { return o.map(o.n); }\nfunction main() { const k = 2; console.log(run({ n: 1, map: (x) => x + k })); }",
+        "type Item = { n: number };\ntype Page = { items: Item[]; first?: Item };\nfunction main() { const p: Page = { items: [{ n: 1 }] }; p.first = p.items[0]; console.log(p.first?.n); }",
         "function main() { const m: Record<string, number> = { a: 1 }; const v: any = m; console.log(v.a); }",
     ] {
         let (present, _) = live(without);
