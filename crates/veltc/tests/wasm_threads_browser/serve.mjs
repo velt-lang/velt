@@ -18,9 +18,9 @@ import { pathToFileURL } from "node:url";
 
 /** The longest a run may take: a program that waits for ever stops everything. */
 const MOST_MS = 60_000;
-/** The page of a run: `shared` has the headers threads need, `plain` has none of them, and `no-wait`
- * takes `Atomics.waitAsync` away. */
-const PAGES = ["shared", "plain", "no-wait"];
+/** The page of a run: `shared` has the headers threads need, `plain` has none of them, `no-wait`
+ * takes `Atomics.waitAsync` away, and `no-buffer` takes `SharedArrayBuffer`. */
+const PAGES = ["shared", "plain", "no-wait", "no-buffer"];
 const TYPES = { mjs: "text/javascript", wasm: "application/wasm" };
 
 const list = resolve(process.argv[2] ?? join(import.meta.dirname, "runs"));

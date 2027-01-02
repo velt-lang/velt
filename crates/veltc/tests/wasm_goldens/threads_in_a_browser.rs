@@ -148,6 +148,9 @@ fn programs_of_several_threads_run_in_a_browser() {
     runs.add("atomic", ("no-wait", &[4]), 1, (0, "exit 0"), |_| {
         alone("this browser has no Atomics.waitAsync")
     });
+    runs.add("atomic", ("no-buffer", &[4]), 1, (0, "exit 0"), |_| {
+        alone("this browser has no SharedArrayBuffer")
+    });
     // One that waits for the host again and again on worker 0, which sleeps without it there.
     runs.add("host_stays", ("no-wait", &[4]), 1, (0, "exit 0"), |_| {
         "console: velt: the program runs on one thread: this browser has no Atomics.waitAsync\n\

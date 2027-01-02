@@ -2,6 +2,7 @@
 const run = await (await fetch("run")).json();
 document.querySelector("#said").textContent = sessionStorage.getItem("said") ?? "the first run";
 if (run.page === "no-wait") delete Atomics.waitAsync;
+if (run.page === "no-buffer") delete globalThis.SharedArrayBuffer;
 let text = "";
 let notes = "";
 const toConsole = run.module.endsWith("worker_tail.wasm");
