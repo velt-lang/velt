@@ -1,0 +1,23 @@
+let go sum 0
+plain 60
+let go sum 0
+viewed 6
+let go sum 0
+changed 54
+let go sum 0
+mixed threw TypeError: the value is not a number (it is a string)
+mixed 2 3
+proxied 1 5
+let go sum 0
+proxied threw RangeError: no 2
+texts 0 a0xb0
+texts 1 threw TypeError: the value is not a string (it is a number)
+later 0 2
+later 1 51
+later 2 4
+later 0 2
+later 1 threw TypeError: the value is not a number (it is a string)
+later 2 4
+later 0 5
+later 1 6
+later 2 threw RangeError: no 2
