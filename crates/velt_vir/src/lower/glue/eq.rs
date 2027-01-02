@@ -69,6 +69,9 @@ impl FnLower<'_, '_> {
         if self.same_mode && self.cx.is_object(ty) {
             return self.same_values(a, b, ty);
         }
+        if let Some(e) = self.nullable_bigint(ty) {
+            return self.nullable_bigint_same(a, b, ty, e);
+        }
         let vt = self.cx.ty(ty);
         match self.cx.kind(ty) {
             TyKind::Str => {
@@ -140,7 +143,7 @@ impl FnLower<'_, '_> {
                 self.str_hash(a)
             }
             TyKind::Unit | TyKind::Never | TyKind::Literal(_) => cint(0, Ty::U64),
-            TyKind::Dyn(..) if self.cx.is_dynamic(ty) => self.any_hash(place),
+            TyKind::Dyn(..) if self.cx.is_dynamic(ty) => self.any_hash(place, cint(0, Ty::U64)),
             // Agreeing with `promise_identity`: a counter, so as itself (hash_words.rs).
             TyKind::Promise(..) => self.promise_id(place),
             // A C struct key hashes its content, as `KeyEq` compares it (same.rs); inside a
@@ -160,6 +163,7 @@ impl FnLower<'_, '_> {
             }
             // A bigint by its value, as `KeyEq` compares it (bigint_eq.rs).
             _ if self.is_bigint(ty) => self.bigint_hash(place, ty),
+            TyKind::Option(e, _) if self.is_bigint(e) => self.nullable_bigint_hash(place, ty, e),
             _ if self.cx.is_object(ty) && !self.cx.is_fn_or_dyn(ty) => {
                 let h = self.identity_hash(place, ty);
                 self.nothing_hash(place, ty, h)
@@ -171,16 +175,7 @@ impl FnLower<'_, '_> {
                 let env = self.cast_to(env, Ty::Ptr, Ty::U64);
                 self.pointer_hash(env)
             }
-            TyKind::Dyn(..) => {
-                self.cx.note_identity(ty);
-                // Agreeing with `ref_identity`: the object an adapter wraps (adapters.rs).
-                let place = self.through_adapters(place, ty);
-                let p = Operand::Copy(proj(&place, Proj::Field(0)));
-                let x = self.cast_to(p.clone(), Ty::Ptr, Ty::U64);
-                let h = self.pointer_hash(x);
-                let h = self.dyn_value_hash(&place, ty, p, h);
-                self.nothing_hash(&place, ty, h)
-            }
+            TyKind::Dyn(..) => self.iface_hash(place, ty, cint(0, Ty::U64)),
             TyKind::FnPtr { .. } | TyKind::Closure(_) => {
                 self.note_fn_compared(ty);
                 // Agreeing with `ref_identity`: the copy kept of a frame's closure, and the function
@@ -228,10 +223,29 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// The hash of the interface value at `place` (of type `ty`): its identity's, or of a `struct` value
+    /// its content's, by a map's `secret` where that is not 0.
+    pub(super) fn iface_hash(&mut self, place: &Place, ty: TyId, secret: Operand) -> Operand {
+        self.cx.note_identity(ty);
+        // Agreeing with `ref_identity`: the object an adapter wraps (adapters.rs).
+        let place = self.through_adapters(place, ty);
+        let p = Operand::Copy(proj(&place, Proj::Field(0)));
+        let x = self.cast_to(p.clone(), Ty::Ptr, Ty::U64);
+        let h = self.pointer_hash(x);
+        let h = self.dyn_value_hash(&place, ty, (p, secret), h);
+        self.nothing_hash(&place, ty, h)
+    }
+
     /// The hash `h` of the interface value at `place` (of type `ty`, `data` its data pointer),
     /// or, holding a `struct` value, its content's hash: agreeing with same.rs
     /// `dyn_values_same`.
-    fn dyn_value_hash(&mut self, place: &Place, ty: TyId, data: Operand, h: Operand) -> Operand {
+    fn dyn_value_hash(
+        &mut self,
+        place: &Place,
+        ty: TyId,
+        (data, secret): (Operand, Operand),
+        h: Operand,
+    ) -> Operand {
         if !self.cx.holds_values(ty) {
             return h;
         }
@@ -244,7 +258,7 @@ impl FnLower<'_, '_> {
             let lt = cx.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, id, hi));
             let is = cx.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::BitAnd, ge, lt));
             let slot = crate::lower::glue::vtable::SLOT_VALUE_HASH;
-            cx.hash_if(is, h, |cx| cx.any_slot_call(vt, slot, vec![data], Ty::U64))
+            cx.hash_if(is, h, |cx| cx.hash_slot_call(vt, slot, data, secret))
         })
     }
 

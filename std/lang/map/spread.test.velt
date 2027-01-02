@@ -446,10 +446,12 @@ describe("hashBySecret", () => {
       expect(utf8KeyHashBySecret(utf8Encode(s), secret)).toBe(strHashBySecret(s, secret));
       expect(strHashBySecret(s, secret) == strHashBySecret(s, secret + 2)).toBe(false);
     }
-    // A string is one key whatever type holds it.
+    // A string is one key whichever member of a union it is. What an `unknown` holds says its hash by
+    // the secret itself, and not whether it is one of its own: the secret is in it once more.
     expect(hashBySecret("a" as (string | number), secret)).toBe(strHashBySecret("a", secret));
     expect(hashBySecret("a" as string | null, secret)).toBe(strHashBySecret("a", secret));
-    expect(hashBySecret("a" as unknown, secret)).toBe(strHashBySecret("a", secret));
+    expect(hashBySecret("a" as unknown, secret)).toBe(strHashBySecret("a", secret) * secret);
+    expect(hashBySecret(2.5 as unknown, secret)).toBe(hash(2.5) * secret);
     expect(hashBySecret(5 as i64, secret)).toBe(5 * secret);
     expect(hashBySecret(-0.0, secret)).toBe(0);
     expect(hashBySecret(2.5, secret)).toBe(hash(2.5) * secret);

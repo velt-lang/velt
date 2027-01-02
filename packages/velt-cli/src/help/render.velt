@@ -40,8 +40,8 @@ function templateRows(): string {
   return templates().map((t) => row(t.name, 9, t.description)).join("");
 }
 
-/** `velt --help`: the commands, the global options and the environment. */
-export function overview(): string {
+/** `velt --help`: the commands, `tools` (those of the project's packages), the global options and the environment. */
+export function overview(tools: string = ""): string {
   const commands: HelpRow[] = [];
   for (const name of COMMAND_NAMES) {
     commands.push([name, helpOf(name)?.summary ?? ""]);
@@ -49,7 +49,7 @@ export function overview(): string {
   return (
     "The Velt toolchain: compiler, runner, test runner, formatter and package manager.\n\n" +
     `${heading("usage:")} velt <command> [options]\n` +
-    `\n${heading("commands:")}\n${rows(commands)}` +
+    `\n${heading("commands:")}\n${rows(commands)}${tools}` +
     `\n${heading("options:")}\n` +
     row("-h, --help", 13, "print help (`velt <command> --help` for a command)") +
     row("-V, --version", 13, "print the version") +

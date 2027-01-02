@@ -12,9 +12,10 @@
 //! - **Listener handover**: `listen <addr>\n` → `ok…\n` with the listening socket, or
 //!   `err <message>\n`. The supervisor binds an address on its first request and hands the same
 //!   socket to every later program, so the port (even one picked with port 0) stays the same
-//!   across reloads.
+//!   across reloads. `listen#<n> <addr>\n` asks for a further one (`n` from 1), for a program with more
+//!   than one listener open on the address (std/net/fd_handed.velt).
 //! - **Build report** (JIT host): the host compiles while the previous version still runs, then
-//!   sends `built ok\n` or `built failed\n`, one line per source file it read (the hash of what
+//!   sends `built ok\n` or `built failed <its process id>\n`, one line per source file it read (the hash of what
 //!   it read, or `-`, a tab, the path), and an empty line. After `ok` it waits for `go\n`, which the supervisor sends once the previous version
 //!   has stopped. After the empty line of `failed` comes one line more, its diagnostics as JSON.
 //! - **Program** (JIT host): `program\n` → `program <bytes>\n` and as many bytes, the version the supervisor
@@ -68,16 +69,16 @@ const MAX_REPORT: u64 = 1 << 20;
 const MAX_DIAGNOSTICS: u64 = 1 << 28;
 
 /// The tests' program side (a program's is std's): ask the supervisor at `socket` for a listener
-/// bound to `addr`.
+/// bound to `addr`, the first or a further one (`listen#<n>`).
 #[cfg(test)]
-fn request(socket: &OsStr, addr: &str) -> io::Result<TcpListener> {
+fn request(socket: &OsStr, listen: &str, addr: &str) -> io::Result<TcpListener> {
     let stream = connect(socket).map_err(|e| {
         io::Error::new(
             e.kind(),
             format!("velt dev: cannot reach the supervisor: {e}"),
         )
     })?;
-    (&stream).write_all(format!("listen {addr}\n").as_bytes())?;
+    (&stream).write_all(format!("{listen} {addr}\n").as_bytes())?;
     receive_listener(&stream)
 }
 
@@ -102,8 +103,9 @@ impl From<PathBuf> for ReadFile {
 /// A request the supervisor received.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Request {
-    /// `listen <addr>`: hand over a listener for this address.
-    Listen(String),
+    /// `listen <addr>`, `listen#<n> <addr>`: hand over a listener for this address, the first (0) or
+    /// the `n`th beside it.
+    Listen(String, u32),
     /// `built ok|failed` with the files the build read.
     Built {
         /// Whether the build succeeded (the host then waits for [`reply_go`]).
@@ -112,6 +114,9 @@ pub enum Request {
         files: Vec<ReadFile>,
         /// The diagnostics of a build that failed (`check --json`'s list), if it could say them.
         diagnostics: Option<String>,
+        /// The process that says so, by its own word, of a build that failed: it ends right after, and
+        /// macOS doesn't tell who was at the other end of a connection that is closed.
+        host: Option<u32>,
     },
     /// `read`: every file of the build is read.
     Read,
@@ -123,6 +128,8 @@ pub enum Request {
     Told(Told),
     /// `watch-stop`: keep this connection to send [`reply_stop`] later.
     WatchStop,
+    /// `watch-script`: keep this connection to say when a page's script changed (`dev/script.rs`).
+    WatchScript,
 }
 
 /// Supervisor side: read one request.
@@ -131,8 +138,15 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
     let mut line = String::new();
     reader.read_line(&mut line)?;
     let first = line.trim_end();
-    if let Some(addr) = first.strip_prefix("listen ") {
-        return Ok(Request::Listen(addr.to_string()));
+    if let Some(rest) = first.strip_prefix("listen") {
+        let (nth, addr) = rest.split_once(' ').unwrap_or((rest, ""));
+        let nth = match nth.strip_prefix('#') {
+            Some(n) => n.parse().ok(),
+            None => nth.is_empty().then_some(0),
+        };
+        if let Some(nth) = nth {
+            return Ok(Request::Listen(addr.to_string(), nth));
+        }
     }
     if let Some(why) = first.strip_prefix("unlike ") {
         return Ok(Request::Told(Told::Unlike(why.to_string())));
@@ -144,14 +158,16 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
             program: reload::read_program(&mut reader).unwrap_or(None),
         }));
     }
+    let failed = first.strip_prefix("built failed ");
     let ok = match first {
         "built ok" => true,
-        "built failed" => false,
+        _ if failed.is_some() => false,
         "read" => return Ok(Request::Read),
         "program" => return Ok(Request::Program),
         "changed" => return Ok(Request::Told(Told::Changed)),
         "none-left" => return Ok(Request::Told(Told::NoneLeft)),
         "watch-stop" => return Ok(Request::WatchStop),
+        "watch-script" => return Ok(Request::WatchScript),
         other => return Err(io::Error::other(format!("unexpected request `{other}`"))),
     };
     let files = read_files(&mut reader)?;
@@ -163,6 +179,7 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
         ok,
         files,
         diagnostics,
+        host: failed.and_then(|pid| pid.parse().ok()),
     })
 }
 
@@ -250,7 +267,10 @@ pub fn report_build(
 ) -> io::Result<Option<Stream>> {
     let stream = connect(socket)?;
     let ok = failed.is_none();
-    let mut report = format!("built {}\n", if ok { "ok" } else { "failed" });
+    let mut report = match ok {
+        true => "built ok\n".into(),
+        false => format!("built failed {}\n", std::process::id()),
+    };
     push_files(&mut report, files);
     if let Some(diagnostics) = failed {
         report.push_str(diagnostics);
@@ -340,9 +360,9 @@ mod tests {
             report_read(&socket).unwrap();
             report_build(&socket, Some("[1]"), &sent[..1]).unwrap();
             report_build(&socket, None, &sent).unwrap();
-            let listener = request(&socket, "127.0.0.1:0").unwrap();
+            let listener = request(&socket, "listen", "127.0.0.1:0").unwrap();
             assert_eq!(listener.local_addr().unwrap().port(), port);
-            let err = request(&socket, "bad").unwrap_err();
+            let err = request(&socket, "listen#12", "bad").unwrap_err();
             assert_eq!(err.to_string(), "no such host");
             // The program side of the stop channel is std's (std/dev/stop_win32.velt): its lines.
             let stop = connect(&socket).unwrap();
@@ -357,6 +377,7 @@ mod tests {
             ok: false,
             files: files[..1].to_vec(),
             diagnostics: Some("[1]".into()),
+            host: Some(std::process::id()),
         };
         assert_eq!(read_request(&s).unwrap(), failed);
         let s = server.accept().unwrap();
@@ -367,16 +388,17 @@ mod tests {
             Request::Built {
                 ok: true,
                 files,
-                diagnostics: None
+                diagnostics: None,
+                host: None,
             }
         );
         reply_go(&s).unwrap();
         let s = server.accept().unwrap();
-        let listen = |a: &str| Request::Listen(a.to_string());
-        assert_eq!(read_request(&s).unwrap(), listen("127.0.0.1:0"));
+        let listen = |a: &str, nth| Request::Listen(a.to_string(), nth);
+        assert_eq!(read_request(&s).unwrap(), listen("127.0.0.1:0", 0));
         reply_ok(&s, &bound).unwrap();
         let s = server.accept().unwrap();
-        assert_eq!(read_request(&s).unwrap(), listen("bad"));
+        assert_eq!(read_request(&s).unwrap(), listen("bad", 12));
         reply_err(&s, "no such\nhost").unwrap();
         let s = server.accept().unwrap();
         assert_eq!(read_request(&s).unwrap(), Request::WatchStop);
@@ -399,6 +421,7 @@ mod tests {
             ok: false,
             files,
             diagnostics: None,
+            host: Some(std::process::id()),
         };
         assert_eq!(read_request(&s).unwrap(), failed);
     }

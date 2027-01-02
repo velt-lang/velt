@@ -1,0 +1,21 @@
+/** @jsxImportSource ../_jsx_second */
+
+// A component written for another target's output, and one that takes more than the runtime gives.
+import { Other } from "../_jsx_second/core";
+import { Tree } from "../_jsx_second/jsx-runtime";
+
+function ForOther(props: { n: number }, out: Other): void {
+  out.add(`${props.n}`);
+}
+
+const Value: (props: { n: number }, out: Other) => void = ForOther;
+
+function Three(props: { n: number }, out: Tree, more: number): void {
+  out.add(`${props.n}${more}`);
+}
+
+function main() {
+  const a = <ForOther n={1} />;
+  const b = <Value n={1} />;
+  const c = <Three n={1} />;
+}
