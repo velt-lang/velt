@@ -6,3 +6,8 @@ import { renameSync } from "velt/fs";
 export function replaceFile(from: string, to: string): void {
   renameSync(from, to);
 }
+
+/** Renames the directory `from` to `to`, where nothing is. */
+export function moveDirectory(from: string, to: string): void {
+  renameSync(from, to);
+}

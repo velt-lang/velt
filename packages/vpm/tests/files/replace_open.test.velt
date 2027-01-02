@@ -46,6 +46,15 @@ describe("retryBusy", () => {
     }
   });
 
+  it("goes on for as long as it is told", () => {
+    let total: i64 = 0;
+    const failing = () => {
+      throw new IoError("EPERM", "open");
+    };
+    expect(code(() => retryBusy(failing, (ms) => (total += ms), 5000))).toBe("EPERM");
+    expect(total >= 5000 && total < 5100).toBe(true);
+  });
+
   it("is done with the first try that succeeds", () => {
     let tries = 0;
     retryBusy(
