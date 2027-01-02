@@ -1,0 +1,103 @@
+// A `using` disposes once, at the end of its block, whoever holds the object (#7738): the last
+// holder going later runs nothing more. An object no `using` names is disposed as its last holder
+// goes, which Node doesn't do (the lines with `last drop`).
+class Res {
+  readonly name: string;
+  closed = false;
+  constructor(name: string) {
+    this.name = name;
+  }
+  [Symbol.dispose](): void {
+    console.log(`  ${this.name} is closed${this.closed ? " again" : ""}`);
+    this.closed = true;
+  }
+}
+
+class Failing {
+  tries = 0;
+  [Symbol.dispose](): void {
+    this.tries++;
+    throw new Error("from the dispose");
+  }
+}
+
+interface Closable {
+  readonly shown: () => string;
+  [Symbol.dispose](): void;
+}
+
+class Door implements Closable {
+  open = true;
+  readonly shown = (): string => "a door";
+  [Symbol.dispose](): void {
+    console.log("  the door shuts");
+    this.open = false;
+  }
+}
+
+function holderGoesLater(): void {
+  const held: Res[] = [];
+  {
+    held.push(new Res("kept in an array"));
+    using r = held[0];
+  }
+  console.log("after the block", held[0].closed);
+  held.length = 0;
+  console.log("the holder let go");
+}
+
+function twoHolders(): void {
+  const a = new Res("held twice");
+  const b = { r: a };
+  {
+    using r = a;
+  }
+  console.log(a.closed, b.r.closed, a === b.r);
+}
+
+function throwsInDispose(f: Failing): void {
+  try {
+    using x = f;
+  } catch (e) {
+    console.log((e as Error).message, f.tries);
+  }
+}
+
+function throwsTwice(f: Failing): void {
+  try {
+    using x = f;
+    throw new Error("from the block");
+  } catch (e) {
+    const both: any = e;
+    console.log(both.name, both.error.message, "over", both.suppressed.message, f.tries);
+  }
+}
+
+function byInterface(c: Closable): void {
+  using x = c;
+  console.log(x.shown());
+}
+
+async function task(r: Res): Promise<string> {
+  using x = r;
+  await Promise.resolve();
+  return `${x.name}: ${x.closed}`;
+}
+
+function neverNamed(): void {
+  const r = new Res("last drop");
+  console.log("before its end", r.closed);
+}
+
+async function main() {
+  holderGoesLater();
+  twoHolders();
+  throwsInDispose(new Failing());
+  throwsTwice(new Failing());
+  const door = new Door();
+  byInterface(door);
+  console.log(door.open);
+  console.log(await spawn(task(new Res("in a task"))));
+  neverNamed();
+  console.log("end");
+}
