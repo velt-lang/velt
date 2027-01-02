@@ -1,0 +1,509 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// The ways a closure can change what it captured while a reader of an `RwLock` calls it, made in the read or
+// outside it: what it names, what a function gives it, a generator, callbacks of std. Node, with `read(f)` as
+// `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+}
+
+class Hold implements Setter {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Hold2 extends Hold {
+  k = 0;
+  override set(x: Node) {
+    this.k++;
+    this.n = x;
+  }
+}
+
+interface Setter {
+  set(x: Node): void;
+}
+
+type Rec = { n: Node | null; m: Node | null };
+type Store = shared<RwLock<Graph>>;
+
+function bad(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (n.id != i || n.text != `node ${i}, long enough for the heap` || g.lists[i][0].id != i) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+function twice(f: () => void): void {
+  f();
+  f();
+}
+
+async function ternary_in(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o = new Hold();
+  const p = new Hold();
+  o.n = c;
+  p.n = c;
+  s.read((g) => {
+    [1, 2].forEach((i) => {
+      const q = i % 2 ? o : p;
+      q.n = d;
+      q.n = c;
+    });
+    return 0;
+  });
+  sum += o.n!.id + p.n!.id;
+  return sum;
+}
+
+async function generator_in(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  s.read((g) => {
+    function* q() {
+      at = d;
+      yield 1;
+      at = c;
+    }
+    for (const x of q()) {}
+    return 0;
+  });
+  sum += at.id;
+  return sum;
+}
+
+async function readers_mixed(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let out = c;
+  sum += s.read((g) => {
+    let at = g.nodes[0];
+    const h = () => {
+      at = g.nodes[1];
+      out = d;
+      out = c;
+      at = g.nodes[3];
+    };
+    h();
+    h();
+    return at.id;
+  });
+  sum += out.id;
+  return sum;
+}
+
+async function readers_list(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  sum += s.read((g) => {
+    let xs = [g.nodes[0]];
+    const h = () => {
+      xs.push(g.nodes[1]);
+      xs = [g.nodes[2], ...xs];
+      xs.shift();
+    };
+    h();
+    h();
+    return xs.length;
+  });
+  return sum;
+}
+
+async function ternary(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o = new Hold();
+  const p = new Hold();
+  o.n = c;
+  p.n = c;
+  const h = () => {
+    const q = r % 2 ? o : p;
+    q.n = d;
+    q.n = c;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += o.n!.id + p.n!.id;
+  return sum;
+}
+
+async function ternary_rec(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o: Rec = { n: c, m: null };
+  const p: Rec = { n: c, m: null };
+  const h = () => {
+    const q = r % 2 ? o : p;
+    q.n = d;
+    q.n = c;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += o.n!.id + p.n!.id;
+  return sum;
+}
+
+async function find(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const os = [new Hold(), new Hold()];
+  os[0].n = c;
+  os[1].n = d;
+  const h = () => {
+    const q = os.find((o) => o.n !== null)!;
+    q.n = d;
+    q.n = c;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += os[0].n!.id;
+  return sum;
+}
+
+async function mapset(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const m = new Map<number, Node>([[1, c]]);
+  const h = () => {
+    m.set(1, d);
+    m.set(1, c);
+    m.delete(1);
+    m.set(1, d);
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += m.get(1)!.id;
+  return sum;
+}
+
+async function setadd(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const m = new Set<Node>([c]);
+  const h = () => {
+    m.add(d);
+    m.delete(c);
+    m.add(c);
+    m.clear();
+    m.add(d);
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += m.size;
+  return sum;
+}
+
+async function record(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const m: Record<string, Node> = { a: c };
+  const h = () => {
+    m["a"] = d;
+    m["b"] = c;
+    m.a = c;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += m.a.id + m.b.id;
+  return sum;
+}
+
+async function helper_returns(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o = new Hold();
+  o.n = c;
+  const same = (x: Hold) => x;
+  const h = () => {
+    same(o).n = d;
+    same(o).n = c;
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += o.n!.id;
+  return sum;
+}
+
+async function generator(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  function* g1() {
+    while (true) {
+      at = d;
+      yield 1;
+      at = c;
+      yield 2;
+    }
+  }
+  const it = g1();
+  const h = () => {
+    it.next();
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += at.id;
+  return sum;
+}
+
+async function infield(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const b: { on: () => void } = {
+    on: () => {
+      at = d;
+      at = c;
+      at = d;
+    },
+  };
+  s.read((g) => {
+    b.on();
+    b.on();
+    return 0;
+  });
+  b.on();
+  sum += at.id;
+  return sum;
+}
+
+async function instatic_map(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const fs = new Map<string, () => void>();
+  fs.set("x", () => {
+    at = d;
+    at = c;
+    at = d;
+  });
+  s.read((g) => {
+    fs.get("x")!();
+    fs.get("x")!();
+    return 0;
+  });
+  fs.get("x")!();
+  sum += at.id;
+  return sum;
+}
+
+async function sortcmp(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const cmp = (a: number, b: number) => {
+    at = d;
+    at = c;
+    return a - b;
+  };
+  s.read((g) => {
+    const x = [3, 1, 2].sort(cmp);
+    return x[0];
+  });
+  [3, 1].sort(cmp);
+  sum += at.id;
+  return sum;
+}
+
+async function replacecb(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const f = (t: string) => {
+    at = d;
+    at = c;
+    return t + "!";
+  };
+  s.read((g) => "a b".replace(/\w/g, f).length);
+  sum += "x".replace(/x/, f).length + at.id;
+  return sum;
+}
+
+async function jsonreviver(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const rep = (k: string, v: any): any => {
+    at = d;
+    at = c;
+    return v;
+  };
+  s.read((g) => JSON.stringify({ a: 1 }, rep).length);
+  sum += JSON.stringify({ a: 1 }, rep).length + at.id;
+  return sum;
+}
+
+async function getter(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const o = {
+    get x(): number {
+      at = d;
+      at = c;
+      return 1;
+    },
+  };
+  s.read((g) => o.x + o.x);
+  sum += o.x + at.id;
+  return sum;
+}
+
+async function destruct(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let a = c;
+  let b = d;
+  const h = () => {
+    [a, b] = [b, a];
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += a.id;
+  return sum;
+}
+
+async function nested_store(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  const o = { p: { q: [c, d] } };
+  const h = () => {
+    const q = o.p.q;
+    q[0] = d;
+    q[0] = c;
+    q.push(d);
+    q.shift();
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += o.p.q[0].id;
+  return sum;
+}
+
+async function tries(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const h = () => {
+    try {
+      at = d;
+      throw new Error("x");
+    } catch {
+      at = c;
+    } finally {
+      at = d;
+    }
+  };
+  s.read((g) => {
+    h();
+    h();
+    return 0;
+  });
+  h();
+  sum += at.id;
+  return sum;
+}
+
+async function swap_two_reads(s: Store, r: number, c: Node, d: Node): Promise<number> {
+  let sum = 0;
+  let at = c;
+  const h = () => {
+    at = d;
+    at = c;
+  };
+  s.read(
+    (g) => s.read((g2) => {
+      h();
+      return 0;
+    }),
+  );
+  h();
+  sum += at.id;
+  return sum;
+}
+
+async function main() {
+  const s: Store = shared(new RwLock<Graph>(new Graph()));
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      g.lists.push([n]);
+    }
+  });
+  const ways: [string, (s: Store, r: number, c: Node, d: Node) => Promise<number>][] = [
+    ["ternary_in", ternary_in],
+    ["generator_in", generator_in],
+    ["readers_mixed", readers_mixed],
+    ["readers_list", readers_list],
+    ["ternary", ternary],
+    ["ternary_rec", ternary_rec],
+    ["find", find],
+    ["mapset", mapset],
+    ["setadd", setadd],
+    ["record", record],
+    ["helper_returns", helper_returns],
+    ["generator", generator],
+    ["infield", infield],
+    ["instatic_map", instatic_map],
+    ["sortcmp", sortcmp],
+    ["replacecb", replacecb],
+    ["jsonreviver", jsonreviver],
+    ["getter", getter],
+    ["destruct", destruct],
+    ["nested_store", nested_store],
+    ["tries", tries],
+    ["swap_two_reads", swap_two_reads],
+  ];
+  for (const [name, way] of ways) {
+    let sum = 0;
+    for (let r = 0; r < 20; r++) {
+      sum += await way(s, r, new Node(7), new Node(8));
+    }
+    console.log(name, sum, bad(s));
+  }
+}
+
+main();
