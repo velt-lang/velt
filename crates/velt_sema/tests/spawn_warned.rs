@@ -44,3 +44,10 @@ fn what_is_made_anew_is_no_change() {
     let (said, _) = warned("spawn_copied_elements_new");
     assert!(said.is_empty(), "{said:?}");
 }
+
+#[test]
+fn a_change_under_a_condition_is_told_of() {
+    let (said, named) = warned("spawn_changes_maybe");
+    assert_eq!(said, named);
+    assert_eq!(named.len(), 14);
+}

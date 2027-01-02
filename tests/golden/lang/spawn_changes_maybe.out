@@ -1,0 +1,28 @@
+findIf 2
+indexIf 2
+mapIf 1
+findOpt 2
+methodFind 2
+methodOpt 2
+methodField 1
+methodPush 1
+earlyReturn 1
+afterAwait 1
+byCall 2
+findAnd 2
+findNull 2
+memo 3 2
+memo2 4
+lazy 3 3
+cache 2
+cache2 2 1
+reads 2 2
+ofANew 4
+unused 2
+other 1
+2
+readonly 2
+notused 1
+own 2
+result 2
+never 2

@@ -8,13 +8,13 @@ use velt_common::Span;
 use crate::ctx::Ctx;
 use crate::hir::{
     AdtKind, BinOp, Block, Callee, Def, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat, PatKind,
-    StmtKind as S, TyKind, UnOp,
+    StmtKind as S, TyId, TyKind, UnOp,
 };
 use crate::ownership::local_async::changes::in_library;
 
 use super::super::super::touched::{
-    any_element, changes_it, element_params, given, is_any, is_method, is_unnumbered, object,
-    Given, Into, ELEMENT,
+    any_element, changes_it, container, element, element_params, given, is_any, is_method,
+    is_unnumbered, object, Given, Into, ELEMENT,
 };
 use super::super::super::{unshared, Whose};
 use super::super::{member, place};
@@ -189,9 +189,10 @@ fn looked_through(cx: &Ctx, e: &Expr, out: &mut Vec<Span>) {
             }
         }
         E::Call { callee, args } => {
-            let gives = |m: &str| m == "at" || FINDS.contains(&m) || COPIES.contains(&m);
-            let of = args.first().filter(|a| holds_objects(cx, a));
-            if let Some(of) = of.filter(|_| method(cx, callee).is_some_and(gives)) {
+            let gives = |m: &&str| *m == "at" || FINDS.contains(m) || COPIES.contains(m);
+            let m = method(cx, callee).filter(gives);
+            let of = args.first().zip(m).filter(|(a, m)| gives_one_of(cx, m, a));
+            if let Some((of, _)) = of {
                 out.push(e.span);
                 looked_through(cx, of, out);
             }
@@ -209,8 +210,8 @@ fn element_by(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
 }
 
 fn element_of_call(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<(Whose, Vec<String>)> {
-    let of = args.first().filter(|a| holds_objects(cx, a))?;
     let m = method(cx, callee).filter(|m| *m == "at" || FINDS.contains(m))?;
+    let of = args.first().filter(|a| gives_one_of(cx, m, a))?;
     let index = args.get(1).filter(|_| m == "at").and_then(number);
     let Some((v, mut fields)) = written(cx, of) else {
         return match m {
@@ -275,8 +276,24 @@ fn asserted(e: &Expr) -> Option<&Expr> {
     }
 }
 
-/// The methods of an array that give an element, if there is one.
-const FINDS: [&str; 2] = ["find", "findLast"];
+/// The methods of an array, and of a `Map`, that give an element, if there is one.
+const FINDS: [&str; 3] = ["find", "findLast", "get"];
+
+/// Does method `m` of `e` give one of the objects `e` holds, or some?
+fn gives_one_of(cx: &Ctx, m: &str, e: &Expr) -> bool {
+    match m {
+        "get" => maps_objects(cx, e),
+        _ => holds_objects(cx, e),
+    }
+}
+
+/// Is `e` a `Map` whose values are objects, each the one it was given?
+fn maps_objects(cx: &Ctx, e: &Expr) -> bool {
+    let ty = unshared(e).ty;
+    let map =
+        container(cx, ty) && matches!(cx.ty.kind(ty), TyKind::Adt(_, args) if args.len() == 2);
+    map && element(cx, ty).is_some_and(|of| is_one_object(cx, of))
+}
 
 /// Is `e` an array whose elements are objects, each the one it was given: not values of their own (a declared
 /// `struct`), nor numbers and the like?
@@ -284,12 +301,17 @@ fn holds_objects(cx: &Ctx, e: &Expr) -> bool {
     let TyKind::Array(of) = cx.ty.kind(unshared(e).ty) else {
         return false;
     };
-    match cx.ty.kind(*of) {
+    is_one_object(cx, *of)
+}
+
+/// Is a value of `ty` an object, not one of its own wherever it is?
+fn is_one_object(cx: &Ctx, ty: TyId) -> bool {
+    match cx.ty.kind(ty) {
         TyKind::Adt(d, _) => {
             !(cx.adt(*d)).is_some_and(|a| a.kind == AdtKind::Struct && a.decl.get().is_some())
         }
         TyKind::Tuple(_) | TyKind::Param(_) => false,
-        _ => object(cx, *of),
+        _ => object(cx, ty),
     }
 }
 

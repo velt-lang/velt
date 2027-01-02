@@ -92,7 +92,7 @@ async function main(): Promise<void> {
     r.v = 9;
   });
   console.log("at", at.rows[1].v);
-  // Under an `if` nothing is known: no warning.
+  // Under an `if` too: it may be lost.
   const some = new Table();
   await spawn(async () => {
     some.rows.forEach((r) => {
