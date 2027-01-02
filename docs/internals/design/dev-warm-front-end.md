@@ -452,32 +452,6 @@ before them.
   says a fact for the first time or no longer, all closures are asked, and `-v` says what the fact is about. A
   debug compiler asks all of them each time, and compares.
 
-- *C9, edits that stay within their functions* (`crates/velt_sema/src/kept_within/`). Most lines changed in a handler say
-  nothing new to other code: they compute, ask and write numbers and texts, and read and set members of objects the
-  function has anyway. Then no pass goes over the program. The kept check's context is kept once more, at the end of its
-  passes (`Ended`); a reload takes a copy, puts the edited functions in as checked, and runs for them alone
-  the passes that write a body: which closures borrow, the modes, the passes over one body, and
-  the exclusive access. The program is built of that. Everything else in it is the kept check's.
-
-  What a body says is two lists of numbers (`says.rs`). *Its own*: each object, function and array it makes, calls, gives
-  on, stores or returns, as a whole expression with the variables it names; each variable it captures; what it reads
-  and writes of the module's variables. The two versions have the same. *In common*: which fields it reads and writes a
-  number or a text of, which types it converts, which functions it calls with these alone. One may come or go where
-  another body says it too, by a count over the program. The functions whose calls are in common are std's that take and
-  give numbers and texts and don't throw, and the program's own that keep to what they are given (`calm.rs`): they pass no object
-  on. What is in neither list is the body's own: variables nobody captures, conditions, loops, the order
-  of it all. Order matters to what a task is handed, to locks and to `await`, so a body that has one is refused.
-
-  Compared besides, as no body says it: the order in which literals write their keys, what is reported, the code of the graphics
-  card (`gpuCode` prints bodies), the value a field is given beside a `spawn`, and what has its
-  place in the edited text though it is made for others. After the modes: what others read of the function (C4), and what a
-  call of it may replace (`exclusive/stores.rs` `tell_others_the_same`). Anything else, and every other edit, goes over the
-  whole program as above.
-
-  The guard is that the same passes run first for the *kept* bodies of these functions and have to give what the kept
-  context has: a pass that writes into one of them and isn't among these shows there, and the edit goes the other way. In tests each version is compared with a cold
-  build. Whatever table such an edit leaves another than the kept check's sends it the other way too, but for those named (`NOTED`), of which it is known why. `VELT_KEPT_WITHIN=off` turns it off.
-
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again
 (C3), they are compared with the running version's, as that version's check left them. When they

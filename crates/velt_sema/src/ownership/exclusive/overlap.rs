@@ -42,7 +42,6 @@ use crate::ownership::soft::make_share;
 /// What code not known where it runs may replace: the hooks and function values that change
 /// what they are given (`runs_code::code_written_by`) and replace something there (their stores,
 /// `stores.rs`, are not empty), and which types may hold it.
-#[derive(Clone)]
 pub(super) struct Replaced {
     /// Some such code may replace something.
     any: bool,
@@ -61,7 +60,7 @@ pub(super) struct Replaced {
 }
 
 /// The places such code replaces, by type.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Default, PartialEq)]
 pub(super) struct Fields {
     /// Field `index` of a class or struct (the one that declares it, `field_root`).
     fields: FxHashSet<(DefId, u32)>,

@@ -274,20 +274,10 @@ impl Ctx<'_> {
     /// the bodies' check goes through.
     pub(crate) fn unit_fns(&self) -> Vec<DefId> {
         let done = |d: &DefId| self.fn_info(*d).state == crate::defs::BodyState::Done;
+        let of_unit = (self.fn_defs.iter().copied()).filter(|d| self.of_unit(*d));
         match &self.for_reload.only {
-            None => (self.fn_defs.iter().copied())
-                .filter(|d| self.of_unit(*d))
-                .filter(done)
-                .collect(),
-            Some(only) => {
-                let is_fn = |d: &DefId| self.try_fn(*d).is_some();
-                let mut out: Vec<DefId> = (only.iter().copied())
-                    .filter(|d| is_fn(d) && self.of_unit(*d))
-                    .filter(done)
-                    .collect();
-                out.sort_unstable();
-                out
-            }
+            None => of_unit.filter(done).collect(),
+            Some(only) => of_unit.filter(|d| only.contains(d)).filter(done).collect(),
         }
     }
 

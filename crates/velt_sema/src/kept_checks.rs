@@ -156,14 +156,6 @@ impl Kept {
 }
 
 impl Kept {
-    /// [`Self::check_exclusive`] for the functions `all`, of which every other knows what it knew.
-    pub(crate) fn exclusive_alone(&self, cx: &mut Ctx, all: &[DefId]) -> Result<(), &'static str> {
-        if all.iter().any(|d| self.unnamed.contains(d)) {
-            return Err("a hook or a generator");
-        }
-        self.exclusive.alone(cx, all)
-    }
-
     /// The functions outside every other that reach one of `other` ([`Reach::up`]).
     pub(crate) fn reached(&self, cx: &Ctx, other: &[DefId]) -> FxHashSet<DefId> {
         self.reach.up(cx, other)
@@ -316,16 +308,6 @@ impl LockDraft {
 }
 
 impl Locks {
-    /// Does one of the functions `all` run under a lock, or say which function does?
-    pub(crate) fn concern(&self, cx: &Ctx, all: &[DefId]) -> bool {
-        let locks = &self.callbacks;
-        all.iter().any(|d| {
-            self.below.contains(d)
-                || locks.below.contains(d)
-                || locks.told_by.contains(&outer(cx, *d))
-        })
-    }
-
     /// Where the functions `other` are other: why they don't hold, if they don't.
     pub(crate) fn refused(
         &self,

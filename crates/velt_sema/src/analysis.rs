@@ -277,7 +277,7 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
 }
 
 /// The passes that look at one body at a time, each at what the one before left (`crate::kept_block`).
-pub(crate) fn one_body_passes(cx: &mut ctx::Ctx) {
+fn one_body_passes(cx: &mut ctx::Ctx) {
     timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
     timings::pass("ownership::validate_moves", || {
         ownership::validate_moves(cx)

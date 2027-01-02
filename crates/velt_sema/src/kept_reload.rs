@@ -688,6 +688,7 @@ pub(crate) fn reanalyze(
     before: usize,
     mut assumed: crate::body::lazy_std::Assumed,
 ) -> Result<(crate::hir::Program, velt_common::Diagnostics), String> {
+    let root = cx.root;
     debug_assert!(
         cx.knows_classes(&assumed),
         "ICE: a class with an added field left untold"
@@ -708,7 +709,32 @@ pub(crate) fn reanalyze(
     if cx.std_missed || cx.load_refused() {
         return Err("a pass after the bodies needs a std module the kept check didn't have".into());
     }
-    let (entry, generated) = crate::kept_again::ended(&mut cx, opts, before, &mut assumed)?;
+    cx.report_missing_hooks();
+    let root_mod = cx.modules[root];
+    let entry = crate::main_fn::check_main(&mut cx, root, root_mod, opts.require_main);
+    crate::lock_copies::check(&mut cx, entry);
+    crate::alias_expand::check_unused_aliases(&mut cx);
+    if cx.diags.len() > before || crate::error_count(&cx) > 0 {
+        let d = (cx.diags.get(before)).or_else(|| cx.diags.iter().find(|d| d.is_error()));
+        return Err(format!(
+            "it reports something: {}",
+            d.map_or("", |d| &d.message)
+        ));
+    }
+    let left = crate::timings::pass("kept: unfinished", || {
+        crate::rounds::unfinished(&mut cx, &mut assumed)
+    });
+    if let Some(why) = left {
+        return Err(why.into());
+    }
+    crate::union_views::finish(&mut cx);
+    cx.upcast_writes();
+    if cx.checked_again(false).is_some() {
+        return Err("another round".into());
+    }
+    let Ok(generated) = crate::generated::instances(&mut cx) else {
+        return Err("generated code".into());
+    };
     let (program, diags) = crate::timings::pass("kept: program built", || {
         crate::program::build_checked(cx, entry, generated, false)
     });

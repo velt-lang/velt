@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Severity};
 
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, FnDef, LocalId, TyId, TyKind};
+use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, TyId, TyKind};
 use crate::timings::pass;
 use crate::visit;
 
@@ -233,37 +233,6 @@ pub(super) fn record_closure_changes(
     }
 }
 
-/// An entry of `Ctx::closure_changes`.
-type Changed = (bool, Vec<(String, velt_common::Span)>);
-
-/// What [`record_closure_changes`] and [`add_object_changes`] say of those of the closures `of` of which
-/// `Ctx::closure_changes` says anything, by their bodies and records as they are now. `None`: one of them is
-/// seen to cross and has an object that is asked for, which looks at the whole program and may warn.
-pub(crate) fn closure_changes_of(cx: &Ctx, of: &[DefId]) -> Option<Vec<(DefId, Changed)>> {
-    let mut out = vec![];
-    for &c in of {
-        if let (true, Some(Def::Fn(f)), Some(info)) = (
-            cx.crossed_closures.contains(&c),
-            &cx.defs[c.0 as usize],
-            cx.try_fn(c),
-        ) {
-            if !known_more(cx, c, f, &info.mutated_captures).is_empty() {
-                return None;
-            }
-        }
-        let (Some(&(alone, _)), Some(info)) = (cx.closure_changes.get(&c), cx.try_fn(c)) else {
-            continue;
-        };
-        let mut own = info.mutated_captures.clone();
-        if let (true, Some(Def::Fn(f))) = (alone, &cx.defs[c.0 as usize]) {
-            let more = known_more(cx, c, f, &own);
-            own.extend(more.into_iter().map(|(_, name)| (name, f.span)));
-        }
-        out.push((c, (alone, own)));
-    }
-    Some(out)
-}
-
 /// Adds to what a closure of `Ctx::closure_changes` changes itself the objects it captured that it
 /// changes through a method or hands to a function that does (`FnInfo::known_captures`, found
 /// once modes are inferred), and drops the closures that then change nothing. Of one the analysis saw
@@ -283,9 +252,15 @@ fn add_object_changes(cx: &mut Ctx) {
         let Some((alone, own)) = all.get_mut(&c) else {
             continue;
         };
-        if *alone {
+        if *alone && !in_library(cx, c) {
+            let known = info.known_captures;
+            let more: Vec<(LocalId, String)> = (f.captures.iter().enumerate().take(64))
+                .filter(|(i, _)| known & (1 << i) != 0)
+                .map(|(_, k)| (k.inner, f.body.locals[k.inner.0 as usize].name.clone()))
+                .filter(|(_, name)| own.iter().all(|(n, _)| n != name))
+                .collect();
             let span = f.span;
-            for (l, name) in known_more(cx, c, f, own) {
+            for (l, name) in more {
                 if !crossed.contains(&c) || changes_capture(cx, c, l, &mut ask) {
                     own.push((name, span));
                 }
@@ -296,7 +271,6 @@ fn add_object_changes(cx: &mut Ctx) {
         }
     }
     cx.closure_changes = all;
-    cx.crossed_closures = crossed;
 }
 
 /// What closures that cross are asked ([`add_object_changes`]).
@@ -366,23 +340,6 @@ fn changes_capture(cx: &mut Ctx, c: DefId, l: LocalId, ask: &mut Option<Crossed>
     );
     cx.error(Diagnostic::warning(msg, span).with_note(note));
     false
-}
-
-/// The objects closure `c` of the program captured that it changes ([`add_object_changes`]), but those of `own`.
-fn known_more(
-    cx: &Ctx,
-    c: DefId,
-    f: &FnDef,
-    own: &[(String, velt_common::Span)],
-) -> Vec<(LocalId, String)> {
-    let Some(info) = cx.try_fn(c).filter(|_| !in_library(cx, c)) else {
-        return vec![];
-    };
-    (f.captures.iter().enumerate().take(64))
-        .filter(|(i, _)| info.known_captures & (1 << i) != 0)
-        .map(|(_, k)| (k.inner, f.body.locals[k.inner.0 as usize].name.clone()))
-        .filter(|(_, name)| own.iter().all(|(n, _)| n != name))
-        .collect()
 }
 
 /// Does the program put a value that may hold a function in `shared(...)`, outside a lock?

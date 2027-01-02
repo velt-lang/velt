@@ -91,36 +91,6 @@ impl Kept {
         Ok(())
     }
 
-    /// The check of the functions `all` alone, each with its closures, where no other knows more or less of them:
-    /// the passes before left them so in `cx`, in which all others are finished. `Err`: another check's work.
-    pub(crate) fn alone(&self, cx: &mut Ctx, all: &[DefId]) -> Result<(), &'static str> {
-        let fns: Vec<DefId> = cx.unit_fns();
-        let Some(stores) = stores::tell_others_the_same(cx, &self.tables.stores, all) else {
-            return Err("what a call of it may replace");
-        };
-        let made = stores.map(|stores| self.tables.with(stores));
-        let tables = made.as_ref().unwrap_or(&self.tables);
-        let bodies: Vec<(DefId, &FnDef)> = (fns.iter())
-            .filter_map(|d| match &cx.defs[d.0 as usize] {
-                Some(Def::Fn(f)) => Some((*d, f)),
-                _ => None,
-            })
-            .collect();
-        let calls = let_borrow::Checking(cx);
-        if !self.tables.value_params.tell_the_same(&bodies, &calls) {
-            return Err("which of its parameters reach a function value");
-        }
-        if fns.iter().any(|d| self.around.contains(d)) {
-            return Err("it runs a function it doesn't name");
-        }
-        let only: FxHashSet<DefId> = fns.iter().copied().collect();
-        let again = reentrant::captures(cx, &tables.stores, &fns);
-        again.of_only(&only).put(cx);
-        let two = self.two || captures_two(cx, &fns);
-        check_fns(cx, &fns, tables, two);
-        Ok(())
-    }
-
     fn checked(&self, cx: &mut Ctx, other: &[DefId], reach: &[DefId]) -> Result<(), &'static str> {
         let fns: Vec<DefId> = cx.unit_fns();
         let is_reached: FxHashSet<DefId> = reach.iter().copied().collect();

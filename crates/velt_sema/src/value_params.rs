@@ -23,7 +23,7 @@ use crate::hir::{
 
 /// For each function, the params (bit `i`: `params[i]`, the first 64) that may reach a function
 /// value.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct ValueParams {
     bits: FxHashMap<DefId, u64>,
     params: FxHashMap<DefId, usize>,
@@ -48,7 +48,7 @@ impl PartialEq for ValueParams {
 }
 
 /// What one body does with its function's params.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 struct Part {
     /// The params that reach a function value in it.
     direct: u64,
@@ -105,14 +105,14 @@ pub trait Calls<'n> {
 }
 
 /// A param's reach passed on: to `param` of a callee, or argument `from_end` from its end.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 struct Edge {
     caller: DefId,
     bits: u64,
     param: Param,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum Param {
     At(usize),
     FromEnd(usize),
@@ -262,57 +262,6 @@ impl ValueParams {
             self.params.get(&d) == Some(&f.params.len())
                 && was.map_or(now == Part::default(), |was| *was == now)
         })
-    }
-}
-
-impl ValueParams {
-    /// Do as many params of the functions `fns`, which are all closures of those among them, reach a function value
-    /// as when these answers were made, whatever they do with them on the way? No other answer is another then.
-    pub(crate) fn tell_the_same<'a>(&self, fns: &[(DefId, &FnDef)], calls: &dyn Calls<'a>) -> bool {
-        let captures = captures(fns);
-        let parts: Vec<(DefId, Part)> = (fns.iter())
-            .map(|&(d, f)| (d, part_of(d, f, calls, &captures)))
-            .collect();
-        let has = |bits: u64, k: usize| k < 64 && bits >> k & 1 != 0;
-        let mut now: FxHashMap<DefId, u64> = parts.iter().map(|(d, p)| (*d, p.direct)).collect();
-        loop {
-            let mut changed = false;
-            for (d, part) in &parts {
-                let of = |d: &DefId| {
-                    now.get(d)
-                        .or_else(|| self.bits.get(d))
-                        .copied()
-                        .unwrap_or(0)
-                };
-                let mut bits = of(d);
-                for (callee, e) in &part.edges {
-                    let params = self.params.get(callee).copied().unwrap_or(0);
-                    let at = match e.param {
-                        Param::At(i) => Some(i),
-                        Param::FromEnd(k) => params.checked_sub(k + 1),
-                    };
-                    if at.is_some_and(|i| has(of(callee), i)) {
-                        bits |= e.bits;
-                    }
-                }
-                for (name, e) in &part.methods {
-                    let of_name = self.methods.get(name).copied().unwrap_or(0);
-                    if matches!(e.param, Param::FromEnd(k) if has(of_name, k)) {
-                        bits |= e.bits;
-                    }
-                }
-                changed |= now.insert(*d, bits) != Some(bits);
-            }
-            if !changed {
-                break;
-            }
-        }
-        let same =
-            |d: &DefId| now.get(d).copied().unwrap_or(0) == self.bits.get(d).copied().unwrap_or(0);
-        let known = |(class, ctor): &(DefId, DefId)| self.ctors.get(class) == Some(ctor);
-        fns.iter()
-            .all(|(d, f)| same(d) && self.params.get(d) == Some(&f.params.len()))
-            && parts.iter().all(|(_, p)| p.ctors.iter().all(known))
     }
 }
 

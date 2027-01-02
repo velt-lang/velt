@@ -235,7 +235,7 @@ impl GpuCode {
         found
     }
 
-    pub(crate) fn has(&self, d: DefId, at: Span) -> bool {
+    fn has(&self, d: DefId, at: Span) -> bool {
         self.defs.contains(&d) || self.places.contains(&at)
     }
 }
@@ -458,7 +458,7 @@ fn plain_changes(
 /// Of each call of a function of std's that fails for some numbers alone (`(1.5).toFixed(200)`), in
 /// order: do its own pass? A constant whose value calls it is evaluated where it is read only then
 /// (`body::pure_init`).
-pub(crate) fn std_passes(cx: &Ctx, b: &Body) -> Vec<bool> {
+fn std_passes(cx: &Ctx, b: &Body) -> Vec<bool> {
     use crate::body::pure_hooks::{literal_args, of_std_call};
     let mut out = vec![];
     let mut call = |e: &Expr| {

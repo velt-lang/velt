@@ -25,8 +25,6 @@ pub(super) struct Differential {
     pub(super) spliced: usize,
     /// How many warm reloads took an edit of literals alone (`velt_sema::LiteralEdit`).
     pub(super) literals: usize,
-    /// How many more stayed within their functions (velt_sema `kept_within`).
-    pub(super) within: usize,
     /// Why the last warm reload lowered the program whole, if it did.
     pub(super) whole: Option<String>,
     /// The symbols of the functions the last warm reload lowered again, when it was spliced.
@@ -157,7 +155,6 @@ impl Differential {
             last,
             spliced: 0,
             literals: 0,
-            within: 0,
             whole: None,
             again: vec![],
             interfaces: sess.interfaces.take(),
@@ -229,8 +226,6 @@ impl Differential {
         self.spliced += usize::from(whole.is_none());
         self.whole = whole;
         self.literals += usize::from(warm.literals_only);
-        let asked = (self.kept.as_ref()).and_then(|k| k.not_within_its_functions());
-        self.within += usize::from(!warm.literals_only && asked.is_none());
         // What the next version starts from, as `swap::reload_with` carries it.
         self.lowering = warm.kept_lowering.take();
         self.interfaces = warm.interfaces.take();

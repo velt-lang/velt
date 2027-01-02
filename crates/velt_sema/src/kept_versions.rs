@@ -73,8 +73,6 @@ pub(crate) struct Versions {
     pub libraries_walked: Option<&'static str>,
     /// The same of the look for views of objects (`crate::view_refusal::kept`).
     pub views_over_all: Option<&'static str>,
-    /// Why the last reload asked the passes over the whole program (`crate::kept_within`); `None`: it didn't.
-    pub not_within: Option<&'static str>,
 }
 
 impl Default for Versions {
@@ -91,7 +89,6 @@ impl Default for Versions {
             captures_over_all: None,
             libraries_walked: None,
             views_over_all: None,
-            not_within: None,
         }
     }
 }
@@ -151,12 +148,6 @@ impl crate::KeptCheck {
         self.versions.borrow().views_over_all
     }
 
-    /// Why the last [`KeptCheck::reload`] asked the passes over the whole program: `None`, the edit stays within
-    /// its functions (or changes values alone).
-    pub fn not_within_its_functions(&self) -> Option<&'static str> {
-        self.versions.borrow().not_within
-    }
-
     /// Why the last [`KeptCheck::reload`] asked every closure of the program whether it changes what it
     /// captured, if it did: `None`, only those the edit reaches. For tests.
     pub fn captures_over_the_whole_program(&self) -> Option<&'static str> {
@@ -184,28 +175,25 @@ impl crate::KeptCheck {
 
 impl Versions {
     /// Notes what [`left_of_passes`] says of the last reload.
-    pub(crate) fn passes_left(&mut self, left: [Option<&'static str>; 6]) {
+    pub(crate) fn passes_left(&mut self, left: [Option<&'static str>; 5]) {
         [
             self.calls_over_all,
             self.block_over_all,
             self.libraries_walked,
             self.captures_over_all,
             self.views_over_all,
-            self.not_within,
         ] = left;
     }
 }
 
 /// Why the last check's passes that keep answers went over the whole program: the checks that go down the
-/// calls, the passes of one body, the libraries' graph, the walks of captures
-/// and the look for views. Each `None`: it didn't.
-pub(crate) fn left_of_passes() -> [Option<&'static str>; 6] {
+/// calls, the passes of one body, the libraries' graph, the walks of captures and the look for views. Each `None`: it didn't.
+pub(crate) fn left_of_passes() -> [Option<&'static str>; 5] {
     [
         crate::kept_calls::left(),
         crate::kept_block::left(),
         crate::ownership::libraries_left(),
         crate::ownership::captures_left(),
         crate::view_refusal::kept::left(),
-        crate::kept_within::take_left(),
     ]
 }
