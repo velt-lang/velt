@@ -142,11 +142,17 @@ pub(super) fn pays(
 }
 
 /// Why a build or check of `loaded` in `scope` that found no unit of std wants none made, if so: it
-/// would not start from one. `None` where nobody asks what the unit costs.
-pub(super) fn none_wanted(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
+/// would not start from one. `None` where nobody asks what the unit costs. `for_unit`: its text tells that it
+/// would be loaded for one ([`loads_for_unit`]).
+pub(super) fn none_wanted(
+    scope: &CheckScope,
+    note: &Note,
+    loaded: &Loaded,
+    for_unit: bool,
+) -> Option<String> {
     match all_std::always() {
         true => None,
-        false => little(scope, note, loaded, false),
+        false => little(scope, note, loaded, for_unit),
     }
 }
 
@@ -239,11 +245,17 @@ pub(super) fn loads_for_unit(
     }
 }
 
+/// Do the `texts` tell that the unit pays? A build's in all but the smallest programs ([`bodies::names_some`]).
+fn wants_unit(scope: &CheckScope, texts: &Texts) -> bool {
+    names_much(scope, &texts.root)
+        || texts.name_much(scope.check_only)
+        || !scope.check_only && texts.name_some()
+}
+
 /// The load a program wants by its `texts`. Where nothing is known of a large one, a `Proxy` or
 /// `Reflect` in them tells that it goes whole ([`pays`]).
 fn guess(scope: &CheckScope, note: &Note, texts: &Texts) -> bool {
-    let much = names_much(scope, &texts.root) || texts.name_much(scope.check_only);
-    much && !(note.untried() && texts.size() > LARGE_PROGRAM && texts.reflect())
+    wants_unit(scope, texts) && !(note.untried() && texts.size() > LARGE_PROGRAM && texts.reflect())
 }
 
 /// Does the text of the program's root file have what brings much of std ([`bodies::names_much`]), or
@@ -613,7 +625,7 @@ impl Rounds {
                 little_by_load: little_by_load(scope, loaded).is_some(),
                 note,
                 // (The next build knows something of it.)
-                guessed: names_much(scope, &texts.root) || texts.name_much(scope.check_only),
+                guessed: wants_unit(scope, &texts),
                 much: (
                     bodies::uses_much(scope.check_only, loaded),
                     texts.name_much(scope.check_only),

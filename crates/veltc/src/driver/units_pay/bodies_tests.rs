@@ -1,4 +1,4 @@
-use super::{names_much, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
+use super::{names_much, names_some, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
 
 #[test]
 fn each_way_has_a_limit_for_builds_and_one_for_checks() {
@@ -191,6 +191,23 @@ fn a_regular_expression_and_json_are_seen_in_a_text() {
     for text in ["JSON.parse(s)", "JSON.stringify(v)"] {
         assert!(names_much(false, text) && !names_much(true, text), "{text}");
     }
+}
+
+/// What takes the first build of a small program to the unit: an array or a text with a value doesn't.
+#[test]
+fn what_brings_much_of_std_is_told_by_the_text_of_a_small_program() {
+    for some in [
+        "const m = new Map<string, number>();",
+        "function f(x: any) {}",
+        "const s: Set<string> = make();",
+        "async function f() {}",
+        "console.log(JSON.parse<number>(\"1\"));",
+    ] {
+        assert!(names_some(some), "{some}");
+    }
+    let plain = "// Many a company.\nclass P { constructor(public x: number) {} }\n\
+                 const a = [1, 2];\nfor (const n of a) { s += `${n}`; }\nconsole.log(new P(2).x, s);\n";
+    assert!(!names_some(plain));
 }
 
 /// One walk over the program's modules finds each use for itself, in whichever module it is.
