@@ -39,6 +39,7 @@ import * as end from "./sched_end";
 import * as ex from "./sched_exit";
 import * as io from "./sched_io";
 import * as isolate from "./sched_isolate";
+import * as hr from "./sched_node_handed";
 import * as jn from "./sched_join";
 import * as latch from "./sched_latch";
 import * as m from "./sched_mem";
@@ -436,6 +437,16 @@ export function schedModuleBlock(desc: usize): usize {
 /** `velt_module_ready`: the block's slots below `n` are initialized. */
 export function schedModuleReady(state: usize, n: u64): void {
   mod.ready(state, n);
+}
+
+/**
+ * `main` of a program whose module state can hold a promise. One moved out of there
+ * (`held.pop()`) is another task's without a hand-over, and its rejection may still be claimed in
+ * this turn: what decides that at the turn's end has to be there (sched_node_report.velt
+ * `toTurnEnd`).
+ */
+export function schedModulePromises(): void {
+  hr.used();
 }
 
 /** Before a function's properties held as `any` are reached: the module lock (sched_module). */

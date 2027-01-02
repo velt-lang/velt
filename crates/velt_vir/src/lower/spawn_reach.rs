@@ -85,7 +85,32 @@ impl Reach {
     }
 }
 
+impl super::FnLower<'_, '_> {
+    /// In `velt_main`, before a program on the executor runs: says when module state can hold a
+    /// promise (std's `schedModulePromises`).
+    pub(super) fn state_promises(&mut self) {
+        if self.cx.state_reaches_promise() {
+            super::hook_calls::sched_module_promises(self).emit(self);
+        }
+    }
+}
+
 impl Cx<'_> {
+    /// Can a module-level `let` or `const` of the program lead to a promise? (Std's own hold none of
+    /// the program's.)
+    fn state_reaches_promise(&mut self) -> bool {
+        let slots = self.hir.module_state().map(|m| m.slots.clone());
+        let types = slots.unwrap_or_default().into_iter().filter_map(|d| {
+            let hir::Def::Global(g) = self.hir.def(d) else {
+                return None;
+            };
+            (!g.name.starts_with("std/")).then_some(g.ty)
+        });
+        let types: Vec<TyId> = types.collect();
+        let types = types.into_iter().map(|t| self.canon(t)).collect();
+        self.reaches_promise(types)
+    }
+
     /// May a value of one of the types `left` lead to a promise?
     pub(super) fn reaches_promise(&mut self, all: Vec<TyId>) -> bool {
         self.leads_to_promise(all, true)
