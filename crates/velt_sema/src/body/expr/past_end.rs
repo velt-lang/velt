@@ -15,7 +15,10 @@
 //!
 //! So is a copy of a tested place that may have been cleared since (`(s?.next ?? s)?.tags`).
 //!
-//! Any other array (`line.split(" ")[2]`) is read by std's `[ARRAY_GET]` (`checked_array_read`).
+//! Any other array (`line.split(" ")[2]`) is read by std's `[ARRAY_GET]` (`checked_array_read`), any
+//! other typed array from a temporary (`typed_array_read`).
+
+mod other_default;
 
 use velt_common::Span;
 use velt_syntax::ast::{self, ExprKind as E};
@@ -170,7 +173,55 @@ impl FnCx<'_, '_> {
             return None;
         };
         let of = self.peek_ty(object)?;
-        self.cx.ty.array_elem(of)
+        self.element_of(of)
+    }
+
+    /// What the elements of a value of type `t` are, for an array and a typed array.
+    fn element_of(&self, t: TyId) -> Option<TyId> {
+        let elem = self.cx.ty.array_elem(t);
+        elem.or_else(|| self.typed_array_receiver(t).then_some(self.cx.ty.f64))
+    }
+
+    /// `obj[index]` of a typed array where the read is expected to be `T | undefined`, which
+    /// `checked_array_read` gives an array's. `Err` gives the object back for any other.
+    pub(super) fn typed_array_read(
+        &mut self,
+        obj: hir::Expr,
+        index: &ast::Expr,
+        exp: Option<TyId>,
+        want: Want,
+        span: Span,
+    ) -> Result<hir::Expr, hir::Expr> {
+        let undefined =
+            (exp.and_then(|t| self.cx.ty.nothing_of(t))).is_some_and(Nothing::has_undefined);
+        if !undefined
+            || want == Want::BorrowMut
+            || self.cx.scopes[self.module].is_std
+            || !self.typed_array_receiver(obj.ty)
+            || matches!(&strip_parens(index).kind,
+                E::Lit(l) if !matches!(l, ast::Lit::Int { .. } | ast::Lit::Float { .. }))
+            || (self.peek_ty(index)).is_some_and(|t| !self.cx.ty.is_numeric(t))
+        {
+            return Err(obj);
+        }
+        let mut stmts = vec![];
+        let object = self.temp_ident("#elems", obj, &mut stmts);
+        let at_index = match &index.kind {
+            E::Lit(_) => index.clone(),
+            _ => {
+                let h = self.expr(index, None, Want::Move);
+                self.temp_ident("#index", h, &mut stmts)
+            }
+        };
+        let read = mk_index(&object, &at_index, span);
+        let Some((more, cond, read)) = self.element_test(&read) else {
+            return Ok(self.error_expr(span));
+        };
+        stmts.extend(more);
+        let cond = self.expr(&cond, Some(self.cx.ty.bool_), Want::Move);
+        let value = self.read_present(&read, Want::Move);
+        let present = Present { stmts, cond };
+        Ok(self.where_present(present, value, span))
     }
 
     /// `a ?? xs[i] ?? d` (`lhs` is `a ?? xs[i]`) as `a` and `xs[i] ?? d`, the same value, whose
@@ -251,7 +302,7 @@ impl FnCx<'_, '_> {
         self.index_reads.open = None;
         let elem = match self.array_rest_position(obj, index) {
             Some((at, _)) => at,
-            None => match self.cx.ty.array_elem(obj) {
+            None => match self.element_of(obj) {
                 Some(elem) => elem,
                 None => return exp,
             },
@@ -283,7 +334,7 @@ impl FnCx<'_, '_> {
             return None;
         }
         let of = self.peek_ty(object)?;
-        let elem = self.cx.ty.array_elem(of)?;
+        let elem = self.element_of(of)?;
         let undefined = self.cx.dynamic(elem).is_some()
             || (self.cx.ty.nothing_of(elem)).is_some_and(Nothing::has_undefined);
         if undefined || self.cx.ty.is_bottom(elem) || self.cx.ty.array_rest_of(of).is_some() {
@@ -355,13 +406,8 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         // The read itself is of an element that is there.
         self.index_reads.open = None;
-        let kind = E::Index {
-            object: Box::new(object.clone()),
-            index: Box::new(index.clone()),
-            optional: false,
-            more: vec![],
-        };
-        let Some((present, read)) = self.present_element(&at(kind, span)) else {
+        let element = mk_index(object, index, span);
+        let Some((present, read)) = self.present_element(&element) else {
             self.index_reads.open = Some(span);
             return None;
         };
@@ -391,7 +437,7 @@ impl FnCx<'_, '_> {
         index: &ast::Expr,
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !crate::body::places::is_place(&value) || self.cx.ty.array_elem(value.ty).is_none() {
+        if !crate::body::places::is_place(&value) || self.element_of(value.ty).is_none() {
             return Err(value);
         }
         let name = format!("<elements@{}>", span.lo);
@@ -448,6 +494,17 @@ fn at(kind: E, span: Span) -> ast::Expr {
         kind,
         span,
     }
+}
+
+/// `object[index]`.
+fn mk_index(object: &ast::Expr, index: &ast::Expr, span: Span) -> ast::Expr {
+    let kind = E::Index {
+        object: Box::new(object.clone()),
+        index: Box::new(index.clone()),
+        optional: false,
+        more: vec![],
+    };
+    at(kind, span)
 }
 
 /// Is `e` read twice without running code twice, as written (a getter is found by

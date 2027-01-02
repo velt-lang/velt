@@ -1,0 +1,101 @@
+const u = new Uint8Array([1, 2, 0]);
+
+function at(i: number): number | undefined {
+  return u[i];
+}
+
+console.log(at(9), at(1), at(0.5), at(-1), at(NaN));
+const v: number | undefined = u[9];
+const v1: number | undefined = u[1];
+console.log(v, v1);
+const w: Uint8Array | undefined = u;
+console.log(w?.[9] ?? 1, w?.[1] ?? 7, w?.[9]);
+console.log(
+  u[9] || 5,
+  u[2] || 6,
+  u[1] || 7,
+  u[9] ? 1 : 2,
+  u[1] ? 1 : 2,
+  u[2] ? 1 : 2,
+  !u[9],
+  !u[0],
+);
+console.log(
+  typeof u[9],
+  typeof u[0],
+  typeof u[9] === "undefined",
+  typeof u[1] === "number",
+  typeof u[9] === "number",
+);
+console.log(u[9] === undefined, u[1] === undefined, u[9] == null);
+let made = 0;
+
+function make(): Float64Array {
+  made++;
+  return new Float64Array([1.5, 2.5]);
+}
+
+function next(): number {
+  made += 10;
+  return 7;
+}
+
+const m: number | undefined = make()[7];
+const m1: number | undefined = make()[1];
+const m2: number | undefined = make()[next()];
+console.log(m, m1, m2, made);
+console.log(make()[5] || 9, make()[0] || 9, make()[5] ?? 8, made);
+for (let i = 0; i < 4; i++) {
+  const half: number | undefined = u[i / 2];
+  console.log(half, u[i / 2] ?? -1);
+}
+
+class Own extends Uint8Array {}
+
+const o = new Own(2);
+
+function own(i: number): number | undefined {
+  return o[i];
+}
+
+console.log(own(1), own(2));
+
+class Held {
+  data = new Int16Array([3, 4]);
+  get(i: number): number | undefined {
+    return this.data[i];
+  }
+  first() {
+    return this.data[5] as (number | undefined);
+  }
+}
+
+const h = new Held();
+console.log(h.get(1), h.get(2), h.first());
+
+function opt(x?: number) {
+  return x;
+}
+
+console.log(opt(u[9]), opt(u[1]));
+const list: (number | undefined)[] = [u[0], u[9]];
+console.log(list);
+const obj: { a?: number } = { a: u[9] };
+console.log(obj.a);
+
+function both(i: number): number | null | undefined {
+  return u[i];
+}
+
+console.log(both(1), both(5));
+if (u[7] && u[7] > 1) {
+  console.log("no");
+} else {
+  console.log("yes");
+}
+const anyv: any = u;
+console.log(anyv[9], anyv[1]);
+const nested = { bytes: [new Uint8Array([5])] };
+console.log(nested.bytes[0]?.[0], nested.bytes[0]?.[1], nested.bytes[4]?.[1]);
+const au: any[] = [1];
+console.log(au[4], au[4] === undefined);

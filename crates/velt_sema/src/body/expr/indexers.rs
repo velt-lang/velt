@@ -159,7 +159,7 @@ impl FnCx<'_, '_> {
         span: Span,
     ) -> Result<hir::Expr, hir::Expr> {
         let Some(mut elem) = self.cx.ty.array_elem(obj.ty) else {
-            return Err(obj);
+            return self.typed_array_read(obj, index, exp, want, span);
         };
         // A tuple with an array rest: the type at the position read; one before the rest is
         // never outside the array.

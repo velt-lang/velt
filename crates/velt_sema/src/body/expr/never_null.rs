@@ -60,6 +60,11 @@ impl FnCx<'_, '_> {
         let ty = s.ty;
         let tested = self.tested_nullish == Some(span);
         if let Some((stmts, cond, read)) = self.element_test(lhs) {
+            if self.another_default(rhs, ty) {
+                let element = self.element_as_option(&cond, &read, ty, span);
+                let e = self.nullish_checked(element, rhs, exp, span);
+                return self.with_temps_value(stmts, e);
+            }
             // `(xs[i] ?? xs[j]) || d` (`past_end`).
             let ty = match self.value_asked(rhs)
                 && !self
@@ -284,16 +289,7 @@ impl FnCx<'_, '_> {
             return self.never_null_nullish(lhs, s, rhs, (exp, want), span);
         }
         // The element as a `T | undefined`, which is `undefined` for either.
-        let (b, ty) = (self.cx.ty.bool_, s.ty);
-        let opt = self.cx.ty.option_of(ty, hir::Nothing::Undefined);
-        let cond = self.expr(&cond, Some(b), Want::Move);
-        let read = self.expr(&read, Some(ty), Want::Move);
-        let kind = hir::ExprKind::If {
-            cond: Box::new(cond),
-            then: Box::new(self.mk(hir::ExprKind::WrapSome(Box::new(read)), opt, span)),
-            els: Box::new(self.mk(hir::ExprKind::Lit(hir::Lit::Null), opt, span)),
-        };
-        let element = self.mk(kind, opt, span);
+        let element = self.element_as_option(&cond, &read, s.ty, span);
         let e = self.nullish_checked(element, rhs, exp, span);
         self.with_temps_value(stmts, e)
     }
@@ -389,13 +385,7 @@ impl FnCx<'_, '_> {
                 sp,
             )
         };
-        let zero = mk(
-            E::Lit(ast::Lit::Int {
-                value: velt_common::U128::new(0),
-                suffix: None,
-            }),
-            sp,
-        );
+        let zero = int(0, sp);
         let len = mk(
             E::Member {
                 object: Box::new(arr.clone()),
@@ -411,28 +401,18 @@ impl FnCx<'_, '_> {
         // A number written out has no sign, and a graphics card no `f64` to compare two of them in.
         let mut cond = match &k.kind {
             E::Lit(ast::Lit::Int { .. }) => below,
-            _ => bin(B::And, bin(B::GtEq, k.clone(), zero), below),
+            _ => bin(B::And, bin(B::GtEq, k.clone(), zero.clone()), below),
         };
+        // No element of a typed array is at a fraction.
+        let literal = matches!(k.kind, E::Lit(ast::Lit::Int { .. }));
+        if !literal && key == num && self.typed_array_receiver(bounded) {
+            let rest = bin(B::Rem, k.clone(), int(1, sp));
+            cond = bin(B::And, cond, bin(B::StrictEq, rest, zero.clone()));
+        }
         // A match's group that did not take part reads `undefined` too (std's `RegExpMatch`,
         // whose `m[k]` is "" there): `… && a.group(k as usize) != null`.
         if self.is_regexp_match(base.ty) {
-            let usize_ty = ast::TypeExpr {
-                kind: ast::TypeExprKind::Named {
-                    path: vec![ast::Ident {
-                        name: "usize".into(),
-                        span: sp,
-                    }],
-                    args: vec![],
-                },
-                span: sp,
-            };
-            let n = mk(
-                E::Cast {
-                    expr: Box::new(k.clone()),
-                    ty: Box::new(usize_ty),
-                },
-                sp,
-            );
+            let n = cast_to(k.clone(), "usize");
             let group = mk(
                 E::Member {
                     object: Box::new(arr.clone()),
@@ -618,4 +598,28 @@ fn mk(kind: E, span: Span) -> ast::Expr {
 fn paren(e: ast::Expr) -> ast::Expr {
     let span = e.span;
     mk(E::Paren(Box::new(e)), span)
+}
+
+/// `e as <name>`.
+fn cast_to(e: ast::Expr, name: &str) -> ast::Expr {
+    let span = e.span;
+    let path = vec![ast::Ident {
+        name: name.into(),
+        span,
+    }];
+    let kind = ast::TypeExprKind::Named { path, args: vec![] };
+    let ty = Box::new(ast::TypeExpr { kind, span });
+    let expr = Box::new(e);
+    mk(E::Cast { expr, ty }, span)
+}
+
+fn int(value: u128, span: Span) -> ast::Expr {
+    let value = velt_common::U128::new(value);
+    mk(
+        E::Lit(ast::Lit::Int {
+            value,
+            suffix: None,
+        }),
+        span,
+    )
 }
