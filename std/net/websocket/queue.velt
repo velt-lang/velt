@@ -12,7 +12,7 @@ import { MaskKeys } from "velt/net/websocket/mask_keys";
 import { Reader } from "velt/net/websocket/reader";
 import { BINARY, Step, TEXT } from "velt/net/websocket/step";
 import { setText } from "velt/net/websocket/text";
-import { arraySetLen, arrayWithCapacity } from "velt/lang/intrinsics";
+import { arraySetLen, arrayWithCapacity, inline } from "velt/lang/intrinsics";
 import { setBytes } from "velt/lang/bytes/copy";
 
 /** Queued bytes past which a `send` completes only once the flusher has caught up. */
@@ -162,6 +162,7 @@ export class SendQueue {
     return at;
   }
 
+  @inline("always")
   private takeOut(): u8[] {
     const out = this.out;
     this.out = [];
