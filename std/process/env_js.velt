@@ -6,7 +6,8 @@
 // two (env_hidden.velt) are the program's own.
 
 import { hiddenVar, ownVar, withoutHidden } from "./env_hidden";
-import { strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { noteStdUse, strByteAt, strByteLen, stdUsed } from "velt/lang/intrinsics";
+import { SUPPORTED as THREADS } from "#sched-thread";
 
 declare host("velt:env") function has(name: string): bool;
 declare host("velt:env") function get(name: string): string;
@@ -24,7 +25,16 @@ export function getEnv(name: string): string | undefined {
 
 /** The variable `name` as it is, the hidden ones included. */
 export function getEnvRaw(name: string): string | undefined {
-  return has(name) ? get(name) : undefined;
+  if (THREADS) {
+    // A page may pass what std reads for itself (velt_threads.mjs `env`).
+    return has(name) ? get(name) : undefined;
+  }
+  // None is set but by the program: one that sets none doesn't ask the host, and has no code for
+  // strings of the host's.
+  if (stdUsed("environment")) {
+    return has(name) ? get(name) : undefined;
+  }
+  return undefined;
 }
 
 /** `VELT_ARGV` or `VELT_SCRIPT`: never passed under a JS host. */
@@ -37,6 +47,7 @@ export function passedVar(argv: bool): string | undefined {
  * the C library's `setenv` and Win32 refuse them.
  */
 export function setEnv(name: string, value: string) {
+  noteStdUse("environment");
   if (strByteLen(name) == 0 || hasByte(name, 61, true) || hasByte(value, 0, false)) {
     return;
   }
