@@ -5,12 +5,14 @@
 use std::collections::BTreeSet;
 
 use velt_loader as loader;
-use velt_sema::hir;
+use velt_sema::{hir, PackagesFit};
+use vpm::graph::ForUnit;
 
 use super::packages_left_out::LeftOut;
 use super::units_background::Lacks;
 use super::units_lowering::lacks;
 use super::units_net::Doubted;
+use super::units_pay::packages;
 use super::{
     load_modules, prebuilt_finder, std_cache, std_summary, units_key, BuildError, BuildOptions,
     CheckScope, Session, StdLoad,
@@ -37,11 +39,17 @@ pub(super) fn sema_stage(
     // The errors of a check by units that a whole one has to have too.
     let mut doubted: Option<Doubted> = None;
     let noted = LeftOut::of(sess, opts, &scope);
+    let paths = LeftOut::paths(sess, opts, &scope);
     // A generator host checks the generator itself, even when it comes from a package
     // the outer check keeps with std. Only std is prepared for the host.
     let mut left_out = sess.generator_build || noted.left_out();
+    // A maker makes the unit that the command lacked, whose note it doesn't count.
+    let asked = velt_sema::makes_only_packages() && super::packages_left_out::paths_out(opts);
+    let mut paths_out = paths.left_out() || asked;
+    // Is one that can be edited what keeps the packages from a unit?
+    let mut path_unfit = false;
     loop {
-        let mut again = false;
+        let (mut again, mut for_path) = (false, false);
         let mut diags_before = sess.diagnostics.len();
         // A check by units that std's unit can't serve, from its load (no unit on disk for these
         // std sources) or from the check (`velt_sema::take_stubs_refused`: a program that shapes
@@ -54,13 +62,33 @@ pub(super) fn sema_stage(
                 (None, vec![], true)
             }
             None => {
-                let stored = stored(sess, opts, loaded);
-                say_kept_out(opts, stored.as_ref(), left_out);
-                let packages = velt_sema::UnitPackages::of_check(stored, left_out);
+                let may = packages::of(sess, opts).map(|p| &p.may);
+                say_kept_out(opts, may, left_out);
+                let names = may.map(|m| if paths_out { &m.stored } else { &m.all });
+                let by_path = match paths_out || left_out {
+                    true => BTreeSet::new(),
+                    false => packages::by_path(sess, opts, loaded),
+                };
+                let packages = velt_sema::UnitPackages::of_check(names.cloned(), left_out);
                 let (hir, refused) = sema_once(sess, opts, &scope, loaded);
+                sess.packages_fit = packages.fit();
+                path_unfit = packages.unfit().iter().any(|p| by_path.contains(p));
                 let next = packages.left_out_next();
                 again = next != velt_sema::UnitPackagesAgain::No && scope.units;
-                noted.after(next, left_out);
+                for_path =
+                    next == velt_sema::UnitPackagesAgain::ForTheProgram && !by_path.is_empty();
+                match for_path {
+                    true => paths.leave_out(),
+                    false => {
+                        if !again {
+                            paths.after(next, paths_out || left_out);
+                        }
+                        noted.after(next, left_out);
+                    }
+                }
+                if path_unfit {
+                    paths.leave_out();
+                }
                 (hir, refused, scope.units && velt_sema::take_stubs_refused())
             }
         };
@@ -69,9 +97,13 @@ pub(super) fn sema_stage(
             return Err(BuildError::Failed("only the packages' unit is made".into()));
         }
         // The packages' unit is not this program's (velt_sema `units::at`): the same load, checked
-        // once more over std's unit alone, as every check of the program from here on.
+        // once more over std's unit alone, as every check of the program from here on; or first with its
+        // fetched packages in the unit, where it has others there.
         if again && !unserved {
-            left_out = true;
+            match for_path {
+                true => paths_out = true,
+                false => left_out = true,
+            }
             sess.diagnostics.truncate(diags_before);
             sess.pending_kept = None;
             sess.globals_wanted.clear();
@@ -90,11 +122,7 @@ pub(super) fn sema_stage(
             if let Some(doubted) = doubted {
                 doubted.settle(sess, diags_before);
             }
-            if let Some(missed) = velt_sema::take_missed_packages() {
-                if opts.target.is_none() && !scope.jit && !sess.generator_build {
-                    super::units_background::want_packages(&opts.input, missed);
-                }
-            }
+            missed_packages(sess, opts, &scope, loaded, (&paths, paths_out, path_unfit));
             if hir.is_none() {
                 super::jsx_runtime::settle(sess, opts, &scope, loaded);
             }
@@ -125,35 +153,66 @@ pub(super) fn sema_stage(
     }
 }
 
-/// The packages that may be in std's unit, of a program whose files are `loaded`
-/// (`vpm::PackageGraph::stored`).
-fn stored(
-    sess: &Session,
-    opts: &BuildOptions,
-    loaded: &loader::Loaded,
-) -> Option<BTreeSet<String>> {
-    let graph = opts.packages.as_ref()?;
-    if !velt_sema::units_packages_asked() {
-        return None;
-    }
-    let files = (loaded.modules.iter())
-        .filter(|m| m.package.is_some())
-        .map(|m| sess.sm.get(m.file));
-    let files: Vec<_> = files.map(|f| (f.path.as_path(), f.text())).collect();
-    Some(graph.stored(&files))
-}
-
-/// Tells of each package that has the name of a tested one why it is checked with the program, where
-/// packages may be in std's unit (`VELT_UNITS_SAY`).
-fn say_kept_out(opts: &BuildOptions, stored: Option<&BTreeSet<String>>, left_out: bool) {
-    let (Some(graph), Some(stored)) = (&opts.packages, stored) else {
+/// Tells which fetched packages are checked with the program (`VELT_UNITS_SAY`).
+fn say_kept_out(opts: &BuildOptions, may: Option<&ForUnit>, left_out: bool) {
+    let (Some(graph), Some(may)) = (&opts.packages, may) else {
         return;
     };
-    if left_out || !velt_sema::units_packages_asked() {
+    if left_out {
         return;
     }
-    for (name, why) in graph.kept_out(stored) {
-        velt_sema::units_say(format_args!("`{name}` is checked with the program: {why}"));
+    for name in graph.kept_out(&may.all) {
+        velt_sema::units_say(format_args!(
+            "`{name}` is checked with the program: a file of it was changed, or it depends on such a package"
+        ));
+    }
+}
+
+/// The check of the program that ended has the unit with its packages made, if it lacked one and found
+/// nothing against them: what they are known not to fit for is told without a try. With one in it that can be
+/// edited, a second check has to lack the same, but for the program's first. Where such a one can be in none (`path_unfit`, or its maker said
+/// so) they are left out of the next check's, whose unit has the fetched ones.
+fn missed_packages(
+    sess: &Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+    loaded: &loader::Loaded,
+    (paths, paths_out, path_unfit): (&LeftOut, bool, bool),
+) {
+    let missed = velt_sema::take_missed_packages();
+    if sess.generator_build {
+        return;
+    }
+    if let Some(of) = packages::large(sess, opts, loaded).filter(|_| !path_unfit) {
+        super::packages_left_out::note_fit(opts, of, sess.packages_fit);
+    }
+    let Some(missed) = missed.filter(|_| opts.target.is_none() && !scope.jit) else {
+        return;
+    };
+    let by_path = !paths_out && !packages::by_path(sess, opts, loaded).is_empty();
+    if by_path && super::units_background::is_refused(&missed) {
+        paths.leave_out();
+        return;
+    }
+    match sess.packages_fit {
+        // Its next edit takes them away, and the unit has another name then.
+        PackagesFit::Known if by_path && sess.has_errors() => velt_sema::units_say(format_args!(
+            "no unit is made with the program's packages yet: one of them can be edited, and there are errors"
+        )),
+        PackagesFit::Known
+            if by_path && !super::packages_left_out::lacked_before(opts, &missed.name()) =>
+        {
+            velt_sema::units_say(format_args!(
+                "no unit is made with the program's packages yet: one of them can be edited, and no check before this one lacked the same"
+            ))
+        }
+        PackagesFit::Known => super::units_background::want_packages(&opts.input, missed),
+        PackagesFit::Not(why) => velt_sema::units_say(format_args!(
+            "no unit is made with the program's packages: one of them {why}"
+        )),
+        PackagesFit::Unknown => velt_sema::units_say(format_args!(
+            "no unit is made with the program's packages yet: its check ended early"
+        )),
     }
 }
 
@@ -319,7 +378,7 @@ pub(super) fn check_loaded(
     before: usize,
 ) -> Result<hir::Program, BuildError> {
     let said = sess.diagnostics.get(before..).unwrap_or_default().to_vec();
-    sess.ends &= !super::units_pay::is_large(sess, &loaded);
+    sess.ends &= !super::units_pay::is_large(sess, opts, &loaded);
     let hir = sema_stage(sess, opts, scope, &mut loaded);
     // Use the final load, including any modules brought in by checking again. Only a
     // package import resolved in the graph gives a module a package name.

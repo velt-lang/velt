@@ -334,7 +334,13 @@ pub(crate) fn instantiated_targets(
         }
     }
     let mut out = vec![];
-    carry(cx, &callers, convs, &mut |_, t, _, _| out.push(t));
+    // (Not one of a type argument that a call through an interface doesn't tell, as in `held_types`:
+    // where the class's instance is made, it is known.)
+    carry(cx, &callers, convs, &mut |cx, t, _, _| {
+        if !cx.ty.has_error(t) {
+            out.push(t);
+        }
+    });
     out.sort_unstable_by_key(|t| t.0);
     out.dedup();
     out
