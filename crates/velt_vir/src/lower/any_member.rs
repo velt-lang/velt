@@ -594,10 +594,7 @@ impl FnLower<'_, '_> {
             self.any_index_at(&data, &desc, num, oa);
             self.goto(done);
             self.switch_to(bad);
-            self.panic_msg(
-                "TypeError: a key of this type is not supported through `any` yet (#924)",
-            );
-            self.terminate(Terminator::Unreachable);
+            self.refuse_any("a key of this type is not supported through `any` yet (#924)");
             self.switch_to(done);
         } else {
             let kp = self.place_of(kv, kt);
@@ -656,7 +653,7 @@ impl FnLower<'_, '_> {
         }
         let st = match self.in_reflect {
             true => self.reflect_fn_method_read(st, &key, &out),
-            false => st,
+            false => self.mark_refused(st, &out),
         };
         // In `Reflect.get`, the read a proxy forwards to its target: a method of a class
         // instance, which a method call through a proxy with traps reads, is the common case.

@@ -1,6 +1,7 @@
 //! The executor's hook lists that sema checks when live code runs on the executor
 //! ([`super::sched_hooks`]).
 
+use super::demanded;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
@@ -152,7 +153,7 @@ pub(super) fn sched_job_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     let names: Vec<&str> = ((0..SCHED_JOBS.len()).filter(asked))
         .map(|i| SCHED_JOBS[i].1)
         .collect();
-    super::demanded::hooks(cx, &names, found);
+    demanded::hooks(cx, &names, found);
 }
 
 /// The debug cell check's hooks under the executor in Velt (sched_cells.velt): only a debug
@@ -172,3 +173,23 @@ pub(crate) const HOST_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_host_main),
     velt_common::std_hook!(sched_host_promise),
 ];
+
+/// A library's start on the executor in Velt (sched_library.velt), checked with [`SCHED_HOOKS`]
+/// when the program is built as one.
+pub(super) const LIBRARY_HOOKS: &[&str] = &[
+    velt_common::std_hook!(sched_library_main),
+    velt_common::std_hook!(library_runs),
+];
+
+/// What a C function that runs on the program's first thread alone asks first (velt_vir
+/// `c_export.rs`), in a program with one.
+pub(super) fn first_thread_hook(cx: &mut Ctx, found: &mut Vec<DefId>) {
+    if cx.c_exports.iter().any(|e| e.first) {
+        cx.demand_std(velt_common::std_module!(lang_hooks_program_thread));
+        let hooks = [
+            velt_common::std_hook!(program_thread),
+            velt_common::std_hook!(on_program_thread),
+        ];
+        demanded::hooks(cx, &hooks, found);
+    }
+}

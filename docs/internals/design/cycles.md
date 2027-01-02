@@ -349,14 +349,21 @@ whose functions call each other (the first is made while the second has no value
 p.n }`. Sema marks such a capture (`Capture::late`: a `let`, or a `const` whose initializer is running) and
 asks for the collector where one leads back to a closure that captures it (`live_counted.rs`
 `Node::Cell`). Lowering tracks the cell itself, by the type of its value, only where the cycle is one that
-no tracked class, object type or array is on (`walked_roots`, the third look; `CycleCapable::cells`,
-`Cx::cycle_cell`): its count word has a slot as an object's, its descriptor (`cycle_cell_desc`) drops the
+no tracked class or object type is on (`walked_roots`, the third look; `CycleCapable::cells`,
+`Cx::cycle_cell`), and its value is no tracked array (`held_by_cell` looks at that one): its count word has a slot as an object's, its descriptor (`cycle_cell_desc`) drops the
 value, and the end of its scope is the release that adds it to the set (`release_tracked_cell`). Before
 such a variable gets its cell a due collection may start, as before an object literal. Never a cell the
 weak core may come to, whose count word gets its marks: one of a closure that a weak map's key or value
 leads to, and so every variable of that type (`Boxing::weak_cells`, listed by the walk of `close_weak`).
 In a program with a `WeakMap<Key, string>` all are tracked; with a `WeakMap<Key, () => number>`, none of
 the variables of any type that a `() => number` captures.
+
+A function that puts itself into what it captured (`const me = () => { kept.push(me); }`) makes a ring that
+no variable is on: `kept` has moved into the function's environment, which holds the list, which holds the
+environment. Nothing releases such a list while others hold it. So what a function captures that reads itself
+as a value, not only to call itself, stays in cells where it may hold a function (`ownership/own_rings.rs`),
+and the end of their scope adds them. Not a list whose elements it only calls, nor where it only gives itself to a
+declared function: it can't get into the list there, and a cell would cost at each call.
 
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
@@ -532,7 +539,7 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
 - **`RwLock` read mode** shares objects between readers with the lock-set bits. An object that a
   reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
   knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
-  may make one (of a class that can hold what the lock does: velt_vir `boxing/reads_built.rs`), a
+  may make one (of a class that can hold what the lock does, or the cell of a variable on a ring of closures: velt_vir `boxing/reads_built.rs`), a
   `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the other readers, with a set
   of the callback's own. The search at its end runs in read mode: the glue that drops garbage lets go of
   nothing of the lock's, which was not counted, and touches no count of it either, as a class that a
@@ -700,7 +707,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | Cycle through | Why |
 |---|---|
 | arrays alone that hold each other through a dynamic value (`const a: unknown[] = []; a.push(a)`), also when a tracked object hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
-| tracked objects, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; a function of the cycle sent to another task, and dropped there) | as above: no member joined a set |
+| tracked objects, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; a function of the cycle sent to another task, and dropped there; one still held when a task's end or a collection looked at it, and dropped later) | as above: no member joined a set |
 | an object that two captured variables hold, both captured by its own closures, where nothing else on the cycle can hold one (`const a = new A(() => a.n + b.n); const b = a`) | the count of one cell looks like a holder outside |
 | closures and the variables they capture alone, where a weak map's key or value leads to a closure that captures a variable of the same type (`new WeakMap<Key, () => number>()` and `let f: (() => number) \| null = null; f = () => f!()`) | the weak core may come to such a cell and mark its count word, so none of that type is tracked |
 | a class whose dispose is also called explicitly or may keep `this`, as one does that makes a closure over it, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |

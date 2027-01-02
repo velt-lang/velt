@@ -1,0 +1,47 @@
+// A function given to a generic call in a module constant's initializer, where the call is an element, an
+// argument, a field or a part of a text: its result converts as in a function's body.
+import { halves } from "./_module_const_callbacks_other.velt";
+
+function twice(name: string): string[] {
+  return [name, name];
+}
+class Helper {
+  static thrice(s: string): string[] {
+    return [s, s, s];
+  }
+}
+const arrow = (s: string): string[] => [s + "!"];
+const NAMES: string[] = ["a", "bb"];
+const OTHER: readonly string[] = ["c"];
+const spread: string[] = [...NAMES.flatMap(twice)];
+const two: readonly string[] = [...NAMES.flatMap(twice), ...OTHER];
+const imported: string[] = [...NAMES.flatMap(halves)];
+const constant: string[] = [...NAMES.flatMap(arrow)];
+const member: string[] = [...NAMES.flatMap(Helper.thrice)];
+const written: string[] = [...NAMES.flatMap((n) => [n, "-"])];
+const count: number = Math.max(NAMES.flatMap(twice).length, 1);
+const text: string = `${NAMES.flatMap(twice)}`;
+const field: { all: string[]; size: number } = {
+  all: NAMES.flatMap(twice),
+  size: [...NAMES.flatMap(halves)].length,
+};
+const nested: string[][] = [NAMES.flatMap(twice), [...OTHER.flatMap(twice)]];
+const told = new Set([...NAMES.flatMap(twice)]);
+let made = 0;
+const counted: string[] = [
+  ...NAMES.flatMap((n) => {
+    made++;
+    return [n + made];
+  }),
+];
+class Lists {
+  static readonly all: string[] = [...NAMES.flatMap(twice)];
+  own: string[] = [...NAMES.flatMap(twice)];
+}
+
+function main(): void {
+  console.log(spread.join(), two.join(), imported.join(), constant.join(), member.join());
+  console.log(written.join(), count, text, field.all.join(), field.size);
+  console.log(JSON.stringify(nested), told.size, counted.join(), made);
+  console.log(Lists.all.join(), new Lists().own.join());
+}

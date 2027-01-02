@@ -36,6 +36,9 @@ fn rounds() -> String {
 /// (`VELT_UNITS_MORE_ROUNDS`): what the way it goes is told by, whatever program takes that many.
 const OVER: &str = "// over twice the rounds by the unit\n";
 
+/// As [`OVER`], of a program that counts one round more by the unit.
+const ONE_MORE: &str = "// one round more by the unit\n";
+
 /// Much of std behind a name nothing expects it of.
 const BEHIND: &str = "const f = async (n: number): Promise<number> => n;\n\
                       const c = new AbortController();\nc.abort();\n\
@@ -361,7 +364,11 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
     let check = |(k, text): (usize, &&str)| {
         let edited = format!("{text}{FETCHES}console.log({k});\n");
         std::fs::write(dir.join(main), edited).unwrap();
-        let more = if text.contains(OVER) { "2" } else { "0" };
+        let more = match text {
+            _ if text.contains(OVER) => "2",
+            _ if text.contains(ONE_MORE) => "1",
+            _ => "0",
+        };
         let (_, _, said) = velt_counting(dir, dir, "cache", &["check", main], None, more);
         assert!(said.contains("the check took"), "{said}");
         said.contains(LOADED)
@@ -379,20 +386,17 @@ fn checks_by_unit(dir: &Path, main: &str, texts: &[&str]) -> Vec<bool> {
 fn a_check_of_over_twice_the_rounds_goes_whole_and_comes_back() {
     let tmp = with_unit();
     let dir = tmp.path();
-    // Rounds whole and by the unit: 1 and 2, 2 and 3.
-    let twice = golden("lang/object_view_of_copy.velt");
-    let told = golden("lang/any_literal_shared.velt");
-    assert_eq!(
-        checks_by_unit(dir, "twice.velt", &[twice.as_str(); 3]),
-        [true; 3]
-    );
+    // Rounds whole and by the unit: 1 and 2, then two or three and one more than two.
+    let twice = ONE_MORE;
+    let told = format!("{ONE_MORE}{}", golden("lang/any_literal_shared.velt"));
+    assert_eq!(checks_by_unit(dir, "twice.velt", &[twice; 3]), [true; 3]);
     let ways = checks_by_unit(dir, "told.velt", &[told.as_str(); 4]);
     assert_eq!(ways, [true, false, true, true]);
     // An edit brings the rounds and the next takes them away.
     let ways = checks_by_unit(dir, "over.velt", &["", OVER, "", "", "", "", ""]);
     assert_eq!(ways, [true, true, false, false, false, true, true]);
     // The checks that left the unit don't take the build from it.
-    let ways = checks_by_unit(dir, "built.velt", &[&twice, OVER, &twice]);
+    let ways = checks_by_unit(dir, "built.velt", &[twice, OVER, twice]);
     assert_eq!(ways, [true, true, false]);
     let (ok, _, said) = velt(dir, "cache", &["build", "built.velt", "-o", "b"], None);
     assert!(ok && said.contains(LOADED), "{said}");
@@ -600,4 +604,21 @@ fn another_checkout_knows_that_the_unit_takes_a_round_more() {
     assert_eq!(ways("small", "check", 3), [true; 3]);
     assert_eq!(loads.take(), [1; 3], "it is loaded for the unit at once");
     assert_eq!(ways("second", "check", 1), [false]);
+}
+
+/// The first check of a program that asks an object of any type what it has, or that prints a dynamic
+/// value before another, goes by the unit: whole it takes three times as long, as it looks at most of
+/// what std has for an `any`, and starts over where it finds that it needs JSON.
+#[test]
+fn a_first_check_with_reflect_or_a_dynamic_print_goes_by_the_unit() {
+    let tmp = with_unit();
+    let dir = tmp.path();
+    let has = "const a: any = { x: 1 };\nconsole.log(Reflect.has(a, \"x\"));\n";
+    assert_eq!(ways(dir, "has.velt", "check", &[has; 3]), [true; 3]);
+    let prints = "const m: any = new Map<string, number>([[\"a\", 1]]);\n\
+                  m.forEach((v: any, k: any) => console.log(k, v));\n";
+    assert!(ways(dir, "prints.velt", "check", &[prints; 3])[0]);
+    // Another value first: nothing starts over, and whole costs less.
+    let typed = "const a: any = 1;\nconst name = \"n\";\nconsole.log(name, 2);\nconsole.log(a);\n";
+    assert_eq!(ways(dir, "typed.velt", "check", &[typed; 3]), [false; 3]);
 }

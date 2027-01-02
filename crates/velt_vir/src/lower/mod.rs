@@ -6,12 +6,10 @@
 //!   `(DefId, type args)`, per-type glue, borrow-ABI thunks, async poll/drop functions, helpers).
 //! - [`FnLower`] builds one VIR function. For user functions abi.rs sets up params/locals and stmt.rs, expr.rs,
 //!   place.rs, call.rs, … lower the body; glue/ builds compiler-generated functions with the same CFG primitives
-//!   (cfg.rs). A stack of [`Scope`]s owns drop obligations, loop targets, `try` handlers and `finally` blocks, so
-//!   every exit edge emits exactly the cleanup it needs (drops.rs, errors.rs).
+//!   (cfg.rs). A stack of [`Scope`]s owns what each exit edge cleans up, and where it goes (drops.rs, errors.rs).
 //! - Drop elaboration: a droppable local whose ownership changes inside a conditional region gets a Bool flag (flags.rs).
 //! - Async functions (M3) become poll/drop state machines (async_fn/); JSON glue lives in json/.
-//! - Source locations (srcloc.rs): with a source map every statement records its HIR node's location,
-//!   and panics name theirs (track_caller.rs for std helpers such as `unwrap`).
+//! - Source locations (srcloc.rs): every statement records its HIR node's, and panics name theirs (track_caller.rs).
 
 mod abi;
 mod adapters;
@@ -46,6 +44,7 @@ mod any_get_builtin;
 mod any_glue;
 mod any_has;
 mod any_has_builtin;
+mod any_holds;
 mod any_iface;
 mod any_iface_adapters;
 mod any_index_key;
@@ -125,6 +124,7 @@ pub use record::{AskedProgram, FnAsked, RECORDS as RECORDS_ASKED};
 mod c_call;
 mod c_callback;
 mod c_export;
+pub(crate) use c_export::js_host_export;
 mod c_export_struct;
 pub(crate) mod c_global;
 mod c_handles;
@@ -283,6 +283,7 @@ mod numbering;
 mod operand;
 mod ops;
 mod option_text;
+mod panic_parts;
 mod param_any;
 mod param_attrs;
 mod part_copies;
@@ -306,6 +307,7 @@ mod proxy_union;
 mod proxy_write;
 mod quiet;
 mod rc;
+mod rc_lasting;
 mod rc_tracked;
 mod receiver;
 mod record;
@@ -419,10 +421,9 @@ use crate::LowerOptions;
 
 pub(crate) use cfg::successors;
 pub(crate) use glue::Glue;
-// The VIR interpreter (tests) formats like the runtime.
 use glue::VtableKey;
 #[cfg(test)]
-pub(crate) use glue::{inspect_key, inspect_quote};
+pub(crate) use glue::{inspect_key, inspect_quote}; // the VIR interpreter formats like the runtime
 #[cfg(test)]
 pub(crate) use impl_index::IFACE_WORK;
 #[cfg(test)]
@@ -510,8 +511,7 @@ struct FnLower<'c, 'h> {
     made_here: FxHashMap<LocalId, (hir::DefId, Vec<TyId>)>,
     /// While binding a pattern into a frozen value: bindings take no shares (frozen.rs).
     frozen_binds: bool,
-    /// The value just read is a variable's own, which lends it (checked_place.rs).
-    checked_lent: bool,
+    checked_lent: bool, // The value just read is a variable's own, lent: checked_place.rs.
     /// While evaluating a place only to read it (`FieldPresent`): no write barrier.
     read_target: bool,
     /// The field read lowered next is about to be changed in place, reached by running code
@@ -524,13 +524,13 @@ struct FnLower<'c, 'h> {
     /// through, written back after the store (array_view.rs), each with what of it is: only the
     /// element written when the target is an element of it.
     view_writes: Option<Vec<(Operand, TyId, array_view::ViewFlush)>>,
-    /// The next array dropped is a view's mirror, never a view itself (`Glue::MirrorDrop`).
-    mirror_drop: bool,
+    mirror_drop: bool, // The next array dropped is a view's mirror, no view (`Glue::MirrorDrop`).
     any_context: Option<String>, // Lowering an `AnyTo` with a text: how its `TypeError` starts.
     origins: proxy_close::Origins, // What the `const`s of type `any` hold: proxy_close/origin.rs.
     cast_fail: any_errors::CastFail, // Where a failed conversion goes: any_errors.rs `cast_failed`.
     field_write: bool, // Converting what a write through `any` stores in an object's field.
     live_tag: Option<live_tags::LiveTag>, // The tag of the union matched: live_tags.rs.
+    known_proxy: bool, // Making an `any` of a source that is a proxy: spread_source.rs.
     any_write: bool,   // Converting what a write through `any` stores as an integer: any_number.rs.
     /// Converting the arguments of a program's own method called through `any`: an integer
     /// parameter takes them as a write does (any_ready.rs `any_method_params`).

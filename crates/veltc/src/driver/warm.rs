@@ -19,8 +19,7 @@ use super::{
     VirFor,
 };
 
-/// The name of a "function" a change detection gives for a file whose code is what it was, where comments or
-/// blank lines between its definitions changed: only its lines are others.
+/// The "function" of a file whose code is what it was: only its lines are others (comments, blank lines).
 pub const PLACES: &str = "";
 
 /// Before the name of a function that wasn't there.
@@ -45,14 +44,12 @@ pub fn compile_for_jit_warm(
         sess.warm_refused = Some("no kept check".into());
         return Ok(None);
     };
-    // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the
-    // warm path (an internal error) takes the cold front end instead, without the kept check,
-    // which the panic may have left half-changed: the cold build keeps a new one.
+    // The kept check moves to the pipeline thread and back (it is not `Sync`). A panic in the warm path
+    // takes the cold front end, without the kept check, which may be half-changed: that build keeps a new one.
     let (out, kept) = on_pipeline_thread(sess, move |s| {
         let run = std::panic::AssertUnwindSafe(|| warm_inner(s, opts, &kept, cold_files, edited));
         match std::panic::catch_unwind(run) {
-            // A body the kept check's unit left out, read by the reload: a released compiler goes on
-            // with an empty one, and the program is built cold.
+            // A body the kept check's unit left out: a released compiler takes an empty one, and builds cold.
             Ok(_) if velt_sema::left_out_read() => {
                 s.warm_refused = Some("a function's body that std's unit left out was read".into());
                 Ok((Ok(None), None))
@@ -96,6 +93,7 @@ fn warm_inner(
         let sema_opts = velt_sema::CheckOptions {
             require_main: scope.require_main,
             wasm32: super::wasm32(opts),
+            library: opts.emit.library(),
             regex_images: false,
             jit: scope.jit,
             supervised: scope.jit || opts.supervised,

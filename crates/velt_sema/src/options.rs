@@ -50,10 +50,16 @@ pub struct CheckOptions {
     /// The check is of the world of std's prebuilt object: the functions that can be its entries
     /// ([`crate::entries`]) are live. Additive.
     pub entry_world: bool,
+    /// For wasm32: a check that fails says its panic whole (`panicExit`), not in parts
+    /// (panic_parts.velt): a prebuilt object of std's leaves through the program's.
+    pub whole_panics: bool,
     /// The process ends with the build the check is for: what the check made and the program doesn't have
     /// is left to the system, as is std's unit's file, mapped. Giving both back took 7 ms of a small
     /// program's build. Additive.
     pub ends: bool,
+    /// The program is built as a library, which its host starts and calls: std's entry points for
+    /// that (std/lang/hooks/sched_library.velt) and the executor are in it. Additive.
+    pub library: bool,
 }
 
 impl Default for CheckOptions {
@@ -71,7 +77,9 @@ impl Default for CheckOptions {
             check_only: false,
             make_std_known: false,
             entry_world: false,
+            whole_panics: false,
             ends: false,
+            library: false,
         }
     }
 }

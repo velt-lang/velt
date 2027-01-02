@@ -51,6 +51,8 @@ pub(crate) struct Target {
     /// The object gets a section per constant, beside [`Target::function_sections`]
     /// ([`crate::emit_hook_object`]).
     pub data_sections: bool,
+    /// The object goes into a library another program loads (`CodegenOptions::library`).
+    pub library: bool,
     /// A WebAssembly program of several threads ([`THREADS`]): its memory is shared, so atomic
     /// operations are the engine's atomic instructions and each thread has its own thread-local
     /// values. `triple` is LLVM's, without the suffix.
@@ -80,6 +82,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             lanes: false,
             parts: false,
             data_sections: false,
+            library: false,
         });
     }
     let mut parts = triple.split('-');
@@ -103,6 +106,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             lanes: true,
             parts: false,
             data_sections: false,
+            library: false,
             threads: false,
             triple,
             os,
@@ -212,6 +216,12 @@ impl Target {
         })
     }
 
+    /// clang flag for real thread data on Android: without an API level in the triple clang takes one
+    /// that had none, and emulates it with calls no library of a program has.
+    pub fn thread_data_arg(&self) -> Option<&'static str> {
+        (System::of(&self.triple) == Some(System::Android)).then_some("-fno-emulated-tls")
+    }
+
     /// Whether the program is one for iOS. The simulator's run on a Mac's processor, so they have
     /// all that macOS' have.
     fn is_ios(&self) -> bool {
@@ -222,12 +232,6 @@ impl Target {
     /// ([`Target::deployment_target_arg`] is macOS's).
     pub fn clang_triple(&self) -> String {
         clang_triple(&self.triple)
-    }
-
-    /// clang flag for real thread data on Android: without an API level in the triple clang takes one
-    /// that had none, and emulates it with calls no library of a program has.
-    pub fn thread_data_arg(&self) -> Option<&'static str> {
-        (System::of(&self.triple) == Some(System::Android)).then_some("-fno-emulated-tls")
     }
 
     /// Whether code for this target must be position independent (PIE executables).

@@ -106,12 +106,11 @@ fn a_record_cast_to_a_package_s_type_is_what_it_is_whole() {
     check_programs("entries", &programs);
 }
 
-/// Keys an object has that its type lacks: given by the package, which is for the program to know, and
-/// given by the program to objects whose values the package lists.
+/// Keys an object has that its type lacks: given by the package, whose unit keeps which objects it
+/// gives one, and given by the program to objects whose values the package lists.
 #[test]
 fn keys_a_type_lacks_are_there_for_a_package_and_from_one() {
-    let why = Some("one of them gives an object a key its type lacks");
-    check_programs("keys", &[("marked", why)]);
+    check_programs("keys", &[("marked", None)]);
     check_programs("values", &[("plain", None), ("more", None)]);
 }
 
@@ -477,6 +476,75 @@ console.log(new Counter().run());
         assert_eq!(ran.ok, !refused, "{}{}", ran.out, ran.err);
         let why = "a method named `run` may use `this`";
         assert_eq!(ran.err.contains(why), refused, "{}", ran.err);
+    }
+}
+
+/// A package's constant that no code reads is made all the same, and what its value needs generated is known
+/// only once the program's module state is. The next round is given that code, and has to take it: it was asked
+/// for anew until the check gave up. Each run is the first of its directory, as a check that went well leaves
+/// the code for the next one.
+#[test]
+fn the_json_code_of_a_package_s_constant_that_nobody_reads_is_taken() {
+    let lib = |constant: &str| {
+        format!(
+            r#"export interface Shown {{
+  show(): string;
+}}
+
+// A method that runs through an interface and needs generated code has the whole program looked through for it.
+export class Held<T> implements Shown {{
+  constructor(readonly value: T) {{}}
+  show(): string {{
+    return JSON.stringify(this.value);
+  }}
+}}
+
+{constant}
+"#
+        )
+    };
+    let app = r#"import { Held, Shown } from "lib";
+
+const all: Shown[] = [new Held<string>("a"), new Held<number[]>([1, 2])];
+console.log(all.map((s) => s.show()).join(" "));
+"#;
+    let written = r#"function written(text: string): string {
+  return JSON.stringify(JSON.parseValue(text), null, 2);
+}
+const first: string = written("[1]");"#;
+    let read = r#"type Row = { a: number | string };
+function rows(): Row[] {
+  return JSON.parse<Row[]>('[{"a":"b"}]');
+}
+const first: Row[] = rows();"#;
+    // A field that may be absent: the objects read carry the order of their keys.
+    let kept_order = r#"type Row = { a: number | string; b?: boolean | null };
+function keys(): number {
+  const row: any = JSON.parse<Row>('{"b":true,"a":1}');
+  return Reflect.ownKeys(row).length;
+}
+const first: number = keys();"#;
+    for constant in [written, read, kept_order] {
+        for how in [
+            How::Whole,
+            How::Units {
+                packages: "off",
+                make: true,
+            },
+            ALL,
+        ] {
+            let dir = test_dir::TestDir::new();
+            write(dir.path(), "lib", "n", app);
+            std::fs::write(dir.path().join("lib/src/lib.velt"), lib(constant)).unwrap();
+            let ran = run(dir.path(), how);
+            assert_eq!(
+                (ran.out.as_str(), ran.ok),
+                ("\"a\" [1,2]\n", true),
+                "{}{}",
+                ran.err,
+                ran.said
+            );
+        }
     }
 }
 

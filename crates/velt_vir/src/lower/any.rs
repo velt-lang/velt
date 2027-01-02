@@ -5,7 +5,7 @@
 //!
 //! | slot | entry |
 //! |---|---|
-//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address), with [`TAG_ARRAY_BIT`] in an array's table (any_length.rs) |
+//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address), with [`TAG_ARRAY_BIT`] in an array's table and the length in a tuple's (any_length.rs) |
 //! | 1 | `AnyTruthy`: `(data: ptr) -> bool` |
 //! | 2 | `AnySame`: `(a: ptr, b: ptr, mode: u8) -> bool`, `===` of two data pointers of this type; `mode` (`ANY_SAME_*`, any_eq.rs) asks for SameValueZero or SameValue, which only a C struct's content needs here |
 //! | 3 | `AnyNumber`: `(data: ptr) -> f64`, JavaScript's `ToNumber` (booleans, numbers and strings; every type in a program with operators on `any`, any_number.rs) |
@@ -57,6 +57,9 @@ pub(super) const TAG_ARRAY_BIT: u64 = 8;
 pub(super) const TAG_BUFFER_BIT: u64 = 16;
 /// A function whose box a cycle collection looks into (weak_object.rs `traces_fn_box`).
 pub(super) const TAG_FN_BOX_BIT: u64 = 32;
+/// A tuple, whose number of elements is the bits from [`TAG_TUPLE_LEN`] on (any_length.rs).
+pub(super) const TAG_TUPLE_BIT: u64 = 64;
+pub(super) const TAG_TUPLE_LEN: u32 = 7;
 pub(super) const TAG_MASK: u64 = 7;
 
 /// `typeof` text of each tag.
@@ -98,38 +101,6 @@ impl Cx<'_> {
             }
             _ => false,
         }
-    }
-
-    /// Is `t` `any`, `unknown` or `object`, or an array, tuple, union or nullable type holding
-    /// one (`Intrinsic::HoldsDynamic`): a type whose JavaScript text is the value's, not its
-    /// static `ToString` (a `Function` is not written as a dynamic value's text)?
-    pub(super) fn holds_dynamic(&mut self, t: TyId) -> bool {
-        match self.raw_kind(t).clone() {
-            TyKind::Dyn(d, _) if self.hir.function() == Some(d) => false,
-            TyKind::Array(e) | TyKind::Option(e, _) => self.holds_dynamic(e),
-            TyKind::Tuple(es) => es.iter().any(|e| self.holds_dynamic(*e)),
-            TyKind::Adt(d, _) if matches!(self.hir.def(d), hir::Def::Enum(e) if e.is_union) => {
-                let n = self.enum_def(d).variants.len() as u32;
-                (0..n).any(|v| {
-                    let member = self.variant_tys(t, v);
-                    member.iter().any(|m| self.holds_dynamic(*m))
-                })
-            }
-            _ => self.is_dynamic(t),
-        }
-    }
-
-    /// [`Self::holds_dynamic`], or a class instance (`Intrinsic::HoldsDynamicOrClass`). A union
-    /// (`"x" | "y"`, an `Adt` of an enum definition) is neither. A class instance inside `null` /
-    /// `undefined` (`C | null`) is one too: as an `any`, the nothing is written as such (#5385).
-    pub(super) fn holds_dynamic_or_class(&mut self, t: TyId) -> bool {
-        let class = |d: &hir::Def| matches!(d, hir::Def::Adt(a) if a.kind == hir::AdtKind::Class);
-        let mut core = t;
-        while let TyKind::Option(e, _) = self.raw_kind(core) {
-            core = *e;
-        }
-        self.holds_dynamic(t)
-            || matches!(self.raw_kind(core), TyKind::Adt(d, _) if class(self.hir.def(*d)))
     }
 
     /// Is `t` `object` or `Function` (issue #926)?

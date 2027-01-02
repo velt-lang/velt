@@ -28,12 +28,15 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{run_linker, LinkRequest};
+use crate::{run_linker, wasm_host, LinkRequest};
 
 /// File name of the WebAssembly runtime library: velt_support's archive for the target.
 pub const RUNTIME_LIB_NAME: &str = "libvelt_support.a";
 
 const STACK_SIZE: &str = "stack-size=8388608";
+
+/// Exports a function that the link has; names one that it lacks without an error.
+const IF_DEFINED: &str = "--export-if-defined=";
 
 /// What a browser module exports besides `memory`: its entry, the turns the JS host drives
 /// (std/lang/hooks/sched_host.velt: only a program that runs tasks has them, and the glue calls
@@ -117,10 +120,34 @@ pub fn link(req: &LinkRequest, flavor: WasmFlavor) -> Result<(), String> {
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
-    let (mut cmd, flavor_args) = find_wasm_ld()?;
-    cmd.args(flavor_args);
-    cmd.args(args(req, flavor)?);
-    run_linker(cmd).map_err(explain_missing_symbols)
+    let all = args(req, flavor)?;
+    let run = |args: &[OsString]| {
+        let (mut cmd, flavor_args) = find_wasm_ld()?;
+        cmd.args(flavor_args);
+        cmd.args(args);
+        run_linker(cmd).map_err(explain_missing_symbols)
+    };
+    if !req.release || flavor != WasmFlavor::Browser {
+        return run(&all);
+    }
+    // First without what the glue calls for some modules only, then with what this one needs of it, and
+    // again as long as that brings in something that needs more.
+    let mut needed: Vec<&str> = vec![];
+    loop {
+        let left_out = |a: &&OsString| {
+            let name = a.to_str().and_then(|a| a.strip_prefix(IF_DEFINED));
+            name.is_some_and(|n| wasm_host::ASKED.contains(&n) && !needed.contains(&n))
+        };
+        let args: Vec<OsString> = (all.iter().filter(|a| !left_out(a)).cloned()).collect();
+        run(&args)?;
+        let module = std::fs::read(req.output)
+            .map_err(|e| format!("cannot read {}: {e}", req.output.display()))?;
+        let more = wasm_host::needed(&module);
+        if more.iter().all(|n| needed.contains(n)) {
+            return Ok(());
+        }
+        needed.extend(more);
+    }
 }
 
 fn args(req: &LinkRequest, flavor: WasmFlavor) -> Result<Vec<OsString>, String> {
@@ -359,6 +386,7 @@ mod tests {
             release: true,
             native: &[],
             c_libs: &[],
+            library: None,
         };
         let args: Vec<String> = args(&req, WasmFlavor::Browser)
             .unwrap()

@@ -289,7 +289,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         return ensure_global(cx, d);
     }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
-    if let (Some(i), false, false) = (&init, mutable, cx.scopes[module].is_std) {
+    if let (Some(i), false) = (&init, cx.scopes[module].is_std) {
         cx.note_made_of(crate::extra_keys::named::Constant::Global(d), i, None);
     }
     // Kept as well when a function value in the initializer reads the constant.

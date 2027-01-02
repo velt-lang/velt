@@ -1,0 +1,16 @@
+text TypeError v.join is not a function
+number TypeError v.join is not a function
+none TypeError Cannot read properties of null (reading 'join')
+object TypeError v.join is not a function
+list 1,,x
+missing TypeError Cannot read properties of undefined (reading 'join')
+named TypeError body.text.join is not a function
+without one TypeError body.number.join is not a function
+here tags.join is not a function
+own 1 ! own 0 undefined
+its own error RangeError own
+1,,x 1  x 1nullnullx 1,,x
+1+2
+later v.join is not a function
+later v.join is not a function
+later 1,,x

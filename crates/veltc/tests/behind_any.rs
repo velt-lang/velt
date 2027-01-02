@@ -40,8 +40,9 @@ fn a_small_program_checks_little_of_std() {
     let tmp = test_dir::TestDir::new();
     let hello = std_bodies(tmp.path(), "console.log(\"hi\");\n");
     // On Windows std finds the zone by the `TZ` of the environment, whose text it reads and searches:
-    // 323 there, 262 elsewhere.
-    let date = if cfg!(windows) { 355 } else { 290 };
+    // 323 there, 262 elsewhere. And 24 for the `RangeError` that `toISOString` may throw out of the program:
+    // 22 write an uncaught error (a `throw` of the program's own brings them and 92 more), 2 throw this one.
+    let date = if cfg!(windows) { 380 } else { 315 };
     let programs = [
         ("a class", 75, "class P { constructor(public n: i64) {} }\nconst p = new P(3);\nconsole.log(`${p.n}`);\n"),
         ("split", 210, "for (const w of \"a b\".split(\" \")) { console.log(w.trim()); }\n"),

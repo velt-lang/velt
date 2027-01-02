@@ -5,6 +5,8 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+use velt_common::ndk::Ndk;
+
 use crate::kit::{self, android, Kit, KitKind};
 use crate::{host_libs, native, LinkRequest};
 
@@ -21,9 +23,9 @@ pub(crate) fn flavor(kind: KitKind) -> &'static str {
 pub(crate) fn args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     match kit.kind {
         KitKind::WindowsMsvc => coff_args(req, kit),
-        KitKind::LinuxGnu => Ok(elf_gnu_args(req, kit)),
+        KitKind::LinuxGnu => elf_gnu_args(req, kit),
         KitKind::LinuxMusl => elf_musl_args(req, kit),
-        KitKind::Android => Ok(elf_bionic_args(req, kit)),
+        KitKind::Android => elf_bionic_args(req, kit),
         KitKind::MacOs => Ok(macho_args(req, kit)),
         KitKind::Ios => Err("a program for iOS is linked by Xcode".into()),
     }
@@ -76,15 +78,20 @@ fn coff_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
 
 /// `ld.lld` for glibc: a position-independent executable against the kit's stub libraries,
 /// started by the kit's `crt1.o`.
-fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
+fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     let (loader, _) = kit::linux_dynamic_loader(kit.arch);
     let mut args = elf_common_args(req);
-    args.extend(["-pie", "--dynamic-linker", loader].map(OsString::from));
+    match req.library {
+        Some(_) => args.extend(crate::library::elf_args(req)?),
+        None => args.extend(["-pie", "--dynamic-linker", loader].map(OsString::from)),
+    }
     // A package's shared library may refer to glibc symbols the stubs don't list; the dynamic
     // loader resolves them at run time.
     args.push("--allow-shlib-undefined".into());
     args.extend(["-o".into(), req.output.into()]);
-    args.push(kit.file("crt1.o").into());
+    if req.library.is_none() {
+        args.push(kit.file("crt1.o").into());
+    }
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
@@ -107,40 +114,32 @@ fn elf_gnu_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
     }
     args.push("--no-as-needed".into());
     args.push(req.runtime_lib.into());
-    args
+    Ok(args)
 }
 
-/// `ld.lld` for Android: a position-independent executable (bionic's loader takes no other) against
-/// the kit's stubs of bionic. The unwinder is LLVM's, in the runtime's archive with names no library
-/// sees, so bionic's own, there from API level 30 on, is never half of it.
-fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Vec<OsString> {
-    let start = ["-pie", "--dynamic-linker", android::LOADER].map(OsString::from);
-    elf_bionic(req, kit, start.into(), "crt1.o")
-}
-
-/// A shared library for Android, which an app loads (`System.loadLibrary`): it exports what the
-/// version script `exports` names as global, and calls its own functions directly (`-Bsymbolic`:
-/// the objects' unwind tables name them by distance). The file's own name is its `DT_SONAME`. A name
-/// that nothing defines is an error here, not when the app starts.
-pub(crate) fn elf_bionic_library_args(
-    req: &LinkRequest,
-    kit: &Kit,
-    exports: &Path,
-) -> Vec<OsString> {
-    let mut start: Vec<OsString> = ["-shared", "-Bsymbolic", "-z", "defs"]
-        .map(OsString::from)
-        .into();
-    start.push(path_arg("--version-script=", exports));
-    if let Some(name) = req.output.file_name() {
-        start.extend(["-soname".into(), name.into()]);
-    }
-    elf_bionic(req, kit, start, "crt_shared.o")
-}
-
-/// What both have: `kind`, the arguments for the sort of file it is, and its startup object.
-fn elf_bionic(req: &LinkRequest, kit: &Kit, kind: Vec<OsString>, crt: &str) -> Vec<OsString> {
+/// `ld.lld` for Android, against the kit's stubs of bionic: a position-independent executable (its
+/// loader takes no other), or a shared library that an app loads (`System.loadLibrary`). The unwinder is
+/// LLVM's, in the runtime's archive with names no library sees, so bionic's own, there from API level 30
+/// on, is never half of it.
+fn elf_bionic_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> {
     let mut args = elf_common_args(req);
-    args.extend(kind);
+    let crt = match req.library {
+        None => {
+            args.extend(["-pie", "--dynamic-linker", android::LOADER].map(OsString::from));
+            "crt1.o"
+        }
+        Some(_) => {
+            args.extend(crate::library::elf_args(req)?);
+            // Its own functions are called directly, also those it exports: the objects' unwind tables
+            // name them by distance. A name that nothing defines is an error here, not when the app
+            // starts.
+            args.extend(["-Bsymbolic", "-z", "defs"].map(OsString::from));
+            if let Some(name) = req.output.file_name() {
+                args.extend(["-soname".into(), name.into()]);
+            }
+            "crt_shared.o"
+        }
+    };
     for size in ["max-page-size", "common-page-size"] {
         let value = format!("{size}={}", android::MAX_PAGE_SIZE);
         args.extend(["-z".into(), value.into()]);
@@ -156,12 +155,29 @@ fn elf_bionic(req: &LinkRequest, kit: &Kit, kind: Vec<OsString>, crt: &str) -> V
     args.extend(req.objects.iter().map(OsString::from));
     args.extend(native::static_objects(req.native));
     args.extend(native::lld_shared_args(req.native));
-    args.extend(native::c_lib_args(req.c_libs, BIONIC_LIBS));
+    args.extend(system_lib_args(req)?);
     args.push("--as-needed".into());
-    args.extend(android::LIBS.map(|(soname, _)| kit.file(soname).into()));
+    args.extend(android::LIBS.map(|soname| kit.file(soname).into()));
     args.push("--no-as-needed".into());
     args.push(req.runtime_lib.into());
-    args
+    Ok(args)
+}
+
+/// Android's libraries beyond the C library's that the program names (`-llog`, `-landroid`), which the NDK
+/// has stubs of.
+fn system_lib_args(req: &LinkRequest) -> Result<Vec<OsString>, String> {
+    let mut args = native::c_lib_args(req.c_libs, BIONIC_LIBS);
+    if !args.is_empty() {
+        let names: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        let ndk = Ndk::find().map_err(|e| {
+            let names = names.join(" ");
+            format!("the program links `{names}`, whose libraries Android's NDK has: {e}")
+        })?;
+        let mut dir = OsString::from("-L");
+        dir.push(ndk.libraries(req.target));
+        args.insert(0, dir);
+    }
+    Ok(args)
 }
 
 /// The C libraries a program names that are bionic's: threads, clocks and the unwinder are in `libc.so`
@@ -306,6 +322,7 @@ mod tests {
             release,
             native: &[],
             c_libs: &[],
+            library: None,
         }
     }
 

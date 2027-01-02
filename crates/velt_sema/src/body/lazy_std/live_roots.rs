@@ -95,6 +95,11 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
     if cx.freezes_arrays() {
         super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
     }
+    // A record's writes, which ask whether it was frozen through a view of it (velt_vir `frozen_mark.rs`).
+    let freezes = !cx.objects.frozen_keys.is_empty() || !cx.objects.freezable.is_empty();
+    if freezes && cx.sees_through_objects() {
+        super::note_std_uses(cx, vec!["recordFrozen".to_string()], vec![]);
+    }
     string_tag_root(cx);
     added_keys_root(cx);
     velt_dev_root(cx);
@@ -364,6 +369,9 @@ fn listed_hooks(cx: &Ctx) -> std::rc::Rc<Vec<ListedHook>> {
     }
 }
 
+/// The module of a panic's message in parts.
+const PANIC_PARTS: &str = "lang_hooks_panic_parts";
+
 /// [`listed_hooks`], looked up.
 fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // Not module_blocks.velt's (`super::super::module_hooks`): they are live once the program has
@@ -385,6 +393,8 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
             && h.module_entry != blocks
             && h.module_entry != share_off
             && h.module_entry != own
+            // A panic in parts is WebAssembly's (`super::super::panic_parts`).
+            && (cx.wasm32 || h.module_entry != PANIC_PARTS)
             && !job(h.qualified())
     });
     looked

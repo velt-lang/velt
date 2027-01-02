@@ -47,6 +47,7 @@
 //! | WatchLocked | `(ask: ptr)`                     | what a transfer asks of the object a lock counts at `ask`, by the word after it (closure_left.rs) |
 //! | EnvReplaced | `(slot: ptr)`                    | release the closure environment in `slot`, a copy of which took its place (closure_left.rs) |
 //! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
+//! | EnvRelease | `(p: ptr)`                        | release one reference to the closure environment at slot `p` (drop.rs `drop_closure`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
 //! their vtable (slots -1/-2/-3/-6, glue/vtable.rs), so a `Dog` held as an `Animal` releases
@@ -91,7 +92,7 @@ mod trace_dyn;
 mod trace_env;
 mod transfer;
 mod transfer_env;
-pub(in crate::lower) use transfer_env::callers_captures;
+pub(in crate::lower) use transfer_env::{callers_captures, find_callers_captures};
 mod transfer_result;
 mod transfer_settle;
 pub(in crate::lower) mod vtable;
@@ -210,6 +211,9 @@ pub(crate) enum Glue {
     ObjTrace,
     WeakRetain,
     WeakRelease,
+    /// `(value: ptr) -> bool`: marks an object of the class, or the value of the type at the address, and what it
+    /// holds as lasting, and asks the functions in them to last (module_state/lasting_deep.rs).
+    AskLast,
     WeakBoxTrace,
     /// The trace of the box of a function value of the type (trace_env.rs).
     FnBoxTrace,
@@ -257,7 +261,7 @@ pub(crate) enum Glue {
     /// `(data, op, index, text, value) -> u64`: reflection (any_reflect.rs).
     AnyReflect,
     /// What an array of a view type needs where it is a view, or empty (array_view/past.rs).
-    View(ViewPart),
+    View(ViewPart, bool),
     ProxyGet,
     /// `ProxyGet` that gives back what the trap throws (proxy_routed.rs).
     ProxyGetTry,
@@ -344,6 +348,9 @@ pub(crate) enum Glue {
     ViewDrop,
     MirrorDrop,
     CellRelease,
+    /// `(p)`: release one reference to the closure environment at slot `p` (drop.rs
+    /// `drop_closure`, once the reads end).
+    EnvRelease,
     WatchLocked,
     EnvReplaced,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
@@ -397,6 +404,7 @@ impl Glue {
             | Glue::ViewDrop
             | Glue::MirrorDrop
             | Glue::CellRelease
+            | Glue::EnvRelease
             | Glue::WatchLocked
             | Glue::EnvReplaced
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
@@ -438,7 +446,7 @@ impl Glue {
                 (vec![U64], Unit)
             }
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
-            Glue::AnyTruthy => (vec![Ptr], Bool),
+            Glue::AnyTruthy | Glue::AskLast => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
             Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
@@ -461,7 +469,7 @@ impl Glue {
             Glue::AnyReflect => (vec![Ptr, U64, U64, Ptr, Ptr], U64),
             Glue::ProxyGet | Glue::ProxySet => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::ProxyGetTry => (vec![Ptr, Ptr, Ptr, Ptr], Bool),
-            Glue::View(part) => part.sig(),
+            Glue::View(part, throws) => part.sig(throws),
             Glue::SpreadTaken => (vec![Ptr, Ptr, Ptr], Unit),
             Glue::SpreadFields | Glue::SpreadKeep | Glue::SpreadTake => (vec![Ptr, Ptr], Unit),
             Glue::SpreadCopy => (vec![Ptr, Ptr, Ptr, Ptr, Bool, Ptr], Ptr),
@@ -570,6 +578,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::WeakRetain => lw.weak_retain_body(args[0], ty),
             Glue::WeakRelease => lw.weak_release_body(args[0], ty),
             Glue::AnyTruthy => lw.any_truthy_body(args[0], ty),
+            Glue::AskLast => lw.ask_last_body(args[0], ty),
             Glue::AnySame => lw.any_same_body(args[0], args[1], args[2], ty),
             Glue::AnyNumber => lw.any_number_body(args[0], ty),
             Glue::AnyHash => lw.any_hash_body(args[0], a(1), ty),
@@ -603,7 +612,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::AnyAccessor => lw.any_accessor_body((args[0], args[1], args[2], args[3]), ty),
             Glue::AnyReflect => lw.any_reflect_glue(&args, ty),
             Glue::ProxyGet => lw.proxy_get_glue(args[0], args[1], args[2], ty),
-            Glue::View(part) => lw.view_glue(part, &args, ty),
+            Glue::View(part, throws) => lw.view_glue((part, throws), &args, ty),
             Glue::ProxyGetTry => lw.proxy_get_try_glue([args[0], args[1], args[2], args[3]], ty),
             Glue::SpreadFields | Glue::SpreadTake => {
                 lw.spread_fields_glue((args[0], args[1]), g == Glue::SpreadTake, ty);
@@ -669,6 +678,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 lw.release_cell_ptr(cell, ty);
                 lw.terminate(vir::Terminator::Return(super::unit()));
             }
+            Glue::EnvRelease => {
+                let slot = lw.operand_place(a(0), Ty::Ptr);
+                let env = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
+                let drop = lw.env_drop_entry(env.clone());
+                lw.call_entry(drop, vec![env], vec![Ty::Ptr], Ty::Unit);
+                lw.terminate(vir::Terminator::Return(super::unit()));
+            }
             Glue::WatchLocked => lw.watch_locked_body(args[0], ty),
             Glue::EnvReplaced => lw.env_replaced_body(args[0]),
             Glue::MirrorDrop => {
@@ -714,11 +730,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 | Glue::AnyGetNamed
                 | Glue::Uncaught
                 | Glue::ReportMain
-                | Glue::View(_)
+                | Glue::View(..)
         ) {
             f.inline = vir::Inline::Never;
             f.rare = true;
-            f.keeps_registers = matches!(g, Glue::View(_));
+            f.keeps_registers = matches!(g, Glue::View(..));
         }
         f
     }

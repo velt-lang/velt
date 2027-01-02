@@ -2,13 +2,13 @@
 // (rt_abi.md "Symbols"). A symbol is the address of a 32-byte record: its description (a
 // string's three words, `""` without one), then a key word. `Symbol()` at run time makes a
 // record here: it lives as long as the process and holds a reference to its description for
-// good. Records are carved from chunks of `#symbol-record`'s memory (the C library's, outside
+// good. Records are carved from chunks of `#sym-mem`'s memory (the C library's, outside
 // the leak counts, as the registry's records are; the compiled code's allocator in the
 // browser), one chunk at a time per thread: a `calloc` per record cost a few hundred
 // instructions each. The compiler's records (well-known symbols, module constants) are
 // read-only data of the same layout.
 
-import { recordMemory } from "#symbol-record";
+import { recordMemory } from "#sym-mem";
 import {
   addressLoad,
   addressStore,
@@ -31,7 +31,7 @@ const END = new ThreadLocal<u64>(0);
 
 /**
  * A record's memory, aligned to 8, never freed: not zeroed in the browser, whose
- * `#symbol-record` memory is the allocator's (record_mem_js.velt).
+ * `#sym-mem` memory is the allocator's (record_mem_js.velt).
  */
 function carve(): usize {
   let at = NEXT.get() as usize;

@@ -73,6 +73,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             cast_fail: Default::default(),
             field_write: false,
             live_tag: None,
+            known_proxy: false,
             any_write: false,
             any_exact_args: false,
             keeps_members: false,
@@ -339,6 +340,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         if f.is_async {
             return Self::build_async_new(cx, def, targs);
         }
+        cx.note_list_writes(def, targs);
         let instance = (f.captures.is_empty()).then(|| cx.callee_id(def, targs));
         let mut lw = FnLower::bare(cx, targs.to_vec());
         lw.instance = instance;

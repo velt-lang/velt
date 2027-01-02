@@ -46,6 +46,7 @@ mod literal_method;
 mod live;
 mod live_set;
 mod number_text;
+mod panic_parts;
 mod record_conversions;
 mod sched_lists;
 mod share_off;
@@ -56,7 +57,9 @@ mod units_defs;
 
 pub(crate) use record_conversions::record_args;
 pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
-use sched_lists::{sched_job_hooks, SCHED_CELL_HOOKS, SCHED_JOBS};
+use sched_lists::{
+    first_thread_hook, sched_job_hooks, LIBRARY_HOOKS, SCHED_CELL_HOOKS, SCHED_JOBS,
+};
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
@@ -70,7 +73,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
 pub(crate) use live::roots::{finish_kept, named_by_module};
 pub(crate) use live::{
     all_noted, enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made,
-    note_facts, note_new_facts, program_notes, used_before, walk_again, OWN_JSON_MODULE,
+    never_runs_in, note_facts, note_new_facts, program_notes, used_before, walk_again,
+    OWN_JSON_MODULE,
 };
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
@@ -188,6 +192,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
                 && !SCHED_HOOKS.contains(&qualified)
                 && !SCHED_JOBS.iter().any(|j| j.1 == qualified)
                 && !HOST_HOOKS.contains(&qualified)
+                && !panic_parts::PANIC_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
                 && !velt_common::std_hooks::OWN_MODULE_ENTRIES.contains(&h.module_entry)
@@ -222,6 +227,7 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_delete_one_or_throw),
     velt_common::std_hook!(record_delete_caught),
     velt_common::std_hook!(record_extend_caught),
+    velt_common::std_hook!(record_set_caught),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -252,10 +258,8 @@ pub(crate) struct Lazy {
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
-    /// `velt dev` runs the program (`CheckOptions::supervised`).
-    pub supervised: bool,
-    /// The build makes the patterns' programs (`CheckOptions::regex_images`).
-    pub regex_images: bool,
+    pub supervised: bool, // `velt dev` runs the program (`CheckOptions::supervised`)
+    pub regex_images: bool, // `CheckOptions::regex_images`
     /// Nothing lowers the checked program (`CheckOptions::check_only`): see [`lowers`].
     pub check_only: bool,
     /// Per module: how it is checked (empty while off).
@@ -289,16 +293,12 @@ pub(crate) struct Lazy {
     /// Types found to hold no record with string keys (`record_conversions::holds_string_record`):
     /// asked again for every definition whose code has them.
     no_string_record: FxHashSet<TyId>,
-    /// Have [`RECORD_HOOKS`] been reached?
-    record_hooks: bool,
-    /// Have [`SCHED_HOOKS`] been reached?
-    sched_hooks: bool,
+    record_hooks: bool, // have [`RECORD_HOOKS`] been reached?
+    sched_hooks: bool,  // have [`SCHED_HOOKS`]?
     /// The jobs whose hooks were demanded ([`SCHED_JOBS`]).
     sched_jobs: u32,
-    /// Have [`MODULE_HOOKS`] been reached?
-    module_hooks: bool,
-    /// Have [`share_off::SHARE_OFF_HOOKS`] been reached?
-    share_off_hooks: bool,
+    module_hooks: bool,    // have [`MODULE_HOOKS`]?
+    share_off_hooks: bool, // have [`share_off::SHARE_OFF_HOOKS`]?
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
     /// The methods using `this` of the object literals the program's own code puts into an
@@ -585,9 +585,11 @@ pub(crate) fn reach(cx: &mut Ctx) {
         if lowers {
             sched_hooks(cx, &mut found);
             sched_job_hooks(cx, &mut found);
+            first_thread_hook(cx, &mut found);
             module_hooks(cx, &mut found);
             share_off::share_off_hooks(cx, &mut found);
             cpu_hook(cx, &mut found);
+            panic_parts::panic_hooks(cx, &mut found);
             string_core::string_core(cx, &mut found);
         }
         let mut checked = false;
@@ -617,7 +619,7 @@ pub(super) fn units_restart(cx: &mut Ctx) {
 /// hooks for module state ([`module_hooks`], velt_vir `module_state.rs`), and never calls a task or
 /// timer hook (#2649 P3(a)).
 fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.tasks;
+    let wanted = cx.lazy.live.tasks || cx.library;
     if cx.lazy.sched_hooks || !wanted {
         return;
     }
@@ -653,6 +655,10 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     demanded::hooks(cx, SCHED_HOOKS, found);
     if cx.wasm32 {
         demanded::hooks(cx, HOST_HOOKS, found);
+    }
+    if cx.library {
+        cx.demand_std(velt_common::std_module!(lang_hooks_sched_library));
+        demanded::hooks(cx, LIBRARY_HOOKS, found);
     }
     if cfg!(debug_assertions) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
@@ -721,7 +727,9 @@ fn check_found(cx: &mut Ctx, d: DefId) -> bool {
         DefInfo::Global(g) => g.state == BodyState::Unchecked,
         _ => false,
     };
-    if !unchecked {
+    // (The passes took one that was checked for one nobody runs: `ownership::patch::told_modes`.)
+    let unsaid = || cx.lazy.finishing() && cx.kept_fns.unsaid.contains(&d);
+    if !unchecked && !unsaid() {
         return false;
     }
     // The passes after the bodies' check have run: they would not see this body. The next round

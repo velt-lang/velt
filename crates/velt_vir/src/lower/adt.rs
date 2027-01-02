@@ -199,6 +199,7 @@ impl FnLower<'_, '_> {
         let ops = self.stored_fields(ty, ops);
         let sparse = (ops.iter()).any(|o| matches!(o, Operand::Const(Const::Unit, _)));
         if framed && self.cx.boxed(ty) {
+            self.cx.note_made(ty);
             return self.frame_box(ty, a, |lw, at| match sparse {
                 true => lw.sparse_agg(at, a, ops),
                 false => lw.assign(at.clone(), Rvalue::Aggregate(a, ops)),
@@ -208,6 +209,7 @@ impl FnLower<'_, '_> {
         // megabytes for an array of a thousand shapes. The optimizer takes one on the stack apart,
         // and writes only what is read of it.
         if sparse && self.cx.boxed(ty) && self.cx.calls_for_size() {
+            self.cx.note_made(ty);
             let p = self.counted_alloc_of(Ty::Agg(a), ty);
             let at = self.operand_place(p.clone(), Ty::Ptr);
             self.sparse_agg(&proj(&at, Proj::Deref(Ty::Agg(a))), a, ops);
@@ -284,7 +286,9 @@ impl FnLower<'_, '_> {
 
     /// A zeroed object of class `ty` with its vtable pointer set, owned by the caller.
     pub(super) fn alloc_object_raw(&mut self, ty: TyId) -> Place {
-        self.note_made_in_read(ty);
+        if !self.dead() {
+            self.cx.note_made(ty);
+        }
         let oa = self.cx.obj_agg(ty);
         let size = self.cx.size_align(Ty::Agg(oa)).0;
         let ptr = self.object_alloc(ty);
@@ -690,9 +694,14 @@ impl FnLower<'_, '_> {
             }
             _ => VtableKey::Impl(impl_index, cty),
         };
-        let vtable = self.vtable_addr(key);
+        let proxiable = self.cx.is_any_impl(impl_index) && self.cx.proxiable(cty);
+        let vtable = match proxiable && self.known_proxy {
+            // Its table is the proxy's: no value is held with the type's own.
+            true => self.table_mark_addr(cty),
+            false => self.vtable_addr(key),
+        };
         let own = vtable.clone();
-        let (data, vtable) = match self.cx.is_any_impl(impl_index) && self.cx.proxiable(cty) {
+        let (data, vtable) = match proxiable {
             true => self.proxy_any_parts(data, vtable),
             false => (data, vtable),
         };
