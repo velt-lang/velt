@@ -169,6 +169,8 @@ pub struct Session {
     pub(crate) packages: units_pay::packages::Once,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: all_std::StdList,
+    /// The program's text as its load was guessed from it, for the note after its check.
+    texts: Option<units_pay::Texts>,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
     pub stubbed: bool,
     /// This check, of all of std, keeps what it finds of its functions (`std_known::made`).

@@ -203,7 +203,7 @@ fn each_use_of_the_programs_code_is_found_on_its_own() {
             module
         });
         let u = uses_of(parsed.iter());
-        [u.regex, u.json, u.tasks, u.message_getter]
+        [u.regex, u.json, u.tasks, u.message_getter, u.reflects]
     };
     for (n, text) in [
         (0, "const r = /ab+c/;"),
@@ -214,13 +214,16 @@ fn each_use_of_the_programs_code_is_found_on_its_own() {
         (2, "const f = async () => 1;"),
         (2, "class A { async f() {} }"),
         (3, "class A { get message(): string { return \"\"; } }"),
+        (4, "const p = new Proxy({ a: 1 }, {});"),
+        (4, "const p = Proxy.revocable({ a: 1 }, {});"),
+        (4, "console.log(Reflect.ownKeys({ a: 1 }));"),
     ] {
-        let mut only = [false; 4];
+        let mut only = [false; 5];
         only[n] = true;
         assert_eq!(uses(text), only, "{text}");
     }
     let text = "class A { static get message(): string { return \"\"; } message2 = 1; }";
-    assert_eq!(uses(text), [false; 4]);
+    assert_eq!(uses(text), [false; 5]);
 }
 
 /// `Reflect` and `Proxy` tell a check, by the text and by the code alike, and no build.

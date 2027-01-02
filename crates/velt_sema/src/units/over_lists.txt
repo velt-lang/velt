@@ -13,6 +13,7 @@ ctor_this_calls
 decorator_uses
 default_throws
 defaults_checked
+disposed_explicitly
 ext_by_iface
 ext_impls
 extensions
