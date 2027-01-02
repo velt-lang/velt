@@ -6,7 +6,7 @@ use velt_syntax::ast::ItemKind;
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 
-use super::{collect_items, declare, nested, sigs, Added, ItemDefs};
+use super::{collect_items, declare, jsx_written, nested, sigs, Added, ItemDefs};
 
 /// Definitions that are declared, and not yet collected.
 pub(crate) struct Declared {
@@ -52,6 +52,7 @@ pub(crate) fn declare_more(cx: &mut Ctx, had: &[(usize, usize)]) -> Result<Decla
             declare::declare_item(cx, m, item, &mut out.items);
         }
         nested::declare_nested_from(cx, &mut out.items, m, from);
+        jsx_written::declare_from(cx, m, from, &mut out.items);
     }
     cx.export_memo.borrow_mut().changed();
     Ok(out)

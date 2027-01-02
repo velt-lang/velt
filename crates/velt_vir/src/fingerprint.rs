@@ -46,7 +46,6 @@
 //! Fingerprints are std's SipHash with fixed keys: the same for one compiler binary, which is all
 //! either use needs (a session; a std object is keyed by the compiler that built it).
 
-mod code;
 mod entries;
 
 use std::borrow::Cow;
@@ -61,7 +60,6 @@ use crate::vir::{
     Rvalue, StaticId, Stmt, Terminator, Ty,
 };
 
-pub use code::code_bytes;
 pub use entries::{has_entry, hooks_as_entries};
 
 /// A 128-bit fingerprint (two independent 64-bit hashes of the canonical text).
@@ -76,9 +74,12 @@ pub enum Mode {
     Link,
 }
 
-/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)?
+/// Is `name` the aggregate of an async state machine (pinned to its version in hot reload)? So is a generator object's,
+/// which ends with its state: what steps, closes, traces and frees it is in its own table.
 pub fn is_state_layout(name: &str) -> bool {
-    name.ends_with(" state") || name.ends_with(" promise")
+    [" state", " promise", " generator"]
+        .iter()
+        .any(|of| name.ends_with(of))
 }
 
 /// The prints of statics by how far down they were reached ([`Canon::static_print`]).

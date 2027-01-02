@@ -16,6 +16,7 @@ import { args, exit } from "velt/process";
 import { allow } from "./allow";
 import { untestedMembers } from "./catches";
 import { missingSafety } from "./safety";
+import { takenAsAnother } from "./slots";
 import { untestedModules } from "./tested";
 
 const MAX_LINES = 400;
@@ -407,6 +408,15 @@ function lint(std: Std): Problem[] {
           file,
           "safety",
           `line ${line}: unsafe code without a \`// SAFETY:\` comment directly before it (an unsafe function: or an \`Unsafe:\` paragraph in its doc comment); a call that \`velt fmt\` wraps past 100 columns moves \`unsafe {\` below its comment: bind the call's arguments to locals first`,
+        ),
+      );
+    }
+    for (const line of takenAsAnother(text)) {
+      problems.push(
+        new Problem(
+          file,
+          "slots",
+          `line ${line}: takes a function value out of raw memory as a type this file doesn't put one in as: how a function is called depends on its type, so put it in as the type it is taken and called as (a closure of that type around it); one that is never called says \`only dropped\` in the comment above`,
         ),
       );
     }

@@ -150,6 +150,7 @@ pub(crate) fn offer(
             b.loads = None;
             b.gen.generate = None;
             b.note_late_classes(&assumed);
+            b.for_reload.had = (b.info.len() as u32, b.impls.len());
             crate::kept_copies::share(&mut b);
             b
         }
@@ -462,6 +463,7 @@ impl KeptCheck {
             crate::timings::start();
             // Before the clone, which borrows its modules: dropped after it.
             let probed;
+            let mut seconds: Vec<(DefId, velt_syntax::ast::FnDecl)> = vec![];
             let mut cx: Ctx<'static> = crate::timings::pass("kept: copy", || copies.take(kept));
             // What the kept check itself could not load (it had no loader) it went on without.
             cx.std_missed = false;
@@ -472,7 +474,7 @@ impl KeptCheck {
                 for path in loader.late.globals {
                     cx.demand_std(path);
                 }
-                cx.js_api_with_loaded(kept.modules.len())?;
+                cx.bigint_as_before(kept.modules.len())?;
             }
             let (mut more_fns, edited) = More::of(&cx, edited)?;
             let (found, mut edited_modules) = find_edited(&cx, modules, &edited)?;
@@ -556,6 +558,12 @@ impl KeptCheck {
                 }
             }
             let decided = assumed.places();
+            for &(def, m, at) in &found {
+                let item = (probed.modules.iter().find(|(i, _)| *i == m))
+                    .and_then(|(_, new)| new.ast.items.get(at.0));
+                let again = item.map(|i| crate::collect::jsx_written::again(&cx, m, def, i));
+                seconds.extend(again.transpose()?.flatten());
+            }
             let mut defs: Vec<(DefId, Code)> = vec![];
             // Where the edited code was, and where it is.
             let (mut were, mut are) = (vec![], vec![]);
@@ -586,6 +594,7 @@ impl KeptCheck {
                 }
             }
             let mut swapped = vec![];
+            defs.extend(seconds.iter().map(|(d, f)| (*d, Code::Fn(f))));
             for (m, new) in &probed.modules {
                 // The module is the edited one from here on: what a body's check reads of its
                 // module (the names its function literals take, `ast::Module::fn_names`) is the
@@ -693,7 +702,7 @@ impl KeptCheck {
                                     Some(next),
                                     None,
                                     None,
-                                    (None, None, None),
+                                    [None; 5],
                                 ));
                             }
                         }
@@ -709,28 +718,20 @@ impl KeptCheck {
                 cx.rules = crate::kept_rules::Asked::By(rules, ids);
             }
             let next = next.map(|bodies| Version::of(&cx, bodies, (loads, more_fns, more), &[]));
-            let (program, diags) = finish(cx, opts, from, assumed.clone())?;
+            let (program, diags) = crate::kept_again::finish(cx, opts, from, assumed.clone())?;
             let next = next.map(|v| v.with_said(&diags));
             Ok((
                 Reloaded::Program(program, diags),
                 next,
                 why,
                 crate::kept_rules::left(),
-                (
-                    crate::kept_calls::left(),
-                    crate::kept_block::left(),
-                    crate::ownership::libraries_left(),
-                ),
+                crate::kept_versions::left_of_passes(),
             ))
         })?;
         let mut versions = self.versions.borrow_mut();
         versions.next = next;
         (versions.more_than_literals, versions.over_all) = (why, over_all);
-        (
-            versions.calls_over_all,
-            versions.block_over_all,
-            versions.libraries_walked,
-        ) = left;
+        versions.passes_left(left);
         drop(versions);
         match &mut out {
             Reloaded::Program(program, _) => self.c.give(program),
@@ -742,36 +743,4 @@ impl KeptCheck {
         }
         Ok(out)
     }
-
-    /// Gives `program`, the last reload's, whose edits are in `files`, the numbers of `before`, the version it is
-    /// made after (`crate::kept_numbers`), or leaves it its own, and says why. `types`: `before`'s, and after them
-    /// those its lowering made.
-    pub fn align(
-        &self,
-        (before, types): (&crate::hir::Program, &crate::hir::TyTable),
-        program: &mut crate::hir::Program,
-        files: &[velt_common::FileId],
-    ) -> Result<crate::Aligned, String> {
-        let mut versions = self.versions.borrow_mut();
-        let (numbers, done) = crate::kept_numbers::align((before, types), program, files)?;
-        versions.next_numbers = numbers;
-        Ok(done)
-    }
-}
-
-/// The passes after the bodies' check, on a context whose edited bodies were checked again;
-/// any diagnostic past the first `from` refuses the reload. The program and its diagnostics.
-pub(crate) fn finish(
-    cx: Ctx<'static>,
-    opts: crate::CheckOptions,
-    from: usize,
-    assumed: Assumed,
-) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
-    let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
-    crate::timings::finish();
-    if let Some(why) = crate::kept_rules::mistrusted() {
-        return Err(why.into());
-    }
-    r.map(|(program, diags)| (Box::new(program), diags))
-        .map_err(|why| format!("the cold check: {why}"))
 }

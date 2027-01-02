@@ -78,6 +78,20 @@ pub(super) fn propagate(facts: &FxHashMap<DefId, Facts>) -> FxHashMap<DefId, Rea
     reach
 }
 
+/// Does `reach` have one of the callbacks `withs` or a function C calls?
+pub(super) fn refuses<'e>(
+    cx: &Ctx,
+    reach: &FxHashMap<DefId, Reach>,
+    withs: impl Iterator<Item = &'e hir::Expr>,
+) -> bool {
+    let named = withs.filter_map(|cb| match cb.kind {
+        hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => Some(d),
+        _ => None,
+    });
+    let from_c = super::called_by_c(cx).into_iter();
+    from_c.chain(named).any(|d| reach.contains_key(&d))
+}
+
 /// Does none of the callbacks `withs`, the functions exported to C and those C calls run code that
 /// uses module state? Only the bodies they reach are looked at. `false` when one is a function
 /// value whose body is not known.

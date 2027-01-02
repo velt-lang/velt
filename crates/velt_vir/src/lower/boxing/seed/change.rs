@@ -317,6 +317,12 @@ impl CountedSeed {
         Ok(more.or_else(|| first.map(|name| there(name))))
     }
 
+    /// Does it know every name that `other` does? What it doesn't know, [`Self::representation_change`] says
+    /// nothing of.
+    pub fn knows_all_of(&self, other: &CountedSeed) -> bool {
+        other.known.without([&self.known, &self.known]).is_empty()
+    }
+
     /// Why values the program lowered as `self` made would not fit code lowered as `next`, the
     /// next version (`velt dev` restarts then instead of swapping, #2653): a type or class both
     /// versions have that one counts and the other does not (the old code frees or reads an
@@ -332,6 +338,17 @@ impl CountedSeed {
         (self.membership_change(next))
             .or_else(|| self.choice_change(next))
             .or_else(|| self.shape_change(next))
+            .or_else(|| self.workers_change(next))
+    }
+
+    /// One reason of each kind [`CountedSeed::representation_change`] looks for, where that says the first.
+    pub fn representation_changes(&self, next: &CountedSeed) -> Vec<String> {
+        let kinds = [
+            Self::membership_change,
+            Self::choice_change,
+            Self::shape_change,
+        ];
+        kinds.iter().filter_map(|of| of(self, next)).collect()
     }
 
     fn choice_change(&self, next: &Self) -> Option<String> {

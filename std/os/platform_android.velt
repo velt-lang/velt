@@ -1,0 +1,13 @@
+// velt/os (internal): the android variant of `#os-platform` (std/imports.velt).
+
+/** Node's `process.platform` name of Android. */
+export const PLATFORM: string = "android";
+
+/**
+ * `os.tmpdir()` with no variable set: libuv's (`uv_os_tmpdir`), and so Node's, as there is no `/tmp`. An
+ * app has a directory of its own, which only its Java side knows: it sets `TMPDIR`.
+ */
+export const TMP_DEFAULT: string = "/data/local/tmp";
+
+/** `open`'s flag that closes the file in a child process, in Linux' fcntl.h (on every processor). */
+export const O_CLOEXEC: i32 = 0x80000;

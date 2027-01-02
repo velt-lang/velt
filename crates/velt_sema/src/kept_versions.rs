@@ -67,8 +67,12 @@ pub(crate) struct Versions {
     pub calls_over_all: Option<&'static str>,
     /// The same of those that look at one body at a time (`crate::kept_block`).
     pub block_over_all: Option<&'static str>,
+    /// Why the last reload asked every closure what it changes; `None`: only those the edit reaches.
+    pub captures_over_all: Option<&'static str>,
     /// Why the graph of the libraries' functions was made again (`ownership::Libraries`).
     pub libraries_walked: Option<&'static str>,
+    /// The same of the look for views of objects (`crate::view_refusal::kept`).
+    pub views_over_all: Option<&'static str>,
 }
 
 impl Default for Versions {
@@ -82,7 +86,9 @@ impl Default for Versions {
             over_all: None,
             calls_over_all: None,
             block_over_all: None,
+            captures_over_all: None,
             libraries_walked: None,
+            views_over_all: None,
         }
     }
 }
@@ -94,6 +100,21 @@ impl crate::KeptCheck {
         let mut versions = self.versions.borrow_mut();
         versions.last = versions.next.take();
         versions.numbers = std::mem::take(&mut versions.next_numbers);
+    }
+
+    /// Gives `program`, the last reload's, whose edits are in `files`, the numbers of `before`, the version it is
+    /// made after (`crate::kept_numbers`), or leaves it its own, and says why. `types`: `before`'s, and after them
+    /// those its lowering made.
+    pub fn align(
+        &self,
+        (before, types): (&crate::hir::Program, &crate::hir::TyTable),
+        program: &mut crate::hir::Program,
+        files: &[velt_common::FileId],
+    ) -> Result<crate::Aligned, String> {
+        let mut versions = self.versions.borrow_mut();
+        let (numbers, done) = crate::kept_numbers::align((before, types), program, files)?;
+        versions.next_numbers = numbers;
+        Ok(done)
     }
 
     /// Why the last reload that made a program inferred the modes of the whole of it; `None`: only of
@@ -121,6 +142,18 @@ impl crate::KeptCheck {
         self.versions.borrow().block_over_all
     }
 
+    /// Why that reload looked for the views of objects the whole program may make; `None`: it took the kept
+    /// check's answer.
+    pub fn views_over_the_whole_program(&self) -> Option<&'static str> {
+        self.versions.borrow().views_over_all
+    }
+
+    /// Why the last [`KeptCheck::reload`] asked every closure of the program whether it changes what it
+    /// captured, if it did: `None`, only those the edit reaches. For tests.
+    pub fn captures_over_the_whole_program(&self) -> Option<&'static str> {
+        self.versions.borrow().captures_over_all
+    }
+
     /// Why a check after the modes went over the whole program in that reload, though the modes
     /// didn't.
     pub fn checks_over_the_whole_program(&self) -> Option<String> {
@@ -138,4 +171,29 @@ impl crate::KeptCheck {
     pub fn not_as_literals(&self, why: String) {
         self.versions.borrow_mut().more_than_literals = Some(why);
     }
+}
+
+impl Versions {
+    /// Notes what [`left_of_passes`] says of the last reload.
+    pub(crate) fn passes_left(&mut self, left: [Option<&'static str>; 5]) {
+        [
+            self.calls_over_all,
+            self.block_over_all,
+            self.libraries_walked,
+            self.captures_over_all,
+            self.views_over_all,
+        ] = left;
+    }
+}
+
+/// Why the last check's passes that keep answers went over the whole program: the checks that go down the
+/// calls, the passes of one body, the libraries' graph, the walks of captures and the look for views. Each `None`: it didn't.
+pub(crate) fn left_of_passes() -> [Option<&'static str>; 5] {
+    [
+        crate::kept_calls::left(),
+        crate::kept_block::left(),
+        crate::ownership::libraries_left(),
+        crate::ownership::captures_left(),
+        crate::view_refusal::kept::left(),
+    ]
 }

@@ -22,6 +22,7 @@ mod debug_runtime;
 mod error_arguments;
 mod executable;
 mod file_names;
+mod for_js;
 mod heap_hooks;
 mod host_modules;
 pub(crate) mod jsx_runtime;
@@ -76,6 +77,7 @@ mod timings;
 pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
 pub use file_names::NamesFor;
+pub use for_js::load_for_js;
 pub(crate) use looked::project_settled;
 pub use looked::Looked;
 use optimize::{optimize_serving, optimize_stage};
@@ -159,6 +161,10 @@ pub struct Session {
     pub checked_twice: bool, // The errors are such a check's too, whose files aren't here.
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
+    /// Can the program's packages be in std's unit, as its last check found?
+    pub packages_fit: velt_sema::PackagesFit,
+    /// Those of them that may be there, as its last load found them.
+    pub(crate) packages: units_pay::packages::Once,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: all_std::StdList,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
@@ -309,6 +315,9 @@ pub struct Session {
     /// (`crate::generate`): a changed generator rebuilds the program. The C headers of its
     /// constants and C functions too (`native::read_c_constants`, `native::c_stamp_inputs`).
     pub generator_inputs: Vec<String>,
+    /// Which of `generator_inputs` are the files of std's prebuilt hook objects the check found, one range for each
+    /// check: what the cache had then ([`Self::read_by_generators`]).
+    pub(crate) hook_inputs: Vec<std::ops::Range<usize>>,
     /// The program or a package of it declares generated functions (`crate::generate`; std's own
     /// aside): a check that ends with errors doesn't say in `generator_inputs` what their generators read.
     pub declares_generated: bool,
@@ -343,6 +352,17 @@ pub struct Session {
 }
 
 impl Session {
+    /// `generator_inputs` without the files of std's hook objects, each once: two builds of the same sources have the
+    /// same, also where the cache had those objects for one of them alone.
+    pub(crate) fn read_by_generators(&self) -> Vec<String> {
+        let hooks = |i: &usize| self.hook_inputs.iter().any(|r| r.contains(i));
+        let read = (self.generator_inputs.iter().enumerate()).filter(|(i, _)| !hooks(i));
+        let mut read: Vec<String> = read.map(|(_, line)| line.clone()).collect();
+        read.sort_unstable();
+        read.dedup();
+        read
+    }
+
     /// An empty session.
     pub fn new() -> Self {
         Self::default()

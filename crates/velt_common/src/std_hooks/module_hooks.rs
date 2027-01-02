@@ -100,6 +100,9 @@ macro_rules! with_module_hooks {
             /// Module state's block for a slot nothing changes once it is initialized
             /// (`(desc, slot)`): without the lock then (workers).
             sched_module_fixed => lang_hooks_sched, "schedModuleFixed", sig((usize, u64) -> usize), lowered, prebuilt;
+            /// Whether functions in module state are made to last (velt_vir `module_state/lasting.rs`):
+            /// 0 with the leak counters on (workers).
+            sched_module_lasting => lang_hooks_sched, "schedModuleLasting", sig(() -> u8), lowered, prebuilt;
             /// The module lock around a `with`, `read` or `write` callback that may reach them:
             /// taken before the lock (whether it was) and given back after the unlock (workers).
             sched_module_with => lang_hooks_sched, "schedModuleWith", sig(() -> u8), lowered, prebuilt;

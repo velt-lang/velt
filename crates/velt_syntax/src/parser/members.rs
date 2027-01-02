@@ -187,7 +187,10 @@ impl<'a> Parser<'a> {
                 return self.abstract_property(lo, name, &mods);
             }
             self.override_field = mods.is_override.then_some(name.span);
-            return Ok(Member::Field(self.parse_field_rest(lo, name, &mods)?));
+            let of_class = self.class_type.is_some();
+            return Ok(Member::Field(
+                self.parse_field_rest(lo, name, &mods, of_class)?,
+            ));
         }
         if mods.readonly {
             self.error("`readonly` is not allowed on methods", name.span);
@@ -365,8 +368,21 @@ impl<'a> Parser<'a> {
     }
 
     /// `[?]: Type [= default] ;` after a field name.
-    fn parse_field_rest(&mut self, lo: u32, name: Ident, mods: &Modifiers) -> PResult<Field> {
+    fn parse_field_rest(
+        &mut self,
+        lo: u32,
+        name: Ident,
+        mods: &Modifiers,
+        of_class: bool,
+    ) -> PResult<Field> {
         let optional = self.eat(Tok::Question);
+        // `x!: T`: the program says that `x` is set before it is read, as for `let x!: T`.
+        // Whether something sets it is checked like any field's.
+        let sure = (!optional && of_class && self.at(Tok::Bang) && self.nth(1) == Tok::Colon)
+            .then(|| self.cur_span());
+        if sure.is_some() {
+            self.bump();
+        }
         if !optional && self.at(Tok::Eq) {
             return self.parse_untyped_field(lo, name, mods);
         }
@@ -389,6 +405,16 @@ impl<'a> Parser<'a> {
         };
         if let Some(d) = &default {
             self.name_fn(&name.name, d);
+        }
+        if let Some(at) = sure {
+            if mods.is_static {
+                self.error("a static field cannot have a `!` (TypeScript's TS1255)", at);
+            } else if default.is_some() {
+                self.error(
+                    "a field with a value cannot have a `!` (TypeScript's TS1263)",
+                    at,
+                );
+            }
         }
         if let (true, Some(d)) = (mods.is_declare, &default) {
             self.error("initializers are not allowed in ambient contexts", d.span);
@@ -555,7 +581,7 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         if !self.at_method_start() {
-            let field = self.parse_field_rest(lo, name, &mods)?;
+            let field = self.parse_field_rest(lo, name, &mods, false)?;
             if let Some(default) = &field.default {
                 self.error("interface fields cannot have a default value", default.span);
             }

@@ -44,6 +44,8 @@ impl Boxing {
             any_number,
             contexts,
             any_applies,
+            any_calls,
+            any_indexes,
             set_fns,
             any_promise_types,
             any_never_calls,
@@ -87,6 +89,7 @@ impl Boxing {
             iface_traced,
             env_traced,
             weak_envs,
+            weak_cells,
             closures_traced
         );
         out.join(", ")

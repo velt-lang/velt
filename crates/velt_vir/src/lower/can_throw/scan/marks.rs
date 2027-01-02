@@ -100,7 +100,9 @@ impl Scan<'_, '_> {
     /// Only of a union with a member that has a field of a name whose literals the program writes.
     pub(super) fn asks_tag(&self, t: TyId) -> bool {
         let p = self.p;
-        let tested = &p.object_views.tested;
+        let views = &p.object_views;
+        let proxied = views.proxied_tags.iter().map(|(_, n)| n);
+        let tags: Vec<&String> = (views.tested.iter().map(|(.., n)| n).chain(proxied)).collect();
         let t = match p.types.kind(t) {
             TyKind::Option(x, _) => *x,
             _ => t,
@@ -113,14 +115,14 @@ impl Scan<'_, '_> {
         };
         let written = |m: TyId| match p.types.kind(m) {
             TyKind::Adt(d, _) => match p.def(*d) {
-                Def::Adt(a) => (a.fields.iter()).any(|f| tested.iter().any(|(.., n)| *n == f.name)),
+                Def::Adt(a) => (a.fields.iter()).any(|f| tags.iter().any(|n| **n == f.name)),
                 _ => false,
             },
             TyKind::Param(_) => true,
             _ => false,
         };
         e.is_union
-            && !tested.is_empty()
+            && !tags.is_empty()
             && (e.variants.iter()).any(|v| v.payload.iter().any(|&m| written(m)))
     }
 }
