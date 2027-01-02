@@ -1,0 +1,7 @@
+interface A { a: number; } interface B { b: number; }
+const x = { a: 1, b: 2 };
+const p: A = x; const q: B = x;
+console.log(p, q);
+const n = Object.create(null);
+n.k = 1;
+console.log(n);

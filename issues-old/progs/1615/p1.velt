@@ -1,0 +1,7 @@
+interface Gt<T> { get(u: T): T; }
+class GB<T> { get(u: T): T { return u; } }
+class GI<A, T> extends GB<T> implements Gt<T> { a: A | undefined = undefined; }
+const g: Gt<number> = new GI<string, number>();
+console.log(g.get(5));
+const h: Gt<string> = new GI<number, string>();
+console.log(h.get("x"));

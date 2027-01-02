@@ -1,0 +1,4 @@
+function f<T extends number>(n: T): number { const m: number = n; console.log(m + 1, n > 2, Math.abs(n), new Array<number>(n).fill(0).length); return n * 2; }
+console.log(f(3));
+enum K { A = 2, B }
+console.log(f(K.B));

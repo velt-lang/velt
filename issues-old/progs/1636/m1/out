@@ -1,0 +1,5 @@
+main.velt:2:11: error: `T` is imported with `import type` and cannot be used as a value
+  = note: import it as a value: `import { T } from …`
+
+main.velt:2:11: error: class `T` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => T = T;` (#943)

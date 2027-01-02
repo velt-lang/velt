@@ -1,0 +1,4 @@
+const o: any = { valueOf() { return 1; } };
+console.log(Math.min(o as any, 5));
+const xs: any[] = [null, undefined, "abc", [], [4]];
+for (const x of xs) console.log(Math.abs(x));

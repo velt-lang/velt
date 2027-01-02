@@ -1,0 +1,13 @@
+p2.velt:5:11: error: `Object.create(null)` makes a `Record<string, V>`: it needs a variable or parameter of that type
+  = note: write `const d: Record<string, number> = Object.create(null);`
+
+p2.velt:3:14: error: a value of type `{ a: f64; b: f64 }` converts to `A` by copying its fields, and this program prints an `A`: Node would show the original object's fields, in its order
+  --> p2.velt:4:13: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `A` made from a `{ a: f64; b: f64 }` value is a new object with the same field values
+  = note: build the new object explicitly, `{ a: x.a }` (a new object in TypeScript too), or declare the parameter or variable as `{ a: f64; b: f64 }`
+
+p2.velt:3:30: error: a value of type `{ a: f64; b: f64 }` converts to `B` by copying its fields, and this program prints a `B`: Node would show the original object's fields, in its order
+  --> p2.velt:4:16: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `B` made from a `{ a: f64; b: f64 }` value is a new object with the same field values
+  = note: build the new object explicitly, `{ b: x.b }` (a new object in TypeScript too), or declare the parameter or variable as `{ a: f64; b: f64 }`
+exit 1

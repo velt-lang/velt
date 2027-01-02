@@ -1,0 +1,1 @@
+error: packages/bad/package.velt:5:10: error: `velt` is set by the workspace (velt.workspace.velt:4); remove it here

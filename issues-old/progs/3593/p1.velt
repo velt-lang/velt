@@ -1,0 +1,69 @@
+// A promise of task X handed to task Y and shared there (its hub on Y takes it for another task's).
+// Two holders wait in the hub: a race's (first) and a Promise.all's. X finishes the race's other
+// input, then the shared promise. Y's race then wins with the other input and drops its holder:
+// the Promise.all's holder becomes the hub's first waiter, whose waker the node's finish must reach.
+class Holder {
+  p: Promise<number>;
+  constructor(p: Promise<number>) {
+    this.p = p;
+  }
+}
+
+const OK = new Atomic<i64>(0);
+const ROUNDS: i64 = 8;
+
+async function quick(): Promise<number> {
+  await yieldNow();
+  return 1;
+}
+
+async function slow(): Promise<number> {
+  await yieldNow();
+  await yieldNow();
+  return 2;
+}
+
+async function r1f(q: Promise<number>, h: Holder): Promise<number> {
+  return await Promise.race([q, h.p]);
+}
+
+async function r2f(h: Holder): Promise<number> {
+  const v = await Promise.all([h.p]);
+  return v[0];
+}
+
+function spin(n: i64): i64 {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < n; i++) {
+    s = (s * 31 + i) % 1000003;
+  }
+  return s;
+}
+
+async function y(q: Promise<number>, p: Promise<number>): Promise<void> {
+  const a = new Holder(p);
+  const b = new Holder(a.p);
+  const r1 = r1f(q, a);
+  const r2 = r2f(b);
+  const s = spin(30000000);
+  const x = (await r1) + (await r2);
+  OK.add((x as i64) + (s < 0 ? 1 : 0));
+}
+
+async function xf(): Promise<void> {
+  const q = slow();
+  const p = quick();
+  void spawn(y(q, p), { worker: 2 });
+}
+
+async function main() {
+  for (let i: i64 = 0; i < ROUNDS; i++) {
+    void spawn(xf(), { worker: 1 });
+    const want = 3 * (i + 1);
+    while (OK.load() < want) {
+      await yieldNow();
+    }
+  }
+  console.log(`ok ${OK.load()}`);
+}
+

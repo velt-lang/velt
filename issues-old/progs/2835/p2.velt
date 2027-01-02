@@ -1,0 +1,9 @@
+let m = 0;
+class C { job: () => Promise<void> = async () => { m++; }; }
+async function main() {
+  let k = 0;
+  class D { job: () => Promise<void> = async () => { k++; }; }
+  await spawn(new D().job());
+  console.log(`k ${k}`);
+}
+main();

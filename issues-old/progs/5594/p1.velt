@@ -1,0 +1,9 @@
+type O = { n: number } & Record<string, unknown>;
+const r: Record<string, unknown> = {};
+const o = r as O;
+class C { get v() { return o.n; } m() { return o.n; } }
+async function af() { return o.n; }
+try { console.log(new C().v); } catch (e) { console.log("caught getter"); }
+try { console.log(new C().m()); } catch (e) { console.log("caught method"); }
+try { console.log([1].map(() => o.n)); } catch (e) { console.log("caught cb"); }
+try { console.log(await af()); } catch (e) { console.log("caught async"); }

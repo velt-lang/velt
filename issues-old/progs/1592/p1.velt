@@ -1,0 +1,6 @@
+const r: any = /re/g;
+console.log(String(r));
+const f: any = (x: number) => x;
+console.log(f.bind(null)(3));
+const p: any = Promise.resolve(1);
+console.log(await p);

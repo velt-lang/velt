@@ -1,0 +1,5 @@
+import type { Workspace } from "velt/package";
+export const workspace: Workspace = {
+  members: ["packages/*"],
+  velt: "0.6",
+};

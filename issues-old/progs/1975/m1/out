@@ -1,0 +1,6 @@
+     Created library package `core` (lib template)
+
+Next: cd core && velt test && velt doc
+     Created binary package `app1` (app template)
+
+Next: cd app1 && velt run && velt test

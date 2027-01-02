@@ -1,0 +1,3 @@
+string 1
+Uncaught TypeError: reading 'toISOString' through `any` is not supported for this value yet (#924) at p1.velt:4:13
+exit 1

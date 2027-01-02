@@ -1,0 +1,6 @@
+p2.velt:3:28: error: cannot use `++` on a key of a `Record<string, f64>`: the key may be missing, so `x.a` is `f64 | null`
+  = note: say what a missing key starts from: `x.a = (x.a ?? 0) + 1`
+
+p2.velt:4:28: error: cannot use `+=` on a key of a `Record<string, f64>`: the key may be missing, so `x.a` is `f64 | null`
+  = note: say what a missing key starts from: `x.a = (x.a ?? 0) + 3`
+exit 1

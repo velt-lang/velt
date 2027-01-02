@@ -1,0 +1,4 @@
+class C { n = 1; m(...r: number[]): number { return r.length; } }
+const o = new C();
+const f = o.m;
+console.log(f(1, 2));

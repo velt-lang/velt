@@ -1,0 +1,4 @@
+const s: any = "abc";
+try { s.repeat(-1); } catch (e) { console.log("caught repeat"); }
+try { s.replaceAll(/a/, "x"); } catch (e) { console.log("caught replaceAll"); }
+try { s.includes(/a/); } catch (e) { console.log("caught includes"); }

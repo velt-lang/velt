@@ -1,0 +1,4 @@
+class C { n = 1; }
+const x: C = null!; const ok = new C();
+console.log((x || ok) === ok);
+let y: C = null!; y ||= ok; console.log(y === ok);

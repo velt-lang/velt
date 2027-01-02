@@ -1,0 +1,4 @@
+p3.velt:1:15: error: `CustomEvent` is not a class
+
+p3.velt:4:15: error: cannot infer type parameter `T0` of `{ d?: T0 }`
+exit 1

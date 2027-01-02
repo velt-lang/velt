@@ -1,0 +1,5 @@
+interface Ref { (): number; __key: string }
+function isRef(v: unknown): v is Ref { return typeof v === "function" && typeof (v as { __key?: unknown }).__key === "string"; }
+const r = (() => 1) as Ref;
+r.__key = "k";
+console.log(isRef(r), isRef(() => 2), isRef("x"));

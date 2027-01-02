@@ -1,0 +1,6 @@
+class E2 extends Error {}
+async function f(): Promise<number> { if (Math.random() > 2) throw new E2("x"); return 1; }
+async function settle<T>(ps: Promise<T>[]) { const r = await Promise.allSettled(ps); console.log(r.length); }
+await settle([f()]);
+async function g<T>(a: T, b: T) { const r = await Promise.allSettled([a, b]); console.log(r.length); }
+await g(1, 2);

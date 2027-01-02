@@ -1,0 +1,5 @@
+p4.velt:7:13: error: this `instanceof` test is always false: no `AbortSignal` value is a `EventTarget`
+  = note: `AbortSignal` values are instances of `AbortSignal` or of its subclasses, and `EventTarget` is neither
+
+p4.velt:8:3: error: no method named `addEventListener` found for type `AbortSignal`
+exit 1

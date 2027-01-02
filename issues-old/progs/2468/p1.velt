@@ -1,0 +1,5 @@
+class Counter { n = 1; bump(): number { this.n++; return this.n; } }
+const o: any = new Counter();
+console.log(o["bump"]());
+const name: string = "bu" + "mp";
+console.log(o[name]());

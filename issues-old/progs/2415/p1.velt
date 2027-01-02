@@ -1,0 +1,4 @@
+enum E { A, B }
+const x: any = [0, 1];
+const es: E[] = x;
+console.log(es.length, es[1] === E.B);

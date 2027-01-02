@@ -1,0 +1,5 @@
+const o: any = { v: 5 };
+const s: string = "";
+const v = s || o.v;
+const text: string = "z";
+switch (text) { case v: console.log("v"); break; default: console.log("d"); }

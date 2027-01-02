@@ -1,0 +1,14 @@
+4 true
+t.mts:6
+const g = Object.assign(s, { name: "b" });
+                 ^
+
+TypeError: Cannot assign to read only property 'name' of object '#<Sq>'
+    at Function.assign (<anonymous>)
+    at <anonymous> (t.mts:6:18)
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+
+Node.js v22.24.0
+exit 1

@@ -1,0 +1,11 @@
+type Job = () => Promise<void>;
+async function main() {
+  let n = 0;
+  const job: Job = async () => { n++; };
+  const p: any = new Proxy({ a: 1 }, { get: (t: any, k: any): any => job });
+  const j = p.x as Job;
+  spawn(j());
+  await sleep(10);
+  console.log(`n ${n}`);
+}
+main();

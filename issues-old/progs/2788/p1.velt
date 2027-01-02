@@ -1,0 +1,11 @@
+const a = (x: number): [number, ...string[]] => [x, "q"];
+const b: (x: number) => (number | string)[] = a;
+console.log(b(1));
+function id<T extends { n: number }>(t: T): T { return t; }
+function use<T extends { n: number }>(v: T): number {
+  const g: () => { n: number } = (): T => v;
+  const h: () => T = () => v;
+  const w: () => { n: number } = h;
+  return g().n + w().n;
+}
+console.log(use({ n: 2, m: 1 }));

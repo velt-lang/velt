@@ -1,0 +1,8 @@
+const r: Record<string, unknown> = {};
+const o = r as { n?: number; g?: (x: number) => number } & Record<string, unknown>;
+const u: unknown = o.n; console.log(u, o.g === undefined);
+type G<T> = { v: T } & Record<string, unknown>;
+function get<T>(x: G<T>): T { return x.v; }
+console.log(get<number>({ v: 3 }));
+const os: { f: ((x: number) => number) | null }[] = [{ f: (x) => x }];
+if (os[0].f !== null) console.log(os[0].f(7));

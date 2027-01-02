@@ -1,0 +1,17 @@
+6 9
+8 4 static sq static
+none
+3 true Opt { id: 3 }
+[ 1, 2 ] 1
+20 2
+3 3
+B base DBbase base BB o
+12 1 12 StaticField { count: 12 }
+8 7
+T 5 [ 1 ] x
+p2 q 1
+[ 20, 30 ] 30 3
+5
+10 {"count":10}
+8 8
+s1 1

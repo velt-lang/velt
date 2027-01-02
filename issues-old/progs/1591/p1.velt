@@ -1,0 +1,2 @@
+const p: any = new Proxy({ b: 1 } as any, { deleteProperty(t: any, k: string) { return Reflect.deleteProperty(t, k); } });
+console.log(delete p.b);

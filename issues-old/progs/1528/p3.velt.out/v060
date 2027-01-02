@@ -1,0 +1,4 @@
+p3.velt:3:13: error: method `m` cannot be used as a function value
+  = note: a generic method, or one with a rest parameter, has no single function type: use it where a generic function type (`<T>(x: T) => R`) is expected, or
+  = note: wrap it in an arrow function: `(...r) => o.m(...r)`
+exit 1

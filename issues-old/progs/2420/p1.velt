@@ -1,0 +1,3 @@
+console.log(typeof ArrayBuffer, typeof Int8Array, typeof Uint8Array, typeof ReadableStream);
+console.log(typeof DataView, typeof File, typeof DOMException, typeof Blob, typeof TextEncoder);
+if (typeof ReadableStream !== "undefined") console.log("has streams");

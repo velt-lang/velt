@@ -1,0 +1,6 @@
+p1.velt:2:14: error: cannot infer the type of `null`
+  = note: add a type annotation like `let x: T | null = null`
+
+p1.velt:4:12: error: cannot infer the type of `null`
+  = note: add a type annotation like `let x: T | null = null`
+exit 1

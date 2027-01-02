@@ -1,0 +1,2 @@
+const r: Record<string, number> = { a: 1 }; const k: string = "a"; const v = 2;
+r[k] += v; console.log(r[k]);

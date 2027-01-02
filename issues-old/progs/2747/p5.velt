@@ -1,0 +1,7 @@
+const k = Symbol("k");
+console.log(k);
+const o = { [k]: 1 };
+console.log(o);
+console.log("%s|%d", "a", 2);
+const a: never[] = [];
+console.log(a.length);

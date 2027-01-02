@@ -1,0 +1,3 @@
+p1.velt:4:15: error: mismatched types
+  = note: expected E, found symbol
+exit 1

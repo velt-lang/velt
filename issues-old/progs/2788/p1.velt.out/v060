@@ -1,0 +1,15 @@
+p1.velt:6:34: error: mismatched types
+  = note: expected () => { n: f64 }, found () => T
+
+p1.velt:8:34: error: mismatched types
+  = note: expected () => { n: f64 }, found () => T
+
+p1.velt:1:33: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+  = note: a tuple has a fixed number of elements; write them out (`[A, B, C]`), or use an array (`A[]`)
+
+p1.velt:1:49: error: mismatched types
+  = note: expected [f64, _], found [f64, string]
+
+p1.velt:2:47: error: mismatched types
+  = note: expected (f64) => (string | f64)[], found (f64) => [f64, _]
+exit 1

@@ -1,0 +1,3 @@
+p3.velt:4:3: error: a part of `p` is changed through `C`, whose value gives `p` with a getter, which is not supported yet (#350)
+  = note: Node changes the object the getter returns in place and never calls a setter; Velt reads a copy here and would have to write it back through a setter
+exit 1

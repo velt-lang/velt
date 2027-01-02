@@ -1,0 +1,2 @@
+p1.velt:2:13: error: cannot print a value of type `{ f: (f64) => f64; n: f64 }`
+exit 1

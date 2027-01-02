@@ -54,3 +54,39 @@
 2019	DONE	export * cycles: 3-file complete graph printed [ 'n0', 'n1', 'n2' ], 40-file ring printed 0 39, complete graph of 10 printed 0 9, all at once	2019/m1/main.velt 2019/ring/main.velt 2019/k10/main.velt
 2018	NICE	fa[r()] still reads the typed array r() assigned (prints 20, Node 2)	2018/p1.velt
 2015	LATER	library that stores a program closure and spawns it still not reported at compile time (a run-time panic stops it)	2015/m1/src/main.velt
+1974	NICE	object literal held in a variable still does not convert to a struct type (mismatched types)	1974/p1.velt
+1972	NICE	extension method of a union still not found on a variable narrowed to one member	1972/p1.velt
+1971	OWNER	throw null compiles and prints true; a thrown Error | null variable is now refused on purpose ("only an Error can be thrown") though v0.6.0 ran it like Node	1971/p1.velt 1971/p2.velt
+1970	NICE	statusText(responseParts(res).status) still mismatched number/i64	1970/p1.velt
+1969	NICE	top-level statement reading a module-level ThreadLocal still refused	1969/p1.velt
+1948	LATER	narrowing through a saved const or an in check still refused with a clear error; view clamping not run	1948/p1.velt 1948/p2.velt
+1944	LATER	Mutex with calling two closures fixed (12); comment's RwLock read case with a closure made in the callback still refused	1944/p2.velt 1944/p1.velt
+1943	LATER	nested generic interface now converts; optional-function field filling a method through unknown still a TypeError	1943/p2.velt
+1939	DONE	function throwing E returned as plain function type, and extend self() case, compiled and printed 1 and 5	1939/p1.velt 1939/p2.velt
+1932	NICE	top-level arrow assigning a const runs silently (prints 2; Node throws); (x as any)= refused; declaration-only or await-const script still finds no main	1932/p1.velt 1932/p3.velt 1932/p5.velt
+1930	NICE	a test of process.env.NAME still does not narrow later reads of it	1930/p1.velt
+1928	NICE	methods from extend string found through S extends string; extend on a function type still not found through a function bound	1928/p1.velt 1928/p2.velt
+1926	NICE	module constant kept through any by a callee is still re-evaluated: prints 0 5, Node 5 5	1926/p1.velt
+1924	NICE	extend ((a: number) => string) still parses as a call	1924/p1.velt
+1919	LATER	nested layout assignment still refused with a clear copy message; c.props.a = 2 on an any field now works	1919/p1.velt 1919/p2.velt
+1914	DONE	module variable, for-of binding and local all compile and print as Node (3 0, 2 0); the exclusivity error the issue wanted extended is no longer raised for locals either	1914/p1.velt 1914/p2.velt
+1913	LATER	compound minus, unary minus and string comparison on a cast union member still throw where Node gives NaN/false	1913/p2.velt
+1897	NICE	toEqual still fails objects of two classes with equal fields (Vitest passes)	1897/p1.velt
+1861	LATER	private std method no longer seen by in; "forEach" in URLSearchParams still false (Node true)	1861/p1.velt
+1842	LATER	internal build-cache lock behaviour, not run
+1834	DONE	replacer that throws propagated to catch: printed caught no as Node	1834/p1.velt
+1833	LATER	identity replacer still changes i64 above 2^53 (…993 to …992)	1833/p1.velt
+1782	DONE	rejecting promises in generic object, tuple and nested Record aliases compiled and printed true as Node	1782/p1.velt 1782/p2.velt
+1780	LATER	any-typed ternary and decl.name fixed; arrow assigned to a callable interface with an optional property still mismatched types	1780/p2.velt
+1773	LATER	wish: velt check and lock file listing native code
+1699	LATER	std-internal string builder argument order; needs std externs, not run
+1686	LATER	double widening and Set-of-promises ICE fixed; promise as any and as WeakSet key still refused	1686/p3.velt
+1675	LATER	unknown-to-interface and TS2448 fixed; class in a function body still cannot capture locals (clear error)	1675/p1.velt
+1674	NICE	async through any, K extends string, index-signature call fixed; flat and toSorted through any still stop with TypeError	1674/p4.velt 1674/p3.velt
+1638	LATER	T extends number works except new Array(n) of that type (refused, clear) and a numeric enum argument fails the constraint	1638/p2.velt
+1635	LATER	recursive generic alias default and mutual recursion still "refers to itself"	1635/p1.velt 1635/p2.velt
+1633	LATER	set iteration during delete now matches; as unknown as string / symbol as string still TypeError; defineProperty over a data field refused	1633/p3.velt 1633/p4.velt 1633/p2.velt
+1975	DONE	velt new inside a workspace (lib and default templates, via the launcher built from packages/velt-cli) left velt out and check passed; the error no longer repeats "error:"	1975/m1/out 1975/m1/out.bad
+1978	NICE	velt type package still gives 12 tsc errors without skipLibCheck (Event, EventTarget, DOMException) and page.tsx has no JSX.IntrinsicElements	1978/m1/tsc.out
+1837	NICE	response header obs-text bytes still decode as UTF-8 (Node: Latin-1)	2054/m1/p1.velt
+1636	NICE	script const vs enum and local interface Set fixed; import type used as a value is still reported twice	1636/m1/main.velt

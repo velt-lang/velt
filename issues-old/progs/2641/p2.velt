@@ -1,0 +1,5 @@
+interface Base { a: number; }
+interface Ext extends Base { __name?: string; }
+const ctx: Base = { a: 1 };
+(ctx as Ext).__name = "n";
+console.log((ctx as Ext).__name);

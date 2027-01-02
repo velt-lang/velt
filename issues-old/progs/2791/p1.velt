@@ -1,0 +1,6 @@
+const r = (a: string, ...rest: unknown[]): string => `${a} (${rest.length})`;
+const f: (a: string, b?: unknown) => string = r;
+console.log(f("a"));
+console.log(f("a", 2));
+const g: (a: string, b?: any) => string = r;
+console.log(g("a"));

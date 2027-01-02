@@ -1,0 +1,3 @@
+const a: never[] = [];
+a[0] = (1 as any) as never;
+console.log(a);

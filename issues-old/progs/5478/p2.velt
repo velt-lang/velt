@@ -1,0 +1,6 @@
+function idA(g: (x: number) => number): any { return g; }
+function idB(g: (x: number, y?: number) => number): any { return g; }
+const a: any = idA; const b: any = idB;
+let f: any = (x: number) => x;
+for (let i = 0; i < 20000; i++) { f = a(f); f = b(f); }
+console.log(f(3));

@@ -1,0 +1,14 @@
+node_modules/velt/globals.d.ts(738,49): error TS2304: Cannot find name 'EventTarget'.
+node_modules/velt/globals.d.ts(770,41): error TS2304: Cannot find name 'EventTarget'.
+node_modules/velt/globals.d.ts(790,45): error TS2552: Cannot find name 'Event'. Did you mean 'UIEvent'?
+node_modules/velt/globals.d.ts(793,45): error TS2552: Cannot find name 'Event'. Did you mean 'UIEvent'?
+node_modules/velt/globals.d.ts(812,50): error TS2552: Cannot find name 'Event'. Did you mean 'UIEvent'?
+node_modules/velt/globals.d.ts(825,46): error TS2552: Cannot find name 'Event'. Did you mean 'UIEvent'?
+node_modules/velt/globals.d.ts(828,38): error TS2552: Cannot find name 'Event'. Did you mean 'UIEvent'?
+node_modules/velt/globals.d.ts(1328,39): error TS2304: Cannot find name 'EventTarget'.
+node_modules/velt/globals.d.ts(1549,51): error TS2552: Cannot find name 'Event'. Did you mean 'UIEvent'?
+node_modules/velt/globals.d.ts(1591,43): error TS2304: Cannot find name 'Event'.
+node_modules/velt/globals.d.ts(1597,23): error TS2304: Cannot find name 'Event'.
+node_modules/velt/task/index.d.ts(44,41): error TS2304: Cannot find name 'DOMException'.
+page.tsx(2,10): error TS7026: JSX element implicitly has type 'any' because no interface 'JSX.IntrinsicElements' exists.
+page.tsx(2,27): error TS7026: JSX element implicitly has type 'any' because no interface 'JSX.IntrinsicElements' exists.

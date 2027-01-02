@@ -1,0 +1,7 @@
+lib.velt:2:1: error: floating promise: this promise is neither awaited nor spawned
+  = note: its result, and any error it throws, would be lost
+  = note: to run it in the background: `spawn(main(...))`
+
+lib.velt:2:1: error: an imported module's top-level statements cannot start asynchronous work yet (a promise)
+  = note: they run while the modules are evaluated, before the scheduler starts: a timer would fire out of Node's order, and a promise callback would never run (#846)
+  = note: start it from a function that the program calls

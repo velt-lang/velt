@@ -1,0 +1,9 @@
+t.mts:5
+  console.log(await f(), await spawn(f()));
+                         ^
+
+ReferenceError: spawn is not defined
+    at main (t.mts:5:26)
+
+Node.js v22.24.0
+exit 1

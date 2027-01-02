@@ -1,0 +1,3 @@
+async function main() { console.log("lib"); }
+main();
+export const a = 1;

@@ -1,0 +1,3 @@
+p3.velt:3:39: error: mismatched types
+  = note: expected { default?: () => string }, found Slots
+exit 1

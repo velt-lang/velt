@@ -1,0 +1,4 @@
+const rs: PromiseSettledResult<number>[] = await Promise.allSettled([Promise.resolve(1), Promise.reject<number>(new Error("no"))]);
+console.log(rs[1].status === "rejected" ? rs[1].reason.message : "ok");
+const q: PromiseRejectedResult | null = null;
+console.log(q);

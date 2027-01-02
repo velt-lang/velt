@@ -1,0 +1,2 @@
+p2.velt:5:54: error: cannot find `k` in this scope
+exit 1

@@ -1,0 +1,7 @@
+let n = 0;
+const f = async () => { n++; };
+async function main() {
+  await spawn(f());
+  console.log(`n ${n}`);
+}
+main();

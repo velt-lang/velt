@@ -1,0 +1,3 @@
+p1.velt:1:45: error: mismatched types
+  = note: expected ((any, string | symbol) => boolean) | undefined, found (any, string) => boolean
+exit 1

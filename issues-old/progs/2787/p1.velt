@@ -1,0 +1,7 @@
+interface InjectableFunction { (): number; }
+const raw = (...args: number[]): number => args.length > 0 ? args[0] : -1;
+const inj = raw as InjectableFunction;
+const back = inj as (a: number) => number;
+console.log(back(5));
+const h = raw as () => number;
+console.log((h as (a: number) => number)(7), h());

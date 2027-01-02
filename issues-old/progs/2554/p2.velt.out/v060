@@ -1,0 +1,7 @@
+p2.velt:4:25: error: `Object.freeze` of a `Shape` is not supported yet
+  = note: Velt freezes a new object literal, `Object.freeze({ ... })`, whose fields are then readonly; for other values, use a `Readonly<T>` type
+
+p2.velt:5:30: error: `Object.isFrozen` is not supported yet
+
+p2.velt:6:25: error: `Object.assign` onto a primitive or interface value (`Shape`) is not supported yet: the target must be an object, a class instance or a `Record`
+exit 1

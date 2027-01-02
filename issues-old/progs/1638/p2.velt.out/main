@@ -1,0 +1,6 @@
+p2.velt:1:124: error: `new Array(n)` with an `n` of type `T`: converting such a value to a length is not supported yet
+  = note: give `n` the type `number` (or one enum) first
+
+p2.velt:4:15: error: the type `K` does not satisfy the constraint `f64`
+  = note: required by `T extends f64` of function `f`
+exit 1

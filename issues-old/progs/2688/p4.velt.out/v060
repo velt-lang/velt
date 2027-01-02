@@ -1,0 +1,6 @@
+p4.velt:1:15: error: `CustomEvent` is not a class
+
+p4.velt:7:26: error: `instanceof` needs a class, but `EventTarget` is not one
+
+p4.velt:8:3: error: no method named `addEventListener` found for type `AbortSignal`
+exit 1

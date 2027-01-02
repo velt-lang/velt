@@ -1,0 +1,10 @@
+peer is the server: true
+part 0;part 1;part 2; 100028 |100021
+named|5
+untrusted: true
+wrong name: true
+EINVAL true
+server saw: [ true, true ]
+read failed: the stream was aborted
+write failed: the stream was aborted
+rc stats: retain=0 release=0 alloc=0 free=0 blocks=8104/8104

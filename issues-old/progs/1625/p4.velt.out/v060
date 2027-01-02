@@ -1,0 +1,3 @@
+p4.velt:2:1: error: cannot use `+=` on a key of a `Record<string, f64>`: the key may be missing, so `r[k]` is `f64 | null`
+  = note: say what a missing key starts from: `r[k] = (r[k] ?? 0) + v`
+exit 1

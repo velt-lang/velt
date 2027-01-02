@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a Speaker (it is an object) at p9.velt:2:68
+exit 1

@@ -1,0 +1,6 @@
+interface Box { v: number; map<U>(f: (x: number) => U): U }
+class B implements Box { v = 1; map<U>(f: (x: number) => U): U { return f(this.v); } }
+const b: Box = new B();
+console.log(b);
+function f<K extends string>(): Record<K, number> { return {} as Record<K, number>; }
+console.log(f<"a">());

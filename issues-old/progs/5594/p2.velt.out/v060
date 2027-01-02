@@ -1,0 +1,6 @@
+p2.velt:8:35: error: cannot call `f`: it may be null
+  = note: the field is optional: check it first (`if (x.f) x.f(…)`) or call it with `?.()`
+
+p2.velt:5:38: error: an `unknown` value must be narrowed before use
+  = note: test it with `typeof`, `instanceof` or `=== null` first, or convert it with `as T` (checked at run time)
+exit 1

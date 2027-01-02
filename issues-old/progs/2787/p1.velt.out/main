@@ -1,0 +1,8 @@
+p1.velt:3:13: error: cannot cast a function with a rest parameter as `() => f64`, which passes it no arguments
+  = note: TypeScript keeps the function, so a later call through a function type with more parameters passes them on in Node; a Velt function of this type is called without them
+  = note: declare the call with a rest parameter (`(...args: unknown[]) => T`, or `{ (...args: unknown[]): T }`)
+
+p1.velt:6:11: error: cannot cast a function with a rest parameter as `() => f64`, which passes it no arguments
+  = note: TypeScript keeps the function, so a later call through a function type with more parameters passes them on in Node; a Velt function of this type is called without them
+  = note: declare the call with a rest parameter (`(...args: unknown[]) => T`, or `{ (...args: unknown[]): T }`)
+exit 1

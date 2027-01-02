@@ -1,0 +1,3 @@
+class A { kind: "a" = "a"; } class B { kind: "b" = "b"; }
+function f<T extends A | B>(t: T): string { const u: A | B = t; return u.kind; }
+console.log(f(new A()));

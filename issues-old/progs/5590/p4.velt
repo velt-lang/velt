@@ -1,0 +1,5 @@
+interface V { n: number; go(): number }
+interface H { m: Map<string, V> }
+const o: any = { m: new Map<string, any>([["a", { n: 1, go() { return 2; } }]]) };
+const h: H = o;
+console.log(h.m.get("a")!.go());

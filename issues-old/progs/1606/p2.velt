@@ -1,0 +1,2 @@
+class A<T> { m(t: T) { const f = <U,>(u: U): [T, U] => [t, u]; return f(2); } }
+console.log(new A<string>().m("s"));

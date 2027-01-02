@@ -1,0 +1,3 @@
+console.log("abcabc".lastIndexOf("abc", NaN));
+const x: number = Number("q");
+console.log("abcabc".lastIndexOf("abc", x));

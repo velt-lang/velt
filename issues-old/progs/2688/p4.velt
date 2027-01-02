@@ -1,0 +1,8 @@
+const e = new CustomEvent<any>("x");
+console.log(e.detail, e.detail === null);
+class Box<T> { v: T | null = null; }
+const bx = new Box<any>();
+console.log(bx.v, bx.v === null);
+const s = new AbortController().signal;
+console.log(s instanceof EventTarget);
+s.addEventListener("abort", () => console.log("aborted"));

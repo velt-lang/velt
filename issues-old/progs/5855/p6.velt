@@ -1,0 +1,4 @@
+type P = { a: number }; type Q = { b: string };
+const z: P = null!;
+const u: P | Q | null = z;
+console.log(u === null);

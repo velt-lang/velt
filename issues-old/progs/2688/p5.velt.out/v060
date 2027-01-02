@@ -1,0 +1,2 @@
+p5.velt:1:15: error: `CustomEvent` is not a class
+exit 1

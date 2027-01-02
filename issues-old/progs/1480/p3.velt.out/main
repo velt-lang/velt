@@ -1,0 +1,3 @@
+p3.velt:2:5: error: mismatched types
+  = note: expected f64[], found string[]
+exit 1

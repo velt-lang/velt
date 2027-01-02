@@ -1,0 +1,3 @@
+p1.velt:2:45: error: this `instanceof` test is always false: no `SyntaxError` value is a `RangeError`
+  = note: `SyntaxError` values are instances of `SyntaxError` or of its subclasses, and `RangeError` is neither
+exit 1

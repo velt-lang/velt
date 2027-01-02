@@ -1,0 +1,3 @@
+p2.veltx:2:13: error: 'T' cannot be used as a JSX component.
+  = note: its type `string` is not a function `(props: P) => JSX.Element`
+exit 1

@@ -1,0 +1,9 @@
+p2.velt:5:51: error: cannot infer type parameter `T` of `Promise.allSettled`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p2.velt:5:70: error: mismatched types
+  = note: expected Promise<_>[], found T[]
+
+p2.velt:4:14: error: mismatched types
+  = note: expected Promise<f64>[], found Promise<f64, E2>[]
+exit 1

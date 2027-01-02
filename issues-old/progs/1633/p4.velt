@@ -1,0 +1,3 @@
+const v: any = Symbol("s");
+const s = v as string;
+console.log(typeof s);

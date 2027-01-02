@@ -1,0 +1,5 @@
+const s: string = "";
+const a: any = 5;
+let v = s || a;
+v++;
+console.log(v);

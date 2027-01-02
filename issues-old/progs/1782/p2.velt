@@ -1,0 +1,5 @@
+class E1 extends Error {}
+async function bad1(): Promise<string> { throw new E1("x"); }
+type G<T> = { r: Record<string, Promise<T>> };
+const g: G<string> = { r: { a: bad1() } };
+try { await g.r["a"]; } catch (e) { console.log(e instanceof E1); }

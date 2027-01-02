@@ -1,0 +1,4 @@
+type R = Record<string, number>;
+const failing = new Proxy({ b: 1 } as R, { get(t: any, k: string | symbol): any { throw new Error("trap"); } }) as R;
+function run(f: (r: R) => string, r: R): string { return f(r); }
+try { run((r) => String(r.b), failing); } catch (e) { console.log((e as Error).message); }

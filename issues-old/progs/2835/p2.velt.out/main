@@ -1,0 +1,4 @@
+p2.velt:5:54: error: `k` cannot be captured by a nested function
+  = note: nested declarations cannot use the local variables of enclosing functions
+  = note: use an arrow function instead: `const f = (...) => { ... };`
+exit 1

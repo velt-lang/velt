@@ -1,0 +1,2 @@
+bob { url: '/', user: 'bob' }
+exit 0

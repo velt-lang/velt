@@ -1,0 +1,3 @@
+a true
+Uncaught TypeError: Cannot assign to read only property 'name' of object '#<Object>' at p1.velt:5:11
+exit 1

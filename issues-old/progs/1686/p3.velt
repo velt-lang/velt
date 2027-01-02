@@ -1,0 +1,6 @@
+async function f(): Promise<string> { return "x"; }
+const p = f();
+const a: any = p;
+console.log(a === p);
+const w = new WeakSet<Promise<string>>();
+w.add(p); console.log(w.has(p));

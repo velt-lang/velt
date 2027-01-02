@@ -1,0 +1,2 @@
+const o = { f: (x: number) => x, n: 1 };
+console.log(o);

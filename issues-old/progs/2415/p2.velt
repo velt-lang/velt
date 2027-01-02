@@ -1,0 +1,4 @@
+type S = { kind: "a"; x: number } | { kind: "b"; y: string };
+const v: any = { kind: "a", x: 1 };
+const s: S = v;
+console.log(s.kind);

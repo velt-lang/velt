@@ -1,0 +1,4 @@
+const d: any = new Date(0);
+try { console.log(typeof d.toDateString(), d.getUTCDate()); } catch (e) { console.log(String(e)); }
+const k = ["toISOString"][0];
+console.log(d[k]());

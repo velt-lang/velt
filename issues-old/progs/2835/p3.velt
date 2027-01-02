@@ -1,0 +1,9 @@
+const make = () => { let n = 0; return async () => { n++; console.log("n", n); }; };
+const f = make();
+class C { job: () => Promise<void> = make(); }
+const g = (() => { let k = 0; return async () => { k++; console.log("k", k); }; })();
+async function main() {
+  await spawn(f()); await spawn(f());
+  await spawn(g()); await spawn(g());
+}
+main();

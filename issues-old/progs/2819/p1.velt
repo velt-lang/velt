@@ -1,0 +1,14 @@
+import { catchPanic } from "velt/task";
+class D {
+  constructor(public n: string) {}
+  [Symbol.dispose]() { console.log("dispose", this.n); }
+}
+async function f(): Promise<void> {
+  using d = new D("b");
+  await yieldNow();
+  panic("direct");
+}
+async function main() {
+  try { await catchPanic(() => f()); } catch (e) { console.log("caught"); }
+}
+main();

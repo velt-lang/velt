@@ -36,3 +36,11 @@
 2834	LATER	literal unions through conditionals widen, refused with a message	2834/p1.velt
 3014	LATER	abort(reason) takes a string only	3014/p1.velt
 3133	LATER	a write through any works; through a type parameter, and a class field as a method, refused	3133/p2.velt 3133/p4.velt
+6247	TRACK	a plan or list of 0.7.0 itself	
+5249	TRACK	a plan or list of 0.7.0 itself	
+5228	TRACK	a plan or list of 0.7.0 itself	
+5332	LATER	flaky in an old nightly (Windows or macOS); not seen here, no program run	
+5030	LATER	flaky in an old nightly (Windows or macOS); not seen here, no program run	
+4394	LATER	flaky in an old nightly (Windows or macOS); not seen here, no program run	
+4393	LATER	flaky in an old nightly (Windows or macOS); not seen here, no program run	
+3828	LATER	flaky in an old nightly (Windows or macOS); not seen here, no program run	

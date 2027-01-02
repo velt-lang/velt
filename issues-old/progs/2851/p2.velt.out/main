@@ -1,0 +1,5 @@
+p2.velt:4:34: error: this async closure modifies captured `n`, so it must stay on the task that created it
+  --> p2.velt:7:3: but it is made a dynamic value (`any`), and a value of a dynamic type reaches `spawn` here
+  --> p2.velt:5:70: made a dynamic value here
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `n` as a parameter instead, or share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`
+exit 1

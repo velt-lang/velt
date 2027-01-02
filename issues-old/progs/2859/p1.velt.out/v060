@@ -1,0 +1,4 @@
+p1.velt:2:3: error: labels are only supported on loops and `switch`
+
+p1.velt:3:18: error: use of undeclared label `outer`
+exit 1

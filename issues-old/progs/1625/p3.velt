@@ -1,0 +1,2 @@
+const k = "z";
+console.log(Object.assign({}, { k: 2 }));

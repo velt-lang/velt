@@ -1,0 +1,4 @@
+p1.velt:1:13: error: expected identifier, found `;`
+
+p1.velt:2:19: error: expected identifier, found `,`
+exit 1

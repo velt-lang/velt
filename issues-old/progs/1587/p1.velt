@@ -1,0 +1,3 @@
+try { "a".repeat(2 ** 31); } catch (e) { console.log((e as Error).name, (e as Error).message); }
+try { "a".padEnd(2 ** 31); } catch (e) { console.log((e as Error).name, (e as Error).message); }
+try { "a".repeat(-1); } catch (e) { console.log((e as Error).name, (e as Error).message); }

@@ -1,0 +1,2 @@
+const m: any = { xs: [3, 1, 2] };
+console.log(m.xs.toSorted());

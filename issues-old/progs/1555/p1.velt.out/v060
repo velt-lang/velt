@@ -1,0 +1,3 @@
+p1.velt:2:32: error: mismatched types
+  = note: expected Promise<string>, found Promise<string, TypeError>
+exit 1

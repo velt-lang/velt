@@ -1,0 +1,4 @@
+p3.velt:1:11: error: type `PromiseSettledResult` takes 2 type argument(s) but 1 were supplied
+
+p3.velt:3:10: error: cannot find type `PromiseRejectedResult` in this scope
+exit 1

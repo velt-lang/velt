@@ -12,7 +12,7 @@
 5175	DONE	ran the try/finally-in-try program: main prints finally, caught true, the expected output	5175/b1.velt
 5174	DONE	ran the union-cast program: main prints caught true twice, the behaviour the issue asks for (Node erases casts)	5174/b1.velt
 5169	NICE	JSON.parse<T> of a type with over 15 fields stringifies keys in declaration order, Node keeps the text order	5169/b1.velt
-5165	DONE	ran keyof class (prints x; x norm norm) and keyof number[], now refused with a message naming #5165, which the issue allows	5165/b1.velt,5165/p2.velt,5165/p1.velt
+5165	LATER	keyof of a class works; arrays, tuples, primitives refused with a message that names this issue	5165/b1.velt 5165/p1.velt
 5164	LATER	Windows debug cleanup pads test and design follow-ups; needs Windows	-
 5162	LATER	plain sub-interface casts work; the generic definition with a symbol marker is still 'cannot cast' (v0.6.0 same)	5162/b1.velt,5162/p1.velt,5162/p2.velt
 5160	LATER	views still depend on Proxy being loaded: refused getter cast is a TypeError, with an unrelated Proxy it prints true (double casts only)	5160/getter.velt,5160/getter_proxy.velt
@@ -36,7 +36,7 @@
 5090	LATER	clone(): object with a closure back to itself now works (prints 1); sharing in acyclic types still lost (false false), clone's closures still count apart (Velt-only clone)	5090/p1.velt,5090/p2.velt,5090/p3.velt
 5083	LATER	value held through a wider type still compares false / indexOf -1 in a readonly union array view (Node true 0); v0.6.0 refused it; rare shape	5083/b1.velt,5083/b2.velt
 5075	LATER	proxied object literal with methods used as an interface still stops with the 'not yet' TypeError (v0.6.0 stopped too)	5075/b1.velt
-5071	LATER	tracking issue for memory safety before 0.7.0; its own list still has open entries (#2422, #3119), close by the owner	-
+5071	TRACK	tracking issue for memory safety before 0.7.0; its own list still has open entries (#2422, #3119), close by the owner	-
 5069	LATER	defineProperty on an array held as any still reads back undefined (v0.6.0 refused it); rare	5069/b1.velt
 5068	LATER	spread of a value narrowed to never in a never instance still refused (v0.6.0 same)	5068/b1.velt
 5058	LATER	generic only reading typeof of a never-param callable view still refused (v0.6.0 refused too)	5058/p1.velt
@@ -68,7 +68,7 @@
 4877	OWNER	premise changed: the cast is now accepted and a throws RangeError function lets a callee's Error through unreported (v0.6.0 refused); decide whether to close	4877/b1.velt,4877/p4.velt,4877/p5.velt
 4876	LATER	subclass method implementing an optional method still refused: both a field and a method	4876/b1.velt
 4857	LATER	velt dev cold start and hook library link; needs Windows and benchmarks	-
-4850	LATER	wide value cast to a union of interfaces still refused; any holding a class without implements still TypeError as the interface (Node runs it; nominal implements rule, v0.6.0 same)	4850/b1.velt,4850/b2.velt,4850/p3.velt
+4850	MUST	a class without "implements", taken out of a Map<string, any> and cast to an interface with its method, stops with a TypeError; Node calls it (v0.6.0 stops too)	4850/p9.velt 4850/p3.velt
 4838	NICE	[t].join of a Symbol.toStringTag class still writes [object Object]; the interface toString item now matches Node	4838/b1.velt,4838/b2.velt
 4836	LATER	internal: an extra check round for generic function-type promises; build speed only, not tried	-
 4832	DONE	ran the any-holding-wider-object to fields-only interface program: main prints b, as Node	4832/b1.velt

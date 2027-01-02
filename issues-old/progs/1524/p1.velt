@@ -1,0 +1,3 @@
+type T = { get v(): number; set v(x: number) };
+const t: T = { v: 2 };
+console.log(t);

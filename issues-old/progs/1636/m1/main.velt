@@ -1,0 +1,2 @@
+import type { T } from "./t_mod";
+const c = T;

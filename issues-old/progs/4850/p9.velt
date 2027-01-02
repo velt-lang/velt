@@ -1,0 +1,2 @@
+class Dog { speak() { return "woof"; } } interface Speaker { speak(): string }
+const m = new Map<string, any>(); m.set("d", new Dog()); const s = m.get("d") as Speaker; console.log(s.speak());

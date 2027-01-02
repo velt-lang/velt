@@ -1,0 +1,5 @@
+interface C { readonly p: { x: number }; f(): number }
+const o: any = { _p: { x: 1 }, get p() { return this._p; }, f() { return this._p.x; } };
+const c: C = o;
+c.p.x = 5;
+console.log(c.f(), c.p.x);

@@ -1,0 +1,8 @@
+class Box { v = 1; }
+const o: any = { b: new Box() };
+const { b }: { b: Box } = o;
+console.log(b.v);
+interface I { v: number }
+const x: any = new Box();
+const i = x as I;
+console.log(i.v);

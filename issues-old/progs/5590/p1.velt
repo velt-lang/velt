@@ -1,0 +1,4 @@
+interface A { go(): Promise<number> }
+const o: any = { async go() { return 1; } };
+const a: A = o;
+console.log(await a.go());

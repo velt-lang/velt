@@ -1,0 +1,4 @@
+type F = (n: i64) => i64;
+class H { f: shared<F>; constructor(f: shared<F>) { this.f = f; } }
+const h = new H(shared((x: i64): i64 => x + 1));
+console.log(h.f(1));

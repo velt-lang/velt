@@ -63,13 +63,13 @@
 6297	LATER	new member on a class instance through a cast still refused; issue says not needed for 0.7.0	6297/b1.velt
 6288	MUST	Promise<Promise<T>> still ICE for returned promise/call/variable; generic timed<T>(fn: () => T): Promise<T> with an async fn prints Promise { 3 }, Node 3, no message (v0.6.0 same)	6288/b1.velt 6288/p5.velt
 6276	DONE	ran read-only array, assignment, undefined/null elements, ?:, tuple, untyped literal, spread, reverse and Map entries: same rejections as Node	6276/p1.velt 6276/b1.velt
-6266	LATER	release tracker; unticked item needs the public registry and network, not checked	
+6266	TRACK	release tracker; unticked item needs the public registry and network, not checked	
 6254	LATER	f32 Math is still widened by a function from a destructured parameter: other(2) gives 1.4142135623730951 instead of the f32 digits	6254/p1.velt
 6250	LATER	speed only; not measured	
-6248	LATER	tracking issue with no open sub-issues left; nothing to run	
-6246	LATER	release tracking issue; not a program	
-6245	LATER	release checklist (nightly, platforms, docs); not checkable here	
-6244	LATER	tracking issue; one sub-issue (#5909) still open	
+6248	TRACK	tracking issue with no open sub-issues left; nothing to run	
+6246	TRACK	release tracking issue; not a program	
+6245	TRACK	release checklist (nightly, platforms, docs); not checkable here	
+6244	TRACK	tracking issue; one sub-issue (#5909) still open	
 6211	DONE	ran for-of over a tuple, Promise.allSettled and Promise.all results and rows of pairs: prints as Node	6211/p1.velt 6211/p2.velt 6211/b1.velt
 6188	DONE	ran refused frozen writes via proxy and any with catch in caller and on the promise: f, g, h messages as Node	6188/b1.velt 6188/p1.velt
 6101	DONE	ran forEach, map, some, slice, reverse through a view and a misfit write through a Record: each is a caught TypeError, as the issue expects	6101/p1.velt 6101/p2.velt
@@ -89,3 +89,29 @@
 5916	MUST	generic findById(items, id: T["id"]) over id: string | number stops with TypeError (value is not a string), Node ann bob (v0.6.0 too); other items still refused	5916/q1.velt 5916/p3.velt 5916/p1.velt
 5885	LATER	simple override/generator cases work; e.g. abstract Promise<{a}> implemented with a narrower object is still refused	5885/p3.velt
 5882	LATER	imported generic function works; enum, literal union, nullable interface bounds and readonly view still refused	5882/p2.velt 5882/p3.velt 5882/p4.velt 5882/p5.velt
+5909	LATER	sample of the listed goldens with the never-made Proxy: 31 same, key_order_generic prints other key order, for_in refused; sweep item also open	5909/run.log
+5881	NICE	velt check still does not end (stopped at 60 s); Node prints x	5881/b1.velt
+5878	NICE	missing type in an alias is still reported once per use (3 times)	5878/b1.velt
+5875	LATER	check time only; not measured	
+5855	LATER	null! items mostly right; null! into x?: T stops with TypeError (Node null); spread item now a refusal instead of ICE	5855/p4.velt 5855/b2.velt
+5849	LATER	number stops are in; unshift/shift/splice/reverse through a K[] view of any[] holding a number still throw where Node moves	5849/p1.velt
+5732	NICE	tag narrowing works; assigning os[0].b to itself after a test still gives may be undefined (refused)	5732/b2.velt
+5693	LATER	destructured conditional of array literals still gets the union in each position (refused)	5693/b1.velt
+5630	NICE	TypeErrors now caught; s.match/search with a string refused, body/onabort undefined (Node null), join length, and a self-joining toString exits 139	5630/p2.velt 5630/p1.velt 5630/p4.velt 5630/p5.velt
+5594	LATER	catch now takes the error through getter, method, callback and async (rows p2 right); only the speed requirement left, not measured	5594/p1.velt 5594/p2.velt 5594/b1.velt
+6873	DONE	ran 260-level and 240-level interface chains with a widened function held as any: both print 5 as Node (v0.6.0 printed 1); no separate >512 test looked for	6873/p1.velt 6873/p2.velt
+5590	NICE	async, optional method and getter throw now right; Map values to another interface stop with TypeError, write into a getter's part is refused	5590/p4.velt 5590/p3.velt
+5568	LATER	(N | number)[] works; U = string | [U, U] still refused (refers to itself)	5568/b2.velt
+5558	DONE	ran as const property, instanceof on a field, null test of tuple element and JSON of a Promise: a, 1, 1, {"a":1,"p":{}} as Node	5558/b1.velt 5558/b2.velt 5558/b3.velt 5558/b4.velt
+5530	LATER	one-off flaky test of prebuilt object lookup; cannot be reproduced by a program	
+5511	LATER	speed only; not measured	
+5510	DONE	ran server with second holders (view, class and static field, resolve, withResolvers, generators, error, later shares): workers and app all see b	5510/m1/app.velt
+5508	NICE	text || any value read back by a destructuring loop over a Map/entries still stops with TypeError; switch right; check-time item not measured	5508/p1.velt 5508/b1.velt
+5478	LATER	literal, getter, static method now work; passing a function back and forth through any 20,000 times exits 139 (Node prints 3)	5478/p2.velt
+5474	LATER	refused write/delete and callback trap errors are now caught in callers; the 3% speed bound is not measured	5474/p1.velt 5474/p2.velt
+5458	LATER	string || any right; array on the left still converts the any (TypeError, Node 5) and reassigned v = x || a keeps x type, both listed as speed trade-offs	5458/p1.velt 5458/p2.velt
+5432	LATER	speed only (quiet functions); not measured	
+5429	LATER	speed only (cycle collector and JSX); needs cachegrind, not measured	
+5419	NICE	Object.assign from a T extends E source still refused, naming Object.keys	5419/b1.velt
+5406	LATER	array literal fitting no member of the tuple union is still accepted (tsc refuses; output as Node)	5406/b1.velt
+6782	TRACK	tracking issue; sub-issues 7029, 7197, 7367, 7376 still open	

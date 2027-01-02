@@ -1,0 +1,5 @@
+interface B { n: number; m?(): number }
+const o: any = { n: 1, m() { return 2; } };
+const b: B = o;
+console.log(b.n, b.m?.());
+const p: any = { n: 3 }; const c: B = p; console.log(c.m?.());

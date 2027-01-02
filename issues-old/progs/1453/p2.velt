@@ -1,0 +1,15 @@
+class End extends Error {} class C extends Error {}
+const f0 = (n: number) => { if (n === 0) throw new End("e"); if (n === 1) throw new C("c"); };
+const f1 = (n: number) => { try { f0(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f2 = (n: number) => { try { f1(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f3 = (n: number) => { try { f2(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f4 = (n: number) => { try { f3(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f5 = (n: number) => { try { f4(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f6 = (n: number) => { try { f5(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f7 = (n: number) => { try { f6(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f8 = (n: number) => { try { f7(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f9 = (n: number) => { try { f8(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f10 = (n: number) => { try { f9(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f11 = (n: number) => { try { f10(n); } catch (e) { if (e instanceof End) throw e; throw e; } };
+const f12 = (n: number) => { try { f11(n); } catch (e) { if (e instanceof End) console.log("end"); else console.log("c"); } };
+f12(0); f12(1);

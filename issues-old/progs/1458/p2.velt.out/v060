@@ -1,0 +1,2 @@
+p2.velt:3:20: error: cannot spread `string` elements into an array of `any`
+exit 1

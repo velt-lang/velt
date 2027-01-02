@@ -1,0 +1,13 @@
+p1.velt:6:34: error: mismatched types
+  = note: expected () => { n: f64 }, found () => T
+
+p1.velt:8:34: error: mismatched types
+  = note: expected () => { n: f64 }, found () => T
+
+p1.velt:1:33: error: a tuple type with an array rest (`[X, ...T[]]`) is only supported as a `readonly` one (#4885)
+  = note: a `push` or an assignment through a mutable one could put a value where its position allows another type
+  = note: write `readonly [f64, ...string[]]`
+
+p1.velt:2:47: error: mismatched types
+  = note: expected (f64) => (string | f64)[], found (f64) => _
+exit 1

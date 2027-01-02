@@ -1,0 +1,2 @@
+panic: a closure that changes captured `n` (at p3.velt:1:54) went to another task, and the closure is still held by the task that made it: each would change a copy of its own. Return what the task computes and use that, share what changes (a `shared(new Mutex(...))` or an `Atomic`), or keep this work on one task
+exit 101

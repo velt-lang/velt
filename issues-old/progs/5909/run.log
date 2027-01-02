@@ -1,2 +1,3 @@
 refused   lang/for_in
 diff      lang/key_order_generic
+diff: 1, refused: 1, same: 31

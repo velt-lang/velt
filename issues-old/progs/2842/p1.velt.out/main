@@ -1,0 +1,8 @@
+p1.velt:4:46: error: cannot find module `./_tls`
+  = note: tried `_tls.velt`
+  = note: tried `_tls.ts`
+  = note: tried `_tls.tsx`
+  = note: tried `_tls/index.velt`
+  = note: tried `_tls/index.ts`
+  = note: tried `_tls/index.tsx`
+exit 1

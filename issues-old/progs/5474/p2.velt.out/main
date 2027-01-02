@@ -1,0 +1,5 @@
+'set' on proxy: trap returned falsish for property 'a'
+'set' on proxy: trap returned falsish for property 'a'
+'deleteProperty' on proxy: trap returned falsish for property 'a'
+'set' on proxy: trap returned falsish for property 'a'
+exit 0

@@ -1,0 +1,9 @@
+p1.velt:1:16: error: cannot convert a `Response` to `any`: it holds a lock
+  = note: its value is read only under its lock (`with`, `read`), and an `any` value is read without it: convert what a callback returns instead
+
+p1.velt:1:50: error: cannot convert a `Request` to `any`: it holds a lock
+  = note: its value is read only under its lock (`with`, `read`), and an `any` value is read without it: convert what a callback returns instead
+
+p1.velt:2:16: error: cannot convert a `AbortSignal` to `any`: it holds a lock
+  = note: its value is read only under its lock (`with`, `read`), and an `any` value is read without it: convert what a callback returns instead
+exit 1

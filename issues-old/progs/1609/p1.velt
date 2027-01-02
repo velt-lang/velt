@@ -1,0 +1,7 @@
+let g = (a = 5) => a;
+console.log(g());
+const o = { f: (a = 6) => a };
+console.log(o.f());
+class C { static make(a = 7) { return a; } }
+const m = C.make;
+console.log(m());

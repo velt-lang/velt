@@ -1,0 +1,6 @@
+
+thread 'velt-compile' (2972) panicked at crates/velt_vir/src/refusing.rs:41:5:
+ICE: type Error cannot be lowered
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  = note: while lowering `main::{closure#0}`, at p8.velt:2:28
+exit 101

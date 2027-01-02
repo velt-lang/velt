@@ -1,0 +1,5 @@
+p1.velt:3:11: error: cannot cast `Tree<f64>` as `Tree<any>`
+
+p1.velt:5:17: error: type annotations needed for parameter `k`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

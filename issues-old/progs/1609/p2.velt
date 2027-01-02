@@ -1,0 +1,6 @@
+function five(): number { return 5; }
+class C { m(x: number = five()): number { return x; } }
+const c = new C();
+const g = c.m.bind(c);
+console.log(g());
+console.log(g(3));

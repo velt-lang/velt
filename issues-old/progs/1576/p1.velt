@@ -1,0 +1,2 @@
+const o = { n: 1, get(): number { return o.n; } };
+console.log(o.get());

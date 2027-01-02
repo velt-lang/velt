@@ -1,0 +1,4 @@
+function add(a: number, b: number): number { return a + b; }
+const list: any = [1, 2];
+console.log(add.apply(null, list));
+console.log((add as any).apply(null, list));

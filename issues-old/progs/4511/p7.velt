@@ -1,0 +1,2 @@
+interface Req { url: string } const q: Req = { url: "/" };
+(q as any).user = "bob"; console.log((q as any).user, q);

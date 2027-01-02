@@ -1,0 +1,3 @@
+const u: any = new Uint8Array([7, 8]);
+console.log(u[0], u["0"], u.at(1));
+console.log((Array.prototype as any).push !== undefined);

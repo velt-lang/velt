@@ -1,0 +1,11 @@
+import { serve } from "velt/net/http/server";
+const state = { n: "a" }; const view = state;
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => new Response(`worker ${view.n}`));
+  state.n = "b";
+  const seen: string[] = [];
+  for (let i = 0; i < 16; i++) { const r = await fetch(`http://127.0.0.1:${server.port}/`, { headers: { connection: "close" } }); seen.push(await r.text()); }
+  console.log(seen.join());
+  console.log(`app ${view.n}`);
+  await server.shutdown();
+}

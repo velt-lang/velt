@@ -1,0 +1,4 @@
+const K = Symbol("k");
+type E = {} | typeof K;
+function f(x: E) { return x === K ? "k" : "other"; }
+console.log(f(Symbol("z")), f(K), f({}));

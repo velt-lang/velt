@@ -1,0 +1,7 @@
+const f: (() => void) | null = () => {};
+console.log(f);
+function foo() {}
+console.log(foo, () => 1);
+function show(v: "a" | (() => string)) { console.log(v); }
+show("a");
+console.log({ cb: foo, n: 1 });

@@ -1,0 +1,18 @@
+p2.velt:1:64: error: mismatched types
+  = note: expected f64, found T
+
+p2.velt:1:90: error: mismatched types
+  = note: expected T, found f64
+
+p2.velt:1:102: error: mismatched types
+  = note: expected f64, found T
+
+p2.velt:1:124: error: `new Array(n)` with an `n` of type `T`: converting such a value to a length is not supported yet
+  = note: give `n` the type `number` (or one enum) first
+
+p2.velt:1:151: error: cannot apply binary operator `*` to type `T`
+  = note: help: bound the type parameter by `velt/ops`' interface for it, such as `T extends Mul<f64>`
+
+p2.velt:4:15: error: the type `K` does not satisfy the constraint `f64`
+  = note: required by `T extends f64` of function `f`
+exit 1

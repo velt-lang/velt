@@ -1,0 +1,3 @@
+const a: any = { v: 1 };
+const t: { v: string | number } = a;
+console.log(t.v);

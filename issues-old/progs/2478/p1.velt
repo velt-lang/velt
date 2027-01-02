@@ -1,0 +1,4 @@
+const names = ["Zoe", "Émile", "eve", "Adam", "Østen", "Åsa", "ñandu", "nadia", "osman"];
+console.log(names.sort((a, b) => a.localeCompare(b)).join(" "));
+console.log("é".localeCompare("e\u0301"), "ß".localeCompare("ss"), "a".localeCompare("B"));
+console.log("item 10".localeCompare("item 9"), "co-op".localeCompare("coop"));

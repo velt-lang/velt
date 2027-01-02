@@ -1,0 +1,12 @@
+type Job = () => Promise<void>;
+const send = (j: Job) => { spawn(j()); };
+class Base { put: (j: Job) => void = (j: Job) => { void j(); }; }
+class Sub extends Base { put: (j: Job) => void = send; }
+async function main() {
+  let n = 0;
+  const b: Base = new Sub();
+  b.put(async () => { n++; });
+  await sleep(10);
+  console.log(`n ${n}`);
+}
+main();

@@ -1,0 +1,2 @@
+function gd<T>(x: T, n: number = 1): T { return x; }
+console.log(gd.bind(null)(1));

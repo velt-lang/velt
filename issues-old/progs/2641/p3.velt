@@ -1,0 +1,4 @@
+interface Slots { default?: () => string; [key: string]: any; }
+const s: Slots = { default: () => "d" };
+const o: { default?: () => string } = s;
+console.log(o.default!());

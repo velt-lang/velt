@@ -1,0 +1,4 @@
+interface G { readonly g: number; f(): number }
+const o: any = { get g(): number { throw new Error("boom"); }, f() { return 1; } };
+const x: G = o;
+try { console.log(x.g); } catch (e) { console.log("caught", (e as Error).message); }

@@ -1,0 +1,4 @@
+p1.velt:3:29: error: a spread argument must have a tuple type or fill a rest parameter (`...xs: T[]`)
+  = note: the length of a value of type `any` is only known at run time, and JavaScript would pass `undefined` for the parameters it does not fill, which Velt does not have
+  = note: pass the elements (`f(xs[0], xs[1])`), or give the value a tuple type (`const t: [number, number] = [1, 2];`)
+exit 1

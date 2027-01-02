@@ -1,0 +1,3 @@
+async function th(): Promise<number> { if (Math.random() > 2) throw new Error("x"); return 1; }
+function use(f: () => number | Promise<number>) { console.log(typeof f); }
+use(th);

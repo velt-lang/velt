@@ -1,0 +1,2 @@
+console.log("abc".search("b"), "abc".match("b")![0]);
+const s: any = "abc"; console.log(s.search("b"), s.match("b")[0]);

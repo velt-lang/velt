@@ -1,0 +1,9 @@
+type W = { a: number; b: number };
+type N = { a: number };
+const w: W = { a: 1, b: 2 };
+const ns: N[] = [w, w];
+console.log(new Set<N>(ns).size);
+const y: any = 1.5;
+const c: { a: number } = { a: 0 };
+c.a = y;
+console.log(c.a);

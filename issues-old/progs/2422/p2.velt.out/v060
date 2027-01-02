@@ -1,0 +1,95 @@
+error: internal compiler error: VIR verification failed:
+  fn#1 _V1f bb1: type mismatch: assignment of Agg(AggId(8)) to place of type Agg(AggId(0))
+--- VIR ---
+agg#0 string size=24 align=8 { u64@0, u64@8, u64@16 }
+agg#1  f64 } size=8 align=8 { f64@0 }
+agg#2  f64 }::{ kind: "circle"; size: f64 } size=16 align=8 { u32@0, agg#1@8 }
+agg#3  f64 } size=8 align=8 { f64@0 }
+agg#4  f64 }::{ kind: "square"; side: f64 } size=16 align=8 { u32@0, agg#3@8 }
+agg#5  f64 } size=16 align=8 { u32@0 }
+agg#6 "circle" | "square"::"circle" size=4 align=4 { u32@0 }
+agg#7 "circle" | "square"::"square" size=4 align=4 { u32@0 }
+agg#8 "circle" | "square" size=4 align=4 { u32@0 }
+extern#0 velt_rt_write_str(u32, ptr) -> unit
+extern#1 velt_rt_write_byte(u32, u8) -> unit
+extern#2 velt_rt_str_drop(ptr) -> unit
+extern#3 velt_rt_statics_drop(ptr) -> unit
+
+fn#0 internal _V4main() -> unit {
+  let _0: agg#1
+  let _1: agg#5
+  let _2: ptr
+  let _3: agg#0
+  let _4: ptr
+  let _5: ptr
+  let _6: ptr
+  let _7: i64
+  let _8: bool
+  bb0:
+    _0 = agg#1 { 4.0_f64 }
+    (_1 as agg#2).0 = 0_u32
+    (_1 as agg#2).1 = _0
+    _2 = &_1
+    _4 = &_3
+    call fn#1 _V1f(_2, _4) -> bb1
+  bb1:
+    _5 = &_3
+    call extern#0 velt_rt_write_str(1_u32, _5) -> bb2
+  bb2:
+    call extern#1 velt_rt_write_byte(1_u32, 10_u8) -> bb3
+  bb3:
+    _6 = &_3
+    _7 = cast (*_6 as agg#0).2 as i64
+    _8 = gt _7, 0_i64
+    branch _8, bb4, bb5
+  bb4:
+    call extern#2 velt_rt_str_drop(_6) -> bb7
+  bb5:
+    (*_6 as agg#0).0 = 0_u64
+    (*_6 as agg#0).1 = 0_u64
+    (*_6 as agg#0).2 = 0_u64
+    goto bb6
+  bb6:
+    return ()
+  bb7:
+    goto bb6
+}
+
+fn#1 internal _V1f(ptr, ptr) -> unit {
+  param _0: ptr [readonly frozen nonnull dereferenceable(16)] // s
+  param _1: ptr [noalias nonnull dereferenceable(24)] // ret.out
+  let _2: agg#8
+  let _3: agg#8
+  let _4: agg#8
+  bb0:
+    switch (*_0 as agg#5).0 [0 => bb2, 1 => bb3], default bb4
+  bb1:
+    (*_1 as agg#0) = _2
+    return ()
+  bb2:
+    (_3 as agg#6).0 = 0_u32
+    _2 = _3
+    goto bb1
+  bb3:
+    (_4 as agg#7).0 = 1_u32
+    _2 = _4
+    goto bb1
+  bb4:
+    unreachable
+}
+
+fn#2 export velt_main() -> i32 {
+  bb0:
+    call fn#0 _V4main() -> bb1
+  bb1:
+    call extern#3 velt_rt_statics_drop(fn#3) -> bb2
+  bb2:
+    return 0_i32
+}
+
+fn#3 internal _Gstatics_drop() -> unit {
+  bb0:
+    return ()
+}
+
+exit 101

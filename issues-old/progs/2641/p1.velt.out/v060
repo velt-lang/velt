@@ -1,0 +1,3 @@
+p1.velt:3:5: error: no field `update` on type `Ctx`
+  = note: `update` is a method: call it with `.update()`
+exit 1

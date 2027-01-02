@@ -1,0 +1,10 @@
+type R = Record<string, number>;
+const r = new Proxy({ a: 1 } as R, { set(t: any, k: string | symbol, v: any): boolean { return false; }, deleteProperty(t: any, k: string | symbol): boolean { return false; } }) as R;
+function inc(x: R): void { x.a++; }
+function del(x: R): void { x.a += 3; }
+try { inc(r); } catch (e) { console.log((e as Error).message); }
+try { del(r); } catch (e) { console.log((e as Error).message); }
+function rm(x: R): void { delete x.a; }
+function assign(x: R): void { Object.assign(x, { a: 2 }); }
+try { rm(r); } catch (e) { console.log((e as Error).message); }
+try { assign(r); } catch (e) { console.log((e as Error).message); }

@@ -1,0 +1,4 @@
+interface G { v: number; }
+let s = 1;
+const g: G = { get v() { return s; }, set v(x: number) { s = x; } };
+console.log(g);

@@ -1,0 +1,8 @@
+const n = 5 as unknown as string;
+console.log(typeof n);
+const k = Symbol("s") as unknown as string;
+console.log(typeof k);
+const r: Record<string, number> = {};
+const key: string | symbol = "a" as string | symbol;
+if (typeof key === "string") r[key] = 1;
+console.log(r.a);

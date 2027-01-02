@@ -1,0 +1,3 @@
+const r: any = new Response("x"); const q: any = new Request("http://a/");
+const s: any = new AbortController().signal;
+console.log(q.body, s.onabort);

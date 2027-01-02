@@ -1,0 +1,2 @@
+const xs = ["a", "b"];
+console.log(xs[1.5] === undefined, xs[1.5] ?? "d");

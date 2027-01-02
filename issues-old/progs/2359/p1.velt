@@ -1,0 +1,10 @@
+class Ctx {
+  req: Request = new Request("http://t/?q=1");
+  query(name: string): string | null { return new URL(this.req.url).searchParams.get(name); }
+  json<T>(v: T): string { return JSON.stringify(v); }
+}
+async function main() {
+  const c = new Ctx();
+  console.log(c.json({ q: c.query("q") ?? "" }));
+}
+main();

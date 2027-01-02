@@ -1,0 +1,8 @@
+p1.velt:3:17: error: the type `string` does not implement `HasLen`
+  = note: required by `T extends HasLen` of function `len`
+  = note: `HasLen` has only fields: a type satisfies it by having them (length: f64)
+
+p1.velt:3:29: error: the type `f64[]` does not implement `HasLen`
+  = note: required by `T extends HasLen` of function `len`
+  = note: `HasLen` has only fields: a type satisfies it by having them (length: f64)
+exit 1

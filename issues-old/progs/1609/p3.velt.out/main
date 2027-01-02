@@ -1,0 +1,2 @@
+p3.velt:2:13: error: `bind` of a `<T>(T, f64) => T` is not supported yet
+exit 1

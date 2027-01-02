@@ -1,0 +1,6 @@
+async function load(a: string): Promise<string> { if (a === "") throw new TypeError("e"); return a; }
+class C { p: Promise<string> = load("x"); }
+function run(h: (a: string) => Promise<string>) { return h("y"); }
+console.log(await new C().p, await run(load));
+const q: Promise<string> = load("z");
+console.log(await q);

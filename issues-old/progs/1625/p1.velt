@@ -1,0 +1,4 @@
+type G = { n: number } | null;
+function same<T>(x: T): T { return x; }
+const gx: G = Math.random() < 2 ? { n: 1 } : null;
+if (gx) console.log(same(gx).n);

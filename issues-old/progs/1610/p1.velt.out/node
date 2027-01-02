@@ -1,0 +1,5 @@
+[Function: f]
+[Function: foo] [Function (anonymous)]
+a
+{ cb: [Function: foo], n: 1 }
+exit 0

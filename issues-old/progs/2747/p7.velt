@@ -1,0 +1,5 @@
+interface I { f(): number; }
+class C implements I { m = new Mutex<number>(0); f(): number { return 1; } }
+const s: I = new C();
+const a: any = s;
+console.log(typeof a);

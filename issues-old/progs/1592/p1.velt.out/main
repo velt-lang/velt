@@ -1,0 +1,3 @@
+/re/g
+Uncaught TypeError: calling 'bind' through `any` is not supported for this value yet (#924) at p1.velt:4:13
+exit 1

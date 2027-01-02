@@ -1,0 +1,4 @@
+type G = { n: number } | null;
+const x: G = Math.random() < 2 ? { n: 1 } : null;
+const y: G = Math.random() < 2 ? { n: 2 } : null;
+if (x && y) { console.log([x, y][1].n); const st: { f: G } = { f: y }; if (st.f) for (const { n } of [x, st.f]) console.log(n); }

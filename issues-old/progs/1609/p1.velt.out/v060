@@ -1,0 +1,6 @@
+p1.velt:2:13: error: this function takes 1 argument but 0 arguments were supplied
+
+p1.velt:4:13: error: this function takes 1 argument but 0 arguments were supplied
+
+p1.velt:7:13: error: this function takes 1 argument but 0 arguments were supplied
+exit 1

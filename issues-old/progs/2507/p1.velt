@@ -1,0 +1,7 @@
+async function task(t: number): Promise<number> {
+  for (let i = 0; i < 20000; i++) console.error("task", t, "line", i);
+  return t;
+}
+const ps: Promise<number>[] = [];
+for (let t = 0; t < 8; t++) ps.push(spawn(task(t)));
+for (const p of ps) await p;

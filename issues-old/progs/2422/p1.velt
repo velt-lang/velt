@@ -1,0 +1,5 @@
+type N = { v: number; self: N | null };
+const o: any = { v: 1, self: null };
+o.self = o;
+const t: N = o;
+console.log(t.v, t.self!.v);

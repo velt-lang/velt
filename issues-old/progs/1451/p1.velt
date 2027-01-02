@@ -1,0 +1,5 @@
+interface Opts { name?: string; flag?: boolean }
+interface ReqOpts { hint?: string; flag?: boolean }
+function hint2(o: Opts | ReqOpts): string { const r = o as ReqOpts; return r.hint ?? "none"; }
+const x: ReqOpts = { hint: "h" };
+console.log(hint2(x), hint2({ hint: "k" }));

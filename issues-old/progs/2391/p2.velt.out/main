@@ -1,0 +1,4 @@
+p2.velt:2:46: error: mismatched types
+  = note: expected i64, found f64
+  = note: a `number` converts to `i64` only with `as i64`
+exit 1

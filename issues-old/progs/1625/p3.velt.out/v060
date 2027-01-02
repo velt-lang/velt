@@ -1,0 +1,3 @@
+p3.velt:2:31: error: `Object.assign` cannot add `k` to a `{  }`: adding a field its type doesn't declare is not supported yet
+  = note: Velt objects have the fields their type declares; declare `k` in the target's type (`k?: T` if it may be absent)
+exit 1

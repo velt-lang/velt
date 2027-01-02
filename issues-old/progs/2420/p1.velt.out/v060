@@ -1,0 +1,24 @@
+p1.velt:1:20: error: class `ArrayBuffer` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => ArrayBuffer = ArrayBuffer;` (#943)
+
+p1.velt:1:40: error: class `Int8Array` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => Int8Array = Int8Array;` (#943)
+
+p1.velt:1:58: error: class `Uint8Array` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => Uint8Array = Uint8Array;` (#943)
+
+p1.velt:1:77: error: class `ReadableStream` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => ReadableStream = ReadableStream;` (#943)
+
+p1.velt:2:20: error: class `DataView` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => DataView = DataView;` (#943)
+
+p1.velt:2:37: error: class `File` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => File = File;` (#943)
+
+p1.velt:2:50: error: class `DOMException` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => DOMException = DOMException;` (#943)
+
+p1.velt:3:12: error: class `ReadableStream` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => ReadableStream = ReadableStream;` (#943)
+exit 1

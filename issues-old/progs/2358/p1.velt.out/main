@@ -1,0 +1,3 @@
+p1.velt:4:9: error: this changes `c`, a `Ctx` read out of a `shared` value
+  = note: a shared value is read-only, since other tasks read it at the same time: change a copy (`.clone()`, `.slice()`), or share a `Mutex`
+exit 1

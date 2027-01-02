@@ -1,0 +1,2 @@
+error: no `package.velt` in `/home/user/iss/progs/1975/m1/packages`, which is in the workspace of `/home/user/iss/progs/1975/m1/velt.workspace.velt`
+  hint: run the command in a member's directory

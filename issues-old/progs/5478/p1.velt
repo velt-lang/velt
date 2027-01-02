@@ -1,0 +1,3 @@
+class C { static st(n: number): number { return n + 1; } }
+const k: any = C;
+console.log(k.st(1));

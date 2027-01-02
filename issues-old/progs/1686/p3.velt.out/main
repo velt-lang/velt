@@ -1,0 +1,3 @@
+p3.velt:5:11: error: `Promise<string>` as a member of a `WeakSet` is not supported yet
+  = note: use a class instance, an object type, an array or an interface (unions, tuples, structs and function values are not supported yet, #823)
+exit 1

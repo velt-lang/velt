@@ -1,0 +1,4 @@
+const r: Record<string, any> = { list: [{ a: "1" }] };
+const vr2 = r.list as Record<string, string>[];
+vr2.push({ q: "w" });
+console.log(vr2.length);

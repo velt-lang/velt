@@ -1,0 +1,2 @@
+p3.velt:3:13: error: cannot print a value of type `Record<string, Shape>`
+exit 1

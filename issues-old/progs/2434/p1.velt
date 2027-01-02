@@ -1,0 +1,2 @@
+const f = (x: any) => (x === 0 ? "s" : x);
+console.log(f(1), f(0));

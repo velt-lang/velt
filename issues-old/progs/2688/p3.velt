@@ -1,0 +1,4 @@
+const e = new CustomEvent("x", { bubbles: true });
+console.log(e.type, e.bubbles, e.detail);
+function f<T = any>(o?: { d?: T }): string { return "ok"; }
+console.log(f({}));

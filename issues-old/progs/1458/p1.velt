@@ -1,0 +1,5 @@
+function tr(s: string, v: number = 0): number { console.log("eval " + s); return v; }
+function tn(s: string, v: number[]): number[] { console.log("eval " + s); return v; }
+function g(...xs: number[]): number { return xs.length; }
+g(tr("a", 0), ...tn("b", [5]), tr("c", 6));
+const arr: number[] = [tr("a", 0), ...tn("b", [5]), tr("c", 6)];

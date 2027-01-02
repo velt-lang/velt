@@ -1,0 +1,9 @@
+class Ctx { names: string[] = []; }
+async function main() {
+  const names = shared([["id"]] as string[][]);
+  const c = new Ctx();
+  c.names = names[0].slice();
+  c.names.push("x");
+  console.log(c.names.length);
+}
+main();

@@ -1,0 +1,4 @@
+const f = (a: number) => a; const g = (a: string) => a;
+console.log((g as unknown) === f);
+const h: (a: number, b: number) => number = f;
+console.log(h === f);

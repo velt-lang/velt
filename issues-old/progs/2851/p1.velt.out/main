@@ -1,0 +1,4 @@
+p1.velt:8:23: error: this async closure modifies captured `n`, so it must stay on the task that created it
+  --> p1.velt:2:28: but it reaches `spawn` here
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `n` as a parameter instead, or share it with `shared`: `const n = shared(...)` and `n.add(1)` / `n.set(v)`
+exit 1

@@ -1,0 +1,2 @@
+p1.velt:3:55: error: this `instanceof` test is always false: no member of `E1 | E2` is a `Object`
+exit 1

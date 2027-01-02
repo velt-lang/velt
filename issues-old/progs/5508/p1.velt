@@ -1,0 +1,4 @@
+const o: any = { v: 5 };
+const s: string = "";
+const v = s || o.v;
+for (const [k, x] of new Map([["a", v]])) console.log(k, x);

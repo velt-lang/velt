@@ -1,0 +1,2 @@
+Uncaught TypeError: the value is not a string (it is a symbol) at p4.velt:2:11
+exit 1

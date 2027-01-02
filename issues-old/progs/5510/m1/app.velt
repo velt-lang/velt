@@ -1,0 +1,33 @@
+import { serve } from "velt/net/http/server";
+const a: string[] = ["a"]; const st = { in: a };
+const b: string[] = ["a"]; const wr = { s: b };
+const c: string[] = ["a"]; class Sv { constructor(public v: string[]) {} } const sv = new Sv(c);
+const d: string[] = ["a"]; function get(): string[] { return d; } const got = get();
+const e: string[] = ["a"]; let later: string[] = [];
+const f: string[] = ["a"]; const all: string[][] = [];
+const g: string[] = ["a"]; let kept: string[] = []; function keep(x: string[]): void { kept = x; }
+const h: string[] = ["a"]; class S { static c = h; }
+const i: string[] = ["a"]; const j: string[] = ["a"]; const k: string[] = ["a"]; const l: string[] = ["a"]; const m: string[] = ["a"]; const n: string[] = ["a"];
+function* gen(x: string[]): Generator<string[]> { yield x; }
+async function* agen(x: string[]): AsyncGenerator<string[]> { yield x; }
+class Er extends Error { constructor(public v: string[]) { super("e"); } }
+function view(): string { return [st.in[0], wr.s[0], sv.v[0], got[0], later[0] ?? e[0], all.length > 0 ? all[0][0] : f[0], kept[0] ?? g[0], h[0], i[0], j[0], k[0], l[0], m[0], n[0]].join(""); }
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => new Response(`${view()} ${a[0]}${b[0]}${c[0]}${d[0]}${e[0]}${f[0]}${g[0]}${h[0]}${i[0]}${j[0]}${k[0]}${l[0]}${m[0]}${n[0]}`));
+  a[0] = "b"; b[0] = "b"; c[0] = "b"; d[0] = "b";
+  later = e; later[0] = "b";
+  all.push(f); all[0][0] = "b";
+  keep(g); kept[0] = "b";
+  S.c[0] = "b";
+  const t = await new Promise<string[]>((ok) => { setTimeout(() => ok(i), 1); }); t[0] = "b";
+  const w = Promise.withResolvers<string[]>(); w.resolve(j); (await w.promise)[0] = "b";
+  for (const x of gen(k)) x[0] = "b";
+  const it = gen(l).next(); if (!it.done) it.value[0] = "b";
+  for await (const x of agen(m)) x[0] = "b";
+  try { throw new Er(n); } catch (er) { if (er instanceof Er) er.v[0] = "b"; }
+  const seen: string[] = [];
+  for (let q = 0; q < 8; q++) { const r = await fetch(`http://127.0.0.1:${server.port}/`, { headers: { connection: "close" } }); seen.push(await r.text()); }
+  console.log(seen.join("\n"));
+  console.log(view());
+  await server.shutdown();
+}

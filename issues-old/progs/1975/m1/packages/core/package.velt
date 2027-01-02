@@ -1,0 +1,7 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "core",
+  version: "0.1.0",
+  description: "What core does, in one sentence.",
+};

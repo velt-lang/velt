@@ -1,0 +1,3 @@
+type R = { issues: string[] } | { value: number; issues?: null };
+function b(r: R): number { if (r.issues === undefined || r.issues === null) return r.value; return r.issues.length; }
+console.log(b({ value: 3 }), b({ issues: ["x"] }));

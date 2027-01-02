@@ -1,0 +1,4 @@
+p2.velt:1:19: error: no method named `search` found for type `string`
+
+p2.velt:1:38: error: no method named `match` found for type `string`
+exit 1

@@ -1,0 +1,2 @@
+class Z { m(x: number = 3): number { return x; } }
+console.log(new Z().m(await Promise.resolve(undefined)));

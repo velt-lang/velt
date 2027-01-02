@@ -1,0 +1,10 @@
+p1.velt:2:13: error: cannot print a value of type `() => void`
+
+p1.velt:4:13: error: cannot print a value of type `() => void`
+
+p1.velt:4:18: error: cannot print a value of type `() => f64`
+
+p1.velt:7:13: error: cannot print a value of type `{ cb: () => void; n: f64 }`
+
+p1.velt:5:54: error: cannot print a value of type `"a" | () => string`
+exit 1

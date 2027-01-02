@@ -1,0 +1,5 @@
+p1.velt:3:31: error: `Object.freeze` of a `User` is not supported yet
+  = note: Velt freezes a new object literal, `Object.freeze({ ... })`, whose fields are then readonly; for other values, use a `Readonly<T>` type
+
+p1.velt:4:28: error: `Object.isFrozen` is not supported yet
+exit 1

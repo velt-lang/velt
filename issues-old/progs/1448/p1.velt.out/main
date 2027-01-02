@@ -1,0 +1,6 @@
+p1.velt:3:11: error: cannot cast `Tree<f64>` as `Tree<any>`
+  = note: `Tree<f64>` and `Tree<any>` are the same type with other type arguments, whose values have other layouts, so the cast would reinterpret the value; convert its members instead, or give both the same type arguments
+
+p1.velt:5:17: error: type annotations needed for parameter `k`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

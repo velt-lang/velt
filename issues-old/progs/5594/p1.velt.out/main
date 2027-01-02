@@ -1,0 +1,5 @@
+caught getter
+caught method
+caught cb
+caught async
+exit 0

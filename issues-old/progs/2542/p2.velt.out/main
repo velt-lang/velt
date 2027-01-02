@@ -1,0 +1,2 @@
+Uncaught TypeError: the number written through `any` doesn't fit the type u8
+exit 1

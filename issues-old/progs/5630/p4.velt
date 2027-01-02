@@ -1,0 +1,3 @@
+const a: any[] = [];
+a.push("a", { toString() { a.push("late"); return "T"; } }, "b");
+console.log(a.join());

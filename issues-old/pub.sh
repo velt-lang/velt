@@ -12,7 +12,7 @@ closed={int(l.split()[0]) for l in open('closed.log')}
 cnt=collections.Counter(c[1] for c in R.values())
 o=['# Open issues under 7000, sorted for 0.7.0 (main 879e1d9e8b)','Columns: number, class, one line, program (in branch claude/issues-070-programs, issues-old/progs/). Runner: issues-old/run1.sh.',
  f'Closed: {len(closed)}. Classes: {dict(cnt)}. LATER rows sorted by title alone are only in issues-old/resL.tsv ({sum(1 for l in open("resL.tsv"))}).','']
-for k in('MUST','OWNER','NICE','SIGX','DUP','DONE','LATER'):
+for k in('MUST','TRACK','OWNER','NICE','SIGX','DUP','DONE','LATER'):
   rows=[c for n,c in sorted(R.items(),reverse=True) if c[1]==k and not(k=='LATER' and 'no program run' in c[2])]
   o.append(f'## {k} ({len(rows)})')
   if k in('LATER','DONE'): o.append(' '.join(c[0]+('' if k=='LATER' or int(c[0]) in closed else '(open)') for c in rows)); continue

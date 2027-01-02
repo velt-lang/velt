@@ -1,0 +1,3 @@
+const it: Iterator<number> = { next() { return { done: true, value: undefined }; } };
+console.log(it.return?.());
+console.log(it.return === undefined);

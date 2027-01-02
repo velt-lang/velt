@@ -1,0 +1,5 @@
+interface A { go(): number }
+class C implements A { go(): number { return 1; } }
+const z: C = null!;
+const a: A = z;
+try { a.go(); } catch (e) { console.log(String(e)); }

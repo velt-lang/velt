@@ -1,0 +1,3 @@
+class C { m(a: string, b: string, c: string, ...r: string[]): number { return a.length + r.length; } }
+const k = "ab";
+console.log(new C().m(k, k, k, k));

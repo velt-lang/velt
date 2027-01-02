@@ -1,0 +1,3 @@
+class R { s = "one"; run(v: string, c: () => void) { c(); return v; } go() { return this.run(this.s, () => { this.s = "two"; }); } }
+console.log(new R().go());
+let xs = ["a"]; console.log(xs.map((x) => { xs = []; return x; }).join(), xs.length);

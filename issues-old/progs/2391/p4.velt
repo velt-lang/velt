@@ -1,0 +1,7 @@
+async function main() {
+  const a = { n: 1 };
+  const b = a;
+  const f = async () => a === b;
+  console.log(await f(), await spawn(f()));
+}
+main();

@@ -1,0 +1,4 @@
+const b: any = Buffer.alloc(2); b[0] = 300;
+console.log(b[0]);
+const u: any = new Uint8Array(2); u[0] = 5;
+console.log(u[0], u.length);

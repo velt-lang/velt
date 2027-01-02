@@ -1,0 +1,4 @@
+const a: any = [1, 2];
+const xs: any[] = [...a];
+const ys: any[] = [...new Set(["p"])];
+console.log(xs, ys, String(/ab+c/gi));

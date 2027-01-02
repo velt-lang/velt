@@ -1,0 +1,3 @@
+p6.velt:2:9: error: an `any` value cannot be a `never`
+  = note: no value has type `never`
+exit 1

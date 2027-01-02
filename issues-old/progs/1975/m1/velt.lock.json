@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "velt": "0.6.0",
+  "packages": [
+    {
+      "name": "app1",
+      "version": "0.1.0",
+      "source": "workspace+packages/app1"
+    },
+    {
+      "name": "core",
+      "version": "0.1.0",
+      "source": "workspace+packages/core"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+import { serve } from "velt/net/http/server";
+const cache: string[] = ["a"];
+async function main() {
+  const server = await serve({ port: 0 }, async (req: Request): Promise<Response> => new Response(`worker ${cache[0]}`));
+  const c = await new Promise<string[]>((ok) => ok(cache)); c[0] = "b";
+  const seen: string[] = [];
+  for (let i = 0; i < 16; i++) { const r = await fetch(`http://127.0.0.1:${server.port}/`, { headers: { connection: "close" } }); seen.push(await r.text()); }
+  console.log(seen.join());
+  console.log(`app ${cache[0]}`);
+  await server.shutdown();
+}

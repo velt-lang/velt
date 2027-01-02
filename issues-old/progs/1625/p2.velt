@@ -1,0 +1,2 @@
+const c = { v: 1 };
+console.log(c, { a: c });
