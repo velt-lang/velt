@@ -1,0 +1,61 @@
+// Functions that name themselves through a captured variable, as a weak map's values: the weak map
+// walks their variables, so those stay as they were, while cycles of another function type beside
+// them are collected, and the map's entries go with their keys. The cycles that were a weak map's
+// values stay allocated, so no count of blocks is checked.
+// Expected output: Node's.
+type F = () => number;
+type Step = (n: number) => number;
+
+class Key {
+  n: number;
+
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+const calls = new WeakMap<Key, F>();
+const lists = new WeakMap<Key, F[]>();
+const maybe = new WeakMap<Key, F | null>();
+
+function late(k: number): F {
+  let f: F | null = null;
+  f = () => (f == null ? 1 : k);
+  return f;
+}
+
+function keyed(key: Key): F {
+  let f: F | null = null;
+  f = () => (f == null ? 1 : key.n + (calls.has(key) ? 1 : 0));
+  return f;
+}
+
+function steps(k: number): Step {
+  const even: Step = (n) => (n < 1 ? k : odd(n - 1));
+  const odd: Step = (n) => (n < 1 ? -k : even(n - 1));
+  return even;
+}
+
+function main() {
+  let total = 0;
+  const kept: Key[] = [];
+  for (let i = 0; i < 3000; i++) {
+    const key = new Key(i);
+    calls.set(key, i % 2 === 0 ? late(i) : keyed(key));
+    lists.set(key, [late(i), keyed(key)]);
+    maybe.set(key, i % 4 === 0 ? null : late(i));
+    const may = maybe.get(key);
+    total += may == null ? 0 : may();
+    total += calls.get(key)!() + lists.get(key)![1]() + late(i)() + steps(i)(3) + steps(i)(2);
+    if (i % 3 === 0) {
+      calls.delete(key);
+    }
+    if (i % 1000 === 0) {
+      kept.push(key);
+    }
+  }
+  console.log(total);
+  console.log(kept.map((k) => (calls.has(k) ? calls.get(k)!() : -1) + lists.get(k)![0]()).join());
+}
+
+main();
