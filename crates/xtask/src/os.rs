@@ -32,6 +32,7 @@ pub(crate) const PORTABLE_CRATES: &[&str] = &[
     "velt_doc",
     "velt_tscompat",
     "velt_lint",
+    "velt_js",
     "velt_gpu_check",
 ];
 

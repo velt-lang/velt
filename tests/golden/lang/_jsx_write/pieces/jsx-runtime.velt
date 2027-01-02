@@ -1,0 +1,25 @@
+// The runtime `../out` with an output that tells how each piece came: `m` markup, `t` text, `a` an
+// attribute, `c` any other child.
+import { type AttrValue, type Child, childText, Element, Out } from "../core";
+
+export * from "../core";
+
+export function jsxWriteMarkup(out: Out, markup: string): void {
+  out.add(`m ${markup}`);
+}
+
+export function jsxWriteText(out: Out, text: string): void {
+  out.add(`t ${text}`);
+}
+
+export function jsxWriteAttr(out: Out, name: string, value: AttrValue): void {
+  out.add(`a ${name} ${value}`);
+}
+
+export function jsxWriteChild(out: Out, child: Child): void {
+  out.add(`c ${childText(child)}`);
+}
+
+export function jsxWritten(write: (out: Out) => void): Element {
+  return new Element("", write);
+}

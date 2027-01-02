@@ -1,0 +1,36 @@
+3
+function a b default
+1
+new a b default
+3
+method a b default
+3
+static a b default
+2
+super a b default
+2
+override a b second
+3
+undefined b default
+4
+both a a b default second
+3
+left out a b default
+5 1 1
+as ever b a default default
+10 10
+10
+20
+3
+async a b default
+default
+throws a b
+argument
+argument throws a last
+k,v2
+20=1 30=2 40=4
+50=4 60=5 70=7
+80=7 90=8 100=9
+110=10 120=11 12
+1/1 9
+1a name a name!
