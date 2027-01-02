@@ -1,0 +1,36 @@
+// Lists derived one from the other, each deeper, without a recursion.
+interface G {
+  g<T>(x: T): string;
+  h<T>(x: T): string;
+  k<T>(x: T): string;
+}
+
+class R implements G {
+  g<T>(x: T): string {
+    return on<T>(x);
+  }
+  h<T>(x: T): string {
+    return two<T>(x);
+  }
+  k<T>(x: T): string {
+    return JSON.stringify(x);
+  }
+}
+
+const r: G = new R();
+
+function on<T>(x: T): string {
+  return r.h<T[]>([x]) + r.k<{ o: T }>({ o: x });
+}
+
+function two<T>(x: T): string {
+  return r.k<T[][]>([[x]]) + r.k<{ p: T }>({ p: x });
+}
+
+function three<T>(x: T): string {
+  return r.g<[T, number]>([x, 1]);
+}
+
+console.log(r.g<number>(1));
+console.log(three<string>("s"));
+console.log(three<{ a: boolean }>({ a: true }));

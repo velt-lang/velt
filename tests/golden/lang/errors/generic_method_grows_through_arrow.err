@@ -1,0 +1,3 @@
+generic_method_grows_through_arrow.velt:21:10: error: instantiating `C.m<V[]>` from `go<V>` grows without end
+generic_method_grows_through_arrow.velt:37:23: error: instantiating `C.m<V[]>` from `on<V>` grows without end
+generic_method_grows_through_arrow.velt:37:42: error: instantiating `C.m<{ v: V }>` from `on<V>` grows without end

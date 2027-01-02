@@ -1,0 +1,52 @@
+// `JSON.parse<T>` in a generic arrow that captures a variable, or is a class's field: the reader is
+// made for each type the arrow is called at (#6639).
+type A = { format: number };
+type B = { names: string[] };
+type C = { inner: D | null };
+type D = { deep: boolean };
+type E = { first: string };
+type F = { second: number[] };
+type H = { eighth: number };
+type J = Record<string, number>;
+type G = { third: { fourth: number } };
+
+class Api {
+  text = '{"names":["x"]}';
+  own = <T>(): T => JSON.parse<T>(this.text);
+}
+
+class Of<I> {
+  constructor(public text: string) {}
+  both = <T>(): [I, T] => [JSON.parse<I>(this.text), JSON.parse<T>(this.text)];
+}
+
+function outer<U>(s: string): U {
+  const read = <T>(): T => JSON.parse<T>(s);
+  return read<U>();
+}
+
+// The arrow is given on, and called where its type parameter is the function's own.
+type Reader = <T>() => T;
+function first<V>(r: Reader): V {
+  return r<V>();
+}
+function second<W>(r: Reader): W[] {
+  return [first<W>(r)];
+}
+
+function main(): void {
+  const text = '{"format":1}';
+  const read = <T>(): T => JSON.parse<T>(text);
+  console.log(read<A>().format);
+  console.log(new Api().own<B>());
+  console.log(new Of<H>('{"eighth":8}').both<J>());
+  console.log(outer<C>('{"inner":{"deep":true}}'));
+  const one = '{"first":"f"}';
+  const two = '{"second":[1,2]}';
+  const pair = <K, V>(): [K, V] => [JSON.parse<K>(one), JSON.parse<V>(two)];
+  console.log(pair<E, F>());
+  const third = '{"third":{"fourth":4}}';
+  const given = <T>(): T => JSON.parse<T>(third);
+  console.log(second<G>(given));
+}
+main();

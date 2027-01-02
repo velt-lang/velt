@@ -1,0 +1,40 @@
+// A generic method that an interface calls, whose arrow reads JSON and calls it again at a deeper type: said, and the
+// readers are not asked for without end.
+interface I {
+  m<T>(x: T, n: number): number;
+}
+
+class C implements I {
+  m<T>(x: T, n: number): number {
+    const t = "[1]";
+    const f = <U>(y: U): number => {
+      const v = JSON.parse<U>(t);
+      return n <= 0 ? 1 : go(y, n - 1);
+    };
+    return f<T>(x);
+  }
+}
+
+let i: I = new C();
+
+function go<V>(v: V, n: number): number {
+  return i.m<V[]>([v], n);
+}
+
+console.log(i.m<number[]>([1], 0));
+
+// Without an arrow, and growing two ways.
+class D implements I {
+  m<T>(x: T, n: number): number {
+    const v = JSON.stringify(x);
+    return n <= 0 ? v.length : on<T>(x, n - 1);
+  }
+}
+
+let j: I = new D();
+
+function on<V>(v: V, n: number): number {
+  return n % 2 == 0 ? j.m<V[]>([v], n) : j.m<{ v: V }>({ v }, n);
+}
+
+console.log(j.m<number[]>([1], 0));
