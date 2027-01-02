@@ -238,6 +238,7 @@ fn sema_once(
         entry_world: sess.entry_world,
         whole_panics: sess.whole_panics,
         ends: sess.ends,
+        library: opts.emit.library(),
     };
     let packages = opts.packages.as_ref();
     sess.no_generators |= opts.no_generators;

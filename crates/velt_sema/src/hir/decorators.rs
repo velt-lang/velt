@@ -62,6 +62,9 @@ pub struct CExport {
     pub params: Vec<CTy>,
     /// The result, `CTy::Void` for `void`.
     pub ret: CTy,
+    /// C calls it on the program's first thread alone (`{ thread: "first" }`): it may use module
+    /// state, and its C function stops the program on another thread.
+    pub first: bool,
     /// The `@…` decorator.
     pub span: Span,
 }

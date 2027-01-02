@@ -1,0 +1,43 @@
+// What gen.sh traces beside the hello server: an ordinary small application's requests. It reads its
+// arguments, JSON bodies, headers and the query, keeps values in a `Map`, and answers with JSON, HTML
+// and errors. Usage: app <port>
+import { escapeHtml } from "velt/text";
+import { serve } from "velt/net/http/server";
+
+type Todo = { id: number; title: string; done: boolean };
+
+const todos = new Map<number, Todo>();
+let next = 1;
+
+function page(title: string): string {
+  const rows = Array.from(todos.values()).map((t) => `<li>${escapeHtml(t.title)}</li>`);
+  return `<!DOCTYPE html><h1>${escapeHtml(title)}</h1><ul>${rows.join("")}</ul>`;
+}
+
+async function answer(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  if (url.pathname === "/todos" && req.method === "POST") {
+    const given = (await req.json()) as { title: string };
+    const made: Todo = { id: next++, title: given.title.trim(), done: false };
+    todos.set(made.id, made);
+    return Response.json(made, { status: 201, headers: { location: `/todos/${made.id}` } });
+  }
+  if (url.pathname === "/todos") {
+    const open = [...todos.values()].filter((t) => !t.done);
+    open.sort((a, b) => a.title.localeCompare(b.title));
+    return Response.json(open, { headers: { "cache-control": "no-store" } });
+  }
+  if (url.pathname === "/") {
+    const title = url.searchParams.get("title") ?? req.headers.get("user-agent") ?? "";
+    const headers = { "content-type": "text/html; charset=utf-8" };
+    return new Response(page(title), { headers });
+  }
+  return new Response("no such page", { status: 404 });
+}
+
+async function main() {
+  const server = await serve({ port: parseInt(process.argv[2], 10) }, answer);
+  console.log(`listening on http://127.0.0.1:${server.port}`);
+}
+
+main();

@@ -54,6 +54,9 @@ pub struct CheckOptions {
     /// is left to the system, as is std's unit's file, mapped. Giving both back took 7 ms of a small
     /// program's build. Additive.
     pub ends: bool,
+    /// The program is built as a library, which its host starts and calls: std's entry points for
+    /// that (std/lang/hooks/sched_library.velt) and the executor are in it. Additive.
+    pub library: bool,
 }
 
 impl Default for CheckOptions {
@@ -72,6 +75,7 @@ impl Default for CheckOptions {
             entry_world: false,
             whole_panics: false,
             ends: false,
+            library: false,
         }
     }
 }

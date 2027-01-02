@@ -75,12 +75,13 @@ pub(crate) struct Ctx<'m> {
     pub fills_early: crate::view_refusal::early_fills::EarlyFills,
     pub views_early: crate::view_refusal::early::Early,
     pub(crate) added_keys: crate::extra_keys::named::AddedKeys, // by casts and writes
+    pub(crate) keys_given: crate::extra_keys::named::KeysGiven, // by such writes
     /// A function checked so far takes the arguments kept for its `never` parameters
-    /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
-    /// all of std is.
+    /// (`body/never_params.rs`): not whether that module of std is loaded.
     pub takes_never: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
+    pub library: bool,      // the program is a library (`CheckOptions::library`)
     pub wasm32: bool,       // the target is wasm32 (`CheckOptions::wasm32`)
     pub whole_panics: bool, // `CheckOptions::whole_panics`
     /// Each module's scope: by units, std's unit's are decoded on first use (`DefTable`), so a

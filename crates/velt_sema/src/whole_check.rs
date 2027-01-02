@@ -250,6 +250,7 @@ fn check_renaming(
         }
         cx.units = opts.units;
         cx.wasm32 = opts.wasm32;
+        cx.library = opts.library;
         cx.whole_panics = opts.whole_panics;
         cx.lazy.jit = opts.jit;
         cx.lazy.supervised = opts.supervised;

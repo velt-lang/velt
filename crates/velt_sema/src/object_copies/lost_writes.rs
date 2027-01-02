@@ -6,17 +6,19 @@
 //! The program still builds, and it says so only where the loss is certain to be seen: `x.f = v` is a
 //! statement, `o.f` is read by that name in a later statement of the same block, and `o` is used in no
 //! other way in between (it may be written there, or by who it is handed to). The same with the two the
-//! other way round, where `x` is declared above the write. Both are constants. Nor is it said where a
+//! other way round, where `x` is declared above the write. Both are constants, or variables that are given
+//! no other value. Nor is it said where a
 //! statement above in the block writes the field of the other one: a program that writes both. A part of
 //! `x` (`x.p.f = v`) may be shared with `o`: a write to one says nothing.
 
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::{Diagnostic, Span};
 
 use crate::ctx::Ctx;
 use crate::extra_keys::named::{CastFrom, Constant};
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalDef, Stmt, StmtKind,
-    TyKind,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, Lit, LocalDef, LocalId, Stmt,
+    StmtKind, TyKind,
 };
 use crate::visit_ref::{self, Visit};
 
@@ -26,7 +28,9 @@ pub(crate) fn warn(cx: &mut Ctx) {
         return;
     }
     let casts = std::mem::take(&mut cx.added_keys.cast_from);
+    let given = given(cx);
     let copies: Vec<CastFrom> = (casts.iter().copied())
+        .filter(|c| ![c.made, c.of].iter().any(|v| given.contains(v)))
         .filter(|c| is_copy(cx, *c))
         .collect();
     cx.added_keys.cast_from = casts;
@@ -64,6 +68,61 @@ pub(crate) fn warn(cx: &mut Ctx) {
                     another way, so the cast makes a new object, where Node keeps the one. Write to the \
                     one that is read, or cast the object to a type with the fields it has";
         cx.error(Diagnostic::warning(msg, w.span).with_note(note));
+    }
+}
+
+/// The variables the program gives another value than the one they are declared with.
+fn given(cx: &Ctx) -> FxHashSet<Constant> {
+    let mut find = FindGiven {
+        within: DefId(0),
+        locals: vec![],
+        globals: vec![],
+        around: FxHashMap::default(),
+    };
+    for (i, f) in cx.defs.iter().enumerate() {
+        let d = DefId(i as u32);
+        if let (Some(Def::Fn(f)), false) = (f, crate::any_iface_sites::std_def(cx, d)) {
+            find.within = d;
+            visit_ref::block(&f.body.block, &mut find);
+        }
+    }
+    let run = |d: DefId| match cx.defs.get(d.0 as usize) {
+        Some(Some(Def::Fn(f))) => Some(f),
+        _ => None,
+    };
+    // A closure's own number for a variable it captures is that variable, around it.
+    let declared = |(mut d, mut l): (DefId, LocalId)| loop {
+        let f = run(d)?;
+        let around = find.around.get(&d).copied();
+        match (f.captures.iter().find(|c| c.inner == l)).zip(around) {
+            Some((c, outer)) => (d, l) = (outer, c.outer),
+            None => return Some(Constant::Local(f.body.locals.get(l.0 as usize)?.span)),
+        }
+    };
+    (find.locals.iter().filter_map(|l| declared(*l)))
+        .chain(find.globals.iter().map(|g| Constant::Global(*g)))
+        .collect()
+}
+
+/// The variables that functions give a value, and the function around each closure.
+struct FindGiven {
+    within: DefId,
+    locals: Vec<(DefId, LocalId)>,
+    globals: Vec<DefId>,
+    around: FxHashMap<DefId, DefId>,
+}
+
+impl Visit for FindGiven {
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            E::Assign { place, .. } | E::CompoundAssign { place, .. } => match &place.kind {
+                E::Local(l, _) => self.locals.push((self.within, *l)),
+                E::Global(d) => self.globals.push(*d),
+                _ => {}
+            },
+            E::Closure(d) => _ = self.around.insert(*d, self.within),
+            _ => {}
+        }
     }
 }
 

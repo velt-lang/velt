@@ -57,7 +57,9 @@ mod units_defs;
 
 pub(crate) use record_conversions::record_args;
 pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
-use sched_lists::{sched_job_hooks, SCHED_CELL_HOOKS, SCHED_JOBS};
+use sched_lists::{
+    first_thread_hook, sched_job_hooks, LIBRARY_HOOKS, SCHED_CELL_HOOKS, SCHED_JOBS,
+};
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
@@ -71,7 +73,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
 pub(crate) use live::roots::{finish_kept, named_by_module};
 pub(crate) use live::{
     all_noted, enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made,
-    note_facts, note_new_facts, program_notes, used_before, walk_again, OWN_JSON_MODULE,
+    never_runs_in, note_facts, note_new_facts, program_notes, used_before, walk_again,
+    OWN_JSON_MODULE,
 };
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
@@ -224,6 +227,7 @@ pub(crate) const RECORD_HOOKS: &[&str] = &[
     velt_common::std_hook!(record_view_delete_one_or_throw),
     velt_common::std_hook!(record_delete_caught),
     velt_common::std_hook!(record_extend_caught),
+    velt_common::std_hook!(record_set_caught),
 ];
 
 /// Which free functions of a module lowering looks up by name.
@@ -584,6 +588,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         if lowers {
             sched_hooks(cx, &mut found);
             sched_job_hooks(cx, &mut found);
+            first_thread_hook(cx, &mut found);
             module_hooks(cx, &mut found);
             share_off::share_off_hooks(cx, &mut found);
             cpu_hook(cx, &mut found);
@@ -617,7 +622,7 @@ pub(super) fn units_restart(cx: &mut Ctx) {
 /// hooks for module state ([`module_hooks`], velt_vir `module_state.rs`), and never calls a task or
 /// timer hook (#2649 P3(a)).
 fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
-    let wanted = cx.lazy.live.tasks;
+    let wanted = cx.lazy.live.tasks || cx.library;
     if cx.lazy.sched_hooks || !wanted {
         return;
     }
@@ -653,6 +658,10 @@ fn sched_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
     demanded::hooks(cx, SCHED_HOOKS, found);
     if cx.wasm32 {
         demanded::hooks(cx, HOST_HOOKS, found);
+    }
+    if cx.library {
+        cx.demand_std(velt_common::std_module!(lang_hooks_sched_library));
+        demanded::hooks(cx, LIBRARY_HOOKS, found);
     }
     if cfg!(debug_assertions) {
         cx.demand_std(velt_common::std_module!(lang_hooks_sched_cells));
@@ -721,7 +730,9 @@ fn check_found(cx: &mut Ctx, d: DefId) -> bool {
         DefInfo::Global(g) => g.state == BodyState::Unchecked,
         _ => false,
     };
-    if !unchecked {
+    // (The passes took one that was checked for one nobody runs: `ownership::patch::told_modes`.)
+    let unsaid = || cx.lazy.finishing() && cx.kept_fns.unsaid.contains(&d);
+    if !unchecked && !unsaid() {
         return false;
     }
     // The passes after the bodies' check have run: they would not see this body. The next round

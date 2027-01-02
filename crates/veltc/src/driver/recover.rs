@@ -108,6 +108,7 @@ fn check_recovering_once(
         units: scope.units,
         std_key: None,
         wasm32: super::wasm32(opts),
+        library: opts.emit.library(),
         jit: scope.jit,
         supervised: scope.jit || opts.supervised,
         std_stubs: false,
