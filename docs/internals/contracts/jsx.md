@@ -452,7 +452,7 @@ export nothing in this section applies.
 | `jsxWriteText(out, text: string)` | a `string` child, and the text between tags, unescaped | needed |
 | `jsxWriteChild(out, child: Child)` | every other child: `null`, booleans, numbers, elements that are values, arrays | needed |
 | `jsxWritten(write: (out: Out) => void): Element` | what a function that only writes gives where JSX is a value, as an element | needed |
-| `jsxWriteAttr(out, name: string, value: AttrValue)` | an attribute of an intrinsic element | for intrinsic elements: without these they are values, made by `jsx` |
+| `jsxWriteAttr(out, name: string, value: AttrValue)` | an attribute of an intrinsic element; declared as `jsxWriteAttr<V>(out, name: string, value: V)`, a value that is a text, a number or a boolean by its type, also by a literal type, an enum or a smaller number type, as a `string`, `number` or `boolean`, a function as the function it is, and any other (one that may be `undefined`, a union, an object, an `any`) as an `AttrValue`; such a runtime tells them apart by `typeIs<V, …>()` and needs a case for `AttrValue` | for intrinsic elements: without these they are values, made by `jsx` |
 | `jsxWriteMarkup(out, markup: string)` | their parts known at compile time, folded and escaped as in a template ("SSR precompile"): tags, attributes written `a="text"`, and text between tags, without a `'`. Never the value of an expression, not of a literal or a constant either | with it, this one |
 | `jsxWriteOpen(out, tag: string)`, `jsxWriteClose(out, tag: string)` | before an element's attributes, and after its children (every element is closed, a void one too) | or these two |
 | `jsxWriteKey(out, key: string \| number)` | a `key`, just before the element or component that has it | optional |
@@ -501,8 +501,6 @@ Everything runs in the order it is written, as TypeScript's `jsx()` calls run it
 attributes, its children, then its `key` (with `jsxWriteKey`, the `key` first). Each value is written
 before the next is evaluated, and a function used as a tag is read before its props are evaluated and
 runs where it stands, before what follows it, as with a provider that calls components at once.
-(One difference: a tag that is a `let` of the function around this one, which its own props assign, is
-read after them. A captured function can't be held in another variable.)
 - **After a throw** the output has what was written until then. A runtime that catches one, to show
   something in its place, takes its own output back to where it was (a mark before, a cut after); the
   golden's `guarded` does.
