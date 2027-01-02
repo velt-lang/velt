@@ -47,6 +47,7 @@
 //! | WatchLocked | `(ask: ptr)`                     | what a transfer asks of the object a lock counts at `ask`, by the word after it (closure_left.rs) |
 //! | EnvReplaced | `(slot: ptr)`                    | release the closure environment in `slot`, a copy of which took its place (closure_left.rs) |
 //! | CellRelease | `(p: ptr)`                       | release one reference to the captured variable's cell (holding a `ty`) at slot `p` (transfer_env.rs `own_cell`) |
+//! | EnvRelease | `(p: ptr)`                        | release one reference to the closure environment at slot `p` (drop.rs `drop_closure`) |
 //!
 //! Class objects in a hierarchy with a vtable are dropped/cloned/formatted/transferred through
 //! their vtable (slots -1/-2/-3/-6, glue/vtable.rs), so a `Dog` held as an `Animal` releases
@@ -347,6 +348,9 @@ pub(crate) enum Glue {
     ViewDrop,
     MirrorDrop,
     CellRelease,
+    /// `(p)`: release one reference to the closure environment at slot `p` (drop.rs
+    /// `drop_closure`, once the reads end).
+    EnvRelease,
     WatchLocked,
     EnvReplaced,
     /// `(src, out)`: the value at `src` (taken) as an `any` at `out`; `ToAnyParam` as a type
@@ -400,6 +404,7 @@ impl Glue {
             | Glue::ViewDrop
             | Glue::MirrorDrop
             | Glue::CellRelease
+            | Glue::EnvRelease
             | Glue::WatchLocked
             | Glue::EnvReplaced
             | Glue::AnyNumbersKept => (vec![Ptr], Unit),
@@ -671,6 +676,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 let slot = lw.operand_place(a(0), Ty::Ptr);
                 let cell = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
                 lw.release_cell_ptr(cell, ty);
+                lw.terminate(vir::Terminator::Return(super::unit()));
+            }
+            Glue::EnvRelease => {
+                let slot = lw.operand_place(a(0), Ty::Ptr);
+                let env = Operand::Copy(super::operand::proj(&slot, Proj::Deref(Ty::Ptr)));
+                let drop = lw.env_drop_entry(env.clone());
+                lw.call_entry(drop, vec![env], vec![Ty::Ptr], Ty::Unit);
                 lw.terminate(vir::Terminator::Return(super::unit()));
             }
             Glue::WatchLocked => lw.watch_locked_body(args[0], ty),

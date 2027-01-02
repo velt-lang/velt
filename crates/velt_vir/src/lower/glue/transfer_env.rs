@@ -690,8 +690,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
 
 /// The env fields of closure `def`'s captures that are variables of the code outside every
 /// read: `def` is written in a `read` callback that captured the variable, through each `read`
-/// callback around it, from code outside them (`Cx::closure_parents`). Only such a closure can
-/// be stored into that code's containers by a transfer that keeps what it holds.
+/// callback around it, from code outside them (`Cx::closure_parents`); or in a closure that
+/// code made and a reader calls (`Work::ByMode`), which captured the variable. Only such a
+/// closure can be stored into that code's containers by a transfer that keeps what it holds.
 pub(in crate::lower) fn callers_captures(cx: &Cx<'_>, def: DefId) -> Vec<u32> {
     let f = cx.fn_def(def);
     let header = cx.env_header(def);
@@ -711,14 +712,15 @@ fn from_outside_reads(cx: &Cx<'_>, def: DefId, mut var: LocalId) -> bool {
     let Some((Some(mut p), false)) = cx.closure_parent(def) else {
         return false;
     };
-    // Through closures `def` is written in, inside the callback (`const mk = () => () => …`).
+    // Through closures `def` is written in, inside the callback (`const mk = () => () => …`), or
+    // with no callback around them.
+    let mut through = false;
     while let Some((Some(pp), false)) = cx.closure_parent(p) {
         let Some(c) = cx.fn_def(p).captures.iter().find(|c| c.inner == var) else {
             return false;
         };
-        (var, p) = (c.outer, pp);
+        (var, p, through) = (c.outer, pp, true);
     }
-    let mut through = false;
     while let Some((parent, true)) = cx.closure_parent(p) {
         let Some(c) = cx.fn_def(p).captures.iter().find(|c| c.inner == var) else {
             return false;
