@@ -3,6 +3,7 @@
 use super::*;
 use crate::ownership::fn_values::made_of;
 use crate::ownership::local_async::Home;
+use crate::ownership::CALLED_ELSEWHERE;
 
 /// Where a handler calls a function value that may be closure `c` (of type `ty`), as written
 /// (`i.onChange`), with the call's span: in a request's closure first, else in another closure
@@ -376,10 +377,7 @@ pub(super) fn report(
             *span,
         )
         .with_label(at, format!("`{name}` is changed here")),
-        None => Diagnostic::error(
-            format!("this function can be called on another thread, and it changes `{name}`"),
-            at,
-        ),
+        None => Diagnostic::error(format!("this function {CALLED_ELSEWHERE} `{name}`"), at),
     };
     d = super::super::with_why(cx, d, &why);
     if let Some(store) = in_any {

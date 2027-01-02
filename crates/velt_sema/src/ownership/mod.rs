@@ -50,6 +50,7 @@ pub(crate) use boundary::check_boundaries;
 /// `crate::rounds` knows them by it.
 pub(crate) const MUST_STAY: &str = "so it must stay on the task that created it";
 pub(crate) const RUNS_ELSEWHERE: &str = "and it runs on other threads";
+pub(crate) const CALLED_ELSEWHERE: &str = "can be called on another thread, and it changes";
 pub(crate) use cells::{
     assignment_in, box_cells, boxable_local, enclosing_fns_in, unshareable_note, Unshareable,
     NESTED_ASSIGN,
