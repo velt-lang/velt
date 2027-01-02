@@ -153,6 +153,22 @@ export function handleLeave(b: usize): void {
 }
 
 /**
+ * Ends a call that was let in to several handles: leaves the `n` whose blocks are at `at`, in order, each
+ * of them whatever a release before it throws (the last error thrown goes on).
+ */
+export function handlesLeave(at: usize, n: usize): void {
+  if (n === 0) {
+    return;
+  }
+  const b = m.ld(at);
+  try {
+    handleLeave(b);
+  } finally {
+    handlesLeave(at + 8, n - 1);
+  }
+}
+
+/**
  * Enters the handle of block `b` once more for a call already in flight (std/ffi/held_ptr.velt
  * `kept`): never refused, since the call's count keeps the object unreleased.
  */
