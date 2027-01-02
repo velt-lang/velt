@@ -1,19 +1,23 @@
 //! `a == b` of two values of a union of primitives of more than one kind (`number | string`), as JavaScript
 //! compares them: `a === b`, or the same number where their kinds differ (`1 == "1"`, `true == "1"`). It is
-//! checked as that, written out, so nothing of it goes through an `any`.
+//! checked as that, written out, so nothing of it goes through an `any`. Only one that may hold a `bigint`
+//! does: that converts a text to a bigint, and compares it with a number exactly.
 //!
-//! Not a comparison that narrows an operand, as one with a literal does (`v == 1`, `loose_literals`): there
-//! `v` is a number.
+//! Not a comparison that narrows an operand to some of its members, as one with a literal does (`v == 1`,
+//! `loose_literals`): there `v` is a number. That an operand is no nothing holds after a conversion too.
 
 use velt_common::Span;
 use velt_syntax::ast::{self, BinaryOp};
 
+use crate::body::narrow::Fact;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::{self, DefId, ExprKind as H, TyId, UseMode};
+use crate::hir::{self, DefId, ExprKind as H, Intrinsic, TyId, UseMode};
+use crate::read_first::may_run_code;
 
-/// The kinds a number comes of, by their `typeof`.
-const KINDS: [&str; 3] = ["number", "string", "boolean"];
+/// The kinds a number comes of, by their `typeof`, and the one that no number holds exactly.
+const KINDS: [&str; 4] = ["number", "string", "boolean", BIGINT];
+const BIGINT: &str = "bigint";
 
 impl FnCx<'_, '_> {
     /// `l == r` (`negate`: `!=`) of the operands `of` (module docs), and of a type that may hold `null` and
@@ -32,9 +36,26 @@ impl FnCx<'_, '_> {
         };
         if let (2.., Some(number)) = (kinds.len(), self.cx.prelude_fn("Number")) {
             let (when_equal, when_not) = self.eq_facts(of.0, of.1, false);
-            if when_equal.is_empty() && when_not.is_empty() {
+            let whole = when_equal.iter().all(|f| matches!(f, Fact::NonNull(_)));
+            let whole = whole && when_not.is_empty();
+            if let (true, true, Some(any)) = (whole, kinds.contains(&BIGINT), self.any_ty()) {
+                // Of primitives, so unlike a comparison of two `any`s it throws nothing.
+                let of = vec![self.dynamic_operand(l, any), self.dynamic_operand(r, any)];
+                // The hook calls the bigint's methods.
+                self.note_dyn_members();
+                let bool_ = self.cx.ty.bool_;
+                let equal = self.intrinsic(Intrinsic::AnyLooseEq, of, bool_, span);
+                return Ok(self.negated(equal, negate, span));
+            }
+            if whole {
                 let nothing = self.cx.ty.core(l.ty).is_some();
-                let equal = self.equal_loosely(l, r, (&kinds, nothing), number, span);
+                // What the right side runs may assign the left one's variable.
+                let held = may_run_code(of.1);
+                let mut lets = vec![];
+                let l = self.compared(l, held, &mut lets);
+                let r = self.compared(r, false, &mut lets);
+                let equal = self.equal_loosely((l, r), (&kinds, nothing), number, span);
+                let equal = self.with_lets(lets, equal);
                 return Ok(self.negated(equal, negate, span));
             }
         }
@@ -52,16 +73,14 @@ impl FnCx<'_, '_> {
         KINDS.into_iter().filter(|k| tags.contains(k)).collect()
     }
 
+    /// [`Self::loose_eq`] of two variables.
     fn equal_loosely(
         &mut self,
-        l: hir::Expr,
-        r: hir::Expr,
+        (a, b): (hir::Expr, hir::Expr),
         (kinds, nothing): (&[&'static str], bool),
         number: DefId,
         span: Span,
     ) -> hir::Expr {
-        let mut lets = vec![];
-        let (a, b) = (self.compared(l, &mut lets), self.compared(r, &mut lets));
         let bool_ = self.cx.ty.bool_;
         let same = match self.loose_three_state_eq(a.clone(), b.clone(), false, span) {
             Ok(h) => h,
@@ -95,8 +114,7 @@ impl FnCx<'_, '_> {
         let op = hir::BinOp::Eq;
         let numbers = self.mk(H::Binary { op, lhs, rhs }, bool_, span);
         let converted = self.logic_of(hir::LogicOp::And, test, numbers, span);
-        let equal = self.logic_of(hir::LogicOp::Or, same, converted, span);
-        self.with_lets(lets, equal)
+        self.logic_of(hir::LogicOp::Or, same, converted, span)
     }
 
     /// Does `v` hold a value of a member `is` takes?
@@ -116,11 +134,12 @@ impl FnCx<'_, '_> {
         self.mk(H::Logical { op, lhs, rhs }, bool_, span)
     }
 
-    /// `h` as a read of a variable, which can be made more than once: its own, or one declared in `lets`.
-    fn compared(&mut self, h: hir::Expr, lets: &mut Vec<hir::Stmt>) -> hir::Expr {
+    /// `h` as a read of a variable, which can be made more than once: its own, or one declared in `lets`
+    /// (`held`: always).
+    fn compared(&mut self, h: hir::Expr, held: bool, lets: &mut Vec<hir::Stmt>) -> hir::Expr {
         let (ty, span) = (h.ty, h.span);
         let local = match h.kind {
-            H::Local(l, _) => l,
+            H::Local(l, _) if !held => l,
             _ => {
                 let h = self.share_if_place(h);
                 self.let_temp("<compared>", h, false, lets)
