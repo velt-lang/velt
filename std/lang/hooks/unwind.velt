@@ -17,7 +17,7 @@ export { freePanic, livePanics, panicText, takePanic, unwoundFramesDrop } from "
 import { endProcess } from "./exit";
 
 /** 1 where `catchUnwind` catches (its `velt_eh_try` has a landing pad), 0 where it is a plain
- * call (the JIT, Windows on arm64, WebAssembly): defined by the backend (`velt_vir::eh::CATCHES`). */
+ * call (the JIT on Windows, Windows on arm64, WebAssembly): defined by the backend (`velt_vir::eh::CATCHES`). */
 declare function velt_eh_catches(): u8;
 
 /**
