@@ -21,6 +21,7 @@ use crate::body::FnCx;
 use crate::hir::{self, DefId, TyId};
 use crate::ide::record::Target;
 
+mod absent;
 mod extra;
 
 /// What a spread gives a field after an arrow function: the field, whether the source may lack it,
@@ -36,6 +37,9 @@ pub(super) struct Filled {
     /// Where each value was written: the index of its attribute (`attrs.len()` for the
     /// children).
     pub(super) seq: Vec<Option<usize>>,
+    /// For a value that may have no key at all, as only spreads whose objects may lack it give it: when
+    /// one has it (`props/absent.rs`).
+    pub(super) present: Vec<Option<hir::Expr>>,
     /// The temporaries of spread sources (and of values an optional spread field may keep),
     /// with the index of the attribute they belong to.
     pub(super) staged: Vec<(usize, Vec<hir::Stmt>)>,
@@ -78,25 +82,25 @@ struct CommonField {
 struct Extra {
     name: String,
     span: Span,
-    /// Converted to `JSX.AttrValue`, or the field's `T | null` when `absent_if_null`.
+    /// Converted to `JSX.AttrValue`.
     value: hir::Expr,
     /// Given by a spread source: a later attribute of the same name replaces it.
     spread: bool,
     /// The index of the attribute that gave it.
     seq: usize,
-    /// An optional field of a spread source (and no earlier value): passed only when it is not
-    /// null, as JavaScript copies only the keys an object has.
-    absent_if_null: bool,
+    /// When it is passed, for one that only spreads give, whose objects may lack it: JavaScript copies
+    /// only the keys an object has.
+    present: Option<hir::Expr>,
 }
 
 /// An attribute from `JSX.IntrinsicAttributes` for the provider's `names` and `values`.
 pub(super) struct ExtraAttr {
     pub name: String,
     pub span: Span,
-    /// A `JSX.AttrValue`, or a `T | null` when `absent_if_null`.
+    /// A `JSX.AttrValue`.
     pub value: hir::Expr,
-    /// Passed only when the value is not null (an optional field of a spread source).
-    pub absent_if_null: bool,
+    /// Passed only when this holds (an optional field of a spread source).
+    pub present: Option<hir::Expr>,
 }
 
 /// A component element's props, and the attributes it was given from `JSX.IntrinsicAttributes`.
@@ -105,7 +109,7 @@ pub(super) struct ElementProps {
     pub type_args: Vec<TyId>,
     /// The `key` (`string | null`).
     pub key: hir::Expr,
-    /// In source order; their values are constants or temporaries when one is `absent_if_null`.
+    /// In source order; their values are constants or temporaries when one has a `present`.
     pub extra: Vec<ExtraAttr>,
 }
 
@@ -165,6 +169,7 @@ impl FnCx<'_, '_> {
         let mut filled = Filled {
             values: fields.iter().map(|_| None).collect(),
             seq: fields.iter().map(|_| None).collect(),
+            present: fields.iter().map(|_| None).collect(),
             staged: vec![],
             fields,
             given: vec![],
@@ -211,13 +216,16 @@ impl FnCx<'_, '_> {
             let target = self.cx.subst(filled.fields[i].1, &type_args);
             values.push(v.map(|h| self.jsx_coerce(h, target, &what)));
         }
+        let posts = self.keys_to_set(d, &mut filled, &mut values);
         let mut key = self.jsx_key(p, el);
         // A key after a spread is evaluated in its place, else after everything else.
         let key_seq = match el.attrs.iter().position(is_key) {
             Some(k) if el.attrs[..k].iter().any(is_spread) => k,
             _ => el.attrs.len() + 1,
         };
+        let posts = self.held_posts(&mut filled, &values, posts, (&key, key_seq));
         self.in_source_order(&mut filled, &mut values, (&mut key, key_seq), lets);
+        let posts = self.left_absent(posts, &mut values);
         let args = self.adt_of(c.props).map(|(_, a)| a).unwrap_or_default();
         let slots = args
             .into_iter()
@@ -230,11 +238,12 @@ impl FnCx<'_, '_> {
                 name: e.name,
                 span: e.span,
                 value: e.value,
-                absent_if_null: e.absent_if_null,
+                present: e.present,
             })
             .collect();
-        let mut props = self.finish_struct(d, slots, values, None, el.span);
+        let props = self.finish_struct(d, slots, values, None, el.span);
         self.note_lost_props([c.props, props.ty], std::mem::take(&mut filled.lost));
+        let mut props = self.apply_posts(props, posts, el.span, lets);
         // (An attribute the type doesn't name is spread too.)
         let spread = |(_, items): &(usize, Vec<PlanItem>)| {
             items.iter().any(|i| !matches!(i, PlanItem::Key(_)))
@@ -289,7 +298,7 @@ impl FnCx<'_, '_> {
             }
         }
         let mut staged = std::mem::take(&mut filled.staged);
-        if !order.is_sorted() || filled.extra.iter().any(|e| e.absent_if_null) {
+        if !order.is_sorted() || filled.extra.iter().any(|e| e.present.is_some()) {
             for (v, s) in values.iter_mut().zip(&filled.seq) {
                 if let (Some(v), Some(s)) = (v, s) {
                     self.bind_staged(v, *s, &mut staged);
@@ -297,6 +306,9 @@ impl FnCx<'_, '_> {
             }
             self.bind_staged(key, key_seq, &mut staged);
             for e in &mut filled.extra {
+                if let Some(present) = &mut e.present {
+                    self.bind_staged(present, e.seq, &mut staged);
+                }
                 self.bind_staged(&mut e.value, e.seq, &mut staged);
             }
             staged.sort_by_key(|(s, _)| *s);
@@ -437,6 +449,7 @@ impl FnCx<'_, '_> {
         filled.given.push((name, h.ty));
         filled.values[i] = Some(h);
         filled.seq[i] = Some(seq);
+        filled.present[i] = None;
     }
 
     /// What the spread at `span`, of `fields`, gives that the props' type doesn't name: all its keys
@@ -498,16 +511,9 @@ impl FnCx<'_, '_> {
                     None => self.plan_sources(&fields),
                 };
                 filled.plan.push((seq, items));
-                // Whether the source has each field that an earlier attribute gives a value.
+                // Whether the source has each field, for one it may lack.
                 let there: Vec<Option<hir::Expr>> = (fields.iter())
-                    .map(|(n, _, src)| {
-                        let Some(i) = filled.fields.iter().position(|(f, _)| f == n) else {
-                            filled.extra.iter().find(|e| e.name == *n)?;
-                            return self.source_guard(src, expr.span);
-                        };
-                        if filled.values[i].is_none() && !filled.after_arrow(seq, n) {
-                            return None;
-                        }
+                    .map(|(_, _, src)| {
                         (src.given.clone()).or_else(|| self.source_guard(src, expr.span))
                     })
                     .collect();
@@ -519,17 +525,13 @@ impl FnCx<'_, '_> {
                             let two = (there.clone(), h.clone());
                             filled.over_arrow.push(((i, optional), seq, two));
                         }
+                        let present = self.present_after(filled, i, there.clone());
                         let h = self.over_earlier(filled, (i, optional), (there, h));
                         self.set_prop(filled, (i, seq), name, h);
+                        filled.present[i] = present;
                     } else {
                         let span = h.span;
-                        self.push_extra(
-                            p,
-                            filled,
-                            (&name, span),
-                            h,
-                            (seq, Some((optional, there))),
-                        );
+                        self.push_extra(p, filled, (&name, span), h, (seq, Some(there)));
                     }
                 }
                 filled.staged.push((seq, lets));

@@ -1,0 +1,120 @@
+// check: no leaks
+// The props of a component have the keys a spread's object has and no others, as `{ ...o }` does: an
+// optional one it lacks is no key, one that is there and `undefined` is (#8660).
+import { renderToStringSync } from "velt/jsx";
+
+interface P {
+  a?: string;
+  b?: any;
+  c: number;
+  f?: (n: number) => string;
+}
+
+type Some = { a?: string; b?: any; f?: (n: number) => string };
+
+function C(p: P): JSX.Element {
+  const keys = Object.keys(p).sort().join();
+  return (
+    <i>
+      {keys} {String("a" in p)} {p.a ?? "-"} {String(p.b)} {p.f?.(p.c) ?? "-"}
+    </i>
+  );
+}
+
+function show(e: JSX.Element): void {
+  console.log(renderToStringSync(e));
+}
+
+const none: Some = {};
+const a: Some = { a: "a text, long enough for the heap" };
+const unset: Some = { a: undefined, b: undefined, f: undefined };
+const all: Some = { a: "all of them, long enough for the heap", b: [1, 2], f: (n) => `all ${n}` };
+
+show(<C c={1} {...none} />);
+show(<C {...none} c={2} />);
+show(<C c={3} {...a} />);
+show(<C c={4} {...unset} />);
+show(<C c={5} {...all} />);
+show(<C c={6} {...none} {...a} />);
+show(<C c={7} {...a} {...none} />);
+show(<C c={8} {...unset} {...none} {...a} />);
+show(<C c={9} {...none} {...none} b="own" />);
+show(<C c={10} b="own" {...none} />);
+show(<C c={11} {...none} f={(n) => `own ${n}`} />);
+
+// One that may be missing.
+function maybe(o: Some | undefined): JSX.Element {
+  return <C c={12} {...o} />;
+}
+
+show(maybe(undefined));
+show(maybe(none));
+show(maybe(all));
+
+// What comes after a spread is evaluated after the spread has read its object.
+const change: Some = { a: "before, long enough for the heap" };
+
+function next(n: number): number {
+  delete change.a;
+  change.b = "later";
+  return n;
+}
+
+show(<C {...change} c={next(13)} />);
+show(<C {...change} c={next(14)} key={"k" + next(1)} />);
+
+// What is passed on.
+function Outer(p: P): JSX.Element {
+  const { c, ...rest } = p;
+  return <C {...rest} c={c + 100} />;
+}
+
+show(<Outer c={15} />);
+show(<Outer c={16} {...a} />);
+show(<Outer {...unset} c={17} />);
+
+// A generic component.
+function Of<T>(p: { items: T[]; first?: T; name?: string }): JSX.Element {
+  return <b>{Object.keys(p).sort().join()}</b>;
+}
+
+const first: { first?: number; name?: string } = {};
+show(<Of items={[1]} {...first} />);
+first.first = 1;
+show(<Of items={[1]} {...first} />);
+
+// A prop that may be `null` too, and keys a proxy lacks.
+interface N {
+  n?: string | null;
+  m?: number | null;
+  c?: number;
+}
+
+function Nulls(p: N): JSX.Element {
+  return (
+    <u>
+      {Object.keys(p).sort().join()} {String("n" in p)} {String(p.n)} {String(p.m)}
+    </u>
+  );
+}
+
+const noN: { n?: string | null; m?: number | null } = {};
+const nullN: { n?: string | null; m?: number | null } = { n: null };
+const unsetN: { n?: string | null; m?: number | null } = { n: undefined, m: 1 };
+const someN: { n?: string | null; m?: number | null } = { n: "text, long enough for the heap" };
+show(<Nulls {...noN} />);
+show(<Nulls c={1} {...nullN} />);
+show(<Nulls {...unsetN} c={2} />);
+show(<Nulls {...noN} {...someN} />);
+show(<Nulls {...someN} {...noN} />);
+show(<Nulls {...someN} {...nullN} {...noN} />);
+show(<Nulls {...someN} {...unsetN} />);
+show(<Nulls n="own" {...noN} />);
+show(<Nulls n="own" {...nullN} />);
+show(<Nulls {...noN} n={null} />);
+const behind: { n?: string | null; m?: number | null } = new Proxy<{
+  n?: string | null;
+  m?: number | null;
+}>({ m: null }, {});
+show(<Nulls {...behind} />);
+show(<Nulls n="own" {...behind} />);

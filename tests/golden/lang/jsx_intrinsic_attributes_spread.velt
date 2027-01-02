@@ -48,6 +48,9 @@ function main() {
     label: "unset",
   };
   console.log(renderToStringSync(<Counter client:load={false} {...unset} />));
+  console.log(renderToStringSync(<Counter {...unset} />));
+  console.log(renderToStringSync(<Counter {...present} {...unset} {...absent} />));
+  console.log(renderToStringSync(<Counter {...absent} {...present} {...absent} />));
   console.log(renderToStringSync(<Island media="print" label="forwarded" />));
   console.log(renderToStringSync(<Island label="not given" />));
 }

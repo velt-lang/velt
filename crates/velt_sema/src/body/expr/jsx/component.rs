@@ -148,7 +148,7 @@ impl FnCx<'_, '_> {
 
     /// `names` and `values` of the attributes from `JSX.IntrinsicAttributes`, in source order:
     /// array literals, or arrays filled by statements in `lets` when an attribute is passed only
-    /// if it is not null (then every value is a constant or a temporary).
+    /// where a spread's object has it (then every value is a constant or a temporary).
     fn attr_arrays(
         &mut self,
         p: &Provider,
@@ -159,7 +159,7 @@ impl FnCx<'_, '_> {
         let str_ = self.cx.ty.str_;
         let names_ty = self.cx.ty.array(str_);
         let values_ty = self.cx.ty.array(p.attr_value);
-        if !extra.iter().any(|e| e.absent_if_null) {
+        if !extra.iter().any(|e| e.present.is_some()) {
             let mut names = vec![];
             let mut values = vec![];
             for e in extra {
@@ -172,64 +172,27 @@ impl FnCx<'_, '_> {
         }
         let names_l = self.filled_array("<names>", names_ty, span, lets);
         let values_l = self.filled_array("<values>", values_ty, span, lets);
-        let note = format!(
-            "attributes of `JSX.IntrinsicAttributes` are passed to the JSX provider '{}' as `JSX.AttrValue`",
-            p.source
-        );
         for e in extra {
             let name = self.str_lit(&e.name, e.span);
-            if !e.absent_if_null {
-                let pushes = vec![
-                    self.push_to(names_l, names_ty, name),
-                    self.push_to(values_l, values_ty, e.value),
-                ];
-                lets.extend(pushes);
-                continue;
-            }
-            // `if (v != null) { names.push(n); values.push(v); }`
-            let mut s = e.value;
-            let payload = self
-                .present_payload(s.ty)
-                .expect("ICE: an attribute that may be absent is nullable");
-            let (l, mode) = self.option_binding(&s, payload, "<attr>", true);
-            if mode == UseMode::Move {
-                self.force_move(&mut s);
-            }
-            let v = self.mk(hir::ExprKind::Local(l, mode), payload, e.span);
-            let v = self.jsx_coerce(v, p.attr_value, &note);
             let stmts = vec![
                 self.push_to(names_l, names_ty, name),
-                self.push_to(values_l, values_ty, v),
+                self.push_to(values_l, values_ty, e.value),
             ];
-            let unit = self.cx.ty.unit;
-            let body = hir::Block {
+            let Some(present) = e.present else {
+                lets.extend(stmts);
+                continue;
+            };
+            let then = hir::Block {
                 stmts,
                 value: None,
                 span: e.span,
             };
-            let body = self.mk(hir::ExprKind::Block(body), unit, e.span);
-            let none = self.mk(hir::ExprKind::Lit(hir::Lit::Unit), unit, e.span);
-            let sty = s.ty;
-            let some = self.pat(hir::PatKind::Binding(l, mode), payload, e.span);
-            let arms = vec![
-                hir::Arm {
-                    pat: self.present_pat(some, sty, e.span),
-                    guard: None,
-                    body,
-                },
-                hir::Arm {
-                    pat: self.nothing_pat(sty, e.span),
-                    guard: None,
-                    body: none,
-                },
-            ];
-            let kind = hir::ExprKind::Match {
-                scrutinee: Box::new(s),
-                arms,
-            };
-            let m = self.mk(kind, unit, e.span);
             lets.push(hir::Stmt {
-                kind: hir::StmtKind::Expr(m),
+                kind: hir::StmtKind::If {
+                    cond: Box::new(present),
+                    then,
+                    els: None,
+                },
                 span: e.span,
             });
         }
