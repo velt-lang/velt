@@ -116,6 +116,42 @@ impl FnCx<'_, '_> {
 }
 
 impl Ctx<'_> {
+    /// The objects of `parts` are spread, in that order, into a new one of type `into` by generic code
+    /// at this instantiation: it takes the keys their types hide or lack too (`{ ...t }` and the
+    /// `...rest` of a type parameter's value, velt_vir `spread_object.rs`).
+    pub(crate) fn note_generic_spread(&mut self, parts: &[TyId], into: TyId) {
+        let names = |cx: &mut Self, t: TyId| cx.spread_part_fields(t).unwrap_or_default();
+        let fields = names(self, into);
+        for (i, &part) in parts.iter().enumerate() {
+            let &TyKind::Adt(d, _) = self.ty.kind(part) else {
+                continue;
+            };
+            if self.declared_by_std(part) {
+                continue;
+            }
+            let hidden = match self.class_of(part) {
+                Some((class, _)) => self.hidden_keys_of(class),
+                None => vec![],
+            };
+            if hidden.is_empty() {
+                if self.spreads_extra_keys(d) {
+                    self.whole.generic_into(d, into, (false, false));
+                }
+                continue;
+            }
+            // The fields that a hidden key may be the value of: those given one before it alone.
+            let mut given = names(self, part);
+            for &later in &parts[i + 1..] {
+                given.extend(names(self, later).into_iter().filter(|f| !f.optional));
+            }
+            let over = (fields.iter())
+                .any(|f| hidden.contains(&f.name) && given.iter().all(|g| g.name != f.name));
+            if over || hidden.iter().any(|h| fields.iter().all(|f| f.name != *h)) {
+                self.whole.generic_into(d, into, (true, over));
+            }
+        }
+    }
+
     /// The keys an instance of class `d` may have that its type, or a rest of it, hides (module docs).
     pub(in crate::body) fn hidden_keys_of(&self, d: DefId) -> Vec<String> {
         let mut out = self.private_fields(d);

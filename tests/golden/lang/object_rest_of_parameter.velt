@@ -1,0 +1,100 @@
+// check: no leaks
+// `...rest` of a value of a type parameter: an `Omit<T, K>` with the instantiation's other fields.
+function without<T extends { kind: string }>(t: T): Omit<T, "kind"> {
+  const { kind, ...rest } = t;
+  console.log(kind, Object.keys(rest));
+  return rest;
+}
+const a = without({ kind: "a", n: 1, inner: { d: 2 } });
+console.log(a, a.n + 1, a.inner.d);
+
+// What a field holds is the same object.
+const inner = { d: 1 };
+console.log(without({ kind: "b", inner }).inner === inner);
+
+interface Opt {
+  kind: string;
+  a?: number;
+  list: string[];
+}
+const opt: Opt = { kind: "o", list: ["q"] };
+console.log(without(opt), without({ kind: "o", a: 3, list: [] } as Opt).a);
+
+class Point {
+  constructor(
+    public kind: string,
+    public x: number,
+  ) {}
+  go(): number {
+    return this.x;
+  }
+}
+console.log(without(new Point("p", 3)));
+
+// Bounded by a class.
+class Solid extends Point {
+  z = 5;
+}
+function flat<T extends Point>(t: T): string {
+  const { kind, ...rest } = t;
+  return JSON.stringify(rest);
+}
+console.log(flat(new Point("p", 1)), flat(new Solid("s", 2)));
+
+// In a parameter, after a renamed key and one with a default, and of the rest of a rest.
+function second<T extends { kind: string; n?: number }>({ kind: k, n = 7, ...rest }: T): number {
+  console.log(k, n, rest);
+  return Object.keys(rest).length;
+}
+console.log(second({ kind: "x" }), second({ kind: "y", n: 1, z: true }));
+function twice<T extends { kind: string; n: number }>(t: T): string {
+  const { kind, ...rest } = t;
+  let { n, ...last } = rest;
+  return JSON.stringify([kind, n, last]);
+}
+console.log(twice({ kind: "t", n: 1, z: [1] }));
+function copy<T extends { kind: string }>(t: T): boolean {
+  const { ...all } = t;
+  return JSON.stringify(all) === JSON.stringify(t);
+}
+console.log(copy({ kind: "c", n: 2 }));
+
+// The rest spread again, kept in another object and in a class.
+const next = <T extends { n: number }>(t: T) => {
+  const { n, ...rest } = t;
+  return { n: n + 1, ...rest };
+};
+const more = next({ n: 1, tag: "t", list: [1] });
+console.log(more, more.tag.length);
+class Held<T extends { kind: string }> {
+  constructor(private value: T) {}
+  rest(): Omit<T, "kind"> {
+    const { kind, ...rest } = this.value;
+    return rest;
+  }
+}
+console.log(new Held({ kind: "h", n: [3] }).rest().n[0]);
+async function later<T extends { kind: string }>(t: T): Promise<number> {
+  const { kind, ...rest } = t;
+  await Promise.resolve(0);
+  return Object.keys(rest).length + kind.length;
+}
+later({ kind: "kk", x: 1, y: 2 }).then((n) => console.log("later", n));
+
+// Its keys are in the order the value's own are in.
+interface Loose {
+  kind: string;
+  a?: number;
+  b?: string;
+  c?: boolean;
+}
+function text<T extends { kind: string }>(t: T): string {
+  const { kind, ...rest } = t;
+  return JSON.stringify(rest) + " " + Object.keys(rest).join();
+}
+const loose: Loose = { c: true, kind: "x", a: 1 };
+const grown: Loose = { kind: "y" };
+grown.b = "late";
+grown.a = 2;
+console.log(text(loose), text(grown), text({ b: 1, kind: "z", a: 2 }));
+console.log(JSON.stringify(without(loose)), without(grown));

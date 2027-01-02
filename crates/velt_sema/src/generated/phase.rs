@@ -105,7 +105,11 @@ pub(crate) fn run(cx: &mut Ctx) {
         note_asked(cx);
     }
     let has_modules = cx.gen.input.as_ref().is_some_and(|g| !g.modules.is_empty());
+    // Only the models and `whole_copies::find` read what it finds, before `analyze_after_phase` asks
+    // the same.
+    crate::type_level::instances::reach_spreads(cx);
     if !(has_modules || cx.gen.generate.is_some()) || !cx.has_generated_fns() {
+        crate::object_copies::whole_copies::find(cx, &[]);
         return;
     }
     // The std modules loaded on demand are here by now, for what was generated for them.
@@ -120,10 +124,6 @@ pub(crate) fn run(cx: &mut Ctx) {
     // The instances whose types each module's code names, read once.
     let mut named: FxHashMap<String, FxHashSet<String>> = FxHashMap::default();
     let mut builder = model::Builder::new();
-    // Only the models read what it finds, before `analyze_after_phase` asks the same.
-    if !demand::none(cx) {
-        crate::type_level::instances::reach_spreads(cx);
-    }
     // The demand and its keys, computed again only once checked code may have added to them:
     // the modules generated for a demand are demanded by it.
     let mut known: Option<(Vec<demand::Instance>, Vec<Key>)> = None;

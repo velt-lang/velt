@@ -654,16 +654,9 @@ impl<'p> Scan<'p, '_> {
                     }
                 }
             }
-            // Lowered with a call of the class's copying method (whole_copies.rs).
-            Callee::Intrinsic(I::WholeSource) => {
-                if let TyKind::Adt(d, targs) = self.p.types.kind(args[0].ty) {
-                    if let Some((copy, ..)) = self.p.whole_copies.get(d) {
-                        self.source(Source::Fn(*copy, targs.clone()));
-                    }
-                }
-            }
             Callee::Intrinsic(i) => {
                 self.asks_accessors |= matches!(i, I::AnyAccessor);
+                self.copies_whole(*i, args);
                 let of = match i {
                     I::SlotTake => Some(ret),
                     I::SlotPut | I::SlotStore | I::SlotTransfer => args.last().map(|a| a.ty),

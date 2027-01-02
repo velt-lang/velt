@@ -34,6 +34,9 @@ pub(crate) struct Into {
 pub(crate) struct Whole {
     /// Every such literal, and what takes the keys an object of it keeps.
     pub(crate) into: Vec<Into>,
+    /// Those of generic code (`{ ...t }` and a `...rest` of a type parameter's value), one for each
+    /// instantiation (`Ctx::note_generic_spread`).
+    pub(crate) generic: Vec<Into>,
     /// Their types.
     pub(crate) to: Vec<TyId>,
     /// `hir::Program::whole_copies`.
@@ -47,14 +50,14 @@ pub(crate) struct Whole {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     Into { from, to, whole, over }
-    Whole { into, to, methods, objects, written }
+    Whole { into, generic, to, methods, objects, written }
 }
 
 impl Whole {
     /// Does an object literal spread an instance whose type hides keys? What the program shows of
     /// such a copy is looked for in all of its bodies at once, also those of its packages.
     pub(crate) fn hides(&self) -> bool {
-        self.into.iter().any(|i| i.whole)
+        (self.into.iter().chain(&self.generic)).any(|i| i.whole)
     }
 
     /// An object of type `to` takes the keys that objects of the types `from` have and these lack.
@@ -78,12 +81,34 @@ impl Whole {
             over,
         });
     }
+
+    /// [`Self::whole_into`], or without `whole` [`Self::kept_into`], of a spread of generic code.
+    pub(crate) fn generic_into(&mut self, from: DefId, to: TyId, (whole, over): (bool, bool)) {
+        self.generic.push(Into {
+            from,
+            to,
+            whole,
+            over,
+        });
+    }
+
+    /// An object of generic code made as `from` ([`Self::generic_into`]) is made as `to` instead.
+    pub(crate) fn generic_made_as(&mut self, from: TyId, to: TyId) {
+        let made = self.generic.iter().filter(|i| i.to == from);
+        let made: Vec<Into> = made.map(|i| Into { to, ..i.clone() }).collect();
+        self.generic.extend(made);
+    }
+
+    /// What the spreads of generic code take keys of, with what each gives them to.
+    pub(crate) fn generic_kept(&self) -> impl Iterator<Item = (DefId, TyId)> + '_ {
+        (self.generic.iter().filter(|i| !i.whole)).map(|i| (i.from, i.to))
+    }
 }
 
 /// Finds the copies the program shows, and makes what lowering needs for them. `written`: types it
 /// serializes, found since the last time.
 pub(crate) fn find(cx: &mut Ctx, written: &[TyId]) {
-    if !cx.whole.into.iter().any(|i| i.whole) {
+    if !cx.whole.hides() {
         return;
     }
     cx.whole.written.extend_from_slice(written);
@@ -111,7 +136,7 @@ pub(crate) fn find(cx: &mut Ctx, written: &[TyId]) {
 
 /// Would [`find`] find something else in the bodies as they are now?
 pub(crate) fn differ(cx: &mut Ctx) -> bool {
-    let (to, classes) = match cx.whole.into.iter().any(|i| i.whole) {
+    let (to, classes) = match cx.whole.hides() {
         true => shown(cx),
         false => Default::default(),
     };
@@ -123,7 +148,7 @@ pub(crate) fn differ(cx: &mut Ctx) -> bool {
 
 /// The types of the copies the program shows, and the classes these are of.
 fn shown(cx: &mut Ctx) -> (Vec<TyId>, Vec<DefId>) {
-    let into = std::mem::take(&mut cx.whole.into);
+    let into = [&cx.whole.into[..], &cx.whole.generic].concat();
     let looks = looks(cx);
     let mut takes = Takes::of(cx, &into);
     let mut found = Found {
@@ -150,7 +175,6 @@ fn shown(cx: &mut Ctx) -> (Vec<TyId>, Vec<DefId>) {
         .collect();
     classes.sort_unstable();
     classes.dedup();
-    cx.whole.into = into;
     (out, classes)
 }
 
@@ -196,7 +220,12 @@ fn looks(cx: &Ctx) -> Looks {
             continue;
         }
         each_look(cx, d, &mut |look| match look {
-            Look::At(t) => _ = held.insert(t),
+            Look::At(t) => {
+                // A type each instantiation has (the rest of a `T`): it may be any object.
+                any |= cx.ty.mentions_param(t)
+                    && (cx.ty).any_in(t, &mut |_, k| matches!(k, TyKind::Op(..)));
+                held.insert(t);
+            }
             Look::Given(f, targs) => {
                 if targs.iter().any(|t| !held.contains(t)) && generic.shows(cx, f) {
                     held.extend(targs);

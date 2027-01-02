@@ -1614,7 +1614,11 @@ that was only variables solved empty is no error type (`FnDef::throws` is `None`
   holding `undefined` is absent; a class's optional field is always present, as an own
   property), its presence flag copied (set for a class field), a required field's value wrapped
   when the field is `F | undefined`; a present `undefined` over a field that can't hold one
-  panics with a `TypeError`. A `SpreadObject`
+  panics with a `TypeError`. The keys a part's type hides or lacks (a `private` field, what a
+  class that extends its own adds, a key given through an `any`) are the new object's too, as a
+  spread literal's are (`WholeSource`, `SpreadLit::kept`): sema notes each part and the type it is
+  spread into at the reduction (`Ctx::note_generic_spread`), and lowering reads them where that
+  type keeps such keys. A `SpreadObject`
   used directly as another type of the body (`return { ...x, ...patch }` as a `T`) has that
   type instead of an `Upcast` around it, with the requirement `TyOp::Convert` (reduced to the
   target when the spread's fields are the target's, each of its type or that type with

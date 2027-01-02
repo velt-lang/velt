@@ -4,13 +4,14 @@
 //! literal's object keeps that one ([`FnLower::whole_alone`]), or takes its keys from it
 //! (extra_spread.rs). Nothing is read of an instance of a class no copy of which is shown.
 
-use velt_sema::hir::{self, spread_lit::SpreadLit, ExprKind as H, TyId, TyKind};
-use velt_sema::key_order::PlanPart;
+use velt_sema::hir::spread_lit::{Plan, SpreadLit};
+use velt_sema::hir::{self, ExprKind as H, TyId, TyKind};
+use velt_sema::key_order::{PlanPart, PLAN_SOURCE};
 
 use super::Part;
 use crate::lower::hook_calls::{self as hooks, ty, Construct, HookTy};
 use crate::lower::operand::proj;
-use crate::lower::{cint, record, Cx, FnLower, ScopeKind};
+use crate::lower::{cint, record, Cx, FnLower, LInfo, LState, ScopeKind};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
 
 impl Cx<'_> {
@@ -53,6 +54,65 @@ impl FnLower<'_, '_> {
         });
         self.rest_took.insert(local, names.collect());
         true
+    }
+
+    /// The keys that the objects at `srcs`, which generic code spreads into a new one of type `ty` with
+    /// the fields `names` (`Intrinsic::SpreadObject`), have and their types hide or lack: what a
+    /// spread literal of them says (velt_sema `Ctx::note_generic_spread`). `None` where the program
+    /// has no such key.
+    pub(in crate::lower) fn generic_kept(
+        &mut self,
+        srcs: &[(Place, TyId)],
+        names: &[String],
+        ty: TyId,
+    ) -> Option<SpreadLit> {
+        self.cx.extras_slot(ty)?;
+        let (mut sources, mut kept) = (vec![], vec![]);
+        for (at, t) in srcs {
+            let TyKind::Adt(d, _) = self.cx.kind(*t) else {
+                continue;
+            };
+            let fields: Vec<(String, bool)> = (self.cx.adt_def(d).fields.iter())
+                .map(|f| (f.name.clone(), f.private))
+                .collect();
+            let pairs: Vec<[u32; 2]> = (fields.iter().enumerate())
+                .filter_map(|(j, f)| Some([names.iter().position(|n| *n == f.0)? as u32, j as u32]))
+                .collect();
+            let whole = self.cx.hir.whole_copies().get(&d).is_some();
+            // An instance without such keys has those of its fields alone.
+            if !whole && self.cx.is_class(*t) && self.cx.extras_slot(*t).is_none() {
+                kept.extend(pairs.iter().map(|p| p[0]));
+                continue;
+            }
+            // Read where the spread stands, by a variable of its own.
+            let vt = self.cx.ty(*t);
+            let now = self.copy_to_temp(Operand::Copy(at.clone()), vt);
+            let local = hir::LocalId(self.info.len() as u32);
+            self.info
+                .push(LInfo::new(Some(now), *t, false, false, LState::Init));
+            let source = sources.len() as u32;
+            sources.push(local);
+            if !whole {
+                kept.extend([PLAN_SOURCE, d.0, source, 0, pairs.len() as u32]);
+                kept.extend(pairs.into_flattened());
+            } else {
+                // Its fields are the parts after it, as in a plain spread: it may have no others.
+                kept.extend([PLAN_SOURCE, d.0, source, 0, 0]);
+                kept.extend(pairs.iter().map(|p| p[0]));
+                let (kind, span) = (H::Local(local, hir::UseMode::Borrow), Default::default());
+                self.note_whole_now(local, &hir::Expr { kind, ty: *t, span }, *t);
+                // Those a `...rest` leaves out.
+                let gone = (fields.into_iter()).filter(|f| !f.1 && !names.contains(&f.0));
+                self.rest_took.insert(local, gone.map(|f| f.0).collect());
+            }
+        }
+        Some(SpreadLit {
+            sources,
+            finished_later: false,
+            copied: None,
+            kept: Plan(kept),
+            quiet: true,
+        })
     }
 
     /// The hidden keys of the instance `source` of class type `t`, kept for the plan's source

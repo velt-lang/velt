@@ -28,6 +28,36 @@ impl Scan<'_, '_> {
                 .is_some_and(|(v, r)| record_views::never(self.p, v, r.ty))
     }
 
+    /// Intrinsic `i` of `args` may run the methods that copy a class instance whole, for an object that
+    /// keeps the keys its type hides (whole_copies.rs).
+    pub(super) fn copies_whole(&mut self, i: I, args: &[Expr]) {
+        let copies = &self.p.whole_copies;
+        if copies.is_empty() || !matches!(i, I::WholeSource | I::SpreadObject) {
+            return;
+        }
+        for a in args {
+            match self.p.types.kind(a.ty) {
+                TyKind::Adt(d, targs) => {
+                    if let Some((m, ..)) = copies.get(d) {
+                        self.source(Source::Fn(*m, targs.clone()));
+                    }
+                }
+                // A type parameter's: of any class.
+                _ if self.p.types.may_mention(a.ty, Mentions::PARAM) => {
+                    let mut all: Vec<DefId> = copies.values().map(|c| c.0).collect();
+                    all.sort_unstable();
+                    for m in all {
+                        self.source(match self.p.def(m) {
+                            Def::Fn(f) if f.generics == 0 => Source::Fn(m, vec![]),
+                            _ => Source::Always,
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Is `cond` false in this program, so that lowering leaves out what it guards
     /// (`FnLower::const_cond`): `!isExactClass(x)` of a class nothing extends, or `keepsKeys(x)` of a type
     /// none of whose objects keeps a key it lacks (extra_keys.rs)?

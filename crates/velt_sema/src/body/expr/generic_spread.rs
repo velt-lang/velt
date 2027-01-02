@@ -10,13 +10,14 @@ use crate::body::{FnCx, Want};
 use crate::hir::{self, ExprKind as H, Intrinsic, TyId, TyKind, TyOp, UseMode};
 
 impl FnCx<'_, '_> {
-    /// Is `t` a type whose fields are known only per instantiation: a type parameter, or a
-    /// deferred intersection or spread?
+    /// Is `t` a type whose fields are known only per instantiation: a type parameter, a deferred
+    /// intersection or spread, or the rest of such a value (`object_rest.rs`)?
     pub(super) fn deferred_object(&self, t: TyId) -> bool {
-        matches!(
-            self.cx.ty.kind(t),
-            TyKind::Param(_) | TyKind::Op(TyOp::Intersect | TyOp::Spread | TyOp::Assign, _)
-        )
+        match self.cx.ty.kind(t) {
+            TyKind::Param(_) | TyKind::Op(TyOp::Intersect | TyOp::Spread | TyOp::Assign, _) => true,
+            TyKind::Op(TyOp::Inline(f), _) => self.is_rest_form(*f),
+            _ => false,
+        }
     }
 
     /// Does object literal `props` spread a value whose fields are known only per instantiation?
@@ -104,6 +105,11 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::Spread(e) => {
                     self.flush_props(&mut run, &mut parts, &mut lets, span);
                     let h = self.expr(e, None, Want::Borrow);
+                    // A key its type lacks may be the value of an earlier part's field, which is
+                    // converted (velt_vir `extra_spread.rs`).
+                    if !parts.is_empty() {
+                        self.note_cast_fault();
+                    }
                     // `Object.assign`'s parts aren't spreads a program looks with: its copy of
                     // the target is checked as one (`Ctx::reduce_assign`).
                     if op == TyOp::Spread {
