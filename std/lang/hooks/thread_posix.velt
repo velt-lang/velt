@@ -11,6 +11,7 @@
 // back or passed on (a pointer on macOS and musl, an integer on glibc): `pthread_create` only
 // writes it to the room after `ATTR`.
 
+import { inline, noteStdUse } from "velt/lang/intrinsics";
 import { Ptr } from "velt/ffi/ptr";
 import * as cl from "#cpu-limit";
 import * as r from "#reactor";
@@ -100,4 +101,10 @@ function startThread(start: usize, arg: usize, detach: bool): bool {
   }
   m.lastingRelease(a);
   return rc === 0;
+}
+
+/** A task is spawned, or the workers counted: the program has the code for several. */
+@inline("always")
+export function severalWorkers(): void {
+  noteStdUse("spawns");
 }
