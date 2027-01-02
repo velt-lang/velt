@@ -7,6 +7,7 @@
 RangeError Invalid index : 4
 TypeError
 number 5 is not a function
+TypeError
 0 5
 1 1
 2 4

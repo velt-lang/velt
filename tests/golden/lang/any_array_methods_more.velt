@@ -37,6 +37,11 @@ try {
 } catch (e) {
   console.log((e as Error).message);
 }
+try {
+  ns.findLastIndex("x");
+} catch (e) {
+  console.log((e as Error).name);
+}
 for (const [i, x] of ns.entries()) {
   console.log(i, x);
 }

@@ -479,6 +479,75 @@ console.log(new Counter().run());
     }
 }
 
+/// A package's constant that no code reads is made all the same, and what its value needs generated is known
+/// only once the program's module state is. The next round is given that code, and has to take it: it was asked
+/// for anew until the check gave up. Each run is the first of its directory, as a check that went well leaves
+/// the code for the next one.
+#[test]
+fn the_json_code_of_a_package_s_constant_that_nobody_reads_is_taken() {
+    let lib = |constant: &str| {
+        format!(
+            r#"export interface Shown {{
+  show(): string;
+}}
+
+// A method that runs through an interface and needs generated code has the whole program looked through for it.
+export class Held<T> implements Shown {{
+  constructor(readonly value: T) {{}}
+  show(): string {{
+    return JSON.stringify(this.value);
+  }}
+}}
+
+{constant}
+"#
+        )
+    };
+    let app = r#"import { Held, Shown } from "lib";
+
+const all: Shown[] = [new Held<string>("a"), new Held<number[]>([1, 2])];
+console.log(all.map((s) => s.show()).join(" "));
+"#;
+    let written = r#"function written(text: string): string {
+  return JSON.stringify(JSON.parseValue(text), null, 2);
+}
+const first: string = written("[1]");"#;
+    let read = r#"type Row = { a: number | string };
+function rows(): Row[] {
+  return JSON.parse<Row[]>('[{"a":"b"}]');
+}
+const first: Row[] = rows();"#;
+    // A field that may be absent: the objects read carry the order of their keys.
+    let kept_order = r#"type Row = { a: number | string; b?: boolean | null };
+function keys(): number {
+  const row: any = JSON.parse<Row>('{"b":true,"a":1}');
+  return Reflect.ownKeys(row).length;
+}
+const first: number = keys();"#;
+    for constant in [written, read, kept_order] {
+        for how in [
+            How::Whole,
+            How::Units {
+                packages: "off",
+                make: true,
+            },
+            ALL,
+        ] {
+            let dir = test_dir::TestDir::new();
+            write(dir.path(), "lib", "n", app);
+            std::fs::write(dir.path().join("lib/src/lib.velt"), lib(constant)).unwrap();
+            let ran = run(dir.path(), how);
+            assert_eq!(
+                (ran.out.as_str(), ran.ok),
+                ("\"a\" [1,2]\n", true),
+                "{}{}",
+                ran.err,
+                ran.said
+            );
+        }
+    }
+}
+
 /// What a package converts an `any` to is for the program's objects too: asserted, or as the
 /// parameter of a function the program calls through `any`.
 #[test]
@@ -624,4 +693,14 @@ fn a_package_s_code_calls_what_a_program_s_subclasses_override() {
 fn a_package_s_copy_of_an_object_keeps_its_hidden_keys() {
     let why = Some("one of them copies an object whose type hides keys");
     check_programs("hides", &[("main", why)]);
+}
+
+/// Which functions get to the workers is followed through the program and its packages together: a unit with a
+/// package in it took a function for one that stays (`installs/changes`).
+#[test]
+fn what_is_installed_on_the_workers_is_followed_through_packages() {
+    let installs = Some("it installs functions on the workers");
+    // (A program that is refused is checked with its packages for that.)
+    check_programs("installs", &[("reads", installs), ("changes", installs)]);
+    refuse_programs("installs_own", &["main"]);
 }

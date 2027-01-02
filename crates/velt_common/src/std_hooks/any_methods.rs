@@ -172,32 +172,32 @@ macro_rules! with_any_method_hooks {
             any_str_substring => lang_hooks_any_methods, "anyStr_substring", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_index_of => lang_hooks_any_methods, "anyStr_indexOf", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_last_index_of => lang_hooks_any_methods, "anyStr_lastIndexOf", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_includes => lang_hooks_any_methods, "anyStr_includes", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_starts_with => lang_hooks_any_methods, "anyStr_startsWith", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_ends_with => lang_hooks_any_methods, "anyStr_endsWith", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_includes => lang_hooks_any_methods, "anyStr_includes", sig((&string, &[any]) -> any throws TypeError), lowered, method(Str);
+            any_str_starts_with => lang_hooks_any_methods, "anyStr_startsWith", sig((&string, &[any]) -> any throws TypeError), lowered, method(Str);
+            any_str_ends_with => lang_hooks_any_methods, "anyStr_endsWith", sig((&string, &[any]) -> any throws TypeError), lowered, method(Str);
             any_str_split => lang_hooks_any_string_patterns, "anyStr_split", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_replace => lang_hooks_any_string_patterns, "anyStr_replace", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_replace_all => lang_hooks_any_string_patterns, "anyStr_replaceAll", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_match => lang_hooks_any_string_patterns, "anyStr_match", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_match_all => lang_hooks_any_string_patterns, "anyStr_matchAll", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_search => lang_hooks_any_string_patterns, "anyStr_search", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_replace_all => lang_hooks_any_string_patterns, "anyStr_replaceAll", sig((&string, &[any]) -> any throws TypeError), lowered, method(Str);
+            any_str_match => lang_hooks_any_string_patterns, "anyStr_match", sig((&string, &[any]) -> any throws TypeError), lowered, method(Str);
+            any_str_match_all => lang_hooks_any_string_patterns, "anyStr_matchAll", sig((&string, &[any]) -> any throws TypeError), lowered, method(Str);
+            any_str_search => lang_hooks_any_string_patterns, "anyStr_search", sig((&string, &[any]) -> any throws TypeError), lowered, method(Str);
             any_str_char_at => lang_hooks_any_methods, "anyStr_charAt", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_char_code_at => lang_hooks_any_methods, "anyStr_charCodeAt", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_code_point_at => lang_hooks_any_methods, "anyStr_codePointAt", sig((&string, &[any]) -> any), lowered, method(Str);
             any_str_at => lang_hooks_any_methods, "anyStr_at", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_repeat => lang_hooks_any_methods, "anyStr_repeat", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_pad_start => lang_hooks_any_methods, "anyStr_padStart", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_pad_end => lang_hooks_any_methods, "anyStr_padEnd", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_repeat => lang_hooks_any_methods, "anyStr_repeat", sig((&string, &[any]) -> any throws RangeError), lowered, method(Str);
+            any_str_pad_start => lang_hooks_any_methods, "anyStr_padStart", sig((&string, &[any]) -> any throws RangeError), lowered, method(Str);
+            any_str_pad_end => lang_hooks_any_methods, "anyStr_padEnd", sig((&string, &[any]) -> any throws RangeError), lowered, method(Str);
             any_str_concat => lang_hooks_any_methods, "anyStr_concat", sig((move string, &[any]) -> any), lowered, method(Str);
             // locale_compare.velt, loaded with the method `localeCompare` itself.
             any_str_locale_compare => lang_hooks_locale_compare, "anyStr_localeCompare", sig((&string, &[any]) -> any), lowered, method(Str);
             // locale_case.velt, loaded with the methods `toLocaleUpperCase` / `toLocaleLowerCase`.
-            any_str_to_locale_upper_case => lang_hooks_locale_case, "anyStr_toLocaleUpperCase", sig((&string, &[any]) -> any), lowered, method(Str);
-            any_str_to_locale_lower_case => lang_hooks_locale_case, "anyStr_toLocaleLowerCase", sig((&string, &[any]) -> any), lowered, method(Str);
+            any_str_to_locale_upper_case => lang_hooks_locale_case, "anyStr_toLocaleUpperCase", sig((&string, &[any]) -> any throws union(RangeError, TypeError)), lowered, method(Str);
+            any_str_to_locale_lower_case => lang_hooks_locale_case, "anyStr_toLocaleLowerCase", sig((&string, &[any]) -> any throws union(RangeError, TypeError)), lowered, method(Str);
             // A number's, a boolean's and a promise's.
-            any_num_to_fixed => lang_hooks_any_methods, "anyNum_toFixed", sig((f64, &[any]) -> any), lowered, method(Num);
-            any_num_to_string => lang_hooks_any_methods, "anyNum_toString", sig((f64, &[any]) -> any), lowered, method(Num);
-            any_num_to_precision => lang_hooks_any_methods, "anyNum_toPrecision", sig((f64, &[any]) -> any), lowered, method(Num);
+            any_num_to_fixed => lang_hooks_any_methods, "anyNum_toFixed", sig((f64, &[any]) -> any throws RangeError), lowered, method(Num);
+            any_num_to_string => lang_hooks_any_methods, "anyNum_toString", sig((f64, &[any]) -> any throws RangeError), lowered, method(Num);
+            any_num_to_precision => lang_hooks_any_methods, "anyNum_toPrecision", sig((f64, &[any]) -> any throws RangeError), lowered, method(Num);
             any_num_value_of => lang_hooks_any_methods, "anyNum_valueOf", sig((f64, &[any]) -> any), lowered, method(Num);
             any_bool_to_string => lang_hooks_any_methods, "anyBool_toString", sig((bool, &[any]) -> any), lowered, method(Bool);
             any_bool_value_of => lang_hooks_any_methods, "anyBool_valueOf", sig((bool, &[any]) -> any), lowered, method(Bool);
@@ -214,26 +214,26 @@ macro_rules! with_any_method_hooks {
             any_arr_reverse => lang_hooks_any_array_methods, "anyArr_reverse", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_copy_within => lang_hooks_any_array_methods, "anyArr_copyWithin", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             any_arr_fill => lang_hooks_any_array_methods, "anyArr_fill", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_sort => lang_hooks_any_array_methods, "anyArr_sort", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            any_arr_sort => lang_hooks_any_array_methods, "anyArr_sort", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
             any_arr_concat => lang_hooks_any_array_methods, "anyArr_concat", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_index_of => lang_hooks_any_array_methods, "anyArr_indexOf", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_last_index_of => lang_hooks_any_array_methods, "anyArr_lastIndexOf", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_includes => lang_hooks_any_array_methods, "anyArr_includes", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
-            any_arr_map => lang_hooks_any_array_methods, "anyArr_map", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_for_each => lang_hooks_any_array_methods, "anyArr_forEach", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_filter => lang_hooks_any_array_methods, "anyArr_filter", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_find => lang_hooks_any_array_methods, "anyArr_find", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_find_index => lang_hooks_any_array_methods, "anyArr_findIndex", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_some => lang_hooks_any_array_methods, "anyArr_some", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_every => lang_hooks_any_array_methods, "anyArr_every", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_reduce => lang_hooks_any_array_methods, "anyArr_reduce", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_reduce_right => lang_hooks_any_array_methods, "anyArr_reduceRight", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_flat_map => lang_hooks_any_array_methods, "anyArr_flatMap", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            any_arr_map => lang_hooks_any_array_methods, "anyArr_map", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_for_each => lang_hooks_any_array_methods, "anyArr_forEach", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_filter => lang_hooks_any_array_methods, "anyArr_filter", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_find => lang_hooks_any_array_methods, "anyArr_find", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_find_index => lang_hooks_any_array_methods, "anyArr_findIndex", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_some => lang_hooks_any_array_methods, "anyArr_some", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_every => lang_hooks_any_array_methods, "anyArr_every", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_reduce => lang_hooks_any_array_methods, "anyArr_reduce", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_reduce_right => lang_hooks_any_array_methods, "anyArr_reduceRight", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_flat_map => lang_hooks_any_array_methods, "anyArr_flatMap", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
             any_arr_to_string => lang_hooks_any_array_methods, "anyArr_toString", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
             // any_array_more.velt, loaded with the first call that names one of them.
             any_arr_flat => lang_hooks_any_array_more, "anyArr_flat", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
-            any_arr_find_last => lang_hooks_any_array_more, "anyArr_findLast", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
-            any_arr_find_last_index => lang_hooks_any_array_more, "anyArr_findLastIndex", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            any_arr_find_last => lang_hooks_any_array_more, "anyArr_findLast", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_find_last_index => lang_hooks_any_array_more, "anyArr_findLastIndex", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
             any_arr_to_reversed => lang_hooks_any_array_more, "anyArr_toReversed", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_arr_to_sorted => lang_hooks_any_array_more, "anyArr_toSorted", sig(<A>(&[A], &[any]) -> any throws TypeError), lowered, method(Arr);
             any_arr_to_spliced => lang_hooks_any_array_more, "anyArr_toSpliced", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
@@ -246,8 +246,8 @@ macro_rules! with_any_method_hooks {
             any_bytes_equals => lang_hooks_any_array_methods, "anyBytes_equals", sig((&[u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
             // A map's (also its file's) and a set's (collections/set.velt), with the value as an
             // `any` of its own class.
-            any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(move Map(A, B), &[any], move any) -> any), lowered, method(Map);
-            any_set_for_each => collections_set, "anySet_forEach", sig(<A>(&mut Set(A), &[any], move any) -> any), lowered, method(Set);
+            any_map_for_each => lang_hooks_any_array_methods, "anyMap_forEach", sig(<A, B>(move Map(A, B), &[any], move any) -> any throws TypeError), lowered, method(Map);
+            any_set_for_each => collections_set, "anySet_forEach", sig(<A>(&mut Set(A), &[any], move any) -> any throws TypeError), lowered, method(Set);
             // lang/record/any_syms.velt, symbol_in.velt and reflect.velt: a record's, keyed by std's symbols
             // (`Receiver::Rec`).
             any_rec_sym_get => lang_record_any_syms, "anyRec_symGet", sig(<A>(&Record(string, A), &[any]) -> any), lowered, method(Rec);

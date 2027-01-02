@@ -103,6 +103,7 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
     string_tag_root(cx);
     added_keys_root(cx);
     velt_dev_root(cx);
+    regex_text_root(cx);
     fn_views(cx);
 }
 
@@ -137,6 +138,18 @@ pub(super) const VELT_DEV: &str = "veltDev";
 fn velt_dev_root(cx: &mut Ctx) {
     if cx.lazy.supervised && (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == VELT_DEV) {
         super::note_std_uses(cx, vec![VELT_DEV.to_string()], vec![]);
+    }
+}
+
+/// The `stdUsed` name of "the program compiles patterns when it runs" (std/text/regex/engine.velt).
+pub(super) const REGEX_TEXT: &str = crate::REGEX_TEXT;
+
+/// Notes [`REGEX_TEXT`] where live code waits for the answer, but in a build that compiles them itself: there the
+/// patterns it doesn't know note it (`body/expr/regex_tables.rs`).
+fn regex_text_root(cx: &mut Ctx) {
+    let waits = |cx: &Ctx| (cx.lazy.live.std_guarded.iter()).any(|(name, _)| name == REGEX_TEXT);
+    if !cx.lazy.regex_images && waits(cx) {
+        super::note_std_uses(cx, vec![REGEX_TEXT.to_string()], vec![]);
     }
 }
 
@@ -356,6 +369,9 @@ fn listed_hooks(cx: &Ctx) -> std::rc::Rc<Vec<ListedHook>> {
     }
 }
 
+/// The module of a panic's message in parts.
+const PANIC_PARTS: &str = "lang_hooks_panic_parts";
+
 /// [`listed_hooks`], looked up.
 fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // Not module_blocks.velt's (`super::super::module_hooks`): they are live once the program has
@@ -379,6 +395,8 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
             && h.module_entry != share_off
             && h.module_entry != own
             && h.module_entry != lists
+            // A panic in parts is WebAssembly's (`super::super::panic_parts`).
+            && (cx.wasm32 || h.module_entry != PANIC_PARTS)
             && !job(h.qualified())
     });
     looked

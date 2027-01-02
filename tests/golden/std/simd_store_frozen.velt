@@ -1,0 +1,47 @@
+import { f32x4, f32x8, u8x16 } from "velt/simd";
+// A vector stored into a frozen array is refused as an element's write is (#8511).
+// check: no leaks
+const a: f32[] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+const open: f32[] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+const nine = f32x4.splat(9.0);
+function plain(xs: f32[], i: usize): string {
+  try { xs[i] = 9.0; } catch (e) { return `${e instanceof TypeError} ${(e as Error).message}`; }
+  return "written";
+}
+function whole(xs: f32[], i: usize): string {
+  try { nine.store(xs, i); } catch (e) { return `${e instanceof TypeError} ${(e as Error).message}`; }
+  return "written";
+}
+function part(xs: f32[], i: usize): string {
+  try { nine.storePartial(xs, i); } catch (e) { return `${e instanceof TypeError} ${(e as Error).message}`; }
+  return "written";
+}
+function eight(xs: f32[]): string {
+  try { f32x8.splat(9.0).store(xs); } catch (e) { return `${e instanceof TypeError} ${(e as Error).message}`; }
+  return "written";
+}
+/** Stops at the first vector, in a loop. */
+function all(xs: f32[]): string {
+  let n = 0;
+  try {
+    for (let i: usize = 0; i < xs.length; i += 4) { nine.store(xs, i); n++; }
+  } catch (e) { return `${n} ${(e as Error).message}`; }
+  return `${n} written`;
+}
+const made = (xs: f32[]): f32[] => xs;
+console.log(whole(a, 0), part(a, 6), eight(a), all(a));
+console.log(a.join());
+const shut: f32[] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0];
+Object.freeze(shut);
+console.log(plain(shut, 2));
+console.log(whole(shut, 2));
+console.log(part(shut, 6));
+console.log(part(shut, 8));
+console.log(eight(shut));
+console.log(all(shut));
+try { nine.store(made(shut)); } catch (e) { console.log((e as Error).message); }
+console.log(shut.join(), whole(open, 4), open.join());
+// Another element type, which nothing freezes.
+const bytes: u8[] = Array.from({ length: 16 }, () => 0) as u8[];
+u8x16.splat(7).store(bytes);
+console.log(bytes.join());

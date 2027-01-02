@@ -3,6 +3,9 @@
 //! block, and one that keeps its items takes what the loop by position takes (#8403). Counted with
 //! the debug runtime's block counts (`VELT_RC_STATS`), debug and `--release`, as the difference
 //! between 1,000 and 2,000 calls of each.
+//!
+//! So are an item read through a field that holds such a list, and a tuple read as a list of a
+//! union: its length is known by its type and takes no block.
 
 use std::path::Path;
 use std::process::Output;
@@ -31,14 +34,31 @@ function walk(kids: Kid): i64 {
   if (Array.isArray(kids)) { for (const c of kids) { n += typeof c === "string" ? 2 : 1; } }
   return n;
 }
+class Box { kids: Kid = null; }
+function field(b: Box): i64 {
+  let n: i64 = 0;
+  if (Array.isArray(b.kids)) { for (let i: i64 = 0; i < b.kids.length; i++) { n += typeof b.kids[i] === "string" ? 2 : 1; } }
+  return n;
+}
+type Part = string | f64 | bool | null;
+function parts(given: string | (readonly Part[]) | null, least: i64): i64 {
+  if (!Array.isArray(given)) { return 0; }
+  let n: i64 = 0;
+  for (let i: i64 = 0; i < least; i++) { n += given.length as i64; }
+  return n / (least > 0 ? least : 1);
+}
 function main() {
+  const pair: [string, f64] = ["user", 7.0];
   const one: Placed = { id: 1, turn: 1, held: null };
   const two: Kid = [one, one];
+  const box = new Box();
+  box.kids = two;
   const way = process.argv[2];
   const calls = Number(process.argv[3]);
   let n: i64 = 0;
   for (let i = 0; i < calls; i++) {
-    n += way === "keep" ? keep(two) : way === "walk" ? walk(two) : keepIndexed(two);
+    n += way === "keep" ? keep(two) : way === "walk" ? walk(two) : way === "field" ? field(box)
+      : way === "length" ? parts(pair, 1) : way === "lengths" ? parts(pair, 5) : keepIndexed(two);
   }
   console.log(n);
 }
@@ -98,6 +118,16 @@ fn a_loop_over_a_union_of_lists_makes_no_list() {
         text("build", &built);
         let more = |way: &str| blocks(&exe, way, 2000) - blocks(&exe, way, 1000);
         assert_eq!(more("walk"), 0, "{mode:?}: a walk takes blocks");
+        assert_eq!(
+            more("field"),
+            0,
+            "{mode:?}: an item of a field takes blocks"
+        );
+        assert_eq!(
+            more("lengths"),
+            more("length"),
+            "{mode:?}: a tuple's length"
+        );
         assert_eq!(more("keep"), more("indexed"), "{mode:?}: items kept");
     }
 }

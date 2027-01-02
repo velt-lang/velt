@@ -6,7 +6,8 @@ use velt_sema::hir::{self, TyId, TyKind};
 
 use super::{Glue, SLOT_DROP};
 use crate::lower::operand::proj;
-use crate::lower::{cint, ice, unit, DropEntry, FnLower, ScopeKind};
+use crate::lower::rw_calls::LockCall;
+use crate::lower::{cfunc, cint, ice, unit, DropEntry, FnLower, LkMode, ScopeKind, Work};
 use crate::vir::{self, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl FnLower<'_, '_> {
@@ -181,7 +182,7 @@ impl FnLower<'_, '_> {
                 self.goto(done);
                 self.switch_to(done);
             }
-            TyKind::FnPtr { .. } | TyKind::Closure(_) => self.drop_closure(place),
+            TyKind::FnPtr { .. } | TyKind::Closure(_) => self.drop_closure(place, ty),
             TyKind::Dyn(..) => {
                 let vt = self.rvalue_temp(
                     Ty::Ptr,
@@ -400,23 +401,43 @@ impl FnLower<'_, '_> {
         self.switch_to(done);
     }
 
-    /// `{ code, env }`: call the env's drop function (heap envs only; stack envs have none).
-    fn drop_closure(&mut self, place: &Place) {
+    /// The drop entry of environment `env` (closure.rs `ENV_HEADER`).
+    pub(super) fn env_drop_entry(&mut self, env: Operand) -> Operand {
         let hdr = self.cx.closure_agg();
-        let (env, _) = self.closure_env(place);
-        let done = self.new_block();
-        let nn = self.non_null(env.clone());
-        self.when(nn, done);
-        let ep = self.operand_place(env.clone(), Ty::Ptr);
-        let f = self.rvalue_temp(
+        let ep = self.operand_place(env, Ty::Ptr);
+        self.rvalue_temp(
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(
                 &proj(&ep, Proj::Deref(Ty::Agg(hdr))),
                 Proj::Field(0),
             ))),
-        );
+        )
+    }
+
+    /// `{ code, env }`: call the env's drop function (heap envs only; stack envs have none).
+    /// One the counts outside read mode hold (`LkMode::Deferred`) goes once the reads end: its
+    /// drop function asks the thread's mode, and in read mode would leave what it captured
+    /// counted.
+    fn drop_closure(&mut self, place: &Place, ty: TyId) {
+        let (env, _) = self.closure_env(place);
+        let done = self.new_block();
+        let nn = self.non_null(env.clone());
+        self.when(nn, done);
+        let f = self.env_drop_entry(env.clone());
         let has = self.non_null(f.clone());
         self.when(has, done);
+        if self.mode == LkMode::Deferred {
+            // An environment in a frame has no transfer entry, and doesn't outlive it.
+            let t = self.env_transfer_entry(env.clone());
+            let heap = self.non_null(t);
+            let (later, now) = (self.new_block(), self.new_block());
+            self.branch(heap, later, now);
+            self.switch_to(later);
+            let glue = cfunc(self.cx.func(Work::Glue(Glue::EnvRelease, ty)));
+            self.rw_call(LockCall::FreeAfterReads, vec![env.clone(), glue], None);
+            self.goto(done);
+            self.switch_to(now);
+        }
         self.call_entry(f, vec![env], vec![Ty::Ptr], Ty::Unit);
         self.goto(done);
         self.switch_to(done);

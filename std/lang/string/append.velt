@@ -60,13 +60,11 @@ import {
 } from "velt/lang/string/value_bits";
 
 /**
- * `s += t`. The common case, a piece without lone surrogates (ASCII, or inline without the flag)
- * going into the unique heap buffer of `s` with room, is written here with nothing called, so
- * the hook needs no frame of its own; a static or heap piece that is not ASCII goes into such a
- * buffer through `appendWide`, and the rest is `appendAny`. The piece's form is read once
- * (rt_abi.md "Strings"): inline, its length and units in its tag and its text in its own bytes;
- * static or heap (a slice too), its address, length and units in `w0` and `w1`.
+ * `s += t` where append_lean.velt's front writes nothing itself: the piece's form is read
+ * (rt_abi.md "Strings": inline, its length and units in its tag and its text in its own bytes;
+ * static or heap, a slice too, its address, length and units in `w0` and `w1`) for `appendAny`.
  */
+@noInline
 export function append(s: Mut<string>, t: string): void {
   const tw2 = strWord2(t);
   const tw1 = strWord1(t);
@@ -74,60 +72,6 @@ export function append(s: Mut<string>, t: string): void {
   const n = inl ? ((tw2 >> 56) & 0x1f) as usize : (tw1 & 0xffffffff) as usize;
   const units =
     inl ? ((tw2 & INLINE_WIDE) == 0 ? n : ((tw2 >> 48) & 0xff) as usize) : (tw1 >> 32) as usize;
-  const w2 = strWord2(s);
-  // A plain heap string (`w2`, its capacity, from 1 to below the slice bit).
-  if (w2 != 0 && w2 < SLICE) {
-    const w1 = strWord1(s);
-    const len = (w1 & 0xffffffff) as usize;
-    const data = strWord0(s) as usize;
-    if (len + n <= (w2 as usize) && isOnly(data)) {
-      // An ASCII piece goes into a buffer of either kind.
-      if (units == n) {
-        writeUnique(s, data, len, w1, w2, inl ? strDataAddress(t) : strWord0(t) as usize, n, n);
-        return;
-      }
-      // Other text into a buffer with a header (an ASCII one moves first, `appendSlow`): a static
-      // or heap piece through `appendWide`, an inline one here unless it may hold lone
-      // surrogates (counted from its text, the long way).
-      if ((w1 >> 32) != (w1 & 0xffffffff)) {
-        if (!inl) {
-          appendWide(s, t, n, units);
-          return;
-        }
-        if ((tw2 & INLINE_LONE) == 0) {
-          writeUnique(s, data, len, w1, w2, strDataAddress(t), n, units);
-          return;
-        }
-      } else if (!inl || (tw2 & INLINE_LONE) == 0) {
-        // An ASCII buffer's first other text, which joins nothing (ASCII ends in no surrogate)
-        // and lies outside it (its text is all ASCII).
-        const lone = inl ? 0 : wideLone(strWord0(t), tw2);
-        const at = inl ? strDataAddress(t) : strWord0(t) as usize;
-        appendMoved(s, data, len, w1, w2, at, n, units, lone);
-        return;
-      }
-    }
-  } else if ((w2 & INLINE) != 0 && (!inl || (tw2 & INLINE_LONE) == 0)) {
-    // An inline string with room (`appendText`'s inline case, without its call), for a piece
-    // that joins nothing: an inline one without the flag, or a static or heap one not starting
-    // with a low surrogate (one with lone surrogates sets the flag).
-    const len = ((w2 >> 56) & 0x1f) as usize;
-    const at = inl ? strDataAddress(t) : strWord0(t) as usize;
-    if ((w2 & INLINE_WIDE) == 0 && units == n) {
-      if (len + n <= (INLINE_MAX as usize)) {
-        appendInline(s, len, at, n, len + n, 0);
-        return;
-      }
-    } else if (len + n <= (INLINE_MAX_WIDE as usize)) {
-      const lone = units == n || inl ? 0 : wideLone(strWord0(t), tw2);
-      if (lone == 0 || !startsWithLow(at, n)) {
-        const had = (w2 & INLINE_WIDE) == 0 ? len : ((w2 >> 48) & 0xff) as usize;
-        const flag = (w2 & INLINE_LONE) | (lone != 0 ? INLINE_LONE : 0);
-        appendInline(s, len, at, n, had + units, flag | INLINE_WIDE);
-        return;
-      }
-    }
-  }
   appendAny(s, t, inl, n, units);
 }
 
@@ -137,7 +81,7 @@ export function append(s: Mut<string>, t: string): void {
  * and the join tested with nothing else called, then counted and copied in place, or joined.
  */
 @noInline
-function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
+export function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
   const data = strWord0(s) as usize;
   const len = (strWord1(s) & 0xffffffff) as usize;
   const at = strWord0(t) as usize;
@@ -154,33 +98,30 @@ function appendWide(s: Mut<string>, t: string, n: usize, units: usize): void {
 }
 
 /**
- * `append` of the first text that is not ASCII (`n` bytes at `at`, `units` units, `lone` lone
- * surrogates) to the unique ASCII buffer of `s`, which has room: the buffer moves behind a header
- * at its size (a builder's hint), as `appendSlow`'s, with the piece then written in place.
+ * `append` of a piece `t` that is not ASCII, `n` bytes long, into the unique ASCII buffer of `s`, which has
+ * room: its first such text, which joins nothing (ASCII ends in no surrogate) and lies outside the buffer.
  */
 @noInline
-function appendMoved(
-  s: Mut<string>,
-  data: usize,
-  len: usize,
-  w1: u64,
-  w2: u64,
-  at: usize,
-  n: usize,
-  units: usize,
-  lone: u64,
-): void {
+export function appendFirstWide(s: Mut<string>, t: string, n: usize): void {
+  const tw2 = strWord2(t);
+  const inl = (tw2 & INLINE) != 0;
+  const units = inl ? ((tw2 >> 48) & 0xff) as usize : (strWord1(t) >> 32) as usize;
+  const lone = inl ? (tw2 & INLINE_LONE) == 0 ? 0 : loneOf(t) : wideLone(strWord0(t), tw2);
+  const w1 = strWord1(s);
+  const w2 = strWord2(s);
+  const data = strWord0(s) as usize;
+  const len = (w1 & 0xffffffff) as usize;
   const moved = addHeader(data, w2 as usize, len, w2 as usize);
   if (lone != 0) {
     // A new header's count is 0: the piece's own is the buffer's.
     setLoneField(moved, lone);
   }
-  writeUnique(s, moved, len, w1, w2, at, n, units);
+  writeUnique(s, moved, len, w1, w2, inl ? strDataAddress(t) : strWord0(t) as usize, n, units);
 }
 
 /** `append` for every other case: `t` is `n` bytes, `units` code units, inline when `inl`. */
 @noInline
-function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
+export function appendAny(s: Mut<string>, t: string, inl: bool, n: usize, units: usize): void {
   if (n == 0) {
     return;
   }

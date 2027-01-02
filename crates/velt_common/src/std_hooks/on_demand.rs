@@ -80,6 +80,8 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/number_write",
     "std/lang/hooks/number_float",
     "std/lang/hooks/any_record",
+    // A panic's message in parts, on WebAssembly (lazy_std/panic_parts.rs).
+    "std/lang/hooks/panic_parts",
     // Built-in methods of an `any` and views of one as an array (lazy_std/live_dynamic.rs).
     "std/lang/hooks/any_array_methods",
     "std/lang/hooks/any_array_more",
