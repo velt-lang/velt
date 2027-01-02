@@ -1,6 +1,6 @@
 //! The engine of regular expressions as a prebuilt hook module (velt_common `std_hooks/prebuilt.rs`,
-//! `REGEX`): a debug build that finds its object calls it, a release build compiles the engine into the
-//! program, and both print what a build without the object prints. And what no object may do: a hook
+//! `REGEX`): a build that finds its object calls it, in debug and in release, and prints what a build
+//! without the object prints. And what no object may do: a hook
 //! borrows its strings, so an engine that keeps the pattern it is given is refused, by name.
 
 use std::path::{Path, PathBuf};
@@ -93,7 +93,7 @@ fn a_program_with_a_regex_calls_the_engine_s_object() {
             false,
         ),
         (&["run", "a.velt"], &[], true),
-        (&["run", "--release", "a.velt"], &[], false),
+        (&["run", "--release", "a.velt"], &[], true),
     ];
     for (args, env, object) in runs {
         let o = velt(dir, &std_root(), args, env);

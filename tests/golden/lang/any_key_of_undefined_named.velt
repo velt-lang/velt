@@ -1,0 +1,26 @@
+// check: no leaks
+// A conversion keeps a key whose value is `undefined` also where its name is one that every object
+// inherits a member by: an object's own `isPrototypeOf` is a key like any other.
+type Named = { isPrototypeOf?: string; b?: number };
+
+function keys(v: any): string {
+  const c = structuredClone(v as Named);
+  return Object.keys(c).sort().join() + " " + ("b" in c);
+}
+
+const parsed: any = JSON.parse(`{"b":1}`);
+parsed.isPrototypeOf = undefined;
+console.log("parsed:", keys(parsed));
+const record: Record<string, any> = { isPrototypeOf: undefined, b: undefined };
+console.log("a record:", keys(record));
+const narrow: Record<string, string | undefined> = { isPrototypeOf: undefined };
+console.log("of strings:", keys(narrow));
+const bare: any = Object.create(null);
+bare.b = 2;
+console.log("without a prototype:", keys(bare));
+bare.isPrototypeOf = undefined;
+console.log("with the key:", keys(bare));
+parsed.isPrototypeOf = "set";
+console.log("set:", keys(parsed), structuredClone(parsed as Named).isPrototypeOf);
+delete parsed.isPrototypeOf;
+console.log("deleted:", Object.keys(parsed).join());

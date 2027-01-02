@@ -198,6 +198,7 @@ pub(super) fn on_container(i: Intrinsic) -> OnContainer {
         | I::RestOf
         | I::HoldsNull
         | I::IsExactClass
+        | I::IsObject
         | I::NullAs
         | I::MayHoldPrimitive
         | I::AnyMethodCalled

@@ -234,6 +234,24 @@ impl Cx<'_> {
                 w.later = true;
                 self.walk_refs(b, e, w);
             }
+            // A function value: what the environments of the closures made at its key own
+            // (glue/trace_env.rs). An environment is counted, so what it owns are the children
+            // of a child; listing them here is what the weak-capable walk needs, and the trace
+            // glue visits a function value exactly when this finds something.
+            _ if self.holds_env(t) => {
+                let closures = self.traced_closures(b, t);
+                for (def, targs) in closures {
+                    // One that changes a variable is visited whatever it owns (`env_refers`).
+                    let watched = self.hir.closure_changes().get(&def).is_some();
+                    if let (true, Some(m), Some(at)) = (watched, &mut w.memo, w.at) {
+                        m.refer.push(at);
+                    }
+                    for (ct, cell) in self.env_owned(def, &targs) {
+                        w.later = cell;
+                        self.walk_refs(b, ct, w);
+                    }
+                }
+            }
             // A dynamic value may hold any counted type a dynamic value holds (issue #926);
             // the trace glue asks its descriptor (weak_object.rs). So may an interface value
             // whose tables keep `any` tables.
@@ -260,24 +278,6 @@ impl Cx<'_> {
                     w.later = false;
                     self.walk_held(b, w);
                     w.at = from;
-                }
-            }
-            // A function value: what the environments of the closures made at its key own
-            // (glue/trace_env.rs). An environment is counted, so what it owns are the children
-            // of a child; listing them here is what the weak-capable walk needs, and the trace
-            // glue visits a function value exactly when this finds something.
-            TyKind::FnPtr { .. } => {
-                let closures = self.traced_closures(b, t);
-                for (def, targs) in closures {
-                    // One that changes a variable is visited whatever it owns (`env_refers`).
-                    let watched = self.hir.closure_changes().get(&def).is_some();
-                    if let (true, Some(m), Some(at)) = (watched, &mut w.memo, w.at) {
-                        m.refer.push(at);
-                    }
-                    for (ct, cell) in self.env_owned(def, &targs) {
-                        w.later = cell;
-                        self.walk_refs(b, ct, w);
-                    }
                 }
             }
             // An interface value: the object its data points to, one of the class instances its
@@ -355,9 +355,9 @@ impl Cx<'_> {
             };
             if counted {
                 w.found(d);
-            } else if matches!(self.kind(d), TyKind::FnPtr { .. }) {
-                // A function value in its box, which the `any` owns alone: what its environment
-                // owns (weak_object.rs `trace_dyn`).
+            } else if self.holds_env(d) {
+                // A function value in its box: what its environment owns (weak_object.rs
+                // `trace_dyn`).
                 self.walk_refs(b, d, w);
             }
         }

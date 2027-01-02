@@ -10,7 +10,8 @@ use velt_vir::vir::{
     StaticId, Stmt, Terminator, Ty,
 };
 
-use super::roles;
+use super::left::{Layouts, Tables};
+use super::{roles, rounds};
 mod read;
 
 pub(crate) use read::Read;
@@ -26,7 +27,7 @@ pub(crate) struct FunctionFacts {
     /// Its index in the program.
     pub index: usize,
     /// Parameter and return types (scalars only, VIR invariant 2).
-    pub signature: (Vec<Ty>, Ty),
+    pub signature: Signature,
     pub fingerprint: Fingerprint,
     /// The same with a call of a std hook spelled alike through its function and through its entry in
     /// the hook library (`Canon::function_hooks_as_entries`): what tells whether it makes the
@@ -39,6 +40,8 @@ pub(crate) struct FunctionFacts {
     pub pinned_refs: Vec<String>,
     /// Keys of the functions whose address it takes.
     pub address_refs: Vec<String>,
+    /// What it calls by name in a loop ([`super::rounds`]).
+    pub called_again: Box<[u64]>,
 }
 
 /// Facts about a whole version.
@@ -149,8 +152,7 @@ impl Facts {
             .address_taken
             .extend(facts.funcs.values().flat_map(|f| f.address_refs.clone()));
         facts.main_code = main_code(program, &canon, &facts);
-        let hooks = StateHooks::new();
-        let passed = crate::bodies::each(&program.funcs, |f| hooks.passed(program, &f.whole()));
+        let passed = crate::bodies::each(&program.funcs, |f| state_passed(&f.whole()));
         facts.module_state = module_state(program, &canon, passed);
         let desc = facts.module_state.as_ref().map(|m| m.desc);
         facts.type_tables = type_tables(program, &canon, desc);
@@ -178,6 +180,71 @@ impl Facts {
             prints.insert(canon.static_fingerprint(id));
         }
     }
+}
+
+/// How a function is called: its params, each pointer with the size of what it leads to, and what it returns.
+///
+/// A text, an object and whatever may be an error come back where a pointer says, and the machine's signature is then
+/// the same for all. The size tells whether the function may throw: such a result has a tag of its own in front, so it
+/// is always larger than the same one without. Two *types* of one size are told apart by name, before this is asked
+/// (velt_vir `boxing/shapes.rs`), for methods and closures too.
+///
+/// An async function gives back a promise, whose result whoever holds it reads where the function's step wrote it: so the
+/// form of that result counts as well ([`result_form`]).
+pub(super) type Signature = (Vec<(Ty, u64)>, Ty, u64);
+
+fn signature(program: &Program, func: &Function, refs: &[(u32, bool)]) -> Signature {
+    // (The frame of an async function's step has another size after almost every edit. A step is only given frames
+    // of its own version: `roles::is_pinned`.)
+    let size = |i: usize| match func.is_poll {
+        true => 0,
+        false => (func.param_attrs.get(i)).map_or(0, |a| a.dereferenceable),
+    };
+    let params = func.params.iter().enumerate();
+    let params = params.map(|(i, &ty)| (ty, size(i))).collect();
+    let steps = refs.iter().map(|&(f, _)| &program.funcs[f as usize]);
+    let step = steps
+        .into_iter()
+        .find(|f| roles::is_step_of(&f.symbol, &func.symbol));
+    (
+        params,
+        func.ret,
+        step.map_or(0, |f| result_form(program, &f.whole())),
+    )
+}
+
+/// The form of the result of the async function whose step is `step`: how many bytes it has for it, and whether it writes
+/// one that may be an error. Its state begins with the result, and the word that says where it goes on comes next, which
+/// is the state's first field. That word starts at a multiple of four, so the bytes alone don't tell a value of 15 from
+/// the same with a tag in front.
+fn result_form(program: &Program, step: &Function) -> u64 {
+    let state = deref_agg(step).and_then(|a| program.aggs[a.0 as usize].fields.first());
+    let tagged = |a: AggId| program.aggs[a.0 as usize].name.starts_with(RESULT);
+    let throws = deref_agg_of(step, &tagged).is_some();
+    state.map_or(0, |&(_, at)| u64::from(at)) << 1 | u64::from(throws)
+}
+
+/// What the layouts of a value that may be an error are called (velt_vir `type_name`).
+const RESULT: &str = "Result<";
+
+/// The layouts and the types' tables `program` has from these on ([`Facts::layouts`], [`Facts::type_tables`]).
+pub(super) fn added(
+    program: &Program,
+    canon: &Canon,
+    aggs: usize,
+    statics: usize,
+) -> (Layouts, Tables) {
+    let (mut layouts, mut tables) = (Layouts::default(), Tables::default());
+    for (i, layout) in program.aggs.iter().enumerate().skip(aggs) {
+        add_layout(&mut layouts, canon, AggId(i as u32), layout);
+    }
+    for (i, s) in program.statics.iter().enumerate().skip(statics) {
+        if let Some(name) = table_type(program, s) {
+            let prints = tables.entry(name.to_string()).or_default();
+            prints.insert(canon.static_fingerprint(StaticId(i as u32)));
+        }
+    }
+    (layouts, tables)
 }
 
 /// The functions whose bodies are out at once where they are gone through one after the other.
@@ -229,7 +296,7 @@ pub(crate) fn function_facts(
         .any(|&(f, _)| has_entry(&program.funcs[f as usize].symbol));
     let fn_facts = FunctionFacts {
         index,
-        signature: (func.params.clone(), func.ret),
+        signature: signature(program, func, &refs),
         fingerprint: print,
         makes: match calls_hook {
             true => hooks_as_entries(&text),
@@ -238,6 +305,7 @@ pub(crate) fn function_facts(
         unnumbered,
         pinned_refs,
         address_refs,
+        called_again: rounds::called_again(program, func),
     };
     (fn_facts, main)
 }
@@ -391,7 +459,7 @@ fn table_type<'p>(program: &'p Program, s: &StaticData) -> Option<&'p str> {
 /// block passes to `velt_module_state`, or on a native target to std's hooks instead (the
 /// executor in Velt's `schedModuleState` and `schedModuleBlock`, module_blocks.velt's
 /// `moduleState` and `moduleBlock` without it), which take it cast to a `usize`.
-/// `passed`: the descriptor each function passes ([`StateHooks::passed`]).
+/// `passed`: the descriptor each function passes ([`state_passed`]).
 fn module_state(
     program: &Program,
     canon: &Canon,
@@ -441,44 +509,21 @@ fn module_state(
     })
 }
 
-/// The std hooks that code passes the module state's descriptor to ([`module_state`]).
-pub(crate) struct StateHooks([String; 4]);
-
-impl StateHooks {
-    pub fn new() -> StateHooks {
-        StateHooks([
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_state)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(sched_module_block)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(module_state)),
-            velt_vir::mangle::mangle(velt_common::std_hook!(module_block)),
-        ])
+/// The descriptor that `func` reaches the module state's block by, if it is one of the functions that do
+/// ([`velt_vir::MODULE_ACCESS`]): the static that it gives first to what it calls. That may be one of several hooks
+/// of std, in the program or in a library, so none is named here: one left out would make the program count as one
+/// without module state, whose values a save never makes again.
+pub(crate) fn state_passed(func: &Function) -> Option<StaticId> {
+    if !velt_vir::MODULE_ACCESS.contains(&func.symbol.as_str()) {
+        return None;
     }
-
-    /// The descriptor that `func`, one of `program`'s, reaches the block by, if it does.
-    pub fn passed(&self, program: &Program, func: &Function) -> Option<StaticId> {
-        // `velt_module_state(desc, slot)` for a slot, `velt_module_block(desc)` for the block.
-        let reaches = |e: usize| {
-            (program.externs.get(e))
-                .is_some_and(|e| e.symbol == "velt_module_state" || e.symbol == "velt_module_block")
-        };
-        let hook = |f: usize| (program.funcs.get(f)).is_some_and(|f| self.0.contains(&f.symbol));
-        func.blocks.iter().find_map(|b| match &b.term {
-            Terminator::Call {
-                callee: Callee::Extern(e),
-                args,
-                ..
-            } if reaches(e.0 as usize) => match args.first() {
-                Some(Operand::Const(Const::Static(s), _)) => Some(*s),
-                _ => None,
-            },
-            Terminator::Call {
-                callee: Callee::Func(f),
-                args,
-                ..
-            } if hook(f.0 as usize) => args.first().and_then(|a| cast_static(func, a)),
-            _ => None,
-        })
-    }
+    func.blocks.iter().find_map(|b| match &b.term {
+        Terminator::Call { args, .. } => match args.first()? {
+            Operand::Const(Const::Static(s), _) => Some(*s),
+            arg => cast_static(func, arg),
+        },
+        _ => None,
+    })
 }
 
 /// The static `arg` holds when it is a local `func` assigns a static's address cast to an
@@ -500,8 +545,13 @@ fn cast_static(func: &Function, arg: &Operand) -> Option<StaticId> {
 
 /// The aggregate `func` reads or writes its first parameter (the block) as.
 fn deref_agg(func: &Function) -> Option<AggId> {
+    deref_agg_of(func, &|_| true)
+}
+
+/// [`deref_agg`], the first that `wanted` takes.
+fn deref_agg_of(func: &Function, wanted: &dyn Fn(AggId) -> bool) -> Option<AggId> {
     let of = |p: &Place| match p.proj.first() {
-        Some(Proj::Deref(Ty::Agg(a))) if p.local.0 == 0 => Some(*a),
+        Some(Proj::Deref(Ty::Agg(a))) if p.local.0 == 0 && wanted(*a) => Some(*a),
         _ => None,
     };
     let operand = |o: &Operand| match o {

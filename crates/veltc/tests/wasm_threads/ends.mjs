@@ -20,6 +20,30 @@ await say("no reason:", module, { workers, host: host("return Promise.reject()")
 await say("a reason:", module, { workers, host: host("throw new RangeError('the page')") });
 await say("not to be sent:", module, { workers, host: host("throw () => 1") });
 await say("no text:", module, { workers, host: host("throw { f() {}, toString: null }") });
+const thrown = `class Refused extends TypeError {
+  name = "Refused"; code = 7; at = { line: [1, 2] }; again() {} send = () => 1; self = this; none = undefined;
+  get text() { throw 1; }
+}
+const error = new Refused("the page's rule", { cause: Object.assign(new RangeError("the page's limit"), { most: 3 }) });
+Object.defineProperty(error, "bad", { enumerable: true, get() { throw 1; } });
+`;
+const fields = async (what, factory) => {
+  const url = `data:text/javascript,${encodeURIComponent(thrown + factory)}`;
+  const e = await runVelt(module, { workers, host: url }).catch((e) => e);
+  console.log(what, e instanceof TypeError, e.name, e.message, /Refused/.test(e.stack), JSON.stringify(e), "none" in e, "send" in e);
+  console.log(" cause:", e.cause instanceof RangeError, e.cause.message, JSON.stringify(e.cause));
+};
+await fields("fields:", "export default () => { throw error; }");
+// While the program runs, by the way its host calls into it.
+const inside = (value) =>
+  `export default (_, program) => { program.then((p) => p.enter(() => { throw ${value}; })); return {}; }`;
+await fields("fields inside:", inside("error"));
+const many = `export default () => Promise.any([1, 2].map((n) => Promise.reject(Object.assign(new RangeError("no " + n), { n }))).concat(Promise.reject(() => 1)));`;
+const all = await runVelt(module, { workers, host: `data:text/javascript,${encodeURIComponent(many)}` }).catch((e) => e);
+console.log("many:", all instanceof AggregateError, all.name, Object.keys(all).length);
+console.log(" errors:", all.errors.map((e) => `${e instanceof RangeError} ${e.message} ${JSON.stringify(e)}`).join(", "));
+const odd = await runVelt(module, { workers, host: `data:text/javascript,${encodeURIComponent(inside("() => 1"))}` }).catch((e) => e);
+console.log("not to be sent inside:", odd.name, odd.message);
 await say("exit 1:", module, { workers, host: host("process.exit(1)") });
 await say("exit 0:", module, { workers, host: host("process.exit(0)") });
 const twice = new ArrayBuffer(16);
