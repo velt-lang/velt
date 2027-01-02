@@ -103,6 +103,8 @@ export async function loadVelt(source, host = {}) {
     host,
     refs,
     ended: false,
+    // Its last lines are written in a turn of their own, and then it ends.
+    ending: false,
     // The program handed its root to the turns (`velt:turns.hosted`).
     hosted: false,
     // Calls into the module in progress (a settle during one waits for it to return).
@@ -133,7 +135,7 @@ export async function loadVelt(source, host = {}) {
       else reject(error);
     },
     enter(f) {
-      if (rt.ended) return;
+      if (rt.ended || rt.ending) return;
       rt.depth++;
       try {
         f();
@@ -141,26 +143,44 @@ export async function loadVelt(source, host = {}) {
         if (e instanceof VeltExit) return rt.end(e.code);
         const trap = e instanceof WebAssembly.RuntimeError;
         const message = trap ? host.trapped?.() ?? e.message : undefined;
-        // An engine can run out of stack before the program does and throw a JS error
-        // instead of a trap. In either case the calls unwound but their shadow stack
-        // may even have wrapped below zero. Only reset it on the outermost way out.
-        if (rt.depth === 1 && rt.exports.velt_flush) {
-          try {
-            rt.exports.__stack_pointer.value = rt.stackTop;
-            rt.exports.velt_flush();
-          } catch {
-            // A second fault in the writer must leave the original failure visible.
-          }
-        }
-        if (trap) {
+        const ends = () => {
+          if (!trap) return rt.end(0, e);
           // A console holds its own unfinished lines. Show them before the
           // report, also when the page is collecting output from workers.
           consoleOut?.finish();
           host.beforeTrap?.();
           write(2, new TextEncoder().encode(`wasm trap: ${message}\n`));
-          return rt.end(134);
+          rt.end(134);
+        };
+        // An engine can run out of stack before the program does and throw a JS error
+        // instead of a trap. In either case the calls unwound but their shadow stack
+        // may even have wrapped below zero. Only reset it on the outermost way out.
+        if (rt.depth !== 1 || !rt.exports.velt_flush) return ends();
+        const flush = () => {
+          rt.exports.__stack_pointer.value = rt.stackTop;
+          rt.exports.velt_flush();
+        };
+        let written = true;
+        try {
+          flush();
+        } catch {
+          written = false;
         }
-        rt.end(0, e);
+        if (written) ends();
+        else {
+          // WebKit may refuse a call in the turn in which its own stack ran out. The next turn
+          // writes what is left, and nothing else of the program runs until then.
+          rt.ending = true;
+          setTimeout(() => {
+            try {
+              flush();
+            } catch (second) {
+              // A second fault in the writer must leave the original failure visible.
+              write(2, new TextEncoder().encode(`velt: what was printed last is lost: ${second}\n`));
+            }
+            ends();
+          }, 0);
+        }
       } finally {
         rt.depth--;
       }
