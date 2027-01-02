@@ -1,0 +1,73 @@
+// check: no leaks
+// The `RangeError` of an invalid date's `toISOString()` is one a `catch` takes also where a class of
+// the program overrides the method (#8525).
+function text(d: Date): string {
+  try {
+    return d.toISOString();
+  } catch (e) {
+    return `${e instanceof RangeError} ${(e as Error).message}`;
+  }
+}
+
+class Stamp extends Date {
+  override toISOString(): string {
+    return this.getTime() > 5 ? "late" : "early";
+  }
+}
+class Later extends Stamp {}
+class Last extends Later {
+  override toISOString(): string {
+    return "last";
+  }
+}
+class Plain extends Date {
+  label = "plain";
+}
+
+// A class made in a function, after the code above.
+function local(): Date {
+  class Local extends Plain {
+    override toISOString(): string {
+      return "local";
+    }
+  }
+  return new Local(NaN);
+}
+
+for (const d of [
+  new Date(0),
+  new Date(NaN),
+  new Stamp(0),
+  new Stamp(NaN),
+  new Later(9),
+  new Last(0),
+  new Plain(0),
+  new Plain(NaN),
+  local(),
+]) {
+  console.log(text(d));
+}
+
+let made = 0;
+function next(t: number): Date {
+  made++;
+  return new Date(t);
+}
+try {
+  console.log(next(1).toISOString(), next(NaN).toISOString());
+} catch (e) {
+  console.log((e as Error).name, made);
+}
+const held = { at: new Plain("x"), list: [new Date("x"), new Stamp(7)] };
+try {
+  console.log(held.list[1].toISOString());
+  console.log(held.at.toISOString());
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  console.log(held.list[0].toISOString());
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(JSON.stringify([new Date(0), new Stamp(1), new Date(NaN)]));
