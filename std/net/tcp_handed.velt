@@ -1,0 +1,71 @@
+// velt/net (internal): the listeners `velt dev`'s supervisor hands a program (std/net/tcp_sched.velt
+// `tcpListen`, `tcpListenTls`).
+
+import "velt/prelude/bits";
+import { IoResult } from "velt/native/result";
+import { hookCall } from "velt/lang/intrinsics";
+import { processEnv } from "velt/lang/hooks/process";
+import { schedKeepAliveAcquire, schedKeepAliveRelease } from "velt/lang/hooks/sched";
+import * as io from "velt/lang/hooks/sched_io";
+import * as fa from "velt/net/fd_accept";
+import * as hd from "velt/net/fd_handed";
+import * as fs from "velt/net/fd_socket";
+import * as sys from "#net-sys";
+import * as handover from "#dev-handover";
+
+/**
+ * Whether listeners come from `velt dev`'s supervisor (`VELT_DEV_SOCKET`, std/dev/handover_*.velt),
+ * which keeps the socket across a restart: `#dev-handover` asks it for each one and hands its socket
+ * here, to be registered with the reactor as one of ours. They are asked for only behind
+ * `stdUsed("veltDev")`: a program that `velt dev` didn't build has none of that code.
+ */
+export function devHandover(): bool {
+  const socket = processEnv("VELT_DEV_SOCKET");
+  return socket !== undefined && socket.length > 0;
+}
+
+/**
+ * The socket that `velt dev`'s supervisor hands over for the next listener on `addr` (std/dev/handover_posix.velt,
+ * handover_win32.velt): its round trip runs on the blocking pool, which the executor does not
+ * count, so the process stays alive while the supervisor answers
+ * (std/lang/hooks/sched_end.velt), whatever way the wait ends.
+ */
+export async function handedOver(
+  addr: string,
+  reusePort: bool,
+  exclusive: bool,
+): Promise<IoResult<u64>> {
+  const asked = hd.ask(addr, reusePort && sys.SO_REUSEPORT !== 0, exclusive);
+  schedKeepAliveAcquire();
+  let handle: u64 = 0;
+  try {
+    const handed = await handover.listener(hd.request(addr, asked.nth));
+    const l = handed.code !== 0 ? handed : fs.adopt(handed.value as i32, io.F_LISTENER, io.READ);
+    handle = l.code !== 0 ? 0 : l.value;
+    return l;
+  } finally {
+    hd.settled(asked.ticket, handle);
+    schedKeepAliveRelease();
+  }
+}
+
+/**
+ * Under `velt dev` the supervisor keeps the listener, as for `listen`: the plain listener it hands
+ * over, on the reactor, with the TLS server in Velt on its streams.
+ */
+export async function handedOverTls(
+  addr: string,
+  cert: string,
+  key: string,
+  alpn: string,
+): Promise<IoResult<u64>> {
+  const plain = await handedOver(addr, false, false);
+  if (plain.code !== 0) {
+    return plain;
+  }
+  const ours = await hookCall("sched_tls_listen", addr, cert, key, alpn, plain.value);
+  if (ours.code !== 0) {
+    fa.closeListener(plain.value);
+  }
+  return ours;
+}

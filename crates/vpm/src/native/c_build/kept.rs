@@ -10,7 +10,8 @@ use std::path::{Component, Path};
 
 use sha2::{Digest, Sha256};
 
-use super::{clean, contents_key, CBuildRequest, ZIG_LIB_DIR};
+use super::tool::ZIG_LIB_DIR;
+use super::{clean, contents_key, CBuildRequest};
 use crate::native::{bundle, NativeLib};
 
 /// Where bundles are kept: veltc's build cache, for this velt alone. The key doesn't say how a library is

@@ -1,0 +1,10 @@
+// A write a `set` trap refuses without throwing, beside a view: the TypeError arrives in `try`.
+type V = { n: number };
+const raw: any = JSON.parse(`{"n":1}`);
+const v = raw as V;
+const p: any = new Proxy({ a: 1 } as any, { set(): boolean { return false; } });
+function put(o: any): void { o.a = 2; }
+function attempt(f: () => void): void { try { f(); console.log("written"); } catch (e) { console.log("caught", e instanceof TypeError); } }
+attempt(() => put(p));
+attempt(() => put(raw));
+console.log(v.n, raw.a);

@@ -52,6 +52,8 @@ pub(super) struct Open {
     given: Vec<hir::Expr>,
     /// Whether one has other keys: none for a record, which may have any.
     tests: Vec<hir::Expr>,
+    /// The `key` after a spread, evaluated in its place.
+    pub(super) key: Option<hir::Expr>,
 }
 
 impl Open {

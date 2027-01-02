@@ -1,0 +1,105 @@
+// A field read through a cast of a variable, `(x as Sub).field`: the object is read where the variable
+// holds it. The test stays, the field is the one there is when the cast is evaluated, and what was
+// read outlives the object.
+class Base {
+  next: Base | null = null;
+}
+
+class Part {
+  constructor(public name: string) {}
+  join(other: string): string {
+    return `${this.name}+${other}`;
+  }
+}
+
+class Sub extends Base {
+  part: Part = new Part("first");
+  list: number[] = [1, 2, 3];
+  n: number = 1;
+  text: string = "text".repeat(8);
+}
+
+class Deep extends Sub {
+  inner: Sub = new Sub();
+}
+
+class Other extends Base {}
+
+function partOf(b: Base): Part {
+  return (b as Sub).part;
+}
+
+function textOf(b: Base): string {
+  return (b as Sub).text;
+}
+
+function change(b: Base, name: string): string {
+  (b as Sub).part = new Part(name);
+  return name;
+}
+
+function reads(b: Base): string {
+  const list = (b as Sub).list;
+  list.push((b as Sub).n);
+  (b as Sub).list.push((b as Sub).list.length);
+  (b as Sub).n += 1;
+  return `${(b as Sub).list.join()} ${(b as Sub).n} ${(b as Sub).part.join(change(b, "changed"))}`;
+}
+
+function assigned(b: Base): string {
+  let x: Base = b;
+  const before = (x as Sub).part;
+  x = new Sub();
+  (x as Sub).part = new Part("other");
+  return `${before.name} ${(x as Sub).part.name} ${(x as Sub).part.join((x = b, "late"))}`;
+}
+
+function captured(): () => string {
+  const x: Base = new Deep();
+  const own = (x as Deep).inner.part;
+  return () => `${(x as Deep).inner.part.name} ${own === (x as Deep).inner.part}`;
+}
+
+function outlives(): Part {
+  const x: Base = new Sub();
+  const part = (x as Sub).part;
+  (x as Sub).part = new Part("gone");
+  return part;
+}
+
+function made(): string {
+  const all: Base[] = [new Sub(), new Deep()];
+  let s = "";
+  for (const b of all) {
+    s += (b as Sub).part.name + (b as Sub).list.length;
+  }
+  const loop: Base = all[0];
+  loop.next = loop;
+  return s + ((loop as Sub).next as Sub).part.name;
+}
+
+async function later(b: Base): Promise<string> {
+  const part = (b as Sub).part;
+  await Promise.resolve();
+  return part.name + (b as Sub).part.join(await Promise.resolve("awaited"));
+}
+
+function refused(b: Base): string {
+  try {
+    return (b as Sub).text;
+  } catch (e) {
+    return `${(e as Error).name}`;
+  }
+}
+
+async function main() {
+  const b = new Sub();
+  console.log(partOf(b).name, textOf(b).length, partOf(new Sub()).name, textOf(new Deep()));
+  console.log(reads(b), b.part.name);
+  console.log(assigned(b));
+  console.log(captured()(), outlives().name, made());
+  console.log(await later(b));
+  console.log(refused(new Deep()).length, refused(new Other()));
+}
+
+main();

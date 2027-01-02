@@ -70,7 +70,7 @@ impl FnLower<'_, '_> {
         let weak = self.cx.weak_capable(t);
         self.release_of(p, t, weak, |lw| {
             inner(lw, &value);
-            lw.counted_free(q, payload);
+            lw.boxed_free(q, t);
         });
         self.goto(done);
         self.switch_to(done);

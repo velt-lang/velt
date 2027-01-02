@@ -389,6 +389,7 @@ impl Walk<'_, '_> {
             field: None,
             given: None,
             error: false,
+            kept: false,
         })
     }
 

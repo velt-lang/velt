@@ -24,13 +24,18 @@ pub(super) type Shape = Vec<(String, String)>;
 /// result belongs to the caller by its type. The VIR passes don't change this ABI.
 /// An empty string stands for all Copy. Its arity is in the signature.
 /// Keep the key even for that case: a missing key means no code yet.
-fn ownership(f: &FnDef) -> Box<str> {
+/// `lent`: which params it keeps and is lent all the same (param_attrs/lent.rs).
+fn ownership(f: &FnDef, lent: u64) -> Box<str> {
     if f.params.iter().all(|p| matches!(p.mode, PassMode::Copy)) {
         return Box::default();
     }
     f.params
         .iter()
-        .map(|p| passing(p.mode))
+        .enumerate()
+        .map(|(i, p)| match i < 64 && lent >> i & 1 == 1 {
+            true => passing(PassMode::Borrow),
+            false => passing(p.mode),
+        })
         .collect::<String>()
         .into_boxed_str()
 }
@@ -141,7 +146,8 @@ impl Cx<'_> {
                 continue;
             };
             if let (Def::Fn(f), Some(code)) = (self.hir.def(d), self.funcs[i].as_ref()) {
-                record(&code.symbol, ownership(f));
+                let lent = self.lent_params.get(&d).copied().unwrap_or_default();
+                record(&code.symbol, ownership(f, lent));
             }
         }
     }
