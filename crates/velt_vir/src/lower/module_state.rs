@@ -12,8 +12,11 @@
 
 use velt_sema::hir::{self, ExprKind as E, StmtKind as S};
 
+mod captured;
 mod fixed;
 mod lasting;
+mod lasting_class;
+mod lasting_deep;
 mod more_slots;
 mod reassigned;
 mod unread;
@@ -518,7 +521,7 @@ impl FnLower<'_, '_> {
                     let slot = lw.cx.hir.module_state().map(|m| m.slots[i as usize]);
                     let d = slot.unwrap_or_else(|| super::ice("a slot without module state"));
                     if let Some(at) = lw.init_slot(d, i, state) {
-                        lw.make_last(i, &at);
+                        lw.make_last(i, &at, state);
                     }
                 }
             }
