@@ -18,7 +18,6 @@
 //!   hostModules: { kv: "./src/kv.mjs" }, // JS of `declare host("kv")` (`crate::host_modules`)
 //!   host: { target: "…", condition: "…", entry: "./src/entry.mjs" },
 //!                                       // a host package's platform (`crate::host`)
-//!   tools: { pack: "src/tools/pack.velt" },  // programs for its users' command line (`tools`)
 //!   jsx: { importSource: "sigx" },      // JSX runtime of the package's modules
 //!   native: { c: { z: { system: { default: "z" } } } },  // C libraries (`crate::native`)
 //!   tsCompat: ["src/models"],           // folders kept TypeScript-compatible
@@ -44,16 +43,15 @@ mod lint;
 mod names;
 pub mod read;
 pub mod schema;
-pub mod tools;
 pub use allow_native::{AllowNative, AllowedFrom};
 pub use c_library::{CLibraryConfig, CPlatformConfig, C_SOURCES_DIR, MAX_POOL_THREADS};
 
 pub use lint::{LintConfig, LintLevel};
 pub use names::{
-    directory_of, file_name, is_root, is_valid_dependency_name, is_valid_package_name,
-    is_valid_scope_part, is_valid_segment, is_windows_device_name, last_segment, official_package,
-    prefixes, renamed_import, renamed_package, root_of, split_scoped, MAX_NAME, OFFICIAL_PACKAGES,
-    RESERVED_NAMES,
+    directory_of, file_name, is_root, is_valid_dependency_name, is_valid_lower_segment,
+    is_valid_package_name, is_valid_scope_part, is_valid_segment, is_windows_device_name,
+    last_segment, official_package, prefixes, renamed_import, renamed_package, root_of,
+    split_scoped, RenamedImport, MAX_NAME, OFFICIAL_PACKAGES, RESERVED_NAMES,
 };
 pub(crate) mod write;
 
@@ -122,10 +120,6 @@ pub struct Manifest {
     /// functions import, module name → file (see [`crate::host_modules`]).
     #[serde(skip)]
     pub host_modules: crate::host_modules::HostModules,
-    /// `tools`: the programs the package brings for the command line of the projects that depend on
-    /// it (see [`tools`]).
-    #[serde(skip)]
-    pub tools: tools::Tools,
     /// `host`: the package is a host package, which `velt build --host <package>` builds for
     /// (see [`crate::host`]).
     #[serde(skip)]

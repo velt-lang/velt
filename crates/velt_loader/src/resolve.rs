@@ -114,15 +114,22 @@ mod tests {
         ] {
             write(&root, f);
         }
-        let packages = [("velt/web", "web"), ("acme", "acme"), ("acme/auth", "auth")];
+        let packages = [
+            ("velt/net/http/router", "web"),
+            ("acme", "acme"),
+            ("acme/auth", "auth"),
+        ];
         let packages = packages.map(|(name, dir)| (name.to_string(), root.join(dir)));
         let packages = crate::tests::MapResolver(packages.into_iter().collect());
         let main = root.join("app/main.velt");
         let resolve = |spec: &str| resolve_module(spec, &main, Some(&std), Some(&packages), None);
         assert_eq!(resolve("velt/net"), Some(std.join("net/index.velt")));
-        assert_eq!(resolve("velt/web"), Some(root.join("web/src/lib.velt")));
         assert_eq!(
-            resolve("velt/web/Page"),
+            resolve("velt/net/http/router"),
+            Some(root.join("web/src/lib.velt"))
+        );
+        assert_eq!(
+            resolve("velt/net/http/router/Page"),
             Some(root.join("web/src/Page.velt"))
         );
         assert_eq!(resolve("acme"), Some(root.join("acme/src/lib.velt")));

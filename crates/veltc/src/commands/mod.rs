@@ -16,6 +16,7 @@ mod doc;
 mod doctor;
 mod fmt;
 mod host;
+pub(crate) mod js;
 mod lint;
 pub mod lsp;
 mod native_headers;

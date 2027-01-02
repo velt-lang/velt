@@ -41,7 +41,16 @@ describe("package names", () => {
   });
 
   it("accepts segments joined by slashes", () => {
-    for (const name of ["acme/auth", "velt/net/http/server", "my-app/my_lib", "acme/index"]) {
+    for (const name of [
+      "acme/auth",
+      "velt/net/http/server",
+      "my-app/my_lib",
+      "acme/index",
+      "acme/3d",
+      "acme/3d/physics",
+      "acme/64bit-x_2",
+      "acme/2-d",
+    ]) {
       expect(isValidPackageName(name)).toBe(true);
       expect(checkName(name)).toBe(null);
       expect(checkDependencyName(name)).toBe(null);
@@ -51,7 +60,13 @@ describe("package names", () => {
       "a/",
       "a//b",
       "a/B",
-      "a/1b",
+      "a/3",
+      "a/1-2",
+      "3d",
+      "3d/a",
+      "a/-3d",
+      "a/3d-",
+      "a/3D",
       "a/b-",
       "a/../b",
       "a/b.c",
@@ -72,7 +87,7 @@ describe("package names", () => {
 
   it("gives a name's root, its last segment and its file name", () => {
     expect([rootOf("velt/db/sqlite"), rootOf("json")]).toEqual(["velt", "json"]);
-    expect(["acme", "velt", "std", "acme/auth", "@a", "1a"].filter(isRoot)).toEqual([
+    expect(["acme", "velt", "std", "acme/auth", "@a", "1a", "3d"].filter(isRoot)).toEqual([
       "acme",
       "velt",
     ]);

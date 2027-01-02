@@ -1,0 +1,10 @@
+// velt/text (internal): what the bits `regexFlagBits` gives mean (flag_bits.velt).
+
+/** The flags a program is compiled with (`i m s u v`, the parser's): the low bits. */
+export const PROGRAM_FLAGS: u64 = 31;
+/** `g`. */
+export const GLOBAL: u64 = 64;
+/** `y`. */
+export const STICKY: u64 = 128;
+/** `u` or `v`: characters are code points. */
+export const CODE_POINTS: u64 = 24;
