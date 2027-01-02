@@ -1,5 +1,4 @@
 // The std's conditional imports, a package's `imports` (https://veltlang.com/docs/reference/modules/).
-
 import type { Imports } from "velt/package";
 
 /**
@@ -136,6 +135,9 @@ export const imports: Imports = {
     wasm: "./lang/hooks/heap_check_guard_none.velt",
     default: "./lang/hooks/heap_check_guard_posix.velt",
   },
+  /** The powers that printing and reading a double multiply by: tables, or made when asked for. */
+  "#powers": { native: "./lang/number/powers.velt", default: "./lang/number/powers_small.velt" },
+  "#fives": { native: "./lang/number/fives.velt", default: "./lang/number/fives_small.velt" },
   /** Blocks as long-lived as a thread: the C library's, which on a JS host has no environment. */
   "#mem-lasting": { js: "./lang/hooks/lasting_js.velt", default: "./lang/hooks/lasting_c.velt" },
   /**
