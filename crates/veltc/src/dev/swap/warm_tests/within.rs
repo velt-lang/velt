@@ -122,6 +122,23 @@ main();
     }
 }
 
+/// A function that is a value for the first time, or no longer, where the body keeps nothing of it but a text.
+#[test]
+fn a_function_that_is_a_value_is_something_new() {
+    let src =
+        "function fails(n: number): number { if (n > 90) throw new Error(\"many\"); return n; }
+function main() { let t = \"fails\"; console.log(fails(3), t); }
+main();
+";
+    let named = src.replace("let t = \"fails\";", "let t = fails.name;");
+    for (from, to) in [(src, &*named), (&*named, src)] {
+        let mut d = Differential::start(&[("main.velt", from)]).expect("the program builds");
+        let reloaded = d.reload(&[("main.velt", to)]);
+        assert!(matches!(reloaded, Reload::Warm), "{reloaded:?}");
+        assert_eq!(d.within, 0, "{to}");
+    }
+}
+
 #[test]
 fn what_says_something_new_is_asked_of_the_whole_program() {
     for (from, to) in [

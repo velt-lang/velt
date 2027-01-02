@@ -479,7 +479,7 @@ before them.
 
   The guard is that the same passes run first for the *kept* bodies of these functions and have to give what the kept
   context has: a pass that writes into one of them and isn't among these shows there, and the edit goes the other way. In tests each version is compared with a cold
-  build. A debug compiler stops where such an edit leaves a table other than those named (`NOTED`). `VELT_KEPT_WITHIN=off` turns it off.
+  build. Whatever table such an edit leaves another than the kept check's sends it the other way too, but for those named (`NOTED`), of which it is known why. `VELT_KEPT_WITHIN=off` turns it off.
 
 **Literals alone** (`crates/velt_sema/src/kept_literals.rs`). Most saves of a program one looks at
 while writing it change a text or a number in a body. After the edited bodies are checked again

@@ -110,6 +110,7 @@ pub(crate) struct InAll {
     /// How many say each thing that is said in common.
     common: FxHashMap<u64, u32>,
     calm: FxHashSet<DefId>,
+    tables: Vec<(&'static str, u64)>,
 }
 
 /// What `kept`, whose bodies are as checked, says.
@@ -131,6 +132,7 @@ pub(crate) fn in_all(kept: &Ctx) -> InAll {
     InAll {
         common: out,
         calm: calm::calm(kept),
+        tables: tables(kept),
     }
 }
 
@@ -257,6 +259,25 @@ const NOTED: [&str; 12] = [
     "tested_reads",
     "throwing_ops",
 ];
+
+/// A number for what each table of `cx` holds, but for those of [`NOTED`].
+fn tables(cx: &Ctx) -> Vec<(&'static str, u64)> {
+    let mut all = crate::units::codec::contents_of_all(cx);
+    all.retain(|(name, _)| !NOTED.contains(name));
+    for (name, content) in &mut all {
+        match *name {
+            "objects" => *content = content_of(&objects(cx)),
+            "union_views" => *content = content_of(&cx.union_views.contents()),
+            // (Where each is used is a place.)
+            "fn_values" => {
+                let of = cx.fn_values.iter().map(|(d, targs, _)| (*d, targs.clone()));
+                *content = content_of(&of.collect::<Vec<_>>());
+            }
+            _ => {}
+        }
+    }
+    all
+}
 
 /// An edit that says nothing new.
 struct Within<'a> {
@@ -424,20 +445,10 @@ impl<'a> Within<'a> {
         {
             return Err("something made for others has its place");
         }
-        if cfg!(debug_assertions) {
-            let all = |cx: &Ctx| crate::units::codec::contents_of_all(cx);
-            let others = (all(kept).into_iter().zip(all(now))).filter(|(a, b)| a != b);
-            for ((name, _), _) in others.filter(|(a, _)| match a.0 {
-                "objects" => objects(kept) != objects(now),
-                "union_views" => kept.union_views.contents() != now.union_views.contents(),
-                _ => true,
-            }) {
-                assert!(
-                    NOTED.contains(&name),
-                    "ICE: an edit that says nothing new changes `{name}`: say so in `says.rs`, or name it in \
-                     `NOTED` if nobody goes by what is other there"
-                );
-            }
+        // What no list has, whatever it is: nobody has shown yet that it may be another.
+        let others = ended.said.tables.iter().zip(tables(now));
+        if let Some((was, _)) = others.into_iter().find(|(was, is)| **was != *is) {
+            return Err(was.0);
         }
         Ok(Within {
             kept,
