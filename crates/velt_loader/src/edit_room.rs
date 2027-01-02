@@ -8,6 +8,7 @@
 //! [`LoadOptions::edit_room`]: crate::LoadOptions::edit_room
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use velt_common::{End, FileId, Room, SourceMap};
@@ -18,9 +19,8 @@ const PER_BODY: u32 = 4096;
 /// Those of a constant that is a literal, a list or a name, and of an import's names: some hundred
 /// lines of a file may be such, and they grow little.
 const PER_VALUE: u32 = 256;
-/// Those before a top-level definition, for a comment above it: some eight lines more. A file has many
-/// definitions, and what stands between them grows little.
-const PER_GAP: u32 = 512;
+/// Those before a top-level definition, for a comment above it or a definition more: some forty lines.
+const PER_GAP: u32 = 2048;
 /// Those before a line of code in a body, for what is added to the line before it. What they can't take, the next
 /// lines do.
 const PER_LINE: u32 = 32;
@@ -94,34 +94,113 @@ fn ends(path: &Path, src: &str) -> Vec<(End, u32)> {
     items.sort_by_key(|i| i.span.lo);
     let (mut out, mut all) = (vec![], vec![]);
     let mut at = 0;
+    let mut named: HashMap<(u8, &str), u32> = HashMap::new();
     for item in items {
+        // Its places are told from those of the others by its name, or the how manieth without one it is.
+        let name = name_of(item);
+        let nth = named.entry(name).or_default();
+        *nth += 1;
+        let id = |place: usize| number(&(name, *nth, place));
         // (Not one the parser made of text inside another.)
         if item.span.lo >= at && item.span.hi > item.span.lo {
-            out.push((End::Firm(item.span.lo), PER_GAP));
+            out.push((End::Firm(item.span.lo, id(0)), PER_GAP));
             at = item.span.hi;
         }
         let names = velt_syntax::bodies::import_list(src, item);
-        out.extend(names.map(|(_, end)| (End::Firm(end), PER_VALUE)));
+        out.extend(names.map(|(_, end)| (End::Firm(end, id(1)), PER_VALUE)));
         let bodies = velt_syntax::bodies::bodies(src, item);
-        out.extend((bodies.iter()).map(|b| {
+        out.extend((bodies.iter().enumerate()).map(|(i, b)| {
             let blanks = if b.copied { PER_VALUE } else { PER_BODY };
-            (End::Firm(b.room_at), blanks)
+            (End::Firm(b.room_at, id(2 + i)), blanks)
         }));
         all.extend(bodies);
     }
     let starts = velt_syntax::bodies::starts(src, &module, &all).into_iter();
     out.extend(starts.map(|at| (End::Line(at), PER_LINE)));
     // (The module ends with its text.)
-    out.push((End::Firm(src.len() as u32), PER_GAP));
-    // (A firm one before a line's at the same place.)
-    out.sort_unstable_by_key(|&(end, _)| (end.at(), end));
+    out.push((End::Firm(src.len() as u32, number(&"the end")), PER_GAP));
+    // (A firm one before a line's at the same place, and of two that are, the last body's, without a `;` or a line
+    // break after it, and the text's end, the larger.)
+    out.sort_unstable_by_key(|&(end, size)| {
+        let line = matches!(end, End::Line(_));
+        (end.at(), line, std::cmp::Reverse(size))
+    });
     out.dedup_by_key(|b| b.0.at());
     out
+}
+
+/// The kind and the name of `item`; none for one that no code names.
+fn name_of(item: &ast::Item) -> (u8, &str) {
+    match &item.kind {
+        ItemKind::Function(f) => (1, &f.sig.name.name),
+        ItemKind::Class(t) | ItemKind::Struct(t) => (2, &t.name.name),
+        ItemKind::Interface(i) => (3, &i.name.name),
+        ItemKind::Enum(e) => (4, &e.name.name),
+        ItemKind::TypeAlias(t) => (5, &t.name.name),
+        ItemKind::Var(v) => match &v.pattern.kind {
+            ast::PatternKind::Ident(id) => (6, &id.name),
+            _ => (6, ""),
+        },
+        ItemKind::Import(i) => (7, &i.from),
+        _ => (0, ""),
+    }
+}
+
+fn number(of: &impl Hash) -> u64 {
+    let mut h = std::hash::DefaultHasher::new();
+    of.hash(&mut h);
+    h.finish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_at_the_end_of_the_file_keeps_its_room() {
+        let src = "const a = 1;\nconst f = (n: number) => n + 1";
+        let (end, size) = *ends(Path::new("a.velt"), src).last().expect("some room");
+        assert_eq!((end.at(), size), (src.len() as u32, PER_BODY));
+    }
+
+    /// A definition more, wherever it is written, moves none of the others, and neither does its own next edit.
+    #[test]
+    fn a_definition_more_moves_no_other() {
+        const V: &str = "import { a } from \"./a\";\n\nclass C { m() { a(); } }\nfunction f() { a(); }\n\n// It.\nconst g = () => { a(); a(); };\n";
+        let path = Path::new("a.velt");
+        let mut sm = SourceMap::new();
+        let first = EditRoom::default().add(&mut sm, path, V.into());
+        let text = sm.get(first).text().to_string();
+        let kept = EditRoom::of(&sm);
+        let at = |t: &str| ["import", "class C", "function f()", "const g"].map(|w| t.find(w));
+        for new in [
+            "function more() { f(); }\n",
+            "function f2() {\n  f();\n  g();\n}\n// Next.\n",
+        ] {
+            for before in ["class C", "function f", "\n// It", "const g", ""] {
+                let v2 = match before {
+                    "" => format!("{V}{new}"),
+                    _ => V.replacen(before, &format!("{new}{before}"), 1),
+                };
+                let id = kept.add(&mut sm, path, v2.clone());
+                let next = sm.get(id);
+                assert_eq!(next.written(), v2);
+                assert_eq!(at(next.text()), at(&text), "{new} before {before}");
+            }
+        }
+        // One larger than the blanks before the next: nothing has its place. At the end there is none.
+        let large = format!(
+            "function more() {{ {} }}\n",
+            "f(); ".repeat(PER_GAP as usize / 5)
+        );
+        for (v2, stays) in [
+            (V.replacen("class C", &format!("{large}class C"), 1), false),
+            (format!("{V}{large}"), true),
+        ] {
+            let id = kept.add(&mut sm, path, v2);
+            assert_eq!(at(sm.get(id).text()) == at(&text), stays);
+        }
+    }
 
     /// However many lines a file has, a body has its own room at its end.
     #[test]

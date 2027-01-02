@@ -162,7 +162,7 @@ fn load_where_it_pays(
         if sess.has_errors() {
             return Ok(loaded);
         }
-        let large = units_pay::is_large(sess, &loaded);
+        let large = units_pay::is_large(sess, opts, &loaded);
         let mut note = units_pay::Note::of(opts, scope).for_size(large);
         let mut why = units_pay::none_wanted(scope, &note, &loaded);
         if why.is_none() {

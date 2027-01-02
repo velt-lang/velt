@@ -1,0 +1,7 @@
+/** @jsxImportSource ./_jsx_written_raw_type */
+
+// The tags whose children are no markup are named by a type of text literals.
+
+function main() {
+  const a = <p>one</p>;
+}

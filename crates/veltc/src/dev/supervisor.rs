@@ -24,14 +24,14 @@
 //! supervisor alone (`kill`), it goes on to its own end. (On Windows the job object ends it.)
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use crate::cli::{DevArgs, DevMode, Emit};
-use crate::commands::{build_options, failure_code, report};
-use crate::driver::{self, Artifact, BuildError, OutputPaths, Session};
+use crate::cli::{DevArgs, DevMode};
+use crate::commands::{failure_code, report};
+use crate::driver::Session;
 
 use crate::dev::handover::reload::Reloaded;
 use crate::dev::handover::{ReadFile, Stream};
@@ -48,12 +48,17 @@ use super::listeners::{Built, Handover, Report};
 use super::local_files::{later, LocalFiles};
 use super::packages::manifest_files;
 use super::restart_behind::Behind;
+use super::script::{Listeners, Script, SCRIPT_ENV};
 use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
 
+mod executable;
+mod last_report;
 #[path = "panics.rs"]
 mod panics;
+pub(super) use executable::{build_exe, next_output};
+use last_report::{heard, LAST_REPORT};
 use panics::{after_panic, lost_host_message};
 
 /// Supervisor state for one `velt dev` session.
@@ -97,6 +102,8 @@ pub struct Supervisor {
     restart_after: Option<i32>,
     /// A process made ready to take the running one's place without a save.
     pub(super) behind: Option<Behind>,
+    /// A page's script (`--js`).
+    script: Option<Script>,
 }
 
 /// What a version ends with when it panics (uncaught, or a handler's under the executor in Velt,
@@ -136,19 +143,25 @@ impl Supervisor {
         let (tx, reports) = std::sync::mpsc::channel();
         let last_word = LastWord::default();
         let word = last_word.clone();
-        let dev_socket = Handover::start(move |report| match report {
+        let listeners = args.js.as_ref().map(|_| Listeners::default());
+        let dev_socket = Handover::start(listeners.clone(), move |report| match report {
             Report::Built(built) => {
                 let _ = tx.send(built);
             }
             Report::Told(pid, told) => word.put(pid.unwrap_or(0), told),
             Report::Read(_) => {}
         })?;
-        let env = vec![(
+        let mut env = vec![(
             crate::dev::SOCKET_ENV.into(),
             dev_socket.name().to_os_string(),
         )];
         interrupt::install();
         super::settle::settle_lockfile(&args.build);
+        let script = match (&args.js, listeners) {
+            (Some(page), Some(told)) => Some(Script::start(page, args.build.locked, told)?),
+            _ => None,
+        };
+        env.extend((script.iter()).map(|s| (SCRIPT_ENV.into(), s.dir().into())));
         let cache = vpm::Locations::from_env().ok().map(|loc| loc.cache);
         let mut watcher = first_watcher(
             Watcher::default(),
@@ -176,6 +189,7 @@ impl Supervisor {
             answers: Answers::default(),
             unlike: false,
             behind: None,
+            script,
         })
     }
 
@@ -419,10 +433,11 @@ impl Supervisor {
         }
     }
 
-    /// JIT mode: start a host (or take `spare`, a quiet one already started), wait for its
-    /// build report, then replace the running one.
+    /// JIT mode: start a host (or take `spare`, a quiet one), wait for its report, then replace the running one.
     fn rebuild_jit(&mut self, spare: Option<Running>) -> Outcome {
         let quiet = spare.is_some();
+        // (Without the report of one that was started ahead the program is built once more.)
+        let last = if quiet { Duration::ZERO } else { LAST_REPORT };
         let mut candidate = match spare.map_or_else(|| self.start_host(false), Ok) {
             Ok(candidate) => candidate,
             Err(msg) => {
@@ -435,7 +450,7 @@ impl Supervisor {
                 candidate.kill(&self.dev_socket);
                 self.exit(code);
             }
-            match self.reports.recv_timeout(POLL) {
+            match heard(&self.reports, last, || candidate.exited()) {
                 // A report from a host given up on earlier.
                 Ok(built) if built.pid.is_some_and(|pid| pid != candidate.id()) => {}
                 // A host started ahead of need began at the first notice of the change, and may
@@ -467,18 +482,17 @@ impl Supervisor {
                 }
                 // The host printed the diagnostics and exits by itself.
                 Ok(built) => return Outcome::Failed(built.files),
-                Err(_) => {
-                    if let Some(code) = candidate.exited() {
-                        // What it reported came while something else was waited for.
-                        if quiet {
-                            self.say_ahead_did_not_build();
-                            return self.rebuild_jit(None);
-                        }
-                        crate::style::line(format_args!(
-                            "velt dev: the new version exited with code {code} before it was ready"
-                        ));
-                        return Outcome::Failed(vec![]);
+                Err(None) => {}
+                Err(Some(code)) => {
+                    // What it reported came while something else was waited for.
+                    if quiet {
+                        self.say_ahead_did_not_build();
+                        return self.rebuild_jit(None);
                     }
+                    crate::style::line(format_args!(
+                        "velt dev: the new version exited with code {code} before it was ready"
+                    ));
+                    return Outcome::Failed(vec![]);
                 }
             }
         }
@@ -498,11 +512,13 @@ impl Supervisor {
         let mut sess = Session::new();
         sess.verbose = self.args.build.verbose;
         let versions = &mut self.versions;
-        let launch = build_exe(&self.args, &self.env, &mut sess, |exe| {
+        let mut manifests = vec![];
+        let launch = build_exe(&self.args, &self.env, &mut sess, &mut manifests, |exe| {
             next_output(versions, exe)
         });
         report(&sess, self.args.build.verbose);
-        let files = super::read_files(&sess);
+        let mut files = super::read_files(&sess);
+        files.extend(manifests.into_iter().map(ReadFile::from));
         let launch = match launch {
             Ok(launch) => launch,
             Err((err, output)) => {
@@ -659,6 +675,9 @@ impl Supervisor {
             }
             std::thread::sleep(POLL);
         }
+        if let Some(script) = &self.script {
+            script.end();
+        }
         std::process::exit(code)
     }
 }
@@ -680,54 +699,6 @@ pub(super) fn host_launch(args: &DevArgs, env: &[(OsString, OsString)]) -> Resul
         output: None,
         own_group: args.control,
     })
-}
-
-/// `--exe`: links the next version where `next` says, given where a build would put it; on failure
-/// also gives that path (it may hold partial files).
-pub(super) fn build_exe(
-    args: &DevArgs,
-    env: &[(OsString, OsString)],
-    sess: &mut Session,
-    next: impl FnOnce(&Path) -> PathBuf,
-) -> Result<Launch, (BuildError, Option<PathBuf>)> {
-    let failed = |e| (BuildError::Failed(e), None);
-    let mut opts = build_options(&args.build).map_err(failed)?;
-    opts.names_for = crate::commands::names_here(&args.build).map_err(failed)?;
-    let target = opts.target();
-    opts.cpu = crate::commands::cpu::for_running_here(opts.cpu.take(), &target, opts.release);
-    let default = OutputPaths::new(&opts.input, opts.output.as_deref(), Emit::Exe, &target);
-    let output = next(&default.executable);
-    opts.output = Some(output.clone());
-    opts.emit = Emit::Exe;
-    // `velt dev --exe` builds what a debugger attaches to.
-    opts.debug_vars = true;
-    opts.supervised = true;
-    match driver::build(sess, &opts) {
-        Ok(Artifact::Executable(exe)) => Ok(Launch {
-            program: vpm::relpath::absolute(&exe),
-            args: args.args.clone(),
-            env: env.to_vec(),
-            output: Some(output),
-            own_group: args.control,
-        }),
-        Ok(other) => Err((
-            BuildError::Ice(format!("dev build produced {other:?}")),
-            Some(output),
-        )),
-        Err(err) => Err((err, Some(output))),
-    }
-}
-
-/// The next version's output path; `exe`: where a build would put the program.
-pub(super) fn next_output(versions: &mut Option<Versions>, exe: &Path) -> PathBuf {
-    let versions = versions.get_or_insert_with(|| {
-        let stem = exe
-            .file_stem()
-            .map_or_else(|| "program".into(), |s| s.to_string_lossy().into_owned());
-        let dir = exe.parent().unwrap_or(Path::new("."));
-        Versions::new(dir.join("dev"), stem)
-    });
-    versions.next_output()
 }
 
 /// How long a host whose reload channel failed gets to finish exiting.

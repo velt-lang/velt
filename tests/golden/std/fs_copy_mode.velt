@@ -103,7 +103,7 @@ async function main() {
     const os = platform();
     if (os == "win32" || os == "wasi") {
       asNode = e.code == "ENOSYS" && content(b) == '"old"';
-    } else if (os == "darwin") {
+    } else if (os == "darwin" || os == "ios") {
       asNode = e.code == "ENOSYS" && !existsSync(b);
     } else {
       asNode = e.code != "ENOSYS" && !existsSync(b);
