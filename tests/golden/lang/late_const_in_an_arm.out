@@ -1,0 +1,23 @@
+cast true first
+field true first
+and true ReferenceError Cannot access 'w' before initialization
+or true true
+call true no
+nested true both
+nested2 true ReferenceError Cannot access 'w' before initialization
+both true ReferenceError Cannot access 'w' before initialization
+cast false ReferenceError Cannot access 'w' before initialization
+field false ReferenceError Cannot access 'w' before initialization
+and false false
+or false ReferenceError Cannot access 'w' before initialization
+call false ReferenceError Cannot access 'w' before initialization
+nested false ReferenceError Cannot access 'w' before initialization
+nested2 false ReferenceError Cannot access 'w' before initialization
+both false ReferenceError Cannot access 'w' before initialization
+nullish a
+nullish null ReferenceError Cannot access 'w' before initialization
+chain ReferenceError Cannot access 'w' before initialization
+chain undefined undefined
+assign v
+assign undefined ReferenceError Cannot access 'w' before initialization
+later nownow
