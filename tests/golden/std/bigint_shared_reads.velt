@@ -17,7 +17,7 @@ function reads(): i64 {
   s += K.toString().length as i64 + K.toString(16).length as i64;
   s += K.toNumber() > 0 ? 1 : 0;
   s += K.toI64() != 0 ? 1 : 0;
-  s += K.hashKey() == K.hashKey() ? 1 : 0;
+  s += K.hashKey(1) == K.hashKey(1) ? 1 : 0;
   s += K.add(SMALL).compareTo(K) + K.mul(SMALL).compareTo(SMALL) + K.div(SMALL).compareToInt(0);
   s += K.rem(SMALL).compareToInt(0) + K.and(SMALL).compareToInt(0) + K.xor(K).compareToInt(0);
   s += K.not().compareToInt(0) + K.pow(2).compareTo(K) + K.shl(5).compareTo(K) + K.shr(5).compareTo(K);

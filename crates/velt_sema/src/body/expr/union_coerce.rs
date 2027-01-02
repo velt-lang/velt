@@ -317,10 +317,12 @@ impl FnCx<'_, '_> {
             });
         }
         let what = "converting the union value";
-        arms.extend(self.view_arm(h.ty, consume, span, what, &mut |s, v| {
+        let mut view = |s: &mut Self, v: hir::Expr| {
             let again = v.clone();
             f(s, v).or_else(|| s.view_retag(again, exp, span))
-        }));
+        };
+        arms.extend(self.view_arm(h.ty, consume, span, what, &mut view));
+        self.view_of_this_round(h.ty, span, &mut view);
         if live.len() < src.len() {
             let retag = self.field_retag || self.reads_tested_copy(&h);
             let outer = std::mem::replace(&mut self.field_retag, retag);

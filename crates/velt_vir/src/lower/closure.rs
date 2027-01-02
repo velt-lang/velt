@@ -56,7 +56,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     pub(super) fn borrowed_arg(&mut self, a: &hir::Expr) -> Operand {
         match a.kind {
             hir::ExprKind::Closure(def) => self.closure_value(def, a.ty, true),
-            _ => match self.lent_adapter(a) {
+            _ => match self.lent_adapter(a).or_else(|| self.lent_cast(a)) {
                 Some(v) => v,
                 None => self.expr(a),
             },
@@ -153,7 +153,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         self.note_closure_env(def, ty);
         let targs = self.targs.clone();
-        let code = cfunc(self.cx.func(Work::Fn(def, targs.clone())));
+        // By the form its type says, as where the closure is made (`closure_value`).
+        let adapter = self.closure_adapter(def, ty);
+        #[cfg(test)]
+        let adapter = adapter.filter(|_| !super::stored_forms::LEAVE_OUT.get());
+        let code = match adapter {
+            Some(e) => Work::Thunk(ThunkKind::Closure(e), def, targs.clone()),
+            None => Work::Fn(def, targs.clone()),
+        };
+        let code = cfunc(self.cx.func(code));
         self.note_closure_code(def, &code, ty);
         let ca = self.cx.closure_agg();
         let Some(env) = self.self_env else {

@@ -117,7 +117,7 @@ export async function runVelt(source, options = {}) {
         else if (message.begin) (ready.pop() ?? make({ prints })).postMessage(message);
         else if (message.end) {
           told = true;
-          end(message.code, message.error, message.writes);
+          end(message.code, message.error && unpacked(message.error), message.writes);
         }
         else if (message.loaded) spare();
       }), (error) => end(0, error), (code) => {
@@ -298,7 +298,7 @@ async function workerMain(message, post, begun) {
       return at.value < low.value ? "the stack ran out: calls too deep, or locals too large" : undefined;
     },
     ended: (code, error) =>
-      post({ end: true, code, error, writes: message.sent && Atomics.load(message.sent, 0) }),
+      post({ end: true, code, error: error === undefined ? error : packed(error), writes: message.sent && Atomics.load(message.sent, 0) }),
   });
   const { velt_tls_base, velt_tls_start, velt_tls_first, velt_stack_low } = rt.exports;
   const { __stack_pointer, __indirect_function_table } = rt.exports;
@@ -351,6 +351,66 @@ function onWorkerZero(module, provided, write) {
   return out;
 }
 
+// ---- Errors between threads ----
+
+// A message carries an error's name only where it is one of JavaScript's own, and none of its fields.
+
+/** Those of an error that aren't enumerable, as `new` makes it; the last is an `AggregateError`'s. */
+const HIDDEN = ["name", "message", "stack", "cause", "errors"];
+const KINDS = { AggregateError, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError };
+
+/** What a message can carry of a thrown `value`, for `unpacked`; `what` starts the text of one it can't. */
+function packed(value, what = "") {
+  return carried(value, new Set()) ?? asText(value, what);
+}
+
+function asText(value, what = "") {
+  let text = "a value that has no text was thrown";
+  try {
+    text = String(value);
+  } catch {}
+  return carried(new Error(`velt: ${what}${text}`), new Set());
+}
+
+/** A field that can't be sent is left out, as is an error's way back to one it is in. */
+function carried(value, within) {
+  try {
+    const plain = !(value instanceof Error) || (typeof DOMException === "function" && value instanceof DOMException);
+    if (plain) return { value: structuredClone(value) };
+    if (within.has(value)) return;
+    within.add(value);
+    const kind = Object.keys(KINDS).find((name) => value instanceof KINDS[name]);
+    const fields = [];
+    for (const key of new Set([...HIDDEN, ...Object.keys(value)])) {
+      let field;
+      try {
+        field = value[key];
+      } catch {
+        continue;
+      }
+      if (field === undefined && !Object.hasOwn(value, key)) continue;
+      const errors = key === "errors" && kind === "AggregateError" && Array.isArray(field);
+      const sent = errors ? { list: field.map((e) => carried(e, within) ?? asText(e)) } : carried(field, within);
+      if (sent) fields.push([key, sent]);
+    }
+    within.delete(value);
+    return { kind: kind ?? "Error", fields };
+  } catch {
+    // It can't be cloned.
+  }
+}
+
+function unpacked({ value, list, kind, fields }) {
+  if (list) return list.map(unpacked);
+  if (!fields) return value;
+  const error = new (KINDS[kind] ?? Error)([]);
+  for (const [key, field] of fields) {
+    const enumerable = !HIDDEN.includes(key) || (key === "errors" && kind !== "AggregateError");
+    Object.defineProperty(error, key, { value: unpacked(field), enumerable, writable: true, configurable: true });
+  }
+  return error;
+}
+
 /** A worker's first message says what it is; a later one, which may come while it loads, starts its thread. */
 function listen(on, post) {
   let begun;
@@ -361,16 +421,7 @@ function listen(on, post) {
       workerMain(message, post, begin).catch((reason) => {
         // Never without an error, which would be a program that ended well.
         const error = reason ?? new Error("velt: the program could not start: its host was rejected without a reason");
-        try {
-          post({ end: true, code: 0, error });
-        } catch {
-          // A reason no message can carry, and maybe none that has a text.
-          let text = "its host was rejected with a value that has no text";
-          try {
-            text = String(error);
-          } catch {}
-          post({ end: true, code: 0, error: new Error(`velt: the program could not start: ${text}`) });
-        }
+        post({ end: true, code: 0, error: packed(error, "the program could not start: ") });
       });
     }
   });

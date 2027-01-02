@@ -718,6 +718,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::MayAlias
         | I::HoldsNull
         | I::IsExactClass
+        | I::IsObject
         | I::NullAs
         | I::Truthy
         | I::IsNull
@@ -729,6 +730,7 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::StdUsed
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
         | I::FnMayThrow
