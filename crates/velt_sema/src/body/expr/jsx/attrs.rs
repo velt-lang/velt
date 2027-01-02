@@ -74,6 +74,13 @@ impl FnCx<'_, '_> {
         (lets, open): (&mut Vec<hir::Stmt>, &mut Open),
     ) -> Option<Vec<Attr>> {
         let tag_attrs = self.tag_attrs(p, tag, tag_span).ok()?;
+        let children = (tag_attrs.iter())
+            .flat_map(|t| &t.fields)
+            .find(|(n, _)| *n == p.children_field)
+            .map(|(_, ty)| *ty);
+        if let Some(ty) = children {
+            self.tag_children(p, el, tag, ty);
+        }
         let mut out: Vec<Attr> = vec![];
         let mut spread = false;
         for (i, a) in el.attrs.iter().enumerate() {
@@ -139,7 +146,9 @@ impl FnCx<'_, '_> {
             }
         }
         if let Some(t) = &tag_attrs {
-            self.missing_attrs(t, &out, tag_span);
+            let children = !super::children::real_children(&el.children).is_empty();
+            let children = children.then_some(p.children_field.as_str());
+            self.missing_attrs(t, &out, children, tag_span);
         }
         Some(out)
     }
@@ -156,9 +165,18 @@ impl FnCx<'_, '_> {
     }
 
     /// TS2741 for every attribute the tag requires (a field that is not `T | null`) but `el`
-    /// does not give.
-    fn missing_attrs(&mut self, tag: &TagAttrs, given: &[Attr], span: Span) {
+    /// does not give; `children`: the one its children are, if it has some.
+    fn missing_attrs(
+        &mut self,
+        tag: &TagAttrs,
+        given: &[Attr],
+        children: Option<&str>,
+        span: Span,
+    ) {
         for (name, ty) in &tag.fields {
+            if children == Some(name.as_str()) {
+                continue;
+            }
             if self.cx.ty.opt_payload(*ty).is_some() || given.iter().any(|a| a.name == *name) {
                 continue;
             }
