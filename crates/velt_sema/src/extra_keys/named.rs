@@ -373,7 +373,7 @@ pub(super) fn callable(cx: &Ctx, d: DefId) -> bool {
 }
 
 /// Is `d` an object type that can keep keys, without a field `key`?
-fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
+pub(crate) fn lacks(cx: &Ctx, d: DefId, key: &str) -> bool {
     super::may_get_keys(cx, d)
         && (cx.adt(d)).is_some_and(|a| a.fields.iter().all(|f| f.name != key))
 }
@@ -432,6 +432,21 @@ fn implementers<'c>(cx: &'c Ctx, iface: DefId, key: &'c str) -> impl Iterator<It
         .filter(move |m| cx.extends_or_is_iface(m.iface, iface, 0))
         .map(|m| m.ty)
         .filter(move |&t| matches!(*cx.ty.kind(t), TyKind::Adt(d, _) if lacks(cx, d, key)))
+}
+
+/// The types of the objects such writes may give a key as far as is known now, for what the walk of live
+/// code asks ([`objects`] needs a finished one): with the keys written to a value whose type has type
+/// parameters, which any object type without one of them may be ([`lacks`]).
+pub(crate) fn objects_so_far(cx: &Ctx) -> (Vec<TyId>, Vec<String>) {
+    let mut out = empty_filled(cx);
+    for (t, key) in &cx.keys_given.known {
+        match *cx.ty.kind(*t) {
+            TyKind::Dyn(iface, _) => out.extend(implementers(cx, iface, key)),
+            _ => out.push(*t),
+        }
+    }
+    let written = cx.keys_given.generic.iter().map(|(_, _, key)| key.clone());
+    (out, written.collect())
 }
 
 /// The types of the objects such writes may give a key, once every body is checked.

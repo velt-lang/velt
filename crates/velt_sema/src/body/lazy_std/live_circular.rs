@@ -7,6 +7,7 @@ use std::mem::{discriminant, Discriminant};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::ctx::Ctx;
+use crate::extra_keys::named;
 use crate::hir::{DefId, TyId, TyKind};
 
 /// How deep [`reaches_back`] looks before it answers yes (a generic type can expand to a new
@@ -16,7 +17,8 @@ const CYCLE_DEPTH: u32 = 32;
 /// Can a value of a live type hold itself, so that printing it must track cycles (`<ref *1>`,
 /// `[Circular *1]`)? Yes when a live type reaches itself through what it holds (fields, elements,
 /// entries, union members, for a class each live subclass, and for an `any` or an interface value
-/// what live code puts into one). A type parameter holds what its instances hold, and those are
+/// what live code puts into one, as an object the program gives keys its type lacks holds under
+/// them). A type parameter holds what its instances hold, and those are
 /// live types of their own; a generic subclass met through its base is each of its live
 /// instantiations, or anything where generic code has one with its own parameters (lowering makes
 /// it per instance, which sema doesn't see). The types found closed are remembered while the live
@@ -25,13 +27,18 @@ const CYCLE_DEPTH: u32 = 32;
 pub(super) fn may_cycle(cx: &mut Ctx) -> bool {
     let mut types: Vec<TyId> = cx.lazy.live.types.iter().copied().collect();
     let mut insts = live_insts(cx, &types);
+    let (given, written) = named::objects_so_far(cx);
+    (insts.given_keys, insts.written) = (given.into_iter().collect(), written);
     let seen = (
-        (cx.lazy.live.adts.len(), cx.lazy.dyn_held.len()),
-        (cx.lazy.dyn_generic, cx.lazy.dyn_array),
-        (
+        vec![
+            cx.lazy.live.adts.len(),
+            cx.lazy.dyn_held.len(),
             insts.generic.values().map(|e| e.0.len()).sum(),
             cx.impls.len(),
-        ),
+            insts.given_keys.len() + insts.written.len(),
+        ],
+        cx.lazy.dyn_generic,
+        cx.lazy.dyn_array,
     );
     if cx.lazy.cycle_seen != seen {
         cx.lazy.cycle_closed.clear();
@@ -81,6 +88,12 @@ pub(super) struct Insts {
     /// The live instantiations of each generic subclass (a class with a base and type parameters),
     /// and whether one has a type parameter in it.
     generic: FxHashMap<DefId, (Vec<TyId>, bool)>,
+    /// The types of the objects the program gives keys their type lacks (`o.me = o` of an `o: any`),
+    /// whose values are any that live code holds as an `any`. Only [`may_cycle`] asks.
+    given_keys: FxHashSet<TyId>,
+    /// The keys the program writes in generic code to a value of its type parameters' types: to an object of
+    /// any type that lacks one of them.
+    written: Vec<String>,
     /// What interface values hold, once one is met.
     held: OnceCell<HeldByHead>,
 }
@@ -307,6 +320,13 @@ pub(super) fn held(cx: &mut Ctx, t: TyId, insts: &Insts) -> Option<Vec<TyId>> {
                     (Some(_), Some((ts, false))) => parts.extend(ts),
                     _ => {}
                 }
+            }
+            let given = insts.given_keys.contains(&t);
+            if given || (insts.written.iter()).any(|k| named::lacks(cx, d, k)) {
+                if cx.lazy.dyn_generic {
+                    return None;
+                }
+                parts.extend(cx.lazy.dyn_held.iter());
             }
             parts
         }
