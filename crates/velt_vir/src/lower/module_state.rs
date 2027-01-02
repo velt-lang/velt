@@ -183,6 +183,13 @@ impl Cx<'_> {
         self.isolates = mark == Some(d);
     }
 
+    /// Does the program install values on the workers (`note_isolates`), known before the function that does
+    /// is built? A worker has a copy of the module state: an object that lasts would be handed to it as the
+    /// main thread's own, beside the copy its constant has there.
+    pub(in crate::lower) fn has_isolates(&self) -> bool {
+        self.isolates || self.std_used("isolates")
+    }
+
     /// Does the program run on the executor in Velt (a task or timer hook called)? Then module
     /// state goes through its hooks.
     pub(super) fn module_sched(&self) -> bool {

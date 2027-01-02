@@ -60,7 +60,7 @@ impl Cx<'_> {
     fn slots_that_may_last(&mut self) -> &MayLast {
         if self.may_last.is_none() {
             // Under `velt dev` a save may replace the constant; a worker's isolate has a copy of its own.
-            let none = self.jit || self.isolates || !self.executor_loaded();
+            let none = self.jit || self.has_isolates() || !self.executor_loaded();
             let found = match none {
                 true => MayLast::default(),
                 false => {
