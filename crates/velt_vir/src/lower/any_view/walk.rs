@@ -12,7 +12,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{TyId, TyKind};
 
-use crate::lower::any::TAG_UNDEFINED;
+use crate::lower::any::{TAG_FUNCTION, TAG_UNDEFINED};
 use crate::lower::glue::{Glue, VtableKey};
 use crate::lower::hook_calls::{self as hooks, ty as hty, Construct, HookTy};
 use crate::lower::operand::proj;
@@ -162,7 +162,18 @@ impl FnLower<'_, '_> {
             return;
         };
         let (hit, no) = (self.new_block(), self.new_block());
-        for &s in sources {
+        // One function type stands for every function (velt_sema `function_pairs`).
+        let function = |s: &&TyId| matches!(self.cx.kind(**s), TyKind::FnPtr { .. });
+        let (functions, sources): (Vec<TyId>, Vec<TyId>) = sources.iter().partition(function);
+        if !functions.is_empty() {
+            let tag = self.any_tag_of(Operand::Copy(proj(p, Proj::Field(1))));
+            let fun = cint(TAG_FUNCTION as i128, Ty::U64);
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, tag, fun));
+            let next = self.new_block();
+            self.branch(is, hit, next);
+            self.switch_to(next);
+        }
+        for &s in &sources {
             let desc = Operand::Copy(proj(p, Proj::Field(1)));
             let want = self.vtable_addr(VtableKey::Impl(imp, s));
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc, want));
@@ -170,7 +181,7 @@ impl FnLower<'_, '_> {
             self.branch(is, hit, next);
             self.switch_to(next);
         }
-        for &s in sources {
+        for &s in &sources {
             self.view_source_as_base(p, imp, s, hit);
         }
         self.goto(no);

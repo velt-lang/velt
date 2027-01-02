@@ -1,0 +1,82 @@
+// Type arguments written at a call of a function value that a getter or a field holds are that
+// function's: `m.box<number[]>([])` makes a `Box<number[]>`, as a method's call does.
+class Box<T> {
+  value: T;
+  constructor(value: T) {
+    this.value = value;
+  }
+}
+
+type MakeBox = <T>(value: T) => Box<T>;
+
+const make: MakeBox = <T>(value: T): Box<T> => new Box<T>(value);
+const size = (b: Box<number[]>): number => b.value.length;
+
+class Maker {
+  field: MakeBox = make;
+  static shared: MakeBox = make;
+  static get lent(): MakeBox {
+    return make;
+  }
+  get box(): MakeBox {
+    console.log("read");
+    return make;
+  }
+  method<T>(value: T): Box<T> {
+    return new Box<T>(value);
+  }
+  static made<T>(value: T): Box<T> {
+    return new Box<T>(value);
+  }
+}
+
+class Shelf<U> {
+  first: U;
+  constructor(first: U) {
+    this.first = first;
+  }
+  /** Generic itself, in a class with a parameter of its own. */
+  get pair(): <T>(value: T) => [U, Box<T>] {
+    return <T>(value: T): [U, Box<T>] => [this.first, new Box<T>(value)];
+  }
+}
+
+class Below extends Maker {
+  own(): number {
+    return size(super.box<number[]>([1])) + size(super.method<number[]>([1, 2]));
+  }
+  static own(): number {
+    return size(super.lent<number[]>([])) + size(super.made<number[]>([1]));
+  }
+}
+
+class LongShelf extends Shelf<string> {}
+
+interface HasBox {
+  box: MakeBox;
+}
+
+const pick = (m: Maker, one: boolean): Maker | null => (one ? m : null);
+
+function main() {
+  const m = new Maker();
+  const b = new Below();
+  const maybe: Maker | null = m;
+  const none = pick(m, false);
+  const o: HasBox = { box: make };
+  const lit = { box: make };
+  console.log(size(m.box<number[]>([])));
+  console.log(size(m.method<number[]>([])));
+  console.log(size(m.field<number[]>([])));
+  console.log(size(b.box<number[]>([])));
+  console.log(size(Maker.shared<number[]>([])), size(Maker.lent<number[]>([])));
+  console.log(maybe?.box<number[]>([]).value.length, none?.box<number[]>([]).value.length);
+  console.log(size(o.box<number[]>([])), size(lit.box<number[]>([])));
+  console.log(b.own(), Below.own());
+  const later = b.box<string | null>(null);
+  later.value = "later";
+  console.log(later.value);
+  const [name, pair] = new LongShelf("s").pair<number[]>([]);
+  pair.value.push(4);
+  console.log(name, pair.value);
+}

@@ -93,7 +93,7 @@ impl FnCx<'_, '_> {
             name: KEY.to_string(),
             span: prop.span,
         };
-        Some(self.super_method_call(&key, &[], None, span))
+        Some(self.super_method_call(&key, &[], &[], None, span))
     }
 
     /// Is this the body of `errorMessage` itself, whose read of the field is the own message?
