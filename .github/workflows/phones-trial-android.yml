@@ -22,6 +22,12 @@ jobs:
           - image: system-images;android-35;google_apis_ps16k;x86_64
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: velt-lang/db
+          ref: d884d8bf1d5c079c5c59a3eda911f2f67bef8ede
+          path: db
+          persist-credentials: false
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/zig
       - name: compiler, runtime and kit
@@ -52,6 +58,6 @@ jobs:
           timeout 300 "$adb" shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
           "$adb" shell 'getprop ro.build.version.sdk; getconf PAGE_SIZE; uname -m'
       - name: programs
-        run: bash scripts/android-trial.sh "$ANDROID_HOME/platform-tools/adb"
+        run: bash trial/sqlite/android.sh "$ANDROID_HOME/platform-tools/adb"
       - if: always()
         run: tail -50 emulator.log

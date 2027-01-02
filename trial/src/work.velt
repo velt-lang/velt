@@ -1,0 +1,85 @@
+// What an app does with a database file: the same file each time, so a second run finds the first's rows.
+
+import { open, SqliteError } from "velt/db/sqlite";
+
+struct Count {
+  n: i64;
+}
+
+function count(path: string): i64 {
+  const db = open(path);
+  const row: Count | null = db.prepare("SELECT count(*) AS n FROM notes").get();
+  db.close();
+  return row?.n ?? -1;
+}
+
+/** A second connection, on another worker, while the first is open. */
+async function beside(path: string): Promise<i64> {
+  const db = open(path);
+  for (let i = 0; i < 100; i++) {
+    db.prepare("INSERT INTO notes (text, at) VALUES (?, datetime('now', 'localtime'))").runWith([`other ${i}`]);
+  }
+  db.close();
+  return 100;
+}
+
+/** A sort of 20 MB with little memory goes through a temporary file, where the library may make one. */
+function sorted(path: string): string {
+  const db = open(path);
+  try {
+    db.exec("PRAGMA cache_size = 10; PRAGMA temp.cache_size = 10;");
+    const row: Count | null = db
+      .prepare(
+        "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 20000) " +
+          "SELECT count(*) AS n FROM (SELECT hex(randomblob(500)) AS t FROM s ORDER BY t LIMIT 20000 OFFSET 1)",
+      )
+      .get();
+    db.exec("CREATE TEMP TABLE big AS SELECT hex(randomblob(500)) AS t FROM notes a, notes b LIMIT 20000");
+    db.exec("VACUUM");
+    return `${row?.n}`;
+  } catch (e) {
+    return e instanceof SqliteError ? `${e.code} ${e.message}` : `${e}`;
+  } finally {
+    db.close();
+  }
+}
+
+export async function work(dir: string): Promise<void> {
+  const path = `${dir}/notes.db`;
+  const db = open(path, { wal: true });
+  console.log("SQL journal", db.pragma("journal_mode"), "version", db.pragma("user_version"));
+  db.exec("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, text TEXT, at TEXT)");
+  const before: Count | null = db.prepare("SELECT count(*) AS n FROM notes").get();
+  console.log("SQL found", before?.n);
+  const other = spawn(beside(path), { worker: 1 });
+  const start = performance.now();
+  db.transaction(() => {
+    const add = db.prepare("INSERT INTO notes (text, at) VALUES (?, datetime('now', 'localtime'))");
+    for (let i = 0; i < 1000; i++) {
+      add.runWith([`note ${i} é`]);
+    }
+  });
+  const ms = performance.now() - start;
+  const more = await other;
+  try {
+    db.transaction(() => {
+      db.exec("DELETE FROM notes");
+      throw new Error("back");
+    });
+  } catch {
+    console.log("SQL rolled back");
+  }
+  db.close();
+  console.log("SQL added", count(path) - (before?.n ?? 0), "of them on another worker", more);
+  console.log("SQL temporary files", sorted(path));
+  console.log("SQL search", found());
+  console.log(`TIME 1,000 rows in a transaction: ${ms.toFixed(1)} ms`);
+}
+
+function found(): i64 {
+  const db = open(":memory:");
+  db.exec("CREATE VIRTUAL TABLE t USING fts5(body); INSERT INTO t VALUES ('a phone in a pocket'), ('a desk')");
+  const row: Count | null = db.prepare("SELECT count(*) AS n FROM t WHERE t MATCH 'phone'").get();
+  db.close();
+  return row?.n ?? -1;
+}

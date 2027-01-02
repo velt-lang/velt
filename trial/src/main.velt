@@ -1,0 +1,17 @@
+import { export as cExport } from "velt/ffi";
+import { work } from "./work";
+
+const over = new Atomic<i32>(0);
+
+/** `main` is done: what a library's host waits for. */
+@cExport("lib_done")
+function done(): i32 {
+  return over.load("seqcst");
+}
+
+async function main() {
+  // An app's own folder: what the host names, else the phone's home of the app.
+  const dir = process.env["SQL_DIR"] ?? `${process.env["HOME"]}/Documents`;
+  await work(dir);
+  over.store(1, "seqcst");
+}
