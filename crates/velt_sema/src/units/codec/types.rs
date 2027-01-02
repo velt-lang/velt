@@ -1,7 +1,7 @@
 //! The type table in a unit.
 
 use super::{Codec, Reader, Writer};
-use crate::hir::{TyId, TyTable};
+use crate::hir::{TyId, TyKind, TyTable};
 use crate::types::Types;
 
 /// The type table as its kinds in order: decoding interns them again, which gives each its id
@@ -72,7 +72,10 @@ impl Codec for Types {
         let mut table = TyTable::new();
         for i in 0..n as u32 {
             let k = Codec::dec(r);
-            if r.failed {
+            // Interning an option looks at the type it is of, which comes before it in the table.
+            let past = matches!(&k, TyKind::Option(of, _) if of.0 >= i);
+            if r.failed || past {
+                r.fail();
                 break;
             }
             let twin = readonly_elems.contains_key(&TyId(i))

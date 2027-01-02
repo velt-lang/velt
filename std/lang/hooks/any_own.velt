@@ -5,6 +5,8 @@
 
 import { anyHasOwn, anyOwnEnumerable } from "velt/lang/hooks/any_object";
 import { anyPrimitive } from "velt/lang/hooks/any_ops";
+import { anyGetSymPlain } from "velt/lang/hooks/any_sym";
+import { SymbolConstructor } from "velt/lang/symbol";
 
 /** The property key the first argument is: JavaScript's `ToPropertyKey`. */
 export function anyOwnKey(args: any[]): string | symbol {
@@ -38,6 +40,6 @@ export function anyOwnListed(o: any, args: any[]): any {
 
 /** `o.toString()` of an object with a `[Symbol.toStringTag]`. */
 export function anyTagText(o: any, args: any[]): any {
-  const tag: any = o[Symbol.toStringTag];
+  const tag: any = anyGetSymPlain(o, "[Symbol.toStringTag]", SymbolConstructor.toStringTag);
   return typeof tag === "string" ? `[object ${tag}]` : "[object Object]";
 }

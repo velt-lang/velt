@@ -108,7 +108,8 @@ impl FnCx<'_, '_> {
         let Some(any) = self.any_ty() else {
             return self.error_expr(span);
         };
-        let key = match &strip(target).kind {
+        let by_symbol = self.symbol_target(target);
+        let key = match &strip(by_symbol.as_ref().unwrap_or(target)).kind {
             ast::ExprKind::Member { prop, .. } => {
                 self.note_dynamic_write(&prop.name, prop.span);
                 let ty = self.cx.ty.str_;

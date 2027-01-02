@@ -375,7 +375,12 @@ impl FnCx<'_, '_> {
                 Err(obj) => obj,
             },
         };
-        let obj = match self.dynamic_or_brand_get(obj, &prop.name, want, span) {
+        let symbol = (self.cx.dynamic(obj.ty)).and_then(|_| self.symbol_member(prop));
+        let read = match &symbol {
+            Some(symbol) => self.dynamic_index(obj, symbol, want, span),
+            None => self.dynamic_or_brand_get(obj, &prop.name, want, span),
+        };
+        let obj = match read {
             Ok(h) => return h,
             Err(obj) => obj,
         };

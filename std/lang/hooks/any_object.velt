@@ -16,6 +16,8 @@ import { arrayIndex, objectPrototypeKey, OWN_ASKED } from "./record";
 import { cold } from "velt/lang/intrinsics/decorators";
 import { classMember, classMembers } from "./class_own";
 import { RECORD_PUT } from "velt/lang/hooks/keys";
+import { anyGetSymPlain } from "velt/lang/hooks/any_sym";
+import { SymbolConstructor } from "velt/lang/symbol";
 
 /**
  * `{ ...o }` of an `any` (or `object`) `o` in an object literal: the record `r` the literal
@@ -287,7 +289,7 @@ export function anyObjectTag(v: any): string {
 
 /** The text of the object `v` by its `[Symbol.toStringTag]`, if that is a string. */
 function anyWrittenTag(v: any): string {
-  const tag: any = v[Symbol.toStringTag];
+  const tag: any = anyGetSymPlain(v, "[Symbol.toStringTag]", SymbolConstructor.toStringTag);
   return typeof tag === "string" ? `[object ${tag}]` : "[object Object]";
 }
 
