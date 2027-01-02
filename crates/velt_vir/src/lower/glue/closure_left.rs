@@ -108,8 +108,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             })
             .collect();
         let changed = self.changed_captures(def, caps, cells, &texts);
-        let f = self.cx.fn_def(def);
-        let is_async = f.is_async && !f.is_generator;
+        let is_async = self.cx.fn_def(def).is_async;
         let carries = is_async && caps.iter().any(|c| self.cx.reaches_fn(c.2));
         // One that changes something changes itself where the variable is its alone, in its
         // environment (#7373): whether that is still held is asked then too.

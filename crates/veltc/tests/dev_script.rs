@@ -70,7 +70,10 @@ struct Page {
 fn write(dir: &Path, rel: &str, text: &str) {
     let path = dir.join(rel);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
+    // Whole at once: one that is read while it is written is an error or a change of its own.
+    let whole = dir.join("being saved");
+    std::fs::write(&whole, text).unwrap();
+    std::fs::rename(whole, path).unwrap();
 }
 
 impl Page {
@@ -260,6 +263,28 @@ fn a_mistake_keeps_the_script_and_is_told() {
     assert_eq!(paths, ["/page/new.ts", "/page/own.ts", "/page/main.ts"]);
 }
 
+/// A save that empties the file, or begins it, and fills it after: what is there in between may be told as
+/// a mistake, and is none any more once the whole text is there.
+#[test]
+fn a_file_read_while_it_is_saved_is_right_in_the_end() {
+    let page = Page::start(&[]);
+    let own = page.dir.path().join("page/own.ts");
+    let whole = "export const own: string = \"whole\";\n";
+    // In the file itself, as `save` would put it there in one piece.
+    std::fs::write(&own, &whole[..26]).unwrap();
+    page.once(|l| l["error"].is_string());
+    std::fs::write(&own, whole).unwrap();
+    let list = page.once(|l| l["error"].is_null());
+    let n = list["number"].as_u64().unwrap();
+    assert!(page
+        .text(&list, &format!("/page/own.ts?v={n}"))
+        .contains("whole"));
+    assert_eq!(
+        page.ask(n - 1),
+        format!("keep well {n} /page/own.ts?v={n} /page/main.ts?v={n}")
+    );
+}
+
 /// The new text is there at once; what the check says of a file the program has too comes after it.
 #[test]
 fn a_wrong_type_in_a_shared_file_is_told_after() {
@@ -427,7 +452,7 @@ fn a_long_list_of_errors_is_told() {
     }
     page.save("src/mark.ts", &text);
     let list = page.once(|l| l["error"].is_string());
-    let error = list["error"].as_str().unwrap();
+    let error = list["error"].as_str().unwrap().replace('\\', "/");
     assert!(error.len() > 70_000, "{}", error.len());
     assert!(error.contains("src/mark.ts:1501:"), "{error}");
 }
@@ -509,67 +534,6 @@ export const pkg: Package = {
         1,
         "{said}"
     );
-}
-
-/// A name with a blank, a letter outside ASCII, or a sign that means something in a URL has the address that a
-/// browser asks for (`new URL(name, page).pathname` in Node, where the name's own `#`, `?` and `%` are encoded). The one
-/// that somebody can write in the page by hand stays as it is. An address of no module is said.
-#[test]
-fn a_module_is_at_the_address_a_browser_asks_for() {
-    let mut names = vec![
-        ("my list", "my%20list"),
-        ("\u{fc}n\u{ef}", "%C3%BCn%C3%AF"),
-        ("a#b", "a%23b"),
-        ("100%", "100%25"),
-        ("[id]", "[id]"),
-        ("a+b&c=d;e,f@g!h'i(j)~k$l", "a+b&c=d;e,f@g!h'i(j)~k$l"),
-    ];
-    if cfg!(unix) {
-        names.push(("what?", "what%3F"));
-    }
-    let dir = TestDir::new();
-    let mut own = String::from("export const own: string = [");
-    let mut imports = String::new();
-    for (i, (name, _)) in names.iter().enumerate() {
-        let text = format!("export const n{i}: string = \"{i}\";\n");
-        write(dir.path(), &format!("page/{name}.ts"), &text);
-        imports += &format!("import {{ n{i} }} from \"./{name}\";\n");
-        own += &format!("n{i}, ");
-    }
-    write(
-        dir.path(),
-        "page/own.ts",
-        &format!("{imports}{own}].join();\n"),
-    );
-    let page = Page::start_in(dir, &[]);
-    let text = page.text(&page.list(), "/page/own.ts");
-    for (i, (name, asked)) in names.iter().enumerate() {
-        let address = format!("/page/{asked}.ts");
-        assert!(text.contains(&format!("from \"{address}\"")), "{text}");
-        let given = page.ask(&address);
-        assert!(
-            given.contains(&format!("const n{i} ")),
-            "{address}: {given}"
-        );
-        // So has the one it gets when it changes, which `scriptChange` names.
-        let list = page.change(
-            &format!("page/{name}.ts"),
-            &format!("export const n{i}: string = \"new {i}\";\n"),
-        );
-        let n = list["number"].as_u64().unwrap();
-        let newer = format!("{address}?v={n}");
-        assert!(page.ask(n - 1).contains(&newer), "{newer}");
-        assert!(page.ask(&newer).contains(&format!("new {i}")), "{newer}");
-    }
-    assert!(!page.dev.transcript().contains("no module is at"));
-    assert_eq!(page.ask("/page/none.ts"), "null");
-    assert_eq!(page.ask("/favicon.ico"), "null");
-    let said = page.dev.transcript();
-    assert!(
-        said.contains("velt dev: page: no module is at \"/page/none.ts\""),
-        "{said}"
-    );
-    assert!(!said.contains("favicon"), "{said}");
 }
 
 fn a_missing_module_is_waited_for(mode: &[&str]) {

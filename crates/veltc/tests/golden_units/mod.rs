@@ -32,10 +32,9 @@ fn lacks_packages(stderr: &str) -> Option<String> {
     Some(format!("{l} (SERVERS in crates/xtask/src/check/units.rs)"))
 }
 
-/// Does this run have a unit with the packages of the golden `rel`, too (`cargo xtask check --part units` makes
-/// those of the servers)?
-fn packages_made(rel: &str) -> bool {
-    std::env::var_os("VELT_GOLDEN_PACKAGES").is_some() && rel.contains("http_server/")
+/// Does this run have a unit with `http-server` in it, too (`cargo xtask check --part units` makes it)?
+fn packages_made() -> bool {
+    std::env::var_os("VELT_GOLDEN_PACKAGES").is_some()
 }
 
 /// A program with an error that only the lowering finds.
@@ -191,7 +190,7 @@ pub fn took(rel: &str, mode: Option<&str>, stderr: &str, built: bool) -> Option<
         return None;
     }
     let mode = mode.unwrap_or("debug");
-    let how = match lacks_packages(stderr).filter(|_| packages_made(rel)) {
+    let how = match lacks_packages(stderr).filter(|_| packages_made()) {
         Some(why) => How::Whole(why),
         None => how(stderr, built),
     };

@@ -52,7 +52,7 @@ fn c_library_entries_are_checked() {
             "native: {{ c: {{ x: {{ system: {{ {condition}: \"framework:Accelerate\" }} }} }} }}"
         )));
         assert!(
-            message.contains("only macOS and iOS have frameworks: put it under `darwin` or `ios`"),
+            message.contains("a framework is macOS-only: put it under `darwin`"),
             "{condition}: {message}"
         );
         assert_eq!(covered, "\"framework:Accelerate\"");
@@ -431,7 +431,7 @@ fn c_crates_are_decoded() {
     assert_eq!(libs["md"].crate_dir.as_deref(), Some("native/md"));
     assert_eq!(libs["root"].crate_dir.as_deref(), Some("native"));
     assert!(libs["md"].is_built() && libs["md"].sources.is_empty());
-    assert_eq!(m.c_source_libraries("x86_64-unknown-linux-gnu").count(), 2);
+    assert_eq!(m.c_source_libraries().count(), 2);
     let again = Manifest::parse(&m.to_velt()).unwrap();
     assert_eq!(again.c_libraries, m.c_libraries);
     assert_eq!(m.to_json()["native"]["c"]["md"]["crate"], "native/md");

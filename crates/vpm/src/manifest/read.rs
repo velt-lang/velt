@@ -350,7 +350,6 @@ impl Reader<'_> {
             paths: BTreeMap::new(),
             imports: BTreeMap::new(),
             host_modules: BTreeMap::new(),
-            tools: BTreeMap::new(),
             host: None,
             c_libraries: Default::default(),
             allow_native: Vec::new(),
@@ -418,7 +417,6 @@ impl Reader<'_> {
                 "imports" => manifest.imports = self.imports(v, true),
                 "hostModules" => manifest.host_modules = self.host_modules(v),
                 "host" => manifest.host = self.host(v),
-                "tools" => manifest.tools = self.tools(v),
                 "jsx" => manifest.jsx = self.jsx(v),
                 "define" => manifest.define = self.define(v),
                 "native" => self.native(v, &mut manifest),
@@ -770,7 +768,6 @@ mod local;
 mod native;
 #[cfg(test)]
 mod tests;
-mod tools;
 mod ts_compat;
 mod workers;
 mod workspace;

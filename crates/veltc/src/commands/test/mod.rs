@@ -179,9 +179,8 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
         .map(|(dir, hash)| (PathBuf::from(dir), hash))
         .collect();
     let mut watched = files.clone();
-    if let Some(project) = &project {
+    if project.is_some() {
         watched.push(base.join(vpm::manifest::MANIFEST_FILE));
-        watched.extend(crate::dev::packages::edited_manifests(Some(&project.graph)));
         watched.push(base.join(vpm::lockfile::LOCK_FILE));
     }
     if files.is_empty() && opts.json {
