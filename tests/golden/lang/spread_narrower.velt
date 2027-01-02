@@ -1,0 +1,326 @@
+// check: no leaks
+// A spread of a narrower type: the new object has the source's optional fields at the same places and more, and a
+// later part of the literal runs code, so the source is read first. Node prints the same, but for the order of keys.
+type Wide = {
+  f0?: string;
+  f1?: number;
+  f2?: boolean;
+  f3?: string;
+  f4?: number;
+  f5?: boolean;
+  f6?: string;
+  f7?: number;
+  f8?: boolean;
+  f9?: string;
+  f10?: number;
+  f11?: boolean;
+  f12?: string;
+  f13?: number;
+  f14?: boolean;
+  f15?: string;
+  f16?: number;
+  f17?: boolean;
+  f18?: string;
+  f19?: number;
+  f20?: boolean;
+  f21?: string;
+  f22?: number;
+  f23?: boolean;
+  f24?: string;
+  f25?: number;
+  f26?: boolean;
+  f27?: string;
+  f28?: number;
+  f29?: boolean;
+  f30?: string;
+  f31?: number;
+  f32?: boolean;
+  f33?: string;
+  f34?: number;
+  f35?: boolean;
+  f36?: string;
+  f37?: number;
+  f38?: boolean;
+  f39?: string;
+  f40?: number;
+  f41?: boolean;
+  f42?: string;
+  f43?: number;
+  f44?: boolean;
+  f45?: string;
+  f46?: number;
+  f47?: boolean;
+  f48?: string;
+  f49?: number;
+  f50?: boolean;
+  f51?: string;
+  f52?: number;
+  f53?: boolean;
+  f54?: string;
+  f55?: number;
+  f56?: boolean;
+  f57?: string;
+  f58?: number;
+  f59?: boolean;
+  f60?: string;
+  f61?: number;
+  f62?: boolean;
+  f63?: string;
+  f64?: number;
+  f65?: boolean;
+  f66?: string;
+  f67?: number;
+  f68?: boolean;
+  f69?: string;
+  f70?: number;
+  f71?: boolean;
+};
+type Middle = {
+  f0?: string;
+  f1?: number;
+  f2?: boolean;
+  f3?: string;
+  f4?: number;
+  f5?: boolean;
+  f6?: string;
+  f7?: number;
+  f8?: boolean;
+  f9?: string;
+  f10?: number;
+  f11?: boolean;
+  f12?: string;
+  f13?: number;
+  f14?: boolean;
+  f15?: string;
+  f16?: number;
+  f17?: boolean;
+  f18?: string;
+  f19?: number;
+  f20?: boolean;
+  f21?: string;
+  f22?: number;
+  f23?: boolean;
+  f24?: string;
+  f25?: number;
+  f26?: boolean;
+  f27?: string;
+  f28?: number;
+  f29?: boolean;
+  f30?: string;
+  f31?: number;
+  f32?: boolean;
+  f33?: string;
+  f34?: number;
+  f35?: boolean;
+  f36?: string;
+  f37?: number;
+  f38?: boolean;
+  f39?: string;
+  f40?: number;
+};
+// More fields: one that has to be there, and one that may be.
+type Titled = Wide & { title: string };
+type Named = {
+  f0?: string;
+  f1?: number;
+  f2?: boolean;
+  f3?: string;
+  f4?: number;
+  f5?: boolean;
+  f6?: string;
+  f7?: number;
+  f8?: boolean;
+  f9?: string;
+  f10?: number;
+  f11?: boolean;
+  f12?: string;
+  f13?: number;
+  f14?: boolean;
+  f15?: string;
+  f16?: number;
+  f17?: boolean;
+  f18?: string;
+  f19?: number;
+  f20?: boolean;
+  f21?: string;
+  f22?: number;
+  f23?: boolean;
+  f24?: string;
+  f25?: number;
+  f26?: boolean;
+  f27?: string;
+  f28?: number;
+  f29?: boolean;
+  f30?: string;
+  f31?: number;
+  f32?: boolean;
+  f33?: string;
+  f34?: number;
+  f35?: boolean;
+  f36?: string;
+  f37?: number;
+  f38?: boolean;
+  f39?: string;
+  f40?: number;
+  f41?: boolean;
+  f42?: string;
+  f43?: number;
+  f44?: boolean;
+  f45?: string;
+  f46?: number;
+  f47?: boolean;
+  f48?: string;
+  f49?: number;
+  f50?: boolean;
+  f51?: string;
+  f52?: number;
+  f53?: boolean;
+  f54?: string;
+  f55?: number;
+  f56?: boolean;
+  f57?: string;
+  f58?: number;
+  f59?: boolean;
+  f60?: string;
+  f61?: number;
+  f62?: boolean;
+  f63?: string;
+  f64?: number;
+  f65?: boolean;
+  f66?: string;
+  f67?: number;
+  f68?: boolean;
+  f69?: string;
+  f70?: number;
+  f71?: boolean;
+  name?: string;
+};
+type Labelled = Middle & { label: string };
+// The same fields, the last ones first.
+type Turned = {
+  f36?: string;
+  f37?: number;
+  f38?: boolean;
+  f39?: string;
+  f40?: number;
+  f41?: boolean;
+  f42?: string;
+  f43?: number;
+  f44?: boolean;
+  f45?: string;
+  f46?: number;
+  f47?: boolean;
+  f48?: string;
+  f49?: number;
+  f50?: boolean;
+  f51?: string;
+  f52?: number;
+  f53?: boolean;
+  f54?: string;
+  f55?: number;
+  f56?: boolean;
+  f57?: string;
+  f58?: number;
+  f59?: boolean;
+  f60?: string;
+  f61?: number;
+  f62?: boolean;
+  f63?: string;
+  f64?: number;
+  f65?: boolean;
+  f66?: string;
+  f67?: number;
+  f68?: boolean;
+  f69?: string;
+  f70?: number;
+  f71?: boolean;
+  f0?: string;
+  f1?: number;
+  f2?: boolean;
+  f3?: string;
+  f4?: number;
+  f5?: boolean;
+  f6?: string;
+  f7?: number;
+  f8?: boolean;
+  f9?: string;
+  f10?: number;
+  f11?: boolean;
+  f12?: string;
+  f13?: number;
+  f14?: boolean;
+  f15?: string;
+  f16?: number;
+  f17?: boolean;
+  f18?: string;
+  f19?: number;
+  f20?: boolean;
+  f21?: string;
+  f22?: number;
+  f23?: boolean;
+  f24?: string;
+  f25?: number;
+  f26?: boolean;
+  f27?: string;
+  f28?: number;
+  f29?: boolean;
+  f30?: string;
+  f31?: number;
+  f32?: boolean;
+  f33?: string;
+  f34?: number;
+  f35?: boolean;
+};
+
+let calls = 0;
+function text(s: string): string {
+  calls += 1;
+  if (calls === 9) throw new Error(`call ${calls}`);
+  return `${s} ${calls}`;
+}
+function titled(a: Wide): Titled {
+  return { ...a, title: text("title") };
+}
+function named(a: Wide): Named {
+  return { ...a, name: text("name") };
+}
+function labelled(a: Middle, b: Middle): Labelled {
+  return { ...a, label: text("label"), ...b };
+}
+function widened(a: Middle): Wide {
+  return { ...a, f71: true, f70: calls++ };
+}
+function turned(a: Wide, b: Turned): Wide {
+  return { ...a, f1: text("turned").length, ...b };
+}
+function assigned(a: Wide): Titled {
+  return Object.assign({ title: "" }, a, { title: text("assigned") });
+}
+function rest(a: Wide): Named {
+  const { f0, ...others } = a;
+  return { ...others, name: text(f0 ?? "none") };
+}
+function show(name: string, make: () => object): void {
+  try {
+    const all = Object.entries(make()).map(([k, v]) => `${k}=${String(v)}`);
+    console.log(name, all.sort().join(" "));
+  } catch (e) {
+    console.log(name, (e as Error).message);
+  }
+}
+
+const some: Wide = { f0: "s0", f7: 7, f14: true, f21: "s21", f28: 28, f35: true, f42: "s42", f49: 49, f56: true, f63: "s63", f70: 70 };
+const other: Turned = { f1: 1, f12: "s12", f23: true, f34: 34, f45: "s45", f56: true, f67: 67 };
+const few: Middle = { f2: true, f7: 7, f12: "s12", f17: true, f22: 22, f27: "s27", f32: true, f37: 37 };
+const more: Middle = { f0: "more", f2: false, f40: 4 };
+for (let i = 0; i < 2; i++) {
+  show("titled", () => titled(some));
+  show("named", () => named(some));
+  show("labelled", () => labelled(few, more));
+  show("widened", () => widened(few));
+  show("turned", () => turned(some, other));
+  show("assigned", () => assigned(some));
+  show("rest", () => rest(some));
+}
+show("some", () => some);
+show("few", () => few);
