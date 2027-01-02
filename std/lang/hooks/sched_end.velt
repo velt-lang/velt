@@ -33,6 +33,7 @@ import {
   exportedAddress,
   fnAddress,
   noInline,
+  share,
   slotPut,
   slotTake,
   stdUsed,
@@ -112,8 +113,9 @@ export function tlaAt(e: usize, site: string): void {
   // SAFETY: the slot has room for a string, in the executor block (`lastingZeroed`, calloc:
   // 16-aligned), and holds none now.
   unsafe {
-    // A copy: the caller lends `site` (the hook borrows it).
-    slotPut<string>(e + t.E_TLA, site.slice(0));
+    // A copy: the caller lends `site` (the hook borrows it). Not `slice(0)`, which brings the
+    // cutting of text by positions into every program that awaits at its top level.
+    slotPut<string>(e + t.E_TLA, share(site));
   }
   m.st(e + t.E_TLA_SET, 1);
 }

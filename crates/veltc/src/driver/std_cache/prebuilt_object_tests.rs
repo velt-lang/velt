@@ -553,6 +553,32 @@ fn every_object_is_made() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// The executor's object for a browser cuts no text by positions: its note of the top-level `await`
+/// that waits copied the place with `slice(0)`, which brought that code into every module that
+/// awaits, an eighth of the small ones.
+#[test]
+fn the_browser_s_executor_cuts_no_text_by_positions() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let target = "wasm32-unknown-unknown";
+    let (program, _, _) = world(
+        prebuilt::EXECUTOR,
+        &std_root,
+        target,
+        None,
+        ObjectHeap::Hooks,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let defined: Vec<&str> = (program.funcs.iter())
+        .filter(|f| !f.blocks.is_empty())
+        .map(|f| f.symbol.as_str())
+        .collect();
+    assert!(defined.contains(&"velt_hook_sched_tla_at"), "{defined:?}");
+    let found: Vec<_> = (defined.iter())
+        .filter(|f| f.contains("P6stringP9positions"))
+        .collect();
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// The functions whose address the object's code takes, in a body or a static's relocations,
 /// once each, sorted; a function only called is none of them.
 #[test]
