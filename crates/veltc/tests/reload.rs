@@ -23,6 +23,7 @@ mod reload_ahead;
 #[path = "reload_support/bench.rs"]
 mod reload_bench;
 mod reload_collector;
+mod reload_compared;
 mod reload_elsewhere;
 mod reload_first;
 mod reload_generators;

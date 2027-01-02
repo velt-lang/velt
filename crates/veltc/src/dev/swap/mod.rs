@@ -411,13 +411,15 @@ fn attempt(
                     // Names the compiler makes hold offsets, which the room for edits moves.
                     cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
                     cold.closures_in_place = sess.literals_only;
-                    let unlike = compare::verify(opts, &sess, p, &mut cold).err();
+                    let library = (carried.kept.iter()).any(|k| !k.library_files.is_empty());
+                    let unlike = compare::verify(opts, &sess, p, &mut cold, library).err();
                     // The cold build read the files later: they may hold the next save's text.
                     if let Some(unlike) = unlike.filter(|_| !settled::torn(&sess, began)) {
                         let (built, why) = *unlike;
                         // The cold version is the right one: it goes on as if built first.
                         crate::style::error(&format!("velt dev: {UNLIKE_COLD}: {why}"));
                         (warm, sess, program) = (false, cold, Some(built));
+                        whole = UNLIKE_COLD.into();
                     }
                 }
             }
