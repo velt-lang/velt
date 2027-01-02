@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use velt_sema::hir;
+use velt_sema::interface::Change;
 
 use crate::driver::Session;
 
@@ -72,14 +73,15 @@ pub(super) fn other_interfaces(
     };
     let others = edited
         .iter()
-        .any(|(_, name)| name.starts_with(velt_sema::MORE));
+        .any(|(_, name)| name.starts_with([velt_sema::MORE, velt_sema::GONE]));
     let edited: Vec<&str> = (edited.iter())
-        .map(|(_, name)| name.trim_start_matches(velt_sema::MORE))
+        .map(|(_, name)| name.trim_start_matches([velt_sema::MORE, velt_sema::GONE]))
         .collect();
     let mut left = running.changes(now);
     // (Std's code that this version is the first to reach was checked with it, and lowering asks for itself
     // what it was told isn't there.)
-    left.retain(|c| !c.is_in(&edited) && !c.is_undeclared() && !(others && c.is_of_shapes()));
+    let new = |c: &Change| others && (c.is_of_shapes() || c.is_of_deferred());
+    left.retain(|c| !c.is_in(&edited) && !c.is_undeclared() && !new(c));
     let Some(first) = left.first() else {
         return false;
     };
