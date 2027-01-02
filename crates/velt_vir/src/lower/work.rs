@@ -5,7 +5,7 @@ use velt_sema::hir::{Def, DefId, TyId, TyKind};
 
 use super::frozen::KnownFn;
 use super::{Cx, Glue, ThunkKind};
-use crate::vir::SrcLoc;
+use crate::vir::{SrcLoc, Ty};
 
 /// A function the lowering must build; each distinct `Work` becomes exactly one VIR function.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -170,6 +170,8 @@ pub(super) enum Work {
     ModuleDrop,
     /// `()`: releases the references the static atomics hold, at exit (static_atomic.rs).
     StaticsDrop,
+    /// Never returning: the slots of this signature in the `any` table nobody built (glue/unbuilt.rs).
+    UnbuiltSlot(Vec<Ty>, Ty),
     /// An access of module state (module_state.rs `Access`), through the executor in Velt's
     /// hooks or the runtime's entries: built once the rest of the program is.
     ModuleAccess(super::module_state::Access),
@@ -211,6 +213,7 @@ impl Work {
                 | Work::ModuleDrop
                 | Work::ModuleCopy
                 | Work::StaticsDrop
+                | Work::UnbuiltSlot(..)
                 | Work::CExport(_)
                 | Work::CThunk(..)
                 | Work::CTrampoline(..)
