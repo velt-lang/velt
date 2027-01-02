@@ -64,14 +64,14 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, MORE, PLACES};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, GONE, MORE, PLACES};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
-    decline_library, lasting, library_checked, library_file_changed, library_is_linked,
-    library_runs, library_waits, pin_library, prebuilt_library_entries, prebuilt_library_files,
-    prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm, HookLibrary,
-    NOT_STORED, PREBUILT_SAY,
+    compared_with_library, decline_library, lasting, library_checked, library_file_changed,
+    library_is_linked, library_runs, library_waits, pin_library, prebuilt_library_entries,
+    prebuilt_library_files, prebuilt_link_library, prebuilt_say_link, prebuilt_ship, prebuilt_warm,
+    HookLibrary, NOT_STORED, PREBUILT_SAY,
 };
 mod timings;
 
