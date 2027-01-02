@@ -313,8 +313,9 @@ impl Scan<'_> {
             };
             let how = match (callee, changed_in_place(a)) {
                 (_, true) if i == 0 && self.array(a.ty) => {
-                    let given = args[1..].iter().filter(|v| !self.was_taken(v));
-                    How::Given(given.map(|v| v.ty).collect())
+                    let mut given = vec![];
+                    args[1..].iter().for_each(|v| self.given(v, &mut given));
+                    How::Given(given)
                 }
                 // An object is passed as it is, whoever changes it.
                 (Callee::Def(d, _), _) => How::Passed(*d, i),
@@ -335,6 +336,16 @@ impl Scan<'_> {
                 .first()
                 .is_some_and(|a| changed_in_place(a) && self.array(a.ty) && self.root(a).is_some()),
             _ => false,
+        }
+    }
+
+    /// Adds the types of the values an array is given by argument `v` that were not taken out
+    /// of one before: of each element of a rest parameter's array.
+    fn given(&self, v: &Expr, out: &mut Vec<TyId>) {
+        match &strip(v).kind {
+            E::ArrayLit(xs) => xs.iter().for_each(|x| self.given(x, out)),
+            _ if self.was_taken(v) => {}
+            _ => out.push(v.ty),
         }
     }
 
