@@ -23,7 +23,7 @@ use crate::extra_keys::alike::same_fields;
 use crate::hir::DefId;
 
 impl Ctx<'_> {
-    fn is_std_module(&self, m: usize) -> bool {
+    pub(crate) fn is_std_module(&self, m: usize) -> bool {
         self.modules.get(m).is_some_and(|m| m.is_std)
     }
 

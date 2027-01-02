@@ -288,18 +288,29 @@ export function appendInline(
   unsafe {
     copyBytes(here + len, at, n);
   }
-  // SAFETY: word 0 of `s`'s own 24 bytes, the text now in place.
+  const len2 = (len + n) as u64;
+  // SAFETY: word 2 of `s`'s own 24 bytes, the text now in place.
+  const w2 = unsafe { addressLoad<u64>(here + 16) };
+  if (flags != 0) {
+    // Words 0 and 1 hold their text already. Reading them right after the copy's small writes would
+    // wait for these to reach memory, which texts of a few such pieces feel most.
+    const units2 = (units as u64) << 48;
+    // SAFETY: word 2 again: its text, the unit count in byte 22 and the new tag.
+    unsafe {
+      addressStore<u64>(
+        here + 16,
+        (w2 & 0x0000ffffffffffff) | units2 | (len2 << 56) | INLINE | flags,
+      );
+    }
+    return;
+  }
+  // ASCII is written back whole: the next piece often moves it to a buffer, which reads it in one go.
+  // SAFETY: word 0 of `s`'s own 24 bytes.
   const w0 = unsafe { addressLoad<u64>(here) };
   // SAFETY: word 1 of them.
   const w1 = unsafe { addressLoad<u64>(here + 8) };
-  // SAFETY: word 2 of them.
-  const w2 = unsafe { addressLoad<u64>(here + 16) };
-  const len2 = (len + n) as u64;
-  // Byte 22 is text in a 23-byte ASCII string, else 0 or the unit count rewritten here.
-  const keep = flags == 0 ? 0x00ffffffffffffff : 0x0000ffffffffffff;
-  const units2 = flags == 0 ? 0 : (units as u64) << 48;
-  // SAFETY: an inline value (no buffer to hand over): the text and its new tag.
+  // SAFETY: an inline value (no buffer to hand over): the text, of up to 23 bytes, and its new tag.
   unsafe {
-    strStoreWords(s, w0, w1, (w2 & keep) | units2 | (len2 << 56) | INLINE | flags);
+    strStoreWords(s, w0, w1, (w2 & 0x00ffffffffffffff) | (len2 << 56) | INLINE);
   }
 }

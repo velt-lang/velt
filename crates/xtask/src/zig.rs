@@ -40,6 +40,7 @@ pub const BINARIES: &[&str] = &[
     "c_export_async",
     "c_export_loaded",
     "c_export_start",
+    "c_phones",
     "foreign_loop",
 ];
 

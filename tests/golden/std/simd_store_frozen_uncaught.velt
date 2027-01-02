@@ -1,0 +1,9 @@
+import { f32x4 } from "velt/simd";
+// Uncaught, and a place outside the array first (#8511).
+const a: f32[] = [1.0, 2.0, 3.0, 4.0];
+Object.freeze(a);
+function put(xs: f32[], i: usize): void { f32x4.splat(9.0).storePartial(xs, i); }
+put(a, 4);
+console.log(a.join());
+put(a, 1);
+console.log("not reached");

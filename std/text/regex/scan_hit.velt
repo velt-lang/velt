@@ -6,6 +6,7 @@ import {
   addressLoad,
   arrayReadAddress,
   inline,
+  strByteAt,
   strLoadPartialU8x16,
   strLoadU8x16,
 } from "velt/lang/intrinsics";
@@ -49,6 +50,21 @@ function literalAt(prog: Program, s: string, p: usize, len: usize): i64 {
     }
   }
   return -1;
+}
+
+/** Is one of the grams of `prog` at byte `i` of `s`? */
+export function gramHere(prog: Program, s: string, i: usize): bool {
+  const size = prog.gramSize;
+  for (let t: usize = 0; t < prog.grams.length; t += size) {
+    let same = true;
+    for (let j: usize = 0; j < size && same; j++) {
+      same = (strByteAt(s, (i + prog.gramAt[j]) as u64) | prog.gramFold[j]) == prog.grams[t + j];
+    }
+    if (same) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** What the scans look for: where a match may start; the first literal of an `exact`

@@ -78,8 +78,7 @@ impl FnLower<'_, '_> {
                 // its descriptor, but its nothing and what it takes do.
                 TyKind::Option(..) | TyKind::Unit => self.value_accepts(p, pt),
                 _ => {
-                    let imp = self.cx.hir.any_impl().unwrap_or(0);
-                    let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, pt));
+                    let want = self.table_mark_addr(pt);
                     self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), want))
                 }
             };
