@@ -48,6 +48,7 @@ use super::listeners::{Built, Handover, Report};
 use super::local_files::{later, LocalFiles};
 use super::packages::manifest_files;
 use super::restart_behind::Behind;
+use super::script::{Listeners, Script, SCRIPT_ENV};
 use super::told::{self, Answers, LastWord, Told};
 use super::versions::Versions;
 use super::watch::{Watcher, POLL};
@@ -97,6 +98,8 @@ pub struct Supervisor {
     restart_after: Option<i32>,
     /// A process made ready to take the running one's place without a save.
     pub(super) behind: Option<Behind>,
+    /// A page's script (`--js`).
+    script: Option<Script>,
 }
 
 /// What a version ends with when it panics (uncaught, or a handler's under the executor in Velt,
@@ -136,19 +139,25 @@ impl Supervisor {
         let (tx, reports) = std::sync::mpsc::channel();
         let last_word = LastWord::default();
         let word = last_word.clone();
-        let dev_socket = Handover::start(move |report| match report {
+        let listeners = args.js.as_ref().map(|_| Listeners::default());
+        let dev_socket = Handover::start(listeners.clone(), move |report| match report {
             Report::Built(built) => {
                 let _ = tx.send(built);
             }
             Report::Told(pid, told) => word.put(pid.unwrap_or(0), told),
             Report::Read(_) => {}
         })?;
-        let env = vec![(
+        let mut env = vec![(
             crate::dev::SOCKET_ENV.into(),
             dev_socket.name().to_os_string(),
         )];
         interrupt::install();
         super::settle::settle_lockfile(&args.build);
+        let script = match (&args.js, listeners) {
+            (Some(page), Some(told)) => Some(Script::start(page, args.build.locked, told)?),
+            _ => None,
+        };
+        env.extend((script.iter()).map(|s| (SCRIPT_ENV.into(), s.dir().into())));
         let cache = vpm::Locations::from_env().ok().map(|loc| loc.cache);
         let mut watcher = first_watcher(
             Watcher::default(),
@@ -176,6 +185,7 @@ impl Supervisor {
             answers: Answers::default(),
             unlike: false,
             behind: None,
+            script,
         })
     }
 
@@ -658,6 +668,9 @@ impl Supervisor {
                 _ => break,
             }
             std::thread::sleep(POLL);
+        }
+        if let Some(script) = &self.script {
+            script.end();
         }
         std::process::exit(code)
     }

@@ -18,19 +18,44 @@ pub(crate) struct Writer<'c, 'a> {
     own: String,
     /// The shapes, declared at the top.
     shapes: Vec<Out>,
-    /// Something was written with a runtime's function.
-    calls: bool,
+    /// Which of a runtime's functions ([`NAMES`]) are called.
+    called: [bool; NAMES.len()],
     errors: Vec<Diagnostic>,
 }
 
 /// What a value of a shape is, as its runtime numbers them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Anything,
     Text,
     Attribute,
     Handler,
     Model,
+    Style,
+    Spread,
+}
+
+impl Kind {
+    /// The function of the runtime that does what it asks, where only some pages have one.
+    fn function(self) -> Option<&'static str> {
+        match self {
+            Kind::Model => Some("model"),
+            Kind::Style => Some("style"),
+            Kind::Spread => Some("attributes"),
+            _ => None,
+        }
+    }
+
+    /// Of an attribute whose value is an expression.
+    fn of(name: &str) -> Kind {
+        let handler = |n: &str| n.starts_with(|c: char| c.is_ascii_uppercase());
+        match name {
+            "model" => Kind::Model,
+            "style" => Kind::Style,
+            _ if name.strip_prefix("on").is_some_and(handler) => Kind::Handler,
+            _ => Kind::Attribute,
+        }
+    }
 }
 
 /// The values of a shape being written.
@@ -49,15 +74,25 @@ impl Values {
     }
 }
 
-const CALLS: [&str; 3] = ["jsx", "jsxs", "Fragment"];
-const SHAPES: [&str; 3] = ["block", "child", "template"];
+/// The functions of a runtime, in the order they are imported.
+const NAMES: [&str; 10] = [
+    "jsx",
+    "jsxs",
+    "Fragment",
+    "attributes",
+    "block",
+    "child",
+    "model",
+    "spread",
+    "style",
+    "template",
+];
 
 impl<'c, 'a> Writer<'c, 'a> {
     pub fn new(src: &'a str, cuts: &'c Cuts<'a>, how: &'c How<'c>) -> Self {
         let mut own = "_".to_string();
-        while CALLS
+        while NAMES
             .iter()
-            .chain(&SHAPES)
             .chain(&["shape"])
             .any(|n| src.contains(&format!("{own}{n}")))
         {
@@ -69,7 +104,7 @@ impl<'c, 'a> Writer<'c, 'a> {
             how,
             own,
             shapes: vec![],
-            calls: false,
+            called: Default::default(),
             errors: vec![],
         }
     }
@@ -87,12 +122,11 @@ impl<'c, 'a> Writer<'c, 'a> {
         }
         let mut out = Out::default();
         out.copy(self.src, 0, first);
-        if self.calls {
-            let (names, from) = match self.how.tsx {
-                Tsx::Calls(from) => (CALLS, from),
-                Tsx::Shapes(from) => (SHAPES, from),
-            };
-            let names = names.map(|n| format!("{n} as {}{n}", self.own)).join(", ");
+        if self.called.contains(&true) {
+            let (Tsx::Calls(from) | Tsx::Shapes(from)) = self.how.tsx;
+            let called = NAMES.iter().zip(self.called).filter(|(_, called)| *called);
+            let names = called.map(|(n, _)| format!("{n} as {}{n}", self.own));
+            let names = names.collect::<Vec<_>>().join(", ");
             let from = string(&(self.how.specifier)(from));
             out.own(
                 &format!("import {{ {names} }} from {from}; "),
@@ -208,12 +242,19 @@ impl<'c, 'a> Writer<'c, 'a> {
         out
     }
 
+    /// The name under which the runtime's function `name` is imported.
+    fn runtime(&mut self, name: &str) -> String {
+        if let Some(i) = NAMES.iter().position(|n| *n == name) {
+            self.called[i] = true;
+        }
+        format!("{}{name}", self.own)
+    }
+
     fn error(&mut self, message: &str, span: Span) {
         self.errors.push(Diagnostic::error(message, span));
     }
 
     fn element(&mut self, j: &'a JsxElement, out: &mut Out) {
-        self.calls = true;
         match self.how.tsx {
             Tsx::Calls(_) => self.call(j, out),
             Tsx::Shapes(_) if is_host(j) || j.name.is_none() => self.block(j, out),
@@ -247,9 +288,9 @@ impl<'c, 'a> Writer<'c, 'a> {
             Tsx::Calls(_) if many => "jsxs",
             Tsx::Calls(_) => "jsx",
         };
-        out.own(&format!("{}{function}(", self.own), at);
+        out.own(&format!("{}(", self.runtime(function)), at);
         match &j.name {
-            None => out.own(&format!("{}Fragment", self.own), at),
+            None => out.own(&self.runtime("Fragment"), at),
             Some(n) if is_host(j) => out.own(&string(&n.to_source()), n.span().lo),
             Some(n) => out.own(&n.to_source(), n.span().lo),
         }
@@ -259,10 +300,7 @@ impl<'c, 'a> Writer<'c, 'a> {
         for a in &j.attrs {
             let mut o = Out::default();
             match a {
-                JsxAttr::Spread { expr, span } => {
-                    o.own("...", span.lo);
-                    o.add(self.expr(expr));
-                }
+                JsxAttr::Spread { expr, span } => o = self.spread(expr, *span),
                 JsxAttr::Named { name, value, span } => {
                     let v = self.attribute(value.as_ref(), span.lo);
                     if is_key(name) {
@@ -293,6 +331,19 @@ impl<'c, 'a> Writer<'c, 'a> {
         out.own(")", at);
     }
 
+    /// `...x` among properties: of shapes what their runtime makes of `x`.
+    fn spread(&mut self, x: &'a ast::Expr, span: Span) -> Out {
+        let (open, close) = match self.how.tsx {
+            Tsx::Shapes(_) => (format!("...{}(", self.runtime("spread")), ")"),
+            Tsx::Calls(_) => ("...".to_string(), ""),
+        };
+        let mut out = Out::default();
+        out.own(&open, span.lo);
+        out.add(self.expr(x));
+        out.own(close, span.hi);
+        out
+    }
+
     fn attribute(&mut self, v: Option<&'a JsxAttrValue>, at: u32) -> Out {
         let mut out = Out::default();
         match v {
@@ -309,17 +360,28 @@ impl<'c, 'a> Writer<'c, 'a> {
         let at = j.span.lo;
         let mut values = Values::default();
         let shape = self.shape(j, &mut values);
-        let own = self.own.clone();
-        let name = format!("{own}shape{}", self.shapes.len());
+        let name = format!("{}shape{}", self.own, self.shapes.len());
         let kinds: Vec<String> = values
             .kinds
             .iter()
             .map(|k| (*k as u8).to_string())
             .collect();
+        // A page without any such value needs nothing of what does it.
+        let mut given: Vec<String> = vec![];
+        for kind in [Kind::Model, Kind::Style, Kind::Spread] {
+            if let Some(f) = kind.function().filter(|_| values.kinds.contains(&kind)) {
+                given.push(format!("{}: {}", kind as u8, self.runtime(f)));
+            }
+        }
+        let given = match given.is_empty() {
+            true => String::new(),
+            false => format!(", {{ {} }}", given.join(", ")),
+        };
+        let template = self.runtime("template");
         let mut top = Out::default();
         top.own(
             &format!(
-                "const {name} = {own}template({shape}, [{}]); ",
+                "const {name} = {template}({shape}, [{}]{given}); ",
                 kinds.join(", ")
             ),
             at,
@@ -328,7 +390,7 @@ impl<'c, 'a> Writer<'c, 'a> {
         if values.values.is_empty() && values.key.is_none() {
             return out.own(&format!("{name}.still"), at);
         }
-        out.own(&format!("{own}block({name}, ["), at);
+        out.own(&format!("{}({name}, [", self.runtime("block")), at);
         joined(values.values, at, out);
         out.own("]", at);
         if let Some(key) = values.key {
@@ -341,38 +403,46 @@ impl<'c, 'a> Writer<'c, 'a> {
     /// `[tag, fixed, live, children]`.
     fn shape(&mut self, j: &'a JsxElement, values: &mut Values) -> String {
         let (mut fixed, mut live) = (vec![], vec![]);
+        // Beside a spread what stands later wins, so all of them are one object. It is the first value, so
+        // that an input has its `type` before its model is bound.
+        let spreads = j.attrs.iter().any(|a| matches!(a, JsxAttr::Spread { .. }));
+        let all = spreads.then(|| values.add(Out::default(), Kind::Spread));
+        live.extend(all.map(|v| format!("[\"...\", {v}]")));
+        let mut object: Vec<Out> = vec![];
         for a in &j.attrs {
             let (name, value, span) = match a {
                 JsxAttr::Named { name, value, span } => (name, value.as_ref(), span),
-                JsxAttr::Spread { span, .. } => {
-                    self.error(
-                        "an element written as a shape cannot take a spread yet",
-                        *span,
-                    );
+                JsxAttr::Spread { expr, span } => {
+                    object.push(self.spread(expr, *span));
                     continue;
                 }
             };
             let text = name.to_source();
             let quoted = string(&text);
+            let kind = Kind::of(&text);
             match value {
                 _ if is_key(name) => values.key = Some(self.attribute(value, span.lo)),
+                _ if spreads && kind != Kind::Model => {
+                    let mut o = Out::default();
+                    o.own(&format!("{quoted}: "), span.lo);
+                    o.add(self.attribute(value, span.lo));
+                    object.push(o);
+                }
                 None => fixed.push(format!("{quoted}: \"\"")),
                 Some(JsxAttrValue::Str { value, .. }) => {
                     fixed.push(format!("{quoted}: {}", string(value)));
                 }
                 Some(_) => {
-                    let on = text.strip_prefix("on");
-                    let kind = if text == "model" {
-                        Kind::Model
-                    } else if on.is_some_and(|n| n.starts_with(|c: char| c.is_ascii_uppercase())) {
-                        Kind::Handler
-                    } else {
-                        Kind::Attribute
-                    };
                     let v = self.attribute(value, span.lo);
                     live.push(format!("[{quoted}, {}]", values.add(v, kind)));
                 }
             }
+        }
+        if let Some(v) = all {
+            let (at, out) = (j.span.lo, &mut values.values[v]);
+            out.own("{ ", at);
+            joined(object, at, out);
+            out.own(" }", at);
         }
         let mut children = vec![];
         self.shape_children(j, values, &mut children);

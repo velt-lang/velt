@@ -8,7 +8,7 @@ use velt_vir::vir::{Const, ExternId, Function, Program, StaticId};
 use super::super::positions;
 use super::{
     function_facts, layouts, main_code, module_state, references, symbol, tables, type_tables,
-    unused_by, Facts, FunctionFacts, PinnedStatics, StateHooks, AT_A_TIME,
+    unused_by, Facts, FunctionFacts, PinnedStatics, AT_A_TIME,
 };
 
 /// What making the code of a whole program goes by besides its [`Facts`] ([`Facts::read`]).
@@ -54,7 +54,6 @@ struct Reading<'p> {
     program: &'p Program,
     canon: Canon<'p>,
     pinned: PinnedStatics,
-    hooks: StateHooks,
 }
 
 impl<'p> Reading<'p> {
@@ -63,7 +62,6 @@ impl<'p> Reading<'p> {
             program,
             canon: Canon::new(program, Mode::HotReload),
             pinned: PinnedStatics::of_all(program),
-            hooks: StateHooks::new(),
         }
     }
 
@@ -74,7 +72,7 @@ impl<'p> Reading<'p> {
             facts,
             main,
             refs: references(func),
-            passed: self.hooks.passed(program, func),
+            passed: super::state_passed(func),
             externs: crate::externs::used_by(func),
             positions: positions::named(program, func),
         }

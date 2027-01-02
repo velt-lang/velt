@@ -3,8 +3,8 @@
 //! so compiled code that says "the third" is right in both without any name.
 
 use rustc_hash::FxHashMap;
-use velt_vir::notes::each_const;
-use velt_vir::vir::{Callee, Const, FuncId, Function, SrcLoc, Terminator};
+use velt_vir::vir::codec::Seen;
+use velt_vir::vir::{Const, FuncId, SrcLoc};
 
 /// The functions, externs and statics a function's code can name.
 #[derive(Clone, Debug, Default)]
@@ -38,42 +38,24 @@ impl Named {
 }
 
 impl Refs {
-    /// Those of `func`, function `id`, as the passes get it. `makes`: the functions they may turn
-    /// its calls into calls of, in an order that is the same in every program.
-    pub fn of(id: FuncId, func: &Function, makes: &[FuncId]) -> Refs {
+    /// Those of function `id`, of whose code as the passes get it `seen` was read. `makes`: the functions
+    /// they may turn its calls into calls of, in an order that is the same in every program.
+    pub fn of(id: FuncId, seen: &Seen, makes: &[FuncId]) -> Refs {
         let mut refs = Refs {
-            start: func.first_loc(),
+            start: seen.runs.iter().find_map(|(_, at)| *at),
             ..Refs::default()
         };
         let mut known = FxHashMap::default();
-        let mut add = |c: Const, named: bool| {
-            let Some(key) = Named::of(&c) else {
-                return;
-            };
-            let n = *known.entry(key).or_insert_with(|| {
+        let mut number = |c: Const| {
+            let key = Named::of(&c)?;
+            Some(*known.entry(key).or_insert_with(|| {
                 refs.list.push(c);
                 refs.list.len() as u32 - 1
-            });
-            if named {
-                refs.pattern.push(n);
-            }
+            }))
         };
-        add(Const::Func(id), false);
-        each_const(func, &mut |c| add(c.clone(), true));
-        for b in &func.blocks {
-            match &b.term {
-                Terminator::Call {
-                    callee: Callee::Func(f),
-                    ..
-                } => add(Const::Func(*f), true),
-                Terminator::Call {
-                    callee: Callee::Extern(e),
-                    ..
-                } => add(Const::Extern(*e), true),
-                _ => {}
-            }
-        }
-        makes.iter().for_each(|&f| add(Const::Func(f), false));
+        number(Const::Func(id));
+        refs.pattern = seen.named.iter().cloned().filter_map(&mut number).collect();
+        makes.iter().for_each(|&f| _ = number(Const::Func(f)));
         refs
     }
 

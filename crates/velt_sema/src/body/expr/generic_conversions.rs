@@ -62,14 +62,14 @@ impl FnCx<'_, '_> {
         let frames = self.trial_frames();
         let diags = self.cx.diags.len();
         let span = h.span;
-        self.dyn_fn.entered = false;
+        self.dyn_fn.take_entry();
         let g = self.exact_or_forwarding(h.clone(), exp, n);
         if !mark.own_failed(self.cx) {
             self.report_dynamic_throws(exp, span);
             self.cx.seed_dynamic_rejection(exp);
             // It may hold a function taking more parameters (`crate::fn_hiding`).
-            let entered = std::mem::take(&mut self.dyn_fn.entered);
-            self.cx.note_dynamic_fn(exp, h.span, entered);
+            let entry = self.dyn_fn.take_entry();
+            self.cx.note_dynamic_fn(exp, h.span, entry);
             return Ok(g);
         }
         self.cx.diags.truncate(diags);
@@ -584,7 +584,7 @@ impl FnCx<'_, '_> {
         // The wrapper of a dynamic value stands for the function it holds (lowering looks).
         let wrapped = match method {
             true => hir::FnWrapped::Method(l),
-            false => match self.dynamic_entry(&held, &value) {
+            false => match (self.cx.dynamic(ty)).and_then(|_| self.dynamic_entry(&held, &value)) {
                 Some(entry) => hir::FnWrapped::HiddenLocal(l, entry),
                 None => hir::FnWrapped::Local(l),
             },
