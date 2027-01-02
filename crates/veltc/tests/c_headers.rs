@@ -455,11 +455,11 @@ fn a_changed_header_checks_the_next_build_again() {
     let Some(_zig) = zig() else { return };
     let dir = test_dir::TestDir::new();
     let home = dir.path().join("home");
-    let header = "unsigned long long strlen(const char *s);\n";
+    let header = "#include <stddef.h>\nsize_t strlen(const char *s);\n";
     let files = [("native/own.h", header)];
     let native = ", native: { c: { c: { headers: [\"native/own.h\"] } } }";
-    let lib = "import { CString } from \"velt/ffi\";\n\ndeclare c(\"c\") function strlen(s: CString): u64;\n\nexport function len(s: string): u64 {\n  // SAFETY: a CString is NUL-terminated.\n  return unsafe { strlen(new CString(s)) };\n}\n";
-    project(dir.path(), native, lib, &files, ALLOW);
+    let lib = format!("import {{ CString }} from \"velt/ffi\";\n\ndeclare c(\"c\") function strlen(s: CString): usize;\n\n{LEN}");
+    project(dir.path(), native, &lib, &files, ALLOW);
     for _ in 0..2 {
         let o = velt(dir.path(), &home, &["run"]);
         assert!(o.status.success(), "{}", output(&o));
@@ -513,7 +513,8 @@ fn an_unchanged_build_with_a_registry_package_is_not_compiled_again() {
     .unwrap();
     // Built outside `app`, whose listing the stamp records.
     std::fs::create_dir(dir.path().join("out")).unwrap();
-    let stamp = dir.path().join("out/app.build-stamp");
+    let exe = format!("out/app{}", std::env::consts::EXE_SUFFIX);
+    let stamp = dir.path().join(format!("{exe}.build-stamp"));
     let mut seen = Vec::new();
     for _ in 0..2 {
         let o = velt(dir.path(), &home, &["build", "-o", "../out/app"]);

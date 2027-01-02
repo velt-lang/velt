@@ -15,7 +15,7 @@
 #
 # Prints a line for each: `<program> ok|REFUSED|FAILED|DIFFERS|ROUNDS rounds=<n> check=<seconds>s [instr=<n>]`,
 # then the errors or the difference; exits with 1 unless all are ok. ROUNDS: it was checked more often than
-# `most` below allows (19 or 20 when this was written).
+# `most` below allows (3, 3 and 2 when this was written), or its rounds couldn't be counted.
 # Takes 2 to 5 minutes; they run at once, with up to 2 GB of memory each.
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -29,7 +29,7 @@ for a in "$@"; do
   esac
 done
 [ ${#programs[@]} -gt 0 ] || programs=(page idle core)
-declare -A most=([page]=25 [idle]=25 [core]=25)
+declare -A most=([page]=6 [idle]=6 [core]=6)
 # The commit of sigx whose output the .out files are.
 sigx=452906f
 mkdir -p "$work"
@@ -64,9 +64,10 @@ one() { # <program>
   # The last table is the program's; one before it is of the generators.
   local table rounds secs count=
   table=$(tac "$run/$1.err" | sed '/^velt-sema:   check  *[0-9.]* ms  x1$/q')
-  rounds=$(grep -oE '^velt-sema:   round: .* x[0-9]+$' <<< "$table" | grep -oE '[0-9]+$' | paste -sd+ - | bc)
+  # Nothing where no line has a count, which is no "ok".
+  rounds=$(awk '/^velt-sema:   round: .* x[0-9]+$/ { sub(/.* x/, ""); n += $0 } END { if (n) print n }' <<< "$table")
   secs=$(sed -nE 's/^velt-sema:   check +([0-9.]+) ms  x1$/\1/p' <<< "$table" | awk '{ printf "%.1f", $1 / 1000 }')
-  if [ $ok = ok ] && [ "${rounds:-0}" -gt "${most[$1]}" ]; then ok=ROUNDS; fi
+  if [ $ok = ok ] && { [ -z "$rounds" ] || [ "$rounds" -gt "${most[$1]}" ]; }; then ok=ROUNDS; fi
   if [ $instr = yes ]; then
     count=" instr=$(VELT_HOME=$run/home-$1 VELT_STD=$std valgrind --tool=cachegrind --cache-sim=no \
       --cachegrind-out-file="$run/$1.cachegrind" "$velt" check "$file" 2>&1 > /dev/null |
@@ -77,7 +78,7 @@ one() { # <program>
     case $ok in
       REFUSED) grep -h -A2 ': error: ' "$run/$1.out" "$run/$1.err" | head -30 ;;
       FAILED) grep -v '^velt-sema' "$run/$1.err" | tail -10 ;;
-      ROUNDS) echo "more than ${most[$1]} rounds; what started them:"; grep 'started over' "$run/$1.err" | sort | uniq -c ;;
+      ROUNDS) echo "more than ${most[$1]} rounds, or no count of them; what started them:"; grep 'started over' "$run/$1.err" | sort | uniq -c ;;
       DIFFERS) diff "$here/$1.out" "$run/$1.out" | head -20 ;;
     esac
   } > "$run/$1.said"

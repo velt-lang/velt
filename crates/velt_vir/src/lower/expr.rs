@@ -334,6 +334,9 @@ impl FnLower<'_, '_> {
             return self.c_value(d);
         }
         if let Some(slot) = self.slot_of(d) {
+            if let Some(f) = self.fixed_slot(d, slot) {
+                return f;
+            }
             // A module-level `let`: its slot, read in place (sema shares what it moves out).
             return Operand::Copy(self.module_slot(slot));
         }
@@ -498,6 +501,13 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 Some(self.may_be_string(t))
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::OwnHashBySecret),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.own_hash_by_secret(t))
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
