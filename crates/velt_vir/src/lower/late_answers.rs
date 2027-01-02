@@ -237,6 +237,11 @@ impl Cx<'_> {
                 }
             )*};
         }
+        // What the reflection slot answers, for the slots this pass makes below. One made before with
+        // fewer answers is made again in the next pass.
+        if !self.boxing.any_reflect.get() {
+            take!(reflect_names, reflect_values, reflect_hooks);
+        }
         // What `any_entries` asks, and nothing of how a value is held.
         take!(
             any_members,
