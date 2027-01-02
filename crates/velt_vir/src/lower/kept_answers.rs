@@ -64,15 +64,16 @@
 //! `assigned_fields`, `field_writes` and `value_params` keep what each definition says, and
 //! `callee_nodes` what each callee does by itself, of which `callee_stores` are made.
 //!
+//! **Made of the implementations** (`hir::Program::impls`): `iface_impls`, `impl_indexes`, `lay.adapters`,
+//! `dyn_modes_memo`. A save may add some, of types that are new with them: kept_impls.rs forgets the first two
+//! of their interfaces, compares the others, and who asked for all of an interface's is lowered again.
+//!
 //! **Depends only on declarations, the types, std or the options**, which a body edit leaves
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
 //! implementations):
 //! - `tracked`, `tracked_size`: caller-tracking is decided for std functions only.
 //! - `static_atomics`, `module_desc`: from the module globals and the slots sema gave
 //!   them (a changed slot is a changed declaration).
-//! - `dyn_modes_memo`: an interface slot's pass modes, which the interface check compares.
-//! - `iface_impls`, `impl_indexes`, `lay.adapters`: from `hir::Program::impls`, which the
-//!   interface check compares.
 //! - `new_tags`, `ext_memo`, `exists_memo`, `own_clones`, `honoured_clones`, `dispose_types`, `value_ids`,
 //!   `anon`, `answered_shapes`, `rejecting`, `shapes`, `reaches_fn_memo`, `reenters_memo`: from types, `extend` blocks and class
 //!   methods.
@@ -101,6 +102,8 @@
 //!   (passes.rs `Handed`).
 //!
 //! **Brought up to date at each use**: `held_types`, from `facts.dyn_types` (held_types.rs).
+//!
+//! **Brought up to date in the splice**: `was_unique` (`Cx::reached_otherwise`).
 //!
 //! **Lowering's own state** of the functions it builds, rebuilt with them or emptied once a
 //! pass ends: `funcs`, `work_map`, `queue`, `held` (module state's accesses until `velt_main`
@@ -140,6 +143,8 @@ pub(super) struct Asked {
     whole: Option<Whole>,
     /// What was edited.
     files: Edited,
+    /// The interfaces that have more implementations (kept_impls.rs).
+    more: Vec<DefId>,
 }
 
 /// The whole-program answers, as they were.
@@ -187,6 +192,8 @@ pub(in crate::lower) enum About {
     LooseWrites(TyId, u32),
     /// `Cx::unique_refs` of this type, where it said yes.
     Unique(TyId),
+    /// `Cx::impls_of` this interface.
+    Impls(DefId),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
 }
@@ -252,6 +259,7 @@ impl Cx<'_> {
         files: &Edited,
         literals: bool,
         same_callees: bool,
+        more: Vec<DefId>,
     ) -> Asked {
         let hir = self.hir;
         let edited = |d: DefId| files.has(hir.program(between()), d);
@@ -318,6 +326,7 @@ impl Cx<'_> {
             observers,
             whole,
             files: files.clone(),
+            more,
         }
     }
 
@@ -393,7 +402,7 @@ impl Cx<'_> {
             return Err("the edit makes `await` steps observable".into());
         }
         match asked.whole {
-            Some(was) => self.same_whole(was, &asked.files),
+            Some(was) => self.same_whole(was, &asked.files, &asked.more),
             None => Ok(vec![]),
         }
     }
@@ -410,7 +419,12 @@ impl Cx<'_> {
     /// The whole-program answers, computed again from the new program, are the old ones.
     /// Where what a function stores is another, who reads it is known: those functions, to build
     /// again (`Cx::readers`).
-    fn same_whole(&mut self, was: Whole, files: &Edited) -> Result<Vec<vir::FuncId>, String> {
+    fn same_whole(
+        &mut self,
+        was: Whole,
+        files: &Edited,
+        more: &[DefId],
+    ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
         let mut refs = was.refs;
@@ -434,7 +448,7 @@ impl Cx<'_> {
             }
             self.key_orders = Some(now);
         }
-        let mut changed = vec![];
+        let mut changed: Vec<About> = more.iter().map(|d| About::Impls(*d)).collect();
         if let (Some(was), Some(now)) = (was.fn_writes, &self.fn_writes) {
             let Some(others) = now.changed(&was, hir) else {
                 return differs("what the program stores");
@@ -488,6 +502,7 @@ impl Cx<'_> {
                         About::Reaches(..) => {
                             return differs("which params may reach a function value");
                         }
+                        About::Impls(_) => return differs("which types implement an interface"),
                         About::Assigned(..) | About::Written(..) | About::LooseWrites(..) => {
                             return differs("which fields code writes");
                         }

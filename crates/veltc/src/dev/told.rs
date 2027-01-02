@@ -147,7 +147,7 @@ mod tests {
         use crate::dev::listeners::{Handover, Report};
         let word = LastWord::default();
         let of = word.clone();
-        let dev = Handover::start(move |report| {
+        let dev = Handover::start(None, move |report| {
             if let Report::Told(pid, told) = report {
                 of.put(pid.unwrap_or(0), told);
             }

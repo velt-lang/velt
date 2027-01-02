@@ -151,22 +151,18 @@ describe("names", () => {
   it("never reach outside the registry's packages", async () => {
     const r = new TestRegistry();
     const [alice, _] = await withLib(r);
-    for (const name of [
-      "..",
-      "..%5Cother",
-      "..\\other",
-      ".auth",
-      ".staging",
-      "Lib",
-      "con",
-      "com1",
-    ]) {
+    // (A `Request` reads its path as a URL, so `..` and a backslash are gone: that names no package.
+    // As they are they come over a connection only: registry-server's tests send them.)
+    for (const path of ["../owners", "..\\other/owners", "../index", "..\\other/index"]) {
+      expect((await r.call("GET", path)).status).toBe(404);
+    }
+    for (const name of ["..%5Cother", ".auth", ".staging", "Lib", "con", "com1"]) {
       expect((await r.call("GET", `${name}/owners`)).status).toBe(400);
       expect((await r.call("PUT", `${name}/owners/bob`, alice)).status).toBe(400);
       expect((await r.call("GET", `${name}/index`)).status).toBe(400);
       expect((await r.call("PUT", `${name}/1.0.0`, alice)).status).toBe(400);
     }
-    for (const user of ["..", ".auth", "Bob", "..%5Cx", "con"]) {
+    for (const user of [".auth", "Bob", "..%5Cx", "con"]) {
       expect((await r.call("PUT", `lib/owners/${user}`, alice)).status).toBe(400);
     }
     const device = await r.call("PUT", "lib/owners/nul", alice);

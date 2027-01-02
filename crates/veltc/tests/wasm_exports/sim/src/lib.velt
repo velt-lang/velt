@@ -1,0 +1,59 @@
+// A program whose page calls it: what each export does, one worker of the page's or several at once.
+
+import { export as cExport } from "velt/ffi";
+
+const total = new Atomic<i64>(0);
+
+/** One lane's part of a step. The text is a block of the heap, which each thread has its own of. */
+@cExport("work")
+function work(phase: i32, lane: i32): i32 {
+  const text = `${phase}:${lane}`.repeat(4);
+  total.add(text.length as i64);
+  return phase * 10 + lane;
+}
+
+/** What all lanes added. */
+@cExport("total")
+function sum(): i64 {
+  return total.load();
+}
+
+/** Numbers of each kind, as JavaScript gives and takes them. */
+@cExport("mixed")
+function mixed(a: f32, b: f64, c: u8, d: bool, e: usize): f64 {
+  return (a as f64) + b + (c as f64) + (d ? 1 : 0) + (e as f64);
+}
+
+@cExport("flag")
+function flag(on: bool): i32 {
+  return on ? (on === true ? 7 : 8) : 0;
+}
+
+/** Frames of a stack of its own. */
+@cExport("deep")
+function deep(n: i32): i32 {
+  const here = [n, n + 1, n + 2];
+  if (n === 0) {
+    return here.length as i32;
+  }
+  const below = deep(n - 1);
+  return (below * 31 + here[below % 3]) % 1009;
+}
+
+/** What a page sees of a call's output, `main` ended or not. */
+@cExport("say")
+function say(n: i32): void {
+  console.log("said", n);
+}
+
+@cExport("boom")
+function boom(): void {
+  panic("from the page");
+}
+
+export const started = new Atomic<i32>(0);
+
+@cExport("starts")
+function starts(): i32 {
+  return started.load();
+}

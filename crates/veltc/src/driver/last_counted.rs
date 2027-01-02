@@ -237,7 +237,8 @@ fn starter_for(
     packages.into_iter().find_map(|p| {
         let mut starters = STARTS
             .iter()
-            .filter_map(|s| starter_of(cache, target, p, *s));
+            .filter_map(|s| starter_of(cache, target, p, *s))
+            .map(|s| s.for_program(program));
         starters.find(|s| s.is_start_of(p, program))
     })
 }
@@ -291,8 +292,9 @@ impl LastCounted {
         let (last, starter) = match std::env::var(COUNTED_START).as_deref() {
             Ok("off") => (Some(Entry::default()), None),
             Ok(package) => {
-                let mut starters =
+                let starters =
                     (STARTS.iter()).filter_map(|s| starter_of(cache, &target, package, *s));
+                let mut starters = starters.map(|s| s.for_program(program));
                 let starter = starters.find(|s| s.names_no_more(program));
                 (Some(Entry::default()), starter)
             }

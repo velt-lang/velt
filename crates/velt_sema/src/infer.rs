@@ -20,8 +20,9 @@ pub(crate) use walk::MatchWalk;
 pub(crate) enum Matching {
     #[default]
     No,
-    /// One, with the members of a union given to its type parameters in their order.
-    Context,
+    /// One, with the members of a union given to its type parameters in their order. The parameters
+    /// that may hold `null` or `undefined` too, and their type then ([`Ctx::beside_nothing`]).
+    Context(Vec<(u32, TyId)>),
     /// One, leaving those type parameters open ([`Ctx::untold_slots`]): those left so far.
     Untold(UntoldSlots),
 }
@@ -38,12 +39,21 @@ impl Ctx<'_> {
     /// ([`without_error_types`](crate::types::Types::without_error_types)): a slot may then be a
     /// type that is unknown only in its error types (`T` = `(x: i32) => i32 throws ?` for
     /// `const f: (x: i32) => i32 = id((x) => x + 1)`), so a closure argument of type `T` is
-    /// checked against it and infers its own error type, as in TS.
-    pub fn match_context(&mut self, pat: TyId, actual: TyId, slots: &mut [Option<TyId>]) {
-        self.matching_context = Matching::Context;
+    /// checked against it and infers its own error type, as in TS. Gives the slots that may hold
+    /// nothing too, with their type then (`Matching::Context`).
+    pub fn match_context(
+        &mut self,
+        pat: TyId,
+        actual: TyId,
+        slots: &mut [Option<TyId>],
+    ) -> Vec<(u32, TyId)> {
+        self.matching_context = Matching::Context(vec![]);
         self.match_ty(pat, actual, slots);
         self.match_through_impl(pat, actual, slots);
-        self.matching_context = Matching::No;
+        match std::mem::take(&mut self.matching_context) {
+            Matching::Context(wider) => wider,
+            _ => vec![],
+        }
     }
 
     /// [`Self::match_context`], but where nothing says which of `A` and `B` in an `A | B` is which
@@ -153,8 +163,11 @@ impl Ctx<'_> {
                 Some(as_) => self.match_iface_args(&ps, &as_, slots),
                 None => false,
             },
+            (TyKind::Option(p, n), TyKind::Option(a, m)) => {
+                let a = self.beside_nothing((p, n), (a, m));
+                self.match_ty(p, a, slots)
+            }
             (TyKind::Array(p), TyKind::Array(a))
-            | (TyKind::Option(p, _), TyKind::Option(a, _))
             | (TyKind::Shared(p), TyKind::Shared(a))
             | (TyKind::Ptr(p), TyKind::Ptr(a)) => self.match_ty(p, a, slots),
             (TyKind::Promise(p, pe), TyKind::Promise(a, ae)) => {

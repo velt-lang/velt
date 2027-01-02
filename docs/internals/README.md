@@ -317,6 +317,7 @@ whether it is implemented, partly implemented, accepted or proposed.
   background, so that a first build finds the unit, the functions and the counted types.
 - [Call variants](design/call-variants.md): `@variant`, a call whose literal argument shows it
   needs less taking a plainer function (`fetch("http://…")` without the TLS client).
+- [A program as a library](design/library.md): `velt build --emit lib`, started and driven by a host.
 - [Compiling std's Velt code once](design/std-object.md).
 - [Printing typed values](design/inspect-shapes.md).
 - [Source generators](design/source-generators.md): Velt code that generates Velt code at

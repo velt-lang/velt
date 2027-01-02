@@ -366,10 +366,17 @@ impl Ctx<'_> {
             return vec![];
         }
         let writes = self.held_writes();
+        // One frozen tells too: the record refuses each write then, by whatever name.
+        let changed =
+            !self.object_impls.views.writes.is_empty() || self.changes_records_otherwise();
+        let frozen = match changed {
+            true => self.frozen_as_writes(),
+            false => vec![],
+        };
         let compared = self.object_impls.views.compared.clone();
-        // (Also those the writes above leave out: by a record's name, or a key the program computes.)
-        let changes = !self.object_impls.views.writes.is_empty();
-        let records = match !changes && writes.is_empty() && compared.is_empty() {
+        // (A change by a record's name, or by a key the program computes, is none of `writes`.)
+        let untold = writes.is_empty() && compared.is_empty() && frozen.is_empty();
+        let records = match !changed && untold {
             true => vec![],
             false => self.held_records(),
         };
@@ -390,6 +397,7 @@ impl Ctx<'_> {
         let direct: Vec<_> = (self.object_impls.views.writes.iter().filter(|w| !w.2))
             .map(|(at, name, _)| (*at, name.clone()))
             .chain(self.object_impls.views.element_writes.iter().cloned())
+            .chain(frozen)
             .collect();
         let (mut out, mut told, mut told_any) = (vec![], Holders::default(), Holders::default());
         for t in to {

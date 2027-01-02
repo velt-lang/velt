@@ -45,6 +45,7 @@ impl FnLower<'_, '_> {
             return v;
         }
         let payload = self.cx.payload_ty(t);
+        self.cx.note_made(t);
         let p = self.counted_alloc_of(payload, t);
         let pp = self.operand_place(p.clone(), Ty::Ptr);
         self.assign(proj(&pp, Proj::Deref(payload)), Rvalue::Use(v));
@@ -70,7 +71,7 @@ impl FnLower<'_, '_> {
         let weak = self.cx.weak_capable(t);
         self.release_of(p, t, weak, |lw| {
             inner(lw, &value);
-            lw.counted_free(q, payload);
+            lw.boxed_free(q, t);
         });
         self.goto(done);
         self.switch_to(done);
@@ -98,7 +99,7 @@ impl FnLower<'_, '_> {
                 lw.goto(done);
             })
         });
-        let new = self.counted_alloc_of(payload, t);
+        let new = self.counted_alloc_copy(payload, t);
         if let Some(found) = found {
             self.record_copy(found, p.clone(), new.clone());
         }

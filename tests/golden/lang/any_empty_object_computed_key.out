@@ -1,0 +1,7 @@
+1 a {"a":1}
+{"7":"seven","n":1,"any":[0],"in closure":null} seven true 7,n,any,in closure
+{"8":"seven","n":2,"any":[1],"in closure":null} undefined true 8,n,any,in closure
+{"b":3,"c":"two","z":2} b,c,z 5
+{"t":true} {"u":1}
+{"n":1} {"t":"s"} {"list":[null]}
+{"late":1}

@@ -27,6 +27,7 @@ vpm.workspace = true
 velt_opt.workspace = true
 velt_fmt.workspace = true
 velt_lsp.workspace = true
+velt_js.workspace = true
 velt_tscompat.workspace = true
 velt_lint.workspace = true
 velt_doc = { path = "../velt_doc" }
@@ -66,5 +67,3 @@ object = { version = "0.39", default-features = false, features = ["std", "read_
 [build-dependencies]
 # src/dev/host.c: what `velt dev`'s programs and std's hook library take from `velt` (build.rs).
 cc = "1.5.1"
-# The checksum of packages/http-server (crates/vpm/src/tested_files.rs).
-sha2.workspace = true
