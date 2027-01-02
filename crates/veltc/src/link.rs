@@ -43,15 +43,21 @@ pub fn link_executable(
     }
     let stamp_path = stamp_path(exe);
     let linker = velt_link::linker_identity(target);
-    let key = link_key(
-        target,
-        &objects,
-        &runtime_lib,
-        strip_debug,
-        (native, c_libs),
-        &linker,
-    );
-    if std::fs::read_to_string(&stamp_path).ok() == Some(stamp(&key, exe)) {
+    let key_of = |objects: Objects| {
+        let rest = (native, c_libs);
+        link_key(target, objects, &runtime_lib, strip_debug, rest, &linker)
+    };
+    let old = std::fs::read_to_string(&stamp_path).unwrap_or_default();
+    // Std's objects are megabytes: read only where their sizes and times don't tell.
+    let stats: Vec<_> = objects.iter().map(|o| file_stamp(o)).collect();
+    let seen = key_of(Objects::Seen(&objects, &stats));
+    if old.ends_with(&stamp(&seen, exe)) && older(&stats, &stamp_path) {
+        return Ok(Linked::UpToDate);
+    }
+    let key = key_of(Objects::Read(&objects));
+    let both = || stamp(&key, exe) + &stamp(&seen, exe);
+    if old.starts_with(&stamp(&key, exe)) {
+        let _ = std::fs::write(&stamp_path, both());
         return Ok(Linked::UpToDate);
     }
     // A link that fails half-way must not leave a stamp that matches the old executable.
@@ -79,7 +85,7 @@ pub fn link_executable(
     linked?;
     // Best effort: without a stamp the next build just links again. A library's objects are gone by then.
     if library.is_none() {
-        let _ = std::fs::write(&stamp_path, stamp(&key, exe));
+        let _ = std::fs::write(&stamp_path, both());
     }
     Ok(Linked::Linked)
 }
@@ -206,13 +212,34 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|e| format!("cannot write `{}`: {e}", path.display()))
 }
 
-/// Hash of everything the link reads or is configured by: target, settings, object contents, the
+/// What a link's key takes of its objects.
+#[derive(Clone, Copy)]
+enum Objects<'a> {
+    /// What is in them.
+    Read(&'a [PathBuf]),
+    /// Their paths, and their sizes and times.
+    Seen(&'a [PathBuf], &'a [Stat]),
+}
+
+/// A file's size and time, if it is there.
+type Stat = Option<(u64, SystemTime)>;
+
+/// Are objects with these `stats` older than the stamp at `stamp`? One that isn't may have been written again
+/// at the same time as before, as far as the file system keeps it.
+fn older(stats: &[Stat], stamp: &Path) -> bool {
+    file_stamp(stamp).is_some_and(|(_, stamp)| {
+        let older = |o: &Stat| o.is_some_and(|(_, time)| time < stamp);
+        stats.iter().all(older)
+    })
+}
+
+/// Hash of everything the link reads or is configured by: target, settings, the objects, the
 /// archive and native libraries (path, size,
 /// modification time) and the linker ([`velt_link::linker_identity`]: the bundled lld and kit,
 /// or `$VELT_LINKER`).
 fn link_key(
     target: &str,
-    objects: &[PathBuf],
+    objects: Objects,
     runtime_lib: &Path,
     strip_debug: bool,
     (native, c_libs): (&[velt_link::NativeLink], &[String]),
@@ -220,8 +247,9 @@ fn link_key(
 ) -> String {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (target, strip_debug).hash(&mut h);
-    for o in objects {
-        std::fs::read(o).ok().hash(&mut h);
+    match objects {
+        Objects::Read(objects) => (objects.iter()).for_each(|o| std::fs::read(o).ok().hash(&mut h)),
+        Objects::Seen(objects, stats) => (objects, stats).hash(&mut h),
     }
     runtime_lib.hash(&mut h);
     file_stamp(runtime_lib).hash(&mut h);
@@ -240,13 +268,14 @@ fn link_key(
     format!("{:016x}", h.finish())
 }
 
-/// The stamp file's contents: the link key and the executable it produced (size, modification
-/// time), so a replaced or deleted executable is linked again.
+/// A line of the stamp file: a link key and the executable it produced (size, modification
+/// time), so a replaced or deleted executable is linked again. The file has two, of the objects as they
+/// were read and as they were seen (`Objects`).
 fn stamp(key: &str, exe: &Path) -> String {
     format!("{key} {:?}\n", file_stamp(exe))
 }
 
-fn file_stamp(path: &Path) -> Option<(u64, SystemTime)> {
+fn file_stamp(path: &Path) -> Stat {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.len(), meta.modified().ok()?))
 }
@@ -322,23 +351,79 @@ mod tests {
         std::fs::write(&rt, b"runtime").unwrap();
         let objs = [obj.clone()];
         const NONE: (&[velt_link::NativeLink], &[String]) = (&[], &[]);
-        let key = link_key("t", &objs, &rt, false, NONE, "L");
-        assert_eq!(key, link_key("t", &objs, &rt, false, NONE, "L"));
-        assert_ne!(key, link_key("t", &objs, &rt, true, NONE, "L"));
-        assert_ne!(key, link_key("u", &objs, &rt, false, NONE, "L"));
+        let key = link_key("t", Objects::Read(&objs), &rt, false, NONE, "L");
+        assert_eq!(
+            key,
+            link_key("t", Objects::Read(&objs), &rt, false, NONE, "L")
+        );
+        assert_ne!(
+            key,
+            link_key("t", Objects::Read(&objs), &rt, true, NONE, "L")
+        );
+        assert_ne!(
+            key,
+            link_key("u", Objects::Read(&objs), &rt, false, NONE, "L")
+        );
         let native = [velt_link::NativeLink {
             shared: rt.clone(),
             import_lib: None,
             static_obj: None,
         }];
-        assert_ne!(key, link_key("t", &objs, &rt, false, (&native, &[]), "L"));
+        assert_ne!(
+            key,
+            link_key("t", Objects::Read(&objs), &rt, false, (&native, &[]), "L")
+        );
         // Another C library (`native.c`) links again.
         let sqlite = ["-lsqlite3".to_string()];
-        assert_ne!(key, link_key("t", &objs, &rt, false, (&[], &sqlite), "L"));
+        assert_ne!(
+            key,
+            link_key("t", Objects::Read(&objs), &rt, false, (&[], &sqlite), "L")
+        );
         // Another linker (bundled ↔ system, another kit) links again.
-        assert_ne!(key, link_key("t", &objs, &rt, false, NONE, "M"));
+        assert_ne!(
+            key,
+            link_key("t", Objects::Read(&objs), &rt, false, NONE, "M")
+        );
         std::fs::write(&obj, b"two").unwrap();
-        assert_ne!(key, link_key("t", &objs, &rt, false, NONE, "L"));
+        assert_ne!(
+            key,
+            link_key("t", Objects::Read(&objs), &rt, false, NONE, "L")
+        );
+    }
+
+    /// An object is read where its size and time don't say that it is the one linked.
+    #[test]
+    fn an_object_written_again_is_seen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (obj, at) = (tmp.path().join("a.o"), tmp.path().join("stamp"));
+        let time = |path: &Path, secs: u64| {
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000 + secs);
+            file.set_modified(time).unwrap();
+        };
+        let write = |path: &Path, text: &str, secs: u64| {
+            std::fs::write(path, text).unwrap();
+            time(path, secs);
+        };
+        let objs = [obj.clone()];
+        let stats = || [file_stamp(&obj)];
+        let seen = || {
+            let objects = Objects::Seen(&objs, &stats());
+            link_key("t", objects, &at, false, (&[], &[]), "L")
+        };
+        write(&at, "", 10);
+        write(&obj, "one", 5);
+        let first = seen();
+        assert!(older(&stats(), &at));
+        write(&obj, "two", 6);
+        assert_ne!(seen(), first);
+        write(&obj, "longer", 5);
+        assert_ne!(seen(), first);
+        // At the time of the stamp: another of the same size may come at that time.
+        write(&obj, "one", 10);
+        assert!(!older(&stats(), &at));
+        std::fs::remove_file(&obj).unwrap();
+        assert!(!older(&stats(), &at));
     }
 
     #[test]
