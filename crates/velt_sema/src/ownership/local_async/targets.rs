@@ -200,6 +200,12 @@ impl Literals {
         out
     }
 
+    /// The interfaces an `any` is converted to, and whether an extern may hand the program a value
+    /// made outside it: what an interface's value may be beside its implementations'.
+    pub(in crate::ownership) fn made_elsewhere(&self) -> (&[DefId], bool) {
+        (&self.from_any, self.outside)
+    }
+
     /// The function values the program and its packages make.
     pub(super) fn values(&self) -> &[DefId] {
         &self.values
