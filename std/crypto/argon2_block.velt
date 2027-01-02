@@ -1,0 +1,147 @@
+// velt/crypto (internal): Argon2's compression function (RFC 9106 §3.5): two blocks of 128 words
+// into one, by BLAKE2b's rounds with a multiplication in each addition, over the rows and then
+// the columns of an 8 x 8 matrix of 16-byte cells. A cell is a vector of two words, and a round
+// does two of BLAKE2b's four quarters at a time in each half.
+
+import { inline, noInline } from "velt/lang/intrinsics";
+
+// Declared here, not taken from `velt/simd`: loading all of it costs compile time, and the loads
+// and stores are unchecked, as `fillBlock` checks the blocks' ranges once.
+declare function velt_simd_u64x2_splat(x: u64): u64x2;
+declare function velt_simd_u64x2_load(from: u64[], at: u64): u64x2;
+declare function velt_simd_u64x2_store(v: u64x2, to: u64[], at: u64);
+declare function velt_simd_u64x2_add(a: u64x2, b: u64x2): u64x2;
+declare function velt_simd_u64x2_mul(a: u64x2, b: u64x2): u64x2;
+declare function velt_simd_u64x2_and(a: u64x2, b: u64x2): u64x2;
+declare function velt_simd_u64x2_or(a: u64x2, b: u64x2): u64x2;
+declare function velt_simd_u64x2_xor(a: u64x2, b: u64x2): u64x2;
+declare function velt_simd_u64x2_shl(v: u64x2, count: u32): u64x2;
+declare function velt_simd_u64x2_shr(v: u64x2, count: u32): u64x2;
+declare function velt_simd_u64x2_zip_low(a: u64x2, b: u64x2): u64x2;
+declare function velt_simd_u64x2_zip_high(a: u64x2, b: u64x2): u64x2;
+
+/** The words of a block: 1 KiB. */
+export const WORDS: usize = 128;
+
+@inline("always")
+function rotr(x: u64x2, n: u32): u64x2 {
+  return velt_simd_u64x2_or(velt_simd_u64x2_shr(x, n), velt_simd_u64x2_shl(x, 64 - n));
+}
+
+// x + y + 2 · low32(x) · low32(y): what makes a block cost a multiplier's time, on any machine.
+@inline("always")
+function addMul(x: u64x2, y: u64x2): u64x2 {
+  const low = velt_simd_u64x2_splat(0xffffffff);
+  const product = velt_simd_u64x2_mul(velt_simd_u64x2_and(x, low), velt_simd_u64x2_and(y, low));
+  const sum = velt_simd_u64x2_add(x, y);
+  return velt_simd_u64x2_add(sum, velt_simd_u64x2_add(product, product));
+}
+
+// The second word of `x` and the first of `y`.
+@inline("always")
+function across(x: u64x2, y: u64x2): u64x2 {
+  const turned = velt_simd_u64x2_zip_low(velt_simd_u64x2_zip_high(y, y), y);
+  return velt_simd_u64x2_zip_high(x, turned);
+}
+
+// A round over the eight cells of `v` at `at` and each `step` words on.
+@inline("always")
+function round(v: u64[], at: u64, step: u64) {
+  let a0 = velt_simd_u64x2_load(v, at);
+  let a1 = velt_simd_u64x2_load(v, at + step);
+  let b0 = velt_simd_u64x2_load(v, at + 2 * step);
+  let b1 = velt_simd_u64x2_load(v, at + 3 * step);
+  let c0 = velt_simd_u64x2_load(v, at + 4 * step);
+  let c1 = velt_simd_u64x2_load(v, at + 5 * step);
+  let d0 = velt_simd_u64x2_load(v, at + 6 * step);
+  let d1 = velt_simd_u64x2_load(v, at + 7 * step);
+  // Once over the columns of the 4 x 4 words, once over the diagonals, turned into columns.
+  for (let half: usize = 0; half < 2; half++) {
+    a0 = addMul(a0, b0);
+    a1 = addMul(a1, b1);
+    d0 = rotr(velt_simd_u64x2_xor(d0, a0), 32);
+    d1 = rotr(velt_simd_u64x2_xor(d1, a1), 32);
+    c0 = addMul(c0, d0);
+    c1 = addMul(c1, d1);
+    b0 = rotr(velt_simd_u64x2_xor(b0, c0), 24);
+    b1 = rotr(velt_simd_u64x2_xor(b1, c1), 24);
+    a0 = addMul(a0, b0);
+    a1 = addMul(a1, b1);
+    d0 = rotr(velt_simd_u64x2_xor(d0, a0), 16);
+    d1 = rotr(velt_simd_u64x2_xor(d1, a1), 16);
+    c0 = addMul(c0, d0);
+    c1 = addMul(c1, d1);
+    b0 = rotr(velt_simd_u64x2_xor(b0, c0), 63);
+    b1 = rotr(velt_simd_u64x2_xor(b1, c1), 63);
+    // Each row turned by one, two and three words, and the other way back.
+    const back = half == 1;
+    const b2 = back ? across(b1, b0) : across(b0, b1);
+    b1 = back ? across(b0, b1) : across(b1, b0);
+    b0 = b2;
+    const c2 = c0;
+    c0 = c1;
+    c1 = c2;
+    const d2 = back ? across(d0, d1) : across(d1, d0);
+    d1 = back ? across(d1, d0) : across(d0, d1);
+    d0 = d2;
+  }
+  velt_simd_u64x2_store(a0, v, at);
+  velt_simd_u64x2_store(a1, v, at + step);
+  velt_simd_u64x2_store(b0, v, at + 2 * step);
+  velt_simd_u64x2_store(b1, v, at + 3 * step);
+  velt_simd_u64x2_store(c0, v, at + 4 * step);
+  velt_simd_u64x2_store(c1, v, at + 5 * step);
+  velt_simd_u64x2_store(d0, v, at + 6 * step);
+  velt_simd_u64x2_store(d1, v, at + 7 * step);
+}
+
+@noInline
+function rangeFault(): never {
+  panic("ICE: an Argon2 block past its memory");
+}
+
+/** Two blocks for `fillBlock` to work in, so that it allocates nothing. */
+export function workBlocks(): u64[] {
+  const out: u64[] = [];
+  for (let i: usize = 0; i < 2 * WORDS; i++) {
+    out.push(0);
+  }
+  return out;
+}
+
+/**
+ * The block of `m` at `z` from those at `x` and `y`; `over`: with what was there (the passes after
+ * the first). `work` is `workBlocks()`.
+ */
+export function fillBlock(m: u64[], x: usize, y: usize, z: usize, over: bool, work: u64[]) {
+  const most = m.length;
+  if (most < WORDS || x > most - WORDS || y > most - WORDS || z > most - WORDS) {
+    rangeFault();
+  }
+  if (work.length < 2 * WORDS) {
+    rangeFault();
+  }
+  const keep = WORDS as u64;
+  for (let i: u64 = 0; i < keep; i += 2) {
+    const w = velt_simd_u64x2_xor(
+      velt_simd_u64x2_load(m, x as u64 + i),
+      velt_simd_u64x2_load(m, y as u64 + i),
+    );
+    velt_simd_u64x2_store(w, work, i);
+    const old = over ? velt_simd_u64x2_load(m, z as u64 + i) : velt_simd_u64x2_splat(0);
+    velt_simd_u64x2_store(velt_simd_u64x2_xor(w, old), work, keep + i);
+  }
+  for (let i: u64 = 0; i < 8; i++) {
+    round(work, 16 * i, 2);
+  }
+  for (let i: u64 = 0; i < 8; i++) {
+    round(work, 2 * i, 16);
+  }
+  for (let i: u64 = 0; i < keep; i += 2) {
+    const w = velt_simd_u64x2_xor(
+      velt_simd_u64x2_load(work, i),
+      velt_simd_u64x2_load(work, keep + i),
+    );
+    velt_simd_u64x2_store(w, m, z as u64 + i);
+  }
+}

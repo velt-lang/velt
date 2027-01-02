@@ -470,7 +470,7 @@ pub use lower::entries::PREFIX as ENTRY_PREFIX;
 pub const ENV_DROP_WRAPPER: &str = "_Genv_drop_wraps";
 pub use lower::{
     other_types, AskedProgram, Changed, CountedSeed, Delta, FnAsked, KeptLowering, Refused,
-    RECORDS_ASKED, REFRESH, SLOT_INIT,
+    MODULE_ACCESS, MODULE_COPY, RECORDS_ASKED, REFRESH, SLOT_INIT,
 };
 
 /// CONTRACT: lower a checked program. Infallible for any `Program` sema accepted

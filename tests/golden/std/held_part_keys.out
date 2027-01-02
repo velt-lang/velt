@@ -1,0 +1,6 @@
+vector 3000 1500 1500
+vector unknown 3000 1500 1500
+struct unknown 3000 1500 1500
+interface 3000 1500 1500
+mixed 3000 1500 1500
+true true true true true false 7

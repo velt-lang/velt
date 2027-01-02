@@ -1,0 +1,50 @@
+// velt/jsx's elements, and an output of text that JSX is written to.
+import { escapeHtml, StringBuilder } from "velt/text";
+import * as std from "velt/jsx/jsx-runtime";
+import { renderToStringSync } from "velt/jsx";
+
+export * from "velt/jsx/jsx-runtime";
+
+export class Out {
+  text: StringBuilder = new StringBuilder(4096);
+}
+
+export function jsxWriteMarkup(out: Out, markup: string): void {
+  out.text.append(markup);
+}
+
+export function jsxMarkupBuilder(out: Out): StringBuilder {
+  return out.text;
+}
+
+export function jsxWriteText(out: Out, text: string): void {
+  out.text.append(escapeHtml(text));
+}
+
+export function jsxWriteAttr<V>(out: Out, name: string, value: V): void {
+  if (typeIs<V, string>()) {
+    out.text.append(` ${name}="`);
+    out.text.append(escapeHtml(asType<string>(value)));
+    out.text.append("\"");
+  } else if (typeIs<V, number>()) {
+    out.text.append(` ${name}="${asType<number>(value)}"`);
+  } else if (typeIs<V, boolean>()) {
+    if (asType<boolean>(value)) {
+      out.text.append(` ${name}`);
+    }
+  } else if (typeIs<V, std.AttrValue>()) {
+    out.text.append(std.jsxAttr(name, asType<std.AttrValue>(value)));
+  }
+}
+
+export function jsxWriteChild(out: Out, child: std.Child): void {
+  if (child !== null && typeof child !== "boolean") {
+    out.text.append(renderToStringSync(std.Fragment([child], null)));
+  }
+}
+
+export function jsxWritten(write: (out: Out) => void): std.Element {
+  const out = new Out();
+  write(out);
+  return std.jsxTemplateString(out.text.take());
+}

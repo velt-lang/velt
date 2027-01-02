@@ -503,6 +503,13 @@ impl FnLower<'_, '_> {
                 Some(self.may_be_string(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::OwnHashBySecret),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.own_hash_by_secret(t))
+            }
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
                 args,
             } => self.promise_folded(args),
