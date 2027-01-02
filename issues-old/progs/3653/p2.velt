@@ -1,0 +1,4 @@
+const d = new Date(Date.UTC(2000, 0, 1)); d.setUTCFullYear(0);
+console.log(d.toLocaleDateString());
+d.setUTCFullYear(-1);
+console.log(d.toLocaleString());

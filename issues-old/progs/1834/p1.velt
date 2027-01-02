@@ -1,0 +1,2 @@
+try { console.log(JSON.stringify({ a: 1 }, (k: string, v: JsonValue) => { if (k === "a") throw new Error("no"); return v; })); }
+catch (e) { console.log("caught", (e as Error).message); }

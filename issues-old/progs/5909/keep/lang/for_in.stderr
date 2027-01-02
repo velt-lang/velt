@@ -1,0 +1,2 @@
+for_in.velt:48:5: error: cannot assign to `k`, which borrows an array element
+  = note: index the array to replace an element: `xs[i] = v`

@@ -1,0 +1,6 @@
+interface CF { (props: any): any; __name?: string }
+const c: CF = (props: any) => props + 1;
+const t: any = c;
+console.log(t(5));
+t.extra = 2;
+console.log(t.extra);

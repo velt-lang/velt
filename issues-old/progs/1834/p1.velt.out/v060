@@ -1,0 +1,4 @@
+p1.velt:1:90: error: this function throws `Error`, but the function type it is used as does not allow throwing
+  = note: it is used as `(string, JsonValue) => JsonValue | undefined`
+  = note: catch the error inside the function, or write the function type with `throws Error`
+exit 1

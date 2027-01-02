@@ -1,0 +1,15 @@
+p1.velt:1:64: error: mismatched types
+  = note: expected f64, found T
+
+p1.velt:1:90: error: mismatched types
+  = note: expected T, found f64
+
+p1.velt:1:102: error: mismatched types
+  = note: expected f64, found T
+
+p1.velt:1:106: error: `new Array(n)` would hold `n` empty slots, which Velt has no value for
+  = note: write `new Array<T>(n).fill(value)` or `Array.from({ length: n }, (_, i) => ...)`
+
+p1.velt:1:143: error: cannot apply binary operator `*` to type `T`
+  = note: help: bound the type parameter by `velt/ops`' interface for it, such as `T extends Mul<f64>`
+exit 1

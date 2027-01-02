@@ -1,0 +1,2 @@
+interface Set { x: number }
+console.log(new Set([1]).size);

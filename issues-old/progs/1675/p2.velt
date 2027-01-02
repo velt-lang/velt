@@ -1,0 +1,7 @@
+interface G { name: string; tag?: string; }
+const e: G = { name: "e" } as any;
+console.log(e.name, e.tag);
+const u: unknown = { kind: "a", hi: () => 1 };
+interface H { kind: "a"; hi(): number }
+const h = u as H;
+console.log(h.kind, h.hi());

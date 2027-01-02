@@ -1,0 +1,6 @@
+import { spawn } from "velt/process/child";
+async function main() {
+  const p = spawn("sh", ["-c", "ls -l /proc/$$/fd/0 >&2; cat; echo rc=$? >&2"], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+  await p.wait();
+}
+main();

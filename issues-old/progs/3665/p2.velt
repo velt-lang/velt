@@ -1,0 +1,2 @@
+const o = { s: "a".repeat(10005) };
+console.log(o);

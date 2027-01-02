@@ -1,0 +1,7 @@
+const x: any = [1, 2, { z: "q" }];
+console.log(JSON.stringify(x));
+const k = Symbol("s") as unknown as string;
+console.log(typeof k);
+const o = { a: 1 };
+Object.defineProperty(o, "a", { get: () => 5 });
+console.log(o.a);

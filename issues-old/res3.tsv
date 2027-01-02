@@ -86,3 +86,19 @@
 3720	LATER	non-async stream start returning a promise of a value still not waited for: Uncaught Error; rare shape	3720/b1.velt
 3717	LATER	cancel of ReadableStream.from still settles out of Node's order	3717/b1.velt
 3708	LATER	speed only: devirtualization at lowering	
+3701	LATER	console.assert, group, groupEnd, groupCollapsed still missing (no function in console)	3701/p1.velt
+3700	LATER	console.log(...args) still refused: spread arguments not supported yet	3700/p1.velt
+3699	LATER	console.log("x", null) still refused: cannot infer the type of null (v0.6.0 too)	3699/p1.velt
+3698	NICE	Map subclass prints MyMap(1) [Map], Node prints MyMap(1)	3698/p1.velt
+3692	LATER	async generator resumption for a queued next() is still a microtask late	3692/b1.velt
+3679	DONE	subclass with a Promise field held as base (class and Map) printed {"a":1,"p":{}} and {"p":{}}, function and null fields as Node	3679/b1.velt 3679/p2.velt
+3674	LATER	URL subclass name fixed; new URLSearchParams from pairs or a record still refused with mismatched types (v0.6.0 too)	3674/p1.velt 3674/p2.velt
+3666	NICE	nested DataView still prints the whole buffer where Node prints [ArrayBuffer]	3666/p1.velt
+3665	NICE	strings over 10000 characters inside an object are printed whole; Node cuts them with ... 5 more characters	3665/p2.velt
+3664	NICE	new URL("blob:https://a.b/uuid").origin prints null, Node https://a.b	3664/p1.velt
+3663	LATER	internationalized host names still rejected as Invalid URL (needs IDNA)	3663/p1.velt
+3660	LATER	defineProperty through a record view still does not reach the source (undefined, Node 3); rare	3660/b1.velt
+3655	LATER	JSON.stringify of an ArrayBufferView still a compile error (v0.6.0 too)	3655/p1.velt
+3653	LATER	toLocaleDateString with locale arguments is refused, so the BC year shape cannot be written with en-US (v0.6.0 too)	3653/p1.velt
+3650	LATER	this-reading method value through a field calls with the wrong this (g, Node o); through a function result now refused; rare	3650/p1.velt 3650/p2.velt
+3646	NICE	with stdin closed at start the runtime's eventpoll lands on fd 0 and an inheriting child cat fails; Node opens /dev/null	3646/m1/child.velt

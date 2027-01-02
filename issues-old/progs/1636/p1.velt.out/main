@@ -1,0 +1,3 @@
+p1.velt:1:6: error: `Color` is used before its declaration
+  = note: top-level statements and declarations run in order: this statement runs before the declaration is evaluated (JavaScript throws a `ReferenceError` here); move the declaration up, or the statement down
+exit 1

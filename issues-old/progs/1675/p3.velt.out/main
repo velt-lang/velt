@@ -1,0 +1,4 @@
+p3.velt:3:26: error: `g` is used before its declaration
+  = note: the later declaration of `g` in this block hides the outer `g` from the block's start: for a `let` or `const`, TypeScript reports this too (TS2448) and JavaScript throws a `ReferenceError`; a `var`, which JavaScript reads as `undefined` here, is not hoisted by Velt
+  = note: declare `g` before its first use, or rename one of them
+exit 1

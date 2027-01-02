@@ -1,0 +1,3 @@
+p2.velt:6:1: error: `Object.defineProperty` of an accessor `a` on `o`, whose object literal has no getter `a`, is not supported yet
+  = note: Velt turns the accessors of the literal into ones the call can replace: write the property as `get a() { … }` in the literal, and declare it in its interface
+exit 1

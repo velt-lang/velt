@@ -1,0 +1,2 @@
+function f(n: number) { const k = () => 2; class A { m() { return k() + n; } } return new A().m(); }
+console.log(f(1));

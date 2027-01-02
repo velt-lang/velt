@@ -1,0 +1,2 @@
+function f<T extends number>(n: T): number { const m: number = n; console.log(m + 1, n > 2, Math.abs(n), new Array<number>(n).length); return n * 2; }
+console.log(f(3));

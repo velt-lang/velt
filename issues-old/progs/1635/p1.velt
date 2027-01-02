@@ -1,0 +1,3 @@
+type D<T = number> = string | T | D[];
+const a: D<boolean> = [1, "s"];
+console.log(a);

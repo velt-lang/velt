@@ -1,0 +1,3 @@
+const s = { n: 9007199254740993 as i64 };
+console.log(JSON.stringify(s));
+console.log(JSON.stringify(s, (k: string, v: JsonValue) => v));

@@ -1,0 +1,5 @@
+function f(u: unknown) { if (Array.isArray(u)) { console.log(u.map((x) => [x, x]).flat().length); console.log(u.toSorted()); } }
+f([1, 2, 3]);
+const m: any = [1];
+try { m.forEach(() => { throw new Error("t"); }); } catch (e) { console.log("caught"); }
+try { m.forEach(5); } catch (e) { console.log("caught2"); }

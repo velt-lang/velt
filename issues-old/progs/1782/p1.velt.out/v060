@@ -1,0 +1,6 @@
+p1.velt:4:27: error: mismatched types
+  = note: expected Promise<string>, found Promise<string, E1>
+
+p1.velt:7:25: error: mismatched types
+  = note: expected Promise<string>, found Promise<string, E1>
+exit 1

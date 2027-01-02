@@ -1,0 +1,2 @@
+Uncaught TypeError: calling 'flat' through `any` is not supported for this value yet (#924) at p3.velt:1:62
+exit 1

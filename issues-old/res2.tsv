@@ -111,3 +111,7 @@
 4511	MUST	Node goes on (class instances are extensible; the issue's premise is wrong), main now ends with Uncaught TypeError on a new key through a Record view or Object.assign onto a class instance; v0.6.0 ran on	4511/p1.velt,4511/p3.velt,4511/p4.velt,4511/p2.velt,4511/b1.velt
 4503	LATER	speed of JSON.stringify for reordered keys; needs benchmarks	-
 4501	LATER	.length of a tuple view after push still 2 (Node 3); generic tuple widening to nullable element refused	4501/p1.velt,4501/p2.velt
+4500	DONE	ran a dynamic program: prints as Node; its VIR (--emit vir) has no ArrayView or ClassMarker static; NEVER_DYNAMIC now matches by definition	4500/p1.velt
+4497	LATER	feature: return v in a generator is still a compile error	4497/p1.velt
+4482	MUST	a generic pick ({} as Pick<T,K> filled in a loop) crashes with TypeError when keys are set in another order than declared, e.g. pick(u, ['email','id']); else lists keys in the wrong order (v0.6.0 crashed too)	4482/p1.velt,4482/b1.velt
+4481	LATER	a string key starting with U+FFFF still loses it in the null read TypeError message	4481/b1.velt

@@ -1,0 +1,6 @@
+let n = 0;
+const f: any = async (x: any) => { n += x; };
+f(2);
+console.log(n);
+function g<K extends string>(k: K): string { return k; }
+console.log(g("a"));

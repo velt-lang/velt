@@ -1,0 +1,6 @@
+const dv: any = new DataView(new ArrayBuffer(2));
+console.log("at" in dv);
+const u: any = new URLSearchParams("a=1");
+console.log("forEach" in u, "nosuch" in u);
+const a: any = [];
+console.log("[Symbol.iterator]" in a);

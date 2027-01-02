@@ -1,0 +1,2 @@
+function f(u: number | undefined, o: any) { const r = u === undefined ? "none" : o.n; return r; }
+console.log(f(1, { n: 1 }));

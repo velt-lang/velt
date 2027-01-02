@@ -1,0 +1,13 @@
+a,b,d true {"a":1,"b":2}
+A { a: 1, b: 2, d: undefined }
+a,b,d,e {"a":1,"b":2,"d":3,"e":2}
+a,b,d true
+a,b,d
+a,b,d a,b,d
+a,b,d false {"a":1,"b":2,"d":4}
+a,b,d,e {"a":1,"b":2,"d":4,"e":6}
+a,b false {"a":1,"b":2}
+true [ 'label', 'count' ]
+true [ 'name', 'onEvent' ]
+true true [ 'a', 'b', 'd' ] [ 'a', 'b', 'd' ]
+{"d":5,"a":1,"b":2} {"d":7,"a":1,"b":2}
