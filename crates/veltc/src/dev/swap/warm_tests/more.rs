@@ -443,6 +443,31 @@ function main() { console.log(shown(1), 0); }
     }
 }
 
+/// The text of a list of a type parameter's values asks whether the program has an interface: one more is no other answer,
+/// the first one is.
+#[test]
+fn an_interface_more_is_checked_from_the_kept_check_where_there_was_one() {
+    let src = "function shown<T>(xs: T[]): string { return `${xs}`; }
+function main() { console.log(shown([1, 2]), 0); }
+";
+    let one = format!("interface One {{ a: number; }}\n{src}");
+    let more = |src: &str| {
+        let used = src.replace(", 0); }", ", sum({ x: 1, y: 2 })); }");
+        used + "interface Two { x: number; y: number; }\nfunction sum(t: Two): number { return t.x + t.y; }\n"
+    };
+    let mut d = Differential::start(&[("main.velt", &one)]).expect("the program builds");
+    for text in [&more(&one), &one, &more(&one)] {
+        let out = d.reload(&[("main.velt", text)]);
+        assert!(matches!(out, Reload::Warm), "{out:?}");
+    }
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let out = d.reload(&[("main.velt", &more(src))]);
+    assert!(
+        matches!(&out, Reload::Refused(why) if why.contains("a type that code asked about")),
+        "{out:?}"
+    );
+}
+
 /// What one alone reached of std goes with it, used before or not: code that is kept may call it.
 #[test]
 fn what_one_reached_of_std_goes_with_it() {
