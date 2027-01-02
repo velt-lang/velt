@@ -2,10 +2,16 @@
 // `RangeError` (velt_common `std_hooks/range_faults.rs`, #4186): it throws Node's error where the
 // method stops the program. The compiler calls it.
 
-/** `d.toISOString()`, throwing for an invalid date. */
+import { DATE_ISO } from "velt/lang/hooks/keys";
+
+/**
+ * `d.toISOString()` of `Date` itself, throwing for an invalid date. Not by a call of the method: in
+ * `super.toISOString()` of a class that overrides it, that would be the override again.
+ */
 export function toIsoStringOrThrow(d: Date): string {
-  if (isNaN(d.getTime())) {
+  const text = d[DATE_ISO]();
+  if (text === null) {
     throw new RangeError("Invalid time value");
   }
-  return d.toISOString();
+  return text;
 }
