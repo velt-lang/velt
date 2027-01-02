@@ -13,6 +13,8 @@ export const COMPILER_VAR: string = "VELT_COMPILER";
 /** What `veltc toolchain-info` prints. */
 export type ToolchainInfo = {
   version: string;
+  /** The commit it was built of. */
+  commit: string;
   /** The release this toolchain was built for (`v0.6.0`), or "" for any other commit. */
   releaseTag: string;
   /** The machine's target triple. */
