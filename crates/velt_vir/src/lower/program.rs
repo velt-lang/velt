@@ -337,8 +337,7 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in the
-    /// same mode.
+    /// The function for `work` called directly from code of read mode `mode`: it runs in the same mode.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }

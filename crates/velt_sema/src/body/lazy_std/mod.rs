@@ -258,10 +258,8 @@ pub(crate) struct Lazy {
     /// The build is for the `velt dev` JIT (`CheckOptions::jit`): a `with` demands the hooks that
     /// count its `Mutex` (`Construct::MutexHeld`).
     pub jit: bool,
-    /// `velt dev` runs the program (`CheckOptions::supervised`).
-    pub supervised: bool,
-    /// The build makes the patterns' programs (`CheckOptions::regex_images`).
-    pub regex_images: bool,
+    pub supervised: bool, // `velt dev` runs the program (`CheckOptions::supervised`)
+    pub regex_images: bool, // `CheckOptions::regex_images`
     /// Nothing lowers the checked program (`CheckOptions::check_only`): see [`lowers`].
     pub check_only: bool,
     /// Per module: how it is checked (empty while off).
@@ -295,16 +293,12 @@ pub(crate) struct Lazy {
     /// Types found to hold no record with string keys (`record_conversions::holds_string_record`):
     /// asked again for every definition whose code has them.
     no_string_record: FxHashSet<TyId>,
-    /// Have [`RECORD_HOOKS`] been reached?
-    record_hooks: bool,
-    /// Have [`SCHED_HOOKS`] been reached?
-    sched_hooks: bool,
+    record_hooks: bool, // have [`RECORD_HOOKS`] been reached?
+    sched_hooks: bool,  // have [`SCHED_HOOKS`]?
     /// The jobs whose hooks were demanded ([`SCHED_JOBS`]).
     sched_jobs: u32,
-    /// Have [`MODULE_HOOKS`] been reached?
-    module_hooks: bool,
-    /// Have [`share_off::SHARE_OFF_HOOKS`] been reached?
-    share_off_hooks: bool,
+    module_hooks: bool,    // have [`MODULE_HOOKS`]?
+    share_off_hooks: bool, // have [`share_off::SHARE_OFF_HOOKS`]?
     /// [`cpu_hook`] has demanded std/lang/hooks/cpu.
     cpu_hook: bool,
     /// The methods using `this` of the object literals the program's own code puts into an
