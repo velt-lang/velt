@@ -1,0 +1,49 @@
+// check: no leaks
+// Requests at once to an `https:` server that speaks HTTP/1.1 only: one connects and learns it,
+// and those that waited for it go out over HTTP/1.1 too, whatever their method (#3488).
+import { listenTls, TcpStream } from "velt/net";
+import { TEST_CA, TEST_CERT, TEST_KEY } from "./_tls";
+
+// Answers the one request of `conn` with its method, and closes.
+async function answer(conn: TcpStream) {
+  let head = "";
+  while (!head.includes("\r\n\r\n")) {
+    const text = await conn.readString();
+    if (text == "") {
+      break;
+    }
+    head += text;
+  }
+  const method = head.slice(0, head.indexOf(" "));
+  await conn.write(
+    `HTTP/1.1 200 OK\r\ncontent-length: ${method.length}\r\nconnection: close\r\n\r\n${method}`,
+  );
+  conn.shutdown();
+  conn.close();
+}
+
+const COUNT = 12;
+const server = await listenTls("127.0.0.1:0", { cert: TEST_CERT, key: TEST_KEY });
+const serving = spawn(async () => {
+  try {
+    while (true) {
+      const conn = await server.accept();
+      spawn(answer(conn));
+    }
+  } catch (e) {
+    // The server was closed.
+  }
+});
+const url = `https://localhost:${server.port}/`;
+const asked: Promise<string>[] = [];
+for (let i = 0; i < COUNT; i++) {
+  const method = i % 2 == 0 ? "GET" : "POST";
+  asked.push(fetch(url, { method, ca: TEST_CA }).then((r) => r.text()));
+}
+const got: string[] = [];
+for (const r of await Promise.allSettled(asked)) {
+  got.push(r.status === "fulfilled" ? r.value : (r.reason as Error).message);
+}
+server.close();
+await serving;
+console.log(got.join(" "));
