@@ -1,0 +1,5 @@
+jsx_union_props.velt:12:26: error: `"none"` is not a valid `kind` for `Many | One`
+jsx_union_props.velt:13:18: error: Property 'values' is missing in type '{ kind: "many" }' but required in type 'Many'.
+jsx_union_props.velt:14:38: error: Type 'f64' is not assignable to type 'string'.
+jsx_union_props.velt:15:15: error: the props of component <Name> fit no member of `Named`
+jsx_union_props.velt:16:15: error: no overload of component <Over> takes this element

@@ -1,0 +1,30 @@
+// @jsxImportSource ./_jsx_test_provider
+
+// A component with overloads is checked against them, as a call is, not against its implementation: the first
+// one that takes the element is meant (#6455).
+
+import { Pick } from "./_jsx_overloads";
+import type { Both } from "./_jsx_overloads";
+import * as ui from "./_jsx_overloads";
+import { render } from "./_jsx_test_provider/render";
+
+function List<T>(p: { items: T[]; row: (item: T) => string }): JSX.Element;
+function List(p: { count: number; children: JSX.Element }): JSX.Element;
+function List(p: any): JSX.Element {
+  return p.items
+    ? <ul>{p.items.map((i: any) => <li>{String(p.row(i))}</li>)}</ul>
+    : <div>{String(p.count)}{p.children as JSX.Element}</div>;
+}
+
+// A value with several call signatures.
+const Held: Both = Pick;
+
+async function main() {
+  const show = async (el: JSX.Element) => console.log(await render(el));
+  await show(<Pick values={["a", "b"]} told={(now) => console.log("told", now.length)} />);
+  await show(<Pick value="c" told={(now) => console.log("told", now.toUpperCase())} />);
+  await show(<ui.Pick values={["d"]} told={(now) => console.log("told", now.length)} />);
+  await show(<Held value="e" told={(now) => console.log("told", now.toUpperCase())} />);
+  await show(<List items={[1, 2]} row={(n) => n.toFixed(1)} />);
+  await show(<List count={3}><span>x</span></List>);
+}

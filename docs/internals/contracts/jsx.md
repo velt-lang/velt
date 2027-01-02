@@ -33,7 +33,7 @@ kind of file.
 
 ## Why this differs from TypeScript's `react-jsx` runtime
 TS calls one `jsx(type, props, key)` for both tags and components and lets the runtime iterate
-`props`. Velt has no overloads and no runtime reflection over object fields (objects have
+`props`. Velt has no runtime reflection over object fields (objects have
 compile-time shapes), so the compiler does the part TS leaves to the runtime:
 - intrinsic tags get their attributes as a **name list + value list** (names are constants);
 - components are passed to `jsxComponent` / `jsxAsyncComponent` **uncalled**, with their props
@@ -172,6 +172,12 @@ function jsxComponent<P>(component: (props: P) => Element, props: P, key: string
 function jsxAsyncComponent<P, E>(component: (props: P) => Promise<Element, E>, props: P,
                                  key: string | null, name: string): Element;
 ```
+- **Overloads, and props that are a union.** As in a call, the first signature of `Card` that takes the
+  element is meant, and of a union the member its attributes make: by its literals (`kind="one"`), its names,
+  then its values' types. The element is then checked against that one, so its arrow functions have
+  its parameters' types, and `P` is the signature's props, or the whole union. Props spread from a value
+  of the union are that value's (`crates/velt_sema/src/body/expr/jsx/choose.rs`). An automatic runtime is given the
+  component itself, and such props aren't checked field by field (below).
 - The listed parameter order is the contract; a provider may narrow types (e.g. a fixed `E`)
   and the call is then checked against its signature like any call.
 - The compiler never calls a component itself, so evaluation order is TS's: the props object

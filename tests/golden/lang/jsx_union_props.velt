@@ -1,0 +1,75 @@
+// @jsxImportSource ./_jsx_test_provider
+
+// A component whose props are a union takes as a tag what it takes as a call: the attributes say which
+// member is meant, and the arrow functions among them have that member's types (#6456).
+
+import { render } from "./_jsx_test_provider/render";
+
+type One = { many: false; value: string; told?: (now: string) => void };
+type Many = { many: true; value: string[]; told?: (now: string[]) => void; children?: JSX.Element };
+
+function Pick(p: One | Many): JSX.Element {
+  if (p.many) {
+    p.told?.(p.value);
+    return <ul>{p.value.map((v) => <li>{v}</li>)}{p.children ?? null}</ul>;
+  }
+  p.told?.(p.value);
+  return <p>{p.value}</p>;
+}
+
+// By names alone, and an arrow function.
+type Named = { name: string } | { first: string; last: string };
+const Name = (p: Named): JSX.Element =>
+  "name" in p ? <span>{p.name}</span> : <span>{`${p.first} ${p.last}`}</span>;
+
+// By a value's type alone.
+type Size = { by: number; grow: (n: number) => number } | { by: string; grow: (s: string) => string };
+function Sized(p: Size): JSX.Element {
+  return <div>{typeof p.by === "number" ? "number" : p.by}</div>;
+}
+
+// One of the members has a type parameter, the other hasn't.
+type Good<T> = { ok: true; value: T; show: (v: T) => string };
+type Bad = { ok: false; why: string };
+function Result<T>(p: Good<T> | Bad): JSX.Element {
+  return p.ok ? <a>{p.show(p.value)}</a> : <p>{p.why}</p>;
+}
+
+// `{ name } | { nick }` takes both.
+type Called = { name?: string; age: number } | { nick?: string; age: number };
+function Who(p: Called): JSX.Element {
+  return <a>{String(p.age)}</a>;
+}
+
+async function main() {
+  const show = async (el: JSX.Element) => console.log(await render(el));
+  await show(
+    <Pick many={true} value={["a", "b"]} told={(now) => console.log("told", now.length)}>
+      <span>c</span>
+    </Pick>,
+  );
+  await show(<Pick many={false} value="a" told={(now) => console.log("told", now.toUpperCase())} />);
+  await show(<Pick many value={["x"]} key="k" />);
+  const rest = { value: ["s"], many: true as const };
+  await show(<Pick {...rest} />);
+  await show(<Pick {...rest} value={["t"]} />);
+  const whole: (One | Many)[] = [{ many: false, value: "q" }, { many: true, value: ["r"] }];
+  for (const props of whole) {
+    await show(<Pick {...props} />);
+  }
+  await show(<Name name="n" />);
+  await show(<Name first="f" last="l" />);
+  await show(<Sized by={1} grow={(n: number) => n + 1} />);
+  await show(<Sized by="two" grow={(s: string) => s.trim()} />);
+  await show(<Result ok={true} value={4} show={(v) => v.toFixed(1)} />);
+  await show(<Result ok={false} why="w" />);
+  await show(<Who name="n" nick="m" age={3} />);
+  // One in another.
+  await show(
+    <Pick many value={[]}>
+      <Pick many value={["in"]}>
+        <Name name="deep" />
+      </Pick>
+    </Pick>,
+  );
+}

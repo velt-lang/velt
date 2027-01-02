@@ -301,7 +301,15 @@ impl FnCx<'_, '_> {
     ) -> (hir::Expr, Option<Fixed>) {
         match value {
             None => {
-                let t = self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, span);
+                // (`{ many: true }` takes `true` alone, which a `boolean` is not.)
+                let exp = self.hint(exp).filter(|t| self.takes_true_alone(*t));
+                let t = match exp {
+                    Some(_) => {
+                        let lit = ast::ExprKind::Lit(ast::Lit::Bool(true));
+                        self.expr(&super::component::synthetic(lit, span), exp, Want::Move)
+                    }
+                    None => self.mk(H::Lit(hir::Lit::Bool(true)), self.cx.ty.bool_, span),
+                };
                 (t, Some(Fixed::Bare))
             }
             Some(ast::JsxAttrValue::Str { value, span }) => {
@@ -312,6 +320,13 @@ impl FnCx<'_, '_> {
             Some(ast::JsxAttrValue::Expr { expr, .. }) => (self.expr(expr, exp, Want::Move), None),
             Some(ast::JsxAttrValue::Element(el)) => (self.jsx_element(p, el), None),
         }
+    }
+
+    /// Is `t` the type of the literal `true`, or a union with it?
+    fn takes_true_alone(&mut self, t: TyId) -> bool {
+        let members = self.cx.union_members(t).unwrap_or_else(|| vec![t]);
+        let mut literals = members.iter().filter_map(|m| self.cx.lit_value(*m));
+        literals.any(|l| l == hir::LitValue::Bool(true))
     }
 
     /// Attribute value `h` by itself ([`Attr::own`]): one of a literal type, a union of them, an enum or
