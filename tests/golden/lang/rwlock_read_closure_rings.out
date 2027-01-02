@@ -1,0 +1,19 @@
+self 0 0
+evenodd 0 0
+evenodd_callers 560 0
+out 280 0
+helper 280 0
+generic 320 0
+method 1280 0
+virtual 800 0
+map 200 0
+generator 540 0
+generator_half 20 0
+two_stores 580 0
+nested 120 0
+many 48000 0
+many_reads 9000 0
+write 140 0
+list_captured 60 0
+string 640 0
+readers with another sum: 0 0
