@@ -21,6 +21,9 @@ pub(super) enum LockCall {
     MutexLockChecked,
     /// `mutexUnlock`.
     MutexUnlock,
+    /// `mutexLockHeld` / `mutexUnlockHeld`: a `with` in a debug build (`LowerOptions::lock_checks`).
+    MutexLockHeld,
+    MutexUnlockHeld,
     /// `rwRead` / `rwReadUnlock`: a shared `read`.
     RwLockRead,
     RwLockReadUnlock,
@@ -48,7 +51,11 @@ impl FnLower<'_, '_> {
     pub(super) fn rw_call(&mut self, r: LockCall, args: Vec<Operand>, dest: Option<Place>) {
         if matches!(
             r,
-            LockCall::MutexLock | LockCall::MutexLockChecked | LockCall::MutexUnlock
+            LockCall::MutexLock
+                | LockCall::MutexLockChecked
+                | LockCall::MutexUnlock
+                | LockCall::MutexLockHeld
+                | LockCall::MutexUnlockHeld
         ) {
             return self.mutex_call(r, args);
         }
@@ -137,6 +144,8 @@ impl FnLower<'_, '_> {
         match r {
             LockCall::MutexLock => hooks::mutex_lock(self, c, p).emit(self),
             LockCall::MutexLockChecked => hooks::mutex_lock_checked(self, c, p).emit(self),
+            LockCall::MutexLockHeld => hooks::mutex_lock_held(self, c, p).emit(self),
+            LockCall::MutexUnlockHeld => hooks::mutex_unlock_held(self, c, p).emit(self),
             _ => hooks::mutex_unlock(self, c, p).emit(self),
         };
     }

@@ -1,6 +1,7 @@
 //! Debug programs built by a debug compiler report captured variables' cells to the executor in
 //! Velt's check, which aborts when two tasks use one (#916; std/lang/hooks/sched_cells.velt).
-//! Release builds emit none of it, nor does a program that runs nothing on the executor.
+//! Release builds emit none of it, nor does a program that runs nothing on the executor. Any compiler's
+//! debug programs tell a `with` inside a `with` of the same `Mutex`, which a release build's waits in.
 
 mod no_window;
 mod test_dir;
@@ -141,6 +142,60 @@ fn a_closure_in_module_state_called_from_several_tasks_runs() {
         "hits 640\n",
         "{stderr}"
     );
+}
+
+/// A `with` in a `with` of the same `Mutex`, after some of others, one in another five deep, one that throws
+/// and one of a second thread's, which wait for nothing or for an other's.
+const WITHIN: &str = "class C { n = 0; }
+function add(m: shared<Mutex<C>>): number { return m.with((c) => ++c.n); }
+function deep(ms: shared<Mutex<C>>[], i: number): number {
+  return i === ms.length ? 0 : ms[i].with((c) => { c.n++; return c.n + deep(ms, i + 1); });
+}
+async function main() {
+  const a = shared(new Mutex(new C()));
+  const b = shared(new Mutex(new C()));
+  console.log(a.with((c) => c.n + add(b) + add(b)), add(a));
+  const ms: shared<Mutex<C>>[] = [];
+  for (let i = 0; i < 6; i++) { ms.push(shared(new Mutex(new C()))); }
+  console.log(deep(ms, 0), deep(ms, 0));
+  try { a.with((c) => { if (c.n > 0) { throw new Error(`n ${c.n}`); } }); } catch (e) { console.log((e as Error).message); }
+  const t = spawn(async () => { let n = 0; for (let i = 0; i < 2000; i++) { n = add(a); } return n; });
+  for (let i = 0; i < 2000; i++) { add(a); }
+  await t;
+  console.log(add(a));
+  console.log(a.with((c) => c.n + add(a)));
+  console.log(\"not reached\");
+}
+await main();
+";
+
+/// #8518: a debug build stops with a message where a release build, whose lock keeps no holder, waits.
+#[test]
+fn a_with_in_its_own_with_stops_a_debug_build() {
+    let dir = test_dir::TestDir::new();
+    std::fs::write(dir.path().join("main.velt"), WITHIN).unwrap();
+    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+        .args(["run", "main.velt"])
+        .env("VELT_THREADS", "2")
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let (said, err) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines, ["3 1", "6 12", "n 1", "4002"], "{err}");
+    let message = "panic: deadlock: `with` on a `Mutex` inside its own `with` callback";
+    assert!(err.contains(message), "{err}");
+    assert_eq!(out.status.code(), Some(101), "{err}");
+    let vir = velt_src(
+        &dir,
+        &["build", "--release", "main.velt", "--emit", "vir"],
+        WITHIN,
+    );
+    let vir = String::from_utf8_lossy(&vir.stdout);
+    assert!(!vir.contains("LockHeld"), "{vir}");
 }
 
 /// Copies directory `from` into `to` (made), recursively.

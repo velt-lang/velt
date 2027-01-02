@@ -42,6 +42,11 @@ macro_rules! with_module_hooks {
             /// `m.with(f)`'s lock where the code may run in a `read` callback.
             mutex_lock_checked => lang_hooks_mutex_slow, "mutexLockChecked", sig((usize) -> void), lowered, prebuilt,
                 constructs(Mutex);
+            /// `m.with(f)`'s lock and unlock in a debug build, which tell a `with` in its own `with`.
+            mutex_lock_held => lang_hooks_mutex_slow, "mutexLockHeld", sig((usize) -> void), lowered, prebuilt,
+                constructs(Mutex);
+            mutex_unlock_held => lang_hooks_mutex_slow, "mutexUnlockHeld", sig((usize) -> void), lowered, prebuilt,
+                constructs(Mutex);
             // rw_read.velt, rw_write.velt: an `RwLock`'s reads and writes on every target
             // (velt_vir `async_fn/sync.rs`), `(lock words, this thread's record or 0)`; a read
             // returns how it went in, for its unlock, a write the record. No runtime has one (#4079).

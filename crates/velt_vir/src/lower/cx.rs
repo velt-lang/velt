@@ -78,6 +78,8 @@ pub(super) struct Cx<'h> {
     pub(super) never_taken: std::cell::OnceCell<bool>,
     /// Report each use of a captured variable's cell to the debug runtime (`cell_checks`).
     pub(super) cell_checks: bool,
+    /// A `with` knows which `Mutex`es its thread holds (`LowerOptions::lock_checks`).
+    pub(super) lock_checks: bool,
     /// The build may link the executor's prebuilt object (`LowerOptions::executor_object`, and
     /// every WebAssembly build).
     pub(super) executor_object: bool,

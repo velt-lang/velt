@@ -1,8 +1,8 @@
 //! A lock a WebAssembly program takes again while it holds it (crates/veltc/tests/wasm_deadlock):
 //! with one thread nothing else can release it, so the program stops with a panic and exit code
 //! 101 (std/lang/hooks/mutex_slow.velt, rw_read.velt, rw_write.velt), as the runtime's lock did,
-//! instead of waiting forever. Natively a `Mutex`'s thread waits, so these are not goldens of every
-//! target. Each run is killed after [`LIMIT`]: a program that waits fails the test instead of
+//! instead of waiting forever. Natively a `Mutex`'s thread waits in a release build, so these are not
+//! goldens of every target. Each run is killed after [`LIMIT`]: a program that waits fails the test instead of
 //! hanging it.
 
 use std::io::Read;
@@ -16,7 +16,10 @@ const LIMIT: Duration = Duration::from_secs(300);
 
 /// Each program, the message it stops with.
 const CASES: [(&str, &str); 4] = [
-    ("mutex_again", "deadlock: Mutex locked again while held"),
+    (
+        "mutex_again",
+        "deadlock: `with` on a `Mutex` inside its own `with` callback",
+    ),
     (
         "rwlock_write_again",
         "deadlock: `write` on an `RwLock` inside its own `write` callback",
