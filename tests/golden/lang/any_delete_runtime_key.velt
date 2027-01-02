@@ -1,0 +1,24 @@
+// `delete o[k]` with a key known only when the program runs, of a property the literal declares.
+function pick(n: number): string {
+  return n === 0 ? "a" : n === 1 ? "b" : "zz";
+}
+const held: any = { a: 1, b: [2], deep: { a: 1 } };
+function main(): void {
+  const x: any = { a: 1, b: "two", c: [3] };
+  console.log(delete x[pick(0)], JSON.stringify(x), "a" in x, x.a, Object.hasOwn(x, pick(0)));
+  x[pick(0)] = 9;
+  console.log(JSON.stringify(x), Object.keys(x).join());
+  console.log(delete x[pick(2)], JSON.stringify(x));
+  const y: any = { a: 1, b: 2 };
+  for (const k of Object.keys(y)) {
+    delete y[k];
+  }
+  console.log(JSON.stringify(y), Object.keys(y).length);
+  let z: any = { a: 1, b: 2 };
+  const drop = (k: string) => delete z[k];
+  drop("b");
+  console.log(JSON.stringify(z), z.b === undefined);
+  delete held[pick(1)];
+  console.log(held, Object.entries(held).length);
+}
+main();

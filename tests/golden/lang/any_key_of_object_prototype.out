@@ -1,0 +1,10 @@
+1 a,toString {"a":1,"toString":1}
+v a,toString,valueOf {"a":1,"toString":1,"valueOf":"v"}
+null true {"a":1,"toString":1,"valueOf":"v","constructor":null}
+a,valueOf,constructor false true
+{"a":2,"constructor":2,"toString":1}
+{ a: 2, constructor: 2, toString: 1 }
+a 2
+constructor 2
+toString 1
+{"a":2,"constructor":2,"toString":1} [["a",2],["constructor",2],["toString",1]]
