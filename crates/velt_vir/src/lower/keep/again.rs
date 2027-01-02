@@ -224,6 +224,7 @@ impl<'h> Cx<'h> {
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
             lasting_class: |d| DefId => cx.lasting_family(d);
+            lasting_value: |t| TyId => cx.lasting_value(t);
             assigned_in_class: |t, i| TyId, u32 => cx.assigned_in_class(t, i);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
             canon: |t| TyId => cx.canon(t);
