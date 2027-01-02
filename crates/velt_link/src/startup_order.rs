@@ -89,6 +89,7 @@ mod tests {
             release,
             native: &[],
             c_libs: &[],
+            library: None,
         };
         assert!(file(&req(false), TargetOs::Linux).is_none());
         assert!(file(&req(true), TargetOs::MacOs).is_none());
