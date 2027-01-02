@@ -28,10 +28,20 @@ export const pkg: Package = {
   dependencies: { "velt/net/http/server": { path: "$repo/packages/http-server" } },
 };
 EOF
-# Builds <source> as <name>, serves what <curl arguments> ask for and traces it: `$port` is its port.
+# Builds <source> as <name>, asks it for each <path> and traces it, <runs> times: which ways its workers
+# take depends on how they meet, so one run lacks some.
+traces=()
 trace() {
-  local name=$1 source=$2
-  shift 2
+  local name=$1 source=$2 runs=$3 run
+  shift 3
+  for run in $(seq "$runs"); do
+    trace_once "$name" "$source" "$run" "$@"
+    traces+=("$work/$name$run" "$work/$name$run.log")
+  done
+}
+trace_once() {
+  local name=$1$3 source=$2
+  shift 3
   port=$((20000 + RANDOM % 20000))
   sed "s/port: 8080/port: $port/" "$source" > "$work/$name.velt"
   (cd "$work" && VELT_LINKER=$here/keep_symbols.sh VELT_STD=${VELT_STD:-$repo/std} \
@@ -60,6 +70,6 @@ trace() {
   wait $pid 2>/dev/null || true
   pid=
 }
-trace hello examples/http_hello.velt / /json
-trace app bench/startup_order/app.velt "/?title=a" /todos
-python3 -I "$here/order.py" "$out" "$work/hello" "$work/hello.log" "$work/app" "$work/app.log"
+trace hello examples/http_hello.velt 3 / /json
+trace app bench/startup_order/app.velt 3 "/?title=a" /todos
+python3 -I "$here/order.py" "$out" "${traces[@]}"
