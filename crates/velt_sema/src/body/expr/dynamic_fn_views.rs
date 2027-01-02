@@ -37,6 +37,9 @@ pub(crate) struct FnViews {
     /// Each function type seen, with its conversion function once made (`None`: it has none,
     /// lowering keeps the exact check).
     pub made: rustc_hash::FxHashMap<TyId, Option<DefId>>,
+    /// The types among them that the program's own code converts to, also where a package's, which
+    /// may be dead code, did before it and has the function in its module.
+    pub own: rustc_hash::FxHashSet<TyId>,
     /// Types seen and not made yet, with the module and the span of the conversion.
     pub pending: Vec<(TyId, usize, Span)>,
     /// The types of object literals' methods using `this` that a write through `any` may replace, with
@@ -121,9 +124,9 @@ impl Ctx<'_> {
     }
 
     /// The conversion functions made that are live once live code has the function type they
-    /// give: those of conversions in std and in packages the program depends on, whose
-    /// definitions are live only where something reaches them (`lazy_std::live_roots`). Lowering
-    /// does, where it makes the conversion.
+    /// give, or that the program's own code makes too (`FnViews::own`): those of conversions in std
+    /// and in packages the program depends on, whose definitions are live only where something
+    /// reaches them (`lazy_std::live_roots`). Lowering does, where it makes the conversion.
     pub(crate) fn library_fn_views(&self) -> impl Iterator<Item = (TyId, DefId)> + '_ {
         let library = |d: DefId| {
             let m = self.modules[self.fn_info(d).module];
@@ -139,6 +142,9 @@ impl Ctx<'_> {
     /// `any`, which makes every method of a live class live (`lazy_std`): known here, while bodies
     /// are checked. The function is made after them, when that has the program checked again.
     pub(super) fn note_fn_view(&mut self, t: TyId, module: usize, span: Span) {
+        if !self.modules[module].is_std && !self.modules[module].is_dependency() {
+            self.fn_views.own.insert(t);
+        }
         if let Entry::Vacant(e) = self.fn_views.made.entry(t) {
             e.insert(None);
             self.fn_views.pending.push((t, module, span));
@@ -468,6 +474,6 @@ fn make_view(
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     FnViews {
-        made, pending, methods, generic, generators,
+        made, own, pending, methods, generic, generators,
     }
 }
