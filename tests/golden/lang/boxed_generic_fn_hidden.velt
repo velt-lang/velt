@@ -1,6 +1,6 @@
 // A function that a generic body converts to `any` may take more parameters than the type it is
-// then stored as, as one converted by itself (`errors/fewer_param_hiding_any`): widened, it would
-// drop the argument, where Node passes it on (#6363).
+// then stored as, as one converted by itself (`fewer_param_hide_any`): widened, it still gets the
+// argument, as in Node (#6363).
 function box<T>(x: T): any {
   return x;
 }
