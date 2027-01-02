@@ -151,7 +151,7 @@ pub(super) fn renamed(
     if !to.rest_is_same(was, is, (&gone, &came)) || !to.values_stay(was, is, (&gone, &came)) {
         return None;
     }
-    to.answers(is, &gone)
+    to.answers((was, is), &gone)
 }
 
 struct Told<'a> {
@@ -452,7 +452,7 @@ impl Told<'_> {
     }
 
     /// The answers before, under the names of now.
-    fn answers(self, is: &Reading, gone: &[DefId]) -> Option<CanThrow> {
+    fn answers(self, (was, is): (&Reading, &Reading), gone: &[DefId]) -> Option<CanThrow> {
         let (before, names) = (self.before, &self.names);
         let count = self.p.defs.len();
         // Nothing was read of a function that is new and none of these closures.
@@ -467,7 +467,12 @@ impl Told<'_> {
         let mut c = before.clone();
         c.fns.resize(count, false);
         c.found.resize(count, LAST);
-        let ends = names.to.keys().chain(gone);
+        // (A function that is no closure and is gone had its answer too.)
+        let functions = was.sources.iter().filter_map(|(n, _)| match n {
+            Node::Fn(d) if matches!(self.p.def(*d), Def::Absent) => Some(d),
+            _ => None,
+        });
+        let ends = names.to.keys().chain(gone).chain(functions);
         for d in ends {
             c.fns[d.0 as usize] = false;
             c.found[d.0 as usize] = LAST;
