@@ -1,0 +1,91 @@
+string peek throws none
+string now throws none
+string maybe null
+string maybe throws none
+string later throws none
+string same throws none
+string each throws none
+string peek b
+string now b
+string maybe null
+string maybe b
+string later b
+string same b
+got b
+string each 1
+string peek q
+string now q
+string maybe null
+string maybe q
+string later q
+string same q
+got q
+string each 1
+number peek throws none
+number now throws none
+number maybe null
+number maybe throws none
+number later throws none
+number same throws none
+number each throws none
+number peek 7
+number now 7
+number maybe null
+number maybe 7
+number later 7
+number same 7
+got 7
+number each 1
+boolean peek true
+boolean now true
+boolean maybe null
+boolean maybe true
+boolean later true
+boolean same true
+got true
+boolean each 1
+boolean peek throws none
+boolean now throws none
+boolean maybe null
+boolean maybe throws none
+boolean later throws none
+boolean same throws none
+boolean each throws none
+big peek throws none
+big now throws none
+big maybe null
+big maybe throws none
+big later throws none
+big same throws none
+big each throws none
+big peek { a: 1, b: 'two', c: [ 3 ] }
+big now { a: 1, b: 'two', c: [ 3 ] }
+big maybe null
+big maybe { a: 1, b: 'two', c: [ 3 ] }
+big later { a: 1, b: 'two', c: [ 3 ] }
+big same { a: 1, b: 'two', c: [ 3 ] }
+got { a: 1, b: 'two', c: [ 3 ] }
+big each 1
+union peek throws none
+union now throws none
+union maybe null
+union maybe throws none
+union later throws none
+union same throws none
+union each throws none
+union peek 1
+union now 1
+union maybe null
+union maybe 1
+union later 1
+union same 1
+got 1
+union each 1
+left throws left
+right 2
+left l
+right throws right
+left throws l
+right throws r
+left x
+right 1
