@@ -333,10 +333,23 @@ pub struct Function {
     /// the first parameter (`Sret`, the function returning nothing), a result in registers an
     /// `Agg` of its words (`CRet::Words`). `None` for every other function.
     pub c_abi: Option<CAbi>,
+    /// Of an imported function: what the compile of the object that defines it found out about its code.
+    /// Callers that don't know are right too, as they expect less. `None` for every other function.
+    pub object_facts: Option<Box<ObjectFacts>>,
     /// The body put away small (`packed.rs`): `blocks` and `locs` are empty then, and `locals` are the
     /// parameters'. Only what `velt dev` keeps of a program has such functions, and a program whose code
     /// is being generated and that nobody changes any more; empty for every other.
     pub packed: Packed,
+}
+
+/// What LLVM found out about a function it compiled ([`Function::object_facts`]), as its attributes, which
+/// the LLVM backend gives the declaration in a program that links the object.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ObjectFacts {
+    /// The function's.
+    pub function: String,
+    /// Per param, each attribute after a space.
+    pub params: Vec<String>,
 }
 
 /// A function's inlining, as the decorators `@inline` and `@noInline` set it
@@ -410,6 +423,7 @@ impl Function {
             stops_unwind: false,
             called_by_name: false,
             c_abi: None,
+            object_facts: None,
             packed: Packed::default(),
         }
     }

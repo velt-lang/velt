@@ -276,6 +276,57 @@ fn alone(
     }
 }
 
+/// An object of [`each`] for release builds, and what LLVM found out about its function.
+pub(super) type WithFacts = (Vec<u8>, Option<vir::ObjectFacts>);
+
+/// [`each`] for release builds, with the facts about each function (`velt_codegen_llvm::served_object_facts`).
+pub(super) fn each_with_facts(
+    programs: Vec<vir::Program>,
+    cg: &velt_codegen_cl::CodegenOptions,
+) -> Vec<Result<WithFacts, String>> {
+    let all: Vec<Mutex<Option<vir::Program>>> =
+        programs.into_iter().map(|p| Mutex::new(Some(p))).collect();
+    let one = |_: usize, part: &[Mutex<Option<vir::Program>>]| {
+        let part = part.iter().map(|program| {
+            let program = program
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            let program = program.expect("ICE: a function is compiled once");
+            let facts = facts_of(program.clone(), cg);
+            Ok((alone(program, cg, true)?, facts))
+        });
+        part.collect::<Vec<_>>()
+    };
+    let parts = velt_vir::parallel::map_chunks(&all, 1, 2, velt_vir::parallel::jobs(), one);
+    parts.into_iter().flatten().collect()
+}
+
+/// The facts about the function `alone` is the program of: of its object for a program that catches panics
+/// where it has two, whose code does all that the other's does.
+fn facts_of(
+    mut alone: vir::Program,
+    cg: &velt_codegen_cl::CodegenOptions,
+) -> Option<vir::ObjectFacts> {
+    as_if_catching(&mut alone, &cg.target);
+    let defined = |f: &&vir::Function| f.linkage == Linkage::Export && !f.blocks.is_empty();
+    let symbol = alone.funcs.iter().find(defined)?.symbol.clone();
+    prepared(&mut alone).ok()?;
+    velt_codegen_llvm::served_object_facts(&alone, &symbol, cg)
+}
+
+/// Optimize `alone`, a function's program of its own, with unknown callers.
+fn prepared(alone: &mut vir::Program) -> Result<(), String> {
+    velt_opt::optimize(alone, velt_opt::OptLevel::Speed);
+    // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
+    if !alone.funcs.iter().any(|f| f.symbol == "velt_main") {
+        let main = vir::Function::new("velt_main".into(), vec![], vir::Ty::I32, Linkage::Import);
+        alone.funcs.push(main);
+    }
+    velt_vir::verify(alone).map_err(|errs| errs.join("; "))?;
+    Ok(())
+}
+
 /// `alone`, a function's program of its own, optimized with unknown callers and compiled to an
 /// object (`release`: [`each`]).
 fn optimized(
@@ -283,13 +334,7 @@ fn optimized(
     cg: &velt_codegen_cl::CodegenOptions,
     release: bool,
 ) -> Result<Vec<u8>, String> {
-    velt_opt::optimize(&mut alone, velt_opt::OptLevel::Speed);
-    // The entry stays declared (`dead_funcs` drops a declaration nothing calls).
-    if !alone.funcs.iter().any(|f| f.symbol == "velt_main") {
-        let main = vir::Function::new("velt_main".into(), vec![], vir::Ty::I32, Linkage::Import);
-        alone.funcs.push(main);
-    }
-    velt_vir::verify(&alone).map_err(|errs| errs.join("; "))?;
+    prepared(&mut alone)?;
     // Not through the unit cache: the object is stored once, as the `stdfn` entry.
     if release {
         return velt_codegen_llvm::emit_served_object(&alone, cg);

@@ -12,6 +12,9 @@
 //! key, and that function is compiled with the program. In place of this machine's compiler the keys
 //! have the compiler's version line ([`super::key::Inputs::carried`]).
 //!
+//! With each object is what LLVM found out about its function (`vir::ObjectFacts`), which the program's
+//! declaration says, so that the code around its calls is as good as with the function compiled there.
+//!
 //! One file, as there are about a thousand small objects: a header, an index sorted by key, and the
 //! objects one after the other. A build reads the index and the objects it links.
 //!
@@ -23,6 +26,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use velt_build_cache::Key;
+use velt_vir::vir::ObjectFacts;
+
+use super::compile::WithFacts;
 
 /// Names the directory a build writes the objects of its functions to ([`collect`]), for [`pack`].
 pub(crate) const COLLECT: &str = "VELT_STD_OBJECT_COLLECT";
@@ -123,13 +129,41 @@ impl Carried {
     }
 
     /// The object at `at`; `None` where the file no longer has what its index says.
-    pub fn object(&self, at: At) -> Option<Vec<u8>> {
+    pub fn object(&self, at: At) -> Option<WithFacts> {
         let mut file = self.file.lock().ok()?;
         file.seek(SeekFrom::Start(at.start)).ok()?;
         let mut object = vec![];
         (&mut *file).take(at.len).read_to_end(&mut object).ok()?;
-        (hash(&object) == at.hash).then_some(object)
+        (hash(&object) == at.hash).then(|| apart(object)).flatten()
     }
+}
+
+/// An object and its facts as the file has them: how long the facts are, a line for the function and one for
+/// each of its parameters, and the object.
+fn together((object, facts): &WithFacts) -> Vec<u8> {
+    let text = facts.as_ref().map_or(String::new(), |f| {
+        let params = f.params.iter().flat_map(|p| ["\n", p]);
+        std::iter::once(f.function.as_str()).chain(params).collect()
+    });
+    let mut out = (text.len() as u64).to_le_bytes().to_vec();
+    out.extend_from_slice(text.as_bytes());
+    out.extend_from_slice(object);
+    out
+}
+
+/// What [`together`] put together.
+fn apart(mut both: Vec<u8>) -> Option<WithFacts> {
+    let len = usize::try_from(number(both.get(..8)?)).ok()?;
+    let object = both.split_off(len.checked_add(8).filter(|&n| n <= both.len())?);
+    let mut lines = std::str::from_utf8(&both[8..])
+        .ok()?
+        .split('\n')
+        .map(String::from);
+    let facts = (len > 0).then(|| ObjectFacts {
+        function: lines.next().unwrap_or_default(),
+        params: lines.collect(),
+    });
+    Some((object, facts))
 }
 
 /// The directory this build collects into, if it does.
@@ -145,10 +179,10 @@ pub(super) fn collected(dir: &Path, key: &Key) -> bool {
 }
 
 /// Write the object of `key` into `dir`.
-pub(super) fn collect(dir: &Path, key: &Key, object: &[u8]) -> std::io::Result<()> {
+pub(super) fn collect(dir: &Path, key: &Key, object: &WithFacts) -> std::io::Result<()> {
     // Another build may write it too: each its own file, renamed into place.
     let part = dir.join(format!("{}.{}", key.hex(), std::process::id()));
-    std::fs::write(&part, object)?;
+    std::fs::write(&part, together(object))?;
     std::fs::rename(&part, dir.join(key.hex()))
 }
 

@@ -320,6 +320,7 @@ impl Function {
                     param_attrs: self.param_attrs.clone(),
                     inline_calls: self.inline_calls.clone(),
                     c_abi: self.c_abi.clone(),
+                    object_facts: self.object_facts.clone(),
                     packed: Packed::default(),
                     ..*self
                 })

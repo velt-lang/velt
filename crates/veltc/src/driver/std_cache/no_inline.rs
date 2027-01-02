@@ -51,6 +51,8 @@ const DEPTH: select::Depth = select::Depth::Whole;
 #[derive(Default)]
 pub(in crate::driver) struct Served {
     entries: Vec<(String, Vec<String>, PathBuf)>,
+    /// What is known of the functions, by symbol (`vir::Function::object_facts`).
+    facts: HashMap<String, vir::ObjectFacts>,
 }
 
 impl Served {
@@ -109,7 +111,7 @@ impl Store {
 /// An object found.
 enum Object {
     File(PathBuf),
-    Bytes(Vec<u8>),
+    Bytes(compile::WithFacts),
 }
 
 /// Serve the `@noInline` std functions the cache holds (lowered, not optimized),
@@ -163,11 +165,14 @@ pub(in crate::driver) fn serve(
     let catches = super::prebuilt_pair::catches(program);
     place.clear();
     let mut placed: Vec<(usize, PathBuf)> = vec![];
+    let mut served = Served::default();
     for (i, object) in found {
         let n = placed.len();
         let object = match object {
             Object::File(path) => place.put(n, &path, catches).ok(),
-            Object::Bytes(object) => {
+            Object::Bytes((object, facts)) => {
+                let symbol = || program.funcs[i].symbol.clone();
+                served.facts.extend(facts.map(|f| (symbol(), f)));
                 prebuilt_pair::put_bytes(place, &n.to_string(), &object, catches)
             }
         };
@@ -182,7 +187,6 @@ pub(in crate::driver) fn serve(
     let linked: Vec<(usize, Vec<usize>)> = (placed.iter())
         .map(|&(i, _)| (i, select::inlinable(program, i, DEPTH)))
         .collect();
-    let mut served = Served::default();
     for ((i, object), (_, set)) in placed.into_iter().zip(&linked) {
         let calls = super::served_callees(program, i, set, &taken);
         let symbol = program.funcs[i].symbol.clone();
@@ -248,8 +252,8 @@ impl Keys {
             },
             Store::Toolchain(carried) => {
                 let at = |key, assumed| {
-                    let object = carried.object(carried.find(key)?)?;
-                    Some((Object::Bytes(object), assumed))
+                    let found = carried.object(carried.find(key)?)?;
+                    Some((Object::Bytes(found), assumed))
                 };
                 at(&self.program, Assumed::Program)
                     .or_else(|| at(&self.conservative, Assumed::Conservative))
@@ -299,7 +303,7 @@ fn collect(
     let programs = (each.iter())
         .map(|&(i, _, assumed)| compile::program_of(program, i, names, DEPTH, assumed))
         .collect();
-    for ((i, key, _), object) in each.iter().zip(compile::each(programs, cg, true)) {
+    for ((i, key, _), object) in each.iter().zip(compile::each_with_facts(programs, cg)) {
         let stored = object.and_then(|o| carried::collect(dir, key, &o).map_err(|e| e.to_string()));
         if let Err(why) = stored {
             eprintln!(
@@ -345,6 +349,7 @@ impl Served {
         for f in &mut program.funcs {
             if served.contains(f.symbol.as_str()) && !f.blocks.is_empty() {
                 declare(f);
+                f.object_facts = self.facts.get(&f.symbol).cloned().map(Box::new);
             }
         }
         velt_opt::remove_unused_functions(program);

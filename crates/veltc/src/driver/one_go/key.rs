@@ -142,6 +142,8 @@ impl Parts {
             stops_unwind,
             called_by_name,
             c_abi,
+            // A debug build's objects come without.
+            object_facts: _,
             packed: _,
         } = func;
         let flags = [

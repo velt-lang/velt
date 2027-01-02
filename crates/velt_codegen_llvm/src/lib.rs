@@ -43,6 +43,7 @@ mod clang_search;
 mod clang_zig;
 mod debug;
 mod eh;
+mod facts;
 mod field;
 mod field25519;
 mod field_portable;
@@ -112,6 +113,24 @@ pub fn emit_served_object(
     opts: &CodegenOptions,
 ) -> Result<Vec<u8>, String> {
     emit_object_cached(program, opts, &mut vec![], None, true).map(|(obj, _)| obj)
+}
+
+/// What LLVM finds out about the function `symbol` when it compiles `program` as [`emit_served_object`] does
+/// (`facts.rs`); `None` where it can't be told. A compile of its own.
+pub fn served_object_facts(
+    program: &vir::Program,
+    symbol: &str,
+    opts: &CodegenOptions,
+) -> Option<vir::ObjectFacts> {
+    let triple = (target::normalize(&opts.target)
+        .ok()?
+        .with_cpu(opts.cpu.as_deref()))
+    .ok()?;
+    if triple.is_wasm() {
+        return None;
+    }
+    let ir = module::emit_module_as(program, &triple, opts.optimize, true).ok()?;
+    facts::of(&clang::optimized_ir(ir, &triple, opts.optimize)?, symbol)
 }
 
 /// `program` as an object of which a debug link takes what the program calls: the prebuilt object

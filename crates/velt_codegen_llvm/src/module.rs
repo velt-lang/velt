@@ -538,12 +538,14 @@ fn function_declaration(program: &vir::Program, index: usize) -> CodegenResult<S
         Linkage::Export => "dso_local",
     };
     let params = parameters(func, false)?;
+    let facts = func.object_facts.as_ref().map_or("", |f| &f.function);
     Ok(format!(
-        "declare {linkage} {}{} {}({params}) {FN_ATTRS}{}\n",
+        "declare {linkage} {}{} {}({params}) {FN_ATTRS}{}{}{facts}\n",
         allocator_return_attrs(func),
         abi_ret(func.ret)?,
         global_name(&func.symbol),
-        allocator_group(func)
+        allocator_group(func),
+        if facts.is_empty() { "" } else { " " },
     ))
 }
 
@@ -690,9 +692,17 @@ fn parameters(func: &vir::Function, named: bool) -> CodegenResult<String> {
         if a.noalias {
             t.push_str(" noalias");
         }
-        if a.readonly {
+        // What its object does with the memory says as much or more; LLVM takes one of them.
+        let facts = (func.object_facts.as_ref()).and_then(|f| f.params.get(i));
+        let facts = facts.map_or("", String::as_str);
+        if a.readonly
+            && !["readonly", "writeonly", "readnone"]
+                .iter()
+                .any(|f| facts.contains(f))
+        {
             t.push_str(" readonly");
         }
+        t.push_str(facts);
         if a.nonnull {
             t.push_str(" nonnull");
         }

@@ -645,6 +645,7 @@ structs! {
     PtrCallee { target, params, ret }
     ExternFn { symbol, params, ret, noreturn, host, c_decl, variadic, c_abi }
     CAbi { params, ret, fixed }
+    ObjectFacts { function, params }
     HostImport { module, name, params, ret, is_async }
     LocalDebug { decl, end, ty, by_ref, param }
     DebugTy { key, name, kind }
@@ -684,7 +685,7 @@ macro_rules! function {
 
 function! {
     symbol, params, ret, linkage, param_attrs, is_poll, target, baseline, cold, rare, keeps_registers,
-    inline, inline_calls, stops_unwind, called_by_name, c_abi;
+    inline, inline_calls, stops_unwind, called_by_name, c_abi, object_facts;
     locals, blocks
 }
 

@@ -34,27 +34,7 @@ pub(crate) fn compile_cached(
              use `--backend cranelift`"
         )
     };
-    let mut args: Vec<String> = vec![if optimize { opt_flag() } else { "-O0" }.into()];
-    args.extend(["-c", "-x", "ir", "-Wno-override-module"].map(String::from));
-    args.push(format!("--target={}", target.clang_triple()));
-    args.extend(target.cpu_arg());
-    args.extend(target.deployment_target_arg().map(String::from));
-    if target.pic() {
-        args.push("-fPIC".into());
-    }
-    if target.outline_atomics() {
-        args.push("-moutline-atomics".into());
-    }
-    if target.parts {
-        args[0] = "-Os".into();
-        args.extend(["-ffunction-sections", "-fdata-sections"].map(String::from));
-    } else if optimize && target.function_sections() {
-        args.push("-ffunction-sections".into());
-        if target.data_sections {
-            args.push("-fdata-sections".into());
-        }
-    }
-    args.extend(["-", "-o", "-"].map(String::from));
+    let args = arguments(target, optimize, &["-c"]);
     let key = cache.map(|_| object_key(&clang, clang_version().as_deref(), &args, &ir));
     if let (Some(cache), Some(key)) = (cache, &key) {
         if let Some(obj) = cache.get(key) {
@@ -74,6 +54,41 @@ pub(crate) fn compile_cached(
         cache.put(key, &obj);
     }
     Ok((obj, false))
+}
+
+/// What clang is given to compile IR for `target`: to what, `output` says.
+fn arguments(target: &Target, optimize: bool, output: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = vec![if optimize { opt_flag() } else { "-O0" }.into()];
+    args.extend(output.iter().map(|o| o.to_string()));
+    args.extend(["-x", "ir", "-Wno-override-module"].map(String::from));
+    args.push(format!("--target={}", target.clang_triple()));
+    args.extend(target.cpu_arg());
+    args.extend(target.deployment_target_arg().map(String::from));
+    if target.pic() {
+        args.push("-fPIC".into());
+    }
+    if target.outline_atomics() {
+        args.push("-moutline-atomics".into());
+    }
+    if target.parts {
+        args[0] = "-Os".into();
+        args.extend(["-ffunction-sections", "-fdata-sections"].map(String::from));
+    } else if optimize && target.function_sections() {
+        args.push("-ffunction-sections".into());
+        if target.data_sections {
+            args.push("-fdata-sections".into());
+        }
+    }
+    args.extend(["-", "-o", "-"].map(String::from));
+    args
+}
+
+/// `ir` as LLVM has it when it is done optimizing it for an object ([`compile_cached`]).
+pub(crate) fn optimized_ir(ir: String, target: &Target, optimize: bool) -> Option<String> {
+    let mut cmd = clang()?.command();
+    cmd.args(arguments(target, optimize, &["-S", "-emit-llvm"]));
+    let out = run_piped(cmd, ir.into_bytes(), "clang").ok()?;
+    String::from_utf8(out).ok()
 }
 
 /// The key of the object `clang`, which says it is `version`, compiles from `ir` with `args`: this
