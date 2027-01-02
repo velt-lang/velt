@@ -1,0 +1,145 @@
+// Module constants that hold a chain of objects whose fields never change, and a table of rows
+// with functions in them: every task walks the same objects, keeps links, compares them. Beside
+// them a chain that a ring of the program's own objects holds a link of, and a chain that is
+// still built, which keeps each change.
+class Link {
+  readonly kind: string;
+  readonly text: string;
+  readonly next: Link | null;
+  constructor(kind: string, text: string, next: Link | null) {
+    this.kind = kind;
+    this.text = text;
+    this.next = next;
+  }
+}
+
+class Form {
+  readonly path: string;
+  readonly #first: Link | null;
+  constructor(path: string, first: Link | null) {
+    this.path = path;
+    this.#first = first;
+  }
+  first(): Link | null {
+    return this.#first;
+  }
+  write(value: string): string {
+    let out = "";
+    for (let l = this.#first; l !== null; l = l.next) {
+      out += l.kind === "said" ? "/" + value : l.text;
+    }
+    return out;
+  }
+}
+
+class Line {
+  readonly name: string;
+  readonly page: (n: number) => number;
+  readonly inside: Line | null;
+  readonly after: Line | null;
+  constructor(name: string, page: (n: number) => number, inside: Line | null, after: Line | null) {
+    this.name = name;
+    this.page = page;
+    this.inside = inside;
+    this.after = after;
+  }
+}
+
+class Table {
+  readonly rows: Line | null;
+  constructor(rows: Line | null) {
+    this.rows = rows;
+  }
+  sum(n: number): number {
+    return Table.of(this.rows, n);
+  }
+  static of(from: Line | null, n: number): number {
+    let s = 0;
+    for (let l = from; l !== null; l = l.after) {
+      s += l.page(n) + Table.of(l.inside, n);
+    }
+    return s;
+  }
+}
+
+class Holder {
+  link: Link | null = null;
+  other: Holder | null = null;
+}
+
+class Grown {
+  next: Grown | null = null;
+  n: number = 0;
+}
+
+function form(path: string): Form {
+  let first: Link | null = null;
+  const parts = path.split("/").reverse();
+  for (const part of parts) {
+    if (part === "") {
+      continue;
+    }
+    first = part.startsWith(":") ? new Link("said", part.slice(1), first) : new Link("text", "/" + part, first);
+  }
+  return new Form(path, first);
+}
+
+const by = (k: number) => (n: number): number => n * k;
+const TAIL = new Link("text", "/a tail that is long enough to be on the heap", null);
+const HEAD = new Link("text", "/head", new Link("said", "id", TAIL));
+const PRODUCT = form("/shop/products/:id/reviews");
+const TABLE = new Table(
+  new Line("shop", by(1), new Line("product", by(2), null, new Line("review", (n) => n + 3, null, null)), new Line("cart", by(5), null, null)),
+);
+const grown = new Grown();
+
+function ring(): number {
+  const a = new Holder();
+  const b = new Holder();
+  a.other = b;
+  b.other = a;
+  a.link = HEAD.next;
+  b.link = new Link("text", "one of a ring", TAIL);
+  return (a.link === null ? 0 : a.link.text.length) + (b.link.next === TAIL ? 1 : 100000);
+}
+
+async function work(k: number): Promise<number> {
+  let s = 0;
+  for (let i = 0; i < 300; i++) {
+    const kept = [HEAD, HEAD.next ?? TAIL, PRODUCT.first() ?? TAIL];
+    let links = 0;
+    for (let l: Link | null = kept[0]; l !== null; l = l.next) {
+      links += l === TAIL ? 10 : 1;
+    }
+    s += links + PRODUCT.write(`${i % 10}`).length + TABLE.sum(i % 7) + ring();
+    s += kept[1].next === TAIL && kept[2].kind === "text" ? 1 : 100000;
+    grown.n += 1;
+    if (i % 50 === 0) {
+      const more = new Grown();
+      more.next = grown.next;
+      grown.next = more;
+      await null;
+    }
+  }
+  return s + k;
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 8; k++) {
+    tasks.push(spawn(work(k)));
+  }
+  console.log((await Promise.all(tasks)).join(" "));
+  let grew = 0;
+  for (let g = grown.next; g !== null; g = g.next) {
+    grew++;
+  }
+  console.log(grown.n, grew);
+
+  const a: any = HEAD;
+  console.log(a === HEAD, a.next.next === TAIL, HEAD.next!.next === TAIL, a.next.text, TAIL.next === null);
+  console.log(PRODUCT.write("41"), PRODUCT.path, TABLE.sum(2), TABLE.rows!.inside!.after!.name);
+  console.log(Object.keys(a).join(), a instanceof Link, typeof TABLE.rows!.page);
+}
+
+main();

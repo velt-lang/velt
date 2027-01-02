@@ -36,6 +36,7 @@ fn top_level_keys_not_yet_written() {
             "imports",
             "hostModules",
             "host",
+            "tools",
             "jsx",
             "define",
             "native",

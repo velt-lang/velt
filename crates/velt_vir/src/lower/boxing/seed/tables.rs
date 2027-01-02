@@ -95,7 +95,7 @@ impl Cx<'_> {
     /// The implementations of `iface`, looked at once: a program may have thousands.
     fn impls_by_type(&mut self, iface: DefId) -> ByType {
         let mut by = ByType::default();
-        for &i in self.impls_of(iface).iter() {
+        for &i in self.impls_for(iface).iter() {
             let imp = self.hir.imp(i);
             match (imp.generics, self.raw_kind(imp.ty)) {
                 (0, _) => by.exact.entry(self.canon(imp.ty)).or_default().push(i),
@@ -126,7 +126,7 @@ impl Cx<'_> {
         }
         for (&d, of) in b.iface_traced.whole(record::between()) {
             for &(i, t) in of {
-                let known = self.impls_of(d).contains(&i) && self.implementor(i, t).is_some();
+                let known = self.impls_for(d).contains(&i) && self.implementor(i, t).is_some();
                 let ty = self.type_name(t);
                 assert!(
                     known,

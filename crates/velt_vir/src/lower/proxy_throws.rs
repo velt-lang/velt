@@ -141,6 +141,15 @@ impl FnLower<'_, '_> {
         Some((pty, r))
     }
 
+    /// [`proxy_route`](Self::proxy_route) of an operation on an `any`. Most programs only have views,
+    /// which no `any` holds: a test before each of those was one for nothing.
+    pub(super) fn any_proxy_route(&mut self, name: &str) -> Option<(TyId, Ready)> {
+        let route = self.proxy_route(name)?;
+        let (held, throws) = self.cx.any_proxies();
+        let refuses = held && name == velt_common::std_key!(proxy_set);
+        (throws || refuses && self.routes_refusal()).then_some(route)
+    }
+
     /// Does the `TypeError` of a write a proxy's trap refuses reach a `catch` here, of this
     /// function or, leaving it, of a caller?
     pub(super) fn routes_refusal(&mut self) -> bool {
@@ -176,7 +185,7 @@ impl FnLower<'_, '_> {
         desc: &Operand,
         direct: impl FnOnce(&mut Self, vir::Local, TyId, &Ready) -> R,
     ) -> Option<(vir::BlockId, R)> {
-        let (pty, r) = self.proxy_route(name)?;
+        let (pty, r) = self.any_proxy_route(name)?;
         let imp = self.cx.hir.any_impl()?;
         let table = self.vtable_addr(VtableKey::Impl(imp, pty));
         let is_proxy = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), table));
@@ -208,9 +217,17 @@ impl FnLower<'_, '_> {
         pty: TyId,
         args: Vec<(Place, TyId)>,
     ) -> Operand {
-        let f = self.cx.fn_def(r.def);
-        let modes: Vec<hir::PassMode> = f.params.iter().map(|p| p.mode).collect();
-        let fid = self.cx.func_for(r.def, r.targs.clone());
+        let modes = self.cx.passed_modes(r.def);
+        // The instance the slots' glue calls (`invoke_ready`), which reports no place of its own:
+        // the one with its line in std is the trap's read compiled a second time.
+        let fid = match self.cx.tracks_caller(r.def) {
+            true => self.cx.func(super::Work::Tracked(
+                r.def,
+                r.targs.clone(),
+                super::srcloc::UNKNOWN_LOC,
+            )),
+            false => self.cx.func_for(r.def, r.targs.clone()),
+        };
         let this = self.any_this(obj, pty);
         // The borrowed arguments are dropped when this scope ends, also on the error's way out.
         self.push_scope(ScopeKind::Block);

@@ -3,9 +3,7 @@
 /// Compiler-known operations. Lowering maps each to inline code or rt calls (see rt_abi.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Intrinsic {
-    // M1
-    /// `console.log(a, b, ...)`: prints args separated by ' ' then '\n'. Args are Borrow uses. Arg
-    /// types in M1: ints, floats, bool, Str.
+    /// `console.log(a, b, ...)`: prints its args (Borrow uses) separated by ' ' then '\n'.
     Print,
     /// `console.error(...)`: same, to stderr.
     PrintErr,
@@ -119,7 +117,7 @@ pub enum Intrinsic {
     /// `(x: borrow T) -> u64` compiler-generated hash matching `KeyEq` (`Map`/`Set` keys): numbers,
     /// bool and strings by value, objects by identity, unions, options and tuples part by part
     Hash,
-    /// `(x: borrow T, secret: u64) -> u64`, `Hash` by a map's secret, a string's made with it.
+    /// `(x: borrow T, secret: u64) -> u64`, `Hash` by a map's secret, mixed into what has parts.
     HashBySecret,
     /// `(a: borrow T, b: borrow T) -> bool` JS SameValueZero (`keyEq`, `Map`/`Set` keys): `Same`,
     /// but float `NaN` equals itself and `0` equals `-0`; objects by identity (as `Hash` does).
@@ -218,6 +216,7 @@ pub enum Intrinsic {
     /// std only (std/prelude/map.velt): `nullAs<T>() -> T`, `null` as a nullable `T` (`HoldsNull`).
     /// Any other `T` stops the program (internal error): std reaches it only behind `HoldsNull`.
     NullAs,
+    IsObject, // std only: `isObject<T>(value: borrow T) -> bool` (vir's truthy/holds_object.rs)
     /// Compiler-internal (no source syntax): `(x: borrow T) -> bool`, JS truthiness of a value
     /// whose type is a type parameter (`!x`, `if (x)` on a `T`), the test chosen by lowering per
     /// instantiation as for a value of that type (truthiness.rs in sema): `false`, `null`, `0`,
@@ -227,8 +226,7 @@ pub enum Intrinsic {
     /// a type parameter (`x?: T`, #930): whether it holds the instantiated type's `null` (a `X |
     /// null | undefined`'s inner nothing, a `X | null`'s nothing); `false` for types without one.
     IsNull,
-    /// Compiler-internal: `(x: borrow T) -> bool`, `x == null` on such a value: whether it holds
-    /// either nothing once instantiated.
+    /// Compiler-internal: `(x: borrow T) -> bool`, `x == null` on such a value: is it either?
     IsNullish,
     /// Compiler-internal: `(a: borrow T, b: borrow T) -> bool`, `a == b` on a type mentioning a
     /// type parameter: `Same(a, b)` (`a === b`) where the instantiated type holds no nothing, else
@@ -242,6 +240,8 @@ pub enum Intrinsic {
     HoldsDynamic,
     /// `(probe: borrow T) -> bool`, as `HoldsDynamic`: may a `T` be a string?
     HoldsString,
+    /// `(probe: borrow T) -> bool`, as `HoldsDynamic`: is `HashBySecret` of a `T` not its `Hash`?
+    OwnHashBySecret,
     /// Compiler-internal (#1462): `(probe: borrow T) -> bool`, `HoldsDynamic` or `T` a class: the
     /// condition of the text of a `T` value in a string `+`, which asks a class instance for its
     /// `valueOf()` first. The probe is not evaluated.

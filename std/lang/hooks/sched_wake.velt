@@ -10,6 +10,7 @@ import { flushIdle, publishOutput } from "./stdout";
 import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
+import { modeSeen } from "./sched_mode";
 import * as nc from "./sched_node_catch";
 import * as out from "#sched-output";
 import * as q from "./sched_queue";
@@ -236,7 +237,7 @@ export function schedule(t: usize): void {
     return;
   }
   let h = m.ld(t + tk.T_HOME);
-  if (w !== h && w !== 0 && m.load32Relaxed(w + tk.E_MODE) === 0) {
+  if (w !== h && w !== 0 && modeSeen(w) === 0) {
     // Woken on a lazy worker 0, homed on a spare that retired (sched_relax.velt): homed here.
     m.st(t + tk.T_HOME, w);
     h = w;
@@ -244,7 +245,7 @@ export function schedule(t: usize): void {
   if (w === h) {
     const d = m.ld32(w + tk.E_DISPATCH);
     // Relaxed: the monitor changes it (sched_monitor_lazy.velt `lazyDuties`).
-    const mode = m.load32Relaxed(w + tk.E_MODE);
+    const mode = modeSeen(w);
     if (mode === 0 && m.ld(w + tk.E_LAZY) !== 0 && m.ld(w + tk.E_CURRENT) !== 0) {
       if (d === 0 && m.ld(w + tk.E_PANY) === 0) {
         // The poll's first wake, its own: queued at the look after the poll (`E_PWAKE`).
@@ -289,7 +290,7 @@ export function schedule(t: usize): void {
   ) {
     // Taken from there as well: see above.
     publishPrinted(w);
-    q.pushNext(w, t, m.load32Relaxed(w + tk.E_MODE));
+    q.pushNext(w, t, modeSeen(w));
     return;
   }
   toInbox(h, t);
@@ -312,7 +313,7 @@ export function scheduleNew(w: usize, t: usize): void {
   }
   const h = m.ld(t + tk.T_HOME);
   if (w === h) {
-    const mode = m.load32Relaxed(h + tk.E_MODE);
+    const mode = modeSeen(h);
     if (mode === 0 && m.ld(h + tk.E_LAZY) !== 0 && m.ld(h + tk.E_CURRENT) !== 0) {
       // The poll's first `PEND_STACKED` spawns on `E_PREST` (`pendStacked`), the rest on the plain
       // list (sched_task.velt `E_PLIST`), in line.
@@ -389,7 +390,7 @@ function pendOn(w: usize, k: usize, at: usize): void {
 
 /** Queues task `t` on worker `e`'s second queue (the end of a poll that woke it, a root's start). */
 export function push(e: usize, t: usize): void {
-  const mode = m.load32Relaxed(e + tk.E_MODE);
+  const mode = modeSeen(e);
   q.lock(e, mode);
   q.pushRest(e, t, mode);
   q.unlock(e, mode);

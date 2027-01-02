@@ -90,6 +90,7 @@ pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Stor
         target: target.into(),
         optimize,
         cpu: None,
+        library: false,
     };
     let mut program = program.clone();
     let made = emit_object_keeping(&mut program, &opts, None, store, &mut vec![]);
@@ -102,6 +103,7 @@ pub(super) fn try_emit(program: &Program, target: &str, store: &Store) -> Result
         target: target.into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     let mut program = program.clone();
     let made = emit_object_keeping(&mut program, &opts, None, store, &mut vec![]);
@@ -428,6 +430,7 @@ fn a_missing_function_is_named() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     emit(&program, &opts.target, false, &first);
     let mut kept = first.made();

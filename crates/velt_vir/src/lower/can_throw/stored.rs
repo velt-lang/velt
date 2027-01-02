@@ -3,9 +3,14 @@
 //! conversion to another function type makes a closure of that type (sema's wrappers), which the
 //! solver sees made. Lowered without one, a function that throws would be called through a type
 //! nobody saw a throwing function made of, and its error lost.
+//!
+//! What std keeps in raw memory (`slotPut`, `slotTake`) has no place of a type. So that what puts a
+//! function there and what takes it out can mean one type, neither names a type parameter in it:
+//! `(p: Ptr<T>) => void` is another type for each `T`, and none of them `(p: Ptr<void>) => void`.
+//! (That both are the same is `scripts/std-lint`'s to see, in the text of std.)
 
 use velt_sema::hir::{Block, Callee, Def, DefId, Expr, ExprKind as E, Program, StmtKind as S};
-use velt_sema::hir::{FnDef, TyId, TyKind, TyTable};
+use velt_sema::hir::{FnDef, Intrinsic as I, Mentions, TyId, TyKind, TyTable};
 
 use super::super::frame_envs::children;
 use super::types::{alike, fill};
@@ -134,11 +139,27 @@ impl Check<'_> {
                         }
                     }
                 }
+                Callee::Intrinsic(I::SlotPut | I::SlotStore | I::SlotTransfer) => {
+                    args.last().into_iter().for_each(|x| self.raw(x.ty));
+                }
+                Callee::Intrinsic(I::SlotTake) => self.raw(e.ty),
                 _ => {}
             },
             _ => {}
         }
         children(e, &mut |x| self.expr(x));
+    }
+
+    /// A value of type `t` goes into raw memory or comes out of it.
+    fn raw(&self, t: TyId) {
+        let named = self.types.may_mention(t, Mentions::PARAM);
+        if named && matches!(self.types.kind(t), TyKind::FnPtr { .. }) {
+            super::super::ice(format_args!(
+                "`{}` keeps a function value in raw memory as {:?}, which is another type for each type argument: make a closure of one type around it",
+                self.f.name,
+                self.types.kind(t),
+            ));
+        }
     }
 
     fn args(&mut self, d: DefId, targs: &[TyId], args: &[Expr]) {

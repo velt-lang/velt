@@ -1,0 +1,34 @@
+// A provider whose child is a union that holds itself in an array.
+export class Element {
+  constructor(readonly html: string) {}
+}
+
+export type Child = string | Element | Child[];
+export type AttrValue = string;
+export type ElementChildrenAttribute = { children: {} };
+export type IntrinsicElements = { b: {}; i: {} };
+
+function show(c: Child): string {
+  if (Array.isArray(c)) {
+    return c.map(show).join("");
+  }
+  return c instanceof Element ? c.html : c;
+}
+
+export function jsx(
+  tag: string,
+  names: string[],
+  values: AttrValue[],
+  children: Child[],
+  key: string | null,
+): Element {
+  return new Element(`<${tag}>${show(children)}</${tag}>`);
+}
+
+export function jsxComponent(element: Element, key: string | null): Element {
+  return element;
+}
+
+export function Fragment(children: Child[], key: string | null): Element {
+  return new Element(show(children));
+}

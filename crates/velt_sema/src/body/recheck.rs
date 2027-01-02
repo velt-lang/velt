@@ -51,6 +51,9 @@ pub(crate) struct Frame {
     views: usize,
     /// The outermost place of what was read here before its type was known ([`read_open`]).
     open: Option<usize>,
+    /// The same of the constants a trial is finding the type of: the outermost's place among them
+    /// (`Ctx::typing_globals`).
+    typing: Option<usize>,
     /// The functions whose throws were read here while they were being checked themselves.
     throws_read: Vec<DefId>,
 }
@@ -535,7 +538,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
     let open = match of {
         Of::Once => frame.open.is_some(),
         _ => frame.open.is_some_and(|at| at < frame.at),
-    };
+    } || frame.typing.is_some();
     let noted = Noted::take(cx);
     cut_children(&mut frame.children, noted.lens());
     frame.saved.put(cx);
@@ -553,6 +556,7 @@ fn leave(cx: &mut Ctx, mut of: Of) {
         return done(cx, node);
     };
     outer.open = outer.open.into_iter().chain(frame.open).min();
+    outer.typing = outer.typing.into_iter().chain(frame.typing).min();
     for d in frame.throws_read {
         if !outer.throws_read.contains(&d) {
             outer.throws_read.push(d);
@@ -619,6 +623,46 @@ pub(super) fn read_open(cx: &mut Ctx, at: usize) {
     if let Some(f) = cx.rechecks.last_mut() {
         f.open = f.open.into_iter().chain([at]).min();
     }
+}
+
+/// Did the check that runs report an error, or one it ran meanwhile?
+pub(super) fn reported(cx: &Ctx) -> bool {
+    let mut errors = crate::error_count(cx);
+    for n in children(cx) {
+        n.written_diags(0, &mut |_, _, d| errors += usize::from(d.is_error()));
+    }
+    errors > 0
+}
+
+/// [`read_open`] of module constant `d`, whose initializer is being checked.
+pub(super) fn read_global(cx: &mut Ctx, d: DefId) {
+    match cx.typing_globals.iter().position(|x| *x == d) {
+        Some(at) => read_typing(cx, at),
+        None => {
+            read_open(cx, 0);
+            // One checked inside a trial: until the outermost is done, as the next may begin elsewhere.
+            if !cx.typing_globals.is_empty() {
+                read_typing(cx, 0);
+            }
+        }
+    }
+}
+
+/// [`read_open`] of constant number `at` of those a trial is finding the type of.
+pub(super) fn read_typing(cx: &mut Ctx, at: usize) {
+    if let Some(f) = cx.rechecks.last_mut() {
+        f.typing = f.typing.into_iter().chain([at]).min();
+    }
+}
+
+/// The trial of constant number `at` is done. The check after it knows the type: what it has checked that
+/// read no other unknown one is the same in every try around it, and is kept. Did it read one?
+pub(super) fn typing_done(cx: &mut Ctx, at: usize) -> bool {
+    let Some(f) = cx.rechecks.last_mut() else {
+        return false;
+    };
+    f.typing = f.typing.filter(|t| *t < at);
+    f.typing.is_some()
 }
 
 /// The body being checked reads what function `d` throws, whose body is being checked too: what

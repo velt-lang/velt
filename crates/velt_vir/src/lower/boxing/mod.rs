@@ -21,6 +21,7 @@ mod dyn_to_any;
 mod fields;
 mod flags;
 mod kinds;
+mod lists;
 mod locks;
 mod module_reach;
 mod needed;
@@ -54,6 +55,7 @@ use recursive::recursive_objects;
 pub(super) use cycles_keys::CycleKey;
 pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
+pub(super) use lists::ListWrites;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
 pub(super) use seed::{Names, Started};
@@ -233,6 +235,10 @@ pub(super) struct Boxing {
     /// Environments and captured variables' cells may be weakly held (some are traced): their
     /// releases take the three-way sequence (rc.rs `release_weak`).
     pub(super) weak_envs: Known<bool>,
+    /// The types of the captured variables whose cells the weak core may come to, by a closure that a
+    /// weak map's key or value leads to: such a cell's count word may get its marks, so the collector
+    /// tracks none of them (`Cx::walked_roots`). Sorted; found again by each lowering, as the weak sets.
+    pub(super) weak_cells: Known<Vec<TyId>>,
     /// The trace glue looks into some closure (`env_traced` has one).
     pub(super) closures_traced: Known<bool>,
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
@@ -272,6 +278,11 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
+    /// The list and object types asked of ([`Cx::stays_unwritten`]) that no code of the last pass wrote a
+    /// value of but one it had just made (lists.rs)...
+    unwritten: Set<TyId>,
+    /// ... and those of them that a later pass did write, which may not last.
+    written_after: Set<TyId>,
     /// The function types with a parameter at `never` that a function may be held as which takes
     /// another type there (never_seen.rs): a call through one asks the function's code.
     pub(super) never_fns: Set<TyId>,
@@ -293,7 +304,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 16] {
+    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 18] {
         [
             &self.boxes,
             &self.interior,
@@ -307,6 +318,8 @@ impl Boxing {
             &self.record_shaped,
             &self.tuple_views,
             &self.frozen_arrays,
+            &self.unwritten,
+            &self.written_after,
             &self.lock_values,
             &self.lock_boxes,
             &self.lock_exclusive,
@@ -570,6 +583,13 @@ pub(super) struct Facts {
     pub(super) gen_frames: Notes<(TyId, DefId, Vec<TyId>)>,
     /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
     pub(super) frozen_arrays: Notes<TyId>,
+    /// An element of an `any` is written, by other code than that of views and proxies (lists.rs).
+    list_any_write: Note,
+    /// The list and object types some code writes that it has not just made, and those asked of.
+    list_writes: Notes<TyId>,
+    writes_asked: Notes<TyId>,
+    /// Those of the written ones that are written by more than elements put into them.
+    list_cuts: Notes<TyId>,
     /// The function types of `Boxing::never_fns`.
     pub(super) never_fns: Notes<TyId>,
 }
@@ -628,6 +648,7 @@ impl Cx<'_> {
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
         self.close_tuple_views(&mut next);
+        self.close_lists(&mut next);
         let mut work: Vec<TyId> = self.facts.shares.iter().copied().collect();
         // A frozen array keeps its mark in its count word (frozen_mark.rs): it is counted.
         next.frozen_arrays

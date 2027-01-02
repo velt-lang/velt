@@ -178,6 +178,25 @@ impl FnCx<'_, '_> {
         })
     }
 
+    /// Union `u` is converted by `to`, and this round made the first view of it: what its `<view>` arm will be in the
+    /// next round is tried here and left out, so that a view it makes of another union is known then too, and not
+    /// one round later for each union on the way.
+    pub(super) fn view_of_this_round(
+        &mut self,
+        u: TyId,
+        span: Span,
+        to: &mut dyn FnMut(&mut Self, hir::Expr) -> Option<hir::Expr>,
+    ) {
+        let Some(view) = self.cx.union_view_first_made(u) else {
+            return;
+        };
+        let b = self.new_local("<view>", view, false, span, LocalKind::Bind);
+        let v = self.mk(H::Local(b, UseMode::Borrow), view, span);
+        let mark = self.cx.diags.len();
+        to(self, v);
+        self.cx.diags.truncate(mark);
+    }
+
     /// View value `v` as a value of union `exp` (re-tagging into a union of the same family):
     /// `exp`'s `<view>` holding it.
     pub(super) fn view_retag(&mut self, v: hir::Expr, exp: TyId, span: Span) -> Option<hir::Expr> {

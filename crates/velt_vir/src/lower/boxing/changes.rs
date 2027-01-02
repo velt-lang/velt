@@ -74,6 +74,8 @@ impl Boxing {
             record_shaped,
             tuple_views,
             frozen_arrays,
+            unwritten,
+            written_after,
             never_fns,
             lock_values,
             lock_roots,
@@ -89,6 +91,7 @@ impl Boxing {
             iface_traced,
             env_traced,
             weak_envs,
+            weak_cells,
             closures_traced
         );
         out.join(", ")

@@ -237,7 +237,8 @@ impl Ctx<'_> {
         self.element_movers.get_or_init(|| Movers::of(self))
     }
 
-    /// A reload puts `new` in the place of `old`.
+    /// A reload puts `new` in the place of `old`. (A save with a file the program didn't have is checked
+    /// whole: the driver compares the modules it loads with the kept check's.)
     pub(crate) fn movers_edited(&mut self, old: &SourceModule, new: &SourceModule) {
         if let Some(movers) = self.element_movers.get_mut() {
             movers.edited |= !old.is_std && Names::of(old) != Names::of(new);

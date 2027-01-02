@@ -53,6 +53,11 @@ impl RecordViews {
         }
     }
 
+    /// Was there such a write ([`Self::uncounted`])?
+    pub(crate) fn has_uncounted(&self) -> bool {
+        self.written
+    }
+
     /// A write to a record that may be a view was checked, and didn't count.
     pub(crate) fn uncounted(&mut self) {
         self.written = true;

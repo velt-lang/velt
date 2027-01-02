@@ -4,7 +4,7 @@
 // a thread that isn't the program's (a C library's, calling an exported function), the task goes
 // to worker 0 through its inbox (sched_foreign.velt, #3085).
 
-import { fnAddress, inline, noInline } from "velt/lang/intrinsics";
+import { fnAddress, inline, noInline, noteStdUse } from "velt/lang/intrinsics";
 import * as pt from "./program_thread";
 import * as fg from "./sched_foreign";
 import * as fr from "./sched_fut_root";
@@ -39,6 +39,7 @@ export function schedSpawn(
   transfer: usize,
   rejects: bool,
 ): usize {
+  noteStdUse("spawns");
   // This thread's worker block (0 off the workers), read once (the queueing).
   const w = t.here();
   if (w === 0) {
@@ -107,6 +108,7 @@ function spawnOn(
  * the result is a `Result` (sched_task.velt `J_REJECTS`).
  */
 export function schedSpawnFut(f: usize, rsize: u64, rdrop: usize, rejects: bool): usize {
+  noteStdUse("spawns");
   // This thread's worker block (0 off the workers), read once (`exec`, and the queueing).
   let w = t.here();
   let e = w;
