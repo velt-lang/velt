@@ -2,16 +2,20 @@
 // requests one read brought is encoded here, text without a copy in between, and leaves in one
 // write (`Http1Response.flush`). Also the encoding of a chunked body's framing.
 
+import { u8x16 } from "velt/simd";
 import { checkField } from "../fields";
 import { copyBytes, setBytes, writeUtf8 } from "../bytes";
+import { Buffers, OUTPUT_SIZE } from "./buffers";
 
 const CR: u8 = 13;
 const LF: u8 = 10;
 /// The response buffer a connection gets for its first response: it grows for larger
 /// responses, and goes back to this size once a buffer grown past `SHRINK_OUT_ABOVE` was
 /// written.
-const INITIAL_OUT: i64 = 2048;
+const INITIAL_OUT: i64 = OUTPUT_SIZE;
 const SHRINK_OUT_ABOVE: i64 = 16384;
+/// The most bytes copied in place (`bytes`).
+const SHORT: i64 = 64;
 
 /// The responses not yet written to the connection: `buf[0..length)`. A connection waiting for
 /// its next request holds no buffer (`idle`): the next response gets one. Its bytes are not
@@ -33,24 +37,26 @@ export class Out {
     }
   }
 
-  /// The buffer could go back to the allocator now (`idle`): nothing is left in it to write.
-  canIdle(): bool {
-    return this.length == 0 && this.buf.length > 0;
-  }
-
-  /// The connection has waited a while for its next request with nothing left to write: the
-  /// buffer goes back to the allocator (a write still in flight keeps its own reference).
-  idle() {
-    if (this.canIdle()) {
-      this.buf = [];
+  /// The connection waits for its next request: with nothing left to write, its buffer goes into `b`,
+  /// for another connection, and `none`, which is empty, is in its place.
+  idle(b: Buffers, none: u8[]) {
+    if (this.length == 0 && this.buf.length > 0) {
+      b.output = this.buf;
+      this.buf = none;
+    } else {
+      b.output = [];
     }
   }
 
   /// Room for `n` more bytes.
   reserve(n: i64) {
-    if (this.length + n <= (this.buf.length as i64)) {
-      return;
+    if (this.length + n > (this.buf.length as i64)) {
+      this.grow(n);
     }
+  }
+
+  /// A larger buffer, with room for `n` more bytes.
+  private grow(n: i64) {
     let size = (this.buf.length as i64) * 2;
     if (size < INITIAL_OUT) {
       size = INITIAL_OUT;
@@ -81,12 +87,25 @@ export class Out {
   bytes(b: u8[]) {
     const n = b.length as i64;
     this.reserve(n);
-    setBytes(this.buf, b, this.length as usize);
-    this.length += n;
+    const at = this.length;
+    this.length = at + n;
+    if (n < 16 || n > SHORT) {
+      setBytes(this.buf, b, at as usize);
+      return;
+    }
+    // The parts of a head: 16 bytes at a time, the last 16 over some of those before.
+    const to = this.buf;
+    for (let i: i64 = 0; i + 16 < n; i += 16) {
+      u8x16.load(b, i as usize).store(to, (at + i) as usize);
+    }
+    u8x16.load(b, (n - 16) as usize).store(to, (at + n - 16) as usize);
   }
 
   /// The first `n` bytes of `b`.
   bytesOf(b: u8[], n: i64) {
+    if (n == 0) {
+      return;
+    }
     this.reserve(n);
     copyBytes(b, this.buf, this.length, 0, n);
     this.length += n;

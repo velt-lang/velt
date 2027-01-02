@@ -1,0 +1,8 @@
+// An object within a parsed one is frozen, and written only through an `any` (#8282).
+type P = { n: number; s: string; in: { k: number } };
+type Same = { n: number; extra?: string };
+function tried(name: string, f: () => unknown): void { try { console.log(name, f()); } catch (e) { console.log(name, (e as Error).name, (e as Error).message); } }
+const a: any = JSON.parse('{"n":1,"s":"a","in":{"k":2}}');
+const o = a as P;
+const i: any = a.in; Object.freeze(o.in); tried("w", () => (i.k = 6));
+console.log(JSON.stringify(a));

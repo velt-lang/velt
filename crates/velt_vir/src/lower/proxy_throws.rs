@@ -218,7 +218,16 @@ impl FnLower<'_, '_> {
         args: Vec<(Place, TyId)>,
     ) -> Operand {
         let modes = self.cx.passed_modes(r.def);
-        let fid = self.cx.func_for(r.def, r.targs.clone());
+        // The instance the slots' glue calls (`invoke_ready`), which reports no place of its own:
+        // the one with its line in std is the trap's read compiled a second time.
+        let fid = match self.cx.tracks_caller(r.def) {
+            true => self.cx.func(super::Work::Tracked(
+                r.def,
+                r.targs.clone(),
+                super::srcloc::UNKNOWN_LOC,
+            )),
+            false => self.cx.func_for(r.def, r.targs.clone()),
+        };
         let this = self.any_this(obj, pty);
         // The borrowed arguments are dropped when this scope ends, also on the error's way out.
         self.push_scope(ScopeKind::Block);

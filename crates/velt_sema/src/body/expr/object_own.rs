@@ -5,6 +5,7 @@
 
 mod class_dispatch;
 
+pub(crate) use class_dispatch::never_dynamic;
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 

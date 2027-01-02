@@ -1,0 +1,41 @@
+// check: no leaks
+// What `Reflect` refuses of a value that is no object is an error a `catch` takes, in the function itself
+// or in one that calls it.
+const k = JSON.parse('"constructor"') as string;
+const values: [string, () => any][] = [
+  ["null", () => JSON.parse("null")],
+  ["text", () => JSON.parse('"text"')],
+  ["number", () => JSON.parse("5")],
+];
+const uses: [string, (o: any) => any][] = [
+  ["deleteProperty", (o) => Reflect.deleteProperty(o, k)],
+  ["ownKeys", (o) => Reflect.ownKeys(o).length],
+  ["getOwnPropertyDescriptor", (o) => Reflect.getOwnPropertyDescriptor(o, k)],
+  ["defineProperty", (o) => Reflect.defineProperty(o, k, { value: 1 })],
+];
+
+function tried(what: string, run: () => any): void {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const [use, run] of uses) {
+  for (const [what, make] of values) {
+    tried(`${use} ${what}`, () => run(make()));
+  }
+}
+
+// A read and a write of `null` by a key, whose value is dropped.
+function caught(what: string, run: () => any): void {
+  try {
+    run();
+    console.log(what, "went on");
+  } catch (e) {
+    console.log(what, (e as Error).name);
+  }
+}
+caught("get null", () => Reflect.get(JSON.parse("null"), k));
+caught("set null", () => Reflect.set(JSON.parse("null"), k, { text: "a".repeat(40) }));

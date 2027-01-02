@@ -490,6 +490,9 @@ impl super::Cx<'_> {
         for (t, id) in &self.cycle_descs {
             role(*id, "cycle descriptor", t.say());
         }
+        for (t, id) in &self.cycle_cell_descs {
+            role(*id, "cycle descriptor of a variable", t.say());
+        }
         if let Some(id) = &self.cycle_table {
             role(*id, "cycle descriptors", ().say());
         }

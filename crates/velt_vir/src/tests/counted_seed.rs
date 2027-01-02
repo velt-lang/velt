@@ -7,6 +7,7 @@ use crate::{lower_seeded, CountedSeed, LowerOptions};
 
 use super::std_src::check_src;
 
+mod cells;
 mod envs;
 mod starts;
 

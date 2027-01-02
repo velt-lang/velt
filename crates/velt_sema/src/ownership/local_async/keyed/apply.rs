@@ -43,7 +43,7 @@ impl Shapes {
         id
     }
 
-    fn get(&self, id: Shape) -> Option<Rc<[Vec<Arg>]>> {
+    pub(super) fn get(&self, id: Shape) -> Option<Rc<[Vec<Arg>]>> {
         self.list.get(id as usize).cloned()
     }
 }
@@ -94,6 +94,59 @@ pub(super) struct Summary {
 impl Summary {
     fn len(&self) -> (u32, u32) {
         (self.stores.list.len() as u32, self.latent.list.len() as u32)
+    }
+}
+
+/// What making a closure, or calling a function, goes by of what it is given ([`Body::apply`]): the parameters
+/// that are stored into or from, called, or passed on, by their numbers among the captures or after them.
+#[derive(Default, PartialEq, Eq)]
+pub(super) struct Reads {
+    pub made: Vec<u32>,
+    pub called: Vec<u32>,
+}
+
+impl Reads {
+    /// Those of function `g`, whose summary is done.
+    pub(super) fn of(run: &Run, g: DefId) -> Reads {
+        let mut out = Reads::default();
+        let Some(s) = run.sums.get(&Node::Fn(g)) else {
+            return out;
+        };
+        let ncap = run.ncap.get(&g).copied().unwrap_or(0);
+        let mut read = |into: u32, from: &mut dyn Iterator<Item = u32>| {
+            let making = into < ncap;
+            for q in std::iter::once(into).chain(from) {
+                // (Made, what a parameter will be given isn't known; called, its captures were.)
+                match (making, q.checked_sub(ncap)) {
+                    (true, None) => out.made.push(q),
+                    (false, Some(q)) => out.called.push(q),
+                    _ => {}
+                }
+            }
+        };
+        for &(q, src) in &s.stores.list {
+            let from = match src {
+                Src::Param(r) => Some(r),
+                Src::Other => None,
+            };
+            read(q, &mut from.into_iter());
+        }
+        for &(q, args) in &s.latent.list {
+            let args = run.shapes.get(args);
+            let params = args.iter().flat_map(|a| a.iter().flatten());
+            read(
+                q,
+                &mut params.filter_map(|a| match a {
+                    Arg::Param(m) => Some(*m),
+                    _ => None,
+                }),
+            );
+        }
+        for of in [&mut out.made, &mut out.called] {
+            of.sort_unstable();
+            of.dedup();
+        }
+        out
     }
 }
 

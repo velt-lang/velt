@@ -241,8 +241,12 @@ fn reading_a_member_of_an_any_changes_the_dynamic_tables() {
     // them makes a type the program didn't have: `Date`, whose texts do, isn't live in a program
     // that makes none (#4204). What an `any` can hold (`Program::any_held`) is told by the members
     // too, and is no fact of its own: what can throw is asked with it, and its answers are compared.
+    // The member may be an error's `cause` (`noteStdUse("errorCause")`), so the block that keeps it
+    // is in the errors' constructors now: how they take their options is told by what it calls.
+    let mut found = changes(&before, &after);
+    found.retain(|c| !matches!(c, Change::Fn(f) if f.starts_with("std/prelude/errors::")));
     assert_eq!(
-        changes(&before, &after),
+        found,
         vec![Change::Fact("reached std"), Change::Made("dynamic members")]
     );
     let held = |src: &str| ok_src(src).any_held.map(|types| types.len());
@@ -292,7 +296,7 @@ fn reading_import_meta_adds_to_the_module_state() {
     let before = format!("function f() {{ console.log(1); }}\n{main}");
     let after = format!("function f() {{ console.log(import.meta.url.length > 0); }}\n{main}");
     let found = changes(&before, &after);
-    assert!(found.contains(&Change::Fact("module state")), "{found:?}");
+    assert!(found.contains(&Change::News("module state")), "{found:?}");
     // `std/lang/import_meta` is loaded only for the second version: its functions are part of
     // the reached std, not listed one by one.
     assert!(found.contains(&Change::Fact("reached std")), "{found:?}");

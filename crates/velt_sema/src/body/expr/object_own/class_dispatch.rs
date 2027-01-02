@@ -94,19 +94,10 @@ impl FnCx<'_, '_> {
             scope.names.insert(name.clone(), l);
         }
         let read = synth(ast::ExprKind::Ident(ast::Ident { name, span }), span);
-        // A record view's source (`velt_vir` `record_view.rs`) is held only by the view's
-        // record, and the state of `console.log`'s line breaking only by its own functions,
-        // never in a dynamic value: listed, they would make the dispatch depend on whether
-        // their hook modules are loaded. Nor is an opaque C type (`declare c type`), which has
+        // Never in a dynamic value. Nor is an opaque C type (`declare c type`), which has
         // no values, only pointers to them: std's writer declares `timespec` in a module a
         // program reads on demand (std/lang/hooks/out_linux.velt).
-        let held_by_std: Vec<DefId> = NEVER_DYNAMIC
-            .iter()
-            .filter_map(|name| match self.cx.std_def(name) {
-                Some(crate::ctx::Item::Def(d)) => Some(d),
-                _ => None,
-            })
-            .collect();
+        let held_by_std = never_dynamic(self.cx);
         let adts = self.cx.classes_asked(Question::Classes).clone();
         let mut classes: Vec<(usize, DefId)> = (adts.into_iter())
             .filter(|&d| {
@@ -172,13 +163,14 @@ impl FnCx<'_, '_> {
 /// The classes of std modules loaded on demand whose objects never reach an `any`, by their
 /// qualified names: a record view's source (std/lang/hooks/any_record.velt), the layout of a
 /// value being printed (std/lang/hooks/inspect_layout_container.velt), a tuple view's state
-/// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views), the
+/// (std/lang/hooks/tuple_view.velt; a view converts to `any` as the value it views), a tuple's
+/// elements while a method calls back (std/lang/hooks/tuple_elements.velt), the
 /// properties added to an object (std/lang/hooks/added_props.velt) and a function property's
 /// descriptor (std/lang/hooks/fn_props_define.velt; only std passes one through `any`), and the
 /// keys an object has that its type lacks (std/lang/hooks/extra_keys.velt, #5360). A
 /// dispatch over the classes a dynamic value may hold leaves them out, so it is the same whether
 /// their modules were loaded when it was written or not.
-const NEVER_DYNAMIC: [&str; 10] = [
+const NEVER_DYNAMIC: [&str; 11] = [
     // A view converts to `any` as its original array. The marker of a class object's rest
     // parameter is never made. Use the definitions, since a program can use either short name.
     velt_common::std_hook!(array_view),
@@ -186,9 +178,21 @@ const NEVER_DYNAMIC: [&str; 10] = [
     velt_common::std_hook!(record_view_source),
     velt_common::std_hooks::INSPECT_LAYOUT_STATE,
     velt_common::std_hook!(tuple_view),
+    velt_common::std_hook!(tuple_elements_class),
     velt_common::std_hooks::ADDED_PROPS_ENTRY,
     velt_common::std_hooks::FN_PROP_DEFINE,
     velt_common::std_hook!(extra_keys),
     velt_common::std_hooks::ANY_WALK,
     velt_common::std_hooks::ISOLATE_MAKING,
 ];
+
+/// Those of [`NEVER_DYNAMIC`] whose modules are loaded.
+pub(crate) fn never_dynamic(cx: &crate::ctx::Ctx) -> Vec<DefId> {
+    let mut out = vec![];
+    for name in NEVER_DYNAMIC {
+        if let Some(crate::ctx::Item::Def(d)) = cx.std_def(name) {
+            out.push(d);
+        }
+    }
+    out
+}

@@ -101,7 +101,7 @@ export function watch(sig: i32): bool {
   }
   const act = m.zeroed(sg.ACTION_SIZE);
   // SAFETY: `onSignal` has the C signature of a signal handler, `void f(int)`.
-  m.st(act, unsafe { exportedAddress(onSignal) });
+  m.st(act + sg.HANDLER_AT, unsafe { exportedAddress(onSignal) });
   m.st32(act + sg.FLAGS_AT, sg.SA_RESTART as u32);
   // An empty mask: the zeroed `sigset_t` at 8. SAFETY: a `struct sigaction` at `act`.
   const rc = unsafe { sigaction(sig, m.ptrTo<void>(act), null) };

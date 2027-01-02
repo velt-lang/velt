@@ -83,7 +83,7 @@ impl FnLower<'_, '_> {
     }
 
     /// Continue in a fresh block when `cond` is false, else jump to `skip`.
-    fn when_not(&mut self, cond: Operand, skip: vir::BlockId) {
+    pub(in crate::lower) fn when_not(&mut self, cond: Operand, skip: vir::BlockId) {
         let then = self.new_block();
         self.branch(cond, skip, then);
         self.switch_to(then);

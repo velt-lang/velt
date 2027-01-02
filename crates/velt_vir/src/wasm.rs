@@ -7,7 +7,16 @@
 //! so passes treat it as any other extern ([`crate::math::effects`] gives `Any`), never as
 //! arithmetic that could move across an allocation.
 
-use crate::vir::Ty;
+use crate::vir::{Function, Linkage, Ty};
+
+/// Is `f` an export of the program's own (`@export`), which a module for a JS host keeps as one of the
+/// module's? std's have names of their own, which the linker is told.
+pub fn is_program_export(f: &Function) -> bool {
+    f.linkage == Linkage::Export
+        && f.called_by_name
+        && !f.symbol.starts_with("velt_")
+        && !crate::lower::js_host_export(&f.symbol)
+}
 
 /// What a `velt_wasm_*` extern does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

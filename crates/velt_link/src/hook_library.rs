@@ -39,7 +39,7 @@ pub struct HostExports<'a> {
 pub fn hook_library_extension(os: TargetOs) -> &'static str {
     match os {
         TargetOs::Windows => "dll",
-        TargetOs::MacOs => "dylib",
+        TargetOs::MacOs | TargetOs::Ios => "dylib",
         TargetOs::Linux => "so",
     }
 }
