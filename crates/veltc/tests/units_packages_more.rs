@@ -517,7 +517,14 @@ function rows(): Row[] {
   return JSON.parse<Row[]>('[{"a":"b"}]');
 }
 const first: Row[] = rows();"#;
-    for constant in [written, read] {
+    // A field that may be absent: the objects read carry the order of their keys.
+    let kept_order = r#"type Row = { a: number | string; b?: boolean | null };
+function keys(): number {
+  const row: any = JSON.parse<Row>('{"b":true,"a":1}');
+  return Reflect.ownKeys(row).length;
+}
+const first: number = keys();"#;
+    for constant in [written, read, kept_order] {
         for how in [
             How::Whole,
             How::Units {
