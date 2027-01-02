@@ -20,6 +20,7 @@ use super::{unshared, Whose};
 
 mod build;
 mod later;
+mod renewed;
 mod replaced;
 mod same;
 
@@ -28,6 +29,8 @@ pub(super) use replaced::GivenTo;
 pub(super) use same::{own_values, sets_field_of, starts_differ};
 
 use build::build;
+pub(super) use renewed::holds_nothing;
+use renewed::New;
 
 type Node = usize;
 
@@ -70,6 +73,10 @@ pub(super) struct Part {
     pub adds: bool,
     /// It may give it the value it has.
     pub same: bool,
+    /// How many steps into the value it is made: to one of its own fields or elements, one.
+    levels: usize,
+    /// It is made in what a new value holds (`xs = [...xs]; xs[0].n = 1`), which may be the old one's.
+    held: bool,
 }
 
 /// Where in a value a function is: the fields up to it, in an object literal; the key it has in a `Map`.
@@ -144,6 +151,9 @@ pub(super) struct Flow {
     same: FxHashSet<Span>,
     /// The calls that change how many elements an array has.
     lengths: FxHashSet<Span>,
+    /// The calls that don't name the function they run (an object literal's own method, one of an
+    /// interface).
+    unnamed: FxHashSet<Span>,
     /// The calls that may change what a `Map` or a `Set` has.
     entries: FxHashMap<Span, (Entries, Key)>,
     /// The calls that ask for one entry of a `Map` or a `Set`.
@@ -154,6 +164,8 @@ pub(super) struct Flow {
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
+    /// Which of those may be new values by then.
+    renewed: renewed::Renewed,
     /// The closures `const`s and variables are declared with.
     closures: FxHashMap<LocalId, DefId>,
     /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
@@ -211,12 +223,15 @@ impl Flow {
         let mut found: Vec<Part> = vec![];
         for (w, a, adds) in &self.stores {
             if let Some(fields) = self.from(v, *w, &a.fields) {
-                let sure = self.runs(a.at);
+                let levels = a.fields.len() + usize::from(a.method);
+                let of = self.newness(*w, a.at, levels);
                 found.push(Part {
                     fields,
-                    sure,
+                    sure: self.runs(a.at) && of != New::Itself,
                     adds: *adds,
                     same: self.same.contains(&a.span),
+                    levels,
+                    held: of == New::Holder,
                 });
             }
         }
@@ -227,12 +242,21 @@ impl Flow {
                 };
                 // Of a function that isn't a method, only that it may.
                 let sure = a.method && self.runs(a.at);
+                let unnamed = self.unnamed.contains(&a.span);
                 for x in ask(into) {
+                    let levels = a.fields.len() + x.levels;
+                    let of = self.newness(*w, a.at, levels);
+                    let held = x.held || of == New::Holder;
+                    // What a new value holds may be new too: a program that runs such a method by an
+                    // unnamed call isn't refused for what may be right.
+                    let sure = sure && x.sure && of != New::Itself && !(unnamed && x.held);
                     found.push(Part {
                         fields: p.iter().cloned().chain(x.fields).collect(),
-                        sure: sure && x.sure,
+                        sure,
                         adds: x.adds,
                         same: x.same,
+                        levels,
+                        held,
                     });
                 }
             }
@@ -253,6 +277,24 @@ impl Flow {
             w = *of;
         }
         None
+    }
+
+    /// `fields` of local `name`, which is declared as `of` or a part of it, as fields of that.
+    pub fn named_by(&self, name: Whose, of: Whose, fields: &[String]) -> Option<Vec<String>> {
+        let Whose::Local(l) = name else { return None };
+        Some(self.part_of(l, of)?.iter().chain(fields).cloned().collect())
+    }
+
+    /// The fields of `of` that local `l` is declared as.
+    pub fn part_of(&self, l: LocalId, of: Whose) -> Option<&[String]> {
+        let part = self.parts.get(&l).filter(|(v, _)| *v == of);
+        part.map(|(_, fields)| fields.as_slice())
+    }
+
+    /// Is the function in local `l` called on every way through the body (`f()`)?
+    pub fn calls(&self, l: LocalId) -> bool {
+        let of = |(f, fields, _): &&(LocalId, Vec<String>, Node)| *f == l && fields.is_empty();
+        self.called.iter().filter(of).any(|x| self.runs(x.2))
     }
 
     /// May `fields` of `v` be set again after the call at `at`?
@@ -550,6 +592,12 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => place(cx, x),
+        E::Call { .. } => {
+            let (base, name) = super::own_method::field_read(cx, unshared(e))?;
+            let (v, mut fields) = place(cx, base)?;
+            fields.push(name);
+            Some((v, fields))
+        }
         _ => None,
     }
 }
