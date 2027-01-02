@@ -69,6 +69,7 @@ impl<'m> Ctx<'m> {
             unit_glue: FxHashSet::default(),
             unit_sums: Default::default(),
             units_stage: crate::units::Stage::Both,
+            library: false,
             wasm32: false,
             scopes,
             prelude: FxHashMap::default(),

@@ -215,7 +215,11 @@ files in scope are those in the folders, so an import leaving them is `outside-i
 
 **Writing the client's half.** `velt build --js src/page.tsx -o dist` writes a page's first file and
 what it imports as JavaScript modules ([the CLI](../contracts/cli.md)), without `tsc` or a bundler:
-types become white space, so lines and columns stay, and TSX the calls or shapes of its runtime. It
+types become white space, so lines and columns stay, and TSX the calls or shapes of its runtime.
+With `--release` the modules are small instead, as a page ships them: the writer copies the tokens
+the parser read and leaves out what lies between them, comments and white space, but for a line
+break where a statement may end and a blank between two tokens that would read as one. So a text,
+a template, a regular expression and JSX text are the parser's to tell, and keep every character. It
 always lints the files a page shares with the program, as errors. A `#name` gives a page a file of
 its own (`browser: "./src/clock.browser.ts"`), and an import of the server's file by its path is an
 error. (A file that takes nothing of std and that no `#name` names is like any other.) A page's own files

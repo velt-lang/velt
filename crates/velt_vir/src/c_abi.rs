@@ -8,7 +8,7 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrnoSource {
     /// `*f()`: the C library's accessor of the calling thread's `errno` (`__error` on macOS,
-    /// `__errno_location` on Linux, `_errno` in Windows' C runtime).
+    /// `__errno_location` on Linux, `__errno` on Android, `_errno` in Windows' C runtime).
     Accessor(&'static str),
     /// `GetLastError()`: a Windows library other than the C runtime reports its errors there.
     LastError,
@@ -27,6 +27,8 @@ pub fn errno_source(target: &str, library: &str) -> Option<ErrnoSource> {
             "c" => ErrnoSource::Accessor("_errno"),
             _ => ErrnoSource::LastError,
         })
+    } else if target.contains("android") {
+        Some(ErrnoSource::Accessor("__errno"))
     } else {
         Some(ErrnoSource::Accessor("__errno_location"))
     }
@@ -75,6 +77,7 @@ mod tests {
             accessor("x86_64-unknown-linux-musl", "c"),
             "__errno_location"
         );
+        assert_eq!(accessor("aarch64-linux-android", "c"), "__errno");
         assert_eq!(accessor("x86_64-pc-windows-msvc", "c"), "_errno");
         assert_eq!(
             errno_source("aarch64-pc-windows-msvc", "kernel32"),
