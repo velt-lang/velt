@@ -16,11 +16,13 @@
 //! | 13 | `AnyKeys` (any_keys.rs), when the program lists the keys of an `any` |
 //! | 14 | the await slot of a promise's table (any_await.rs), with the executor loaded |
 //! | 15 | `AnyDelete` (any_delete.rs), when the prelude deletes a property through `any` |
-//! | 21 | `AnyGetNamed` (any_named_get.rs), of records alone |
 //! | 18 | `AnyReflect` (any_reflect.rs), when the program reflects on `any` values (velt/reflect) |
 //! | 20 | `AnyMember` (extra_members.rs), when converted objects keep extra keys |
 //! | 21 | `AnyAccessor` (any_receiver.rs), when `Reflect` passes a receiver |
 //! | 22 | the lengths of the names slot 21 has, an integer (any_receiver.rs) |
+//! | 23 | `AnyGetNamed` (any_named_get.rs), of records alone |
+//!
+//! A slot has one meaning and one signature in the tables of all types.
 //!
 //! Tables are built per concrete type and memoized, so two values of one type have the same
 //! table: a checked conversion compares one pointer.
