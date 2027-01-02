@@ -304,9 +304,14 @@ fn a_js_host_program_calls_the_executor_s_object() {
             std_lines(&off)
         );
         let exports = exports(&std::fs::read(dir.join("target/velt/a.wasm")).unwrap());
-        for name in ["velt_turn", "velt_settle"] {
+        // A release module exports what its own imports need: no host's promise settles in this one.
+        let settles = match mode {
+            [] => &["velt_turn", "velt_settle"][..],
+            _ => &["velt_turn"],
+        };
+        for name in settles {
             assert!(
-                exports.iter().any(|e| e == name),
+                exports.iter().any(|e| e == *name),
                 "{mode:?}: no {name} export in {exports:?}"
             );
         }

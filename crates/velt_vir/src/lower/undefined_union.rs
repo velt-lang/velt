@@ -473,8 +473,7 @@ impl FnLower<'_, '_> {
     }
 
     fn no_member_panic(&mut self) {
-        let a = self.panic_text(NO_MEMBER);
-        self.panic_call(a);
+        self.panic_here(NO_MEMBER);
         self.terminate(Terminator::Unreachable);
     }
 

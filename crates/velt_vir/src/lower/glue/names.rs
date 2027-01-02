@@ -88,7 +88,7 @@ impl Glue {
             Glue::AnyAccessor => "anyaccessor",
             Glue::ProxyGet => "proxyget",
             Glue::ProxyGetTry => "proxygettry",
-            Glue::View(part) => part.name(),
+            Glue::View(part, throws) => part.name(throws),
             Glue::SpreadCopy => "spreadcopy",
             Glue::SpreadFields => "spreadfields",
             Glue::SpreadKeep => "spreadkeep",
