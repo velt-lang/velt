@@ -1,0 +1,30 @@
+// An object of a class that doesn't declare an interface is none through `any` either: the `TypeError` says
+// what the class lacks (#4850). Node has no such check.
+interface View {
+  show(): string;
+}
+
+class Named implements View {
+  constructor(private name: string) {}
+
+  show(): string {
+    return this.name;
+  }
+}
+
+class Cell {
+  show(): string {
+    return "cell";
+  }
+}
+
+const named: any = new Named("ann");
+console.log((named as View).show());
+const lit: any = { show: () => "lit" };
+console.log((lit as View).show());
+const cell: any = new Cell();
+try {
+  console.log((cell as View).show());
+} catch (e) {
+  console.log((e as Error).message);
+}
