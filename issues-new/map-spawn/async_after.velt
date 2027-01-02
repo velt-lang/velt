@@ -1,0 +1,9 @@
+type Job = { id: number; out: string; sub: { v: number }; next?: Job };
+function mkj(i: number): Job { return { id: i, out: "", sub: { v: 0 } }; }
+async function run(j: Job): Promise<Job> { await sleep(1); j.out = `done ${j.id}`; j.sub.v = j.id * 10; return j; }
+async function work(j: Job): Promise<number> { await sleep(1); j.out = `done ${j.id}`; j.sub.v = j.id * 10; return j.id; }
+class Box { constructor(public j: Job, public n: number) {} }
+function keepIt<T>(x: T): T { return x; }
+function pair<A, B>(a: A, b: B): { a: A; b: B } { return { a, b }; }
+async function main() { const jobs: Job[] = [mkj(1), mkj(2)];const d = await Promise.all(jobs.map(async (j) => { await spawn(work(j)); return j.out; })); console.log(d); }
+await main();

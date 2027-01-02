@@ -92,3 +92,49 @@ SILENT tuple: [ '', '' ]| NODE [ 'done 1', 'done 2' ]|
 SILENT tuple_t: [ '', '' ]| NODE [ 'done 1', 'done 2' ]|
 refused write_back
 refused write_back_t
+refused alias_before
+refused alias_before_t
+refused alias_obj
+refused alias_obj_t
+SILENT arg_store: done 1 | NODE done 1 done 1|
+refused arg_store_t
+refused async_after
+refused async_after2
+refused async_after2_t
+refused async_after_t
+right async_wrap
+right async_wrap_t
+refused cond_log
+refused cond_log_t
+refused count
+SILENT count_loop: 1| NODE 3|
+SILENT count_loop_t: 1| NODE 3|
+refused count_t
+SILENT destr: 10 0| NODE 10 10|
+SILENT destr_lost: 10 0| NODE 10 10|
+SILENT destr_lost_t: 10 0| NODE 10 10|
+right destr_ok
+right destr_ok_t
+SILENT destr_t: 10 0| NODE 10 10|
+right generic
+right generic_t
+refused idx
+refused idx_lost
+SILENT idx_lost_t: done 1 | NODE done 1 done 1|
+right idx_t
+refused loop_twice
+refused loop_twice_t
+refused meth
+refused meth_lost
+refused meth_lost_t
+refused meth_t
+refused nested_arr
+refused nested_arr_t
+refused sub_shared
+refused sub_shared_t
+right sync_store
+right sync_store_t
+refused tern
+refused tern_t
+refused union
+refused union_t
