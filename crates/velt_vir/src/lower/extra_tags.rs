@@ -11,7 +11,6 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::glue::VtableKey;
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower, ScopeKind};
@@ -97,10 +96,10 @@ impl Cx<'_> {
 }
 
 impl FnLower<'_, '_> {
-    /// The `any` table of the objects of type `s`.
+    /// The `any` table of the objects of type `s`: no more than its mark where the program holds
+    /// none as `any` ([`Cx::table_mark`]), whose tag then no field has.
     pub(super) fn extra_table(&mut self, s: TyId) -> Operand {
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
-        self.vtable_addr(VtableKey::Impl(imp, s))
+        self.table_mark_addr(s)
     }
 
     /// The field of an object whose source is the object of the type with tag `tag` that the

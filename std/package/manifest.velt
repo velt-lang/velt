@@ -4,8 +4,8 @@
 /// A package manifest: the one `export const pkg: Package = { … }` of a `package.velt`.
 export type Package = {
   /// The package name, which is also its import path: one or more segments joined by `/`
-  /// (`text-kit`, `acme/auth`), each of lowercase letters and digits, starting with a letter, words
-  /// joined by single `-` or `_`. `std`, `velt` and Windows device names (`con`, `nul`, …) are
+  /// (`text-kit`, `acme/auth`, `acme/3d`), each of lowercase letters and digits, words joined by
+  /// single `-` or `_`. The first starts with a letter; each has a letter somewhere. `std`, `velt` and Windows device names (`con`, `nul`, …) are
   /// reserved.
   name: string;
   /// A semantic version, such as `"0.1.0"`. A member of a workspace may write `"workspace"`: it has the
@@ -57,6 +57,10 @@ export type Package = {
   /// Makes the package a host package: `velt build --host <package>` builds programs for the
   /// JavaScript platform it describes.
   host?: Host;
+  /// Programs for the command line of the projects that depend on the package, by name: with
+  /// `{ pack: "src/tools/pack.velt" }`, `velt pack` runs it there, and so does `velt tool <package>
+  /// pack`. One runs only when somebody types its name.
+  tools?: Record<string, Tool>;
   /// How the package's modules compile JSX.
   jsx?: Jsx;
   /// Build-time constants, as Vite's `define`: `{ __DEV__: "false" }`. Each value is the source
@@ -98,6 +102,18 @@ export type Package = {
 /// `default` (every build), and a host package's own condition (`Host.condition`), which only a
 /// `velt build --host` build for that package has.
 export type Import = string | Record<string, string>;
+
+/// A program a package brings for its users' command line: its root file, a `/`-separated path below
+/// `src/`, or an object that says what it does too.
+export type Tool = string | ToolEntry;
+
+/// A tool with a description.
+export type ToolEntry = {
+  /// The tool's root file, a `/`-separated path below `src/`: `"src/tools/pack.velt"`.
+  entry: string;
+  /// One line about the tool, which `velt --help` shows in a project that has it.
+  description?: string;
+};
 
 /// A host package's platform (`velt build --host <package>`): the compiler knows no platform, so
 /// everything a platform needs is here.
@@ -288,10 +304,11 @@ export type CLibrary = {
   /// after the package root: `["native/glfw/include"]` is `-Inative/glfw/include`, for bundled
   /// sources written for an include path.
   includes?: string[];
-  /// What targets with a build condition (`darwin`, `linux`, `win32`, `native`, `default`)
+  /// What targets with a build condition (`darwin`, `ios`, `linux`, `android`, `win32`, `native`, `default`)
   /// compile and link besides `sources`, `defines` and `includes`: `{ darwin: { sources:
   /// ["native/cocoa.m"], links: ["framework:Cocoa"] } }`. Every condition the build has applies,
-  /// in the order written. Only for a library with `sources`.
+  /// in the order written, but `darwin` not to iOS where there is an `ios`, nor `linux` to Android
+  /// where there is an `android`. Only for a library with `sources`.
   platforms?: Record<string, CPlatform>;
 };
 

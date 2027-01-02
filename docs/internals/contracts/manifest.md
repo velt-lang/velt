@@ -7,7 +7,7 @@ compiling or running anything (design: [package-manifest.md](../design/package-m
 import type { Package } from "velt/package";
 
 export const pkg: Package = {
-  name: "hello",                // or "acme/hello": segments, each [a-z][a-z0-9]* words joined by - or _
+  name: "hello",                // or "acme/hello": segments of [a-z0-9]+ words joined by - or _ ("Package names")
   version: "0.1.0",             // semver, required
   velt: "0.1",                  // optional: the toolchain versions that build it
   description: "Says hello",    // optional: one line, shown by `velt search`
@@ -37,7 +37,8 @@ export const pkg: Package = {
   lint: { perf: "warn" },       // optional: how loud the lint rules are
   build: { cpu: "x86-64-v3", wasm: { threads: true } },  // optional: how the root package's program is built
   jsx: { importSource: "velt/jsx" },  // optional: the JSX runtime
-  define: { __DEV__: "false" }, // optional: build-time constants (root package only)
+  tools: { pack: "src/tools/pack.velt" },  // optional: programs for its users' command line
+  define: { __DEV__: "false" }, // optional: build-time constants (for its own modules; the root package's for all)
   allowNative: ["velt/db/sqlite"],      // optional: packages whose native code the program allows
   nativeThreads: { tiny: 2 },   // optional: C libraries' pool sizes (root package only)
   workers: {                    // optional: where its modules' state lives on workers
@@ -108,10 +109,15 @@ with the code.
 
 ### Form
 - A name is one or more **segments** joined by `/`: `sqlite`, `acme/auth`, `velt/net/http/server`.
-  The first segment is the name's **root**. A segment is what a one-word name always was: a
+  The first segment is the name's **root**. It is what a one-word name always was: a
   lowercase letter, then lowercase letters and digits, words joined by single `-` or `_`, and no
-  Windows device name, in any position (`acme/con` is refused: each segment is a directory). There
-  are no capitals, so no two names differ only by case.
+  Windows device name. A segment below it is the same, but may start with a digit, and has a letter
+  somewhere: `acme/3d`, `acme/64bit`, not `acme/3` and not `3d` (`is_valid_lower_segment`). No
+  segment is a Windows device name (`acme/con` is refused: each is a directory). There are no
+  capitals, so no two names differ only by case.
+- A digit in front needs no care elsewhere: a symbol escapes it (`velt_vir`'s `mangle`: `3d` is
+  `4_33d`, as a length comes before the text), a C library's file name begins with `velt_c_`, and
+  what a package builds is a file, `3d` or `3d.exe`.
 - A segment has no `.` and a version always has one, which is how a path that holds both is read
   (below).
 - A name with `/` has at most 128 characters, and so has every name a registry takes.
@@ -150,8 +156,8 @@ the dependency wins, with one warning per dependency (#2619). A dependency whose
 
 `vpm::PackageGraph::declared` finds the dependency, for a build and the editor alike
 (`velt_loader`'s `packages::classify`). The modules of a package are told by its name
-(`SourceModule::package`), never by the first part of their path: `velt/web` and `velt/db/sqlite` are
-two packages.
+(`SourceModule::package`), never by the first part of their path: `velt/net/http/router` and
+`velt/db/sqlite` are two packages.
 
 ### Clashes
 - **A package and a module of another.** `acme` clashes with `acme/auth` when `acme` has a source file
@@ -354,8 +360,12 @@ export const local: LocalPackage = {
 ## `define`
 - `define: Record<string, string>`: name (`[A-Za-z_$][A-Za-z0-9_$]*`) → the source of a literal
   (`vpm::manifest::define_literal`: `true`, `false`, `null`, a non-negative number, a string in
-  double quotes (JSON) or in single quotes without escapes). Only the root package's apply
-  (`vpm::PackageGraph::defines`). The loader parses each non-std module with them
+  double quotes (JSON) or in single quotes without escapes). A module is read with the `define`
+  of the package that contains it, and the root package's laid over it
+  (`velt_loader::PackageResolver::defines_of`): a dependency brings the values its own code
+  needs, the program decides where both name one, a dependency never sees another
+  dependency's, and the program gets no name from a dependency. That is so in every build,
+  `velt build --js` too. The loader parses each non-std module with them
   (`velt_syntax::parse_with`, `ParseOptions::defines`): an identifier expression (or
   shorthand property) of a defined name that nothing in its scope declares
   (`velt_syntax::scope::free_values`) is the literal.
@@ -373,9 +383,11 @@ export const local: LocalPackage = {
   `package.json` or `package.velt`: its own `.d.ts` files and those below `src/`, skipping
   `node_modules`, `target`, `dist`, hidden and symlinked directories and nested packages),
   ignoring those files' syntax errors. A name a module refers to (`free_values`; any module for
-  a global declaration, its own module otherwise) without a `define` is an error at its first
-  declaration ("`X` is declared here but has no value"); so is a `define`
-  whose literal is not of a declared `boolean`, `string` or `number`.
+  a global declaration, its own module otherwise) and is read without a `define` of is an error at the
+  first declaration in that module's package, or else at the first one there is ("`X` is declared here but has no
+  value"); so is a `define` whose literal is not of a `boolean`, `string` or `number` that the package it is for
+  declares. Two packages may give one name different types. A value of another type is a warning where it need do no
+  harm: a dependency's own that no module of it reads, and the program's at a package that declares the name after another.
 
 ## npm packages
 `vpm::npm::NpmResolver`. The loader asks it about a bare specifier (one `resolve_spec` classifies as
@@ -622,9 +634,13 @@ package directory inside it, which the record would still vouch for.
 - `imports`: conditional imports, Node's `imports` field (`vpm::imports`). A key is `#` and
   `/`-separated segments of `[A-Za-z0-9_-]`; a value is a file or an object of conditions to files,
   kept in the order written (`Manifest::imports`, `GraphPackage::imports`). Conditions are the
-  built-in `vpm::imports::CONDITIONS` (`native`, `darwin`, `linux`, `win32`, `x64`, `arm64`, `wasm`,
-  `wasi`, `js`, `default`; `x64` and `arm64` are a native target's processor, Node's `process.arch`
-  names) or any name spelled as a host package's condition (a lowercase letter, then lowercase
+  built-in `vpm::imports::CONDITIONS` (`native`, `ios`, `darwin`, `android`, `linux`, `win32`, `x64`,
+  `arm64`, `wasm`, `wasi`, `js`, `browser`, `default`; an iOS build has `ios` and `darwin`, an Android
+  build `android` and `linux`, so `ios` after `darwin` or `native`, and `android` after `linux` or
+  `native`, is an error: it never applies; `browser` is the condition of `velt build --js`, which no
+  target sets: `js` is WebAssembly in a JavaScript host, a server's too; `x64` and `arm64` are a native
+  target's processor, Node's `process.arch` names) or any name spelled as a host package's condition (a
+  lowercase letter, then lowercase
   letters, digits and `-`; Node's custom conditions), which only a `--host` build for that host
   package has (the root package's condition that is neither built-in nor a dependency's host
   condition is warned about when the project opens, `vpm::host::unreachable_conditions`; std's map
@@ -644,7 +660,9 @@ package directory inside it, which the record would still vouch for.
   workspace lists (`NpmResolver::is_npm_package`); below `node_modules` and a git dependency's
   provided packages always. Variants are compared through relative re-exports, local `export { a }`
   of imported bindings and `export *` (expanded breadth first, `default` left out; a name two stars
-  bring in with different signatures, or a star from outside the package, is an error). `velt
+  bring in with different signatures, or a star from outside the package, is an error). A `browser` variant is TypeScript with
+  types of its own: only functions that it and another variant both declare are compared, and `velt
+  build --js` checks that it has every name a page imports. `velt
   manifest --json` prints a name's variants as `[condition, file]` pairs, in order.
 - `hostModules`: the JavaScript of the host modules the package's `declare host("m")` functions
   import, `Record<string, string>` (`Manifest::host_modules`, `GraphPackage::host_modules`,
@@ -669,6 +687,16 @@ package directory inside it, which the record would still vouch for.
   without ASCII case), → a file below `./src/`; `{{name}}` in it
   becomes the program's name). Missing `target`, `condition` or `entry`, or an unknown key, is
   an error. `to_velt` writes it after `hostModules`; `velt manifest --json` prints it.
+- `tools`: programs for the command line of the projects that depend on the package, `Record<string,
+  string | { entry, description? }>` (`Manifest::tools`, `vpm::manifest::tools`). `velt <name>` runs one
+  there, and `velt tool <package> <name>`. One runs only when somebody types its name: reading the
+  field builds and runs nothing, whoever reads it. A name is one segment of a package's name, of at most
+  64 characters; two that differ only in `-` and `_` are an error. `entry` is a `/`-separated path below
+  `src/` without `.` and `..` (an archive carries only `src/`), a `.velt`, `.ts` or `.tsx` file. The
+  string form is an `entry` alone. `description` has the rules of the package's. A publish, and the
+  registry, refuse a package without a file its `tools` name, spelled exactly so. A
+  `package.local.velt` can't have the field. `to_velt` writes it after `host`, a tool without a
+  description as its string; `velt manifest --json` prints each as an object, when there are any.
 - `entry` is a `/`-separated path inside the package (not empty, not absolute, no `..`).
 - `description`: one line of at most 300 characters (Unicode scalar values), no
   control characters, no leading or trailing whitespace, not empty. `keywords`: at most 10
