@@ -10,7 +10,7 @@ import * as io from "./sched_io";
 import * as ld from "./sched_lead";
 import * as w from "./sched_io_write";
 import * as m from "./sched_mem";
-import { modeOf } from "./sched_mode";
+import { modeOf, SEVERAL } from "./sched_mode";
 import * as hr from "./sched_node_handed";
 import * as mon from "./sched_monitor";
 import * as order from "./sched_order";
@@ -130,7 +130,7 @@ export function park(e: usize): void {
   // Several workers: a task woken from another one may come within microseconds (sched_spin.velt).
   const spins = mode !== 0 && mode !== t.M_LAZY;
   if (stdUsed("spawns") && spins && sn.spin(e)) {
-    if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+    if (SEVERAL && m.load(e + t.E_SLEEP_ASKS) !== 0) {
       // A request's push ends the spin as a task's does (sched_sleep_move.velt `send`): served
       // now, as below, not after another spin.
       mv.serve(e);
@@ -162,7 +162,7 @@ export function park(e: usize): void {
   // The inbox and the sleeps asked for (sched_sleep_move.velt) in one test.
   if ((m.load(e + t.E_INBOX) | m.load(e + t.E_SLEEP_ASKS)) !== 0 || q.any(e) || !parkable(e)) {
     wk.awake(e);
-    if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
+    if (SEVERAL && m.load(e + t.E_SLEEP_ASKS) !== 0) {
       // Served here, where a worker out of work finds them (a busy one at its I/O tick):
       // the park's way in, which every sleep's round takes, looks at nothing for them. A
       // sleep asked for may have expired in the timer look above: it is given up as what

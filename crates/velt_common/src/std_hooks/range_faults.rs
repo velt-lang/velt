@@ -5,7 +5,8 @@
 //! The type of the function says nothing of the error, so a callback or a task may call it. A call
 //! in a `try` with a `catch` of the same function types that `catch` as one that takes a
 //! `RangeError` (velt_sema `range_faults.rs`), and lowering calls the variant where the `catch`
-//! does (velt_vir `fault_variants.rs`). A call whose checked argument is a literal in range raises
+//! does, or where the function may throw: its caller's `catch` takes the error then (velt_vir
+//! `fault_variants.rs`). A call whose checked argument is a literal in range raises
 //! nothing and changes nothing.
 
 use crate::pure_std::ArgRange;
@@ -94,7 +95,12 @@ pub const RANGE_FAULTS: [RangeFault; 22] = [
     fault(
         "std/prelude/date::Date.toISOString",
         "std/lang/hooks/range_date::toIsoStringOrThrow",
-        None,
+        // Of a date made of a literal right there (velt_sema `range_literals.rs`).
+        Some(ArgRange {
+            index: 0,
+            min: 0,
+            max: 8_640_000_000_000_000,
+        }),
     ),
     fault(
         "std/prelude/array_edit::T[].with",
@@ -167,6 +173,17 @@ pub fn range_fault(name: &str) -> Option<&'static RangeFault> {
         return None;
     }
     RANGE_FAULTS.iter().find(|f| f.function == name)
+}
+
+/// The variant of the function of `f` for a call whose error no `catch` of the same function takes: that
+/// of a `catch`, or one that refuses less, where Node refuses what a program of Velt's may ask for.
+pub fn leaving_variant(f: &RangeFault) -> &'static str {
+    match f.variant {
+        "std/lang/hooks/range_array::arrayFilledOrThrow" => {
+            "std/lang/hooks/range_array::arrayFilledLeaving"
+        }
+        v => v,
+    }
 }
 
 /// Does a call of `f` with arguments `literals` (each an integer literal's value, `None` for any

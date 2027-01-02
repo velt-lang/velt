@@ -226,7 +226,9 @@ impl FnLower<'_, '_> {
         kept: Operand,
     ) {
         let list_ty = self.sub(fields.ty);
+        let outer = std::mem::replace(&mut self.known_proxy, true);
         let list = self.expr(fields);
+        self.known_proxy = outer;
         if self.dead() {
             return;
         }

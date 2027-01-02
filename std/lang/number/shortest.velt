@@ -9,7 +9,7 @@
 // `4.9E-324`, JavaScript `5e-324`), so the one-digit-shorter test runs from two digits up.
 
 import { f64Bits } from "velt/lang/intrinsics/bits";
-import { G, G_K_MIN } from "velt/lang/number/pow10";
+import { tenth } from "#powers";
 
 declare function velt_math_umulh(a: u64, b: u64): u64;
 
@@ -63,9 +63,9 @@ function toDecimal(q: i64, c: u64): Shortest {
     k = flog10ThreeQuartersPow2(q);
   }
   const h = (q + flog2pow10(-k) + 2) as u64;
-  const at = ((k - G_K_MIN) * 2) as usize;
-  const g1 = G[at];
-  const g0 = G[at + 1];
+  const g = tenth(k);
+  const g1 = g.hi;
+  const g0 = g.lo;
   const vb = rop(g1, g0, cb << h);
   const vbl = rop(g1, g0, cbl << h);
   const vbr = rop(g1, g0, cbr << h);

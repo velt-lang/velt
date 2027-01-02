@@ -15,6 +15,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use velt_common::target::System;
+
 use super::c_build::{CBuildRequest, Tool};
 use super::crate_tools::{self, Remap};
 use super::{c_library_files, c_runtime, CLibraryFiles};
@@ -99,12 +101,6 @@ pub(super) fn build_library(
     zig: &Tool,
     bundle: &Path,
 ) -> Result<CLibraryFiles, String> {
-    if super::c_build::compiled_by_xcode(req.target) {
-        return Err(format!(
-            "crate `{dir}` can't be built for `{}` yet: only C and Objective-C sources are",
-            req.target
-        ));
-    }
     let root = crate::relpath::plain(&crate::relpath::absolute(&req.root.join(dir)));
     for file in ["Cargo.toml", "Cargo.lock"] {
         if !root.join(file).is_file() {
@@ -147,7 +143,7 @@ pub(super) fn build_library(
     }
     if let (Some(to), Some(ext)) = (&files.static_lib, static_ext) {
         copy(found(ext)?, to)?;
-        if crate_tools::with_zig(req.target) {
+        if crate_tools::links(req.target) {
             crate_tools::add_cxx_library(&bundle.join(to), zig, bundle)?;
         }
         let exports = super::together::of_shared(&bundle.join(&files.shared))?.exports;
@@ -225,7 +221,7 @@ fn cargo_rustc(
     c.arg("--").args(link_args(req.target, &file)).args(linked);
     // As for C `sources`: what a linker adds to a shared library (zig's parts of glibc) has debug
     // information that names directories of this machine. The static library keeps the crate's own.
-    c.args(["-C", "strip=debuginfo"]);
+    c.args(strip_args(req.target));
     let out = c
         .output()
         .map_err(|e| no_cargo(&format!("cannot run `{}`: {e}", cargo().display())))?;
@@ -236,15 +232,38 @@ fn cargo_rustc(
             "`cargo rustc` failed:\n{}",
             compiler_errors(&stdout, &stderr)
         );
-        if stderr.contains("target may not be installed") {
-            e.push_str(&format!(
-                "\n(the Rust standard library for {} is installed with `rustup target add {}`)",
-                req.target, req.target
-            ));
+        // rustc's own words, which are among the rendered messages.
+        if e.contains("target may not be installed") {
+            e.push_str(&format!("\n({})", add_target(req.target, dir, root)));
         }
         return Err(e);
     }
     artifacts(&stdout, &req.root.join(C_SOURCES_DIR), dir)
+}
+
+/// rustc's arguments for a shared library without debug information. For iOS Apple's linker leaves it
+/// out: the `objcopy` that rustc strips with writes a string table that the linker then refuses
+/// (`mis-aligned LINKEDIT string pool`), so none runs, whatever the crate's own profile says.
+fn strip_args(target: &str) -> &'static [&'static str] {
+    match System::of(target) {
+        Some(System::Ios { .. }) => &["-C", "strip=none", "-C", "link-arg=-Wl,-S"],
+        _ => &["-C", "strip=debuginfo"],
+    }
+}
+
+/// What adds Rust's standard library for `target` to the toolchain that builds the crate at `root` (`dir`
+/// in the package), which a `rust-toolchain.toml` of the crate's may choose: rustup adds to the one of
+/// the directory it runs in.
+fn add_target(target: &str, dir: &str, root: &Path) -> String {
+    let own = ["rust-toolchain.toml", "rust-toolchain"];
+    let place = match own.iter().any(|f| root.join(f).is_file()) {
+        true => format!(
+            ", run in `{}`: the crate `{dir}` names a toolchain of its own",
+            root.display()
+        ),
+        false => String::new(),
+    };
+    format!("the Rust standard library for {target} is installed with `rustup target add {target}`{place}")
 }
 
 /// What the shared library records as its name: the library's file, found through the rpath.
@@ -374,6 +393,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_missing_target_is_added_to_the_crate_s_own_toolchain() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = || add_target("aarch64-linux-android", "native/x", dir.path());
+        assert!(said().ends_with("`rustup target add aarch64-linux-android`"));
+        std::fs::write(dir.path().join("rust-toolchain.toml"), "").unwrap();
+        let own = said();
+        assert!(
+            own.contains("run in `") && own.contains("a toolchain of its own"),
+            "{own}"
+        );
+    }
+
+    #[test]
     fn the_shared_library_records_its_bundle_name() {
         let f = "libvelt_c_p__md.so";
         assert_eq!(
@@ -388,6 +420,18 @@ mod tests {
             ]
         );
         assert!(link_args("x86_64-pc-windows-msvc", "velt_c_p__md.dll").is_empty());
+    }
+
+    /// Nothing strips a crate's shared library for iOS after the linker.
+    #[test]
+    fn apple_s_linker_strips_for_ios() {
+        for ios in ["aarch64-apple-ios-sim", "aarch64-apple-ios"] {
+            let none = ["-C", "strip=none", "-C", "link-arg=-Wl,-S"];
+            assert_eq!(strip_args(ios), none);
+        }
+        for other in ["aarch64-apple-darwin", "aarch64-linux-android"] {
+            assert_eq!(strip_args(other), ["-C", "strip=debuginfo"]);
+        }
     }
 
     /// The versions are asked where the crate is built, so its `rust-toolchain.toml` picks them.

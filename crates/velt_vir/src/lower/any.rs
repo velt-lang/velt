@@ -5,7 +5,7 @@
 //!
 //! | slot | entry |
 //! |---|---|
-//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address), with [`TAG_ARRAY_BIT`] in an array's table (any_length.rs) |
+//! | 0 | the `typeof` tag (`TAG_*`, an integer, not an address), with [`TAG_ARRAY_BIT`] in an array's table and the length in a tuple's (any_length.rs) |
 //! | 1 | `AnyTruthy`: `(data: ptr) -> bool` |
 //! | 2 | `AnySame`: `(a: ptr, b: ptr, mode: u8) -> bool`, `===` of two data pointers of this type; `mode` (`ANY_SAME_*`, any_eq.rs) asks for SameValueZero or SameValue, which only a C struct's content needs here |
 //! | 3 | `AnyNumber`: `(data: ptr) -> f64`, JavaScript's `ToNumber` (booleans, numbers and strings; every type in a program with operators on `any`, any_number.rs) |
@@ -57,6 +57,9 @@ pub(super) const TAG_ARRAY_BIT: u64 = 8;
 pub(super) const TAG_BUFFER_BIT: u64 = 16;
 /// A function whose box a cycle collection looks into (weak_object.rs `traces_fn_box`).
 pub(super) const TAG_FN_BOX_BIT: u64 = 32;
+/// A tuple, whose number of elements is the bits from [`TAG_TUPLE_LEN`] on (any_length.rs).
+pub(super) const TAG_TUPLE_BIT: u64 = 64;
+pub(super) const TAG_TUPLE_LEN: u32 = 7;
 pub(super) const TAG_MASK: u64 = 7;
 
 /// `typeof` text of each tag.
