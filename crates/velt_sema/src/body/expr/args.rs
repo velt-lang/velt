@@ -262,6 +262,7 @@ impl FnCx<'_, '_> {
             } else {
                 h
             };
+            let h = self.frameless_arg(h, args.get(hargs.len()), target);
             let arg_ty = h.ty;
             self.note_undefined_arg(p.default.is_some(), arg_ty, (hargs.len(), span));
             // A cast's value may be its operand's, whose span is not the argument's.
