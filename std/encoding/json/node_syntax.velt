@@ -7,7 +7,8 @@
 // error further on instead, since `JSON.parse` in Node reads the whole text first. The nesting
 // depth is not limited here (V8 has no limit).
 
-import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { noInline } from "velt/lang/intrinsics";
+import { unitsText, utf16Units } from "velt/encoding/json/node_units";
 
 const PROP_NAME_OR_RBRACE = "Expected property name or '}' in JSON";
 const COMMA_OR_RBRACK = "Expected ',' or ']' after array element in JSON";
@@ -42,48 +43,6 @@ export function nodeSyntaxMessage(src: string): string | null {
     return null;
   }
   return p.render(src);
-}
-
-// `src` as UTF-16 code units (a WTF-8 lone surrogate is one unit; a byte that starts no
-// character is U+FFFD).
-function utf16Units(src: string): u16[] {
-  const n = strByteLen(src);
-  const out: u16[] = [];
-  out.reserve(n);
-  let i: usize = 0;
-  while (i < n) {
-    const b = strByteAt(src, i as u64) as u32;
-    if (b < 0x80) {
-      out.push(b as u16);
-      i++;
-      continue;
-    }
-    let len: usize = 1;
-    let c: u32 = 0xfffd;
-    if (b >= 0xc0 && b <= 0xdf) {
-      len = 2;
-      c = b & 0x1f;
-    } else if (b >= 0xe0 && b <= 0xef) {
-      len = 3;
-      c = b & 0x0f;
-    } else if (b >= 0xf0 && b <= 0xf7) {
-      len = 4;
-      c = b & 0x07;
-    }
-    for (let k: usize = 1; k < len; k++) {
-      const cont = i + k < n ? (strByteAt(src, (i + k) as u64) as u32) : 0x80;
-      c = (c << 6) | (cont & 0x3f);
-    }
-    i += len;
-    if (c >= 0x10000) {
-      const d = c - 0x10000;
-      out.push((0xd800 | (d >> 10)) as u16);
-      out.push((0xdc00 | (d & 0x3ff)) as u16);
-    } else {
-      out.push(c as u16);
-    }
-  }
-  return out;
 }
 
 function isHex(c: i64): bool {
@@ -340,13 +299,13 @@ class NodeSyntax {
       return `Unexpected token '${token}', "${src}" is not valid JSON`;
     }
     if (pos < CONTEXT) {
-      return `Unexpected token '${token}', "${src.substring(0, pos + CONTEXT)}"... is not valid JSON`;
+      return `Unexpected token '${token}', "${unitsText(src, this.s, 0, pos + CONTEXT)}"... is not valid JSON`;
     }
     if (pos < len - CONTEXT) {
-      const t = src.substring(pos - CONTEXT, pos + CONTEXT);
+      const t = unitsText(src, this.s, pos - CONTEXT, pos + CONTEXT);
       return `Unexpected token '${token}', ..."${t}"... is not valid JSON`;
     }
-    return `Unexpected token '${token}', ..."${src.substring(pos - CONTEXT)}" is not valid JSON`;
+    return `Unexpected token '${token}', ..."${unitsText(src, this.s, pos - CONTEXT, len)}" is not valid JSON`;
   }
 
   // ` at position P (line L column C)`: V8's line and column of the failure (both from 1;

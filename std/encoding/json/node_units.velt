@@ -1,0 +1,116 @@
+// velt/encoding/json (internal): a text as its UTF-16 code units, which the message of Node's parser
+// counts in (node_syntax.velt), and a piece of them as text.
+
+import {
+  addressStore,
+  arrayDataAddress,
+  arrayReadAddress,
+  arraySetLen,
+  arrayWithCapacity,
+  hookCall,
+  inline,
+  noInline,
+  strByteAt,
+  strByteLen,
+} from "velt/lang/intrinsics";
+import { pushText } from "velt/lang/string/builder_push";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+
+// Unit `k` of the units at `data`.
+@inline("always")
+function put(data: usize, k: usize, unit: u16) {
+  // SAFETY: `utf16Units`' own array, which has room for more units than it writes.
+  unsafe {
+    addressStore<u16>(data + 2 * k, unit);
+  }
+}
+
+// `src` as UTF-16 code units (a WTF-8 lone surrogate is one unit; a byte that starts no
+// character is U+FFFD).
+export function utf16Units(src: string): u16[] {
+  const n = strByteLen(src);
+  const out: u16[] = arrayWithCapacity(n);
+  // No character has more units than bytes: room for all, written one after the other.
+  arraySetLen(out, n);
+  // SAFETY: `out` neither grows nor goes while `data` is used.
+  const data = unsafe { arrayDataAddress(out) };
+  let count: usize = 0;
+  let i: usize = 0;
+  while (i < n) {
+    const b = strByteAt(src, i as u64) as u32;
+    if (b < 0x80) {
+      put(data, count, b as u16);
+      count++;
+      i++;
+      continue;
+    }
+    let len: usize = 1;
+    let c: u32 = 0xfffd;
+    if (b >= 0xc0 && b <= 0xdf) {
+      len = 2;
+      c = b & 0x1f;
+    } else if (b >= 0xe0 && b <= 0xef) {
+      len = 3;
+      c = b & 0x0f;
+    } else if (b >= 0xf0 && b <= 0xf7) {
+      len = 4;
+      c = b & 0x07;
+    }
+    for (let k: usize = 1; k < len; k++) {
+      const cont = i + k < n ? (strByteAt(src, (i + k) as u64) as u32) : 0x80;
+      c = (c << 6) | (cont & 0x3f);
+    }
+    i += len;
+    if (c >= 0x10000) {
+      const d = c - 0x10000;
+      put(data, count, (0xd800 | (d >> 10)) as u16);
+      count++;
+      put(data, count, (0xdc00 | (d & 0x3ff)) as u16);
+      count++;
+    } else {
+      put(data, count, c as u16);
+      count++;
+    }
+  }
+  arraySetLen(out, count);
+  return out;
+}
+
+// Units `from..to` of `src`, whose units are `s`, as `substring` gives them (half of a pair is a unit of
+// its own), which has what finds places in long texts fast: a program that only parses JSON would have
+// that for this alone. In ASCII the places are the bytes'; other text is made of the units.
+@noInline
+export function unitsText(src: string, s: u16[], from: i64, to: i64): string {
+  if (strByteLen(src) == s.length) {
+    return byteSlice(src, from as u64, to as u64, UNCOUNTED);
+  }
+  const out: u8[] = arrayWithCapacity((3 * (to - from)) as usize);
+  for (let k = from; k < to; k++) {
+    let c = s[k as usize] as u32;
+    if (c < 0x80) {
+      out.push(c as u8);
+      continue;
+    }
+    if (c < 0x800) {
+      out.push((0xc0 | (c >> 6)) as u8);
+    } else {
+      const low = (c & 0xfc00) == 0xd800 && k + 1 < to ? (s[(k + 1) as usize] as u32) : 0;
+      if ((low & 0xfc00) == 0xdc00) {
+        c = 0x10000 + ((c & 0x3ff) << 10) + (low & 0x3ff);
+        k++;
+        out.push((0xf0 | (c >> 18)) as u8);
+        out.push((0x80 | ((c >> 12) & 0x3f)) as u8);
+      } else {
+        out.push((0xe0 | (c >> 12)) as u8);
+      }
+      out.push((0x80 | ((c >> 6) & 0x3f)) as u8);
+    }
+    out.push((0x80 | (c & 0x3f)) as u8);
+  }
+  let text: string = hookCall("strbuf_new", out.length as u64);
+  // SAFETY: `out`'s own bytes, whole characters or lone surrogates; `out` lives past the call.
+  unsafe {
+    pushText(text, arrayReadAddress(out) as u64, out.length as u64);
+  }
+  return hookCall("strbuf_finish", text);
+}
