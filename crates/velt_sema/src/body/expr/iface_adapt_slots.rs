@@ -375,8 +375,11 @@ pub(super) fn adapter_method(
         span,
     );
     let mut value = g.adapt_value(call, want);
-    // The slot's own result type: its error type is the dispatch group's, not the type's.
-    value.ty = ret;
+    // The slot's own result type: its error type is the dispatch group's, not the type's. A call that
+    // gives a `never` stays one: it is made as what it calls is, and gives nothing (#8668).
+    if value.ty != g.cx.ty.never {
+        value.ty = ret;
+    }
     let unit = g.cx.ty.unit;
     let stmt = |kind| hir::Stmt { kind, span };
     let result = if ret == unit {
