@@ -77,7 +77,6 @@ function recordSymbol(src: any, key: string): symbol | undefined {
 }
 
 /** `src[key]` of the source `src` of an object asked for `key`. */
-@inline("always")
 export function sourceGet(src: any, key: string): any {
   if (!stdUsed("askedSymbol")) {
     return src[key];
