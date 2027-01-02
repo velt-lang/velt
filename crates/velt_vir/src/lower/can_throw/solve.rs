@@ -8,7 +8,7 @@ use velt_sema::hir::{self, Def, DefId, Mentions, Program, TyId, TyKind, TyTable}
 
 use super::super::any_proxy::PRELUDE_PROXY;
 use super::super::array_view_ops::STABLE_SORT;
-use super::array_views::ArrayTraps;
+use super::array_views::{of_originals, ArrayTraps};
 use super::promises::Walked;
 use super::read::{says_throws, Had};
 use super::renamed::LAST;
@@ -285,7 +285,8 @@ impl<'p, 't> Solver<'p, 't> {
                         // view refuses. (Not of one an earlier pass found to throw.)
                         if sure {
                             let asked = match f.generics {
-                                0 => Source::Getter,
+                                // (What an original refuses of a view's write is an error.)
+                                0 if !of_originals(&f.name) => Source::Getter,
                                 _ => Source::View,
                             };
                             for s in &mut found {
