@@ -135,3 +135,36 @@ fn a_look_at_the_views_asks_once_what_is_held_as_any() {
     assert!(walks > 0, "nothing asked");
     assert!(walks <= looks, "{walks} walks in {looks} looks");
 }
+
+/// `n` classes that implement an interface, each with one that extends it, and a cast of a value of the
+/// interface.
+fn implementers(n: usize) -> String {
+    let mut out = String::from("interface Ctx { name: string; run(): number }\n");
+    for i in 0..n {
+        out += &format!(
+            "class B{i} implements Ctx {{ name = \"b\"; run() {{ return {i}; }} }}\n\
+             class C{i} extends B{i} {{ wide = {i}; }}\n"
+        );
+    }
+    out + "const c: Ctx = new C0();\n\
+           (c as unknown as { tag?: string }).tag = \"t\";\n\
+           console.log((c as unknown as { tag?: string }).tag);\n"
+}
+
+/// The definitions looked at for each class more: some for each walk over all of them, of which there are
+/// as many however many classes there are.
+/// (Of a cast of an interface's value, `view_classes.rs` `iface_objects`.)
+#[test]
+fn the_classes_that_extend_those_are_found_in_one_walk() {
+    let _serial = super::serial();
+    let steps = || [check_work().class_steps];
+    let [few, more] =
+        [50, 100].map(|n| super::counted_work(&load_src(&implementers(n)), &steps)[0]);
+    assert!(few > 0, "nothing was looked at");
+    let each = (more - few) / 50;
+    // One walk for each class is more than all of std's definitions (over 10,000).
+    assert!(
+        each < 1_000,
+        "{each} definitions for each class more ({few}, {more})"
+    );
+}
