@@ -174,23 +174,30 @@ impl Cx<'_> {
                 false => vec![],
             })
         };
-        for (_, i) in among(&left) {
+        let rest = among(&left);
+        for &(_, i) in &rest {
             if let RefNode::Ty(t) = nodes[i] {
                 if self.counted(t) && self.tracked_array(t) {
                     objects.insert(t);
-                    left[i] = false;
                 }
             }
         }
-        // And of what is left each goes through a variable that closures share.
-        let rest: FxHashMap<usize, usize> = among(&left).into_iter().map(|(c, i)| (i, c)).collect();
+        // And each of these goes through a variable that closures share. Its cell is released while
+        // shared where an array further in (`const kept: F[][]`) is not; an array that is the
+        // variable's value is then looked at itself (`FnLower::held_by_cell`).
+        let rest: FxHashMap<usize, usize> = rest.into_iter().map(|(c, i)| (i, c)).collect();
         let mut cells = FxHashSet::default();
         for &(from, to) in &later {
             let (RefNode::Ty(f), RefNode::Ty(t)) = (nodes[from], nodes[to]) else {
                 continue;
             };
             let within = rest.get(&from).is_some_and(|c| rest.get(&to) == Some(c));
-            if within && self.holds_env(f) && !self.weak_cell(t) {
+            let value = match self.kind(t) {
+                TyKind::Option(e, _) => e,
+                _ => t,
+            };
+            let itself = objects.contains(&t) || objects.contains(&value);
+            if within && !itself && self.holds_env(f) && !self.weak_cell(t) {
                 cells.insert(t);
             }
         }

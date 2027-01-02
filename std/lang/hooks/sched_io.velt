@@ -220,8 +220,10 @@ export function open(tickAt: usize): usize {
   m.st(b + IO_TICK_AT, tickAt);
   m.st(tickAt, TICKS);
   m.st(b + IO_REACTOR, r.open());
-  m.st(b + IO_WAIT_POLL, fnAddress(wt.waitPoll));
-  m.st(b + IO_WAIT_DROP, fnAddress(wt.waitDrop));
+  if (r.SUPPORTED) {
+    m.st(b + IO_WAIT_POLL, fnAddress(wt.waitPoll));
+    m.st(b + IO_WAIT_DROP, fnAddress(wt.waitDrop));
+  }
   if (IO.load("relaxed") === 0) {
     IO.store(b as u64, "release");
     IO_HERE.set(b as u64);
@@ -402,7 +404,7 @@ export function due(s: usize): void {
 /** Has I/O block `b` sources due (on its list, or made due from another thread)? */
 @inline("always")
 export function anyDue(b: usize): bool {
-  return (m.ld(b + IO_DUE) | m.load(b + IO_RDUE)) !== 0;
+  return r.SUPPORTED && (m.ld(b + IO_DUE) | m.load(b + IO_RDUE)) !== 0;
 }
 
 @noInline

@@ -510,6 +510,10 @@ impl FnLower<'_, '_> {
         if self.cx.locs.is_none() || self.dead() || self.in_std() {
             return;
         }
+        // The caller that is given the error does (array_view/past.rs).
+        if self.in_view_glue && self.in_try() {
+            return;
+        }
         let tracked = self.panic_loc() == Some(super::srcloc::ARG_LOC);
         if !tracked && self.panic_suffix().is_empty() {
             return;

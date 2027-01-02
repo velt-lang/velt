@@ -278,6 +278,55 @@ console.log(press({ fire: kept }), typeof hit);
     }
 }
 
+/// The package alone calls std's methods that refuse an argument out of range: the variants that throw, which
+/// no call names (`Lazy::asked_hooks`), are there for the program, whose `catch` takes the error.
+#[test]
+fn an_error_of_std_s_that_leaves_a_package_s_function_is_caught() {
+    let dir = test_dir::TestDir::new();
+    let dir = dir.path();
+    write(dir, "a", "n", "");
+    let lib = r#"export function wide(s: string, n: number): string {
+  return s.repeat(n);
+}
+
+export function filled(n: number): number {
+  return new Array<number>(n).fill(0).length;
+}
+
+export function own(x: number, n: number): string {
+  try {
+    return x.toFixed(n);
+  } catch (e) {
+    return (e as Error).name;
+  }
+}
+
+export function when(d: Date): string {
+  return d.toISOString();
+}
+"#;
+    std::fs::write(dir.join("lib/src/lib.velt"), lib).unwrap();
+    let app = r#"import { filled, own, when, wide } from "lib";
+
+function said(run: () => unknown): string {
+  try {
+    return String(run());
+  } catch (e) {
+    return `${(e as Error).name}: ${(e as Error).message}`;
+  }
+}
+console.log(said(() => wide("ab", 2)), said(() => wide("ab", -1)));
+console.log(said(() => filled(3)), said(() => filled(-3)));
+console.log(own(1.5, 1), own(1.5, 101));
+console.log(said(() => when(new Date(0))), said(() => when(new Date(NaN))));
+"#;
+    over(
+        dir,
+        app,
+        "abab RangeError: Invalid count value: -1\n3 RangeError: Invalid array length\n1.5 RangeError\n1970-01-01T00:00:00.000Z RangeError: Invalid time value\n",
+    );
+}
+
 /// Without being told to, the process that makes the unit makes `http-server`'s so. Where this fails, a list of
 /// the unit was added or a package's code fills another: see that a unit made over std's has all of it, by the
 /// tests above and those with `VELT_UNITS_OVER=force`, and add it to velt_sema `units/over_lists.txt`. Until then

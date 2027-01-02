@@ -1,0 +1,8 @@
+main begins true
+start 0
+timer 1
+timer 2
+timer 3
+another worker 49999995000000
+main is done
+end 0

@@ -1,0 +1,80 @@
+// velt/text (tests): the programs of patterns written by the build's compiler and read by a module
+// (image_write.velt, image_read.velt), run by `velt test std/`.
+import { describe, expect, it } from "velt/test";
+import { noteStdUse } from "velt/lang/intrinsics";
+import { ImageReader, programRead } from "velt/text/regex/image_read";
+import { imageOf, ImageWriter, programWritten } from "velt/text/regex/image_write";
+import { compileRegExp } from "velt/text/regex/regexp_compile";
+import { Program } from "velt/text/regex/program";
+
+function written(p: Program): string {
+  // These patterns never pass the check, which says what programs have the tables.
+  noteStdUse("regexTables");
+  const w = new ImageWriter();
+  programWritten(w, p);
+  return w.text;
+}
+
+describe("the program of a pattern as text", () => {
+  // Each kind of search, and a field of each kind that is set: a byte every match has, names, two ends.
+  for (const [pattern, flags] of [
+    ["(\\d+)-([a-z]+)", ""],
+    ["cat|dog|gr[ae]y", ""],
+    ["(?<year>\\d{4})-(?<month>\\d\\d)", "g"],
+    ["^\\s*(a|b)*?c$", "im"],
+    ["[^\\u0000-\\u00ff]+é{2,}", "iu"],
+    ["\\p{Lu}[\\p{L}\\d]", "v"],
+    ["(?:x?)*y|", "s"],
+    ["[A-Z]+;", ""],
+    ["needle in a stack", "i"],
+    ["", ""],
+  ]) {
+    it(`is read as it was: /${pattern}/${flags}`, () => {
+      const names: string[] = [];
+      const p = compileRegExp(pattern, flags, names);
+      p.names = names;
+      const text = written(p);
+      const r = new ImageReader(text);
+      const again = programRead(r);
+      expect(r.at).toBe(text.length);
+      expect(written(again)).toBe(text);
+      expect(again.names.join()).toBe(names.join());
+      expect(again.required).toBe(p.required);
+      expect(again.groups).toBe(p.groups);
+      expect(again.automaton).toBe(p.automaton);
+      expect(again.onePass).toBe(p.onePass);
+      expect(again.backward === null).toBe(p.backward === null);
+    });
+  }
+
+  it("has each number back", () => {
+    const all: u64[] = [0, 31, 32, 1023, 1024, 0xffffffff, 0x8000000000000000, 0xffffffffffffffff];
+    const w = new ImageWriter();
+    w.longs(all);
+    w.string("é\n0");
+    const r = new ImageReader(w.text);
+    expect(r.longs().join()).toBe(all.join());
+    expect(r.string()).toBe("é\n0");
+  });
+
+  it("says what is wrong with a pattern", () => {
+    const r = new ImageReader(imageOf(["", "(a", "q", "a"]));
+    expect(r.number()).toBe(2);
+    for (const [flags, pattern] of [
+      ["", "(a"],
+      ["q", "a"],
+    ]) {
+      expect(r.string()).toBe(flags);
+      expect(r.string()).toBe(pattern);
+      r.number();
+      expect(r.number()).toBe(0);
+      let fault = "";
+      try {
+        compileRegExp(pattern, flags, []);
+      } catch (e) {
+        fault = e.message;
+      }
+      expect(r.string()).toBe(fault);
+    }
+  });
+});

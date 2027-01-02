@@ -12,7 +12,6 @@
 use velt_sema::hir::{DefId, TyId, TyKind};
 
 use super::any::TAG_UNDEFINED;
-use super::glue::VtableKey;
 use super::operand::proj;
 use super::{cint, FnLower};
 use crate::vir::{self, BinOp, Operand, Place, Proj, Rvalue, STR_AGG};
@@ -56,9 +55,8 @@ impl FnLower<'_, '_> {
         // target has: what a plain object of the target's type would convert to, its literal
         // fields already tried (`union_literal_fields`). The target is read directly, so no
         // trap runs, as a cast runs none in JavaScript.
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
         for &(v, m) in &members {
-            let own = self.vtable_addr(VtableKey::Impl(imp, m));
+            let own = self.table_mark_addr(m);
             let td = Operand::Copy(proj(&target, Proj::Field(1)));
             let ok = self.rvalue_temp(vir::Ty::Bool, Rvalue::Binary(BinOp::Eq, td, own));
             self.proxy_member_if(ok, &data, ty, v, out, done);

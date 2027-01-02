@@ -52,8 +52,8 @@ export function anyElements(x: any, n: usize, proxied: bool): any {
     }
     // An iterable class of std whose iterator isn't called through `any` yet.
     if ("entries" in x) {
-      return panic(
-        "TypeError: an array pattern on this value through `any` is not supported yet (#924)",
+      throw new TypeError(
+        "an array pattern on this value through `any` is not supported yet (#924)",
       );
     }
   }
