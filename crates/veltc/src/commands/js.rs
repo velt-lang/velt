@@ -46,14 +46,14 @@ pub(super) fn build_command(args: &BuildArgs) -> ExitCode {
 /// The folder written to.
 fn build(sess: &mut Session, args: &BuildArgs) -> Result<PathBuf, BuildError> {
     let input = args.input.as_deref().unwrap_or(Path::new(""));
-    let page = Page::read(std::mem::take(sess), input, args.locked).map_err(|failed| {
+    let page = Page::read(std::mem::take(sess), input, args.locked, args.release);
+    let mut page = page.map_err(|failed| {
         let (read, e) = *failed;
         *sess = read;
         e
     })?;
-    let mut page = page;
     page.small = args.release;
-    shared(sess, input, &page.shared, args.locked)?;
+    shared(sess, input, &page.shared, (args.locked, args.release))?;
     let dir = match &args.output {
         Some(dir) => dir.clone(),
         None => (driver::default_dir(input).join("js")).join(input.file_stem().unwrap_or_default()),
@@ -83,19 +83,21 @@ pub(crate) struct Module {
 
 impl Page {
     /// Reads what `input` reaches. An error comes with the session, which has the diagnostics and the
-    /// files read.
+    /// files read. `release`: for `--release`, without the condition `development`.
     pub(crate) fn read(
         mut sess: Session,
         input: &Path,
         locked: bool,
+        release: bool,
     ) -> Result<Page, Box<(Session, BuildError)>> {
         let opts = super::project::check_input_file(input)
             .map_err(BuildError::Failed)
             .and_then(|()| super::check::options_for(input, locked));
-        let opts = match opts {
+        let mut opts = match opts {
             Ok(opts) => opts,
             Err(e) => return Err(Box::new((sess, e))),
         };
+        opts.release = release;
         let loaded = match driver::load_for_js(&mut sess, &opts) {
             Ok(loaded) => loaded,
             Err(e) => return Err(Box::new((sess, e))),
@@ -270,14 +272,14 @@ fn shared(
     sess: &mut Session,
     entry: &Path,
     files: &[PathBuf],
-    locked: bool,
+    (locked, release): (bool, bool),
 ) -> Result<(), BuildError> {
     if files.is_empty() {
         return Ok(());
     }
     // A session of its own: the same files are loaded here for a program.
     let mut check = Session::new();
-    let (result, findings) = ts_compat::lint_files(&mut check, entry, files, locked);
+    let (result, findings) = ts_compat::lint_files(&mut check, entry, files, (locked, release));
     let package = lint::Package::around(entry);
     let diags = findings
         .iter()

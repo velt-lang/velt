@@ -186,7 +186,8 @@ pub const PACKAGE: &[Field] = &[
         doc: "Conditional imports, like Node's `imports`: `#name` → a file, or the files per \
               build condition, `{ \"#io\": { js: \"./src/io/js.velt\", default: \
               \"./src/io/native.velt\" } }`. The first condition the build has wins; `default` \
-              comes last. A `#name` resolves only in the package's own modules.",
+              comes last. `development` is every build's but a `--release` one's. A `#name` \
+              resolves only in the package's own modules.",
     },
     Field {
         key: "hostModules",
