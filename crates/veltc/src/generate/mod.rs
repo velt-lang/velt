@@ -362,6 +362,7 @@ fn rounds(
     let entry_facts = finder.map(|_| &facts as &(dyn Fn() -> Vec<String> + Sync));
     let keep = sess.keep_check;
     let mut owned: Option<Vec<SourceModule>> = None;
+    let mut asked: Vec<String> = vec![];
     for round in 1..=MAX_ROUNDS + 1 {
         let current = owned.as_deref().unwrap_or(modules);
         let t = Instant::now();
@@ -445,6 +446,16 @@ fn rounds(
                 continue;
             }
         };
+        // By units, what the code is made for may be known only as the check ends (the order a type's keys are
+        // kept in, for code not reached before): the code is there, and is asked for again. A whole check knows it.
+        let asks: Vec<String> = (demand.requests.iter())
+            .map(|r| r.fingerprint.clone())
+            .collect();
+        if opts.units && asks == asked {
+            velt_sema::refuse_stubs("it asks for generated code it was given");
+            return None;
+        }
+        asked = asks;
         if round > MAX_ROUNDS {
             for r in &demand.requests {
                 let f = &demand.functions[r.function];

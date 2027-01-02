@@ -286,7 +286,6 @@ impl FnLower<'_, '_> {
 
     /// A zeroed object of class `ty` with its vtable pointer set, owned by the caller.
     pub(super) fn alloc_object_raw(&mut self, ty: TyId) -> Place {
-        self.note_made_in_read(ty);
         if !self.dead() {
             self.cx.note_made(ty);
         }
