@@ -179,7 +179,7 @@ impl Ctx<'_> {
         let Some(&(_, want, _)) = fields.iter().find(|f| f.0 == name) else {
             return false;
         };
-        self.holds_literals(have, want)
+        self.may_hold_literals(have, want)
     }
 
     /// Is an object of type `from` one that a literal makes as an `any`, whose fields are given room for
@@ -236,12 +236,47 @@ impl Ctx<'_> {
         }
         let fields = self.view_fields(to).unwrap_or_default();
         let want = fields.iter().find(|f| f.0 == name).map(|f| f.1);
-        want.is_some_and(|w| self.holds_literals(have, w))
+        want.is_some_and(|w| self.may_hold_literals(have, w))
     }
 
-    fn holds_literals(&mut self, have: TyId, want: TyId) -> bool {
+    /// Are the literals `want` ones of the type `have`: of a `string`, of a union with one
+    /// (`string | number`), or of an `any`, which holds anything (#7892)?
+    pub(super) fn may_hold_literals(&mut self, have: TyId, want: TyId) -> bool {
         let (h, w) = (self.view_core(have), self.view_core(want));
-        self.holds_literals_of(h, w)
+        if self.dynamic(h).is_some() {
+            return self.are_literals(w);
+        }
+        let of = self.union_members(h).unwrap_or_else(|| vec![h]);
+        self.holds_literals_of(h, w) || of.into_iter().any(|h| self.holds_literals_of(h, w))
+    }
+
+    /// `hir::ObjectViews::proxied_tags` of the program.
+    pub(crate) fn proxied_tags(&mut self) -> Vec<(TyId, String)> {
+        let views = &self.object_impls.views;
+        let mut to = views.members.clone();
+        to.extend(views.given.iter().map(|g| g.0));
+        if to.is_empty() || !self.program_constructs_proxies() {
+            return vec![];
+        }
+        to.sort_unstable();
+        to.dedup();
+        let mut out = vec![];
+        for t in to {
+            for (name, of, _) in self.view_fields(t).unwrap_or_default() {
+                let core = self.view_core(of);
+                if self.are_literals(core) {
+                    out.push((t, name));
+                }
+            }
+        }
+        out
+    }
+
+    /// Is `t` a literal type, or a union of them?
+    fn are_literals(&mut self, t: TyId) -> bool {
+        let of = self.union_members(t).unwrap_or_else(|| vec![t]);
+        of.into_iter()
+            .all(|t| matches!(self.ty.kind(t), TyKind::Literal(_)))
     }
 
     /// May the program see an object of type `from` again that it casts to `to`, and which has what
@@ -312,7 +347,7 @@ impl Ctx<'_> {
             return true;
         }
         let nothing = v == value || self.ty.nothing_of(have) == self.ty.nothing_of(value);
-        nothing && (self.holds_literals_of(h, v) || self.holds_number(h, v))
+        nothing && (self.may_hold_literals(h, v) || self.holds_number(h, v))
     }
 
     /// Is `of` the type `number`, and each value of `t`, a number of a size, one it holds exactly?
@@ -371,7 +406,7 @@ impl Ctx<'_> {
             let (have, want) = (field(self, s), field(self, t));
             if have
                 .zip(want)
-                .is_some_and(|(h, w)| self.holds_literals(h, w))
+                .is_some_and(|(h, w)| self.may_hold_literals(h, w))
             {
                 continue;
             }

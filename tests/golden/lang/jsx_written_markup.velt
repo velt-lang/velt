@@ -1,0 +1,58 @@
+/** @jsxImportSource ./_jsx_write/pieces */
+// `jsxWriteMarkup` gets what stands in the source as markup or text, escaped, and never a value of
+// the program: not one of a constant, a template of constants, an enum or a spread either, whose
+// `<`, `&` and quotes are the runtime's to escape (docs/internals/contracts/jsx.md).
+import { Out } from "./_jsx_write/core";
+
+const NAME = "<b> & \"q\" 'a'";
+const COUNT = 3;
+
+enum Mark {
+  Open = "<i>",
+}
+
+const named = { title: NAME, "id": "<id>" };
+
+function show(name: string, draw: (out: Out) => void): void {
+  const out = new Out();
+  draw(out);
+  console.log(`${name}:`);
+  for (const piece of out.parts) {
+    console.log(`  ${piece}`);
+  }
+}
+
+function Card(props: { text: string }) {
+  return <p title={props.text}>{props.text}</p>;
+}
+
+function main() {
+  const local = "<local>";
+  show("source", () => (
+    <p title="a &lt; b &amp; c" on class="&quot;">
+      x &lt; &amp; "y"{"<z> & \"w\""}
+      <br />
+    </p>
+  ));
+  show("apostrophes", () => <p title="it's">it's{"'"}</p>);
+  show("constants", () => (
+    <p title={NAME} class={`k ${NAME}`}>
+      {NAME}
+      {`${NAME}${COUNT}`}
+      {"<" + "b>"}
+      {local}
+      {Mark.Open}
+      {COUNT}
+      {-1.5}
+    </p>
+  ));
+  show("conditions", () => (
+    <>
+      {COUNT > 2 ? NAME : "<no>"}
+      {COUNT > 2 ? <b>{NAME}</b> : <i />}
+      {COUNT > 2 && NAME}
+    </>
+  ));
+  show("spread", () => <p {...named}>{NAME}</p>);
+  show("props", () => <Card text="<c> & 'd'" />);
+}

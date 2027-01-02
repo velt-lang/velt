@@ -330,6 +330,12 @@ impl Boxing {
         self.interior = Set::default();
     }
 
+    /// The types borrowed inside a counted object in `next` are so in this set too.
+    pub(in crate::lower) fn add_interior(&mut self, next: &Boxing) {
+        let new = self.new_interior(next);
+        self.interior.extend(new);
+    }
+
     /// The types `next` has among those and this set lacks.
     pub(in crate::lower) fn new_interior(&self, next: &Boxing) -> Vec<TyId> {
         let new = |t: &&TyId| !self.interior.contains(*t);
