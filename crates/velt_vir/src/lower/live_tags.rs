@@ -15,7 +15,8 @@
 //! members.
 //!
 //! Only a union with a member the program may write such a tag of asks (`ObjectViews::tested`,
-//! velt_sema view_refusal/tested.rs); any other is matched by its own tag.
+//! velt_sema view_refusal/tested.rs), or one that it converts an `any` to in a program that makes proxies
+//! (`ObjectViews::proxied_tags`, #7464); any other is matched by its own tag.
 
 use velt_sema::hir::{Pat, PatKind, TyId, TyKind};
 
@@ -61,7 +62,9 @@ impl FnLower<'_, '_> {
     /// For the `match` on the value at `place`, a union or a `T | null` of one: the union's place and
     /// the member it is now. `None` for a type whose values keep theirs.
     pub(super) fn live_tag_of(&mut self, place: &Place, ty: TyId) -> Option<LiveTag> {
-        if self.dead() || self.cx.hir.object_views().tested().is_empty() || !self.views_on() {
+        let views = self.cx.hir.object_views();
+        let viewed = !views.tested().is_empty() && self.views_on();
+        if self.dead() || !viewed && views.proxied_tags().is_empty() {
             return None;
         }
         let (union, option) = match self.cx.kind(ty) {
@@ -215,12 +218,15 @@ impl FnLower<'_, '_> {
     }
 
     /// The names of the literal fields of one of `types` that the program writes to an object viewed
-    /// at it.
+    /// at it, or that a proxy answers.
     pub(super) fn written_tags(&mut self, types: Vec<TyId>) -> Vec<String> {
-        let tested = self.cx.hir.object_views().tested();
+        let views = self.cx.hir.object_views();
+        let (tested, proxied) = (views.tested(), views.proxied_tags());
         record::answer("written_tags", types.clone(), |o| {
             let mut out: Vec<String> = vec![];
-            for (_, t, name) in tested.all(o) {
+            let tested = tested.all(o).iter().map(|(_, t, name)| (t, name));
+            let proxied = proxied.all(o).iter().map(|(t, name)| (t, name));
+            for (t, name) in tested.chain(proxied) {
                 let t = self.cx.canon(*t);
                 if types.contains(&t) && !out.contains(name) {
                     out.push(name.clone());

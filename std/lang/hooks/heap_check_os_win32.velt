@@ -5,6 +5,8 @@
 import { Ptr } from "velt/ffi";
 import { addressLoad, atomicAddress } from "velt/lang/intrinsics";
 
+export { givePages, takePages } from "./pages_win32";
+
 declare c("c") function GetEnvironmentVariableA$check(
   name: Ptr<u8> | null,
   buf: Ptr<u8> | null,

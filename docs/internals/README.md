@@ -207,6 +207,7 @@ thread, and link velt_support's archive (LLVM's compiler-rt helpers) and wasi-li
 | `velt_lsp` | language server |
 | `velt_doc` | API docs (`velt doc`: HTML pages and JSON) |
 | `velt_tscompat` | `velt check --ts-compat`: the lint for code shared with TypeScript |
+| `velt_js` | a TypeScript or TSX module as JavaScript, with its source map, for the modules a browser runs too |
 | `velt_lint` | lint profiles, levels, `velt-allow` comments and fixes; the `perf/…` rules of `velt check --perf` |
 | `vpm` | what the compiler reads of packages: manifests, the lockfile, npm packages, C libraries, the graph an install recorded |
 | `velt_toolchain` | what it shares with `velt`: the pinned zig, the `velt` requirement, asking `velt` for an install |
@@ -353,7 +354,7 @@ whether it is implemented, partly implemented, accepted or proposed.
   from std's unit in `VELT_UNITS_DISK`, and none may differ. The WebAssembly goldens
   (`crates/veltc/tests/wasm_goldens.rs`) run most of the M1-M4 and `lang` goldens on WebAssembly.
 - **Documentation tests**: every `ts` code block in the repository's own user-facing Markdown (the
-  README, the docs of `packages/http-server` and `packages/web`) is compiled
+  README, the docs of `packages/http-server` and `packages/http-router`) is compiled
   (`crates/veltc/tests/docs.rs`); the user documentation on the website checks its examples itself.
 - **Reload tests** (`tests/reload/`), **differential tests** against Node (`tests/difftest/`; the
   HTTP server's reading of damaged requests, `tests/httpdiff/`), and **fuzzing** (`fuzz/`).
