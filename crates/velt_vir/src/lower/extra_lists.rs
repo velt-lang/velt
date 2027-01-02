@@ -294,6 +294,25 @@ impl FnLower<'_, '_> {
         self.pop_scope();
     }
 
+    /// In the `AnyReflect` slot body of object type `ty`, for `OP_OPTIONAL`: with the last index there
+    /// is, whether the object at `data` keeps keys its type lacks (std/reflect/many_names.velt); on in a
+    /// new block for another index.
+    pub(super) fn reflect_keeps(&mut self, (data, index): (vir::Local, vir::Local), ty: TyId) {
+        let vp = self.any_value_place(data, ty);
+        let Some(has) = self.has_extras(&vp, ty) else {
+            return;
+        };
+        let asked = Operand::Copy(Place::local(index));
+        let asked = Rvalue::Binary(BinOp::Eq, asked, cint(u64::MAX.into(), Ty::U64));
+        let asked = self.rvalue_temp(Ty::Bool, asked);
+        let (yes, no) = (self.new_block(), self.new_block());
+        self.branch(asked, yes, no);
+        self.switch_to(yes);
+        let has = self.rvalue_temp(Ty::U64, Rvalue::Cast(has, Ty::U64));
+        self.terminate(Terminator::Return(has));
+        self.switch_to(no);
+    }
+
     /// In the `AnyReflect` slot body of object type `ty`: `op` answered for an object at `data`
     /// that keeps keys its type lacks, by all its keys; on in a new block for one that doesn't.
     pub(super) fn reflect_extras(

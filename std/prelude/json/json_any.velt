@@ -18,7 +18,6 @@
 import {
   anyReflectCount,
   anyReflectInfo,
-  anyReflectName,
   anyReflectValue,
   identity,
   stdUsed,
@@ -28,6 +27,7 @@ import { appendJsonString } from "velt/encoding/json/append";
 import { jsonHookResult, jsonOwnResult, writeJsonAny } from "velt/encoding/json/any";
 import { mayOwnToJSON } from "velt/encoding/json/own_hook";
 import { typeOf } from "velt/reflect";
+import { manyNames, nameAt, valueAt } from "velt/reflect/many_names";
 import { JSON_BIGINT, jsonFault, jsonFaulted, jsonThrow } from "velt/lang/hooks/json_fault";
 
 /**
@@ -237,9 +237,10 @@ function entries(v: any, kind: string, path: u64[], state: Written): string {
   }
   let out = "{";
   let first = true;
+  const names = manyNames(v, n);
   for (let i: i64 = 0; i < n && !stopped(state); i++) {
-    const name = anyReflectName(v, i);
-    const text = write(anyReflectValue(v, i), name, false, path, state);
+    const name = nameAt(v, names, i);
+    const text = write(valueAt(v, names, i), name, false, path, state);
     if (text != null) {
       out += first ? "" : ",";
       out += quoted(name) + ":" + text;

@@ -1,0 +1,268 @@
+// velt/lang/hooks (internal): the lists of an object's keys that its type lacks (extra_keys.velt's
+// `ExtraKeys`): where a key is in one, which is asked of an index once the list is long
+// (extra_index.velt), and the changes of a list that the index follows.
+//
+// What a program that only reads and writes such keys uses holds no list in a variable over a change:
+// each is given on as it is in `e`. A variable would own a share of it, so that lists of its type are
+// counted, which the program's lowering finds in the pass that reaches this code, and takes one more for.
+
+import { inline, noInline, stdUsed } from "velt/lang/intrinsics";
+import { cold } from "velt/lang/intrinsics/decorators";
+import { arrayIndex, byRank, ranked } from "velt/lang/hooks/by_rank";
+import {
+  forgotten,
+  gapsOf,
+  indexKept,
+  indexed,
+  isGap,
+  isShort,
+  makeGap,
+  nameIndexes,
+  putName,
+  walked,
+} from "velt/lang/hooks/extra_index";
+import { ExtraKeys } from "velt/lang/hooks/extra_keys";
+import { indexIn, without } from "velt/lang/hooks/extra_names";
+import { namesSymbol, sourceGet } from "velt/lang/hooks/extra_source";
+import { objectPrototypeKey } from "velt/lang/hooks/record";
+
+/** The lists of an `ExtraKeys` that have an index. */
+export const NAMES: usize = 0;
+export const ORDER: usize = 1;
+export const GONE: usize = 2;
+
+/** The index of `key` in the list `which` of `e`'s, or -1: `indexIn`, also of a long list. */
+@inline("always")
+export function among(e: ExtraKeys, which: usize, key: string): i64 {
+  // No list has been long: one look tells, and each is walked as if there were no indexes.
+  return e.at !== null ? amongLong(e, which, key) : amongFew(e, which, key);
+}
+
+/** `among` by a walk. */
+@inline("always")
+function amongFew(e: ExtraKeys, which: usize, key: string): i64 {
+  if (which === NAMES) {
+    return indexIn(e.names, key);
+  }
+  if (which === GONE) {
+    return indexIn(e.gone, key);
+  }
+  const order = e.order;
+  return order === null ? -1 : indexIn(order, key);
+}
+
+/** `among` of an object that had a long list. */
+@cold
+function amongLong(e: ExtraKeys, which: usize, key: string): i64 {
+  if (isShort(listed(e, which))) {
+    return amongFew(e, which, key);
+  }
+  if (which === NAMES) {
+    return indexKept(e.at, which, e.names, key);
+  }
+  if (which === GONE) {
+    return indexKept(e.at, which, e.gone, key);
+  }
+  const order = e.order;
+  return order === null ? -1 : indexKept(e.at, which, order, key);
+}
+
+/**
+ * The list `which` of `e` has changed: once it is long its index has its names, so that `among` walks
+ * none. Whoever changes a list calls it; what only reads changes nothing of `e`.
+ */
+@inline("always")
+export function follows(e: ExtraKeys, which: usize) {
+  if (!isShort(listed(e, which))) {
+    followsLong(e, which);
+  }
+}
+
+/** The list `which` of `e` was changed otherwise than at its end: its index starts anew. */
+export function forgets(e: ExtraKeys, which: usize) {
+  forgotten(e.at, which);
+  followsLong(e, which);
+}
+
+/** `follows` of a long list. */
+@cold
+function followsLong(e: ExtraKeys, which: usize) {
+  const n = listed(e, which);
+  if (isShort(n)) {
+    return;
+  }
+  if (e.at === null) {
+    e.at = nameIndexes();
+  }
+  for (let i = indexed(e.at, which, n); i < n; i++) {
+    const name = nameAt(e, which, i);
+    putName(e.at, which, name, i);
+  }
+}
+
+/** How long the list `which` of `e` is. */
+@inline("always")
+function listed(e: ExtraKeys, which: usize): usize {
+  if (which === NAMES) {
+    return e.names.length;
+  }
+  if (which === GONE) {
+    return e.gone.length;
+  }
+  const order = e.order;
+  return order === null ? 0 : order.length;
+}
+
+/** The name at place `i` of the list `which` of `e`, which has one there. */
+@inline("always")
+function nameAt(e: ExtraKeys, which: usize, i: usize): string {
+  if (which === NAMES) {
+    return e.names[i];
+  }
+  if (which === GONE) {
+    return e.gone[i];
+  }
+  const order = e.order;
+  return order === null ? "" : order[i];
+}
+
+/** The key `key` is none of `e`'s any more, nor one the source tells of. */
+export function removed(e: ExtraKeys, key: string) {
+  const at = among(e, NAMES, key);
+  if (at >= 0 && !walked(e.names)) {
+    e.values[at as usize] = undefined;
+    buried(e, NAMES, at as usize);
+  } else if (at >= 0) {
+    const last = e.names.length - 1;
+    for (let i = at as usize; i < last; i++) {
+      e.names[i] = e.names[i + 1];
+      e.values[i] = e.values[i + 1];
+    }
+    e.names.pop();
+    e.values.pop();
+  }
+  if (e.src !== undefined && among(e, GONE, key) < 0) {
+    // `Object.keys` lists no symbol key, whose name starts with U+FFFF.
+    if (namesSymbol(key) || sourceLists(e.src, key)) {
+      e.gone.push(key);
+      follows(e, GONE);
+    }
+  }
+}
+
+/** Is `key` one of the keys `Object.keys` lists of the source `src`? */
+function sourceLists(src: any, key: string): bool {
+  // A record's key that has a value is one of them, which a read tells without a list of the keys
+  // (asking with `in` would give every type of the program what answers that). Not a name that every
+  // object has, and not where a record may have accessors, which a read would run.
+  const plain = src instanceof Record && !stdUsed("recordAccessors") && !objectPrototypeKey(key);
+  if (plain && sourceGet(src, key) !== undefined) {
+    return true;
+  }
+  return indexIn(Object.keys(src), key) >= 0;
+}
+
+/** The key `key` is none of those a spread added to `e` in their order any more. */
+export function unordered(e: ExtraKeys, key: string) {
+  const order = e.order;
+  if (order === null || walked(order)) {
+    e.order = without(order, key);
+    return;
+  }
+  const at = among(e, ORDER, key);
+  if (at >= 0) {
+    buried(e, ORDER, at as usize);
+  }
+}
+
+/**
+ * Place `at` of the long list `which` of `e` is a gap now (`isGap`). Once more than half of them are, the
+ * list is made anew without them, and its index with it.
+ */
+function buried(e: ExtraKeys, which: usize, at: usize) {
+  follows(e, which);
+  const all = e.at;
+  const list = which === NAMES ? e.names : e.order;
+  if (all === null || list === null) {
+    return;
+  }
+  const gaps = makeGap(all, which, at);
+  // The name's text is not kept.
+  list[at] = "";
+  if (gaps * 2 <= list.length) {
+    return;
+  }
+  const names: string[] = [];
+  const values: any[] = [];
+  for (let i = 0; i < list.length; i++) {
+    if (!isGap(all, which, i as usize)) {
+      names.push(list[i]);
+      if (which === NAMES) {
+        values.push(e.values[i]);
+      }
+    }
+  }
+  if (which === NAMES) {
+    e.names = names;
+    e.values = values;
+  } else {
+    e.order = names;
+  }
+  forgets(e, which);
+}
+
+/** How many names the list `which` of `e` has. */
+export function living(e: ExtraKeys, which: usize): u64 {
+  const list = which === NAMES ? e.names : which === GONE ? e.gone : e.order;
+  if (list === null) {
+    return 0;
+  }
+  const all = e.at;
+  const gaps = all === null ? 0 : gapsOf(all, which);
+  return (list.length - gaps) as u64;
+}
+
+/** `keys` as Node lists an object's: array indexes first, in ascending order. */
+export function indexesFirst(keys: string[]): string[] {
+  // Most objects have no such key: nothing is made for them.
+  for (let i = 0; i < keys.length; i++) {
+    if (arrayIndex(keys[i]) >= 0) {
+      return sortedFirst(keys);
+    }
+  }
+  return keys;
+}
+
+/** `indexesFirst` of keys some of which are array indexes. */
+@noInline
+function sortedFirst(keys: string[]): string[] {
+  const ranks: i64[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const n = arrayIndex(keys[i]);
+    if (n >= 0) {
+      ranks.push(ranked(n, i as i64));
+    }
+  }
+  const out: string[] = [];
+  byRank(ranks);
+  for (const i of ranks) {
+    out.push(keys[i as usize]);
+  }
+  for (const k of keys) {
+    if (arrayIndex(k) < 0) {
+      out.push(k);
+    }
+  }
+  return out;
+}
+
+/** Adds the key `k` to those the spread that made the object of `e` added, once. */
+@cold
+export function ordered(e: ExtraKeys, k: string) {
+  const order = e.order ?? [];
+  if (among(e, ORDER, k) < 0) {
+    order.push(k);
+    e.order = order;
+    follows(e, ORDER);
+  }
+}

@@ -12,9 +12,9 @@ import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
   jsonHookResult,
+  jsonMemberAt,
   jsonMemberValue,
   jsonPresent,
-  recordOrder,
   unsupported,
   writeJsonAny,
 } from "velt/encoding/json/any";
@@ -22,7 +22,9 @@ import { mayToJSON } from "velt/encoding/json/own_hook";
 import { JsonReads } from "velt/encoding/json/reads";
 import { jsonViewDeep } from "velt/encoding/json/deep";
 import { RuntimeType } from "velt/reflect/runtime_type";
-import { beginVisit, endVisit, entryCount, entryName, identity, typeOf } from "velt/reflect";
+import { recordOrder } from "velt/encoding/json/record_order";
+import { beginVisit, endVisit, entryCount, identity, typeOf } from "velt/reflect";
+import { manyNames, nameAt } from "velt/reflect/many_names";
 
 /**
  * Appends the dynamic value `v` (whose key in its parent is `key`) as a replacer sees it: `null`
@@ -168,17 +170,18 @@ function writeMembers(
   w.append("{");
   let written: i64 = 0;
   let walked = false;
+  const names = manyNames(v, n);
   const count = order == null ? n : (order.length as i64);
   for (let k: i64 = 0; k < count; k++) {
     const i = order == null ? k : order[k];
-    const x = jsonMemberValue(v, i);
+    const x = jsonMemberAt(v, names, i);
     if (!jsonPresent(x)) {
       continue;
     }
     if (written > 0) {
       w.append(",");
     }
-    const name = entryName(v, i);
+    const name = nameAt(v, names, i);
     appendJsonString(w, name);
     w.append(":");
     if (writeRaw(w, x, typeOf(x), name, written, reads, false)) {
