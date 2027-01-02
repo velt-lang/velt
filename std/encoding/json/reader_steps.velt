@@ -10,7 +10,7 @@ import {
   TOO_DEEP,
   UNEXPECTED_CHAR,
 } from "velt/encoding/json/scan";
-import { inline, strByteAt, strByteLen } from "velt/lang/intrinsics";
+import { inline, noInline, stdUsed, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import {
   MISMATCH,
   NONE,
@@ -268,9 +268,19 @@ export function readerWalk(r: Reader, limit: usize, memo: bool): bool {
 
 /**
  * The detail of a syntax error: the offending character for `UNEXPECTED_CHAR` (`U+XXXX` if
- * it is a control character).
+ * it is a control character). Only a reader that takes comments or trailing commas stops at a text that
+ * Node has no message for (velt_sema `json_options.rs` notes the programs with one).
  */
+@noInline
 export function readerDetail(r: Reader): string {
+  if (stdUsed("jsonComments")) {
+    return characterDetail(r);
+  } else {
+    return r.what;
+  }
+}
+
+function characterDetail(r: Reader): string {
   if (r.code != UNEXPECTED_CHAR || r.at >= r.len) {
     return r.what;
   }
