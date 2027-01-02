@@ -1,0 +1,25 @@
+//! A panic's message in parts (std/lang/hooks/panic_parts.velt), for WebAssembly.
+
+use super::demanded;
+use crate::ctx::Ctx;
+use crate::hir::DefId;
+
+/// What [`panic_hooks`] adds.
+const PANIC_HOOKS: &[&str] = &[
+    velt_common::std_hook!(panic_starts),
+    velt_common::std_hook!(panic_text),
+    velt_common::std_hook!(panic_whole),
+    velt_common::std_hook!(panic_float),
+    velt_common::std_hook!(panic_index),
+    velt_common::std_hook!(panic_ends),
+    velt_common::std_hook!(panic_exit_at),
+];
+
+/// Adds std's panics in parts (panic_parts.velt) to `found` for WebAssembly, where lowering calls them
+/// for every check that fails (velt_vir `panic_parts.rs`).
+pub(super) fn panic_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
+    if cx.wasm32 && !cx.lazy.live.finishing {
+        cx.demand_std(velt_common::std_module!(lang_hooks_panic_parts));
+        demanded::hooks(cx, PANIC_HOOKS, found);
+    }
+}

@@ -46,6 +46,7 @@ mod literal_method;
 mod live;
 mod live_set;
 mod number_text;
+mod panic_parts;
 mod record_conversions;
 mod sched_lists;
 mod share_off;
@@ -585,6 +586,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             module_hooks(cx, &mut found);
             share_off::share_off_hooks(cx, &mut found);
             cpu_hook(cx, &mut found);
+            panic_parts::panic_hooks(cx, &mut found);
             string_core::string_core(cx, &mut found);
         }
         let mut checked = false;

@@ -335,7 +335,7 @@ export const imports: Imports = {
    * WebAssembly's one thread, which build no string.
    */
   "#panic-line": {
-    threads: "./lang/hooks/panic_line.velt",
+    threads: "./lang/hooks/panic_line_many.velt",
     native: "./lang/hooks/panic_line.velt",
     default: "./lang/hooks/panic_line_one.velt",
   },

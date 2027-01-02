@@ -7,3 +7,14 @@ import { STDERR_NOW, writeStrCold } from "./stdout";
 export function writePanicLine(msg: string): void {
   writeStrCold(STDERR_NOW, "panic: " + msg + "\n");
 }
+
+// The parts of a message (panic_parts.velt), which only WebAssembly's programs have:
+
+export function partsStart(): void {}
+
+/** Writes `part` to stderr at once. */
+export function writePart(part: string): void {
+  writeStrCold(STDERR_NOW, part);
+}
+
+export function partsEnd(): void {}
