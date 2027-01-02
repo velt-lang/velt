@@ -59,6 +59,8 @@ fields! {
     any_number
     contexts
     any_applies
+    any_calls
+    any_indexes
     set_fns
     any_promise_types
     any_never_calls
@@ -94,6 +96,8 @@ fields! {
     record_shaped
     tuple_views
     frozen_arrays
+    unwritten
+    written_after
     never_fns
     lock_values
     lock_roots

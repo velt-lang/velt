@@ -142,7 +142,7 @@ impl<'h> Cx<'h> {
             ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
             ("hooks_demanded", _) => return Some(self.demands(usize::unsay(of)?).say()),
             ("impls_of", Said::Def(d)) => {
-                let all = self.impls_of(*d);
+                let all = self.impls_for(*d);
                 return Some(Said::List(all.iter().map(|&i| Said::Imp(i)).collect()));
             }
             ("scope_stores", _) => {
@@ -223,6 +223,9 @@ impl<'h> Cx<'h> {
             viewed_as: |t| TyId => cx.lw().viewed_as(t);
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
+            lasting_class: |d| DefId => cx.lasting_family(d);
+            lasting_value: |t| TyId => cx.lasting_value(t);
+            assigned_in_class: |t, i| TyId, u32 => cx.assigned_in_class(t, i);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
             canon: |t| TyId => cx.canon(t);
             closure_type: |d| DefId => cx.closure_type(d);
@@ -252,6 +255,7 @@ impl<'h> Cx<'h> {
             never_taken: |()| () => cx.lw().never_taken();
             views_throw: |()| () => cx.views_throw();
             proxy_traps: |()| () => cx.proxy_traps();
+            any_proxies: |()| () => cx.any_proxies();
             text_throws: |t| TyId => cx.text_throws(t);
             held_throws: |()| () => cx.held_throws();
             cpu_check: |d| DefId => cx.cpu_check(d);

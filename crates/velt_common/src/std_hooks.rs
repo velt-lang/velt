@@ -387,6 +387,10 @@ with_proxied_hooks! {
     /// The program's thread, marked by `velt_main` first thing (#3085): the executor's worker 0
     /// starts only there (program_thread.velt).
     program_thread => lang_hooks_program_thread, "programThread", sig(() -> void), lowered, prebuilt;
+    /// Is this the program's thread? Asked by an `@export` that runs there alone.
+    on_program_thread => lang_hooks_program_thread, "isProgramThread", sig(() -> bool), lowered, prebuilt;
+    /// Does the library run: between its host's `velt_start` and `velt_end`? Asked by the same.
+    library_runs => lang_hooks_sched_library, "runs", sig(() -> bool), lowered;
     /// The C function of an `@export` begins its call, then ends it (#2196): the tasks a C
     /// library's thread starts meanwhile wait for its end, so its synchronous run comes first, as
     /// in JS (sched_foreign.velt).
@@ -416,6 +420,9 @@ with_proxied_hooks! {
     /// `velt_main`'s root on a JS host (sched_host.velt): `(poll, state, size, finish)`;
     /// the turns the host drives run it.
     sched_host_main => lang_hooks_sched_host, "schedHostMain", sig((usize, usize, u64, usize) -> void), lowered, prebuilt;
+    /// `velt_main`'s root in a library (sched_library.velt): `(poll, state, size, failed, finish)`;
+    /// the host's calls run it.
+    sched_library_main => lang_hooks_sched_library, "schedLibraryMain", sig((usize, usize, u64, usize, usize) -> void), lowered;
     /// A host promise on a JS host: `(id)`, the leaf of the glue's promise `id`.
     sched_host_promise => lang_hooks_sched_host, "schedHostPromise", sig((u32) -> usize), lowered, prebuilt;
     /// A spawn from an initial state: `(poll, drop, state, size, align, result_size, result_drop,
@@ -710,12 +717,12 @@ with_proxied_hooks! {
     json_write_proxy => lang_hooks_proxy_json, "jsonWriteProxy", sig((&mut StringBuilder, move any) -> bool);
     deep_eq_proxy => lang_hooks_proxy_equal, "deepEqProxy", sig((&any, &any, bool) -> bool);
     /// `delete o.k` / `delete o[k]` of an `any`: a proxy's `deleteProperty` trap (`proxy.rs`).
-    any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool);
+    any_delete_proxy => lang_hooks_proxy_delete, "anyDeleteProxy", sig((&any, &any) -> bool throws TypeError);
     /// `delete o.k` / `delete o[k]` of an `any` that may be a proxy, strict code: `""`, or the
     /// message of Node's `TypeError` the site throws (`proxy.rs`).
-    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, &any) -> string);
+    any_delete_checked_proxy => lang_hooks_proxy_delete, "anyDeleteCheckedProxy", sig((&any, &any) -> string throws TypeError);
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
-    any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool);
+    any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool throws TypeError);
     /// `Object.entries(o)` of an `any` that may be a proxy.
     any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)]);
     /// Whether `for (const k in o)` of an `any` visits `k` at its turn (`for_in_proxy.rs`).

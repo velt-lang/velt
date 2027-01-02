@@ -323,10 +323,10 @@ impl FnCx<'_, '_> {
                     let (key, value) = computed_entry(e).expect("ICE: a computed entry");
                     let key = RecordKey::Computed(key);
                     match pre.get_mut(i).and_then(Option::take) {
-                        Some(h) => self.record_set_checked(recv, key, h, e.span),
+                        Some(h) => self.record_put_checked(recv, key, h, e.span),
                         None => self.record_call_keyed(
                             recv,
-                            velt_common::std_key!(record_set),
+                            velt_common::std_key!(record_put),
                             key,
                             std::slice::from_ref(value),
                             e.span,

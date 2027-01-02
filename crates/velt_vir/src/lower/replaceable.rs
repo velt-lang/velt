@@ -104,6 +104,9 @@ pub(super) struct Scan {
     /// It calls a function value, or a method chosen at run time, that isn't known, or drops a
     /// value whose drop can run a `dispose`: what may run is the program's loose code (loose.rs).
     pub(super) unknown: bool,
+    /// It drops a value that may hold one with a `dispose` of std's, and none that runs the program's
+    /// code (disposes.rs).
+    pub(super) ends: bool,
     /// It runs code the scan can't see.
     pub(super) opaque: bool,
     /// The functions it uses as values.
@@ -127,6 +130,12 @@ pub(super) struct Scan {
 }
 
 impl Written {
+    /// Is field `name` of the class whose root is `root` assigned outside constructors (`.0`; a move out of
+    /// it is none, [`Self::moved`])? Is some write one the scan cannot name (`.1`)?
+    pub(super) fn in_class(&self, root: DefId, name: &str) -> (bool, bool) {
+        (self.classes.contains(&(root, name.to_string())), self.keyed)
+    }
+
     pub(super) fn add(&mut self, s: &Scan) {
         // A name is copied the first time: most are written in many places.
         for c in &s.classes {
@@ -268,7 +277,8 @@ impl<'h> Cx<'h> {
         let Some(s) = s else {
             return true;
         };
-        if s.unknown() && self.loose_may_write(base, index) {
+        let any = s.unknown() || s.ends() && !self.apart_from_std(base);
+        if any && self.loose_may_write(base, index) {
             return true;
         }
         match self.kind(base) {
@@ -396,7 +406,7 @@ impl<'h> Cx<'h> {
         let f = self.fn_def(d);
         for c in f.captures.iter().filter(|c| c.mode == hir::PassMode::Owned) {
             let t = self.subst(f.body.locals[c.inner.0 as usize].ty, &s.targs);
-            s.unknown |= self.drops_dispose(t);
+            self.note_drop(t, s);
         }
     }
 
@@ -482,7 +492,7 @@ impl<'h> Cx<'h> {
         }
         if s.drops && !s.unknown {
             let t = self.subst(e.ty, &s.targs);
-            s.unknown = self.drops_dispose(t);
+            self.note_drop(t, s);
         }
         if s.atomics == Some(false) {
             s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
@@ -510,7 +520,7 @@ impl<'h> Cx<'h> {
                 // The value the place held is dropped.
                 if s.drops && !s.unknown {
                     let t = self.subst(place.ty, &s.targs);
-                    s.unknown = self.drops_dispose(t);
+                    self.note_drop(t, s);
                 }
                 self.scan_place(place, s);
                 self.scan_expr(value, s);
@@ -583,6 +593,7 @@ impl<'h> Cx<'h> {
                     | hir::Intrinsic::KeyEq
                     | hir::Intrinsic::IncludesEq
                     | hir::Intrinsic::Same
+                    | hir::Intrinsic::SameValue
                     | hir::Intrinsic::ToString
                     | hir::Intrinsic::TemplateToString
                     | hir::Intrinsic::ConcatToString
@@ -595,7 +606,7 @@ impl<'h> Cx<'h> {
                 // On the word of a number.
                 Callee::Intrinsic(i) if s.drops && self.number_atomic(*i, args, &s.targs) => {}
                 // Two objects (or null) are compared by address.
-                Callee::Intrinsic(hir::Intrinsic::Same)
+                Callee::Intrinsic(hir::Intrinsic::Same | hir::Intrinsic::SameValue)
                     if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
                 Callee::Intrinsic(i) => {
                     s.opaque |= !runs_nothing(*i);

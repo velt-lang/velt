@@ -1,0 +1,52 @@
+// velt/lang/hooks (internal): the workers stop for good at the end of a library
+// (sched_library.velt `velt_end`), whose process goes on: no task runs after it on any thread.
+// A worker looks at the mark between two turns, so a poll under way ends first and the end waits
+// for it; a parked worker takes no task before it looks. Their threads stay, asleep: a thread has
+// C's thread-local values, whose ends would run Velt code.
+
+import * as m from "./sched_mem";
+import * as t from "./sched_task";
+import { inline } from "velt/lang/intrinsics";
+import { waitForever } from "#uncaught-wait";
+
+/** The workers' marks (a word each), once the program ends; 0 before. */
+const MARKS = new Atomic<u64>(0);
+/** How many there are: one that starts later never takes a turn either. */
+const COUNT = new Atomic<u64>(0);
+
+/** Does the program end? */
+@inline("always")
+export function ending(): bool {
+  return MARKS.load("relaxed") !== 0;
+}
+
+/** Worker `w` is between two turns: once the program ends, it takes no other. */
+export function look(w: usize): void {
+  const marks = MARKS.load("seqcst") as usize;
+  if (marks === 0) {
+    return;
+  }
+  const i = m.ld(w + t.E_INDEX);
+  if (i < (COUNT.load("relaxed") as usize)) {
+    m.swap(marks + 8 * i, 1);
+  }
+  waitForever();
+}
+
+/** Every worker but worker 0 (`g`, this thread) stops; returns once none runs a task. */
+export function stopOthers(g: usize): void {
+  const n = m.load(g + t.E_STARTED);
+  const marks = m.lastingZeroed(8 * (n + 1));
+  COUNT.store(n as u64, "relaxed");
+  MARKS.store(marks as u64, "seqcst");
+  for (let i: usize = 1; i < n; i++) {
+    const w = t.worker(i);
+    while (m.load(marks + 8 * i) === 0 && m.load32(w + t.E_PARK) === 0) {
+      // A worker that never got its thread is away.
+      if (m.load32(w + t.E_RETIRED) === t.R_AWAY) {
+        break;
+      }
+      m.yieldCore();
+    }
+  }
+}

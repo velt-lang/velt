@@ -5,6 +5,7 @@
 // kernel, one it doesn't support), posix.velt's read and write loop, as libuv's `sendfile`
 // emulation does.
 
+import { copyRange } from "#c-library";
 import { Done } from "velt/fs/whole/done";
 import {
   CLONED,
@@ -17,21 +18,12 @@ import {
   symlinkAt as posixSymlink,
 } from "velt/fs/paths/posix";
 import { EINTR } from "velt/fs/fd/system";
-import { Ptr } from "velt/ffi/ptr";
 import { CVarArgs } from "velt/ffi/c_var_args";
 import { lastOsError } from "velt/os/rt";
 import { ARCH } from "#os-arch";
 
 /** `mode_t` is 32 bits on Linux. */
 declare c("c", { errno: true }) function fchmod(fd: i32, mode: u32): i32;
-declare c("c", { errno: true }) function copy_file_range(
-  fdIn: i32,
-  offIn: Ptr<i64> | null,
-  fdOut: i32,
-  offOut: Ptr<i64> | null,
-  len: usize,
-  flags: u32,
-): isize;
 
 // The clone is the `ioctl` system call, made through `syscall`: glibc declares `ioctl`'s request
 // an `unsigned long`, musl an `int`, while both declare `syscall` alike. `syscall` is variadic:
@@ -138,7 +130,7 @@ function copyData(src: i32, dst: i32, size: i64): i32 {
     const want: usize = left < (CHUNK as i64) ? left as usize : CHUNK;
     // SAFETY: `src` and `dst` are open descriptors `copyWith` holds; with no offsets C moves
     // the files' own positions, and it keeps no pointer.
-    const n = unsafe { copy_file_range(src, null, dst, null, want, 0) };
+    const n = copyRange(src, dst, want);
     if (n > 0) {
       left -= n as i64;
       continue;

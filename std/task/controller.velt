@@ -1,15 +1,34 @@
 // velt/task (internal): `AbortController`, which aborts its signal.
 
-import { signalNew } from "./signal_sched";
+import { signalEnd, signalFree, signalNew, signalRetain } from "./signal_sched";
 import { AbortSignal, PLAIN_ABORT, signalCell } from "velt/task/signal";
 import { INSPECT } from "velt/lang/hooks/keys";
+
+// Says at its end that nothing aborts the signal any more: what still waits for it is then given up,
+// where it was kept for good before (#3126). In a `shared` cell, as a controller given to another
+// task is a copy that may abort the signal too: the last one says it.
+class Maker {
+  private handle: u64;
+
+  constructor(handle: u64) {
+    this.handle = signalRetain(handle);
+  }
+
+  [Symbol.dispose]() {
+    signalEnd(this.handle);
+    signalFree(this.handle);
+  }
+}
 
 /** The sending half: `abort()` aborts its `signal`. */
 export class AbortController {
   #sig: AbortSignal;
+  #maker: shared<Maker>;
 
   constructor() {
-    this.#sig = new AbortSignal(signalCell(signalNew()));
+    const handle = signalNew();
+    this.#sig = new AbortSignal(signalCell(handle));
+    this.#maker = shared(new Maker(handle));
   }
 
   /** The controller's signal (the same object every time, like JS). */

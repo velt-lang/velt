@@ -1,0 +1,41 @@
+/** @jsxImportSource ./_jsx_children */
+// Several children of a component are an array, the one of those its `children` may be that takes
+// them all: not the first in the union, whatever they are.
+import { type Child, type Element, type Few, shown } from "./_jsx_children/jsx-runtime";
+
+function Box(props: { children?: Child }): Element {
+  return <b>{shown(props.children ?? null)}</b>;
+}
+
+function Texts(props: { children: string[] | Element[] }): Element {
+  return <b>{props.children.length}</b>;
+}
+
+function main() {
+  const word = "word";
+  const some: Few[] = [1, 2];
+  const el = (
+    <Box>
+      <b>1</b>
+      <Box>
+        <b>2</b>
+        text
+      </Box>
+      <Box>
+        {word}
+        {some.length}
+        {some}
+        {some.length > 1 ? <b>3</b> : null}
+      </Box>
+      <Box>
+        one
+        {null}
+      </Box>
+      <Texts>
+        <b>4</b>
+        <b>5</b>
+      </Texts>
+    </Box>
+  );
+  console.log(el.text());
+}

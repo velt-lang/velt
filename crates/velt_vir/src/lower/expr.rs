@@ -25,8 +25,7 @@ impl FnLower<'_, '_> {
                 && !self.part_copy(from, to)
                 && !self.callable_copy(from, to)
             {
-                self.never_layout_stop(from, to);
-                self.cx.note_proxy_cast(from, to);
+                self.seen_as(from, to);
                 self.read_copy = read;
                 let v = self.consume(inner);
                 return self.union_upcast(v, from, to);
@@ -278,8 +277,7 @@ impl FnLower<'_, '_> {
                     let v = self.consume(inner);
                     return self.upcast_value(v, from, to, slot);
                 }
-                self.never_layout_stop(from, to);
-                self.cx.note_proxy_cast(from, to);
+                self.seen_as(from, to);
                 let v = self.expr(inner);
                 self.union_upcast(v, from, to)
             }
@@ -334,6 +332,9 @@ impl FnLower<'_, '_> {
             return self.c_value(d);
         }
         if let Some(slot) = self.slot_of(d) {
+            if let Some(f) = self.fixed_slot(d, slot) {
+                return f;
+            }
             // A module-level `let`: its slot, read in place (sema shares what it moves out).
             return Operand::Copy(self.module_slot(slot));
         }
@@ -498,6 +499,13 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 Some(self.may_be_string(t))
+            }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::OwnHashBySecret),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.own_hash_by_secret(t))
             }
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),

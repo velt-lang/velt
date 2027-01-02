@@ -1,6 +1,8 @@
-// The official packages' names before they were import paths (#6262).
+// The official packages' names before (#6262).
 import { serve } from "http-server";
 import { upgradeWebSocket } from "http-server/websocket";
 import { open } from "sqlite";
+import { App } from "velt/web";
+import { page } from "velt/web/Page";
 
-console.log(serve, upgradeWebSocket, open);
+console.log(serve, upgradeWebSocket, open, App, page);
