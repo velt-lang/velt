@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <time.h>
+#include <unistd.h>
 
 static sem_t due;
 
@@ -59,5 +60,8 @@ int main(int argc, char **argv) {
   printf("touch %d %d\n", first, touch(3, 4));
   printf("ticks %d\nsum %lld\ncaught %d\n", ticks(), (long long)sum(), caught());
   printf("end %d\n", end());
+  // The library's other threads sleep in its code, which stays.
+  printf("unloaded %d\n", dlclose(lib));
+  usleep(300000);
   return 0;
 }

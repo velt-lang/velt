@@ -77,6 +77,23 @@ export function logWrite(fd: i32, p: usize, n: usize): void {
   }
 }
 
+/** Before the process ends: a last text without an end of line is an entry too. */
+@noInline
+export function logRest(): void {
+  rest(1, OUT.exchange(0, "acquire") as usize);
+  const err = ERR.get() as usize;
+  ERR.set(0);
+  rest(2, err);
+}
+
+/** The line at `line` (0: none), which nothing ends, as an entry of stream `fd`. */
+function rest(fd: i32, line: usize): void {
+  if (line !== 0) {
+    entry(fd, line, lenOf(line));
+    freeBlock(line);
+  }
+}
+
 /** Writes the full line at `line` up to its last whole character, and keeps the rest. */
 function cut(fd: i32, line: usize): void {
   let end = ROOM;
@@ -89,20 +106,20 @@ function cut(fd: i32, line: usize): void {
       break;
     }
   }
-  const rest = ROOM - end;
+  const left = ROOM - end;
   let kept: u32 = 0;
-  for (let k: usize = 0; k < rest; k++) {
+  for (let k: usize = 0; k < left; k++) {
     // SAFETY: as above.
     kept |= (unsafe { addressLoad<u8>(line + HEADER + end + k) } as u32) << ((k as u32) * 8);
   }
   entry(fd, line, end);
-  for (let k: usize = 0; k < rest; k++) {
+  for (let k: usize = 0; k < left; k++) {
     // SAFETY: as above.
     unsafe {
       addressStore<u8>(line + HEADER + k, (kept >> ((k as u32) * 8)) as u8);
     }
   }
-  setLen(line, rest);
+  setLen(line, left);
 }
 
 /** One entry: the first `n` bytes of the line at `line` (0: an empty one). */
