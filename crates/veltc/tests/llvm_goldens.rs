@@ -45,7 +45,13 @@ fn goldens_split_into_codegen_units() {
         let unit = |i: usize| {
             let stem = f.file_stem().expect("stem").to_string_lossy();
             let ext = if cfg!(windows) { "obj" } else { "o" };
-            work.join(format!("target/velt/{stem}.cgu{i}.{ext}"))
+            // `velt run` of a file of another directory builds in a directory of its own.
+            let name = format!("{stem}.cgu{i}.{ext}");
+            let dirs = std::fs::read_dir(work.join("target/velt"));
+            let found = (dirs.into_iter().flatten().flatten())
+                .map(|d| d.path().join(&name))
+                .find(|p| p.exists());
+            found.unwrap_or_else(|| work.join("target/velt").join(&name))
         };
         let units = std::thread::available_parallelism().map_or(1, |n| n.get().min(3));
         for i in 1..=3 {

@@ -56,7 +56,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 ```
 - **Single file**: `build <file>` writes `./target/velt/<stem>` (`.exe` on Windows) relative to the
   current dir, object file next to it. If the file lives inside a package, its deps are installed
-  first.
+  first. `run <file>` of a file in no package and in another directory than the current one builds
+  in `./target/velt/run-<hash of that directory>/`, so that two files of one name are two programs.
 - **Package mode** (no file argument): finds `package.velt` upward from the cwd, builds its entry,
   output `<pkg>/target/velt/<name>[.exe]`, where `<name>` is the package name's last segment. Library-only packages can't be run.
 - `build --json`: instead of diagnostics on stderr, one JSON document on stdout:
