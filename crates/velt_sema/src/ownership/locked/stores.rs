@@ -319,8 +319,7 @@ impl Stores<'_, '_, '_, '_> {
             // can't be passed as a copy: its parts are copied where they go into the value.
             let stays = (!across || b.is_some_and(|b| self.s.only_made(callee, span, (a, b))))
                 && (across || goes_out || comes_in)
-                && is_place(&args[a])
-                && outer_mode(&args[a]) == Some(UseMode::BorrowMut);
+                && self.s.changes_arg(self.cx, (callee, span), args, a);
             if stays && self.rewrite && comes_in && done.insert(a) {
                 let name = self.callee_name(callee);
                 self.r.both.push((span, name, args[a].span, false));

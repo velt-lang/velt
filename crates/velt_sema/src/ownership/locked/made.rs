@@ -9,9 +9,10 @@ use velt_common::Span;
 use super::dispatch::dispatched;
 use super::facts::TypeFacts;
 use super::regions::{IN, MOVED};
-use super::summary::{bit, bits_of, Summaries, Summary};
+use super::summary::{bit, bits_of, outer_mode, Summaries, Summary};
+use crate::body::places::is_place;
 use crate::ctx::Ctx;
-use crate::hir::{Callee, DefId, Expr, ExprKind as E};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, PassMode, UseMode};
 
 impl Summaries {
     /// Finds [`Summaries::firm`]: `handing` are the functions whose results may hold an argument only because they
@@ -106,6 +107,35 @@ impl Summaries {
             made |= inside;
         }
         made
+    }
+
+    /// May the call at `span` of `callee` change argument `a` itself, by how it is passed or by what the functions it
+    /// may run take it as (what another call gives has no mode: `q.get(1)!.add(2)`)?
+    pub(super) fn changes_arg(
+        &self,
+        cx: &Ctx,
+        (callee, span): (&Callee, Span),
+        args: &[Expr],
+        a: usize,
+    ) -> bool {
+        if is_place(&args[a]) && outer_mode(&args[a]) == Some(UseMode::BorrowMut) {
+            return true;
+        }
+        let takes = |g: DefId, p: usize| match (cx.raised_modes_of(g), cx.defs.get(g.0 as usize)) {
+            (Some(modes), _) => modes.get(p) == Some(&PassMode::BorrowMut),
+            (None, Some(Some(Def::Fn(f)))) => {
+                (f.params.get(p)).is_some_and(|p| p.mode == PassMode::BorrowMut)
+            }
+            _ => false,
+        };
+        match callee {
+            Callee::Def(g, _) => takes(*g, a),
+            _ if dispatched(callee) => self.dispatch.targets(span).iter().any(|&t| {
+                let mut ps = (0..64).filter(|&p| self.dispatch.arg_of(t, p) == Some(a));
+                ps.any(|p| takes(t.0, p))
+            }),
+            _ => false,
+        }
     }
 
     /// Is `e` a closure written there that stores nothing of what it is given or captured?
