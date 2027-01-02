@@ -11,6 +11,7 @@ use super::super::array_view_ops::STABLE_SORT;
 use super::array_views::ArrayTraps;
 use super::promises::Walked;
 use super::read::{says_throws, Had};
+use super::renamed::LAST;
 use super::settlers::Makers;
 use super::traps::Makes;
 use super::types::{alike, fill, Binds};
@@ -30,6 +31,8 @@ pub(super) enum Node {
     Body(DefId),
     /// The accessors and traps of the program an operation on an `any` can run.
     Getter,
+    /// The `TypeError` of a read through a view.
+    View,
     /// The functions an `any` can hold, and the members of what one holds (held.rs).
     Held,
     /// The methods that write an object's text.
@@ -101,6 +104,8 @@ pub(super) struct Solver<'p, 't> {
     /// The function types asked about.
     values: FxHashSet<TyId>,
     pub(super) yes: FxHashSet<Node>,
+    /// The functions of `yes`, as they were found.
+    order: Vec<DefId>,
     work: Vec<Node>,
 }
 
@@ -155,6 +160,7 @@ impl<'p, 't> Solver<'p, 't> {
             then: FxHashMap::default(),
             values: FxHashSet::default(),
             yes: FxHashSet::default(),
+            order: vec![],
             work: vec![],
         }
     }
@@ -275,11 +281,16 @@ impl<'p, 't> Solver<'p, 't> {
                         }
                         // velt_sema says of some of std's functions that what they do with an
                         // `any` throws nothing: it throws what code of the program throws that
-                        // it runs. (Not of one an earlier pass found to throw.)
+                        // it runs, or, where it casts to a type it is given (`v as V`), what a
+                        // view refuses. (Not of one an earlier pass found to throw.)
                         if sure {
+                            let asked = match f.generics {
+                                0 => Source::Getter,
+                                _ => Source::View,
+                            };
                             for s in &mut found {
                                 if matches!(s, Source::Always) {
-                                    *s = Source::Getter;
+                                    *s = asked.clone();
                                 }
                             }
                         }
@@ -483,6 +494,7 @@ impl<'p, 't> Solver<'p, 't> {
             | Source::Body(_)
             | Source::Promise(_)
             | Source::Getter
+            | Source::View
             | Source::Text
             | Source::Slot(..) => return vec![],
         };
@@ -584,9 +596,15 @@ impl<'p, 't> Solver<'p, 't> {
         }
     }
 
+    /// `n` reads what may be a view.
+    pub(super) fn viewing(&mut self, n: Node) {
+        self.edge(Node::Getter, n);
+        self.edge(Node::View, n);
+    }
+
     fn edges(&mut self) {
         if self.view_errors() {
-            self.yes(Node::Getter);
+            self.yes(Node::View);
         }
         self.run_by_std();
         self.held();
@@ -619,6 +637,7 @@ impl<'p, 't> Solver<'p, 't> {
                     Source::Body(d) => self.edge(Node::Body(*d), n),
                     Source::Promise(v) => self.awaits.push((*v, n)),
                     Source::Getter => self.edge(Node::Getter, n),
+                    Source::View => self.viewing(n),
                     Source::Text => self.edge(Node::Text, n),
                     Source::Slot(d, s) => self.edge(Node::Slot(*d, *s), n),
                     Source::Inits(d, _) => self.edge(Node::Inits(*d), n),
@@ -688,6 +707,9 @@ impl<'p, 't> Solver<'p, 't> {
 
     pub(super) fn yes(&mut self, n: Node) {
         if self.yes.insert(n) {
+            if let Node::Fn(d) = n {
+                self.order.push(d);
+            }
             self.work.push(n);
         }
     }
@@ -713,6 +735,8 @@ impl<'p, 't> Solver<'p, 't> {
             );
         }
         self.finish_traps();
+        self.out.proxy_in_any = self.makes.any;
+        self.out.trap_in_any = self.makes.any && self.yes.contains(&Node::Getter);
         if self.yes.contains(&Node::Getter) {
             self.out.arrays = ArrayTraps::new(self.traps, self.shapes, self.makes);
         }
@@ -720,7 +744,8 @@ impl<'p, 't> Solver<'p, 't> {
             self.out.traps = true;
             self.out.arrays = ArrayTraps::ALL;
         }
-        self.out.records = !self.records.is_empty() && self.yes.contains(&Node::Getter);
+        self.out.records = !self.records.is_empty()
+            && (self.yes.contains(&Node::Getter) || self.yes.contains(&Node::View));
         self.out.texts = self.yes.contains(&Node::Text);
         // One that throws nothing isn't asked about.
         let mut plain = std::mem::take(&mut self.out.plain);
@@ -730,6 +755,10 @@ impl<'p, 't> Solver<'p, 't> {
         });
         self.out.plain = plain;
         self.out.fns = vec![false; self.p.defs.len()];
+        self.out.found = vec![LAST; self.p.defs.len()];
+        for (at, d) in (0..).zip(&self.order) {
+            self.out.found[d.0 as usize] = at;
+        }
         for n in &self.yes {
             match n {
                 Node::Fn(d) => self.out.fns[d.0 as usize] = true,

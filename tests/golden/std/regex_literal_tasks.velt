@@ -1,0 +1,52 @@
+// One literal in a function, first used by many tasks at once; its regex changes hands.
+class E1 extends RegExp {
+  n = 0;
+}
+
+function id(s: string): boolean {
+  return /^[a-z]+(-[a-z0-9]+)*$/.test(s);
+}
+
+function parts(s: string): string {
+  return s.replace(/[aeiou]/g, "*") + s.split(/-/).length + (s.match(/[a-z]+/g) ?? []).join("|");
+}
+
+function made(k: number): RegExp {
+  return k % 2 === 0 ? /(x)(\d+)/g : /(y)(\d+)/;
+}
+
+async function one(k: number): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < 3000; i++) {
+    if (id(`ab-${(i + k) % 7}`)) {
+      n++;
+    }
+    n += parts("some-text-here").length;
+    const m = made(i).exec(`x${i}y${i}`);
+    if (m != null) {
+      n += m[2].length;
+    }
+  }
+  return n;
+}
+
+async function far(r: RegExp): Promise<string> {
+  return r.exec("x1x2")?.[2] ?? "-";
+}
+
+async function main() {
+  const tasks: Promise<number>[] = [];
+  for (let k = 0; k < 16; k++) {
+    const j = k;
+    tasks.push(spawn(one(j)));
+  }
+  let all = 0;
+  for (const t of tasks) {
+    all += await t;
+  }
+  const r = made(0);
+  r.lastIndex = 1;
+  const t = spawn(far(r));
+  console.log(await t, r.lastIndex, made(0).lastIndex);
+  console.log(all, new E1("a", "g").test("a"));
+}

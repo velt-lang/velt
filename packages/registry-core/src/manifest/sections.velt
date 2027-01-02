@@ -4,14 +4,13 @@
 
 import { CLibrary, decodeCLibraries } from "./c_library";
 import { Data, DataKind } from "./data";
+import { checkCondition, checkHostCondition, hiddenBy } from "./conditions";
 import { HostConfig } from "./host_config";
 import { hasSources, NativeConfig } from "./native_config";
 import { prebuiltUrlProblem } from "./prebuilt_url";
 import { Variant } from "./variant";
 import { Problems } from "./problems";
 import {
-  checkCondition,
-  checkHostCondition,
   checkHostEntry,
   checkHostModuleName,
   checkHostTarget,
@@ -46,6 +45,12 @@ export function decodeImports(p: Problems, v: Data): Map<string, Variant[]> {
         if (afterDefault) {
           p.problems.push(
             `\`${condition}\` comes after \`default\`, which every build has: it never applies (put \`default\` last)`,
+          );
+        }
+        const general = hiddenBy(condition, value.keys.slice(0, k));
+        if (general != null) {
+          p.problems.push(
+            `\`${condition}\` comes after \`${general}\`, which every \`${condition}\` build has: it never applies (put \`${condition}\` before it)`,
           );
         }
         afterDefault = afterDefault || condition == "default";

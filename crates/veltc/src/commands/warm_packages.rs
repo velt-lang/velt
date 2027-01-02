@@ -34,6 +34,7 @@ use std::process::{Command as Child, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use velt_build_cache::Key;
+use velt_sema::RefusedPackages;
 use vpm::graph::{GraphPackage, PackageGraph};
 
 use super::project::Project;
@@ -324,7 +325,7 @@ impl Failure {
 /// nothing else. With `VELT_UNITS_PACKAGES=all` every one (tests).
 fn fixed(graph: &PackageGraph) -> BTreeSet<String> {
     let every = std::env::var_os("VELT_UNITS_PACKAGES").is_some_and(|v| v == "all");
-    let mut fixed = graph.stored(&[]);
+    let mut fixed = graph.stored();
     let packages = graph.packages();
     let fetched = |p: &GraphPackage| {
         let all = with_dependencies(graph, &p.root);
@@ -358,8 +359,8 @@ fn key_of(graph: &PackageGraph, all: &[usize], own: &GraphPackage) -> Option<Key
     let mut contents: BTreeMap<&str, String> = BTreeMap::new();
     for &i in all {
         let package = &graph.packages()[i];
-        let files = vpm::tested_files::of(&package.root)?;
-        contents.insert(&package.name, vpm::tested_files::of_all(&files));
+        let files = vpm::package_files::of(&package.root)?;
+        contents.insert(&package.name, vpm::package_files::of_all(&files));
     }
     for (name, sum) in contents {
         key.part(name.as_bytes());
@@ -378,7 +379,7 @@ fn build(project: &Path, package: &str, dir: &Path) -> Result<Vec<String>, Failu
     let units = driver::all_std::units_dir();
     let mut left_out = without(dir);
     for what in What::ALL {
-        if what == What::Unit && driver::all_std::off() {
+        if what == What::Unit && (driver::all_std::off() || dir.join(NO_UNIT).exists()) {
             continue;
         }
         // Each round leaves out what the last one refused.
@@ -499,6 +500,10 @@ fn alone(cmd: &mut Child, dir: &Path) -> Result<(bool, String), Failure> {
     Err(Failure::passing(BUSY))
 }
 
+/// The file beside the programs that says the package can be in no unit, which the first of them found: none is
+/// tried.
+const NO_UNIT: &str = "no-unit.txt";
+
 /// Why nothing was made for now: other commands compile all the time.
 const BUSY: &str = "the machine is busy with other builds";
 
@@ -608,10 +613,16 @@ fn one(args: &PackageArgs, project: Project, sess: &mut Session) -> Result<(), S
         let _ = driver::check_with(sess, &opts, &scope);
         return match velt_sema::have_packages_unit() {
             true => Ok(()),
-            false => Err(velt_sema::refused_packages().unwrap_or("no unit was made".into())),
+            false => Err(match velt_sema::refused_packages() {
+                Some(RefusedPackages::ForThem(why) | RefusedPackages::ForTheProgram(why)) => why,
+                None => "no unit was made".into(),
+            }),
         };
     }
     let built = driver::build(sess, &opts);
+    if let velt_sema::PackagesFit::Not(why) = sess.packages_fit {
+        let _ = std::fs::write(args.dir.join(NO_UNIT), why);
+    }
     built.map_err(|e| match e {
         driver::BuildError::Diagnostics => {
             leave_out(sess, &args.dir, &main);

@@ -1,0 +1,116 @@
+// `appendHtml(out, text)` is `out.append(escapeHtml(text))` for every text and every builder: empty
+// ones and ones with room, text that isn't ASCII, half a surrogate pair on either side of an
+// append, and the builder's own text as what is appended.
+import { appendHtml, escapeHtml, StringBuilder } from "velt/text";
+
+const parts = [
+  "a",
+  "word",
+  "&",
+  "<",
+  ">",
+  '"',
+  "'",
+  "é",
+  "日本",
+  "🔑",
+  String.fromCharCode(0xd83d),
+  String.fromCharCode(0xdd11),
+  "0123456789abcdef",
+  "0123456789abcde",
+  "x".repeat(40),
+  "y".repeat(90),
+  "ÿ&",
+];
+const room = [0, 1, 20, 64, 500, 5000];
+let seed = 7;
+
+function next(n: number): number {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return Math.floor(seed / 7) % n;
+}
+
+// The code units, so that half a pair is told from another and from U+FFFD.
+function units(s: string): string {
+  const out: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    out.push(s.charCodeAt(i).toString(16));
+  }
+  return out.join(" ");
+}
+
+function some(): string {
+  let text = "";
+  for (let n = next(9); n > 0; n--) {
+    text += parts[next(parts.length)];
+  }
+  return text;
+}
+
+let wrong = 0;
+for (let round = 0; round < 3000; round++) {
+  const size = room[next(room.length)] as usize;
+  const a = new StringBuilder(size);
+  const b = new StringBuilder(size);
+  let held = "";
+  for (let n = next(8); n >= 0; n--) {
+    let text = some();
+    const how = next(12);
+    if (how === 0) {
+      text = a.toString();
+    } else if (how === 1) {
+      text = a.toString().slice(next(5), 5 + next(50));
+    } else if (how === 2) {
+      held = a.toString();
+    }
+    const before = held;
+    appendHtml(a, text);
+    b.append(escapeHtml(text));
+    if (held !== before) {
+      wrong += 1;
+    }
+    if (next(4) === 0) {
+      a.append(text);
+      b.append(text);
+    }
+  }
+  // Equal as strings too: two halves that met are the one character, whoever appended them.
+  const same = a.toString() === b.toString() && a.length === b.length;
+  if (!same || units(a.toString()) !== units(b.toString())) {
+    wrong += 1;
+  }
+}
+console.log("wrong", wrong);
+
+const row = new StringBuilder(64);
+for (const cell of ["plain", "a < b && c > d", `"it's"`, "", "é & 日本", "&", "ends with <"]) {
+  row.append("<td>");
+  appendHtml(row, cell);
+  row.append("</td>");
+}
+console.log(row.toString());
+
+// A lone low half after an entity, into a builder that is ASCII and has room.
+const half = new StringBuilder(500);
+appendHtml(half, `word<${String.fromCharCode(0xdd11)}`);
+console.log(units(half.toString()));
+// The two halves of a pair from two texts are one character.
+const pair = new StringBuilder(500);
+appendHtml(pair, `<${String.fromCharCode(0xd83d)}`);
+appendHtml(pair, `${String.fromCharCode(0xdd11)}>`);
+console.log(pair.toString(), pair.length, pair.toString() === "&lt;🔑&gt;");
+// A string taken from a builder keeps its text while the builder is filled again.
+const again = new StringBuilder(500);
+again.append("the first text of it");
+const first = again.toString();
+again.clear();
+appendHtml(again, "another & one");
+console.log(first, "|", again.toString());
+// Two builders that start from one text each go on by themselves.
+const one = new StringBuilder(500);
+one.append("a beginning that two builders have, longer than a word");
+const two = new StringBuilder();
+two.append(one.toString());
+appendHtml(one, " <1>");
+appendHtml(two, " <2>");
+console.log(one.toString(), "|", two.toString());
