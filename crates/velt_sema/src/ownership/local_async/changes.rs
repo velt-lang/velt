@@ -217,7 +217,7 @@ pub(super) fn changes(
     // (Of a walk that is to see everything: a name that is given a new value is followed too.)
     let mut anew = NewValues::of(f);
     let events = match memo.certain {
-        true => super::events::always(&f.body.block),
+        true => super::events::always(cx, f),
         false => {
             let mut events = vec![];
             walk::block(&f.body.block, &mut Events(&mut events));

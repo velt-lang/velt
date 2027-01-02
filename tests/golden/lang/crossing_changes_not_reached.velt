@@ -1,12 +1,14 @@
 // requires: unwinding
 // A closure that goes to another task calls a function that changes what it captured: the program is
 // stopped where the change is made on every way through each function (the first four). Where it may not be
-// reached it isn't, as a program that runs right is not: a warning is given at the call.
+// reached, as something before it may throw or wait as well, it isn't, as a program that runs right is not:
+// a warning is given at the call.
 import { catchPanic } from "velt/task";
 
 class App {
   plugins: string[] = ["a"];
   n = 0;
+  next: App | null = null;
   bump(): void {
     this.n++;
   }
@@ -29,6 +31,48 @@ function look(o: App): void {
 
 function outer(o: App): void {
   change(o);
+}
+
+function look2(o: App, k: number): void {
+  o.seen();
+}
+
+function check(k: number): number {
+  if (k < 100) {
+    throw new RangeError("small");
+  }
+  return k;
+}
+
+function fail(): never {
+  throw new Error("never");
+}
+
+class Bad {
+  k: number;
+  constructor(k: number) {
+    this.k = k;
+  }
+  get size(): number {
+    return check(this.k);
+  }
+}
+
+class Strict {
+  n: number;
+  constructor(k: number) {
+    this.n = check(k);
+  }
+}
+
+function* steps(o: App): Generator<number> {
+  yield 1;
+  o.n++;
+}
+
+async function waits(o: App): Promise<void> {
+  await new Promise<void>(() => {});
+  o.n++;
 }
 
 function f0(o: App, k: number): void {
@@ -189,6 +233,53 @@ function f23(o: App, k: number): void {
   all[k](o);
 }
 
+function f24(o: App, k: number): void {
+  check(k);
+  o.n++;
+}
+
+function f25(o: App, k: number): void {
+  look2(o, check(k));
+  o.n++;
+}
+
+function f26(o: App, k: number): void {
+  const v = new Bad(k);
+  if (v.size > 0) {
+    o.seen();
+  }
+  o.n++;
+}
+
+function f27(o: App, k: number): void {
+  const v = new Strict(k);
+  o.n += v.n;
+}
+
+function f28(o: App, k: number): void {
+  const v: any = JSON.parse("{bad");
+  o.n++;
+}
+
+function f29(o: App, k: number): void {
+  fail();
+  o.n++;
+}
+
+function f30(o: App, k: number): void {
+  const it = steps(o);
+  o.seen();
+}
+
+function f31(o: App, k: number): void {
+  const it = steps(o);
+  it.next();
+}
+
+function f32(o: App, k: number): void {
+  waits(o).catch(() => {});
+}
+
 async function tried(name: string, run: () => Promise<number>): Promise<void> {
   try {
     console.log(name, await catchPanic(run));
@@ -202,7 +293,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f0(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -210,7 +303,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f1(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -218,7 +313,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f2(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -226,7 +323,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f3(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -234,7 +333,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f4(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -242,7 +343,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f5(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -250,7 +353,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f6(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -258,7 +363,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f7(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -266,7 +373,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f8(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -274,7 +383,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f9(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -282,7 +393,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f10(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -290,7 +403,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f11(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -298,7 +413,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f12(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -306,7 +423,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f13(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -314,7 +433,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f14(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -322,7 +443,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f15(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -330,7 +453,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f16(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -338,7 +463,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f17(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -346,7 +473,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f18(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -354,7 +483,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f19(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -362,7 +493,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f20(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -370,7 +503,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f21(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -378,7 +513,9 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f22(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });
@@ -386,7 +523,99 @@ async function main(): Promise<void> {
     const l = new App();
     const work = () => f23(l, 1);
     await spawn(async () => {
-      work();
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("after a call that throws", async () => {
+    const l = new App();
+    const work = () => f24(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("after an argument that throws", async () => {
+    const l = new App();
+    const work = () => f25(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("after a getter that throws", async () => {
+    const l = new App();
+    const work = () => f26(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("after a constructor that throws", async () => {
+    const l = new App();
+    const work = () => f27(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("after JSON.parse", async () => {
+    const l = new App();
+    const work = () => f28(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("after one that never returns", async () => {
+    const l = new App();
+    const work = () => f29(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("in a generator not run", async () => {
+    const l = new App();
+    const work = () => f30(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("past a yield", async () => {
+    const l = new App();
+    const work = () => f31(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
+    });
+    return l.plugins.length * 100 + l.n;
+  });
+  await tried("after a wait that never ends", async () => {
+    const l = new App();
+    const work = () => f32(l, 1);
+    await spawn(async () => {
+      try {
+        work();
+      } catch (e) {}
     });
     return l.plugins.length * 100 + l.n;
   });

@@ -22,3 +22,12 @@ in a closure not called 100
 in a recursion 100
 in a function called under an if 100
 by one of two functions 100
+after a call that throws 100
+after an argument that throws 100
+after a getter that throws 100
+after a constructor that throws 100
+after JSON.parse 100
+after one that never returns 100
+in a generator not run 100
+past a yield 100
+after a wait that never ends 100
