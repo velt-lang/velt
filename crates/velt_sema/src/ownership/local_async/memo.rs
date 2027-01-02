@@ -85,6 +85,9 @@ pub(crate) struct WholeProgram {
     lits: OnceCell<Rc<Literals>>,
     /// The fields some code stores a value that is not new in ([`super::fed::fed_fields`]).
     fed: OnceCell<Option<Rc<FxHashSet<Field>>>>,
+    /// The functions of the packages are looked into as the program's own are, for a closure of a
+    /// package's (`super::package_closures`).
+    pub(super) into_packages: bool,
 }
 
 impl WholeProgram {
