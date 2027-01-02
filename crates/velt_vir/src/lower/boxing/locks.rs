@@ -4,7 +4,9 @@
 //! unwritten, so readers on many threads share them without copies or atomics. An `RwLock<T>` whose `T` can
 //! reach what the compiler cannot follow there (a function or interface value, a class in a
 //! hierarchy, a weak-capable, proxiable or freezable type, a promise) is *exclusive*: `read`
-//! takes the lock exclusively, as `write` does.
+//! takes the lock exclusively, as `write` does. So is one that reaches a record which a read of the
+//! whole may write (`Cx::read_writes`), and one of records whose objects can link to each other:
+//! no collector tracks what readers share, and it would have to free those.
 
 use rustc_hash::FxHashSet;
 
@@ -94,6 +96,7 @@ impl Cx<'_> {
     ) -> bool {
         let mut seen = FxHashSet::default();
         let mut work = vec![v];
+        let mut records = false;
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
@@ -113,8 +116,12 @@ impl Cx<'_> {
                     if root != d || self.has_subclasses(d) || is_weak {
                         return false;
                     }
+                    records |= self.is_record(t);
+                    if self.read_writes(b.unwrap_or(&self.boxing), t) {
+                        return false;
+                    }
                     reached.push(t);
-                    self.part_types(t)
+                    self.held_part_types(t)
                 }
                 TyKind::Array(e) => {
                     reached.push(t);
@@ -128,7 +135,15 @@ impl Cx<'_> {
             };
             work.extend(parts);
         }
-        true
+        !(records && self.may_cycle(v))
+    }
+
+    /// May a read of a whole `t` (`JSON.stringify`, `Object.values`, a copy) write it? A record made
+    /// by a literal turns into a plain one then (record_shaped.rs), and a view builds its mirror
+    /// anew (record_view.rs): two readers at once would both.
+    fn read_writes(&self, b: &Boxing, t: TyId) -> bool {
+        let t = self.ph_rep(t);
+        b.record_shaped.contains(&t) || b.record_views.contains(&t)
     }
 
     /// Collect the counted types `v` reaches into `roots` (class hierarchies) and `boxes`;
@@ -142,6 +157,7 @@ impl Cx<'_> {
     ) -> bool {
         let mut seen = FxHashSet::default();
         let mut work = vec![v];
+        let mut records = false;
         while let Some(t) = work.pop() {
             if !seen.insert(t) {
                 continue;
@@ -167,7 +183,11 @@ impl Cx<'_> {
                         }
                         roots.insert(root);
                     }
-                    self.part_types(t)
+                    records |= self.is_record(t);
+                    if self.read_writes(b, t) {
+                        return false;
+                    }
+                    self.held_part_types(t)
                 }
                 TyKind::Array(e) => {
                     if self.counted_in(b, t) {
@@ -194,7 +214,7 @@ impl Cx<'_> {
             };
             work.extend(parts);
         }
-        true
+        !(records && self.may_cycle(v))
     }
 
     /// Does the program have a lock set (an `RwLock` whose readers run at once, also one whose

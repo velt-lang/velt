@@ -394,18 +394,22 @@ impl Cx<'_> {
         !self.has_lock_set() || declared || self.found_by_symbol(work)
     }
 
-    /// Is `work` one of the hooks the optimizer finds by their plain symbol (velt_opt
-    /// `heap_calls`: the allocator's, and the ends of the process)? They have one version, also
-    /// in a program with a lock set: none counts an object, and a version of another name
-    /// (`heapAlloc_K`) would not be found, so the program would call the runtime's allocator
-    /// and skip the checking allocator's end.
+    /// Is `work` one of the hooks the optimizer or a backend finds by their plain symbol (velt_opt
+    /// `heap_calls`: the allocator's, and the ends of the process; `==`, the order and the hash of
+    /// strings, which velt_codegen_llvm `strings.rs` and velt_opt `map_probe` know)? They have one
+    /// version, also in a program with a lock set: none counts an object, and a version of another name
+    /// would not be found. The program would call the runtime's allocator and skip the checking
+    /// allocator's end (`heapAlloc_K`), and call `strEquals_R` for each key a reader looks up.
     fn found_by_symbol(&self, work: &super::Work) -> bool {
-        const HOOKS: [&str; 5] = [
+        const HOOKS: [&str; 8] = [
             velt_common::std_hook!(heap_alloc),
             velt_common::std_hook!(heap_realloc),
             velt_common::std_hook!(heap_free),
             velt_common::std_hook!(heap_exit),
             velt_common::std_hook!(process_exit),
+            crate::math::STR_EQUALS,
+            crate::math::STR_HASH,
+            crate::math::STR_COMPARE,
         ];
         match work {
             super::Work::Fn(d, targs) if targs.is_empty() => {

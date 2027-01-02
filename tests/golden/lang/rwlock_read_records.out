@@ -1,0 +1,15 @@
+{"id":3,"name":"p3","attributes":{"material":"oak 3","origin":"SE"},"counts":{"2":3,"10":3,"b":3,"a":3}}
+material=oak 3&origin=SE
+{"material":"changed outside","origin":"SE","new":"1"}
+{"material":"oak 3","origin":"SE","extra":"e"}
+2,10,b,a
+materialoak 3,originSE
+SE
+{"p0":"oak 0","p1":"over","p3":"oak 3","p4":"oak 4"}
+SE:0+3+6;NO:1+4;DE:2+5
+[{"material":"mine","origin":"SE"},{"in3":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}]
+{"x":{"id":3,"name":"p3","attributes":{"material":"mine too","origin":"SE"},"counts":{"2":3,"10":3,"b":3,"a":3}},"y":{"id":3,"name":"p3","attributes":{"material":"oak 3","origin":"SE"},"counts":{"2":3,"10":3,"b":3,"a":3}}}
+true
+43
+480 60 w59
+true
