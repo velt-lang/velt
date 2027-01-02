@@ -99,8 +99,8 @@ impl Cx<'_> {
 
     /// Can a value of `t` hold a reference cycle, or reach one, through its data: does its type reach
     /// itself through fields, elements, map entries and the fields of every subclass of a class it
-    /// reaches? An explicit `clone()` of such a value copies it as a transfer does
-    /// (`clone_keeping_identity`), so a cycle is copied as a cycle instead of recursing forever
+    /// reaches? A copy the program makes of such a value is one as a transfer makes it
+    /// (`copy_value`), so a cycle is copied as a cycle instead of recursing forever
     /// (#508). An interface value is followed into each type that implements it, and `any`,
     /// `unknown` and `object` may hold anything. Function values are not followed: a value that
     /// may hold one pays nothing for it (a scope per `clone()` cost a small object holding a
@@ -645,6 +645,17 @@ impl FnLower<'_, '_> {
         self.transfer_in_place(t.clone(), ty);
         self.xfer_end();
         Operand::Copy(t)
+    }
+
+    /// A deep copy of `v` (type `ty`) for the program: a `clone()`, and what it takes out of a `shared`
+    /// or a frozen value (`const p = l[0]`). One that may hold a cycle is copied as a transfer copies
+    /// it: an object reached twice once, a cycle as a cycle (#508). A function may have captured the
+    /// object that holds it (an arrow in a class field, clone_ring.rs).
+    pub(super) fn copy_value(&mut self, v: Operand, ty: TyId) -> Operand {
+        match self.cx.may_cycle(ty) || self.cx.clone_rings(ty) {
+            true => self.clone_keeping_identity(v, ty),
+            false => self.clone_value(v, ty),
+        }
     }
 
     /// A deep copy of `v` (type `ty`) that copies an object it reaches twice once, and a cycle

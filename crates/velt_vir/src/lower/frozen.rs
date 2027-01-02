@@ -189,7 +189,7 @@ impl FnLower<'_, '_> {
         let v = self.frozen_read(a);
         if !self.frozen_args && self.cx.holds_counted(ty) {
             self.note_frozen_copy(a);
-            let v = self.clone_value(v, ty);
+            let v = self.copy_value(v, ty);
             return self.own_value(v, ty);
         }
         v

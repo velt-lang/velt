@@ -32,7 +32,7 @@ impl FnLower<'_, '_> {
         // A frozen one must not be counted: the call gets a copy (frozen.rs).
         if self.frozen_root(recv) {
             let v = self.expr(recv);
-            let v = self.clone_value(v, ty);
+            let v = self.copy_value(v, ty);
             return self.own_value(v, ty);
         }
         let v = self.expr(recv);

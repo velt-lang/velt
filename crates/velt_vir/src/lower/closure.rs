@@ -535,7 +535,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 // A frozen value is not counted or taken over: the env gets a copy (frozen.rs).
                 PassMode::Owned if self.frozen.contains(&c.outer) => {
                     let ty = self.info[c.outer.0 as usize].ty;
-                    self.clone_value(Operand::Copy(outer), ty)
+                    self.copy_value(Operand::Copy(outer), ty)
                 }
                 // Also a tuple out of a variable that does not own it (a borrowed parameter):
                 // sema moves it as a value, but it may be counted (boxing/tuples.rs).
