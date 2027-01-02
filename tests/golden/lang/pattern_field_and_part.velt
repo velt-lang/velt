@@ -1,0 +1,555 @@
+// An object pattern that names a field and also a part of it (`{ props, props: { text } }`), or a field
+// twice: each name has a value of its own, as in JavaScript. What one of them is given later, the others
+// and the object don't see, and a name for an object is the object the field holds.
+
+class Box {
+  n: number = 1;
+}
+
+type Leaf = { word: string; box: Box; nums: number[] };
+type Inner = { k: string; leaf: Leaf; pair: [string, Leaf]; leaves: Leaf[] };
+type Props = { text: string; list: string[]; n: number; inner: Inner };
+type Context = { props: Props; box: Box; tag: string };
+
+function leaf(t: string): Leaf {
+  return { word: "word of " + t + ", long enough for the heap", box: new Box(), nums: [1, 2] };
+}
+
+function make(t: string): Context {
+  const inner: Inner = {
+    k: "k of " + t + ", long enough for the heap",
+    leaf: leaf(t),
+    pair: ["pair of " + t + ", long enough for the heap", leaf(t + "p")],
+    leaves: [leaf(t + "0"), leaf(t + "1")],
+  };
+  const props: Props = {
+    text: "text of " + t + ", long enough for a heap of its own",
+    list: ["first of " + t + ", long enough for the heap", "second"],
+    n: 3,
+    inner,
+  };
+  return { props, box: new Box(), tag: "tag of " + t + ", long enough for the heap" };
+}
+
+function junk(): void {
+  const j: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    j.push("junk " + i + ", a filler that is long enough for the heap");
+  }
+  if (j.length !== 40) {
+    console.log("never");
+  }
+}
+
+function wholeFirst(c: Context): string {
+  let { props, props: { text } } = c;
+  text += "!";
+  junk();
+  return `${text} | ${props.text} | ${c.props.text}`;
+}
+
+function partFirst(c: Context): string {
+  let { props: { text }, props } = c;
+  text += "!";
+  junk();
+  return `${text} | ${props.text} | ${c.props.text}`;
+}
+
+function wholeAssigned(c: Context): string {
+  let { props, props: { text, inner } } = c;
+  props = make("other").props;
+  junk();
+  return `${text} | ${props.text} | ${inner.k} | ${c.props.text}`;
+}
+
+function bothAssigned(c: Context): string {
+  let { props: { text, inner }, props } = c;
+  props = make("other").props;
+  text = text + "?";
+  inner = make("third").props.inner;
+  junk();
+  return `${text} | ${props.text} | ${inner.k} | ${c.props.text} | ${c.props.inner.k}`;
+}
+
+function threeDeep(c: Context): string {
+  let { props, props: { inner, inner: { leaf, leaf: { word, box } } } } = c;
+  word += "!";
+  junk();
+  return `${word} | ${leaf.word} | ${inner.leaf.word} | ${props.inner.leaf.word} | ${box.n}`;
+}
+
+function threeDeepG(c: Context): string {
+  let { props: { inner: { leaf: { word, nums }, leaf }, inner }, props } = c;
+  word += "!";
+  nums = [9];
+  leaf = make("other").props.inner.leaf;
+  junk();
+  return `${word} | ${leaf.word} | ${inner.leaf.word} | ${props.inner.leaf.word} | ${nums} | ${inner.leaf.nums}`;
+}
+
+function threeTimes(c: Context): string {
+  let { props, props: { text }, props: { inner: { k } }, props: p2 } = c;
+  text += "!";
+  k += "?";
+  junk();
+  return `${text} | ${k} | ${props.text} | ${p2.inner.k}`;
+}
+
+function tupleInside(c: Context): string {
+  let { props: { inner: { pair, pair: [first, { word }] } } } = c;
+  first += "!";
+  word += "?";
+  junk();
+  return `${first} | ${word} | ${pair[0]} | ${pair[1].word} | ${c.props.inner.pair[0]}`;
+}
+
+function arrayInside(c: Context): string {
+  let { props: { list, list: [one, ...more], inner: { leaves, leaves: [{ word }, second] } } } = c;
+  one += "!";
+  word += "?";
+  more.push("pushed");
+  junk();
+  return `${one} | ${more} | ${list} | ${word} | ${second.word} | ${leaves[0].word} | ${leaves.length}`;
+}
+
+function restBeside(c: Context): string {
+  let { props: { text, ...others }, props, ...rest } = c;
+  text += "!";
+  junk();
+  return `${text} | ${others.n} ${others.list[0]} ${others.inner.k} | ${props.text} | ${rest.tag} ${rest.box.n}`;
+}
+
+function restBesideG(c: Context): string {
+  let { props, props: { inner: { k, ...innerRest }, ...others } } = c;
+  k += "!";
+  junk();
+  return `${k} | ${innerRest.leaf.word} | ${others.text} | ${props.inner.k}`;
+}
+
+function param({ props, props: { text, inner: { k } } }: Context): string {
+  text += "!";
+  k += "?";
+  junk();
+  return `${text} | ${k} | ${props.text} | ${props.inner.k}`;
+}
+
+const paramG = ({ props: { text }, props }: Context) => {
+  text += "!";
+  junk();
+  return `${text} | ${props.text}`;
+};
+const paramH = ({ props, props: { inner } }: Context) => () => props.text + inner.k;
+
+function keptByClosure(c: Context): () => string {
+  const { props, props: { inner, inner: { leaf } } } = c;
+  return () => props.text[0] + inner.k[1] + leaf.word;
+}
+
+function keptByClosureRun(): string {
+  const fs = [keptByClosure(make("x")), keptByClosure(make("y"))];
+  junk();
+  return fs.map((g) => g()).join(",");
+}
+
+class InCatchCarrier extends Error {
+  constructor(public ctx: Context) {
+    super("carried");
+  }
+}
+
+function inCatch(): string {
+  try {
+    throw new InCatchCarrier(make("thrown"));
+  } catch (e) {
+    let { ctx: { props, props: { text } }, message } = e as InCatchCarrier;
+    text += "!";
+    junk();
+    return `${text} | ${props.text} | ${message}`;
+  }
+}
+
+function* inGenerator(c: Context): Generator<string, void, void> {
+  let { props, props: { text, inner: { k } } } = c;
+  text += "!";
+  yield text;
+  k += "?";
+  junk();
+  yield `${text} | ${k} | ${props.text} | ${props.inner.k}`;
+}
+
+class ClassFieldsNode {
+  constructor(public name: string, public child: ClassFieldsNode | null, public data: Leaf) {}
+}
+
+function classFields(n: ClassFieldsNode): string {
+  let { data, data: { word, nums }, name } = n;
+  word += "!";
+  nums = [];
+  name += "?";
+  junk();
+  return `${word} | ${data.word} | ${nums.length} | ${data.nums.length} | ${name} | ${n.name}`;
+}
+
+function assignment(c: Context): string {
+  let props: Props;
+  let text: string;
+  let k: string;
+  ({ props, props: { text, inner: { k } } } = c);
+  text += "!";
+  k += "?";
+  junk();
+  return `${text} | ${k} | ${props.text} | ${c.props.inner.k}`;
+}
+
+type DefaultsOpt = { props: Props; label?: string };
+
+function defaults(o: DefaultsOpt): string {
+  let { props, props: { text = "d", inner: { k } }, label = "no label" } = o;
+  text += "!";
+  k += "?";
+  label += "#";
+  junk();
+  return `${text} | ${k} | ${props.text} | ${label}`;
+}
+
+type SwitchMatchShape = { kind: "one"; ctx: Context } | { kind: "two"; ctx: Context; more: string };
+
+function switchMatch(s: SwitchMatchShape): string {
+  switch (s.kind) {
+    case "one": {
+      let { ctx, ctx: { props: { text } } } = s;
+      text += "!";
+      junk();
+      return `${text} | ${ctx.props.text}`;
+    }
+    case "two": {
+      let { ctx: { props, props: { inner: { k } } }, more } = s;
+      k += "?";
+      more += "+";
+      junk();
+      return `${k} | ${props.inner.k} | ${more}`;
+    }
+  }
+}
+
+function generic<T extends { props: Props }>(c: T): string {
+  let { props, props: { text, inner: { k } } } = c;
+  text += "!";
+  k += "?";
+  junk();
+  return `${text} | ${k} | ${props.text} | ${c.props.inner.k}`;
+}
+
+function genericG<V>(w: { value: { item: V; name: string } }): [V, string, string] {
+  let { value, value: { item, name } } = w;
+  name += "!";
+  junk();
+  return [item, name, value.name];
+}
+
+function twoNamesWhole(c: Context): string {
+  let { props: a, props: b, tag, tag: tag2 } = c;
+  a = make("other").props;
+  tag += "!";
+  junk();
+  return `${a.text} | ${b.text} | ${tag} | ${tag2} | ${c.tag}`;
+}
+
+const frozenO = Object.freeze({
+  props: { text: "a frozen text, long enough for the heap", list: ["x"] },
+  n: 1,
+});
+
+function frozen(): string {
+  let { props, props: { text, list } } = frozenO;
+  text += "!";
+  junk();
+  return `${text} | ${props.text} | ${list.length} | ${frozenO.props.text}`;
+}
+
+const moduleConstO = {
+  props: { text: "a module's text, long enough for the heap", list: ["x"] },
+  n: 1,
+};
+
+function moduleConst(): string {
+  let { props, props: { text, list: [first] } } = moduleConstO;
+  text += "!";
+  first += "?";
+  junk();
+  return `${text} | ${props.text} | ${first} | ${moduleConstO.props.list[0]}`;
+}
+
+function literalInit(t: string): string {
+  let { props, props: { text }, n, n: m } = {
+    props: { text: t + ", a text long enough for the heap" },
+    n: 1,
+  };
+  text += "!";
+  n += 1;
+  junk();
+  return `${text} | ${props.text} | ${n} ${m}`;
+}
+
+function callInit(): string {
+  let { props, props: { text, inner }, tag, tag: tag2 } = make("call");
+  text += "!";
+  tag += "?";
+  junk();
+  return `${text} | ${props.text} | ${inner.k} | ${tag} | ${tag2}`;
+}
+
+class ThisPatternHolder {
+  data: Leaf = leaf("held");
+  name = "a holder's name, long enough for the heap";
+  show(): string {
+    let { data, data: { word, nums }, name, name: n2 } = this;
+    word += "!";
+    nums = [];
+    name += "?";
+    junk();
+    return `${word} | ${data.word} | ${this.data.word} | ${nums.length} ${data.nums.length} | ${name} | ${n2} | ${this.name}`;
+  }
+}
+
+function inArrayPattern(cs: Context[], t: [Context, string]): string {
+  let [{ props, props: { text } }, { tag, tag: tag2 }] = cs;
+  let [{ props: p2, props: { inner: { k } } }, label] = t;
+  text += "!";
+  tag += "?";
+  k += "#";
+  label += "+";
+  junk();
+  return `${text} | ${props.text} | ${tag} | ${tag2} | ${k} | ${p2.inner.k} | ${label} | ${cs[0].props.text} ${t[0].props.inner.k}`;
+}
+
+type OptionalFieldO = { opt?: { text: string; more?: string }; name: string };
+
+function optionalField(o: OptionalFieldO): string {
+  let { opt, opt: o2, name, name: n2 } = o;
+  name += "!";
+  opt = undefined;
+  junk();
+  return `${opt} | ${o2?.text} | ${name} | ${n2} | ${o.opt?.text}`;
+}
+
+type ShortStringsS = { a: { s: string; t: string }; n: number };
+
+function shortStrings(o: ShortStringsS): string {
+  let { a, a: { s, t }, a: { s: s2 } } = o;
+  s += "!";
+  t = "T";
+  return `${s} ${t} ${a.s} ${a.t} ${s2} ${o.a.s}`;
+}
+
+function paramDefault(
+  { props, props: { text } }: { props: { text: string } } = {
+    props: { text: "a default text, long enough for the heap" },
+  },
+): string {
+  text += "!";
+  junk();
+  return `${text} | ${props.text}`;
+}
+
+function closureWrites(c: Context): string {
+  let { props, props: { text, inner } } = c;
+  const g = () => {
+    text += "!";
+    inner = make("by the closure").props.inner;
+  };
+  g();
+  junk();
+  return `${text} | ${props.text} | ${inner.k} | ${props.inner.k}`;
+}
+
+function objectIdentity(c: Context): string {
+  const { props, props: { inner, inner: { leaf } }, props: again } = c;
+  inner.k = "written through the part";
+  leaf.nums.push(3);
+  again.n = 9;
+  junk();
+  return `${props.inner.k} | ${c.props.inner.k} | ${props.inner.leaf.nums} | ${props.n} | ${props === again} ${props.inner === inner} ${inner.leaf === leaf}`;
+}
+
+function whileLoop(cs: Context[]): string {
+  let s = "";
+  let i = 0;
+  while (i < cs.length) {
+    let { props, props: { text }, tag, tag: t2 } = cs[i];
+    text += i;
+    tag += "!";
+    if (i === 0) {
+      i += 1;
+      s += text + props.text.length + tag + t2.length + ";";
+      continue;
+    }
+    junk();
+    s += text + props.text.length + tag + t2.length + ";";
+    i += 1;
+    if (i > 5) {
+      break;
+    }
+  }
+  return s + cs[0].props.text + cs[1].tag;
+}
+
+function throwsBetweenBoom(s: string): string {
+  if (s.length > 3) {
+    throw new Error("throwsBetweenBoom " + s);
+  }
+  return s;
+}
+
+function throwsBetween(c: Context): string {
+  try {
+    let { props, props: { text, inner: { k } } } = c;
+    text += "!";
+    const r = throwsBetweenBoom(text) + props.text + k;
+    return r;
+  } catch (e) {
+    junk();
+    return (e as Error).message + " | " + c.props.text;
+  }
+}
+
+function forOf(cs: Context[]): string {
+  let s = "";
+  for (const { props, props: { inner: { k }, text } } of cs) {
+    junk();
+    s += props.text[8] + k[5] + text.length + ";";
+  }
+  for (let { props: { text }, props } of [make("t1"), make("t2")]) {
+    text += "!";
+    junk();
+    s += text + props.text + ";";
+  }
+  const fs: (() => string)[] = [];
+  for (const { props, props: { inner } } of [make("x"), make("y")]) {
+    fs.push(() => props.text[8] + inner.k[5]);
+  }
+  junk();
+  return s + fs.map((g) => g()).join(",");
+}
+
+class Source {
+  reads = 0;
+  private held: Context = make("source");
+  get ctx(): Context {
+    this.reads += 1;
+    return this.held;
+  }
+  get props(): Props {
+    this.reads += 1;
+    return this.held.props;
+  }
+}
+
+function getter(s: Source): string {
+  let { ctx, ctx: { props, props: { text } }, props: p2, props: { inner: { k } } } = s;
+  text += "!";
+  k += "?";
+  junk();
+  return `${text} | ${k} | ${props.text} | ${ctx.props.inner.k} | ${p2.n} | ${s.reads}`;
+}
+
+async function inAsync(c: Context): Promise<string> {
+  let { props, props: { text, inner: { k } } } = c;
+  text += "!";
+  await null;
+  k += "?";
+  junk();
+  return `${text} | ${k} | ${props.text} | ${props.inner.k}`;
+}
+
+async function inAsyncParam({ props: { text }, props }: Context): Promise<string> {
+  await null;
+  text += "!";
+  junk();
+  return `${text} | ${props.text}`;
+}
+
+// At the top level of the module.
+const top = make("top");
+let { props: topProps, props: { text: topText, inner: topInner }, box: topBox } = top;
+topText += "!";
+top.props.text = "changed at the top, long enough for the heap";
+top.props.inner = make("again").props.inner;
+junk();
+console.log(`${topText} | ${topProps.text} | ${topInner.k} | ${topBox.n} | ${top.props.inner.k}`);
+const top2 = make("top2");
+const { props: { text: text2, inner: inner2 }, box: box2, props: props2 } = top2;
+top2.props.text = "changed again at the top, long enough for the heap";
+top2.props.inner = make("once more").props.inner;
+junk();
+console.log(`${text2} | ${props2.text} | ${inner2.k} | ${box2.n} | ${top2.props.inner.k}`);
+
+async function main(): Promise<void> {
+  console.log(wholeFirst(make("a")));
+  console.log(partFirst(make("a")));
+  console.log(wholeAssigned(make("a")));
+  console.log(bothAssigned(make("a")));
+  console.log(threeDeep(make("a")), threeDeepG(make("b")));
+  console.log(threeTimes(make("a")));
+  console.log(tupleInside(make("a")));
+  console.log(arrayInside(make("a")));
+  console.log(restBeside(make("a")), restBesideG(make("b")));
+  console.log(param(make("a")), paramG(make("b")), paramH(make("c"))());
+  console.log(keptByClosureRun());
+  console.log(inCatch());
+  console.log([...inGenerator(make("a"))].join(" / "));
+  console.log(
+    classFields(new ClassFieldsNode("a node, long enough for the heap", null, leaf("n"))),
+  );
+  console.log(assignment(make("a")));
+  console.log(
+    defaults({ props: make("a").props }),
+    defaults({ props: make("b").props, label: "a label, long enough for the heap" }),
+  );
+  console.log(
+    switchMatch({ kind: "one", ctx: make("a") }),
+    switchMatch({ kind: "two", ctx: make("b"), more: "more, long enough for the heap" }),
+  );
+  console.log(
+    generic(make("a")),
+    genericG({
+      value: {
+        item: ["an item, long enough for the heap"],
+        name: "a name, long enough for the heap",
+      },
+    }),
+    genericG({
+      value: { item: leaf("genericG"), name: "another name, long enough for the heap" },
+    })[0].word,
+  );
+  console.log(twoNamesWhole(make("a")));
+  console.log(frozen());
+  console.log(moduleConst(), moduleConst());
+  console.log(literalInit("lit"));
+  console.log(callInit());
+  console.log(new ThisPatternHolder().show());
+  console.log(
+    inArrayPattern([make("a"), make("b")], [make("c"), "a label, long enough for the heap"]),
+  );
+  console.log(
+    optionalField({
+      opt: { text: "an optional text, long enough for the heap" },
+      name: "a name, long enough for the heap",
+    }),
+    optionalField({ name: "n" }),
+  );
+  console.log(shortStrings({ a: { s: "s", t: "t" }, n: 1 }));
+  console.log(
+    paramDefault(),
+    paramDefault({ props: { text: "a given text, long enough for the heap" } }),
+  );
+  console.log(closureWrites(make("a")));
+  console.log(objectIdentity(make("a")));
+  console.log(whileLoop([make("a"), make("b"), make("c")]));
+  console.log(throwsBetween(make("a")));
+  console.log(forOf([make("a"), make("b")]));
+  console.log(getter(new Source()));
+  console.log(await inAsync(make("a")), await inAsyncParam(make("b")));
+}
+
+main();

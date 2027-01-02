@@ -246,6 +246,8 @@ impl FnCx<'_, '_> {
             Some(r) => Some(self.cx.ty.async_result(r)).filter(|r| self.open_tuple_in(*r, 0)),
             None => None,
         };
+        frame.ret_of_arrows = (open_ret.filter(|_| !is_async))
+            .filter(|r| !self.cx.ty.has_error_outside_error_types(*r));
         frame.scopes[0].hi = span.hi;
         frame.closure_assigned = self.arrow_scans.closure_assigned(e);
         frame.assign_ends = self.arrow_scans.assignment_ends(e);

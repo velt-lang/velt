@@ -1,0 +1,87 @@
+// velt/process/child (internal): why Android can't start a program, asked before it is tried
+// (`#spawn-open`). bionic's `posix_spawn` doesn't tell: it gives 0 whenever it could fork, and the child
+// that couldn't run the program ends with 127, as a program that ended so itself. The other systems'
+// gives the error of the `execve`, which `spawn` throws, the lookup in `PATH` goes on after, and a
+// script without a `#!` line is known by.
+
+import { CVarArgs } from "velt/ffi/c_var_args";
+import { Ptr } from "velt/ffi/ptr";
+import * as m from "velt/lang/hooks/mem_raw";
+import { errno } from "./spawn_open_linux";
+
+declare c("c") function openat$unfit(
+  dir: i32,
+  path: Ptr<u8> | null,
+  flags: i32,
+  ...args: CVarArgs
+): i32;
+declare c("c") function faccessat$unfit(dir: i32, path: Ptr<u8> | null, mode: i32, flags: i32): i32;
+declare c("c") function read$unfit(fd: i32, buf: Ptr<u8> | null, n: usize): isize;
+declare c("c") function close$unfit(fd: i32): i32;
+
+const AT_FDCWD: i32 = -100;
+const X_OK: i32 = 1;
+/** `O_PATH | O_CLOEXEC`: a directory to look from, which need not be readable. */
+const LOOK_FROM: i32 = 0x280000;
+/** `O_RDONLY | O_NONBLOCK | O_CLOEXEC`: no wait for a pipe's writer. */
+const READ: i32 = 0x80800;
+const EACCES: i32 = 13;
+const EISDIR: i32 = 21;
+const ENOEXEC: i32 = 8;
+
+/** `#!` and the start of `\x7fELF`, as the two bytes are read. */
+const SCRIPT: u16 = 0x2123;
+const ELF: u16 = 0x457f;
+
+/**
+ * The errno `execve` would give for the program at address `file`, seen from the directory `cwd` (0: this
+ * process's), both NUL-terminated; 0 to try it. It looks at the file as the kernel does first: it must be
+ * there, be allowed to run, be no directory, and begin as a program or a `#!` script.
+ */
+export function unfit(file: usize, cwd: usize): i32 {
+  let dir = AT_FDCWD;
+  if (cwd !== 0) {
+    // SAFETY: the caller's NUL-terminated path; no mode is read without `O_CREAT`.
+    dir = unsafe { openat$unfit(AT_FDCWD, m.ptr(cwd), LOOK_FROM) };
+    if (dir < 0) {
+      return errno();
+    }
+  }
+  const e = unfitFrom(dir, file);
+  if (dir !== AT_FDCWD) {
+    close(dir);
+  }
+  return e;
+}
+
+/** `unfit` from the directory open at `dir`. */
+function unfitFrom(dir: i32, file: usize): i32 {
+  // SAFETY: the caller's NUL-terminated path.
+  if (unsafe { faccessat$unfit(dir, m.ptr(file), X_OK, 0) } !== 0) {
+    return errno();
+  }
+  // SAFETY: as above.
+  const fd = unsafe { openat$unfit(dir, m.ptr(file), READ) };
+  if (fd < 0) {
+    // It may run without being readable: the kernel says.
+    return 0;
+  }
+  const start = m.zeroed(8);
+  // SAFETY: room for the two bytes.
+  const n = unsafe { read$unfit(fd, m.ptr(start), 2) };
+  const e = n < 0 ? errno() : 0;
+  const two = (m.ld32(start) & 0xffff) as u16;
+  m.release(start, 8);
+  close(fd);
+  if (e === EISDIR) {
+    return EACCES;
+  }
+  return e !== 0 || two === SCRIPT || two === ELF ? 0 : ENOEXEC;
+}
+
+function close(fd: i32): void {
+  // SAFETY: a descriptor opened here, closed once.
+  unsafe {
+    close$unfit(fd);
+  }
+}

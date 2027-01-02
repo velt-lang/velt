@@ -103,10 +103,10 @@ pub(super) struct Boxing {
     /// A write through a record view tries its source's own write first (`AnyTrySet`,
     /// record_view.rs): the `any` tables have the try-write slot (any_set.rs).
     pub(super) any_try_writes: Known<bool>,
-    /// Code built in a program sema gave no member slots (`hir::Program::dyn_members`) reads or
-    /// calls a member through `any`: a std hook a generic body reaches at a dynamic type
-    /// argument (`a == b` with `T = unknown`, #2578). The `any` tables have the member slots,
-    /// filled with fields only (any_member.rs `any_member_entries`).
+    /// Code of the program reads, writes, calls or asks for a member through `any`: the `any`
+    /// tables have member slots (any_member.rs `any_member_entries`), filled with fields only where
+    /// sema saw no such use (`hir::Program::dyn_members`): a std hook a generic body reaches at a
+    /// dynamic type argument (`a == b` with `T = unknown`, #2578).
     pub(super) any_members: Known<bool>,
     /// The program writes through `any` and holds functions there: a function may have
     /// properties (any_fn_props.rs), a declared function's are module state the runtime keeps,
@@ -157,6 +157,11 @@ pub(super) struct Boxing {
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
     pub(super) any_applies: Known<bool>,
+    /// The program calls a member of an `any` (`SLOT_CALL`), or reads an element of one by its
+    /// number (`SLOT_INDEX`): only then do the `any` tables have that slot, as the one that calls
+    /// the value itself ([`Boxing::any_applies`]).
+    pub(super) any_calls: Known<bool>,
+    pub(super) any_indexes: Known<bool>,
     /// The overload set types whose function the program holds as `any` (set_identity.rs): only
     /// values of these keep it.
     pub(super) set_fns: Sorted<TyId>,
@@ -446,7 +451,7 @@ pub(super) struct Facts {
     any_set: Note,
     /// A record view's source is written through its try-write slot (`Boxing::any_try_writes`).
     any_try_set: Note,
-    /// A member slot is called in a program without them (`Boxing::any_members`).
+    /// A member slot is called (`Boxing::any_members`).
     any_member_call: Note,
     /// `key in x` is tested on an `any`.
     any_has: Note,
@@ -471,6 +476,9 @@ pub(super) struct Facts {
     contexts: Notes<TyId>,
     /// A value held as `any` is called.
     any_applies: Note,
+    /// A member of an `any` is called, or an element of one read by its number.
+    any_calls: Note,
+    any_indexes: Note,
     /// The overload set types whose function is held as `any`.
     set_fns: Notes<TyId>,
     /// Method names called through `any`.
