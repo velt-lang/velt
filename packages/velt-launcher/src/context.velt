@@ -8,6 +8,9 @@ export const AUTO_INSTALL_VAR: string = "VELT_TOOLCHAIN_AUTO_INSTALL";
 /** Set for the toolchain it runs: the launcher's path (`velt doctor` shows it). */
 export const LAUNCHER_VAR: string = "VELT_LAUNCHER";
 
+/** The variable in which `velt` tells the compiler where it is (velt-cli's `CLI_VAR`). */
+export const CLI_VAR: string = "VELT_CLI";
+
 export type Context = {
   root: Root;
   /** The launcher's own path. */
