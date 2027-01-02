@@ -8,17 +8,19 @@ use crate::hir::{
     StmtKind as S, TyId, TyKind,
 };
 
-use super::super::super::changes::in_library;
 use super::super::super::reach::bindings;
 use super::super::body::locals_of;
 use super::super::own_method::puts_back;
 use super::super::touched::{
-    changes_it, changes_length, container, element, element_params, given, is_method, object,
-    Given, Into, ELEMENT,
+    changes_it, changes_length, container, given, is_method, object, Given, Into, ELEMENT,
 };
 use super::super::{unshared, Whose};
 use super::same::{by_name, Literals};
 use super::{member, place, Access, Call, Flow, Loop, Node, Place, END};
+
+mod copied;
+use copied::named_element;
+pub(super) use copied::{asserted, element_by, of_copy};
 
 /// The graph of `body`, and with `places` the places it reads and the calls it makes.
 pub(super) fn build(
@@ -253,12 +255,25 @@ impl Build<'_, '_> {
                     }
                     if let Some(of) = place(self.cx, e).filter(|_| object(self.cx, e.ty)) {
                         self.flow.names(*local, of, self.cur);
+                        self.named_part(*local, e);
                     }
+                    self.copied(*local, e);
                 }
                 self.declare(vec![*local]);
             }
             S::LetPat { pat, init } => {
                 match place(self.cx, init) {
+                    // `const x = c.part;`
+                    Some(of) if matches!(pat.kind, PatKind::Binding(..)) => {
+                        self.value(init);
+                        let of = (of.0, named_element(self.cx, of.1, init));
+                        if let (PatKind::Binding(l, _), true) =
+                            (&pat.kind, object(self.cx, init.ty))
+                        {
+                            self.flow.names(*l, of, self.cur);
+                            self.named_part(*l, init);
+                        }
+                    }
                     Some((v, fields)) if by_name(pat) => {
                         self.indexes(init);
                         self.named(v, &fields, pat, init.ty);
@@ -312,20 +327,7 @@ impl Build<'_, '_> {
                 body,
                 ..
             } => {
-                // An element is read where its name is.
-                let named = matches!(binding.kind, PatKind::Binding(..)) || by_name(binding);
-                let of = element(self.cx, iter.ty).filter(|t| named && object(self.cx, *t));
-                match (place(self.cx, iter), of) {
-                    (Some((v, mut fields)), Some(of)) => {
-                        self.indexes(iter);
-                        fields.push(ELEMENT.to_string());
-                        self.named(v, &fields, binding, of);
-                        if let PatKind::Binding(l, _) = binding.kind {
-                            self.flow.names(l, (v, fields), self.cur);
-                        }
-                    }
-                    _ => self.expr(iter),
-                }
+                self.iterated(binding, iter);
                 self.looped(label, |_| {}, (Some(binding), body, None), false);
             }
             S::Try {
@@ -458,10 +460,15 @@ impl Build<'_, '_> {
         match &unshared(e).kind {
             E::Field { base, .. } => self.indexes(base),
             E::Index { base, index, .. } => {
-                self.indexes(base);
+                match place(self.cx, base) {
+                    Some(_) => self.indexes(base),
+                    None => self.expr(base),
+                }
                 self.expr(index);
             }
             E::UnwrapSome(x, _) | E::Downcast(x) => self.indexes(x),
+            E::Match { .. } => asserted(e).into_iter().for_each(|x| self.indexes(x)),
+            E::Call { .. } if element_by(self.cx, e).is_some() => self.expr(unshared(e)),
             _ => {}
         }
     }
@@ -508,6 +515,7 @@ impl Build<'_, '_> {
                     Some((v, fields)) => {
                         self.indexes(e);
                         self.flow.gives(v, &fields, self.cur);
+                        self.looks_up(e);
                         self.read(v, fields, None);
                     }
                     None => self.operands(e),
@@ -531,6 +539,10 @@ impl Build<'_, '_> {
                     Some(_) => self.indexes(to),
                     None => self.expr(to),
                 }
+                self.looks_up(to);
+                if at.is_some() && at == place(self.cx, value) {
+                    self.flow.itself.insert(e.span);
+                }
                 let whole = match &at {
                     Some((Whose::Local(l), _)) => Some(*l),
                     _ => None,
@@ -551,6 +563,7 @@ impl Build<'_, '_> {
             } => {
                 self.expr(to);
                 self.expr(value);
+                self.looks_up(to);
                 let at = place(self.cx, to);
                 self.assigned(at, *op == BinOp::Add);
             }
@@ -673,33 +686,6 @@ impl Build<'_, '_> {
         }
     }
 
-    /// The install and the task's closure of a call of `Installed.spawnOn`.
-    fn on_workers(
-        &self,
-        callee: &Callee,
-        args: &[Expr],
-    ) -> Option<(LocalId, (DefId, Option<LocalId>))> {
-        let Callee::Def(d, _) = callee else {
-            return None;
-        };
-        let Some(Def::Fn(f)) = &self.cx.defs[d.0 as usize] else {
-            return None;
-        };
-        let own = f.self_ty.is_some() && in_library(self.cx, *d);
-        if !own || !f.name.contains("spawnOn") {
-            return None;
-        }
-        let Some((Whose::Local(l), fields)) = place(self.cx, args.first()?) else {
-            return None;
-        };
-        let task = args[1..].iter().find_map(|a| match unshared(a).kind {
-            E::Closure(k) => Some((k, None)),
-            E::Local(x, _) => self.flow.closures.get(&x).map(|k| (*k, Some(x))),
-            _ => None,
-        });
-        task.filter(|_| fields.is_empty()).map(|k| (l, k))
-    }
-
     fn assigned(&mut self, at: Option<(Whose, Vec<String>)>, adds: bool) {
         let Some((v, fields)) = at else { return };
         if !fields.is_empty() {
@@ -714,7 +700,7 @@ impl Build<'_, '_> {
     fn argument(&mut self, callee: &Callee, args: &[Expr], i: usize, a: &Expr) {
         let of = place(self.cx, a).filter(|_| object(self.cx, a.ty));
         let Some((v, mut fields)) = of else {
-            return;
+            return self.each_of_copy(callee, args, i);
         };
         if i == 0 && puts_back(self.cx, &self.flow, callee, args, (v, &fields)) {
             return;
@@ -752,10 +738,7 @@ impl Build<'_, '_> {
                         self.captures(k);
                     }
                 }
-                for p in element_params(self.cx, args).into_iter().flatten() {
-                    self.read(v, fields.clone(), Some(p));
-                }
-                return;
+                return self.elements(callee, args, (v, fields));
             }
             Given::Unknown => {
                 let at = self.step();
@@ -770,6 +753,9 @@ impl Build<'_, '_> {
                 });
             }
         };
+        if i == 0 {
+            self.looks_up(a);
+        }
         fields.extend(more.map(str::to_string));
         // (An object literal's own method is a function in a field, called with the object first.)
         let own = matches!(callee, Callee::Indirect(_));
@@ -778,6 +764,9 @@ impl Build<'_, '_> {
             self.flow.unnamed.insert(self.span);
         }
         self.read_by(v, fields, into, method);
+        if i == 0 && container(self.cx, a.ty) && copied::method(self.cx, callee).is_some() {
+            self.flow.receivers.extend(self.cur);
+        }
         self.noted(unshared(a), more, into);
     }
 

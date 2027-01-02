@@ -1,0 +1,163 @@
+// A task may change what a new array holds where that is new too, or put other elements into a copy of an
+// array: nothing of the program's own changes, and it goes on using it. Where the elements are the same
+// ones, lang/errors/spawn_changes_copied_elements.
+class Table {
+  rows = [
+    { v: 1, list: [1] },
+    { v: 2, list: [1] },
+  ];
+  mapped(): void {
+    const rows = this.rows.map((r) => ({ ...r }));
+    rows[0].v = 9;
+  }
+  mappedEach(): void {
+    let rows = this.rows;
+    rows = rows.map((r) => ({ ...r }));
+    rows.forEach((r) => {
+      r.v = 9;
+    });
+  }
+  mappedCopy(): void {
+    let rows = this.rows;
+    rows = rows.map((r) => ({ ...r }));
+    for (const r of rows.slice()) {
+      r.v = 9;
+    }
+  }
+  first(): void {
+    const rows = [{ v: 1, list: [0] }, ...this.rows];
+    rows[0].v = 9;
+  }
+  put(): void {
+    const rows = this.rows.slice();
+    rows[0] = { v: 3, list: [] };
+    rows[0].v = 9;
+  }
+  pushed(): void {
+    const rows = [...this.rows];
+    rows.push({ v: 3, list: [] });
+    rows[rows.length - 1].v = 9;
+  }
+  own(): void {
+    const rows = this.rows.slice();
+    rows.pop();
+    rows.reverse();
+  }
+  maybe(): void {
+    this.rows.forEach((r) => {
+      if (r.v > 50) {
+        r.v = 9;
+      }
+    });
+  }
+  again(): void {
+    this.rows.forEach((r) => {
+      r = { ...r };
+      r.v = 9;
+    });
+  }
+  same(): void {
+    this.rows.forEach((r) => {
+      r.v = r.v;
+    });
+  }
+  numbers(): void {
+    const list = this.rows[0].list.slice();
+    list[0] = 5;
+  }
+  read(): void {
+    let n = 0;
+    this.rows.forEach((r) => {
+      n += r.v;
+    });
+    for (const r of this.rows.slice()) {
+      n += r.v;
+    }
+  }
+}
+
+type Row = { v: number; list: number[] };
+
+async function raised(rows: Row[]): Promise<Row[]> {
+  rows.forEach((r) => {
+    r.v += 1;
+  });
+  return rows;
+}
+
+async function raisedCopy(rows: Row[]): Promise<Row[]> {
+  const all = rows.slice();
+  for (const r of all) {
+    r.v += 1;
+  }
+  return all;
+}
+
+async function main(): Promise<void> {
+  const t = new Table();
+  await spawn(async () => {
+    t.mapped();
+  });
+  console.log("mapped", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.mappedEach();
+  });
+  console.log("mappedEach", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.mappedCopy();
+  });
+  console.log("mappedCopy", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.first();
+  });
+  console.log("first", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.put();
+  });
+  console.log("put", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.pushed();
+  });
+  console.log("pushed", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.own();
+  });
+  console.log("own", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.maybe();
+  });
+  console.log("maybe", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.again();
+  });
+  console.log("again", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.same();
+  });
+  console.log("same", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.numbers();
+  });
+  console.log("numbers", JSON.stringify(t.rows));
+  await spawn(async () => {
+    t.read();
+  });
+  console.log("read", JSON.stringify(t.rows));
+  // Another element than the one the program reads, or not what is in one.
+  const other = new Table();
+  await spawn(async () => {
+    const rows = other.rows.slice();
+    rows[1].v = 9;
+    const last = other.rows[1];
+    last.v += 1;
+    other.rows.at(1)!.v = 8;
+  });
+  console.log("other", other.rows[0].v, other.rows.length, other.rows.at(0)!.v);
+  // A task that gives the value back.
+  const given = new Table();
+  given.rows = await spawn(raised(given.rows));
+  given.rows = await spawn(raisedCopy(given.rows));
+  console.log("given back", JSON.stringify(given.rows));
+}
+
+main();

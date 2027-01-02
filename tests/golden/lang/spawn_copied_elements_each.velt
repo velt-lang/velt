@@ -1,0 +1,107 @@
+// A task changes each element of an array of the program's by `forEach`, `map` or in a loop over a copy, or one
+// of which it isn't told whether it is the one that is read: a warning, as the array may have none, and the
+// change be one of another. Where nothing is left open, lang/errors/spawn_changes_copied_elements.
+class Table {
+  rows = [
+    { v: 1, list: [1] },
+    { v: 2, list: [1] },
+  ];
+  filter(): void {
+    const rows = this.rows.filter((r) => r.v > 0);
+    for (const r of rows) {
+      r.v += 1;
+    }
+  }
+  each(): void {
+    this.rows.forEach((r) => {
+      r.v += 1;
+    });
+  }
+  chain(): void {
+    this.rows.filter((r) => r.v > 1).forEach((r) => {
+      r.list.push(7);
+    });
+  }
+  turns(): void {
+    for (const r of this.rows.slice()) {
+      r.v = 9;
+    }
+  }
+  mapped(): number {
+    return this.rows.map((r) => {
+      r.v = 5;
+      return r.v;
+    }).length;
+  }
+}
+
+async function main(): Promise<void> {
+  const filter = new Table();
+  await spawn(async () => {
+    filter.filter();
+  });
+  console.log("filter", JSON.stringify(filter.rows));
+  const each = new Table();
+  await spawn(async () => {
+    each.each();
+  });
+  console.log("each", JSON.stringify(each.rows));
+  const chain = new Table();
+  await spawn(async () => {
+    chain.chain();
+  });
+  console.log("chain", JSON.stringify(chain.rows));
+  const turns = new Table();
+  await spawn(async () => {
+    turns.turns();
+  });
+  console.log("turns", JSON.stringify(turns.rows));
+  const mapped = new Table();
+  await spawn(async () => {
+    mapped.mapped();
+  });
+  console.log("mapped", JSON.stringify(mapped.rows));
+  const here = new Table();
+  await spawn(async () => {
+    here.rows.forEach((r) => {
+      r.v += 1;
+    });
+  });
+  console.log("here", JSON.stringify(here.rows));
+  const none = new Table();
+  none.rows = [];
+  await spawn(async () => {
+    none.each();
+  });
+  console.log("none", JSON.stringify(none.rows));
+  const found = new Table();
+  await spawn(async () => {
+    found.rows.find((r) => r.v === 2)!.v = 9;
+  });
+  console.log("found", found.rows[1].v);
+  const first = new Table();
+  await spawn(async () => {
+    const rows = first.rows.filter((r) => r.v > 1);
+    rows[0].v = 9;
+  });
+  console.log("first", first.rows[1].v);
+  const at = new Table();
+  await spawn(async () => {
+    const i = at.rows.length - 1;
+    const r = at.rows[i];
+    r.v = 9;
+  });
+  console.log("at", at.rows[1].v);
+  // Under an `if` nothing is known: no warning.
+  const some = new Table();
+  await spawn(async () => {
+    some.rows.forEach((r) => {
+      if (r.v > 50) {
+        r.v = 0;
+      }
+    });
+  });
+  console.log("some", JSON.stringify(some.rows));
+}
+
+main();

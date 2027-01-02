@@ -11,7 +11,7 @@ use crate::ctx::Ctx;
 use crate::fresh_returns::fresh_value;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, StmtKind as S};
 
-use super::super::touched::Given;
+use super::super::touched::{any_element, is_any, Given, ANY_ELEMENT};
 use super::super::unshared;
 use super::{Access, Flow, Node, Walk, Whose, START};
 
@@ -78,6 +78,106 @@ impl Flow {
     pub(super) fn names(&mut self, l: LocalId, of: (Whose, Vec<String>), at: Option<Node>) {
         self.parts.insert(l, of);
         self.renewed.named.extend(at.map(|n| (l, n)));
+    }
+
+    /// Local `l` is declared as a copy of the array `of`, with the same elements.
+    pub(super) fn copies(
+        &mut self,
+        l: LocalId,
+        (of, ordered): ((Whose, Vec<String>), bool),
+        at: Option<Node>,
+    ) {
+        if at.is_some() {
+            self.copies.insert(l, of);
+            self.ordered.extend(ordered.then_some(l));
+        }
+    }
+
+    /// [`from`](Self::from), where `w` is, or is an element of, a copy of an array in `v`, and the change is
+    /// made `levels` steps in: what an element of the copy holds. Only where the copy has the elements
+    /// it was made with, and no name on the way is given another value.
+    pub(super) fn by_copy(
+        &self,
+        v: Whose,
+        (mut w, a): (Whose, &Access),
+        mut levels: usize,
+    ) -> Option<Vec<String>> {
+        let mut out = a.fields.clone();
+        for _ in 0..8 {
+            if w == v {
+                return Some(out);
+            }
+            let Whose::Local(x) = w else { return None };
+            if self.reassigned(x) {
+                return None;
+            }
+            let (of, before) = match self.parts.get(&x) {
+                Some(part) => part,
+                None => {
+                    if let Some(f) = out.first_mut() {
+                        *f = match (self.ordered.contains(&x), is_any(f)) {
+                            (true, true) => std::mem::take(f),
+                            (true, false) => any_element(self.numbers.get(&a.span).cloned()),
+                            (false, _) => ANY_ELEMENT.to_string(),
+                        };
+                    }
+                    (self.copies.get(&x)).filter(|_| levels > 1 && self.keeps_elements(x))?
+                }
+            };
+            out.splice(0..0, before.iter().cloned());
+            levels += before.len();
+            w = *of;
+        }
+        None
+    }
+
+    /// Of a change found through a copy, or (`each`) by a callback: is no name on the way to `w` given another
+    /// value? What it holds may be new then. Of another change the names tell (`newness`).
+    pub(super) fn steady(&self, mut w: Whose, each: bool) -> bool {
+        let (mut asked, mut same) = (each, true);
+        for _ in 0..8 {
+            let Whose::Local(x) = w else { break };
+            asked |= self.of_copies.contains(&x);
+            same &= !self.reassigned(x);
+            match self.parts.get(&x).or_else(|| self.copies.get(&x)) {
+                Some((of, _)) => w = *of,
+                None => break,
+            }
+        }
+        same || !asked
+    }
+
+    /// Is `w` changed in a loop over a copy of an array, which runs where that has an element?
+    pub(super) fn by_loop(&self, mut w: Whose) -> bool {
+        let (mut looped, mut copied) = (false, false);
+        for _ in 0..8 {
+            let Whose::Local(x) = w else { break };
+            looped |= self.looped.contains(&x);
+            copied |= self.of_copies.contains(&x) || self.copies.contains_key(&x);
+            match self.parts.get(&x).or_else(|| self.copies.get(&x)) {
+                Some((of, _)) => w = *of,
+                None => break,
+            }
+        }
+        looped && copied
+    }
+
+    /// Does the array in local `l` have the elements it was made with: nothing puts others in, or has it
+    /// by another name?
+    fn keeps_elements(&self, l: LocalId) -> bool {
+        let v = Whose::Local(l);
+        let own = |fields: &[String], method: bool| fields.len() + usize::from(method) < 2;
+        let stored = self
+            .stores
+            .iter()
+            .any(|(w, a, _)| *w == v && own(&a.fields, a.method));
+        let reads = self.reads.get(&v).into_iter().flatten();
+        let given = reads
+            .into_iter()
+            .any(|a| a.into.is_some() && a.fields.is_empty());
+        let named = (self.parts.values()).any(|(w, fields)| *w == v && fields.is_empty());
+        let kept = self.kept.iter().any(|(w, _)| *w == v);
+        !stored && !given && !named && !kept && !self.unknown.contains_key(&v)
     }
 
     /// Local `l` was assigned `value`, at node `at`.

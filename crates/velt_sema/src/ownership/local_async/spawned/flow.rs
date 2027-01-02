@@ -14,7 +14,7 @@ use crate::ctx::Ctx;
 use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
 
 use super::super::change_messages::field_name;
-use super::touched::{Into, Touch, ELEMENT};
+use super::touched::{any_element, is_element, Into, Touch, ELEMENT};
 use super::{unshared, Whose};
 
 mod build;
@@ -72,6 +72,8 @@ pub(super) struct Part {
     pub adds: bool,
     /// It may give it the value it has.
     pub same: bool,
+    /// It is made to each element of an array by a callback, or in a loop over a copy: where there is one.
+    pub each: bool,
     /// How many steps into the value it is made: to one of its own fields or elements, one.
     levels: usize,
     /// It is made in what a new value holds (`xs = [...xs]; xs[0].n = 1`), which may be the old one's.
@@ -88,6 +90,10 @@ pub(super) struct Spawned<'a> {
     pub whole: bool,
     /// The change is made before the call returns; else by the time the task was awaited.
     pub early: bool,
+    /// The element at this place of `fields` is one that isn't told apart (`ANY_ELEMENT`).
+    pub element: Option<&'a (usize, String)>,
+    /// Only a read of the whole array counts then, or one of the same number.
+    pub sure: bool,
 }
 
 /// Asks what a function does with fields of a value it is given.
@@ -141,6 +147,8 @@ pub(super) struct Flow {
     stores: Vec<(Whose, Access, bool)>,
     /// The assignments of these that may give a field the value it has ([`build`]'s `same`).
     same: FxHashSet<Span>,
+    /// The assignments that give a field the value it has (`r.n = r.n`).
+    itself: FxHashSet<Span>,
     /// The calls that change how many elements an array has.
     lengths: FxHashSet<Span>,
     /// The calls that don't name the function they run (an object literal's own method, one of an
@@ -150,6 +158,22 @@ pub(super) struct Flow {
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
+    /// The `const`s that are a copy of an array, with the same elements (`const rows = c.rows.slice()`).
+    copies: FxHashMap<LocalId, (Whose, Vec<String>)>,
+    /// Those that have them in the same order.
+    ordered: FxHashSet<LocalId>,
+    /// The names of elements read through one that has no name (`for (const r of c.rows.slice())`).
+    of_copies: FxHashSet<LocalId>,
+    /// The number that the first element of a place read or changed at a span has, if that is written there.
+    numbers: FxHashMap<Span, String>,
+    /// Where a method of an array is called on it: what it reads of that isn't known.
+    receivers: FxHashSet<Node>,
+    /// The changes and calls of what `find` gives, which may be nothing.
+    found: FxHashSet<Span>,
+    /// The names of elements in a loop over an array.
+    looped: FxHashSet<LocalId>,
+    /// Where each element of an array is given to a callback before the call returns.
+    each: FxHashSet<Node>,
     /// Which of those may be new values by then.
     renewed: renewed::Renewed,
     /// The closures `const`s and variables are declared with.
@@ -190,6 +214,13 @@ impl Flow {
         let fields = s.fields;
         let mut reads = vec![];
         for r in self.reads.get(&v)?.iter().filter(|r| r.meets(fields)) {
+            let other = |x| match self.reads_it(r, x) {
+                Some(it) => !it,
+                None => s.sure,
+            };
+            if s.element.is_some_and(other) {
+                continue;
+            }
             if r.touch(fields, ask).reads {
                 reads.push(r.at);
             }
@@ -202,20 +233,39 @@ impl Flow {
         })
     }
 
+    /// Does `r` read the element that is at the place `at` of its fields: the whole array, or the one of the
+    /// same number? `None`: that isn't told.
+    fn reads_it(&self, r: &Access, (at, element): &(usize, String)) -> Option<bool> {
+        if r.into.is_some() {
+            return None;
+        }
+        if r.fields.len() <= *at {
+            return (!self.receivers.contains(&r.at)).then_some(true);
+        }
+        let first = r.fields.iter().position(|f| is_element(f)) == Some(*at);
+        let number = self.numbers.get(&r.span).filter(|_| first)?;
+        (*element != any_element(None)).then(|| any_element(Some(number.clone())) == *element)
+    }
+
     /// Every change the body may make to a part of its parameter or capture `l`; `ask`: those of a
     /// function it gives the value to.
     pub fn changes(&self, l: LocalId, ask: &mut dyn FnMut(Into) -> Vec<Part>) -> Vec<Part> {
         let v = Whose::Local(l);
         let mut found: Vec<Part> = vec![];
         for (w, a, adds) in &self.stores {
-            if let Some(fields) = self.from(v, *w, &a.fields) {
-                let levels = a.fields.len() + usize::from(a.method);
+            let levels = a.fields.len() + usize::from(a.method);
+            let from = self.from(v, *w, &a.fields);
+            if let Some(fields) = from.or_else(|| self.by_copy(v, (*w, a), levels)) {
                 let of = self.newness(*w, a.at, levels);
                 found.push(Part {
                     fields,
-                    sure: self.runs(a.at) && of != New::Itself,
+                    sure: !self.itself.contains(&a.span)
+                        && self.runs(a.at)
+                        && of != New::Itself
+                        && self.steady(*w, false),
                     adds: *adds,
                     same: self.same.contains(&a.span),
+                    each: self.by_loop(*w) || self.found.contains(&a.span),
                     levels,
                     held: of == New::Holder,
                 });
@@ -223,11 +273,14 @@ impl Flow {
         }
         for (w, list) in &self.reads {
             for a in list {
-                let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
+                let from = self.from(v, *w, &a.fields);
+                let p = from.or_else(|| self.by_copy(v, (*w, a), a.fields.len() + 1));
+                let (Some(into), Some(p)) = (a.into, p) else {
                     continue;
                 };
                 // Of a function that isn't a method, only that it may.
-                let sure = a.method && self.runs(a.at);
+                let each = self.each.contains(&a.at);
+                let sure = (a.method || each) && self.runs(a.at) && self.steady(*w, each);
                 let unnamed = self.unnamed.contains(&a.span);
                 for x in ask(into) {
                     let levels = a.fields.len() + x.levels;
@@ -241,6 +294,7 @@ impl Flow {
                         sure,
                         adds: x.adds,
                         same: x.same,
+                        each: x.each || each || self.by_loop(*w) || self.found.contains(&a.span),
                         levels,
                         held,
                     });
@@ -546,7 +600,8 @@ impl Access {
 
 /// Is one of the parts `a` and `b` of a value the other, or in it?
 pub(super) fn meet(a: &[String], b: &[String]) -> bool {
-    a.iter().zip(b).all(|(x, y)| x == y)
+    let same = |(x, y): (&String, &String)| x == y || is_element(x) && is_element(y);
+    a.iter().zip(b).all(same)
 }
 
 /// The value place `e` is, or is a part of, and the fields on the way, [`ELEMENT`] for an element.
@@ -559,14 +614,19 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
             fields.push(member(cx, base.ty, *index));
             Some((v, fields))
         }
-        E::Index { base, .. } => {
-            let (v, mut fields) = place(cx, base)?;
+        E::Index { base, index, .. } => {
+            let Some((v, mut fields)) = place(cx, base) else {
+                return build::of_copy(cx, base, index);
+            };
             fields.push(ELEMENT.to_string());
             Some((v, fields))
         }
         E::UnwrapSome(x, _) | E::Downcast(x) => place(cx, x),
+        E::Match { .. } => build::element_by(cx, build::asserted(e)?),
         E::Call { .. } => {
-            let (base, name) = super::own_method::field_read(cx, unshared(e))?;
+            let Some((base, name)) = super::own_method::field_read(cx, unshared(e)) else {
+                return build::element_by(cx, e);
+            };
             let (v, mut fields) = place(cx, base)?;
             fields.push(name);
             Some((v, fields))

@@ -219,8 +219,12 @@ fn add_object_changes(cx: &mut Ctx) {
         };
         if *alone && !in_library(cx, c) {
             let known = info.known_captures;
+            // (Of an async one, which `spawn` is given itself, `super::spawned` says what is lost; and a
+            // plain `f` that gives a promise runs here in `spawn(f())`.)
+            let along = !is_async && cx.ty.promise_payload(info.ret).is_none();
+            let ask_all = crossed.contains(&c) && along;
             let more: Vec<(LocalId, String)> = (f.captures.iter().enumerate().take(64))
-                .filter(|(i, _)| known & (1 << i) != 0)
+                .filter(|(i, _)| known & (1 << i) != 0 || ask_all)
                 .map(|(_, k)| (k.inner, f.body.locals[k.inner.0 as usize].name.clone()))
                 .filter(|(_, name)| own.iter().all(|(n, _)| n != name))
                 .collect();

@@ -1,0 +1,9 @@
+spawn_changes_copied_elements.velt:35:5: error: the spawned task changes `v` of `slice` (through `slice.slice(…)`), and `slice` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:40:5: error: the spawned task changes `v` of `spread` (through `spread.spread(…)`), and `spread` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:45:5: error: the spawned task changes `v` of `sorted` (through `sorted.sorted(…)`), and `sorted` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:50:5: error: the spawned task changes `list` of `named` (through `named.named(…)`), and `named` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:55:5: error: the spawned task changes `v` of `part` (through `part.part(…)`), and `part` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:61:5: error: the spawned task changes `v` of a value reached from `here`, and `here` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:66:5: error: the spawned task changes `v` of a value reached from `at`, and `at` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:72:5: error: the spawned task changes `v` of a value reached from `whole`, and `whole` is used after the `spawn`: the change is lost
+spawn_changes_copied_elements.velt:83:5: error: the spawned task changes `v` of `literal` (through `literal.…(…)`), and `literal` is used after the `spawn`: the change is lost

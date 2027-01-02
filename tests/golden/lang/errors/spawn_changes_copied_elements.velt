@@ -1,0 +1,88 @@
+// A copy of an array has the same elements: a change a task makes to one is lost, an error as where it is
+// written without the copy. By the methods of an object, and in the task itself. Where the elements are new
+// ones, lang/spawn_copied_elements_new; where there may be none, lang/spawn_copied_elements_each.
+class Table {
+  rows = [
+    { v: 1, list: [1] },
+    { v: 2, list: [1] },
+  ];
+  slice(): void {
+    const rows = this.rows.slice();
+    rows[0].v = 9;
+  }
+  spread(): void {
+    const rows = [...this.rows];
+    rows[1].v += 5;
+  }
+  sorted(): void {
+    const rows = this.rows.toSorted((a, b) => b.v - a.v);
+    rows[0].v = 9;
+  }
+  named(): void {
+    const rows = this.rows.slice();
+    const r = rows[1];
+    r.list.push(3);
+  }
+  part(): void {
+    const r = this.rows[1];
+    r.v = 3;
+  }
+}
+
+async function main(): Promise<void> {
+  const slice = new Table();
+  await spawn(async () => {
+    slice.slice();
+  });
+  console.log(JSON.stringify(slice.rows));
+  const spread = new Table();
+  await spawn(async () => {
+    spread.spread();
+  });
+  console.log(JSON.stringify(spread.rows));
+  const sorted = new Table();
+  await spawn(async () => {
+    sorted.sorted();
+  });
+  console.log(JSON.stringify(sorted.rows));
+  const named = new Table();
+  await spawn(async () => {
+    named.named();
+  });
+  console.log(JSON.stringify(named.rows));
+  const part = new Table();
+  await spawn(async () => {
+    part.part();
+  });
+  console.log(JSON.stringify(part.rows));
+  const here = new Table();
+  await spawn(async () => {
+    const rows = [...here.rows];
+    rows[0].v = 9;
+  });
+  console.log(here.rows[0].v);
+  const at = new Table();
+  await spawn(async () => {
+    at.rows.at(0)!.v = 9;
+  });
+  console.log(at.rows[0].v);
+  const whole = new Table();
+  await spawn(async () => {
+    const i = whole.rows.length - 1;
+    whole.rows.slice()[i].v = 9;
+  });
+  console.log(JSON.stringify(whole.rows));
+  const literal = {
+    rows: [{ v: 1 }],
+    go(): void {
+      const rows = [...this.rows];
+      rows[0].v = 9;
+    },
+  };
+  await spawn(async () => {
+    literal.go();
+  });
+  console.log(literal.rows[0].v);
+}
+
+main();

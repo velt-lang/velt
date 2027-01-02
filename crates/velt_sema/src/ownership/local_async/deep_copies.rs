@@ -130,7 +130,7 @@ pub(super) fn apart(cx: &mut Ctx, f: &FnDef, roots: &Roots, memo: &mut Memo) -> 
 
 /// The locals of `f` that are bound to something of a deep copy, or to what one is stored in.
 fn copies_of(cx: &mut Ctx, f: &FnDef) -> FxHashSet<LocalId> {
-    let (binds, mut found) = (binds(cx, f), FxHashSet::default());
+    let (binds, mut found) = (binds(cx, f, false), FxHashSet::default());
     loop {
         let before = found.len();
         for (locals, from, _) in &binds {

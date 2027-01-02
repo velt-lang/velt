@@ -16,6 +16,25 @@ use super::flow::{meet, Flow, Part};
 
 /// The part of an array, a `Map` or a `Set` its elements are, as a field.
 pub(super) const ELEMENT: &str = "[]";
+/// An element found by a name, a copy or a method, which isn't told apart from another that is read but by
+/// the number it is read with, if that is written there (`[?1]`).
+pub(super) const ANY_ELEMENT: &str = "[?]";
+
+/// [`ANY_ELEMENT`] of the number `index`.
+pub(super) fn any_element(index: Option<String>) -> String {
+    format!("[?{}]", index.unwrap_or_default())
+}
+
+/// Is `f` an element of an array, as a field?
+pub(super) fn is_element(f: &str) -> bool {
+    f.starts_with('[')
+}
+
+/// Is `f` an element that isn't told apart ([`ANY_ELEMENT`])?
+pub(super) fn is_any(f: &str) -> bool {
+    f.starts_with("[?")
+}
+
 /// How many there are.
 const LENGTH: &str = "length";
 
@@ -61,7 +80,7 @@ impl Changed {
                 at = *t;
             }
             let next = match (f.as_str(), cx.ty.kind(at)) {
-                (ELEMENT, _) => element(cx, at),
+                (f, _) if is_element(f) => element(cx, at),
                 (_, TyKind::Adt(d, _)) => (cx.adt(*d))
                     .and_then(|a| a.fields.iter().find(|x| x.name == *f))
                     .map(|x| x.ty),
@@ -82,7 +101,7 @@ impl Changed {
                 at = *t;
             }
             let next = match (f.as_str(), cx.ty.kind(at).clone()) {
-                (ELEMENT, _) => element(cx, at),
+                (f, _) if is_element(f) => element(cx, at),
                 (_, TyKind::Tuple(ts)) => f.parse().ok().and_then(|i: usize| ts.get(i).copied()),
                 (_, TyKind::Adt(d, args)) => {
                     let of = cx
@@ -97,6 +116,17 @@ impl Changed {
             at = t;
         }
         Changed { fields, types }
+    }
+
+    /// The place of the element in it that isn't told from others ([`ANY_ELEMENT`]), and that; it is as any
+    /// other now.
+    pub fn told_apart(&mut self) -> Option<(usize, String)> {
+        let at = self.fields.iter().position(|f| is_any(f))?;
+        let was = self.fields[at].clone();
+        for f in self.fields.iter_mut().filter(|f| is_any(f)) {
+            *f = ELEMENT.to_string();
+        }
+        Some((at, was))
     }
 
     /// The change of a value of type `ty` that `self`, of a value of type `of` it is, holds or is
@@ -159,9 +189,20 @@ pub(super) struct Touched {
     flows: FxHashMap<DefId, Option<Rc<Flow>>>,
     asked: FxHashMap<(Into, Vec<String>), Touch>,
     changes: FxHashMap<Into, Vec<Part>>,
+    /// What is changed for each element there is counts too ([`Part::each`]).
+    pub each: bool,
+    /// Some such change was left out.
+    pub left: bool,
 }
 
 impl Touched {
+    pub fn with(each: bool) -> Touched {
+        Touched {
+            each,
+            ..Touched::default()
+        }
+    }
+
     pub fn flow(&mut self, cx: &Ctx, d: DefId) -> Option<Rc<Flow>> {
         if let Some(f) = self.flows.get(&d) {
             return f.clone();
@@ -192,7 +233,9 @@ impl Touched {
             let same = || all.iter().filter(|x| meet(&x.fields, &p.fields));
             same().count() > 1 && same().any(|x| !x.adds)
         };
-        let sure = all.iter().filter(|p| p.sure && !back(p));
+        let sure: Vec<&Part> = all.iter().filter(|p| p.sure && !back(p)).collect();
+        self.left |= !self.each && sure.iter().any(|p| p.each);
+        let sure = sure.into_iter().filter(|p| self.each || !p.each);
         let mut out: Vec<_> = sure.map(|p| (p.fields.clone(), p.same)).collect();
         out.sort();
         out.dedup();

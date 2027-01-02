@@ -55,8 +55,8 @@ mod uses;
 use body::{module_part, Called, CallsOf, Handing, InitOf, Spawns, Used};
 use flow::Spawned;
 use report::report;
-use touched::{container, element, Changed, Touched, ELEMENT};
-use uses::Uses;
+use touched::{container, element, Touched};
+use uses::{part_of, Uses};
 
 pub(crate) use handed_over::check_changes_after_handover;
 pub(super) use handed_over::{installed_value, one_object};
@@ -129,34 +129,48 @@ pub(crate) fn check_spawned_changes(cx: &mut Ctx) {
     let lits = super::WholeProgram::literals(cx);
     // First as if any field might hold what is stored nowhere: that finds every change there is
     // and more, and the fields' scan reads the whole program (`fed.rs`).
-    if !check_sites(cx, &fns, &sites, &lits, None) {
+    let mut reported = FxHashSet::default();
+    let on = (fns.as_slice(), sites.as_slice(), &lits);
+    if !check_sites(cx, on, None, true, &mut reported).0 {
         return;
     }
     let keyed = super::keyed::keyed_fields(cx, &lits, &[]);
-    let fed = super::WholeProgram::fed(cx, keyed.keys().copied());
-    check_sites(cx, &fns, &sites, &lits, Some((keyed, fed)));
+    let fed = Rc::new(super::WholeProgram::fed(cx, keyed.keys().copied()));
+    let fed: Fed = (Rc::new(keyed), fed);
+    // The errors, then what is lost where an array has an element.
+    if check_sites(cx, on, Some(fed.clone()), false, &mut reported).1 {
+        check_sites(cx, on, Some(fed), true, &mut reported);
+    }
 }
 
 /// The fields that may hold a value stored in them ([`Memo::fed`], [`Memo::fed_sites`]).
 type Fed = (
-    FxHashMap<Field, super::keyed::Site>,
-    Option<FxHashSet<Field>>,
+    Rc<FxHashMap<Field, super::keyed::Site>>,
+    Rc<Option<FxHashSet<Field>>>,
+);
+
+/// The program's functions, the calls that start a task, and its literals.
+type Sites<'a> = (
+    &'a [DefId],
+    &'a [(DefId, Expr, Span)],
+    &'a Rc<targets::Literals>,
 );
 
 /// Whether the calls at `sites` in `fns`, or of functions that hand a parameter to one, lose a
-/// change; reported when the fields are known (`fed`).
+/// change; reported when the fields are known (`fed`). `each`: also one made to each element there is, and
+/// whether such a one was left out.
 fn check_sites(
     cx: &mut Ctx,
-    fns: &[DefId],
-    sites: &[(DefId, Expr, Span)],
-    lits: &Rc<targets::Literals>,
+    (fns, sites, lits): Sites,
     fed: Option<Fed>,
-) -> bool {
+    each: bool,
+    reported: &mut FxHashSet<(Span, String)>,
+) -> (bool, bool) {
     let report = fed.is_some();
     let (keyed, fed) = fed.unwrap_or_default();
     let mut memo = Memo {
-        fed: Rc::new(fed),
-        fed_sites: Rc::new(keyed),
+        fed,
+        fed_sites: keyed,
         lits: lits.clone(),
         held: true,
         exact: true,
@@ -169,9 +183,9 @@ fn check_sites(
         handed: FxHashMap::default(),
         captured: FxHashMap::default(),
         grew: vec![],
-        reported: FxHashSet::default(),
+        reported,
         uses: FxHashMap::default(),
-        touched: Touched::default(),
+        touched: Touched::with(each),
     };
     for (d, operand, at) in sites {
         in_body(cx, *d, *at, &mut all, |s| s.operand(operand));
@@ -206,10 +220,10 @@ fn check_sites(
             }
         }
         if all.lost && !report {
-            return true;
+            return (true, false);
         }
     }
-    all.lost
+    (all.lost, all.touched.left)
 }
 
 /// What the check of all sites keeps.
@@ -222,7 +236,7 @@ struct All<'m> {
     captured: Captured,
     /// The functions whose entry in `handed` or `captured` grew: their calls are to be looked at.
     grew: Vec<DefId>,
-    reported: FxHashSet<(Span, String)>,
+    reported: &'m mut FxHashSet<(Span, String)>,
     uses: FxHashMap<DefId, Uses>,
     touched: Touched,
 }
@@ -307,9 +321,11 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
         let mut parts = vec![];
         for p in &x.parts {
             let by_type = part_of(cx, &x, ty, p);
-            let Some((changed, whole)) = by_type.or_else(|| uses.named_part(cx, &x, ty, p)) else {
+            let Some((mut changed, whole)) = by_type.or_else(|| uses.named_part(cx, &x, ty, p))
+            else {
                 continue;
             };
+            let any = changed.told_apart();
             // Given by another name, the value may not be `root`'s any more.
             let named = x.given.as_ref().is_some_and(|(g, _)| *g == x.root);
             let moved = |w: Whose| matches!(w, Whose::Local(l) if uses.reassigned(l));
@@ -327,9 +343,12 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
                 fields: &changed.fields,
                 whole,
                 early: x.early,
+                element: any.as_ref(),
+                sure: !touched.each,
             };
+            touched.left |= s.sure && any.is_some();
             let mut how = uses.after(x.root, s, &mut |i, rest| touched.of(cx, i, rest));
-            if let (None, Whose::Local(l)) = (how, x.root) {
+            if let (None, Whose::Local(l), None) = (how, x.root, &any) {
                 if uses.through(cx, &f, l, (s, &changed), (memo, touched)) {
                     how = Some(Used::Through);
                 }
@@ -340,13 +359,16 @@ fn in_body(cx: &mut Ctx, d: DefId, at: Span, all: &mut All, find: impl Fn(&mut S
             }
             let ask = &mut |i, rest: &[String]| touched.of(cx, i, rest);
             if !uses.set_after(x.root, at, &changed.fields, ask) {
+                if let Some((i, was)) = any {
+                    changed.fields[i] = was;
+                }
                 parts.push(changed.fields);
             }
         }
         if let Some((how, changed)) = used {
             *lost = true;
             if *say && reported.insert((x.at, name.clone())) {
-                report(cx, (&name, ty), at, &x, (how, &changed));
+                report(cx, (&name, ty), at, &x, (how, &changed), touched.each);
             }
             continue;
         }
@@ -763,21 +785,6 @@ fn unshared(e: &Expr) -> &Expr {
         E::Upcast(x) | E::WrapSome(x) | E::ToDyn { expr: x, .. } => unshared(x),
         _ => e,
     }
-}
-
-/// The part `p` of what the task of `x` is given, as one of the value it is, or is a part of, of type
-/// `ty`; and whether that is the same value in the next turn of a loop.
-fn part_of(cx: &mut Ctx, x: &Lost, ty: TyId, p: &[String]) -> Option<(Changed, bool)> {
-    if let Some((root, before)) = &x.given {
-        if *root == x.root {
-            let fields = before.iter().chain(p).cloned().collect();
-            let whole = !before.iter().any(|f| f == ELEMENT);
-            return Some((Changed::new(cx, ty, fields), whole));
-        }
-    }
-    let given = Changed::new(cx, x.ty, p.to_vec());
-    let whole = element(cx, ty) != Some(x.ty);
-    Some((given.of(cx, ty)?, whole))
 }
 
 /// What a function does to an argument.

@@ -123,6 +123,8 @@ fn check_owners(
                             fields: &[],
                             whole: true,
                             early: true,
+                            element: None,
+                            sure: false,
                         };
                         lit.body.locals[k.inner.0 as usize].name == *name
                             && (flow.assigned_after(var, w.span).is_some()
