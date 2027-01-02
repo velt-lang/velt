@@ -1,9 +1,9 @@
 // velt/lang/hooks (internal): the errors of built-in methods called through `any` with an argument
 // they don't take (`v.toFixed(n)`, `v.length = n`), where a `catch` of the calling function takes
-// them (velt_common `std_hooks/range_faults.rs`, #4186). The methods themselves run in the slot of
-// the value's type, which stops the program for such an argument; so the compiler puts a check
-// before the call. `any…Pass` is the check where no `catch` takes the error, which finds nothing
-// (the method stops the program then); `any…OrThrow` throws Node's error. An argument that is an
+// them (velt_common `std_hooks/range_faults.rs`, #4186). The compiler puts a check before the call:
+// the methods themselves throw too (any_methods.velt), from the slot of the value's type, but not
+// `length` and a date's `toISOString()`. `any…Pass` is the check where nothing takes the error,
+// which finds nothing; `any…OrThrow` throws Node's error. An argument that is an
 // object isn't looked at: the method converts it, which runs the program's code, once.
 
 import { padTooLong } from "velt/lang/hooks/range_text";
@@ -70,7 +70,8 @@ export function anyLengthPass(v: any, n: any): void {}
 /** Throws the `RangeError` of `v.length = n` for an array `v` and a number `n` that is no length. */
 export function anyLengthOrThrow(v: any, n: any): void {
   if (typeof n === "number" && !(n >= 0 && Math.trunc(n) === n && n <= 4294967295)) {
-    if (Array.isArray(v)) {
+    // (One longer than JavaScript's is still cut: range_array.velt.)
+    if (Array.isArray(v) && !(Math.trunc(n) === n && n >= 0 && n <= (v.length as number))) {
       throw new RangeError("Invalid array length");
     }
   }

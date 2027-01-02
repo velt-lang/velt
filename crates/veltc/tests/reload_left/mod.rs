@@ -347,7 +347,7 @@ async function second(): Promise<Small> {{ {line} return {{ {} }}; }}",
                 ),
                 _ => format!(
                     "async function second(): Promise<string> {{
-  {line} const r = \"x\".repeat(limit);
+  {line} const r = \"xy\".slice(0, limit);
   return \"r{by}\" + r;
 }}"
                 ),

@@ -2,7 +2,7 @@
 // backtracker, and of the grams' scans (prefilter.velt, and wide_avx2.velt on a CPU with AVX2)
 // against a plain search, run by `velt test std/`.
 import { describe, expect, it } from "velt/test";
-import { strByteLen } from "velt/lang/intrinsics";
+import { noteStdUse, strByteLen } from "velt/lang/intrinsics";
 import { assemble } from "velt/text/regex/assemble";
 import { backtrack, FAILED, MATCHED } from "velt/text/regex/backtrack";
 import { find, findAll, following } from "velt/text/regex/find";
@@ -13,6 +13,8 @@ import { Program, SCAN_GRAMS } from "velt/text/regex/program";
 import { listsOf, Search } from "velt/text/regex/search";
 
 function program(source: string, flags: string = ""): Program {
+  // These patterns never pass the check, which says what programs have the tables.
+  noteStdUse("regexTables");
   const names: string[] = [];
   return assemble(source, flags, names);
 }
