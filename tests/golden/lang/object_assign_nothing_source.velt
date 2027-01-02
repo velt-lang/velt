@@ -1,0 +1,104 @@
+// check: no leaks
+// `Object.assign` copies nothing from a source that is `null` or `undefined` (#8695).
+type Opts = { x: number; y?: string };
+
+function merge(o?: Opts): Opts {
+  const to: Opts = { x: 0 };
+  Object.assign(to, o);
+  return to;
+}
+
+console.log(merge({ x: 2, y: "two" }), merge(), merge(undefined).x);
+
+// A class instance, a new one too, and a setter; a source that is an instance.
+class Box {
+  n = 1;
+  list: number[] = [];
+  private held = "a";
+  get text(): string {
+    return this.held;
+  }
+  set text(v: string) {
+    this.held = v + "!";
+  }
+  put(o: Partial<Box> | null): this {
+    Object.assign(this, o);
+    return this;
+  }
+}
+
+type Part = { n?: number; text?: string; list?: number[] };
+
+function into(b: Box, p: Part | null | undefined): Box {
+  return Object.assign(b, p);
+}
+
+const box = new Box();
+const list = [1, 2];
+console.log(into(box, { n: 5, text: "b", list }) === box, box.n, box.text, box.list === list);
+console.log(
+  into(box, null) === box,
+  into(box, undefined).n,
+  into(new Box(), null).n,
+  into(new Box(), { n: 9 }).n,
+);
+
+// Several sources, one of them nothing, evaluated before the first is copied.
+let order = "";
+
+function given<T>(name: string, v: T): T {
+  order += name;
+  return v;
+}
+
+const to = { a: 1, b: "b", c: [0] };
+const none = given<{ a: number } | undefined>("1", undefined);
+Object.assign(
+  to,
+  given<{ a: number } | null>("2", { a: to.a + 1 }),
+  none,
+  given<{ b: string } | null>("3", null),
+  given("4", { b: "last" + to.a }),
+);
+console.log(to, order);
+
+// An element and a field as the target, each index evaluated once.
+const rows: Opts[] = [{ x: 1 }, { x: 2 }];
+let at = 0;
+Object.assign(rows[at++], merge.length > 5 ? { x: 9 } : undefined);
+Object.assign(rows[at++], at > 0 ? { x: 7, y: "seven" } : null);
+const deep: { o: Opts } = { o: { x: 1 } };
+const other: Opts | null = JSON.parse("1") === 1 ? { x: 3 } : null;
+Object.assign(deep.o, other);
+console.log(rows, at, deep);
+
+// A record as the target and as the source, and an object of numbers only.
+const rec: Record<string, number> = { one: 1 };
+
+function add(r: Record<string, number> | undefined, o: { two: number } | null): number {
+  Object.assign(rec, r, o);
+  return Object.keys(rec).length;
+}
+
+console.log(add(undefined, null), add({ three: 3 }, null), add(undefined, { two: 2 }), rec);
+type P = { x: number; y: number };
+
+function move(p: P, by?: { x: number }): number {
+  Object.assign(p, by);
+  return p.x + p.y;
+}
+
+console.log(move({ x: 1, y: 2 }), move({ x: 1, y: 2 }, { x: 10 }));
+
+// A key the source was given, and a nothing as it is written.
+const late: { x: number } = { x: 1 };
+(late as any).e = 5;
+const target = { x: 0 };
+const maybe: { x: number } | undefined = at > 0 ? late : undefined;
+Object.assign(target, maybe);
+console.log(JSON.stringify(target));
+const same = Object.assign({ x: 0, z: 1 }, maybe, null, undefined);
+console.log(same.x, same.z);
+Object.assign(target, null);
+Object.assign(target, undefined, { x: 4 });
+console.log(target.x);
