@@ -1,0 +1,33 @@
+at the top a closure that changes captured `l`
+two calls down a closure that changes captured `l`
+before a return a closure that changes captured `l`
+in the condition a closure that changes captured `l`
+under an if 100
+in an else 100
+behind a question mark 100
+after and 100
+after or 100
+after two question marks 100
+in a loop 100
+in a loop over a list 100
+in a counted loop 100
+in a case 100
+in a catch 100
+after a return 100
+after a throw 100
+after a continue 100
+in an optional call 100
+in a callback 100
+in a closure not called 100
+in a recursion 100
+in a function called under an if 100
+by one of two functions 100
+after a call that throws 100
+after an argument that throws 100
+after a getter that throws 100
+after a constructor that throws 100
+after JSON.parse 100
+after one that never returns 100
+in a generator not run 100
+past a yield 100
+after a wait that never ends 100

@@ -3,13 +3,15 @@
 //! #4186), in a `try` with a `catch` of the same function: a runtime fault, which adds nothing to
 //! what the function throws. Its `catch` is typed as one that takes a `RangeError`, as a call
 //! through `any`'s takes a `TypeError` (catch_any.rs), and the variant that throws is loaded for
-//! lowering to call (velt_vir `fault_variants.rs`). A call anywhere else stops the program.
+//! lowering to call (velt_vir `fault_variants.rs`), also for a call outside of a `try`, whose error
+//! leaves the function.
 
-use velt_common::std_hooks::{literal_passes, range_fault, HOOKS};
+use velt_common::std_hooks::{leaving_variant, literal_passes, range_fault, HOOKS};
 
 use super::catch_any::AnyTry;
 use crate::body::FnCx;
 use crate::hir::{self, Callee, ExprKind as H, TyId, TyKind};
+use crate::range_literals::literals;
 
 /// The runtime faults a `try` body may raise, which its `catch` is typed for.
 #[derive(Clone, Copy)]
@@ -29,7 +31,7 @@ pub(crate) struct Faults {
 impl FnCx<'_, '_> {
     /// Counts the call `h` when it may raise a `RangeError` a `catch` here takes (module docs).
     pub(in crate::body) fn note_range_fault(&mut self, h: &hir::Expr) {
-        if self.f.catch_depth == 0 || self.cx.scopes[self.module].is_std {
+        if self.cx.scopes[self.module].is_std {
             return;
         }
         let H::Call {
@@ -42,12 +44,21 @@ impl FnCx<'_, '_> {
         let Some(fault) = self.cx.try_fn(*d).and_then(|f| range_fault(&f.name)) else {
             return;
         };
-        if literal_passes(fault, &args.iter().map(literal).collect::<Vec<_>>()) {
+        if literal_passes(
+            fault,
+            &literals(args, &|d| self.cx.adt(d).map(|a| a.name.as_str())),
+        ) {
             return;
         }
-        let variant = (HOOKS.iter())
-            .position(|h| h.qualified() == fault.variant)
-            .expect("ICE: a range fault's variant is a hook");
+        let hook = |name: &str| {
+            (HOOKS.iter())
+                .position(|h| h.qualified() == name)
+                .expect("ICE: a range fault's variant is a hook")
+        };
+        let (variant, leaving) = (hook(fault.variant), hook(leaving_variant(fault)));
+        if leaving != variant && self.cx.hook_fn(&HOOKS[leaving], h.span).is_some() {
+            crate::body::lazy_std::ask_hook(self.cx, leaving);
+        }
         if self.cx.hook_fn(&HOOKS[variant], h.span).is_some() {
             crate::body::lazy_std::ask_hook(self.cx, variant);
             // Those that throw a `TypeError` are of a call through `any`, counted as such.
@@ -56,7 +67,7 @@ impl FnCx<'_, '_> {
                 velt_common::std_hook!(any_empty_or_throw),
                 velt_common::std_hook!(any_member_or_throw),
             ];
-            if !typed.contains(&fault.variant) {
+            if self.f.catch_depth > 0 && !typed.contains(&fault.variant) {
                 self.f.range_faults += 1;
             }
         }
@@ -85,18 +96,5 @@ impl FnCx<'_, '_> {
     fn error_class(&mut self, name: &str) -> Option<TyId> {
         let d = self.cx.prelude_adt(name)?;
         Some(self.cx.ty.intern(TyKind::Adt(d, vec![])))
-    }
-}
-
-/// The whole number of 0 or more argument `e` is written as, also as a `number` or a value of an
-/// optional parameter.
-pub(super) fn literal(e: &hir::Expr) -> Option<u128> {
-    match &e.kind {
-        H::Lit(hir::Lit::Int(v)) => Some(v.get()),
-        H::Lit(hir::Lit::Float(v)) => {
-            (*v >= 0.0 && v.fract() == 0.0 && *v < 1e9).then_some(*v as u128)
-        }
-        H::Cast(e) | H::WrapSome(e) => literal(e),
-        _ => None,
     }
 }

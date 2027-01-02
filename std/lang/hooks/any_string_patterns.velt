@@ -25,7 +25,7 @@ export function anyIsRegExp(p: any): bool {
 /** The `TypeError` of `method` for a regular expression without the `g` flag. */
 function needsGlobal(p: any, method: string) {
   if (anyIsRegExp(p) && !p.global) {
-    panic(`TypeError: ${anyNeedsGlobalError(method)}`);
+    throw new TypeError(`${anyNeedsGlobalError(method)}`);
   }
 }
 
@@ -230,7 +230,7 @@ export function anyStr_search(s: string, args: any[]): any {
 
 /** JavaScript makes a `RegExp` of the pattern, which would put the regex engine in every program. */
 function needsRegExp(method: string): never {
-  panic(
-    `TypeError: calling '${method}' through \`any\` without a RegExp is not supported yet: write \`/…/\` or \`new RegExp(…)\` (#924)`,
+  throw new TypeError(
+    `calling '${method}' through \`any\` without a RegExp is not supported yet: write \`/…/\` or \`new RegExp(…)\` (#924)`,
   );
 }
