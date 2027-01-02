@@ -18,6 +18,7 @@ mod checks;
 mod closure_places;
 mod closures;
 mod comments;
+mod constant_circles;
 mod copied_constants;
 mod differential;
 mod errors_asked;
@@ -27,6 +28,7 @@ mod found;
 mod generators;
 mod generic_sources;
 mod imports;
+mod jsx_written;
 mod key_orders;
 mod lazy_return;
 mod libraries_graph;
@@ -51,7 +53,9 @@ mod std_methods;
 mod std_modules;
 mod std_uses;
 mod tested;
+mod throws;
 mod two_in_one;
+mod views_kept;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 

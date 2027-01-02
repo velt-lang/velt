@@ -61,11 +61,11 @@ pub(super) struct Replaced {
 
 /// The places such code replaces, by type.
 #[derive(Default, PartialEq)]
-struct Fields {
+pub(super) struct Fields {
     /// Field `index` of a class or struct (the one that declares it, `field_root`).
     fields: FxHashSet<(DefId, u32)>,
     /// An element of an array.
-    elems: bool,
+    pub(super) elems: bool,
     /// An element of a tuple.
     tuples: bool,
 }
@@ -78,6 +78,25 @@ impl PartialEq for Replaced {
             && self.fields == o.fields
             && self.classes == o.classes
             && self.below == o.below
+    }
+}
+
+impl Fields {
+    /// Is field `index` of a value of type `base` one of them?
+    pub(super) fn field(&self, cx: &Ctx, base: TyId, index: u32) -> bool {
+        match cx.ty.kind(strip(cx, base)) {
+            TyKind::Adt(d, _) if cx.adt(*d).is_some() => {
+                self.fields.contains(&(field_root(cx, *d, index), index))
+            }
+            TyKind::Tuple(_) => self.tuples,
+            _ => true,
+        }
+    }
+
+    /// Those that function `d` replaces, when all are known.
+    pub(super) fn replaced_by(cx: &Ctx, stores: &Stores, d: DefId) -> Option<Fields> {
+        let mut out = Fields::default();
+        read_writer(cx, stores, d, &mut out).then_some(out)
     }
 }
 
@@ -133,17 +152,7 @@ impl Replaced {
 
     /// May such code replace field `index` of a value of type `base` (an object on the way)?
     fn field(&self, cx: &Ctx, base: TyId, index: u32) -> bool {
-        let f = &self.fields;
-        if self.all {
-            return true;
-        }
-        match cx.ty.kind(strip(cx, base)) {
-            TyKind::Adt(d, _) if cx.adt(*d).is_some() => {
-                f.fields.contains(&(field_root(cx, *d, index), index))
-            }
-            TyKind::Tuple(_) => f.tuples,
-            _ => true,
-        }
+        self.all || self.fields.field(cx, base, index)
     }
 
     /// May such code replace an element of an array on the way?

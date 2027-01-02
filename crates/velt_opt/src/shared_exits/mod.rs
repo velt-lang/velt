@@ -17,6 +17,10 @@
 //! A function qualifies when its entry block only computes (reads memory, writes none but its own
 //! locals) and tests whether a word is 1, the other arm only counts that word down and returns
 //! `()`, and the arm for 1 makes [`MIN_CALLS`] calls or more: a smaller glue is inlined whole.
+//!
+//! An object the cycle collector tracks keeps the number of its slot above its count, so its glue takes
+//! 1 off and tests the bits of the count for 0. Its other arm stores the word and may make one call, for
+//! an object in no set yet; that is the last thing it does too.
 
 #[cfg(test)]
 mod tests;
@@ -103,12 +107,31 @@ fn split(f: &Function) -> Option<Split> {
     if !entry.stmts.iter().all(computes) {
         return None;
     }
-    // `count = *at; one = eq count, 1`, each local given its value once in the block.
-    let (op, count) = match value(entry, whole(c)?)? {
+    // `count = *at; one = eq count, 1`, each local given its value once in the block. Of a tracked object
+    // `less = sub count, 1; left = bitand less, <the bits of the count>; one = eq left, 0`.
+    let (op, count, tracked) = match value(entry, whole(c)?)? {
         Rvalue::Binary(op @ (BinOp::Eq | BinOp::Ne), Operand::Copy(n), one)
             if *one == Operand::Const(Const::int(1), Ty::U64) =>
         {
-            (*op, whole(n)?)
+            (*op, whole(n)?, None)
+        }
+        Rvalue::Binary(op @ (BinOp::Eq | BinOp::Ne), Operand::Copy(left), zero)
+            if *zero == Operand::Const(Const::int(0), Ty::U64) =>
+        {
+            let less = match value(entry, whole(left)?)? {
+                Rvalue::Binary(BinOp::BitAnd, Operand::Copy(less), Operand::Const(..)) => {
+                    whole(less)?
+                }
+                _ => return None,
+            };
+            match value(entry, less)? {
+                Rvalue::Binary(BinOp::Sub, Operand::Copy(n), one)
+                    if *one == Operand::Const(Const::int(1), Ty::U64) =>
+                {
+                    (*op, whole(n)?, Some(less))
+                }
+                _ => return None,
+            }
         }
         _ => return None,
     };
@@ -122,7 +145,11 @@ fn split(f: &Function) -> Option<Split> {
         BinOp::Eq => (*then, *els),
         _ => (*els, *then),
     };
-    let fits = free != down && counts_down(f, down, at, count) && calls(f, free) >= MIN_CALLS;
+    let goes_down = match tracked {
+        Some(less) => stores_less(f, down, at, less),
+        None => counts_down(f, down, at, count),
+    };
+    let fits = free != down && goes_down && calls(f, free) >= MIN_CALLS;
     fits.then_some(Split { free, down })
 }
 
@@ -132,7 +159,7 @@ fn pure(rv: &Rvalue) -> bool {
         Rvalue::Use(_) | Rvalue::Cast(..) | Rvalue::Unary(..) => true,
         Rvalue::Binary(op, ..) => matches!(
             op,
-            BinOp::Eq | BinOp::Ne | BinOp::Add | BinOp::Sub | BinOp::PtrAdd
+            BinOp::Eq | BinOp::Ne | BinOp::Add | BinOp::Sub | BinOp::PtrAdd | BinOp::BitAnd
         ),
         _ => false,
     }
@@ -179,6 +206,16 @@ fn counts_down(f: &Function, b: BlockId, at: &Place, count: Local) -> bool {
                 .is_some_and(|n| n.stmts.iter().all(|s| matches!(s, Stmt::Nop)) && returns(n)),
             _ => returns(block),
         }
+}
+
+/// Does block `b` of `f` first store `less` at `at`, and what follows make one call at most?
+fn stores_less(f: &Function, b: BlockId, at: &Place, less: Local) -> bool {
+    let Some(block) = f.blocks.get(b.0 as usize) else {
+        return false;
+    };
+    let first = block.stmts.iter().find(|s| !matches!(s, Stmt::Nop));
+    matches!(first, Some(Stmt::Assign(p, Rvalue::Use(Operand::Copy(v)))) if p == at && whole(v) == Some(less))
+        && calls(f, b) <= 1
 }
 
 /// How many calls the blocks reached from `from` make.

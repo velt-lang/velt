@@ -119,6 +119,10 @@ pub(super) fn report_unknown(fcx: &mut FnCx, d: DefId, t: TyId) {
     if !fcx.incomplete_ty(t, fcx.cx.info.len(), 0) {
         return;
     }
+    // Of a declaration the parser may have dropped (`Ctx::recovered`), nothing is said.
+    if !fcx.cx.recovered.is_empty() && fcx.cx.ty.has_error(t) {
+        return;
+    }
     // In the trial of another: this one isn't kept, and the check after it says so.
     if !fcx.cx.typing_globals.is_empty() {
         return super::recheck::read_typing(fcx.cx, 0);

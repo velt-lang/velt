@@ -1,5 +1,5 @@
-// A closure argument that hands the object the call changes to another function keeps the
-// conflict: it is another holder of the object while the call changes it.
+// A closure argument that hands the object the call changes to another function shares the
+// object with the call: it reads what the call has changed by then, and may change it too.
 class Bag {
   items: string[] = [];
   add(f: () => number): number {
@@ -16,4 +16,11 @@ function main() {
     const t = take(bag);
     return t.items.length;
   }));
+  // The closure writes what it shares.
+  console.log(bag.add(() => {
+    const t = take(bag);
+    t.items.push("y");
+    return t.items.length;
+  }));
+  console.log(bag.items.join(","));
 }
