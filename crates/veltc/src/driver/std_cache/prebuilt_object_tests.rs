@@ -603,6 +603,55 @@ fn every_object_is_made() {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// What an entry of an object reaches outside the program is no more on one OS than on another, as its
+/// manifest says (`outside::entry_lines`): a call only one of them has, such as Windows' raise of an
+/// error, would make `velt test` run every file there again each time (#8688).
+#[test]
+fn no_entry_reaches_outside_on_one_os_alone() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut objects: Vec<&str> = (HOOKS.iter())
+        .filter(|h| h.prebuilt)
+        .map(|h| prebuilt::object_of(h.module_entry, false))
+        .filter(|o| prebuilt::for_target(o, false, false))
+        .collect();
+    objects.sort_unstable();
+    objects.dedup();
+    let reaches = |target: &str| -> std::collections::BTreeMap<String, String> {
+        let lines = |o: &&str| {
+            let made = world(o, &std_root, target, None, ObjectHeap::Checks);
+            made.unwrap_or_else(|e| panic!("{target}: {o}: {e}"))
+                .2
+                .entries
+        };
+        (objects.iter().flat_map(lines))
+            .filter_map(|l| {
+                let (symbol, what) = l.strip_prefix("reaches:")?.split_once(' ')?;
+                Some((symbol.to_string(), what.to_string()))
+            })
+            .collect()
+    };
+    let (linux, macos, windows) = std::thread::scope(|s| {
+        let linux = s.spawn(|| reaches("x86_64-unknown-linux-gnu"));
+        let macos = s.spawn(|| reaches("aarch64-apple-darwin"));
+        let windows = reaches("x86_64-pc-windows-msvc");
+        (linux.join().unwrap(), macos.join().unwrap(), windows)
+    });
+    assert!(linux.values().filter(|w| *w == "-").count() > 100);
+    // A socket's readiness, which Windows is asked for again where the others say it once: who has a
+    // socket reached outside already.
+    let of_a_socket = |symbol: &str| symbol.contains("P3netP") || symbol.contains("sched__io");
+    let mut more = vec![];
+    for (os, found) in [("macOS", macos), ("Windows", windows)] {
+        for (symbol, what) in found {
+            if what != "-" && !of_a_socket(&symbol) && linux.get(&symbol).is_some_and(|w| w == "-")
+            {
+                more.push(format!("{os}: {symbol}: {what}"));
+            }
+        }
+    }
+    assert!(more.is_empty(), "{}", more.join("\n"));
+}
+
 /// The executor's object for a browser cuts no text by positions: its note of the top-level `await`
 /// that waits copied the place with `slice(0)`, which brought that code into every module that
 /// awaits, an eighth of the small ones.

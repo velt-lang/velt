@@ -37,7 +37,7 @@ use velt_vir::vir::{self, Callee, Const, Linkage, Operand, Terminator, Ty};
 use super::prebuilt_crossing::{crosses, keeps_no_argument};
 use crate::driver::heap_hooks::ObjectHeap;
 use crate::driver::sema_stage::check_program;
-use crate::driver::{BuildOptions, CheckScope, Session};
+use crate::driver::{outside, BuildOptions, CheckScope, Session};
 
 /// A compiled object, its entry points' signatures and the std files it was compiled from.
 pub(super) struct Built {
@@ -197,11 +197,18 @@ fn world(
     program.files.clear();
     program.funcs.iter_mut().for_each(|f| f.locs.clear());
     let code = super::share::code(&program);
+    let of_hooks = (hooks.iter()).filter_map(|&i| {
+        let own = velt_vir::mangle::mangle(HOOKS[i].qualified());
+        let at = program.funcs.iter().position(|f| f.symbol == own)?;
+        Some((at, prebuilt::symbol(&HOOKS[i])))
+    });
+    let reach = outside::entry_lines(&program, of_hooks.chain(roots.iter().cloned()));
     let mut entries = entry_points(
         &mut program,
         &hooks,
         prebuilt::kept_exports(module_entry, host),
     )?;
+    entries.extend(reach);
     import_process_statics(&mut program);
     if with_entries {
         entries.extend(super::prebuilt::entries::export(
