@@ -1,6 +1,9 @@
 //! The executor's hook lists that sema checks when live code runs on the executor
 //! ([`super::sched_hooks`]).
 
+use crate::ctx::Ctx;
+use crate::hir::DefId;
+
 /// The executor in Velt's hooks (velt_common `std_hooks.rs`, `sched_*`), which lowering calls on a
 /// native target ([`super::sched_hooks`]).
 pub(crate) const SCHED_HOOKS: &[&str] = &[
@@ -32,26 +35,11 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_all_behind),
     velt_common::std_hook!(sched_all_hand),
     velt_common::std_hook!(sched_await_ready),
-    velt_common::std_hook!(sched_microtask),
-    velt_common::std_hook!(sched_latch_new),
-    velt_common::std_hook!(sched_latch_free),
-    velt_common::std_hook!(sched_latch_open),
-    velt_common::std_hook!(sched_latch_wait),
-    velt_common::std_hook!(sched_keep_alive_acquire),
-    velt_common::std_hook!(sched_keep_alive_release),
-    velt_common::std_hook!(sched_unref_due),
     velt_common::std_hook!(sched_tla_at),
     velt_common::std_hook!(sched_spawn_fut),
     velt_common::std_hook!(sched_pinned),
-    velt_common::std_hook!(sched_sleep),
     velt_common::std_hook!(sched_all),
     velt_common::std_hook!(sched_race),
-    velt_common::std_hook!(sched_timer_new),
-    velt_common::std_hook!(sched_timer_turn),
-    velt_common::std_hook!(sched_timer_again),
-    velt_common::std_hook!(sched_timer_clear),
-    velt_common::std_hook!(sched_timer_free),
-    velt_common::std_hook!(sched_uncaught_now),
     velt_common::std_hook!(sched_exit),
     velt_common::std_hook!(sched_uncaught_first),
     velt_common::std_hook!(sched_quiet),
@@ -63,8 +51,103 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_module_touch),
     velt_common::std_hook!(sched_module_with),
     velt_common::std_hook!(sched_module_with_end),
-    velt_common::std_hook!(sched_task_id),
 ];
+
+/// What std's code asks the executor for by name, with the hook lowering calls for it (velt_vir
+/// `lower/sched.rs`): the externs it serves (velt_common `SCHED_EXTERNS`) and `sleep`. Each hook is
+/// checked once live code asks for its job ([`sched_job_hooks`]), so a program that only
+/// awaits has no timer's code checked.
+pub(super) const SCHED_JOBS: &[(&str, &str)] = &[
+    (
+        "velt_sched_microtask",
+        velt_common::std_hook!(sched_microtask),
+    ),
+    (
+        "velt_sched_latch_new",
+        velt_common::std_hook!(sched_latch_new),
+    ),
+    (
+        "velt_sched_latch_free",
+        velt_common::std_hook!(sched_latch_free),
+    ),
+    (
+        "velt_sched_latch_open",
+        velt_common::std_hook!(sched_latch_open),
+    ),
+    (
+        "velt_sched_latch_wait",
+        velt_common::std_hook!(sched_latch_wait),
+    ),
+    (
+        "velt_sched_keep_alive_acquire",
+        velt_common::std_hook!(sched_keep_alive_acquire),
+    ),
+    (
+        "velt_sched_keep_alive_release",
+        velt_common::std_hook!(sched_keep_alive_release),
+    ),
+    (
+        "velt_sched_timer_unref_due",
+        velt_common::std_hook!(sched_unref_due),
+    ),
+    (
+        "velt_sched_timer_new",
+        velt_common::std_hook!(sched_timer_new),
+    ),
+    (
+        "velt_sched_timer_turn",
+        velt_common::std_hook!(sched_timer_turn),
+    ),
+    (
+        "velt_sched_timer_again",
+        velt_common::std_hook!(sched_timer_again),
+    ),
+    (
+        "velt_sched_timer_clear",
+        velt_common::std_hook!(sched_timer_clear),
+    ),
+    (
+        "velt_sched_timer_free",
+        velt_common::std_hook!(sched_timer_free),
+    ),
+    (
+        "velt_sched_uncaught_now",
+        velt_common::std_hook!(sched_uncaught_now),
+    ),
+    ("velt_sched_task_id", velt_common::std_hook!(sched_task_id)),
+    (SLEEP, velt_common::std_hook!(sched_sleep)),
+];
+
+/// `sleep` in [`SCHED_JOBS`], an intrinsic and no extern.
+pub(super) const SLEEP: &str = "sleep";
+
+/// The bit of job `name` in a set of [`SCHED_JOBS`]; 0 for what is none.
+pub(super) fn job_bit(name: &str) -> u32 {
+    (SCHED_JOBS.iter().position(|j| j.0 == name)).map_or(0, |i| 1 << i)
+}
+
+/// Adds the hooks of the jobs live code asks the executor for ([`SCHED_JOBS`]) to `found`, each the
+/// first time.
+pub(super) fn sched_job_hooks(cx: &mut Ctx, found: &mut Vec<DefId>) {
+    let new = cx.lazy.live.jobs & !cx.lazy.sched_jobs;
+    if new == 0 {
+        return;
+    }
+    if cx.lazy.live.finishing {
+        // As the executor itself ([`super::sched_hooks`]): the next round has them.
+        cx.lazy.live.late.jobs |= new;
+        return;
+    }
+    cx.lazy.sched_jobs |= new;
+    if super::hook_stubs::executor_declared(cx) {
+        return;
+    }
+    let asked = |i: &usize| new & (1 << i) != 0;
+    let names: Vec<&str> = ((0..SCHED_JOBS.len()).filter(asked))
+        .map(|i| SCHED_JOBS[i].1)
+        .collect();
+    super::demanded::hooks(cx, &names, found);
+}
 
 /// The debug cell check's hooks under the executor in Velt (sched_cells.velt): only a debug
 /// compiler emits the checks (velt_vir `LowerOptions::cell_checks`), so only it loads them.
