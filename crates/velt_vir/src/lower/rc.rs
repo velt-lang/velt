@@ -455,8 +455,19 @@ impl FnLower<'_, '_> {
     }
 
     /// [`counted_alloc`](Self::counted_alloc) of a value of type `ty`: one made in a `read`
-    /// callback is the reader's own (lock set).
+    /// callback is the reader's own (lock set). Its `any` table is there, unless it is a copy
+    /// ([`Self::counted_alloc_copy`]).
     pub(super) fn counted_alloc_of(&mut self, layout: Ty, ty: TyId) -> Operand {
+        debug_assert!(
+            self.dead() || !self.cx.unmade(ty),
+            "ICE: a `{}` is allocated, and its `any` table isn't built (`note_made`)",
+            self.cx.type_name(ty)
+        );
+        self.counted_alloc_copy(layout, ty)
+    }
+
+    /// [`Self::counted_alloc_of`] for the copy of a value there is, which was made elsewhere.
+    pub(super) fn counted_alloc_copy(&mut self, layout: Ty, ty: TyId) -> Operand {
         let p = self.counted_alloc(layout);
         if self.cx.tracked_class(ty) {
             // As `object_alloc`'s: a collection may reach it before every field is written.
