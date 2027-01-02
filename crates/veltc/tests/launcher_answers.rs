@@ -88,3 +88,19 @@ fn an_unchanged_program_is_checked_and_built_once() {
     let third = velt(&launcher, dir, &args, &[]);
     assert!(third.contains(unchanged), "built again for `+dev`: {third}");
 }
+
+/// The launcher starts the compiler itself only for a toolchain of its own version (`direct.velt`), and
+/// `self-update` compares that version with the releases': a release that raises one without the other would
+/// do both wrong, without a word.
+#[test]
+fn the_launcher_has_the_compiler_s_version() {
+    const MANIFEST: &str = include_str!("../../../packages/velt-launcher/package.velt");
+    let version = (MANIFEST.lines())
+        .find_map(|l| l.trim().strip_prefix("version: \"")?.split('"').next())
+        .expect("a version");
+    assert_eq!(
+        version,
+        env!("CARGO_PKG_VERSION"),
+        "packages/velt-launcher/package.velt"
+    );
+}
