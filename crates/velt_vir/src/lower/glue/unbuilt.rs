@@ -12,7 +12,7 @@
 //! Not in a pass whose context is kept for the next edit (`Cx::finish_kept`, `velt dev`): what is made
 //! after that edit may have its table built in the static its code names already.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::{BTreeMap, Entry};
 
 use rustc_hash::FxHashSet;
 
@@ -98,7 +98,9 @@ type Signature = (Vec<Ty>, Ty);
 
 impl Cx<'_> {
     /// Each slot of the `any` tables this pass built that holds a function, with the signature it has: a slot
-    /// has one for all types, and one no table has nothing calls.
+    /// no table has nothing calls. A slot has one for all types, but for one that a record's table and an
+    /// object's use each for its own (21, any_named_get.rs and any_receiver.rs), which nothing calls before
+    /// another slot of the same table answered: the first by name there, as the tables come in no order.
     fn slot_signatures(&self) -> BTreeMap<i128, Signature> {
         let any = self.hir.any_impl();
         let mut found = BTreeMap::new();
@@ -108,8 +110,23 @@ impl Cx<'_> {
             for (at, c) in &self.statics[t.0 as usize].relocs {
                 let slot = i128::from(*at / 8) - HIDDEN;
                 let Const::Func(f) = c else { continue };
-                if let Some(f) = self.funcs[f.0 as usize].as_ref() {
-                    (found.entry(slot)).or_insert_with(|| (f.params.clone(), f.ret));
+                let Some(f) = self.funcs[f.0 as usize].as_ref() else {
+                    continue;
+                };
+                let name = |(params, ret): &Signature| format!("{params:?} {ret:?}");
+                match found.entry(slot) {
+                    Entry::Vacant(e) => {
+                        e.insert((f.params.clone(), f.ret));
+                    }
+                    Entry::Occupied(mut e) => {
+                        let (params, ret) = e.get();
+                        if (params, *ret) != (&f.params, f.ret) {
+                            let other = (f.params.clone(), f.ret);
+                            if name(&other) < name(e.get()) {
+                                e.insert(other);
+                            }
+                        }
+                    }
                 }
             }
         }
