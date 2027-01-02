@@ -1,0 +1,17 @@
+// A `RawChildren` that names no tags.
+export { Element, Fragment, jsx, jsxComponent, Out } from "../../_jsx_write/core";
+export type { AttrValue, Child, IntrinsicElements } from "../../_jsx_write/core";
+export {
+  jsxWriteAttr,
+  jsxWriteChild,
+  jsxWriteMarkup,
+  jsxWriteText,
+  jsxWritten,
+} from "../../_jsx_write/out/jsx-runtime";
+import { Out } from "../../_jsx_write/core";
+
+export type RawChildren = "p" | number;
+
+export function jsxWriteRaw(out: Out, tag: string, open: string, fixed: boolean, child: string): void {
+  out.add(child);
+}

@@ -81,6 +81,8 @@ pub(super) struct Cx<'h> {
     pub(super) heap_hooks: bool,
     /// End `velt_main` and every exit with the checking allocator's report (`heap_checks`).
     pub(super) heap_checks: bool,
+    /// The program is a library (`LowerOptions::library`).
+    pub(super) library: bool,
     /// The target triple, for C and host functions (`LowerOptions::target`).
     pub(super) target: String,
     /// CPU checks known while lowering (cpu_checks.rs).
@@ -233,6 +235,7 @@ pub(super) struct Cx<'h> {
     /// The cycle collector's descriptor of each cycle-capable class a release site needed
     /// (glue/cycle_desc.rs), and the table `main` registers them in, filled in last.
     pub(super) cycle_descs: FxHashMap<TyId, StaticId>,
+    pub(super) cycle_cell_descs: FxHashMap<TyId, StaticId>, // and of the tracked cells, by value
     pub(super) cycle_table: Option<StaticId>,
     /// The class id number of each `struct` type with an interface table (class_test.rs
     /// `VALUE_IDS`), in the order the tables are made.
@@ -256,6 +259,9 @@ pub(super) struct Cx<'h> {
     /// Params given `noalias` or `frozen`, with their types, for `unfreeze_module_reach`
     /// (boxing/module_reach.rs); those of the function being declared until it is built.
     pub(super) unique_params: Vec<(FuncId, u32, TyId)>,
+    /// Those, and whether module state reached values of the type, for a save after which it has other slots
+    /// (`Cx::reached_otherwise`).
+    pub(super) was_unique: Vec<(FuncId, u32, TyId, bool)>,
     pub(super) declared_unique: Vec<(u32, TyId)>,
     /// Functions currently being built (eager builds of poll functions detect recursion).
     pub(super) building: FxHashSet<FuncId>,
@@ -381,6 +387,8 @@ pub(super) struct Cx<'h> {
     pub(super) mutex_memo: FxHashMap<(TyId, u32, bool), bool>,
     /// One type per anonymous object shape (types.rs `canon`).
     pub(super) anon: types::AnonShapes,
+    /// What of it was kept while something is asked (types/asking.rs).
+    pub(super) asked: types::asking::Asked,
     /// The value types whose promises all reject with `any` (promise_payloads.rs).
     pub(super) rejecting: super::promise_payloads::Rejecting,
     /// What things are called when functions ask about them, once asked for (names.rs).

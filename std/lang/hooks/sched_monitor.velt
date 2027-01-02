@@ -31,7 +31,7 @@
 
 import { export as cExport } from "velt/ffi/export";
 import { Ptr } from "velt/ffi/ptr";
-import { exportedAddress, noInline } from "velt/lang/intrinsics";
+import { exportedAddress, noInline, stdUsed } from "velt/lang/intrinsics";
 import * as r from "#reactor";
 import * as th from "#sched-thread";
 import * as dbg from "./sched_debug";
@@ -86,69 +86,72 @@ export function start(g: usize): bool {
 
 @cExport("std_sched_monitor")
 function monitorMain(arg: Ptr<u8> | null): Ptr<u8> | null {
-  const g = m.addr(arg);
-  nameThread("velt-monitor");
-  // Its waits' count and the sources it makes due, while it delivers a stalled worker's events.
-  m.swap(g + t.E_MON_IO, io.openBare());
-  let nextTick = sp.now() + TICK;
-  let lastPass = sp.now();
-  let idleHurries: usize = 0;
-  // The ticks until `nextTick` (`LAZY_NAP` while only a lazy worker 0 runs, unwatched).
-  let step: usize = 1;
-  // Worker 0's lazy poll is watched closely (sched_monitor_lazy.velt `lazyDuties`).
-  let close = false;
-  while (true) {
-    if (ms.allParked(g) && !ld.unled(g)) {
-      if (m.ld(g + t.E_RESCUE) !== 0 && rx.idleDuties(g)) {
-        // Spares asked to retire: their answers come within a tick.
-        nap(g, TICK);
+  if (stdUsed("spawns")) {
+    const g = m.addr(arg);
+    nameThread("velt-monitor");
+    // Its waits' count and the sources it makes due, while it delivers a stalled worker's events.
+    m.swap(g + t.E_MON_IO, io.openBare());
+    let nextTick = sp.now() + TICK;
+    let lastPass = sp.now();
+    let idleHurries: usize = 0;
+    // The ticks until `nextTick` (`LAZY_NAP` while only a lazy worker 0 runs, unwatched).
+    let step: usize = 1;
+    // Worker 0's lazy poll is watched closely (sched_monitor_lazy.velt `lazyDuties`).
+    let close = false;
+    while (true) {
+      if (ms.allParked(g) && !ld.unled(g)) {
+        if (m.ld(g + t.E_RESCUE) !== 0 && rx.idleDuties(g)) {
+          // Spares asked to retire: their answers come within a tick.
+          nap(g, TICK);
+          continue;
+        }
+        ms.sleepWhileParked(g);
+        nextTick = sp.now() + TICK;
+        step = 1;
         continue;
       }
-      ms.sleepWhileParked(g);
-      nextTick = sp.now() + TICK;
-      step = 1;
-      continue;
-    }
-    // Slow mode published before the last look at the watches: a watch stored after it sees
-    // `E_MON_FAST` clear and hurries.
-    let fast = watching(g);
-    m.store32(g + t.E_MON_FAST, fast ? 1 : 0);
-    if (!fast && watching(g)) {
-      fast = true;
-      m.store32(g + t.E_MON_FAST, 1);
-    }
-    const n0 = sp.now();
-    const untilTick = nextTick > n0 ? nextTick - n0 : 0;
-    if (nap(g, fast && untilTick > FAST_TICK ? FAST_TICK : untilTick)) {
-      idleHurries++;
-      if (idleHurries >= HURRY_LIMIT) {
-        m.store32(g + t.E_MON_CALM, 1);
+      // Slow mode published before the last look at the watches: a watch stored after it sees
+      // `E_MON_FAST` clear and hurries.
+      let fast = watching(g);
+      m.store32(g + t.E_MON_FAST, fast ? 1 : 0);
+      if (!fast && watching(g)) {
+        fast = true;
+        m.store32(g + t.E_MON_FAST, 1);
       }
-    }
-    const nw = sp.now();
-    // Passes a fast tick apart at least: a poll seen twice has lasted that long.
-    if (nw - lastPass >= FAST_TICK) {
-      lastPass = nw;
-      if (startFresh(g) > 0) {
-        idleHurries = 0;
-        m.store32(g + t.E_MON_CALM, 0);
+      const n0 = sp.now();
+      const untilTick = nextTick > n0 ? nextTick - n0 : 0;
+      if (nap(g, fast && untilTick > FAST_TICK ? FAST_TICK : untilTick)) {
+        idleHurries++;
+        if (idleHurries >= HURRY_LIMIT) {
+          m.store32(g + t.E_MON_CALM, 1);
+        }
       }
-    }
-    if (nw < nextTick) {
-      continue;
-    }
-    const ticks = m.load(g + t.E_TICKS) + step;
-    m.swap(g + t.E_TICKS, ticks);
-    ld.tick(nw as u64);
-    close = false;
-    if (m.ld(g + t.E_RESCUE) !== 0 && !rx.relaxDuties(g, ticks)) {
-      if (m.load(g + t.E_LAZY) !== 0) {
-        close = lazy.lazyDuties(g, ticks);
+      const nw = sp.now();
+      // Passes a fast tick apart at least: a poll seen twice has lasted that long.
+      if (nw - lastPass >= FAST_TICK) {
+        lastPass = nw;
+        if (startFresh(g) > 0) {
+          idleHurries = 0;
+          m.store32(g + t.E_MON_CALM, 0);
+        }
       }
-      stallDuties(g, ticks);
+      if (nw < nextTick) {
+        continue;
+      }
+      const ticks = m.load(g + t.E_TICKS) + step;
+      m.swap(g + t.E_TICKS, ticks);
+      ld.tick(nw as u64);
+      close = false;
+      if (m.ld(g + t.E_RESCUE) !== 0 && !rx.relaxDuties(g, ticks)) {
+        if (m.load(g + t.E_LAZY) !== 0) {
+          close = lazy.lazyDuties(g, ticks);
+        }
+        stallDuties(g, ticks);
+      }
+      step = !close && napsLong(g) ? LAZY_NAP : 1;
+      nextTick = nw + TICK * step;
     }
-    step = !close && napsLong(g) ? LAZY_NAP : 1;
-    nextTick = nw + TICK * step;
+    return null;
   }
   return null;
 }

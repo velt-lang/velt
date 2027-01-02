@@ -25,6 +25,7 @@ mod playground;
 pub(crate) mod project;
 mod target_packs;
 pub mod test;
+mod tools;
 mod ts_compat;
 pub(crate) mod version;
 pub(crate) mod warm;

@@ -164,6 +164,7 @@ impl FnCx<'_, '_> {
                 span,
                 methods: vec![],
                 sig: None,
+                own: None,
                 dynamic: false,
                 plain: false,
                 partial_of: Some(of),
