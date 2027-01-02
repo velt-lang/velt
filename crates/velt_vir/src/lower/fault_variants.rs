@@ -30,8 +30,9 @@ impl FnLower<'_, '_> {
         if !self.user_body || self.dead() {
             return None;
         }
-        use velt_common::std_hooks::{fault_variant, range_fault};
+        use velt_common::std_hooks::{fault_variant, leaving_variant, range_fault};
         let v = match range_fault(name) {
+            Some(f) if !self.in_try() => self.cx.std_hook_live(leaving_variant(f))?,
             // Checked where sema found such a call in a `try`.
             Some(f) => self.cx.std_hook_live(f.variant)?,
             None => self.cx.std_hook_if_loaded(fault_variant(name)?)?,

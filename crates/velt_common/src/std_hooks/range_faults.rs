@@ -175,6 +175,17 @@ pub fn range_fault(name: &str) -> Option<&'static RangeFault> {
     RANGE_FAULTS.iter().find(|f| f.function == name)
 }
 
+/// The variant of the function of `f` for a call whose error no `catch` of the same function takes: that
+/// of a `catch`, or one that refuses less, where Node refuses what a program of Velt's may ask for.
+pub fn leaving_variant(f: &RangeFault) -> &'static str {
+    match f.variant {
+        "std/lang/hooks/range_array::arrayFilledOrThrow" => {
+            "std/lang/hooks/range_array::arrayFilledLeaving"
+        }
+        v => v,
+    }
+}
+
 /// Does a call of `f` with arguments `literals` (each an integer literal's value, `None` for any
 /// other expression) raise nothing?
 pub fn literal_passes(f: &RangeFault, literals: &[Option<u128>]) -> bool {

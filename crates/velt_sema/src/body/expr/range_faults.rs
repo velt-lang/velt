@@ -6,7 +6,7 @@
 //! lowering to call (velt_vir `fault_variants.rs`), also for a call outside of a `try`, whose error
 //! leaves the function.
 
-use velt_common::std_hooks::{literal_passes, range_fault, HOOKS};
+use velt_common::std_hooks::{leaving_variant, literal_passes, range_fault, HOOKS};
 
 use super::catch_any::AnyTry;
 use crate::body::FnCx;
@@ -50,9 +50,15 @@ impl FnCx<'_, '_> {
         ) {
             return;
         }
-        let variant = (HOOKS.iter())
-            .position(|h| h.qualified() == fault.variant)
-            .expect("ICE: a range fault's variant is a hook");
+        let hook = |name: &str| {
+            (HOOKS.iter())
+                .position(|h| h.qualified() == name)
+                .expect("ICE: a range fault's variant is a hook")
+        };
+        let (variant, leaving) = (hook(fault.variant), hook(leaving_variant(fault)));
+        if leaving != variant && self.cx.hook_fn(&HOOKS[leaving], h.span).is_some() {
+            crate::body::lazy_std::ask_hook(self.cx, leaving);
+        }
         if self.cx.hook_fn(&HOOKS[variant], h.span).is_some() {
             crate::body::lazy_std::ask_hook(self.cx, variant);
             // Those that throw a `TypeError` are of a call through `any`, counted as such.

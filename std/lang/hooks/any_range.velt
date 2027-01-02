@@ -70,7 +70,8 @@ export function anyLengthPass(v: any, n: any): void {}
 /** Throws the `RangeError` of `v.length = n` for an array `v` and a number `n` that is no length. */
 export function anyLengthOrThrow(v: any, n: any): void {
   if (typeof n === "number" && !(n >= 0 && Math.trunc(n) === n && n <= 4294967295)) {
-    if (Array.isArray(v)) {
+    // (One longer than JavaScript's is still cut: range_array.velt.)
+    if (Array.isArray(v) && !(Math.trunc(n) === n && n >= 0 && n <= (v.length as number))) {
       throw new RangeError("Invalid array length");
     }
   }

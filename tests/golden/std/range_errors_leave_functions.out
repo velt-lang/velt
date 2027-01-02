@@ -13,6 +13,7 @@ with true Invalid index : 200
 length true Invalid array length
 generator true Invalid count value: -1
 async qq
-task qq
+async spawn is not defined
 async Invalid count value: -3
-task Invalid count value: -4
+task spawn is not defined
+RangeError Invalid array length

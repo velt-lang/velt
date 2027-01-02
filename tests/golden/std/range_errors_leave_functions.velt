@@ -80,3 +80,11 @@ try {
 } catch (e) {
   console.log("task", (e as Error).message);
 }
+
+// Under a `catch` of the same function a list longer than JavaScript's is its `RangeError`.
+const many = Number("8589934592");
+try {
+  new Array<number>(many).fill(0);
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
