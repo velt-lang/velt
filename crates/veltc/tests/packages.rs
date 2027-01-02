@@ -5,7 +5,8 @@
 //! allocator (`VELT_DEBUG_ALLOC=1`: a use after free or a double free aborts, and the block
 //! counters on: `VELT_RC_STATS=1`, so a test file that leaves a block unfreed fails). The release
 //! builds, most of the time, are ignored tests (`-- --ignored`), which the nightly run has. A run
-//! (or shard) is killed after 10 minutes, 15 in release (`VELT_PACKAGES_TIMEOUT`, in seconds), and its
+//! (or shard, all its files together) is killed after 15 minutes (`VELT_PACKAGES_TIMEOUT`, in
+//! seconds), and its
 //! report names the test files it had not reported yet. A package with C
 //! `sources` builds them with zig first (into `packages/<name>/target/velt-native/`, kept between
 //! runs, as `velt` does for any package that it builds locally). A package where no test ran fails
@@ -56,13 +57,12 @@ fn packages(root: &Path) -> Vec<PathBuf> {
     packages
 }
 
-/// How long one package's `velt test`, or one shard's runs, may take (`VELT_PACKAGES_TIMEOUT`,
+/// How long one package's `velt test`, or one shard's runs together, may take (`VELT_PACKAGES_TIMEOUT`,
 /// seconds): under CI's limit on a test (20 minutes, `.config/nextest.toml`), which doesn't say
-/// what hung, and several times what the slowest takes.
-fn limit(release: bool) -> Duration {
+/// what was running. Four files of velt-cli took nearly ten minutes on a slow Windows runner (#8680).
+fn limit() -> Duration {
     let secs = std::env::var("VELT_PACKAGES_TIMEOUT").ok();
-    let default = if release { 900 } else { 600 };
-    Duration::from_secs(secs.and_then(|s| s.parse().ok()).unwrap_or(default))
+    Duration::from_secs(secs.and_then(|s| s.parse().ok()).unwrap_or(15 * 60))
 }
 
 /// The test files (`*.test.velt`) under `dir`, outside `target/`, appended to `out`.
@@ -136,7 +136,7 @@ fn run_tests(
         None => vec![None],
     };
     let registry = test_dir::TestDir::new();
-    let limit = limit(release);
+    let limit = limit();
     let start = Instant::now();
     let mut lock = Some(lock);
     let (mut stdout, mut stderr) = (String::new(), String::new());
@@ -169,18 +169,20 @@ fn run_tests(
             .env_remove("VELT_CLI")
             .env_remove("CLICOLOR_FORCE")
             .env("NO_COLOR", "1");
-        let left = limit.saturating_sub(start.elapsed());
-        let (out, killed) = timed_output::output_within(&mut command, left);
+        // What the files before it left: a slow machine's last file may get seconds.
+        let had = limit.saturating_sub(start.elapsed());
+        let (out, killed) = timed_output::output_within(&mut command, had);
         lock = None;
         let out_text = String::from_utf8_lossy(&out.stdout);
         stdout.push_str(&out_text);
         stderr.push_str(&String::from_utf8_lossy(&out.stderr));
         let what = file.map_or_else(|| "`velt test`".into(), |f| format!("`velt test {f}`"));
-        if killed || left.is_zero() {
+        if killed || had.is_zero() {
             let left = unreported(&stdout, &files);
             why = Some(format!(
-                "{what} was still running after {} s, killed; {} of its {} test files reported, \
-                 not yet: {}",
+                "{what} was killed {} s after its start, as the {} s for all were over; {} of the \
+                 {} test files reported, not yet: {}",
+                had.as_secs(),
                 limit.as_secs(),
                 files.len() - left.len(),
                 files.len(),
