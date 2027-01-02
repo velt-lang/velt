@@ -101,7 +101,8 @@ pub(super) fn refused(p: &Program, types: &TyTable, t: TyId) -> bool {
     part(p, types, t, &mut |_, k| match k {
         TyKind::Symbol => true,
         TyKind::Adt(d, _) => {
-            p.null_proto_records && matches!(p.def(*d), Def::Adt(a) if a.name.ends_with("::Record"))
+            p.null_proto_records
+                && matches!(p.def(*d), Def::Adt(a) if a.name == velt_common::std_item!(prelude_record, "Record"))
         }
         _ => false,
     })

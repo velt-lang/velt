@@ -532,7 +532,7 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
 - **`RwLock` read mode** shares objects between readers with the lock-set bits. An object that a
   reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
   knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
-  may make one (of a class that can hold what the lock does: velt_vir `boxing/reads_built.rs`), a
+  may make one (of a class that can hold what the lock does, or the cell of a variable on a ring of closures: velt_vir `boxing/reads_built.rs`), a
   `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the other readers, with a set
   of the callback's own. The search at its end runs in read mode: the glue that drops garbage lets go of
   nothing of the lock's, which was not counted, and touches no count of it either, as a class that a

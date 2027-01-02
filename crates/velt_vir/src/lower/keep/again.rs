@@ -387,7 +387,8 @@ impl<'h> Cx<'h> {
 }
 
 fn level_of(level: u32) -> Option<Quiet> {
-    [Quiet::Strict, Quiet::Borrows, Quiet::PlainArrays]
+    use Quiet::*;
+    [Strict, Borrows, PlainArrays, Callback]
         .into_iter()
         .find(|q| *q as u32 == level)
 }
