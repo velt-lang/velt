@@ -1,0 +1,61 @@
+// `a && f()` with a function that gives nothing is what `a` is where that is falsy, else `undefined`.
+let n = 0;
+function f(): void {
+  n++;
+}
+function id<T>(x: T): T {
+  return x;
+}
+const yes = process.argv.length > 0;
+const no = process.argv.length > 99;
+
+const k = yes && f();
+const m = no && f();
+console.log(k, m, n);
+let v = yes && f();
+v = no && f();
+console.log(v, typeof v, id(yes && f()), id(no && f()));
+
+function each(s: string, c: number, o: { a: number } | null, l: string[]): void {
+  const a = s && f();
+  const b = c && f();
+  const d = o && f();
+  const e = l.length && f();
+  const g = l && f();
+  const h = c > 3 && s && f();
+  const i = s || f();
+  const j = o ?? f();
+  const q = c > 3 || f();
+  console.log(a, b, d, e, g, h, i, j, q);
+}
+each("", 0, null, []);
+each("x", 7, { a: 1 }, ["y"]);
+
+const back = (): unknown => no && f();
+const plain = () => yes && f();
+console.log(back(), plain(), `${no && f()}`, no ? 1 : yes && f());
+const cb: () => void = () => yes && f();
+cb();
+console.log(
+  [1, 2].map((x) => x > 1 && cb()),
+  n,
+);
+
+type On = { on?: () => void; done: boolean };
+const on: On = { on: () => void n++, done: false };
+const off: On = { done: true };
+console.log(on.on && on.on(), off.on && off.on(), off.done && on.on?.(), n);
+
+const any: any = { yes: 1, zero: 0 };
+let w = any.yes && f();
+w = any.zero && f();
+console.log(w, id(any.zero && f()), id(any.yes && f()));
+
+async function wait(): Promise<void> {
+  n++;
+}
+for (const c of [true, false]) {
+  const a = c && (await wait());
+  console.log(a, await (c && wait()));
+}
+console.log(n);
