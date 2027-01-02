@@ -1,0 +1,19 @@
+// A module constant that is a tuple, given under a lock to functions that unpack it or hand it back:
+// it can't be module state there, and the program is taken as it is (#2331).
+const range: [number, number] = [1, 2];
+const other: [number, number] = [3, 4];
+function sum(p: [number, number]): number {
+  const [a, b] = p;
+  return a + b;
+}
+function same(p: [number, number]): [number, number] {
+  return p;
+}
+const lock = shared(new Mutex<number>(0));
+lock.with((n) => {
+  console.log(sum(range), same(other)[1]);
+});
+async function later(): Promise<number> {
+  return sum(range) + same(other)[0];
+}
+console.log(await spawn(later()), sum(other));
