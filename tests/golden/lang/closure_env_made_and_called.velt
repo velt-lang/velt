@@ -38,21 +38,7 @@ function overlapping(out: string[], n: number): string {
   return seen.join();
 }
 
-// Kept by the function it makes itself known to.
 const kept: Job[] = [];
-function keeping(part: Part): Job {
-  const me: Job = () => {
-    if (kept.length < 3) {
-      kept.push(me);
-    }
-    return part.name.length;
-  };
-  return me;
-}
-function calledAndKept(name: string): number {
-  const job = keeping(new Part(name));
-  return job() + job();
-}
 
 // Kept on one path only.
 function sometimes(out: string[], n: number): number {
@@ -71,6 +57,7 @@ class Carrier extends Error {
     this.job = job;
   }
 }
+
 function throwing(part: Part): () => void {
   let n = 0;
   return () => {
@@ -78,6 +65,7 @@ function throwing(part: Part): () => void {
     throw new Carrier(() => part.name.length * 10 + n);
   };
 }
+
 function caught(name: string): number {
   try {
     const run = throwing(new Part(name));
@@ -89,6 +77,7 @@ function caught(name: string): number {
   }
   return -1;
 }
+
 function stopped(part: Part): Job {
   return () => {
     if (part.name.length > 2) {
@@ -97,6 +86,7 @@ function stopped(part: Part): Job {
     return part.name.length;
   };
 }
+
 function stoppedOrNot(name: string): string {
   try {
     const run = stopped(new Part(name));
@@ -111,9 +101,11 @@ function either(out: string[], n: number): number {
   const job = n > 2 ? adder(out, n) : adder(out, -n);
   return job() * 2 + job();
 }
+
 function twice(job: Job): number {
   return job() + job();
 }
+
 function givenOn(out: string[], n: number): number {
   const job = adder(out, n);
   return twice(job) + job();
@@ -128,6 +120,7 @@ function nest(depth: number, out: string[]): Job {
     return inner === undefined ? 1 : inner() + 1;
   };
 }
+
 function nested(depth: number): string {
   const out: string[] = [];
   const job = nest(depth, out);
@@ -157,6 +150,7 @@ async function later(out: string[], n: number): Promise<number> {
   await Promise.resolve();
   return first + job();
 }
+
 function* steps(out: string[], n: number): Generator<number> {
   const job = adder(out, n);
   yield job();
@@ -182,9 +176,6 @@ async function main() {
   console.log(overlapping(out, 4), out.join());
   out.length = 0;
 
-  console.log(calledAndKept("four"), calledAndKept("seven"), kept.length);
-  console.log(kept.map((k) => k()).join(), kept[0] === kept[1]);
-  kept.length = 0;
   console.log(sometimes(out, 1), sometimes(out, 2), sometimes(out, 4), kept.map((k) => k()).join());
   kept.length = 0;
 
@@ -199,4 +190,5 @@ async function main() {
   console.log(await later(out, 3), (await Promise.all([later(out, 1), later(out, 2)])).join());
   console.log([...steps(out, 7)].join(), same(out), out.length);
 }
+
 main();

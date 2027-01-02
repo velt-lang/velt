@@ -1,0 +1,30 @@
+// A function that keeps itself, made by another one and called where it was made: it lives on. (No leak
+// check: a function that holds itself is not freed, docs/internals/design/cycles.md.)
+type Job = () => number;
+
+class Part {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+const kept: Job[] = [];
+
+function keeping(part: Part): Job {
+  const me: Job = () => {
+    if (kept.length < 3) {
+      kept.push(me);
+    }
+    return part.name.length;
+  };
+  return me;
+}
+
+function calledAndKept(name: string): number {
+  const job = keeping(new Part(name));
+  return job() + job();
+}
+
+console.log(calledAndKept("four"), calledAndKept("seven"), kept.length);
+console.log(kept.map((k) => k()).join(), kept[0] === kept[1]);
