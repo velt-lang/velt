@@ -157,19 +157,17 @@ console.log(copy(own).left);";
 /// a mark.
 #[test]
 fn a_type_that_keeps_a_frozen_mark_has_no_any_glue_for_it() {
-    let part = "type Other = { code: number };
-const others: Other[] = [{ code: 1 }];
-Object.freeze(others[0]);
-kept.on = (s: Other) => { console.log(Object.isFrozen(s)); };
+    let part = "const all: Small[] = [own, { left: 4 }];
+Object.freeze(all[1]);
 Object.freeze(counter);
-console.log(Object.isFrozen(others[0]), Object.isFrozen(own), Object.isFrozen(counter));";
+console.log(Object.isFrozen(all[1]), Object.isFrozen(all[0]), Object.isFrozen(counter));";
     let (slots, out) = beside_proxies(part, "");
-    assert_eq!(out, "true false true\nfunction 1 3\n");
+    assert_eq!(out, "true false true\nundefined 1 3\n");
     assert!(!slots, "the `any` slots of a type no `any` holds");
     let frozen = "Object.freeze(own);
 const held: any = own;
-console.log(Object.isFrozen(held), Object.isFrozen(reactive(own)));";
+console.log(held.left, Object.isFrozen(reactive(own)));";
     let (slots, out) = beside_proxies(part, frozen);
-    assert_eq!(out, "true false true\ntrue true\nfunction 1 3\n");
+    assert_eq!(out, "true false true\n3 true\nundefined 1 3\n");
     assert!(slots, "a value held as `any` without its type's slots");
 }
