@@ -207,6 +207,9 @@ async function main(): Promise<void> {
   const c = u as P;
   c.h.isServer = false;
   console.log(o.h.isServer);
+  const hs: unknown = [o.h];
+  (hs as Helper[])[0].isServer = true;
+  console.log(o.h.isServer);
   const l: unknown = [{ x: 1, q: 2 }];
   console.log((l as R[])[0].x);
   const byKey: unknown = { a: { x: 1, q: 2 } };
