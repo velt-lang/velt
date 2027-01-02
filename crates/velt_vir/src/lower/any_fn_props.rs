@@ -28,7 +28,7 @@ use super::any_set::ST_FN_READ_ONLY;
 use super::app_fn_values::{CHANGED_READ, ST_FN_CHANGED};
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower, ScopeKind};
+use super::{cint, Cx, FnLower, ScopeKind};
 use crate::vir::{self, BlockId, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 /// The hidden field of a function with members that holds the function (velt_sema `callables.rs`).
@@ -45,6 +45,26 @@ fn read_within(mut e: &hir::Expr) -> usize {
             hir::ExprKind::Block(b) if b.value.is_some() => b.value.as_ref().map_or(e, |v| v),
             _ => return std::ptr::from_ref(e) as usize,
         };
+    }
+}
+
+impl Cx<'_> {
+    /// The members of the functions the program made plain ones of ([`FnLower::note_bared_fn`]), sorted.
+    pub(in crate::lower) fn bared_names(&mut self) -> Vec<String> {
+        super::record::answer("bared_names", (), |o| {
+            let bared: Vec<TyId> = self.boxing.bared_fns.all(o).copied().collect();
+            let mut names: Vec<String> = vec![];
+            for t in bared {
+                if let TyKind::Adt(d, _) = self.kind(t) {
+                    let fields = &self.adt_def(d).fields;
+                    names.extend(fields.iter().map(|f| f.name.clone()));
+                }
+            }
+            names.retain(|n| !n.starts_with('#'));
+            names.sort();
+            names.dedup();
+            names
+        })
     }
 }
 
@@ -269,19 +289,7 @@ impl FnLower<'_, '_> {
     /// members of the functions the program made plain ones of. A function that lacks one can't be told
     /// from one that lost it, so such a key is not supported. Continues in the block for another key.
     pub(super) fn bared_members(&mut self, key: vir::Local) {
-        let bared = super::record::answer("bared_fns", (), |o| {
-            self.cx.boxing.bared_fns.all(o).copied().collect::<Vec<_>>()
-        });
-        let mut names: Vec<String> = vec![];
-        for t in bared {
-            if let TyKind::Adt(d, _) = self.cx.kind(t) {
-                let fields = &self.cx.adt_def(d).fields;
-                names.extend(fields.iter().map(|f| f.name.clone()));
-            }
-        }
-        names.retain(|n| !n.starts_with('#'));
-        names.sort();
-        names.dedup();
+        let names = self.cx.bared_names();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         self.has_names(key, &names, ST_UNSUPPORTED);
     }
