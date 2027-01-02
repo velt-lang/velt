@@ -82,6 +82,7 @@ pub(crate) use looked::project_settled;
 pub use looked::Looked;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
+pub(crate) use output::library_name;
 use output::{codegen_units, link_stage, write_file};
 pub use output::{default_dir, OutputPaths};
 pub use outside::check_generator_host;
@@ -300,6 +301,8 @@ pub struct Session {
     pub clang: Option<String>,
     /// Objects of std functions the program links instead of compiling (`std_cache`).
     pub std_objects: Vec<PathBuf>,
+    /// What a library gives its host (`--emit lib`).
+    library: Option<Vec<String>>,
     /// Lowering also reports the cycle-capable entries (`velt_vir::lower_with_cycle_sites`)
     /// into [`Session::cycle_sites`], their spans in [`Session::sm`]: `velt check --perf`.
     pub want_cycle_sites: bool,
@@ -540,6 +543,7 @@ fn lower_checked(
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
+        library: opts.emit.library(),
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         native_threads: &native_threads,
         cycle_sites: false,
@@ -548,10 +552,10 @@ fn lower_checked(
         // The JIT's program calls it where `velt dev`'s library of lasting modules has it.
         executor_object: match dest {
             VirFor::Jit => lasting::has(std_hooks::prebuilt::EXECUTOR),
-            _ => std_hooks::prebuilt::executor_object(
-                velt_codegen_llvm::is_wasm(&target),
-                opts.release,
-            ),
+            _ => {
+                let wasm = velt_codegen_llvm::is_wasm(&target);
+                !opts.emit.library() && std_hooks::prebuilt::executor_object(wasm, opts.release)
+            }
         },
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),
