@@ -75,6 +75,12 @@ impl Drop for Fast {
     }
 }
 
+/// What a release link adds for mold and lld: one function of those with the same code
+/// ([`crate::lld::FOLD_EQUAL`]). GNU ld, which links when theirs failed, doesn't know it.
+pub(crate) fn fold_equal(release: bool) -> Option<String> {
+    release.then(|| format!("-Wl,{}", crate::lld::FOLD_EQUAL))
+}
+
 /// The faster link for the linker found on `PATH`, if any. Keep it until the link is done.
 pub(crate) fn fast() -> Option<Fast> {
     fast_for(found_on(&std::env::var_os("PATH")?)?, &std::env::temp_dir())
@@ -258,6 +264,12 @@ mod tests {
             Some(Found::VersionedLld(here.join("ld.lld-18")))
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_release_link_folds_equal_functions_whose_address_nothing_takes() {
+        assert_eq!(super::fold_equal(true).as_deref(), Some("-Wl,--icf=safe"));
+        assert_eq!(super::fold_equal(false), None);
     }
 
     #[test]

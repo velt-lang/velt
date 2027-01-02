@@ -233,6 +233,15 @@ fn elf_musl_args(req: &LinkRequest, kit: &Kit) -> Result<Vec<OsString>, String> 
     Ok(args)
 }
 
+/// Of functions with the same code a release program has one: LLVM compiles a program in parts, and each
+/// part has its own copy of the small functions it calls (a program with JSON had `strConcat` five times).
+/// `safe`: only functions whose address no object takes (`.llvm_addrsig`, which LLVM writes). So two
+/// function values stay two for `===`, and the cycle collector, which tells types apart by the addresses of
+/// their trace glue, sees each type. Linux only. Windows' release link has `/OPT:ICF`, which would fold those
+/// too, so the objects give it no section per function (velt_codegen_llvm `function_sections`); Apple's `ld`
+/// has no such option.
+pub(crate) const FOLD_EQUAL: &str = "--icf=safe";
+
 /// What `cc` passes `ld` on every ELF link, plus the release settings.
 fn elf_common_args(req: &LinkRequest) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
@@ -250,6 +259,7 @@ fn elf_common_args(req: &LinkRequest) -> Vec<OsString> {
     args.push("--gc-sections".into());
     if req.release {
         args.push("-s".into());
+        args.push(FOLD_EQUAL.into());
     }
     args
 }
@@ -402,7 +412,7 @@ mod tests {
             a[pos(&a, "--dynamic-linker") + 1],
             "/lib64/ld-linux-x86-64.so.2"
         );
-        for item in ["-pie", "--eh-frame-hdr", "--gc-sections", "-s"] {
+        for item in ["-pie", "--eh-frame-hdr", "--gc-sections", "-s", FOLD_EQUAL] {
             pos(&a, item);
         }
         assert!(pos(&a, "crt1.o") < pos(&a, "main.o"));
@@ -440,7 +450,7 @@ mod tests {
             a[pos(&a, "--dynamic-linker") + 1],
             "/lib/ld-linux-aarch64.so.1"
         );
-        assert!(!a.contains(&"-s".to_string()));
+        assert!(!a.contains(&"-s".to_string()) && !a.contains(&FOLD_EQUAL.to_string()));
     }
 
     #[test]
