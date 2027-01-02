@@ -25,6 +25,13 @@ let end;
 try {
   end = `exit ${await runVelt(fetch("program.wasm"), {
     workers: run.workers,
+    marks: (marks, heard) => {
+      notes += `note: ${run.module.split("/").slice(-2).join("/")} asked ${run.asked}\n`;
+      for (let i = 0; i < marks.length; i += 64) {
+        if (marks[i]) notes += `note:   worker ${i / 64}: ${[...marks.slice(i + 1, i + 1 + marks[i])].join(" ")}\n`;
+      }
+      for (const line of heard) notes += `note:   the page heard ${line}\n`;
+    },
     host: new URL("./host.mjs", import.meta.url),
     data: { asked: run.asked, noWait: run.page === "no-wait" },
     write: toConsole ? undefined : (stream, bytes) => {

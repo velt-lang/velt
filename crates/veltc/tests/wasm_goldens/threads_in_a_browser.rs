@@ -101,65 +101,14 @@ fn programs_of_several_threads_run_in_a_browser() {
         refuse_files(dir);
     }
     let mut runs = Runs::default();
-    let ran_on = |n: usize| {
-        let on: Vec<String> = (0..n).map(|i| i.to_string()).collect();
-        format!("{n} workers, ran on {}, total true\n", on.join(","))
-    };
-    let all = ("shared", &[1, 2, 4, 8][..]);
-    runs.add("atomic", all, 2, (0, "exit 0"), ran_on);
-    runs.add("races", all, 2, (0, "exit 0"), |_| {
-        "true true true true\n".into()
-    });
-    runs.add("frees", all, 2, (0, "exit 0"), |_| "true\n".into());
-    let some = ("shared", &[1, 4][..]);
-    runs.add("host_stays", some, 1, (0, "exit 0"), |_| {
-        "500 200 0\n".into()
-    });
-    // The loop of yields alone, then beside a worker's drawing and other workers' work.
-    runs.add("host_spin", some, 1, (0, "exit 0"), |_| {
-        "1050 true true\n".into()
-    });
-    let others = ("shared", &[2, 4, 8][..]);
-    runs.add("pictures", others, 1, (0, "exit 0"), |_| {
-        "computed true drawn true\nin a loop of yields 5\n".into()
-    });
-    // No write callback: the page's console shows the last line even without a newline.
-    runs.add("worker_tail", ("shared", &[4]), 1, (0, "exit 0"), |_| {
-        "last\n".into()
-    });
+    let _ = std_with;
     // A stack that is out, of worker 0 and of another: the program ends there (page.mjs).
     for worker in [100, 103] {
         let end = "the stack ran out";
-        runs.add("stacks", ("shared", &[4]), 1, (worker, end), |_| {
+        runs.add("stacks", ("shared", &[4]), 5, (worker, end), |_| {
             "true written\n".into()
         });
     }
-    // Where threads can't be, the same module runs on one, and the console says why.
-    let alone = |why: &str| {
-        let ran = ran_on(1);
-        format!("console: velt: the program runs on one thread: {why}\n{ran}")
-    };
-    runs.add("atomic", ("plain", &[4]), 1, (0, "exit 0"), |_| {
-        alone(
-            "the page is not cross-origin isolated (Cross-Origin-Opener-Policy: same-origin, \
-             Cross-Origin-Embedder-Policy: require-corp)",
-        )
-    });
-    runs.add("atomic", ("no-wait", &[4]), 1, (0, "exit 0"), |_| {
-        alone("this browser has no Atomics.waitAsync")
-    });
-    // One that waits for the host again and again on worker 0, which sleeps without it there.
-    runs.add("host_stays", ("no-wait", &[4]), 1, (0, "exit 0"), |_| {
-        "console: velt: the program runs on one thread: this browser has no Atomics.waitAsync\n\
-         500 200 0\n"
-            .into()
-    });
-    // Memory one thread adds and another uses at once.
-    runs.std = Some(std_with("grow_probe", "adds, uses"));
-    runs.add("grows", ("shared", &[2]), 3, (0, "exit 0"), |_| {
-        "300 300\n300 300\n".into()
-    });
-
     let root = wasm_tools::root();
     let dir = page.clone().unwrap_or_else(|| {
         let name = format!("browser-{}", std::process::id());

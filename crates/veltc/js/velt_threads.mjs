@@ -68,6 +68,9 @@ export async function runVelt(source, options = {}) {
   // The writes every worker sent so far: messages of two workers may come in either order, and the
   // end, which one of them tells, must not overtake what another printed before it.
   if (shares) common.sent = new Int32Array(new SharedArrayBuffer(4));
+  // Each worker's marks, 64 numbers: how many, then they.
+  if (shares && options.marks) common.marks = new Int32Array(new SharedArrayBuffer(4 * 64 * 64));
+  const heard = [];
   let printed = 0;
   let ending;
   let told = false;
@@ -85,6 +88,7 @@ export async function runVelt(source, options = {}) {
         return;
       }
       over = true;
+      if (common.marks) options.marks(common.marks, [...heard, `end ${code} ${error} printed ${printed} of ${writes}`]);
       const stopped = all.map((w) => w.terminate());
       try {
         consoleOut?.finish();
@@ -106,7 +110,10 @@ export async function runVelt(source, options = {}) {
       }
     };
     const make = (first) => {
+      const lane = all.length * 64;
       const w = newWorker(orFails((message) => {
+        if (message.write) heard.push(`${lane / 64}: stream ${message.write}, ${message.bytes.length} bytes`);
+        if (message.end) heard.push(`${lane / 64}: end`);
         if (message.write) {
           printed++;
           if (consoleOut) consoleOut(message.write, message.bytes);
@@ -125,7 +132,7 @@ export async function runVelt(source, options = {}) {
         if (!told) end(0, new Error(`velt: a worker ended, with exit code ${code}, before the program did`));
       });
       all.push(w);
-      w.postMessage({ ...common, ...first }, first.transfer ?? []);
+      w.postMessage({ ...common, ...first, lane }, first.transfer ?? []);
       return w;
     };
     // The other workers and the executor's monitor, while `main` already runs. Not before worker 0
@@ -365,6 +372,8 @@ async function workerMain(message, post, begun) {
   const say = write ?? ((_, bytes) => console.error(new TextDecoder().decode(bytes).trimEnd()));
   const imports = main ? provided : onWorkerZero(module, provided, say);
   rt = await loadVelt(module, {
+    marks: message.marks,
+    lane: message.lane,
     memory,
     seen,
     behind,
@@ -490,6 +499,8 @@ function listen(on, post) {
     if (message?.begin) begun(message.begin);
     else if (message?.tag === TAG) {
       workerMain(message, post, begin).catch((reason) => {
+        const M = message.marks;
+        if (M) M[message.lane + ++M[message.lane]] = 1500;
         // Never without an error, which would be a program that ended well.
         const error = reason ?? new Error("velt: the program could not start: its host was rejected without a reason");
         post({ end: true, code: 0, error: packed(error, "the program could not start: ") });

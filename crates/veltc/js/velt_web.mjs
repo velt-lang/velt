@@ -97,6 +97,8 @@ export async function loadVelt(source, host = {}) {
   const write = host.write ?? consoleOut;
   const refs = host.refs ?? new HostRefs();
   let resolve, reject, timer;
+  const M = host.marks ?? new Int32Array(64);
+  const L = host.lane ?? 0;
   const rt = {
     memory: null,
     exports: null,
@@ -112,6 +114,7 @@ export async function loadVelt(source, host = {}) {
     // With `host.ended`, none: a Worker's promise would belong to the first request's context.
     done: host.ended ? undefined : new Promise((res, rej) => ((resolve = res), (reject = rej))),
     end(code, error) {
+      M[L + ++M[L]] = rt.ended ? 1401 : 1400;
       if (rt.ended) return;
       rt.ended = true;
       clearTimeout(timer);
@@ -138,7 +141,9 @@ export async function loadVelt(source, host = {}) {
       try {
         f();
       } catch (e) {
+        M[L + ++M[L]] = 1000 + rt.depth;
         if (e instanceof VeltExit) return rt.end(e.code);
+        M[L + ++M[L]] = e instanceof WebAssembly.RuntimeError ? 1101 : e instanceof RangeError ? 1102 : 1103;
         const trap = e instanceof WebAssembly.RuntimeError;
         const message = trap ? host.trapped?.() ?? e.message : undefined;
         // An engine can run out of stack before the program does and throw a JS error
@@ -146,9 +151,15 @@ export async function loadVelt(source, host = {}) {
         // may even have wrapped below zero. Only reset it on the outermost way out.
         if (rt.depth === 1 && rt.exports.velt_flush) {
           try {
+            M[L + ++M[L]] = 1200;
+            const from = performance.now();
             rt.exports.__stack_pointer.value = rt.stackTop;
+            M[L + ++M[L]] = 1201;
             rt.exports.velt_flush();
-          } catch {
+            M[L + ++M[L]] = 1202;
+            M[L + ++M[L]] = 100000 + (performance.now() - from);
+          } catch (second) {
+            M[L + ++M[L]] = second instanceof WebAssembly.RuntimeError ? 1211 : second instanceof RangeError ? 1212 : 1213;
             // A second fault in the writer must leave the original failure visible.
           }
         }
@@ -214,8 +225,10 @@ export async function loadVelt(source, host = {}) {
   };
   const out = {
     write(stream, ptr, len) {
+      M[L + ++M[L]] = 200000 + stream * 10000 + len;
       host.seen?.(ptr + len);
       write(stream, new Uint8Array(rt.memory.buffer, ptr, len).slice());
+      M[L + ++M[L]] = 1300;
     },
     exit(code) {
       throw new VeltExit(code);

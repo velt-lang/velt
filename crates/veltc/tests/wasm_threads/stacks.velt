@@ -80,7 +80,17 @@ async function main() {
   const asks = asked() as i64;
   const worker = asks % 100;
   const levels: i64 = asks < 100 ? 3000 : 200;
+  for (const n of [25, 50, 75] as i64[]) {
+    await spawn(run(n), { worker });
+    console.error(`note:   went down ${n}`);
+  }
   const ok = await spawn(run(100), { worker });
+  console.error("note:   went down 100");
+  for (const n of [25, 50, 100, 150] as i64[]) {
+    const said = await spawn(writes(n), { worker });
+    console.error(`note:   wrote ${n} levels: ${said}`);
+  }
   const text = await spawn(writes(levels), { worker });
+  console.error(`note:   wrote ${levels} levels: ${text}`);
   console.log(await spawn(finish(ok, text, asks === 200), { worker }));
 }
