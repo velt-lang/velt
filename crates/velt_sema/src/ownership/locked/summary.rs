@@ -175,19 +175,20 @@ impl Summaries {
                     }
                 }
                 let i = d.0 as usize;
+                let std = (cx.try_fn(d)).is_some_and(|f| cx.scopes[f.module].is_std);
                 let (mut new, cs) = if cx.is_frozen(d) {
                     let Some(Def::Fn(f)) = cx.defs.get(i).and_then(|x| x.as_ref()) else {
                         continue;
                     };
                     run += 1;
-                    summarize(&mut learned, &s, d, f)
+                    summarize(&mut learned, &s, (d, std), f)
                 } else {
                     let Some(f) = cx.defs.lend(d) else {
                         continue;
                     };
                     run += 1;
                     let facts = &mut learned;
-                    let r = summarize(&mut Remembered { cx, facts }, &s, d, &f);
+                    let r = summarize(&mut Remembered { cx, facts }, &s, (d, std), &f);
                     cx.defs.give(d, f);
                     r
                 };
@@ -201,10 +202,6 @@ impl Summaries {
                         new.returns |= old.returns;
                         new.both.extend(old.both.iter().copied());
                     }
-                }
-                // (The library's own functions don't.)
-                if cx.try_fn(d).is_some_and(|f| cx.scopes[f.module].is_std) {
-                    new.both.clear();
                 }
                 if s.sums.get(&d) != Some(&new) {
                     *n += 1;
@@ -301,7 +298,7 @@ pub(super) fn bits_of(b: u64) -> impl Iterator<Item = usize> {
 fn summarize<F: Facts + ?Sized>(
     facts: &mut F,
     s: &Summaries,
-    d: DefId,
+    (d, std): (DefId, bool),
     f: &FnDef,
 ) -> (Summary, FxHashSet<DefId>) {
     let mut w = Walk {
@@ -314,6 +311,7 @@ fn summarize<F: Facts + ?Sized>(
         params: f.params.iter().map(|p| p.local).collect(),
         puts: vec![],
         both: BTreeSet::new(),
+        std,
         at: Span::DUMMY,
         names_fns: s.dispatch.names_fns(d),
         out: Summary::default(),
@@ -364,6 +362,9 @@ pub(super) struct Walk<'a, 's, F: Facts + ?Sized> {
     /// The stores into what parameters reach, and the calls that put one object into two (`super::both`).
     pub(super) puts: Vec<Put>,
     pub(super) both: BTreeSet<Both>,
+    /// A function of the library: what its calls give is told by its types (`super::gives`), and none puts an object
+    /// into two arguments.
+    std: bool,
     /// The store the walk is at.
     pub(super) at: Span,
     /// May the body name a function as a value ([`passed_fns`])?
@@ -440,8 +441,10 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             None => self.mentions(place),
         };
         self.flow(b, dest);
-        let itself = matches!(stored(value).kind, E::Local(..));
-        self.give(&held, dest, itself);
+        if !self.std {
+            let itself = matches!(stored(value).kind, E::Local(..));
+            self.give(&held, dest, itself);
+        }
     }
 
     /// What reaches `b` goes into what reaches `dest`.
@@ -575,7 +578,9 @@ impl<F: Facts + ?Sized> Walk<'_, '_, F> {
             let all = bits.iter().fold(fn_bits, |b, x| b | x);
             self.promise(all);
         }
-        self.puts_both((callee, span), args, &bits);
+        if !self.std {
+            self.puts_both((callee, span), args, &bits);
+        }
         self.at = span;
         for (a, b) in call_flows(self.s, callee, span, args) {
             match b {
