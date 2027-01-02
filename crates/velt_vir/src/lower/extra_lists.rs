@@ -45,7 +45,22 @@ impl FnLower<'_, '_> {
             return no;
         }
         let p = self.place_of(v, t);
-        self.has_extras(&p, t).unwrap_or(no)
+        if !self.cx.proxiable(t) {
+            return self.has_extras(&p, t).unwrap_or(no);
+        }
+        // A view may: the object it is of tells, which is the `any` it converts to.
+        let out = Place::local(self.temp(Ty::Bool));
+        let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(p.clone())));
+        let yes = Operand::Const(Const::Bool(true), Ty::Bool);
+        self.proxy_split(
+            &ptr,
+            |lw, _| lw.assign(out.clone(), Rvalue::Use(yes)),
+            |lw| {
+                let has = lw.has_extras(&p, t).unwrap_or(no);
+                lw.assign(out.clone(), Rvalue::Use(has));
+            },
+        );
+        Operand::Copy(out)
     }
 
     /// `KeptKey(x, k, other)`: has the object `x` the key `k`, which its type lacks? `other` is
