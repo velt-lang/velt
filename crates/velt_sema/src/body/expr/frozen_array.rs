@@ -12,6 +12,7 @@
 //! | `xs.length = n` | the same |
 //! | `xs.push(…)`, `pop`, `shift`, `unshift`, `splice` | `IsFrozen(xs) ? (the arguments, then the error) : xs.m(…)` |
 //! | `xs.fill(…)`, `copyWithin`, `sort`, `reverse` (they hand back the array) | `{ if (IsFrozen(xs)) (the arguments, then the error where Node writes) else xs.m(…); xs }` |
+//! | `v.store(xs, at)`, `storePartial` of SIMD | as an element's (`vectors.rs`) |
 //!
 //! The array is named by a plain path (`xs`, `this.items`), or for a method by the path that
 //! starts calls handing the array back (`xs.reverse().fill(0)`): another receiver or an index
@@ -19,6 +20,8 @@
 //! in every program that freezes an array (lowering's test is `false` for an instance whose array
 //! type is never frozen). A write through `any` tests the mark in its slot (velt_vir
 //! `any_frozen_array.rs`), which gives back the error's message (`frozenArrayRefusal`).
+
+mod vectors;
 
 use crate::units::asked::Question;
 use velt_common::{Diagnostic, Span};

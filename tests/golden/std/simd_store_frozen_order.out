@@ -1,0 +1,19 @@
+vector 1
+array 2
+at 3
+5,5,5,5
+vector 4
+array 5
+at 6
+Cannot assign to read only property '0' of object '[object Array]'
+3,3,3,3
+Cannot assign to read only property '1' of object '[object Array]'
+in
+Cannot assign to read only property '0' of object '[object Array]'
+in
+Cannot assign to read only property '3' of object '[object Array]'
+6,6,6,6 1,2,3,4
+outer Cannot assign to read only property '0' of object '[object Array]'
+Cannot assign to read only property '0' of object '[object Array]'
+fn Cannot assign to read only property '0' of object '[object Array]'
+1,2,3,4

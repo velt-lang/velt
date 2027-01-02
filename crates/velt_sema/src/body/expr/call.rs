@@ -641,6 +641,7 @@ impl FnCx<'_, '_> {
         self.clear_cast_receiver();
         // A method writing a frozen array tests its mark first (`frozen_array.rs`).
         let call = self.frozen_array_call(object, recv_ty, prop, args, call, span);
+        let call = self.frozen_vector_store(recv_ty, &prop.name, call, span);
         self.after_receiver(r.before, call)
     }
 }

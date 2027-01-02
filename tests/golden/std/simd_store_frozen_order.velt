@@ -1,0 +1,28 @@
+import { f32x4, i32x4 } from "velt/simd";
+// Evaluated once and in order; through fields, records, lists and calls. (#8511)
+class Box { xs: f32[] = [1.0, 2.0, 3.0, 4.0]; v: f32x4 = f32x4.splat(3.0); }
+let n = 0;
+function arr(xs: f32[]): f32[] { n++; console.log("array", n); return xs; }
+function at(i: usize): usize { n++; console.log("at", n); return i; }
+function vec(): f32x4 { n++; console.log("vector", n); return f32x4.splat(5.0); }
+const b = new Box();
+const shut = new Box();
+Object.freeze(shut.xs);
+vec().store(arr(b.xs), at(0)); console.log(b.xs.join());
+try { vec().store(arr(shut.xs), at(0)); } catch (e) { console.log((e as Error).message); }
+b.v.store(b.xs); console.log(b.xs.join());
+try { b.v.storePartial(shut.xs, 1); } catch (e) { console.log((e as Error).message); }
+const list: f32[][] = [b.xs, shut.xs];
+for (const xs of list) { try { f32x4.splat(8.0).store(xs); console.log("in"); } catch (e) { console.log((e as Error).message); } }
+for (let i = 0; i < 2; i++) { try { f32x4.splat(7.0).storePartial(list[i], 3); console.log("in"); } catch (e) { console.log((e as Error).message); } }
+function swap(box: Box, by: Box): usize { box.xs = by.xs; return 0; }
+const c = new Box();
+const before = c.xs;
+f32x4.splat(6.0).store(c.xs, swap(c, shut)); console.log(before.join(), c.xs.join());
+function helper(xs: f32[]): void { f32x4.splat(0.0).store(xs); }
+try { helper(shut.xs); } catch (e) { console.log("outer", (e as Error).message); }
+const maybe: f32[] | null = process.argv.length > 99 ? null : shut.xs;
+if (maybe !== null) { try { f32x4.splat(2.0).store(maybe); } catch (e) { console.log((e as Error).message); } }
+const f = () => { try { f32x4.splat(2.0).store(shut.xs); } catch (e) { console.log("fn", (e as Error).message); } };
+f();
+console.log(shut.xs.join());
