@@ -1,0 +1,4 @@
+// velt/text (internal): what the engine of regular expressions does its own way on a native target (`#regex`).
+
+export { faultMade, programMade } from "velt/text/regex/image_none";
+export { wideScan } from "velt/text/regex/wide";

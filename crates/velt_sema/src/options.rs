@@ -23,6 +23,9 @@ pub struct CheckOptions {
     /// `Ptr<T>`, `usize` and `isize` 8: a read or write through a `Ptr` of a type holding one
     /// isn't C's memory there, and is refused (`Ctx::c_memory_refused`, #3094).
     pub wasm32: bool,
+    /// The build makes the patterns' programs (velt_vir `LowerOptions::regex_images`): std's code that compiles
+    /// patterns is live only where one isn't known. Additive.
+    pub regex_images: bool,
     /// The build is for the `velt dev` JIT (velt_vir `LowerOptions::jit`), where code is swapped
     /// in: a `with` counts the `Mutex` it holds for std's module lock (#3467).
     pub jit: bool,
@@ -61,6 +64,7 @@ impl Default for CheckOptions {
             units: false,
             std_key: None,
             wasm32: false,
+            regex_images: false,
             jit: false,
             supervised: false,
             std_stubs: false,

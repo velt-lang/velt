@@ -3,6 +3,9 @@
 //! past ASCII, whose other case the tables say. The pattern of `/…/` and of `new RegExp("…")` is known
 //! here; any other may ask for all of them, and is noted as one that does. std's code reads the note
 //! (`stdUsed("regexTables")`), and a program without it has neither the tables nor what reads them.
+//!
+//! A build for WebAssembly may compile the patterns itself (`CheckOptions::regex_images`): each known one is
+//! noted there with its text ([`regex_noted`]), and any other as one that needs std's pattern compiler.
 
 use velt_common::Span;
 use velt_syntax::ast;
@@ -13,6 +16,17 @@ use crate::hir::{self, DefId, ExprKind as H};
 
 /// The `stdUsed` name of "a pattern of the program may ask for the tables".
 const REGEX_TABLES: &str = "regexTables";
+
+/// The `stdUsed` name of "the program compiles patterns when it runs" (std/text/regex/engine.velt).
+pub const REGEX_TEXT: &str = "regexText";
+
+/// Before the flags and the pattern, a `\u{1}` between them, in the note of a known one.
+const KNOWN: &str = "regexKnown:";
+
+/// The flags and the pattern that `noted`, a name of `hir::Program::std_noted`, tells of.
+pub fn regex_noted(noted: &str) -> Option<(&str, &str)> {
+    noted.strip_prefix(KNOWN)?.split_once('\u{1}')
+}
 
 impl FnCx<'_, '_> {
     /// `call`, a call of the constructor `ctor` with `args` (of `new` or `super`), noting that the
@@ -31,18 +45,31 @@ impl FnCx<'_, '_> {
             return call;
         }
         let known = super::super::regex_args::literal_texts(args);
-        if known.is_some_and(|(pattern, flags)| !asks_tables(pattern, flags)) {
+        let mut names = vec![];
+        if known.is_none_or(|(pattern, flags)| asks_tables(pattern, flags)) {
+            names.push(REGEX_TABLES.to_string());
+        }
+        if self.cx.wasm32 {
+            names.push(match known {
+                Some((pattern, flags)) => format!("{KNOWN}{flags}\u{1}{pattern}"),
+                None => REGEX_TEXT.to_string(),
+            });
+        }
+        if names.is_empty() {
             return call;
         }
         let (ty, span): (_, Span) = (call.ty, call.span);
-        let name = self.str_lit(REGEX_TABLES, span);
-        let unit = self.cx.ty.unit;
-        let note = self.intrinsic(hir::Intrinsic::NoteStdUse, vec![name], unit, span);
-        let note = hir::Stmt {
-            kind: hir::StmtKind::Expr(note),
-            span,
-        };
-        let block = super::super::accessor_rmw::block(vec![note], Some(call), span);
+        let mut notes = vec![];
+        for name in names {
+            let name = self.str_lit(&name, span);
+            let unit = self.cx.ty.unit;
+            let note = self.intrinsic(hir::Intrinsic::NoteStdUse, vec![name], unit, span);
+            notes.push(hir::Stmt {
+                kind: hir::StmtKind::Expr(note),
+                span,
+            });
+        }
+        let block = super::super::accessor_rmw::block(notes, Some(call), span);
         self.mk(H::Block(block), ty, span)
     }
 

@@ -40,6 +40,7 @@ pub(crate) mod package_program;
 mod packages_left_out;
 mod pipeline;
 mod recover;
+mod regex_images;
 mod sema_stage;
 pub(crate) mod std_known;
 mod std_load;
@@ -324,6 +325,8 @@ pub struct Session {
     /// This builds a source generator host, whose generators must not reach outside the
     /// program (no I/O, clock, randomness or native code: [`check_generator_host`]).
     pub generator_build: bool,
+    /// The build has the program's regular expressions compiled ([`regex_images`]).
+    pub regex_images: bool,
     /// Run no source generator: what would need one is an error ([`BuildOptions::no_generators`]).
     pub no_generators: bool,
     /// The errors source generators gave (also in `diagnostics`): what they reported, and their
@@ -458,6 +461,7 @@ fn compile_to_vir_linking(
         ..CheckScope::default()
     };
     let whole = scope.clone();
+    sess.regex_images = regex_images::wanted(sess, opts, dest);
     sess.hooks_ahead =
         (scope.jit && !sess.generator_build).then(|| std_cache::Ahead::begin(opts, sess.verbose));
     // What a check again starts from: the files and diagnostics from before this one.
@@ -492,6 +496,7 @@ fn lower_checked(
 ) -> Result<vir::Program, BuildError> {
     warm::number_closures(sess, &mut checked);
     warm::summarize(sess, &checked);
+    let patterns_made = regex_images::of(sess, &checked)?;
     let mut hir = memory::Noted::new(Some(Box::new(checked)), "hir freed", &sess.lifetimes);
 
     let t = Instant::now();
@@ -542,6 +547,7 @@ fn lower_checked(
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         native_threads: &native_threads,
+        regex_images: patterns_made.as_deref(),
         cycle_sites: false,
         // A generator host's build prints nothing: its types are not the program's (#3633).
         debug_report: !sess.generator_build,

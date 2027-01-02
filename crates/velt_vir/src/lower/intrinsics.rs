@@ -536,6 +536,10 @@ impl FnLower<'_, '_> {
             }
             (I::AnyZeroSign, [a]) => self.any_zero_sign(a),
             (I::NativeThreads, [library]) => self.native_threads(library, ty),
+            (I::RegexImages, []) => {
+                let images = self.cx.regex_images.clone().unwrap_or_default();
+                self.str_lit(&images)
+            }
             (I::NoteStdUse, [name]) => {
                 if let hir::ExprKind::Lit(hir::Lit::Str(n)) = &name.kind {
                     self.cx.note_std_use(n);

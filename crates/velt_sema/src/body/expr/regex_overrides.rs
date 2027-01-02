@@ -10,7 +10,7 @@
 //!   `[Symbol.search]`: then it is that method's `number`, as it returns it.
 
 #[path = "regex_tables.rs"]
-mod regex_tables;
+pub(crate) mod regex_tables;
 
 use velt_common::Diagnostic;
 use velt_syntax::ast::{self, ExprKind as E};

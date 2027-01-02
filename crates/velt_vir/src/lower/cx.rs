@@ -89,6 +89,8 @@ pub(super) struct Cx<'h> {
     pub(super) not_there: super::std_defs::not_there::NotThere,
     /// The pools' sizes the manifests set, by C library (`LowerOptions::native_threads`).
     pub(super) native_threads: Vec<(String, usize)>,
+    /// The compiled patterns (`LowerOptions::regex_images`).
+    pub(super) regex_images: Option<String>,
     /// Calls of C and host functions the target lacks: (the declaration, the calling function, the
     /// user code being lowered then, `user_site`).
     pub(super) unavailable: Vec<(DefId, Option<DefId>, velt_common::Span)>,

@@ -291,6 +291,7 @@ fn lower_passes<'h>(
         cx.entries = opts.entries;
         cx.cpu_checks.no_extensions = opts.no_cpu_extensions;
         cx.native_threads = opts.native_threads.to_vec();
+        cx.regex_images = opts.regex_images.map(str::to_string);
         cx.jit = opts.jit;
         cx.unwinding.always = opts.pads;
         cx.no_await_steps = no_await_steps;

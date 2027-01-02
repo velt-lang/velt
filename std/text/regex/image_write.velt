@@ -1,0 +1,143 @@
+// velt/text (internal): writes the programs of patterns as image_read.velt reads them.
+
+import { strByteLen } from "velt/lang/intrinsics";
+import { Program } from "velt/text/regex/program";
+import { compileRegExp } from "velt/text/regex/regexp_compile";
+
+/** An image in the making. */
+export class ImageWriter {
+  text: string = "";
+
+  number(n: u64): void {
+    let left = n;
+    while (left >= 32) {
+      this.text += String.fromCharCode((80 + (left & 31)) as f64);
+      left >>= 5;
+    }
+    this.text += String.fromCharCode((48 + left) as f64);
+  }
+
+  string(s: string): void {
+    this.number(strByteLen(s) as u64);
+    this.text += s;
+  }
+
+  strings(list: string[]): void {
+    this.number(list.length as u64);
+    for (const s of list) {
+      this.string(s);
+    }
+  }
+
+  bytes(list: u8[]): void {
+    this.number(list.length as u64);
+    for (const n of list) {
+      this.number(n as u64);
+    }
+  }
+
+  words(list: u32[]): void {
+    this.number(list.length as u64);
+    for (const n of list) {
+      this.number(n as u64);
+    }
+  }
+
+  longs(list: u64[]): void {
+    this.number(list.length as u64);
+    for (const n of list) {
+      this.number(n);
+    }
+  }
+
+  sizes(list: usize[]): void {
+    this.number(list.length as u64);
+    for (const n of list) {
+      this.number(n as u64);
+    }
+  }
+}
+
+/** Writes `p` as `programRead` reads it. */
+export function programWritten(w: ImageWriter, p: Program): void throws never {
+  w.words(p.code);
+  w.number(p.sets.length as u64);
+  for (const set of p.sets) {
+    w.words(set.ranges);
+  }
+  w.longs(p.ascii);
+  w.number(p.joins as u64);
+  w.number(p.marks as u64);
+  w.number(p.groups as u64);
+  w.strings(p.names);
+  w.strings(p.literals);
+  w.longs(p.litWord);
+  w.sizes(p.litBytes);
+  w.number(p.scan as u64);
+  w.bytes(p.grams);
+  w.sizes(p.gramAt);
+  w.number(p.gramSize as u64);
+  w.number(p.minBytes as u64);
+  w.bytes(p.gramFold);
+  w.longs(p.first);
+  w.number(p.firstLow as u64);
+  w.number(p.firstCount as u64);
+  w.words(p.classStarts);
+  w.bytes(p.asciiClass);
+  w.number((p.required + 1) as u64);
+  w.words(p.hintAt);
+  w.bytes(p.hints);
+  const flags = [
+    p.plain,
+    p.units,
+    p.anchored,
+    p.exact,
+    p.gramFolded,
+    p.automaton,
+    p.atEnd,
+    p.endsAtEnd,
+    p.suffix,
+    p.quick,
+    p.onePass,
+  ];
+  let bits: u64 = 0;
+  for (let i: usize = 0; i < flags.length; i++) {
+    bits |= flags[i] ? (1 as u64) << (i as u64) : 0;
+  }
+  w.number(bits);
+  const backward = p.backward;
+  w.number(backward === null ? 0 : 1);
+  if (backward !== null) {
+    programWritten(w, backward);
+  }
+}
+
+/**
+ * The image of `patterns`, the flags of each before it. Any may come: who calls this notes that the program
+ * needs the Unicode tables (`noteStdUse("regexTables")`; the host veltc `generate/regex.rs` writes does).
+ */
+export function imageOf(patterns: string[]): string {
+  const all = new ImageWriter();
+  all.number((patterns.length / 2) as u64);
+  for (let i: usize = 0; i < patterns.length; i += 2) {
+    all.string(patterns[i]);
+    all.string(patterns[i + 1]);
+    all.string(one(patterns[i + 1], patterns[i]));
+  }
+  return all.text;
+}
+
+function one(pattern: string, flags: string): string {
+  const w = new ImageWriter();
+  try {
+    const names: string[] = [];
+    const p = compileRegExp(pattern.clone(), flags.clone(), names);
+    p.names = names;
+    w.number(1);
+    programWritten(w, p);
+  } catch (e) {
+    w.number(0);
+    w.string(e.message);
+  }
+  return w.text;
+}
