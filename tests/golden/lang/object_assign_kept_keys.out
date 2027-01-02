@@ -1,0 +1,6 @@
+k1,k2 {"k1":1,"k2":2} k1,k2
+{"7":"seven","b":6,"first":true,"k1":"over","k2":2,"z":"last","a":5} true
+{"b":3,"a":4}
+3 2
+{"o":{"deep":[1,2]}}
+{"7":"seven","z":"last","a":5,"b":9,"extra":null}

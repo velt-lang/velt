@@ -49,8 +49,21 @@ export class CLibrary {
   threads: i32 | null = null;
 }
 
+/** Whether `lib` has C files: its own `sources`, or those of some of its `platforms`. */
+function hasFiles(lib: CLibrary): bool {
+  return lib.sources.length > 0 || lib.platforms.some((entry) => entry[1].sources.length > 0);
+}
+
 /** Whether the package builds library `lib`: from C `sources` or a Rust `crate`, not `system`. */
 export function isBuilt(lib: CLibrary): bool {
+  return hasFiles(lib) || lib.crate != null;
+}
+
+/**
+ * Whether the package builds `lib` for every target. Not one whose C files are all under `platforms`:
+ * the targets that none of those names have none of it.
+ */
+export function isBuiltEverywhere(lib: CLibrary): bool {
   return lib.sources.length > 0 || lib.crate != null;
 }
 
@@ -108,7 +121,8 @@ function together(p: Problems, name: string, lib: CLibrary): void {
     p.problems.push(`C library \`${name}\` lists \`headers\` and says \`unchecked\`: keep one`);
   }
   const from: string[] = [];
-  if (lib.sources.length > 0) {
+  const files = hasFiles(lib);
+  if (files) {
     from.push("sources");
   }
   if (lib.crate != null) {
@@ -122,19 +136,19 @@ function together(p: Problems, name: string, lib: CLibrary): void {
       `C library \`${name}\` lists \`${from.join("` and `")}\`: a library comes from one of them`,
     );
   }
-  if (lib.sources.length == 0 && lib.headers.length == 0 && lib.includes.length > 0) {
+  if (!files && lib.headers.length == 0 && lib.includes.length > 0) {
     p.problems.push(
       `C library \`${name}\` has \`includes\` but no \`sources\` or \`headers\`: they are where those find their includes`,
     );
   }
-  if (lib.sources.length == 0 && lib.defines.length > 0) {
+  if (!files && lib.defines.length > 0) {
     p.problems.push(
       `C library \`${name}\` has \`defines\` but no \`sources\`: they are what the package's sources are compiled with`,
     );
   }
-  if (lib.sources.length == 0 && lib.platforms.length > 0) {
+  if (!files && lib.platforms.length > 0) {
     p.problems.push(
-      `C library \`${name}\` has \`platforms\` but no \`sources\`: they add to the sources it builds on every target`,
+      `C library \`${name}\` has \`platforms\` but no \`sources\`, neither its own nor under one of them: they are what its C files need on a target`,
     );
   }
   if (!isBuilt(lib)) {

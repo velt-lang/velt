@@ -1,0 +1,92 @@
+// A class whose `[Symbol.dispose]()` uses module state, in a program whose locks never hold one:
+// what a callback of `with` lets go is of the types the program gives the generic code, and of the
+// classes it converts to `any`.
+
+type Book = { id: number; title: string };
+
+class Shelf {
+  all: Book[] = [{ id: 1, title: "Emma" }];
+}
+
+const shelf = shared(new Mutex<Shelf>(new Shelf()));
+let held = 0;
+
+class Hold {
+  constructor() {
+    held += 1;
+  }
+  [Symbol.dispose](): void {
+    held -= 1;
+  }
+}
+
+function reading<P>(given: any): P {
+  return given as P;
+}
+
+class Group<S> {
+  state: S;
+  constructor(state: S) {
+    this.state = state;
+  }
+}
+
+class Groups<S> {
+  all: Map<number, Group<S>> = new Map();
+  next = 0;
+  open(): number {
+    this.next += 1;
+    return this.next;
+  }
+  put(id: number, group: Group<S>): void {
+    this.all.set(id, group);
+  }
+  take(id: number): Group<S> | null {
+    const group = this.all.get(id) ?? null;
+    this.all.delete(id);
+    return group;
+  }
+}
+
+// As a library has it: generic, with a state the program chooses.
+function aggregate<S>(start: () => S, step: (state: S, n: number) => void, of: number[]): S | null {
+  const groups = shared(new Mutex<Groups<S>>(new Groups<S>()));
+  const id = groups.with((g) => g.open());
+  const first = new Group<S>(start());
+  groups.with((g) => {
+    g.put(id, first);
+  });
+  for (const n of of) {
+    const group = groups.with((g) => g.take(id));
+    if (group !== null) {
+      step(group.state, n);
+      groups.with((g) => {
+        g.put(id, group);
+      });
+    }
+  }
+  return groups.with((g) => g.take(id))?.state ?? null;
+}
+
+function main(): void {
+  {
+    using one = new Hold();
+    const two = [new Hold()];
+    console.log(held, typeof one, two.length);
+  }
+  const book = reading<Book>({ id: 2, title: "Persuasion" });
+  shelf.with((s) => {
+    s.all.push(book);
+  });
+  console.log(shelf.with((s): Book[] => [...s.all]).map((b) => b.title).join());
+  const sum = aggregate<{ sum: number }>(
+    () => ({ sum: 0 }),
+    (state, n) => {
+      state.sum += n;
+    },
+    [1, 2, 3],
+  );
+  console.log(sum?.sum, held);
+}
+
+main();

@@ -44,7 +44,7 @@ import {
 } from "./fn_props_core";
 import { mapAnyKey, mapRemove } from "./fn_props_map";
 import { addNew, addShared, close, entryIn, isMine, open, removeOpened } from "./fn_props_open";
-import { RC_COUNT, ld64, rcWord, st64 } from "./weak_mem";
+import { RC_COUNT, RC_IMMORTAL, ld64, rcWord, st64 } from "./weak_mem";
 
 // As module_blocks.velt declares it: one C symbol has one signature in a program.
 declare c("c") function getenv$fnprops(name: readonly u8[]): Ptr<u8> | null;
@@ -82,18 +82,32 @@ export function setOwned(env: usize, from: u64): void {
   setWord(env, 3, from);
 }
 
-/** Whether `env` may have properties: an identity, or an environment `adopt` took. */
+/**
+ * The count with which a drop entry is asked to make its environment last (velt_vir
+ * `module_state/lasting.rs`); one that does answers with `RC_IMMORTAL`.
+ */
+const RC_ASK: u64 = 0x400_0000_0000;
+
+/**
+ * Whether `env` lasts: a module constant's function, which nobody counts or copies any more. Its
+ * header's words are 0, and stay so with properties, as tasks look at them at the same time.
+ */
+function doesLast(env: usize): bool {
+  return word(env, 0) === 0 && word(env, 1) === 0 && word(env, 2) === 0;
+}
+
+/** Whether `env` may have properties: an identity, one that lasts, or an environment `adopt` took. */
 export function mayHaveProps(env: usize): bool {
-  return word(env, 0) === (fnAddress(envDrop) as u64) || isIdentity(env);
+  return word(env, 0) === (fnAddress(envDrop) as u64) || isIdentity(env) || doesLast(env);
 }
 
 /**
- * A new entry for `env`, which gets its first property: an identity keeps its entries (its
- * properties live as long as it does); another environment drops, clones and transfers them from
+ * A new entry for `env`, which gets its first property: an identity, or one that lasts, keeps its
+ * entries (its properties live as long as it does); another environment drops, clones and transfers them from
  * now on.
  */
 export function adopt(env: usize): usize {
-  if (isIdentity(env)) {
+  if (isIdentity(env) || doesLast(env)) {
     return newEntry(0, 0, 0);
   }
   const e = newEntry(word(env, 0), word(env, 1), word(env, 2));
@@ -138,6 +152,10 @@ function cloneWithProps(env: usize): usize {
  * its values are dropped; then the environment's own drop runs.
  */
 function dropWithProps(env: usize): void {
+  if ((ld64(rcWord(env)) & RC_COUNT) === RC_ASK) {
+    askToLast(env);
+    return;
+  }
   const last = (ld64(rcWord(env)) & RC_COUNT) === 1;
   const o = open(env);
   const e = entryIn(o);
@@ -165,6 +183,33 @@ function dropWithProps(env: usize): void {
     unsafe {
       stateDrop(drop as usize, env);
     }
+  }
+}
+
+/**
+ * An environment with properties is asked to last: its own drop entry says whether it does, with its
+ * own header in place. Its properties stay in the table for good then.
+ */
+function askToLast(env: usize): void {
+  const o = open(env);
+  const e = entryIn(o);
+  close(o);
+  if (e === 0) {
+    panic("ICE: a function's properties are missing");
+  }
+  setWord(env, 0, entryDrop(e));
+  setWord(env, 1, entryClone(e));
+  setWord(env, 2, entryTransfer(e));
+  if (entryDrop(e) !== 0) {
+    // SAFETY: the environment's own drop entry, for this environment.
+    unsafe {
+      stateDrop(entryDrop(e) as usize, env);
+    }
+  }
+  if (ld64(rcWord(env)) !== RC_IMMORTAL) {
+    setWord(env, 0, (fnAddress(envDrop) as u64));
+    setWord(env, 1, (fnAddress(envClone) as u64));
+    setWord(env, 2, (fnAddress(envTransfer) as u64));
   }
 }
 

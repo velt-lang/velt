@@ -214,7 +214,13 @@ impl FnLower<'_, '_> {
             return;
         }
         let cycles = self.cx.cycle_class(ty);
-        if self.cx.weak_capable(ty) || self.cx.lock_counted(ty) || self.cx.freezable(ty) || cycles {
+        let lasts = self.cx.lasting_class(ty);
+        if self.cx.weak_capable(ty)
+            || self.cx.lock_counted(ty)
+            || self.cx.freezable(ty)
+            || cycles
+            || lasts
+        {
             // A weakly held node is never unique by its count word (weak-refs.md), nor one an
             // `RwLock`'s readers share (locks.rs), nor a frozen one (frozen_mark.rs), nor is a
             // tracked one freed or left without its set (rc_tracked.rs `release_tracked`): the release

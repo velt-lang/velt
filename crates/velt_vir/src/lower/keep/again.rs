@@ -142,7 +142,7 @@ impl<'h> Cx<'h> {
             ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
             ("hooks_demanded", _) => return Some(self.demands(usize::unsay(of)?).say()),
             ("impls_of", Said::Def(d)) => {
-                let all = self.impls_of(*d);
+                let all = self.impls_for(*d);
                 return Some(Said::List(all.iter().map(|&i| Said::Imp(i)).collect()));
             }
             ("scope_stores", _) => {
@@ -223,6 +223,9 @@ impl<'h> Cx<'h> {
             viewed_as: |t| TyId => cx.lw().viewed_as(t);
             views_arrays: |t| TyId => cx.views_arrays(t);
             bound_holds: |i, ts, t| DefId, Vec<TyId>, TyId => cx.bound_holds(i, ts, t);
+            lasting_class: |d| DefId => cx.lasting_family(d);
+            lasting_value: |t| TyId => cx.lasting_value(t);
+            assigned_in_class: |t, i| TyId, u32 => cx.assigned_in_class(t, i);
             by_ref_param: |d, ts| DefId, Vec<TyId> => cx.by_ref_param(d, &ts);
             canon: |t| TyId => cx.canon(t);
             closure_type: |d| DefId => cx.closure_type(d);
@@ -238,6 +241,8 @@ impl<'h> Cx<'h> {
             fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
+            cycle_cell: |t| TyId => cx.cycle_cell(t);
+            cycle_object: |t| TyId => cx.cycle_object(t);
             collected: |d| DefId => cx.collected_root(d);
             collections_run_code: |()| () => cx.collections_run_code();
             never_made: |d| DefId => cx.never_made_def(d);
@@ -250,6 +255,7 @@ impl<'h> Cx<'h> {
             never_taken: |()| () => cx.lw().never_taken();
             views_throw: |()| () => cx.views_throw();
             proxy_traps: |()| () => cx.proxy_traps();
+            any_proxies: |()| () => cx.any_proxies();
             text_throws: |t| TyId => cx.text_throws(t);
             held_throws: |()| () => cx.held_throws();
             cpu_check: |d| DefId => cx.cpu_check(d);
@@ -291,6 +297,7 @@ impl<'h> Cx<'h> {
             variable_writes: |d| DefId => cx.fn_writes_of(d, true);
             ext_impl: |d, ts, t| DefId, Option<Vec<TyId>>, TyId => cx.ext_impl_for(d, ts.as_deref(), t);
             extern_rejects: |t| TyId => cx.extern_rejects(t);
+            field_given_late: |t, i| TyId, u32 => cx.field_given_late(t, i);
             field_rewritten: |t, i| TyId, u32 => cx.field_rewritten(t, i);
             field_written: |t, i, moves| TyId, u32, bool => cx.field_written_as(t, i, moves);
             loose_may_write: |t, i| TyId, u32 => cx.loose_may_write(t, i);
@@ -326,6 +333,7 @@ impl<'h> Cx<'h> {
             proxy_loaded: |()| () => cx.proxy_loaded;
             reaches_fn: |t| TyId => cx.reaches_fn(t);
             referring_closures: |t| TyId => cx.referring_closures(t);
+            generic_ifaces: |t| TyId => cx.generic_ifaces(t);
             refers: |t| TyId => cx.refers(t);
             returns_lazy: |d| DefId => cx.returns_lazy(d);
             lazy_hands: |d| DefId => cx.lazy_hands(d);

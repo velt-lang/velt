@@ -1,0 +1,17 @@
+// An interface of a narrower parameter is not one of a wider parameter where a method takes the
+// parameter or a field of it may be written (#8405).
+interface El { readonly id: string; }
+interface Input extends El { readonly text: string; }
+interface Put<T> { take(v: T): void; }
+interface Cell<T> { value: T; stop(): void; }
+interface List<T> { readonly all: T[]; stop(): void; }
+function a(p: Put<El>): void { p.take({ id: "x" }); }
+function b(p: Cell<El>): void { p.value = { id: "x" }; }
+function c(p: List<El>): void { p.all.push({ id: "x" }); }
+function go(p: Put<Input>, q: Cell<Input>, r: List<Input>): void {
+  a(p);
+  b(q);
+  c(r);
+  const h: (e: Put<Input>) => void = a;
+}
+console.log(typeof go);
