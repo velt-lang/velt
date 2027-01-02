@@ -8,6 +8,9 @@ import { isThere, move, moveInto, writeNew } from "../extract/write";
 import { VpmError } from "../vpm_error";
 import { FileLock } from "./file_lock";
 
+/** How long after the first look at a directory that seems wrong the second one is, in milliseconds. */
+const AGAIN: i64 = 50;
+
 /**
  * Writes `entries`, whose paths are checked, as the directory `dest`, which is replaced when it is
  * there. They are written to a directory beside it and renamed, so nobody sees half of them. Each
@@ -36,7 +39,7 @@ export async function placeShared(
   const staging = stage(entries, dest);
   try {
     // A rename onto a directory that isn't empty fails, so only one process can be first.
-    if (isThere(dest) || !done(() => move(staging, dest), dest, isRight)) {
+    if (isThere(dest) || refused(() => move(staging, dest), dest, isRight) != null) {
       await replaceWrong(staging, dest, isRight);
     }
   } finally {
@@ -45,23 +48,30 @@ export async function placeShared(
   }
 }
 
-/** Whether `dest` is right after `rename`, or after another process's; false when it is there and isn't. */
-function done(
+/** A second look: on Windows a file that another program has open for a moment can't be read. */
+async function isRightLater(isRight: () => bool): Promise<bool> {
+  await sleep(AGAIN);
+  return isRight();
+}
+
+/** Why `dest` isn't right after `rename`; null when it is, also by another process's. */
+function refused(
   rename: () => void throws Error,
   dest: string,
   isRight: () => bool,
-): bool throws VpmError {
+): VpmError | null throws VpmError {
   try {
     rename();
-    return true;
+    return null;
   } catch (e) {
     if (isRight()) {
-      return true;
+      return null;
     }
+    const why = cannotWrite(dest, e as Error);
     if (isThere(dest)) {
-      return false;
+      return why;
     }
-    throw cannotWrite(dest, e as Error);
+    throw why;
   }
 }
 
@@ -71,10 +81,14 @@ async function replaceWrong(
   dest: string,
   isRight: () => bool,
 ): Promise<void> throws VpmError {
-  const lock = await FileLock.take(join(dirname(dest), `.${basename(dest)}.lock`));
+  const lock = await FileLock.take(join(dirname(dest), `.${basename(dest)}.lock`), () => {
+    console.error(`waiting for another velt that writes \`${dest}\``);
+  });
   try {
-    if (!isRight() && !done(() => moveInto(staging, dest), dest, isRight)) {
-      throw new VpmError(`cannot write \`${dest}\`: another program changes it`);
+    const right = isRight() || (await isRightLater(isRight));
+    const why = right ? null : refused(() => moveInto(staging, dest), dest, isRight);
+    if (why != null) {
+      throw why;
     }
   } finally {
     lock.release();
