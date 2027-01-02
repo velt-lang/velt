@@ -283,11 +283,17 @@ pub(super) struct Note {
     elsewhere: bool,
 }
 
+/// Does the program alone tell how a build of `opts` goes: a `--release` one, which makes the same
+/// whatever builds and checks there were before? It reads no note and leaves none.
+fn by_program_alone(opts: &BuildOptions, scope: &CheckScope) -> bool {
+    opts.release && !scope.check_only
+}
+
 impl Note {
     /// The note of the program `opts` builds in `scope`; one that says nothing where there is none.
     pub(super) fn of(opts: &BuildOptions, scope: &CheckScope) -> Note {
         let read = || {
-            let cache = crate::build_cache::cache()?;
+            let cache = crate::build_cache::cache().filter(|_| !by_program_alone(opts, scope))?;
             Note::read(cache, opts, scope.check_only)
         };
         let note = read().unwrap_or_default();
@@ -300,7 +306,7 @@ impl Note {
     /// The note of a large program's builds with what its `velt check`s know, whatever std they were of.
     fn asking_checks(self, opts: &BuildOptions) -> Note {
         let read = |cache| Note::read(cache, opts, true);
-        let checks = crate::build_cache::cache().and_then(read);
+        let checks = (crate::build_cache::cache().filter(|_| !opts.release)).and_then(read);
         self.with_checks(&checks.unwrap_or_default(), compiler())
     }
 
@@ -653,7 +659,7 @@ impl Rounds {
         if executor == Some(true) {
             velt_sema::units_say(format_args!("it has the executor's own modules"));
         }
-        if all_std::always() {
+        if all_std::always() || opts.release && !self.check_only {
             return;
         }
         let Some(cache) = crate::build_cache::cache() else {

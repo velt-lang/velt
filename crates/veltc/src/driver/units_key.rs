@@ -1,6 +1,7 @@
 //! The key std's unit is kept on disk under (`VELT_UNITS_DISK`, velt_sema `units::disk`).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{all_std, loader, CheckScope, Session};
 
@@ -14,13 +15,34 @@ const SHIP: &str = "VELT_UNITS_SHIP";
 /// The directory an installed `velt` carries std's unit in: `<prefix>/lib/std-unit`, when the
 /// running `velt` is `<prefix>/bin/velt` and its std `<prefix>/std`. What it holds is kept under
 /// [`installed_identity`] in place of the compiler's, as an install may change the executable's time.
-/// Not asked with the build cache off, as no unit is then, nor by a check that makes a unit.
+/// Not asked with the build cache off, as no unit is then but for a `--release` build, nor by a check
+/// that makes a unit.
 fn shipped_dir() -> Option<PathBuf> {
     // One with packages is made over it, in the directory of units.
     let base = velt_sema::units_over_wanted();
-    if all_std::making() && !base || all_std::units_dir().is_none() {
+    let off = all_std::units_dir().is_none() && !RELEASE.load(Ordering::Relaxed);
+    if all_std::making() && !base || off {
         return None;
     }
+    carried_dir()
+}
+
+/// Is this process's build a `--release` one ([`for_release`])?
+static RELEASE: AtomicBool = AtomicBool::new(false);
+
+/// The build is a `--release` one, which starts from the toolchain's unit also with the build cache
+/// off: what it makes depends on no cache.
+pub(super) fn for_release(release: bool) {
+    RELEASE.store(release, Ordering::Relaxed);
+}
+
+/// The toolchain's directory, for a `--release` build with no directory of units.
+pub(super) fn carried_for_release() -> Option<PathBuf> {
+    carried_dir().filter(|_| RELEASE.load(Ordering::Relaxed))
+}
+
+/// The directory of [`shipped_dir`], where there is one, whatever is asked.
+fn carried_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bin = exe.parent()?;
     let prefix = bin
@@ -47,7 +69,7 @@ pub(super) fn kept_any() -> bool {
 
 /// Does the toolchain carry a unit of its std ([`shipped_dir`])?
 pub(crate) fn carried() -> bool {
-    shipped_dir().is_some()
+    carried_dir().is_some()
 }
 
 /// `velt cache std-unit`: what makes a unit in `out` the one of a toolchain, for the environment of
