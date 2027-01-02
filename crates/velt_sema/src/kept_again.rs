@@ -87,6 +87,10 @@ fn refused(cx: &mut Ctx) -> Result<(), String> {
     if cx.load_refused() || cx.std_missed {
         return Err("the edit needs a std module that changes what was checked without it".into());
     }
+    // (One with a class that code in the program matches on, which isn't edited: the text of an `any`.)
+    if crate::units::asked::answered_otherwise_since(cx, cx.for_reload.had) {
+        return Err("the edit needs a std module with a type that code asked about".into());
+    }
     Ok(())
 }
 
