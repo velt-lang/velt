@@ -266,8 +266,9 @@ fn the_js_host_s_turns_are_in_the_executor_s_object_on_a_js_host_only() {
 /// `std_cache/prebuilt_entries.rs` `FACTS`); `isolates`, on there too, only by
 /// `installOnWorkers` (std/task/install.velt), whose module imports the executor's private
 /// sched_isolate_pin.velt, so a WebAssembly program that notes it compiles the executor and calls
-/// none of its object (module docs of `prebuilt.rs`, "State").
-const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop", "isolates"])];
+/// none of its object (module docs of `prebuilt.rs`, "State"); [`LIBRARY`] only by a library, which
+/// links no such object.
+const NEVER_ON: &[(&str, &[&str])] = &[(EXECUTOR, &["foreignLoop", "isolates", LIBRARY])];
 
 /// Every fact an object's code reads (`stdUsed("name")` in its private modules) is noted
 /// there too (`noteStdUse("name")`), on in its world ([`facts_on`]) or noted by no program

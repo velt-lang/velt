@@ -22,6 +22,7 @@ mod debug_runtime;
 mod error_arguments;
 mod executable;
 mod file_names;
+mod for_js;
 mod heap_hooks;
 mod host_modules;
 pub(crate) mod jsx_runtime;
@@ -62,7 +63,7 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, PLACES};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, MORE, PLACES};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -76,10 +77,12 @@ mod timings;
 pub use checks::{check, check_for_lint, check_noted, check_with, check_with_modules};
 use executable::build_on_current_thread;
 pub use file_names::NamesFor;
+pub use for_js::load_for_js;
 pub(crate) use looked::project_settled;
 pub use looked::Looked;
 use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
+pub(crate) use output::library_name;
 use output::{codegen_units, link_stage, write_file};
 pub use output::{default_dir, OutputPaths};
 pub use outside::check_generator_host;
@@ -159,6 +162,10 @@ pub struct Session {
     pub checked_twice: bool, // The errors are such a check's too, whose files aren't here.
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
+    /// Can the program's packages be in std's unit, as its last check found?
+    pub packages_fit: velt_sema::PackagesFit,
+    /// Those of them that may be there, as its last load found them.
+    pub(crate) packages: units_pay::packages::Once,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: all_std::StdList,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).
@@ -294,6 +301,8 @@ pub struct Session {
     pub clang: Option<String>,
     /// Objects of std functions the program links instead of compiling (`std_cache`).
     pub std_objects: Vec<PathBuf>,
+    /// What a library gives its host (`--emit lib`).
+    library: Option<Vec<String>>,
     /// Lowering also reports the cycle-capable entries (`velt_vir::lower_with_cycle_sites`)
     /// into [`Session::cycle_sites`], their spans in [`Session::sm`]: `velt check --perf`.
     pub want_cycle_sites: bool,
@@ -534,6 +543,7 @@ fn lower_checked(
         heap_hooks: heap_hooks::heap_hooks(dest == VirFor::Jit, &target),
         // A native build that links a debug runtime loads std's checking allocator, whose
         // report and check end the program (WebAssembly's hooks are wasi-libc's).
+        library: opts.emit.library(),
         heap_checks: debug_runtime() && !velt_codegen_llvm::is_wasm(&target),
         native_threads: &native_threads,
         cycle_sites: false,
@@ -542,10 +552,10 @@ fn lower_checked(
         // The JIT's program calls it where `velt dev`'s library of lasting modules has it.
         executor_object: match dest {
             VirFor::Jit => lasting::has(std_hooks::prebuilt::EXECUTOR),
-            _ => std_hooks::prebuilt::executor_object(
-                velt_codegen_llvm::is_wasm(&target),
-                opts.release,
-            ),
+            _ => {
+                let wasm = velt_codegen_llvm::is_wasm(&target);
+                !opts.emit.library() && std_hooks::prebuilt::executor_object(wasm, opts.release)
+            }
         },
         entries: false,
         asked: std_cache::asked::wanted().then_some(&asked),

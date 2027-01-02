@@ -108,7 +108,9 @@ const ENTRY: usize = 24;
 
 /**
  * The module descriptor's fields (rt_abi.md `ModuleDesc`): size, alignment, `init`, `drop`, `rest`,
- * and in `velt dev` the address of the word that holds the last reload's record.
+ * and in `velt dev` the address of the word that holds the last reload's record, and after it
+ * (`DESC_REFRESH + 8`) that of the keys: what each of the names' slots is asked for by, a `u64` each (in any other
+ * program its number).
  */
 const DESC_SIZE: usize = 0;
 const DESC_ALIGN: usize = 8;
@@ -515,7 +517,8 @@ function notReady(desc: usize, slot: u64): never {
   flushForExit();
   writeStrCold(STDERR_NOW, "Uncaught ReferenceError: Cannot access '");
   if (at !== 0) {
-    for (let i: u64 = 0; i < slot; i++) {
+    const keys = ld(desc + DESC_REFRESH) === 0 ? 0 : ld(desc + DESC_REFRESH + 8);
+    for (let i: usize = 0; (keys === 0 ? i : ld(keys + i * 8)) !== (slot as usize); i++) {
       while (byte(at) !== 0) {
         at++;
       }

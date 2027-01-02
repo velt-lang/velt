@@ -121,6 +121,20 @@ pub(crate) struct Found {
     pub in_keys: std::collections::BTreeSet<String>,
 }
 
+/// Does `m` hold something the scan of a program's modules tells the whole check ([`Found`])? A
+/// generated module that does is checked as a module of the program, which is scanned
+/// (`crate::generated::needs_rewrite`): added to a check under way, the check would not know.
+pub(crate) fn tells_the_check(m: &ast::Module) -> bool {
+    let mut scan = Scan::default();
+    walk_module(m, &mut scan);
+    scan.null_proto
+        || scan.ctor_reads
+        || scan.accessors
+        || scan.throws
+        || !scan.in_keys.is_empty()
+        || nullable_unions::keep_void(std::iter::once(&scan.unions.found()))
+}
+
 /// Scan the program's own modules once for every round of the check, each module on its own
 /// (`crate::par`).
 pub(crate) fn program(modules: &[crate::SourceModule]) -> Found {

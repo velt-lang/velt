@@ -109,6 +109,7 @@ pub(in crate::driver) fn serve(
             target: cg.target.clone(),
             optimize: true,
             cpu: None,
+            library: false,
         };
         let missing = (missing.into_iter())
             .map(|(i, key)| (i, key, PROGRAM))

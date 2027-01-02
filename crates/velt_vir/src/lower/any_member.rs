@@ -29,8 +29,8 @@ use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::late_answers::No;
 use super::operand::proj;
-use super::{ice, Cx, FnLower, Work};
-use crate::vir::{self, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use super::{cint, ice, Cx, FnLower, Work};
+use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_GET: i128 = 5;
 pub(super) const SLOT_INDEX: i128 = 6;
@@ -56,6 +56,10 @@ pub(super) const ST_NOT_FN: i128 = 2;
 pub(super) const ST_CLASS_CALL: i128 = 3;
 /// The function called threw: `*out` holds its error, boxed (any_threw.rs).
 pub(super) const ST_THREW: i128 = 4;
+
+/// Set in the status of `AnyGet` where the object has the key and it may hold `undefined`, in a program
+/// with a conversion that asks (any_object_fill.rs `KEEPS_UNDEFINED`): `ST_OK` to every other reader.
+pub(super) const ST_HOLDS: i128 = 128;
 
 /// The `stdUsed` name of "the program's own code indexes an `any`" ([`FnLower::note_own_index`]).
 pub(super) const ANY_INDEX: &str = "anyIndex";
@@ -166,21 +170,31 @@ impl Cx<'_> {
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members().is_none() && !self.boxing.any_members.get() {
+        // `velt dev` has them all, so that an edit that uses the first one is no new start.
+        let all = self.jit || self.glue_slots.keep_all;
+        if !(self.boxing.any_members.get() || all && self.hir.dyn_members().is_some()) {
             return vec![];
         }
-        let mut slots = vec![
-            (SLOT_GET, Glue::AnyGet),
-            (SLOT_INDEX, Glue::AnyIndex),
-            (SLOT_CALL, Glue::AnyCall),
-            (SLOT_APPLY, Glue::AnyApply),
+        let mut slots = vec![(SLOT_GET, Glue::AnyGet)];
+        // Each of these only when the program uses it on some `any` (from the pass before): the code
+        // of all of them was the largest part of a program that reads one field of an `any`.
+        let b = &self.boxing;
+        let used = [
+            (b.any_indexes.get(), SLOT_INDEX, Glue::AnyIndex),
+            (b.any_calls.get(), SLOT_CALL, Glue::AnyCall),
+            (b.any_applies.get(), SLOT_APPLY, Glue::AnyApply),
         ];
+        slots.extend(used.into_iter().filter(|u| all || u.0).map(|u| (u.1, u.2)));
         // The write slots only when the program writes through `any` (from the pass before).
         if self.boxing.any_writes.get() {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has.get() {
+        if self.boxing.any_has.get()
+            || self.std_used(super::any_object_fill::KEEPS_UNDEFINED)
+                && self.asks_proxies()
+                && self.is_prelude_proxy(ty)
+        {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
         if self.boxing.any_delete.get() {
@@ -477,11 +491,10 @@ impl FnLower<'_, '_> {
 
     /// Call descriptor slot `slot` of `desc` with `args` of VIR types `params`. A member slot
     /// (`SLOT_GET` to `SLOT_APPLY`, and the write, `has` and `delete` slots, which
-    /// `any_member_entries` adds only with them) is in the tables when sema saw a member of an
-    /// `any` used (`hir::Program::dyn_members`), or when a pass before built such a call
-    /// (`Boxing::any_members`): without it the call would jump past the table (#2578). Std
-    /// called by name doesn't tell sema (`FnCx::note_dyn_members`), so a `"k" in v` there in a
-    /// program with no member use of its own is one (#3492).
+    /// `any_member_entries` adds only with them) is in the tables when a pass before built such a
+    /// call (`Boxing::any_members`, and for some its own flag): without it the call would jump past
+    /// the table (#2578). What sema saw (`hir::Program::dyn_members`) doesn't say: the use may be in
+    /// a function nobody calls, and std called by name doesn't tell it (#3492).
     pub(super) fn any_slot(
         &mut self,
         desc: Operand,
@@ -489,12 +502,10 @@ impl FnLower<'_, '_> {
         args: Vec<Operand>,
         params: Vec<Ty>,
     ) -> Operand {
-        if is_member_slot(slot) && self.cx.hir.dyn_members().is_none() {
+        if is_member_slot(slot) {
             self.cx.note_any_member_call();
         }
-        if slot == SLOT_APPLY {
-            self.cx.note_any_apply();
-        }
+        self.cx.note_any_slot(slot);
         let f = self.dispatch(desc, slot);
         let out = Place::local(self.temp(Ty::U8));
         let callee = Callee::ptr(f, params, Ty::U8);
@@ -535,12 +546,19 @@ impl FnLower<'_, '_> {
         let ty = self.sub(ty);
         let (data, desc) = self.any_receiver(o);
         let kt = self.sub(k.ty);
+        let avt = self.cx.ty(ty);
+        if let hir::ExprKind::Lit(hir::Lit::Str(name)) = &k.kind {
+            if let (false, Some(key)) = (self.dead(), self.name_key(name)) {
+                let out = self.temp(avt);
+                let oa = self.addr(Place::local(out));
+                self.any_get_name(&data, &desc, name, (key, oa));
+                return self.own_value(Operand::Copy(Place::local(out)), ty);
+            }
+        }
         let kv = self.expr(k);
         if self.dead() {
-            let vt = self.cx.ty(ty);
-            return self.zero_value(vt);
+            return self.zero_value(avt);
         }
-        let avt = self.cx.ty(ty);
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
         if self.cx.is_dynamic(kt) {
@@ -620,6 +638,7 @@ impl FnLower<'_, '_> {
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
         let st = self.any_slot(desc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
+        let st = self.any_get_status(st);
         let st = self.any_get_again(st, (data, desc), (&key, &out));
         let st = self.any_read_threw(st, &out);
         if !stops {
@@ -639,6 +658,53 @@ impl FnLower<'_, '_> {
         self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
+    }
+
+    /// The status `st` of the slot of `AnyGet` without [`ST_HOLDS`], which goes to `self.holds` where a
+    /// conversion waits for it.
+    pub(super) fn any_get_status(&mut self, st: Operand) -> Operand {
+        if !self.cx.std_used(super::any_object_fill::KEEPS_UNDEFINED) {
+            return st;
+        }
+        let st = Operand::Copy(Place::local(self.copy_to_temp(st, Ty::U8)));
+        if let Some(holds) = self.holds.clone() {
+            let is = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_HOLDS, Ty::U8));
+            self.assign(holds, is);
+        }
+        let rest = Rvalue::Binary(BinOp::BitAnd, st, cint(ST_HOLDS - 1, Ty::U8));
+        self.rvalue_temp(Ty::U8, rest)
+    }
+
+    /// May a value of type `t` be `undefined`?
+    pub(super) fn reads_undefined(&self, t: TyId) -> bool {
+        self.cx.is_dynamic(t)
+            || match self.cx.raw_kind(t) {
+                TyKind::Option(_, n) => n.has_undefined(),
+                TyKind::Unit => true,
+                _ => false,
+            }
+    }
+
+    /// Ends the `AnyGet` body with the value of a key the object has (`there`: a `bool` that says
+    /// whether; `None`: it does), of type `t`: [`ST_HOLDS`] where that may be `undefined` and a
+    /// conversion asks.
+    pub(super) fn ret_read(&mut self, t: TyId, there: impl FnOnce(&mut Self) -> Option<Operand>) {
+        if !self.reads_undefined(t) || !self.cx.std_used(super::any_object_fill::KEEPS_UNDEFINED) {
+            return self.ret_status(ST_OK);
+        }
+        let Some(there) = there(self) else {
+            return self.ret_status(ST_HOLDS);
+        };
+        let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(there, Ty::U8));
+        let st = Rvalue::Binary(BinOp::Mul, st, cint(ST_HOLDS, Ty::U8));
+        let st = self.rvalue_temp(Ty::U8, st);
+        self.terminate(Terminator::Return(st));
+    }
+
+    /// [`Self::ret_read`] of a key the object has, with a value of any type.
+    pub(super) fn ret_found(&mut self) {
+        let any = self.cx.any_ty();
+        self.ret_read(any, |_| None);
     }
 
     pub(super) fn any_index_at(

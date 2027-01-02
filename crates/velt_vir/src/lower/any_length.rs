@@ -16,7 +16,7 @@
 
 use velt_sema::hir::{self, TyId, TyKind};
 
-use super::any::{TAG_ARRAY_BIT, TAG_BUFFER_BIT};
+use super::any::{TAG_ARRAY_BIT, TAG_BUFFER_BIT, TAG_FN_BOX_BIT};
 use super::operand::proj;
 use super::{cint, Cx, FnLower};
 use crate::vir::{BinOp, BlockId, Operand, Place, Proj, Rvalue, Ty};
@@ -30,6 +30,7 @@ impl Cx<'_> {
         match self.kind(ty) {
             TyKind::Array(_) if self.types.is_byte_array(ty) => TAG_ARRAY_BIT | TAG_BUFFER_BIT,
             TyKind::Array(_) => TAG_ARRAY_BIT,
+            _ if self.holds_env(ty) && self.traces_fn_box(ty) => TAG_FN_BOX_BIT,
             _ => self.symbol_field_bits(ty),
         }
     }

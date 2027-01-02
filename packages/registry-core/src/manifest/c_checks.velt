@@ -14,7 +14,10 @@ export const C_SOURCES_DIR = "native";
 const MAX_LIBRARY_NAME = 64;
 
 /** A `system` condition: one a native target's build has. */
-const CONDITIONS = ["native", "darwin", "linux", "win32", "default"];
+const CONDITIONS = ["native", "ios", "darwin", "android", "linux", "win32", "default"];
+
+/** The conditions of Apple's systems: the targets that have frameworks and compile Objective-C. */
+const APPLE = ["darwin", "ios"];
 
 function isLetter(c: number): bool {
   return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
@@ -98,8 +101,8 @@ export function systemProblem(condition: string, text: string): string | null {
   if (library != null) {
     return `\`${text}\` is a library's file: name the library, not its file: \`${library}\``;
   }
-  if (framework && condition != "darwin") {
-    return `\`${text}\` under \`${condition}\`: a framework is macOS-only: put it under \`darwin\``;
+  if (framework && !APPLE.includes(condition)) {
+    return `\`${text}\` under \`${condition}\`: only macOS and iOS have frameworks: put it under \`darwin\` or \`ios\``;
   }
   return null;
 }
@@ -174,12 +177,12 @@ export function sourceProblem(text: string, condition: string | null): string | 
     return notASource(text);
   }
   if (text.endsWith(".m")) {
-    if (condition == "darwin") {
+    if (condition != null && APPLE.includes(condition)) {
       return null;
     }
     return condition != null
-      ? `\`${text}\` under \`${condition}\`: an Objective-C file is macOS-only: put it under \`darwin\``
-      : `\`${text}\` is an Objective-C file, which only macOS compiles: list it in \`platforms.darwin.sources\``;
+      ? `\`${text}\` under \`${condition}\`: only macOS and iOS compile an Objective-C file: put it under \`darwin\` or \`ios\``
+      : `\`${text}\` is an Objective-C file, which only macOS and iOS compile: list it in \`platforms.darwin.sources\` or \`platforms.ios.sources\``;
   }
   return text.endsWith(".c")
     ? null

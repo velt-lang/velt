@@ -1,0 +1,6 @@
+true {"b":"two","c":[3]} false undefined false
+{"b":"two","c":[3],"a":9} b,c,a
+true {"b":"two","c":[3],"a":9}
+{} 0
+{"a":1} true
+{ a: 1, deep: { a: 1 } } 2

@@ -1,0 +1,106 @@
+// registry-core (internal): `tools` of `package.velt`, the programs a package brings for the command line
+// of the projects that depend on it (crates/vpm/src/manifest/tools.rs and read/tools.rs), checked as vpm
+// checks them. Reading them builds and runs nothing.
+
+import { isValidSegment } from "../names";
+import { checkDescription, isSourceName } from "./checks";
+import { Data, DataKind } from "./data";
+import { Problems } from "./problems";
+
+/** The longest name of a tool. */
+const MAX_TOOL_NAME: f64 = 64;
+
+/** One program. */
+export struct Tool {
+  /** Its root file, `/`-separated from the package's root, below `src/`. */
+  entry: string;
+  /** What it does, for `velt --help`. */
+  description: string | null;
+}
+
+/** Why `name` can't be a tool's, or null when it can. */
+export function checkToolName(name: string): string | null {
+  if (name.length <= MAX_TOOL_NAME && isValidSegment(name)) {
+    return null;
+  }
+  return `invalid tool name ${JSON.stringify(name)} (lowercase letters and digits, starting with a letter, with single \`-\` or \`_\` between words, at most ${MAX_TOOL_NAME}; no device name of Windows)`;
+}
+
+/** Why `entry` can't be a tool's file, or null when it can. */
+export function checkToolEntry(entry: string): string | null {
+  const segments = entry.split("/");
+  const inside =
+    !entry.includes("\\") &&
+    !entry.includes(":") &&
+    segments.length > 1 &&
+    segments[0] == "src" &&
+    segments.every((s: string): bool => s.length > 0 && s != "." && s != "..");
+  if (!inside) {
+    return `\`${entry}\`: a tool is a \`/\`-separated path below \`src/\` (a package's archive carries only \`src/\`)`;
+  }
+  return isSourceName(entry)
+    ? null
+    : `\`${entry}\`: a tool is a \`.velt\`, \`.ts\` or \`.tsx\` file`;
+}
+
+/** `tools`: name → its file, or an object with its file and what it does. */
+export function decodeTools(p: Problems, v: Data): Map<string, Tool> {
+  const out: Map<string, Tool> = new Map();
+  if (!p.object(v, "`tools`")) {
+    return out;
+  }
+  const spelled: Map<string, string> = new Map();
+  for (let i = 0; i < v.keys.length; i++) {
+    const name = v.keys[i];
+    p.check(checkToolName(name));
+    const tool = decodeTool(p, name, v.items[i]);
+    if (tool == null) {
+      continue;
+    }
+    out.set(name, tool);
+    const same = spelled.get(name.replaceAll("_", "-"));
+    if (same != undefined) {
+      p.problems.push(
+        `the tools \`${same}\` and \`${name}\` differ only in \`-\` and \`_\`: rename one`,
+      );
+    }
+    spelled.set(name.replaceAll("_", "-"), name);
+  }
+  return out;
+}
+
+function decodeTool(p: Problems, name: string, v: Data): Tool | null {
+  if (v.kind == DataKind.Str) {
+    p.check(checkToolEntry(v.str));
+    return { entry: v.str, description: null };
+  }
+  if (v.kind != DataKind.Object) {
+    p.problems.push(
+      `\`${name}\` must be a file or an object with its \`entry\`, not ${v.describe()}`,
+    );
+    return null;
+  }
+  let entry: string | null = null;
+  let description: string | null = null;
+  for (let i = 0; i < v.keys.length; i++) {
+    const key = v.keys[i];
+    if (key == "entry") {
+      entry = p.string(v.items[i], "entry");
+      if (entry != null) {
+        p.check(checkToolEntry(entry));
+      }
+    } else if (key == "description") {
+      description = p.string(v.items[i], "description");
+      if (description != null) {
+        p.check(checkDescription(description));
+      }
+    } else {
+      p.unknown(key);
+    }
+  }
+  if (entry == null) {
+    p.problems.push(`the tool \`${name}\` needs an \`entry\``);
+    return null;
+  }
+  return { entry, description };
+}
