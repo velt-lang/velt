@@ -218,10 +218,7 @@ export const imports: Imports = {
    * (std/lang/symbol/registry.velt) and `Symbol()`'s in 4 KiB chunks (record.velt). The C
    * library's where there is one, the compiled code's allocator (not zeroed) in the browser.
    */
-  "#symbol-record": {
-    js: "./lang/symbol/record_mem_js.velt",
-    default: "./lang/symbol/record_mem.velt",
-  },
+  "#sym-mem": { js: "./lang/symbol/record_mem_js.velt", default: "./lang/symbol/record_mem.velt" },
   /**
    * The clocks of `Date.now()` and `performance.now()` (std/lang/hooks/clock.velt): `clock_gettime`
    * on macOS and Linux, the performance counter and precise system time on Windows, WASI's
@@ -386,8 +383,8 @@ export const imports: Imports = {
    * and `memset`, or a Velt loop on the JS host, which has no C library.
    */
   "#bytes-move": { js: "./lang/bytes/move_js.velt", default: "./lang/bytes/move_c.velt" },
-  /** The scan of a regular expression that looks at sixteen bytes a step (std/text/regex/prefilter.velt). */
-  "#regex-wide": { wasm: "./text/regex/wide_few.velt", default: "./text/regex/wide.velt" },
+  /** The scan of a regular expression that looks at sixteen bytes a step, and where a build's programs of patterns are. */
+  "#regex": { wasm: "./text/regex/on_wasm.velt", default: "./text/regex/on_native.velt" },
   /**
    * velt/lang/bytes's largest allocation (std/lang/bytes/raw.velt): a 32-bit target's on
    * WebAssembly, none natively.

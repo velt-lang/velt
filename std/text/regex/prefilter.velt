@@ -17,7 +17,7 @@ import {
   POSITION,
 } from "velt/text/regex/scan_hit";
 import { Search } from "velt/text/regex/search";
-import { wideScan } from "#regex-wide";
+import { wideScan } from "#regex";
 
 declare function velt_simd_u8x16_splat(x: u8): u8x16;
 declare function velt_simd_u8x16_sub(a: u8x16, b: u8x16): u8x16;

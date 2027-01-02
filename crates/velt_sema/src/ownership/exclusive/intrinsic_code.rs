@@ -122,6 +122,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         // that call no hook (`typeof`, strict equality, a checked conversion).
         I::ThrowLoc
         | I::NativeThreads
+        | I::RegexImages
         | I::StrConcat
         | I::StrLen
         | I::StrByteLen

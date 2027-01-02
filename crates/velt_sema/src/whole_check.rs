@@ -254,6 +254,7 @@ fn check_renaming(
         cx.whole_panics = opts.whole_panics;
         cx.lazy.jit = opts.jit;
         cx.lazy.supervised = opts.supervised;
+        cx.lazy.regex_images = opts.regex_images;
         cx.lazy.check_only = opts.check_only;
         std_known::install(cx, loads, opts, (input, brands, global_ns, found));
         generating::install(cx, gen, generator.as_ref());
