@@ -75,6 +75,7 @@ pub(crate) struct Ctx<'m> {
     pub fills_early: crate::view_refusal::early_fills::EarlyFills,
     pub views_early: crate::view_refusal::early::Early,
     pub(crate) added_keys: crate::extra_keys::named::AddedKeys, // by casts and writes
+    pub(crate) keys_given: crate::extra_keys::named::KeysGiven, // by such writes
     /// A function checked so far takes the arguments kept for its `never` parameters
     /// (`body/never_params.rs`): not whether that module of std is loaded.
     pub takes_never: bool,
