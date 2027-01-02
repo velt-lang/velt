@@ -374,13 +374,12 @@ impl Ctx<'_> {
             false => vec![],
         };
         let compared = self.object_impls.views.compared.clone();
-        // (Also those the writes above leave out: by a record's name, or a key the program computes.)
-        let changes = !self.object_impls.views.writes.is_empty();
-        let records =
-            match !changes && writes.is_empty() && compared.is_empty() && frozen.is_empty() {
-                true => vec![],
-                false => self.held_records(),
-            };
+        // (A change by a record's name, or by a key the program computes, is none of `writes`.)
+        let untold = writes.is_empty() && compared.is_empty() && frozen.is_empty();
+        let records = match !changed && untold {
+            true => vec![],
+            false => self.held_records(),
+        };
         if records.is_empty() {
             return vec![];
         }
