@@ -324,6 +324,20 @@ with_proxied_hooks! {
     /// `(message, flush)`: stdout flushed unless the panic is the writer's own, `panic: <message>`
     /// to stderr, exit code 101 (`velt_vir` `lower/cfg.rs` `panic_exit`).
     panic_exit => lang_hooks_panic, "panicExit", sig((&string, bool) -> never), lowered;
+    // panic_parts.velt: a panic's message in parts, on WebAssembly (`velt_vir`
+    // `lower/panic_parts.rs`), where sema demands the module (`lazy_std` `panic_hooks`).
+    /// `(flush)`: the message begins.
+    panic_starts => lang_hooks_panic_parts, "panicStarts", sig((bool) -> void), lowered;
+    /// The next part: a text, a whole number (`signed`: an `i64`'s bits), a float, a typed array's
+    /// index.
+    panic_text => lang_hooks_panic_parts, "panicText", sig((&string) -> void), lowered;
+    panic_whole => lang_hooks_panic_parts, "panicWhole", sig((u64, bool) -> void), lowered;
+    panic_float => lang_hooks_panic_parts, "panicFloat", sig((f64) -> void), lowered;
+    panic_index => lang_hooks_panic_parts, "panicIndex", sig((f64) -> void), lowered;
+    /// `(at)`: the message ends with the place, and the process.
+    panic_ends => lang_hooks_panic_parts, "panicEnds", sig((&string) -> never), lowered;
+    /// `(message, at, flush)`: a message of two parts.
+    panic_exit_at => lang_hooks_panic_parts, "panicExitAt", sig((&string, &string, bool) -> never), lowered;
     /// `(key)`: a member key known only at run time as a panic's message shows it, a symbol's
     /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
     panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
@@ -724,11 +738,11 @@ with_proxied_hooks! {
     /// `delete o[KEY]` of an `any` with a symbol constant `KEY` (`velt_sema` `proxy.rs`).
     any_delete_sym => lang_hooks_proxy, "anyDeleteSym", sig((&any, move string, symbol) -> bool throws TypeError);
     /// `Object.entries(o)` of an `any` that may be a proxy.
-    any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)]);
+    any_entries_proxy => lang_hooks_proxy, "anyEntriesProxy", sig((move any) -> [tuple(string, any)] throws TypeError);
     /// Whether `for (const k in o)` of an `any` visits `k` at its turn (`for_in_proxy.rs`).
     any_for_in_has => lang_hooks_proxy, "anyForInHas", sig((&any, move string) -> bool);
     /// The keys `for (const k in o)` of an `any` visits (`velt_sema` `for_in_proxy.rs`).
-    any_for_in_keys => lang_hooks_proxy, "anyForInKeys", sig((&any) -> [string]);
+    any_for_in_keys => lang_hooks_proxy, "anyForInKeys", sig((&any) -> [string] throws TypeError);
     /// `o[k]` of an `any` with a key that may be a symbol (`dynamic_member.rs`, `dynamic_write.rs`).
     any_get_key => lang_hooks_proxy, "anyGetKey", sig((move any, &any) -> any);
     /// `o[KEY]` of an `any` with a symbol constant `KEY` (`dynamic_member.rs`, `dynamic_write.rs`).
@@ -757,7 +771,7 @@ mod range_faults;
 mod text_faults;
 pub use fault_variants::{fault_variant, refused_trap, FAULT_VARIANTS};
 pub use on_demand::*;
-pub use range_faults::{literal_passes, range_fault, RangeFault, RANGE_FAULTS};
+pub use range_faults::{leaving_variant, literal_passes, range_fault, RangeFault, RANGE_FAULTS};
 pub use text_faults::{is_json_fault, is_text_fault, TEXT_FAULTS};
 
 #[cfg(test)]

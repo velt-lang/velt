@@ -47,6 +47,7 @@ import * as mk from "./sched_make";
 import * as alive from "./sched_order_alive";
 import * as hr from "./sched_node_handed";
 import * as m from "./sched_mem";
+import { SEVERAL } from "./sched_mode";
 import * as q from "./sched_queue";
 import * as sl from "./sched_sleep";
 import * as t from "./sched_task";
@@ -164,7 +165,7 @@ function workerBusy(w: usize, self: usize, asking: bool): bool {
   if (m.load(w + t.E_INBOX) !== 0 || q.any(w) || m.load(w + t.E_OFFER) !== 0) {
     return true;
   }
-  if (m.load(w + t.E_SLEEP_ASKS) !== 0) {
+  if (SEVERAL && m.load(w + t.E_SLEEP_ASKS) !== 0) {
     // A sleep another worker asked it for or dropped (sched_sleep_move.velt): it serves that.
     return true;
   }

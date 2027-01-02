@@ -1,0 +1,57 @@
+// check: no leaks
+// `v.join(sep)` of an `any` that holds no list is an error a `catch` takes, in the function itself, in one
+// that calls it and across an `await`; an object's own `join` is called.
+const body = JSON.parse(
+  '{"text":"a text","number":5,"none":null,"object":{"a":1},"list":[1,null,"x"]}',
+) as any;
+
+function joined(v: any): any {
+  return v.join(",");
+}
+
+function said(what: string, run: () => any): void {
+  try {
+    console.log(what, run());
+  } catch (e) {
+    console.log(what, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const k of ["text", "number", "none", "object", "list", "missing"]) {
+  said(k, () => joined(body[k]));
+}
+said("named", () => body.text.join("-"));
+said("without one", () => body.number.join());
+try {
+  const tags: any = body.text;
+  tags.join(",");
+} catch (e) {
+  console.log("here", (e as Error).message);
+}
+
+const own: any = { join: (...parts: any[]) => `own ${parts.length} ${parts[0]}` };
+console.log(own.join("!"), own.join());
+const throws: any = {
+  join(): string {
+    throw new RangeError("own");
+  },
+};
+said("its own error", () => throws.join(","));
+console.log(body.list.join(), body.list.join(" "), body.list.join(body.none), body.list.join(undefined));
+console.log((new Uint8Array([1, 2]) as any).join("+"));
+
+async function later(v: any): Promise<any> {
+  await null;
+  return v.join(",");
+}
+
+async function main(): Promise<void> {
+  for (const k of ["text", "object", "list"]) {
+    try {
+      console.log("later", await later(body[k]));
+    } catch (e) {
+      console.log("later", (e as Error).message);
+    }
+  }
+}
+await main();
