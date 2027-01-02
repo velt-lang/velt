@@ -6,7 +6,7 @@ use crate::body;
 use crate::ctx::Ctx;
 use crate::generating::Checked;
 use crate::object_copies::left_out;
-use crate::ownership::{MUST_STAY, RUNS_ELSEWHERE};
+use crate::ownership::{CALLED_ELSEWHERE, MUST_STAY, RUNS_ELSEWHERE};
 
 /// An error by its place and message.
 pub(crate) type Error = (Option<Span>, String);
@@ -82,11 +82,17 @@ fn of_value_types(message: &str) -> bool {
 
 /// Are the errors among `diags`, one or more, all about what crosses to another thread?
 pub(super) fn of_threads(diags: &[Diagnostic]) -> bool {
-    let about = |d: &Diagnostic| {
-        [MUST_STAY, RUNS_ELSEWHERE]
-            .iter()
-            .any(|a| d.message.contains(a))
-    };
+    all_say(diags, &[MUST_STAY, RUNS_ELSEWHERE])
+}
+
+/// Are the errors among `diags`, one or more, all of those that no type of a literal takes away: a change that
+/// would be made on another thread?
+pub(super) fn of_no_literal(diags: &[Diagnostic]) -> bool {
+    all_say(diags, &[MUST_STAY, RUNS_ELSEWHERE, CALLED_ELSEWHERE])
+}
+
+fn all_say(diags: &[Diagnostic], words: &[&str]) -> bool {
+    let about = |d: &Diagnostic| words.iter().any(|a| d.message.contains(a));
     let mut errors = diags.iter().filter(|d| d.is_error()).peekable();
     errors.peek().is_some() && errors.all(about)
 }

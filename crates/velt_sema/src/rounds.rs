@@ -27,7 +27,7 @@ mod unfinished;
 pub(crate) use unfinished::unfinished;
 
 pub(crate) use errors::{errors_of, plain_errors, Error};
-use errors::{have, lasting_errors, of_threads};
+use errors::{have, lasting_errors, of_no_literal, of_threads};
 
 /// How many times at most a program is checked again for the error types of function types
 /// written without `throws`. The sets are propagated within one check's inference, so one more
@@ -419,7 +419,11 @@ fn run_from<'m>(
             crate::collect::jsx_written::say_once(&mut cx);
             // Checked again with what some error asks for, whose errors are reported only when
             // the first check had them too (`crate::body::kept_literals`).
-            let next = retries.next(&mut cx);
+            // (Not where it takes none of them away: each check is the whole program's.)
+            let next = match of_no_literal(&cx.diags) {
+                true => None,
+                false => retries.next(&mut cx),
+            };
             before_kept = Some(match before_kept.take() {
                 Some((before, refused)) => {
                     let diags = std::mem::take(&mut cx.diags);
