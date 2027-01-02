@@ -55,8 +55,7 @@ pub(super) enum Read {
 #[derive(Default)]
 pub(in crate::ownership) struct Literals {
     pub(super) fields: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
-    /// The same of the class sema makes for a literal with methods of its own
-    /// (`{ n: 0, bump() { this.n += 1; } }`), for `spawned::own_method`.
+    /// The same of a literal with methods of its own (`{ bump() { … } }`), for `spawned::own_method`.
     pub(super) methods: FxHashMap<(DefId, u32), Option<Vec<DefId>>>,
     /// Object types a spread makes: their fields hold what was copied.
     pub(super) spread: Vec<DefId>,

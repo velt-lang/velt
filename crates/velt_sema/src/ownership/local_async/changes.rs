@@ -47,7 +47,7 @@ use crate::ownership::local_closures::walk;
 
 use super::body_parts::reassigns;
 use super::change_messages::{report, text, written_call};
-use super::events::{Event, Events};
+use super::events::Event;
 use super::fn_names::callee_name;
 use super::held_types::shares;
 pub(super) use super::memo::Memo;
@@ -217,14 +217,7 @@ pub(super) fn changes(
     super::views::held_views(cx, f, &taint, depth == 0, memo, out);
     // (Of a walk that is to see everything: a name that is given a new value is followed too.)
     let mut anew = NewValues::of(f);
-    let events = match memo.certain {
-        true => super::events::always(cx, f),
-        false => {
-            let mut events = vec![];
-            walk::block(&f.body.block, &mut Events(&mut events));
-            events
-        }
-    };
+    let events = super::events::of(cx, f, memo.certain);
     let names: Vec<String> = f.body.locals.iter().map(|l| l.name.clone()).collect();
     // Closures passed to a call with a reached argument: their parameters are reached.
     let mut passed: FxHashMap<DefId, Root> = params.clone();
@@ -336,13 +329,9 @@ pub(super) fn changes(
                     else {
                         continue;
                     };
-                    // (A library's method changes what it is called on, an array's its elements.)
-                    let deep = match &callee {
-                        Callee::Def(d, _) => !in_library(cx, *d) || !matches!(a.kind, E::Local(..)),
-                        Callee::Intrinsic(_) => !matches!(a.kind, E::Local(..)),
-                        _ => true,
-                    };
-                    if memo.whole && anew.changed(cx, (a, span), deep) {
+                    if memo.whole
+                        && anew.changed(cx, (a, span), super::events::deep(cx, &callee, a))
+                    {
                         continue;
                     }
                     out.push((r.local, span, place, Some(via), site));
