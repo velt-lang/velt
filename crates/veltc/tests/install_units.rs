@@ -463,3 +463,43 @@ fn an_installed_toolchain_s_std_unit_serves_the_first_check() {
     assert!(!loaded, "{err}");
     assert_eq!(String::from_utf8_lossy(&o.stdout), "hi 2\n", "{err}");
 }
+
+/// A toolchain's unit is none of `velt dev`'s: its start says nothing of units, as no command does that wasn't asked
+/// (`VELT_UNITS_SAY`).
+#[test]
+fn velt_dev_says_nothing_of_a_toolchain_s_unit() {
+    let tmp = test_dir::TestDir::new();
+    let Some(prefix) = install(tmp.path()) else {
+        return;
+    };
+    let (work, home) = (tmp.path().join("work"), tmp.path().join("home"));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("main.velt"), "console.log(1);\n").unwrap();
+    let out = prefix.join("lib").join("std-unit");
+    let args = ["cache", "std-unit", "--out", &*out.to_string_lossy()];
+    let off = [("VELT_BUILD_CACHE", "off")];
+    assert!(velt_with(&prefix, &work, &home, &args, &off)
+        .status
+        .success());
+    let cache = home.join("cache").to_string_lossy().into_owned();
+    let said = |args: &[&str], more: &[(&str, &str)]| {
+        let env = [
+            &[
+                ("VELT_BUILD_CACHE", cache.as_str()),
+                ("VELT_CACHE_WARM", "off"),
+            ],
+            more,
+        ]
+        .concat();
+        let o = velt_with(&prefix, &work, &home, args, &env);
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        (out, String::from_utf8_lossy(&o.stderr).into_owned())
+    };
+    let host = ["dev", "--host", "main.velt"];
+    let (out, err) = said(&host, &[]);
+    assert_eq!(out, "1\n", "{err}");
+    assert!(!err.contains("velt-units"), "{err}");
+    // (The unit is there, and a start that is asked counts.)
+    let (_, err) = said(&host, &[("VELT_UNITS_SAY", "1")]);
+    assert!(err.contains("velt-units: the check took"), "{err}");
+}
