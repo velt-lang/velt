@@ -168,7 +168,7 @@ impl FnLower<'_, '_> {
                 (i == 0 && f.self_ty.is_some() || *m == PassMode::BorrowMut)
                     && (self.captured_root(a) || self.callers_outside(a))
             });
-        self.note_unknown(def, args, pre.len());
+        self.note_unknown(def, args, (pre.len(), ret));
         let rty = ret;
         let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
         let own = matches!(work, Work::Apart(..));

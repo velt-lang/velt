@@ -1,0 +1,515 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// A reader of an `RwLock` changes objects of the code outside every read that it finds through a
+// variable given several of them, a pattern, `?.`, a map or a closure's parameter, by methods known by
+// name and by an interface's, which may throw. Node, with `read(f)` as `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+  words: string[] = [];
+}
+
+type Pair = { a: Node; n: number };
+
+class Hold {
+  n: Node | null = null;
+}
+
+type Store = shared<RwLock<Graph>>;
+
+function fill(s: Store) {
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      if (i > 0) {
+        n.next = g.nodes[i - 1];
+      }
+      g.lists.push([n]);
+      g.words.push(`word ${i}, long enough for the heap`);
+    }
+  });
+}
+
+// How many of the store's objects are not as they were made.
+function changed(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (
+        n.id != i ||
+        n.text != `node ${i}, long enough for the heap` ||
+        g.lists[i][0].id != i ||
+        g.words[i] != `word ${i}, long enough for the heap`
+      ) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+interface Box2 {
+  put(x: Node): Node | null;
+  each(f: (x: Node) => void): void;
+}
+
+class B1 implements Box2 {
+  n: Node | null = null;
+  put(x: Node): Node | null {
+    const o = this.n;
+    this.n = x;
+    return o;
+  }
+  each(f: (x: Node) => void): void {
+    if (this.n !== null) {
+      f(this.n);
+    }
+  }
+}
+
+class B2 implements Box2 {
+  ns: Node[] = [];
+  put(x: Node): Node | null {
+    this.ns.push(x);
+    return this.ns.length > 2 ? this.ns.shift()! : null;
+  }
+  each(f: (x: Node) => void): void {
+    for (const n of this.ns) {
+      f(n);
+    }
+  }
+}
+
+class B4 implements Box2 {
+  n: Node | null = null;
+  put(x: Node): Node | null {
+    this.n = x;
+    if (x.id === 8) {
+      throw new Error("eight");
+    }
+    return this.n;
+  }
+  each(f: (x: Node) => void): void {
+    if (this.n !== null) {
+      f(this.n);
+    }
+  }
+}
+
+class Pairs {
+  a: Box2;
+  b: Box2;
+  constructor(a: Box2, b: Box2) {
+    this.a = a;
+    this.b = b;
+  }
+}
+
+function pick(a: Box2, b: Box2, k: boolean): Box2 {
+  return k ? a : b;
+}
+
+function same(a: Box2): Box2 {
+  return a;
+}
+
+function count(bs: Box2[]): number {
+  let t = 0;
+  for (const b of bs) {
+    b.each((x) => {
+      t = t * 10 + x.id;
+    });
+  }
+  return t;
+}
+
+function counts(hs: Hold[]): number {
+  let t = 0;
+  for (const h of hs) {
+    t = t * 10 + (h.n?.id ?? 0);
+  }
+  return t;
+}
+
+class Own {
+  a: Node;
+  b: Node | null = null;
+  l: Node[] = [];
+  v = 1;
+  constructor(a: Node, b: Node) {
+    this.a = a;
+    this.b = b;
+  }
+  note(): number {
+    this.v++;
+    this.b = this.a;
+    return this.v;
+  }
+  turn(): number {
+    this.l.push(this.a);
+    this.l[0] = this.a;
+    if (this.l.length > 2) {
+      this.l.pop();
+    }
+    return this.l.length;
+  }
+  get size(): number {
+    return this.l.length;
+  }
+}
+
+function run(k: string, st: Store, s2: Store): number {
+  const c = new Node(7);
+  const d = new Node(9);
+  const bs: Box2[] = [new B1(), new B2()];
+  const hs: Hold[] = [new Hold(), new Hold()];
+  switch (k) {
+    case "rebound": {
+      st.read((g) => {
+        let b = bs[0];
+        b.put(c);
+        b = bs[1];
+        b.put(d);
+        b.put(c);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "destruct": {
+      st.read((g) => {
+        const [p, q] = bs;
+        p.put(c);
+        q.put(d);
+        p.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "destructobj": {
+      const o = new Pairs(bs[0], bs[1]);
+      st.read((g) => {
+        const { a, b: q } = o;
+        a.put(c);
+        q.put(d);
+        a.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "letnull": {
+      st.read((g) => {
+        let b: Box2 | null = null;
+        for (const x of bs) {
+          b = x;
+        }
+        b!.put(c);
+        b!.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "looped": {
+      st.read((g) => {
+        let i = 0;
+        while (i < 2) {
+          let b = bs[i];
+          b.put(c);
+          i++;
+          b = bs[i % 2];
+          b.put(d);
+        }
+        return 0;
+      });
+      return count(bs);
+    }
+    case "swapped": {
+      st.read((g) => {
+        let a = bs[0];
+        let b = bs[1];
+        [a, b] = [b, a];
+        a.put(c);
+        b.put(d);
+        a.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "optat": {
+      st.read((g) => {
+        const p: Box2 | undefined = bs.at(0);
+        p?.put(c);
+        p?.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "optdirect": {
+      st.read((g) => {
+        bs.at(0)?.put(c);
+        bs.at(1)?.put(d);
+        bs.at(0)?.put(d);
+        return 0;
+      });
+      return count(bs);
+    }
+    case "findput": {
+      st.read((g) => {
+        bs.find((b) => b instanceof B2)!.put(c);
+        bs.filter((b) => b instanceof B1).forEach((b) => {
+          b.put(c);
+          b.put(d);
+        });
+        return 0;
+      });
+      return count(bs);
+    }
+    case "listput": {
+      st.read((g) => {
+        bs.forEach((b) => {
+          b.put(c);
+          b.put(d);
+        });
+        let t = 0;
+        bs.forEach((b) => {
+          b.put(c);
+          t++;
+        });
+        return t;
+      });
+      return count(bs);
+    }
+    case "listnote": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => {
+        let t = 0;
+        ls.forEach((e) => {
+          t += e.note();
+        });
+        return t;
+      });
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "listturn": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => {
+        let t = 0;
+        ls.forEach((e) => {
+          t += e.turn();
+        });
+        return t;
+      });
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "mapnote": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => m.get("o")!.note());
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "mapnotevar": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => {
+        const e = m.get("o")!;
+        e.note();
+        return e.note();
+      });
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "mapnotevalues": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => {
+        let t = 0;
+        for (const e of m.values()) {
+          t += e.note();
+        }
+        return t;
+      });
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "mapturn": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => m.get("o")!.turn() + m.get("o")!.size);
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "mapturnvar": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => {
+        const e = m.get("o")!;
+        e.turn();
+        return e.turn() + e.size;
+      });
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "mapeachturn": {
+      const o = new Own(c, d);
+      const m = new Map<string, Own>([["o", o]]);
+      const ls = [o];
+      let x = 0;
+      x = st.read((g) => {
+        let t = 0;
+        m.forEach((e) => {
+          t += e.turn();
+        });
+        return t;
+      });
+      return x * 1000 + o.v * 100 + o.b!.id * 10 + o.l.length;
+    }
+    case "holdrebound": {
+      st.read((g) => {
+        let h = hs[0];
+        h.n = c;
+        h = hs[1];
+        h.n = d;
+        h.n = c;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "holddestruct": {
+      st.read((g) => {
+        const [p, q] = hs;
+        p.n = c;
+        q.n = d;
+        p.n = d;
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "holdopt": {
+      st.read((g) => {
+        const p = hs.at(0);
+        if (p) {
+          p.n = c;
+          p.n = d;
+        }
+        return 0;
+      });
+      return counts(hs);
+    }
+    case "thrownew": {
+      const b: Box2 = new B4();
+      let m = 0;
+      for (let i = 0; i < 3; i++) {
+        try {
+          st.read((g) => {
+            b.put(new Node(1));
+            b.put(new Node(8));
+            return 0;
+          });
+        } catch (e) {
+          m++;
+        }
+      }
+      return m + count([b]);
+    }
+    case "thrownewin": {
+      const b: Box2 = new B4();
+      return st.read((g) => {
+        let m = 0;
+        for (let i = 0; i < 3; i++) {
+          try {
+            b.put(new Node(8));
+          } catch (e) {
+            m += g.nodes[i].id + 1;
+          }
+        }
+        return m;
+      }) +
+        count([b]);
+    }
+  }
+  return -1;
+}
+
+async function reader(st: Store, s2: Store, names: string[]): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 3; r++) {
+    for (const k of names) {
+      sum += run(k, st, s2);
+    }
+    await Promise.resolve(0);
+  }
+  return sum;
+}
+
+async function main() {
+  const st: Store = shared(new RwLock<Graph>(new Graph()));
+  const s2: Store = shared(new RwLock<Graph>(new Graph()));
+  fill(st);
+  fill(s2);
+  const names = [
+    "rebound",
+    "destruct",
+    "destructobj",
+    "letnull",
+    "looped",
+    "swapped",
+    "optat",
+    "optdirect",
+    "findput",
+    "listput",
+    "listnote",
+    "listturn",
+    "mapnote",
+    "mapnotevar",
+    "mapnotevalues",
+    "mapturn",
+    "mapturnvar",
+    "mapeachturn",
+    "holdrebound",
+    "holddestruct",
+    "holdopt",
+    "thrownew",
+    "thrownewin",
+  ];
+  let sum = 0;
+  for (const k of names) {
+    const v = run(k, st, s2);
+    sum += v;
+    console.log(k, v, run(k, st, s2), changed(st) + changed(s2));
+  }
+  const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) {
+    all.push(spawn(reader(st, s2, names)));
+  }
+  let wrong = 0;
+  for (const t of all) {
+    if ((await t) != sum * 3) {
+      wrong++;
+    }
+  }
+  console.log("readers with another sum:", wrong, "objects changed:", changed(st) + changed(s2));
+}

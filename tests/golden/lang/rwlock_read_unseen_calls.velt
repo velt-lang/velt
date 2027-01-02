@@ -410,17 +410,6 @@ function run(k: string, st: Store, s2: Store): number {
       });
       return o.last.id;
     }
-    case "anycall": {
-      const o = new Last(c);
-      const q: any = o;
-      st.read((g) => {
-        q.note();
-        q.note();
-        return 0;
-      });
-      q.note();
-      return o.last!.id;
-    }
     case "anyvariable": {
       let o: any = c;
       const h = () => {
@@ -451,22 +440,6 @@ function run(k: string, st: Store, s2: Store): number {
         return 0;
       });
       return b.id + n;
-    }
-    case "generatormade": {
-      const h = function* (): Generator<number> {
-        b = c;
-        yield 1;
-        b = c;
-        yield 2;
-      };
-      const n = st.read((g) => {
-        let m = 0;
-        for (const q of h()) {
-          m += q;
-        }
-        return m;
-      });
-      return b.id + c.id + n;
     }
     case "replaced": {
       let o: Noter = new Last(c);
@@ -549,10 +522,8 @@ async function main() {
     "through",
     "function",
     "anyfield",
-    "anycall",
     "anyvariable",
     "generator",
-    "generatormade",
     "replaced",
     "newthenset",
     "readersown",

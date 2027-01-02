@@ -23,7 +23,7 @@ use super::whose::Whose;
 use super::LockCall;
 use crate::lower::cleanup::Awaited;
 use crate::lower::record::{self, Say};
-use crate::lower::{callers_own, cint, takes_out, Cx, FnLower, LkMode, ScopeKind};
+use crate::lower::{cint, takes_out, Cx, FnLower, LkMode, ScopeKind};
 use crate::vir::{Operand, Place, Ty};
 
 /// What is known of the program's closures and methods, once asked.
@@ -83,7 +83,7 @@ impl FnLower<'_, '_> {
                 let recv = lw.sub(args[0].ty);
                 slot.is_none_or(|s| lw.slot_changes(recv, s, i))
             };
-            if self.callers_value(a) || i == 0 && self.made_by_callers(a) {
+            if self.callers_value(a) {
                 callers |= changes(self);
             } else if self.unknown_outside(a) && changes(self) {
                 self.cx.facts.reads_mixed.set();
@@ -95,7 +95,10 @@ impl FnLower<'_, '_> {
         if !callers {
             return false;
         }
-        let handed = !self.needs_drop(ret) || self.cx.is_dynamic(ret) || self.hand_ok(ret);
+        // (What a generator holds between two steps, the reader would let go of, and an `any` doesn't
+        // say what it holds: `hand_to_reader` leaves that counted.)
+        let handed = !self.needs_drop(ret)
+            || self.hand_ok(ret) && !self.cx.is_generator_obj(ret) && !self.cx.is_dynamic(ret);
         if store || !handed {
             self.cx.facts.reads_mixed.set();
         }
@@ -323,8 +326,9 @@ impl FnLower<'_, '_> {
         v
     }
 
-    /// Does a call of the function value `f` with `args`, returning `ret`, run for the caller? Also
-    /// one of the caller's function that makes a generator, which takes what it captured along.
+    /// Does a call of the function value `f` with `args`, returning `ret`, run for the caller? One
+    /// that may make a generator of the caller's variables does not: what its code holds between
+    /// two steps would be let go by the reader, so readers take turns.
     pub(in crate::lower) fn fn_as_caller(
         &mut self,
         f: &hir::Expr,
@@ -334,16 +338,12 @@ impl FnLower<'_, '_> {
         if self.mode != LkMode::Read {
             return false;
         }
-        self.wanted_as_caller(args, ret, None) || self.makes_callers_generator(f, args, ret)
-    }
-
-    fn makes_callers_generator(&mut self, f: &hir::Expr, args: &[hir::Expr], ret: TyId) -> bool {
-        let ret = self.sub(ret);
-        matches!(self.cx.kind(ret), TyKind::Adt(..))
-            && self.cx.is_generator_obj(ret)
-            && self.own_captures
-            && self.captured_root(takes_out::strip(f))
-            && args.iter().all(|a| self.gives_none_of_value(a))
+        let made = self.sub(ret);
+        if self.cx.is_generator_obj(made) && self.whose(f) != Whose::Readers {
+            self.cx.facts.reads_mixed.set();
+            return false;
+        }
+        self.wanted_as_caller(args, ret, None)
     }
 
     /// Does a step of the generator `g` run for the caller, which made it? Not one that yields
@@ -352,44 +352,6 @@ impl FnLower<'_, '_> {
         let gty = self.sub(g.ty);
         let (y, _) = self.cx.gen_value_args(gty);
         !self.cx.reaches_lock_set(y) && self.wanted_as_caller(std::slice::from_ref(g), y, None)
-    }
-
-    /// Is `g` a generator a function of the caller's just made, or its iterator (`for (const x of
-    /// made())`)? Its code changes the caller's variables.
-    fn made_by_callers(&mut self, g: &hir::Expr) -> bool {
-        match &takes_out::strip(g).kind {
-            K::Call {
-                callee: hir::Callee::Indirect(f),
-                args,
-            } => {
-                self.captured_root(takes_out::strip(f))
-                    && args.iter().all(|a| self.gives_none_of_value(a))
-            }
-            K::Call {
-                callee: hir::Callee::Def(d, _),
-                args,
-            } => {
-                let iterator = self.cx.fn_def(*d).name.ends_with("[Symbol.iterator]");
-                iterator && args.first().is_some_and(|a| self.made_by_callers(a))
-            }
-            K::Local(l, _) => {
-                let l = *l;
-                let f = self.cx.cur_def.map(|d| self.cx.hir.def(d));
-                let Some(hir::Def::Fn(f)) = f else {
-                    return false;
-                };
-                let fixed = !f.body.locals[l.0 as usize].boxed && self.bound_once(l);
-                let init = fixed.then(|| callers_own::let_init(&f.body.block, l));
-                init.flatten().is_some_and(|i| self.made_by_callers(&i))
-            }
-            _ => false,
-        }
-    }
-
-    /// Is `e` a generator `made_by_callers`, whose own variables its code counted as the caller's?
-    pub(in crate::lower) fn callers_generator(&mut self, e: &hir::Expr) -> bool {
-        let t = self.sub(e.ty);
-        self.cx.is_generator_obj(t) && self.made_by_callers(e)
     }
 
     /// `member`, a write or a call of a member of an `any`, given `args` (the `any` first) and

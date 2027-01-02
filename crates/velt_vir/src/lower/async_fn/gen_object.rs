@@ -345,6 +345,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     ) -> Operand {
         let f = self.cx.fn_def(def);
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
+        self.note_unknown(def, args, (0, f.ret));
         let fid = self.cx.func(Work::GenNew(def, targs.clone()));
         let argv = self.lower_args(
             args,

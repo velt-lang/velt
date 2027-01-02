@@ -7,7 +7,7 @@
 //! nothing counts as a reader. An object of the lock set tells by its count word (`LOCAL`).
 
 use rustc_hash::FxHashSet;
-use velt_sema::hir::{self, Callee, DefId, ExprKind as K, LocalId};
+use velt_sema::hir::{self, Callee, DefId, ExprKind as K, LocalId, TyKind};
 
 use crate::lower::{FnLower, LkMode};
 
@@ -194,13 +194,31 @@ impl FnLower<'_, '_> {
     }
 
     /// Notes that readers take turns where a call of `def` changes an object outside the lock set among `args` that isn't known to be
-    /// the caller's or the reader's. `before`: the arguments before them.
-    pub(in crate::lower) fn note_unknown(&mut self, def: DefId, args: &[hir::Expr], before: usize) {
-        let changes = self.own_captures
-            && self.mode == LkMode::Read
-            && (args.iter().enumerate()).any(|(i, a)| {
-                self.unknown_outside(a) && self.cx.changes_arg(def, (before + i) as u32)
-            });
+    /// the caller's or the reader's. `before`: the arguments before them;
+    /// `ret`: what it returns.
+    pub(in crate::lower) fn note_unknown(
+        &mut self,
+        def: DefId,
+        args: &[hir::Expr],
+        (before, ret): (usize, hir::TyId),
+    ) {
+        if !self.own_captures || self.mode != LkMode::Read {
+            return;
+        }
+        // A generator's code runs later, in steps, and the reader lets go of what it holds.
+        let ret = match self.cx.kind(ret) {
+            TyKind::Option(e, _) => e,
+            _ => ret,
+        };
+        let steps = self.cx.fn_def(def).is_generator || self.cx.is_generator_obj(ret);
+        let changes = (args.iter().enumerate()).any(|(i, a)| {
+            let t = self.sub(a.ty);
+            let may = match steps {
+                true => self.untold(t) && self.whose(a) != Whose::Readers,
+                false => self.unknown_outside(a),
+            };
+            may && self.cx.changes_arg(def, (before + i) as u32)
+        });
         if changes {
             self.cx.facts.reads_mixed.set();
         }

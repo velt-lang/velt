@@ -50,8 +50,6 @@ pub(super) struct Aliases<'h> {
     /// The other variables bound to a place and never given another value, with its root: one
     /// rooted in a call's variable is one too (`const k = g`).
     rest: Vec<(LocalId, LocalId)>,
-    /// The variables given another value after their `let`, or that a closure may give one.
-    assigned: FxHashSet<LocalId>,
     /// Every value a variable is given, and whether it gets a part of it (`const [a] = xs`).
     given: Given<'h>,
     /// The closures it makes.
@@ -94,13 +92,6 @@ impl<'h> FnLower<'_, 'h> {
             .aliases
             .as_ref()
             .is_some_and(|a| a.places.contains(&l))
-    }
-
-    /// Does a variable of this `read` callback keep the value its `let` gives it?
-    pub(super) fn bound_once(&mut self, l: LocalId) -> bool {
-        self.caller_alias(l);
-        let aliases = self.read_info.aliases.as_ref();
-        aliases.is_some_and(|a| !a.assigned.contains(&l))
     }
 
     /// What a variable of this `read` callback is given: each value, and whether the variable gets a
@@ -287,7 +278,6 @@ impl<'h> Bindings<'h> {
             rest: rest.copied().collect(),
             places: out,
             calls: None,
-            assigned: self.assigned.clone(),
             given: self.given,
             closures: self.closures,
         }

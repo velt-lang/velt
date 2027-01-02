@@ -680,6 +680,7 @@ impl FnLower<'_, '_> {
         }
         self.note_generator(def, self.mode == LkMode::Plain);
         let f = self.cx.fn_def(def);
+        self.note_unknown(def, args, (0, f.ret));
         let modes: Vec<PassMode> = f.params.iter().map(|p| p.mode).collect();
         self.push_scope(crate::lower::ScopeKind::Temps);
         let vals = self.async_args(args, &modes);
