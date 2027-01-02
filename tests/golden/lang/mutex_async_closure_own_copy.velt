@@ -1,0 +1,52 @@
+// An async closure that a lock's callback calls and that reads the locked value has its own copy of it, as the promise
+// runs when the lock is released. One that changes the value after an `await` does so without the lock, which is warned
+// about; before the first one it is under the lock. (Node has the one value.)
+class D {
+  l: number[] = [1, 2, 3];
+}
+
+class G {
+  d: D = new D();
+  n = 0;
+}
+
+async function main(): Promise<void> {
+  const m = shared(new Mutex<G>(new G()));
+  const ps: Promise<number>[] = [];
+  m.with((g) => {
+    ps.push(
+      (async (): Promise<number> => {
+        await yieldNow();
+        return g.d.l.length;
+      })(),
+    );
+    const count = async (): Promise<number> => {
+      await yieldNow();
+      return g.d.l.length * 10;
+    };
+    ps.push(count());
+  });
+  m.with((g) => {
+    g.d.l = [1, 2, 3, 4, 5];
+  });
+  console.log(await ps[0], await ps[1]);
+  const changes: Promise<void>[] = [];
+  m.with((g) => {
+    const first = async (): Promise<void> => {
+      g.n++;
+      await yieldNow();
+    };
+    changes.push(first());
+    console.log("under the lock", g.n);
+    const after = async (): Promise<void> => {
+      await yieldNow();
+      g.n += 10;
+    };
+    changes.push(after());
+  });
+  for (const c of changes) {
+    await c;
+  }
+  console.log(m.with((g) => g.n));
+}
+await main();

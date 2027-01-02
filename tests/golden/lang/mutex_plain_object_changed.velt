@@ -1,0 +1,29 @@
+// An object of plain fields that a lock's callback stores in the locked value, which gets a copy. It may be read
+// afterwards, as it is right; where it is changed, after the store or after the `with`, the value doesn't get that,
+// which is warned about. At the top level of the program, with a `Mutex` of it alone and a shared one.
+type Item = { n: number };
+const kept: Item[] = [];
+const list = new Mutex<{ items: Item[] }>({ items: [] });
+const a: Item = { n: 1 };
+kept.push(a);
+list.with((v) => {
+  v.items.push(a);
+  a.n = 9;
+});
+console.log("in the callback", list.with((v) => v.items[0].n), a.n, kept[0].n);
+
+const m = shared(new Mutex<Item[]>([]));
+const b: Item = { n: 2 };
+m.with((v) => {
+  v.push(b);
+});
+b.n = 5;
+console.log("after it", m.with((v) => v[0].n), b.n);
+
+// Nothing is missed, and nothing said.
+const c: Item = { n: 3 };
+m.with((v) => {
+  c.n++;
+  v.push(c);
+});
+console.log("before the store", m.with((v) => v[1].n), c.n);

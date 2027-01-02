@@ -4,14 +4,14 @@
 use velt_common::Span;
 
 use super::super::facts::Facts;
-use super::super::later::Stored;
+use super::super::later::{refuses_later_use, Stored};
 use super::super::links::{link_of, sources, Link};
 use super::super::regions::{pat_locals, Key, Regions, GIVEN, IN, LEFT, MIXED, MOVED, OUT};
 use super::super::summary::Summaries;
-use super::{holds_shared, is_handle, unshared, Stores};
+use super::{unshared, Stores};
 use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
-use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat, TyKind};
+use crate::hir::{Callee, DefId, Expr, ExprKind as E, FnDef, LocalId, Pat};
 
 /// Walks `bodies` until the sets of `r` no longer grow: first what the variables reach by
 /// themselves, then what is stored into them through others.
@@ -209,14 +209,12 @@ impl Stores<'_, '_, '_, '_> {
         while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
             x = unshared(inner);
         }
-        // A struct of plain fields (a handle) behaves the same as its copy here, and so does
-        // one that also holds `shared` values: its copy reaches the same shared objects.
-        // A record with named members is a brand of its record.
-        let ty = self.cx.brand_base(x.ty).unwrap_or(x.ty);
-        let identity = self.cx.class_of(ty).is_some()
-            || matches!(self.cx.ty.kind(ty), TyKind::Array(_))
-            || (holds_shared(self.cx, ty) && !is_handle(self.cx, self.s, ty, 0));
+        let identity = refuses_later_use(self.cx, self.s, x.ty);
         let outer = place_root(x).and_then(|l| self.r.captured_var(self.def, l));
+        let whole = matches!(x.kind, E::Local(..)) && self.cx.is_shared_value(x.ty);
+        if let (Some(outer), false, true) = (outer, identity, whole) {
+            self.r.mixed.push((outer, e.span, Stored::Plain));
+        }
         if let (Some(outer), true) = (outer, identity) {
             match itself {
                 false if dest & MIXED != 0 => self.r.mixed.push((outer, e.span, Stored::Perhaps)),

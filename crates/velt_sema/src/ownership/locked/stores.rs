@@ -13,7 +13,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::flows::call_flows;
-use super::handles::is_handle;
 use super::links::{link_of, Link};
 use super::read_parts::read_part;
 use super::regions::{crosses, holds_shared, Regions, IN, MIXED, OUT};

@@ -15,17 +15,18 @@
 
 use rustc_hash::FxHashSet;
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 
 use super::dispatch::dispatched;
 use super::gives::passed_fns;
-use super::regions::{Regions, IN, MOVED};
+use super::own_copies::Copies;
+use super::regions::{Regions, GIVEN, IN, MOVED};
 use super::stores::wrap;
 use super::summary::outer_mode;
 use super::summary::Summaries;
 use crate::body::places::is_place;
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, UseMode};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Stmt, TyId, UseMode};
 use crate::visit::{self, VisitMut};
 
 /// A promise made from the locked value.
@@ -59,6 +60,7 @@ pub(super) fn made_from_value(
     s: &Summaries,
     def: DefId,
     f: &mut FnDef,
+    copies: &mut Copies,
     copy: bool,
 ) -> Vec<Made> {
     let mut p = Promises {
@@ -67,6 +69,7 @@ pub(super) fn made_from_value(
         s,
         def,
         copy,
+        copies,
         spawned: FxHashSet::default(),
         found: vec![],
     };
@@ -74,18 +77,19 @@ pub(super) fn made_from_value(
     p.found
 }
 
-struct Promises<'a, 'r, 's, 'm> {
+struct Promises<'a, 'r, 's, 'm, 'c, 'k> {
     cx: &'a mut Ctx<'m>,
     r: &'r Regions,
     s: &'s Summaries,
     def: DefId,
     copy: bool,
+    copies: &'c mut Copies<'k>,
     /// Spans of the calls `spawn` takes.
     spawned: FxHashSet<Span>,
     found: Vec<Made>,
 }
 
-impl Promises<'_, '_, '_, '_> {
+impl Promises<'_, '_, '_, '_, '_, '_> {
     fn reaches_value(&mut self, e: &Expr) -> bool {
         // A moved variable is released under the lock too (`super::moves`).
         self.r.mentions(self.cx, self.def, e) & (IN | MOVED) != 0
@@ -115,6 +119,7 @@ impl Promises<'_, '_, '_, '_> {
                 self.found.push(Made::Kept(e.span));
                 return;
             }
+            self.copies.runs(c);
         }
         if combinator(self.cx, callee) {
             // `Promise.all` and the like only wait for the promises they are given, each
@@ -129,6 +134,8 @@ impl Promises<'_, '_, '_, '_> {
             if !used.is_empty() && !self.give_copies(callee, args, &used) {
                 self.found.push(Made::Here(e.span, e.ty));
             }
+            let given = (0..args.len()).filter(|i| !used.contains(i)).collect();
+            self.copy_given(e.span, callee, args, given);
             return;
         }
         // A call by name follows its callee's summary; a dispatched one, each method it may run.
@@ -137,6 +144,8 @@ impl Promises<'_, '_, '_, '_> {
             if promises && a < args.len() && self.reaches_value(&args[a]) {
                 let name = self.cx.fn_info(g).name.clone();
                 self.found.push(Made::ByCall(e.span, name));
+            } else if promises && a < args.len() {
+                self.copy_given(e.span, callee, args, vec![a]);
             }
         }
         let targets: Vec<(DefId, usize)> = match callee {
@@ -146,10 +155,11 @@ impl Promises<'_, '_, '_, '_> {
         };
         for t in targets {
             let (g, promises) = (t.0, self.s.get(t.0).map_or(0, |s| s.promises));
-            let uses = (0..64)
+            let used: Vec<usize> = (0..64)
                 .filter(|p| promises & (1 << p) != 0)
                 .filter_map(|p| self.s.dispatch.arg_of(t, p).filter(|&a| a < args.len()))
-                .any(|a| self.reaches_value(&args[a]));
+                .collect();
+            let uses = used.iter().any(|&a| self.reaches_value(&args[a]));
             if uses {
                 let name = match self.s.dispatch.shown(g, e.span) {
                     Some(m) => m.to_string(),
@@ -158,7 +168,53 @@ impl Promises<'_, '_, '_, '_> {
                     None => self.cx.fn_info(g).name.clone(),
                 };
                 self.found.push(Made::ByCall(e.span, name));
+            } else {
+                self.copy_given(e.span, callee, args, used);
             }
+        }
+    }
+
+    /// Of the arguments at `at` of a call that starts a promise with them, those that are in the locked value too,
+    /// made in the callback, become copies (`super::own_copies`).
+    fn copy_given(&mut self, span: Span, callee: &Callee, args: &mut [Expr], at: Vec<usize>) {
+        if matches!(
+            callee,
+            Callee::Intrinsic(Intrinsic::Share | Intrinsic::Transfer)
+        ) {
+            return;
+        }
+        for i in at {
+            let b = self.r.mentions(self.cx, self.def, &args[i]);
+            if !self.copy || b & GIVEN == 0 || b & (IN | MOVED) != 0 {
+                continue;
+            }
+            if self.copies.runs(&args[i]) || self.cx.owns_uncopyable(args[i].ty) {
+                continue;
+            }
+            // (What a promise uses was copied where that was started.)
+            if self.cx.holds_promise(args[i].ty) {
+                continue;
+            }
+            let changes = self.changes(callee, i);
+            self.copies.argument(&args[i], span, changes);
+            copy_arg(self.cx, &mut args[i]);
+        }
+    }
+
+    /// May `callee` change its parameter `i`?
+    fn changes(&self, callee: &Callee, i: usize) -> bool {
+        let Callee::Def(g, _) = callee else {
+            return false;
+        };
+        let changes = self.cx.fn_info(*g).modified_params;
+        match &self.cx.defs[g.0 as usize] {
+            Some(Def::Fn(f)) => {
+                let through = (i.checked_sub(f.captures.len()))
+                    .is_none_or(|k| k >= 64 || changes & (1 << k) != 0);
+                let whole = |p: &crate::hir::Param| f.body.locals[p.local.0 as usize].mutable;
+                f.params.get(i).is_none_or(|p| through || whole(p))
+            }
+            _ => false,
         }
     }
 
@@ -189,16 +245,8 @@ impl Promises<'_, '_, '_, '_> {
         };
         // What the body changes of a parameter: the parameter itself (`mutable`), or through a
         // part or what a method of it returns (`FnInfo::modified_params`).
-        let changes = self.cx.fn_info(*g).modified_params;
-        let modified = match &self.cx.defs[g.0 as usize] {
-            Some(Def::Fn(f)) => used.iter().any(|&i| {
-                let through = (i.checked_sub(f.captures.len()))
-                    .is_none_or(|k| k >= 64 || changes & (1 << k) != 0);
-                (f.params.get(i))
-                    .is_none_or(|p| through || f.body.locals[p.local.0 as usize].mutable)
-            }),
-            _ => true,
-        };
+        let known = matches!(self.cx.defs[g.0 as usize], Some(Def::Fn(_)));
+        let modified = !known || used.iter().any(|&i| self.changes(callee, i));
         if modified {
             return false;
         }
@@ -246,8 +294,17 @@ fn copy_arg(cx: &mut Ctx, e: &mut Expr) {
     wrap(e, Intrinsic::Transfer);
 }
 
-impl VisitMut for Promises<'_, '_, '_, '_> {
+impl VisitMut for Promises<'_, '_, '_, '_, '_, '_> {
+    fn stmt(&mut self, s: &mut Stmt) {
+        if self.copy {
+            self.copies.bound(self.r, self.def, s);
+        }
+    }
+
     fn expr(&mut self, e: &mut Expr) {
+        if self.copy {
+            self.copies.closure(self.cx, self.r, self.def, e);
+        }
         match &e.kind {
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::Spawn),
@@ -292,4 +349,40 @@ impl VisitMut for Promises<'_, '_, '_, '_> {
             _ => {}
         }
     }
+}
+
+pub(super) fn promise_error(cx: &mut Ctx, m: Made) {
+    let (msg, span) = match m {
+        Made::Here(span, ty) => {
+            let t = cx.display(ty);
+            let msg = format!(
+                "this `{t}` uses the locked value, and would run after `with` releases the lock"
+            );
+            (msg, span)
+        }
+        Made::Resource(span, ty) => {
+            let (t, why) = (cx.display(ty), cx.uncopyable_why(ty));
+            let part = cx.uncopyable_part(ty).unwrap_or(ty);
+            let pn = cx.display(part);
+            let msg = format!("the promise made here runs after `with` releases the lock, so it would need its own copy of this `{t}`, but {why}");
+            let note = format!("give `{pn}` a `clone()` method that duplicates the resource, take what the promise needs out of the value (`m.with((v) => v.x)`) and start it after `with`, or keep the resource shared: `shared(new Mutex(…))`");
+            cx.error(Diagnostic::error(msg, span).with_note(note));
+            return;
+        }
+        Made::Kept(span) => {
+            let msg = "this calls a function kept in the locked value, and the promise it makes may use what that function captured after `with` releases the lock";
+            let note = "a function kept in a `Mutex`'s value that captured objects and makes a promise must be an async closure (each call gets its own copy of what it captured), or take what it needs as arguments; or take what you need out of the value and start the work after `with`";
+            cx.error(Diagnostic::error(msg, span).with_note(note));
+            return;
+        }
+        Made::ByCall(span, name) if name.is_empty() => (
+            "this starts a promise with the locked value, which would run after `with` releases the lock".to_string(),
+            span,
+        ),
+        Made::ByCall(span, name) => (
+            format!("`{name}` starts a promise with the locked value, which would run after `with` releases the lock"),
+            span,
+        ),
+    };
+    cx.error(Diagnostic::error(msg, span).with_note(super::AWAIT_OUTSIDE));
 }

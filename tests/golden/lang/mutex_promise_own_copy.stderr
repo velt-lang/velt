@@ -1,0 +1,2 @@
+:92:13: warning: this changes a copy of `e`: the promise runs after `with` releases the lock, and `e` is in the locked value, which doesn't get the change
+:96:5: warning: this changes `q` after a promise got its own copy of it, which doesn't have the change

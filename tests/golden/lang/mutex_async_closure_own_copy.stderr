@@ -1,0 +1,1 @@
+:43:7: warning: this changes the locked value after an `await`, when `with` has released the lock

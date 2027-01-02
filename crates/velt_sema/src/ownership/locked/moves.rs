@@ -29,7 +29,7 @@ use rustc_hash::FxHashSet;
 use velt_common::Span;
 
 use super::changed::{self, Does, Missed};
-use super::later::later_use;
+use super::later::{later_use, refuses_later_use};
 use super::summary::Summaries;
 use super::taken_in::may_reach;
 use super::values::Resolver;
@@ -101,6 +101,13 @@ pub(super) fn into_lock(
             outer, inner, mode, ..
         } = cb.captures[k];
         if later_use(cx, f, outer, at).is_some() {
+            // Refused (`super::later`), but for an object of plain fields: that is copied, and may miss a change.
+            let ty = cb.body.locals[inner.0 as usize].ty;
+            let does = (!refuses_later_use(cx, sums, ty))
+                .then(|| changed::does(cx, sums, res, (c, cb), inner));
+            if let Some(Does::ChangesStored(Some(after))) = does {
+                missed.push((outer, after));
+            }
             continue;
         }
         let can = !keep_changed && movable(cx, f, c, outer, at);

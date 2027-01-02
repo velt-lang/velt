@@ -6,9 +6,16 @@
 use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
+use super::handles::is_handle;
+use super::regions::holds_shared;
+use super::summary::{outer_mode, Summaries};
 use super::values;
+use crate::body::places::place_root;
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S, TyId};
+use crate::hir::{
+    Capture, Def, DefId, Expr, ExprKind as E, LocalId, PassMode, Stmt, StmtKind as S, TyId, TyKind,
+    UseMode,
+};
 use crate::visit::{self, VisitMut};
 
 /// How sure it is that a variable went into the locked value.
@@ -20,6 +27,19 @@ pub(super) enum Stored {
     HandedBack,
     /// A call may have, or it may have gone into what isn't of the value: a warning.
     Perhaps,
+    /// By its name, an object of plain fields, which may still be read: a warning where it is changed.
+    Plain,
+}
+
+/// Is a use of a variable of type `ty` refused after a lock's callback stored it into the value, which got a copy? A
+/// struct of plain fields (a handle) behaves the same as its copy, and so does one that also holds `shared` values: its
+/// copy reaches the same shared objects. An object of plain fields may still be read: only a change tells the two
+/// apart ([`Stored::Plain`]). (A record with named members is a brand of its record.)
+pub(super) fn refuses_later_use(cx: &mut Ctx, s: &Summaries, ty: TyId) -> bool {
+    let ty = cx.brand_base(ty).unwrap_or(ty);
+    cx.class_of(ty).is_some()
+        || matches!(cx.ty.kind(ty), TyKind::Array(_))
+        || (holds_shared(cx, ty) && !is_handle(cx, s, ty, 0))
 }
 
 /// Report a variable used after the callback `c` stored it into the value as a copy, or as
@@ -38,7 +58,7 @@ pub(super) fn later_uses(
         if !seen.insert(l) {
             continue;
         }
-        let Some(use_at) = later_use(cx, f, l, at) else {
+        let Some(use_at) = later(cx, f, l, at, how == Stored::Plain) else {
             continue;
         };
         if !reported.insert(use_at) {
@@ -57,11 +77,14 @@ pub(super) fn later_uses(
         }
         let msg = match how {
             Stored::Perhaps => format!("`{name}` is still used after `with` may have stored it in the locked value, which got a copy"),
+            Stored::Plain => format!("`{name}` is changed after `with` stored it in the locked value, which got a copy"),
             Stored::Named | Stored::HandedBack => format!("`{name}` is still used after `with` stored it in the locked value, which got a copy"),
         };
         let d = match how {
             Stored::Named => Diagnostic::error(msg, use_at),
-            Stored::HandedBack | Stored::Perhaps => Diagnostic::warning(msg, use_at),
+            Stored::HandedBack | Stored::Perhaps | Stored::Plain => {
+                Diagnostic::warning(msg, use_at)
+            }
         };
         cx.error(
             d
@@ -90,11 +113,17 @@ fn resource_used_later(cx: &mut Ctx, name: &str, ty: TyId, use_at: Span, stored:
 /// source, or anywhere in a loop around `at` that does not declare `l` (the next iteration;
 /// one declaring it has a new `l` each time).
 pub(super) fn later_use(cx: &mut Ctx, f: DefId, l: LocalId, at: Span) -> Option<Span> {
+    later(cx, f, l, at, false)
+}
+
+/// [`later_use`]; with `changes`, only one that changes what `l` is.
+fn later(cx: &mut Ctx, f: DefId, l: LocalId, at: Span, changes: bool) -> Option<Span> {
     let Some(Def::Fn(mut body)) = cx.defs[f.0 as usize].take() else {
         return None;
     };
     let mut uses = Uses {
         local: l,
+        changes,
         captures: vec![],
         loops: vec![],
         uses: vec![],
@@ -113,7 +142,8 @@ pub(super) fn later_use(cx: &mut Ctx, f: DefId, l: LocalId, at: Span) -> Option<
     let mut all = uses;
     for (n, span) in captures {
         if let Some(Def::Fn(c)) = &cx.defs[n.0 as usize] {
-            if c.captures.iter().any(|k| k.outer == l) {
+            let used = |k: &Capture| !changes || k.mode == PassMode::BorrowMut;
+            if c.captures.iter().any(|k| k.outer == l && used(k)) {
                 all.push(span);
             }
         }
@@ -132,6 +162,7 @@ pub(super) fn later_use(cx: &mut Ctx, f: DefId, l: LocalId, at: Span) -> Option<
 
 struct Uses {
     local: LocalId,
+    changes: bool,
     /// Closures made in the body, with their spans.
     captures: Vec<(DefId, Span)>,
     /// Spans of the loops in the body, with their bodies' (a variable declared in a `for`
@@ -153,9 +184,21 @@ impl VisitMut for Uses {
     }
 
     fn expr(&mut self, e: &mut Expr) {
-        match e.kind {
-            E::Local(l, _) if l == self.local => self.uses.push(e.span),
-            E::Closure(n) => self.captures.push((n, e.span)),
+        let root = |x: &Expr| place_root(x) == Some(self.local);
+        let changed = match &e.kind {
+            E::Assign { place, .. } | E::CompoundAssign { place, .. } => {
+                !matches!(place.kind, E::Local(..)) && root(place)
+            }
+            E::Call { args, .. } => {
+                let mut given = args.iter();
+                given.any(|a| outer_mode(a) == Some(UseMode::BorrowMut) && root(a))
+            }
+            _ => false,
+        };
+        match &e.kind {
+            E::Local(l, _) if *l == self.local && !self.changes => self.uses.push(e.span),
+            E::Closure(n) => self.captures.push((*n, e.span)),
+            _ if self.changes && changed => self.uses.push(e.span),
             _ => {}
         }
     }
