@@ -352,6 +352,7 @@ pub(crate) fn runs_program_code(i: I) -> Code {
         | I::Identity
         | I::ToAny
         | I::AnyReflectInfo
+        | I::AnyClassText
         | I::AnyReflectCount
         | I::AnyReflectName
         | I::AnyReflectOptional

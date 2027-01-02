@@ -604,6 +604,7 @@ impl FnLower<'_, '_> {
             }
             (I::AnyPromise, [x]) => self.any_promise(x, ty),
             (I::AnyIsPromise, [_, ..]) => self.any_is_promise(args),
+            (I::AnyClassText, [x, which]) => self.any_class_text(x, which, ty),
             (I::Identity, [x]) => self.identity_of(x),
             (I::ToAny, [x]) => self.boxed_any(x),
             (I::AnyReflectInfo, [a]) => self.any_reflect(a, super::any_reflect::OP_INFO, None, ty),

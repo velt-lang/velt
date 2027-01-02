@@ -182,6 +182,7 @@ pub(crate) fn keeps_nothing(i: Intrinsic) -> bool {
             | Intrinsic::IsExactClass
             | Intrinsic::IsObject
             | Intrinsic::AnyReflectInfo
+            | Intrinsic::AnyClassText
             | Intrinsic::AnyReflectCount
             | Intrinsic::AnyReflectName
             | Intrinsic::AnyReflectOptional
