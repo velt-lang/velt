@@ -1,0 +1,50 @@
+// What a proxy's trap may not answer is a `TypeError` that the `catch` around the operation takes: in a spread,
+// a rest, `Object.keys` and `JSON.stringify`, and through `Reflect`.
+type Row = { x: number; l: number[] };
+
+function row(handler: ProxyHandler<Row>): Row {
+  return new Proxy({ x: 1, l: [1] } as Row, handler);
+}
+function attempt(name: string, f: () => unknown): void {
+  try {
+    f();
+    console.log(name, "ok");
+  } catch (e) {
+    console.log(name, e instanceof TypeError, (e as Error).message);
+  }
+}
+
+const handlers: [string, ProxyHandler<Row>][] = [
+  ["twice", { ownKeys: () => ["x", "x"] }],
+  ["no list", { ownKeys: () => 5 as any }],
+  ["a number", { ownKeys: () => [1] as any }],
+  ["fixed", { getOwnPropertyDescriptor: () => ({ configurable: false, value: 1 }) }],
+];
+for (const [name, handler] of handlers) {
+  const r = row(handler);
+  attempt(name + ", spread:", () => ({ ...r }));
+  attempt(name + ", rest:", () => {
+    const { x, ...rest } = r;
+    return rest;
+  });
+  attempt(name + ", keys:", () => Object.keys(r));
+  attempt(name + ", JSON:", () => JSON.stringify(r));
+}
+
+const fixed: any = new Proxy({ a: 1 } as any, { defineProperty: () => true });
+attempt("define:", () => Reflect.defineProperty(fixed, "a", { value: 2, configurable: false }));
+attempt("keys of a number:", () => Reflect.ownKeys(1 as any));
+
+// In a task, and with what comes after it.
+async function later(): Promise<string> {
+  const r = row({ ownKeys: () => ["l", "l"] });
+  try {
+    await null;
+    return JSON.stringify({ ...r });
+  } catch (e) {
+    return "caught " + (e as Error).name;
+  } finally {
+    console.log("finally");
+  }
+}
+later().then((s) => console.log(s));

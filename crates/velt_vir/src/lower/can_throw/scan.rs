@@ -639,7 +639,7 @@ impl<'p> Scan<'p, '_> {
             Callee::Intrinsic(I::KeyRead | I::KeyWrite) => self.source(Source::Always),
             // A type assertion or a conversion that failed, and a value that isn't there, are a
             // `TypeError`.
-            Callee::Intrinsic(I::Panic) if !self.sure && velt_sema::hir::panic_throws(args) => {
+            Callee::Intrinsic(I::Panic) if velt_sema::hir::panic_leaves(args, self.sure) => {
                 self.source(Source::Always);
             }
             Callee::Intrinsic(

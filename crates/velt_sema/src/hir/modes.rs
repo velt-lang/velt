@@ -89,6 +89,34 @@ pub fn failed_presence(message: &str) -> Option<&str> {
     (any || copied).then_some(text)
 }
 
+/// Is the text `e` the one of a check that `Proxy` and `Reflect` make themselves (std/lang/proxy, #823): of
+/// what a trap answers, of a descriptor, of what `Reflect` is given? An error that the program's own
+/// code throws by using the proxy, in no function's type: a trap may throw there anyway. (Not the one of
+/// `new Proxy(1, {})`, which would make each function that makes a proxy one that throws: it has a
+/// variant of its own, `FAULT_VARIANTS`.)
+pub fn failed_proxy_check(e: &super::Expr) -> bool {
+    // `TypeError: ${shown} is not a valid property name`.
+    if last_text(e).is_some_and(|s| s == " is not a valid property name") {
+        return true;
+    }
+    let known = [
+        "'ownKeys' on proxy: ",
+        "'getOwnPropertyDescriptor' on proxy: ",
+        "'defineProperty' on proxy: ",
+        "'deleteProperty' on proxy: ",
+        "CreateListFromArrayLike called on non-object",
+        "Invalid property descriptor. ",
+        "Reflect.",
+        "Method get ",
+        "an array method on a proxy left a hole",
+        "an `ownKeys` trap answering an array-like object",
+        "calling an array's `constructor` through a proxy",
+        "this property key is not supported through a proxy",
+    ];
+    let text = leading_text(e).and_then(|s| s.strip_prefix("TypeError: "));
+    text.is_some_and(|m| known.iter().any(|k| m.starts_with(k)))
+}
+
 /// Is a `Panic` of `args` an error that the function throws, with one error type for all: that of a
 /// check of Velt's own ([`failed_conversion`], [`failed_assertion`], [`failed_presence`])?
 pub fn panic_throws(args: &[super::Expr]) -> bool {
@@ -98,6 +126,13 @@ pub fn panic_throws(args: &[super::Expr]) -> bool {
     let fails = |s| (failed_conversion(s).or_else(|| failed_assertion(s))).is_some();
     literal_text(e).is_some_and(fails)
         || leading_text(e).is_some_and(|s| failed_presence(s).is_some())
+        || failed_proxy_check(e)
+}
+
+/// [`panic_throws`] in a function, `sure` where it is one of std's that says it throws nothing: its own
+/// checks hold then, but for those of `Proxy` ([`failed_proxy_check`]).
+pub fn panic_leaves(args: &[super::Expr], sure: bool) -> bool {
+    panic_throws(args) && (!sure || args.first().is_some_and(failed_proxy_check))
 }
 
 fn literal_text(e: &super::Expr) -> Option<&str> {
@@ -116,6 +151,18 @@ pub fn leading_text(e: &super::Expr) -> Option<&str> {
             args,
         } => leading_text(args.first()?),
         _ => literal_text(e),
+    }
+}
+
+/// The literal a template's text ends with.
+fn last_text(e: &super::Expr) -> Option<&str> {
+    use super::{Callee, ExprKind, Intrinsic};
+    match &e.kind {
+        ExprKind::Call {
+            callee: Callee::Intrinsic(Intrinsic::StrConcat),
+            args,
+        } => args.last().and_then(literal_text),
+        _ => None,
     }
 }
 

@@ -72,8 +72,8 @@ pub use interface_enum::{EnumDef, InterfaceDef, InterfaceMethodDef, VariantDef};
 pub use intrinsic::Intrinsic;
 pub use local_def::LocalDef;
 pub use modes::{
-    failed_assertion, failed_conversion, failed_presence, leading_text, panic_throws,
-    panic_type_error, Conversion, PassMode, ThisUse, UseMode,
+    failed_assertion, failed_conversion, failed_presence, failed_proxy_check, leading_text,
+    panic_leaves, panic_throws, panic_type_error, Conversion, PassMode, ThisUse, UseMode,
 };
 pub use module_state::{is_made, CConst, CGlobal, CValue, GlobalDef, ModuleState};
 pub use nothing::Nothing;
