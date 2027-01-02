@@ -1,0 +1,193 @@
+// velt/net (tests): keyUsage on the path to a trust anchor (path.velt), judged as OpenSSL does: each
+// answer and its code are Node 22's for the same certificates. Made with OpenSSL 3.0.13, P-256. Run by
+// `velt test std/`.
+import { TlsFailure } from "velt/net/tls/alert";
+import { pemBlocks } from "velt/net/tls/pem";
+import { CertificateVerifier, trustAnchors } from "velt/net/tls/verifier";
+import { describe, expect, it } from "velt/test";
+
+// CAs: without a keyUsage, and with digitalSignature alone.
+const ROOT = `-----BEGIN CERTIFICATE-----
+MIIBdTCCARugAwIBAgIUIx8y0N31ySDcaa1R63mftLXbwl4wCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEcm9vdDAgFw0yNzAxMDIxMjI1NDJaGA8yMTI2MTIwOTEyMjU0
+MlowDzENMAsGA1UEAwwEcm9vdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFx4
+oLE404HvCJTA8hD4Cqa0Nac4Zfmu8idWY6gz8AgPnHTLy8Ccx8kJbp0PN8DasZyZ
+uaebc6HxXr1VJxhzLT6jUzBRMB0GA1UdDgQWBBQ2ICVSKmGardIn8w969XWmV5W4
+UjAfBgNVHSMEGDAWgBQ2ICVSKmGardIn8w969XWmV5W4UjAPBgNVHRMBAf8EBTAD
+AQH/MAoGCCqGSM49BAMCA0gAMEUCIQDvzUfRuKK/mEazf9azghEPPrxrl7eYuRAF
+GPj3RT0NFgIgdTotUm3WfcVKt3Tc2ANSd4Wa4fDVfC3eyUEFriUAWl0=
+-----END CERTIFICATE-----
+`;
+
+const ROOT_NO_SIGN = `-----BEGIN CERTIFICATE-----
+MIIBhjCCASygAwIBAgIUFNujHN7RDIEHFQ6B7wo8y0hslY8wCgYIKoZIzj0EAwIw
+ETEPMA0GA1UEAwwGcm9vdGRzMCAXDTI3MDEwMjEyMjU0MloYDzIxMjYxMjA5MTIy
+NTQyWjARMQ8wDQYDVQQDDAZyb290ZHMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
+AATDiHecHDv0ANMyl0h+m04xdx8RdxGO84NrWFn+u+5C0f0WfD+Ic+muvQre3dgC
+vOhlTN9SMK38r2T5DIlZf3xAo2AwXjAdBgNVHQ4EFgQUJ4zwXMoQ5IIa4vko9Wyo
+l0cq68swHwYDVR0jBBgwFoAUJ4zwXMoQ5IIa4vko9Wyol0cq68swDwYDVR0TAQH/
+BAUwAwEB/zALBgNVHQ8EBAMCB4AwCgYIKoZIzj0EAwIDSAAwRQIhAN7sv7I7ftLT
+yVNZ4JiNFzkYdjpBqT1l//kTWQPsYlTLAiAO8rqDKXj42xzHtDx70nA55qiS7jwN
+NDeH0K8GgqF6Sw==
+-----END CERTIFICATE-----
+`;
+
+// Under ROOT, CAs with keyCertSign and with digitalSignature alone.
+const SIGNS = `-----BEGIN CERTIFICATE-----
+MIIBhDCCASugAwIBAgIUJGvaDQw8XVoYq+EUlQa8jLHDhl8wCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEcm9vdDAgFw0yNzAxMDIxMjI1NDJaGA8yMTI2MTIwOTEyMjU0
+MlowEjEQMA4GA1UEAwwHaW50c2lnbjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA
+BGfTij1b2etvbtAm3FX/YJJo1xpcppFXPM+EsvV284PPGSm3MLLd+GTYbyB/hTp5
+iA8tNI7fFN3FKwliUL0YxiijYDBeMA8GA1UdEwEB/wQFMAMBAf8wCwYDVR0PBAQD
+AgIEMB0GA1UdDgQWBBRxcTaR5vcfgckJt1OiSq/h21k1azAfBgNVHSMEGDAWgBQ2
+ICVSKmGardIn8w969XWmV5W4UjAKBggqhkjOPQQDAgNHADBEAiBE+4v4QIjLi0uj
+7UTS4qwV3eo6u3n5PktYYdDNMW2TnwIgf6yMMVy7SK68v7GYxhXxFMW0aK/kWpMw
+a1bsUUYLAzU=
+-----END CERTIFICATE-----
+`;
+
+const NO_SIGN = `-----BEGIN CERTIFICATE-----
+MIIBgzCCASmgAwIBAgIUJGvaDQw8XVoYq+EUlQa8jLHDhmAwCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEcm9vdDAgFw0yNzAxMDIxMjI1NDNaGA8yMTI2MTIwOTEyMjU0
+M1owEDEOMAwGA1UEAwwFaW50ZHMwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQp
+oP2wp4psFnJkj6tz1ObnMaCMTVH1TAw16rcNfEX88RtDorY6MYzyTg5ODD1FRvRx
+gY2laN3N7on4eyJvvpqDo2AwXjAPBgNVHRMBAf8EBTADAQH/MAsGA1UdDwQEAwIH
+gDAdBgNVHQ4EFgQUFxjZkJbKKWF/t2Q42IOR6h8Q29AwHwYDVR0jBBgwFoAUNiAl
+Uiphmq3SJ/MPevV1pleVuFIwCgYIKoZIzj0EAwIDSAAwRQIgMidIepBzMyF3rPx3
+11f89w7XXRaZaLM/dqa++mZff5cCIQDEMrP5uWQJX9tVk/l+bNwtTUo1bD9hu6FP
+5ZQuShShKA==
+-----END CERTIFICATE-----
+`;
+
+// Certificates for localhost, signed by SIGNS, NO_SIGN and ROOT_NO_SIGN.
+const LEAF = `-----BEGIN CERTIFICATE-----
+MIIBjjCCATOgAwIBAgIUT7cC0mWHDQpizqj0B14tWFD5FrcwCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHaW50c2lnbjAgFw0yNzAxMDIxMjI1NDNaGA8yMTI2MTIwOTEy
+MjU0M1owFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0D
+AQcDQgAENmWOsOhkpZxncp3DZHPER0yk9imUsIP8KMrIFn9KGgUkwF1H+A/vAfBJ
+LoAfpUhJOHMGbokgGdAUIURVDZ3bGqNjMGEwCQYDVR0TBAIwADAUBgNVHREEDTAL
+gglsb2NhbGhvc3QwHQYDVR0OBBYEFIHSUZCgC7kEvYqUJa9FvqnKx4n2MB8GA1Ud
+IwQYMBaAFHFxNpHm9x+ByQm3U6JKr+HbWTVrMAoGCCqGSM49BAMCA0kAMEYCIQCq
+2ZDWGRUBzwiOln3v6Pua5/sMizcz7gZsbkOh92UiIQIhAPP8anOGwHDTGSxK7DVQ
+6Bb09BhxBAoTUDPiMoergX4A
+-----END CERTIFICATE-----
+`;
+
+const LEAF_NO_SIGN = `-----BEGIN CERTIFICATE-----
+MIIBijCCATGgAwIBAgIUH6uA4Npd8zS1GKMy+8G3LajUFu8wCgYIKoZIzj0EAwIw
+EDEOMAwGA1UEAwwFaW50ZHMwIBcNMjcwMTAyMTIyNTQzWhgPMjEyNjEyMDkxMjI1
+NDNaMBQxEjAQBgNVBAMMCWxvY2FsaG9zdDBZMBMGByqGSM49AgEGCCqGSM49AwEH
+A0IABPnaQ3AQHSJr98sg36pdq2qqYji1qRgxh/2vuhcmnkuUtvNvkxO4zKSIfHEX
+RaGq6PDgaSEIHKcsiHLKTu7WcBijYzBhMAkGA1UdEwQCMAAwFAYDVR0RBA0wC4IJ
+bG9jYWxob3N0MB0GA1UdDgQWBBQV3V8ZqD0RhKb2GEXvvZN9aQvwhTAfBgNVHSME
+GDAWgBQXGNmQlsopYX+3ZDjYg5HqHxDb0DAKBggqhkjOPQQDAgNHADBEAiAEHbX3
+fz3XNA9gYIs0xMIRIQESJkUU9nXepKEYnwNYqAIgR+6zipisXbB6EP+LL7TUc1pE
+5IusNc86gFmSo06Yo0c=
+-----END CERTIFICATE-----
+`;
+
+const LEAF_ROOT_NO_SIGN = `-----BEGIN CERTIFICATE-----
+MIIBjDCCATKgAwIBAgIUTOEBHyUj7uU+kiRhdeMVJPM2Tc4wCgYIKoZIzj0EAwIw
+ETEPMA0GA1UEAwwGcm9vdGRzMCAXDTI3MDEwMjEyMjU0M1oYDzIxMjYxMjA5MTIy
+NTQzWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjOPQMB
+BwNCAARIsz0NgxRpgcamale5dzG/DdoCRNlCH+8OWn/prTqVQB05dg//9LWgzkh9
+Fvh1aXnN1P81GUAKe5MvOaj2EcHlo2MwYTAJBgNVHRMEAjAAMBQGA1UdEQQNMAuC
+CWxvY2FsaG9zdDAdBgNVHQ4EFgQURaiZb/RDkG99C55z8S4PwTaZJlAwHwYDVR0j
+BBgwFoAUJ4zwXMoQ5IIa4vko9Wyol0cq68swCgYIKoZIzj0EAwIDSAAwRQIgTJe1
+58+JP3Dr0nlHH3OqoMg4MGDhn86QiFlS778QA6cCIQC77RDSDT7ZZLdJoUxqDPV9
+f63D2IqM5NOnXWP56xiWoA==
+-----END CERTIFICATE-----
+`;
+
+// Under ROOT, for localhost: keyEncipherment, and keyCertSign, alone.
+const FOR_KEYS = `-----BEGIN CERTIFICATE-----
+MIIBmDCCAT2gAwIBAgIUJGvaDQw8XVoYq+EUlQa8jLHDhmQwCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEcm9vdDAgFw0yNzAxMDIxMjI1NDNaGA8yMTI2MTIwOTEyMjU0
+M1owFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD
+QgAEjlqT+nkIkWY5i0RwdsGG/tnfZaFGZHfpwmdHWnZKpG30hcJmKUnvGVEfTxPy
+nA5l5TYUCL8o+48jmMmFYvZKQaNwMG4wCQYDVR0TBAIwADAUBgNVHREEDTALggls
+b2NhbGhvc3QwCwYDVR0PBAQDAgUgMB0GA1UdDgQWBBSmz9tqZe2B44Z/NAGLGpZF
+fR7sNzAfBgNVHSMEGDAWgBQ2ICVSKmGardIn8w969XWmV5W4UjAKBggqhkjOPQQD
+AgNJADBGAiEAivgLQk5hSmhoX5fZbwbvljAHhlIjOmlFqnGSepRGCJUCIQCBaEBn
+72xJpV0dpDs1jW8SiuIll7gWt9Cu0sVliX6g+g==
+-----END CERTIFICATE-----
+`;
+
+const FOR_SIGNING = `-----BEGIN CERTIFICATE-----
+MIIBljCCAT2gAwIBAgIUJGvaDQw8XVoYq+EUlQa8jLHDhmYwCgYIKoZIzj0EAwIw
+DzENMAsGA1UEAwwEcm9vdDAgFw0yNzAxMDIxMjI1NDNaGA8yMTI2MTIwOTEyMjU0
+M1owFDESMBAGA1UEAwwJbG9jYWxob3N0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcD
+QgAE7fweS5oOCt2a+/G1BZtJ5MC1PIarQZtAt8pjciIBNWvZX2LDzPoV/6PA2ljM
+GWymUJYfvF0/65PvX98Tl0JLGKNwMG4wCQYDVR0TBAIwADAUBgNVHREEDTALggls
+b2NhbGhvc3QwCwYDVR0PBAQDAgIEMB0GA1UdDgQWBBRn4Uaw37/y73GLYliLKM2D
+su7P6jAfBgNVHSMEGDAWgBQ2ICVSKmGardIn8w969XWmV5W4UjAKBggqhkjOPQQD
+AgNHADBEAiBW1IJVVTf2s4W9+PSjG9VHVKcj6BDmqF1BveJn5jM6PwIgK9nCiXSS
+iGAsaFIziTMhPTkCwOfx28UmeF5SwvnFU5k=
+-----END CERTIFICATE-----
+`;
+
+// Self-signed, no CA: digitalSignature, and nonRepudiation, alone.
+const SELF = `-----BEGIN CERTIFICATE-----
+MIIBnzCCAUWgAwIBAgIUWeQnQzRRmM9McFPXW8L61mIZknswCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI3MDEwMjEyMjU0M1oYDzIxMjYxMjA5
+MTIyNTQzWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAS/fb3g4xsPISlRf4zNarjpsi91n3ioQ+OwpdJBw26uAPECzbXmxXd8
+noHZiANbO/vhHapwWJPAZwRrcXwr1kQ6o3MwcTAdBgNVHQ4EFgQU1+a9HveGg6kU
++RoTxB1XyZ3v3QYwHwYDVR0jBBgwFoAU1+a9HveGg6kU+RoTxB1XyZ3v3QYwFAYD
+VR0RBA0wC4IJbG9jYWxob3N0MAwGA1UdEwEB/wQCMAAwCwYDVR0PBAQDAgeAMAoG
+CCqGSM49BAMCA0gAMEUCIHE5XNlOAxoa+wwYvpTuvFubmmDt2FcZzov73945OptN
+AiEAyjlKSXHzbqbHNqs35DLnuvaT7w5m/iQNHJBluMlk2EI=
+-----END CERTIFICATE-----
+`;
+
+const SELF_OTHER = `-----BEGIN CERTIFICATE-----
+MIIBnjCCAUWgAwIBAgIUT5ilvaM6+7Q6REPFd38YdXddPZkwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI3MDEwMjEyMjU0M1oYDzIxMjYxMjA5
+MTIyNTQzWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAQsXCnbzpTahJ9I7ksb2vpM3aTLGVNssXJvX0QSSPtsrSqSUpQoAZOV
+xhTVuKBosWfb+o7hoK9cALtt4tjK4irwo3MwcTAdBgNVHQ4EFgQUgKAsVhyXLk9Q
+pNpzl6gHil3UkV4wHwYDVR0jBBgwFoAUgKAsVhyXLk9QpNpzl6gHil3UkV4wFAYD
+VR0RBA0wC4IJbG9jYWxob3N0MAwGA1UdEwEB/wQCMAAwCwYDVR0PBAQDAgZAMAoG
+CCqGSM49BAMCA0cAMEQCIFTZumSlnOqiyY0XUVwIQ9w+ew/E2z2kQTXQOsBGaniE
+AiBtRvAERsmwrCHdbigGXPM+CSkQaCdozFMHOu3yOH6P7A==
+-----END CERTIFICATE-----
+`;
+
+const NO_CERT_SIGN = "TLS: key usage does not include certificate signing (UNSPECIFIED)";
+const PURPOSE = "TLS: unsuitable certificate purpose (INVALID_PURPOSE)";
+
+// "ok", or why a client that trusts `ca` refuses a server that sends `chain`, on 2 January 2027.
+function answer(chain: string, ca: string): string {
+  const sent: u8[][] = [];
+  for (const b of pemBlocks(chain, "certificate")) {
+    sent.push(b.der);
+  }
+  try {
+    new CertificateVerifier(trustAnchors(ca), "localhost", true, 1798900000).verifyChain(sent);
+    return "ok";
+  } catch (e) {
+    return e instanceof TlsFailure ? e.message : `${e}`;
+  }
+}
+
+describe("keyUsage", () => {
+  it("of an issuer has keyCertSign, where it is there", () => {
+    expect(answer(LEAF + SIGNS, ROOT)).toBe("ok");
+    expect(answer(LEAF_NO_SIGN + NO_SIGN, ROOT)).toBe(NO_CERT_SIGN);
+  });
+
+  it("of a trust anchor has it too", () => {
+    expect(answer(LEAF_ROOT_NO_SIGN, ROOT_NO_SIGN)).toBe(NO_CERT_SIGN);
+    expect(answer(LEAF_NO_SIGN + NO_SIGN, ROOT + NO_SIGN)).toBe(NO_CERT_SIGN);
+  });
+
+  it("of a server's certificate has what a server uses its key for, where it is there", () => {
+    expect(answer(FOR_KEYS, ROOT)).toBe("ok");
+    expect(answer(FOR_SIGNING, ROOT)).toBe(PURPOSE);
+  });
+
+  it("of one that is its own trust anchor needs no keyCertSign", () => {
+    expect(answer(SELF, SELF)).toBe("ok");
+    expect(answer(SELF_OTHER, SELF_OTHER)).toBe(PURPOSE);
+  });
+});
