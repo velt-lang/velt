@@ -366,6 +366,11 @@ fn function(params: &[Shape], ret: &Shape, c: &CType, h: &Headers) -> Result<(),
         CType::FunctionPointer(None) => return Ok(()),
         _ => return Err(format!("declare {}", velt_for(c))),
     };
+    if let Some(convention) = &sig.convention {
+        return Err(format!(
+            "C calls it as `__attribute__(({convention}))`, a calling convention a Velt function doesn't have"
+        ));
+    }
     if sig.variadic {
         return Err("C calls it as a variadic function, which a Velt function can't be".into());
     }
@@ -602,6 +607,7 @@ mod tests {
             ret: int(32, true),
             params: vec![void_ptr.clone(), void_ptr.clone()],
             variadic: false,
+            convention: None,
         })));
         assert!(compare(&Shape::Ptr(Pointee::Void), &cmp).is_ok());
         assert!(compare(&Shape::Null, &cmp).is_ok());
@@ -628,6 +634,7 @@ mod tests {
             ret: CType::Void,
             params: vec![],
             variadic: true,
+            convention: None,
         })));
         assert!(compare(&f(vec![], Shape::Void), &variadic).is_err());
     }
