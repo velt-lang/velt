@@ -186,6 +186,15 @@ if (Test-Path $StdDir -PathType Container) {
         & (Join-Path $Out "bin\veltc.exe") cache std-unit --out (Join-Path $Out "lib\std-unit")
         if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache std-unit failed" }
     }
+    # std's functions compiled for release builds (veltc driver/std_functions.rs), with the programs of
+    # the repository's share\velt\warm\functions, which no toolchain needs.
+    if ($HooksExit -eq 0) {
+        $SavedShare = $env:VELT_SHARE
+        $env:VELT_SHARE = Split-Path -Parent $WarmDir
+        & (Join-Path $Out "bin\veltc.exe") cache std-functions --out (Join-Path $Out "lib\std-functions")
+        if ($LASTEXITCODE -ne 0) { $HooksExit = $LASTEXITCODE; Write-Warning "velt cache std-functions failed" }
+        if ($null -ne $SavedShare) { $env:VELT_SHARE = $SavedShare } else { Remove-Item Env:VELT_SHARE -ErrorAction SilentlyContinue }
+    }
     if ($null -ne $SavedStd) { $env:VELT_STD = $SavedStd }
     if ($null -ne $SavedCache) { $env:VELT_BUILD_CACHE = $SavedCache } else { Remove-Item Env:VELT_BUILD_CACHE -ErrorAction SilentlyContinue }
     if ($HooksExit -ne 0) { throw "velt cache hooks failed (exit $HooksExit)" }

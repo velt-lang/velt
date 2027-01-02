@@ -1,0 +1,10 @@
+import { readFile, writeFile } from "velt/fs";
+
+type Config = { port: number; hosts: string[]; debug: boolean };
+
+async function main() {
+  await writeFile("/tmp/config.json", JSON.stringify({ port: 80, hosts: ["a"], debug: false }));
+  const config = JSON.parse<Config>(await readFile("/tmp/config.json"));
+  config.hosts.push("b");
+  console.log(config.port + 1, config.hosts.join(","), config.debug);
+}

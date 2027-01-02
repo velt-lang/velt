@@ -348,12 +348,16 @@ enum Done {
 }
 
 /// How many programs are built side by side: a build is on one core for half of its time.
-fn at_once() -> usize {
+pub(super) fn at_once() -> usize {
     (velt_vir::parallel::jobs() / 2).clamp(1, 4)
 }
 
 /// `work` of each number below `count`, `at_once` of them at a time: what each gave, in order.
-fn side_by_side<R: Send>(count: usize, at_once: usize, work: impl Fn(usize) -> R + Sync) -> Vec<R> {
+pub(super) fn side_by_side<R: Send>(
+    count: usize,
+    at_once: usize,
+    work: impl Fn(usize) -> R + Sync,
+) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let one = || {
         let mut done = vec![];
@@ -703,7 +707,12 @@ pub(crate) fn user_programs() -> Vec<PathBuf> {
 
 /// The programs built as a user's ([`Builds::AsUsers`]): those of `users/` beside the list.
 fn users(dir: &Path) -> Vec<PathBuf> {
-    let mut programs: Vec<PathBuf> = (std::fs::read_dir(dir.join("users")).into_iter())
+    in_folder(dir, "users")
+}
+
+/// The programs in folder `name` of `dir`, by name.
+pub(super) fn in_folder(dir: &Path, name: &str) -> Vec<PathBuf> {
+    let mut programs: Vec<PathBuf> = (std::fs::read_dir(dir.join(name)).into_iter())
         .flatten()
         .flatten()
         .map(|e| e.path())
@@ -723,7 +732,7 @@ const ALL_LIST: &str = "all.txt";
 /// `$VELT_SHARE/warm`; else `share/velt/warm` beside the std this velt uses
 /// (`velt_loader::std_root`: `<prefix>/std` installed, the checkout's `std/` in one, wherever
 /// its target directory is), so the programs and the std they exercise come from one place.
-fn warm_dir() -> Option<PathBuf> {
+pub(super) fn warm_dir() -> Option<PathBuf> {
     if let Some(share) = std::env::var_os("VELT_SHARE").filter(|s| !s.is_empty()) {
         return Some(Path::new(&share).join("warm")).filter(|d| d.is_dir());
     }
@@ -732,7 +741,7 @@ fn warm_dir() -> Option<PathBuf> {
 
 /// The error of a warm-up without [`warm_dir`]: std's unit is there, which alone looks warm, and
 /// builds go on compiling what the cache should have.
-fn no_programs() -> String {
+pub(super) fn no_programs() -> String {
     let set = std::env::var_os("VELT_SHARE").filter(|s| !s.is_empty());
     let missing = match set {
         Some(share) => format!(

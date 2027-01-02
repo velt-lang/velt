@@ -1,0 +1,29 @@
+import { channel } from "velt/sync";
+
+async function work(n: number): Promise<number> {
+  await yieldNow();
+  return n * n;
+}
+
+async function main() {
+  const jobs: Promise<number>[] = [];
+  for (let i = 0; i < 10; i++) {
+    jobs.push(spawn(work(i)));
+  }
+  console.log((await Promise.all(jobs)).join(" "));
+  const ch = channel<number>(4);
+  const sender = spawn(
+    (async () => {
+      for (let i = 0; i < 5; i++) {
+        await ch.send(i);
+      }
+      ch.close();
+    })(),
+  );
+  let sum = 0;
+  for await (const v of ch) {
+    sum += v;
+  }
+  await sender;
+  console.log(sum);
+}

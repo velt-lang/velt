@@ -1,0 +1,4 @@
+import { readFile } from "velt/fs";
+
+const numbers = (await readFile(process.argv[2] ?? "/etc/hosts")).split("\n").map((l) => l.length);
+console.log(numbers.length, numbers.reduce((a, b) => a + b, 0));

@@ -48,6 +48,8 @@ pub(crate) struct Target {
     /// The object is one the link takes parts of ([`crate::emit_parts_object`]): a section per
     /// function and per constant on every system, and code for size.
     pub parts: bool,
+    /// Compile to optimized LLVM text instead of an object.
+    pub to_ir: bool,
     /// The object gets a section per constant, beside [`Target::function_sections`]
     /// ([`crate::emit_hook_object`]).
     pub data_sections: bool,
@@ -81,6 +83,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             half_ops: crate::clang::HalfOps::default(),
             lanes: false,
             parts: false,
+            to_ir: false,
             data_sections: false,
             library: false,
         });
@@ -105,6 +108,7 @@ pub(crate) fn normalize(target: &str) -> CodegenResult<Target> {
             half_ops: default_half_ops(&triple, arch),
             lanes: true,
             parts: false,
+            to_ir: false,
             data_sections: false,
             library: false,
             threads: false,

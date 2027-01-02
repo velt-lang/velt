@@ -49,6 +49,7 @@
 
 mod graph;
 mod place;
+pub(crate) mod ready;
 
 use std::collections::BTreeSet;
 
@@ -101,6 +102,8 @@ pub(crate) struct Unit {
     /// The unit is an object of std code the std cache serves to release builds
     /// ([`crate::emit_served_object`]), whose personality the program defines.
     pub served: bool,
+    /// The unit is one of `ready`'s: the linker keeps one copy of the texts such units name.
+    pub ready: bool,
 }
 
 /// Which definitions other units refer to: they get `hidden` instead of local linkage.
@@ -110,6 +113,11 @@ pub(crate) struct Shared {
     pub funcs: Vec<bool>,
     /// Per static: used by a unit that does not define it.
     pub statics: Vec<bool>,
+    /// Per function compiled before: what its module is told of it where it is not defined
+    /// (`ready`; empty: nothing).
+    pub facts: Vec<Option<ready::facts::Facts>>,
+    /// Per function: it runs once or rarely, and is compiled for size (`ready`; empty: none).
+    pub small: Vec<bool>,
 }
 
 /// A split of the program into units.
@@ -199,19 +207,29 @@ fn is_executor(symbol: &str) -> bool {
 /// inlined them in one unit (bench/async/root_yields is 3 % slower without them).
 pub(crate) fn plan_executor(program: &vir::Program) -> Plan {
     let refs = References::of(program);
+    let (owner, copied) = owners_of_executor(program, &refs);
+    assemble(program, &refs, &owner, &copied, None)
+}
+
+/// The unit of every function in [`plan_executor`], and of one of the executor the first, which may get
+/// its body.
+fn owners_of_executor(
+    program: &vir::Program,
+    refs: &References,
+) -> (Vec<usize>, Vec<Option<usize>>) {
     let rest: Vec<bool> = program
         .funcs
         .iter()
         .map(|f| !is_executor(&f.symbol))
         .collect();
     // `owners_apart` numbers the executor's first.
-    let placed = owners_apart(program, &refs, &rest, EXECUTOR_UNITS);
+    let placed = owners_apart(program, refs, &rest, EXECUTOR_UNITS);
     let last = placed.iter().max().copied().unwrap_or(0);
     let owner: Vec<usize> = (placed.iter())
         .map(|&u| if u == last { 0 } else { u + 1 })
         .collect();
     let copied: Vec<Option<usize>> = (owner.iter()).map(|&u| (u > 0).then_some(0)).collect();
-    assemble(program, &refs, &owner, &copied)
+    (owner, copied)
 }
 
 /// Split `program` into (at most) `count` units of similar weight (see `place`).
@@ -222,7 +240,7 @@ pub(crate) fn plan(program: &vir::Program, count: usize) -> Plan {
         .map(|f| f.linkage == vir::Linkage::Export)
         .collect();
     let owner = place::owners(&exported, &refs.weights, &refs.funcs, &refs.statics, count);
-    assemble(program, &refs, &owner, &[])
+    assemble(program, &refs, &owner, &[], None)
 }
 
 /// [`plan`] for a count chosen from the program's size (`unit_count` without a request): the
@@ -236,7 +254,7 @@ pub(crate) fn plan_apart(program: &vir::Program, count: usize) -> Plan {
         Some(own) if count >= 2 => {
             let refs = References::of(program);
             let owner = owners_apart(program, &refs, &own, count);
-            assemble(program, &refs, &owner, &[])
+            assemble(program, &refs, &owner, &[], None)
         }
         _ => plan(program, count),
     }
@@ -250,6 +268,17 @@ pub(crate) fn plan_apart(program: &vir::Program, count: usize) -> Plan {
 /// build cache.
 pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
     let refs = References::of(program);
+    let (owner, split_unit) = owners_by_content(program, &refs, count);
+    assemble(program, &refs, &owner, &split_unit, None)
+}
+
+/// The unit of every function in [`plan_groups`], and of a split helper its first referrer's
+/// ([`SPLIT_IMPORT_WEIGHT`]).
+fn owners_by_content(
+    program: &vir::Program,
+    refs: &References,
+    count: GroupCount,
+) -> (Vec<usize>, Vec<Option<usize>>) {
     let exported: Vec<bool> = (program.funcs.iter())
         .map(|f| f.linkage == vir::Linkage::Export)
         .collect();
@@ -320,7 +349,7 @@ pub(crate) fn plan_groups(program: &vir::Program, count: GroupCount) -> Plan {
     let split_unit: Vec<Option<usize>> = (split.iter())
         .map(|s| s.map(|g| number[bucket[g]]))
         .collect();
-    assemble(program, &refs, &owner, &split_unit)
+    (owner, split_unit)
 }
 
 /// How many units [`plan_groups`] makes: a fixed count (`VELT_CODEGEN_GROUPS=<n>`, one pool), or
@@ -458,7 +487,7 @@ fn owners_apart(
 /// The plan for a given unit of every function (`owner`; units numbered from 0, none empty).
 #[cfg(test)]
 pub(crate) fn plan_placed(program: &vir::Program, owner: &[usize]) -> Plan {
-    assemble(program, &References::of(program), owner, &[])
+    assemble(program, &References::of(program), owner, &[], None)
 }
 
 /// Weights and references of a program's functions and statics.
@@ -486,21 +515,24 @@ impl References {
 
 /// Imports, declarations and statics of every unit, given the unit of every function, and per
 /// function that placement split off from its first referrer's group as shared, that group's unit
-/// (`split`, `place::groups_of`; empty: none).
+/// (`split`, `place::groups_of`; empty: none). `ready`: what other objects of the link define, which no
+/// unit does, and what those name.
 fn assemble(
     program: &vir::Program,
-    refs: &References,
+    all_refs: &References,
     owner: &[usize],
     split: &[Option<usize>],
+    ready: Option<&ready::Linked>,
 ) -> Plan {
     let (n, n_statics) = (program.funcs.len(), program.statics.len());
-    let (weights, static_refs, refs) = (&refs.weights, &refs.statics, &refs.funcs);
+    let (weights, static_refs, refs) = (&all_refs.weights, &all_refs.statics, &all_refs.funcs);
     let used = owner.iter().max().map_or(1, |&u| u + 1);
     let mut units: Vec<Unit> = (0..used).map(|_| Unit::default()).collect();
     // An imported function (vir.rs invariant 11) is defined by no unit: every unit that refers
     // to it declares it.
     let imported: Vec<bool> = (program.funcs.iter())
-        .map(|f| f.linkage == vir::Linkage::Import)
+        .enumerate()
+        .map(|(i, f)| f.linkage == vir::Linkage::Import || ready.is_some_and(|r| r.functions[i]))
         .collect();
     // A library unit imports no body of the root module's (`own_code`): an edit of the program
     // would change the library unit's module too.
@@ -511,7 +543,7 @@ fn assemble(
             units[u].defines.push(i);
         }
     }
-    let mut exported = vec![false; n];
+    let mut exported = ready.map_or(vec![false; n], |r| r.named.clone());
     let mut static_owner: Vec<Option<usize>> = vec![None; n_statics];
     let mut static_shared = vec![false; n_statics];
     for (u, unit) in units.iter_mut().enumerate() {
@@ -561,6 +593,10 @@ fn assemble(
                     todo.push(callee);
                 }
             }
+        }
+        if let Some(ready) = ready {
+            let of: Vec<usize> = unit.defines.iter().chain(&imports).copied().collect();
+            imports.extend(ready.beside(program, all_refs, &of));
         }
         bodies.extend(&imports);
         let mut statics = BTreeSet::new();
@@ -615,10 +651,13 @@ fn assemble(
         &mut static_owner,
         &mut static_shared,
         &mut exported,
+        ready,
     );
     let shared = Shared {
         funcs: exported,
         statics: static_shared,
+        facts: vec![],
+        small: vec![],
     };
     Plan { units, shared }
 }
@@ -648,10 +687,17 @@ fn own_exported_statics(
     static_owner: &mut [Option<usize>],
     static_shared: &mut [bool],
     exported: &mut [bool],
+    ready: Option<&ready::Linked>,
 ) {
+    // (What other objects name is the link's one copy too.)
+    for s in ready.iter().flat_map(|r| &r.statics) {
+        static_shared[*s] = true;
+    }
+    let named = |s: usize| ready.is_some_and(|r| r.statics.contains(&s));
     let mut pending: Vec<usize> = (0..program.statics.len())
         .filter(|&s| {
-            program.statics[s].linkage == vir::Linkage::Export && static_owner[s].is_none()
+            (program.statics[s].linkage == vir::Linkage::Export || named(s))
+                && static_owner[s].is_none()
         })
         .collect();
     if pending.is_empty() {

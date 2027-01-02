@@ -1,0 +1,10 @@
+type User = { id: number; name: string; tags: string[]; address?: { city: string } };
+
+const text =
+  '[{"id":1,"name":"Ann","tags":["a","b"]},{"id":2,"name":"Bo","tags":[],"address":{"city":"Lund"}}]';
+const users = JSON.parse<User[]>(text);
+for (const u of users) {
+  console.log(u.id, u.name, u.tags.length, u.address?.city ?? "-");
+}
+console.log(JSON.stringify(users));
+console.log(JSON.stringify(users[0], null, 2));

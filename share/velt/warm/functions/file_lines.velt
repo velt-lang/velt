@@ -1,0 +1,7 @@
+import { readFile, writeFile, appendFile } from "velt/fs";
+
+const path = process.argv[2] ?? "/etc/hosts";
+const lines = (await readFile(path)).split("\n").filter((l) => l.trim().length > 0);
+await writeFile("/tmp/lines.txt", lines.map((l, i) => `${i + 1}: ${l}`).join("\n"));
+await appendFile("/tmp/lines.txt", "\n");
+console.log(lines.length, (await readFile("/tmp/lines.txt")).length);

@@ -1,0 +1,44 @@
+abstract class Shape {
+  constructor(readonly name: string) {}
+  abstract area(): number;
+  toString(): string {
+    return `${this.name} ${this.area().toFixed(2)}`;
+  }
+}
+
+class Circle extends Shape {
+  constructor(private r: number) {
+    super("circle");
+  }
+  area(): number {
+    return Math.PI * this.r ** 2;
+  }
+}
+
+class Square extends Shape {
+  constructor(private side: number) {
+    super("square");
+  }
+  area(): number {
+    return this.side * this.side;
+  }
+}
+
+class Failure extends Error {
+  constructor(message: string, readonly code: number) {
+    super(message);
+  }
+}
+
+const shapes: Shape[] = [new Circle(2), new Square(3)];
+shapes.sort((a, b) => a.area() - b.area());
+for (const s of shapes) {
+  console.log(s.toString());
+}
+try {
+  throw new Failure("bad", 7);
+} catch (e) {
+  if (e instanceof Failure) {
+    console.log(e.message, e.code);
+  }
+}

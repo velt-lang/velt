@@ -17,10 +17,10 @@ use crate::CodegenResult;
 /// The definitions (`define`) or declarations of the program's thread-local globals, in the
 /// order of their names: the order of the program's externs moves when an edit adds code
 /// anywhere (a new subclass of `Error`), and a unit's text must not move with it (#2943).
-pub(crate) fn tls_globals(program: &vir::Program, define: bool, library: bool) -> String {
+pub(crate) fn tls_globals(externs: &[&vir::ExternFn], define: bool, library: bool) -> String {
     let mut out = String::new();
     let model = if library { "" } else { "(initialexec)" };
-    for (sym, call) in by_symbol(program) {
+    for (sym, call) in by_symbol(externs) {
         let (bits, align) = (call.bits(), call.bits() / 8);
         let _ = if define {
             writeln!(
@@ -63,7 +63,7 @@ pub(crate) fn thread_blocks(program: &vir::Program, define: bool) -> String {
             super::growth::PAGES
         );
     }
-    let values: Vec<String> = (by_symbol(program).values())
+    let values: Vec<String> = (by_symbol(&every(program)).values())
         .map(|c| format!("i64 {}", signed(c.init(), 64)))
         .collect();
     let n = values.len();
@@ -81,16 +81,21 @@ pub(crate) fn thread_blocks(program: &vir::Program, define: bool) -> String {
 
 /// Where each thread-local value is in its thread's block ([`thread_blocks`]), in bytes.
 fn thread_places(program: &vir::Program) -> std::collections::BTreeMap<String, usize> {
-    let names = by_symbol(program).into_keys();
+    let names = by_symbol(&every(program)).into_keys();
     names.enumerate().map(|(i, name)| (name, i * 8)).collect()
 }
 
 const BASE: &str = "velt_tls_base";
 
-/// The program's thread-local values by the names of their storage.
-fn by_symbol(program: &vir::Program) -> std::collections::BTreeMap<String, TlsCall> {
+/// All externs of `program`.
+pub(crate) fn every(program: &vir::Program) -> Vec<&vir::ExternFn> {
+    program.externs.iter().collect()
+}
+
+/// The thread-local values `externs` name, by the names of their storage.
+fn by_symbol(externs: &[&vir::ExternFn]) -> std::collections::BTreeMap<String, TlsCall> {
     let mut out = std::collections::BTreeMap::new();
-    for e in &program.externs {
+    for e in externs {
         if let Some(call) = TlsCall::of_symbol(&e.symbol) {
             out.entry(call.data_symbol()).or_insert(call);
         }
@@ -213,8 +218,8 @@ mod tests {
             init: 1,
         };
         for define in [false, true] {
-            let one = super::tls_globals(&program(&[a, b, c]), define, false);
-            let other = super::tls_globals(&program(&[c, a, b]), define, false);
+            let one = super::tls_globals(&super::every(&program(&[a, b, c])), define, false);
+            let other = super::tls_globals(&super::every(&program(&[c, a, b])), define, false);
             assert_eq!(one, other);
             let names: Vec<&str> = one.lines().filter_map(|l| l.split(' ').next()).collect();
             assert_eq!(names, ["@velt_tls_data_3", "@velt_tls_data_7", ""], "{one}");

@@ -152,6 +152,10 @@ if [ -d "$std_dir" ]; then
     # does not check std. It fails where no unit comes out. Its key has the length of the executable:
     # what changes that (signing, `strip`) has to come before this.
     env -u VELT_STD VELT_BUILD_CACHE=off "$out/bin/veltc" cache std-unit --out "$out/lib/std-unit"
+    # std's functions compiled for release builds (veltc driver/std_functions.rs), with the programs of
+    # the repository's share/velt/warm/functions, which no toolchain needs.
+    env -u VELT_STD VELT_BUILD_CACHE=off VELT_SHARE="$repo/share/velt" \
+        "$out/bin/veltc" cache std-functions --out "$out/lib/std-functions"
 else
     echo "error: no std sources at $std_dir (pass --std-dir)" >&2
     exit 1

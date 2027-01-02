@@ -1,0 +1,16 @@
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(() => done(), ms));
+
+async function main() {
+  const start = Date.now();
+  let ticks = 0;
+  const id = setInterval(
+    () => {
+      ticks++;
+    },
+    1,
+  );
+  await wait(5);
+  clearInterval(id);
+  const first = await Promise.race([wait(1).then(() => "a"), wait(20).then(() => "b")]);
+  console.log(first, ticks > 0, Date.now() - start >= 5);
+}

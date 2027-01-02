@@ -41,6 +41,7 @@ mod packages_left_out;
 mod pipeline;
 mod recover;
 mod sema_stage;
+pub(crate) mod std_functions;
 pub(crate) mod std_known;
 mod std_load;
 mod std_summary;

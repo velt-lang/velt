@@ -1,0 +1,10 @@
+async function step(n: number): Promise<number> {
+  await new Promise<void>((r) => setTimeout(r, 1));
+  return n * 2;
+}
+
+let sum = 0;
+for (let i = 0; i < 3; i++) {
+  sum += await step(i);
+}
+console.log(sum);

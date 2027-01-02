@@ -1,0 +1,22 @@
+const counts: Record<string, number> = {};
+const seen = new Set<string>();
+const byLength = new Map<number, string[]>();
+const text = "the quick brown fox jumps over the lazy dog and the cat";
+for (const word of text.split(" ")) {
+  counts[word] = (counts[word] ?? 0) + 1;
+  seen.add(word);
+  const list = byLength.get(word.length) ?? [];
+  list.push(word);
+  byLength.set(word.length, list);
+}
+const top = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+console.log(top.slice(0, 3).map(([w, n]) => `${w}=${n}`).join(" "), seen.size);
+for (const [n, words] of byLength) {
+  console.log(String(n).padStart(3), words.join(","));
+}
+const nums = Array.from({ length: 10 }, (_, i) => i * 1.5);
+console.log(nums.map((n) => n.toFixed(1)).reverse().join(" "), Math.max(...nums), nums.indexOf(3));
+console.log([3, 1, 2].toSorted(), [..."abc"].join("-"), parseInt("42", 10), Number("1.5"), {
+  a: 1,
+  b: "x",
+});

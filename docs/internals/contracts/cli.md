@@ -1196,6 +1196,11 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     there is one for this compiler and std (the toolchain's `lib/std-unit`, or what `velt cache warm`
     left) and the program costs less so, and say and do the same as without. `off`: they never do, and `velt cache warm` makes none. `auto`: release
     builds do too. The other values are for tests (`docs/internals/design/build-architecture.md`).
+  - `VELT_STD_FUNCTIONS` (a file to take std's compiled functions from in a `--release` build, in place of
+    the toolchain's `lib/std-functions/<target>.bin`), `VELT_STD_FUNCTIONS_SAY` (set: say which functions
+    the build compiled), `VELT_STD_FUNCTIONS_COLLECT` (a directory a build writes them to, for
+    `velt cache std-functions --out <dir>`, which packaging runs). An installed toolchain whose file can't be
+    read builds the program whole and warns once (`docs/internals/design/std-object.md`).
   - `VELT_GENERATOR_TIMEOUT` (seconds one run of the source generators may take before it is
     stopped; default 30, `0`: no limit).
   - `VELT_EAGER_STD` (set: load up front the standard-library modules otherwise loaded when the

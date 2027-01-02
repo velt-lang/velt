@@ -55,7 +55,7 @@ pub(crate) fn thread_locals_ir(symbols: &[String]) -> String {
     if values.is_empty() {
         return String::new();
     }
-    let mut ir = crate::function::tls_globals(&program, true, false);
+    let mut ir = crate::function::tls_globals(&crate::function::every(&program), true, false);
     ir.push_str(&functions);
     ir.push_str("declare ptr @llvm.threadlocal.address.p0(ptr)\n");
     ir

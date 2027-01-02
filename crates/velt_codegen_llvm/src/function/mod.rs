@@ -9,7 +9,7 @@
 mod atomic;
 mod tls;
 mod wasm;
-pub(crate) use tls::{thread_blocks, tls_globals};
+pub(crate) use tls::{every, thread_blocks, tls_globals};
 mod cast;
 mod funclets;
 mod growth;
@@ -399,12 +399,12 @@ fn extension_features(
 /// have them, and an operation's helper, and the `u32x4` method around it, inline into any caller
 /// (as `+simd128` does for WebAssembly programs that use vectors).
 pub(crate) fn program_extension_features(
-    program: &vir::Program,
+    externs: &[&vir::ExternFn],
     arch: crate::simd::Arch,
 ) -> Option<String> {
     use velt_vir::simd::SimdCall;
     let mut features: Vec<&str> = Vec::new();
-    for e in &program.externs {
+    for e in externs {
         if let Some(SimdCall::Inst(op)) = SimdCall::of_symbol(&e.symbol) {
             let f = op.ext().op_features();
             if crate::simd::has_ext(arch, op.ext()) && !features.contains(&f) {
