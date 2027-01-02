@@ -430,6 +430,12 @@ impl FnCx<'_, '_> {
                     return (left, r, Some(e));
                 }
             }
+            // `id(o.n && f())` with an `f` that gives nothing: `o.n` as it is, or `undefined`.
+            let unit = self.cx.ty.unit;
+            if is_and && r.ty == unit && wanted.is_some_and(|e| e != unit) {
+                let (r, any) = (self.void_as_undefined(r), left.ty);
+                return (left, self.coerce(r, any), Some(any));
+            }
             // Where nothing is expected the value is an `any`, as in TypeScript, that remembers `r`'s type
             // for what asks for it, as that of `left || r` with an `any` on the right does. A call that gives
             // nothing is `undefined` there.
