@@ -1,0 +1,11 @@
+// velt/dev (internal): what `script` gives (std/dev/script.velt).
+
+/** A module of a page's script, as `velt dev --js` has it now. */
+export class ScriptModule {
+  constructor(
+    /** JavaScript. What it imports it names by address. */
+    readonly text: string,
+    /** Its source map (version 3), as JSON. */
+    readonly map: string,
+  ) {}
+}
