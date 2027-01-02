@@ -76,12 +76,10 @@ impl FnCx<'_, '_> {
 
     /// Is `xs` a variable that names one array while a loop with body `body` runs?
     fn names_one_array(&self, xs: &hir::Expr, body: &ast::Block) -> bool {
-        matches!(&xs.kind, H::Local(id, _) if self.local_stays(*id, body))
-    }
-
-    /// Does variable `id` hold one value while a loop with body `body` runs?
-    pub(super) fn local_stays(&self, id: hir::LocalId, body: &ast::Block) -> bool {
-        match self.local_kind(id) {
+        let H::Local(id, _) = &xs.kind else {
+            return false;
+        };
+        match self.local_kind(*id) {
             LocalKind::Const | LocalKind::Using | LocalKind::This => true,
             LocalKind::Param | LocalKind::Let => {
                 let mut assigned = super::assigned::Assigned::default();
@@ -89,7 +87,7 @@ impl FnCx<'_, '_> {
                     super::assigned::assigned_in_stmt(s, &mut assigned);
                 }
                 let name = self.f.locals[id.0 as usize].name.as_str();
-                !assigned.contains_key(name) && self.closure_assignment(id).is_none()
+                !assigned.contains_key(name) && self.closure_assignment(*id).is_none()
             }
             _ => false,
         }
@@ -108,29 +106,24 @@ fn desugar(
         true => array.clone(),
         false => syn.name(&syn.array),
     };
+    let index = || syn.name(&syn.index);
+    let var = |kind, pattern, ty, init| {
+        syn.stmt(StmtKind::Var(Box::new(ast::VarDecl {
+            kind,
+            pattern,
+            ty,
+            init: Some(init),
+            span: syn.at,
+            c_const: false,
+            c_global: None,
+        })))
+    };
     let read = velt_common::std_key!(array_entry_at);
     let pair = ast::Expr {
         // Where a diagnostic about the pair points.
         span: iter.span,
-        ..syn.method(xs(), read, vec![syn.name(&syn.index)])
+        ..syn.method(xs(), read, vec![index()])
     };
-    let mut stmts = walk_by_index(syn, xs(), pair, p);
-    if !fixed {
-        let hold = syn.ident_pat(&syn.array);
-        stmts.insert(0, var(syn, ast::VarKind::Const, hold, None, array.clone()));
-    }
-    syn.block(stmts)
-}
-
-/// `let <index#n>: usize = 0;` and the loop that gives `p`'s pattern the `item` at each position of
-/// `array`, as the module docs write them.
-pub(super) fn walk_by_index(
-    syn: &Synth,
-    array: ast::Expr,
-    item: ast::Expr,
-    p: &ForOfParts<'_>,
-) -> Vec<ast::Stmt> {
-    let index = || syn.name(&syn.index);
     let step = syn.binary(ast::BinaryOp::Add, index(), syn.int(1));
     let step = syn.expr_stmt(syn.expr(E::Assign {
         op: None,
@@ -141,8 +134,8 @@ pub(super) fn walk_by_index(
         kind: StmtKind::Block(p.body.clone()),
         span: p.body.span,
     };
-    let bind = var(syn, p.kind, p.pattern.clone(), None, item);
-    let more = syn.binary(ast::BinaryOp::Lt, index(), syn.member(array, "length"));
+    let bind = var(p.kind, p.pattern.clone(), None, pair);
+    let more = syn.binary(ast::BinaryOp::Lt, index(), syn.member(xs(), "length"));
     let mut walk = syn.stmt(StmtKind::While {
         cond: Box::new(more),
         body: syn.block(vec![bind, step, body]),
@@ -154,31 +147,17 @@ pub(super) fn walk_by_index(
         });
     }
     let start = var(
-        syn,
         ast::VarKind::Let,
         syn.ident_pat(&syn.index),
         Some(Box::new(syn.named_type("usize"))),
         syn.int(0),
     );
-    vec![start, walk]
-}
-
-fn var(
-    syn: &Synth,
-    kind: ast::VarKind,
-    pattern: ast::Pattern,
-    ty: Option<Box<ast::TypeExpr>>,
-    init: ast::Expr,
-) -> ast::Stmt {
-    syn.stmt(StmtKind::Var(Box::new(ast::VarDecl {
-        kind,
-        pattern,
-        ty,
-        init: Some(init),
-        span: syn.at,
-        c_const: false,
-        c_global: None,
-    })))
+    let mut stmts = vec![start, walk];
+    if !fixed {
+        let hold = syn.ident_pat(&syn.array);
+        stmts.insert(0, var(ast::VarKind::Const, hold, None, array.clone()));
+    }
+    syn.block(stmts)
 }
 
 /// `xs` of `xs.entries()`.

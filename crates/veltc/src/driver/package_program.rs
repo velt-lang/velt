@@ -291,8 +291,6 @@ pub(crate) fn of_entry(
     let load = velt_loader::LoadOptions {
         packages: Some(graph),
         root_source: Some(format!("import * as p from {package:?};\n")),
-        // The program made up is built in debug.
-        development: true,
         ..Default::default()
     };
     let loaded = velt_loader::load_program(&mut sources, main, load, &mut diags)?;

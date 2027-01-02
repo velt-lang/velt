@@ -83,7 +83,6 @@ mod for_map;
 mod for_map_held;
 mod for_start;
 mod for_tuple;
-mod for_union;
 mod forward_consts;
 mod forward_trials;
 mod fractions;

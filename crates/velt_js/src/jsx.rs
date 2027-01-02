@@ -151,61 +151,24 @@ impl<'c, 'a> Writer<'c, 'a> {
             if e.lo < at || e.hi > hi {
                 continue;
             }
-            self.take(at, e.lo, out);
+            out.copy(self.src, at, e.lo);
             self.edit(e.lo, e.hi, &e.what, out);
             at = e.hi;
         }
-        self.take(at, hi, out);
-    }
-
-    /// The text from `lo` to `hi` as it stands; of a small one its tokens, with a gap where
-    /// something else stood.
-    fn take(&mut self, lo: u32, hi: u32, out: &mut Out) {
-        let Some(tokens) = self.how.small else {
-            return out.copy(self.src, lo, hi);
-        };
-        let mut at = lo;
-        for t in &tokens[tokens.partition_point(|t| t.end <= lo)..] {
-            if t.start >= hi {
-                break;
-            }
-            let (from, to) = (t.start.max(lo), t.end.min(hi));
-            if at < from {
-                out.gap(self.src[at as usize..from as usize].contains('\n'));
-            }
-            out.token(self.src, from, to);
-            at = to;
-        }
-        if at < hi {
-            out.gap(self.src[at as usize..hi as usize].contains('\n'));
-        }
-    }
-
-    /// White space in the place of the text from `lo` to `hi`; in a small text a gap.
-    fn blanked(&mut self, lo: u32, hi: u32, out: &mut Out) {
-        match self.how.small {
-            Some(_) => out.gap(self.src[lo as usize..hi as usize].contains('\n')),
-            None => out.text += &self.blank(lo, hi),
-        }
+        out.copy(self.src, at, hi);
     }
 
     fn edit(&mut self, lo: u32, hi: u32, what: &What<'a>, out: &mut Out) {
         match what {
-            What::Blank => match self.how.small {
-                Some(_) => self.blanked(lo, hi, out),
-                None => out.own(&self.blank(lo, hi), lo),
-            },
+            What::Blank => out.own(&self.blank(lo, hi), lo),
             What::First(c) => {
                 out.own(&c.to_string(), lo);
-                self.blanked(lo + 1, hi, out);
+                out.text += &self.blank(lo + 1, hi);
             }
             What::Last(c) => {
                 let last = self.src[..hi as usize].chars().next_back();
                 let end = hi - last.map_or(0, |c| c.len_utf8() as u32);
-                match self.how.small {
-                    Some(_) => self.blanked(lo, end, out),
-                    None => out.own(&self.blank(lo, end), lo),
-                }
+                out.own(&self.blank(lo, end), lo);
                 out.own(&c.to_string(), lo);
             }
             What::Text(text, from) => out.own(text, *from),
@@ -241,10 +204,7 @@ impl<'c, 'a> Writer<'c, 'a> {
         write(self, out);
         let lines = |t: &str| t.matches('\n').count();
         let had = lines(&self.src[lo as usize..hi as usize]);
-        let missing = match self.how.small {
-            Some(_) => 0,
-            None => had.saturating_sub(lines(&out.text[from..])),
-        };
+        let missing = had.saturating_sub(lines(&out.text[from..]));
         out.text.extend(std::iter::repeat_n('\n', missing));
     }
 

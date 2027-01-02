@@ -72,10 +72,7 @@ fn from_the_unit(goldens: &mut Command, shard: &Shard, modes: Option<&str>, unit
     ] {
         goldens.env_remove(var);
     }
-    // The goldens have their packages by paths, which nobody edits here.
-    goldens
-        .env("VELT_UNITS_DISK", unit)
-        .env("VELT_UNITS_PACKAGES", "all");
+    goldens.env("VELT_UNITS_DISK", unit);
     match shard {
         Shard::Sample => goldens
             .env("VELT_UNITS", "always")
@@ -152,7 +149,7 @@ impl Gate<'_> {
                 .current_dir(self.root)
                 .env("VELT_UNITS_DISK", &unit)
                 .env("VELT_UNITS", "2")
-                .env("VELT_UNITS_PACKAGES", "all")
+                .env("VELT_UNITS_PACKAGES", "1")
                 .env("VELT_UNITS_MAKE", "1");
             match installed {
                 true => packages.env("VELT_BUILD_CACHE", &cache),
