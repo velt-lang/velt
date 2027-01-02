@@ -15,8 +15,10 @@ use super::project::Project;
 use crate::driver::{BuildError, Session};
 use crate::style;
 
-/// The targets checked, one per set of C headers zig has (Windows: MSVC's sizes, read from
-/// zig's MinGW headers).
+mod phones;
+
+/// The targets checked everywhere, one per set of C headers zig has (Windows: MSVC's sizes, read from
+/// zig's MinGW headers). Those of phones are [`phones`]'.
 const TARGETS: &[&str] = &[
     "aarch64-apple-darwin",
     "x86_64-apple-darwin",
@@ -111,7 +113,6 @@ fn check_std() -> Result<(), String> {
 /// record; `Err` (with the diagnostics shown) when a check fails, and nothing is written. With
 /// nothing to record there is no file: one left from before goes.
 pub(super) fn record(root: &Path) -> Result<CHeaders, String> {
-    let canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let mut record = CHeaders::default();
     for target in TARGETS {
         let mut sess = Session::new();
@@ -123,28 +124,30 @@ pub(super) fn record(root: &Path) -> Result<CHeaders, String> {
                 _ => format!("the package's check for {target} failed; nothing was recorded"),
             });
         }
-        let Some(zig_target) = crate::native::header_target(target) else {
-            continue;
-        };
-        let mine = sess
-            .c_checked
-            .into_iter()
-            .find(|(r, _)| r.canonicalize().unwrap_or_else(|_| r.clone()) == canonical);
-        if let Some((_, libraries)) = mine {
-            record.checked.insert(zig_target.to_string(), libraries);
-        }
-        let constants = sess
-            .c_constants
-            .into_iter()
-            .find(|(r, _)| r.canonicalize().unwrap_or_else(|_| r.clone()) == canonical);
-        if let Some((_, constants)) = constants {
-            record.constants.insert(zig_target.to_string(), constants);
-        }
+        add(&mut record, sess, root, target);
     }
+    phones::record(root, &mut record)?;
     if record.checked.is_empty() && record.constants.is_empty() {
         let _ = std::fs::remove_file(root.join(vpm::c_headers::FILE));
     } else {
         record.write(root)?;
     }
     Ok(record)
+}
+
+/// Adds to `record` what the check of the package at `root` for `target`, in `sess`, found.
+fn add(record: &mut CHeaders, sess: Session, root: &Path, target: &str) {
+    let Some(name) = crate::native::header_target(target) else {
+        return;
+    };
+    let canonical = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let root = canonical(root);
+    let libraries = sess.c_checked.into_iter();
+    if let Some((_, libraries)) = { libraries }.find(|(r, _)| canonical(r) == root) {
+        record.checked.insert(name.to_string(), libraries);
+    }
+    let constants = sess.c_constants.into_iter();
+    if let Some((_, constants)) = { constants }.find(|(r, _)| canonical(r) == root) {
+        record.constants.insert(name.to_string(), constants);
+    }
 }

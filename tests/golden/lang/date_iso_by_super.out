@@ -1,0 +1,7 @@
+1970-01-01T00:00:00.000Z 1970-01-01T00:00:00.000Z
+own RangeError own RangeError
+<1970-01-01T00:00:00.000Z> <1970-01-01T00:00:00.000Z>
+RangeError: Invalid time value RangeError
+[<1970-01-01T00:00:00.005Z>] [<1970-01-01T00:00:00.005Z>]
+RangeError: Invalid time value RangeError
+1970-01-01T00:00:00.000Z 1970-01-01T00:00:00.000Z

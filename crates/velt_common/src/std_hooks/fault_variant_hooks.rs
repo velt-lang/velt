@@ -40,6 +40,8 @@ macro_rules! with_fault_variant_hooks {
             array_length_or_throw => lang_hooks_range_array, "arrayLengthOrThrow", sig(<A>(&mut [A], f64) -> void throws RangeError);
             /// `array_filled`'s.
             array_filled_or_throw => lang_hooks_range_array, "arrayFilledOrThrow", sig(<A>(f64, &A) -> [A] throws RangeError);
+            /// `array_filled`'s where its error leaves the function.
+            array_filled_leaving => lang_hooks_range_array, "arrayFilledLeaving", sig(<A>(f64, &A) -> [A] throws RangeError);
             /// `iter_take`'s.
             iter_take_or_throw => lang_hooks_range_iter, "iterTakeOrThrow", sig(<A>(move IteratorHelper(A), f64) -> IteratorHelper(A) throws RangeError);
             /// `iter_drop`'s.

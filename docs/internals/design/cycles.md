@@ -349,14 +349,32 @@ whose functions call each other (the first is made while the second has no value
 p.n }`. Sema marks such a capture (`Capture::late`: a `let`, or a `const` whose initializer is running) and
 asks for the collector where one leads back to a closure that captures it (`live_counted.rs`
 `Node::Cell`). Lowering tracks the cell itself, by the type of its value, only where the cycle is one that
-no tracked class, object type or array is on (`walked_roots`, the third look; `CycleCapable::cells`,
-`Cx::cycle_cell`): its count word has a slot as an object's, its descriptor (`cycle_cell_desc`) drops the
+no tracked class or object type is on (`walked_roots`, the third look; `CycleCapable::cells`,
+`Cx::cycle_cell`), and its value is no tracked array (`held_by_cell` looks at that one): its count word has a slot as an object's, its descriptor (`cycle_cell_desc`) drops the
 value, and the end of its scope is the release that adds it to the set (`release_tracked_cell`). Before
 such a variable gets its cell a due collection may start, as before an object literal. Never a cell the
 weak core may come to, whose count word gets its marks: one of a closure that a weak map's key or value
 leads to, and so every variable of that type (`Boxing::weak_cells`, listed by the walk of `close_weak`).
 In a program with a `WeakMap<Key, string>` all are tracked; with a `WeakMap<Key, () => number>`, none of
 the variables of any type that a `() => number` captures.
+
+A function that puts itself into what it captured (`const me = () => { kept.push(me); }`) makes a ring that
+no variable is on: `kept` has moved into the function's environment, which holds the list, which holds the
+environment. Nothing releases such a list while others hold it. So what a function captures that reads itself
+as a value, not only to call itself, stays in cells where it may hold a function (`ownership/own_rings.rs`),
+and the end of their scope adds them. Not a list whose elements it only calls, nor where it only gives itself to a
+declared function: it can't get into the list there, and a cell would cost at each call.
+
+*Past the task's end.* An object that a task leaves alive joins another task's set at its next release. A cell has
+none: its scope let go of it, and closures let go of it only as they end. So a handler that a server's request put
+into a store, and that is taken out much later, would never be looked at. The cells that are left at the end of a task which
+reached module state join one set of the program (`cycles_kept.velt`). Each poll of such a task holds the module
+lock, its end too, and that lock guards the set and all that its cells lead to, as it does for the task's own set.
+The set is searched in steps (below), eight at the end of each such task that leaves a cell, once it has grown by what the
+last search left, at least 32: with 100,000 such handlers alive the longest stop is a few milliseconds, where a
+whole collection took 120. What a search makes join leaves the set again at the end of it, so the objects of a class keep
+joining, and ending, where they did. A task that leaves no cell pays nothing; one that does, its share of the search.
+A worker's isolate has its own module state and no lock, and its tasks' cells stay in no set.
 
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
@@ -570,7 +588,7 @@ dispose or a `finally` writes is never a read-only parameter (`runs_code.rs` `co
 release has no such rule, one more reason why it never collects.
 
 It also runs when the task ends (until
-it frees nothing; what is left stays allocated, in no set). At exit, the process collects only
+it frees nothing; what is left stays allocated, in no set but for captured variables, below). At exit, the process collects only
 when `VELT_RC_STATS` is set (leak-checked tests must balance) or when a tracked object, or one it
 holds, may have a `[Symbol.dispose]()` the program can observe (`Cx::end_of_any_is_seen`); otherwise
 it exits with its sets as they are, as
