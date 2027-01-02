@@ -1,0 +1,22 @@
+// `declare` before an interface, a type or a `const enum` of a module: the same declaration.
+declare interface Point {
+  x: number;
+  y?: number;
+}
+declare type Name = Point | string;
+export declare interface Named {
+  name: Name;
+}
+export declare type List = Named[];
+declare const enum Level {
+  Low = 1,
+  High = 4,
+}
+
+const p: Point = { x: 1 };
+const list: List = [{ name: p }, { name: "n" }];
+console.log(p.x, list.length, typeof list[1].name, Level.High);
+
+// The word alone is a name.
+const declare = 3;
+console.log(declare);
