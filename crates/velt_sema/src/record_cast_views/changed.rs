@@ -573,7 +573,7 @@ impl Sites<'_, '_> {
             });
             // Each call made it, and only handed it back.
             let handed = cast.filter(|_| own.is_none() && !elsewhere);
-            if handed.is_some_and(|(_, f)| self.only_hands_back(f, &origins, &next, &lasts)) {
+            if handed.is_some_and(|(_, f)| self.only_hands_back(f, &origins, next, lasts)) {
                 continue;
             }
             let after = |s: Place| own.is_none_or(|(v, f)| f != s.0 || self.is_after(v, *at, s.1));
