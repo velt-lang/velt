@@ -121,6 +121,7 @@ impl<'a, 'm> FnCx<'a, 'm> {
             c_args: expr::CCall::No,
             c_handle_arg: None,
             proxy_keys_inner: false,
+            for_in_tested: Default::default(),
             typed_proxy_branch: false,
             literal_view: false,
             spread_read: Default::default(),
