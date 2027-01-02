@@ -45,6 +45,8 @@ fn a_pattern_that_may_ask_for_one_brings_them() {
         "const text = [\"a\"].join(\"\"); console.log(new RegExp(text).test(\"a\"));",
         "const text = [\"i\"].join(\"\"); console.log(new RegExp(\"a\", text).test(\"a\"));",
         "console.log(new RegExp(/a/, \"i\").test(\"A\"));",
+        "function mk(C: new (p: string) => RegExp): RegExp { return new C(\"a\"); } console.log(mk(RegExp).test(\"a\"));",
+        "const held: new (p: string) => RegExp = RegExp; console.log(new held(\"a\").test(\"a\"));",
         "class Named extends RegExp { constructor(p: string) { super(p); } } console.log(new Named(\"a\").test(\"a\"));",
         "class Plain extends RegExp {} const text = [\"a\"].join(\"\"); console.log(new Plain(text).test(\"a\"));",
     ] {

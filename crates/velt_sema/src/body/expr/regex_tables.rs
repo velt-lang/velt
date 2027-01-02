@@ -23,8 +23,11 @@ impl FnCx<'_, '_> {
         ctor: DefId,
         args: &[ast::Expr],
     ) -> hir::Expr {
-        // (std makes no pattern of its own: only copies.)
-        if self.cx.scopes[self.module].is_std || !self.constructs_regexp(ctor) {
+        // Std makes no pattern of its own, only a copy (`new RegExp(this)`). What else calls the constructor
+        // in its module is the class as a value (`ctor_values.rs`), which takes any pattern.
+        let copies = matches!(args, [a] if matches!(a.kind, ast::ExprKind::This));
+        let copies = copies && self.cx.scopes[self.module].is_std;
+        if copies || !self.constructs_regexp(ctor) {
             return call;
         }
         let known = super::super::regex_args::literal_texts(args);
