@@ -1,0 +1,89 @@
+// velt-cli (internal): which tool a command line names.
+
+import { UsageError } from "../args/usage_error";
+import { closest } from "../args/suggest";
+import { PackageTool, ProjectPackage, ProjectPackages } from "./project_packages";
+
+/** A tool, and the package it is of. */
+export type FoundTool = { name: string; tool: PackageTool; of: ProjectPackage };
+
+/** The tools a project may run: those of the packages it names itself. */
+export function toolsOf(all: ProjectPackages): FoundTool[] {
+  const found: FoundTool[] = [];
+  for (const of of all.packages) {
+    if (of.direct) {
+      for (const [name, tool] of Object.entries(of.tools)) {
+        found.push({ name, tool, of });
+      }
+    }
+  }
+  return found;
+}
+
+/** `velvet 0.7.0`. */
+export function packageLabel(p: ProjectPackage): string {
+  return `${p.name} ${p.version}`;
+}
+
+/** The tool of `velt <name>`, or null when no package has one. Throws where it can't be this one alone. */
+export function toolNamed(all: ProjectPackages, name: string): FoundTool | null throws UsageError {
+  const found = toolsOf(all).filter((t) => t.name == name);
+  if (found.length == 1) {
+    return found[0];
+  }
+  if (found.length > 1) {
+    const long = found.map((t) => `\`velt tool ${t.of.name} ${name}\``);
+    throw new UsageError(
+      `\`${name}\` is a tool of ${found.length == 2 ? "two" : found.length} packages: ${long.slice(0, -1).join(", ")} or ${long[long.length - 1]}`,
+    );
+  }
+  const other = all.packages.find((p) => !p.direct && name in p.tools);
+  if (other != undefined) {
+    throw new UsageError(`\`${name}\` is ${notDirect(other)}`);
+  }
+  return null;
+}
+
+/** Why a tool of `p`, which the project doesn't name itself, isn't run. */
+function notDirect(p: ProjectPackage): string {
+  const through = p.through.length == 0 ? "another package" : p.through.join(" and ");
+  return `a tool of ${p.name}, which this project has only through ${through}: \`velt add ${p.name}\` to use its tools`;
+}
+
+/** The tool of `velt tool <pkg> <name>`. */
+export function toolOfPackage(
+  all: ProjectPackages,
+  pkg: string,
+  name: string,
+): FoundTool throws UsageError {
+  const of = packageNamed(all, pkg);
+  const names = Object.keys(of.tools);
+  const tool = names.includes(name) ? of.tools[name] : null;
+  if (tool != null) {
+    return { name, tool, of };
+  }
+  if (names.length == 0) {
+    throw new UsageError(`${packageLabel(of)} has no tools`);
+  }
+  const near = closest(name, names);
+  const meant = near == null ? "" : `; did you mean \`${near}\`?`;
+  throw new UsageError(
+    `${packageLabel(of)} has no tool \`${name}\`${meant} (it has: ${names.join(", ")})`,
+  );
+}
+
+/** The package `pkg` among those the project names itself. */
+export function packageNamed(all: ProjectPackages, pkg: string): ProjectPackage throws UsageError {
+  const found = all.packages.find((p) => p.name == pkg);
+  if (found != undefined && found.direct) {
+    return found;
+  }
+  if (found != undefined) {
+    throw new UsageError(
+      `this project has ${pkg} only through ${found.through.join(" and ")}: \`velt add ${pkg}\` to use its tools`,
+    );
+  }
+  const near = closest(pkg, all.packages.filter((p) => p.direct).map((p) => p.name));
+  const meant = near == null ? "" : `; did you mean \`${near}\`?`;
+  throw new UsageError(`this project has no dependency \`${pkg}\`${meant}`);
+}

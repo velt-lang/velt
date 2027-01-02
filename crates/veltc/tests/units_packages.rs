@@ -1,8 +1,8 @@
 //! The packages of a program checked with std in one unit, before the program
 //! (`VELT_UNITS_PACKAGES`, velt_sema `units::at`, #7066 part B): the program prints and reports
 //! what a whole-program build of it does, and the unit kept on disk serves an edit of the program
-//! and no edit of a package or of what the program changes in one. `all` puts packages in the unit
-//! whose files can be edited, as these are; `1` only those of the package store.
+//! and no edit of a package or of what the program changes in one. `all` puts every package in the
+//! unit; `1` those that may be in it by themselves.
 
 mod no_window;
 mod test_dir;
@@ -129,29 +129,33 @@ fn a_package_of_the_same_name_and_version_with_other_code_has_its_own_unit() {
     assert_eq!(units(dir).len(), both.len());
 }
 
-/// A package whose files can be edited (here a path dependency) is never in the unit: it is
-/// checked with the program over std's unit, which an edit of it leaves as it is.
+/// While a package is edited (here a path dependency) no unit has it as it is: it is checked with
+/// the program over std's unit, which an edit of it leaves as it is.
 #[test]
-fn a_package_that_can_be_edited_is_checked_with_the_program_over_std_s_unit() {
-    let stored = |make| How::Units {
+fn a_package_being_edited_is_checked_with_the_program_over_std_s_unit() {
+    let stored = How::Units {
         packages: "1",
-        make,
+        make: false,
+    };
+    let std_alone = How::Units {
+        packages: "0",
+        make: true,
     };
     let dir = test_dir::TestDir::new();
     let dir = dir.path();
     write(dir, "a", "n + 1", APP);
-    let first = same(dir, stored(true));
+    let first = same(dir, std_alone);
     assert_eq!((first.ok, first.loaded), (true, 0), "{}", first.said);
     let made = units(dir);
     assert_eq!(made.len(), 1, "{made:?}");
 
     write(dir, "a", "n + 2", APP);
-    let edited = same(dir, stored(false));
+    let edited = same(dir, stored);
     assert_eq!(edited.loaded, 1, "{}", edited.said);
     assert_eq!(edited.out, "a3 2 13\n");
     // An error in it is reported as in a whole check.
     write(dir, "a", "n.nothing", APP);
-    let refused = same(dir, stored(false));
+    let refused = same(dir, stored);
     assert!(!refused.ok && refused.loaded == 1, "{}", refused.said);
     assert!(refused.err.contains("helper.velt"), "{}", refused.err);
     assert_eq!(units(dir), made);
