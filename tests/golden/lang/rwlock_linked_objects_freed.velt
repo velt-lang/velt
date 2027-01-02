@@ -1,0 +1,78 @@
+// check: no leaks
+// Objects in an `RwLock`'s value that link to each other are given back: those a `write` lets go of,
+// those a reader makes and drops in its `read`, copies it gives out, and what is there when the
+// lock itself goes.
+class Node {
+  name: string;
+  next: Node | null = null;
+  links: Map<string, Node> = new Map();
+  kids: Node[] = [];
+
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+class Graph {
+  nodes: Map<string, Node> = new Map();
+}
+
+function ring(g: Graph, n: number) {
+  const all: Node[] = [];
+  for (let i = 0; i < n; i++) {
+    all.push(new Node(`node ${i}, a name long enough for the heap`));
+  }
+  for (let i = 0; i < n; i++) {
+    const a = all[i];
+    const b = all[(i + 1) % n];
+    a.next = b;
+    a.links.set("next", b);
+    a.kids.push(b, a);
+    g.nodes.set(`n${i}`, a);
+  }
+}
+
+function around(n: Node, steps: number): string {
+  let at = n;
+  for (let i = 0; i < steps; i++) {
+    at = at.links
+      .get("next")!
+      .kids[1].next!.links.get("next")!
+      .links.get("next")!
+      .links.get("next")!;
+  }
+  return at.name;
+}
+
+function main() {
+  const store = shared(new RwLock<Graph>(new Graph()));
+  for (let round = 0; round < 30; round++) {
+    store.write((g) => ring(g, 4));
+    const name = store.read((g) => around(g.nodes.get("n1")!, 3));
+    // A copy a reader makes and drops.
+    const inside = store.read((g) => around(g.nodes.get("n2")!.clone(), 2));
+    // Copies it gives out, which the store doesn't know of.
+    const copy = store.read((g) => g.nodes.get("n3")!.clone());
+    copy.next!.name = "changed";
+    const all = store.read((g) => g.nodes.clone());
+    if (round == 29) {
+      console.log(name, "|", inside, "|", copy.next!.name, "|", around(all.get("n0")!, 1));
+      console.log(store.read((g) => g.nodes.get("n3")!.next!.name));
+    }
+    if (round % 3 == 0) {
+      store.write((g) => {
+        g.nodes = new Map();
+      });
+    }
+    // One made here, moved into the store.
+    const made = new Graph();
+    ring(made, 3);
+    const nodes = made.nodes;
+    store.write((g) => {
+      g.nodes = nodes;
+    });
+  }
+  const short = shared(new RwLock<Graph>(new Graph()));
+  short.write((g) => ring(g, 5));
+  console.log(short.read((g) => g.nodes.size));
+}

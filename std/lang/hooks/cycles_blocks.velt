@@ -18,7 +18,6 @@ import { addressCall3, fnAddress, noInline } from "velt/lang/intrinsics";
 import {
   RC_COUNT,
   RC_FROZEN,
-  RC_GATED,
   RC_IMMORTAL,
   RC_WEAK,
   alloc,
@@ -33,7 +32,7 @@ import {
   vpush,
 } from "./weak_mem";
 import { BLOCK, D_HIDES, D_TRACE, D_UNSEEN, descOf } from "./cycles_table";
-import { numberOf, setOfSlot, slotAt } from "./cycles_slots";
+import { numberOf, READERS, setOfSlot, slotAt } from "./cycles_slots";
 
 // An entry:
 const E_OBJ: usize = 0;
@@ -70,7 +69,8 @@ const MOST: usize = 0xffff_fff0;
  * between two meetings (cycles_collect.velt).
  */
 export function blockAlone(word: usize, o: usize, t: usize): bool {
-  if (ld64(o - 8) !== 1) {
+  const w = ld64(o - 8);
+  if ((w & ~READERS) !== 1) {
     return false;
   }
   if (ld(word) === 0) {
@@ -90,9 +90,11 @@ export function blockLess(word: usize, o: usize, t: usize): void {
   const b = ld(word);
   let e = entryOf(b, o);
   if (e === 0) {
+    // (`READERS`, which an `RwLock`'s reader leaves on what it made, says nothing of the references; where
+    // the bit is `RC_GATED`, `RC_WEAK` is set too.)
     const w = ld64(o - 8);
     const k = w & RC_COUNT;
-    if ((w & (RC_WEAK | RC_GATED | RC_FROZEN)) !== 0 || k >= RC_IMMORTAL) {
+    if ((w & (RC_WEAK | RC_FROZEN)) !== 0 || k >= RC_IMMORTAL) {
       // Left out, so what it holds stays referenced from outside.
       return;
     }

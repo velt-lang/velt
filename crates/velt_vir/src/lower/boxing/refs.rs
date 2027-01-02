@@ -498,7 +498,7 @@ impl Cx<'_> {
     }
 
     /// The blocks a collection looks through, by type: the counted types of no class, whose objects
-    /// have descriptors, nor lock-set, whose objects another task may reach, that the trace glue of
+    /// have descriptors, that the trace glue of
     /// the tracked classes `of` leads to and that lead to one again. And everything the walk met
     /// that leads to a tracked class. Asked of the types, not noted as the glue is lowered: a function
     /// kept from an earlier pass isn't. Each type is walked once, however many refer to it, then the
@@ -532,10 +532,7 @@ impl Cx<'_> {
             }
         }
         met.retain(|&t| {
-            leads.contains(&Node::Ty(t))
-                && !self.is_class(t)
-                && !self.tracked_class(t)
-                && !self.lock_counted(t)
+            leads.contains(&Node::Ty(t)) && !self.is_class(t) && !self.tracked_class(t)
         });
         (met, leads)
     }

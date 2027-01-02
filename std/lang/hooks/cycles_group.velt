@@ -22,6 +22,7 @@ import {
 import { freeGarbage, resurrected } from "./cycles_garbage";
 import { pin } from "./cycles_walks";
 import { NEW, ONE, R_BLOCKS, R_MEMBERS, R_SET, R_STACK, lower, note, noteOf } from "./cycles_notes";
+import { inReadCallback } from "./rw_self";
 import * as ts from "./cycles_roots";
 
 /**
@@ -232,6 +233,10 @@ function visitDisposed(ctx: u64, child: u64, t: u64): void {
   let n = ts.numberOf(o);
   let s: usize = 0;
   if (n === 0) {
+    if (inReadCallback() !== 0 && !ts.made(o)) {
+      // The lock's, which other readers are at.
+      return;
+    }
     s = ts.add(set, o, d);
     if (s === 0) {
       return;

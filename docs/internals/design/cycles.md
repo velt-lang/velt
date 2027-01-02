@@ -308,8 +308,8 @@ in the executor (`sched_cycles.velt`): the executor's object is prebuilt for eve
 reads no fact of the collector and never links it. It zeroes the word at a spawn, tests it when a
 task's root is done and when it finishes (not at every poll), and calls the collector through the
 word after it (`T_CYCLES_END`), which the collector sets with the set. Lowering tracks the
-cycle-capable classes (`boxing/cycles.rs` `tracked_class`) that no weak map's key or value leads to,
-lock-set or freezable, whose count words carry other marks, a class with a table with its whole
+cycle-capable classes (`boxing/cycles.rs` `tracked_class`) that no weak map's key or value leads to
+nor are freezable, whose count words carry other marks, a class with a table with its whole
 hierarchy (below); the others keep their release, and a cycle of them stays allocated ("What stays allocated" below).
 
 **Classes with a table.** A release, a trace and a free of an object reached through a base class or
@@ -392,8 +392,9 @@ else           { *rc = c - 1; if it has no slot { cycleAdopt(obj, desc) } }     
 
 A tracked object is as large as any counted one: its count word holds the count in its low 34 bits
 and above them the **number** of its **slot** in its set, 0 in none (rt_abi.md "Cycle collector").
-The class's word has room for it, as only lock-set and freezable classes and those of weak maps have marks
-there, and those are not tracked. A word of its own for the slot made the 100,000 objects of
+The class's word has room for it, as only freezable classes and those of weak maps have marks
+there, and those are not tracked. (A lock-set class has one below the number and one above it, rt_abi.md "Count
+word".) A word of its own for the slot made the 100,000 objects of
 `bench/typical/graph.velt` 40 bytes instead of 32, and the program 10% to 16% slower (#5544).
 
 A set is a list of chunks of slots, so
@@ -476,7 +477,7 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   or be the task's own. It joins a set of the callback, which is searched when the callback has
   returned and the lock is still held, and given up: its objects are in no set again. Until the unlock this thread has
   all of them to itself, and no other thread sees the set. Each callback of nested locks has its own
-  set; an object in an outer one stays there. A panic gives the set up without a search. So does a `with`
+  set; an object in an outer one stays there. A panic gives the set up without a search; an error the callback throws is searched for as a result is. So does a `with`
   in a drop (`cycleHold`) or a transfer.
 
   - The search adds a bounded number of objects in no set, from a budget of the thread's: an object
@@ -504,14 +505,17 @@ freed.* A wrong "external" only keeps garbage; it never frees a live block.
   the worker's current task (`E_CURRENT`, std/lang/hooks/worker_here.velt) at each cold call and each
   collection, never cached in a thread-local across polls, so it moves with the task. Code
   outside any task uses its worker block's set.
-- **`RwLock` read mode** shares objects between readers with the lock-set bits. An object that a
-  reader makes of a tracked class, and links into a cycle, would be found after the read, when nobody
-  knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
-  may make one (of a class that can hold what the lock does: velt_vir `boxing/reads_built.rs`), a
-  `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the other readers, with a set
-  of the callback's own. The search at its end runs in read mode: the glue that drops garbage lets go of
-  nothing of the lock's, which was not counted, and touches no count of it either, as a class that a
-  shared-read lock's value may hold is tracked by no collector. No other `read` is changed by the collector.
+- **`RwLock` read mode** shares objects between readers, which count none of them (the lock set,
+  rt_abi_async.md "Read mode"). Their classes are tracked as others are: what a `write` lets go of joins the
+  lock's set or its callback's. A reader releases nothing of the lock's, so none of it joins in a `read`. An
+  object that a reader makes of a tracked class, and links into a cycle, would be found after the read, when
+  nobody knows that the reader didn't count the lock's objects it holds. In a program where a lock's readers
+  may make one (of a class that can hold what the lock does, by `new` or as a copy: velt_vir
+  `boxing/reads_built.rs`), a `read` of that lock is between `cycleLocked` and `cycleUnlocked` too, beside the
+  other readers, with a set of the callback's own. The search at its end runs in read mode: an object in no
+  set joins it only if this reader made it (`C_READS`), so what the lock holds stays referenced from outside and
+  its count words are not written, and the glue that drops garbage lets go of nothing of the lock's. No other
+  `read` is changed by the collector, and no collection of a task's set runs in one.
 
 **A collection** is due when the objects that joined a set since its last collection reach the
 set's threshold: twice what the last collection left, at least 4,096, so a long-lived graph is
@@ -651,7 +655,7 @@ counted array itself: the weak core walks the same glue and marks the blocks on 
 of that element type counted), a shared record and a shared object of an object type are counted
 blocks of their own, of no class: no slot, in no set. A collection looks through them. Their trace
 glue has an entry in the program's table with the word 1 in place of a descriptor (`BLOCK`; lowering
-lists the types trace glue reports that lead to a tracked class, but no lock-set one). The first time
+lists the types trace glue reports that lead to a tracked class). The first time
 the subtraction meets such a block it takes the block's count and traces what it holds; each reference
 to it found lowers that count, as an object's. A block with a count left is referenced from outside, so
 what it holds is live. The collection keeps these counts in a table by address
@@ -685,7 +689,7 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 | a promise | its frame is not traced |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | objects a `Mutex` or an `RwLock` holds when their cycle is dropped | they are in no set, as another task may change them next |
-| a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
+| a freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
 
 **In std.** The collector is written in std next to the weak core it generalizes
 (`std/lang/hooks/weak*.velt`), not in `velt_rt`. Lowering reaches it through std hooks, as it

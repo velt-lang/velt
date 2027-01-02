@@ -1,0 +1,19 @@
+// A record an `RwLock` holds is not counted nor written by its readers: a write through a reference
+// the compiler does not follow (here an array the reader made) stops the program.
+class Store {
+  attributes: Record<string, string> = {};
+}
+
+function main() {
+  const store = shared(new RwLock<Store>(new Store()));
+  store.write((s) => {
+    s.attributes["x"] = "1";
+  });
+  console.log(store.read((s) => s.attributes["x"]));
+  store.read((s) => {
+    const mine: Record<string, string>[] = [];
+    mine.push(s.attributes);
+    mine[0]["y"] = "late";
+  });
+  console.log("not reached");
+}

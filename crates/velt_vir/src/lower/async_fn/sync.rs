@@ -554,7 +554,7 @@ impl FnLower<'_, '_> {
         let callee = vir::Callee::ptr(code, params, abi.ret);
         let argv = vec![env, arg];
         let r = match throws {
-            Some(e) => self.lock_call(callee, argv, (ret, e), (&value, vty)),
+            Some(e) => self.lock_call(callee, argv, (ret, e), (&value, vty), before.is_some()),
             None => self.finish_call(callee, argv, ret, None),
         };
         // The callback's environment, holding what it took along, is released under the lock;
@@ -611,12 +611,14 @@ impl FnLower<'_, '_> {
     /// The call of a callback that may throw `e` while the lock of `value` (a `vty`) is held. Its error
     /// leaves the lock as a result does ([`Self::leave_lock`]), so nothing the lock protects is
     /// reached through it, and goes on after the unlock.
+    /// `keeps_set`: the callback is between `cycleLocked` and its end.
     fn lock_call(
         &mut self,
         callee: vir::Callee,
         argv: Vec<Operand>,
         (ret, e): (TyId, TyId),
         (value, vty): (&Place, TyId),
+        keeps_set: bool,
     ) -> Operand {
         let vt = self.cx.ty(e);
         let caught = self.new_local(vt, Some("threw".into()));
@@ -639,6 +641,11 @@ impl FnLower<'_, '_> {
             false => err,
         };
         self.many_walk(false, value.clone(), vty);
+        if keeps_set {
+            // What the callback let go of before it threw is looked for as at its usual end; the way out
+            // then finds no set to give up (std's `cycleUnlockedUnwinding`).
+            hooks::cycle_callback_ends(self, Construct::Cycles).emit(self);
+        }
         self.route_error(err, e);
         self.switch_to(next);
         match owned {

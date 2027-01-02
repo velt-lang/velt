@@ -41,8 +41,10 @@ impl super::Cx<'_> {
 /// without it.
 pub(super) const LOCAL: i128 = 1 << 62;
 /// The `STORED` bit (std's read_mode.velt): a reader's object stored outside every read.
-pub(super) const STORED: i128 = 1 << 61;
-const COUNT_MASK: i128 = LOCAL - 1;
+pub(super) const STORED: i128 = 1 << 33;
+/// Its count, `STORED` with it: an object that is stored has never one reference. Above it may be the
+/// number of its slot in a tracked set (rc_tracked.rs), of an object no reader made.
+const COUNT_MASK: i128 = super::rc_tracked::TRACKED_COUNT;
 
 impl FnLower<'_, '_> {
     /// `isUnique(x)` (hir `Intrinsic::IsUnique`): whether `x`, a class instance, array or boxed
@@ -252,7 +254,8 @@ impl FnLower<'_, '_> {
         // A tracked cycle-capable class: the plain release, the collector finding its garbage
         // among the objects it tracks from their allocation (`object_alloc`); an object in no
         // set (sent from another task) joins this task's when it stays shared.
-        if self.cx.tracked_class(ty) {
+        let locked = self.cx.lock_counted(ty);
+        if !locked && self.cx.tracked_class(ty) {
             return self.release_tracked(p, ty, weak, last);
         }
         if self.cx.freezable(ty) {
@@ -262,7 +265,7 @@ impl FnLower<'_, '_> {
                 false => self.release_frozen(p, last),
             };
         }
-        if !self.cx.lock_counted(ty) {
+        if !locked {
             if weak && self.cx.is_class(ty) && self.cx.slot_target(ty) {
                 return self.release_weak(p, true, false, last);
             }
@@ -273,15 +276,20 @@ impl FnLower<'_, '_> {
         let gone = self.temp(Ty::U8);
         self.assign(Place::local(gone), Rvalue::Use(cint(0, Ty::U8)));
         let (q, r) = (p.clone(), p.clone());
+        // One that stays shared may be all that is left of a cycle: it joins the set of the lock or of
+        // this task, a reader's own one that of its `read` (boxing/reads_built.rs). Not in code that
+        // changes the caller's containers, which may run in a `read`.
+        let joins = (self.mode != LkMode::Deferred && self.cx.tracked_class(ty)).then_some(ty);
+        let reader_joins = joins.filter(|_| self.cx.reads_build());
         self.lk_split(
-            |lw| lw.masked_release(q, gone),
+            |lw| lw.masked_release(q, gone, joins),
             |lw| {
                 let c = lw.count_place(r.clone());
                 let mine = lw.is_local(&c);
                 let (rel, join) = (lw.new_block(), lw.new_block());
                 lw.branch(mine, rel, join);
                 lw.switch_to(rel);
-                lw.masked_release(r, gone);
+                lw.masked_release(r, gone, reader_joins);
                 lw.goto(join);
                 lw.switch_to(join);
             },
@@ -310,9 +318,10 @@ impl FnLower<'_, '_> {
     }
 
     /// Release one reference to the counted object `p` whose count word may carry the `LOCAL`
-    /// bit: `gone` becomes 1 when it was the last one, else the count goes down.
-    fn masked_release(&mut self, p: Operand, gone: crate::vir::Local) {
-        let c = self.count_place(p);
+    /// bit: `gone` becomes 1 when it was the last one, else the count goes down, and an object of
+    /// the tracked class `joins` joins a set if it is in none.
+    fn masked_release(&mut self, p: Operand, gone: crate::vir::Local, joins: Option<TyId>) {
+        let c = self.count_place(p.clone());
         let n = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(c.clone())));
         let k = self.rvalue_temp(
             Ty::U64,
@@ -325,8 +334,12 @@ impl FnLower<'_, '_> {
         self.assign(Place::local(gone), Rvalue::Use(cint(1, Ty::U8)));
         self.goto(join);
         self.switch_to(dec_bb);
-        let m = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::Sub, n, cint(1, Ty::U64)));
+        let m = Rvalue::Binary(BinOp::Sub, n.clone(), cint(1, Ty::U64));
+        let m = self.rvalue_temp(Ty::U64, m);
         self.assign(c, Rvalue::Use(m));
+        if let Some(ty) = joins {
+            self.join_set(p, ty, n, false);
+        }
         self.goto(join);
         self.switch_to(join);
     }
@@ -356,12 +369,8 @@ impl FnLower<'_, '_> {
                 lw.assign(Place::local(one), Rvalue::Cast(b, Ty::U8));
             },
             |lw| {
-                // `LOCAL | 1`: the reader's own, referenced once.
-                let c = lw.count_place(p);
-                let b = lw.rvalue_temp(
-                    Ty::Bool,
-                    Rvalue::Binary(BinOp::Eq, Operand::Copy(c), cint(LOCAL | 1, Ty::U64)),
-                );
+                let numbered = lw.cx.reads_build() && lw.cx.tracked_class(ty);
+                let b = lw.reader_alone(p, numbered);
                 lw.assign(Place::local(one), Rvalue::Cast(b, Ty::U8));
             },
         );
@@ -369,6 +378,21 @@ impl FnLower<'_, '_> {
             Ty::Bool,
             Rvalue::Binary(BinOp::Ne, Operand::Copy(Place::local(one)), cint(0, Ty::U8)),
         )
+    }
+
+    /// Is the object `p` the reader's own, referenced once (`LOCAL | 1`)? `numbered`: it may be in the
+    /// set of the `read`, with its number in between.
+    pub(super) fn reader_alone(&mut self, p: Operand, numbered: bool) -> Operand {
+        let c = Operand::Copy(self.count_place(p));
+        let c = match numbered {
+            true => {
+                let bare = cint(!super::rc_tracked::NUMBER & i128::from(u64::MAX), Ty::U64);
+                self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, c, bare))
+            }
+            false => c,
+        };
+        let one = Rvalue::Binary(BinOp::Eq, c, cint(LOCAL | 1, Ty::U64));
+        self.rvalue_temp(Ty::Bool, one)
     }
 
     /// About to write the counted object `p` of type `ty`: stops a reader of an `RwLock` that
@@ -421,7 +445,8 @@ impl FnLower<'_, '_> {
                     Rvalue::Binary(
                         BinOp::BitAnd,
                         Operand::Copy(c.clone()),
-                        cint(COUNT_MASK, Ty::U64),
+                        // (Its number stays, if it is in a set: the transfer takes it out.)
+                        cint(LOCAL - 1, Ty::U64),
                     ),
                 );
                 lw.assign(c, Rvalue::Use(k));
@@ -459,6 +484,8 @@ impl FnLower<'_, '_> {
             });
         }
         if self.cx.lock_counted(ty) {
+            // (Also a copy that `clone()` or a `read`'s result makes, by no `new`.)
+            self.note_made_in_read(ty);
             let q = p.clone();
             self.lk_split(
                 |_| {},
@@ -649,7 +676,7 @@ impl FnLower<'_, '_> {
     /// set first, where it may be in one.
     pub(super) fn boxed_free(&mut self, p: Operand, ty: TyId) {
         if self.cx.tracked_class(ty) {
-            self.leave_set(p.clone());
+            self.leave_set(p.clone(), ty);
         }
         let payload = self.cx.payload_ty(ty);
         self.counted_free(p, payload);
@@ -657,10 +684,10 @@ impl FnLower<'_, '_> {
 
     /// The tracked object `p`, about to be freed, leaves its owner's set: in a debug build by a call, as
     /// every tracked type has this code.
-    pub(super) fn leave_set(&mut self, p: Operand) {
+    pub(super) fn leave_set(&mut self, p: Operand, ty: TyId) {
         match self.cx.shapes.wanted {
             true => self.untrack_sent(p),
-            false => self.untrack(p),
+            false => self.untrack(p, self.cx.lock_counted(ty)),
         }
     }
 

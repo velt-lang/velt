@@ -16,6 +16,10 @@
 //! [`FnLower::view_word`], which is 0 for a shape. Glue that reads field 0 (a copy, a transfer,
 //! formatting, reflection) and `recordViewSync` turn a shaped record into a plain one first; its
 //! drop releases the `RecordShaped`.
+//!
+//! In a program where readers of an `RwLock` may be at a record of the type at once, no record of it
+//! stays shaped: a literal's turns into a plain one as it is made (`Cx::plain_literals`), so that no
+//! read does it.
 
 use velt_sema::hir::{self, Intrinsic, TyId, TyKind};
 
@@ -390,6 +394,9 @@ impl FnLower<'_, '_> {
                 let tagged = self.u64_op(BinOp::BitOr, word, cint(SHAPE_TAG, Ty::U64));
                 let slot = self.field_place(&r, rty, VIEW_FIELD);
                 self.assign(slot, Rvalue::Use(tagged));
+                if self.cx.plain_literals(rty) {
+                    self.record_unshape(&r, rty);
+                }
                 unit()
             }
             _ => {

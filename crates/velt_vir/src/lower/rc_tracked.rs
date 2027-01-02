@@ -4,7 +4,7 @@
 
 use super::hook_calls::{self as hooks, ty, Construct, HookTy};
 use super::operand::proj;
-use super::{cint, FnLower};
+use super::{cint, FnLower, LkMode};
 use crate::atomic::{AtomicCall, Order};
 use crate::vir::{BinOp, Const, Operand, Proj, Rvalue, Ty};
 use velt_sema::hir::{TyId, TyKind};
@@ -14,6 +14,8 @@ use velt_sema::hir::{TyId, TyKind};
 /// above those: `RC_WEAK`, the sign bit, of an object `WeakRef`s or `weak` references refer to.
 const SLOT_SHIFT: u32 = 34;
 pub(super) const TRACKED_COUNT: i128 = (1 << SLOT_SHIFT) - 1;
+/// The bits of the slot's number.
+pub(super) const NUMBER: i128 = super::rc::LOCAL - 1 - TRACKED_COUNT;
 /// `RC_WEAK` (std's weak_mem.velt).
 const WEAK: i128 = 1 << 63;
 /// A slot's bytes, as a shift.
@@ -94,6 +96,18 @@ impl FnLower<'_, '_> {
         if self.dead() || self.cx.ty(ty) != Ty::Ptr || !self.cx.tracked_class(class) {
             return;
         }
+        if self.cx.lock_counted(class) {
+            // A reader's variable may hold an object of the lock, which it didn't count.
+            return match self.mode {
+                LkMode::Deferred => {}
+                _ => self.lk_split(|lw| lw.held_by_cell_outside(cell, class), |_| {}),
+            };
+        }
+        self.held_by_cell_outside(cell, class);
+    }
+
+    /// [`Self::held_by_cell`] outside read mode, of an object of the tracked class `class`.
+    fn held_by_cell_outside(&mut self, cell: Operand, class: TyId) {
         // Elsewhere the closure's end releases the object as any holder's does.
         let Some(only_cells) = self.cx.cells_hold(class) else {
             return;
@@ -129,12 +143,20 @@ impl FnLower<'_, '_> {
 
     /// The tracked object `p` of class `ty`, whose count word was `n`, joins the running task's set if
     /// it is in none.
-    fn join_set(&mut self, p: Operand, ty: TyId, n: Operand, weak: bool) {
+    pub(super) fn join_set(&mut self, p: Operand, ty: TyId, n: Operand, weak: bool) {
         let n = match weak {
             true => self.without_weak(n),
             false => n,
         };
-        let none = Rvalue::Binary(BinOp::Le, n, cint(TRACKED_COUNT, Ty::U64));
+        let none = match self.cx.lock_counted(ty) {
+            // A reader's mark may be left above the number (rc.rs `LOCAL`), on a copy made of what it gave.
+            true => {
+                let number = Rvalue::Binary(BinOp::BitAnd, n, cint(NUMBER, Ty::U64));
+                let number = self.rvalue_temp(Ty::U64, number);
+                Rvalue::Binary(BinOp::Eq, number, cint(0, Ty::U64))
+            }
+            false => Rvalue::Binary(BinOp::Le, n, cint(TRACKED_COUNT, Ty::U64)),
+        };
         let none = self.rvalue_temp(Ty::Bool, none);
         let done = self.new_block();
         self.when(none, done);
@@ -169,14 +191,30 @@ impl FnLower<'_, '_> {
 
     /// The tracked object `p` leaves its set, if it is in one: its slot's object word is
     /// emptied (std's cycles_roots.velt `leave`), with no call and no lookup of its owner. It is
-    /// about to be freed, so its count word keeps the slot's number.
-    pub(super) fn untrack(&mut self, p: Operand) {
+    /// about to be freed, so its count word keeps the slot's number. `marked`: the word may have a
+    /// reader's mark above the number (rc.rs `LOCAL`), of an object in no set.
+    pub(super) fn untrack(&mut self, p: Operand, marked: bool) {
         let at = self.count_place(p);
         let word = self.rvalue_temp(Ty::U64, Rvalue::Use(Operand::Copy(at)));
-        let tracked = Rvalue::Binary(BinOp::Gt, word.clone(), cint(TRACKED_COUNT, Ty::U64));
+        let tracked = match marked {
+            true => {
+                let number = Rvalue::Binary(BinOp::BitAnd, word.clone(), cint(NUMBER, Ty::U64));
+                let number = self.rvalue_temp(Ty::U64, number);
+                Rvalue::Binary(BinOp::Ne, number, cint(0, Ty::U64))
+            }
+            false => Rvalue::Binary(BinOp::Gt, word.clone(), cint(TRACKED_COUNT, Ty::U64)),
+        };
         let tracked = self.rvalue_temp(Ty::Bool, tracked);
         let done = self.new_block();
         self.when(tracked, done);
+        // A reader's own may be in the set of its `read`, its mark above the number.
+        let word = match marked {
+            true => self.rvalue_temp(
+                Ty::U64,
+                Rvalue::Binary(BinOp::BitAnd, word, cint(super::rc::LOCAL - 1, Ty::U64)),
+            ),
+            false => word,
+        };
         let slot = self.tracked_slot(word);
         // The slot's first word, its object (`S_OBJ`).
         let slot = self.operand_place(slot, Ty::Ptr);

@@ -34,11 +34,7 @@ impl Cx<'_> {
     /// same glue: it marks the blocks on the way to a weak map's key.
     fn traced_in_place(&mut self, c: TyId) -> bool {
         let block = matches!(self.kind(c), TyKind::Array(_)) || self.is_record_shaped(c);
-        block
-            && self.collects_cycles()
-            && !self.weak_graph()
-            && !self.lock_counted(c)
-            && !self.proxiable(c)
+        block && self.collects_cycles() && !self.weak_graph() && !self.proxiable(c)
     }
 }
 

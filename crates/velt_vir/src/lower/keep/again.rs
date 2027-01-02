@@ -307,6 +307,7 @@ impl<'h> Cx<'h> {
             has_adapters: |()| () => cx.has_adapters();
             has_header: |d| DefId => cx.has_header(d);
             has_lock_set: |()| () => cx.has_lock_set();
+            reads_build: |()| () => cx.reads_build();
             has_subclasses: |d| DefId => cx.has_subclasses(d);
             held_fns: |()| () => cx.held_fns();
             hidden_wrapper_env: |()| () => cx.hidden_wrapper_env_agg();
@@ -360,6 +361,7 @@ impl<'h> Cx<'h> {
             view: |t, v| TyId, u32 => cx.view(t, v);
             view_fn: |()| () => cx.view_fn();
             walk_reenters: |t| TyId => cx.walk_reenters(t);
+            plain_literals: |t| TyId => cx.plain_literals(t);
             widen: |t| TyId => cx.widen_agg(t);
             wrapper_env: |()| () => cx.wrapper_env_agg();
             written_as_any: |t| TyId => cx.written_as_any(t);

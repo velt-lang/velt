@@ -26,8 +26,12 @@ import { LEAVING, M_KEPT, M_LEAVING, M_WAITING, WAITING } from "./rw_self";
 
 /** Set in the count word of a lock-set object made in read mode. */
 export const LOCAL: u64 = 4611686018427387904;
-/** Set, with `LOCAL`, in the count word of an object a reader made and stored outside every read. */
-export const STORED: u64 = 2305843009213693952;
+/**
+ * Set, with `LOCAL`, in the count word of an object a reader made and stored outside every read. The
+ * count is below it; between the two is the number a tracked object has in its set
+ * (cycles_slots.velt), which no object with either bit has.
+ */
+export const STORED: u64 = 1 << 33;
 
 // The record's lists (`M_WAITING`, `M_LEAVING`, `M_KEPT`, with their entries' sizes) are where
 // rw_self.velt says, which frees them when the thread ends; then these.
@@ -211,7 +215,8 @@ export function lkLeave(p: usize, obj: usize, drop: usize, keeps: u8): void {
 export function lkKeepMade(p: usize): void {
   const r = h.reader();
   if ((h.depth(r) as u64) > leaveTo(r) && !leaving(r, p)) {
-    st64(p, 1);
+    // (It stays in the set of the `read` it is in, if any, which is given up at the end.)
+    st64(p, (ld64(p) & (LOCAL - 2 * STORED)) | 1);
   }
 }
 

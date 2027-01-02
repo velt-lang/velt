@@ -70,12 +70,12 @@ impl FnLower<'_, '_> {
             true => 2,
             false => 1,
         };
-        // A lock-set object keeps `LOCAL` (a reader's own, rc.rs), not `STORED`, which its
+        // A lock-set object keeps `LOCAL` (a reader's own, rc.rs) or its number in a set, not `STORED`, which its
         // releases count as part of the count: the object is no longer stored anywhere. A
         // released weakly held one has no flag left (`weakRelease` leaves count 1).
         let two = match self.cx.lock_counted(ty) {
             true => {
-                let flags = super::super::rc::LOCAL;
+                let flags = super::super::rc::LOCAL | super::super::rc_tracked::NUMBER;
                 let f = Rvalue::Binary(
                     BinOp::BitAnd,
                     Operand::Copy(c.clone()),

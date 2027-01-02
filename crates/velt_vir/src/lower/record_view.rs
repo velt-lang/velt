@@ -75,9 +75,7 @@ impl Cx<'_> {
         let hir::Def::Adt(a) = self.hir.def(*d) else {
             return None;
         };
-        let named =
-            a.name == "Record" || a.name.ends_with("::Record") || a.name.ends_with(".Record");
-        if !named || a.fields.first().map(|f| f.name.as_str()) != Some("entries") {
+        if a.name != velt_common::std_item!(prelude_record, "Record") {
             return None;
         }
         match args.as_slice() {

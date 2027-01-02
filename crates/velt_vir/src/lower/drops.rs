@@ -632,7 +632,8 @@ impl FnLower<'_, '_> {
     /// A new (uninitialized) object of class `ty`: counted when the class is (boxing/).
     pub(super) fn object_alloc(&mut self, ty: TyId) -> Operand {
         let oa = Ty::Agg(self.cx.obj_agg(ty));
-        if self.cx.tracked_class(ty) {
+        // (One a reader makes has its mark: `counted_alloc_of`.)
+        if self.cx.tracked_class(ty) && !self.cx.lock_counted(ty) {
             let (size, _) = self.cx.size_align(oa);
             let p = self.counted_alloc(oa);
             // Zeroed: a collection may reach it (through a field it was stored in) before its
@@ -658,7 +659,7 @@ impl FnLower<'_, '_> {
         }
         let oa = Ty::Agg(self.cx.obj_agg(ty));
         if self.cx.tracked_class(ty) {
-            self.leave_set(ptr.clone());
+            self.leave_set(ptr.clone(), ty);
         }
         if self.cx.counted(ty) {
             self.counted_free(ptr, oa);

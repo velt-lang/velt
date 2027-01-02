@@ -47,6 +47,7 @@ export {
   SLOT,
   fillCounted,
   lessRef,
+  made,
   numberOf,
   setOfSlot,
   setSlotRefs,

@@ -1,0 +1,83 @@
+// check: no leaks
+// A `write` or `with` that lets go of objects that link to each other and then throws: they are given
+// back as after one that returns. Also one in another, and one that throws what it let go of.
+class Node {
+  name: string;
+  next: Node | null = null;
+  kids: Node[] = [];
+
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+}
+
+class Left extends Error {
+  names: string[];
+
+  constructor(names: string[]) {
+    super("left");
+    this.names = names;
+  }
+}
+
+function ring(g: Graph, n: number) {
+  g.nodes = [];
+  for (let i = 0; i < n; i++) {
+    g.nodes.push(new Node(`node ${i}, a name long enough for the heap`));
+  }
+  for (let i = 0; i < n; i++) {
+    g.nodes[i].next = g.nodes[(i + 1) % n];
+    g.nodes[i].kids.push(g.nodes[i]);
+  }
+}
+
+function change(g: Graph, round: number): number {
+  const before = g.nodes.map((n) => n.name.slice(0, 6));
+  ring(g, 4);
+  if (round % 2 == 0) {
+    throw new Left(before);
+  }
+  return g.nodes.length;
+}
+
+function main() {
+  const rw = shared(new RwLock<Graph>(new Graph()));
+  const mutex = shared(new Mutex<Graph>(new Graph()));
+  let thrown = 0;
+  let names = 0;
+  for (let round = 0; round < 40; round++) {
+    try {
+      rw.write((g) => change(g, round));
+    } catch (e) {
+      thrown++;
+      names += e instanceof Left ? e.names.length : 100;
+    }
+    try {
+      mutex.with((g) => change(g, round));
+    } catch (e) {
+      thrown++;
+      names += e instanceof Left ? e.names.length : 100;
+    }
+    try {
+      mutex.with((g) => {
+        ring(g, 3);
+        return rw.write((h) => {
+          ring(h, 3);
+          return change(h, round) + change(g, round + 1);
+        });
+      });
+    } catch (e) {
+      thrown++;
+    }
+  }
+  console.log(
+    thrown,
+    names,
+    rw.read((g) => g.nodes[0].next!.name),
+    mutex.with((g) => g.nodes.length),
+  );
+}

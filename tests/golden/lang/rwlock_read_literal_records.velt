@@ -1,0 +1,128 @@
+// check: no leaks
+// Records made by literals, which a read of the whole would turn into plain ones (std/lang/hooks/record_shaped.velt), in
+// a store: readers keep, copy, sort and count the same ones while writers replace them; each
+// record checks itself (its parts say the same number).
+type Item = {
+  id: number;
+  a: Record<string, string>;
+  n: Record<string, number>;
+  list: Record<string, string[]>;
+};
+
+class Store {
+  items: Item[] = [];
+  by: Record<string, Item> = {};
+}
+
+function make(id: number, v: number): Item {
+  const t = `value number ${v} which is long enough for the heap`;
+  const p = `part ${v} of a list that is long enough for the heap`;
+  const a: Record<string, string> = { k0: t, k1: t, k2: t, k3: t };
+  const n: Record<string, number> = { k0: v, k1: v, k2: v, k3: v };
+  const list: Record<string, string[]> = {
+    k0: [`${v}`, p],
+    k1: [`${v}`, p],
+    k2: [`${v}`, p],
+    k3: [`${v}`, p],
+  };
+  return { id, a, n, list };
+}
+
+function check(it: Item): number {
+  const v = it.n["k0"]!;
+  for (const [k, x] of Object.entries(it.a)) {
+    if (
+      x != `value number ${v} which is long enough for the heap` ||
+      it.n[k] != v ||
+      it.list[k]![0] != `${v}`
+    ) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+async function reader(st: shared<RwLock<Store>>, seed: number, rounds: number): Promise<number> {
+  let bad = 0;
+  for (let r = 0; r < rounds; r++) {
+    const i = (seed * 7 + r) % 8;
+    bad += st.read((s) => check(s.items[i]) + check(s.by[`i${i}`]!));
+    bad += st.read((s) => {
+      const mine = s.items.filter((x) => x.id % 2 == 0);
+      mine.sort((x, y) => y.id - x.id);
+      const again: Record<string, Item> = {};
+      for (const x of mine) {
+        again[`z${x.id}`] = x;
+      }
+      let b = 0;
+      for (const k of Object.keys(again)) {
+        b += check(again[k]!);
+      }
+      delete again["z2"];
+      return b + Object.keys(again).length - 3;
+    });
+    const copy = st.read((s) => structuredClone(s.by[`i${i}`]!));
+    bad += check(copy);
+    copy.a["k0"] = "mine";
+    const text = st.read((s) => JSON.stringify(s.items[i]));
+    bad += check(JSON.parse<Item>(text));
+    const nested = st.read((a) => st.read((b) => check(a.items[i]) + check(b.items[7 - i])));
+    bad += nested;
+    const lists = st.read((s) => s.items[i].list["k1"]!.join("|").length);
+    bad += lists > 0 ? 0 : 1;
+    if (r % 8 == 0) {
+      await Promise.resolve(0);
+    }
+  }
+  return bad;
+}
+
+async function writer(st: shared<RwLock<Store>>, seed: number, rounds: number) {
+  for (let r = 0; r < rounds; r++) {
+    const i = (seed + r) % 8;
+    st.write((s) => {
+      const it = make(i, seed * 1000 + r);
+      s.items[i] = it;
+      s.by[`i${i}`] = it;
+    });
+    st.write((s) => {
+      const it = s.items[(i + 3) % 8];
+      const v = it.n["k0"]! + 1;
+      for (const k of Object.keys(it.a)) {
+        it.a[k] = `value number ${v} which is long enough for the heap`;
+        it.n[k] = v;
+        it.list[k] = [`${v}`, "new"];
+      }
+    });
+    await Promise.resolve(0);
+  }
+}
+
+async function main() {
+  const st = shared(new RwLock<Store>(new Store()));
+  st.write((s) => {
+    for (let i = 0; i < 8; i++) {
+      const it = make(i, i);
+      s.items.push(it);
+      s.by[`i${i}`] = it;
+    }
+  });
+  const rounds = 40;
+  const all: Promise<number>[] = [];
+  for (let t = 0; t < 8; t++) {
+    all.push(spawn(reader(st, t, rounds)));
+  }
+  const ws = [spawn(writer(st, 1, rounds)), spawn(writer(st, 2, rounds))];
+  let bad = 0;
+  for (const t of all) {
+    bad += await t;
+  }
+  for (const w of ws) {
+    await w;
+  }
+  console.log("bad", bad, st.read((s) => s.items.map((x) => check(x)).join("")));
+  st.write((s) => {
+    s.items = [];
+    s.by = {};
+  });
+}
