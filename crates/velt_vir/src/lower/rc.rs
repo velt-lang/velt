@@ -493,6 +493,8 @@ impl FnLower<'_, '_> {
 
     /// [`Self::counted_alloc_of`] for the copy of a value there is, which was made elsewhere.
     pub(super) fn counted_alloc_copy(&mut self, layout: Ty, ty: TyId) -> Operand {
+        // A list, an object literal, a copy: a reader's may close a ring as its objects may.
+        self.note_made_in_read(ty);
         let p = self.counted_alloc(layout);
         if self.cx.tracked_class(ty) {
             // As `object_alloc`'s: a collection may reach it before every field is written.

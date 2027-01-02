@@ -1,0 +1,368 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// What a reader of an `RwLock` makes that leads back to itself, around an object of the store or of the caller's:
+// a list or an object that holds a function naming it, a tree whose parts know what they are part of. Each
+// object stays whole, and the ring ends with the read. Node, with `read(f)` as `f(value)`, prints the same.
+type F0 = () => number;
+type F1 = (n: number) => number;
+
+function ring(x: Node): number {
+  let e: F1 = (n) => n;
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(3);
+}
+
+function param(x: Node, e: F1): number {
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(3);
+}
+
+type Tr = { n: Node; up: Tr | null; kids: Tr[] };
+
+function tree(n: Node): number {
+  const t: Tr = { n, up: null, kids: [] };
+  t.kids.push({ n, up: t, kids: [] });
+  return t.kids[0].up!.n.id;
+}
+
+function lister(y: Node): number {
+  const e: F0[] = [];
+  e.push(() => e.length + y.id);
+  return e[0]();
+}
+
+function pairs(x: Node): number {
+  let t = 0;
+  const a = (n: number): void => {
+    if (n > 0) {
+      b(n - 1);
+    }
+  };
+  const b = (n: number): void => {
+    t += x.id;
+    if (n > 0) {
+      a(n - 1);
+    }
+  };
+  a(5);
+  return t;
+}
+
+function gring<T extends { id: number }>(x: T): number {
+  let e: F1 = (n) => n;
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  return e(2);
+}
+
+class Runner {
+  go(x: Node): number {
+    return ring(x) + pairs(x);
+  }
+}
+
+class Runner2 extends Runner {
+  override go(x: Node): number {
+    let e: F1 = (n) => n;
+    e = (n) => n == 0 ? x.id : e(n - 1);
+    return e(1);
+  }
+}
+
+function* steps(ns: Node[]): Generator<number> {
+  let e: F1 = (n) => n;
+  const x = ns[1];
+  e = (n) => n == 0 ? x.id : e(n - 1);
+  yield e(2);
+  yield e(1);
+  yield ring(ns[2]);
+}
+
+function throws(x: Node): number {
+  let e: F1 = (n) => n;
+  e = (n) => {
+    if (n == 0) {
+      throw new Error(x.text);
+    }
+    return e(n - 1);
+  };
+  return e(2);
+}
+
+class Mine {
+  f: F1 | null = null;
+  x: Node;
+  constructor(x: Node) {
+    this.x = x;
+  }
+}
+
+class Btn {
+  on: F0 | null = null;
+}
+
+class Solo {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Node {
+  id: number;
+  text: string;
+  next: Node | null = null;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Graph {
+  nodes: Node[] = [];
+  lists: Node[][] = [];
+}
+
+class Hold implements Setter {
+  n: Node | null = null;
+  set(x: Node) {
+    this.n = x;
+  }
+}
+
+class Hold2 extends Hold {
+  k = 0;
+  override set(x: Node) {
+    this.k++;
+    this.n = x;
+  }
+}
+
+interface Setter {
+  set(x: Node): void;
+}
+
+type Rec = { n: Node | null; m: Node | null };
+type Store = shared<RwLock<Graph>>;
+
+function bad(s: Store): number {
+  return s.read((g) => {
+    let b = 0;
+    for (let i = 0; i < 4; i++) {
+      const n = g.nodes[i];
+      if (n.id != i || n.text != `node ${i}, long enough for the heap` || g.lists[i][0].id != i) {
+        b++;
+      }
+    }
+    return b;
+  });
+}
+
+function twice(f: () => void): void {
+  f();
+  f();
+}
+
+function way_list(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[1];
+    const e: F0[] = [];
+    e.push(() => e.length + y.id);
+    return e.length;
+  });
+  return sum;
+}
+
+function way_list_callers(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum +=
+    s.read((g) => {
+      const y = c;
+      const e: F0[] = [];
+      e.push(() => e.length + y.id);
+      return e.length;
+    }) +
+    c.id;
+  return sum;
+}
+
+function way_object(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[1];
+    const e: { f: F0 | null } = { f: null };
+    e.f = () => (e.f === null ? 0 : y.id);
+    return e.f === null ? 0 : 1;
+  });
+  return sum;
+}
+
+function way_object_callers(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  const q = [c];
+  sum +=
+    s.read((g) => {
+      const y = q[0];
+      const e: { f: F0 | null } = { f: null };
+      e.f = () => (e.f === null ? 0 : y.id);
+      return e.f === null ? 0 : 1;
+    }) +
+    c.id;
+  return sum;
+}
+
+function way_literal(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[2];
+    const e: { fs: F0[]; n: Node | null } = { fs: [() => 1], n: y };
+    e.fs.push(() => e.fs.length + y.id);
+    return e.fs.length;
+  });
+  return sum;
+}
+
+function way_map(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[2];
+    const e = new Map<string, F0>();
+    e.set("a", () => e.size + y.id);
+    return e.size;
+  });
+  return sum;
+}
+
+function way_set(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[2];
+    const e = new Set<F0>();
+    e.add(() => e.size + y.id);
+    return e.size;
+  });
+  return sum;
+}
+
+function way_class(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[2];
+    const e = new Btn();
+    e.on = () => (e.on === null ? 0 : y.id);
+    return e.on === null ? 0 : 1;
+  });
+  return sum;
+}
+
+function way_record(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[2];
+    const e: Record<string, F0> = {};
+    e["a"] = () => Object.keys(e).length + y.id;
+    return Object.keys(e).length;
+  });
+  return sum;
+}
+
+function way_nested(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const y = g.nodes[2];
+    const e: F0[][] = [[], []];
+    e[1].push(() => e.length + y.id);
+    return e[1].length;
+  });
+  return sum;
+}
+
+function way_slice(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => {
+    const ns = g.nodes;
+    const e: F0[] = [() => 1];
+    const k = e.slice();
+    k.push(() => k.length + ns[1].id);
+    return k.length;
+  });
+  return sum;
+}
+
+function way_tree(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => tree(g.nodes[1]) + tree(c));
+  return sum;
+}
+
+function way_helper(s: Store, r: number, c: Node, d: Node): number {
+  let sum = 0;
+  sum += s.read((g) => lister(g.nodes[1]) + lister(c)) + lister(d);
+  return sum;
+}
+
+type Way = [string, (s: Store, r: number, c: Node, d: Node) => number];
+
+function ways(): Way[] {
+  return [
+    ["way_list", way_list],
+    ["way_list_callers", way_list_callers],
+    ["way_object", way_object],
+    ["way_object_callers", way_object_callers],
+    ["way_literal", way_literal],
+    ["way_map", way_map],
+    ["way_set", way_set],
+    ["way_class", way_class],
+    ["way_record", way_record],
+    ["way_nested", way_nested],
+    ["way_slice", way_slice],
+    ["way_tree", way_tree],
+    ["way_helper", way_helper],
+  ];
+}
+
+async function reader(s: Store): Promise<number> {
+  let sum = 0;
+  for (let r = 0; r < 20; r++) {
+    for (const [, way] of ways()) {
+      sum += way(s, r, new Node(7), new Node(8));
+    }
+    await null;
+  }
+  return sum;
+}
+
+async function main() {
+  const s: Store = shared(new RwLock<Graph>(new Graph()));
+  s.write((g) => {
+    for (let i = 0; i < 4; i++) {
+      const n = new Node(i);
+      g.nodes.push(n);
+      g.lists.push([n]);
+    }
+  });
+  let all = 0;
+  for (const [name, way] of ways()) {
+    let sum = 0;
+    for (let r = 0; r < 20; r++) {
+      sum += way(s, r, new Node(7), new Node(8));
+    }
+    all += sum;
+    console.log(name, sum, bad(s));
+  }
+  // Many readers at once.
+  const readers: Promise<number>[] = [];
+  for (let i = 0; i < 8; i++) {
+    readers.push(spawn(reader(s)));
+  }
+  let wrong = 0;
+  for (const p of readers) {
+    if ((await p) !== all) {
+      wrong++;
+    }
+  }
+  console.log("readers with another sum:", wrong, bad(s));
+}
+
+main();
