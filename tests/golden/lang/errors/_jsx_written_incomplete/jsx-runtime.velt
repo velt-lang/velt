@@ -1,0 +1,14 @@
+// `jsxWriteOpen` without `jsxWriteClose`.
+export { Element, Out, jsx, Fragment, jsxComponent } from "../../_jsx_write/core";
+export type { AttrValue, Child, IntrinsicElements } from "../../_jsx_write/core";
+export {
+  jsxWriteAttr,
+  jsxWriteChild,
+  jsxWriteText,
+  jsxWritten,
+} from "../../_jsx_write/out/jsx-runtime";
+import { Out } from "../../_jsx_write/core";
+
+export function jsxWriteOpen(out: Out, tag: string): void {
+  out.add(tag);
+}

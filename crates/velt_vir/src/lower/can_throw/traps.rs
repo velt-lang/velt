@@ -1,9 +1,11 @@
 //! What std's or lowering's own code runs for whoever asks (`run_by_std`): getters, what writes a
-//! text, and a proxy's traps. With an empty handler alone no read of a proxy throws, though std's
-//! own code that runs the traps of any handler may (`has_trap`).
+//! text, and a proxy's traps. With an empty handler alone no read of a proxy's field throws (`has_trap`),
+//! though std's own code may, which reads any key of its target (any_proto_key.rs).
 
 use velt_common::std_hooks::{hook_index, HOOKS};
-use velt_sema::hir::{self, Callee, Def, DefId, Expr, ExprKind, Intrinsic, LocalId, TyId, TyKind};
+use velt_sema::hir::{
+    self, Callee, Def, DefId, Expr, ExprKind, Intrinsic, LocalId, Program, TyId, TyKind, TyTable,
+};
 
 use super::scan::Scan;
 use super::solve::{is_std, Node, Solver};
@@ -88,11 +90,37 @@ impl Scan<'_, '_> {
     }
 }
 
+/// The types of the traps `named` of a proxy's handler, of all where that is empty. `None`: not told.
+pub(super) fn trap_types(p: &Program, types: &mut TyTable, named: &[&str]) -> Option<Vec<TyId>> {
+    let proxy = p.defs.iter().find_map(|d| match d {
+        Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY => Some(a),
+        _ => None,
+    })?;
+    let handler = proxy.fields.iter().find(|f| f.name == "#handler")?;
+    let &TyKind::Adt(d, ref args) = p.types.kind(handler.ty) else {
+        return None;
+    };
+    let Def::Adt(traps) = p.def(d) else {
+        return None;
+    };
+    let binds: Binds = args.iter().map(|&t| Some(t)).collect();
+    let named = |n: &str| named.is_empty() || named.contains(&n);
+    let traps = traps.fields.iter().filter(|f| named(&f.name));
+    let of = traps.map(|f| {
+        let mut t = fill(types, f.ty, &binds);
+        while let TyKind::Option(x, _) = *types.kind(t) {
+            t = x;
+        }
+        t
+    });
+    Some(of.collect())
+}
+
 impl Solver<'_, '_> {
     /// May a handler of the program have a trap: does it make a function of the type of one, or a
     /// proxy of a handler that is an `any`? (std's own functions of those types run them.) `named`: one
-    /// of these alone, any where empty.
-    pub(super) fn has_trap(&mut self, named: &[&str]) -> bool {
+    /// of these alone.
+    fn has_trap(&mut self, named: &[&str]) -> bool {
         if self.makes.by_std {
             return true;
         }
@@ -100,35 +128,13 @@ impl Solver<'_, '_> {
             return false;
         }
         let p = self.p;
-        let fields = |t: TyId| match p.types.kind(t) {
-            TyKind::Adt(d, args) => match p.def(*d) {
-                Def::Adt(a) => Some((&a.fields, args)),
-                _ => None,
-            },
-            _ => None,
-        };
-        let proxy = p.defs.iter().find_map(|d| match d {
-            Def::Adt(a) if !a.absent && a.name == PRELUDE_PROXY => Some(a),
-            _ => None,
-        });
-        let handler = proxy.and_then(|a| a.fields.iter().find(|f| f.name == "#handler"));
-        let Some((traps, args)) = handler.and_then(|f| fields(f.ty)) else {
+        let Some(traps) = trap_types(p, self.types, named) else {
             return true;
         };
-        let binds: Binds = args.iter().map(|&t| Some(t)).collect();
-        let named = |n: &str| named.is_empty() || named.contains(&n);
-        for f in traps.iter().filter(|f| named(&f.name)) {
-            let mut t = fill(self.types, f.ty, &binds);
-            while let TyKind::Option(x, _) = *self.types.kind(t) {
-                t = x;
-            }
-            let own = |m: &Made| matches!(p.def(m.of), Def::Fn(f) if !is_std(&f.name));
-            let types = &*self.types;
-            if (self.out.made.iter()).any(|m| own(m) && alike(p, types, m.ty, t, &mut vec![])) {
-                return true;
-            }
-        }
-        false
+        let own = |m: &Made| matches!(p.def(m.of), Def::Fn(f) if !is_std(&f.name));
+        let (types, made) = (&*self.types, &self.out.made);
+        let is = |&t: &TyId| (made.iter()).any(|m| own(m) && alike(p, types, m.ty, t, &mut vec![]));
+        traps.iter().any(is)
     }
 
     /// [`CanThrow::traps`](super::CanThrow::traps) and `trapped`, once all is solved. A proxy also runs
@@ -136,7 +142,8 @@ impl Solver<'_, '_> {
     /// for its reads of typed fields only where a `get` or `set` trap or a getter may throw.)
     pub(super) fn finish_traps(&mut self) {
         use hir::DynMemberKind::{Getter, Setter};
-        self.out.trapped = self.proxies && self.yes.contains(&Node::Getter);
+        self.out.trapped =
+            self.proxies && (self.yes.contains(&Node::Getter) || self.yes.contains(&Node::View));
         if !self.out.trapped {
             return;
         }
@@ -159,7 +166,8 @@ impl Solver<'_, '_> {
             return;
         }
         // (std's views of the program's objects are proxies too, with their accessors for traps.)
-        self.trapped = self.proxies && (!self.views.is_empty() || self.has_trap(&[]));
+        let made = self.makes.any || self.makes.by_std;
+        self.trapped = self.proxies && (!self.views.is_empty() || made);
         for (d, ms) in self.p.dyn_members.iter().flatten() {
             // A proxy's methods run its traps.
             let proxy = matches!(self.p.def(*d), Def::Adt(a) if a.name == PRELUDE_PROXY);

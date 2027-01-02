@@ -296,6 +296,7 @@ impl FnLower<'_, '_> {
         let fa = self.addr(f.clone());
         let args = vec![td.clone(), Operand::Copy(Place::local(key)), fa];
         let st = self.any_slot(tdesc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
+        let st = self.any_get_status(st);
         // (An error of a getter is in `f`.)
         let is = |lw: &mut Self, status: i128| {
             let of = Rvalue::Binary(BinOp::Eq, st.clone(), super::cint(status, Ty::U8));

@@ -45,6 +45,7 @@ impl Assumed {
             defs: _,
             record_conversion: _,
             tasks: _,
+            jobs: _,
             module_state: _,
             promises: _,
             host_text: _,

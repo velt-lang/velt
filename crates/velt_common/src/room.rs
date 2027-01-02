@@ -11,13 +11,15 @@
 //! is left the next ones take, and the body's own room at last.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::hash::Hasher;
 
 /// Where a text gets blanks: an offset where they change nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum End {
-    /// The end of a body, or another place that every version of the text has. What follows never moves.
-    Firm(u32),
+    /// The end of a body, or another place of a definition, which one version of the text has as another has
+    /// it: what follows never moves. With the number that tells it from the others of its text.
+    Firm(u32, u64),
     /// Before a line of code, which an edit may add or take away.
     Line(u32),
 }
@@ -25,7 +27,7 @@ pub enum End {
 impl End {
     pub fn at(self) -> u32 {
         match self {
-            End::Firm(at) | End::Line(at) => at,
+            End::Firm(at, _) | End::Line(at) => at,
         }
     }
 }
@@ -35,8 +37,8 @@ impl End {
 pub struct Room {
     /// The offset of each run of blanks in the text that has them, and its length, in order.
     gaps: Vec<(u32, u32)>,
-    /// Which of them are at an [`End::Firm`], by number.
-    firm: Vec<u32>,
+    /// Which of them are at an [`End::Firm`], and what tells that one from the others.
+    firm: Vec<(u32, u64)>,
     /// The hash of the text before each, from the one before it.
     texts: Vec<u64>,
 }
@@ -51,28 +53,28 @@ impl Room {
 
     /// The edited text `src` with room again such that what follows each of its [`End::Firm`]s is
     /// where it is in the text this room belongs to, and what follows a line's start where its blanks
-    /// allow. `None` when there are more or fewer of the firm ones, or a body outgrew its room.
+    /// allow. A definition that is new takes its place from the blanks before the next one. `None` when it, or
+    /// a body, outgrew them.
     pub fn refit(&self, src: &str, ends: &[End]) -> Option<(String, Room)> {
-        let same = self.same(src, ends)?;
+        let same = self.same(src, ends);
         Room::with(src, ends, |i, at| {
             let was = same[i].map(|g| self.gaps[g].0 + self.gaps[g].1);
-            match ends[i] {
-                End::Firm(_) => was?.checked_sub(at),
+            match (ends[i], was) {
+                // Nothing follows the end of the text.
+                (End::Firm(end, _), Some(was)) if (end as usize) < src.len() => was.checked_sub(at),
                 // One that is new has none, and one that can't reach where it was leaves the rest to the next.
-                End::Line(_) => Some(was.map_or(0, |was| was.saturating_sub(at))),
+                (_, was) => Some(was.map_or(0, |was| was.saturating_sub(at))),
             }
         })
     }
 
-    /// Which of the blanks each of `ends`, those of the edited text `src`, stands for. Between two firm ones
-    /// an edit changes one stretch: the statements before it and after it are told by the text between their
-    /// starts.
-    fn same(&self, src: &str, ends: &[End]) -> Option<Vec<Option<usize>>> {
-        let firm: Vec<usize> = (0..ends.len())
-            .filter(|&i| matches!(ends[i], End::Firm(_)))
-            .collect();
-        if firm.len() != self.firm.len() {
-            return None;
+    /// Which of the blanks each of `ends`, those of the edited text `src`, stands for: none of one that is new, or
+    /// that comes in another order now. Between two firm ones an edit changes one stretch: the statements before
+    /// it and after it are told by the text between their starts.
+    fn same(&self, src: &str, ends: &[End]) -> Vec<Option<usize>> {
+        let mut known: HashMap<u64, usize> = HashMap::new();
+        for (k, (_, id)) in self.firm.iter().enumerate() {
+            known.entry(*id).or_insert(k);
         }
         let mut out = vec![None; ends.len()];
         let alike = |g: usize, i: usize| {
@@ -80,10 +82,20 @@ impl Room {
             let text = src.get(from as usize..ends[i].at() as usize);
             text.is_some_and(|t| hash(t) == self.texts[g])
         };
-        let (mut old_from, mut new_from) = (0, 0);
-        for (&old_to, &new_to) in self.firm.iter().zip(&firm) {
-            let old_to = old_to as usize;
+        // Where the stretches start, the next of the firm ones, and whether the one before is the same in both.
+        let (mut old_from, mut new_from, mut next, mut beside) = (0, 0, 0, true);
+        for (new_to, end) in ends.iter().enumerate() {
+            let End::Firm(_, id) = end else { continue };
+            let Some(&k) = known.get(id).filter(|k| **k >= next) else {
+                (new_from, beside) = (new_to + 1, false);
+                continue;
+            };
+            let old_to = self.firm[k].0 as usize;
             out[new_to] = Some(old_to);
+            if !(beside && k == next) {
+                (old_from, new_from, next, beside) = (old_to + 1, new_to + 1, k + 1, true);
+                continue;
+            }
             let (old, new) = (old_to - old_from, new_to - new_from);
             let most = old.min(new);
             // First what follows the edit: that is what is to stay.
@@ -95,9 +107,9 @@ impl Room {
                 .count();
             (0..before).for_each(|k| out[new_from + k] = Some(old_from + k));
             (1..=after).for_each(|k| out[new_to - k] = Some(old_to - k));
-            (old_from, new_from) = (old_to + 1, new_to + 1);
+            (old_from, new_from, next) = (old_to + 1, new_to + 1, k + 1);
         }
-        Some(out)
+        out
     }
 
     /// `src` with blanks at each of `ends`: `size` says how many, from its number and where the
@@ -122,8 +134,8 @@ impl Room {
             let len = size(i, at)?;
             out.extend(std::iter::repeat_n(' ', len as usize));
             gaps.push((at, len));
-            if matches!(place, End::Firm(_)) {
-                firm.push(i as u32);
+            if let End::Firm(_, id) = place {
+                firm.push((i as u32, id));
             }
             from = end;
         }
@@ -197,9 +209,16 @@ mod tests {
     use super::{End, Room};
     use crate::{FileId, SourceMap};
 
-    /// The offsets of the closing braces of `src`.
+    /// The closing braces of `src`, each of the function before it, whose name is one letter.
     fn closes(src: &str) -> Vec<End> {
-        (src.match_indices('}').map(|(i, _)| End::Firm(i as u32))).collect()
+        (src.match_indices('}').enumerate())
+            .map(|(n, (i, _))| {
+                let f = src[..i]
+                    .rfind("()")
+                    .and_then(|at| src[..at].chars().next_back());
+                End::Firm(i as u32, f.map_or(1000 + n as u64, |f| f as u64))
+            })
+            .collect()
     }
 
     /// Those, and where each statement (a letter and a `;`) starts.
@@ -297,15 +316,39 @@ mod tests {
     }
 
     #[test]
-    fn a_body_that_outgrows_its_room_or_another_count_of_bodies_is_refused() {
+    fn a_body_that_outgrows_its_room_is_refused() {
         let (_, room) = Room::open(V1, &closes(V1), |_| 10).unwrap();
         let grown = |by: usize| V1.replacen("a }", &format!("a{} }}", "x".repeat(by)), 1);
         let v2 = grown(10);
         assert!(room.refit(&v2, &closes(&v2)).is_some());
         let v3 = grown(11);
         assert!(room.refit(&v3, &closes(&v3)).is_none());
-        assert!(room.refit(V1, &closes(V1)[1..]).is_none());
-        assert!(Room::open(V1, &[End::Firm(9), End::Firm(5)], |_| 10).is_none());
-        assert!(Room::open(V1, &[End::Firm(1000)], |_| 10).is_none());
+        assert!(Room::open(V1, &[End::Firm(9, 0), End::Firm(5, 1)], |_| 10).is_none());
+        assert!(Room::open(V1, &[End::Firm(1000, 0)], |_| 10).is_none());
+    }
+
+    /// A function more or fewer: the bodies of the others end where they did, wherever it stands or stood.
+    #[test]
+    fn a_function_more_or_fewer_moves_no_other() {
+        let (text, room) = Room::open(V1, &closes(V1), |_| 16).unwrap();
+        let ends = |t: &str, but: char| -> Vec<End> {
+            let mut all = closes(t);
+            all.retain(|e| !matches!(e, End::Firm(_, id) if *id == but as u64));
+            all
+        };
+        let of = |v: &str| {
+            let (next, kept) = room.refit(v, &closes(v)).expect("room");
+            assert_eq!(kept.written(&next), v);
+            next
+        };
+        for before in ["f()", "g()", "h()"] {
+            let next = of(&V1.replacen(before, &format!("k() {{ d }}\n{before}"), 1));
+            assert_eq!(ends(&next, 'k'), ends(&text, 'k'), "before {before}");
+        }
+        let next = of(&V1.replacen("g() { b }", "", 1));
+        assert_eq!(ends(&next, 'g'), ends(&text, 'g'));
+        // In another order one of two has its place.
+        let next = of("g() { b } f() { a }\nh() { c }\nend");
+        assert_eq!(ends(&next, 'f'), ends(&text, 'f'));
     }
 }

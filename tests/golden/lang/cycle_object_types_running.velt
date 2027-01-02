@@ -1,0 +1,52 @@
+// check: no leaks
+// A program that makes cycles of plain objects, and never a class, has them collected as it runs: before
+// the next literal of such a type. One whose end runs a dispose waits for a place that may run code of the
+// program; the others are freed there all the same.
+import { cycles } from "velt/mem";
+
+type Props = { n: number; title: string; cb?: () => number };
+type Held = { n: number; file: File2; cb?: (by: number) => number };
+
+let gone = 0;
+
+class File2 {
+  constructor(public n: number) {}
+  [Symbol.dispose](): void {
+    gone += this.n;
+  }
+}
+
+function props(i: number): number {
+  const p: Props = { n: i, title: `props ${i}` };
+  p.cb = () => p.n;
+  return p.cb();
+}
+
+function held(i: number): number {
+  const p: Held = { n: i, file: new File2(1) };
+  p.cb = (by) => p.n * by;
+  return p.cb(1);
+}
+
+function main() {
+  let sum = 0;
+  for (let i = 0; i < 50000; i++) {
+    sum += props(i);
+  }
+  const first = cycles.stats();
+  console.log(sum, first.runs > 1, first.freed > 40000);
+  // No dispose runs at a literal.
+  for (let i = 0; i < 20000; i++) {
+    const before = gone;
+    sum += held(i) + props(i);
+    if (gone !== before) {
+      console.log("disposed at a literal");
+    }
+  }
+  const second = cycles.stats();
+  console.log(sum, gone, second.freed - first.freed > 10000);
+  cycles.collect();
+  console.log(gone);
+}
+
+main();

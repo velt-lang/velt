@@ -1,0 +1,148 @@
+// velt/crypto (internal): BLAKE2b (RFC 7693) without a key, for Argon2 (argon2.velt): 12 rounds
+// over `u64` words on 128-byte blocks, digests of 1 to 64 bytes.
+
+import { SIGMA } from "velt/crypto/blake2b_tables";
+import { H512 } from "velt/crypto/sha512_tables";
+
+const BLOCK: usize = 128;
+
+function rotr(x: u64, n: u64): u64 {
+  return (x >> n) | (x << (64 - n));
+}
+
+// One quarter of a round (RFC 7693 §3.1): the words at `a`, `b`, `c` and `d` of `v` mixed with
+// the message words `x` and `y`.
+function mix(v: u64[], a: usize, b: usize, c: usize, d: usize, x: u64, y: u64) {
+  v[a] = v[a] + v[b] + x;
+  v[d] = rotr(v[d] ^ v[a], 32);
+  v[c] = v[c] + v[d];
+  v[b] = rotr(v[b] ^ v[c], 24);
+  v[a] = v[a] + v[b] + y;
+  v[d] = rotr(v[d] ^ v[a], 16);
+  v[c] = v[c] + v[d];
+  v[b] = rotr(v[b] ^ v[c], 63);
+}
+
+/** BLAKE2b of a message given in pieces. */
+export class Blake2b {
+  private h: u64[];
+  private m: u64[];
+  private v: u64[];
+  // The bytes of a block not hashed yet: the last block is hashed otherwise than the others, so a
+  // full one waits for the next byte or the digest.
+  private buf: u8[];
+  private used: usize;
+  private total: u64;
+  private n: usize;
+
+  /** A hasher of digests of `n` bytes, 1 to 64. */
+  constructor(n: usize) {
+    this.h = H512.slice();
+    this.h[0] = this.h[0] ^ 0x01010000 ^ (n as u64);
+    this.m = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    this.v = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    this.buf = Buffer.alloc(BLOCK);
+    this.used = 0;
+    this.total = 0;
+    this.n = n;
+  }
+
+  /** Hashes `data` after everything given before. */
+  update(data: u8[]) {
+    for (const byte of data) {
+      if (this.used == BLOCK) {
+        this.total += BLOCK as u64;
+        this.block(0);
+        this.used = 0;
+      }
+      this.buf[this.used] = byte;
+      this.used++;
+    }
+  }
+
+  /** Hashes `x` as four bytes, the lowest first. */
+  update32(x: u32) {
+    this.update([
+      (x & 0xff) as u8,
+      ((x >> 8) & 0xff) as u8,
+      ((x >> 16) & 0xff) as u8,
+      ((x >> 24) & 0xff) as u8,
+    ]);
+  }
+
+  /** The digest of everything given; the hasher is used up. */
+  digest(): u8[] {
+    this.total += this.used as u64;
+    for (let i = this.used; i < BLOCK; i++) {
+      this.buf[i] = 0;
+    }
+    this.block(0xffffffffffffffff);
+    const out = Buffer.alloc(this.n);
+    for (let i: usize = 0; i < this.n; i++) {
+      out[i] = ((this.h[i >> 3] >> ((8 * (i & 7)) as u64)) & 0xff) as u8;
+    }
+    return out;
+  }
+
+  // The block in `buf` into the state (RFC 7693 §3.2); `last`: all ones for the last one.
+  private block(last: u64) {
+    const { h, m, v, buf } = this;
+    for (let i: usize = 0; i < 16; i++) {
+      let word: u64 = 0;
+      for (let j: usize = 8; j > 0; j--) {
+        word = (word << 8) | (buf[8 * i + j - 1] as u64);
+      }
+      m[i] = word;
+    }
+    for (let i: usize = 0; i < 8; i++) {
+      v[i] = h[i];
+      v[i + 8] = H512[i];
+    }
+    // The count's upper word (of messages past 2^64 bytes) stays zero.
+    v[12] = v[12] ^ this.total;
+    v[14] = v[14] ^ last;
+    for (let r: usize = 0; r < 12; r++) {
+      const s = 16 * (r % 10);
+      const at = (i: usize): u64 => m[SIGMA[s + i] as usize];
+      mix(v, 0, 4, 8, 12, at(0), at(1));
+      mix(v, 1, 5, 9, 13, at(2), at(3));
+      mix(v, 2, 6, 10, 14, at(4), at(5));
+      mix(v, 3, 7, 11, 15, at(6), at(7));
+      mix(v, 0, 5, 10, 15, at(8), at(9));
+      mix(v, 1, 6, 11, 12, at(10), at(11));
+      mix(v, 2, 7, 8, 13, at(12), at(13));
+      mix(v, 3, 4, 9, 14, at(14), at(15));
+    }
+    for (let i: usize = 0; i < 8; i++) {
+      h[i] = h[i] ^ v[i] ^ v[i + 8];
+    }
+  }
+}
+
+/** Argon2's hash of any length (RFC 9106 §3.3, H'): `n` bytes of `data`. */
+export function blake2bLong(data: u8[], n: usize): u8[] {
+  const first = new Blake2b(n < 64 ? n : 64);
+  first.update32(n as u32);
+  first.update(data);
+  let v = first.digest();
+  if (n <= 64) {
+    return v;
+  }
+  // The first 32 bytes of each digest, the next one its hash, and all of the last.
+  const out = Buffer.alloc(n);
+  let at: usize = 0;
+  while (true) {
+    const left = n - at;
+    const take: usize = left > 64 ? 32 : left;
+    for (let i: usize = 0; i < take; i++) {
+      out[at + i] = v[i];
+    }
+    at += take;
+    if (at == n) {
+      return out;
+    }
+    const next = new Blake2b(n - at < 64 ? n - at : 64);
+    next.update(v);
+    v = next.digest();
+  }
+}

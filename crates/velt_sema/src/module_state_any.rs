@@ -12,6 +12,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use super::facts::{Edge, Facts};
+use super::finer::Finer;
 use crate::ctx::Ctx;
 use crate::error_message::error_class;
 use crate::hir::{Callee, DefId, Expr, ExprKind as E, Intrinsic as I, TyId, TyKind};
@@ -205,7 +206,7 @@ pub(super) type SeenAs = FxHashMap<DefId, (TyId, Span)>;
 /// Adds to the `facts` of the program's bodies what their `uses` of an `any` may run.
 pub(super) fn note_any_uses(
     cx: &mut Ctx,
-    hidden: &Hidden,
+    (hidden, finer): (&Hidden, Option<&Finer>),
     (uses, given): (Vec<(DefId, AnyUses)>, GivenFns),
     facts: &mut FxHashMap<DefId, Facts>,
 ) -> SeenAs {
@@ -213,18 +214,18 @@ pub(super) fn note_any_uses(
     let Some(any) = cx.any_type() else {
         return seen_as;
     };
+    if let Some(finer) = finer {
+        finer.settle(cx, facts);
+    }
     let types = Dynamics {
         views: views(cx, &uses),
         held: FxHashMap::default(),
     };
     let mut known = Known {
         cx,
+        finer,
         types,
-        unsaid: UNSAID
-            .iter()
-            .flat_map(|n| hidden.named(cx, n))
-            .copied()
-            .collect(),
+        unsaid: may_run(cx, finer, UNSAID.iter().flat_map(|n| hidden.named(cx, n))),
         ways: FxHashMap::default(),
     };
     for (d, u) in uses {
@@ -247,14 +248,10 @@ pub(super) fn note_any_uses(
         } else if u.to_std.iter().any(|&t| is_error(known.cx, t)) {
             // Printing an error prints its cause, whatever that is.
             names.push(crate::hooks::INSPECT);
-            f.runs(
-                hidden
-                    .named(known.cx, crate::hooks::INSPECT)
-                    .iter()
-                    .copied(),
-            );
+            let named = hidden.named(known.cx, crate::hooks::INSPECT);
+            f.runs(may_run(known.cx, finer, named.iter()));
         }
-        f.runs(u.members);
+        f.runs(may_run(known.cx, finer, u.members.iter()));
         let mut unknown = u.applies;
         for of in names.iter().filter_map(|n| given.by_field.get(*n)) {
             f.runs(of.fns.iter().copied());
@@ -265,6 +262,18 @@ pub(super) fn note_any_uses(
         }
     }
     seen_as
+}
+
+/// Those of `methods` that an object held as an `any` may run, as far as `finer` tells.
+fn may_run<'a>(
+    cx: &Ctx,
+    finer: Option<&Finer>,
+    methods: impl Iterator<Item = &'a DefId>,
+) -> Vec<DefId> {
+    let methods = methods.copied();
+    methods
+        .filter(|&d| finer.is_none_or(|f| f.in_any(cx, d)))
+        .collect()
 }
 
 /// The types of the fields of object type `t`.
@@ -336,6 +345,7 @@ fn is_error(cx: &Ctx, t: TyId) -> bool {
 /// What the bodies of the program may run, found once for all of them.
 struct Known<'a, 'm> {
     cx: &'a Ctx<'m>,
+    finer: Option<&'a Finer>,
     types: Dynamics,
     /// The methods by the names of [`UNSAID`].
     unsaid: Vec<DefId>,
@@ -350,9 +360,9 @@ impl Known<'_, '_> {
     }
 
     fn runs(&mut self, hidden: &Hidden, way: (bool, bool, bool)) -> &[DefId] {
-        let (cx, unsaid) = (self.cx, &self.unsaid);
+        let (cx, finer, unsaid) = (self.cx, self.finer, &self.unsaid);
         self.ways.entry(way).or_insert_with(|| {
-            let mut all = hidden.by_any_key(cx, way);
+            let mut all = may_run(cx, finer, hidden.by_any_key(cx, way).iter());
             all.extend(unsaid);
             all.sort_unstable();
             all.dedup();

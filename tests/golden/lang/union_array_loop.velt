@@ -1,0 +1,109 @@
+// `for...of` over a union of arrays reads each element in the member's own array: what the body
+// adds or takes away shows, as in Node, and nothing is made of the array.
+
+type Nested = string | Nested[] | number[];
+
+function kinds(xs: number[] | string[]): string {
+  let s = "";
+  for (const x of xs) {
+    s += typeof x === "number" ? `n${x + 1}` : `s${x.length}`;
+  }
+  return s;
+}
+
+function readonly(xs: string | (readonly number[]) | (readonly string[])): number {
+  if (typeof xs === "string") {
+    return -1;
+  }
+  let n = 0;
+  for (const x of xs) {
+    if (x === 2 || x === "skip") {
+      continue;
+    }
+    if (x === "end") {
+      break;
+    }
+    n += 1;
+  }
+  return n;
+}
+
+function flat(n: Nested, out: string[]): void {
+  if (Array.isArray(n)) {
+    for (const one of n) {
+      if (typeof one === "number") {
+        out.push(`#${one}`);
+      } else {
+        flat(one, out);
+      }
+    }
+  } else {
+    out.push(n);
+  }
+}
+
+class Box {
+  constructor(public n: number) {}
+}
+
+function live(xs: Box[] | string[]): void {
+  const seen: string[] = [];
+  outer: for (let x of xs) {
+    if (typeof x !== "string") {
+      if (x.n === 1) {
+        (xs as Box[]).push(new Box(9));
+      }
+      x.n += 10;
+      seen.push(`${x.n}`);
+      x = new Box(0);
+    } else {
+      for (const y of xs) {
+        if (y === "b") {
+          continue outer;
+        }
+        seen.push(`${x}${typeof y === "string" ? y : "?"}`);
+      }
+    }
+  }
+  console.log(seen);
+}
+
+function replaced(xs: number[] | string[]): number {
+  let n = 0;
+  for (const x of xs) {
+    xs = ["other"];
+    n += typeof x === "number" ? x : 100;
+  }
+  return n;
+}
+
+// What a `shared` holds is read where it is.
+type Both = { xs: number[] | string[]; rows: number[][] | string[][] };
+
+function held(s: shared<Both>): string {
+  let text = "";
+  for (const x of s.xs) {
+    text += `${x};`;
+  }
+  for (const row of s.rows) {
+    for (const y of row) {
+      text += `${y},`;
+    }
+    text += `${row.length} `;
+  }
+  return text;
+}
+
+console.log(kinds([1, 2]), kinds(["abc", ""]), kinds([]));
+console.log(readonly([1, 2, 3]), readonly(["skip", "a", "end", "b"]), readonly("x"));
+const out: string[] = [];
+flat(["a", ["b", [1, 2]], [], "c"], out);
+console.log(out);
+const boxes = [new Box(1), new Box(2)];
+live(boxes);
+live(["a", "b", "c"]);
+console.log(boxes.map((b) => b.n), replaced([1, 2, 3]));
+console.log(
+  held(shared({ xs: [1, 2], rows: [["a"], ["b", "c"]] })),
+  held(shared({ xs: ["p"], rows: [[3]] })),
+);

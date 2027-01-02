@@ -74,6 +74,22 @@ impl Project {
         Project::opened(root, opts, true)
     }
 
+    /// The package rooted at `root` when it is installed as it is written. It installs nothing and says
+    /// nothing.
+    pub fn installed(root: &Path, opts: OpenOptions) -> Result<Option<Project>, String> {
+        let root = vpm::relpath::absolute(root);
+        let manifest = Manifest::from_dir(&root)?;
+        let Some(opened) = vpm::record::installed(&root, opts)? else {
+            return Ok(None);
+        };
+        Ok(Some(Project {
+            root,
+            manifest: opened.local.manifest.unwrap_or(manifest),
+            graph: opened.graph,
+            local_files: opened.local.files,
+        }))
+    }
+
     /// [`Project::open`]; `warns`: also of what is so each time, not only of what the install did.
     fn opened(root: &Path, opts: OpenOptions, warns: bool) -> Result<Project, String> {
         let root = vpm::relpath::absolute(root);

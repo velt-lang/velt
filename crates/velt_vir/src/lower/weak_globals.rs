@@ -71,10 +71,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// still, and before a slot whose drop may run any code the ones from it on count as not
     /// initialized any more, so reading one is a `ReferenceError` and never a value that is gone.
     pub(super) fn build_module_drop(cx: &'c mut super::Cx<'h>) -> Function {
-        let slots = (cx.hir.module_state()).map_or(0, |m| m.slots.len() as u32);
+        let slots = (cx.hir.module_state()).map_or(vec![], |m| m.in_order());
         let mut lw = FnLower::bare(cx, vec![]);
         let state = lw.new_local(Ty::Ptr, Some("state".into()));
-        for i in (0..slots).rev() {
+        for i in slots.into_iter().rev() {
             if !lw.cx.jit {
                 if !lw.cx.left_out(i) {
                     lw.drop_slot(i, state);
@@ -104,7 +104,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let t = self.cx.slot_ty(i);
         // Also a class of std's: a native handle's runs the release it was given.
         if !self.cx.drop_runs_no_code(t) {
-            self.slots_ready(state, i128::from(i));
+            self.slots_ready(state, i128::from(self.cx.state_key(i)));
         }
         let p = self.field_place(&base, ty, i);
         match self.cx.weak_global(d) {
