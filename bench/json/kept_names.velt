@@ -1,0 +1,99 @@
+// An object converted from parsed JSON keeps the names its type lacks: the cost of converting,
+// spreading, listing and writing one, with few names and with many, for instruction counts
+// (bench/json/kept_names_ab.sh). The row is the first argument.
+interface Small {
+  a?: number;
+}
+
+/** An object of `n` names as `JSON.parse` gives it to an `any`: a typed parse would keep none. */
+function parsed(n: number): any {
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    parts.push(`"k${i}":${i}`);
+  }
+  return JSON.parse(`{${parts.join(",")}}`);
+}
+
+/** `rounds` times: an object of `names` names converted and read. */
+function convert(names: number, rounds: number): number {
+  const v = parsed(names);
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    const s = v as Small;
+    n += s.a ?? 1;
+  }
+  return n;
+}
+
+/** `rounds` times: it is spread under a field, and the copy's keys are listed. */
+function spread(names: number, rounds: number): number {
+  const s = parsed(names) as Small;
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    const copy: any = { ...s, a: i };
+    n += Object.keys(copy).length;
+  }
+  return n;
+}
+
+/** `rounds` times: it is written as JSON. */
+function write(names: number, rounds: number): number {
+  const s = parsed(names) as Small;
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    n += JSON.stringify(s).length;
+  }
+  return n;
+}
+
+/** `rounds` times: each name of a spread of it is read. */
+function read(names: number, rounds: number): number {
+  const copy: any = { ...(parsed(names) as Small) };
+  const keys = Object.keys(copy);
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    for (const k of keys) {
+      n += copy[k] as number;
+    }
+  }
+  return n;
+}
+
+/** `rounds` times: each of its names is deleted. */
+function drop(names: number, rounds: number): number {
+  let n = 0;
+  for (let i = 0; i < rounds; i++) {
+    const x: any = parsed(names) as Small;
+    for (const k of Object.keys(x)) {
+      delete x[k];
+    }
+    n += Object.keys(x).length + 1;
+  }
+  return n;
+}
+
+function main() {
+  const row = process.argv[2] ?? "";
+  const rows: Record<string, () => number> = {
+    convert_3: () => convert(3, 300000),
+    spread_3: () => spread(3, 100000),
+    spread_30: () => spread(30, 20000),
+    spread_40: () => spread(40, 20000),
+    spread_4000: () => spread(4000, 20),
+    write_3: () => write(3, 200000),
+    write_12: () => write(12, 50000),
+    write_30: () => write(30, 20000),
+    write_4000: () => write(4000, 20),
+    read_3: () => read(3, 300000),
+    read_30: () => read(30, 30000),
+    read_4000: () => read(4000, 20),
+    delete_3: () => drop(3, 100000),
+    delete_4000: () => drop(4000, 5),
+  };
+  const run = rows[row];
+  if (run === undefined) {
+    console.log(`rows: ${Object.keys(rows).join(" ")}`);
+    return;
+  }
+  console.log(row, run());
+}

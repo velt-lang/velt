@@ -1,0 +1,175 @@
+// velt/lang/hooks (internal): where a name is in a long list of an object's keys (extra_keys.velt).
+//
+// The lists are walked while they are short. A long one has a hash index, so that a spread, a read by
+// name and `Object.keys` take time that grows with the number of names. Its hashes take a secret of its
+// own, as a large `Map`'s may (std/lang/map/spread.velt).
+
+import { inline } from "velt/lang/intrinsics";
+import { indexIn } from "velt/lang/hooks/extra_names";
+import { strHashBySecret } from "velt/lang/hooks/str_key";
+import { drawSecret } from "velt/lang/map/spread";
+
+/** Up to how many names a list is walked. */
+const WALKED: usize = 32;
+
+/**
+ * The index of one list of names is a list of numbers (no class: this module is loaded on demand). Its
+ * first three are how many of the list's names it has (`COUNT`), what the hashes are made with (`SECRET`,
+ * drawn with the first slots) and how many gaps the list has (`GAPS`, see `isGap`). After them come
+ * the slots: open addressing (linear probing) in a power of two of them, each 0 or a name's position plus
+ * 1. An index follows a list that only grows at its end; a list changed in another way gets a new one
+ * (`forgotten`).
+ */
+const COUNT: usize = 0;
+const SECRET: usize = 1;
+const GAPS: usize = 2;
+const SLOTS: i64 = 3;
+
+/** An index that has no name yet. */
+function empty(): i64[] {
+  return [0, 1, 0];
+}
+
+/** How many lists one object's keys have. */
+const LISTS: usize = 3;
+
+/** The indexes of the lists of one object's keys, none of which has a name yet, then the gaps of each. */
+export function nameIndexes(): i64[][] {
+  return [empty(), empty(), empty(), [], [], []];
+}
+
+/**
+ * Is place `i` of the list `which` a gap: that of a name that was deleted, until the list is made anew
+ * without them? Deleting each of many names would else move all the others each time. The gaps are a
+ * bit each, as any text may be a name.
+ */
+export function isGap(all: i64[][] | null, which: usize, i: usize): bool {
+  return all !== null && gapAt(all[LISTS + which], i);
+}
+
+function gapAt(gaps: i64[], i: usize): bool {
+  const word = i / 64;
+  return word < gaps.length && ((gaps[word] >> ((i % 64) as i64)) & 1) != 0;
+}
+
+/** Place `i` of the list `which` is a gap from now on: how many it has then. */
+export function makeGap(all: i64[][], which: usize, i: usize): usize {
+  const gaps = all[LISTS + which];
+  const word = i / 64;
+  while (gaps.length <= word) {
+    gaps.push(0);
+  }
+  gaps[word] |= (1 as i64) << ((i % 64) as i64);
+  const ix = all[which];
+  ix[GAPS] += 1;
+  return ix[GAPS] as usize;
+}
+
+/** An index for a list somebody makes (`indexWith`), if each of many names may be looked for in it. */
+export function indexFor(many: bool): i64[][] | null {
+  return many ? nameIndexes() : null;
+}
+
+/** Is `names` short enough to walk? Then it needs no index. */
+@inline("always")
+export function walked(names: string[]): bool {
+  return names.length <= WALKED;
+}
+
+/**
+ * The index of `key` in `names`, or -1, as `indexIn` gives it: found in `all[which]` where that has all
+ * the names of the long list (`keepIndex`), else by a walk.
+ */
+export function indexKept(all: i64[][] | null, which: usize, names: string[], key: string): i64 {
+  if (all !== null && !walked(names)) {
+    const ix = all[which];
+    if (ix[COUNT] == (names.length as i64)) {
+      return found(all, which, names, key);
+    }
+  }
+  return indexIn(names, key);
+}
+
+/**
+ * The index of `key` in `names`, or -1: in a list somebody is making, whose index is `ix`, if it has
+ * one: it takes the names added since it was last asked.
+ */
+@inline("always")
+export function indexWith(ix: i64[][] | null, names: string[], key: string): i64 {
+  return ix === null || walked(names) ? indexIn(names, key) : indexMade(ix, names, key);
+}
+
+/** `indexWith` of a long list. */
+function indexMade(ix: i64[][], names: string[], key: string): i64 {
+  keepIndex(ix, 0, names);
+  return found(ix, 0, names, key);
+}
+
+/** The index of `key` in `names`, the list `which`, all of which `all` has, or -1. */
+function found(all: i64[][], which: usize, names: string[], key: string): i64 {
+  const ix = all[which];
+  const mask = (ix.length as i64) - SLOTS - 1;
+  let h = (strHashBySecret(key, ix[SECRET] as u64) & (mask as u64)) as i64;
+  while (ix[SLOTS + h] != 0) {
+    const at = ix[SLOTS + h] - 1;
+    if (names[at] === key && !isGap(all, which, at as usize)) {
+      return at;
+    }
+    h = (h + 1) & mask;
+  }
+  return -1;
+}
+
+/**
+ * The index of the list `which`, which is `names`, has those added at its end since, in slots at most
+ * half full.
+ */
+export function keepIndex(all: i64[][], which: usize, names: string[]) {
+  const ix = all[which];
+  const n = names.length as i64;
+  if (ix[COUNT] == n) {
+    return;
+  }
+  if ((ix.length as i64) - SLOTS < 2 * n || ix[COUNT] > n) {
+    let size: i64 = 128;
+    while (size < 4 * n) {
+      size *= 2;
+    }
+    const gone = ix[GAPS];
+    while (ix.length > 0) {
+      ix.pop();
+    }
+    ix.push(0);
+    ix.push(drawSecret() as i64);
+    ix.push(gone);
+    for (let k: i64 = 0; k < size; k++) {
+      ix.push(0);
+    }
+  }
+  const mask = (ix.length as i64) - SLOTS - 1;
+  for (let i = ix[COUNT]; i < n; i++) {
+    if (isGap(all, which, i as usize)) {
+      continue;
+    }
+    let h = (strHashBySecret(names[i], ix[SECRET] as u64) & (mask as u64)) as i64;
+    // A name that is there twice is found where it is first, as a walk finds it.
+    while (ix[SLOTS + h] != 0) {
+      h = (h + 1) & mask;
+    }
+    ix[SLOTS + h] = i + 1;
+  }
+  ix[COUNT] = n;
+}
+
+/** The list `which` was changed otherwise than at its end: its index starts anew, and it has no gaps. */
+export function forgotten(all: i64[][] | null, which: usize) {
+  if (all !== null) {
+    all[which] = empty();
+    all[LISTS + which] = [];
+  }
+}
+
+/** How many gaps the list `which` has. */
+export function gapsOf(all: i64[][], which: usize): usize {
+  return all[which][GAPS] as usize;
+}

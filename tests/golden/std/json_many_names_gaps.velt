@@ -1,0 +1,42 @@
+// A deleted name of an object that keeps many leaves a gap in their list, which is no name: any text
+// may be one, as in Node, also the empty one and ones of odd letters.
+type One = { a?: number };
+
+function parsed(n: number, more: string[]): any {
+  const parts: string[] = [];
+  for (let i = 0; i < n; i++) {
+    parts.push(`"k${i}":${i}`);
+  }
+  for (const name of more) {
+    parts.push(`${JSON.stringify(name)}:"${parts.length}"`);
+  }
+  return JSON.parse(`{${parts.join(",")}}`);
+}
+
+const ODD = ["", "\uFFFF\u0000", "\u0000", "\uFFFF", "0"];
+for (const n of [3, 31, 32, 33, 40, 200]) {
+  const o: any = { ...(parsed(n, ODD) as One) } as One;
+  const told: any[] = [];
+  for (const name of ODD) {
+    told.push(name in o, o[name]);
+  }
+  for (let i = 0; i < n; i += 3) {
+    delete o[`k${i}`];
+  }
+  for (const name of ODD) {
+    told.push(name in o, o[name]);
+  }
+  delete o["\uFFFF\u0000"];
+  delete o[""];
+  told.push("\uFFFF\u0000" in o, "" in o, o[""] === undefined, "k1" in o, "k0" in o);
+  o["\uFFFF\u0000"] = "again";
+  o[""] = "last";
+  for (let i = 1; i < n; i += 3) {
+    delete o[`k${i}`];
+  }
+  const copy: any = { ...(o as One), a: 1 };
+  told.push(o["\uFFFF\u0000"], copy[""], copy["\uFFFF\u0000"], "k0" in copy, "k2" in copy);
+  console.log(n, told.join());
+  const keys = Object.keys(copy).filter((k) => !k.startsWith("\uFFFF"));
+  console.log(keys.length, JSON.stringify(keys.slice(0, 4)), JSON.stringify(keys.slice(-3)));
+}

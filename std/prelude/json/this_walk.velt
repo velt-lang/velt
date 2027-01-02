@@ -22,9 +22,9 @@ import { appendJsonString } from "velt/encoding/json/append";
 import {
   holdsJsonValue,
   jsonCalledValue,
+  jsonMemberAt,
   jsonMemberValue,
   jsonPresent,
-  recordOrder,
   unsupported,
 } from "velt/encoding/json/any";
 import {
@@ -33,7 +33,9 @@ import {
   jsonReplacerDepthNow,
   jsonReplacerDepthRestore,
 } from "velt/encoding/json/replace_ops";
+import { recordOrder } from "velt/encoding/json/record_order";
 import { dynamicOf, entryCount, entryName, typeOf } from "velt/reflect";
+import { manyNames, nameAt } from "velt/reflect/many_names";
 import { checkJsonStringify } from "velt/encoding/json/generated";
 import { entryOptional, resumeVisits, suspendVisits } from "velt/reflect/reflect";
 import { anyIsPromise, noInline, stdUsed } from "velt/lang/intrinsics";
@@ -281,15 +283,16 @@ function serializeMembers(
     unsupported();
   }
   const count = order == null ? n : (order.length as i64);
+  const many = manyNames(v, n);
   const names: string[] = [];
   for (let k: i64 = 0; k < count; k++) {
-    names.push(entryName(v, order == null ? k : order[k]));
+    names.push(nameAt(v, many, order == null ? k : order[k]));
   }
   w.append("{");
   let first = true;
   for (let k: i64 = 0; k < count; k++) {
     const at = order == null ? k : order[k];
-    const x = jsonMemberValue(v, at);
+    const x = jsonMemberAt(v, many, at);
     if (typeof x === "undefined" && entryOptional(v, at)) {
       // An absent optional field of an object type, which Node has no key for. One set to
       // `undefined` is held as none too, so it is left out as well (Node gives it to the

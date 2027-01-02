@@ -1,0 +1,43 @@
+// velt/encoding/json (internal): the order in which `JSON.stringify` writes the entries of a record held
+// as `any`: JavaScript's, whole-number names first.
+
+import { entryCount, entryName } from "velt/reflect";
+import { arrayIndex, byRank, ranked } from "velt/lang/hooks/by_rank";
+
+/**
+ * The entry positions of the record `v` in JavaScript's key order (array indices first,
+ * ascending, then the other keys in insertion order), or null for insertion order.
+ */
+export function recordOrder(v: any): i64[] | null {
+  const n = entryCount(v);
+  // Most records have no such name: nothing is made for them.
+  let first: i64 = 0;
+  let rank: i64 = -1;
+  while (first < n && rank < 0) {
+    rank = arrayIndex(entryName(v, first));
+    first++;
+  }
+  if (rank < 0) {
+    return null;
+  }
+  // (A list that starts with one element has room for one.)
+  const ranks: i64[] = [];
+  ranks.push(ranked(rank, first - 1));
+  const rest: i64[] = [];
+  for (let i = first; i < n; i++) {
+    const r = arrayIndex(entryName(v, i));
+    if (r >= 0) {
+      ranks.push(ranked(r, i));
+    } else {
+      rest.push(i);
+    }
+  }
+  byRank(ranks);
+  for (let i: i64 = 0; i < first - 1; i++) {
+    ranks.push(i);
+  }
+  for (const i of rest) {
+    ranks.push(i);
+  }
+  return ranks;
+}
