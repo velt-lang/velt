@@ -404,7 +404,9 @@ fn attempt(
                 carried.warm_reloads += 1;
                 program = Some(Ok(p));
                 if let (true, Some(Ok(p))) = (compare::verify_enabled(), &program) {
-                    let mut cold = cold_session(flags, &running, &carried.closures);
+                    let counts = sess.counted_seed.as_ref().unwrap_or(&running);
+                    // (With what this version counts beforehand of types that came with it: kept_askers.rs.)
+                    let mut cold = cold_session(flags, counts, &carried.closures);
                     cold.dev_params = carried.params.clone();
                     // Names the compiler makes hold offsets, which the room for edits moves.
                     cold.edit_room = Some(velt_loader::EditRoom::of(cold_files));
