@@ -477,7 +477,7 @@ impl FnCx<'_, '_> {
             self.note_dynamic_write(&name, index.span);
             let str_ = self.cx.ty.str_;
             let k = self.mk(H::Lit(Lit::Str(name)), str_, index.span);
-            // A protocol's symbol (`[Symbol.iterator]`) names a member without a proxy (#5353).
+            // One that names a method (`[Symbol.iterator]`) names a member without a proxy (#5353).
             if !self.uses_proxy() && !own_symbol_key(&name_of(&k)) {
                 return Ok(WriteKey::Str(k));
             }
@@ -654,18 +654,19 @@ impl FnCx<'_, '_> {
     }
 }
 
-/// Is `name` the member name of a symbol that a record keeps in its table of symbol keys: a program's
-/// own or registered one (`Symbol("d")`, `Symbol.for("k")`), or a well-known one (`Symbol.toStringTag`)?
-/// Not one that names a protocol's method, which programs ask every kind of value for
-/// (`o[Symbol.iterator]`).
+/// Is `name` the member name of a symbol by which an `any` is asked for a value a record keeps in its
+/// table of symbol keys: a program's own or registered one (`Symbol("d")`, `Symbol.for("k")`), or a
+/// well-known one that says something of an object (`Symbol.toStringTag`)? Not one that names a method
+/// (`Symbol.iterator`, `Symbol.toPrimitive`, `Symbol.replace`): a call of it, and std, go by the text.
 pub(super) fn own_symbol_key(name: &str) -> bool {
-    !matches!(
-        name,
-        "[Symbol.iterator]"
-            | "[Symbol.asyncIterator]"
-            | "[Symbol.dispose]"
-            | "[Symbol.asyncDispose]"
-    )
+    !name.starts_with("[Symbol.")
+        || matches!(
+            name,
+            "[Symbol.toStringTag]"
+                | "[Symbol.isConcatSpreadable]"
+                | "[Symbol.species]"
+                | "[Symbol.unscopables]"
+        )
 }
 
 /// The string of a key literal made from a symbol's member name.

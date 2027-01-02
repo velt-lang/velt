@@ -24,9 +24,9 @@ console.log(delete (written as any)[Symbol.toStringTag], Symbol.toStringTag in w
 shown("deleted", written);
 shown("none", { e: 1 } as Record<string, any>);
 
-const other: Record<string, any> = { [Symbol.hasInstance]: 5 };
+const other: Record<string, any> = { [Symbol.isConcatSpreadable]: false };
 const held: any = other;
-console.log(held[Symbol.hasInstance], held[Symbol.species], Object.keys(held).length);
+console.log(held[Symbol.isConcatSpreadable], held[Symbol.species], Object.keys(held).length);
 held[Symbol.species] = "s";
 console.log(held[Symbol.species], Object.getOwnPropertySymbols(other).length, JSON.stringify(held));
 
@@ -44,3 +44,18 @@ const t: any = new Tagged();
 console.log(t[Symbol.toStringTag], Symbol.toStringTag in t, String(t));
 const list: any = [1];
 console.log(list[Symbol.toStringTag], [...list].length);
+
+// One that names a method is called, given through the `any`.
+const calls: any = {} as Record<string, any>;
+calls[Symbol.toPrimitive] = (hint: string) => "prim:" + hint;
+calls[Symbol.hasInstance] = (x: any) => x === 1;
+console.log(calls[Symbol.toPrimitive]("x"), calls[Symbol.hasInstance](1), calls[Symbol.hasInstance](2));
+
+// What a text asks a pattern for.
+const pattern: Record<string, any> = {};
+const p: any = pattern;
+p[Symbol.replace] = (s: string, w: string) => `R(${s},${w})`;
+p[Symbol.split] = (s: string) => [s, "split"];
+p[Symbol.search] = (s: string) => s.length;
+const text: any = "abc";
+console.log(text.replace(p, "w"), text.split(p).join("+"), text.search(p));

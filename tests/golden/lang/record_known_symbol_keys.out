@@ -12,8 +12,10 @@ deleted undefined false 0 d
 {"d":1} [object Object] [object Object] [object Object]
 none undefined false 0 e
 {"e":1} [object Object] [object Object] [object Object]
-5 undefined 0
+false undefined 0
 s 2 {}
 s text [Symbol.species]
 Class true [object Class]
 undefined 1
+prim:x true false
+R(abc,w) abc+split 3
