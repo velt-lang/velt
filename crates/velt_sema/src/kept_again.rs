@@ -4,6 +4,24 @@
 use crate::ctx::Ctx;
 use crate::hir::DefId;
 use crate::kept_reload::{same_signature, signature};
+use crate::kept_self_consts::{leads_back, names};
+
+/// The passes after the bodies' check, on a context whose edited bodies were checked again;
+/// any diagnostic past the first `from` refuses the reload. The program and its diagnostics.
+pub(crate) fn finish(
+    cx: Ctx<'static>,
+    opts: crate::CheckOptions,
+    from: usize,
+    assumed: crate::body::lazy_std::Assumed,
+) -> Result<(Box<crate::hir::Program>, velt_common::Diagnostics), String> {
+    let r = crate::kept_reload::reanalyze(cx, opts, from, assumed);
+    crate::timings::finish();
+    if let Some(why) = crate::kept_rules::mistrusted() {
+        return Err(why.into());
+    }
+    r.map(|(program, diags)| (Box::new(program), diags))
+        .map_err(|why| format!("the cold check: {why}"))
+}
 
 /// Checks the bodies of `defs` again in `cx`: their first checks undone, all at once
 /// (`recheck::forget_all`), each given its new declaration (`swap`) and checked again in the
@@ -30,6 +48,10 @@ pub(crate) fn check_again(
     }
     order.sort_by_key(|&(at, d)| (at, d.0));
     let before: Vec<_> = defs.iter().map(|&d| (d, signature(cx, d))).collect();
+    let named: Vec<_> = defs.iter().map(|&d| (d, names(cx, d))).collect();
+    // The edited constants that were in the module state.
+    let stored = |cx: &Ctx, d: DefId| cx.global(d).is_some_and(|g| g.stored && !g.mutable);
+    let were: Vec<DefId> = defs.iter().copied().filter(|&d| stored(cx, d)).collect();
     let pure = crate::body::pure_init::asked(cx, defs);
     crate::kept_views::note(cx, defs);
     if let Err(d) = crate::body::recheck::forget_all(cx, defs) {
@@ -57,6 +79,15 @@ pub(crate) fn check_again(
             ));
         }
     }
+    for (d, named) in named {
+        let was = |n: DefId| match defs.contains(&n) {
+            true => were.contains(&n),
+            false => stored(cx, n),
+        };
+        if let Some(why) = leads_back(cx, d, &named, &was) {
+            return Err(why);
+        }
+    }
     crate::body::pure_init::as_asked(cx, &pure)?;
     refused(cx)?;
     Ok(from)
@@ -69,6 +100,10 @@ fn refused(cx: &mut Ctx) -> Result<(), String> {
     }
     if cx.load_refused() || cx.std_missed {
         return Err("the edit needs a std module that changes what was checked without it".into());
+    }
+    // (One with a class that code in the program matches on, which isn't edited: the text of an `any`.)
+    if crate::units::asked::answered_otherwise_since(cx, cx.for_reload.had) {
+        return Err("the edit needs a std module with a type that code asked about".into());
     }
     Ok(())
 }

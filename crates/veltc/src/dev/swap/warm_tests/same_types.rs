@@ -83,6 +83,7 @@ fn differences(input: &Path, most: usize) -> Vec<String> {
     let warm_opts = velt_sema::CheckOptions {
         require_main: true,
         jit: true,
+        supervised: true,
         ..Default::default()
     };
     let step = (names.len() / most.max(1)).max(1);

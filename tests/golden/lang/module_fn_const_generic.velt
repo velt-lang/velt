@@ -1,0 +1,21 @@
+// Generic functions of module constants, compared: each is one function.
+type Id = <T>(x: T) => T;
+interface Call { <T>(x: T): T }
+const a: Id = (x) => x;
+const b: Id = (x) => x;
+const c = <T>(x: T): T => x;
+const d = <T>(x: T): T => x;
+const e: Call = (x) => x;
+const wide = (x: unknown): unknown => x;
+const wide2 = (x: unknown): unknown => x;
+function h<T>(x: T): T { return x; }
+async function main() {
+  await Promise.resolve();
+  console.log(a === a, a === b, c === c, c === d, (c as Id) === a);
+  const s = new Set<Id>([a, b, c, a]);
+  console.log(s.size, s.has(a), s.has(d), s.has(b));
+  console.log(wide === wide2, wide === wide, a(1), e("x"));
+  const anys: any[] = [a, b, c, wide, wide2];
+  console.log(new Set(anys).size, anys.indexOf(b), anys.indexOf(wide2));
+}
+main();

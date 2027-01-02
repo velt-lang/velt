@@ -9,20 +9,31 @@ pub const RESERVED_NAMES: &[&str] = &["std", "velt"];
 /// The most characters a name with a `/` has.
 pub const MAX_NAME: usize = 128;
 
-/// Whether `name` is a valid package name: `/`-separated [segments](is_valid_segment), not `std` or
-/// `velt` alone, and nothing below `std` (the compiler's name for std's own modules).
+/// Whether `name` is a valid package name: a [root](is_valid_segment) and the
+/// [segments below it](is_valid_lower_segment), `/` between them, not `std` or `velt` alone, and nothing
+/// below `std` (the compiler's name for std's own modules).
 pub fn is_valid_package_name(name: &str) -> bool {
     if !name.contains('/') {
         return !RESERVED_NAMES.contains(&name) && is_valid_segment(name);
     }
-    name.len() <= MAX_NAME && !name.starts_with("std/") && name.split('/').all(is_valid_segment)
+    let mut segments = name.split('/');
+    name.len() <= MAX_NAME
+        && !name.starts_with("std/")
+        && segments.next().is_some_and(is_valid_segment)
+        && segments.all(is_valid_lower_segment)
 }
 
-/// One segment of a package name: lowercase letters and digits starting with a letter, words joined
+/// The first segment of a package name, or its only one: lowercase letters and digits starting with a letter, words joined
 /// by single `-` or `_` (never doubled, mixed or at the end), not a Windows device name (a segment
 /// is a directory).
 pub fn is_valid_segment(segment: &str) -> bool {
     is_valid_scope_part(segment) && segment.starts_with(|c: char| c.is_ascii_lowercase())
+}
+
+/// A segment below the first: like it, but it may start with a digit (`acme/3d`, `acme/64bit`). It has a
+/// letter somewhere: a number alone would read as a version's.
+pub fn is_valid_lower_segment(segment: &str) -> bool {
+    is_valid_scope_part(segment) && segment.contains(|c: char| c.is_ascii_lowercase())
 }
 
 /// Whether `name` may name a package in `package.velt` (`name` and `dependencies`): a valid
@@ -61,8 +72,8 @@ pub const OFFICIAL_PACKAGES: &[&str] = &[
     "velt/db/redis",
     "velt/db/sqlite",
     "velt/gui",
+    "velt/net/http/router",
     "velt/net/http/server",
-    "velt/web",
 ];
 
 /// The official package that the import `spec` names, or names a module of.
@@ -70,8 +81,8 @@ pub fn official_package(spec: &str) -> Option<&'static str> {
     prefixes(spec).find_map(|p| OFFICIAL_PACKAGES.iter().copied().find(|name| *name == p))
 }
 
-/// The official packages' names before they were import paths, for the messages about one that
-/// isn't found (packages/vpm/src/manifest/official.velt has the same table).
+/// The official packages' names before (most of them from when they were no import paths), for the
+/// messages about one that isn't found (packages/vpm/src/manifest/official.velt has the same table).
 const RENAMED: &[(&str, &str)] = &[
     ("cloudflare", "velt/cloudflare"),
     ("gui", "velt/gui"),
@@ -80,7 +91,8 @@ const RENAMED: &[(&str, &str)] = &[
     ("postgres", "velt/db/postgres"),
     ("redis", "velt/db/redis"),
     ("sqlite", "velt/db/sqlite"),
-    ("web", "velt/web"),
+    ("velt/web", "velt/net/http/router"),
+    ("web", "velt/net/http/router"),
 ];
 
 /// The official package that was named `name`.
@@ -88,16 +100,31 @@ pub fn renamed_package(name: &str) -> Option<&'static str> {
     (RENAMED.iter().find(|(old, _)| *old == name)).map(|(_, new)| *new)
 }
 
-/// The import that `spec`, of an official package by its old name, is now: the package and the
-/// specifier (`velt/net/http/server` and its module `velt/net/http/server/websocket`).
-pub fn renamed_import(spec: &str) -> Option<(&'static str, String)> {
-    let first = prefixes(spec).last()?;
-    let new = renamed_package(first)?;
-    Some((new, format!("{new}{}", &spec[first.len()..])))
+/// An import of an official package by its old name.
+pub struct RenamedImport<'a> {
+    /// `http-server`.
+    pub old: &'a str,
+    /// `velt/net/http/server`.
+    pub new: &'static str,
+    /// What to import now: `velt/net/http/server/websocket` for `http-server/websocket`.
+    pub import: String,
 }
 
-/// The directory in velt's `packages` of the official package `name`: what it was called before.
+/// The import `spec` when it is of an official package by its old name.
+pub fn renamed_import(spec: &str) -> Option<RenamedImport<'_>> {
+    prefixes(spec).find_map(|old| {
+        let new = renamed_package(old)?;
+        let import = format!("{new}{}", &spec[old.len()..]);
+        Some(RenamedImport { old, new, import })
+    })
+}
+
+/// The directory in velt's `packages` of the official package `name`: what it was called before,
+/// but for one that got a new directory with its name.
 pub fn directory_of(name: &str) -> &str {
+    if name == "velt/net/http/router" {
+        return "http-router";
+    }
     (RENAMED.iter().find(|(_, new)| *new == name)).map_or(name, |(old, _)| *old)
 }
 
@@ -205,7 +232,7 @@ fn check(name: &str, what: &str, rules: &str) -> Result<(), String> {
         ));
     }
     Err(format!(
-        "invalid {what} `{name}` (segments joined by `/`, each lowercase letters and digits, starting with a letter, with single `-` or `_` between words)"
+        "invalid {what} `{name}` (segments joined by `/`, each lowercase letters and digits with a letter among them, the first starting with one, with single `-` or `_` between words)"
     ))
 }
 
@@ -222,15 +249,20 @@ mod tests {
             "my-app/my_lib",
             "acme/index",
             "acme/std",
-            "velt/web",
+            "velt/net/http/router",
+            "acme/3d",
+            "acme/3d/physics",
+            "acme/64bit-x_2",
+            "acme/2-d",
         ] {
             assert!(is_valid_package_name(name), "{name}");
             assert_eq!(check_name(name), Ok(()));
             assert_eq!(check_dependency_name(name), Ok(()));
         }
         for name in [
-            "", "std", "velt", "std/fs", "/a", "a/", "a//b", "a/B", "a/1b", "a/b-", "a/b--c",
-            "a/../b", "a/.b", "a/b.c", "a/@b", "a\\b", "acme/con", "nul/x", "a/é",
+            "", "std", "velt", "std/fs", "/a", "a/", "a//b", "a/B", "a/3", "a/1-2", "3d", "3d/a",
+            "a/-3d", "a/3d-", "a/3D", "a/b-", "a/b--c", "a/../b", "a/.b", "a/b.c", "a/@b", "a\\b",
+            "acme/con", "nul/x", "a/é",
         ] {
             assert!(!is_valid_package_name(name), "{name}");
             assert!(check_name(name).is_err(), "{name}");
@@ -251,7 +283,9 @@ mod tests {
         assert_eq!(official_package("velt/net/http/server"), server);
         assert_eq!(official_package("velt/net/http/server/websocket"), server);
         assert_eq!(official_package("velt/net/http"), None);
-        assert_eq!(official_package("velt/webs"), None);
+        assert_eq!(official_package("velt/net/http/routers"), None);
+        // No alias: its name before is no package's.
+        assert_eq!(official_package("velt/web"), None);
     }
 
     #[test]
@@ -260,7 +294,7 @@ mod tests {
             assert_eq!(renamed_package(old), Some(*new));
             assert!(OFFICIAL_PACKAGES.contains(new), "{new}");
         }
-        assert_eq!(renamed_package("velt/web"), None);
+        assert_eq!(renamed_package("velt/net/http/router"), None);
         assert_eq!(renamed_package("json"), None);
     }
 
@@ -279,6 +313,9 @@ mod tests {
         assert_eq!(file_name("sqlite"), "sqlite");
         assert_eq!(file_name("velt/db/sqlite"), "velt.db.sqlite");
         assert_eq!(file_name("@acme/db"), "@acme/db");
+        assert_eq!(file_name("acme/3d"), "acme.3d");
+        assert_eq!(last_segment("acme/3d"), "3d");
+        assert!(!is_root("3d"));
         assert_eq!(last_segment("velt/db/sqlite"), "sqlite");
         assert_eq!(root_of("velt/db/sqlite"), "velt");
         assert_eq!(root_of("sqlite"), "sqlite");
