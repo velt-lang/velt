@@ -1,0 +1,80 @@
+// An element of a view read in a function without a `catch`: what the view's code throws goes on to the
+// caller's, past what the function owns; an index past the end is the range error it is of a plain array.
+class Held {
+  constructor(public name: string) {}
+  [Symbol.dispose]() {
+    console.log("let go", this.name);
+  }
+}
+class Box {
+  constructor(public values: number[]) {}
+  // What it reads may be a view, and mostly isn't.
+  sum(from: i32, to: i32): number {
+    using held = new Held(`sum ${from}`);
+    let sum = 0;
+    for (let i = from; i < to; i++) {
+      sum += this.values[i]!;
+    }
+    return sum;
+  }
+  at(i: number): number {
+    return this.values[i]!;
+  }
+}
+function first(texts: string[], i: i32): string {
+  const own = ["a", "b"].map((t) => t + i);
+  return own[0]! + texts[i]! + own[1]!;
+}
+async function later(xs: number[], i: i32): Promise<number> {
+  await Promise.resolve();
+  const x = xs[i]!;
+  await Promise.resolve();
+  return x + 1;
+}
+function told(what: string, f: () => unknown): void {
+  try {
+    console.log(what, f());
+  } catch (e) {
+    console.log(what, "threw", `${e}`);
+  }
+}
+
+const trap = (list: any[], bad: string): any =>
+  new Proxy(list, {
+    get(of: any, key: any): any {
+      if (key === bad) {
+        throw new RangeError(`no ${bad}`);
+      }
+      return of[key];
+    },
+  });
+
+async function main() {
+  const held: any = { nums: [1, 2, 3], mixed: [1, "two", 3], texts: ["x", 7] };
+  const plain = new Box([10, 20, 30]);
+  const viewed = new Box(held.nums as number[]);
+  const mixed = new Box(held.mixed as number[]);
+  const proxied = new Box(trap([4, 5, 6], "2") as number[]);
+  told("plain", () => plain.sum(0, 3));
+  told("viewed", () => viewed.sum(0, 3));
+  held.nums[1] = 50;
+  told("changed", () => viewed.sum(0, 3));
+  told("mixed", () => mixed.sum(0, 3));
+  told("mixed 2", () => mixed.at(2));
+  told("proxied 1", () => proxied.at(1));
+  told("proxied", () => proxied.sum(0, 3));
+  told("texts 0", () => first(held.texts as string[], 0));
+  told("texts 1", () => first(held.texts as string[], 1));
+  for (const box of [viewed, mixed, proxied]) {
+    const xs = box.values;
+    for (const i of [0, 1, 2]) {
+      try {
+        console.log("later", i, await later(xs, i as i32));
+      } catch (e) {
+        console.log("later", i, "threw", `${e}`);
+      }
+    }
+  }
+  told("past the viewed", () => viewed.at(3));
+}
+await main();

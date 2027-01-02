@@ -52,24 +52,26 @@ fn a_view_that_may_be_a_proxys_throws() {
     assert_eq!(passes, 0);
 }
 
-/// A view's helper can't hand an error on, so it doesn't stand in for a hook that may throw, with a proxy
-/// in the program or without.
+/// A read of an element past the header's length is one call, also where the error of the view's code goes on
+/// to the caller: of the helper that hands it on. (Written out at each read it filled the function around a
+/// hot loop over plain arrays: bench/viewed_lists.)
 #[test]
-fn the_helper_of_a_view_stands_in_for_nothing_that_throws() {
-    let nums = |proxy: &str| {
-        let v = lower_src(&SRC.replace("PROXY", proxy));
-        let f = v.funcs.iter().find(|f| f.symbol.ends_with("_V4nums"));
-        let of = |c: &&String| c.starts_with("_Gview");
-        super::frozen_uncaught::calls(&v, f.expect("no `nums`"))
-            .iter()
-            .filter(of)
-            .count()
-    };
+fn an_element_of_a_view_is_read_by_the_helper_that_hands_its_error_on() {
     let object = "const o: any = new Proxy({ a: 1 }, { get(o: any, k: any): any { throw new RangeError(\"trap\"); } });
 try { console.log(o.a); } catch (e) { console.log((e as Error).message); }
 ";
     for proxy in ["", object, PROXY] {
-        assert_eq!(nums(proxy), 0, "{proxy}");
+        let v = lower_src(&SRC.replace("PROXY", proxy));
+        let f = v.funcs.iter().find(|f| f.symbol.ends_with("_V4nums"));
+        let calls = super::frozen_uncaught::calls(&v, f.expect("no `nums`"));
+        let of = |part: &str| calls.iter().filter(|c| c.contains(part)).count();
+        assert!(of("_Gviewelemthrows_") > 0, "{proxy}: {calls:?}");
+        assert_eq!(
+            of("_Gviewelem"),
+            of("_Gviewelemthrows_"),
+            "{proxy}: {calls:?}"
+        );
+        assert_eq!(of("arrayViewSyncAt"), 0, "{proxy}: {calls:?}");
     }
 }
 

@@ -334,7 +334,7 @@ impl FnLower<'_, '_> {
     /// The way on past the length of the header `hdr` of the array type `t`, for a read of element `i`: one
     /// call, whose result is the element's address ([`ViewPart::Elem`]), into `ep`. A loop's copy and a
     /// run's have the range error alone there where the array is plain (view_unswitch). `false`: written
-    /// out, as the error goes on from here ([`Self::view_called`]), or the array may have other elements there.
+    /// out, as a `catch` here takes its error ([`Self::view_called`]), or the array may have other elements there.
     fn view_elem_call(
         &mut self,
         (hdr, t): (&Place, TyId),
@@ -348,7 +348,7 @@ impl FnLower<'_, '_> {
             || reach.mark().is_some()
             || self.dead()
             || self.undefined_past_end(t)
-            || !self.view_called(ViewPart::Elem(ity.is_signed()), t)
+            || !self.view_called(t)
         {
             return false;
         }

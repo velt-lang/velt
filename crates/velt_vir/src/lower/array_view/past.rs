@@ -164,6 +164,7 @@ impl FnLower<'_, '_> {
             self.push_scope(ScopeKind::Block);
             (vt, slot, handler)
         });
+        let mut catching = caught.is_some();
         let payload = self.cx.payload_ty(t);
         let bx = Place::local(args[0]);
         let hdr = proj(&bx, Proj::Deref(payload));
@@ -171,6 +172,9 @@ impl FnLower<'_, '_> {
             ViewPart::Elem(signed) => {
                 let i = Operand::Copy(Place::local(args[1]));
                 let m = self.view_inline(hdr, t, ViewSync::Slots(vec![i.clone()]));
+                // (The range error is no error of the view's code: it goes on by itself, as where the
+                // element of a plain array is read.)
+                self.uncaught_from_here(&mut catching);
                 let (i, ity) = match signed {
                     true => (self.cast_to(i, Ty::U64, Ty::I64), Ty::I64),
                     false => (i, Ty::U64),
@@ -192,10 +196,7 @@ impl FnLower<'_, '_> {
             let out = Place::local(args[args.len() - if throws { 4 } else { 2 }]);
             self.assign(proj(&out, Proj::Deref(ty)), Rvalue::Use(r));
         }
-        if caught.is_some() {
-            self.pop_scope();
-            self.scopes.pop();
-        }
+        self.uncaught_from_here(&mut catching);
         self.terminate(Terminator::Return(unit()));
         if let Some((vt, slot, handler)) = caught {
             self.switch_to(handler);
@@ -203,6 +204,14 @@ impl FnLower<'_, '_> {
             self.assign(to(3, vt), Rvalue::Use(Operand::Copy(Place::local(slot))));
             self.assign(to(2, Ty::U8), Rvalue::Use(cint(1, Ty::U8)));
             self.terminate(Terminator::Return(unit()));
+        }
+    }
+
+    /// Ends the scopes in which [`Self::view_glue`] takes the errors of the view's code, where they are open.
+    fn uncaught_from_here(&mut self, catching: &mut bool) {
+        if std::mem::take(catching) {
+            self.pop_scope();
+            self.scopes.pop();
         }
     }
 }
