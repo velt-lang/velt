@@ -1,0 +1,3 @@
+const m = /(a)?b/.exec("b"); if (m) { console.log(m[1] === undefined, m[1] ?? "none", m.length, m.index); console.log(m); const [all, a] = m; console.log(all, a === undefined, a ?? "d"); }
+const u = /^(\w+):\/\/(\w+)(?::(\d+))?$/.exec("http://host"); if (u) { const port = u[3] ?? "80"; console.log(port, u[3] ? "port" : "noport"); const { groups, index } = u; console.log(groups, index); }
+const q = /x/.exec("y"); console.log(q, q?.[1], q === null);

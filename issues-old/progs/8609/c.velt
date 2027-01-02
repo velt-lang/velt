@@ -1,0 +1,3 @@
+class G { #secret = 7; get d() { return this.#secret; } set d(v: number) { this.#secret = v; } m() { return Object.keys(this).join(); } constructor(k: string) { (this as any)[k] = 1; } toJSON() { return { ...this }; } }
+const g = new G("dyn"); (g as any).e = 2; console.log(g, g.m(), JSON.stringify(g), g.d, Object.entries(g)); (g as any).d = 8; console.log(g.d, Object.keys(g));
+const h = new G("other"); console.log(h, h.m());

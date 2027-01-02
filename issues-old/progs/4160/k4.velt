@@ -1,0 +1,2 @@
+class Conn { me: Conn | null = null; link() { this.me = this; } [Symbol.dispose]() { console.log("closed"); } }
+function main() { { using c = new Conn(); c.link(); console.log("in"); } console.log("end"); } main();

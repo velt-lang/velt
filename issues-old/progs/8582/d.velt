@@ -1,0 +1,5 @@
+interface Ctx<A, S> { a: A; s: S; get(): A; put(s: S): void }
+class C<A, S> implements Ctx<A, S> { constructor(public a: A, public s: S) {} get() { return this.a; } put(s: S) { this.s = s; } }
+function g<S, T>(v: any): string { const c = v as Ctx<S, T>; return String(c.get()) + String(c.s); }
+function h<S>(v: any, s: S[]): number { const c = v as Ctx<any, S[]>; c.put(s); return c.s.length; }
+console.log(g<number, string>(new C(1, "a")), h<number>(new C("k", [1]), [1, 2, 3]));

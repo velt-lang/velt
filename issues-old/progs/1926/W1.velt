@@ -1,0 +1,7 @@
+type State = { count: number };
+class Service { s: State; constructor(s: State) { this.s = s; } hit(): void { this.s.count++; } }
+const config: State = { count: 0 };
+const service = new Service(config);
+const lock = new RwLock({ n: 1 });
+function main(): void { service.hit(); console.log(lock.read((v) => v.n + config.count)); }
+main();

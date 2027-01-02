@@ -1,0 +1,6 @@
+admin U { name: 'n', role: 'admin' } {"name":"n","role":"admin"} [ 'name', 'role' ]
+[ U { name: 'n', idx: 0 }, U { name: 'n', idx: 1 } ] [ 0, 1 ]
+Map(1) { 'k' => U { name: 'n', idx: 1 } } 1
+T { v: [ 1 ], w: { deep: 1 } } { v: [ 1 ], w: { deep: 1 } } {"v":[1],"w":{"deep":1}}
+{ deep: 2 } T { v: [ 1 ], w: { deep: 2 } }
+exit 0

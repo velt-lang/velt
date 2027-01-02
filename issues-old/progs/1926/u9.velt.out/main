@@ -1,5 +1,5 @@
 u9.velt:1:37: error: `promiseResolve` cannot initialize module constant `p`: it is async
-  --> /home/user/w/kept/std/prelude/promise.velt:125:23: is async
+  --> /home/user/w/all/std/prelude/promise.velt:125:23: is async
   = note: module constants are evaluated at each use, so a call that initializes one must have no effects, no loops or recursion, and must not throw or await
   = note: compute it in `main` and pass it on, or make `p` a function: `function p() { return ...; }`
 

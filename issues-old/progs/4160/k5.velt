@@ -1,0 +1,3 @@
+class Conn { [Symbol.dispose]() { console.log("closed"); } }
+function open(): Conn { return new Conn(); }
+function main() { { using c = open(); console.log("in"); } console.log("end"); } main();

@@ -1,0 +1,138 @@
+// check: no leaks
+// `using x = e` runs the hook at the end of the block also when something else holds the object,
+// as JavaScript does (#4160): a pool's list, a field of the object itself or of another, a closure.
+// What holds it drops it later without the hook.
+class Conn {
+  id: number;
+  open = true;
+
+  constructor(id: number) {
+    this.id = id;
+  }
+
+  [Symbol.dispose]() {
+    this.open = false;
+    console.log(`closed ${this.id}`);
+  }
+}
+
+const all: Conn[] = [];
+function open(id: number): Conn {
+  const c = new Conn(id);
+  all.push(c);
+  return c;
+}
+
+class Self {
+  self: Self | null = null;
+  id: number;
+
+  constructor(id: number) {
+    this.id = id;
+  }
+
+  [Symbol.dispose]() {
+    console.log(`self ${this.id}`);
+    this.self = null;
+  }
+}
+function looped(id: number): Self {
+  const s = new Self(id);
+  s.self = s;
+  return s;
+}
+
+class Kid {
+  parent: Tree | null = null;
+}
+class Tree {
+  kids: Kid[] = [];
+  name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+
+  add(k: Kid): void {
+    k.parent = this;
+    this.kids.push(k);
+  }
+
+  [Symbol.dispose]() {
+    console.log(`tree ${this.name} ${this.kids.length}`);
+    for (const k of this.kids) {
+      k.parent = null;
+    }
+    this.kids = [];
+  }
+}
+function build(): Tree {
+  const t = new Tree("root");
+  t.add(new Kid());
+  return t;
+}
+
+class Sub extends Conn {
+  override [Symbol.dispose]() {
+    console.log("sub");
+    this.open = false;
+  }
+}
+function openSub(id: number): Conn {
+  const c = new Sub(id);
+  all.push(c);
+  return c;
+}
+
+function early(): string {
+  for (let i = 0; i < 3; i++) {
+    using c = open(10 + i);
+    if (i === 1) {
+      return `left ${c.id} ${c.open}`;
+    }
+  }
+  return "end";
+}
+
+async function later(): Promise<void> {
+  using c = open(20);
+  await Promise.resolve();
+  console.log("awaited", c.open);
+}
+
+async function main(): Promise<void> {
+  {
+    using c = open(1);
+    console.log("in", c.open);
+  }
+  console.log("after", all.length, all[0].open);
+  {
+    using a = open(2);
+    using b = open(3);
+    console.log("two", a.id, b.id);
+  }
+  {
+    using s = looped(4);
+    console.log("looped", s.self === s);
+  }
+  {
+    using t = build();
+    console.log("built", t.kids.length);
+  }
+  {
+    using d = openSub(5);
+    console.log("sub is open", d.open);
+  }
+  console.log(early());
+  await later();
+  try {
+    using c = open(30);
+    throw new Error(`at ${c.id}`);
+  } catch (e) {
+    console.log((e as Error).message);
+  }
+  console.log(all.map((c) => `${c.id}:${c.open}`).join(" "));
+  all.length = 0;
+  console.log("end");
+}
+main();

@@ -61,7 +61,7 @@
 6342	OWNER	interface extending a class still refused with a message; issue asks for a language decision	6342/b1.velt
 6301	NICE	typed array read past its end still panics where undefined is expected (u[9] ?? 2 too; Node 1 2)	6301/b1.velt 6301/p1.velt
 6297	LATER	new member on a class instance through a cast still refused; issue says not needed for 0.7.0	6297/b1.velt
-6288	MUST	Promise<Promise<T>> still ICE for returned promise/call/variable; generic timed<T>(fn: () => T): Promise<T> with an async fn prints Promise { 3 }, Node 3, no message (v0.6.0 same)	6288/b1.velt 6288/p5.velt
+6288	LATER	Promise<Promise<T>> still ICE for returned promise/call/variable; generic timed<T>(fn: () => T): Promise<T> with an async fn prints Promise { 3 }, Node 3, no message (v0.6.0 same)	6288/b1.velt 6288/p5.velt
 6276	DONE	ran read-only array, assignment, undefined/null elements, ?:, tuple, untyped literal, spread, reverse and Map entries: same rejections as Node	6276/p1.velt 6276/b1.velt
 6266	TRACK	release tracker; unticked item needs the public registry and network, not checked	
 6254	LATER	f32 Math is still widened by a function from a destructured parameter: other(2) gives 1.4142135623730951 instead of the f32 digits	6254/p1.velt

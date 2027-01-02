@@ -1,0 +1,2 @@
+const m = /(\w)(\w)?/.exec("ab")!; console.log(m.slice(1), m.map((x) => x), m.join("-"), [...m], m.includes("a"));
+for (const x of m) console.log(x); function show(a: string[]) { console.log(a.length); } show(m);

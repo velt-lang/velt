@@ -1,0 +1,2 @@
+function same<T, K extends keyof T>(t: T, k: K, v: T[K]): boolean { return t[k] === v; }
+console.log(same({ id: 2 as string | number }, "id", 2), same({ id: 3 }, "id", 3), same({ id: "s" }, "id", "s"));

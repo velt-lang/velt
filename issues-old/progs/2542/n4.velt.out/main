@@ -1,0 +1,19 @@
+n4.velt:2:51: error: cannot use `ws` (`W[]`) as `N[]`
+  = note: TypeScript allows this, but other code still sees `ws` as `W[]`: storing a `N` that is not a `W` into it through the `N[]` would break that
+  = note: convert a copy instead: `[...ws]` or `ws.map((x): N => x)` (a new `N[]`)
+
+n4.velt:2:63: error: a value of type `W` converts to `N` by copying its fields, and this program compares `N` values with `===` or `!==`: two copies of one object are not `===`
+  --> n4.velt:2:108: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `N` made from a `W` value is a new object with the same field values
+  = note: build the new object explicitly, `(x) => ({ a: x.a })` with `.map` (a new object in TypeScript too), or declare the parameter or variable as `W`
+
+n4.velt:2:119: error: a value of type `W` converts to `N` by copying its fields, and this program compares `N` values with `===` or `!==`: two copies of one object are not `===`
+  --> n4.velt:2:108: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `N` made from a `W` value is a new object with the same field values
+  = note: build the new object explicitly, `(x) => ({ a: x.a })` with `.map` (a new object in TypeScript too), or declare the parameter or variable as `W`
+
+n4.velt:2:139: error: a value of type `W` converts to `N` by copying its fields, and this program compares `N` values with `===` or `!==`: two copies of one object are not `===`
+  --> n4.velt:2:108: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `N` made from a `W` value is a new object with the same field values
+  = note: build the new object explicitly, `(x) => ({ a: x.a })` with `.map` (a new object in TypeScript too), or declare the parameter or variable as `W`
+exit 1

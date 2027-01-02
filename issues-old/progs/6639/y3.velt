@@ -1,0 +1,2 @@
+type A = { format: number };
+function main(): void { const pair = <K, V>(k: string, v: string): [K, V] => [JSON.parse<K>(k), JSON.parse<V>(v)]; console.log(pair<string[], A>('["k"]', '{"format":7}')); } main();

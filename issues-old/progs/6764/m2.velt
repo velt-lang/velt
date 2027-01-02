@@ -1,0 +1,2 @@
+class I { k = 3; q(a: number, b: number = this.k): string { return a + "/" + b; } run() { const f = this.q.bind(this); return [5, 6].map(f).join(); } }
+console.log(new I().run());

@@ -1,0 +1,7 @@
+class P { x = 1; y = "s"; } const p = new P(); (p as any).tag = "t"; (p as any)["n"] = 5;
+console.log(p, [p], { p }, JSON.stringify(p), JSON.stringify({ p, l: [p] }));
+console.log(Object.keys(p), Object.values(p), Object.entries(p)); for (const k in p) console.log(k);
+console.log("tag" in p, Object.hasOwn(p, "tag"), (p as any).hasOwnProperty("n"), "zz" in p);
+console.log({ ...p }, { z: 0, ...p, x: 9 }); const { x, ...rest } = p; console.log(x, rest); console.log(Object.assign({}, p), Object.assign({ q: 1 }, p));
+console.log(Reflect.ownKeys(p as any), (p as any).tag, (p as any).n + 1);
+delete (p as any).tag; console.log(p, Object.keys(p), "tag" in p); (p as any).tag = "again"; console.log(p);

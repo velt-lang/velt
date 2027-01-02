@@ -1,0 +1,4 @@
+class P { x = 1; } const p = new P(); (p as any).tag = "t";
+const r = p as any as Record<string, any>; r["age"] = 30; console.log(r["age"], Object.keys(r), r.tag, p); 
+Object.defineProperty(p as any, "hid", { value: 1, enumerable: false }); console.log(Object.keys(p), (p as any).hid);
+function f(o: any) { o.viaParam = 1; } const p2 = new P(); (p2 as any).a = 1; try { f(p2); console.log(p2); } catch (e) { console.log((e as Error).message); }

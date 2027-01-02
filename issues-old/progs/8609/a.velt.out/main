@@ -1,0 +1,14 @@
+P { x: 1, y: 's', tag: 't', n: 5 } [ P { x: 1, y: 's', tag: 't', n: 5 } ] { p: P { x: 1, y: 's', tag: 't', n: 5 } } {"x":1,"y":"s","tag":"t","n":5} {"p":{"x":1,"y":"s","tag":"t","n":5},"l":[{"x":1,"y":"s","tag":"t","n":5}]}
+[ 'x', 'y', 'tag', 'n' ] [ 1, 's', 't', 5 ] [ [ 'x', 1 ], [ 'y', 's' ], [ 'tag', 't' ], [ 'n', 5 ] ]
+x
+y
+tag
+n
+true true true false
+{ x: 1, y: 's', tag: 't', n: 5 } { z: 0, x: 9, y: 's', tag: 't', n: 5 }
+1 { y: 's', tag: 't', n: 5 }
+{ x: 1, y: 's', tag: 't', n: 5 } { q: 1, x: 1, y: 's', tag: 't', n: 5 }
+[ 'x', 'y', 'tag', 'n' ] t 6
+P { x: 1, y: 's', n: 5 } [ 'x', 'y', 'n' ] false
+P { x: 1, y: 's', n: 5, tag: 'again' }
+exit 0

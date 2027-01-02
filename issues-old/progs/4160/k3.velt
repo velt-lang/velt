@@ -1,0 +1,3 @@
+class Conn { constructor() { all.push(this); } [Symbol.dispose]() { console.log("closed"); } }
+const all: Conn[] = [];
+function main() { { using c = new Conn(); console.log("in"); } console.log("end", all.length); } main();

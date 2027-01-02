@@ -1,0 +1,3 @@
+m4.velt:2:95: error: cannot infer type parameter `U` of method `map`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+exit 1

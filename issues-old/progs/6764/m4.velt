@@ -1,0 +1,2 @@
+class I { r(a: number, b: number = a): string { return a + ":" + b; } }
+const i = new I(); const x: any = i.r; console.log(x(1), x(1, 4)); const g = i.r; console.log([1].map(x).join());

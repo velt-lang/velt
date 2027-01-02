@@ -1,0 +1,2 @@
+import { first } from "./c";
+console.log(1);

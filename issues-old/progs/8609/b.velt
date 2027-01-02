@@ -1,0 +1,3 @@
+class P { x = 1; } const a = new P(); const b = new P(); (a as any).k = 1; console.log(Object.keys(a), Object.keys(b), JSON.stringify(b));
+const q: any = a; q.k++; q.k += 2; console.log(a, q.k, (a as any).k); console.log(a === q, new Set<any>([a, q]).size);
+class S extends P { z = 3; } const s = new S(); (s as any).more = [1, 2]; const up: P = s; console.log(up, JSON.stringify(up), Object.keys(up), { ...up }); (up as any).late = true; console.log(s);

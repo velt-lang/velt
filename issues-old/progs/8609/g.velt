@@ -1,0 +1,4 @@
+class A { x = 1; copy() { return { ...this }; } keys() { return Object.keys(this); } json() { return JSON.stringify(this); } }
+const a = new A(); (a as any).k = 2; console.log(a.copy(), a.keys(), a.json(), { ...a });
+class B { copy() { return { ...this }; } } const b = new B(); (b as any).k = 2; console.log(b.copy(), { ...b });
+class C { #p = 1; x = 1; copy() { return { ...this }; } p() { return this.#p; } } const c = new C(); (c as any).k = 2; console.log(c.copy(), { ...c }, c.p());

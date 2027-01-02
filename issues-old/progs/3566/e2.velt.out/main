@@ -1,0 +1,20 @@
+e2.velt:1:50: error: no method named `slice` found for type `RegExpMatch`
+
+e2.velt:1:62: error: no method named `map` found for type `RegExpMatch`
+
+e2.velt:1:67: error: type annotations needed for parameter `x`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+e2.velt:1:79: error: no method named `join` found for type `RegExpMatch`
+
+e2.velt:1:94: error: cannot spread a value of type `RegExpMatch` into an array
+  = note: what `for...of` iterates can be spread: arrays, strings, `Map`s, generators and iterables (values with a `[Symbol.iterator]()` method)
+
+e2.velt:1:100: error: no method named `includes` found for type `RegExpMatch`
+
+e2.velt:2:17: error: cannot iterate over a value of type `RegExpMatch`
+  = note: `for...of` works on arrays (`T[]`), on `Map`s and classes with an `entries()` method, and on iterables: values with a `[Symbol.iterator]()` method (`implements Iterable<T>`)
+
+e2.velt:2:95: error: mismatched types
+  = note: expected string[], found RegExpMatch
+exit 1

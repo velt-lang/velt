@@ -1,0 +1,3 @@
+interface HasId { id: string | number }
+function show<T extends HasId>(t: T, id: T["id"]) { console.log(id, typeof id); }
+show({ id: "a" as string | number }, 2);

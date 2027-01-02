@@ -1,0 +1,3 @@
+class Conn { [Symbol.dispose]() { console.log("closed"); } }
+let f: () => void = () => {};
+function main() { { using c = new Conn(); f = () => { console.log(typeof c); }; console.log("in"); } f(); console.log("end"); } main();

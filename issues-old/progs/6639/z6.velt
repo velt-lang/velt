@@ -1,0 +1,1 @@
+const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T; console.log(copy({ a: [1, 2] }).a.length);

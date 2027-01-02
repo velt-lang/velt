@@ -1,0 +1,6 @@
+type State = { count: number };
+function wrap(t: State): any { return t; }
+const raw: State = { count: 0 };
+const s = wrap(raw);
+const lock = new Mutex({ n: 0 });
+function go() { lock.with((m) => { m.n += raw.count + 1; console.log(m.n); }); } go();

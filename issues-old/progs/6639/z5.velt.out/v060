@@ -1,0 +1,2 @@
+z5.velt:1:19: error: cannot infer the type of field `get` from its initializer; write `get: T = ...`
+exit 1

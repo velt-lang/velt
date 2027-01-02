@@ -1,0 +1,1 @@
+type A = { format: number }; const read = <T,>(s: string): T => JSON.parse(s) as T; console.log(read<A>('{"format":1}').format);

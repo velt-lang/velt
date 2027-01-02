@@ -1,0 +1,1 @@
+class V { move(p: [number, number]) { p[0] += 1; } } const t: [number, number] = [1, 2]; const v = new V(); function f() { v.move(t); v.move(t); return t[0]; } console.log(f(), t);

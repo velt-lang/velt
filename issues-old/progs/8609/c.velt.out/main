@@ -1,0 +1,4 @@
+G { dyn: 1, e: 2 } dyn,e {} 7 [ [ 'dyn', 1 ], [ 'e', 2 ] ]
+8 [ 'dyn', 'e' ]
+G { other: 1 } other
+exit 0

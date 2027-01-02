@@ -1,0 +1,2 @@
+function w(x: [number, number]) { x[1] = 7; }
+function go() { const t: [number, number] = [1, 2]; const g = () => t[0]; w(t); console.log(t, g()); } go();

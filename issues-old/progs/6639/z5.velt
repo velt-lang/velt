@@ -1,0 +1,1 @@
+class Api { get = <T>(s: string): T => JSON.parse<T>(s); } console.log(new Api().get<{ a: number }>('{"a":2}').a);

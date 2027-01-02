@@ -1,0 +1,3 @@
+interface Ctx<A, S> { a: A; s: S; both(a: A, s: S): string }
+class C<A, S> implements Ctx<A, S> { constructor(public a: A, public s: S) {} both(a: A, s: S) { return String(a) + "|" + String(s); } }
+const v: any = new C("x", 1); const c = v as Ctx<any, number>; console.log(c.both("y", 2));

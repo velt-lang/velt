@@ -1,0 +1,3 @@
+type W = { a: number; b: number }; type N = { a: number };
+const w: W = { a: 1, b: 2 }; const ns: N[] = [w, w];
+console.log(new Set<N>(ns).size, ns[0] === ns[1]);

@@ -1,0 +1,2 @@
+class I { r(a: number, b: number = a): string { return a + ":" + b; } }
+const i = new I(); const g = i.r; const h: (a: number, b: number) => string = g; console.log(h(1, 4));

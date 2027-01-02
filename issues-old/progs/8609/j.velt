@@ -1,0 +1,2 @@
+class P { x = 1; } class S extends P { z = 3; } const up: P = new S(); console.log({ ...up });
+console.log({ ...new Error("boom") });

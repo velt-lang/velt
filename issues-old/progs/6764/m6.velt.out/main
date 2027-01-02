@@ -1,0 +1,2 @@
+m6.velt:2:47: error: this function takes 1 argument but 2 arguments were supplied
+exit 1

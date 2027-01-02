@@ -1,0 +1,2 @@
+function keep(x: [number, number]) { return { x }; }
+const t: [number, number] = [1, 2]; const k = keep(t); const g = () => t[0]; k.x[0] = 9; console.log(t, g());

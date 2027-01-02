@@ -1,0 +1,4 @@
+const e = new Error("boom"); console.log({ ...e }, Object.keys(e)); (e as any).code = "E1"; console.log({ ...e }, Object.assign({}, e), Object.entries(e));
+class V { x = 1; equals(o: V) { return JSON.stringify(this) === JSON.stringify(o); } } const v = new V(); const w = new V(); console.log(v.equals(w)); (v as any).t = 1; console.log(v.equals(w), v.equals(v));
+async function t(x: V) { await null; return (x as any).t; } console.log(await t(v)); const cl = () => (v as any).t; console.log(cl());
+for (const [k, val] of Object.entries(v)) console.log(k, val); const { t: tt } = v as any; console.log(tt); console.log(`${JSON.stringify([v, w])}`, (v as any)?.t, typeof (v as any).t, typeof (w as any).t);

@@ -1,0 +1,22 @@
+in true
+closed 1
+after 1 false
+two 2 3
+closed 3
+closed 2
+looped true
+self 4
+built 1
+tree root 1
+sub is open true
+sub
+closed 10
+closed 11
+left 11 true
+awaited true
+closed 20
+closed 30
+at 30
+1:false 2:false 3:false 5:false 10:false 11:false 20:false 30:false
+end
+exit 0

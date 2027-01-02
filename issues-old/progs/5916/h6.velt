@@ -1,0 +1,2 @@
+interface User { id: string | number; n: string } function find<T extends { id: string | number }>(xs: T[], id: T["id"]): T | undefined { return xs.find((x) => x.id === id); }
+const us: User[] = [{ id: 1, n: "ann" }, { id: "b", n: "bob" }]; console.log(find(us, 1)?.n, find(us, "b")?.n);

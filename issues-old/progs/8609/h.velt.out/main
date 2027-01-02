@@ -1,0 +1,3 @@
+h.velt:1:152: error: `Object.entries` needs an object, found `Error`
+  = note: they take an object, a class or struct instance or a `Record`; a `Map` has `m.values()` and `m.entries()`
+exit 1

@@ -1,0 +1,4 @@
+interface Ctx<A, S> { a: A; s: S; get(): A; put(s: S): void; both(a: A, s: S): string }
+class C<A, S> implements Ctx<A, S> { constructor(public a: A, public s: S) {} get() { return this.a; } put(s: S) { this.s = s; } both(a: A, s: S) { return String(a) + "|" + String(s); } }
+function f<S>(v: any, s: S): string { const c = v as Ctx<any, S>; c.put(s); return String(c.get()) + String(c.s) + c.both(v.a, s); }
+console.log(f<number>(new C("x", 1), 2), f<string>(new C(3, "q"), "w"));

@@ -1,0 +1,2 @@
+type W = { a: number; b: number }; type N = { a: number };
+const ws: W[] = [{ a: 1, b: 2 }]; const ns: N[] = ws; ns.push(ws[0]); console.log([...new Set(ns)].length, ns.indexOf(ws[0]), ns.includes(ws[0]));

@@ -1,0 +1,4 @@
+class Conn { [Symbol.dispose]() { console.log("closed"); } }
+const all: Conn[] = [];
+function reg(c: Conn) { all.push(c); }
+function main() { { using c = new Conn(); reg(c); console.log("in"); } console.log("end", all.length); } main();

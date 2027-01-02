@@ -1,0 +1,1 @@
+const t: [number, number] = [1, 2]; const g = () => t[0]; const list = [t]; list[0][1] = 8; console.log(t, g());

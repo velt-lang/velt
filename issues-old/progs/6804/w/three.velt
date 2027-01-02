@@ -1,0 +1,2 @@
+import type { S } from "./b";
+function main() { console.log(1); }

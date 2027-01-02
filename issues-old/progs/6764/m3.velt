@@ -1,0 +1,3 @@
+class I { r(a: number, b: number = a): string { return a + ":" + b; } other(a: number): string { return "o" + a; } }
+const i = new I(); const o = { f: i.r }; const w: (a: number) => string = o.f; console.log(w(1));
+const all = [i.r, i.other]; console.log(all[0](1), all[1](2));

@@ -1,0 +1,8 @@
+k1.velt:4:47: error: cannot move `c` out of its `using` declaration
+  --> k1.velt:4:27: declared with `using` here
+  = note: `c` is disposed at the end of its block; pass it to a function that borrows it, or declare it with `const` to hand it over
+
+k1.velt:4:27: error: use of moved value `c`
+  --> k1.velt:4:47: value moved here
+  = note: `c` has a type that is not Copy; use it before moving it, pass it to a function instead (a borrow), or move a copy: `c.clone()`
+exit 1

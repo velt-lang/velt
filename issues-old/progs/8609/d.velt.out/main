@@ -1,0 +1,6 @@
+E1 [ 'code' ] {"code":"E1"} { message: 'boom' }
+E1 boom
+404 [ 'name', 'status' ]
+L 1 [ [ 'a', 1 ] ] [ 'label' ]
+u [ 'zone' ] 0
+exit 0

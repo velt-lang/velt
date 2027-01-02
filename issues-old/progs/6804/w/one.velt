@@ -1,0 +1,5 @@
+const FEW = ["a", "b"];
+const ALL = ["x", ...FEW];
+function find(s: string): number { const l = "y"; return ALL.indexOf(s) + ALL.indexOf(l); }
+export const first = find("a");
+console.log(1);

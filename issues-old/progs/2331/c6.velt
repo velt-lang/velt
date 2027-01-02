@@ -1,0 +1,1 @@
+function sum(p: [number, number]) { return p[0] + p[1]; } const O: [number, number] = [1, 2]; function f() { return sum(O); } console.log(f(), O);

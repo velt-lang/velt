@@ -1,0 +1,4 @@
+const e = new Error("boom"); (e as any).code = "E1"; console.log((e as any).code, Object.keys(e), JSON.stringify(e), { ...e }); try { throw e; } catch (x) { console.log((x as any).code, (x as Error).message); }
+class My extends Error { constructor(m: string) { super(m); this.name = "My"; } } const m = new My("a"); (m as any).status = 404; try { throw m; } catch (x) { if (x instanceof My) console.log((x as any).status, Object.keys(x)); }
+const mp = new Map([["a", 1]]); (mp as any).label = "L"; console.log((mp as any).label, mp.size, [...mp], Object.keys(mp));
+const dt = new Date(0); (dt as any).zone = "u"; console.log((dt as any).zone, Object.keys(dt), dt.getTime());

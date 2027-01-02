@@ -1,0 +1,6 @@
+class Hosts { names: string[]; constructor(n: string[]) { this.names = n; } first(): string { return this.names[0]; } }
+const names = ["a", "b"];
+const hosts = new Hosts(names);
+const lock = new RwLock({ n: 1 });
+function main(): void { console.log(hosts.first(), lock.read((v) => v.n + names.length)); }
+main();

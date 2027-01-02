@@ -1,0 +1,5 @@
+class G { #s = 7; constructor(k: string) { (this as any)[k] = 1; } copy() { return { ...this }; } all() { return Object.assign({}, this); } n() { return Object.keys(this).length; } s() { return this.#s; } } const g = new G("dyn"); console.log(g.copy(), g.all(), g.n(), { ...g });
+class H { x = 0; constructor(k: string) { (this as any)[k] = 1; } copy() { return { ...this }; } } console.log(new H("dyn").copy());
+class J { constructor() { } toJSON() { return { ...this }; } } const j = new J(); (j as any).e = 2; console.log(JSON.stringify(j), j.toJSON());
+class K { x = 1; toJSON() { return { ...this }; } } const k = new K(); (k as any).e = 2; console.log(JSON.stringify(k), JSON.stringify({ k }), k.toJSON());
+class S extends K { z = 3; } const s = new S(); (s as any).more = 1; const u: K = s; console.log({ ...u }, u.toJSON());

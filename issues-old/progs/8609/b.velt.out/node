@@ -1,0 +1,6 @@
+[ 'x', 'k' ] [ 'x' ] {"x":1}
+P { x: 1, k: 4 } 4 4
+true 1
+S { x: 1, z: 3, more: [ 1, 2 ] } {"x":1,"z":3,"more":[1,2]} [ 'x', 'z', 'more' ] { x: 1, z: 3, more: [ 1, 2 ] }
+S { x: 1, z: 3, more: [ 1, 2 ], late: true }
+exit 0

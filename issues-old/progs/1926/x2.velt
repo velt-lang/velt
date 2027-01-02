@@ -1,0 +1,5 @@
+class Cfg { constructor(public hosts: string[]) {} }
+const HOSTS = ["a", "b"]; const cfg = new Cfg(HOSTS);
+async function w(i: number): Promise<string> { return HOSTS[i % 2] + cfg.hosts.length; }
+const rs = await Promise.all([0, 1, 2].map((i) => spawn(w(i)))); console.log(rs);
+const ch = new RwLock({ n: 1 }); console.log(ch.read((v) => HOSTS.length + v.n));

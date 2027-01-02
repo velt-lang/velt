@@ -1,0 +1,2 @@
+type A = { format: number };
+function main(): void { const parse = <T>(s: string): T => { const v = JSON.parse<T>(s); return v; }; console.log(parse<A>('{"format":2}')); } main();

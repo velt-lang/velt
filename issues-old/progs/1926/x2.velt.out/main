@@ -1,0 +1,4 @@
+x2.velt:5:54: error: the function passed to `read` may use module state: it uses `HOSTS`
+  = note: `read` blocks the thread while it waits for the lock, so module-level `let`s and kept constants cannot be used under it: two tasks could wait for each other
+  = note: read what you need before `read` and pass it in, and store what it returns after
+exit 1

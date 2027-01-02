@@ -1,0 +1,6 @@
+[ 'a', 'b' ] [ 'ab', 'a', 'b' ] ab-a-b [ 'ab', 'a', 'b' ] true
+ab
+a
+b
+3
+exit 0

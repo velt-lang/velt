@@ -1,0 +1,3 @@
+interface Named { name: string; hi(): string } class U implements Named { name = "n"; hi() { return this.name; } } const u: Named = new U(); (u as any).role = "admin"; console.log((u as any).role, u, JSON.stringify(u), Object.keys(u));
+const list: U[] = [new U(), new U()]; list.forEach((v, i) => { (v as any).idx = i; }); console.log(list, list.map((v) => (v as any).idx)); const mm = new Map([["k", list[1]]]); console.log(mm, (mm.get("k") as any).idx);
+class T<V> { v: V; constructor(v: V) { this.v = v; } } const t = new T([1]); (t as any).w = { deep: 1 }; console.log(t, { ...t }, JSON.stringify(t)); (t as any).w.deep = 2; console.log((t as any).w, t);
