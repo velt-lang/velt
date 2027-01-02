@@ -149,7 +149,8 @@ fn a_handler_that_was_taken_out_is_no_other_program() {
     let case = Case::start(&program("", "one", ""), &[]);
     let mark = case.save("part.velt", &part(""));
     case.says(mark, CHECKED);
-    let taken_out = "was removed, but live values may still call it";
+    // (Its old code is called on each line.)
+    let taken_out = "a function in `part` (part.velt) is gone, and its old code is still called";
     for _ in 0..2 {
         let more = "  if (all.length < 2) { add(() => \"more\"); }\n";
         let mark = case.save("part.velt", &part(more));

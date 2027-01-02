@@ -327,17 +327,22 @@ impl Carried {
         let session = session.ready();
         let stopped = session.stopped().map(velt_codegen_cl::stopped_for);
         let first = (self.stale).look_at_first(stopped, session.may_stop());
-        let told = first.or_else(|| {
-            (self.stale).look(
+        let asks = session.takes_part();
+        let told =
+            first.or_else(|| (self.stale).look(Instant::now(), |name| session.living(name), asks));
+        let session = std::cell::RefCell::new(session);
+        let told = told.or_else(|| {
+            (self.stale).look_at_gone(
                 Instant::now(),
-                |name| session.living(name),
-                session.takes_part(),
+                || session.borrow_mut().watch_gone(),
+                || session.borrow().gone_that_runs(),
+                asks,
             )
         });
         if let Some(mut told) = told {
             if let Told::Stale { reason, program } = &mut told {
                 crate::style::line(format_args!(
-                    "velt dev: {reason}: the program restarts with the new version"
+                    "velt dev: {reason}: the program restarts with the new version, and its state starts over"
                 ));
                 *program = self.running(flags);
             }

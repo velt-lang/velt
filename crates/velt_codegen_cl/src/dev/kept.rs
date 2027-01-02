@@ -65,6 +65,19 @@ impl Change {
             .collect()
     }
 
+    /// The functions of the program's own whose address the running version, whose facts are `facts`, took and that
+    /// the next one has no use for.
+    pub fn given_away(&self, facts: &Facts) -> Vec<String> {
+        // (Most saves leave none: then the functions of the program aren't gone through.)
+        let new = |k: &&String| !facts.unused.contains(*k);
+        let Some(unused) = self.unused.as_ref().filter(|u| u.iter().any(|k| new(&k))) else {
+            return vec![];
+        };
+        classify::given_away(facts, &|k| unused.contains(k))
+            .cloned()
+            .collect()
+    }
+
     /// The functions changed and new, by index.
     pub fn at(&self) -> Vec<usize> {
         self.funcs.iter().map(|(i, ..)| *i).collect()

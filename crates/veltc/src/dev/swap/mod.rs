@@ -683,8 +683,9 @@ fn attempt(
     let files = files_read(&sess, opts, carried);
     if taken {
         (carried.keeper).runs(&mut sess, &files, super::kept_start::after_a_save());
-        let first = session.may_stop();
-        carried.stale.swapped(left, &files, first);
+        let may = (session.may_stop(), session.has_gone());
+        carried.stale.root = velt_common::shown::shown(&opts.input).to_string();
+        carried.stale.swapped(left, &files, may);
     }
     Some(match outcome {
         Ok(Reload::Swapped { functions }) => Reloaded::Swapped { functions, files },

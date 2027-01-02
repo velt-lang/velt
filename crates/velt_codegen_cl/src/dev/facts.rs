@@ -45,6 +45,8 @@ pub(crate) struct FunctionFacts {
     pub address_refs: Vec<String>,
     /// What it calls by name in a loop ([`super::rounds`]).
     pub called_again: Box<[u64]>,
+    /// May its code run on for as long as it likes without a call of it ([`rounds::runs_on`])?
+    pub runs_on: bool,
 }
 
 /// Facts about a whole version.
@@ -81,6 +83,8 @@ pub(crate) struct Facts {
     /// lack: those made before keep their code ([`super::DevSession::may_leave`]). None but while the
     /// two are compared.
     pub leaving: Vec<String>,
+    /// A function that is gone is no reason to restart: whether it is called is seen ([`super::gone`]).
+    pub notes_gone: bool,
 }
 
 impl Facts {
@@ -102,6 +106,7 @@ impl Facts {
             repeated,
             type_tables: FxHashMap::default(),
             leaving: vec![],
+            notes_gone: prev.notes_gone,
         };
         for data in &program.statics {
             for (_, target) in &data.relocs {
@@ -288,6 +293,7 @@ pub(crate) fn function_facts(
         pinned_refs,
         address_refs,
         called_again: rounds::called_again(program, func),
+        runs_on: rounds::runs_on(func),
     };
     (fn_facts, main)
 }

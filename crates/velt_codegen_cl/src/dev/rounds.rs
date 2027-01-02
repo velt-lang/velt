@@ -31,9 +31,41 @@ pub(super) fn called_again(program: &Program, func: &Function) -> Box<[u64]> {
         } => Some(print(&program.funcs[f.0 as usize].symbol)),
         _ => None,
     };
-    if !func.blocks.iter().any(|b| called(b).is_some()) {
-        return Box::default();
-    }
+    let calls: FxHashSet<u64> = calls_in_loops(func).filter_map(called).collect();
+    let mut calls: Vec<u64> = calls.into_iter().collect();
+    calls.sort_unstable();
+    calls.into()
+}
+
+/// May a frame of `func` go on for as long as it likes? Where it calls something in a loop; and the step of an async
+/// function or a generator that waits somewhere, which is gone on with from there. (One that waits nowhere is done
+/// when its call is: a callback whose type may be a promise's.)
+pub(super) fn runs_on(func: &Function) -> bool {
+    // What the first word of a step's state says beside where it waits: it begins, or it is given up.
+    let waits = |at: i128| at != 0 && at < 1 << 31;
+    let goes_on = match func.blocks.first().map(|b| &b.term) {
+        Some(Terminator::Switch { cases, .. }) => cases.iter().any(|c| waits(c.0)),
+        _ => true,
+    };
+    let step = func.is_poll || func.symbol.ends_with(&super::roles::step_of(""));
+    step && goes_on || calls_in_loops(func).next().is_some()
+}
+
+/// The blocks of `func` that end with a call and are in a loop.
+fn calls_in_loops(func: &Function) -> impl Iterator<Item = &BasicBlock> {
+    let calls = |b: &&BasicBlock| matches!(b.term, Terminator::Call { .. });
+    let again = match func.blocks.iter().any(|b| calls(&b)) {
+        true => blocks_again(func),
+        false => vec![],
+    };
+    (func.blocks.iter().zip(again))
+        .filter(|(_, again)| *again)
+        .map(|(b, _)| b)
+        .filter(calls)
+}
+
+/// Which blocks of `func` are in a loop; none at all where there is no loop.
+fn blocks_again(func: &Function) -> Vec<bool> {
     let mut next: Vec<Vec<u32>> = func.blocks.iter().map(|b| successors(&b.term)).collect();
     if func.is_poll {
         for (b, next) in func.blocks.iter().zip(&mut next) {
@@ -41,15 +73,10 @@ pub(super) fn called_again(program: &Program, func: &Function) -> Box<[u64]> {
         }
     }
     let back = |(i, next): (usize, &Vec<u32>)| next.iter().any(|&s| s as usize <= i);
-    if !next.iter().enumerate().any(back) {
-        return Box::default();
+    match next.iter().enumerate().any(back) {
+        true => in_loops(&next),
+        false => vec![],
     }
-    let again = in_loops(&next);
-    let calls = func.blocks.iter().zip(again).filter(|(_, again)| *again);
-    let calls: FxHashSet<u64> = calls.filter_map(|(b, _)| called(b)).collect();
-    let mut calls: Vec<u64> = calls.into_iter().collect();
-    calls.sort_unstable();
-    calls.into()
 }
 
 /// Where the step `func` goes on after it left by block `b`: the state's first word says it.

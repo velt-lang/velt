@@ -1,5 +1,5 @@
 // An edit that removes a closure and makes a type the program had none of: every function is lowered
-// again, and the restart still says which closure is gone.
+// again, and the values of those that are gone run their old code (until their calls ask for a restart).
 class Kept {
   constructor(readonly f: () => string) {}
 }
