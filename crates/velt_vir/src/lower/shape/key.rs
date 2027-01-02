@@ -246,6 +246,8 @@ impl Cx<'_> {
             self.c_pointer(t),
             self.tracked(t),
             self.read_builds(t),
+            // Its counts look for the mark of an object that lasts (rc_lasting.rs).
+            self.lasting_class(t),
         ];
         answers
             .iter()

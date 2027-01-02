@@ -15,7 +15,7 @@
 // starts the next one. Its blocks are the C library's (weak_mem.velt `alloc`), outside the leak
 // counters.
 
-import { alloc, free, ld, ld64, st, st64 } from "./weak_mem";
+import { RC_GATED, alloc, free, ld, ld64, st, st64 } from "./weak_mem";
 import {
   CH_BIAS,
   CH_END,
@@ -210,10 +210,14 @@ export function limitOf(ch: usize, end: usize): usize {
 /**
  * Adds object `o` (descriptor `d`), in no set, to `ts`: a new slot at its end, returned. 0: the
  * process has no numbers left, and `o` stays in no set, so a cycle it is the only member of to
- * join one stays allocated.
+ * join one stays allocated. Nor does an object that lasts (velt_vir `rc_lasting.rs`) join one: other
+ * threads read its count word, and it is never garbage. (No other object of the collector's has `RC_GATED`.)
  */
 @inline("always")
 export function add(ts: usize, o: usize, d: usize): usize {
+  if ((ld64(o - 8) & RC_GATED) !== 0) {
+    return 0;
+  }
   const s = ld(ts + TS_END);
   if (s === ld(ts + TS_LIMIT)) {
     return addSlow(ts, o, d);
