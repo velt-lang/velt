@@ -104,6 +104,7 @@ pub(super) const NOTED_BY_STD: &[&str] = &[
     "proxyPrimitive",
     "reactorTls",
     "recordAccessors",
+    "spawns",
     "watchedClosures",
     "yields",
 ];

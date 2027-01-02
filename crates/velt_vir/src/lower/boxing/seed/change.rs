@@ -319,6 +319,7 @@ impl CountedSeed {
         (self.membership_change(next))
             .or_else(|| self.choice_change(next))
             .or_else(|| self.shape_change(next))
+            .or_else(|| self.workers_change(next))
     }
 
     /// One reason of each kind [`CountedSeed::representation_change`] looks for, where that says the first.
