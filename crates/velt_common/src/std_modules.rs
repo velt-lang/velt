@@ -631,8 +631,7 @@ pub fn prelude_order(index_src: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The std folders user code never imports: the prelude (implicit) and `lang/` (what
-/// implements the language).
+/// The std folders user code never imports: the prelude (implicit) and `lang/` (what the language is made of).
 const NOT_IMPORTABLE: [&str; 2] = ["prelude", "lang"];
 
 /// Whether user code (any module not loaded from std) may import the std file at `rel_file`
