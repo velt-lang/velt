@@ -87,7 +87,7 @@ fn a_file_whose_registration_was_inlined_is_never_pure() {
         files: vec![],
         debug_types: vec![],
     };
-    let record = reaches(&program);
+    let record = reaches(&program, &[]);
     // `main`'s own code counts for every file, the inlined file 1 is unknown.
     assert_eq!(record, "files the clock, the file system|?|the file system");
     assert_eq!(of_file(&record, 1).as_deref(), Some(UNKNOWN));
@@ -114,7 +114,7 @@ fn the_start_up_check_of_the_cpu_is_no_input() {
         // The CPU check reads its variables; the process's start ignores `SIGPIPE`.
         let reached = |s: &str| program.externs.iter().any(|e| e.symbol == s);
         assert!(reached("getenv") && reached("signal"), "{target}");
-        assert_eq!(reaches(&program), "-", "{target}");
+        assert_eq!(reaches(&program, &[]), "-", "{target}");
         assert_eq!(super::generator_reaches(&program), "-", "{target}");
     }
 }
@@ -141,7 +141,7 @@ fn a_lock_is_no_input() {
             (program.funcs.iter()).any(|f| f.symbol.contains("P11park__tableN")),
             "{target}: the lock can park"
         );
-        assert_eq!(reaches(&program), "-", "{target}");
+        assert_eq!(reaches(&program, &[]), "-", "{target}");
         assert_eq!(super::generator_reaches(&program), "-", "{target}");
     }
 }
@@ -169,7 +169,7 @@ fn reaching(symbols: &[&str]) -> String {
         files: vec![],
         debug_types: vec![],
     };
-    reaches(&program)
+    reaches(&program, &[])
 }
 
 fn compiled(source: String, target: &str) -> Program {
@@ -204,11 +204,11 @@ fn the_secret_of_a_map_is_no_input() {
             (plain.funcs.iter()).any(|f| super::is_map_secret(&f.symbol)),
             "{target}: the program can draw the secret"
         );
-        assert_eq!(reaches(&plain), "-", "{target}");
+        assert_eq!(reaches(&plain, &[]), "-", "{target}");
         assert_eq!(super::generator_reaches(&plain), "-", "{target}");
         // Random numbers the program asks for count beside it.
         let random = program("Math.random()", target);
-        assert!(reaches(&random).contains("random numbers"), "{target}");
+        assert!(reaches(&random, &[]).contains("random numbers"), "{target}");
     }
 }
 
@@ -400,4 +400,124 @@ fn the_writer_s_items_are_those_of_its_files() {
     ] {
         assert!(!super::is_output_writer(other), "{other}");
     }
+}
+
+/// The executor's calls don't count, and the code of a task does, also where an instance of the
+/// executor's generic code is all that names it. What a program asks the reactor itself does.
+#[test]
+fn the_executor_is_walked_through() {
+    const SPAWN: &str = "_V3stdP4langP5hooksP12sched__spawnN5spawn_T4task";
+    const HELPER: &str = "_V3stdP4langP5hooksP14reactor__epollN4wait";
+    const SOURCE: &str = "_V3stdP4langP5hooksP9sched__ioN8register";
+    let ext = |symbol: &str| ExternFn {
+        symbol: symbol.into(),
+        params: vec![],
+        ret: Ty::Unit,
+        noreturn: false,
+        host: None,
+        c_decl: None,
+        variadic: false,
+        c_abi: None,
+    };
+    let reaching = |main: u32, task: &[Callee]| {
+        let program = Program {
+            aggs: vec![],
+            funcs: vec![
+                func("velt_main", Linkage::Export, &[Callee::Func(FuncId(main))]),
+                func(
+                    SPAWN,
+                    Linkage::Internal,
+                    &[
+                        Callee::Extern(ExternId(0)),
+                        Callee::Func(FuncId(2)),
+                        Callee::Func(FuncId(3)),
+                        Callee::Func(FuncId(4)),
+                    ],
+                ),
+                func(HELPER, Linkage::Internal, &[Callee::Extern(ExternId(1))]),
+                func("_V4taskN4task$poll", Linkage::Internal, task),
+                func(SOURCE, Linkage::Internal, &[Callee::Extern(ExternId(1))]),
+            ],
+            externs: vec![ext("pthread_create"), ext("epoll_wait"), ext("open")],
+            statics: vec![],
+            files: vec![],
+            debug_types: vec![],
+        };
+        reaches(&program, &[])
+    };
+    assert_eq!(reaching(1, &[]), "-");
+    assert_eq!(
+        reaching(1, &[Callee::Extern(ExternId(2))]),
+        "the file system"
+    );
+    // The task itself calls what the executor calls too.
+    assert_eq!(
+        reaching(1, &[Callee::Func(FuncId(2))]),
+        "a C function `epoll_wait`"
+    );
+    assert_eq!(reaching(4, &[]), "a C function `epoll_wait`");
+}
+
+/// A program knows an entry of an object by what its manifest says of it; one it says nothing of
+/// may reach anything.
+#[test]
+fn an_object_s_entry_reaches_what_its_manifest_says() {
+    const CLOCK: &str = "velt_obj__V3stdP4timeN3now";
+    let program = Program {
+        aggs: vec![],
+        funcs: vec![
+            func(
+                "velt_main",
+                Linkage::Export,
+                &[Callee::Extern(ExternId(0)), Callee::Func(FuncId(1))],
+            ),
+            func(CLOCK, Linkage::Import, &[]),
+        ],
+        externs: vec![ExternFn {
+            symbol: "velt_hook_string_trim".into(),
+            params: vec![],
+            ret: Ty::Unit,
+            noreturn: false,
+            host: None,
+            c_decl: None,
+            variadic: false,
+            c_abi: None,
+        }],
+        statics: vec![],
+        files: vec![],
+        debug_types: vec![],
+    };
+    let said = |lines: &[&str]| {
+        let found = crate::driver::std_cache::Found {
+            object: Default::default(),
+            entries: lines.iter().map(|l| l.to_string()).collect(),
+            files: vec![],
+            tls: vec![],
+            statics: vec![],
+            held: vec![],
+            shipped: false,
+            _pinned: None,
+        };
+        reaches(&program, &[("lang_string_trim", found)])
+    };
+    assert_eq!(
+        said(&[
+            "reaches:velt_hook_string_trim -",
+            &format!("reaches:{CLOCK} -")
+        ]),
+        "-"
+    );
+    assert_eq!(
+        said(&[
+            "reaches:velt_hook_string_trim -",
+            &format!("reaches:{CLOCK} the clock, a C function `f`")
+        ]),
+        "a C function `f`, the clock"
+    );
+    assert_eq!(
+        said(&[]),
+        format!(
+            "a function of another object `{CLOCK}`, a runtime function `velt_hook_string_trim`"
+        )
+    );
 }

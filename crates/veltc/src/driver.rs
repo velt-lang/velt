@@ -690,7 +690,7 @@ fn lower_checked(
     // functions' names (std's writer, a lock's waits, a harness's other files), which the inliner
     // takes away; and before the std cache, whose declarations hide what their functions reach.
     // Set either way: an earlier compile on this session must not leave its answer for this one.
-    sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program));
+    sess.reaches = (dest == VirFor::Link).then(|| outside::reaches(&program, &sess.prebuilt));
     // The std cache (#1728), around the optimizer. A generator host stays whole:
     // `check_generator_host` looks through its code.
     let std_use = match dest == VirFor::Link && !sess.generator_build {
