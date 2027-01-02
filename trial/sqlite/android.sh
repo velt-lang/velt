@@ -24,29 +24,44 @@ runs() { # what, command
 }
 "$adb" shell "mkdir -p $on"
 "$adb" push host $on/host
-for package in as-it-is temp-store; do
-  if [ $package = temp-store ]; then
-    # Temporary files in memory on Android, whose apps have no /tmp.
-    python3 - "$root/db/packages/sqlite/package.velt" <<'P'
-import sys
-path = sys.argv[1]
-text = open(path).read()
-mark = '          _POSIX_THREAD_SAFE_FUNCTIONS: "1",\n        },\n'
-assert text.count(mark) == 1
-more = '        platforms: { android: { defines: { SQLITE_TEMP_STORE: "3" } } },\n'
-open(path, "w").write(text.replace(mark, mark + more))
-P
+# The app: started by the system under a user of its own, in its own folder, its lines in Logcat.
+app() {
+  "$adb" uninstall com.velt.trial > /dev/null 2>&1
+  bash app/pack.sh libapp.so "$bin/${triple}29-clang" trial.apk || { failed=$((failed + 1)); return; }
+  ls -l trial.apk | awk '{print "SIZE", $5, $9}'
+  "$adb" install trial.apk || { failed=$((failed + 1)); return; }
+  for run in "0" "1100" "2200 --ez bare true"; do
+    found=${run%% *}
+    echo "-- an app, $found rows before (${run#* })"
+    "$adb" logcat -c || sleep 2
+    "$adb" shell "am start -W -n com.velt.trial/.MainActivity ${run#"$found"}" | tail -n 3
+    for _ in $(seq 60); do "$adb" logcat -d -s velt-trial:I | grep -q ENDED && break; sleep 1; done
+    "$adb" logcat -d -v raw | tr -d '\r' | grep -aE "^(SQL|WHERE|TIME|ENDED|panic|Uncaught)" | tee out.txt
+    bash check.sh out.txt "$found" && grep -q "^ENDED 0" out.txt || { failed=$((failed + 1)); "$adb" logcat -d -b crash | tail -n 20; }
+    "$adb" shell am force-stop com.velt.trial
+  done
+}
+for package in as-it-is phones; do
+  modes=("" --release)
+  if [ $package = phones ]; then
+    python3 phones.py "$root/db/packages/sqlite/package.velt"
+    modes=(--release)
   fi
-  for mode in "" --release; do
+  for mode in "${modes[@]}"; do
     echo "== $package ${mode:-debug}"
-    "$velt" build $mode --target $triple -o app || { failed=$((failed + 1)); continue; }
+    "$velt" build $mode --target $triple -o program || { failed=$((failed + 1)); continue; }
     "$velt" build $mode --emit lib --target $triple -o libapp.so || failed=$((failed + 1))
-    ls -l app libapp.so hello | awk '{print "SIZE", $5, $9}'
-    "$adb" push app libapp.so $on/
-    runs "a program" "$on/app"
+    ls -l program libapp.so hello | awk '{print "SIZE", $5, $9}'
+    for f in program libapp.so hello; do echo "GZIP $(gzip -9c $f | wc -c) $f"; done
+    "$adb" push program libapp.so $on/
+    runs "a program" "$on/program"
     runs "a library" "$on/host $on/libapp.so"
+    app
   done
 done
+echo "== a library with tasks and no sqlite"
+(cd "$root/tests/android/library" && "$velt" build --release --emit lib --target $triple -o "$OLDPWD/tasks.so")
+echo "SIZE $(stat -c %s tasks.so) tasks.so, GZIP $(gzip -9c tasks.so | wc -c)"
 echo "== headers of the package, with the NDK"
 (cd "$root/db/packages/sqlite" && rm -rf tests/errors && "$velt" native headers &&
   python3 -c 'import json; print("RECORD", sorted(json.load(open("c-headers.json"))["checked"]))') || failed=$((failed + 1))

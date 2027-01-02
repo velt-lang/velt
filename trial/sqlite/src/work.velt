@@ -1,5 +1,6 @@
 // What an app does with a database file: the same file each time, so a second run finds the first's rows.
 
+import { readlinkSync } from "velt/fs";
 import { open, SqliteError } from "velt/db/sqlite";
 
 struct Count {
@@ -21,6 +22,49 @@ async function beside(path: string): Promise<i64> {
   }
   db.close();
   return 100;
+}
+
+struct Text {
+  t: string | null;
+}
+
+/** The open files that have no name any more: SQLite takes the name of a temporary one away at once. */
+function nameless(i: i64): string {
+  if (i != 10000) {
+    return "";
+  }
+  const found: string[] = [];
+  for (let fd = 0; fd < 200; fd++) {
+    try {
+      const to = readlinkSync(`/proc/self/fd/${fd}`);
+      if (to.includes("etilqs")) {
+        found.push(to);
+      }
+    } catch {
+      // No such descriptor, or a system without /proc.
+    }
+  }
+  return found.length == 0 ? "none" : found.join(" ");
+}
+
+/** Where the temporary file of a sort is while the sort goes on. */
+function where(path: string): string {
+  const db = open(path);
+  try {
+    db.exec("PRAGMA temp.cache_size = 10; PRAGMA cache_size = 10;");
+    db.function("nameless", nameless);
+    const row: Text | null = db
+      .prepare(
+        "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 20000) " +
+          "SELECT max(nameless(i)) AS t FROM (SELECT i, hex(randomblob(500)) AS t FROM s ORDER BY t LIMIT 20000)",
+      )
+      .get();
+    return row?.t ?? "nothing";
+  } catch (e) {
+    return e instanceof SqliteError ? `${e.code} ${e.message}` : `${e}`;
+  } finally {
+    db.close();
+  }
 }
 
 /** A sort of 20 MB with little memory goes through a temporary file, where the library may make one. */
@@ -72,6 +116,7 @@ export async function work(dir: string): Promise<void> {
   db.close();
   console.log("SQL added", count(path) - (before?.n ?? 0), "of them on another worker", more);
   console.log("SQL temporary files", sorted(path));
+  console.log("WHERE", where(path), "TMPDIR", process.env["TMPDIR"] ?? "not set");
   console.log("SQL search", found());
   console.log(`TIME 1,000 rows in a transaction: ${ms.toFixed(1)} ms`);
 }
