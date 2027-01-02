@@ -70,14 +70,28 @@ pub(super) fn other_interfaces(
     let (Some(running), Some(now)) = (&sess.running, &sess.interfaces) else {
         return false;
     };
-    let edited: Vec<&str> = edited.iter().map(|(_, name)| name.as_str()).collect();
+    let others = edited
+        .iter()
+        .any(|(_, name)| name.starts_with(velt_sema::MORE));
+    let edited: Vec<&str> = (edited.iter())
+        .map(|(_, name)| name.trim_start_matches(velt_sema::MORE))
+        .collect();
     let mut left = running.changes(now);
     // (Std's code that this version is the first to reach was checked with it, and lowering asks for itself
     // what it was told isn't there.)
-    left.retain(|c| !c.is_in(&edited) && !c.is_undeclared());
+    left.retain(|c| !c.is_in(&edited) && !c.is_undeclared() && !(others && c.is_of_shapes()));
     let Some(first) = left.first() else {
         return false;
     };
     sess.warm_refused = Some(format!("the edit changes {first}"));
     true
+}
+
+/// Is the program's own code (std's files left out) so little that a cold check is quick? One is made
+/// of an edit that could be checked warm, once, for what only a cold check looks for
+/// (`std_cache/prebuilt_jit.rs` "Warm reloads").
+pub(super) fn is_small(kept: &velt_sema::KeptCheck, files: &velt_common::SourceMap) -> bool {
+    const SMALL: usize = 100_000;
+    let own = files.files().filter(|(id, _)| !kept.std_files.contains(id));
+    own.map(|(_, f)| f.text().len()).sum::<usize>() < SMALL
 }

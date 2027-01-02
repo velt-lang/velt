@@ -9,7 +9,10 @@
 //! the next lowering pass on, its box's count word carrying the mark.
 //!
 //! A typed proxy or a view keeps no mark: `Object.freeze` and `Object.isFrozen` of one go to the
-//! object behind it, through proxies of proxies (`FnLower::behind_proxy`, #4730).
+//! object behind it, through proxies of proxies (`FnLower::behind_proxy`, #4730). That may be a record,
+//! a view's of what `JSON.parse` made, whose mark is its map's (std/lang/record/frozen.velt, #8282).
+
+mod record;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
@@ -100,7 +103,17 @@ impl FnLower<'_, '_> {
         match self.proxied(t) {
             true => self.proxy_split(
                 &v,
-                |lw, u| lw.behind_proxy(u, false, |lw, data| lw.set_frozen(data)),
+                |lw, u| {
+                    lw.cx.note_std_use("recordFrozen");
+                    lw.behind_proxy(
+                        u,
+                        false,
+                        |lw, data| lw.set_frozen(data),
+                        |lw, r, v| {
+                            hooks::record_freeze(lw, [v], ty::Record::arg(r)).emit(lw);
+                        },
+                    )
+                },
                 mark,
             ),
             false => mark(self),
@@ -142,7 +155,14 @@ impl FnLower<'_, '_> {
     /// `then` on the data pointer of the object behind the `Proxy` object `u` (a view's object, a
     /// typed proxy's target, through proxies of proxies), where it is of a type that keeps a
     /// frozen mark; nothing for any other. `write`: nor for a proxy with a `set` trap.
-    fn behind_proxy(&mut self, u: Operand, write: bool, then: impl Fn(&mut Self, Operand)) {
+    /// `record`: on a record there and the type of its values.
+    fn behind_proxy(
+        &mut self,
+        u: Operand,
+        write: bool,
+        then: impl Fn(&mut Self, Operand),
+        record: impl Fn(&mut Self, Operand, TyId),
+    ) {
         let any = self.cx.any_ty();
         let table = self.proxy_table();
         let held = self.any_from_parts(&u, &table);
@@ -180,6 +200,18 @@ impl FnLower<'_, '_> {
             then(self, Operand::Copy(proj(&inner, Proj::Field(0))));
             self.goto(done);
             self.switch_to(next);
+        }
+        if let Some(t) = self.frozen_record() {
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, t));
+            let table = Operand::Copy(proj(&inner, Proj::Field(1)));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table, want));
+            let yes = self.new_block();
+            self.branch(is, yes, done);
+            self.switch_to(yes);
+            let data = Operand::Copy(proj(&inner, Proj::Field(0)));
+            let data = self.copy_to_temp(data, Ty::Ptr);
+            let r = self.any_this(data, t);
+            record(self, r, any);
         }
         self.goto(done);
         self.switch_to(done);
@@ -280,7 +312,13 @@ impl FnLower<'_, '_> {
         };
         self.proxy_split(
             &v,
-            |lw, u| lw.behind_proxy(u, write, into),
+            |lw, u| {
+                lw.behind_proxy(u, write, into, |lw, r, v| {
+                    let r = ty::Record::arg(r);
+                    let is = hooks::record_is_frozen(lw, [v], r).emit(lw).op();
+                    lw.assign(out.clone(), Rvalue::Use(is));
+                })
+            },
             |lw| {
                 let p = lw.count_ptr(v.clone(), t);
                 into(lw, p);

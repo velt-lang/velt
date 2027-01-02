@@ -270,6 +270,7 @@ table! {
     lang_record => "lang/record",
     lang_record_any_syms => "lang/record/any_syms",
     lang_record_defined_any => "lang/record/defined_any",
+    lang_record_frozen => "lang/record/frozen",
     lang_record_reflect => "lang/record/reflect",
     lang_record_symbol_in => "lang/record/symbol_in",
     lang_record_spread => "lang/record/spread",
@@ -630,8 +631,7 @@ pub fn prelude_order(index_src: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The std folders user code never imports: the prelude (implicit) and `lang/` (what
-/// implements the language).
+/// The std folders user code never imports: the prelude (implicit) and `lang/` (what the language is made of).
 const NOT_IMPORTABLE: [&str; 2] = ["prelude", "lang"];
 
 /// Whether user code (any module not loaded from std) may import the std file at `rel_file`
