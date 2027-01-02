@@ -844,7 +844,9 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
 - **No module state**: C may call it on a thread Velt did not start, which has no task to give
   the module lock back at the end of a step. So module state (module-level `let`s and kept
   constants) is not reachable from an export, directly or through what it calls; the decorator
-  reports the path.
+  reports the path. One exported with `{ thread: "first" }` may use it: C calls it on the program's first
+  thread alone, and a call on another thread stops the program with a message that names the
+  function, as does one before a [library](library.md)'s start or after its end.
 - **The name** is a C identifier of at most 255 bytes, given to one function of the program; it
   cannot start with `velt_` (the runtime's) or `rust_`, be reserved by C (`__…`, `_` and a
   capital), be `main`, a C keyword or one of the C library's common functions and objects, or
@@ -900,7 +902,12 @@ function onRow(n: i32, row: Ptr<u8> | null): i32 { … }
   and one the program loads with `dlopen` find it (tests/c_export_loaded.rs). On Linux a release
   link keeps an export that a shared library of the link calls and strips any other; a library
   loaded later doesn't find the executable's functions there.
-- **WebAssembly**: using the decorator is an error there.
+- **WebAssembly**: a module for a browser (`wasm32-unknown-unknown`, with `--threads` or without) keeps the
+  program's exports as its own (LLVM's `wasm-export-name`), called or not. JavaScript calls one with
+  numbers, an `i64` as a `BigInt` and for a `bool` anything but 0 as true, once `main` ran: what modules made stays after `main`'s end. Several
+  threads of a page call in as [wasm-threads.md](wasm-threads.md) "A page with workers of its own" says.
+  One that takes or gives a C struct, or is named `memory` as the module's memory is, is an error; so is
+  any for WASI, whose modules have no C callers to link with.
 
 ### Buffers C keeps: `PinnedBuffer<T>` and leases
 

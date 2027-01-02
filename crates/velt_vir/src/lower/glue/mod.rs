@@ -211,6 +211,9 @@ pub(crate) enum Glue {
     ObjTrace,
     WeakRetain,
     WeakRelease,
+    /// `(value: ptr) -> bool`: marks an object of the class, or the value of the type at the address, and what it
+    /// holds as lasting, and asks the functions in them to last (module_state/lasting_deep.rs).
+    AskLast,
     WeakBoxTrace,
     /// The trace of the box of a function value of the type (trace_env.rs).
     FnBoxTrace,
@@ -443,7 +446,7 @@ impl Glue {
                 (vec![U64], Unit)
             }
             Glue::WeakRetain | Glue::WeakRelease => (vec![U64], Unit),
-            Glue::AnyTruthy => (vec![Ptr], Bool),
+            Glue::AnyTruthy | Glue::AskLast => (vec![Ptr], Bool),
             Glue::AnySame => (vec![Ptr, Ptr, U8], Bool),
             Glue::AnyNumber => (vec![Ptr], F64),
             Glue::AnyGet | Glue::AnyGetNamed => (vec![Ptr, Ptr, Ptr], U8),
@@ -575,6 +578,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::WeakRetain => lw.weak_retain_body(args[0], ty),
             Glue::WeakRelease => lw.weak_release_body(args[0], ty),
             Glue::AnyTruthy => lw.any_truthy_body(args[0], ty),
+            Glue::AskLast => lw.ask_last_body(args[0], ty),
             Glue::AnySame => lw.any_same_body(args[0], args[1], args[2], ty),
             Glue::AnyNumber => lw.any_number_body(args[0], ty),
             Glue::AnyHash => lw.any_hash_body(args[0], a(1), ty),

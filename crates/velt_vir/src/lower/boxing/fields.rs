@@ -96,6 +96,8 @@ fields! {
     record_shaped
     tuple_views
     frozen_arrays
+    unwritten
+    written_after
     never_fns
     lock_values
     lock_roots

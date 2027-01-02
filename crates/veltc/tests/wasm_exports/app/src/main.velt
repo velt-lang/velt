@@ -1,0 +1,4 @@
+import { started } from "sim";
+
+started.add(1);
+console.log("main ran");

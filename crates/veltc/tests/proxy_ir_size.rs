@@ -121,6 +121,10 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// out of `main`, which reports it as Node does (std's `uncaughtHeader`, about 1,100), and an error
 /// is held as `any`, whose tables for std's eleven error classes are some 5,000 lines. 104,913 on
 /// Linux (Windows counts about 4,700 more).
+/// About 1,700 more since keys and reads of an `any` throw all they refuse (#8453): a read whose
+/// error goes on is a call of `Glue::ProxyGetTry` (133), and `Reflect.get` +316, the `get` trap's
+/// read +400, `viewGet` +118. That call takes the instance the slots' glue calls; with one of its
+/// own it was 3,317 more. 106,587 on Windows and 100,879 on Linux before, 108,312 and 102,617 with it.
 const READ_BUDGET: usize = 110_000;
 
 #[test]
@@ -130,6 +134,17 @@ fn one_proxy_stays_within_its_budget() {
     assert!(
         lines <= READ_BUDGET,
         "one `new Proxy` is {lines} lines of release IR, over its budget of {READ_BUDGET}"
+    );
+    // The `get` trap's read stands twice: the one the glue calls, and the one that takes its
+    // caller's place as an argument. A third (about 3,300 lines) says a line of std's own.
+    let reads = (ir.lines())
+        .filter(|l| {
+            l.starts_with("define ") && l.contains("N5ProxyM29_ef_bf_bfSymbol_28proxyGet_29")
+        })
+        .count();
+    assert!(
+        reads <= 2,
+        "the `get` trap's read is compiled {reads} times"
     );
     // Nothing formats a dynamic value: no quoting of a string inside a container
     // (std/lang/hooks/inspect_quote, about 2,100 lines), which only format glue reaches.
