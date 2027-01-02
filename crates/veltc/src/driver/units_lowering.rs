@@ -157,6 +157,7 @@ fn load_where_it_pays(
     mut by_units: CheckScope,
     load: impl Fn(&mut Session, &BuildOptions, &CheckScope) -> Result<velt_loader::Loaded, BuildError>,
 ) -> Result<velt_loader::Loaded, BuildError> {
+    sess.texts = None;
     // None is on disk.
     if !by_units.units {
         let loaded = load(sess, opts, scope)?;
@@ -165,7 +166,8 @@ fn load_where_it_pays(
         }
         let large = units_pay::is_large(sess, opts, &loaded);
         let mut note = units_pay::Note::of(opts, scope).for_size(large);
-        let mut why = units_pay::none_wanted(scope, &note, &loaded);
+        let for_unit = !scope.check_only && units_pay::loads_for_unit(sess, opts, scope, &note);
+        let mut why = units_pay::none_wanted(scope, &note, &loaded, for_unit);
         if why.is_none() {
             by_units.units = true;
             let key = super::units_key::units_std_key(sess, &by_units, &loaded);
@@ -194,7 +196,7 @@ fn load_where_it_pays(
         load(sess, opts, scope)
     };
     let note = units_pay::Note::of(opts, scope);
-    let for_unit = units_pay::loads_for_unit(opts, scope, &note);
+    let for_unit = units_pay::loads_for_unit(sess, opts, scope, &note);
     let pays = |sess: &mut Session, scope: &CheckScope, loaded: &velt_loader::Loaded| {
         let mut note = note.clone();
         // What a check's note tells of rounds is of one unit, whose key only a load tells.

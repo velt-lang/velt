@@ -1,0 +1,72 @@
+// A method or a function value that disposes of the object it is called on or given (#7738), with a
+// `using` or by name: once per object, also in a release build, where the object's class is known.
+let disposed = 0;
+
+class Base {
+  x = 1;
+  [Symbol.dispose](): void {
+    disposed += 1;
+  }
+  end(): void {
+    disposed += 100;
+  }
+  close(): void {
+    disposed += 100;
+  }
+  value(): number {
+    return this.x;
+  }
+}
+
+class Part extends Base {
+  override end(): void {
+    using me = this;
+  }
+  override close(): void {
+    this[Symbol.dispose]();
+  }
+  override value(): number {
+    return 2;
+  }
+}
+
+function ends(n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const o: Base = i % 2 === 0 ? new Part() : new Part();
+    o.end();
+    sum += o.value();
+  }
+  return sum;
+}
+
+function closes(n: number): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const o: Base = i % 2 === 0 ? new Part() : new Part();
+    o.close();
+    sum += o.value();
+  }
+  return sum;
+}
+
+function gives(n: number, f: (o: Base) => void): number {
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const o: Base = i % 2 === 0 ? new Part() : new Part();
+    f(o);
+    sum += o.value();
+  }
+  return sum;
+}
+
+console.log(ends(10), disposed);
+disposed = 0;
+console.log(closes(10), disposed);
+disposed = 0;
+console.log(
+  gives(10, (o) => {
+    using x = o;
+  }),
+  disposed,
+);

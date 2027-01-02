@@ -31,7 +31,8 @@
 //!   every body. Who was built with another answer is lowered again too.
 //! - `boxing.interior`: the types borrowed inside a counted object. One question goes by it
 //!   (`Cx::unique_refs`), and who asked it of a type that is among them now is lowered again.
-//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure.
+//! - `captured_types`: the types closures capture (clone_ring.rs), from every closure, and `rings`, what was said
+//!   of a type by them: who asked about one that is told otherwise is lowered again.
 //! - `refs`: which types' values refer to counted objects (boxing/refs.rs), from the captures of
 //!   every closure.
 //! - `no_await_steps` (passes.rs): whether nothing can observe an `await` step, from the runtime
@@ -71,6 +72,12 @@
 //! `dyn_modes_memo`. A save may add some, of types that are new with them: kept_impls.rs forgets the first two
 //! of their interfaces, compares the others, and who asked for all of an interface's is lowered again.
 //!
+//! **Made of the program's views** (`hir::Program::object_views`): `walked`. A save may add types whose objects
+//! are viewed: kept_views.rs.
+//!
+//! **Made of the types whose objects have keys another type lacks** (`hir::Program::extra_sources`): `extra_order`,
+//! likewise (extra_order.rs).
+//!
 //! **Depends only on declarations, the types, std or the options**, which a body edit leaves
 //! alone (warm sema refuses an edit of a declaration, and compares the interfaces and
 //! implementations):
@@ -84,8 +91,9 @@
 //!   compares with the declarations.
 //! - `generated_canon`: `hir::Program::generated`, which warm sema keeps equal.
 //! - `literal_returns`: never asked in a dev build (apart_returns.rs).
+//! - `lay.class_texts`, `lay.kind_displays`: empty in a dev build (class_ids/texts.rs).
 //! - `glue_slots`: a dev build keeps every table entry (`GlueSlots::keep_all`).
-//! - `lay` but the three above: layouts per type and class hierarchy (`value`, `views`,
+//! - `lay` but the five above: layouts per type and class hierarchy (`value`, `views`,
 //!   `objs`, `boxes`, `headers`, `extended`, `endless`, `class_ids`, `class_displays`, `empty_display`,
 //!   `fn_wrapper_env`, `fn_hidden_wrapper_env`, `array`, `text`,
 //!   `closure`, `dyn_value`, `poll_cx`, `all_wrap`, `settle_wraps`, `race_boxes`, `widen_boxes`,
@@ -148,8 +156,9 @@ pub(super) struct Asked {
     whole: Option<Whole>,
     /// What was edited.
     files: Edited,
-    /// The interfaces that have more implementations (kept_impls.rs).
-    more: Vec<DefId>,
+    /// The interfaces that have more implementations, and the types others are viewed at (kept_impls.rs,
+    /// kept_views.rs).
+    more: Vec<About>,
 }
 
 /// The whole-program answers, as they were.
@@ -159,6 +168,8 @@ struct Whole {
     key_orders: Option<key_order::KeyOrders>,
     /// Where they are others.
     fn_writes: Option<write_effects::FnWrites>,
+    /// How many definitions the program had.
+    defs: usize,
     fields_named: Option<index_order::Named>,
     reached: Vec<(About, u64)>,
     field_writes: Option<std::rc::Rc<replaceable::FieldWrites>>,
@@ -199,6 +210,18 @@ pub(in crate::lower) enum About {
     Unique(TyId),
     /// `Cx::impls_of` this interface.
     Impls(DefId),
+    /// `Cx::extra_tags`.
+    Tags,
+    /// `Cx::extra_sources` of this type.
+    Sources(TyId),
+    /// `Cx::proxy_traced_as`.
+    ProxyTraced,
+    /// `Cx::held_as_any` of this type, where it said no.
+    Held(TyId),
+    /// `Cx::clone_rings` of this type.
+    Rings(TyId),
+    /// Which objects are viewed at this type (any_view.rs, any_kept.rs).
+    Views(TyId),
     /// None of the kept ones: the body itself (atomic_held.rs `may_free_atomics`).
     Body(DefId),
     /// `glue::callers_captures` of this closure.
@@ -266,7 +289,7 @@ impl Cx<'_> {
         files: &Edited,
         literals: bool,
         same_callees: bool,
-        more: Vec<DefId>,
+        (more, defs): (Vec<About>, usize),
     ) -> Asked {
         let hir = self.hir;
         let edited = |d: DefId| files.has(hir.program(between()), d);
@@ -313,6 +336,7 @@ impl Cx<'_> {
             captured_types: self.captured_types.take(),
             key_orders: self.key_orders.take(),
             fn_writes: self.fn_writes_were.take(),
+            defs,
             fields_named: self.fields_named.take(),
             reached: std::mem::take(&mut self.reached_were),
             field_writes: self.writes_were.take(),
@@ -410,7 +434,7 @@ impl Cx<'_> {
         if self.no_await_steps && self.observers() > asked.observers {
             return Err("the edit makes `await` steps observable".into());
         }
-        let mut changed: Vec<About> = (asked.more.iter()).map(|d| About::Impls(*d)).collect();
+        let mut changed = asked.more;
         let mut early = FxHashSet::default();
         for (d, was) in asked.callers_captures {
             let since = self.callers_captures.get(&d).cloned();
@@ -464,6 +488,7 @@ impl Cx<'_> {
     ) -> Result<Vec<vir::FuncId>, String> {
         let hir = self.hir;
         let differs = |what: &str| Err(format!("the edit changes {what}, which callers read"));
+        let was_defs = was.defs;
         let mut refs = was.refs;
         refs.forget(|d| matches!(hir.def(d), velt_sema::hir::Def::Absent));
         if refs.differs(&self.refs) {
@@ -472,10 +497,11 @@ impl Cx<'_> {
         if let Some(was) = was.captured_types {
             let now = (self.captured_types.take())
                 .unwrap_or_else(|| clone_ring::captured_types(hir, between()));
-            if now != was {
-                return differs("what closures capture");
-            }
+            let others = now != was;
             self.captured_types = Some(now);
+            if others {
+                changed.extend(self.other_rings(between()));
+            }
         }
         if let Some(was) = was.key_orders {
             let now =
@@ -486,7 +512,7 @@ impl Cx<'_> {
             self.key_orders = Some(now);
         }
         if let (Some(was), Some(now)) = (was.fn_writes, &self.fn_writes) {
-            let Some(others) = now.changed(&was, hir) else {
+            let Some(others) = now.changed(&was, hir, was_defs) else {
                 return differs("what the program stores");
             };
             changed.extend(others.into_iter().map(|(d, v)| About::Writes(d, v)));
@@ -538,6 +564,13 @@ impl Cx<'_> {
                         About::Reaches(..) => {
                             return differs("which params may reach a function value");
                         }
+                        About::Tags | About::Sources(_) => {
+                            return differs("what objects with keys their type lacks are made of");
+                        }
+                        About::ProxyTraced => return differs("what a `Proxy` may be of"),
+                        About::Held(_) => return differs("what is held as `any`"),
+                        About::Rings(_) => return differs("what closures capture"),
+                        About::Views(_) => return differs("which objects are viewed as a type"),
                         About::Impls(_) => return differs("which types implement an interface"),
                         About::Assigned(..) | About::Written(..) | About::LooseWrites(..) => {
                             return differs("which fields code writes");

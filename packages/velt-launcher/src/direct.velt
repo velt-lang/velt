@@ -1,0 +1,72 @@
+// velt-launcher: which commands go to the toolchain's compiler at once. `bin/velt` hands the compiler's
+// commands on to the `veltc` beside it: a program more to start, about 2 ms of the 11 that a build takes
+// where nothing changed. That is left out where `velt` has nothing else to do.
+
+import { existsSync, realpathSync } from "velt/fs";
+import { platform } from "velt/os";
+import { basename, dirname, join } from "velt/path";
+import { findWorkspaceRoot, fromHost } from "vpm";
+import { Context } from "./context";
+import { ownVersion } from "./own_version";
+import { Resolved } from "./resolve";
+
+/** What sends a command another way in `velt` (`--local`, another compiler). */
+const ASK_VELT: string[] = ["VELT_LOCAL", "VELT_COMPILER"];
+
+/** The commands `velt` passes on. `run` and `dev` start the program, whose arguments follow its file. */
+const COMMANDS: string[] = ["build", "check", "test", "run", "dev"];
+
+/** What goes to the compiler at once: its path, and the `velt` it is told of. */
+export type Direct = { compiler: string; velt: string };
+
+/**
+ * The compiler for `velt <args>` with the `velt` of `resolved`, or null where that `velt` is to be asked:
+ * for another version's, which may do more than this one knows, for what members of a workspace are
+ * selected, and for options, whose names `velt` checks. On Windows `velt` says how a command ended.
+ */
+export function direct(
+  ctx: Context,
+  resolved: Resolved,
+  velt: string,
+  args: string[],
+): Direct | null {
+  const version = resolved.toolchain.version;
+  if (platform() == "win32" || version == null || version.compare(ownVersion()) != 0) {
+    return null;
+  }
+  if (ASK_VELT.some((name) => (process.env[name] ?? "") != "") || !isPlain(ctx.cwd, args)) {
+    return null;
+  }
+  const compiler = join(dirname(velt), "veltc");
+  if (basename(velt) != "velt" || !existsSync(compiler)) {
+    return null;
+  }
+  try {
+    return { compiler, velt: fromHost(realpathSync(velt)) };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Do `args` name a command that `velt` passes on as it is, in the directory `cwd`? */
+function isPlain(cwd: string, args: string[]): bool {
+  if (args.length == 0 || !COMMANDS.includes(args[0])) {
+    return false;
+  }
+  let file = false;
+  for (let i: usize = 1; i < args.length; i++) {
+    const arg = args[i];
+    if (arg == "-o" && args[0] == "build") {
+      i++;
+    } else if (!arg.startsWith("-")) {
+      file = true;
+      if (args[0] == "run") {
+        break;
+      }
+    } else if (arg != "--release") {
+      return false;
+    }
+  }
+  // At a workspace's root a command without a file is for every member.
+  return file || findWorkspaceRoot(cwd) == null;
+}

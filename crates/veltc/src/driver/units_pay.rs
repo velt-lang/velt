@@ -15,12 +15,16 @@
 //!   A `velt check` keeps to the unit while it takes up to twice the rounds of a whole one
 //!   ([`checks`]).
 //! - A large program ([`LARGE_PROGRAM`]) has the most to lose: a build or check of it goes by the
-//!   unit only where the last whole one is known to have taken few rounds, and only while it takes
-//!   no more rounds by the unit than whole. One of many rounds never meets the unit, and the first is
-//!   whole.
+//!   unit only while it takes no more rounds by the unit than whole, and few of them. The first, of which
+//!   nothing is known ([`Note::untried`]), goes by it unless the program asks objects of any type what
+//!   they have (`Proxy`, `Reflect`), as those of many rounds do. One that took a single round stays; one
+//!   that took more is followed by a whole one, which tells. First builds by the clock, whole and by the
+//!   unit in ms: the service of `bench/compile/scale/app.py 5000` 772 and 596, `examples/apps/redis-clone`
+//!   553 and 335, `chat` 1,662 and 948, `packages/velt-cli` 6,181 and 3,965, each of one round; and of
+//!   `bench/compile/scale/ui.py 24`, which makes a `Proxy`, 9.6 and 11.2 G instructions.
 //!
 //! The two ways load std differently, so which it is to be is guessed before the load: by the note,
-//! else by the root file's text ([`names_much`]). A program nothing is known of that was loaded for the
+//! else by the text of the root file and of those it imports ([`texts`]). A program nothing is known of that was loaded for the
 //! unit goes on by it, however little of std its load has: loading it again costs more than the unit
 //! can. First builds of small programs with tasks, by the clock, against whole: loaded again 26 to 66
 //! ms more, by the unit from 98 ms less to 37 more; first checks 47 to 67 more, and from 74 less to 3
@@ -44,9 +48,11 @@ mod bodies;
 mod checks;
 pub(super) mod packages;
 mod places;
+mod texts;
 use bodies::Used;
 use checks::Checks;
 use packages::own_size;
+pub(super) use texts::Texts;
 
 /// A first build that discovers async code in an import has only the load to go by.
 /// Keep a plain async function (192 std modules on Linux) below the limit and a file
@@ -79,9 +85,10 @@ const MOST_ROUNDS: usize = 3;
 /// whole one say that it is another, and by another compiler ([`Note::of_compiler`]).
 const TRY_AGAIN: usize = 20;
 
-/// The bytes of a program's source, with its packages' ([`own_size`]), above which it goes by the
-/// unit only after a whole build or check of at most [`MOST_ROUNDS`] rounds, and not where it takes more
-/// rounds so than whole: each looks at all of that source, which soon costs more than the unit saves.
+/// The bytes of a program's source, with its packages' ([`own_size`]), above which it doesn't go by the
+/// unit where it takes more rounds so than whole, or more than [`MOST_ROUNDS`] whole, or where nothing is
+/// known of them and its code is of a kind that takes many: each looks at all of that source, which soon
+/// costs more than the unit saves.
 /// Checks after an edit, whole and by the unit, in seconds: of 1.8 MB in 1 and 2 rounds 3.84 and 5.08; of
 /// 220 KB in 1 round either way 0.44 and 0.38, of 62 KB 0.25 and 0.21.
 const LARGE_PROGRAM: usize = 40_000;
@@ -108,9 +115,15 @@ pub(super) fn pays(
         ));
         return false;
     }
-    let not_for_large = || match scope.check_only {
-        true => note.not_for_large(),
-        false => note.clone().asking_checks(opts).not_for_large(),
+    let not_for_large = || {
+        let note = match scope.check_only {
+            true => note.clone(),
+            false => note.clone().asking_checks(opts),
+        };
+        match note.untried() && !bodies::own_uses(loaded).reflects {
+            true => None,
+            false => note.not_for_large(),
+        }
     };
     let why = if let Some(why) = little(scope, note, loaded, for_unit) {
         why
@@ -129,11 +142,17 @@ pub(super) fn pays(
 }
 
 /// Why a build or check of `loaded` in `scope` that found no unit of std wants none made, if so: it
-/// would not start from one. `None` where nobody asks what the unit costs.
-pub(super) fn none_wanted(scope: &CheckScope, note: &Note, loaded: &Loaded) -> Option<String> {
+/// would not start from one. `None` where nobody asks what the unit costs. `for_unit`: its text tells that it
+/// would be loaded for one ([`loads_for_unit`]).
+pub(super) fn none_wanted(
+    scope: &CheckScope,
+    note: &Note,
+    loaded: &Loaded,
+    for_unit: bool,
+) -> Option<String> {
     match all_std::always() {
         true => None,
-        false => little(scope, note, loaded, false),
+        false => little(scope, note, loaded, for_unit),
     }
 }
 
@@ -193,7 +212,9 @@ fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
         return None;
     }
     if !scope.check_only && !runs_tasks(loaded) {
-        return (!much()).then(|| "it has no async code, regular expression or JSON".to_string());
+        return (!much()).then(|| {
+            format!("it has no async code, regular expression or JSON, and {std} modules of std")
+        });
     }
     let few = match scope.check_only {
         true => MANY_STD_MODULES.1,
@@ -203,24 +224,38 @@ fn little_by_load(scope: &CheckScope, loaded: &Loaded) -> Option<String> {
 }
 
 /// Is the program to be loaded for std's unit first, or for a whole build (module docs)?
-pub(super) fn loads_for_unit(opts: &BuildOptions, scope: &CheckScope, note: &Note) -> bool {
+/// (The texts it read are `sess`'s, for [`Rounds::count`].)
+pub(super) fn loads_for_unit(
+    sess: &mut Session,
+    opts: &BuildOptions,
+    scope: &CheckScope,
+    note: &Note,
+) -> bool {
     // How large the program is only its load tells, so another place's note may not be for it.
     let none = Note::default();
     let note = if note.elsewhere { &none } else { note };
     if all_std::always() || note.many_rounds(scope.check_only).is_some() {
         return all_std::always();
     }
-    let text = root_text(opts);
-    let much = |u: &Used| u.much.1 == bodies::names_much(scope.check_only, &text);
+    let texts = sess.texts.insert(Texts::read(opts));
+    let much = |u: &Used| u.much.1 == texts.name_much(scope.check_only);
     match note.first {
         Some(first) if note.used.as_ref().is_none_or(much) => first,
-        _ => names_much(scope, &text),
+        _ => guess(scope, note, texts),
     }
 }
 
-fn root_text(opts: &BuildOptions) -> String {
-    let read = || std::fs::read_to_string(&opts.input).ok();
-    (opts.root_source.clone()).or_else(read).unwrap_or_default()
+/// Do the `texts` tell that the unit pays? A build's in all but the smallest programs ([`bodies::names_some`]).
+fn wants_unit(scope: &CheckScope, texts: &Texts) -> bool {
+    names_much(scope, &texts.root)
+        || texts.name_much(scope.check_only)
+        || !scope.check_only && texts.name_some()
+}
+
+/// The load a program wants by its `texts`. Where nothing is known of a large one, a `Proxy` or
+/// `Reflect` in them tells that it goes whole ([`pays`]).
+fn guess(scope: &CheckScope, note: &Note, texts: &Texts) -> bool {
+    wants_unit(scope, texts) && !(note.untried() && texts.size() > LARGE_PROGRAM && texts.reflect())
 }
 
 /// Does the text of the program's root file have what brings much of std ([`bodies::names_much`]), or
@@ -239,7 +274,7 @@ fn names_much(scope: &CheckScope, text: &str) -> bool {
 /// How much of the program's source tells that it goes whole, where that is told by nothing else: a load for
 /// the unit needs no more of it.
 pub(super) fn stops_above(note: &Note) -> Option<usize> {
-    let whole = !all_std::always() && note.not_for_large().is_some();
+    let whole = !all_std::always() && !note.untried() && note.not_for_large().is_some();
     whole.then_some(LARGE_PROGRAM)
 }
 
@@ -407,12 +442,21 @@ impl Note {
         ))
     }
 
+    /// Is nothing known of how many rounds a large program takes, whole or by the unit?
+    fn untried(&self) -> bool {
+        self.last.is_none() && self.by_unit().is_none()
+    }
+
+    /// The rounds a large program is known to take by the unit, of its builds or its checks.
+    fn by_unit(&self) -> Option<usize> {
+        self.unit.filter(|_| self.by.is_some()).or(self.checked)
+    }
+
     /// Why a large program doesn't go by the unit for what is known of its whole checks, if so.
     /// (Whether a `velt check` takes more rounds by the unit [`Checks`] tells, and a build that hasn't
     /// tried it takes that for its own. An older velt noted no compiler with its rounds: they are another's.)
     fn not_for_large(&self) -> Option<String> {
-        let own = self.unit.filter(|_| self.by.is_some());
-        match (self.last, own.or(self.checked)) {
+        match (self.last, self.by_unit()) {
             (None, _) => Some("no whole build or check before".to_string()),
             (Some(r), _) if r > MOST_ROUNDS => Some(format!(
                 "its last whole check took {r} rounds, more than {MOST_ROUNDS}"
@@ -542,7 +586,7 @@ pub(super) struct Rounds {
     many_modules: bool,
     /// The load alone would tell that it goes whole.
     little_by_load: bool,
-    /// The root file's text tells the load for the unit.
+    /// The program's text tells the load for the unit ([`guess`]).
     guessed: bool,
     /// What the load and that text tell of what brings much of std ([`Used::much`]).
     much: (bool, bool),
@@ -553,18 +597,21 @@ pub(super) struct Rounds {
 impl Rounds {
     /// Before the check of `loaded` in `scope`: `None` where nothing asked whether the unit pays.
     pub(super) fn count(
-        sess: &Session,
+        sess: &mut Session,
         opts: &BuildOptions,
         scope: &CheckScope,
         loaded: &Loaded,
     ) -> Option<Rounds> {
+        let read = sess.texts.take();
+        let sess = &*sess;
         let asked = all_std::auto(opts.release) && super::units_key::kept_any();
         let note = || match scope.check_only {
             true => Note::of(opts, scope).of_std(sess.units_key),
             false => Note::of(opts, scope),
         };
         (asked && !sess.generator_build).then(|| {
-            let (note, text) = (note(), root_text(opts));
+            let texts = read.unwrap_or_else(|| Texts::read(opts));
+            let note = note();
             let large = is_large(sess, opts, loaded);
             let note = note.for_size(large);
             let note = match large && !scope.check_only {
@@ -579,10 +626,11 @@ impl Rounds {
                 many_modules: many_modules(scope.check_only, loaded),
                 little_by_load: little_by_load(scope, loaded).is_some(),
                 note,
-                guessed: names_much(scope, &text),
+                // (The next build knows something of it.)
+                guessed: wants_unit(scope, &texts),
                 much: (
                     bodies::uses_much(scope.check_only, loaded),
-                    bodies::names_much(scope.check_only, &text),
+                    texts.name_much(scope.check_only),
                 ),
                 large,
             }
@@ -590,11 +638,14 @@ impl Rounds {
     }
 
     /// The rounds of the last whole check after this one of `rounds`, which `ended` without errors or
-    /// not: errors may have cut its rounds short, so few of them tell nothing.
+    /// not: errors may have cut its rounds short, so few of them tell nothing. A large program that took a
+    /// single one by the unit before any whole check takes no fewer whole, so that is its number.
     fn last_whole(&self, rounds: usize, ended: bool) -> Option<usize> {
-        match !self.by_unit && (ended || rounds > MOST_ROUNDS) {
-            true => Some(rounds),
-            false => self.note.last,
+        let first = self.by_unit && self.large && self.note.last.is_none();
+        match (self.by_unit, first) {
+            (false, _) if ended || rounds > MOST_ROUNDS => Some(rounds),
+            (_, true) if ended && rounds == 1 => Some(rounds),
+            _ => self.note.last,
         }
     }
 

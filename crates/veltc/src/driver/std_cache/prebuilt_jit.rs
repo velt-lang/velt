@@ -207,6 +207,25 @@ pub(crate) fn decline() -> bool {
     declines
 }
 
+/// `build`, a check made only to compare one with it that has std's modules in the library (`has`) or compiled in:
+/// it has them there too, though their library is linked by now. What is known of the last check stays.
+pub(crate) fn compared<T>(has: bool, build: impl FnOnce() -> T) -> T {
+    let (was, files) = (*wanted(), library_entries());
+    let found = locked(&FOUND).clone();
+    let (checked, declined) = {
+        let mut taken = taken();
+        let was = (taken.checked, taken.declined);
+        taken.declined |= !has;
+        was
+    };
+    let built = build();
+    (*wanted(), *entries()) = (was, files);
+    *locked(&FOUND) = found;
+    let mut taken = taken();
+    (taken.checked, taken.declined) = (checked, declined);
+    built
+}
+
 /// The library of `key` is linked and open.
 fn is_there(key: Key) {
     if let Some((k, there)) = &mut *wanted() {

@@ -63,6 +63,10 @@ pub(super) struct Layouts {
     pub(super) class_ids: Option<FxHashMap<DefId, super::class_ids::ClassKey>>,
     /// Each class's display (class_ids.rs), made with its first table.
     pub(super) class_displays: FxHashMap<DefId, crate::vir::StaticId>,
+    /// The constant texts of the classes (class_ids/texts.rs, built once), and the displays of other
+    /// types that have texts, by their constructor's name.
+    pub(super) class_texts: Option<super::class_ids::texts::ClassTexts>,
+    pub(super) kind_displays: FxHashMap<&'static str, crate::vir::StaticId>,
     /// The display of tables of other types (class_ids.rs).
     pub(super) empty_display: Option<crate::vir::StaticId>,
     /// Whether the program has interface adapters (adapters.rs, found once).

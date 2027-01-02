@@ -86,6 +86,7 @@ pub(super) fn glue_args(i: Intrinsic) -> bool {
         | I::ToAny
         | I::SpreadParam
         | I::AnyReflectInfo
+        | I::AnyClassText
         | I::AnyReflectCount
         | I::AnyReflectName
         | I::AnyReflectOptional
