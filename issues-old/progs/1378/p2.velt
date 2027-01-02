@@ -1,0 +1,3 @@
+const o: { f: ((a: number) => void) | ((a: number, b: number) => void) } = { f: (a: number, b: number) => { console.log(a, b); } };
+o.f(1, 2);
+(o.f)(3, 4);

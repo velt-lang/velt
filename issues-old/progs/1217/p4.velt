@@ -1,0 +1,4 @@
+function f<T extends "x" | "y">(t: T) { return t === "x"; }
+console.log(f("x"));
+function c<F extends (x: number) => number>(f: F) { return f(2); }
+console.log(c((x: number) => x + 1));

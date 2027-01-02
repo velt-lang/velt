@@ -1,0 +1,5 @@
+import { Database } from "velt/sqlite";
+const r = new Request("http://x/");
+const a = new Database(5);
+const s: Database = { handle: 1 };
+console.log("forged");

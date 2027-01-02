@@ -1,0 +1,6 @@
+p2.velt:4:11: error: a generator must declare its return type
+  = note: TypeScript allows this (it infers `Generator<T, void, unknown>`); Velt doesn't because the type of the values a generator yields is part of its signature, which is not inferred from its body; write `Generator<T>`, where `T` is the type of the values it yields
+
+p2.velt:4:33: error: a generator cannot return a value
+  = note: TypeScript allows this (the value becomes the `value` of the result with `done: true`); Velt doesn't because a finished `IteratorResult` carries no value; write `yield value;` before `return;` to produce a last value
+exit 1

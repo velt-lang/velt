@@ -1,0 +1,2 @@
+p1.velt:4:43: error: `Object.hasOwn` on a `Error` is not supported yet: it tests the own keys of an object, a class instance or a `Record<string, V>`
+exit 1

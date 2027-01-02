@@ -1,0 +1,3 @@
+import { a } from "./nothere";
+const n: number = "s";
+console.log(a, n);

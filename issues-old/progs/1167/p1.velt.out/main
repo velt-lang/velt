@@ -1,0 +1,2 @@
+p1.velt:1:21: error: a rest parameter must have an array type (`...xs: T[]`)
+exit 1

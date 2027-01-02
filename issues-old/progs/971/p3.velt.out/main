@@ -1,0 +1,3 @@
+p3.velt:2:21: error: cannot assign to `p`, which borrows an array element
+  = note: index the array to replace an element: `xs[i] = v`
+exit 1

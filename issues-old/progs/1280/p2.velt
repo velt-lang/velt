@@ -1,0 +1,6 @@
+class Box { v: string | number = "abc"; w?: string }
+const o = new Box();
+switch (typeof o.v) { case "string": console.log(o.v.length); break; }
+o.v = "abcd"; console.log(o.v.length);
+o.v = o.v + "zz"; console.log(o.v);
+o.w = o.w + "q"; console.log(o.w);

@@ -1,0 +1,5 @@
+p1.velt:2:13: error: cannot print a value of type `void`
+
+p1.velt:3:19: error: mismatched types
+  = note: expected f64, found void
+exit 1

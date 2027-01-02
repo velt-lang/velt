@@ -1,0 +1,2 @@
+const [[x, y], z] = [[1, "a"], 2] as const;
+console.log(x, y, z);

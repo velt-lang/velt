@@ -1,0 +1,15 @@
+p1.velt:9:29: error: field `cause` is already declared in a base class
+  = note: a subclass may give it an initializer of its own when it declares it as the base class does: `cause: string = ...`
+
+p1.velt:12:7: error: `CI` must have a field `b: (() => void) | undefined` to implement `I`
+
+p1.velt:14:22: error: optional tuple elements (`[A, B?]`) are not supported yet (#938)
+  = note: a tuple has a fixed number of elements; make the element `B | null` and pass `null`, or declare one tuple type per length
+
+p1.velt:15:14: error: expected a tuple of type `[string, _]` (2 elements)
+
+p1.velt:17:25: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+  = note: a tuple has a fixed number of elements; write them out (`[A, B, C]`), or use an array (`A[]`)
+
+p1.velt:18:14: error: expected a tuple of type `[string, _]` (2 elements)
+exit 1

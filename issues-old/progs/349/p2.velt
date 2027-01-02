@@ -1,0 +1,5 @@
+class A {
+  x: number; s: string;
+  constructor() { const f = () => this.s.length; this.x = f(); this.s = "abc"; }
+}
+console.log(new A().x);

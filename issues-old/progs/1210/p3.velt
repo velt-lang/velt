@@ -1,0 +1,2 @@
+function f(this: { n: number }, a: number) { return a; }
+console.log(f(1));

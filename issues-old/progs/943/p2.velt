@@ -1,0 +1,3 @@
+type Id = <T>(x: T) => T;
+const id: Id = <T>(x: T): T => x;
+console.log(id(1), id("a"));

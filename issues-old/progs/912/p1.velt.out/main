@@ -1,0 +1,12 @@
+p1.velt:1:49: error: mismatched types
+  = note: expected boolean, found f64
+
+p1.velt:1:57: error: mismatched types
+  = note: expected boolean, found string
+
+p1.velt:3:13: error: mismatched types
+  = note: expected boolean, found f64
+
+p1.velt:3:21: error: mismatched types
+  = note: expected boolean, found string
+exit 1

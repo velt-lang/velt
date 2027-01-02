@@ -1,0 +1,7 @@
+class Conn { n = 0; send(s: string) { this.n++; console.log("send", s, this.n); } [Symbol.dispose]() {} }
+const m = shared(new Mutex<{ conn: Conn | null }>({ conn: null }));
+const conn = new Conn();
+for (let i = 0; i < 2; i++) {
+  conn.send("x");
+  m.with((v) => { v.conn = conn; });
+}

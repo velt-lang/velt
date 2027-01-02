@@ -1,0 +1,2 @@
+console.log("\v".length, "\f".length, "\b".length, JSON.stringify("a\vb\fc\bd"));
+console.log("\u{d83d}\u{de00}".length, `\v`.length);

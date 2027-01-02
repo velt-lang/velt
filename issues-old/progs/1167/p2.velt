@@ -1,0 +1,6 @@
+function g(...xs: string[] | number[]) { console.log(xs.length); }
+g("a", "b");
+function h(...xs: any) { console.log(xs.length); }
+h(1, 2);
+function i<A extends unknown[]>(...xs: A) { console.log(xs.length); }
+i(1, "a");

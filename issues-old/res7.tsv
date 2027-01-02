@@ -1,0 +1,89 @@
+963	LATER	could not try: no wasm32-wasip1 runtime here; native debug run matches Node (20,30 / x!,y!); the golden still keeps the two loops apart and cites #963	963/p1.velt
+953	LATER	left: declare field redeclaring a base field refused; labeled optional/rest tuple elements, string-keyed object method and object-type method overloads refused; satisfies keeps the annotation type (x!, const T, optional interface method, generic object method work)	953/p1.velt 953/p2.velt 953/p3.velt 953/p4.velt
+952	DONE	ran all three: for (const [k] of map) prints a b; module Record constant prints red green; Object.entries on spreads prints as Node	952/p1.velt 952/p2.velt 952/p3.velt
+945	LATER	import.meta.url/dirname/filename work; import() is refused with a clear message even for a static specifier	945/p1.velt 945/m1/main.velt
+943	LATER	rest, generic and construct function types work; left: conditional rest tuple on a generic function type (sigx EmitFn) is refused; named by a compiler message	943/p5.velt 943/p6.velt 943/p4.velt
+939	LATER	TS overloads of functions, methods and call signatures work; left: constructor overloads and Velt-form overloads (refused with a message)	939/p1.velt 939/p3.velt
+938	LATER	all listed syntax runs as Node; but a compiler message names #938 for labeled optional tuple elements, still refused	938/p1.velt 953/p1.velt
+936	LATER	typeof x / ReturnType<typeof f> work; left: typeof of a class and typeof import() refused with a message	936/p1.velt 936/m1/main.velt
+935	NICE	x is T and asserts x is T work; this is T does not narrow (no field b on type A)	935/p2.velt 935/p1.velt
+934	LATER	mapped/conditional/infer/template types work; left: mapped type over a tuple refused, Partial of a mapped type over a type parameter cannot be built or indexed in a generic class	934/p1.velt 934/p2.velt
+930	LATER	undefined as a value works; a missing Record key's member in a try is #2691; null == undefined says it can't infer the type	930/p1.velt 930/p2.velt
+927	DONE	ran virtual-key proxy (keys, in, spread), proxy of a proxy (get/set both traps) and proxy of a type parameter: all as Node	927/p1.velt 927/p2.velt 927/p3.velt
+926	LATER	object as type, bound and cast works; left: constructor value of local-class shapes refused (issue comment), untyped new Map() passed as object fails to infer; named by messages	926/p1.velt
+924	LATER	any works widely (the compiler's messages name this issue); x?.toUpperCase?.() and symbol keys stop with a TypeError; computed method calls are #2468, method reads #1139	924/p3.velt 924/p2.velt
+923	NICE	symbols work; left: a class with readonly [K] = true as const implementing an interface with [K]: true is refused, with a garbled character in the message	923/p4.velt 923/p1.velt
+919	LATER	String(Error), "\/", map(String)/filter(Boolean), mixed replacer, string|number space and object ternary work; left: c ? [1,2] : ["a"] and xs || ["a"] with differing element types refused	919/p1.velt 919/p2.velt 919/p3.velt
+912	LATER	push returns the length; left: ternary with number/string branches as a condition refused, tuple-spread hint wording, fromCharCode allocation (speed, not measured)	912/p1.velt 912/p3.velt
+911	LATER	status 65736 gives 200 and an invalid status is a catchable RangeError, as Node; left: the migration note for the i64 to number std fields (docs, not checked by a run)	911/p1.velt
+910	NICE	callback default context and typeof on generics work; left: TS2558 reported at the callee, c<>(1) accepted silently, diagnostics say f64	910/p3.velt 910/p2.velt
+903	LATER	intrinsic spread and list evaluation order look right; left: spread with an optional field over a required prop refused; vite.cmd in e2e.mjs needs Windows	903/p1.veltx
+897	NICE	new this() does not parse; this.name / A.name in static methods refused (no static member name)	897/p1.velt 897/p2.velt
+892	DONE	ran split/replace/replaceAll with a RegExp from a call and from ?: ; prints [ 'a', 'b;c' ] [ 'a,b', 'c' ] and a-b a+b as Node	892/p1.velt
+891	NICE	toExponential/toPrecision out of range still panic past try/catch; replaceAll/matchAll with a non-g regex variable	891/p2.velt
+890	LATER	index, input and groups of matchAll and exec work; what is left of match() without g is #3566	890/p3.velt 890/p2.velt 890/p1.velt
+887	NICE	assignment to an optional chain (getA()?.b!.c!.v = 5) compiles and runs; tsc and Node reject it	887/p1.velt
+886	DONE	ran ??=, ||= and &&= through a getter root: prints g, gg, ggg 5 a b as Node (getter once per operator)	886/p1.velt 886/b1.velt
+884	NICE	TS2783 still missing (<C a="x" {...o}/> compiles silently); other diagnostics/contract items not retested	884/p1.veltx
+863	NICE	non-ASCII identifiers such as é are refused by the lexer and diagnostics still escape keys as \u{1}; LSP completion not tried	863/p2.velt 863/p3.velt
+854	DONE	ran an HTTP server (http-server package) whose handler changes a captured object's fields: after 21 requests answers 21 and main sees 21; after 101 concurrent ones 101 101, as Node counts	854/m1/main.velt 854/m1/direct.velt
+851	LATER	internal follow-ups (a golden with a custom JSX provider and moving the borrow into call_checked); nothing a program shows	-
+844	LATER	T | Promise<T> with generic T works; left: unions with two promise members refused	844/p1.velt 844/p2.velt
+843	NICE	not run: jsx_completion/mod.rs still chains props and IntrinsicAttributes without removing duplicate names	-
+841	NICE	LSP hover on a quoted key: null on the declaration, unquoted { content-type: string } on h["content-type"]	841/lsp.py
+840	NICE	quoted class field names and quoted enum members do not parse; c["m"]() is refused (cannot index a value of type C)	840/p1.velt 840/p2.velt 840/p3.velt
+839	NICE	JSON.stringify still writes a newline or tab in a key of an object type as \u000a / \u0009; Record keys are right	839/p1.velt
+835	LATER	anonymous class expressions bound to a const work (also extends and static); refused with messages: a differently named one and one returned from a function	835/p2.velt 835/p3.velt 835/p4.velt 835/p5.velt
+827	NICE	String(s) and templates use a struct's toString(), but JSON.stringify silently ignores its toJSON() (Velt-only struct)	827/p2.velt
+825	LATER	the program prints nullable 0 here (debug, and --release from a debug velt); assign_target.rs still documents that a reused address gets the write; a release velt was not tried	825/p1.velt
+797	LATER	let x assigned different types is still refused (no union inferred); read after a loop or if without else refused; {length, ...rest} of an array refused with a clearer message	797/p1.velt 797/p2.velt
+782	LATER	writes to a separate A no longer block an unrelated conversion in one case, but a write through a function parameter of type A still rejects AB -> A elsewhere (the error points at the write)	782/p3.velt 782/p1.velt
+772	LATER	constructor, conditional, closure, interface and function-value sends are now compile errors; left: worklist fixpoint and a wrapper note (internal)	772/p6.velt 772/p8.velt 772/p9.velt 772/p10.velt
+744	NICE	the panic now shows -1, but does not suggest xs.at(-1)	744/p1.velt
+730	LATER	own type RequestInit and header pairs work; left: RequestInit has no cache/credentials/mode/keepalive/referrer	730/p1.velt 730/p2.velt
+729	NICE	process.stdout/stderr/stdin.isTTY still refused on the builtin process	729/p1.velt
+726	LATER	readdir with withFileTypes is not exported (only readDirEntries) and Dirent has no parentPath	726/p2.velt 726/p3.velt
+724	LATER	wish for maps keyed by binary content; a u8[] key compares by identity as in Node; no lossless binary string seen	724/p1.velt
+714	DONE	ran a user class with its own map() inside a list child: own map is called and renders <ul><li>7</li><li>end</li></ul>	714/p2.veltx
+709	LATER	an async callback to Mutex.with is still refused	709/p1.velt
+703	DONE	ran the issue's program and a variant: a throwing Mutex.with callback is caught (prints not enough) and the lock is usable after (prints 0)	703/b1.velt 703/p1.velt
+698	NICE	share/velt/templates (api, cli, lib, websocket) still call .clone() on strings (seen by grep, not a run)	-
+683	DONE	ran velt doc on a @param default with backticks: the default is no longer rendered, the parameter prints as <code>s</code>: text, no broken span	683/m.velt
+672	LATER	passing a User where Partial<User> or Pick<User, K> is written or compared is still refused with a message suggesting a copy	672/p1.velt 672/p2.velt
+636	LATER	process.cpuUsage does not exist	636/p1.velt
+625	LATER	a closure reading x created before x is assigned is still rejected as possibly uninitialized	625/p1.velt
+617	DONE	ran { ...this } in a base method on a subclass: { y: 2, z: 3 }, same JSON and keys as Node	617/p1.velt
+604	DONE	ran fetch of a corrupt gzip body with three reads: every read fails with fetch failed: invalid compressed body	604/m1/main.velt
+493	LATER	a Mutex.with callback writing another field of this is still rejected (cannot use this.m here)	493/p1.velt
+490	DONE	ran use-after-store in a for loop, in a while with continue and a finally, and with a plain array: each is a compile error naming the store	490/p1.velt 490/p2.velt 490/p3.velt
+482	NICE	a generator callback to Mutex.with still panics at run time; generic applyAll used as a value still gets cannot use op here	482/p1.velt 482/p2.velt
+441	DONE	ran closure field inferred from its initializer and () => xs.length pushed into (() => number)[]: prints 2 1 as Node	441/p1.velt
+439	LATER	an async callback to Mutex.with is still refused	439/p1.velt
+417	DONE	ran a handler capturing a mutated object with [Symbol.dispose] and no clone: 101 concurrent requests answer 101 101 as Node	417/m1/main.velt
+401	LATER	\p{L}, \u{..}, Annex B letters, \s, folding and empty-match stepping match Node; left: d-flag indices, lone surrogate literals refused	401/p3.velt 401/p4.velt 401/p2.velt
+377	LATER	UTF-16 length, indexing, iteration, ordering and TextEncoder match Node; left: a lone surrogate escape in a literal is refused	377/p1.velt 377/p2.velt
+371	LATER	spawn(f()) of a local closure and a resource behind an interface field are still only caught by a run-time panic	371/p1.velt 371/p2.velt
+366	NICE	ever-growing instantiation in a field type is now a diagnostic, but in a field initializer the compiler does not finish (killed after 60 s)	366/p1.velt
+363	NICE	two JSX providers with an Element type each: message says ({ t: string }) => Element is not assignable to the same text, naming no provider	363/m1/main.tsx
+356	DONE	ran a throw awaiting in finally before leaving, and one beside a task that threw and caught: Uncaught A names the right throw line each time	356/p1.velt 356/p2.velt 356/p3.velt
+350	LATER	generic Partial, keyof, T[K], Pick, Omit work; conversions in generic bodies listed in the issue comment remain; named by compiler messages	350/p1.velt
+349	NICE	the base-constructor case stops with Node's TypeError; a closure reading a field before its initializer in the constructor silently gives 0 where Node throws	349/p2.velt 349/p1.velt
+304	NICE	decided behaviour not in place: a using local captured by an escaping closure is disposed when the closure drops, not at block end (prints use true, then disposed)	304/p1.velt
+255	OWNER	literal, cast and JSON forging of std handles are compile errors; the issue still asks to decide whether user packages get the same rule	255/p1.velt 255/p2.velt 255/p3.velt
+225	DONE	ran a handler that clones its Request and reads it in a promise after the response: prints clone GET, ok, late GET 1	225/m1/main.velt
+213	LATER	AsyncLocalStorage from velt/async_context works; AsyncContext.Variable does not exist	213/p1.velt 213/p2.velt
+212	DONE	ran promises copied, cached in a Map, held in a class and array and awaited by several owners: every await gives 1	212/p1.velt 212/p2.velt
+211	LATER	pinned spawn, workerCount and currentWorker work; serve has no option to hand a request to a chosen worker (speed design, not measured)	211/p1.velt
+210	LATER	receive takes no AbortSignal, and a receive that loses Promise.race still takes a message	210/p1.velt 210/p2.velt
+209	LATER	rest generics, Parameters, ReturnType and variadic tuples work; left: optional tuple elements and the typed RPC surface; named by a compiler message	209/p1.velt
+165	NICE	generic clone() of a resource is no compile error: it panics at run time (no longer disposes twice)	165/p1.velt
+147	LATER	natively a never-settling promise no longer keeps the program alive (prints step / a and exits); the wasm side could not be tried	147/p1.velt 147/p2.velt
+146	LATER	fairness, cost, benchmark and test follow-ups of channels; not checkable by a program here (channel<T>() unbounded is now documented in std)	-
+91	LATER	design checklist (counting, reuse, thread-copy aliasing); using moved into a container is now an error; not all items tried	91/p1.velt 91/p2.velt
+86	NICE	class components and ref are compile errors, but the class-component message talks about construct signatures and does not say class components are unsupported	86/p1.veltx 86/p2.veltx
+82	LATER	a failing component's error type is still lost: catch sees a message with Error: boom and cause is not a Boom	82/p1.veltx
+68	LATER	fs.watch missing and new URL with a non-ASCII host throws where Node punycodes; WebSocket subprotocol/deflate and network items not tried	68/p1.velt 68/p2.velt
+58	LATER	Disposable interfaces and await using through an interface work; DisposableStack, AsyncDisposableStack and for (using x of) are missing	58/p3.velt 58/p1.velt 58/p2.velt
+57	NICE	optional arrow params, destructuring defaults, export * as ns, import type * and void printing work; two export * with the same name silently take the first	57/m1/amb.velt 57/m1/main.velt 57/p1.velt
+24	LATER	extend blocks still apply wherever loaded (a module that does not import ext.velt uses twice())	24/m2/main.velt
+10	LATER	std handles are still not disposable (using on a TcpListener is refused)	10/p1.velt

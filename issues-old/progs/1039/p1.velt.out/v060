@@ -1,0 +1,3 @@
+p1.velt:6:33: error: `spawn`'s options must be an object literal
+  = note: write `spawn(f(), { worker: i })`
+exit 1

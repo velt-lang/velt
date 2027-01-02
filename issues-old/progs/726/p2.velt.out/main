@@ -1,0 +1,10 @@
+p2.velt:1:10: error: module `velt/fs` has no member `readdir`
+
+p2.velt:5:20: error: cannot find `readdir` in this scope
+
+p2.velt:6:28: error: type annotations needed for parameter `a`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+p2.velt:6:31: error: type annotations needed for parameter `b`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

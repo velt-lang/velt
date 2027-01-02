@@ -1,0 +1,7 @@
+class Box<T> { constructor(public v: T) {} }
+interface H<E> { run(e: E): number }
+const h: H<Box<unknown>> = { run(e) { return 1; } };
+const m: H<Map<any, any>> = { run(e) { return e.size; } };
+const n: H<Map<string, unknown>> = { run(e) { return e.size; } };
+function u1(x: H<unknown>) { return 1; }
+console.log(u1(h as H<unknown>), m.run(new Map()), n.run(new Map()));

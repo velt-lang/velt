@@ -1,0 +1,5 @@
+type Names = { open: string; close: void };
+type Emit<E> = <N extends keyof E>(name: N, ...args: E[N] extends void ? [] : [detail: E[N]]) => void;
+const e: Emit<Names> = (name: string, ...args: any[]) => console.log(name, args);
+e("open", "d");
+e("close");

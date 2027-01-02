@@ -1,0 +1,5 @@
+str 42
+Cannot use 'in' operator to search for 'k' in 5
+true
+TypeError
+exit 0

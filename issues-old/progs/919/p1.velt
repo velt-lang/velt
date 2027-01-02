@@ -1,0 +1,5 @@
+const c: boolean = Math.random() > 2;
+console.log(c ? [1, 2] : ["a"]);
+console.log(c ? { a: 1 } : { b: "x" });
+const xs: number[] | null = null;
+console.log(xs || ["a"]);

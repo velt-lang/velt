@@ -1,0 +1,6 @@
+p1.velt:5:26: error: cannot cast `string` as `Route`
+  = note: a value takes a literal type after a test that narrows it (`if (k === "a")`)
+
+p1.velt:5:44: error: cannot cast `string` as `Route`
+  = note: a value takes a literal type after a test that narrows it (`if (k === "a")`)
+exit 1

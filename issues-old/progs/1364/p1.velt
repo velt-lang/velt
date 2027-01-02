@@ -1,0 +1,9 @@
+const x: any = { a: 1, b: 2 };
+console.log(Object.assign({}, x));
+const { a, ...rest } = x;
+console.log(a, rest);
+const p: any = [1, 2];
+p[2] = 30; console.log(p);
+x.extra = 5; console.log(x);
+const state: any = { n: 0 };
+state.extra = 5; console.log(state);

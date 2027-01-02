@@ -1,0 +1,4 @@
+p3.velt:1:7: error: import declaration conflicts with local declaration of `__ImportMeta`
+  --> p3.velt:1:1: imported here
+  = note: TypeScript reports this too (TS2440), and JavaScript refuses the module: rename the variable, or import the name under another name (`import { v as w }`)
+exit 1

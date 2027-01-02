@@ -1,0 +1,6 @@
+p2.velt:3:11: error: cannot cast a function the program names to `R`: the cast would be an object of its own, which the function and another cast of it don't share
+  = note: in TypeScript the cast is the function itself; cast it where it is made (`((…) => …) as R`, or the call that returns it), and use that value
+
+p2.velt:6:19: error: mismatched types
+  = note: expected { (): f64; n: f64 }, found () => f64
+exit 1

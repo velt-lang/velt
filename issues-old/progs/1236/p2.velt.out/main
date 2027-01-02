@@ -1,0 +1,2 @@
+p2.velt:4:39: error: type `Array` takes 1 type argument(s) but 0 were supplied
+exit 1

@@ -1,0 +1,7 @@
+type Route = '/' | '/counter' | '/forms';
+const ROUTES: ReadonlyArray<Route> = ['/', '/counter', '/forms'];
+function parseUrl(url: string): Route {
+  const path = url.split('?')[0];
+  return ROUTES.includes(path as Route) ? (path as Route) : '/';
+}
+console.log(parseUrl("/counter?x"), parseUrl("/nope"));

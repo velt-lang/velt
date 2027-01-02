@@ -1,0 +1,3 @@
+const rec: Record<string, [number, string] | null> = { a: [1, "a"], b: [2, "b"] };
+rec["a"]![0] = 10;
+console.log(rec);

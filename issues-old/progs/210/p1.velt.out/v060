@@ -1,0 +1,4 @@
+p1.velt:8:27: error: method `receive` takes 0 arguments but 1 argument was supplied
+
+p1.velt:8:98: error: method `receive` takes 0 arguments but 1 argument was supplied
+exit 1

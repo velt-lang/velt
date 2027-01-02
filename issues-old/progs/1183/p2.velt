@@ -1,0 +1,4 @@
+const o: object = [1, 2];
+if (Array.isArray(o)) console.log(o.length);
+class C { n = 1; get() { return this?.n; } }
+const meth: Function = new C().get; console.log(meth());

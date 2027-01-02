@@ -1,0 +1,5 @@
+const f: Function = (a: number) => a * 2;
+console.log(f());
+const g: Function = () => { throw new Error("x"); };
+try { g(); } catch (e) { console.log("caught"); }
+const h: Function = async (a: number) => a; h(1).then((v: number) => console.log(v));

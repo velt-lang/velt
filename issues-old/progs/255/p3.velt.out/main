@@ -1,0 +1,6 @@
+p3.velt:2:24: error: `handle` is private
+  = note: it can only be used inside the body of `TcpStream`
+
+p3.velt:3:13: error: `handle` is private
+  = note: it can only be used inside the body of `TcpStream`
+exit 1

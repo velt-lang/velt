@@ -1,0 +1,5 @@
+p2.velt:5:36: error: cannot spread the `Record<string, f64>` into an object of a fixed shape
+  = note: a record's keys are known only at run time: build a `Record` (`const o: Record<string, V> = { ...r }`)
+
+p2.velt:5:34: error: missing field `[t]` in `{ t: f64 }` literal
+exit 1

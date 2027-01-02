@@ -1,0 +1,2 @@
+function h<T extends object>(t: T) { for (const k in t) console.log(k); }
+h({ z: 1 });

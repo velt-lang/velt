@@ -1,0 +1,4 @@
+p1.velt:4:12: error: cannot use `this.m` here: this call may modify `this` through another argument
+  --> p1.velt:4:24: `this` is modified by this closure
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

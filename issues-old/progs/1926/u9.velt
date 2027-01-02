@@ -1,0 +1,2 @@
+const raw = { count: 0 }; const p = Promise.resolve(raw); function id<T>(x: T): T { return x; } const g = id(raw); const arr = Array.from([raw]);
+async function go() { const q = await p; q.count = 5; console.log(raw.count, g.count, arr[0].count); } go();

@@ -1,0 +1,10 @@
+import { serve } from "velt/net/http/server";
+class C { count: number = 0; handle(req: Request): Response { this.count++; return new Response(`${this.count}`); } }
+const c = new C();
+const srv = serve({ port: 39817 }, async (req) => c.handle(req));
+async function main() {
+  for (let i = 0; i < 20; i++) await fetch("http://127.0.0.1:39817/").then(r => r.text());
+  console.log(await (await fetch("http://127.0.0.1:39817/")).text(), c.count);
+  process.exit(0);
+}
+main();

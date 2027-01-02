@@ -1,0 +1,6 @@
+class C { constructor(run: () => void) { run(); } val: number = 3 }
+function main(ready: boolean) {
+  const m: C = new C(() => { console.log(ready ? m.val : 0); });
+  console.log(m.val);
+}
+main(false);

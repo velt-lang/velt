@@ -1,0 +1,5 @@
+p2.velt:5:24: error: class `String` used as a value needs a construct signature type
+  = note: Velt passes a class as a value where a construct signature is expected: `const C: new (x: T) => String = String;` (#943)
+
+p2.velt:5:51: error: cannot find `Boolean` in this scope
+exit 1

@@ -1,0 +1,10 @@
+interface Src { read(n: number): number; }
+function a(n: number): number {
+  const s: Src = { read(k: number): number { if (k <= 0) throw new RangeError("a"); return b(k - 1); } };
+  try { return s.read(n); } catch (e) { return -1; }
+}
+function b(n: number): number {
+  const s: Src = { read(k: number): number { if (k <= 0) throw new TypeError("b"); return a(k - 1); } };
+  try { return s.read(n); } catch (e) { return -2; }
+}
+console.log(a(3), b(3));

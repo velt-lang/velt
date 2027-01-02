@@ -1,0 +1,5 @@
+p1.velt:4:14: error: a value of type `AB` converts to `A` by copying its fields, and this program assigns field `a`, which the other object would not see
+  --> p1.velt:7:7: `a` is assigned here
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `A` made from a `AB` value is a new object with the same field values
+  = note: build the new object explicitly, `{ a: ab.a }` (a new object in TypeScript too), or declare the parameter or variable as `AB`
+exit 1

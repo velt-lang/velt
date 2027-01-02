@@ -1,0 +1,2 @@
+class C { render() { return <p>c</p>; } }
+console.log(String(<C />));

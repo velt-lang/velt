@@ -1,0 +1,4 @@
+get Symbol(Symbol.toPrimitive)
+get toString
+K
+exit 0

@@ -1,0 +1,5 @@
+type Primitive = string | number | null;
+function sig<T extends Primitive>(x: T) { return x; }
+console.log(sig(null));
+function g<T>(x: T) { return x; }
+console.log(g(null));

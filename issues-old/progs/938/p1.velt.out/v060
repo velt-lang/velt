@@ -1,0 +1,5 @@
+p1.velt:19:13: error: the constructor of `Error` takes 0 to 1 arguments but 2 arguments were supplied
+
+p1.velt:20:18: error: no field `cause` on type `Error`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+exit 1

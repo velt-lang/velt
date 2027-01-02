@@ -1,0 +1,9 @@
+let y;
+for (let i = 0; i < 3; i++) y = i;
+console.log(y);
+let z;
+if (Math.random() > 2) z = 1;
+console.log(z);
+const xs = [1, 2, 3];
+const { length, ...rest } = xs;
+console.log(length, rest);

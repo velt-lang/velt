@@ -1,0 +1,6 @@
+type AB = { a: number; b: number };
+type A = { a: number };
+const ab: AB = { a: 1, b: 2 };
+const a: A = ab;
+a.a = 9;
+console.log(ab.a, a.a, a === ab, JSON.stringify(a));

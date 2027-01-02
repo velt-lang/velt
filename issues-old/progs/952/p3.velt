@@ -1,0 +1,4 @@
+const a = { x: 1 };
+const b = { ...a, y: 2 };
+console.log(Object.entries(b));
+for (const [k, v] of Object.entries({ ...a, z: 3 })) console.log(k, v);

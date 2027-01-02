@@ -1,0 +1,6 @@
+p3.velt:3:64: error: mismatched types
+  = note: expected Record<string, f64>, found Record<string, f64> | null
+
+p3.velt:3:113: error: mismatched types
+  = note: expected Record<string, f64>, found Record<string, f64> | null
+exit 1

@@ -1,0 +1,3 @@
+import { P } from "./p";
+import { z } from "./ext";
+console.log(new P().twice(), z);

@@ -1,0 +1,9 @@
+p5.velt:2:14: error: expected 2 type argument(s), found 1
+
+p5.velt:2:14: error: cannot infer type parameters `T` and `E` of `ReadableStream.from`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p5.velt:2:42: error: mismatched types
+  = note: expected AsyncIterable<_, _>, found f64[]
+  = note: `f64[]` does not declare `implements AsyncIterable<_, _>`
+exit 1

@@ -1,0 +1,5 @@
+class C { v: number = 1 }
+function clone<T>(x: T): T { return structuredClone(x); }
+const m = shared(new Mutex<C>(new C()));
+const n = clone(m);
+console.log("cloned");

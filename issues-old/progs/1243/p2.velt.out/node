@@ -1,0 +1,6 @@
+1
+{ value: 3, done: false }
+fin
+{ value: undefined, done: true }
+{ value: undefined, done: true }
+exit 0

@@ -1,0 +1,9 @@
+import { renderToString } from "velt/jsx";
+class Boom extends Error { code = 7; }
+async function Bad(): Promise<JSX.Element> { throw new Boom("boom"); }
+function Bad2(): JSX.Element { throw new Boom("boom2"); }
+async function main() {
+  try { console.log(await renderToString(<div><Bad /></div>)); } catch (e) { console.log(e instanceof Boom, (e as Error).message, (e as Error).cause instanceof Boom); }
+  try { console.log(await renderToString(<div><Bad2 /></div>)); } catch (e) { console.log(e instanceof Boom, (e as Error).message, (e as Error).cause instanceof Boom); }
+}
+main();

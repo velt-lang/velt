@@ -1,0 +1,4 @@
+function next() { return 1; }
+function pair(): [number, number] { return [2, 3]; }
+function f(a: number, b: number, c: number) { console.log(a, b, c); }
+f(next(), ...pair());

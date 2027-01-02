@@ -1,0 +1,2 @@
+const g = (a: number, b: number = 2) => a + b;
+console.log(g(1));

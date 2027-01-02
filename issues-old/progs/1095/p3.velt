@@ -1,0 +1,4 @@
+const a = "a", b = "b";
+console.log({ [a]: 1, [b]: "x" });
+const k = "k";
+console.log({ [k]: 1, m() {} });

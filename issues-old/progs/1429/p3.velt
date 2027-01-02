@@ -1,0 +1,2 @@
+class S { static v: number = 0; static { S.v = 5; } }
+console.log(S.v);

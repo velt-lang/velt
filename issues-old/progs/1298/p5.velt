@@ -1,0 +1,8 @@
+class C { n = 2;
+  go() { const rec = (k: number): number => k === 0 ? this.n : rec(k - 1); return rec(3); } }
+console.log(new C().go());
+function m() {
+  const g = function* (k: number): Generator<number> { if (k > 0) { yield k; yield* g(k - 1); } };
+  console.log([...g(3)]);
+}
+m();

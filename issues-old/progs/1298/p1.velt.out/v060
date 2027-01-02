@@ -1,0 +1,3 @@
+p1.velt:1:7: error: type annotation needed for `isEven`: a closure in its initializer uses it
+  = note: write its type, e.g. `const isEven: T = …`
+exit 1

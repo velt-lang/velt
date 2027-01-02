@@ -1,0 +1,4 @@
+clone GET
+ok
+late GET 1
+exit 0

@@ -1,0 +1,6 @@
+p1.velt:4:24: error: `replaceAll` needs a regex with the `g` flag
+  = note: JavaScript throws a TypeError for a regex without it: add `g`
+
+p1.velt:5:22: error: `matchAll` needs a regex with the `g` flag
+  = note: JavaScript throws a TypeError for a regex without it: add `g`
+exit 1

@@ -1,0 +1,3 @@
+function isPrimitive(x: unknown): x is number { return typeof x !== "object"; }
+function c<T>(x: T): number { return isPrimitive(x) ? c({ value: x }) + 1 : 0; }
+console.log(c(1));

@@ -1,0 +1,2 @@
+p4.velt:3:50: error: cannot infer the type of field `[V]` from its initializer; write `[V]: T = ...`
+exit 1

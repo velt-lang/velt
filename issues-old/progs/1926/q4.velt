@@ -1,0 +1,6 @@
+type State = { count: number };
+const held: any[] = [];
+function keep(t: State): void { held.push(t); }
+const raw: State = { count: 0 };
+keep(raw);
+function go() { held[0].count = 5; console.log(raw.count, held[0].count); } go();

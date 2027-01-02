@@ -1,0 +1,4 @@
+async function g<U, E extends Error>(p: Promise<U, E>) { return await p; }
+async function f(): Promise<number> { return 1; }
+async function main() { console.log(await g(f())); }
+main();

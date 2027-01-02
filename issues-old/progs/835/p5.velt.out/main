@@ -1,0 +1,2 @@
+p5.velt:1:17: error: a named class expression must have the name of the variable it initializes: declare `class Named { … }`, or write `const N = class { … }`
+exit 1

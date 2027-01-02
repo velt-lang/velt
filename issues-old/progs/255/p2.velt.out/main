@@ -1,0 +1,6 @@
+p2.velt:3:11: error: cannot convert to or from JSON: `TcpStream` has a private field `handle`, which decoding cannot set
+  = note: decoding fills fields without running the constructor, so it cannot build a type with private fields; decode into a type with public fields and construct it from that
+
+p2.velt:4:11: error: cannot convert to or from JSON: `FileReader` has a private field `handle`, which decoding cannot set
+  = note: decoding fills fields without running the constructor, so it cannot build a type with private fields; decode into a type with public fields and construct it from that
+exit 1

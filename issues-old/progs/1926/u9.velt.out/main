@@ -1,0 +1,13 @@
+u9.velt:1:37: error: `promiseResolve` cannot initialize module constant `p`: it is async
+  --> /home/user/w/kept/std/prelude/promise.velt:125:23: is async
+  = note: module constants are evaluated at each use, so a call that initializes one must have no effects, no loops or recursion, and must not throw or await
+  = note: compute it in `main` and pass it on, or make `p` a function: `function p() { return ...; }`
+
+u9.velt:2:39: error: cannot move out of module constant `p`
+  = note: `p` is evaluated at each use: `p` taken here would be a copy, where TypeScript shares one object
+  = note: read `p` where the value is used instead of keeping it, or declare `p` with `let` to keep one shared object
+
+u9.velt:1:27: error: module-level `p` holds a promise (`Promise<{ count: f64 }>`): module state cannot start as one
+  = note: module state is initialized before `main` runs, outside async code, where a promise would not start until something awaits it
+  = note: let it start empty (`let p: Promise<T> | undefined`) and start the work where it is needed (`p ??= work()`), or start it in `main` and pass the promise, or its result, on
+exit 1

@@ -1,0 +1,2 @@
+p1.velt:3:13: error: use of possibly uninitialized variable `x`
+exit 1

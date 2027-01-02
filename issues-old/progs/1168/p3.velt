@@ -1,0 +1,12 @@
+class T { constructor(public name: string) {} }
+const XS: T[] = [new T("x0"), new T("x1"), new T("x2")];
+function clr() { XS.length = 0; }
+for (const [i, x] of XS.entries()) { clr(); console.log(i, x.name); }
+const S = new Set<T>([new T("s0"), new T("s1")]);
+function cl() { S.clear(); }
+for (const v of S) { cl(); console.log(v.name); }
+const ys = [new T("y0")];
+console.log(ys.filter((x) => { ys.length = 0; return true; }));
+const ls = new Set([1, 2, 3]);
+const c = () => ls.clear();
+for (const v of ls) { c(); console.log(v); }

@@ -1,0 +1,4 @@
+class C { n = 1; get double() { return this.n * 2; } inc(): C { this.n++; return this; } }
+const s = new Proxy(new C(), { get(t, k, r) { return Reflect.get(t, k, r); } });
+console.log(s.double);
+console.log(s.inc().inc().n);

@@ -1,0 +1,12 @@
+type AB = { a: number; b: number };
+type A = { a: number };
+function bump(x: A) { x.a += 1; return x.a; }
+function read(x: A) { return x.a; }
+const ab: AB = { a: 1, b: 2 };
+console.log(read(ab));
+const other: A = { a: 5 };
+console.log(bump(other), other.a);
+class Box { items: A[] = [] }
+const bx = new Box(); bx.items.push({ a: 3 });
+for (const it of bx.items) it.a = 7;
+console.log(bx.items[0].a, ab.a);

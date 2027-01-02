@@ -1,0 +1,5 @@
+p1.velt:4:52: error: no field `a` on type `{ a: f64 }, ...T`
+
+p1.velt:6:3: error: the type `{ a: undefined }` does not implement `{ a?: f64 }`
+  = note: required by `T extends { a?: f64 }` of function `f`
+exit 1

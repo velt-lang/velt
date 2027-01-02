@@ -1,0 +1,7 @@
+function k<T = string>(cb: (x: T) => void) {}
+k((x) => { console.log(x); });
+function g<A>(a: A) { return typeof a; }
+console.log(g(1), g("s"), g(true));
+function h<A>(a?: A) { return typeof a; }
+console.log(h(), h(2));
+console.log("ok");

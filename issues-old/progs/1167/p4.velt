@@ -1,0 +1,7 @@
+function m() {
+  const f = (...xs: number[]) => xs.length;
+  console.log(f(1, 2));
+  const o = { g(...xs: number[]) { return xs.length; } };
+  console.log(o.g(1));
+}
+m();

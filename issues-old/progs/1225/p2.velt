@@ -1,0 +1,7 @@
+type Brand<T> = T & { __b?: string };
+function un<T>(x: Brand<T>): T { return x as T; }
+const s: Brand<string> = "q" as Brand<string>;
+console.log(un(s));
+class C { n = 1 }
+function stamp<T>(x: T & { id?: number }): T { return x as T; }
+console.log(stamp(new C()).n);

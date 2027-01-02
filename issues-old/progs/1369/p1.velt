@@ -1,0 +1,3 @@
+let SYM = Symbol("x");
+const o = { [SYM]: 1 };
+console.log(o);

@@ -1,0 +1,2 @@
+const { 0: ch, length } = "abc";
+console.log(ch, length);

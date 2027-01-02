@@ -1,0 +1,17 @@
+class A extends Error {}
+async function work() { await sleep(20); }
+async function busy() { let x = 0; for (let i = 0; i < 100000; i++) x += i; return x; }
+async function thrower(h: Promise<void>) {
+  try {
+    throw new A("x");
+  } finally {
+    await h;
+  }
+}
+async function main() {
+  const hs: Promise<number>[] = [];
+  const h = spawn(work());
+  for (let i = 0; i < 20; i++) hs.push(spawn(busy()));
+  await thrower(h);
+}
+main();

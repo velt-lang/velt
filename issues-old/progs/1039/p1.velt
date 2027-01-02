@@ -1,0 +1,8 @@
+async function w(n: i64) { return n; }
+function bad(): i64 { throw new Error("arg"); }
+async function main() {
+  try { await spawn(w(bad())); } catch (e) { console.log("caught"); }
+  const opts = { worker: 0 };
+  console.log(await spawn(w(1), opts));
+}
+main();

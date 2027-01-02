@@ -1,0 +1,3 @@
+2
+panic: TypeError: Cannot read properties of null (reading 'f')
+exit 101

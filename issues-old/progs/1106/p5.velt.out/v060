@@ -1,0 +1,2 @@
+E { message: 'boom', code: 'E1' }
+exit 0

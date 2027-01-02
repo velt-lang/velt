@@ -1,0 +1,4 @@
+const NAMES = ["a", "b"] as const;
+function get() { return NAMES; }
+get()[0] = "b";
+console.log(NAMES[0]);

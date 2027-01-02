@@ -1,0 +1,4 @@
+class Counter { n = 1; next(): number { return this.n + 1; } }
+const c: any = new Counter();
+console.log(c.next(), c?.next());
+console.log(c?.next?.());

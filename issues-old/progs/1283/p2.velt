@@ -1,0 +1,5 @@
+const a = { x: 1 }; const b = { y: 2 };
+console.log(Object.assign({}, a, b));
+const o = { p: 1, q: 2 };
+console.log(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v * 2])));
+console.log(Object.fromEntries(new Map<number, number>([[1, 2]])));

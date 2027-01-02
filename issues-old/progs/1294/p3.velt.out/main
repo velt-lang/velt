@@ -1,0 +1,4 @@
+p3.velt:2:15: error: no method named `toString` found for type `string`
+
+p3.velt:4:16: error: method `toSorted` takes 1 argument but 0 arguments were supplied
+exit 1

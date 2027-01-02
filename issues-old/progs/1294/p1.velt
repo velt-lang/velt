@@ -1,0 +1,3 @@
+try { const nn: number | null = undefined as any; console.log(nn); } catch (e) { console.log("TypeError"); }
+try { const m: number | undefined = null as any; console.log(m); } catch (e) { console.log("TypeError"); }
+console.log([10, 9, 1, 100].sort());

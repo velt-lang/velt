@@ -1,0 +1,5 @@
+class C { size = 3; m() { return 4; } }
+const c = new C();
+console.log(c["size"], c["m"]());
+console.log(5.);
+console.log(new URL("/abs/x.js", "file:///C:/p/m.ts").href);

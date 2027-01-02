@@ -1,0 +1,2 @@
+const a = new Map<string | null | undefined, number>(); a.set(null, 1); a.set(undefined, 2); console.log(a.get(null), a.size);
+const b = new Map<number | undefined, number>(); b.set(undefined, 3); console.log(b.get(undefined));

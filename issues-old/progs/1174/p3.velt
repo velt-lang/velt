@@ -1,0 +1,6 @@
+interface AB { a: number; b: number } interface BA { b: number; a: number }
+const ab: AB = { a: 1, b: 2 };
+const ba: BA = ab;
+const p = new Proxy({ z: 1 }, { set(t, k, v, r) { return Reflect.set(t, k, v, r); } });
+p.z = 2;
+console.log(ba.a, p.z);

@@ -1,0 +1,6 @@
+let log: string[] = [];
+const o = { _t: [1, "a"] as [number, string],
+  get t(): [number, string] { log.push("get"); return this._t; },
+  set t(v: [number, string]) { log.push("set"); this._t = v; } };
+o.t[0] = (() => { log.push("f"); return 2; })();
+console.log(log.join(", "));

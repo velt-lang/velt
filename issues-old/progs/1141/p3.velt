@@ -1,0 +1,9 @@
+async function main() {
+  function* g(): Generator<number> { yield 1; throw new RangeError("r"); }
+  const rd = ReadableStream.from(g()).getReader();
+  console.log((await rd.read()).value);
+  try { await rd.read(); } catch (e) { console.log((e as Error).name, e instanceof RangeError); }
+  const s = new ReadableStream({ start(c) { c.enqueue("a"); c.close(); } });
+  console.log((await s.getReader().read()).value);
+}
+main();

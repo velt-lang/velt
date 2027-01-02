@@ -1,0 +1,7 @@
+p1.velt:3:41: error: cannot `delete` from a value of type `{ [K]?: f64 }`
+  = note: `delete` only removes keys from a `Record<string, V>`
+
+p1.velt:5:13: error: the property name "[Symbol.iterator]" is not supported in an object type: Velt uses names starting with `#` and `[Symbol.` for private names and symbol keys (a `Record<string, V>` may hold it)
+
+p1.velt:5:37: error: the property name "#x" is not supported in an object type: Velt uses names starting with `#` and `[Symbol.` for private names and symbol keys (a `Record<string, V>` may hold it)
+exit 1

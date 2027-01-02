@@ -1,0 +1,19 @@
+let x!: number;
+const init = () => { x = 5; };
+init();
+console.log(x);
+function id<const T>(v: T): T { return v; }
+const w: "hello" = id("hello");
+console.log(w);
+class B { cause: string = "b"; }
+class D extends B { declare cause: string; }
+console.log(new D().cause);
+interface I { a(): void; b?(): void; }
+class CI implements I { a() { console.log("a"); } }
+new CI().a();
+type T = [a: string, b?: number];
+const t: T = ["q"];
+console.log(t.length, t[0]);
+type R = [head: string, ...rest: number[]];
+const r: R = ["h", 1, 2];
+console.log(r.length);

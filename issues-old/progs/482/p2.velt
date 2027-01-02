@@ -1,0 +1,6 @@
+type S = { n: number };
+function applyAll(m: Mutex<S>, ops: ((s: S) => void)[]) { for (const op of ops) m.with(op); }
+const ap: (m: Mutex<S>, ops: ((s: S) => void)[]) => void = applyAll;
+const m = new Mutex<S>({ n: 0 });
+ap(m, [(s) => { s.n += 1; }]);
+console.log(m.with((s) => s.n));

@@ -1,0 +1,20 @@
+type S = { v: string };
+const a = { v: "1" } satisfies S;
+console.log(a.v);
+let entry!: number;
+let settle!: () => void;
+entry = 2; settle = () => console.log("settled", entry); settle();
+function useData<T, const K extends string>(k: K, t: T) { return k; }
+console.log(useData("key", 1));
+type W = string | [kind: string, b64: string];
+const w: W = ["a", "b"];
+console.log(w[1]);
+let i: number, j: number, u: number;
+i = 1; j = 2; u = 3; console.log(i + j + u);
+class E extends Error { declare readonly cause?: Error; }
+console.log(new E("m").message);
+namespace Define { export type Prop<T> = T | null; }
+const p: Define.Prop<number> = 4;
+console.log(p);
+const err = new Error("outer", { cause: new Error("inner") });
+console.log((err.cause as Error).message);

@@ -1,0 +1,2 @@
+p3.velt:3:55: error: the name `q` is defined multiple times
+exit 1

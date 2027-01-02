@@ -1,0 +1,4 @@
+function g(h: () => Promise<number> | Promise<string>) { console.log("g"); }
+function k(h: () => number | Promise<number> | Promise<string>) { console.log("k"); }
+async function main() { g(async () => 1); k(async () => 1); }
+main();

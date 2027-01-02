@@ -1,0 +1,8 @@
+class R { open = true; [Symbol.dispose]() { this.open = false; console.log("disposed"); } }
+function main() {
+  const keep: R[] = [];
+  { using r = new R(); keep.push(r); }
+  console.log(keep[0].open);
+  const a = { x: { n: 1 } }; const shared_ = a.x; const p = spawn(async () => { return a.x.n + shared_.n; });
+}
+main();

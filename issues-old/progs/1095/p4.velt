@@ -1,0 +1,8 @@
+const k = "k";
+const o = { get [k]() { return 1; } };
+console.log(o.k);
+function f() { const j = "j"; const p = { [j]() { return 2; } }; console.log(p.j()); }
+f();
+class C { v = { [k]: 1 } }
+console.log(new C().v);
+const r = { [k]: 1 }; const n: number = r[k]; console.log(n);

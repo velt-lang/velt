@@ -1,0 +1,2 @@
+function f(a: string): string; function f(a: boolean): boolean; function f(a: number): number; function f(a: any): any { return a; }
+console.log(f(f(f(f(f(f(f(f(f(f(f(f(1)))))))))))));

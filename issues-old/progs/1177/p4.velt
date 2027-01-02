@@ -1,0 +1,2 @@
+interface B { x: number; g(): number } interface E extends B { y: number }
+const e: E = { x: 1, y: 2, g: () => 0 }; const b: B = e; console.log(b.x);

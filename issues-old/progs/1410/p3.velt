@@ -1,0 +1,12 @@
+interface Base { refresh(): number }
+interface Ready extends Base { readonly state: 'ready'; readonly value: number }
+interface Pending extends Base { readonly state: 'pending'; readonly value: null }
+type State = Ready | Pending;
+type Cached = State & { invalidate(): void };
+function make(): Cached {
+  const s = { state: 'ready' as const, value: 1, refresh: () => 1, invalidate: () => { console.log('invalidated'); } };
+  return s as Cached;
+}
+const c = make();
+c.invalidate();
+console.log(c.state);

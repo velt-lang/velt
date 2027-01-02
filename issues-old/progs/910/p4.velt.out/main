@@ -1,0 +1,2 @@
+p4.velt:2:1: error: function `c` takes 1 argument but 2 arguments were supplied
+exit 1

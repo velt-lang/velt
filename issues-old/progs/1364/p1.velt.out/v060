@@ -1,0 +1,4 @@
+p1.velt:2:31: error: `Object.assign` of an `any` or `unknown` value is not supported yet (#924)
+
+p1.velt:3:15: error: `...rest` of an `any` value is not supported yet; give the value an object type first
+exit 1

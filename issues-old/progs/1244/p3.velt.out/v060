@@ -1,0 +1,5 @@
+{ b: undefined, c: 3 }
+Opt { b: undefined, c: 3 }
+{ b: undefined, c: 3 }
+{ bal: 2 }
+exit 0

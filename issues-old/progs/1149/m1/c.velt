@@ -1,0 +1,5 @@
+import { Src } from "./i";
+export function drive(x: Src): string {
+  const o: Src = { read(): number { return 1; } };
+  try { return String(o.read()) + String(x.read()); } catch (e) { return "caught " + (e as Error).message; }
+}

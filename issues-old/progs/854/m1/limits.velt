@@ -1,0 +1,10 @@
+import { serve } from "velt/net/http/server";
+const list = [{ visits: 0 }];
+const hist = new Int32Array(2);
+const srv = serve({ port: 39819 }, async (req) => { const xs = [...list]; xs[0].visits++; hist[1]++; return new Response(`${list[0].visits} ${hist[1]}`); });
+async function main() {
+  for (let i = 0; i < 20; i++) await fetch("http://127.0.0.1:39819/").then(r => r.text());
+  console.log(await (await fetch("http://127.0.0.1:39819/")).text(), list[0].visits, hist[1]);
+  process.exit(0);
+}
+main();

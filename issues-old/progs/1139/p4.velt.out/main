@@ -1,0 +1,3 @@
+p4.velt:7:45: error: indexing an `any` with a `boolean` key is not supported yet (#924)
+  = note: use a `string` or `number` key
+exit 1

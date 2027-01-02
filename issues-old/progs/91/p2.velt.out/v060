@@ -1,0 +1,4 @@
+p2.velt:5:41: error: this async closure modifies captured `p`, so it must stay on the task that created it
+  --> p2.velt:5:21: but it reaches `spawn` here
+  = note: the spawned task runs it on another thread, with its own copy of what it captured: pass `p` as a parameter instead, or share it in a `Mutex`: `const p = shared(new Mutex(...))`, changed with `p.with(...)`
+exit 1

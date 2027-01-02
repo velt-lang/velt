@@ -1,0 +1,2 @@
+p3.velt:4:13: error: cannot print a value of type `{ [k]: f64; m: () => void }`
+exit 1

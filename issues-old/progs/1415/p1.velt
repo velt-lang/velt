@@ -1,0 +1,4 @@
+class Item { v: number = 3; constructor(v: number) { this.v = v; } }
+const NUMS: number[] = [1, 2];
+function sum(xs: number[]) { return xs.reduce((a: number[], x) => { a.push(x); return a; }, [] as number[]); }
+console.log(sum(NUMS), NUMS);

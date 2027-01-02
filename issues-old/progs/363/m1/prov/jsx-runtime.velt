@@ -1,0 +1,5 @@
+export class Element { constructor(public s: string) {} }
+export namespace JSX { export type IntrinsicElements = { p: { children?: string } }; }
+export function jsx(type: string, props: Record<string, any>, key?: string): Element { return new Element(type); }
+export const jsxs = jsx;
+export const Fragment = "";

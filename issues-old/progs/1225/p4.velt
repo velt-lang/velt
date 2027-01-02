@@ -1,0 +1,6 @@
+type Brand<T, B> = T & { __brand?: B };
+function brand<T, B>(x: T): Brand<T, B> { return x as Brand<T, B>; }
+const v = brand<{ a: number }, "k">({ a: 1 });
+console.log(v.a);
+function get<T>(x: T & { id: number }) { const c = { ...x }; return c.id + x.id; }
+console.log(get({ id: 2, z: 1 }));

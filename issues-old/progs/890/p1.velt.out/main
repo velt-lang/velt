@@ -1,0 +1,6 @@
+p1.velt:3:16: error: no field `index` on type `string[]`
+
+p1.velt:3:26: error: no field `input` on type `string[]`
+
+p1.velt:5:16: error: no field `groups` on type `string[]`
+exit 1

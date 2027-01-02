@@ -1,0 +1,2 @@
+const f = () => setTimeout(() => console.log("t"), 1) as unknown as void;
+f();

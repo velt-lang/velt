@@ -1,0 +1,11 @@
+import { serve } from "velt/net/http/server";
+const srv = serve({ port: 39842 }, (req) => new Response("this is not gzip at all, certainly not", { headers: { "content-encoding": "gzip" } }));
+async function main() {
+  const res = await fetch("http://127.0.0.1:39842/");
+  const rd = res.body!.getReader();
+  for (let i = 0; i < 3; i++) {
+    try { const r = await rd.read(); console.log("read", r.done, r.value?.length); } catch (e) { console.log("error", (e as Error).message); }
+  }
+  process.exit(0);
+}
+main();

@@ -1,0 +1,2 @@
+import { P } from "./p";
+export function u() { return new P().twice(); }

@@ -1,0 +1,2 @@
+function f(...args: [string, number]) { console.log(args); }
+f("a", 1);

@@ -1,0 +1,2 @@
+class S { self: S | null = null; constructor(public id: number) {} [Symbol.dispose]() { console.log("S dispose " + this.id); this.self = null; } }
+function main() { for (let i = 0; i < 2; i++) { using d = new S(i); d.self = d; console.log("in"); } console.log("end"); } main();

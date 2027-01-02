@@ -1,0 +1,11 @@
+async function main() {
+  async function* g(): AsyncGenerator<number> { yield 1; throw new RangeError("gen boom"); }
+  const rd = ReadableStream.from<number>(g()).getReader();
+  console.log((await rd.read()).value);
+  try { await rd.read(); } catch (e) { console.log((e as Error).name, e instanceof RangeError, (e as Error).message); }
+  const res = new Response("abc");
+  const r = res.body!.getReader(); await r.read(); r.releaseLock();
+  for await (const c of res.body!) console.log(c.length);
+  console.log("done");
+}
+main();

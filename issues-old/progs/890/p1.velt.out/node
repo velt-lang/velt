@@ -1,0 +1,11 @@
+[
+  'quick',
+  'qu',
+  'ick',
+  index: 4,
+  input: 'the quick fox',
+  groups: undefined
+]
+4 the quick fox
+a
+exit 0

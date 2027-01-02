@@ -1,0 +1,2 @@
+console.log(new URL("http://münchen.de/").host);
+try { new URL("http://[::1::2]/"); console.log("accepted"); } catch (e) { console.log("refused"); }

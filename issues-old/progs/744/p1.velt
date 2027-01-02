@@ -1,0 +1,4 @@
+const xs = [1, 2, 3];
+const i = -1;
+console.log(xs[i]);
+console.log("next", xs.at(-1));

@@ -1,0 +1,5 @@
+class Invalid extends Error {}
+class Stock { left: number = 1; take(n: number): number { if (n > this.left) throw new Invalid("not enough"); this.left -= n; return this.left; } }
+const m = shared(new Mutex<Stock>(new Stock()));
+try { console.log(m.with((s) => s.take(2))); } catch (e) { console.log((e as Error).message); }
+console.log(m.with((s) => s.take(1)));

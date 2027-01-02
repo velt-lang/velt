@@ -1,0 +1,12 @@
+interface Idle { readonly state: 'idle'; readonly value: null; refresh(): number }
+interface Ready { readonly state: 'ready'; readonly value: number; refresh(): number }
+type S = Idle | Ready;
+class Impl { ok: boolean = false;
+  get state(): 'idle' | 'ready' { return this.ok ? 'ready' : 'idle'; }
+  get value(): number | null { return this.ok ? 5 : null; }
+  refresh(): number { this.ok = true; return 1; } }
+const impl = new Impl();
+const s = impl as S;
+console.log(s.state);
+s.refresh();
+if (s.state === 'ready') console.log(s.value + 1);

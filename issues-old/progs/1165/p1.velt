@@ -1,0 +1,12 @@
+class Box { n: number = 0; }
+function main(): void {
+  let xs: Box[] = [new Box()];
+  const reset = (): number => { xs = []; return 3; };
+  xs[0].n = reset();
+  console.log(xs.length);
+  let ys: Box[] = [new Box()];
+  const r2 = (): number => { ys.length = 0; return 3; };
+  ys[0].n += r2();
+  console.log(ys.length);
+}
+main();

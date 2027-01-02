@@ -1,0 +1,7 @@
+true [ 'type' ] {"type":"t"} Symbol(sigx:vnode) sigx:vnode
+true false symbol
+Symbol(x)
+1
+false true
+type
+exit 0

@@ -1,0 +1,6 @@
+p3.velt:3:28: error: `Object.entries` needs a `Record`, found `{ x: f64; y: f64 }`
+  = note: they return one value type, so they need a `Record<K, V>`; list an object's keys with `Object.keys`, or keep values of different types in a `Record<string, V>` whose `V` is a union or `JsonValue`
+
+p3.velt:4:42: error: mismatched types
+  = note: expected Record<string, f64>, found { x: f64 }
+exit 1

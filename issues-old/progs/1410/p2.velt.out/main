@@ -1,0 +1,2 @@
+p2.velt:9:11: error: cannot cast `Impl` as `S`
+exit 1

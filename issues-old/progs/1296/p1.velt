@@ -1,0 +1,5 @@
+const a: any = [2];
+try { console.log(a > 1, ({} as any) < 1); } catch (e) { console.log((e as Error).message); }
+for (const c of "ab" as any) console.log(c);
+const s: any = new Set([5, 6]);
+for (const v of s) console.log(v);

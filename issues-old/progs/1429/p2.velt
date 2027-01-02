@@ -1,0 +1,2 @@
+class S { static readonly F = () => 1 }
+console.log(S.F());

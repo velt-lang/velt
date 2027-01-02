@@ -1,0 +1,8 @@
+type Tag = string | Function;
+const t: Tag = "a";
+const objOrNull: object | null = null;
+console.log(objOrNull ?? "none");
+const f: Function = (a: number) => a * 2;
+console.log(f());
+const o: any = null;
+try { Object.keys(o); console.log("no"); } catch (e) { console.log((e as Error).name); }

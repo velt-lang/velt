@@ -1,0 +1,7 @@
+interface R { (): number; n?: number }
+const plain = () => 2;
+const r = plain as R;
+r.n = 3;
+const s = Object.assign(plain, { n: 4 });
+console.log(s === plain, r(), s.n);
+console.log(r instanceof Function);

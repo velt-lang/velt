@@ -1,0 +1,6 @@
+RangeError toExponential() argument must be between 0 and 100
+RangeError toPrecision() argument must be between 1 and 100
+TypeError String.prototype.replaceAll called with a non-global RegExp argument
+TypeError String.prototype.matchAll called with a non-global RegExp argument
+alive
+exit 0

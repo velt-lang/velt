@@ -1,0 +1,4 @@
+const p = { n: 1, greet() { return 1; } };
+const { greet } = p; console.log(greet === p.greet);
+class P { hi() { return 1; } }
+const q = new P(); const { hi } = q; console.log(hi === q.hi, q.hi === q.hi);

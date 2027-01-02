@@ -1,0 +1,3 @@
+struct S { x: number; toString(): string { return "S!" + this.x; } toJSON(): string { return "json"; } }
+const s: S = { x: 1 };
+console.log(String(s), `${s}`, JSON.stringify(s));

@@ -1,0 +1,3 @@
+class T { constructor(public name: string) {} }
+const R: { t: T | null } = { t: new T("r") };
+if (R.t !== null) console.log(R.t.name);

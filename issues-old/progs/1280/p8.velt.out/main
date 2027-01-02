@@ -1,0 +1,3 @@
+p8.velt:3:31: error: no field `length` on type `string | f64`
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

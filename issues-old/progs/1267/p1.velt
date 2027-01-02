@@ -1,0 +1,4 @@
+const NAMES = ["a", "b"] as const;
+type Name = (typeof NAMES)[number];
+const n: Name = "a"; console.log(n);
+const y = NAMES as readonly string[]; console.log(y.length);

@@ -1,0 +1,4 @@
+p1.velt:12:24: error: cannot find class `AsyncDisposableStack` in this scope
+
+p1.velt:3:17: error: cannot find class `DisposableStack` in this scope
+exit 1

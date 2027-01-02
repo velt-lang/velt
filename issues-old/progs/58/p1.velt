@@ -1,0 +1,15 @@
+class R implements Disposable { constructor(public n: string) {} [Symbol.dispose]() { console.log("d", this.n); } }
+{
+  using s = new DisposableStack();
+  s.use(new R("c"));
+  s.defer(() => console.log("deferred"));
+}
+interface AD { [Symbol.asyncDispose](): Promise<void>; run(): Promise<number>; }
+class Q implements AD { async [Symbol.asyncDispose]() { console.log("ad"); } async run() { return 1; } }
+async function main() {
+  await using q: AD = new Q();
+  console.log(await q.run());
+  await using st = new AsyncDisposableStack();
+  st.defer(async () => console.log("async deferred"));
+}
+main();

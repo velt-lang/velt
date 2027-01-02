@@ -1,0 +1,6 @@
+type Lib = typeof import("./lib");
+async function main() {
+  const m: Lib = await import("./lib");
+  console.log(m.v);
+}
+main();

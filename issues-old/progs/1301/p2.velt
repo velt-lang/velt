@@ -1,0 +1,4 @@
+function isPrimitive(x: unknown): x is number { return typeof x !== "object"; }
+function a<T>(x: T): number { if (isPrimitive(x)) { return b({ value: x }); } return 0; }
+function b<T>(x: T): number { return a({ inner: x }); }
+console.log(a(1));

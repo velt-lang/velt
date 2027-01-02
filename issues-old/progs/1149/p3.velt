@@ -1,0 +1,4 @@
+interface R { readonly v: number }
+let n = 0;
+const r: R = { get v() { return ++n; } };
+console.log(r.v, r.v);

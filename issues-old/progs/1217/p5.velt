@@ -1,0 +1,3 @@
+function gen<T extends { name: string }>(x: T): string { return x.name; }
+function twice<T extends { name: string; count: number }>(x: T): string { return gen(x) + x.count; }
+console.log(twice({ name: "a", count: 1 }));

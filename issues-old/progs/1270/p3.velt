@@ -1,0 +1,4 @@
+class A { v = 1 }
+const m = new Map<unknown, A>(); m.set("k", new A());
+const x = m.get("k");
+console.log(x !== undefined, m.get("z") !== undefined);

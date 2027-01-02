@@ -1,0 +1,4 @@
+import * as c from "./c";
+import type * as t from "./a";
+import { ns } from "./c";
+console.log(ns.x);

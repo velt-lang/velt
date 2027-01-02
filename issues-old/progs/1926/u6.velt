@@ -1,0 +1,3 @@
+const xs: number[] = []; function fill(a: number[]): number { a.push(1); return a.length; }
+const n = fill(xs); const m = fill(xs);
+function go() { console.log(xs, n, m); } go();

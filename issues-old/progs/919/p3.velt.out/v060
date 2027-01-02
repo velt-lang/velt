@@ -1,0 +1,3 @@
+p3.velt:2:50: error: the replacer of `JSON.stringify` cannot be a `(string | f64)[]`
+  = note: pass an array of the keys to write (strings or numbers), or `null`
+exit 1

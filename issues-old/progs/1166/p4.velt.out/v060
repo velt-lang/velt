@@ -1,0 +1,6 @@
+p4.velt:1:81: error: type `undefined` is not assignable to type `f64` (TypeScript's TS2322)
+  = note: make the type allow it: `f64 | undefined`
+
+p4.velt:1:68: error: mismatched types
+  = note: expected false, found boolean
+exit 1

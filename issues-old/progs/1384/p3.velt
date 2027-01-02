@@ -1,0 +1,2 @@
+const __ImportMeta = 1;
+console.log(__ImportMeta, typeof import.meta.url);

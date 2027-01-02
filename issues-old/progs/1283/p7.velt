@@ -1,0 +1,2 @@
+const o = { p: 1, q: 2 };
+console.log(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v * 2])));

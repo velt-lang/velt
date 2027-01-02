@@ -1,0 +1,8 @@
+interface I { v: number; m(): number }
+class C implements I { _v = 1; get v() { return this._v; } set v(x: number) { this._v = x; } m() { return 1; } }
+const i: I = new C(); i.v = 3; console.log(i.v);
+interface F { a: number }
+class D { a = 2 }
+const f: F = new D(); console.log(f.a);
+interface B { x: number; g(): number } interface E extends B { y: number }
+const e: E = { x: 1, y: 2, g: () => 0 }; const b: B = e; console.log(b.x);

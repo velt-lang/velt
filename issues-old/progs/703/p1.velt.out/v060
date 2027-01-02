@@ -1,0 +1,8 @@
+p1.velt:4:33: error: this function throws `Invalid`, but the function type it is used as does not allow throwing
+  = note: it is used as `(Stock) => f64`
+  = note: catch the error inside the function, or write the function type with `throws Invalid`
+
+p1.velt:5:27: error: this function throws `Invalid`, but the function type it is used as does not allow throwing
+  = note: it is used as `(Stock) => f64`
+  = note: catch the error inside the function, or write the function type with `throws Invalid`
+exit 1

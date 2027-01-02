@@ -1,0 +1,8 @@
+type U = { k: "a"; x: number; y: number } | { k: "b"; x: number; z: number };
+const u: U = { k: "a", x: 1, y: 2 } as U;
+const { x, ...r } = u; console.log(x, r);
+interface I { a: number; b: number; m(): number }
+const i: I = { a: 1, b: 2, m() { return 3; } };
+const { a, ...r2 } = i; console.log(a, r2.b);
+const an: any = { a: 1, b: 2 };
+const { a: aa, ...r3 } = an; console.log(aa, r3);

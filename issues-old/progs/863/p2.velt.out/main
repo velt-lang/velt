@@ -1,0 +1,14 @@
+p2.velt:1:7: error: unexpected character `é`
+
+p2.velt:1:10: error: expected pattern, found `=`
+
+p2.velt:2:13: error: unexpected character `é`
+
+p2.velt:2:15: error: expected property name, found `:`
+
+p2.velt:3:13: error: unexpected character `é`
+
+p2.velt:3:15: error: expected expression, found `,`
+
+p2.velt:3:19: error: unexpected character `é`
+exit 1

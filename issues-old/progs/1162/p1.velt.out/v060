@@ -1,0 +1,4 @@
+p1.velt:2:48: error: cannot find `lim` in this scope
+
+p1.velt:8:42: error: cannot find `name` in this scope
+exit 1

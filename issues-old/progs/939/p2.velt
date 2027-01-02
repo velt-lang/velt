@@ -1,0 +1,9 @@
+type Sig = { get<T>(k: string): T | undefined };
+interface M { add(a: number): number; add(a: string): string; }
+class Impl implements M { add(a: number): number; add(a: string): string; add(a: any): any { return a + a; } }
+const m: M = new Impl();
+console.log(m.add(2), m.add("x"));
+export function useData<T>(fn: () => T): T;
+export function useData<T>(key: string, fetcher: (k: string) => T): T;
+export function useData(a: any, b?: any): any { return typeof a === "function" ? a() : b(a); }
+console.log(useData(() => 1), useData("k", (k) => k + "!"));

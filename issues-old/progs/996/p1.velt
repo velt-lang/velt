@@ -1,0 +1,2 @@
+const xs = ["a", "b"];
+for (let s of xs) { xs.forEach(() => { s = s + "."; }); console.log(s); }

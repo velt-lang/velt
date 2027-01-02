@@ -1,0 +1,6 @@
+const m = shared(new Mutex<{ xs: number[] }>({ xs: [] }));
+const xs = [1];
+for (let i = 0; i < 2; i++) {
+  console.log(xs.length, xs.join());
+  m.with((v) => { v.xs = xs; v.xs.push(9); });
+}

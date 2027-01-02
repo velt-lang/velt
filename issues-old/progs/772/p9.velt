@@ -1,0 +1,9 @@
+import { channel } from "velt/sync";
+class C { m: Mutex<number> = new Mutex<number>(1) }
+async function main() {
+  const c = new C();
+  const ch = channel<{ f: () => number }>(4);
+  await ch.send({ f: () => c.m.with((v) => v) });
+  console.log((await ch.receive())!.f(), c.m.with((v) => v));
+}
+main();

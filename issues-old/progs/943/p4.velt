@@ -1,0 +1,5 @@
+function run<A extends unknown[]>(f: (...args: A) => void, ...args: A) { f(...args); }
+run((a: number, b: string) => console.log(a, b), 1, "x");
+type EmitFn = <K extends string>(name: K, ...rest: number[]) => void;
+const e: EmitFn = (name: string, ...rest: number[]) => console.log(name, rest);
+e("a", 1, 2);

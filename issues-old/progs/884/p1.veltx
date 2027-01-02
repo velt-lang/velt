@@ -1,0 +1,3 @@
+function C(p: { a: string }) { return <p>{p.a}</p>; }
+const o = { a: "s" };
+console.log(String(<C a="x" {...o} />));

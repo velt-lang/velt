@@ -1,0 +1,4 @@
+p3.velt:4:14: error: a spread argument of a tuple after an argument with effects must be a variable or a field (not a call or a getter)
+  = note: JavaScript evaluates the arguments before it first, then reads the value once, and each parameter takes one element of it
+  = note: store the value in a variable first: `const t = pair(); f(...t);`
+exit 1

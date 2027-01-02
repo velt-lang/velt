@@ -1,0 +1,2 @@
+p1.velt:2:17: error: expected `;`, found `{`
+exit 1

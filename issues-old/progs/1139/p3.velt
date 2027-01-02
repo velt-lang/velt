@@ -1,0 +1,5 @@
+const f: any = (a: number, b: number) => a;
+console.log(f(1));
+const x: any = { m: (a: number, b: number) => a + b };
+const args = [1, 2];
+console.log(x.m(...args));

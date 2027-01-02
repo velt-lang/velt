@@ -1,0 +1,4 @@
+caught TypeError
+1
+panic: TypeError: 'set' on proxy: trap returned falsish for property 'n'
+exit 101

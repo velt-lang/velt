@@ -1,0 +1,6 @@
+p1.velt:4:22: error: `read`, a function with a `this` parameter, as a value is not supported yet
+  = note: TypeScript allows this; Velt passes the receiver to a function value only for a function with `this: any` that is not generic, async or a generator and has no rest or destructured parameter; call it: `read.call(obj, ...)`
+
+p1.velt:6:22: error: `read`, a function with a `this` parameter, as a value is not supported yet
+  = note: TypeScript allows this; Velt passes the receiver to a function value only for a function with `this: any` that is not generic, async or a generator and has no rest or destructured parameter; call it: `read.call(obj, ...)`
+exit 1

@@ -1,0 +1,2 @@
+p2.velt:1:15: error: a lone surrogate (`\uD800`–`\uDFFF` without its pair) is not supported in a Velt string
+exit 1

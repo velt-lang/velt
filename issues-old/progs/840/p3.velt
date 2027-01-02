@@ -1,0 +1,4 @@
+class C { m(x: number): number { return x + 1; } }
+console.log(new C()["m"](1));
+const o = { f: () => 2 };
+console.log(o["f"]());

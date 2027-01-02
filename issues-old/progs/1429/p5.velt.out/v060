@@ -1,0 +1,2 @@
+p5.velt:1:62: error: cannot infer the type of field `N` from its initializer; write `N: T = ...`
+exit 1

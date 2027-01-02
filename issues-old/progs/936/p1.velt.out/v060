@@ -1,0 +1,3 @@
+p1.velt:17:10: error: `typeof id` of a generic function is not supported yet (#936)
+  = note: Velt's function types have no type parameters
+exit 1

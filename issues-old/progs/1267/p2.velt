@@ -1,0 +1,7 @@
+function f(l: "a" | "b" | "c") { if (l === "a" || l === "b") return; const c: "c" = l; console.log(c); }
+f("c");
+class A { a = 1 } class B { a = 2 } class C { b = 3 }
+function g(x: A | B | C) { if (!(x instanceof A) && !(x instanceof B)) return; console.log(x instanceof A ? x.a : x.a); }
+g(new B());
+function h(x: A | B | C) { if (!(x instanceof A) && !(x instanceof B)) { console.log(x.b); return; } }
+h(new C());

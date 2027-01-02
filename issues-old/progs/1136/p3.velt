@@ -1,0 +1,3 @@
+interface V<T> { num(x: T): string }
+function visit<T>(x: T, v: V<T>) { return v.num(x); }
+console.log(visit(3, { num: (n) => "n" + n }));

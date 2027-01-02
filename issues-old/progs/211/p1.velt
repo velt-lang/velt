@@ -1,0 +1,9 @@
+import { workerCount, currentWorker } from "velt/task";
+async function shard(i: i64) { console.log(i === currentWorker()); }
+async function main() {
+  const n = workerCount();
+  const hs: Promise<void>[] = [];
+  for (let i: i64 = 0; i < n; i++) hs.push(spawn(shard(i), { worker: i }));
+  await Promise.all(hs);
+}
+main();

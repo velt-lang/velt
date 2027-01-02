@@ -1,0 +1,3 @@
+let first = 1;
+function f(first: string, second: typeof first) { console.log(first, second); }
+f("a", "b");

@@ -1,0 +1,4 @@
+p3.velt:4:32: error: cannot infer the type of field `name` from its initializer; write `name: T = ...`
+
+p3.velt:4:43: error: cannot infer the type of field `tag` from its initializer; write `tag: T = ...`
+exit 1

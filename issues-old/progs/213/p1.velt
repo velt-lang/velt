@@ -1,0 +1,5 @@
+import { AsyncLocalStorage } from "velt/async_context";
+const als = new AsyncLocalStorage<string>();
+async function f(n: number) { await sleep(n as i64); console.log(n, als.getStore()); }
+async function main() { await Promise.all([als.run("a", () => f(10)), als.run("b", () => f(5))]); console.log(als.getStore()); }
+main();

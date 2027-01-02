@@ -1,0 +1,2 @@
+console.log(typeof fetch, typeof structuredClone, typeof Intl, typeof BigInt, typeof AbortController);
+console.log(typeof require, typeof module, typeof exports, typeof __dirname, typeof global, typeof Deno);

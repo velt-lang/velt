@@ -1,0 +1,5 @@
+class Box { v: string | number = "abc" }
+const o: Box | undefined = new Box();
+if (typeof o?.v === "string") console.log(o.v.length);
+let mod = { v: "xy" as string | number };
+if (typeof mod.v === "string") console.log(mod.v.length);

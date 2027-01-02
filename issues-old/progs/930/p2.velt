@@ -1,0 +1,4 @@
+const rec: Record<string, { n: number }> = {};
+function h(k: string) { try { return "" + rec[k].n; } catch (e) { return "500"; } }
+console.log(h("x"));
+console.log("alive");

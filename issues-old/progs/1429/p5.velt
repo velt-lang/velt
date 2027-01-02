@@ -1,0 +1,2 @@
+class S { static readonly L = [1, 2, 3]; static readonly N = this.L.length; }
+console.log(S.N);

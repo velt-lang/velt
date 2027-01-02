@@ -1,0 +1,4 @@
+p1.velt:3:10: error: this function takes 2 arguments but 1 argument was supplied
+
+p1.velt:9:10: error: this function takes 2 arguments but 1 argument was supplied
+exit 1

@@ -1,0 +1,9 @@
+class B { readonly v: string | null | undefined = "abc" }
+const b = new B();
+if (typeof b.v === "string") console.log(b.v.length);
+const m = new Map<string, number | null | undefined>(); m.set("a", null); m.set("b", undefined); console.log(m.get("a"), m.get("b"), m.get("c"));
+const xs: (number | null | undefined)[] = [1, null]; console.log(xs.find((x) => x === null));
+const i: number = 3;
+const c = i === 1 ? null : i === 2 ? undefined : i; console.log(c);
+const t: number | null | undefined = null as number | null | undefined;
+const r: Record<string, number | null | undefined> = { a: null, b: undefined }; console.log(JSON.stringify(r), Object.entries(r));

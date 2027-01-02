@@ -1,0 +1,6 @@
+const o = { a: 1, b: 2 };
+console.log(Object.keys(o) as (keyof typeof o)[]);
+interface Ifc { x: number }
+const k: keyof Ifc = "x"; console.log(k);
+function f(q: number, r: typeof q) { return q + r; }
+console.log(f(1, 2));

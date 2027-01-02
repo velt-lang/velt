@@ -1,0 +1,4 @@
+function f(a: number, b?: number) { return a; }
+f(1, 2, 3);
+const xs = [1];
+f(...xs);

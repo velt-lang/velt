@@ -1,0 +1,3 @@
+class T { parent: T | null = null; kids: T[] = []; constructor(public id: number) {} add(k: T) { k.parent = this; this.kids.push(k); } [Symbol.dispose]() { console.log("dispose " + this.id); this.kids = []; } }
+function build(): T { const r = new T(1); r.add(new T(2)); return r; }
+function main() { { using r = build(); console.log("in", r.kids.length); } console.log("end"); } main();

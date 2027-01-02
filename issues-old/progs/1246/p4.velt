@@ -1,0 +1,6 @@
+let x: string | null = "abc" as string | null;
+function clear() { x = null; }
+try { if (x !== null) { clear(); console.log(x.length); } } catch (e) { console.log("caught", (e as Error).name); }
+class O { f?: () => number = () => 1 }
+const o = new O();
+try { if (o.f) { (() => { o.f = undefined; })(); console.log(o.f()); } } catch (e) { console.log("caught", (e as Error).name); }

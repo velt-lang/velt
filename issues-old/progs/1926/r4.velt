@@ -1,0 +1,4 @@
+type State = { count: number };
+const raw: State = { count: 0 };
+const s: any = { t: raw };
+function go() { s.t.count = 5; console.log(raw.count, s.t.count); } go();

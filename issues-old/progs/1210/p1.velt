@@ -1,0 +1,9 @@
+function at<T>(this: T[], i: number): T { return this[i]; }
+console.log(at.call([1, 2], 0));
+function read(this: { n: number }) { return this.n; }
+class C { n = 5; m = read; }
+console.log(new C().m());
+const o = { n: 6, m: read };
+console.log(o.m());
+const f: any = function (this: any, x: number) { return x; };
+console.log((f)(1));

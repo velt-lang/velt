@@ -1,0 +1,4 @@
+import { deepEqual } from "velt/test";
+const k1 = { id: 1 }; const k2 = { id: 1 };
+deepEqual(new Set([k1]), new Set([{ id: 1 }])); console.log("set ok");
+deepEqual(new Map([[k1, 1], [k2, 2]]), new Map([[k1, 2], [k2, 1]])); console.log("map ok");

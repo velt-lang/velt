@@ -1,0 +1,11 @@
+function outer(lim: number): string {
+  function show(k: number, tag: string = "n" + lim): string { return tag + k; }
+  return show(2);
+}
+console.log(outer(3));
+function outer2(lim: number): string {
+  function name(n: number): string { return "n" + n + lim; }
+  function show(k: number, tag: string = name(1)): string { return tag + k; }
+  return show(2);
+}
+console.log(outer2(3));

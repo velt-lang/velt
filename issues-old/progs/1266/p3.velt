@@ -1,0 +1,6 @@
+function f<T>(x: T): any { return x; }
+const v: bigint | null = BigInt(2);
+console.log(f(v));
+const arr: bigint[] = [BigInt(1), BigInt(2)];
+console.log(arr.find((x) => x > BigInt(1)));
+const m = new Map<string, bigint>(); const a: any = m.get("k"); console.log(a);

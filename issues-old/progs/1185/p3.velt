@@ -1,0 +1,5 @@
+class Box<T> { constructor(public v: T) {} }
+interface H<E> { run(e: E): number }
+class C implements H<Box<unknown>> { run(e: Box<unknown>) { return 1; } }
+const xs: H<unknown>[] = [new C()];
+console.log(xs[0].run(new Box<unknown>(1)));

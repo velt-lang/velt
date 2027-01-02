@@ -1,0 +1,11 @@
+p1.velt:2:27: error: mismatched types
+  = note: expected f64, found string
+
+p1.velt:3:30: error: no field `b` on type `{ a: f64 }`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+p1.velt:3:28: error: missing field `a` in `{ a: f64 }` literal
+
+p1.velt:5:20: error: mismatched types
+  = note: expected f64, found string
+exit 1

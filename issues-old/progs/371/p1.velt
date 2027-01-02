@@ -1,0 +1,8 @@
+class Conn { id = 7; [Symbol.dispose]() { console.log("disposed"); } }
+async function main() {
+  const d = new Conn();
+  const f = async () => d.id;
+  console.log(await spawn(f()));
+  console.log(d.id);
+}
+main();

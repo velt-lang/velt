@@ -1,0 +1,5 @@
+enum E { A, B }
+function f<T>(x: T): any { return x; }
+console.log(f(E.B));
+const a: any = { x: 1 }; const b: any = [1, 2];
+console.log(String(a), String(b));

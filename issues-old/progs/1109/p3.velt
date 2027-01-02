@@ -1,0 +1,5 @@
+class Failed extends Error {}
+const p = new Promise<number>((resolve) => resolve(8)).catch((e) => { const s = `${e.message}`; return 0; });
+async function f(n: number): Promise<number> { if (n > 0) throw new Failed("bad"); return 1; }
+f(1).catch((e) => { const s = `${e.message}`; console.log(s); return 0; });
+p.then((v) => console.log(v));

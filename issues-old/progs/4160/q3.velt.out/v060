@@ -1,0 +1,4 @@
+q3.velt:2:45: error: cannot move `r` out of its `using` declaration
+  --> q3.velt:2:27: declared with `using` here
+  = note: `r` is disposed at the end of its block; pass it to a function that borrows it, or declare it with `const` to hand it over
+exit 1

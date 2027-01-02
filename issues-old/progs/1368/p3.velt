@@ -1,0 +1,5 @@
+interface Named { name: string }
+interface Person extends Named { age: number }
+function f<T extends Named>(x: T) { return x.name; }
+const p: Person = { name: "n", age: 1 };
+console.log(f(p));

@@ -1,0 +1,6 @@
+console.log(/\p{L}+/u.test("é"), /\u{1F600}/u.test("😀"));
+console.log("<b>".replace(/\<b\>/, "X"), /\a/.test("a"), /\z/.test("z"), /\A/.test("A"));
+console.log(/\s/.test("\u0085"), /\s/.test("\uFEFF"), /^[a-z0-9_]+$/i.test("\u212A\u017F"));
+console.log(/^.$/u.test("\uD83D"), "😀".match(/x*/g)!.length, "😀".match(/x*/gu)!.length);
+const r = /b/dg; const e = r.exec("abc"); console.log(e?.indices?.[0]);
+console.log("😀a".replace(/a/, (m, off) => "" + off));

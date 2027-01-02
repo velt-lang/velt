@@ -1,0 +1,2 @@
+enum E { "x-y" = 1 }
+console.log(E["x-y"]);

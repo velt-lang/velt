@@ -1,0 +1,8 @@
+const opts: any = { onDone: (x: number) => console.log("done", x), nested: {} };
+opts?.onDone?.(1);
+opts.onError?.(2);
+opts.nested?.cb?.();
+const s: any = "abc";
+console.log(s?.toUpperCase?.());
+const a: any = [1, 2];
+console.log(a?.map?.((v: number) => v * 2));

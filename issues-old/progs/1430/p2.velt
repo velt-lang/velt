@@ -1,0 +1,7 @@
+const k = "items";
+const z: "items" = k;
+console.log(z);
+interface P { items: number[]; [key: string]: any }
+const r: P = { items: [1, 2] };
+const xs: number[] = r[k];
+console.log(r[k].length, xs);

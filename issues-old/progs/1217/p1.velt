@@ -1,0 +1,2 @@
+function gen<T extends { length: number }>(x: T) { return x.length; }
+console.log(gen("abc"));

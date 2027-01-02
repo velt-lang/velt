@@ -1,0 +1,15 @@
+function conv(x: number): string;
+function conv(x: string): number;
+function conv(x: number | string): number | string { return typeof x === "number" ? "n" + x : x.length; }
+const a: string = conv(1);
+const b: number = conv("abc");
+console.log(a, b);
+class C {
+  get(k: string): string;
+  get(k: string, d: number): number;
+  get(k: string, d?: number): string | number { return d === undefined ? k : d; }
+}
+console.log(new C().get("k"), new C().get("k", 4));
+interface L { (x: number): string; (x: string): string; }
+const l: L = (x: number | string) => "l" + x;
+console.log(l(1), l("s"));

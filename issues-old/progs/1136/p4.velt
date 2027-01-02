@@ -1,0 +1,7 @@
+interface O { a?: number; m(): number }
+const o: O = { m: () => 1 };
+console.log(o.a);
+interface W { v: number; m(): number }
+let s = 0;
+const a: W = { get v() { return s; }, set v(x) { s = x + 1; }, m: () => 2 };
+a.v = 5; console.log(a.v);

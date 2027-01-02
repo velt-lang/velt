@@ -1,0 +1,9 @@
+p1.velt:1:34: error: `Generator` takes no return type: `string` is TypeScript's `TReturn`
+  = note: TypeScript allows this (`Generator<T, TReturn, TNext>`); Velt doesn't because a finished `IteratorResult` carries no value and `next()` takes no argument, so `Generator<T, E>` takes the error type `E` second; write `Generator<f64>`, or `Generator<f64, E>` with the error class `E` it throws
+
+p1.velt:1:65: error: the value of `yield` cannot be used
+  = note: TypeScript allows this (`yield` evaluates to the argument of the next `next(value)` call, of the generator's `TNext` type); Velt doesn't when the type is not given (Velt does not default it to `any`); declare the generator's result as `Generator<T, void, N>`, with `N` the type of the values `next` passes, or write the `yield` as a statement of its own
+
+p1.velt:1:97: error: a generator cannot return a value
+  = note: TypeScript allows this (the value becomes the `value` of the result with `done: true`); Velt doesn't because a finished `IteratorResult` carries no value; write `yield value;` before `return;` to produce a last value
+exit 1

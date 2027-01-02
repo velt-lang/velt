@@ -1,0 +1,4 @@
+p3.velt:2:64: error: `m` is used before its declaration
+  = note: the later declaration of `m` in this block is the only `m` this read can see: for a `let` or `const`, TypeScript reports this too (TS2448) and JavaScript throws a `ReferenceError`; a `var`, which JavaScript reads as `undefined` here, is not hoisted by Velt
+  = note: declare `m` before its first use, or rename one of them
+exit 1

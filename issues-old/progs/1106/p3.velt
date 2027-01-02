@@ -1,0 +1,9 @@
+function f<T extends Error>(e: T) { return e.message; }
+console.log(f(new Error("a")));
+function n() { return "N"; }
+class E extends Error { name = n(); tag = this.name + "!" }
+console.log(new E().tag);
+const u = 1 as Error | number; console.log("s" + u);
+const x: number = 255; console.log(x.toString(undefined));
+try { JSON.parse<TypeError>("1"); } catch (e) {}
+console.log(Object.getOwnPropertyNames(new Error("q")));

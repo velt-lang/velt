@@ -1,0 +1,7 @@
+enum E { A, B }
+enum S { X = "x" }
+console.log(typeof E.B === "number" ? "n" : "other", typeof S.X === "string" ? "s" : "other", typeof E.A);
+function f<T>(x: T) { switch (typeof x) { case "string": return "s" + x.length; case "number": return "n"; default: return "o"; } }
+console.log(f("ab"), f(1), f(true));
+function g<T>(x: T) { if (typeof x === "string") return x.length; return -1; }
+console.log(g("abc"), g(1));

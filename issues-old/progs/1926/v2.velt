@@ -1,0 +1,3 @@
+const raw = { count: 0 }; class W { constructor(public t: { count: number }) {} }
+let s = new W(raw);
+function go() { s.t.count = 5; console.log(raw.count, s.t.count); } go();

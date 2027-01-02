@@ -1,0 +1,3 @@
+type U = { name: string; tags: string[] };
+const v: U = { tags: [], name: "n" };
+console.log(Object.keys(v), v);

@@ -1,0 +1,5 @@
+class Resource { open = true; use() { console.log("use", this.open); } [Symbol.dispose]() { this.open = false; console.log("disposed"); } }
+function make(): () => void { using r = new Resource(); return () => r.use(); }
+const f = make();
+console.log("made");
+f();

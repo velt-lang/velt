@@ -1,0 +1,2 @@
+main.tsx:2:21: error: 'C' cannot be used as a JSX component.
+  = note: its type `({ t: string }) => Element` is not assignable to `({ t: string }) => Element`, the component type of the JSX provider

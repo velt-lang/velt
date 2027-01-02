@@ -1,0 +1,10 @@
+import { channel } from "velt/sync";
+class C { id = 1 }
+async function main() {
+  const c = new C();
+  const ch = channel<{ f: () => number }>(4);
+  await ch.send({ f: () => c.id });
+  c.id = 2;
+  console.log((await ch.receive())!.f());
+}
+main();

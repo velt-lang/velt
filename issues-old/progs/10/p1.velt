@@ -1,0 +1,6 @@
+import { listen } from "velt/net";
+async function main() {
+  using l = await listen("127.0.0.1", 39831);
+  console.log("ok");
+}
+main();

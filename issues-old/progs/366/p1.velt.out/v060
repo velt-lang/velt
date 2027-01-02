@@ -1,0 +1,4 @@
+
+thread 'velt-compile' (29532) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+exit 134

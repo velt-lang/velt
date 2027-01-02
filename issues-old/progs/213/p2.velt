@@ -1,0 +1,3 @@
+import { AsyncContext } from "velt/task";
+const v = new AsyncContext.Variable<number>({ defaultValue: 0 });
+console.log(v.get());

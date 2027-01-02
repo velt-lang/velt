@@ -1,0 +1,10 @@
+p2.velt:1:19: error: a rest parameter must have an array type (`...xs: T[]`)
+
+p2.velt:3:19: error: a rest parameter must have an array type (`...xs: T[]`)
+
+p2.velt:5:40: error: a rest parameter typed by a type parameter (`...args: A`) is not supported yet (#943)
+  = note: Velt passes the rest arguments as an array: type the parameter as one (`...args: unknown[]`)
+
+p2.velt:6:1: error: cannot infer type parameter `A` of function `i`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+exit 1

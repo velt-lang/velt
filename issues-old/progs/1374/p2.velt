@@ -1,0 +1,4 @@
+const r2: Record<string, [number, string]> = { a: [1, "a"] };
+r2["a"][0] = 5;
+r2.a[1] = "z";
+console.log(r2);

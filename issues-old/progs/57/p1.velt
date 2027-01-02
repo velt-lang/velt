@@ -1,0 +1,10 @@
+const f = (x?: number) => x ?? 0;
+const g: (x?: number) => number = f;
+console.log(f(), g(2));
+const o: { a?: number; b: number } = { b: 2 };
+const { a = 1, b } = o;
+const [c = 3, d = 4] = [9];
+console.log(a, b, c, d);
+function v(): void {}
+const r = v();
+console.log(r, typeof r);

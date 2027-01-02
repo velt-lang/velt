@@ -1,0 +1,4 @@
+const src = { r: { a: 1 } as Record<string, number> | null };
+function take(x: Record<string, number> | null | undefined): void { console.log(x); }
+async function h(): Promise<void> { take(await Promise.resolve(src.r)); console.log({ ...(await Promise.resolve(src.r)) }); }
+h();

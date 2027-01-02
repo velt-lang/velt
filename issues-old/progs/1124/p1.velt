@@ -1,0 +1,2 @@
+console.log(new Uint8Array(new Float64Array([NaN]).buffer));
+console.log(new Uint8Array(new Float64Array([Number.NaN, parseFloat("x"), Number("y"), Math.sqrt(-1)]).buffer));

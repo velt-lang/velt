@@ -1,0 +1,4 @@
+let A: string[] | null = null;
+function f(): void { A ||= []; }
+f(); console.log(A);
+const H = { f: (): number => 1 }; H.f = () => 2; console.log(H.f());

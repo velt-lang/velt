@@ -1,0 +1,10 @@
+p1.velt:3:7: error: a value of type `Full` converts to `Base` by copying its fields, and this program uses `Base` values as keys compared by identity: two copies of one object are different keys
+  --> p1.velt:3:1: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `Base` made from a `Full` value is a new object with the same field values
+  = note: build the new object explicitly, `{ id: f.id }` (a new object in TypeScript too), or declare the parameter or variable as `Full`
+
+p1.velt:3:29: error: a value of type `Full` converts to `Base` by copying its fields, and this program uses `Base` values as keys compared by identity: two copies of one object are different keys
+  --> p1.velt:3:1: here, or in the function this calls
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `Base` made from a `Full` value is a new object with the same field values
+  = note: build the new object explicitly, `{ id: f.id }` (a new object in TypeScript too), or declare the parameter or variable as `Full`
+exit 1

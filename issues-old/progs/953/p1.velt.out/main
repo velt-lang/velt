@@ -1,0 +1,12 @@
+p1.velt:9:29: error: field `cause` is already declared in a base class
+  = note: a subclass may give it an initializer of its own when it declares it as the base class does: `cause: string = ...`
+
+p1.velt:14:22: error: optional tuple elements (`[A, B?]`) are not supported yet (#938)
+  = note: a tuple has a fixed number of elements; make the element `B | null` and pass `null`, or declare one tuple type per length
+
+p1.velt:15:14: error: expected a tuple of type `[string, _]` (2 elements)
+
+p1.velt:17:25: error: a tuple type with an array rest (`[X, ...T[]]`) is only supported as a `readonly` one (#4885)
+  = note: a `push` or an assignment through a mutable one could put a value where its position allows another type
+  = note: write `readonly [string, ...f64[]]`
+exit 1

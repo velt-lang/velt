@@ -1,0 +1,7 @@
+async function main() {
+  const rd = ReadableStream.from<number>([1, 2]).getReader();
+  console.log((await rd.read()).value);
+  const s = new ReadableStream<string>({ start(c) { c.enqueue("a"); c.close(); } });
+  console.log((await s.getReader().read()).value);
+}
+main();

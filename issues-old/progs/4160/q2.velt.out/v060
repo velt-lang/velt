@@ -1,0 +1,8 @@
+q2.velt:2:78: error: cannot move `d` out of its `using` declaration
+  --> q2.velt:2:55: declared with `using` here
+  = note: `d` is disposed at the end of its block; pass it to a function that borrows it, or declare it with `const` to hand it over
+
+q2.velt:2:69: error: use of moved value `d`
+  --> q2.velt:2:78: value moved here
+  = note: `d` has a type that is not Copy; use it before moving it, pass it to a function instead (a borrow), or move a copy: `d.clone()`
+exit 1

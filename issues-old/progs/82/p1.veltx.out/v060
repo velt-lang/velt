@@ -1,0 +1,16 @@
+p1.veltx:6:90: error: this `instanceof` test is always false: no `RenderError` value is a `Boom`
+  = note: `RenderError` values are instances of `RenderError` or of its subclasses, and `Boom` is neither
+
+p1.veltx:6:144: error: no field `cause` on type `Error`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p1.veltx:7:91: error: this `instanceof` test is always false: no `RenderError` value is a `Boom`
+  = note: `RenderError` values are instances of `RenderError` or of its subclasses, and `Boom` is neither
+
+p1.veltx:7:145: error: no field `cause` on type `Error`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p1.veltx:7:48: error: this function throws `Boom`, but the function type it is used as does not allow throwing
+  = note: it is used as `({  }) => Element`
+  = note: catch the error inside the function, or write the function type with `throws Boom`
+exit 1

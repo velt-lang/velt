@@ -1,0 +1,2 @@
+E [Error]: boom { code: 'E1' }
+exit 0

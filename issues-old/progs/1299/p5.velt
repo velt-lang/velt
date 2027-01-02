@@ -1,0 +1,6 @@
+const K = Symbol("k");
+interface Cell { v: number; [K]?: boolean }
+const o: Cell = { v: 1 };
+Object.defineProperty(o, K, { value: true, writable: true });
+o[K] = false;
+console.log(o[K]);

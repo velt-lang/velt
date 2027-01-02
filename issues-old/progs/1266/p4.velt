@@ -1,0 +1,4 @@
+const x: string | number = 1 as string | number;
+console.log("k:" + x);
+function f<T>(x: T): object { return x as object; }
+try { f<null>(null); console.log("ok"); } catch (e) { console.log("caught"); }

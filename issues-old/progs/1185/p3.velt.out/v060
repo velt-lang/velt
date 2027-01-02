@@ -1,0 +1,5 @@
+p3.velt:4:27: error: mismatched types
+  = note: expected H<unknown>, found C
+  = note: `C` converts to `H<unknown>` through a wrapper that checks each call's arguments, but a parameter of type `Box<unknown>`, which holds `unknown` or `any`, is not supported yet (#1185); `unknown[]`, `Map<unknown, unknown>` and `Set<unknown>` are
+  = note: `C` is an `H<Box<unknown>>`, not an `H<unknown>`
+exit 1

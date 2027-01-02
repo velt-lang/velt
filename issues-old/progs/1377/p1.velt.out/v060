@@ -1,0 +1,8 @@
+p1.velt:4:38: error: `r` cannot be captured by a nested function
+  = note: nested declarations cannot use the local variables of enclosing functions
+  = note: use an arrow function instead: `const f = (...) => { ... };`
+
+p1.velt:4:28: error: `[k]` is not a member name the compiler knows: `k` must be a module constant holding a symbol or a string, or an enum member
+  = note: Velt objects have fixed fields: a computed key names a well-known symbol (`[Symbol.iterator]`), a module constant initialized with `Symbol("...")` (or a string constant as the description), `Symbol.for("...")` or a string literal, or an enum member (`[Flags.SKIP]`)
+  = note: for keys only known at run time, use a `Map` or a `Record<string, V>`
+exit 1

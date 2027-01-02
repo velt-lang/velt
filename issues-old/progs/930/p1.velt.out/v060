@@ -1,0 +1,13 @@
+p1.velt:5:43: error: a default on a parameter whose type allows `undefined` (`f64 | null | undefined`) is not supported yet (#930)
+  = note: JavaScript applies it to a passed `undefined` too; test inside the function instead (`x ?? default`)
+
+p1.velt:2:44: warning: this `=== null` is always false: `f64 | undefined` is never `null`
+  = note: an optional parameter or field left out is `undefined`, not `null`
+  = note: write `== null` to test for either, or `=== undefined`
+
+p1.velt:7:47: error: cannot infer the type of `null`
+  = note: add a type annotation like `let x: T | null = null`
+
+p1.velt:14:19: error: value of type `{ n: f64 } | undefined` may be undefined
+  = note: use `?.n` or check `!= null` first
+exit 1

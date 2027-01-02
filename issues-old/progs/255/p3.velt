@@ -1,0 +1,4 @@
+import { TcpStream } from "velt/net";
+const t: TcpStream = { handle: 5 };
+const u = { handle: 6 } as TcpStream;
+console.log("forged");

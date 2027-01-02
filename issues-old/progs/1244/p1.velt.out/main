@@ -1,0 +1,6 @@
+p1.velt:4:50: error: method value `q.hi` compared by identity: each read of a method is a new function
+  = note: store it in a `const` first and compare that: `const f = q.hi;`
+
+p1.velt:4:63: error: method value `q.hi` compared by identity: each read of a method is a new function
+  = note: store it in a `const` first and compare that: `const f = q.hi;`
+exit 1

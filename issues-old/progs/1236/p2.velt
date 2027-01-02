@@ -1,0 +1,4 @@
+type Json = number | string | null | Json[] | { [k: string]: Json };
+const j: Json = [1, [2]];
+if (Array.isArray(j)) console.log(j.length);
+const k: Json = [1]; if (k instanceof Array) console.log(k[0]);

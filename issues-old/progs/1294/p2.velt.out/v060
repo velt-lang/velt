@@ -1,0 +1,8 @@
+p2.velt:2:15: error: no method named `toString` found for type `string | f64`
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+p2.velt:4:13: error: method `sort` takes 1 argument but 0 arguments were supplied
+
+p2.velt:4:13: error: cannot print a value of type `void`
+  = note: `sort` changes the array in place and returns nothing in Velt (TypeScript returns the same array; sharing it would make every array of its type reference counted): call `a.sort();` on its own line, then use `a`; for a sorted copy that leaves the array unchanged, call `toSorted`; a chained call such as `.sort().join()` works as in TypeScript
+exit 1

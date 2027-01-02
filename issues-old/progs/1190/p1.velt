@@ -1,0 +1,4 @@
+class K { id = 1 }
+const p = new Proxy(new K(), {});
+const m = new Map<K, number>(); m.set(p, 2); console.log(m.get(p), m.size);
+const s = new Set<K>(); s.add(p); console.log(s.has(p));

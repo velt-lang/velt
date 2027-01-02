@@ -1,0 +1,8 @@
+type F = (...args: number[]) => number;
+const f: F = (...a: number[]) => a.length;
+console.log(f(1, 2, 3));
+function emit(): (event: string, ...args: any[]) => void { return (event: string, ...args: any[]) => console.log(event, args.length); }
+emit()("e", 1, 2);
+type Factory<TArgs extends unknown[], R> = (...args: TArgs) => R;
+const g: Factory<[number, string], string> = (a: number, b: string) => b + a;
+console.log(g(1, "x"));

@@ -1,0 +1,8 @@
+p1.velt:3:17: error: a named class expression must have the name of the variable it initializes: declare `class Named { … }`, or write `const N = class { … }`
+
+p1.velt:5:24: error: expected expression, found `class`
+
+p1.velt:5:30: error: expected identifier, found `{`
+
+p1.velt:6:17: error: expected identifier, found `(`
+exit 1

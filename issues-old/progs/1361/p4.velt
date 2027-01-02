@@ -1,0 +1,6 @@
+const o = { n: 1, double() { return this.n * 2; }, get triple() { return this.n * 3; } };
+console.log(o.double(), o.triple);
+function inc<T extends Record<string, number>>(o: T, k: string) { o[k]++; }
+const r: Record<string, number> = { a: 1 };
+inc(r, "a");
+console.log(r);

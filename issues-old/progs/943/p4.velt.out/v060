@@ -1,0 +1,9 @@
+p4.velt:1:69: error: a rest parameter typed by a type parameter (`...args: A`) is not supported yet (#943)
+  = note: Velt passes the rest arguments as an array: type the parameter as one (`...args: unknown[]`)
+
+p4.velt:2:6: error: parameter `a` takes an argument of the function type's rest parameter, which is not supported yet
+  = note: take the rest arguments as a rest parameter (`(...args) => …`) and read them from the array
+
+p4.velt:5:1: error: cannot infer type parameter `K` of function `e`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+exit 1

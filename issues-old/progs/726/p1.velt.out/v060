@@ -1,0 +1,2 @@
+p1.velt:1:43: error: package `fs` is not a dependency (add it with `velt add fs`)
+exit 1

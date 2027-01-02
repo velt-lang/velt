@@ -1,0 +1,10 @@
+class Conn { id = 7; [Symbol.dispose]() { console.log("disposed"); } }
+interface I { v(): number }
+class H implements I { c = new Conn(); v() { return this.c.id; } }
+class W { i: I = new H(); }
+async function main() {
+  const w = new W();
+  const p = spawn(async () => w.i.v());
+  console.log(await p, w.i.v());
+}
+main();

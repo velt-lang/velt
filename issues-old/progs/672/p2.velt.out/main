@@ -1,0 +1,5 @@
+p2.velt:4:6: error: a value of type `User` converts to `{ id?: f64; name?: string; password?: string }` by copying its fields, and this program assigns field `name`, which the other object would not see
+  --> p2.velt:2:45: `name` is assigned here
+  = note: TypeScript allows this and passes the same object; Velt's object types have fixed layouts, so the `{ id?: f64; name?: string; password?: string }` made from a `User` value is a new object with the same field values
+  = note: build the new object explicitly, `{ id: user.id, name: user.name, password: user.password }` (a new object in TypeScript too), or declare the parameter or variable as `User`
+exit 1

@@ -1,0 +1,3 @@
+class Box { w?: string }
+const o = new Box();
+o.w = o.w + "q"; console.log(o.w);

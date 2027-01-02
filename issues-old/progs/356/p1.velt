@@ -1,0 +1,11 @@
+class A extends Error {}
+async function work() { await sleep(20); }
+async function main() {
+  const h = spawn(work());
+  try {
+    throw new A("x");
+  } finally {
+    await h;
+  }
+}
+main();

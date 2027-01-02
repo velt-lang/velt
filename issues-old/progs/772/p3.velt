@@ -1,0 +1,15 @@
+import { channel } from "velt/sync";
+class C { id = 1 } class Holder { constructor(public c: C) {} }
+async function main() {
+  const ch = channel<Holder>(4);
+  const c = new C(); const d = new C();
+  await ch.send(new Holder(c));
+  c.id = 2;
+  const h = await ch.receive();
+  console.log(h!.c.id);
+  const ch2 = channel<C>(4);
+  await ch2.send(Math.random() > 2 ? c : d);
+  d.id = 9;
+  console.log((await ch2.receive())!.id);
+}
+main();

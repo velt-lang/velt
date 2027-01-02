@@ -1,0 +1,3 @@
+function isPrimitive(x: unknown): boolean { return typeof x !== "object"; }
+function c<T>(x: T): number { if (isPrimitive(x)) { const f = () => c({ value: x }); return f() + 1; } return 0; }
+console.log(c(1));

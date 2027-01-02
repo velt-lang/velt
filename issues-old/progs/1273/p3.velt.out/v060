@@ -1,0 +1,6 @@
+p3.velt:1:48: error: this case never matches: no member of `T` is a "string"
+  = note: possible values: "object"
+
+p3.velt:1:75: error: this case never matches: no member of `T` is a "number"
+  = note: possible values: "object"
+exit 1

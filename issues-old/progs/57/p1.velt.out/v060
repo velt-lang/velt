@@ -1,0 +1,2 @@
+p1.velt:9:7: error: variable `r` cannot have type `void`
+exit 1

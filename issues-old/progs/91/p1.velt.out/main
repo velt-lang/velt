@@ -1,0 +1,8 @@
+p1.velt:4:34: error: cannot move `r` out of its `using` declaration
+  --> p1.velt:4:11: declared with `using` here
+  = note: `r` is disposed at the end of its block; pass it to a function that borrows it, or declare it with `const` to hand it over
+
+p1.velt:4:11: error: use of moved value `r`
+  --> p1.velt:4:34: value moved here
+  = note: `r` has a type that is not Copy; use it before moving it, pass it to a function instead (a borrow), or move a copy: `r.clone()`
+exit 1

@@ -1,0 +1,2 @@
+const c = { a: 1 };
+console.log(Object.defineProperty(c, "a", { value: 4 }) === c);

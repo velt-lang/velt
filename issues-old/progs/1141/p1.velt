@@ -1,0 +1,7 @@
+async function main() {
+  const res = new Response("abc");
+  console.log(res.body === res.body);
+  const a = res.body!.getReader();
+  try { res.body!.getReader(); console.log("second"); } catch (e) { console.log((e as Error).name); }
+}
+main();

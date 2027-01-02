@@ -1,0 +1,5 @@
+const m = shared(new Mutex<{ xs: number[] }>({ xs: [] }));
+const xs = [1];
+let i = 0;
+while (i < 2) { try { i++; if (i === 1) continue; m.with((v) => { v.xs = xs; }); } finally { xs.push(3); } }
+console.log(m.with((v) => v.xs));

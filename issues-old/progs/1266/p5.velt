@@ -1,0 +1,2 @@
+function f<T>(x: T | null) { return x === undefined; }
+console.log(f<number>(null), f<undefined>(undefined));

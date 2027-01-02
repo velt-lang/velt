@@ -1,0 +1,6 @@
+p1.velt:3:39: error: mismatched types
+  = note: expected ListenOptions | undefined, found f64
+
+p1.velt:3:3: error: `using` needs a value with a `[Symbol.dispose]()` method, found `TcpListener`
+  = note: declare it with `const` if it needs no cleanup
+exit 1

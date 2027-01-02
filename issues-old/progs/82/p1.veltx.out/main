@@ -1,0 +1,3 @@
+false Component main#Bad failed: Error: boom false
+false Component main#Bad2 failed: Error: boom2 false
+exit 0

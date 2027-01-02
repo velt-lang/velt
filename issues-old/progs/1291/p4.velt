@@ -1,0 +1,4 @@
+interface R { (): number; v: number }
+function mk() { const f = (() => f.v) as R; f.v = 5; return f(); }
+let s = 0; for (let i = 0; i < 100; i++) s += mk();
+console.log(s);

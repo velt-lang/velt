@@ -1,0 +1,4 @@
+{ value: 1, done: false }
+undefined
+{ value: 'done', done: true }
+exit 0

@@ -1,0 +1,15 @@
+import { channel, Channel } from "velt/sync";
+class C { m: Mutex<number> = new Mutex<number>(1) }
+interface S { put(ch: Channel<C>, c: C): Promise<void>; }
+class Impl implements S { async put(ch: Channel<C>, c: C) { await ch.send(c); } }
+async function main() {
+  const c = new C();
+  const ch = channel<C>(4);
+  const s: S = new Impl();
+  await s.put(ch, c);
+  console.log((await ch.receive())!.m.with((v) => v), c.m.with((v) => v));
+  const send = ch.send;
+  await send(c);
+  console.log((await ch.receive())!.m.with((v) => v), c.m.with((v) => v));
+}
+main();

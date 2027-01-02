@@ -1,0 +1,3 @@
+function f(x: number): string { return "n" + x; }
+function f(x: string): string { return "s" + x; }
+console.log(f(1), f("a"));

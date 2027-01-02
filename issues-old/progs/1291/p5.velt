@@ -1,0 +1,8 @@
+interface App { n: number; use(p: (a: App) => void): App }
+function mk(i: number) { const app: App = { n: i, use(p) { p(app); return app; } }; return app.use((a) => {}).n; }
+let s = 0; for (let i = 0; i < 100; i++) s += mk(i);
+console.log(s);
+interface Eff { (): number; flags: number }
+function eff() { const effectFn = (() => { return runJob(); }) as Eff; const runJob = (): number => effectFn.flags; effectFn.flags = 1; return effectFn(); }
+let t = 0; for (let i = 0; i < 100; i++) t += eff();
+console.log(t);

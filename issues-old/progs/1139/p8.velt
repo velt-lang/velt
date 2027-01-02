@@ -1,0 +1,3 @@
+class Plugin { init() { console.log("init"); } }
+function load(p: any) { if (typeof p.init === "function") p.init(); }
+load(new Plugin());

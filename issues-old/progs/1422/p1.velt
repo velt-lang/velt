@@ -1,0 +1,8 @@
+const f: any = undefined;
+try { f(); } catch (e) { console.log("caught", (e as Error).name); }
+const slots: any = { a: 1 };
+try { slots.missing(); } catch (e) { console.log("caught", (e as Error).name); }
+const n: any = 3;
+try { n(); } catch (e) { console.log("caught", (e as Error).name); }
+const v: any = 5;
+try { const s = (v as { size?: unknown }).size; console.log("size", s); } catch (e) { console.log("caught", (e as Error).message); }

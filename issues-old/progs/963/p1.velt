@@ -1,0 +1,10 @@
+async function* nums(): AsyncGenerator<number> { yield 1; yield 2; }
+async function main() {
+  const ns: (() => number)[] = [];
+  for await (const v of nums()) { let n = v; ns.push(() => { n *= 10; return n; }); n += 1; }
+  console.log(ns.map((f) => f()).join(","));
+  const ps: (() => string)[] = [];
+  for await (const q of [Promise.resolve("x"), Promise.resolve("y")]) { let p = q; ps.push(() => { p = p + "!"; return p; }); }
+  console.log(ps.map((f) => f()).join(","));
+}
+main();

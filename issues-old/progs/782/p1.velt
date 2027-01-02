@@ -1,0 +1,8 @@
+type AB = { a: number; b: number };
+type A = { a: number };
+const ab: AB = { a: 1, b: 2 };
+const a: A = ab;
+console.log(a.a);
+const other: A = { a: 5 };
+other.a = 6;
+console.log(other.a);

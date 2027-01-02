@@ -1,0 +1,4 @@
+const x: number | string = Math.random() > 2 ? "a" : 255;
+console.log(x.toString(16));
+const a: (number | string)[] = [10, "a", 9];
+console.log(a.sort());

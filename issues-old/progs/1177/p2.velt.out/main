@@ -1,0 +1,5 @@
+p2.velt:6:14: error: mismatched types
+  = note: expected F, found D
+  = note: `F` has only fields, so it is a data type, like `type F = { … }`: a class instance is shared by reference and is not one
+  = note: build one from it: `{ a: x.a }`, or give `F` a method to make it an interface classes implement
+exit 1

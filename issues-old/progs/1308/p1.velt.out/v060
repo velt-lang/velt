@@ -1,0 +1,3 @@
+p1.velt:2:11: error: missing member `v` of `F`
+  = note: a function cast to `F` gets its members from the property writes right after the declaration (`f.v = …;`), or from `Object.assign(fn, { v })`
+exit 1

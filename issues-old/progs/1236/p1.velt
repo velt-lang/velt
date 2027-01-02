@@ -1,0 +1,3 @@
+type A = number | B[]; type B = string | A[];
+const a: A = [["s", [1]]];
+console.log(a);

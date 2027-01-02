@@ -1,0 +1,2 @@
+const lone = "\uD83D";
+console.log(lone.length, "😀".slice(0, 1) === lone);

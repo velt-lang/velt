@@ -1,0 +1,3 @@
+p3.velt:2:75: error: mismatched types
+  = note: expected () => Promise<void>, found (void) => void
+exit 1

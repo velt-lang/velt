@@ -1,0 +1,4 @@
+interface I { a: number; m(): void }
+interface I { a: number; m(x?: number): void }
+const i: I = { a: 1, m() {} };
+console.log(i.a);

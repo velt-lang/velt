@@ -1,0 +1,2 @@
+const N = class Named { y = 2; };
+console.log(new N().y, N.name);

@@ -1,0 +1,14 @@
+const g = (a: number[]) => a.push(1);
+const xs: number[] = [];
+function run(f: () => void) { for (let i = 0; i < 50; i++) f(); }
+run(() => { g(xs); });
+console.log(xs.length);
+function outer() {
+  const ys: number[] = [];
+  const h: (a: number[]) => void = (a) => { a.push(2); };
+  const c = () => { h(ys); };
+  run(c);
+  [1, 2, 3].forEach(() => h(ys));
+  console.log(ys.length);
+}
+outer();

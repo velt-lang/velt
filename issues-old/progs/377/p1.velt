@@ -1,0 +1,6 @@
+console.log("héllo".length, "héllo".slice(0, 2), "Zoë".length > 3, "€".charCodeAt(0), "😀".length, "～" < "\u{1F600}");
+const s = "a😀b";
+console.log(s[0], s.at(-1), s.indexOf("b"), [...s].length, Array.from(s), s.codePointAt(1), s.split("").length);
+for (const c of s) console.log(c);
+console.log("😀".slice(0, 1) + "😀".slice(1), Buffer.byteLength(s), new TextEncoder().encode(s).length, new TextDecoder().decode(new TextEncoder().encode(s)));
+console.log("abc".padStart(5, "-"), ["b", "a", "é"].sort(), "a".localeCompare("b"));

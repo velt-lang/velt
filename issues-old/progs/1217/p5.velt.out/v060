@@ -1,0 +1,3 @@
+p5.velt:2:86: error: the type `T` does not implement `{ name: string }`
+  = note: required by `T extends { name: string }` of function `gen`
+exit 1

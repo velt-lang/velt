@@ -1,0 +1,7 @@
+type U = { a: number; b: string };
+function update<T>(x: T, patch: Partial<T>): T { return { ...x, ...patch }; }
+function pluck<T, K extends keyof T>(xs: T[], k: K): T[K][] { return xs.map(x => x[k]); }
+console.log(update<U>({ a: 1, b: "x" }, { a: 2 }), pluck([{ a: 1 }, { a: 2 }], "a"));
+function ro<T>(x: Readonly<T>): Required<T> | null { return null; }
+function pk<T extends { a: number }>(x: Pick<T, "a">, o: Omit<T, "a">) { return x.a; }
+console.log(pk<U>({ a: 5 }, { b: "" }), ro<U>({ a: 1, b: "" }));

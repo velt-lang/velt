@@ -1,0 +1,4 @@
+class Box { v: string | number = 1 }
+const o = new Box();
+o.v = "abcd"; console.log(o.v.length);
+o.v = o.v + "zz"; console.log(o.v);

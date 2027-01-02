@@ -1,0 +1,12 @@
+p1.velt:3:27: error: mismatched types
+  = note: expected string, found RegExp
+
+p1.velt:3:51: error: mismatched types
+  = note: expected string, found RegExp
+
+p1.velt:4:27: error: mismatched types
+  = note: expected string, found RegExp
+
+p1.velt:4:59: error: mismatched types
+  = note: expected string, found RegExp
+exit 1

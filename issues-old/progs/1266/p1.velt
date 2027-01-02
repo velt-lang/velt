@@ -1,0 +1,2 @@
+function back<T>(a: unknown): T { return a as T }
+console.log(back<number | string>(3));

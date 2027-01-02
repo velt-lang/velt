@@ -1,0 +1,3 @@
+open [ 'd' ]
+close []
+exit 0

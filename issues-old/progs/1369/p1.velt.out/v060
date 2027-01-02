@@ -1,0 +1,4 @@
+p1.velt:2:14: error: `[SYM]` is not a member name the compiler knows: `SYM` must be a module constant holding a symbol or a string, or an enum member
+  = note: Velt objects have fixed fields: a computed key names a well-known symbol (`[Symbol.iterator]`), a module constant initialized with `Symbol("...")` (or a string constant as the description), `Symbol.for("...")` or a string literal, or an enum member (`[Flags.SKIP]`)
+  = note: for keys only known at run time, use a `Map` or a `Record<string, V>`
+exit 1

@@ -1,0 +1,5 @@
+import { renderToString } from "velt/jsx";
+class Bag { map(f: (x: number) => JSX.Element): JSX.Element { console.log("own map"); return f(7); } }
+const b = new Bag();
+async function main() { console.log(await renderToString(<ul>{b.map(x => <li>{x}</li>)}<li>end</li></ul>)); }
+main();

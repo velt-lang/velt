@@ -1,0 +1,6 @@
+const o = { a: 1 }; console.log("a" in o);
+const K = Symbol("k");
+const p: { [K]?: number } = { [K]: 1 }; delete p[K]; console.log(p);
+console.log(Symbol().description, Symbol.keyFor(Symbol("z")));
+const q = { "[Symbol.iterator]": 1, "#x": 2 }; console.log(q);
+let j: string; for (j in o) console.log(j);

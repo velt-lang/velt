@@ -1,0 +1,5 @@
+const f: any = undefined;
+let n = 0; let s = "";
+try { f(); } catch (e) { if (e instanceof TypeError) n++; }
+try { f(); } catch (e) { s = (e as Error).name; }
+console.log(n, s);

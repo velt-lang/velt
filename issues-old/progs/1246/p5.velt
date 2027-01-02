@@ -1,0 +1,1 @@
+const nested: number[][] = [[1]]; console.log(nested[3]?.[0], nested[3]?.length);

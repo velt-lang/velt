@@ -1,0 +1,3 @@
+p6.velt:3:20: error: cannot spread a value of type `[f64, f64]` into an array
+  = note: what `for...of` iterates can be spread: arrays, strings, `Map`s, generators and iterables (values with a `[Symbol.iterator]()` method)
+exit 1

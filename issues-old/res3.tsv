@@ -43,7 +43,7 @@
 4206	LATER	speed only: reference counting on method calls through a field	
 4192	LATER	this.box &&= v as a value on an unset constructor field still stops with TypeError where Node gives undefined; rare	4192/b1.velt 4192/p1.velt
 4187	LATER	held never-awaited rejected spawn handle still reported at exit: end not printed appears before the error; rare shape	4187/b1.velt
-4160	MUST	using: a hook that reaches this through the object's own field never runs, and the program now ends with a panic at its exit; v0.6.0 ran the hook late and ended well. Rare shape	4160/p2.velt 4160/p1.velt
+4160	MUST	using c = open() where open() also keeps the object in a list or a field: the hook never runs at the block's end, no message (v0.6.0 too); Node runs it	4160/q5.velt 4160/q4.velt 4160/p1.velt
 4156	NICE	weak field written from ?? loses its target when the local operand is at its last use (prints - where direct assignment prints the name)	4156/p1.velt 4156/p2.velt
 4141	LATER	internal lint and cycle analysis measurement task	
 4129	LATER	union, typed array, as value and interface-with-method cases match Node; new (class {})() still a parse error; code size and message wishes remain	4129/p1.velt 4129/p2.velt 4129/p3.velt 4129/p4.velt 4129/p5.velt 4129/p6.velt

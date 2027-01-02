@@ -1,0 +1,5 @@
+type State = { count: number };
+const raw: State = { count: 0 };
+const s = [1].map(() => raw)[0];
+const h = ((t: State) => ({ t }))(raw);
+function go() { s.count = 5; console.log(raw.count, s.count); h.t.count = 6; console.log(raw.count, h.t.count); } go();

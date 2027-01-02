@@ -1,0 +1,6 @@
+p1.velt:8:43: error: no field `el` on type `Node_`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p1.velt:10:41: error: no method named `toUpperCase` found for type `P`
+  = note: `P` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

@@ -1,0 +1,4 @@
+p2.velt:1:35: error: cannot find `a` in this scope
+
+p2.velt:2:13: error: this function takes 1 argument but 0 arguments were supplied
+exit 1

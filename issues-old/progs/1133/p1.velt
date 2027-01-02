@@ -1,0 +1,6 @@
+class MyRes extends Response {
+  override async bytes(): Promise<Uint8Array> { const b = await super.bytes(); return b.subarray(1); }
+}
+async function len(r: Response): Promise<number> { return (await r.bytes()).length; }
+async function main() { const m = new MyRes("hello"); console.log((await m.bytes()).length, await len(m)); }
+main();

@@ -1,0 +1,5 @@
+class Item { v: number = 3; tags: string[] = []; }
+class St { items: Item[] = [new Item()]; }
+const s = shared(new St());
+const c = [...s.items]; c[0].v = 50;
+console.log(s.items[0].v);

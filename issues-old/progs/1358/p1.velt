@@ -1,0 +1,11 @@
+interface I { t: [number, string]; m(): number; }
+class C implements I { t: [number, string] = [1, "c"]; m(): number { return this.t[0]; } }
+const c = new C();
+(c as unknown as I).t[1] = "cu";
+console.log(c.t[1]);
+const u = [new Uint8Array(1)] as any[];
+u[0][0] = 300;
+console.log(u[0][0]);
+const w: any = new Uint8Array(1);
+const v = (w[0] = 300);
+console.log(v, w[0]);

@@ -1,0 +1,2 @@
+console.log(typeof import.meta.url, import.meta.url.startsWith("file://"), import.meta.url.endsWith("p1.velt") || import.meta.url.endsWith("t.mts"));
+console.log(typeof import.meta.dirname, typeof import.meta.filename);

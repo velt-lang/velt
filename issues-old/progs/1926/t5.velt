@@ -1,0 +1,4 @@
+const config = { debug: false, name: "a" };
+class Service { constructor(private c: { debug: boolean; name: string }) {} show() { return this.c.debug; } }
+const svc = new Service(config);
+function main() { config.debug = true; console.log(svc.show()); } main();

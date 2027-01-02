@@ -1,0 +1,6 @@
+p2.velt:8:20: error: `...rest` in an object pattern over an array or a tuple is not supported yet; use an array pattern (`const [a, ...rest] = xs`)
+
+p2.velt:3:13: error: use of possibly uninitialized variable `y`
+
+p2.velt:6:13: error: use of possibly uninitialized variable `z`
+exit 1

@@ -1,0 +1,5 @@
+class A { hi() { return "hi"; } }
+class B extends A { f() { const g = () => super.hi(); return g(); } }
+console.log(new B().f());
+function k<T extends A>(x: T) { return x.hi(); }
+console.log(k(new B()));

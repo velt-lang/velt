@@ -1,0 +1,2 @@
+class R { [Symbol.dispose]() {} }
+for (using x of [new R()]) console.log("use");

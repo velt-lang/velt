@@ -1,0 +1,2 @@
+p5.velt:1:9: error: no field `0` on type `string`
+exit 1

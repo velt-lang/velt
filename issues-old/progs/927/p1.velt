@@ -1,0 +1,9 @@
+const keys = ["a", "b"];
+const vals: Record<string, number> = { a: 1, b: 2 };
+const p = new Proxy({} as Record<string, any>, {
+  get(_t, k) { if (typeof k === "symbol") return undefined; return vals[k]; },
+  has(_t, k) { return typeof k === "string" && keys.includes(k); },
+  ownKeys() { return keys; },
+  getOwnPropertyDescriptor(_t, k) { return { value: vals[k as string], enumerable: true, configurable: true, writable: false }; }
+});
+console.log(Object.keys(p), "a" in p, "z" in p, { ...p });

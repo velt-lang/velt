@@ -1,0 +1,9 @@
+class R implements Disposable { [Symbol.dispose]() { console.log("d"); } }
+interface AD { [Symbol.asyncDispose](): Promise<void>; run(): Promise<number>; }
+class Q implements AD { async [Symbol.asyncDispose]() { console.log("ad"); } async run() { return 1; } }
+async function main() {
+  { using r: Disposable = new R(); console.log("in"); }
+  await using q: AD = new Q();
+  console.log(await q.run());
+}
+main();

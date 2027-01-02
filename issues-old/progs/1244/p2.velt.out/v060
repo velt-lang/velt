@@ -1,0 +1,8 @@
+p2.velt:3:15: error: `...rest` of a value of type `U` is not supported yet
+  = note: `...rest` takes the rest of an object type, an interface of fields, a class instance or a `Record<string, V>`
+
+p2.velt:6:15: error: `...rest` of a value of type `I` is not supported yet
+  = note: `...rest` takes the rest of an object type, an interface of fields, a class instance or a `Record<string, V>`
+
+p2.velt:8:19: error: `...rest` of an `any` value is not supported yet; give the value an object type first
+exit 1

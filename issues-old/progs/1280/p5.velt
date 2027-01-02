@@ -1,0 +1,2 @@
+function h<T extends object>(t: T) { const x = t as T & { $set: number }; return typeof x.$set; }
+console.log(h({ a: 1 }));

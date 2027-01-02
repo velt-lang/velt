@@ -1,0 +1,3 @@
+console.log(new Uint8Array(new Float32Array([NaN, -NaN]).buffer));
+const dv = new DataView(new ArrayBuffer(8)); dv.setFloat32(0, NaN); dv.setFloat32(4, -NaN);
+console.log(new Uint8Array(dv.buffer));

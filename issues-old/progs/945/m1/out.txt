@@ -1,0 +1,5 @@
+main.velt:2:19: error: dynamic `import()` is not supported
+  = note: Velt loads every module while compiling: import it with a static `import` at the top of the module (`import * as m from "…"`)
+
+main.velt:4:34: error: dynamic `import()` is not supported
+  = note: Velt loads every module while compiling: import it with a static `import` at the top of the module (`import * as m from "…"`)

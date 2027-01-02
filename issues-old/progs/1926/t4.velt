@@ -1,0 +1,5 @@
+class Db { rows: string[] = []; }
+class Repo { constructor(private db: Db) {} add(s: string) { this.db.rows.push(s); } }
+const db = new Db();
+const a = new Repo(db); const b = new Repo(db);
+function go() { a.add("x"); b.add("y"); console.log(db.rows); } go();

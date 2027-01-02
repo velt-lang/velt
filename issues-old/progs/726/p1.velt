@@ -1,0 +1,8 @@
+import { readdir, mkdir, writeFile } from "fs/promises";
+async function main() {
+  await mkdir("d/sub", { recursive: true });
+  await writeFile("d/f", "x");
+  const es = await readdir("d", { withFileTypes: true });
+  for (const e of es.sort((a, b) => a.name.localeCompare(b.name))) console.log(e.name, e.isDirectory(), e.isFile(), e.parentPath);
+}
+main();

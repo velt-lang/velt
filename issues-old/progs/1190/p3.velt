@@ -1,0 +1,4 @@
+type U = { kind: "a"; x: number } | { kind: "b"; y: number };
+const t: U = { kind: "a", x: 1 };
+const p = new Proxy(t, { get(o, k, r) { console.log("get", String(k)); return Reflect.get(o, k, r); } });
+console.log(p.kind);

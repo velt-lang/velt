@@ -1,0 +1,5 @@
+interface F { (): number; v: number }
+const f = (() => 1) as F;
+f.v = 2;
+console.log(Object.entries(f), f.name);
+console.log(f);

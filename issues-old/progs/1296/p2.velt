@@ -1,0 +1,8 @@
+const arr: any = [[1, 2]];
+for (const [a, b] of arr) console.log(a, b);
+const os: any = [{ x: 1 }];
+for (const { x } of os) console.log(x);
+let x: any = 1;
+console.log(x < (x = 5));
+const n: any = null;
+console.log(Object.is(n, null));

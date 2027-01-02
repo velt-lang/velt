@@ -1,0 +1,5 @@
+function wrap<T extends Record<string, any>>(o: T): T {
+  return new Proxy(o, { get(obj, prop) { console.log("get", String(prop)); return obj[prop as keyof T]; } });
+}
+const w = wrap({ a: 1, b: "x" });
+console.log(w.a, w.b);

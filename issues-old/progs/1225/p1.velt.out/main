@@ -1,0 +1,4 @@
+p1.velt:1:25: error: type alias `R` refers to itself
+  --> p1.velt:1:13: `T` is a type parameter
+  = note: `R` would be checked as an interface, but `T` is a type parameter; parts must be object types, non-generic aliases of them or field-only interfaces declared in the same module, with no field of two types
+exit 1

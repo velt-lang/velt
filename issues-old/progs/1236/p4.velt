@@ -1,0 +1,3 @@
+async function work() { console.log("work"); }
+void work();
+console.log("sync");

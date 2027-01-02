@@ -1,0 +1,7 @@
+p1.velt:3:13: warning: this `=== null` is always false: `f64 | undefined` is never `null`
+  = note: an optional parameter or field left out is `undefined`, not `null`
+  = note: write `== null` to test for either, or `=== undefined`
+
+p1.velt:3:27: error: type `null` is not assignable to type `f64 | undefined` (TypeScript's TS2322)
+  = note: make the type allow it: `f64 | null`
+exit 1

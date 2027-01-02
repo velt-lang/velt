@@ -1,0 +1,4 @@
+p4.velt:2:38: error: cannot modify `c.a` here: `c` is already borrowed by this call
+  --> p4.velt:2:61: borrowed here
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

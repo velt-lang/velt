@@ -1,0 +1,6 @@
+p7.velt:2:47: error: `Object.entries` needs a `Record`, found `{ p: f64; q: f64 }`
+  = note: they return one value type, so they need a `Record<K, V>`; list an object's keys with `Object.keys`, or keep values of different types in a `Record<string, V>` whose `V` is a union or `JsonValue`
+
+p7.velt:2:55: error: type annotations needed for this parameter
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

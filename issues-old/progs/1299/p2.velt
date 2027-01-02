@@ -1,0 +1,3 @@
+if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => {});
+const d = typeof document === "undefined" ? null : document.createElement("div");
+console.log(d);

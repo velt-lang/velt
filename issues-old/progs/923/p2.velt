@@ -1,0 +1,3 @@
+const FLUSH = Symbol("flush");
+function f(s: { p: number } | typeof FLUSH) { if (s === FLUSH) return "flush"; return "p" + s.p; }
+console.log(f(FLUSH), f({ p: 1 }));

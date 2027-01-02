@@ -1,0 +1,11 @@
+p1.velt:1:69: error: a rest parameter typed by a type parameter (`...args: A`) is not supported yet (#943)
+  = note: Velt passes the rest arguments as an array: type the parameter as one (`...args: unknown[]`)
+
+p1.velt:2:18: error: parameter `a` takes an argument of the function type's rest parameter, which is not supported yet
+  = note: take the rest arguments as a rest parameter (`(...args) => …`) and read them from the array
+
+p1.velt:9:42: error: variadic tuple types (`[A, ...T]`) are not supported yet (#943)
+  = note: a tuple has a fixed number of elements; write them out (`[A, B, C]`), or use an array (`A[]`)
+
+p1.velt:10:19: error: expected a tuple of type `[string, _]` (2 elements)
+exit 1

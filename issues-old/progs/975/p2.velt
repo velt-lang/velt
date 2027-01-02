@@ -1,0 +1,4 @@
+const K = Symbol("k");
+const r: Record<symbol, number> = {}; r[K] = 1; console.log(r[K]);
+const o = { [K]: 2 }; const { [K]: v } = o; console.log(v);
+const m = { [K]() { return 3; } }; console.log(m[K](), Reflect.ownKeys(o));

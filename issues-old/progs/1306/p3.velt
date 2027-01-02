@@ -1,0 +1,6 @@
+function f<T extends object>(t: T) { return Object.keys(t); }
+console.log(f({ x: 1 }));
+function g(r: Record<string, any> | null) { return r === null ? [] : Object.keys(r); }
+console.log(g({ y: 1 }));
+function h<T>(t: T) { return Object.keys(t as object); }
+console.log(h({ z: 1 }));

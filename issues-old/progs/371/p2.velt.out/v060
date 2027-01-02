@@ -1,0 +1,2 @@
+panic: cannot copy an interface value holding a `H`: it holds a `Conn`, which owns a resource ([Symbol.dispose]) without a clone() method
+exit 101

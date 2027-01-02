@@ -1,0 +1,8 @@
+p2.velt:4:14: error: mismatched types
+  = note: expected I, found B
+  = note: `I` has only fields, so it is a data type, like `type I = { … }`: a class instance is shared by reference and is not one
+  = note: build one from it: `{ v: bs.v }`, or give `I` a method to make it an interface classes implement
+
+p2.velt:5:25: error: mismatched types
+  = note: expected I, found B
+exit 1

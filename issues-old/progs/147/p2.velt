@@ -1,0 +1,2 @@
+async function main() { console.log("a"); await new Promise<void>((res) => {}); console.log("b"); }
+main();

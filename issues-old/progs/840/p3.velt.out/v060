@@ -1,0 +1,3 @@
+p3.velt:2:13: error: cannot index a value of type `C`
+  = note: use a method such as `m.get(key)`
+exit 1

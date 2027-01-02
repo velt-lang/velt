@@ -1,0 +1,5 @@
+class Item { v = 7; }
+class B { constructor() { this.show(); } show() {} }
+class D extends B { it: Item = new Item(); override show() { console.log(this.it.v); } }
+new D();
+console.log("after");

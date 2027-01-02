@@ -1,0 +1,3 @@
+type R<T> = T & { next: R<T> | null };
+const a: R<{ v: number }> = { v: 1, next: null };
+console.log(a.v);

@@ -1,0 +1,2 @@
+class E extends Error { code = "E1" }
+console.log(new E("boom"));

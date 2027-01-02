@@ -1,0 +1,5 @@
+import { TcpStream } from "velt/net";
+import { FileReader } from "velt/fs";
+const t = JSON.parse<TcpStream>('{"handle":5}');
+const f = JSON.parse<FileReader>('{"handle":5}');
+console.log("forged");

@@ -1,0 +1,4 @@
+p2.velt:1:10: error: module `velt/task` has no member `AsyncContext`
+
+p2.velt:2:15: error: cannot find class `AsyncContext.Variable` in this scope
+exit 1

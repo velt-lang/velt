@@ -1,0 +1,10 @@
+import { serve } from "velt/net/http/server";
+class Db { n = 0; query() { this.n++; return this.n; } [Symbol.dispose]() { console.log("disposed"); } }
+const db = new Db();
+const srv = serve({ port: 39841 }, async (req) => new Response(`${db.query()}`));
+async function main() {
+  await Promise.all([...Array(100).keys()].map(() => fetch("http://127.0.0.1:39841/").then(r => r.text())));
+  console.log(await (await fetch("http://127.0.0.1:39841/")).text(), db.n);
+  process.exit(0);
+}
+main();

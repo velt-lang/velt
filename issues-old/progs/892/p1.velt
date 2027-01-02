@@ -1,0 +1,4 @@
+function getRe() { return /,/; }
+const c = Math.random() > 2;
+console.log("a,b;c".split(getRe()), "a,b;c".split(c ? /,/ : /;/));
+console.log("a,b".replace(getRe(), "-"), "a,b".replaceAll(c ? /x/g : /,/g, "+"));

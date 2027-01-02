@@ -1,0 +1,5 @@
+Uncaught SyntaxError: Invalid regular expression: /a\d\q/: regex parse error:
+    a[0-9]\q
+          ^^
+error: unrecognized escape sequence at p3.velt:1:13
+exit 1

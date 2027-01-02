@@ -1,0 +1,12 @@
+p1.velt:2:44: warning: this `=== null` is always false: `f64 | undefined` is never `null`
+  = note: an optional parameter or field left out is `undefined`, not `null`
+  = note: write `== null` to test for either, or `=== undefined`
+undefined true true false undefined
+undefined
+5 5 null
+{"q":null}
+v
+undefined
+undefined true undefined
+panic: TypeError: Cannot read properties of undefined (reading 'n') at p1.velt:14:19
+exit 101

@@ -1,0 +1,2 @@
+p1.velt:2:13: error: `an indexed access type` needs an object type; found `("a" | "b")[]`
+exit 1

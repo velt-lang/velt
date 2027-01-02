@@ -1,0 +1,9 @@
+p2.velt:3:39: error: mismatched types
+  = note: expected Promise<string> | Promise<f64>, found f64
+
+p2.velt:3:27: error: mismatched types
+  = note: expected () => Promise<string> | Promise<f64>, found () => Promise<Promise<string> | Promise<f64>>
+
+p2.velt:3:45: error: mismatched types
+  = note: expected () => f64 | Promise<string> | Promise<f64>, found () => Promise<f64 | Promise<string> | Promise<f64>>
+exit 1

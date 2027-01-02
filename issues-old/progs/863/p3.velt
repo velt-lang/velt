@@ -1,0 +1,2 @@
+const o = { "\x01": 1 };
+const n: number = o;

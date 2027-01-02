@@ -1,0 +1,15 @@
+p3.velt:3:14: error: cannot infer type parameters `T` and `E` of `ReadableStream.from`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p3.velt:3:34: error: mismatched types
+  = note: expected AsyncIterable<_, _>, found Generator<f64, RangeError>
+  = note: `Generator<f64, RangeError>` does not declare `implements AsyncIterable<_, _>`
+
+p3.velt:6:40: error: type annotations needed for parameter `c`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+p3.velt:6:32: error: cannot infer type parameter `R` of `UnderlyingSource`
+
+p3.velt:6:34: error: mismatched types
+  = note: expected (ReadableStreamDefaultController<_>) => void throws unknown | (ReadableStreamDefaultController<_>) => Promise<void, unknown> | undefined, found (_) => void throws unknown
+exit 1

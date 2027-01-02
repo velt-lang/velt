@@ -1,0 +1,7 @@
+function main() {
+  let x: string;
+  const f = () => x.length;
+  x = "abc";
+  console.log(f());
+}
+main();

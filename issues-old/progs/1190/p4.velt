@@ -1,0 +1,4 @@
+class Base {} class Sub extends Base {}
+const a = new Proxy(new Sub(), {}) as any;
+const b = new Proxy(new Proxy(new Sub(), {}), {});
+console.log(a instanceof Sub, b instanceof Sub);

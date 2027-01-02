@@ -1,0 +1,5 @@
+const s: any = Symbol("d");
+console.log(s.description, s.toString());
+const a: any = [1];
+console.log(typeof a[Symbol.iterator], Symbol.iterator in a);
+const o: any = {}; const k: any = Symbol("k"); o[k] = 1; console.log(o[k], k in o);

@@ -1,0 +1,4 @@
+interface F { (a: number): string; (a: string): string; v: number }
+const f = ((a: any) => "x" + a) as F;
+f.v = 2;
+console.log(f(1), f("s"), f.v);

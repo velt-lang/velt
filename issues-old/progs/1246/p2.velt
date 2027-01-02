@@ -1,0 +1,5 @@
+class C { get f() { return (n: number) => n + 1; } }
+console.log(new C().f(3));
+type Shape = { a: number };
+const sh: Shape | null = { a: 1 } as Shape | null;
+console.log(`${sh}`);

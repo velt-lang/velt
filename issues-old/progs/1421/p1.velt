@@ -1,0 +1,11 @@
+class Item { v: i64 = 0; nums: i64[] = [1, 2]; tags: string[] = ["a"]; constructor(v: i64) { this.v = v; } }
+class St { items: Item[] = [new Item(1), new Item(2), new Item(3)]; }
+function main() {
+  const rw = shared(new RwLock<St>(new St()));
+  const f = (x: i64): i64 => x + 1;
+  console.log(rw.read((s) => f(s.items[0].v)));
+  const out: Item[] = [];
+  rw.read((s) => { out.splice(0, 0, s.items[0]); return 0; });
+  console.log(out[0].v);
+}
+main();

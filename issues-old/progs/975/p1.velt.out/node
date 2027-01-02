@@ -1,0 +1,6 @@
+true
+{}
+undefined undefined
+{ '[Symbol.iterator]': 1, '#x': 2 }
+a
+exit 0

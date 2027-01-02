@@ -1,0 +1,5 @@
+p3.velt:2:1: error: expected 0 type argument(s), found 1
+
+p3.velt:3:23: error: mismatched types
+  = note: expected f64, found string
+exit 1

@@ -1,0 +1,3 @@
+p2.velt:1:7: error: cannot infer type parameter `T` of `JSON.parse`
+  = note: Velt has no `any`: name the type the JSON must have (the data is checked against it): `JSON.parse<User[]>(text)`, or annotate the variable: `const users: User[] = JSON.parse(text)`
+exit 1

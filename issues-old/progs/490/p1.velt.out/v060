@@ -1,0 +1,3 @@
+send x 1
+send x 2
+exit 0

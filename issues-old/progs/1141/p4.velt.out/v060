@@ -1,0 +1,2 @@
+p4.velt:3:14: error: expected 2 type argument(s), found 1
+exit 1

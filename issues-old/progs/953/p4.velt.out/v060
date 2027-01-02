@@ -1,0 +1,8 @@
+p4.velt:2:19: error: mismatched types
+  = note: expected f64, found string | f64 | undefined
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+p4.velt:3:19: error: mismatched types
+  = note: expected string, found string | f64 | undefined
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

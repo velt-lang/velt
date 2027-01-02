@@ -1,0 +1,6 @@
+p1.velt:3:48: error: mismatched types
+  = note: expected string | f64, found f64
+
+p1.velt:6:15: error: mismatched types
+  = note: expected Record<string, any>, found { label: string; z: f64 }
+exit 1

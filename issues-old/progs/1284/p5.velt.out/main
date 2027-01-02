@@ -1,0 +1,2 @@
+p5.velt:1:10: error: module `velt/test` has no member `deepEqual`
+exit 1

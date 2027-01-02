@@ -1,0 +1,8 @@
+p3.velt:2:26: error: cannot find `BigInt` in this scope
+
+p3.velt:4:24: error: cannot find `BigInt` in this scope
+
+p3.velt:4:35: error: cannot find `BigInt` in this scope
+
+p3.velt:5:33: error: cannot find `BigInt` in this scope
+exit 1

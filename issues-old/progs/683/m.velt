@@ -1,0 +1,5 @@
+/**
+ * Does.
+ * @param [s=`x`] - text
+ */
+export function f(s: string = "x"): void {}

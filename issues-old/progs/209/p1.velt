@@ -1,0 +1,11 @@
+function run<A extends unknown[], R>(f: (...args: A) => R, ...args: A): R { return f(...args); }
+console.log(run((a: number, b: string) => b + a, 1, "x"));
+function add(a: number, b: number) { return a + b; }
+type P = Parameters<typeof add>;
+type R = ReturnType<typeof add>;
+const p: P = [1, 2];
+const r: R = add(...p);
+console.log(r);
+type Pre<T extends unknown[]> = [string, ...T];
+const q: Pre<P> = ["s", 1, 2];
+console.log(q);

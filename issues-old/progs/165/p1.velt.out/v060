@@ -1,0 +1,2 @@
+panic: cannot copy a `Res`: it owns a resource ([Symbol.dispose]) without a clone() method
+exit 101

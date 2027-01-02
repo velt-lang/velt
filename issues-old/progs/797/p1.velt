@@ -1,0 +1,4 @@
+const c = Math.random() > 2;
+let x;
+if (c) x = 1; else x = "s";
+console.log(x);

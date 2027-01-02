@@ -1,0 +1,4 @@
+function s(x: string) { console.log("eval", x); return x; }
+function attrs(o: string) { console.log("eval", "attrs"); return { "data-o": o }; }
+console.log(String(<div class={s("cls")} {...attrs("o")} title={s("t")} key={s("dk")}>{s("child")}</div>));
+console.log(String(<ul>{[1, 2].map(i => <li key={s("k" + i)} id={s("id" + i)}>{s("li" + i)}</li>)}{s("after")}</ul>));

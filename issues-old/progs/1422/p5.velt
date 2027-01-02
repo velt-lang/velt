@@ -1,0 +1,2 @@
+const f: any = undefined;
+try { try { f(); } catch (e) { if (!(e instanceof TypeError)) throw e; console.log("inner"); } } catch (e) { console.log("outer"); }

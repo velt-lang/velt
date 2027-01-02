@@ -1,0 +1,8 @@
+function refill(a: number[]): void { a.length = 0; a.push(7, 9, 11, 13); }
+const xs = [1, 2];
+let n = 0;
+for (const [i, x] of xs.entries()) { console.log("e", i, x); if (i === 0) refill(xs); n++; }
+console.log(n);
+const ys = [1, 2];
+for (const v of ys.values()) { console.log("v", v); if (ys.length < 4) ys.push(v + 2); }
+for (const k of ys.keys()) { console.log("k", k); if (ys.length < 6) ys.push(k); }

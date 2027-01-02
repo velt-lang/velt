@@ -1,0 +1,7 @@
+p3.velt:1:20: error: cannot find type `Disposable` in this scope
+
+p3.velt:5:14: error: cannot find type `Disposable` in this scope
+
+p3.velt:6:3: error: `await using` needs a value with a `[Symbol.asyncDispose]()` or `[Symbol.dispose]()` method, found `AD`
+  = note: declare it with `const` if it needs no cleanup
+exit 1

@@ -1,0 +1,16 @@
+p1.velt:1:49: error: mismatched types
+  = note: expected boolean, found f64
+
+p1.velt:1:57: error: mismatched types
+  = note: expected boolean, found string
+
+p1.velt:3:13: error: mismatched types
+  = note: expected boolean, found f64
+
+p1.velt:3:21: error: mismatched types
+  = note: expected boolean, found string
+
+p1.velt:5:7: error: variable `n` cannot have type `void`
+
+p1.velt:6:16: error: cannot print a value of type `void`
+exit 1

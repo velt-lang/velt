@@ -1,0 +1,5 @@
+class Ticker { count = 1; constructor(public f: () => number) {} }
+function mk(i: number) { const t: Ticker = new Ticker((): number => t.count + i); return t.f(); }
+let s = 0;
+for (let i = 0; i < 100; i++) s += mk(i);
+console.log(s);

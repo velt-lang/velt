@@ -1,0 +1,6 @@
+p2.velt:2:1: error: cannot call `f` of type `(f64, f64) => void | (f64) => void`
+  = note: narrow it to its function first: `typeof x.f === "function" ? x.f(…) : …`
+
+p2.velt:3:2: error: cannot call `f` of type `(f64, f64) => void | (f64) => void`
+  = note: narrow it to its function first: `typeof x.f === "function" ? x.f(…) : …`
+exit 1

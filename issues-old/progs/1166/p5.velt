@@ -1,0 +1,6 @@
+async function inner(n: number) { return n; }
+const f = async () => inner(2);
+const g = async () => { return inner(3); };
+async function h(n: number) { return inner(n); }
+async function main() { console.log(await f(), await g(), await h(4)); }
+main();

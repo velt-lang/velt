@@ -1,0 +1,5 @@
+const k = "k";
+const o = { a: 1 };
+console.log({ ...o, [k]: 1 });
+const t = "t";
+console.log(1 > 0 ? { [t]: 1 } : { [t + t]: 2 });

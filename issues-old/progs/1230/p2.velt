@@ -1,0 +1,6 @@
+class C { n = 1; m() { return 1; } }
+const s = new Proxy(new C(), { get(t, k, r) { if (k === "m") return 5; return Reflect.get(t, k, r); } });
+try { s.m(); } catch (e) { console.log("caught", (e as Error).name); }
+const set = new Set<C>(); set.add(s); console.log(set.size);
+const p = new Proxy(new C(), { set() { return false; } });
+try { p.n = 3; } catch (e) { console.log("caught", (e as Error).name); }

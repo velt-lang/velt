@@ -1,0 +1,4 @@
+p4.velt:1:26: error: cannot find module `velt/sqlite`
+  = note: tried `/home/user/w/sort/std/sqlite.velt`
+  = note: tried `/home/user/w/sort/std/sqlite/index.velt`
+exit 1

@@ -1,0 +1,3 @@
+const COLORS: Record<string, string> = { r: "red", g: "green" };
+function f(k: string) { return COLORS[k]; }
+console.log(f("r"), f("g"));

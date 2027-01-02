@@ -1,0 +1,7 @@
+class H { f: any = (n: number) => n + 1; }
+console.log(new H().f(1));
+const n: any = null;
+try { n.f(); } catch (e) { console.log("caught", (e as Error).name); }
+const h: any = { a: { f: 0 } };
+const swap = (x: any) => 2;
+h.a.f = swap(h); console.log(h.a.f);

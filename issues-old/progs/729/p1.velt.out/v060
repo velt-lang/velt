@@ -1,0 +1,12 @@
+p1.velt:1:13: error: `process.stdout` is not a value: use its members
+  = note: call `process.stdout.write(s)`; for bytes, `import { stdout } from "velt/process"`
+
+p1.velt:1:35: error: `process.stderr` is not a value: use its members
+  = note: call `process.stderr.write(s)`; for bytes, `import { stdout } from "velt/process"`
+
+p1.velt:1:57: error: `process.stdin` is not supported
+  = note: the builtin `process` has `process.env.NAME`, `process.stdout.write(s)`, `process.argv`, `process.exit(code)` and `process.memoryUsage()`; `cwd()` is in `velt/process`
+
+p1.velt:2:21: error: `process.stdout` is not a value: use its members
+  = note: call `process.stdout.write(s)`; for bytes, `import { stdout } from "velt/process"`
+exit 1

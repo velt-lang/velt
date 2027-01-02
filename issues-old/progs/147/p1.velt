@@ -1,0 +1,7 @@
+async function step() { await sleep(5); return "step"; }
+async function waitAbort(s: AbortSignal): Promise<string> { await s.whenAborted(); return "aborted"; }
+async function main() {
+  const ac = new AbortController();
+  console.log(await Promise.race([step(), waitAbort(ac.signal)]));
+}
+main();

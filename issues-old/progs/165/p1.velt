@@ -1,0 +1,6 @@
+class Res { [Symbol.dispose]() { console.log("disposed"); } }
+class Failed extends Error { r: Res = new Res(); }
+function cl<E>(e: E): E { return e.clone(); }
+const a = new Failed("x");
+const b = cl(a);
+console.log(b === undefined);

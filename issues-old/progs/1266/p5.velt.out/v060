@@ -1,0 +1,7 @@
+p5.velt:1:37: error: `=== undefined` on a `T | null` is not supported yet (#930)
+  = note: its `null` may be JavaScript's `undefined` (an absent optional field, `Map.get`, `find`), which later phases of #930 give their own value
+  = note: to test for either, write `== null`
+
+p5.velt:2:30: error: `undefined` as a type argument of `f` is not supported yet
+  = note: `f` keeps a `T | null` of that type parameter, whose `null` it could not tell from the value's `undefined` yet
+exit 1

@@ -1,0 +1,3 @@
+p2.velt:2:21: error: the 'this' context of type 'void' is not assignable to method's 'this' of type '{ n: f64 }' (TypeScript's TS2684)
+  = note: `read` declares the type of `this`; call it with one: `read.call(obj, ...)`, or as a method of an object
+exit 1

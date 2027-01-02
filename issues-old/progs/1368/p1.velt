@@ -1,0 +1,6 @@
+interface A { a: number }
+function f<T extends Partial<A>>(t: T) {
+  const base = { a: 1 };
+  try { const m = { ...base, ...t }; console.log(m.a); } catch (e) { console.log("caught"); }
+}
+f({ a: undefined });

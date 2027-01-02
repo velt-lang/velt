@@ -1,0 +1,3 @@
+import { z } from "./ext";
+import { u } from "./other";
+console.log(u(), z);

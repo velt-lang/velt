@@ -1,0 +1,6 @@
+class C { n: number | null = null; s = ""; t = "x" }
+class G { _c = new C(); gl = ""; get c(): C { this.gl += "g"; return this._c; } }
+const g = new G();
+g.c.n ??= 5; console.log(g.gl);
+g.c.s ||= "a"; console.log(g.gl);
+g.c.t &&= "b"; console.log(g.gl, g._c.n, g._c.s, g._c.t);

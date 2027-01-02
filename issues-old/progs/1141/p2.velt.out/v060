@@ -1,0 +1,2 @@
+p2.velt:7:71: error: this `instanceof` test is always false: no member of `AbortError | IoError` is a `TypeError`
+exit 1

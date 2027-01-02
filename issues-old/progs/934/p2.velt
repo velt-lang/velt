@@ -1,0 +1,9 @@
+type Wrap<T> = { [K in keyof T]: T[K][] };
+function wrap<T extends { a: number }>(t: T): Wrap<T> | null { return null; }
+function pick<T>(x: T): T extends string ? string : number { return (typeof x === "string" ? x : 1) as any; }
+console.log(wrap({ a: 1 }), pick("s"), pick(2));
+type Handlers<E> = { [K in keyof E]: (p: E[K]) => void };
+class Bus<E> { h: Partial<Handlers<E>> = {}; on<K extends keyof E>(k: K, f: (p: E[K]) => void) { this.h[k] = f; } emit<K extends keyof E>(k: K, p: E[K]) { this.h[k]?.(p); } }
+const b = new Bus<{ a: number; b: string }>();
+b.on("a", (n) => console.log(n + 1));
+b.emit("a", 1);

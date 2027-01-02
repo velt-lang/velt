@@ -1,0 +1,6 @@
+type User = { id: number; name: string; password: string };
+function toDto(u: User): Pick<User, "id" | "name"> { return u; }
+function save(patch: Partial<User>) { patch.name = "z"; console.log(JSON.stringify(patch)); }
+const user: User = { id: 1, name: "a", password: "p" };
+save(user);
+console.log(user.name, toDto(user) === user);

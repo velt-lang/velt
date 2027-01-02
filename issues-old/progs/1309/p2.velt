@@ -1,0 +1,13 @@
+function walk(xs: number[], d: number): number { let t = 0; for (const x of xs) { if (d > 0) t += walk(xs, d - 1); t += x; } return t; }
+console.log(walk([1, 2], 2));
+let runId = 0;
+function m() { let last = 0; async function startRun() { const id = ++runId; last = id; return id; } return startRun; }
+async function main() { const s = m(); console.log(await s(), await s()); }
+main();
+const context = { provides: new Map<string, { n: number }>() };
+const tok = { n: 1 };
+context.provides.set("t", tok);
+console.log(context.provides.get("t"), tok);
+function derive(k: string, refs: number[], mk: () => () => void) { mk()(); console.log(k, refs.length); }
+const refs = [1, 2];
+derive("ref", refs, () => () => { for (const r of refs) console.log(r); });

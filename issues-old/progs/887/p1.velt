@@ -1,0 +1,4 @@
+class C { v = 0 } class B { c: C | null = new C() } class A { b: B | null = new B() }
+function getA(): A | null { return new A(); }
+getA()?.b!.c!.v = 5;
+console.log("ran");

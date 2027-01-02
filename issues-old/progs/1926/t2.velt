@@ -1,0 +1,5 @@
+type State = { count: number; xs: number[] };
+class W { constructor(public t: State) {} }
+const raw: State = { count: 0, xs: [1, 2] };
+const s = new W(raw);
+function go() { raw.count = 7; s.t.xs.push(5); console.log(raw.count, s.t.count, raw.xs, s.t.xs); } go(); go();

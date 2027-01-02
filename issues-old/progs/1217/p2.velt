@@ -1,0 +1,4 @@
+type Rec<T> = { v: T; kids: Rec<T>[] };
+function f<T extends Rec<number>>(t: T) { return t.v; }
+const r: Rec<number> = { v: 1, kids: [] };
+console.log(f(r));

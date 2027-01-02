@@ -1,0 +1,5 @@
+caught TypeError
+caught TypeError
+caught TypeError
+panic: TypeError: the value is not an object { size?: unknown } (it is a number)
+exit 101

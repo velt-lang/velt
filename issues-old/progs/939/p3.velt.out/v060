@@ -1,0 +1,6 @@
+p3.velt:2:10: error: the name `f` is defined multiple times
+  = note: overloads with a body each (Velt's form) are not supported yet: write the signatures without bodies, then one implementation that takes every form (TypeScript's form)
+
+p3.velt:3:21: error: mismatched types
+  = note: expected f64, found string
+exit 1

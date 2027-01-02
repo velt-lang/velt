@@ -1,0 +1,4 @@
+p1.velt:7:20: error: no method named `values` found for type `f64[]`
+
+p1.velt:8:20: error: no method named `keys` found for type `f64[]`
+exit 1

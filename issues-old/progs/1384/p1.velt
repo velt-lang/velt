@@ -1,0 +1,2 @@
+function g(x: ImportMeta) { return typeof x.url; }
+console.log(g(import.meta));

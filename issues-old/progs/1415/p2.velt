@@ -1,0 +1,11 @@
+class Item { v: number = 3; constructor(v: number) { this.v = v; } }
+class Store { items: Item[] = [new Item(1), new Item(2)]; }
+function main() {
+  const s = shared(new Store());
+  const g = (x: Item) => { console.log(x.v); };
+  const h = () => { g(new Item(9)); };
+  h();
+  const q = s.items[0];
+  g(q);
+}
+main();

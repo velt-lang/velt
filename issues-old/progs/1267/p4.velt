@@ -1,0 +1,3 @@
+const NAMES = ["a", "b"] as const;
+const m = NAMES; m.push("a");
+console.log(NAMES.length);

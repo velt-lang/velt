@@ -1,0 +1,3 @@
+function* gen() { yield 1; }
+const it = gen(); it.next();
+it.throw(new RangeError("outer"));

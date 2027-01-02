@@ -1,0 +1,6 @@
+interface P { v: string | number; [k: string]: any }
+const p: P = { v: 3 };
+if (typeof p.v === "number") console.log(p.v * 2);
+function f(r: Record<string, any>) { return Object.keys(r).length; }
+const o = { label: "gg", z: 1 };
+console.log(f(o));

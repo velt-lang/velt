@@ -1,0 +1,9 @@
+const t = { a: 1 };
+function g(k: string, r: any) { const v = k === "a" ? 42 : Reflect.get(t, k, r); return v; }
+const p: any = { a: "str" };
+const v = 1 > 2 ? 42 : Reflect.get(p, "a");
+console.log(v, g("a", t));
+try { const n: any = 5; console.log("k" in n); } catch (e) { console.log((e as Error).message); }
+const q = new Proxy({ x: 1 }, { has: () => 1 as any, set: () => 0 as any });
+console.log("zz" in q);
+try { q.x = 2; } catch (e) { console.log((e as Error).name); }

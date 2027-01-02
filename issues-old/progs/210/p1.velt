@@ -1,0 +1,10 @@
+import { channel } from "velt/sync";
+async function idle(ms: number): Promise<number | null> { await sleep(ms as i64); return null; }
+async function main() {
+  const inbox = channel<number>();
+  console.log("first:", await Promise.race([inbox.receive(), idle(10)]));
+  await inbox.send(1); await inbox.send(2); await sleep(10);
+  console.log("queued:", inbox.length);
+  try { console.log(await inbox.receive({ signal: AbortSignal.timeout(10) })); console.log(await inbox.receive({ signal: AbortSignal.timeout(10) })); } catch (e) { console.log((e as Error).name); }
+}
+main();

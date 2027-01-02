@@ -1,0 +1,3 @@
+function f<T>(h: () => T | Promise<T>): void { console.log("f"); }
+async function main() { f(async () => 1); f(() => "s"); }
+main();

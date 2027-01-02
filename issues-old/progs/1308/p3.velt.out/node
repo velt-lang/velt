@@ -1,0 +1,3 @@
+[ [ 'v', 2 ] ] f
+[Function: f] { v: 2 }
+exit 0

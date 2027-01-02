@@ -1,0 +1,3 @@
+function c(x: number) {}
+c<string>(1);
+const count: number = "a";

@@ -1,0 +1,4 @@
+interface Box { items: string[] }
+function swap({ items }: Box) { items = ["new"]; items.push("q"); }
+for (let i = 0; i < 100; i++) swap({ items: ["a"] });
+console.log("ok");

@@ -1,0 +1,7 @@
+p2.velt:6:42: error: mismatched types
+  = note: expected Partial<Handlers<E>>, found {  }
+
+p2.velt:6:98: error: cannot index a value of type `Partial<Handlers<E>>`
+
+p2.velt:6:156: error: cannot index a value of type `Partial<Handlers<E>>`
+exit 1

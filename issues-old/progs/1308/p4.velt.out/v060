@@ -1,0 +1,9 @@
+p4.velt:1:15: error: intersections of function types (overloads) are not supported
+  = note: declare one function type with the parameter types every call needs
+
+p4.velt:3:3: error: no field `v` on type `(any) => string`
+  = note: a function has no properties of its own here: give it a type with a call signature and the members (`interface F { (): void; x: number }`), cast it and write them right after (`const f = (() => {}) as F; f.x = 1;`)
+
+p4.velt:4:29: error: no field `v` on type `(any) => string`
+  = note: a function has no properties of its own here: give it a type with a call signature and the members (`interface F { (): void; x: number }`), cast it and write them right after (`const f = (() => {}) as F; f.x = 1;`)
+exit 1

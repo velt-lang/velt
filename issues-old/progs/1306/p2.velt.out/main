@@ -1,0 +1,4 @@
+p2.velt:4:53: error: `Object.prototype.hasOwnProperty.call` with a symbol key is not supported yet
+
+p2.velt:4:97: error: `Object.prototype.hasOwnProperty.call` with a symbol key is not supported yet
+exit 1

@@ -1,0 +1,6 @@
+type S = { v: number };
+const inner = new Proxy({ v: 1 } as S, { get(t, k, r) { console.log("inner", String(k)); return Reflect.get(t, k, r); } });
+const outer = new Proxy(inner as any, { get(t, k, r) { console.log("outer", String(k)); return Reflect.get(t, k, r); }, set(t, k, v, r) { console.log("set", String(k)); return Reflect.set(t, k, v, r); } });
+console.log(outer.v);
+outer.v = 3;
+console.log(inner.v);

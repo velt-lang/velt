@@ -1,0 +1,4 @@
+class A { y = 2; copy() { return { ...this }; } }
+class B extends A { z = 3; }
+const c = new B().copy();
+console.log(c, JSON.stringify(c), Object.keys(c));

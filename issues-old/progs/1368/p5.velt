@@ -1,0 +1,4 @@
+function f<T extends { a?: number }>(t: T) {
+  try { const m: { a: number } = { a: 1, ...t }; console.log(m.a); } catch (e) { console.log("caught"); }
+}
+f({ a: undefined });

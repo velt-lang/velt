@@ -1,0 +1,2 @@
+const arr: any[] = [1];
+try { arr[0](); } catch (e) { console.log((e as Error).message); }

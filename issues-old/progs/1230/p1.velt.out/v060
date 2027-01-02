@@ -1,0 +1,3 @@
+2
+panic: TypeError: reading 'inc' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823)
+exit 101

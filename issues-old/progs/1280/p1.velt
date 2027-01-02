@@ -1,0 +1,3 @@
+class Box { v: string | number = "a" }
+const o = new Box();
+try { if (typeof o.v === "string") { for (let i = 0; i < 2; i++) { console.log(o.v.length); o.v = 5; } } } catch (e) { console.log("caught"); }

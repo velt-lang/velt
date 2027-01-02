@@ -1,0 +1,2 @@
+function* g(): Generator<number> { yield 1; }
+const it = g(); console.log(it.return?.(undefined));

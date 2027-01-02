@@ -1,0 +1,2 @@
+const s = Object.create(null) as Record<string | symbol, any>;
+s.a = 1; console.log(s.a);

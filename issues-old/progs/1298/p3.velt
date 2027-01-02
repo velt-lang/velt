@@ -1,0 +1,5 @@
+function main(ready: boolean) {
+  const m: { val: number; run: () => number } = { val: ready ? m.val : 0, run: () => 1 };
+  console.log(m.val);
+}
+main(false);

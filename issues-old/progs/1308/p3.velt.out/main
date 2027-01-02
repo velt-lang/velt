@@ -1,0 +1,5 @@
+p3.velt:4:34: error: no field `name` on type `F`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p3.velt:5:13: error: cannot print a value of type `F`
+exit 1

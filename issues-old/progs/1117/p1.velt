@@ -1,0 +1,3 @@
+console.log("\v".length, "\f".length, "\b".length, JSON.stringify("a\vb\fc\bd"));
+const s = "\ud800"; console.log(s.length, s.charCodeAt(0));
+console.log("\u{d83d}\u{de00}".length, `\v`.length);

@@ -1,0 +1,4 @@
+const o = { "a\nb": 1, "t\tc": 2 };
+console.log(JSON.stringify(o));
+const r: Record<string, number> = { "a\nb\r\b\f": 1, "\x01": 2 };
+console.log(JSON.stringify(r), JSON.stringify(r, null, 2));

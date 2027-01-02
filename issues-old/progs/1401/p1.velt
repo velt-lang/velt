@@ -1,0 +1,3 @@
+const rw = shared(new RwLock<number[]>([1]));
+rw.write((a) => { a.push(2); rw.read((b) => { console.log(b.length); return 0; }); return 0; });
+console.log("end");

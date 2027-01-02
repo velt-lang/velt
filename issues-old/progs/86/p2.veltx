@@ -1,0 +1,2 @@
+let el: number | null = null;
+console.log(String(<div ref={el}>x</div>));

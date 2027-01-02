@@ -1,0 +1,5 @@
+p3.velt:8:10: error: cannot cast `{ state: string; value: f64; refresh: () => f64; invalidate: () => void }` as `Cached`
+
+p3.velt:11:3: error: no method named `invalidate` found for type `Cached`
+  = note: `Cached` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

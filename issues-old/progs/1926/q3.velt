@@ -1,0 +1,5 @@
+type State = { count: number };
+function wrap(t: State): unknown { const u: unknown = t; return u; }
+const raw: State = { count: 0 };
+const s = wrap(raw) as State;
+function go() { s.count = 5; console.log(raw.count, s.count); } go();

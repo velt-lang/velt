@@ -1,0 +1,2 @@
+function f<T>(x: T) { switch (typeof x) { case "string": return "s"; case "number": return "n"; default: return "o"; } }
+console.log(f("ab"), f(1), f(true));

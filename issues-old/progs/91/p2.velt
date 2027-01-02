@@ -1,0 +1,7 @@
+class N { n = 1 }
+class Pair { constructor(public a: N, public b: N) {} }
+async function main() {
+  const n = new N(); const p = new Pair(n, n);
+  console.log(await spawn(async () => { p.a.n = 5; return p.b.n; }));
+}
+main();

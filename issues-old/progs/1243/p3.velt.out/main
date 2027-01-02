@@ -1,0 +1,2 @@
+p3.velt:2:101: error: no method named `throw` found for type `AsyncGenerator<f64>`
+exit 1

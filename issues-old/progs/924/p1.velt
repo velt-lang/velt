@@ -1,0 +1,13 @@
+const o: any = { a: 1, f(x: number) { return x + this.a; }, n: { m: [1, 2] } };
+const k: string = "a";
+o[k] = 2;
+console.log(o.a, o.f(1), o.n.m.length, o.n.m[1]);
+const f: Function = (a: number, b: number) => a + b;
+console.log(f(1, 2), typeof f);
+const r: Record<string, any> = { x: "y" };
+console.log(r.x.toUpperCase(), 1);
+function v(...args: any[]): any { return args[0]; }
+console.log(v(5) * 2);
+const n: number = v(7);
+console.log(n);
+try { o.nope(); } catch (e) { console.log((e as Error).message); }

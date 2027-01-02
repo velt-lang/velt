@@ -1,0 +1,3 @@
+class A { isB(): this is B { return this instanceof B; } } class B extends A { b = 5 }
+const a: A = new B();
+if (a.isB()) console.log(a.b);

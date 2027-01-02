@@ -1,0 +1,3 @@
+p1.velt:3:26: error: the function passed to `with` cannot be async
+  = note: it runs while the lock is held; await before or after `with`
+exit 1

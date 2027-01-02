@@ -1,0 +1,3 @@
+const m = shared(new Mutex<number[]>([1]));
+m.with((a) => { m.with((b) => { console.log(b.length); }); });
+console.log("end");

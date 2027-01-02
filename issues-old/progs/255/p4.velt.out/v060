@@ -1,0 +1,5 @@
+p4.velt:1:26: error: cannot find module `velt/sqlite`
+  = note: `velt/sqlite` was removed: SQLite is the `sqlite` package now, imported as `"sqlite"` once package.velt lists it in `dependencies` (https://github.com/velt-lang/velt/tree/main/packages/sqlite)
+  = note: tried `/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/sqlite.velt`
+  = note: tried `/home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/sqlite/index.velt`
+exit 1

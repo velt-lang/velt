@@ -1,0 +1,5 @@
+class Totals { sum = 0 }
+class R { totals = new Totals() }
+async function later(n: number) { return n; }
+async function main() { const report = new R(); report.totals.sum += await later(5); console.log(report.totals.sum); const other = new R(); other.totals = new Totals(); }
+main();

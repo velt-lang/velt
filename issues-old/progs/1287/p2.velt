@@ -1,0 +1,1 @@
+try { JSON.parse("{"); } catch (e) { console.log((e as Error).name); console.log(e); }

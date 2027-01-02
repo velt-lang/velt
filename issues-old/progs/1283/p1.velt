@@ -1,0 +1,3 @@
+class C { a = 1 }
+const o: object = new C(); const y: any = new C();
+console.log(Object.getPrototypeOf(o) === C.prototype, Object.hasOwn(o, "a"), Object.hasOwn(y, "a"), Object.prototype.hasOwnProperty.call(o, "a"), Object.is(o, y));

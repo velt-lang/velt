@@ -1,0 +1,3 @@
+let x: string | null = "abc" as string | null;
+if (x !== null) { const f = () => x.length; console.log(f()); }
+{ let x = 1; x = 2; console.log(x); }

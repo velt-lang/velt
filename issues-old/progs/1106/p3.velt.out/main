@@ -1,0 +1,7 @@
+p3.velt:8:7: error: `JSON.parse` into a type that may hold `undefined` is not supported yet
+
+p3.velt:7:47: error: type `undefined` is not assignable to type `f64` (TypeScript's TS2322)
+  = note: make the type allow it: `f64 | undefined`
+
+p3.velt:9:20: error: `Object.getOwnPropertyNames` is not supported yet
+exit 1

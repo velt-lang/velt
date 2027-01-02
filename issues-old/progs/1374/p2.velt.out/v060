@@ -1,0 +1,4 @@
+p2.velt:2:1: error: cannot index a value of type `[f64, string] | undefined`
+
+p2.velt:3:1: error: cannot index a value of type `[f64, string] | undefined`
+exit 1

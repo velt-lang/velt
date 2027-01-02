@@ -1,0 +1,3 @@
+const e = new Error("x");
+console.log("a");
+throw e;

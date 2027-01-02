@@ -1,0 +1,5 @@
+const m = "the quick fox".match(/(qu)(ick)/);
+console.log(m);
+console.log(m?.index, m?.input);
+const g = "ab".match(/(?<x>a)/);
+console.log(g?.groups?.x);

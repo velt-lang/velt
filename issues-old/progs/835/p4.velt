@@ -1,0 +1,3 @@
+class B { b = 1 }
+const D = class extends B { d = 4 };
+console.log(new D() instanceof B, new D().d);

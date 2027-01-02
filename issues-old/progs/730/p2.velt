@@ -1,0 +1,4 @@
+const h: HeadersInit = [["a", "1"]];
+console.log(new Headers(h).get("a"));
+const req = new Request("http://x/", { method: "POST", headers: h, body: new URLSearchParams({ q: "1" }), redirect: "follow", cache: "no-store", credentials: "include", mode: "cors", signal: new AbortController().signal, keepalive: true, referrer: "" });
+console.log(req.method);

@@ -1,0 +1,4 @@
+p5.velt:2:42: error: mismatched types
+  = note: expected AsyncIterable<f64>, found f64[]
+  = note: `f64[]` does not declare `implements AsyncIterable<f64>`
+exit 1

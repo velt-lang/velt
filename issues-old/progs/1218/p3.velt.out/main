@@ -1,0 +1,2 @@
+p3.velt:8:85: error: `JSON.stringify` of a value that may be `undefined` (Node returns `undefined`, not a string) is not supported yet
+exit 1

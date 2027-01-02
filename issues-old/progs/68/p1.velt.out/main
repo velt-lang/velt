@@ -1,0 +1,2 @@
+Uncaught TypeError: Invalid URL: http://münchen.de/ at p1.velt:1:13
+exit 1

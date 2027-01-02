@@ -1,0 +1,12 @@
+function f(x: object) { return typeof x; }
+console.log(f({}), f([1]), f(() => 1), f(new Map<string, number>()));
+class C {}
+const wm = new WeakMap<object, number>();
+const c = new C();
+wm.set(c, 1);
+console.log(wm.get(c));
+function g<T extends object>(t: T): T { return t; }
+console.log(g({ a: 1 }).a);
+console.log((c as object).constructor?.name);
+const o: { options: object } = { options: { z: 1 } };
+console.log(o.options);

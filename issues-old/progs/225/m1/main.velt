@@ -1,0 +1,9 @@
+import { serve } from "velt/net/http/server";
+async function later(req: Request) { await sleep(30); console.log("late", req.method, req.headers.get("x-a")); }
+const srv = serve({ port: 39851 }, (req) => { const p = later(req); const c = req.clone(); console.log("clone", c.method); return new Response("ok"); });
+async function main() {
+  console.log(await (await fetch("http://127.0.0.1:39851/", { headers: { "x-a": "1" } })).text());
+  await sleep(100);
+  process.exit(0);
+}
+main();

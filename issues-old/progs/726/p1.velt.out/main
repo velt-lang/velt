@@ -1,0 +1,2 @@
+p1.velt:1:43: error: no dependency has the module `fs/promises`, and no npm package `fs` was found (add the package it is in with `velt add`, or install it into `node_modules`)
+exit 1

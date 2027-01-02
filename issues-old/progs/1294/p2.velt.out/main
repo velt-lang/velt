@@ -1,0 +1,5 @@
+p2.velt:2:15: error: no method named `toString` found for type `string | f64`
+  = note: `string | f64` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+p2.velt:4:13: error: method `sort` takes 1 argument but 0 arguments were supplied
+exit 1

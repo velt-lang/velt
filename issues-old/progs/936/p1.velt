@@ -1,0 +1,19 @@
+const cfg = { a: 1, b: "s" };
+function copy(c: typeof cfg): typeof cfg { return { ...c }; }
+console.log(copy(cfg).b);
+function collect() { return ["a", "b"]; }
+function keysOf(s: ReturnType<typeof collect>): string[] { return s; }
+console.log(keysOf(collect()));
+let timer: ReturnType<typeof setTimeout> | undefined;
+timer = setTimeout(() => console.log("t"), 1);
+const Fragment = Symbol("f");
+const t: string | typeof Fragment = Fragment;
+console.log(typeof t);
+class N { parent: N | null = null; v = 1 }
+let node = new N(); node.parent = new N();
+node = node.parent as typeof node;
+console.log(node.v);
+function id<T>(x: T): T { return x; }
+const g: typeof id = id;
+console.log(g(3));
+class K { constructor(public n: number) {} }

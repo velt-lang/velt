@@ -1,0 +1,2 @@
+const m = "12".match(/(\d+)(px)?/);
+if (m) { const unit = m[2] ?? "em"; console.log(m[1] + unit); }

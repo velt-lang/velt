@@ -1,0 +1,3 @@
+p5.velt:6:37: error: `await` needs a promise, found `any`
+  = note: only `Promise<T>` values (async calls, `spawn`, `sleep`, ...) can be awaited
+exit 1

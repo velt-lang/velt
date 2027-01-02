@@ -1,0 +1,4 @@
+p3.velt:1:24: error: expected expression, found `class`
+
+p3.velt:1:30: error: expected identifier, found `{`
+exit 1

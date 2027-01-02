@@ -1,0 +1,2 @@
+p4.velt:3:7: error: `K` must have a field `￿Symbol(v): true` to implement `C`
+exit 1

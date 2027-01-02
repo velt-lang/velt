@@ -1,0 +1,2 @@
+p2.velt:2:20: error: `G` has no getter `m`: an object literal implementing it may only give its members
+exit 1

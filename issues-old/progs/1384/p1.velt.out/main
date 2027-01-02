@@ -1,0 +1,3 @@
+p1.velt:1:15: error: cannot find type `ImportMeta` in this scope
+  = note: `ImportMeta` is a type of TypeScript's `lib.dom` that std doesn't declare yet (std/lang/dom, scripts/dom-subset/names.txt)
+exit 1

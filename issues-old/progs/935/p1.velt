@@ -1,0 +1,18 @@
+type P = string | number;
+function isStr(v: unknown): v is string { return typeof v === "string"; }
+function f(x: P) { if (isStr(x)) return x.toUpperCase(); return x.toFixed(1); }
+console.log(f("a"), f(2));
+class Node_ { tag = "n" } class El extends Node_ { el = 1 }
+const matches = (n: Node_ | null): n is El => n instanceof El;
+const ns: Node_[] = [new Node_(), new El()];
+console.log(ns.filter(matches).map(e => e.el));
+const xs: (string | number)[] = [1, "b", "c"];
+console.log(xs.filter(isStr).map(s => s.toUpperCase()));
+interface T { test(v: unknown): v is string; }
+const t: T = { test(v: unknown): v is string { return typeof v === "string"; } };
+const u: P = "zz";
+if (t.test(u)) console.log(u.length);
+function assertStr(v: unknown): asserts v is string { if (typeof v !== "string") throw new Error("no"); }
+function g(x: P) { assertStr(x); return x.length; }
+console.log(g("abc"));
+console.log(!isStr(u) || u.length > 0, isStr(u) ? u.length : 0);

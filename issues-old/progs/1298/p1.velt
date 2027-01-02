@@ -1,0 +1,8 @@
+const isEven = (n: number): boolean => n === 0 || isOdd(n - 1);
+const isOdd = (n: number): boolean => n !== 0 && isEven(n - 1);
+console.log(isEven(4));
+function m() {
+  const a = () => b(); const b = () => 7;
+  console.log(a());
+}
+m();

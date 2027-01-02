@@ -1,0 +1,7 @@
+const s = { a: 1 };
+const N = [1, 2];
+async function f() { return s; }
+function* g() { yield N; }
+class C { m() { return s; } n() { return N; } }
+async function main() { console.log(await f(), new C().m(), new C().n(), [...g()]); }
+main();

@@ -1,0 +1,8 @@
+p3.velt:4:28: error: `Object.entries` needs a `Record`, found `F`
+  = note: they return one value type, so they need a `Record<K, V>`; list an object's keys with `Object.keys`, or keep values of different types in a `Record<string, V>` whose `V` is a union or `JsonValue`
+
+p3.velt:4:34: error: no field `name` on type `F`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p3.velt:5:13: error: cannot print a value of type `F`
+exit 1

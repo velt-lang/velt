@@ -1,0 +1,4 @@
+p2.velt:1:10: error: module `velt/fs` has no member `watch`
+
+p2.velt:2:20: error: cannot find `watch` in this scope
+exit 1

@@ -1,0 +1,3 @@
+p3.velt:1:65: error: cannot assign to parameter `p` of a closure
+  = note: its argument stays the caller's; assign a local copy instead: `let local = p.clone();`
+exit 1

@@ -1,0 +1,3 @@
+class Bag { map(f: (x: number) => JSX.Element): JSX.Element { console.log("own map"); return f(7); } }
+const b = new Bag();
+console.log(String(<ul>{b.map(x => <li>{x}</li>)}<li>end</li></ul>));

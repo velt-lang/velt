@@ -1,0 +1,5 @@
+function f<T>(t: T) { const a: any = t; return a; }
+enum E { A, B }
+console.log(f(1), f({ a: 1 }), f(E.B), f("s" as "s" | "t"));
+const o: any = { e: 1 };
+try { const p = o as { f: number }; console.log(p.f); } catch (e) { console.log("TypeError"); }

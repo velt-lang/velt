@@ -1,0 +1,4 @@
+function m() { const o = { a: 1 }; const f = (x: number = o.a) => x; console.log(f()); const l = { *g(): Generator<number> { yield l.n }, n: 3 }; console.log([...l.g()]); }
+m();
+const q = { "quoted"() { return 1; }, *"gq"(): Generator<number> { yield 2; } };
+console.log(q.quoted(), [...q.gq()]);

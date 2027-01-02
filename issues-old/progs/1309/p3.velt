@@ -1,0 +1,15 @@
+interface Entry { key: string; p: Promise<number> }
+const inflight = new Map<string, Entry>();
+async function work() { return 5; }
+async function main() {
+  const p: Promise<number> | null = work();
+  const entry = { key: "a", p: p! };
+  inflight.set("a", entry);
+  void p!.then((v) => console.log("then", v));
+  const e = inflight.get("a");
+  const h = () => { const x = entry; return x.key; };
+  console.log(h(), e!.key, await entry.p, await inflight.get("a")!.p);
+  for (const [k, v] of inflight) console.log(k, await v.p);
+  const all = [...inflight.values()]; console.log(all.length);
+}
+main();

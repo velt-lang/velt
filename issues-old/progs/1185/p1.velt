@@ -1,0 +1,7 @@
+interface Handler<E, R> { run(e: E): R }
+const h: Handler<unknown[], number> = { run(e: unknown[]) { e.push(1); return e.length; } };
+function use(x: Handler<unknown[], number>) { const a: unknown[] = [0]; console.log(x.run(a), a.length); }
+use(h);
+const u: unknown = [1, 2]; console.log(String(u));
+interface I { fmt: (n: number) => string }
+const s: I = { fmt: (n) => "v" + n }; console.log(s.fmt(4));

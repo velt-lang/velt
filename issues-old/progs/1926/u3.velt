@@ -1,0 +1,5 @@
+interface Keep { keep(t: { count: number }): { t: { count: number } } }
+class K implements Keep { keep(t: { count: number }) { return { t }; } }
+const k: Keep = new K(); const raw = { count: 0 };
+const s = k.keep(raw);
+function go() { s.t.count = 5; console.log(raw.count, s.t.count); } go();

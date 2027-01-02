@@ -1,0 +1,4 @@
+const o1 = { a: 1 };
+const mt = new Map<[{a:number}, string], number>(); mt.set([o1, "a"], 1);
+console.log(mt.get([o1, "a"]));
+const tup: [number, string][] = [[NaN, "a"]]; console.log(tup.includes(tup[0]));

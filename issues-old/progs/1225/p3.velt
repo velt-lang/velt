@@ -1,0 +1,4 @@
+type LU<T extends string> = T | (string & {});
+const a: LU<"x"> = "anything";
+const b: "y" | (string & {}) = "zz";
+console.log(a, b);

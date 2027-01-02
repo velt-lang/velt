@@ -1,0 +1,3 @@
+p3.velt:2:55: error: instantiating `c<{ value: T }>` from `c<T>` grows without end
+  = note: `c` calls itself with `{ value: T }`: Velt compiles each instantiation separately, so this recursion never ends; use a non-generic helper or a `JsonValue`
+exit 1

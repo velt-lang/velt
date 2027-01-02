@@ -1,0 +1,2 @@
+p4.velt:5:71: error: no field `id` on type `T & { id: f64 }`
+exit 1

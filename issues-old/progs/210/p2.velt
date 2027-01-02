@@ -1,0 +1,11 @@
+import { channel } from "velt/sync";
+async function idle(ms: i64): Promise<number | null> { await sleep(ms); return null; }
+async function main() {
+  const inbox = channel<number>();
+  console.log("first:", await Promise.race([inbox.receive(), idle(10)]));
+  await inbox.send(1); await inbox.send(2); await sleep(10);
+  console.log("queued:", inbox.length);
+  console.log("next:", await Promise.race([inbox.receive(), idle(10)]));
+  console.log("next:", await Promise.race([inbox.receive(), idle(10)]));
+}
+main();

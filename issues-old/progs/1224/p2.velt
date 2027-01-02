@@ -1,0 +1,4 @@
+const rs: Record<string, string> = { a: "x" };
+console.log({ ...rs, z: 9 });
+const r: Record<string, number> = { a: 1 };
+console.log({ ...r, n: { deep: 1 } });

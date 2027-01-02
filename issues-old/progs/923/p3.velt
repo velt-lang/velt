@@ -1,0 +1,6 @@
+const V: unique symbol = Symbol("v");
+interface C { readonly value: number; readonly [V]: boolean; }
+class K implements C { value = 1; readonly [V]: boolean = true; }
+console.log(new K()[V]);
+class J { [Symbol.toStringTag] = "Jay"; *[Symbol.iterator]() { yield 1; yield 2; } }
+console.log(String(new J()), [...new J()]);

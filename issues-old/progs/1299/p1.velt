@@ -1,0 +1,6 @@
+const K = Symbol("k");
+interface Cell { v: number }
+function mark(c: Cell) { Object.defineProperty(c, K, { value: true }); }
+const c: Cell = { v: 1 };
+mark(c);
+console.log(K in c);

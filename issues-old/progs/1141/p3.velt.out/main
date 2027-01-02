@@ -1,0 +1,13 @@
+p3.velt:3:14: error: cannot infer type parameter `T` of `ReadableStream.from`
+  = note: add explicit type arguments, e.g. `f<i64>(...)`, or annotate the result
+
+p3.velt:3:34: error: mismatched types
+  = note: expected AsyncIterable<_>, found Generator<f64>
+  = note: `Generator<f64>` does not declare `implements AsyncIterable<_>`
+
+p3.velt:6:40: error: type annotations needed for parameter `c`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+
+p3.velt:6:34: error: mismatched types
+  = note: expected (ReadableStreamDefaultController<never>) => void | (ReadableStreamDefaultController<never>) => Promise<void> | undefined | undefined, found (_) => void
+exit 1

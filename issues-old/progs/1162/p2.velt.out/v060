@@ -1,0 +1,2 @@
+p2.velt:4:3: error: cannot assign twice to const `a`
+exit 1

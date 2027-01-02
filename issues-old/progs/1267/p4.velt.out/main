@@ -1,0 +1,3 @@
+p4.velt:2:20: error: property 'push' does not exist on type 'readonly ("a" | "b")[]' (TypeScript's TS2339)
+  = note: a read-only array has no methods that change it; copy it first (`[...xs]`) to get an array you may change
+exit 1

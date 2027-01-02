@@ -1,0 +1,4 @@
+class Opt { b?: string; c: number = 3 }
+const { ...r } = new Opt(); console.log(r); console.log(new Opt()); console.log({ ...new Opt() });
+class Acct { private id: number = 1; bal = 2 }
+console.log({ ...new Acct() });

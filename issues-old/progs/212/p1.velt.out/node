@@ -1,0 +1,12 @@
+1 1
+1 1
+1 1
+t.mts:7
+  const s = spawn(f()); const t = s; console.log(await s, await t);
+            ^
+
+ReferenceError: spawn is not defined
+    at main (t.mts:7:13)
+
+Node.js v22.24.0
+exit 1

@@ -1,0 +1,5 @@
+class E extends Error {}
+interface L { load(): Promise<number> }
+const l: L = { async load() { throw new E("boom"); } };
+async function main() { try { await l.load(); } catch (e) { console.log("caught", (e as Error).message); } }
+main();

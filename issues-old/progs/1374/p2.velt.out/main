@@ -1,0 +1,6 @@
+p2.velt:2:1: error: cannot write into an element of a tuple that is a temporary value: the write would change a copy
+  = note: tuples are values: read the tuple into a variable, change it there, and store it back where it came from
+
+p2.velt:3:1: error: cannot write into an element of a tuple that is a temporary value: the write would change a copy
+  = note: tuples are values: read the tuple into a variable, change it there, and store it back where it came from
+exit 1

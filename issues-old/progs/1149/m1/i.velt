@@ -1,0 +1,1 @@
+export interface Src { read(): number; }

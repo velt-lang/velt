@@ -1,0 +1,4 @@
+p1.velt:2:21: error: cannot use `xs` here: this call may modify `s` through another argument
+  --> p1.velt:2:32: `s` is modified by this closure
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+exit 1

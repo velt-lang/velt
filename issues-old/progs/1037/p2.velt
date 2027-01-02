@@ -1,0 +1,4 @@
+const r: { [k: string]: number } = { x: 1 };
+console.log("x" in r);
+class C { static s = 1 } enum Color { Red }
+console.log("s" in C, "Red" in Color);

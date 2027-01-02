@@ -1,0 +1,9 @@
+const K = class { x = 1 };
+console.log(new K().x);
+const N = class Named { y = 2; who() { return Named.name; } };
+console.log(new N().y, N.name, K.name);
+function mk() { return class { z = 3 }; }
+console.log(new (mk())().z);
+class B {}
+const D = class extends B { d = 4 };
+console.log(new D() instanceof B);

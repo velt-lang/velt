@@ -1,0 +1,7 @@
+p2.velt:1:85: error: mismatched types
+  = note: expected "c", found "a" | "b" | "c"
+  = note: `"a" | "b" | "c"` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+
+p2.velt:4:117: error: no field `a` on type `A | B | C`
+  = note: `A | B | C` is a union: narrow it to one member first with `switch`, `typeof`, `instanceof` or `==`
+exit 1

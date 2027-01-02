@@ -1,0 +1,4 @@
+const m = "a".match(/a(b)?/);
+if (m) console.log(m[1], m[1] ?? "x", m[1] === undefined);
+console.log("a".replace(/a(b)?/, (all, p1) => `${p1}`));
+console.log("a".replace(/a(b)?/, (all, p1) => p1 ?? "x"));

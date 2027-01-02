@@ -1,0 +1,6 @@
+interface Cfg { a: number; b?: number }
+const c: Cfg = { a: 1 };
+Object.assign(c, { b: 2 });
+console.log(c);
+const SRC = { o: { v: 1 } }; const U = { o: { v: 0 } };
+Object.assign(U, SRC); U.o.v = 5; console.log(SRC.o.v);

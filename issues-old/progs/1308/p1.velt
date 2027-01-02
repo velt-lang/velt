@@ -1,0 +1,5 @@
+interface F { (): number; v: number }
+const f = (() => 1) as F;
+function show() { return f.v; }
+f.v = 1;
+console.log(show(), f());

@@ -1,0 +1,4 @@
+const f: (() => number) | string = "s";
+console.log(f.toString());
+const r: readonly "x"[] = ["x"];
+console.log(r, r.toSorted(), r.flatMap((v) => [v, v]));

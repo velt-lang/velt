@@ -1,0 +1,10 @@
+const s = Symbol("s");
+const o = { [s]: 1, a: 2 };
+const k: string | symbol = s;
+console.log(Object.prototype.hasOwnProperty.call(o, s), Object.prototype.hasOwnProperty.call(o, k));
+function f<T extends object>(t: T) { return Object.keys(t); }
+console.log(f({ x: 1 }));
+function g(r: Record<string, any> | null) { return r === null ? [] : Object.keys(r); }
+console.log(g({ y: 1 }));
+function h(r: Record<string, any> | null) { return Object.keys(r!); }
+console.log(h({ z: 1 }));

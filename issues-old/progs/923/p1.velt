@@ -1,0 +1,12 @@
+export const VNODE: unique symbol = Symbol('sigx:vnode');
+type V = { type: string; [VNODE]: true };
+const v: V = { type: "t", [VNODE]: true };
+console.log(v[VNODE], Object.keys(v), JSON.stringify(v), VNODE.toString(), VNODE.description);
+console.log(Symbol.for("a") === Symbol.for("a"), Symbol("a") === Symbol("a"), typeof VNODE);
+const createToken = Symbol as unknown as <T>(d: string) => symbol;
+console.log(String(createToken<number>("x")));
+const m = new Map<symbol, unknown>([[VNODE, 1]]);
+console.log(m.get(VNODE));
+const src: object = [1];
+console.log(Symbol.asyncIterator in src, Symbol.iterator in src);
+for (const key in v) console.log(key);

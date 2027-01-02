@@ -1,0 +1,4 @@
+main.velt:1:12: error: `typeof import(...)` of a whole module is not supported yet (#936)
+
+main.velt:3:24: error: dynamic `import()` is not supported
+  = note: Velt loads every module while compiling: import it with a static `import` at the top of the module (`import * as m from "…"`)

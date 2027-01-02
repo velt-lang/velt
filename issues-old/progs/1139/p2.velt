@@ -1,0 +1,4 @@
+const arr: any = [{}];
+try { arr[0].nope(); } catch (e) { console.log((e as Error).message); }
+class C { x: any = {}; f() { try { this.x.m(); } catch (e) { console.log((e as Error).message); } } }
+new C().f();

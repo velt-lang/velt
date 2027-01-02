@@ -1,0 +1,9 @@
+async function main() {
+  const res = new Response("abc");
+  await res.body!.cancel();
+  console.log(res.bodyUsed);
+  try { console.log(await res.text()); } catch (e) { console.log((e as Error).name); }
+  const r2 = new Response("x"); await r2.text();
+  try { await r2.text(); } catch (e) { console.log((e as Error).name, e instanceof TypeError); }
+}
+main();

@@ -1,0 +1,7 @@
+class C { constructor(public n: number) {} }
+type Ctor = new (n: number) => C;
+const K: Ctor = C;
+const c = new K(3);
+console.log(c.n, c instanceof K);
+const kinds: [string, new (n: number) => C][] = [["c", C]];
+console.log(kinds.some(([, X]) => c instanceof X));

@@ -1,0 +1,2 @@
+const o: { r?: Record<string, number> } = {};
+console.log({ ...o.r });

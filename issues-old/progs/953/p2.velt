@@ -1,0 +1,2 @@
+const o = { gen<T>(x: T): T { return x; }, "add"(a: number, b: number) { return a + b; } };
+console.log(o.gen(1), o.gen("s"), o.add(1, 2));

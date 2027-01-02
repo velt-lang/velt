@@ -47,7 +47,7 @@
 2859	LATER	labelled plain block still refused with a clear message (v0.6.0 too), Node runs it	2859/p1.velt
 2855	DONE	ran timer_spawned_busy on main's default (std) executor: 20/20 runs and 5/5 at VELT_THREADS=4 give the golden's order; only VELT_THREADS=1 says spin gave up, which the issue assigns to #2649	2855/p1.velt 2855/p2.velt
 2851	DONE	ran a subclass field initializer put = send and a closure got through a Proxy get trap, each sent to spawn: both refused at compile time (programs rewritten from the text, reviewer probes not available)	2851/p1.velt 2851/p2.velt
-2844	MUST	a closure changing a local in one Record is refused because another Record of the same closure type is spawned; v0.6.0 compiled it and printed done 1 (arrays and Maps are refused on both); needs spawn plus Records of closures	2844/p3.velt 2844/p1.velt 2844/p6.velt
+2844	LATER	a false refusal, the same as for arrays and Maps; v0.6.0 took it for Records but lost the change without a word in a real crossing (q1), so the rule is meant; finer flow would mend it	2844/p3.velt 2844/q1.velt 2844/q2.velt
 2843	LATER	inliner budget depends on numbering; the golden is still in eager_std_identity KNOWN; not run	
 2842	DONE	ran the net_tls golden with VELT_RC_STATS and the debug allocator, 10 debug and 10 release runs: blocks balanced every time, output equals the golden	2842/p1.velt
 2837	LATER	under heavy load a read's then still runs between chained microtasks (9 of 320 loaded runs print bad 1; idle bad 0; v0.6.0 was far worse)	2837/p1.velt

@@ -1,0 +1,4 @@
+p2.velt:4:15: error: the type `Rec<f64>` does not implement `Rec<f64>`
+  = note: required by `T extends Rec<f64>` of function `f`
+  = note: `Rec<f64>` has only fields: a type satisfies it by having them (v: T0, kids: Rec<T0>[])
+exit 1

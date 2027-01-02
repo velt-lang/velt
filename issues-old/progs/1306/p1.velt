@@ -1,0 +1,9 @@
+const t: any = [1, "a"] as [number, string];
+console.log(Object.values(t));
+const o: any = { a: 1, b: undefined };
+console.log(Object.values(o));
+console.log(JSON.stringify(new Set([1]) as any), JSON.stringify(new Map<number, number>([[1,2]]) as any));
+const w: any = { b: 1, f: () => 1 };
+console.log(JSON.stringify(w));
+const m: any = { m: new Map<string, number>([["a",1]]) };
+console.log(JSON.stringify(m));

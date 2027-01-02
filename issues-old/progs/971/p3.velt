@@ -1,0 +1,4 @@
+const ps = ["a", "b"];
+for (let p of ps) { p = "z" + p; console.log(p); }
+function f([a, b]: [string, number]) { return a + b; }
+console.log(f(["q", 1]), [["k", 2] as [string, number]].map(([k, v]) => k + v));

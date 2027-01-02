@@ -1,0 +1,4 @@
+const raw = { a: { n: 1 }, xs: [1] };
+class W { constructor(public t: { n: number }, public xs: number[]) {} }
+const s = new W(raw.a, raw.xs);
+function go() { s.t.n = 5; s.xs.push(2); console.log(raw, s); } go();

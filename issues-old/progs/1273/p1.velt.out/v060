@@ -1,0 +1,10 @@
+p1.velt:4:48: error: this case never matches: no member of `T` is a "string"
+  = note: possible values: "object"
+
+p1.velt:4:86: error: this case never matches: no member of `T` is a "number"
+  = note: possible values: "object"
+
+p1.velt:4:73: error: no field `length` on type `T`
+
+p1.velt:6:59: error: no field `length` on type `T`
+exit 1

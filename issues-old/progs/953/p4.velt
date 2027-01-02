@@ -1,0 +1,4 @@
+const a = { n: 1, m: "x" } satisfies Record<string, number | string>;
+const k: number = a.n;
+const s: string = a.m;
+console.log(k, s.toUpperCase());

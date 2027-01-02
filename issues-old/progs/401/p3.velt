@@ -1,0 +1,5 @@
+console.log(/\p{L}+/u.test("é"), /\u{1F600}/u.test("😀"));
+console.log("<b>".replace(/\<b\>/, "X"), /\a/.test("a"), /\z/.test("z"), /\A/.test("A"));
+console.log(/\s/.test("\u0085"), /\s/.test("\uFEFF"), /^[a-z0-9_]+$/i.test("\u212A\u017F"));
+console.log("😀".match(/x*/g)!.length, "😀".match(/x*/gu)!.length, /^.$/u.test("😀".slice(0, 1)));
+console.log("😀a".replace(/a/, (m, off) => "" + off));

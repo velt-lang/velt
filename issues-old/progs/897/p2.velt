@@ -1,0 +1,3 @@
+class A { static kind() { return "A"; } static who() { return this.name + ":" + this.kind() + " " + A.name; } }
+class B extends A {}
+console.log(A.who(), B.who());

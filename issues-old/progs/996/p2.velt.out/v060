@@ -1,0 +1,942 @@
+error: internal compiler error: VIR verification failed:
+  fn#8 _V4mainN17_7bclosure_231_7d bb3: type mismatch: assignment of Agg(AggId(0)) to place of type Ptr
+--- VIR ---
+agg#0 string size=24 align=8 { u64@0, u64@8, u64@16 }
+agg#1 closure size=16 align=8 { ptr@0, ptr@8 }
+agg#2 main::{closure#0} env size=32 align=8 { ptr@0, ptr@8, ptr@16, ptr@24 }
+agg#3 main::{closure#1} env size=32 align=8 { ptr@0, ptr@8, ptr@16, ptr@24 }
+agg#4 main state size=64 align=8 { u32@0, agg#1@8, agg#1@24, ptr@40, ptr@48, f64@56, u64@48 }
+agg#5 main::{closure#2} state size=24 align=8 { u32@8, ptr@16 }
+static#0 align=1 "a"
+static#1 align=1 "bb"
+extern#0 velt_rt_fut_start(ptr, ptr) -> unit
+extern#1 velt_rt_alloc(u64, u64) -> ptr
+extern#2 velt_rt_fut_poll(ptr, ptr) -> u32
+extern#3 velt_rt_fut_drop(ptr) -> unit
+extern#4 velt_rt_str_drop(ptr) -> unit
+extern#5 velt_rt_free(ptr, u64, u64) -> unit
+extern#6 velt_rt_await_tick(ptr) -> u64
+extern#7 velt_rt_await_ready(u64, ptr) -> u32
+extern#8 velt_rt_write_f64(u32, f64) -> unit
+extern#9 velt_rt_write_byte(u32, u8) -> unit
+extern#10 velt_rt_fut_box(ptr, ptr, ptr, u64, u64) -> ptr
+extern#11 velt_rt_xfer_begin() -> unit
+extern#12 velt_rt_str_clone(ptr, ptr) -> unit
+extern#13 velt_rt_xfer_end() -> unit
+extern#14 velt_rt_spawn(ptr, ptr, ptr, u64, u64, u64, ptr) -> ptr
+extern#15 velt_rt_block_on(ptr, ptr) -> unit
+extern#16 velt_rt_statics_drop(ptr) -> unit
+
+fn#0 internal _V7_23main() -> unit {
+  let _0: ptr
+  let _1: ptr
+  bb0:
+    _0 = call fn#1 _V4main() -> bb1
+  bb1:
+    call extern#0 velt_rt_fut_start(_0, 0_ptr) -> bb2
+  bb2:
+    _1 = &_0
+    call fn#2 _Gdrop_28Promise_3cvoid_2c_20never_3e(_1) -> bb3
+  bb3:
+    return ()
+}
+
+fn#1 internal _V4main() -> ptr {
+  let _0: agg#4
+  let _1: ptr
+  let _2: ptr
+  bb0:
+    _0.0 = 0_u32
+    _1 = &_0
+    _2 = call extern#10 velt_rt_fut_box(fn#3, fn#14, _1, 64_u64, 8_u64) -> bb1
+  bb1:
+    return _2
+}
+
+fn#2 internal _Gdrop_28Promise_3cvoid_2c_20never_3e(ptr) -> unit {
+  param _0: ptr
+  let _1: ptr
+  let _2: bool
+  bb0:
+    _1 = (*_0 as ptr)
+    _2 = ne _1, 0_ptr
+    branch _2, bb2, bb1
+  bb1:
+    return ()
+  bb2:
+    call extern#3 velt_rt_fut_drop(_1) -> bb3
+  bb3:
+    goto bb1
+}
+
+fn#3 internal _V4main$poll(ptr, ptr) -> u32 {
+  param _0: ptr [nonnull dereferenceable(64)] // state
+  param _1: ptr // cx
+  let _2: ptr
+  let _3: ptr
+  let _4: agg#0
+  let _5: u64
+  let _6: agg#0
+  let _7: ptr
+  let _8: ptr
+  let _9: ptr
+  let _10: u64
+  let _11: agg#1
+  let _12: ptr
+  let _13: ptr
+  let _14: ptr
+  let _15: ptr
+  let _16: ptr
+  let _17: u64
+  let _18: agg#1
+  let _19: ptr
+  let _20: ptr
+  let _21: ptr
+  let _22: u32
+  let _23: bool
+  let _24: ptr
+  let _25: ptr
+  let _26: ptr
+  let _27: u64
+  let _28: bool
+  let _29: i64
+  let _30: bool
+  let _31: ptr
+  let _32: u64
+  let _33: ptr
+  let _34: ptr
+  let _35: u32
+  let _36: bool
+  let _37: bool
+  let _38: u32
+  let _39: bool
+  let _40: ptr
+  let _41: ptr
+  let _42: ptr
+  let _43: u64
+  let _44: bool
+  let _45: i64
+  let _46: bool
+  let _47: ptr
+  let _48: u64
+  let _49: ptr
+  let _50: ptr
+  let _51: ptr
+  let _52: u64
+  let _53: bool
+  let _54: i64
+  let _55: bool
+  let _56: ptr
+  let _57: u64
+  let _58: u32
+  bb0:
+    _58 = (*_0 as agg#4).0
+    switch _58 [0 => bb1, 2147483648 => bb2, 1 => bb8, 2147483649 => bb12, 2 => bb29, 2147483650 => bb33], default bb56
+  bb1:
+    _2 = call extern#1 velt_rt_alloc(32_u64, 8_u64) -> bb3
+  bb2:
+    return 0_u32
+  bb3:
+    (*_2 as u64) = 1_u64
+    _3 = ptradd _2, 8_i64
+    (*_0 as agg#4).3 = _3
+    _4 = agg#0 { 0_u64, 0_u64, 0_u64 }
+    (*(*_0 as agg#4).3 as agg#0) = _4
+    _5 = cast static#0 as u64
+    _6 = agg#0 { _5, 4294967297_u64, 0_u64 }
+    (*(*_0 as agg#4).3 as agg#0) = _6
+    _7 = call extern#1 velt_rt_alloc(40_u64, 8_u64) -> bb4
+  bb4:
+    (*_7 as u64) = 1_u64
+    _8 = ptradd _7, 8_i64
+    (*_8 as agg#2).0 = fn#5
+    (*_8 as agg#2).1 = fn#6
+    (*_8 as agg#2).2 = fn#7
+    _9 = ptradd (*_0 as agg#4).3, -8_i64
+    _10 = add (*_9 as u64), 1_u64
+    (*_9 as u64) = _10
+    (*_8 as agg#2).3 = (*_0 as agg#4).3
+    _11 = agg#1 { fn#4, _8 }
+    (*_0 as agg#4).1 = _11
+    _12 = (*_0 as agg#4).1.0
+    _13 = (*_0 as agg#4).1.1
+    call (_12: fn(ptr) -> unit)(_13) -> bb5
+  bb5:
+    _14 = call extern#1 velt_rt_alloc(40_u64, 8_u64) -> bb6
+  bb6:
+    (*_14 as u64) = 1_u64
+    _15 = ptradd _14, 8_i64
+    (*_15 as agg#3).0 = fn#9
+    (*_15 as agg#3).1 = fn#10
+    (*_15 as agg#3).2 = fn#11
+    _16 = ptradd (*_0 as agg#4).3, -8_i64
+    _17 = add (*_16 as u64), 1_u64
+    (*_16 as u64) = _17
+    (*_15 as agg#3).3 = (*_0 as agg#4).3
+    _18 = agg#1 { fn#8, _15 }
+    (*_0 as agg#4).2 = _18
+    _19 = (*_0 as agg#4).2.0
+    _20 = (*_0 as agg#4).2.1
+    _21 = call (_19: fn(ptr) -> ptr)(_20) -> bb7
+  bb7:
+    (*_0 as agg#4).4 = _21
+    goto bb8
+  bb8:
+    _22 = call extern#2 velt_rt_fut_poll((*_0 as agg#4).4, _1) -> bb9
+  bb9:
+    _23 = eq _22, 0_u32
+    branch _23, bb10, bb11
+  bb10:
+    (*_0 as agg#4).0 = 1_u32
+    return 0_u32
+  bb11:
+    _33 = ptradd (*_0 as agg#4).4, 16_u64
+    (*_0 as agg#4).5 = (*_33 as f64)
+    call extern#3 velt_rt_fut_drop((*_0 as agg#4).4) -> bb24
+  bb12:
+    call extern#3 velt_rt_fut_drop((*_0 as agg#4).4) -> bb13
+  bb13:
+    _24 = &(*_0 as agg#4).2
+    call fn#12 _Gdrop_64fn_28_29_20_3d_3e_20Promise_3cf64_2c_20never_3e_20throws_20never(_24) -> bb14
+  bb14:
+    _25 = &(*_0 as agg#4).1
+    call fn#13 _Gdrop_41fn_28_29_20_3d_3e_20void_20throws_20never(_25) -> bb15
+  bb15:
+    _26 = ptradd (*_0 as agg#4).3, -8_i64
+    _27 = (*_26 as u64)
+    _28 = eq _27, 1_u64
+    branch _28, bb16, bb17
+  bb16:
+    _29 = cast (*(*_0 as agg#4).3 as agg#0).2 as i64
+    _30 = gt _29, 0_i64
+    branch _30, bb19, bb20
+  bb17:
+    _32 = sub _27, 1_u64
+    (*_26 as u64) = _32
+    goto bb18
+  bb18:
+    return 0_u32
+  bb19:
+    call extern#4 velt_rt_str_drop((*_0 as agg#4).3) -> bb22
+  bb20:
+    (*(*_0 as agg#4).3 as agg#0).0 = 0_u64
+    (*(*_0 as agg#4).3 as agg#0).1 = 0_u64
+    (*(*_0 as agg#4).3 as agg#0).2 = 0_u64
+    goto bb21
+  bb21:
+    _31 = ptradd (*_0 as agg#4).3, -8_i64
+    call extern#5 velt_rt_free(_31, 32_u64, 8_u64) -> bb23
+  bb22:
+    goto bb21
+  bb23:
+    goto bb18
+  bb24:
+    _34 = (*_1 as ptr)
+    _35 = (*_34 as u32)
+    _36 = ne _35, 0_u32
+    branch _36, bb25, bb26
+  bb25:
+    (*_0 as agg#4).6 = call extern#6 velt_rt_await_tick(_1) -> bb27
+  bb26:
+    call extern#8 velt_rt_write_f64(1_u32, (*_0 as agg#4).5) -> bb44
+  bb27:
+    _37 = ne (*_0 as agg#4).6, 0_u64
+    branch _37, bb28, bb26
+  bb28:
+    goto bb29
+  bb29:
+    _38 = call extern#7 velt_rt_await_ready((*_0 as agg#4).6, _1) -> bb30
+  bb30:
+    _39 = eq _38, 0_u32
+    branch _39, bb31, bb32
+  bb31:
+    (*_0 as agg#4).0 = 2_u32
+    return 0_u32
+  bb32:
+    goto bb26
+  bb33:
+    _40 = &(*_0 as agg#4).2
+    call fn#12 _Gdrop_64fn_28_29_20_3d_3e_20Promise_3cf64_2c_20never_3e_20throws_20never(_40) -> bb34
+  bb34:
+    _41 = &(*_0 as agg#4).1
+    call fn#13 _Gdrop_41fn_28_29_20_3d_3e_20void_20throws_20never(_41) -> bb35
+  bb35:
+    _42 = ptradd (*_0 as agg#4).3, -8_i64
+    _43 = (*_42 as u64)
+    _44 = eq _43, 1_u64
+    branch _44, bb36, bb37
+  bb36:
+    _45 = cast (*(*_0 as agg#4).3 as agg#0).2 as i64
+    _46 = gt _45, 0_i64
+    branch _46, bb39, bb40
+  bb37:
+    _48 = sub _43, 1_u64
+    (*_42 as u64) = _48
+    goto bb38
+  bb38:
+    return 0_u32
+  bb39:
+    call extern#4 velt_rt_str_drop((*_0 as agg#4).3) -> bb42
+  bb40:
+    (*(*_0 as agg#4).3 as agg#0).0 = 0_u64
+    (*(*_0 as agg#4).3 as agg#0).1 = 0_u64
+    (*(*_0 as agg#4).3 as agg#0).2 = 0_u64
+    goto bb41
+  bb41:
+    _47 = ptradd (*_0 as agg#4).3, -8_i64
+    call extern#5 velt_rt_free(_47, 32_u64, 8_u64) -> bb43
+  bb42:
+    goto bb41
+  bb43:
+    goto bb38
+  bb44:
+    call extern#9 velt_rt_write_byte(1_u32, 10_u8) -> bb45
+  bb45:
+    _49 = &(*_0 as agg#4).2
+    call fn#12 _Gdrop_64fn_28_29_20_3d_3e_20Promise_3cf64_2c_20never_3e_20throws_20never(_49) -> bb46
+  bb46:
+    _50 = &(*_0 as agg#4).1
+    call fn#13 _Gdrop_41fn_28_29_20_3d_3e_20void_20throws_20never(_50) -> bb47
+  bb47:
+    _51 = ptradd (*_0 as agg#4).3, -8_i64
+    _52 = (*_51 as u64)
+    _53 = eq _52, 1_u64
+    branch _53, bb48, bb49
+  bb48:
+    _54 = cast (*(*_0 as agg#4).3 as agg#0).2 as i64
+    _55 = gt _54, 0_i64
+    branch _55, bb51, bb52
+  bb49:
+    _57 = sub _52, 1_u64
+    (*_51 as u64) = _57
+    goto bb50
+  bb50:
+    (*_0 as agg#4).0 = 2147483647_u32
+    return 1_u32
+  bb51:
+    call extern#4 velt_rt_str_drop((*_0 as agg#4).3) -> bb54
+  bb52:
+    (*(*_0 as agg#4).3 as agg#0).0 = 0_u64
+    (*(*_0 as agg#4).3 as agg#0).1 = 0_u64
+    (*(*_0 as agg#4).3 as agg#0).2 = 0_u64
+    goto bb53
+  bb53:
+    _56 = ptradd (*_0 as agg#4).3, -8_i64
+    call extern#5 velt_rt_free(_56, 32_u64, 8_u64) -> bb55
+  bb54:
+    goto bb53
+  bb55:
+    goto bb50
+  bb56:
+    return 0_u32
+}
+
+fn#4 internal _V4mainN17_7bclosure_230_7d(ptr) -> unit {
+  param _0: ptr // env
+  let _1: ptr // x
+  let _2: u64
+  let _3: agg#0
+  let _4: i64
+  let _5: bool
+  bb0:
+    _1 = (*_0 as agg#2).3
+    _2 = cast static#1 as u64
+    _3 = agg#0 { _2, 8589934594_u64, 0_u64 }
+    _4 = cast (*_1 as agg#0).2 as i64
+    _5 = gt _4, 0_i64
+    branch _5, bb1, bb2
+  bb1:
+    call extern#4 velt_rt_str_drop(_1) -> bb4
+  bb2:
+    (*_1 as agg#0).0 = 0_u64
+    (*_1 as agg#0).1 = 0_u64
+    (*_1 as agg#0).2 = 0_u64
+    goto bb3
+  bb3:
+    (*_1 as agg#0) = _3
+    return ()
+  bb4:
+    goto bb3
+}
+
+fn#5 internal _Genv_drop__V4mainN17_7bclosure_230_7d(ptr) -> unit {
+  param _0: ptr // env
+  let _1: ptr
+  let _2: u64
+  let _3: bool
+  let _4: ptr
+  let _5: u64
+  let _6: bool
+  let _7: ptr
+  let _8: i64
+  let _9: bool
+  let _10: ptr
+  let _11: u64
+  let _12: ptr
+  let _13: u64
+  bb0:
+    _1 = ptradd _0, -8_i64
+    _2 = (*_1 as u64)
+    _3 = eq _2, 1_u64
+    branch _3, bb1, bb2
+  bb1:
+    _4 = ptradd (*_0 as agg#2).3, -8_i64
+    _5 = (*_4 as u64)
+    _6 = eq _5, 1_u64
+    branch _6, bb4, bb5
+  bb2:
+    _13 = sub _2, 1_u64
+    (*_1 as u64) = _13
+    goto bb3
+  bb3:
+    return ()
+  bb4:
+    _7 = &(*(*_0 as agg#2).3 as agg#0)
+    _8 = cast (*_7 as agg#0).2 as i64
+    _9 = gt _8, 0_i64
+    branch _9, bb7, bb8
+  bb5:
+    _11 = sub _5, 1_u64
+    (*_4 as u64) = _11
+    goto bb6
+  bb6:
+    _12 = ptradd _0, -8_i64
+    call extern#5 velt_rt_free(_12, 40_u64, 8_u64) -> bb12
+  bb7:
+    call extern#4 velt_rt_str_drop(_7) -> bb10
+  bb8:
+    (*_7 as agg#0).0 = 0_u64
+    (*_7 as agg#0).1 = 0_u64
+    (*_7 as agg#0).2 = 0_u64
+    goto bb9
+  bb9:
+    _10 = ptradd (*_0 as agg#2).3, -8_i64
+    call extern#5 velt_rt_free(_10, 32_u64, 8_u64) -> bb11
+  bb10:
+    goto bb9
+  bb11:
+    goto bb6
+  bb12:
+    goto bb3
+}
+
+fn#6 internal _Genv_clone__V4mainN17_7bclosure_230_7d(ptr) -> ptr {
+  param _0: ptr // env
+  let _1: ptr
+  let _2: ptr
+  let _3: ptr
+  let _4: u64
+  bb0:
+    _1 = call extern#1 velt_rt_alloc(40_u64, 8_u64) -> bb1
+  bb1:
+    (*_1 as u64) = 1_u64
+    _2 = ptradd _1, 8_i64
+    (*_2 as agg#2) = (*_0 as agg#2)
+    (*_2 as agg#2).0 = fn#5
+    (*_2 as agg#2).1 = fn#6
+    (*_2 as agg#2).2 = fn#7
+    _3 = ptradd (*_2 as agg#2).3, -8_i64
+    _4 = add (*_3 as u64), 1_u64
+    (*_3 as u64) = _4
+    return _2
+}
+
+fn#7 internal _Genv_transfer__V4mainN17_7bclosure_230_7d(ptr) -> ptr {
+  param _0: ptr // env
+  let _1: ptr
+  let _2: u64
+  let _3: u64
+  let _4: bool
+  let _5: ptr
+  let _6: ptr
+  let _7: ptr
+  let _8: bool
+  let _9: ptr
+  let _10: ptr
+  let _11: u64
+  let _12: ptr
+  let _13: ptr
+  let _14: bool
+  let _15: ptr
+  let _16: ptr
+  let _17: agg#0
+  let _18: ptr
+  let _19: agg#0
+  let _20: ptr
+  let _21: u64
+  bb0:
+    _1 = _0
+    _2 = cast _0 as u64
+    _3 = bitand _2, 1_u64
+    _4 = ne _3, 0_u64
+    branch _4, bb1, bb2
+  bb1:
+    _5 = ptradd _0, -1_i64
+    _6 = (*_5 as agg#2).3
+    return _5
+  bb2:
+    _7 = ptradd _0, -8_i64
+    _8 = eq (*_7 as u64), 1_u64
+    branch _8, bb3, bb4
+  bb3:
+    _12 = (*_1 as agg#2).3
+    _13 = ptradd _12, -8_i64
+    _14 = eq (*_13 as u64), 1_u64
+    branch _14, bb6, bb7
+  bb4:
+    _9 = call (fn#6: fn(ptr) -> ptr)(_0) -> bb5
+  bb5:
+    _1 = _9
+    _10 = ptradd _0, -8_i64
+    _11 = sub (*_10 as u64), 1_u64
+    (*_10 as u64) = _11
+    goto bb3
+  bb6:
+    goto bb8
+  bb7:
+    _15 = call extern#1 velt_rt_alloc(32_u64, 8_u64) -> bb9
+  bb8:
+    return _1
+  bb9:
+    (*_15 as u64) = 1_u64
+    _16 = ptradd _15, 8_i64
+    call extern#11 velt_rt_xfer_begin() -> bb10
+  bb10:
+    _18 = &_17
+    call extern#12 velt_rt_str_clone(_12, _18) -> bb11
+  bb11:
+    _19 = _17
+    call extern#13 velt_rt_xfer_end() -> bb12
+  bb12:
+    (*_16 as agg#0) = _19
+    goto bb13
+  bb13:
+    _20 = ptradd _12, -8_i64
+    _21 = sub (*_20 as u64), 1_u64
+    (*_20 as u64) = _21
+    goto bb14
+  bb14:
+    (*_1 as agg#2).3 = _16
+    goto bb8
+}
+
+fn#8 internal _V4mainN17_7bclosure_231_7d(ptr) -> ptr {
+  param _0: ptr // env
+  let _1: ptr // x
+  let _2: agg#0
+  let _3: ptr
+  let _4: i64
+  let _5: bool
+  let _6: agg#5
+  let _7: ptr
+  let _8: ptr
+  bb0:
+    _1 = (*_0 as agg#3).3
+    _3 = &_2
+    _4 = cast (*_1 as agg#0).2 as i64
+    _5 = gt _4, 0_i64
+    branch _5, bb1, bb2
+  bb1:
+    call extern#12 velt_rt_str_clone(_1, _3) -> bb4
+  bb2:
+    (*_3 as agg#0) = (*_1 as agg#0)
+    goto bb3
+  bb3:
+    _6.0 = 0_u32
+    _6.1 = _2
+    _7 = &_6
+    _8 = call extern#14 velt_rt_spawn(fn#15, fn#16, _7, 24_u64, 8_u64, 8_u64, 0_ptr) -> bb5
+  bb4:
+    goto bb3
+  bb5:
+    return _8
+}
+
+fn#9 internal _Genv_drop__V4mainN17_7bclosure_231_7d(ptr) -> unit {
+  param _0: ptr // env
+  let _1: ptr
+  let _2: u64
+  let _3: bool
+  let _4: ptr
+  let _5: u64
+  let _6: bool
+  let _7: ptr
+  let _8: i64
+  let _9: bool
+  let _10: ptr
+  let _11: u64
+  let _12: ptr
+  let _13: u64
+  bb0:
+    _1 = ptradd _0, -8_i64
+    _2 = (*_1 as u64)
+    _3 = eq _2, 1_u64
+    branch _3, bb1, bb2
+  bb1:
+    _4 = ptradd (*_0 as agg#3).3, -8_i64
+    _5 = (*_4 as u64)
+    _6 = eq _5, 1_u64
+    branch _6, bb4, bb5
+  bb2:
+    _13 = sub _2, 1_u64
+    (*_1 as u64) = _13
+    goto bb3
+  bb3:
+    return ()
+  bb4:
+    _7 = &(*(*_0 as agg#3).3 as agg#0)
+    _8 = cast (*_7 as agg#0).2 as i64
+    _9 = gt _8, 0_i64
+    branch _9, bb7, bb8
+  bb5:
+    _11 = sub _5, 1_u64
+    (*_4 as u64) = _11
+    goto bb6
+  bb6:
+    _12 = ptradd _0, -8_i64
+    call extern#5 velt_rt_free(_12, 40_u64, 8_u64) -> bb12
+  bb7:
+    call extern#4 velt_rt_str_drop(_7) -> bb10
+  bb8:
+    (*_7 as agg#0).0 = 0_u64
+    (*_7 as agg#0).1 = 0_u64
+    (*_7 as agg#0).2 = 0_u64
+    goto bb9
+  bb9:
+    _10 = ptradd (*_0 as agg#3).3, -8_i64
+    call extern#5 velt_rt_free(_10, 32_u64, 8_u64) -> bb11
+  bb10:
+    goto bb9
+  bb11:
+    goto bb6
+  bb12:
+    goto bb3
+}
+
+fn#10 internal _Genv_clone__V4mainN17_7bclosure_231_7d(ptr) -> ptr {
+  param _0: ptr // env
+  let _1: ptr
+  let _2: ptr
+  let _3: ptr
+  let _4: u64
+  bb0:
+    _1 = call extern#1 velt_rt_alloc(40_u64, 8_u64) -> bb1
+  bb1:
+    (*_1 as u64) = 1_u64
+    _2 = ptradd _1, 8_i64
+    (*_2 as agg#3) = (*_0 as agg#3)
+    (*_2 as agg#3).0 = fn#9
+    (*_2 as agg#3).1 = fn#10
+    (*_2 as agg#3).2 = fn#11
+    _3 = ptradd (*_2 as agg#3).3, -8_i64
+    _4 = add (*_3 as u64), 1_u64
+    (*_3 as u64) = _4
+    return _2
+}
+
+fn#11 internal _Genv_transfer__V4mainN17_7bclosure_231_7d(ptr) -> ptr {
+  param _0: ptr // env
+  let _1: ptr
+  let _2: u64
+  let _3: u64
+  let _4: bool
+  let _5: ptr
+  let _6: ptr
+  let _7: ptr
+  let _8: bool
+  let _9: ptr
+  let _10: ptr
+  let _11: u64
+  let _12: ptr
+  let _13: ptr
+  let _14: bool
+  let _15: ptr
+  let _16: ptr
+  let _17: agg#0
+  let _18: ptr
+  let _19: agg#0
+  let _20: ptr
+  let _21: u64
+  bb0:
+    _1 = _0
+    _2 = cast _0 as u64
+    _3 = bitand _2, 1_u64
+    _4 = ne _3, 0_u64
+    branch _4, bb1, bb2
+  bb1:
+    _5 = ptradd _0, -1_i64
+    _6 = (*_5 as agg#3).3
+    return _5
+  bb2:
+    _7 = ptradd _0, -8_i64
+    _8 = eq (*_7 as u64), 1_u64
+    branch _8, bb3, bb4
+  bb3:
+    _12 = (*_1 as agg#3).3
+    _13 = ptradd _12, -8_i64
+    _14 = eq (*_13 as u64), 1_u64
+    branch _14, bb6, bb7
+  bb4:
+    _9 = call (fn#10: fn(ptr) -> ptr)(_0) -> bb5
+  bb5:
+    _1 = _9
+    _10 = ptradd _0, -8_i64
+    _11 = sub (*_10 as u64), 1_u64
+    (*_10 as u64) = _11
+    goto bb3
+  bb6:
+    goto bb8
+  bb7:
+    _15 = call extern#1 velt_rt_alloc(32_u64, 8_u64) -> bb9
+  bb8:
+    return _1
+  bb9:
+    (*_15 as u64) = 1_u64
+    _16 = ptradd _15, 8_i64
+    call extern#11 velt_rt_xfer_begin() -> bb10
+  bb10:
+    _18 = &_17
+    call extern#12 velt_rt_str_clone(_12, _18) -> bb11
+  bb11:
+    _19 = _17
+    call extern#13 velt_rt_xfer_end() -> bb12
+  bb12:
+    (*_16 as agg#0) = _19
+    goto bb13
+  bb13:
+    _20 = ptradd _12, -8_i64
+    _21 = sub (*_20 as u64), 1_u64
+    (*_20 as u64) = _21
+    goto bb14
+  bb14:
+    (*_1 as agg#3).3 = _16
+    goto bb8
+}
+
+fn#12 internal _Gdrop_64fn_28_29_20_3d_3e_20Promise_3cf64_2c_20never_3e_20throws_20never(ptr) -> unit {
+  param _0: ptr
+  let _1: ptr
+  let _2: bool
+  let _3: ptr
+  let _4: bool
+  bb0:
+    _1 = (*_0 as agg#1).1
+    _2 = ne _1, 0_ptr
+    branch _2, bb2, bb1
+  bb1:
+    return ()
+  bb2:
+    _3 = (*_1 as agg#1).0
+    _4 = ne _3, 0_ptr
+    branch _4, bb3, bb1
+  bb3:
+    call (_3: fn(ptr) -> unit)(_1) -> bb4
+  bb4:
+    goto bb1
+}
+
+fn#13 internal _Gdrop_41fn_28_29_20_3d_3e_20void_20throws_20never(ptr) -> unit {
+  param _0: ptr
+  let _1: ptr
+  let _2: bool
+  let _3: ptr
+  let _4: bool
+  bb0:
+    _1 = (*_0 as agg#1).1
+    _2 = ne _1, 0_ptr
+    branch _2, bb2, bb1
+  bb1:
+    return ()
+  bb2:
+    _3 = (*_1 as agg#1).0
+    _4 = ne _3, 0_ptr
+    branch _4, bb3, bb1
+  bb3:
+    call (_3: fn(ptr) -> unit)(_1) -> bb4
+  bb4:
+    goto bb1
+}
+
+fn#14 internal _V4main$drop(ptr) -> unit {
+  param _0: ptr // state
+  let _1: u32
+  let _2: u32
+  bb0:
+    _1 = bitor (*_0 as agg#4).0, 2147483648_u32
+    (*_0 as agg#4).0 = _1
+    _2 = call fn#3 _V4main$poll(_0, 0_ptr) -> bb1
+  bb1:
+    return ()
+}
+
+fn#15 internal _V4mainN17_7bclosure_232_7d$poll(ptr, ptr) -> u32 {
+  param _0: ptr [nonnull dereferenceable(24)] // state
+  param _1: ptr // cx
+  let _2: ptr
+  let _3: u64
+  let _4: bool
+  let _5: i64
+  let _6: bool
+  let _7: ptr
+  let _8: u64
+  let _9: u64
+  let _10: u64
+  let _11: i64
+  let _12: bool
+  let _13: u64
+  let _14: u64
+  let _15: u64
+  let _16: u64
+  let _17: u64
+  let _18: u64
+  let _19: i64
+  let _20: i64
+  let _21: u64
+  let _22: u64
+  let _23: u64
+  let _24: u64
+  let _25: u64
+  let _26: u64
+  let _27: u64
+  let _28: f64
+  let _29: ptr
+  let _30: u64
+  let _31: bool
+  let _32: i64
+  let _33: bool
+  let _34: ptr
+  let _35: u64
+  let _36: u32
+  bb0:
+    _36 = (*_0 as agg#5).0
+    switch _36 [0 => bb1, 2147483648 => bb2], default bb22
+  bb1:
+    _9 = (*(*_0 as agg#5).1 as agg#0).1
+    _10 = (*(*_0 as agg#5).1 as agg#0).2
+    _11 = cast _10 as i64
+    _12 = lt _11, 0_i64
+    branch _12, bb11, bb12
+  bb2:
+    _2 = ptradd (*_0 as agg#5).1, -8_i64
+    _3 = (*_2 as u64)
+    _4 = eq _3, 1_u64
+    branch _4, bb3, bb4
+  bb3:
+    _5 = cast (*(*_0 as agg#5).1 as agg#0).2 as i64
+    _6 = gt _5, 0_i64
+    branch _6, bb6, bb7
+  bb4:
+    _8 = sub _3, 1_u64
+    (*_2 as u64) = _8
+    goto bb5
+  bb5:
+    return 0_u32
+  bb6:
+    call extern#4 velt_rt_str_drop((*_0 as agg#5).1) -> bb9
+  bb7:
+    (*(*_0 as agg#5).1 as agg#0).0 = 0_u64
+    (*(*_0 as agg#5).1 as agg#0).1 = 0_u64
+    (*(*_0 as agg#5).1 as agg#0).2 = 0_u64
+    goto bb8
+  bb8:
+    _7 = ptradd (*_0 as agg#5).1, -8_i64
+    call extern#5 velt_rt_free(_7, 32_u64, 8_u64) -> bb10
+  bb9:
+    goto bb8
+  bb10:
+    goto bb5
+  bb11:
+    _14 = ushr _10, 56_u64
+    _15 = bitand _14, 31_u64
+    _16 = ushr _10, 48_u64
+    _17 = bitand _16, 255_u64
+    _18 = shl _10, 1_u64
+    _19 = cast _18 as i64
+    _20 = shr _19, 63_i64
+    _21 = cast _20 as u64
+    _22 = bitnot _21
+    _23 = bitand _17, _21
+    _24 = bitand _15, _22
+    _25 = bitor _23, _24
+    _13 = _25
+    goto bb13
+  bb12:
+    _26 = ushr _9, 32_u64
+    _27 = bitand _26, 2147483647_u64
+    _13 = _27
+    goto bb13
+  bb13:
+    _28 = cast _13 as f64
+    (*_0 as f64) = _28
+    _29 = ptradd (*_0 as agg#5).1, -8_i64
+    _30 = (*_29 as u64)
+    _31 = eq _30, 1_u64
+    branch _31, bb14, bb15
+  bb14:
+    _32 = cast (*(*_0 as agg#5).1 as agg#0).2 as i64
+    _33 = gt _32, 0_i64
+    branch _33, bb17, bb18
+  bb15:
+    _35 = sub _30, 1_u64
+    (*_29 as u64) = _35
+    goto bb16
+  bb16:
+    (*_0 as agg#5).0 = 2147483647_u32
+    return 1_u32
+  bb17:
+    call extern#4 velt_rt_str_drop((*_0 as agg#5).1) -> bb20
+  bb18:
+    (*(*_0 as agg#5).1 as agg#0).0 = 0_u64
+    (*(*_0 as agg#5).1 as agg#0).1 = 0_u64
+    (*(*_0 as agg#5).1 as agg#0).2 = 0_u64
+    goto bb19
+  bb19:
+    _34 = ptradd (*_0 as agg#5).1, -8_i64
+    call extern#5 velt_rt_free(_34, 32_u64, 8_u64) -> bb21
+  bb20:
+    goto bb19
+  bb21:
+    goto bb16
+  bb22:
+    return 0_u32
+}
+
+fn#16 internal _V4mainN17_7bclosure_232_7d$drop(ptr) -> unit {
+  param _0: ptr // state
+  let _1: u32
+  let _2: u32
+  bb0:
+    _1 = bitor (*_0 as agg#5).0, 2147483648_u32
+    (*_0 as agg#5).0 = _1
+    _2 = call fn#15 _V4mainN17_7bclosure_232_7d$poll(_0, 0_ptr) -> bb1
+  bb1:
+    return ()
+}
+
+fn#17 export velt_main() -> i32 {
+  let _0: u8
+  let _1: ptr
+  bb0:
+    _1 = &_0
+    call extern#15 velt_rt_block_on(fn#18, _1) -> bb1
+  bb1:
+    call extern#16 velt_rt_statics_drop(fn#19) -> bb2
+  bb2:
+    return 0_i32
+}
+
+fn#18 internal _Gsync_main_root(ptr, ptr) -> u32 {
+  param _0: ptr // state
+  param _1: ptr // cx
+  bb0:
+    call fn#0 _V7_23main() -> bb1
+  bb1:
+    return 1_u32
+}
+
+fn#19 internal _Gstatics_drop() -> unit {
+  bb0:
+    return ()
+}
+
+exit 101

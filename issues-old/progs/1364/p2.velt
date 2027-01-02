@@ -1,0 +1,4 @@
+const h = { base: 2, get(k: string) { return this.wrap(k); }, wrap(k: string) { return k + this.base; } };
+console.log(h.get("q"));
+const proxy = new Proxy({ a: 1 } as any, { get(t: any, k: any) { return this.wrap(t[k]); }, wrap(v: any) { return v + 1; } } as any);
+console.log(proxy.a);

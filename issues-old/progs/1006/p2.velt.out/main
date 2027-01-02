@@ -1,0 +1,3 @@
+p2.velt:6:39: error: an index signature's key must be `string` or `number`; found `symbol`
+  = note: for a fixed set of keys, write `Record<K, V>` or an object type
+exit 1

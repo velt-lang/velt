@@ -1,0 +1,5 @@
+p4.velt:1:38: error: floating promise: this promise is neither awaited nor spawned
+  = note: its result, and any error it throws, would be lost
+  = note: to wait for it: put `await` in front
+  = note: to run it in the background: wrap it in `spawn(...)`
+exit 1

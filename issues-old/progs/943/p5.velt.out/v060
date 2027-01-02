@@ -1,0 +1,5 @@
+p5.velt:2:65: error: `an indexed access type` takes the field names as a string literal type; found `T2`
+  = note: write them like `"id" | "email"`
+
+p5.velt:2:37: error: a type parameter with more than one bound that is not an interface is not supported yet (#350)
+exit 1

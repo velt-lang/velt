@@ -1,0 +1,9 @@
+p2.velt:5:48: error: no field `x` on type `{  }`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+p2.velt:5:71: error: no field `x` on type `{  }`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+p2.velt:6:39: error: an index signature's key must be `string` or `number`; found `symbol`
+  = note: for a fixed set of keys, write `Record<K, V>` or an object type
+exit 1

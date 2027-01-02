@@ -1,0 +1,4 @@
+function f<T>(t: T) { return "v=" + t; }
+console.log(f(1), f("s"));
+function g<T, K extends keyof T>(t: T, k: K) { return "v=" + t[k]; }
+console.log(g({ a: 2 }, "a"));

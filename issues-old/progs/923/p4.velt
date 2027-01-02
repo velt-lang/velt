@@ -1,0 +1,4 @@
+export const V: unique symbol = Symbol("v");
+interface C { readonly value: number; readonly [V]: true; }
+class K implements C { value = 1; readonly [V] = true as const; }
+console.log(new K()[V]);

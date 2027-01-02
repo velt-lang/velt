@@ -1,0 +1,2 @@
+function f(n: number | null | undefined, k: number | null, m: number | undefined) { console.log(n === k, n == m, k == n); }
+f(1, 1, 2);

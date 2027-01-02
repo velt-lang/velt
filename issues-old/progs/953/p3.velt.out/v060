@@ -1,0 +1,5 @@
+p3.velt:1:34: error: duplicate field `f` in object type
+
+p3.velt:3:25: error: mismatched types
+  = note: expected f64, found string
+exit 1

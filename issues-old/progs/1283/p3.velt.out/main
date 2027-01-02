@@ -1,0 +1,2 @@
+p3.velt:7:52: error: `Object.assign` onto a primitive or interface value (`T`) is not supported yet: the target must be an object, a class instance or a `Record`
+exit 1

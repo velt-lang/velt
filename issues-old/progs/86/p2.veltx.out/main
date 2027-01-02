@@ -1,0 +1,2 @@
+p2.veltx:2:25: error: Property 'ref' does not exist on type 'JSX.IntrinsicElements["div"]'.
+exit 1

@@ -1,0 +1,1 @@
+try { throw new Error("a"); } catch (e) { const f = () => { e = new Error("b"); }; f(); console.log((e as Error).message); }

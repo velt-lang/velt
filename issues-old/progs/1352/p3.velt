@@ -1,0 +1,9 @@
+class C { t: [number, string] = [1, "a"]; }
+async function val(n: number) { await new Promise<void>((r) => setTimeout(r, 20)); return n; }
+async function main() {
+  const y = new C();
+  setTimeout(() => { y.t = [9, "new"]; }, 5);
+  y.t[1] = "s" + await val(1);
+  console.log(y.t[0], y.t[1]);
+}
+main();

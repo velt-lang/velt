@@ -1,0 +1,7 @@
+function outer() {
+  const k = "a";
+  const r: Record<string, number> = { a: 1 };
+  class C { m() { const { [k]: v } = r; return v; } }
+  console.log(new C().m());
+}
+outer();

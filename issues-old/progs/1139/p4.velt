@@ -1,0 +1,9 @@
+class E1 { boom() { throw new Error("boom"); } n = 3.14159; async go() { return 7; } }
+const e: any = new E1();
+async function main() {
+  try { e.boom(); } catch (x) { console.log("caught", (x as Error).message); }
+  console.log(e.n.toFixed(2), e.hasOwnProperty("n"));
+  const f = e.go; console.log(await e.go(), typeof f);
+  const y: any = { true: 1 }; console.log(y[true]);
+}
+main();

@@ -1,0 +1,2 @@
+type H = (x: Nope) => void;
+const a: H | null = null; const b: H | null = null;

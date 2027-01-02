@@ -1,0 +1,5 @@
+class P { n = 1 }
+function g(p: P | null | undefined) { if (p !== undefined) console.log(p?.n); }
+g(null);
+function h(x: number | null | undefined): number | undefined { if (x === null) return 0; return x; }
+console.log(h(3), h(undefined));

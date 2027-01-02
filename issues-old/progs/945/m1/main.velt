@@ -1,0 +1,7 @@
+async function main() {
+  const m = await import("./lib");
+  console.log(m.v, m.hi());
+  const [a] = await Promise.all([import("./lib")]);
+  console.log(a.v);
+}
+main();

@@ -1,0 +1,2 @@
+import { Src } from "./i";
+export function mk(): Src { return { read(): number { throw new RangeError("imp"); } }; }

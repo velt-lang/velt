@@ -1,0 +1,4 @@
+interface Slot<T> { v: T; get(): T }
+interface Thing { n: number }
+function f<S extends Slot<Thing>>(s: S) { return s.v.n; }
+console.log(f({ v: { n: 4 }, get() { return this.v; } }));

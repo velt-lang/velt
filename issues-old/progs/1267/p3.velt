@@ -1,0 +1,4 @@
+const m = new Map<string, null>();
+console.log(m.get("z"));
+const n: null = null; console.log("got " + n);
+const t: string | null = null; console.log("got " + t);

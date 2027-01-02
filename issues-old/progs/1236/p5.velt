@@ -1,0 +1,5 @@
+async function work() { await 0; console.log("work"); return 1; }
+export const p = work();
+p.then((v) => console.log(v));
+const q = Promise.resolve(1);
+console.log("sync");

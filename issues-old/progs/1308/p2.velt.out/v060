@@ -1,0 +1,7 @@
+p2.velt:3:11: error: cannot cast `() => f64` as `R`
+
+p2.velt:6:19: error: mismatched types
+  = note: expected { (): f64; n: f64 }, found () => f64
+
+p2.velt:7:26: error: `instanceof` needs a class, but `Function` is not one
+exit 1

@@ -1,0 +1,4 @@
+const names = ["a", "b"]; class R { constructor(public names: string[]) {} }
+const r = new R(names);
+async function w(): Promise<number> { return names.length + r.names.length; }
+console.log(await spawn(w()), await Promise.all([spawn(w()), spawn(w())]));

@@ -1,0 +1,9 @@
+async function f(): Promise<number> { await sleep(5); return 1; }
+class Host { p: Promise<number>; constructor() { this.p = f(); } }
+async function use(h: Host) { return await h.p; }
+async function main() {
+  const h = new Host(); const hs = [h, h];
+  console.log(await use(h), await use(h), await Promise.all(hs.map(use)));
+  const p = f(); console.log(await spawn(async () => await p), await p);
+}
+main();

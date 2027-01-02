@@ -1,0 +1,4 @@
+const u: unknown = { a: 1 }; const y: any = [1];
+console.log(JSON.stringify(u), JSON.stringify(y));
+class C { z?: number }
+console.log(new C().z);

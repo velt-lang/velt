@@ -1,0 +1,3 @@
+p1.velt:1:7: error: only an `Error` can be thrown, not a `{ a: { b: { c: { d: f64 } } }; s: string }`
+  = note: write `throw new Error(...)`, or a class of your own that extends `Error`
+exit 1

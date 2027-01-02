@@ -1,0 +1,7 @@
+import { readDirEntries, mkdir, writeFile } from "velt/fs";
+async function main() {
+  await mkdir("d/sub", { recursive: true });
+  const es = await readDirEntries("d");
+  console.log(es.length, es[0].name, es[0].isDirectory(), es[0].parentPath);
+}
+main();

@@ -1,0 +1,3 @@
+p1.velt:3:19: error: mismatched types
+  = note: expected f64, found { é: f64; "a b": f64 }
+exit 1

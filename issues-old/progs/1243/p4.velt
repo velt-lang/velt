@@ -1,0 +1,4 @@
+const src = { [Symbol.iterator]() { let i = 0; return { next: () => ({ value: i, done: i++ > 2 }), return: () => { console.log("return called"); return { value: undefined, done: true }; } }; } };
+function* d() { yield* src; }
+const it = d(); it.next();
+try { it.throw(new Error("orig")); } catch (e) { console.log((e as Error).name, (e as Error).message); }

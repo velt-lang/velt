@@ -1,0 +1,2 @@
+p2.velt:1:68: error: `A` has no static member `name`
+exit 1

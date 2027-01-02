@@ -1,0 +1,7 @@
+const t = (f: () => unknown) => { try { f(); console.log("no"); } catch (e) { console.log((e as Error).name, (e as Error).message); } };
+t(() => (1).toExponential(200));
+t(() => (1).toPrecision(0));
+const re = /a/;
+t(() => "a".replaceAll(re, "b"));
+t(() => "a".matchAll(re));
+console.log("alive");

@@ -1,0 +1,4 @@
+get Symbol(Symbol.toPrimitive)
+get toString
+Uncaught TypeError: reading 'toString' through a proxy or `Reflect.get` is not supported for this value yet, such as a method of a class instance (#823)
+exit 1

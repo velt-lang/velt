@@ -1,0 +1,3 @@
+const opts = { n: 1 }; class A { constructor(public o: { n: number }) {} } class B extends A { constructor(o: { n: number }) { super(o); } }
+const b = new B(opts); const a = new A(opts);
+function go() { b.o.n++; console.log(opts.n, a.o.n, a.o === b.o, opts === a.o); } go();

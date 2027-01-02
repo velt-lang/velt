@@ -1,0 +1,6 @@
+p5.velt:2:15: error: `a` is declared in two declarations of the interface `I`
+  = note: merged interface declarations each add their own members: declare each member once (TypeScript allows a repeated field of the same type, and makes a repeated method an overload)
+
+p5.velt:2:26: error: `m` is declared in two declarations of the interface `I`
+  = note: merged interface declarations each add their own members: declare each member once (TypeScript allows a repeated field of the same type, and makes a repeated method an overload)
+exit 1

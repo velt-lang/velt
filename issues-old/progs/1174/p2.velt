@@ -1,0 +1,2 @@
+const p: any = new Proxy({ x: 1 }, { get(t, k) { if (k === "x") throw new Error("boom"); return 0; } });
+try { console.log(p.x); } catch (e) { console.log("caught", (e as Error).message); }

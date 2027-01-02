@@ -1,0 +1,6 @@
+p3.velt:2:1: error: function `f` takes 1 to 2 arguments but 3 arguments were supplied
+
+p3.velt:4:6: error: a spread argument must have a tuple type or fill a rest parameter (`...xs: T[]`)
+  = note: the length of a value of type `f64[]` is only known at run time, and JavaScript would pass `undefined` for the parameters it does not fill, which Velt does not have
+  = note: pass the elements (`f(xs[0], xs[1])`), or give the value a tuple type (`const t: [number, number] = [1, 2];`)
+exit 1

@@ -1,0 +1,3 @@
+p4.velt:1:68: error: mismatched types
+  = note: expected true, found boolean
+exit 1

@@ -1,0 +1,6 @@
+p1.velt:2:23: error: `handle` is private
+  = note: it can only be used inside the body of `TcpStream`
+
+p1.velt:2:11: error: `TcpStream { … }` is not Velt: write an object literal where the type is known
+  = note: drop `TcpStream` and annotate the target (`const v: TcpStream = { … }`), or write `{ … } as TcpStream`
+exit 1

@@ -1,0 +1,2 @@
+p4.velt:3:67: error: cannot index a value of type `T`
+exit 1

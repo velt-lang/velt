@@ -1,0 +1,13 @@
+node:internal/deps/undici/undici:5933
+        throw new TypeError("Body is unusable: Body has already been read");
+              ^
+
+TypeError: Body is unusable: Body has already been read
+    at consumeBody (node:internal/deps/undici/undici:5933:15)
+    at MyRes.bytes (node:internal/deps/undici/undici:5918:18)
+    at MyRes.bytes (t.mts:2:71)
+    at len (t.mts:4:68)
+    at main (t.mts:5:99)
+
+Node.js v22.24.0
+exit 1

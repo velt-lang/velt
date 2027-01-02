@@ -1,0 +1,2 @@
+function bump(this: { n: number }, k: number) { return this.n + k; }
+console.log(bump.call({ n: 1 }, 1));

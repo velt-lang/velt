@@ -1,0 +1,16 @@
+let a: number | undefined;
+console.log(a, a === undefined, a == null, a === null, typeof a);
+const b: string | null | undefined = undefined;
+console.log(b);
+function d(x: number | null | undefined = 5) { return x; }
+console.log(d(), d(undefined), d(null));
+console.log(JSON.stringify({ p: undefined, q: null }));
+const r = void console.log("v");
+console.log(r);
+async function w() { return 1; }
+void w();
+const rec: Record<string, { n: number }> = {};
+console.log(rec["x"], rec["x"] === undefined, rec["x"]?.n);
+try { console.log(rec["x"].n); } catch (e) { console.log((e as Error).message); }
+const arr = [1];
+console.log(arr.find(x => x > 5), new Map<string, number>().get("q"));

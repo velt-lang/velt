@@ -1,0 +1,4 @@
+async function load(n: number) { return n * 10; }
+async function f(c: boolean) { return c ? load(1) : 5; }
+async function main() { console.log(await f(true), await f(false)); }
+main();

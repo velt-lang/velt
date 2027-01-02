@@ -1,0 +1,2 @@
+function get(): Record<string, number> { return { g: 1, h: 2 }; }
+console.log({ ...get() }, { ...get(), z: 3 });

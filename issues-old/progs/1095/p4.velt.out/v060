@@ -1,0 +1,4 @@
+p4.velt:2:17: error: expected `}`, found `[`
+
+p4.velt:6:15: error: cannot infer the type of field `v` from its initializer; write `v: T = ...`
+exit 1

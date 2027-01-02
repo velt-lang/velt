@@ -1,0 +1,18 @@
+p2.velt:3:94: error: mismatched types
+  = note: expected string, found { q: string }
+
+p2.velt:3:127: error: no field `cache` on type `RequestInit`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+p2.velt:3:146: error: no field `credentials` on type `RequestInit`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+p2.velt:3:170: error: no field `mode` on type `RequestInit`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+p2.velt:3:222: error: no field `keepalive` on type `RequestInit`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+
+p2.velt:3:239: error: no field `referrer` on type `RequestInit`
+  = note: objects have a fixed shape; use a `Map<string, V>` for dynamic keys
+exit 1

@@ -1,0 +1,2 @@
+import { watch } from "velt/fs";
+console.log(typeof watch);

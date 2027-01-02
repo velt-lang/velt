@@ -1,0 +1,13 @@
+const subs: ((n: number) => void)[] = [];
+function subscribe(h: (n: number) => void) { subs.push(h); }
+subscribe((n) => console.log("a", n));
+let cleanup: (() => void) | null = null;
+function watch(cb: (v: number, on: (fn: () => void) => void) => void) { cb(1, (fn) => cleanup = fn); }
+watch((v, on) => on(() => console.log("clean", v)));
+for (const s of subs) s(2);
+cleanup!();
+function untrack(f: () => void) { f(); }
+function reg(k: string, f: () => void) { subscribe((n) => f()); }
+function outer(k: string, inv: () => void) { untrack(() => reg(k, inv)); }
+outer("k", () => console.log("inv"));
+subs[1](0);

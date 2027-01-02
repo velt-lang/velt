@@ -1,0 +1,4 @@
+function take(o: object) { return o; }
+console.log(take(null));
+const f: Function = null;
+console.log(f);

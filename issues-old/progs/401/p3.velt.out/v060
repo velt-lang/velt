@@ -1,0 +1,5 @@
+Uncaught SyntaxError: Invalid regular expression: /\u{1F600}/u: regex parse error:
+    \u\{1F600\}
+      ^
+error: invalid hexadecimal digit at p3.velt:1:35
+exit 1

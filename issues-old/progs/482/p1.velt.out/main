@@ -1,0 +1,2 @@
+panic: a generator cannot go to another thread (`spawn`, a channel, or `shared(...)`)
+exit 101

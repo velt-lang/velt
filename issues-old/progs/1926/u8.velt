@@ -1,0 +1,3 @@
+const raw = { count: 0 }; const all = new Map([["a", raw]]); const set = new Set([raw]);
+const list = [raw].concat([raw]);
+function go() { all.get("a")!.count = 5; console.log(raw.count, set.has(raw), list[1].count); } go();

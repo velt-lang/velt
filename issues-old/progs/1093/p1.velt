@@ -1,0 +1,4 @@
+const d: u8[] = new Array<u8>(32).fill(1);
+console.log(d.slice(2 ** 64).length);
+const x: usize = 2 ** 70;
+console.log(x);

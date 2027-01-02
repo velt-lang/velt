@@ -1,0 +1,8 @@
+const st: any = new Set([5, 6]);
+const [a, b] = st;
+console.log(a, b);
+const s: any = "😀z";
+const [c, d] = s;
+console.log(c, d);
+const al: any = { length: 2, 0: "x", 1: "y" };
+try { const [e] = al; console.log(e); } catch (e) { console.log("TypeError"); }

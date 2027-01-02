@@ -1,0 +1,3 @@
+p5.velt:4:3: error: the type `{ a: undefined }` does not implement `{ a?: f64 }`
+  = note: required by `T extends { a?: f64 }` of function `f`
+exit 1

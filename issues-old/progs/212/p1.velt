@@ -1,0 +1,9 @@
+async function f(): Promise<number> { return 1; }
+class H { p: Promise<number> = f(); }
+async function main() {
+  const p = f(); const q = p; console.log(await p, await q);
+  const cache = new Map<string, Promise<number>>(); cache.set("k", f()); console.log(await cache.get("k")!, await cache.get("k")!);
+  const h = new H(); const g = h; console.log(await h.p, await g.p);
+  const s = spawn(f()); const t = s; console.log(await s, await t);
+}
+main();

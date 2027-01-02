@@ -1,0 +1,2 @@
+class Node1 { parent: Node1 | null = null; kids: Node1[] = []; constructor(public id: number) {} add(k: Node1) { k.parent = this; this.kids.push(k); } [Symbol.dispose]() { console.log("dispose " + this.id); this.kids = []; } }
+function main() { { using r = new Node1(1); r.add(new Node1(2)); console.log("in"); } console.log("end"); } main();

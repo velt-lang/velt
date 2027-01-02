@@ -1,0 +1,4 @@
+true
+TypeError
+TypeError true
+exit 0

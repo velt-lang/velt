@@ -1,0 +1,2 @@
+const big = BigInt("12345678901234567890");
+console.log(big.toString(), typeof big === "bigint");

@@ -1,0 +1,2 @@
+function c<T>(x: T) {}
+c<string>("a", 2);

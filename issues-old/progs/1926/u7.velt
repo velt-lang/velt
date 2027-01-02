@@ -1,0 +1,3 @@
+const raw = { count: 0 };
+class Holder { static one = new Holder(raw); constructor(public t: { count: number }) {} }
+function go() { Holder.one.t.count = 5; console.log(raw.count); } go();

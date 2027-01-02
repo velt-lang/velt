@@ -1,0 +1,6 @@
+class C { items = [1, 2]; onSize = () => this.items.length; }
+console.log(new C().onSize());
+const xs = [1];
+const fs: (() => number)[] = [];
+fs.push(() => xs.length);
+console.log(fs[0]());

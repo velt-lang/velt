@@ -1,0 +1,5 @@
+const e = new Error("boom");
+console.log(String(e)); console.log(`${e}`); console.log("" + new RangeError("r"));
+console.log(String(new Date(0)));
+console.log("\/", "a\/b".length);
+console.log([1, 2].map(String), [0, 1, ""].filter(Boolean), ["1", "2"].map(Number));

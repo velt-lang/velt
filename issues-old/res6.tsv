@@ -1,0 +1,89 @@
+1430	NICE	destructuring from [] into a number[] target is still a compile error (message shows an internal temporary name); const k = "items" is still string, not its literal type	1430/b1.velt 1430/p1.velt 1430/p2.velt
+1429	NICE	inherited static, static function field, static block, mutable static now as Node; left: `this` in a static initializer is refused	1429/p5.velt
+1427	DONE	typeof on a record view field and passing an object variable as Record<string, any>: main prints 6, 2, as Node	1427/p1.velt 1427/b1.velt 1427/b2.velt
+1424	NICE	push as a value and .length on a union work; left: await Promise.resolve(nullable) into `T | null | undefined` is refused	1424/p3.velt 1424/p1.velt
+1422	DONE	calling a non-function / missing member through any, catch in a caller, catch that assigns outer variables, rethrowing inner catch, any[] element message: p2-p6 print as Node; the conversion message now reads { size?: unknown }	1422/p2.velt 1422/p3.velt 1422/p4.velt 1422/p5.velt 1422/p6.velt
+1421	DONE	the program is now refused on purpose with a clear message (a part of an RwLock value can't be stored outside read), so the reported leak is no longer reachable; v0.6.0 refused too (ran b1 and p1)	1421/p1.velt
+1415	LATER	accumulator/fresh-object callbacks on a shared value are still refused ("this call may modify its argument"), also the const-closure case; the module-const reduce now prints as Node	1415/b1.velt 1415/p2.velt 1415/p1.velt
+1414	LATER	Error held in any now reports Node's header; left: uncaught location is the last throw, not where the Error was created	1414/p2.velt
+1410	LATER	the issue's union program and `s as Route` now run; left: casting a wide class instance to the union and the intersection-over-union (Cached) cast and methods are refused	1410/p2.velt 1410/p3.velt
+1409	NICE	generic structuredClone of shared<Mutex<C>> still compiles	1409/p1.velt
+1405	LATER	Velt-only shared values: a write through a call result, pushed part, mapped or spread copy still changes a copy silently (prints 3 / [] where JS sharing would give 50)	1405/p1.velt 1405/p2.velt 1405/p3.velt 1405/p4.velt
+1401	NICE	read inside own write and with inside own with still hang with no message on native	1401/p1.velt 1401/p2.velt
+1392	DONE	closures calling a function value that pushes onto a captured array: prints 50 and 53 as Node	1392/p1.velt
+1384	LATER	left: global type ImportMeta not in scope, `interface ImportMeta { env }` augmentation does not add the field; fmt matching not checked	1384/p1.velt 1384/p4.velt
+1379	NICE	left: o[7] / o[1.5] on object types refused, `5.` not lexed, URL drops the Windows drive letter	1379/p1.velt 1379/p2.velt
+1378	LATER	promise in union now runs; left: calling a union-of-function field as a method is refused (v0.6.0 too); error placement wording	1378/p2.velt 1378/p3.velt
+1377	NICE	as const rest and nested, `as readonly` work; left: `const { 0: ch, length } = "abc"` refused (key-capture message now given)	1377/p5.velt
+1374	LATER	writes into a tuple element of a record value are still refused with a clear message (v0.6.0 too)	1374/p1.velt 1374/p2.velt
+1369	LATER	float and negative property names work; left: computed key from a `let` symbol refused	1369/p1.velt
+1368	NICE	bounds through extends and string + T work; left: comparing a class instance with an interface view refused; spread of a present undefined through T refused at compile time (Node prints undefined)	1368/p2.velt 1368/p5.velt
+1364	DONE	Object.assign of any, this in literal methods and a proxy handler, rest of any, element write and new keys through any: p1 p2 print as Node	1364/p1.velt 1364/p2.velt
+1361	NICE	key order, key-array cast, comma index, this in literal methods work; left: o[k]++ on a T extends Record bound refused	1361/p4.velt
+1358	NICE	a typed array element written through any of a container (u[0][0] = 300) stops with a TypeError	1358/p1.velt
+1352	LATER	tuple replaced during a write (also across await) now as Node; left: part write through get t()/set t() on an object literal is refused	1352/p2.velt 1352/p1.velt 1352/p3.velt
+1316	DONE	entries/values/keys see refills and pushes during the loop, arrow cast to void compiles and runs: as Node	1316/p1.velt 1316/p2.velt
+1309	DONE	the audit's shapes (kept callbacks, recursive loop over array, async closure counter, map.set of owned object, closure + array argument, promise-holding entries in Map) all compile and print as Node; sigx sources themselves not checked	1309/p1.velt 1309/p2.velt 1309/p3.velt
+1308	LATER	left: module function reading f.v before the write ("missing member"), cast of a named function, Object.assign(fn) === fn, instanceof Function, .name and console.log of a callable refused	1308/p1.velt 1308/p2.velt 1308/p3.velt
+1306	NICE	values of a tuple/undefined field, JSON of Set/Map/function field, Object.keys of T and nullable Record work; left: hasOwnProperty.call with a symbol key refused	1306/p2.velt 1306/p1.velt 1306/p3.velt
+1301	LATER	guarded generic growth in a closure, in two steps or in a ternary is still refused ("grows without end")	1301/p1.velt 1301/p2.velt 1301/p3.velt
+1299	LATER	brand through a parameter, typeof of globals, defineProperty result used in one call work; left: guarded document.createElement ternary and direct write of a writable brand key refused	1299/p2.velt 1299/p5.velt
+1298	LATER	mutual recursion, forward closures, default reading the const work; left: TDZ checked at statement start (guarded read in a constructor callback throws ReferenceError where Node prints 0, 3)	1298/p4.velt
+1296	NICE	comparisons, for...of over string/Set, destructuring, Object.is work; left: s.description / s.toString() of a symbol held in any stops the program	1296/p4.velt
+1294	OWNER	two-state targets now throw TypeError as asked; number[] default sort() still gives [1,9,10,100] (Node [1,10,100,9]) with no message, a documented deviation; also toString(16) on a union and sort()/toSorted() without comparator refused	1294/p1.velt 1294/p2.velt 1294/p3.velt
+1291	LATER	local const/closure cycles in Ticker and callable shapes are freed; object-literal app and effectFn/runJob shapes in a function still keep 300 of 600 blocks (VELT_RC_STATS)	1291/p5.velt
+1287	NICE	JSON error log and \q regex work, literal throw of a non-Error now refused on purpose; left: an uncaught object held in any is cut to [Object] where Node prints it in full	1287/p4.velt
+1284	LATER	left: subtype value as identity key refused (decided), tuple keys/includes compare by parts (prints 1 false, Node undefined true); nullable Map keys work; deepEqual item not run	1284/p1.velt 1284/p2.velt
+1283	NICE	getPrototypeOf/hasOwn/is, assign onto {}, fromEntries of mapped entries work; left: fromEntries of a Map<number, number> and Object.assign onto generic T refused	1283/p8.velt 1283/p3.velt
+1280	NICE	switch typeof field, o?.v, module let, intersections, [o.v] = work; left: assigning a field doesn't narrow it (o.v = "abcd"; o.v.length refused), `as T & {$set}` refused	1280/p8.velt 1280/p5.velt
+1273	NICE	typeof of enum values and switch (typeof x) on T are right now; left: x.length after typeof x === "string" on a T refused	1273/p4.velt 1273/p2.velt 1273/p3.velt
+1270	LATER	module consts returned from async/generator/method and Map<unknown> !== undefined work; left: narrowing the any-identity counting (speed, not measured)	1270/p4.velt 1270/p3.velt
+1247	LATER	velt check --fix says "nothing to fix" for the === null / null-argument migration diagnostics	1247/p1.velt
+1246	NICE	nested ?.[0], s?.length, getter returning a function, template of non-null shape work; left: xs[1.5] ?? d panics (Node 9), closure-cleared narrowed value stops uncatchably, shadowed `let x` blocks outer narrowing	1246/p1.velt 1246/p4.velt 1246/p3.velt
+1244	LATER	rest of any, class private fields and optional fields work; left: ...rest of a union or of an interface with methods refused; method identity comparison refused for class methods	1244/p2.velt 1244/p1.velt
+1243	LATER	left: TReturn / return value, yield in finally, AsyncGenerator.throw, Generator<T,void,undefined> yield value refused; a dropped suspended generator runs its finally (Node does not)	1243/p1.velt 1243/p2.velt 1243/p3.velt 1243/p5.velt 1243/p6.velt
+1236	LATER	Array.isArray, void work(), deep stringify fine; left: mutually recursive aliases, instanceof Array, async module constants refused	1236/p1.velt 1236/p2.velt 1236/p5.velt
+1230	LATER	getters, trap answers, Set add, set-trap catch, super in arrow, bounded T method work; left: a proxied class method returning this stops on the next call ("calling a method read as a value")	1230/p1.velt
+1225	LATER	string & {} and inference from brands work; left: recursive alias T & {next} refused, member read of T & {id} spread refused	1225/p1.velt 1225/p4.velt
+1224	NICE	spread of a call result and of an optional record work; left: extra property of another type, and fixed shape spread with a record, are refused	1224/p2.velt 1224/p3.velt
+1218	LATER	comparisons, ?., returns, readonly typeof narrowing, Map/find/Record three-state work; left: JSON.stringify of a top-level value that may be undefined refused	1218/p3.velt 1218/p4.velt
+1217	NICE	Rec<T> alias bound, null inference, literal/function bounds, smaller object bound work; left: T extends { length: number } rejects a string (invalid-TS-accepted items not run)	1217/p1.velt
+1210	LATER	.call inference, parenthesized any, TS2684 on map work; left: storing a this-parameter function in a class field or object property is refused (fmt and IDE items not run)	1210/p1.velt
+1190	LATER	Map/Set keys and discriminant get work; left: `${proxy}` with a get trap stops (reading toString), proxy of a proxy instanceof through any is false	1190/p2.velt 1190/p4.velt
+1185	LATER	interface methods with unknown[] and function field work; left: H<Box<unknown>> to H<unknown> cast/conversion refused	1185/p2.velt 1185/p3.velt
+1183	LATER	left: null accepted as object/Function, call through Function with a missing number argument throws TypeError (Node NaN), unbound method value stays bound (prints 1, Node undefined)	1183/p3.velt 1183/p2.velt 1183/p4.velt
+1174	DONE	conditional with an any branch, type names, T to any (enum too), throwing traps, in on primitive, truthy trap results, computed-key Reflect.set with field copy: p1-p3 print as Node	1174/p1.velt 1174/p2.velt 1174/p3.velt
+1168	DONE	||= on a module let, field assign on a const object, narrowing through a const field, entries/Set iteration after clear, filter: p1-p3 print as Node	1168/p1.velt 1168/p2.velt 1168/p3.velt
+1167	LATER	local arrow and method rest parameters work; left: tuple / union / any / type-parameter rest types refused, a missing module still hides the importer's type errors	1167/p1.velt 1167/p2.velt 1167/m1/main.velt
+1166	NICE	conditional promise, return?.(), inferred async adoption work; left: aliased done narrowing and shorthand `done` refused, excess value property accepted on { done: true }	1166/p3.velt 1166/p4.velt 1166/p6.velt
+1165	DONE	xs[0].n = reset() and += where the call empties the array: prints 0 0 as Node	1165/p1.velt
+1162	NICE	left: parameter default naming an enclosing local is refused (now with a confusing "takes 2 arguments"), reassigning a nested function declaration and assigning own parameter refused	1162/p1.velt 1162/p2.velt 1162/p3.velt
+1149	DONE	R1, R3, three import orders (R2, run by hand in m1: all print caught imp) and getter for a readonly field: as Node	1149/p1.velt 1149/p2.velt 1149/p3.velt 1149/m1/a.velt
+1141	LATER	cancel marks used, TypeError works; left: res.body is a new stream each read, from() loses the error class and re-reading after releaseLock stops, R not inferred	1141/p1.velt 1141/p4.velt 1141/p3.velt
+1139	MUST	reading a method of a class instance held as any stops the program (typeof p.init === "function" panics "reading 'init' through any"); also this.x.m text, boolean key, left-out argument TypeError	1139/p8.velt 1139/p5.velt 1139/p2.velt
+1137	NICE	Headers nested past depth 2 prints Headers [Object], Node prints its entries	1137/p1.velt
+1136	NICE	async throw, inference, undefined print, writes through interface, computed accessors, self-reference work; left: a getter returning a function for a method slot is refused	1136/p2.velt
+1133	LATER	overriding Response.bytes() (a base extend method) is still refused with a clear message, as in v0.6.0	1133/p1.velt
+1124	DONE	NaN bytes in Float64Array, Float32Array and DataView are V8's: p1 p2 print as Node	1124/p1.velt 1124/p2.velt
+1117	LATER	\v \f \b now as Node; a lone surrogate escape is still refused with a clear message	1117/p1.velt 1117/p2.velt
+1177	LATER	interface receivers now held (no memory report), accessor implements field, interface-to-base works; left: class instance into a field-only interface and an S extends Slot<Thing> literal are refused (VIR unit-test item not checked)	1177/p1.velt 1177/p2.velt 1177/p3.velt
+1106	LATER	JSON.stringify/keys of errors match; left: console.log(e) has no stack lines, getOwnPropertyNames, toString(undefined), JSON.parse<TypeError> refused	1106/p5.velt 1106/p3.velt
+1095	LATER	method computed keys in literals/classes and merged repeated members work; left: spread or conditional with computed keys and printing { [k]: 1, m() {} } refused	1095/p2.velt 1095/p3.velt
+1093	NICE	d.slice(2 ** 64).length prints 32 (Node 0) with no message; integer-typed 2 ** 70 wraps to 0	1093/p2.velt 1093/p1.velt
+1088	LATER	BigInt() and typeof "bigint" work; literals like 10n are still refused (full bigint is a later design)	1088/p2.velt 1088/p1.velt
+1072	NICE	Velt-only: constant integer as f32 still differs from the run-time cast (1152921504606847000 vs 1152921642045800400)	1072/p1.velt
+1039	LATER	Velt-only: spawn options as a value are still refused; leak on throwing argument, scope.spawn, cost and measurements not run	1039/p1.velt
+1037	LATER	"a" in o with undefined and index-signature types work; left: in on class/enum values, quoted method names refused	1037/p2.velt 1037/p3.velt
+1033	LATER	not run (needs Windows/macOS burst test); by source the velt dev supervisor still binds with std TcpListener::bind, not the larger backlog	-
+1017	LATER	WebSocket wishes (limits, ping rate limit, topic introspection, backpressure, idle memory); no such names in std; not run	-
+1006	NICE	keyof typeof cast, keyof interface, Parameters[0], record spread, Readonly Record work; left: typeof of a parameter in the same signature (refused, or takes a module variable of that name)	1006/p3.velt 1006/p1.velt
+998	NICE	module arrow default works and the destructured reassignment blocks now balance; left: an error in a type alias is printed once per use	998/p2.velt
+996	NICE	forEach modifying the for-of let is still refused; spawn of a closure over a reassigned variable still ends in an internal compiler error (VIR verification)	996/p2.velt 996/p1.velt
+991	DONE	r[k] in for...in adds up (3), += await on a nested field prints 5, also on a module const: as Node	991/p1.velt 991/p2.velt 991/p3.velt
+983	LATER	debugger "declared at" location of captures; needs a debugger, not run	-
+975	LATER	"a" in o, description undefined, symbol records as keys work; left: delete of a symbol member, quoted "#x" keys refused, Reflect.ownKeys gives [] for a symbol key, record lifetime not run	975/p1.velt 975/p2.velt
+971	NICE	async closure sees later assignments, catch variable assignable, parameter destructuring work; left: assigning a for-of let of strings in the loop body is refused	971/p3.velt
+964	LATER	g = f overloads and nested-call check time are fine (0.3 s at depth 12); left: for...in over arrays, overloaded declare function refused; IDE items not run	964/p2.velt 964/p3.velt
+1267	LATER	indexed type of as const, as readonly, facts after early return, null printing, m.push refused now as tsc; left: get()[0] = "b" on a returned as const array is still accepted (tsc rejects; runs as Node)	1267/p5.velt 1267/p1.velt
+1266	LATER	casts, enum, bigint, String(any), "k:" + union, as object work; left: x === undefined on a T | null and undefined as that type argument are refused (#930); allocation cost item not measured	1266/p5.velt 1266/p1.velt
+1109	DONE	catch on a promise that cannot reject with a template of e.message (also Promise<number> and a rejecting async function): no compiler crash, prints bad, 8 as Node; the widened-promise form is covered by p1/p3 compiling, its explicit E type argument no longer exists	1109/p1.velt 1109/p3.velt

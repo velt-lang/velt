@@ -1,0 +1,6 @@
+const m = shared(new Mutex({ n: 0 }));
+async function main() {
+  await Promise.all([1,2,3,4,5,6,7,8].map(() => m.with(async (v) => { await sleep(1); v.n += 1; })));
+  console.log(m.with((v) => v.n));
+}
+main();

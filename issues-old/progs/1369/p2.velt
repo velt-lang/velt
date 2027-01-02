@@ -1,0 +1,4 @@
+const o = { 1.5: "a", 1e3: "b", [-1]: "c" };
+console.log(o, Object.keys(o));
+const { 1.5: p, 1e3: q, [-1]: r } = o;
+console.log(p, q, r);

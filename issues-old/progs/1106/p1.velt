@@ -1,0 +1,4 @@
+class AppError extends Error { code = "E1" }
+const e = new AppError("boom");
+console.log(JSON.stringify(e), JSON.stringify(new Error("m")));
+console.log(Object.keys(e), Object.hasOwn(new Error(), "message"));

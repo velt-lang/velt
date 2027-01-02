@@ -1,0 +1,2 @@
+async function main() { let sum = 0; await (async () => { for (const x of [1, 2]) sum += x; })(); console.log(sum); }
+main();

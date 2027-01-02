@@ -1,0 +1,4 @@
+p5.velt:4:26: error: `Object.defineProperty` with the key `[K]`, which the program also writes directly, is not supported yet
+  --> p5.velt:5:3: written directly here
+  = note: a property `defineProperty` makes is not enumerable and not writable unless its descriptor says so, which Velt keeps per symbol: with `enumerable: true, writable: true` it may also be written directly
+exit 1

@@ -1,0 +1,7 @@
+p1.velt:2:14: error: cannot infer the element type of `[]`
+  = note: annotate the variable, e.g. `const xs: i64[] = []`
+
+p1.velt:2:2: error: cannot use `<destructured 47 0>` (`never[]`) as `f64[]`
+  = note: TypeScript allows this, but other code still sees `<destructured 47 0>` as `never[]`: storing a `f64` that is not a `never` into it through the `f64[]` would break that
+  = note: convert a copy instead: `[...<destructured 47 0>]` or `<destructured 47 0>.map((x): f64 => x)` (a new `f64[]`)
+exit 1

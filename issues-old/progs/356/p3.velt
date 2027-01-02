@@ -1,0 +1,13 @@
+class A extends Error {}
+class B extends Error {}
+async function catches() { await sleep(5); try { throw new B("inner"); } catch (e) {} return 1; }
+async function main() {
+  const h = spawn(catches());
+  try {
+    await sleep(1);
+    throw new A("x");
+  } finally {
+    await h;
+  }
+}
+main();

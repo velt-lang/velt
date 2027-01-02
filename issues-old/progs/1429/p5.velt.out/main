@@ -1,0 +1,2 @@
+p5.velt:1:62: error: `this` is only available inside methods and constructors
+exit 1

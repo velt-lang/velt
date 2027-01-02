@@ -1,0 +1,3 @@
+p3.velt:1:17: error: an async generator must declare its return type
+  = note: TypeScript allows this (it infers `AsyncGenerator<T, void, unknown>`); Velt doesn't because the type of the values a generator yields is part of its signature, which is not inferred from its body; write `AsyncGenerator<T>`, where `T` is the type of the values it yields
+exit 1

@@ -1,0 +1,6 @@
+p2.velt:2:25: error: mismatched types
+  = note: expected string, found f64
+
+p2.velt:4:24: error: mismatched types
+  = note: expected f64, found { deep: f64 }
+exit 1
