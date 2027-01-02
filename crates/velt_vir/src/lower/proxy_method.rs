@@ -36,7 +36,7 @@ impl Cx<'_> {
     /// made (generic, a generator). The value only tells which method it is, and its code never calls it
     /// (module docs), so it doesn't have the method's own type: that one's parameters and result would
     /// all get the glue of what an `any` holds, for every method of every class an `any` may reach.
-    /// It is `() => void` for all.
+    /// It is `() => void` for all, throwing where the program has one error type for all.
     pub(super) fn method_value_ty(&mut self, def: DefId, targs: &[TyId]) -> Option<TyId> {
         let f = self.fn_def(def);
         if f.generics as usize > targs.len() || f.is_generator || f.params.is_empty() {
@@ -46,7 +46,9 @@ impl Cx<'_> {
         if !self.any_boxable(ret) {
             return None;
         }
-        let (ret, throws) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
+        let (ret, never) = (self.intern(TyKind::Unit), self.intern(TyKind::Never));
+        // (A call throws: `unbound_thunk`.)
+        let throws = self.hir.types().one_error.unwrap_or(never);
         Some(self.intern(TyKind::FnPtr {
             params: vec![],
             ret,
@@ -57,15 +59,26 @@ impl Cx<'_> {
 
     /// The code of a method read as a value (`ThunkKind::Unbound`), of the type every one has
     /// ([`Self::method_value_ty`]): one of its own for each method, as its address tells which it is.
-    /// It stops, as there is no `this`, and takes its env only: a call has none of the method's arguments.
+    /// It throws its `TypeError`, as there is no `this` (with no error type for all it stops), and takes its
+    /// env only: a call has none of the method's arguments.
     pub(super) fn unbound_thunk(&mut self, def: DefId, targs: &[TyId]) -> vir::Function {
         let name = self.fn_def(def).name.clone();
         let mut lw = FnLower::bare(self, targs.to_vec());
         lw.new_local(Ty::Ptr, Some("env".into()));
         let sym = format!("_Gthunk_unbound_{}", lw.cx.instance_symbol(&name, targs));
-        lw.panic_msg("TypeError: calling a method read as a value is not supported yet (#823)");
-        lw.terminate(Terminator::Unreachable);
-        lw.finish(sym, vec![Ty::Ptr], Ty::Unit)
+        let (unit, throws) = (lw.cx.intern(TyKind::Unit), lw.cx.hir.types().one_error);
+        let abi = lw.cx.ret_abi(unit, throws);
+        let mut params = vec![Ty::Ptr];
+        lw.out_ptr = abi.out.map(|out| {
+            lw.cx.note_out(out);
+            params.push(Ty::Ptr);
+            lw.new_local(Ty::Ptr, Some("ret.out".into()))
+        });
+        (lw.ret_ty, lw.throws) = (Some(unit), throws);
+        lw.push_scope(ScopeKind::Block);
+        lw.refuse_any("calling a method read as a value is not supported yet (#823)");
+        lw.scopes.clear();
+        lw.finish(sym, params, abi.ret)
     }
 
     /// The method instances a virtual call at `slot` on a value of class `cls` may run: the

@@ -3,7 +3,8 @@
 //! of the function making the call takes one; anywhere else the program stops, as before. Each
 //! function of velt_common `std_hooks::FAULT_VARIANTS` stops the program with its `TypeError`;
 //! its variant (the same parameters and passing modes) throws it instead. A call of the function
-//! from a program's code, where the innermost `catch` of the calling function takes everything
+//! from a program's code, where the innermost `catch` of the calling function, or with one error
+//! type for all the function's caller, takes everything
 //! the variant throws (the `TypeError`, and a trap's errors it passes on), calls the variant:
 //! the error reaches that `catch`. The `TypeError` of a refused write or `delete` also leaves a
 //! function that throws it, without a `catch` of its own (`FnLower::leaves_with_faults`). Every
@@ -37,9 +38,11 @@ impl FnLower<'_, '_> {
         };
         let throws = self.cx.call_sig(v, targs).1?;
         let refuses = velt_common::std_hooks::refused_trap(name).is_some();
+        // (With one error type for all each of them may: can_throw/ counts the call.)
+        let leaves = refuses || self.cx.hir.types().one_error.is_some();
         let to = match self.innermost_catch() {
             Some(to) => to,
-            None => self.leaves_with_faults().filter(|_| refuses),
+            None => self.leaves_with_faults().filter(|_| leaves),
         }?;
         if !self.takes_error(to, throws) || !self.same_modes(def, v) {
             return None;
