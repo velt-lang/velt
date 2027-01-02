@@ -1,0 +1,7 @@
+// A generator that uses regular expressions, and the rest of std that runs on the CPU's vector
+// instructions: they compute, and reach nothing outside the program (#7845).
+import { words } from "./_regex_generator";
+
+class OneTwoThreeWords {}
+
+console.log(words(new OneTwoThreeWords()));

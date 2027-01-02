@@ -1,0 +1,23 @@
+import { InstanceRequest, Output } from "velt/generate";
+import { sha256 } from "velt/crypto";
+
+/** The words of a type's name, found with regular expressions, and searched, encoded and hashed. */
+export function words(req: InstanceRequest, out: Output): void {
+  const name = req.model.type(req.args[0]).display;
+  const parts = (name.match(/[A-Z][a-z0-9]*/g) ?? []).map((w) => w.toLowerCase());
+  const kebab = parts.join("-").replace(/e+/g, "e").replaceAll("one", "1");
+  const long = `${kebab} é `.repeat(20);
+  const bytes = new TextEncoder().encode(long);
+  const back = new TextDecoder().decode(bytes);
+  const seed: u8[] = [1, 2, 3];
+  const facts = [
+    kebab,
+    /two/.test(kebab),
+    long.indexOf("words", 300),
+    long.toUpperCase().lastIndexOf("THRE"),
+    back === long,
+    bytes.length,
+    sha256(seed).length,
+  ];
+  out.body(`return ${out.literal(facts.join(" "))};`);
+}
