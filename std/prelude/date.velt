@@ -14,7 +14,7 @@
 import { DateParts, partsOf, monthShort, weekdayShort } from "velt/time/civil";
 import { pad, offsetString, isoString, httpString } from "velt/time/format";
 import { parseDateText } from "velt/time/date_text";
-import { INSPECT } from "velt/lang/hooks/keys";
+import { DATE_ISO, INSPECT } from "velt/lang/hooks/keys";
 import { dateNow } from "velt/lang/hooks/clock";
 import { hookCall, noteStdUse } from "velt/lang/intrinsics";
 import { localOffset, localToUtc } from "velt/time/local";
@@ -385,7 +385,15 @@ export class Date implements Comparable<Date> {
     return this.#set(true, [null, null, null, null, null, null, ms]);
   }
 
-  /** `2024-01-15T09:30:00.000Z`. An invalid date panics (JS throws a RangeError). */
+  /** The text `toISOString` gives, `null` for an invalid date (std/lang/hooks/range_date.velt). */
+  [DATE_ISO](): string | null {
+    return this.#t != this.#t ? null : isoString(this.#t as i64, 0, true);
+  }
+
+  /**
+   * `2024-01-15T09:30:00.000Z`. An invalid date throws a `RangeError` to the `catch` that takes one
+   * (std/lang/hooks/range_date.velt); where none does, this stops the program with it.
+   */
   toISOString(): string {
     if (this.#t != this.#t) {
       panic("RangeError: Invalid time value");

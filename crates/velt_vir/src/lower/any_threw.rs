@@ -2,7 +2,7 @@
 //! In a program whose calls through `any` throw (`Program::any_calls_throw`: it converts a
 //! throwing function to `any`, velt_sema `throws/any_calls.rs`), the `AnyApply` slot and the
 //! field and method branches of the `AnyCall` slot call a throwing function with its error
-//! caught: boxed as an `any` into `*out`, the slot returns [`ST_THREW`]. At a call through `any`
+//! caught: put into `*out` (as it is, in a program with one error type for all), the slot returns [`ST_THREW`]. At a call through `any`
 //! in a user function (or one of the standard library modules that call through `any` on their
 //! caller's behalf, `ANY_CALL_MODULES`), sema counted an `any` thrown, and the status sends the
 //! error to the innermost `catch` or out of the function, as `throw` does; at any other caller
@@ -71,7 +71,7 @@ impl FnLower<'_, '_> {
         call: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
         let threw = super::cint(ST_THREW, Ty::U8);
-        self.call_catching_as(throws, out, threw, borrowed, call)
+        self.call_catching_by(throws, out, (threw, true), borrowed, call)
     }
 
     /// [`call_catching`](Self::call_catching) in a glue function that returns `threw` for a
@@ -81,6 +81,25 @@ impl FnLower<'_, '_> {
         throws: TyId,
         out: &Place,
         threw: Operand,
+        borrowed: Vec<(Place, TyId)>,
+        call: impl FnOnce(&mut Self) -> Operand,
+    ) -> Operand {
+        self.call_catching_by(throws, out, (threw, false), borrowed, call)
+    }
+
+    /// The one error type of a program that has one: after [`ST_THREW`] the data word of the `any` at a
+    /// slot's `out` is the error itself then, its descriptor that of `undefined`.
+    fn kept_error(&mut self) -> Option<TyId> {
+        let one = self.cx.hir.types().one_error?;
+        (self.cx.ty(one) == Ty::Ptr).then_some(one)
+    }
+
+    /// [`Self::call_catching_as`]; `kept`: the error is put into `out` as [`Self::kept_error`] says.
+    fn call_catching_by(
+        &mut self,
+        throws: TyId,
+        out: &Place,
+        (threw, kept): (Operand, bool),
         borrowed: Vec<(Place, TyId)>,
         call: impl FnOnce(&mut Self) -> Operand,
     ) -> Operand {
@@ -107,8 +126,19 @@ impl FnLower<'_, '_> {
         let next = self.new_block();
         self.goto(next);
         self.switch_to(handler);
-        let any = self.cx.any_ty();
-        self.any_into(Operand::Copy(Place::local(caught)), throws, any, out);
+        let err = Operand::Copy(Place::local(caught));
+        match self.kept_error().filter(|_| kept) {
+            // (As it is: boxed, every class of error would have an `any` table, with all it names.)
+            Some(one) => {
+                let err = self.widen_error(err, throws, one);
+                self.any_nothing_into(Nothing::Undefined, out);
+                self.assign(proj(out, Proj::Field(0)), Rvalue::Use(err));
+            }
+            None => {
+                let any = self.cx.any_ty();
+                self.any_into(err, throws, any, out);
+            }
+        }
         self.terminate(Terminator::Return(threw));
         self.switch_to(next);
         v
@@ -144,13 +174,15 @@ impl FnLower<'_, '_> {
         self.branch(threw, yes, no);
         self.switch_to(yes);
         let any = self.cx.any_ty();
-        let avt = self.cx.ty(any);
-        let err = Operand::Copy(Place::local(
-            self.copy_to_temp(Operand::Copy(out.clone()), avt),
-        ));
+        let (err, from) = match self.kept_error() {
+            Some(e) => (Operand::Copy(proj(out, Proj::Field(0))), e),
+            None => (Operand::Copy(out.clone()), any),
+        };
+        let vt = self.cx.ty(from);
+        let err = Operand::Copy(Place::local(self.copy_to_temp(err, vt)));
         match routed && self.routes_any_error() {
-            true => self.route_error(err, any),
-            false => self.uncaught_error(err, any),
+            true => self.route_error(err, from),
+            false => self.uncaught_error(err, from),
         }
         if !self.dead() {
             self.terminate(Terminator::Unreachable);
