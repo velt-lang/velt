@@ -459,6 +459,10 @@ fn entry_points(
         f.linkage = Linkage::Export;
         // Its callers are any program's: no whole-program facts about its pointers.
         unknown_callers(f);
+        // But the space for its text is the caller's fresh one, as of every function's result.
+        if let (T::Str, Some(out)) = (sig.ret, f.param_attrs.last_mut()) {
+            out.noalias = true;
+        }
         entries.push(super::prebuilt::entry_line(&f.symbol, &f.params, f.ret));
         is_entry[at] = true;
     }
