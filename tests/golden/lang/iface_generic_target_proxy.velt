@@ -1,0 +1,13 @@
+// A function over a generic interface at the type parameters of the function around it, given on at `any`,
+// in a program with a `Proxy`: nothing of it is called (#7472).
+interface Base {}
+interface Context<A = any, B = any> extends Base { forwarded?: any; }
+type Factory<C> = ((props: any) => any) & { setup: (ctx: Context<any>) => any; events: C };
+export function wrap<T>(target: T): T { return new Proxy(target, {}); }
+export function component<C, S>(setup: (ctx: Context<S>) => any): Factory<C> {
+  const f = function (props: any) { return null; } as unknown as Factory<C>;
+  f.setup = setup as (ctx: Context<any>) => any;
+  f.events = null as any;
+  return f;
+}
+console.log(typeof component);
