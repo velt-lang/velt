@@ -1,7 +1,7 @@
 // velt-launcher: `velt toolchain self-update`.
 
 import { Version } from "registry-core";
-import { existsSync, readFileBytesSync, realpathSync, renameSync, rmSync } from "velt/fs";
+import { existsSync, readFileBytesSync, realpathSync, rmSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execSync } from "velt/process/child";
@@ -11,6 +11,7 @@ import {
   FileHandle,
   isFile,
   makeExecutable,
+  replaceFile,
   Root,
   Toolchain,
   toolchainProgram,
@@ -92,7 +93,9 @@ function replaceLauncher(root: Root, launcher: string, version: Version): void t
 
 /**
  * Renames `staged` to `<root>/bin/velt`. Windows doesn't replace a running program but does rename it: it
- * is moved aside first (`.velt.exe.old-*`, which a later run deletes, sweep.velt), and back on failure.
+ * is moved aside first (`.velt.exe.old-*`, which a later run deletes, sweep.velt), and back on failure. It
+ * refuses both while another program has the file open, as a virus scanner has each new one for a moment:
+ * `replaceFile` tries again.
  */
 function moveInto(root: Root, staged: string): void throws VpmError {
   const dest = launcherPath(root);
@@ -100,19 +103,19 @@ function moveInto(root: Root, staged: string): void throws VpmError {
   let movedAside = false;
   if (platform() == "win32" && existsSync(dest)) {
     try {
-      renameSync(dest, aside);
+      replaceFile(dest, aside);
       movedAside = true;
     } catch (e) {
       // The next rename says why.
     }
   }
   try {
-    renameSync(staged, dest);
+    replaceFile(staged, dest);
   } catch (e) {
     const why = (e as Error).message;
     if (movedAside) {
       try {
-        renameSync(aside, dest);
+        replaceFile(aside, dest);
       } catch (e2) {
         throw new VpmError(`cannot replace ${dest}: ${why}; the launcher is now ${aside}`);
       }

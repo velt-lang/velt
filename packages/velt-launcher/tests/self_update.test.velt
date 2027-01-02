@@ -7,6 +7,7 @@ import { join } from "velt/path";
 import { execSync } from "velt/process/child";
 import { afterEach, describe, expect, it } from "velt/test";
 import { EXE_SUFFIX, sha256Of } from "vpm";
+import { holdOpen, quoted } from "../../vpm/tests/files/_held";
 import { names, put, putBytes } from "../../vpm/tests/toolchain/_world";
 import { pkg } from "../package";
 import { Env, Machine, placeProgram, textOf } from "./support/machine";
@@ -85,6 +86,24 @@ describe("self-update", () => {
     expect(await m.fails(m.work, UPDATE, AS_99)).toContain("velt 99.0.0 has no launcher (");
     expect(sha256Of(bytesOf(m.launcher))).toBe(before);
     expect(hidden(m)).toEqual([]);
+    releases.close();
+  });
+
+  it("waits for a program that has the launcher open, on Windows", async () => {
+    if (platform() != "win32") {
+      return;
+    }
+    const releases = await release99();
+    const m = await Machine.with(releases);
+    await m.ok(m.work, ["toolchain", "install", "99.0.0"]);
+    // timing: open until the new one is beside it and for 700 ms more, half of what is waited at most.
+    const staged = quoted(join(m.root, "bin/.velt-new-*"));
+    const until = `while (-not (Test-Path ${staged})) { Start-Sleep -Milliseconds 5 }; Start-Sleep -Milliseconds 700`;
+    const holder = holdOpen(m.launcher, join(m.work, "open"), until);
+    expect(await m.ok(m.work, UPDATE, AS_99)).toContain("updated the velt launcher");
+    expect(sha256Of(bytesOf(m.launcher))).toBe(sha256Of(bytesOf(await fakeVelt())));
+    expect(await holder.wait()).toBe(0);
+    holder.close();
     releases.close();
   });
 

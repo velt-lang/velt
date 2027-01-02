@@ -6,11 +6,12 @@
 // `$VELT_ZIG` names a zig of the same version to use instead (offline machines, CI). Users installing a
 // published package never run it.
 
-import { mkdirSync, renameSync } from "velt/fs";
+import { mkdirSync } from "velt/fs";
 import { platform } from "velt/os";
 import { join } from "velt/path";
 import { execSync } from "velt/process/child";
 import { machineArch } from "#machine-arch";
+import { moveDirectory } from "#replace-file";
 import { readTree } from "../extract/extract";
 import { Limits } from "../extract/limits";
 import { writeInto } from "../extract/write";
@@ -230,7 +231,7 @@ export function installZig(
   }
   let why: string | null = null;
   try {
-    renameSync(join(partial, top), join(dir, top));
+    moveDirectory(join(partial, top), join(dir, top));
   } catch (e) {
     why = (e as Error).message;
   }

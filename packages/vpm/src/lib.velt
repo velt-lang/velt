@@ -61,6 +61,7 @@ export { FileHandle } from "./files/file_handle";
 export { FileLock } from "./files/file_lock";
 export { isDirectory, isFile } from "./files/kind";
 export { writeAtomic, writePrivate } from "./files/atomic";
+export { replaceFile } from "#replace-file";
 export {
   absolute,
   below,
