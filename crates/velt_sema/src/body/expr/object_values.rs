@@ -17,6 +17,7 @@ use velt_syntax::ast::{self, ExprKind as E};
 use super::object_builtins::strip_parens;
 use super::setters::synth;
 use super::spread::has_spread;
+use crate::body::consume::Synth;
 use crate::body::{FnCx, Want};
 use crate::hir::{self, AdtKind, TyId, TyKind};
 use crate::hook_calls::{self as hooks, ty, HookTy};
@@ -156,16 +157,49 @@ impl FnCx<'_, '_> {
             self.unknown_use_error(arg.span);
             return Some(self.error_expr(span));
         }
-        let x = ty::Any::of(arg.clone());
-        let call = match (helper, self.uses_proxy()) {
-            ("values", false) => hooks::any_values(x).ast(span),
-            ("values", true) => hooks::any_values_proxy(x).ast(span),
-            (_, false) => hooks::any_entries(x).ast(span),
-            (_, true) => hooks::any_entries_proxy(x).ast(span),
-        };
         // The keys and values are read through the value's descriptor.
         self.note_dyn_members();
-        Some(self.expr(&map(call), None, Want::Move))
+        // Their hooks throw what a trap throws, and Node's error for a nothing with it.
+        if self.uses_proxy() {
+            let x = ty::Any::of(arg.clone());
+            let call = match helper {
+                "values" => hooks::any_values_proxy(x).ast(span),
+                _ => hooks::any_entries_proxy(x).ast(span),
+            };
+            return Some(self.expr(&map(call), None, Want::Move));
+        }
+        let listed = |cx: &mut Self, arg: &ast::Expr| {
+            let x = ty::Any::of(arg.clone());
+            let call = match helper {
+                "values" => hooks::any_values(x).ast(span),
+                _ => hooks::any_entries(x).ast(span),
+            };
+            let list = cx.expr(&map(call), None, Want::Move);
+            cx.unless_nothing(arg, list, span)
+        };
+        // A variable is read again; anything else is evaluated once.
+        Some(match strip_parens(arg).kind {
+            E::Ident(_) => listed(self, arg),
+            _ => self.operand_once(arg, span, listed),
+        })
+    }
+
+    /// `arg == null ? throw new TypeError(…) : list`: Node's error for the keys of a nothing, which a
+    /// `catch` takes (#7616). `arg` may be read again.
+    fn unless_nothing(&mut self, arg: &ast::Expr, list: hir::Expr, span: Span) -> hir::Expr {
+        let syn = Synth::new(span, span.lo as usize);
+        let null = syn.expr(E::Lit(ast::Lit::Null));
+        let nothing = syn.binary(ast::BinaryOp::Eq, arg.clone(), null);
+        let cond = self.expr(&nothing, None, Want::Borrow);
+        let text = "Cannot convert undefined or null to object".to_string();
+        let throw = self.type_error_fault(syn.expr(E::Lit(ast::Lit::Str(text))), span);
+        let ty = list.ty;
+        let kind = hir::ExprKind::If {
+            cond: Box::new(cond),
+            then: Box::new(throw),
+            els: Box::new(list),
+        };
+        self.mk(kind, ty, span)
     }
 
     /// The names and types of the members of `arg`, whose type `t` is the interface of an object

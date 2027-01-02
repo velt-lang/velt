@@ -61,6 +61,9 @@ impl FnLower<'_, '_> {
         if let Some(r) = (!loose).then(|| self.any_strict_eq_unboxed(a, b)).flatten() {
             return r;
         }
+        if let Some(r) = loose.then(|| self.any_is_nothing(a, b)).flatten() {
+            return r;
+        }
         // `a` is read before `b` runs (`flag === flip()` where `flip` assigns `flag`): held
         // against what `b` may change, as `two_places` holds a typed comparison's operand.
         let later = self.later_of(b);
@@ -69,9 +72,26 @@ impl FnLower<'_, '_> {
         let (da, xa) = self.any_parts(va, ta);
         let (db, xb) = self.any_parts(vb, tb);
         let cmp = if loose { AnyCmp::Loose } else { AnyCmp::Strict };
-        // `x == null` never compares an object with a boolean, number or string.
-        let objects = !nothing_lit(a) && !nothing_lit(b);
-        self.any_compare(&da, &xa, &db, &xb, cmp, objects)
+        self.any_compare(&da, &xa, &db, &xb, cmp, true)
+    }
+
+    /// `a == b` of two `any`s, one of them `null` or `undefined` as written: the tag of the other
+    /// says it, as it does for `===` (any_eq_unboxed.rs). `None` for two others.
+    fn any_is_nothing(&mut self, a: &hir::Expr, b: &hir::Expr) -> Option<Operand> {
+        let other = match (nothing_lit(a), nothing_lit(b)) {
+            (_, true) => a,
+            (true, false) => b,
+            (false, false) => return None,
+        };
+        let ty = self.sub(other.ty);
+        let v = self.expr(other);
+        if self.dead() {
+            return Some(Operand::Const(Const::Bool(false), Ty::Bool));
+        }
+        let (_, desc) = self.any_parts(v, ty);
+        let tag = self.any_tag_of(desc);
+        let null = cint(TAG_NULL as i128, Ty::U64);
+        Some(self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Le, tag, null)))
     }
 
     /// Is the `any` operand `e` a literal or a primitive made dynamic (`x === undefined`,
