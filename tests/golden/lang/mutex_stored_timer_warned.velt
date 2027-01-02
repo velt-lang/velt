@@ -1,0 +1,122 @@
+// A function kept in the locked value that starts a timer and gives nothing back, called under the lock by its field: the
+// timer uses the value after the lock is free, which is a warning. There is none for one that starts nothing, also where
+// another of its type does, or whose timer gets nothing of the value: a text or a number read before, an object of its
+// own, something threads share.
+class Job {
+  constructor(public id: number) {}
+  add(): void {
+    this.id += 1;
+  }
+}
+function later(job: Job): void {
+  setTimeout(() => {
+    job.id += 100;
+  }, 0);
+}
+function tell(text: string): void {
+  setTimeout(() => {
+    console.log(text);
+  }, 0);
+}
+function tellId(job: Job): void {
+  const id = job.id;
+  setTimeout(() => {
+    console.log(id > 0);
+  }, 0);
+}
+class Store {
+  job = new Job(1);
+  slow: () => void;
+  named: (() => void) | null;
+  ops: { go: () => void };
+  add: () => void;
+  said: () => void;
+  apart: () => void;
+  text: () => void;
+  num: () => void;
+  own: () => void;
+  micro: () => void;
+  count: () => void;
+  byName: () => void;
+  constructor() {
+    const job = this.job;
+    this.slow = () => {
+      setTimeout(() => {
+        job.id += 100;
+      }, 0);
+    };
+    this.named = () => later(job);
+    this.ops = { go: () => later(job) };
+    this.add = () => job.add();
+    this.said = () => tell(`job ${job.id}`);
+    this.apart = () => {
+      job.id++;
+      setTimeout(() => {
+        console.log("later");
+      }, 0);
+    };
+    this.text = () => {
+      const t = `job ${job.id}`;
+      setTimeout(() => {
+        console.log(t.length);
+      }, 0);
+    };
+    this.num = () => {
+      const id = job.id;
+      setTimeout(() => {
+        console.log(id);
+      }, 0);
+    };
+    this.own = () => {
+      const copy = { id: job.id };
+      setTimeout(() => {
+        console.log(copy.id);
+      }, 0);
+    };
+    this.micro = () => {
+      const id = job.id;
+      queueMicrotask(() => {
+        console.log(id);
+      });
+    };
+    const total = shared(new Atomic<i64>(0));
+    this.count = () => {
+      job.id++;
+      setTimeout(() => {
+        total.add(1);
+      }, 0);
+    };
+    this.byName = () => tellId(job);
+  }
+}
+
+async function main(): Promise<void> {
+  const m = new Mutex<Store>(new Store());
+  m.with((s) => {
+    s.add();
+    s.said();
+  });
+  await sleep(5);
+  m.with((s) => s.apart());
+  await sleep(5);
+  m.with((s) => s.text());
+  await sleep(5);
+  m.with((s) => s.num());
+  await sleep(5);
+  m.with((s) => s.own());
+  await sleep(5);
+  m.with((s) => s.micro());
+  await sleep(5);
+  m.with((s) => s.count());
+  m.with((s) => s.byName());
+  await sleep(5);
+  console.log(m.with((s) => s.job.id));
+  m.with((s) => {
+    s.slow();
+    if (s.named !== null) {
+      s.named();
+    }
+    s.ops.go();
+  });
+}
+await main();

@@ -15,7 +15,7 @@
 
 use rustc_hash::FxHashSet;
 
-use velt_common::Span;
+use velt_common::{Diagnostic, Span};
 
 use super::dispatch::dispatched;
 use super::gives::passed_fns;
@@ -36,6 +36,8 @@ pub(super) enum Made {
     Resource(Span, TyId),
     /// A call of a function kept in the value, whose promise may use what it captured.
     Kept(Span),
+    /// A call of one that starts something that runs on and gives nothing back: a warning.
+    Timer(Span),
     /// A call of a function that makes one and leaves it running.
     ByCall(Span, String),
 }
@@ -46,7 +48,8 @@ impl Made {
             Made::Here(span, _)
             | Made::ByCall(span, _)
             | Made::Resource(span, _)
-            | Made::Kept(span) => *span,
+            | Made::Kept(span)
+            | Made::Timer(span) => *span,
         }
     }
 }
@@ -114,6 +117,9 @@ impl Promises<'_, '_, '_, '_> {
             {
                 self.found.push(Made::Kept(e.span));
                 return;
+            }
+            if self.reaches_value(c) && super::timers::field_starts_timer(self.cx, c) {
+                self.found.push(Made::Timer(e.span));
             }
         }
         if combinator(self.cx, callee) {
@@ -292,4 +298,46 @@ impl VisitMut for Promises<'_, '_, '_, '_> {
             _ => {}
         }
     }
+}
+
+pub(super) fn promise_error(cx: &mut Ctx, m: Made) {
+    let (msg, span) = match m {
+        Made::Here(span, ty) => {
+            let t = cx.display(ty);
+            let msg = format!(
+                "this `{t}` uses the locked value, and would run after `with` releases the lock"
+            );
+            (msg, span)
+        }
+        Made::Resource(span, ty) => {
+            let (t, why) = (cx.display(ty), cx.uncopyable_why(ty));
+            let part = cx.uncopyable_part(ty).unwrap_or(ty);
+            let pn = cx.display(part);
+            let msg = format!("the promise made here runs after `with` releases the lock, so it would need its own copy of this `{t}`, but {why}");
+            let note = format!("give `{pn}` a `clone()` method that duplicates the resource, take what the promise needs out of the value (`m.with((v) => v.x)`) and start it after `with`, or keep the resource shared: `shared(new Mutex(…))`");
+            cx.error(Diagnostic::error(msg, span).with_note(note));
+            return;
+        }
+        Made::Timer(span) => {
+            let msg = "this calls a function kept in the locked value that leaves something running, which may use what the function captured after `with` releases the lock";
+            let note = "other threads may use the value then; take what it needs out of the value, and start the timer or the task after `with`";
+            cx.error(Diagnostic::warning(msg, span).with_note(note));
+            return;
+        }
+        Made::Kept(span) => {
+            let msg = "this calls a function kept in the locked value, and the promise it makes may use what that function captured after `with` releases the lock";
+            let note = "a function kept in a `Mutex`'s value that captured objects and makes a promise must be an async closure (each call gets its own copy of what it captured), or take what it needs as arguments; or take what you need out of the value and start the work after `with`";
+            cx.error(Diagnostic::error(msg, span).with_note(note));
+            return;
+        }
+        Made::ByCall(span, name) if name.is_empty() => (
+            "this starts a promise with the locked value, which would run after `with` releases the lock".to_string(),
+            span,
+        ),
+        Made::ByCall(span, name) => (
+            format!("`{name}` starts a promise with the locked value, which would run after `with` releases the lock"),
+            span,
+        ),
+    };
+    cx.error(Diagnostic::error(msg, span).with_note(super::AWAIT_OUTSIDE));
 }

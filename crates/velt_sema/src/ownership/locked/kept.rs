@@ -8,9 +8,8 @@
 //! in an object or a list of its own (`const ops = { add: () => …  }; ops.add();`) are asked beforehand
 //! ([`promise_makers`]), as their bodies are out of the program's while the callback is checked.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
-use super::facts::Facts;
 use super::regions::{crosses, Regions};
 use super::stores::{stored_closures, unshared};
 use crate::body::places::place_root;
@@ -117,74 +116,18 @@ pub(super) fn may_promise_captures(
         holds_object(cx, caps)
             && (cx.holds_promise(ret)
                 || (body(cx, called).into_iter().flatten()).any(|t| cx.holds_promise(t))
-                || timers && starts_timer(cx, d))
+                || timers && super::timers::starts_timer(cx, d, true))
     })
-}
-
-/// Does closure `d` call a function with an object, or a function, that may leave something running with it
-/// (`setTimeout(() => { n.id++; }, 0)`, `later(n)`)?
-fn starts_timer(cx: &mut Ctx, d: DefId) -> bool {
-    let mut calls = vec![];
-    if let Some(Some(Def::Fn(f))) = cx.defs.get(d.0 as usize) {
-        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Call { callee, args } = &e.kind {
-                let g = match callee {
-                    Callee::Def(g, _) => Some(*g),
-                    Callee::Intrinsic(_) => return,
-                    _ => None,
-                };
-                calls.push((g, args.iter().map(|a| a.ty).collect::<Vec<TyId>>()));
-            }
-        });
-    }
-    let mut seen = FxHashSet::default();
-    calls.into_iter().any(|(g, args)| {
-        args.into_iter().any(|t| !cx.inert(t)) && g.is_none_or(|g| leaves_running(cx, g, &mut seen))
-    })
-}
-
-/// May a call of `g` leave a promise running, by what it and the functions it calls by name call? One whose body isn't
-/// known may.
-fn leaves_running(cx: &mut Ctx, g: DefId, seen: &mut FxHashSet<DefId>) -> bool {
-    let mut todo = vec![g];
-    while let Some(g) = todo.pop() {
-        if !seen.insert(g) {
-            continue;
-        }
-        if seen.len() > 200 || cx.fn_info(g).is_async {
-            return true;
-        }
-        let std = cx.scopes[cx.fn_info(g).module].is_std;
-        let Some(Some(Def::Fn(f))) = cx.defs.get(g.0 as usize) else {
-            return true;
-        };
-        let (mut types, mut unknown) = (vec![], false);
-        visit_ref::exprs(&f.body.block, &mut |e: &Expr| {
-            if let E::Call { callee, .. } = &e.kind {
-                types.push(e.ty);
-                match callee {
-                    Callee::Def(g, _) => todo.push(*g),
-                    Callee::Intrinsic(i) => unknown |= *i == Intrinsic::Spawn,
-                    // (The library calls the functions it is given while it runs.)
-                    _ => unknown |= !std,
-                }
-            }
-        });
-        if unknown || types.into_iter().any(|t| cx.holds_promise(t)) {
-            return true;
-        }
-    }
-    false
 }
 
 /// The types of what closure `f` captured.
-fn captured(f: &FnDef) -> Vec<TyId> {
+pub(super) fn captured(f: &FnDef) -> Vec<TyId> {
     let inner = f.captures.iter().map(|k| k.inner.0 as usize);
     inner.map(|l| f.body.locals[l].ty).collect()
 }
 
 /// May a value of one of these types hold an object?
-fn holds_object(cx: &mut Ctx, types: Vec<TyId>) -> bool {
+pub(super) fn holds_object(cx: &mut Ctx, types: Vec<TyId>) -> bool {
     types.into_iter().any(|t| {
         (cx.is_shared_value(t) && !cx.is_string_value(t)) || super::regions::holds_shared(cx, t)
     })
