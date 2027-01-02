@@ -43,13 +43,6 @@ class Table {
     rows.pop();
     rows.reverse();
   }
-  maybe(): void {
-    this.rows.forEach((r) => {
-      if (r.v > 50) {
-        r.v = 9;
-      }
-    });
-  }
   again(): void {
     this.rows.forEach((r) => {
       r = { ...r };
@@ -123,10 +116,6 @@ async function main(): Promise<void> {
     t.own();
   });
   console.log("own", JSON.stringify(t.rows));
-  await spawn(async () => {
-    t.maybe();
-  });
-  console.log("maybe", JSON.stringify(t.rows));
   await spawn(async () => {
     t.again();
   });

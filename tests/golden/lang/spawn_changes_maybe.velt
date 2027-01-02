@@ -363,6 +363,19 @@ async function result(): Promise<void> {
   console.log("result", rows[1].v);
 }
 
+// Warned about too: which of them it changes, if any, is not known.
+async function never(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    rows.forEach((r) => {
+      if (r.v > 50) {
+        r.v = 9;
+      }
+    });
+  });
+  console.log("never", rows[1].v);
+}
+
 async function main() {
   await findIf();
   await indexIf();
@@ -390,6 +403,7 @@ async function main() {
   await notused();
   await own();
   await result();
+  await never();
 }
 
 await main();
