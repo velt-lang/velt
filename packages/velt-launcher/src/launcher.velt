@@ -4,8 +4,8 @@
 // Installed as `<root>/bin/velt`, it picks a toolchain (select.velt): a first argument `+<toolchain>`
 // (`velt +0.2 build`), else `$VELT_TOOLCHAIN`, else the `velt` field of the nearest `package.velt`, else
 // `<root>/default`. It installs a missing version from the release (unless `VELT_TOOLCHAIN_AUTO_INSTALL=0`)
-// and runs that toolchain's `bin/velt` with the same arguments (run_toolchain.velt), so every command
-// behaves as the toolchain's own. `velt toolchain …` is the launcher's own command (commands/), the same
+// and runs that toolchain's `bin/velt` with the same arguments (run_toolchain.velt; direct.velt says when
+// it is the compiler), so every command behaves as the toolchain's own. `velt toolchain …` is the launcher's own command (commands/), the same
 // for every version.
 
 import { fromHost, Root, VpmError } from "vpm";
@@ -48,5 +48,5 @@ async function run(exe: string, args: string[]): Promise<i32> throws VpmError {
   }
   const resolved = await resolve(ctx, select(ctx));
   sayNotice(ctx, resolved.toolchain);
-  return runToolchain(ctx, resolved, plus == null ? 1 : 2);
+  return runToolchain(ctx, resolved, rest, plus == null ? 1 : 2);
 }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use no_window::command;
 
 mod no_window;
+mod objects_of;
 mod test_dir;
 
 fn manifest() -> &'static Path {
@@ -574,11 +575,9 @@ async function main() {
     // The client reaches the server's handshake only through `ServerSteps`
     // (std/net/tls/server_steps.velt), so it doesn't load it, let alone check it (#3634): the
     // build stamp lists every std file the build read.
-    let stamp = std::fs::read_to_string(exe.with_file_name(format!(
-        "{}.build-stamp",
-        exe.file_name().unwrap().to_string_lossy()
-    )))
-    .unwrap();
+    let objects = objects_of::dir(dir.path(), &exe.file_stem().unwrap().to_string_lossy());
+    let name = format!("{}.build-stamp", exe.file_name().unwrap().to_string_lossy());
+    let stamp = std::fs::read_to_string(objects.join(name)).unwrap();
     assert!(
         stamp.contains("fd_client.velt"),
         "the stamp lists std's files"

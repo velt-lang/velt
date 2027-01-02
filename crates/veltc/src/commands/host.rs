@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use vpm::graph::GraphPackage;
-use vpm::host::{is_build_file, HostConfig, BUILD_FILES, MARKER};
+use vpm::host::{is_build_file, is_by_product, HostConfig, BUILD_FILES, MARKER};
 use vpm::host_modules::RUNTIME_PREFIX;
 use vpm::PackageGraph;
 
@@ -132,6 +132,20 @@ fn check_dir(dir: &Path, config: &HostConfig) -> Result<(), String> {
              or new directory (`-o <dir>`)",
             dir.display()
         )),
+    }
+}
+
+/// Removes the objects and the stamps an earlier build left beside `module`, in a directory a host
+/// build wrote ([`MARKER`]): this build's are in `target/`, and the directory is deployed.
+pub fn remove_by_products(module: &Path) {
+    let dir = module.parent().unwrap_or(Path::new("."));
+    if !dir.join(MARKER).is_file() {
+        return;
+    }
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if is_by_product(&entry.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 

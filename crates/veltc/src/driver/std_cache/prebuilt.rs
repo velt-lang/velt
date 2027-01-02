@@ -649,8 +649,7 @@ pub(in crate::driver) fn link(
     }
     define_statics(program, &linked.statics);
     define_tls(program, &linked.tls);
-    let place =
-        OutputPaths::new(&opts.input, opts.output.as_deref(), opts.emit, target).std_objects();
+    let place = OutputPaths::of(opts, target).std_objects();
     if sess.turn.is_none() {
         sess.turn = place.lock(sess.verbose);
     }

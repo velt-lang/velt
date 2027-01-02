@@ -92,7 +92,25 @@ pub fn unreachable_conditions(graph: &crate::PackageGraph) -> Vec<String> {
 /// case-insensitive file system (macOS's and Windows's defaults) takes `.VELT-HOST` for
 /// `.velt-host`.
 pub fn is_build_file(name: &str) -> bool {
-    BUILD_FILES.iter().any(|f| f.eq_ignore_ascii_case(name))
+    BUILD_FILES.iter().any(|f| f.eq_ignore_ascii_case(name)) || is_by_product(name)
+}
+
+/// Whether `name` is a file that only the next build reads: the program's objects, one for each
+/// codegen unit (`program.cgu<i>.o` after the first), and its stamps. A build has them in `target/`;
+/// one of an earlier velt, or one that can't write there, in its directory.
+pub fn is_by_product(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let Some(rest) = name.strip_prefix("program.") else {
+        return false;
+    };
+    let unit = |rest: &str| {
+        (rest.strip_prefix("cgu").and_then(|r| r.strip_suffix(".o")))
+            .is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
+    };
+    matches!(
+        rest,
+        "o" | "entry.o" | "wasm.build-stamp" | "wasm.link-stamp"
+    ) || unit(rest)
 }
 
 /// Check `target`: a target triple (no spaces).

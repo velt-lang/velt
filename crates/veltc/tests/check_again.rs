@@ -364,7 +364,9 @@ fn set_by_the_launcher() -> Vec<&'static str> {
 /// `tests/launcher_answers.rs` asks through the launcher itself.
 #[test]
 fn how_velt_was_started_is_no_part_of_the_question() {
-    let names = set_by_the_launcher();
+    let mut names = set_by_the_launcher();
+    // Which `velt` the compiler asks, as that one says itself where it starts the compiler.
+    names.retain(|name| *name != "VELT_CLI");
     assert!(names.contains(&"VELT_TOOLCHAIN_SELECTED"), "{names:?}");
     for name in &names {
         let t = Tree::package();

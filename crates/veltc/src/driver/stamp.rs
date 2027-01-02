@@ -18,7 +18,8 @@
 //!   manifests and lockfile the package graph came from, with the workspace's file, member
 //!   listings and lockfile when the package is in one;
 //! - a build by std's unit rests on every file of std: one print of the names, sizes and times of all
-//!   (`all_std::StdFiles::print`) stands for them, beside the entries of the modules it loaded;
+//!   (`all_std::StdFiles::print`) stands for them, beside the entries of the modules it loaded,
+//!   which are there for the next build's hashes ([`known`]) and aren't compared one by one;
 //! - the C headers its declarations were checked against and its constants read from, by content hash
 //!   alone (`native/headers/digest.rs` knows an unchanged one's without reading it);
 //! - extra inputs of the link, by size and time;
@@ -34,7 +35,9 @@
 //! Only builds without diagnostics get a stamp, so a build that warned warns every time.
 
 mod others;
+mod unchanged;
 pub(crate) use others::{compose, with_others};
+use unchanged::check_all;
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -42,7 +45,7 @@ use std::path::{Path, PathBuf};
 
 use velt_build_cache::{Key, KeyHasher};
 use velt_common::SourceMap;
-use vpm::probe::{self, Kind, Seen};
+use vpm::probe::{self, Seen};
 
 use super::BuildOptions;
 use crate::backend::Backend;
@@ -95,6 +98,7 @@ pub(crate) fn options_key_at(opts: &BuildOptions, backend: Backend, at: &str) ->
         test_harness,
         packages, // From the manifest and lockfile, recorded with their directory, but for:
         output,
+        objects_away: _, // where the stamp is
         release,
         debug_info,
         target: _,
@@ -575,7 +579,7 @@ pub(crate) fn write(path: &Path, text: &str) -> std::io::Result<()> {
 
 /// The program of the stamp at `path`, unchanged itself (`held`), was linked again to `exe`, as a C library
 /// of a package was made anew: the stamp's entry of the executable is of the new one from here on. Its time
-/// stays, which says how far the times of the files in it can be trusted ([`file_unchanged`]). Not where
+/// stays, which says how far the times of the files in it can be trusted (`file_unchanged`). Not where
 /// another build has left its own stamp meanwhile, which is of another program. Best effort: without it the
 /// next build compiles the program again.
 pub(super) fn linked_again(path: &Path, held: &Holds, exe: &Path) {
@@ -692,101 +696,6 @@ pub(super) fn read(path: &Path, key: &Key) -> Option<Holds> {
 /// build configured by `key`: `Some(objects)` when everything it records is unchanged.
 pub(crate) fn check(text: &str, key: &Key, written: Option<u128>) -> Option<usize> {
     check_all(text, key, written, None).map(|(objects, _, _)| objects)
-}
-
-/// [`check`], with what [`read`] needs too, in one pass over the text: the std cache's objects
-/// (the `std` entries) and the system libraries of the program's C functions.
-fn check_all(
-    text: &str,
-    key: &Key,
-    written: Option<u128>,
-    output: Option<&probe::Output>,
-) -> Option<(usize, Vec<PathBuf>, Vec<String>)> {
-    let mut lines = text.lines();
-    (lines.next()? == HEADER).then_some(())?;
-    (lines.next()?.strip_prefix("key ")? == key.hex()).then_some(())?;
-    let objects = lines.next()?.strip_prefix("objects ")?.parse().ok()?;
-    lines.next()?.strip_prefix("outside ")?;
-    let c_libs = lines.next()?.strip_prefix("c-libs ")?;
-    let c_libs = c_libs.split_whitespace().map(String::from).collect();
-    let (dirs, first) = dir_table(&mut lines);
-    let mut std = vec![];
-    let mut rest = first.into_iter().chain(lines.by_ref());
-    // One buffer for every expanded path: this loop runs over every entry of every no-op build.
-    // Entries come in runs from one directory, so its text stays in `buf` while the next entry
-    // names the same number (`last`: that number, and where the name starts in `buf`).
-    let mut buf = String::new();
-    let mut last: Option<(&str, usize)> = None;
-    for (entries, line) in rest.by_ref().enumerate() {
-        if let Some(n) = line.strip_prefix("end ") {
-            // Whole: as many entries as it says, and nothing after.
-            (n.parse() == Ok(entries)).then_some(())?;
-            return rest.next().is_none().then_some((objects, std, c_libs));
-        }
-        let (head, path) = line.split_once('\t')?;
-        let path = match path.strip_prefix('~') {
-            Some(short) => {
-                let (n, name) = short.split_once('/')?;
-                match last {
-                    Some((at, len)) if at == n => buf.truncate(len),
-                    _ => {
-                        buf.clear();
-                        buf.push_str(dirs.get(n.parse::<usize>().ok()?)?);
-                        buf.push(std::path::MAIN_SEPARATOR);
-                        last = Some((n, buf.len()));
-                    }
-                }
-                buf.push_str(name);
-                Path::new(buf.as_str())
-            }
-            None => Path::new(path),
-        };
-        let mut fields = head.split(' ');
-        let kind = fields.next()?;
-        let unchanged = match kind {
-            "file" => {
-                let hash = fields.next()?;
-                let recorded = fields.next().zip(fields.next());
-                file_unchanged(path, hash, recorded, written)
-            }
-            "c-file" => crate::native::c_stamp_entry_holds(path, fields.next()?),
-            "dir" => probe::listing_holds(path, fields.next()?, output),
-            "probe" => {
-                let mut letter = fields.next()?.chars();
-                Some(Kind::of(path)) == letter.next().and_then(Kind::from_letter)
-            }
-            "real" => probe::resolved_hash(path) == fields.next()?,
-            "std-tree" => super::all_std::std_print(path).as_deref() == Some(fields.next()?),
-            "link" | "std" => {
-                let rest: Vec<&str> = fields.collect();
-                let now = probe::stat(path).map(|(n, t)| format!("{n} {t}"));
-                now.as_deref().unwrap_or("-") == rest.join(" ")
-            }
-            _ => false,
-        };
-        unchanged.then_some(())?;
-        if kind == "std" {
-            std.push(path.to_path_buf());
-        }
-    }
-    None
-}
-
-/// Whether file `path` still has contents of hash `hash`: without hashing it when it has the
-/// size and time `recorded` when it was read, and that time is older than the stamp's.
-fn file_unchanged(
-    path: &Path,
-    hash: &str,
-    recorded: Option<(&str, &str)>,
-    written: Option<u128>,
-) -> bool {
-    let Some(now) = probe::stat(path) else {
-        return false;
-    };
-    let same = recorded.is_some_and(|(size, time)| {
-        (size.parse(), time.parse()) == (Ok(now.0), Ok(now.1)) && written.is_some_and(|w| now.1 < w)
-    });
-    same || std::fs::read(path).is_ok_and(|bytes| probe::content_hash(&bytes) == hash)
 }
 
 #[cfg(test)]
