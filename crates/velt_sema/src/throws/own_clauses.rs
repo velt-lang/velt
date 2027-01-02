@@ -10,7 +10,7 @@ use super::given_fns;
 use super::groups::GroupBound;
 use crate::ctx::Ctx;
 use crate::defs::{FnKind, ThrowSrc};
-use crate::hir::{DefId, TyId};
+use crate::hir::{DefId, TyId, TyKind};
 
 /// Reports each of `fns` whose body throws an error its clause leaves out.
 pub(super) fn check(cx: &mut Ctx, fns: &[DefId]) {
@@ -185,8 +185,7 @@ fn lets_out(cx: &mut Ctx, d: DefId, certain: bool) -> Option<(Out, Span)> {
                     match f.declared_throws.and_then(|t| t.written) {
                         Some(w) => Some(cx.subst(w, targs)),
                         None if cx.scopes[f.module].is_std => {
-                            let t = cx.fn_throws(*g);
-                            let may = t.is_some_and(|t| !cx.ty.is_bottom(t));
+                            let may = !std_errors(cx, *g).is_empty();
                             if !certain && may && !given_fns::awaits_value(cx, of, s.span()) {
                                 // Only through a function it is given: what that throws.
                                 match given_fns::given_at(cx, of, *g, s.span()) {
@@ -317,16 +316,19 @@ fn outside(cx: &mut Ctx, d: DefId, clause: Option<TyId>) -> Option<(TyId, Span)>
         })
         .collect();
     while let Some((s, at, own)) = todo.pop() {
-        let (t, plain) = match s {
-            ThrowSrc::Direct(t, _) => (Some(t), own),
+        let (members, plain) = match s {
+            ThrowSrc::Direct(t, _) => (cx.error_members(t), own),
             ThrowSrc::Call(g, targs, _) => {
                 let Some(f) = cx.try_fn(g) else {
                     continue;
                 };
                 let written = f.declared_throws.and_then(|t| t.written);
                 match written {
-                    Some(w) => (Some(cx.subst(w, &targs)), true),
-                    None if cx.scopes[f.module].is_std => (cx.fn_throws(g), false),
+                    Some(w) => {
+                        let w = cx.subst(w, &targs);
+                        (cx.error_members(w), true)
+                    }
+                    None if cx.scopes[f.module].is_std => (std_errors(cx, g), false),
                     None => {
                         if seen.insert(g) {
                             push(&mut todo, shown_srcs(cx, g), at, cx.ty.never);
@@ -347,7 +349,6 @@ fn outside(cx: &mut Ctx, d: DefId, clause: Option<TyId>) -> Option<(TyId, Span)>
             | ThrowSrc::AnyCall(_)
             | ThrowSrc::Through(..) => continue,
         };
-        let members = t.map(|t| cx.error_members(t)).unwrap_or_default();
         for m in members {
             let unnamed =
                 !plain && cx.hides_thrown(m) || cx.dynamic(m).is_some() || cx.mentions_params(m);
@@ -367,6 +368,28 @@ pub(super) fn shown_srcs(cx: &Ctx, d: DefId) -> Vec<ThrowSrc> {
     srcs.filter(|s| !cx.hidden_throws.contains(&s.span()))
         .cloned()
         .collect()
+}
+
+/// The errors that function `g` of std throws, without those no clause has to name either. An operation
+/// of the language on an `any` (`o.constructor`, `for (const x of o)`, `{ a, ...rest } = o`,
+/// `Object.keys(o)`) is a call of a function of `std/lang` or the prelude: the `TypeError` or
+/// `RangeError` of a value that is none for it is said by no type. They reach the caller's `catch` too.
+/// (What a module a program imports throws, as `new URL(text)`, is an error like any other.)
+fn std_errors(cx: &mut Ctx, g: DefId) -> Vec<TyId> {
+    let Some(t) = cx.fn_throws(g) else {
+        return vec![];
+    };
+    let mut members = cx.error_members(t);
+    members.retain(|&m| !cx.ty.is_bottom(m));
+    let name = &cx.fn_info(g).name;
+    if name.starts_with("std/lang/") || name.starts_with("std/prelude/") {
+        let classes = ["TypeError", "RangeError"].map(|name| cx.prelude_adt(name));
+        members.retain(|&m| match cx.ty.kind(m) {
+            TyKind::Adt(d, _) => !classes.contains(&Some(*d)),
+            _ => true,
+        });
+    }
+    members
 }
 
 fn push(todo: &mut Vec<(ThrowSrc, Span, bool)>, srcs: Vec<ThrowSrc>, at: Span, never: TyId) {

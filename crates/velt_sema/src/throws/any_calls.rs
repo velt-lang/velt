@@ -118,7 +118,10 @@ impl FnCx<'_, '_> {
                 // One source per list: a body's calls through `any` throw the same `any`, or
                 // all nothing ([`Ctx::any_calls_now`]).
                 let list = self.f.tries.last().unwrap_or(&self.f.uncaught);
-                let seen = |s: &ThrowSrc| matches!(s, ThrowSrc::AnyCall(_));
+                // (Not one that no clause has to name, `Ctx::hidden_throws`.)
+                let hidden = &self.cx.hidden_throws;
+                let seen =
+                    |s: &ThrowSrc| matches!(s, ThrowSrc::AnyCall(at) if !hidden.contains(at));
                 if !list.iter().any(seen) {
                     self.throw_src(ThrowSrc::AnyCall(span));
                 }

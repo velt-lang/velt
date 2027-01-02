@@ -1,0 +1,35 @@
+// The same beside `throws never`.
+function attempt(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "no error");
+  } catch (e) {
+    console.log(name, e instanceof TypeError);
+  }
+}
+
+function named(o: any): void throws never {
+  console.log(o.constructor.name);
+}
+
+function rest(o: any): void throws never {
+  const { a, ...rest } = o;
+  console.log(a, rest);
+}
+
+function proto(o: any): void throws never {
+  console.log(Object.getPrototypeOf(o) !== null);
+}
+
+function joined(o: any): void throws never {
+  console.log(o.join("-"));
+}
+
+named({ a: 1 });
+attempt("named", () => named(null));
+rest({ a: 1, b: 2 });
+attempt("rest", () => rest(null));
+proto({ a: 1 });
+attempt("proto", () => proto(null));
+joined([1, 2]);
+attempt("joined", () => joined({}));
