@@ -50,6 +50,11 @@ const CAUSES: [(&str, &str); 6] = [
 fn cause(d: &Diagnostic) -> Option<(Span, &'static str)> {
     let at = d.labels.get(1)?;
     let said = CAUSES.iter().find(|c| at.message.ends_with(c.0))?;
+    // (A closure that is sent itself is where the change belongs, with advice of its own.)
+    let by_type = ["it is stored in ", "made a dynamic value"];
+    if !by_type.iter().any(|t| at.message.contains(t)) {
+        return None;
+    }
     (d.is_error() && d.message.ends_with(STAYS)).then_some((at.span, said.1))
 }
 
@@ -87,6 +92,8 @@ fn as_one(at: Span, said: &str, all: &[&Diagnostic]) -> Diagnostic {
         let holder = (d.labels[1].message.split_once("stored in "))
             .and_then(|(_, rest)| Some(&rest[..=rest.rfind('`')?]))
             .and_then(|held| held.split_once("`, ").map_or(Some(held), |h| Some(h.0)))
+            // (A function's own type says nothing more.)
+            .filter(|held| !held.contains("=>"))
             .map(|held| match held.ends_with('`') {
                 true => format!(" (stored in {held})"),
                 false => format!(" (stored in {held}`)"),
@@ -107,6 +114,9 @@ fn as_one(at: Span, said: &str, all: &[&Diagnostic]) -> Diagnostic {
     if shown < all.len() {
         one = one.with_note(format!("{} more are not shown", all.len() - shown));
     }
+    one = one.with_note(
+        "where none of them is ever sent, give the value sent here a type that can't hold them: they can stay as they are then",
+    );
     for n in &all[0].notes {
         one = one.with_note(n.clone());
     }
@@ -153,12 +163,21 @@ mod tests {
     }
 
     #[test]
+    fn closures_that_are_sent_themselves_are_said_one_by_one() {
+        let text =
+            "this async closure modifies captured `n`, so it must stay on the task that created it";
+        let sent =
+            |i| Diagnostic::error(text, at(i)).with_label(at(90), "but it reaches `spawn` here");
+        assert_eq!(grouped(&(0..9).map(sent).collect::<Vec<_>>()).len(), 9);
+    }
+
+    #[test]
     fn few_are_said_one_by_one_and_very_many_counted() {
         let few: Vec<_> = (0..3).map(|i| refused(i, 90, "a `Job`")).collect();
         assert_eq!(grouped(&few).len(), 3);
         let many: Vec<_> = (0..80).map(|i| refused(i, 90, "a `Job`")).collect();
         let said = grouped(&many);
         assert_eq!((said.len(), said[0].labels.len()), (1, 11));
-        assert_eq!(said[0].notes, ["70 more are not shown"]);
+        assert_eq!(said[0].notes[0], "70 more are not shown");
     }
 }
