@@ -1,0 +1,12 @@
+// An array of generic functions is written with the function in parentheses, as is one that may be missing:
+// `<T>(T) => T[]` is a function that returns an array.
+type Id = <T>(x: T) => T;
+type Wrap = <T>(x: T) => T[];
+
+const id: Id = (x) => x;
+const wrap: Wrap = (x) => [x];
+const maybe: Id | undefined = Math.random() > 2 ? id : undefined;
+const a: number = [id];
+const b: number = [wrap];
+const c: number = wrap;
+const d: number = maybe;
