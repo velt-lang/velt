@@ -143,6 +143,7 @@ impl Stores<'_, '_, '_, '_> {
         let (root, dest) = self.dest(place);
         let own = matches!(&place.kind, E::Field { base, .. } | E::Index { base, .. }
             if self.r.is_own_new(self.def, base));
+        self.r.enter(self.def, value.span, (dest, b));
         let rebind = matches!(place.kind, E::Local(..))
             && root.is_some_and(|l| !self.r.is_home(self.def, l));
         if let (true, Some(root)) = (self.rewrite, root) {
@@ -288,6 +289,7 @@ impl Stores<'_, '_, '_, '_> {
                 // given both sides.
                 let dest = b.map_or(fn_bits, |b| self.mentions(&args[b]));
                 let cross = crosses(dest, bits[a]) && !self.r.resolved.contains(&at);
+                self.r.enter(self.def, span, (dest, bits[a]));
                 if !self.rewrite && !cross {
                     self.kept_by(b.map(|b| &args[b]), callee, (&args[a], bits[a]));
                 }
@@ -304,6 +306,7 @@ impl Stores<'_, '_, '_, '_> {
                 Some(b) => self.dest(&args[b]),
                 None => continue,
             };
+            self.r.enter(self.def, span, (dest, bits[a]));
             // A builtin or std's method keeps what it is given in the object itself.
             let own = match callee {
                 Callee::Def(g, _) => self.cx.scopes[self.cx.fn_info(*g).module].is_std,
