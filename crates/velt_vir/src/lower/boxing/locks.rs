@@ -39,6 +39,10 @@ impl Cx<'_> {
                 self.count_reached(next, v);
             }
         }
+        if next.reads_mixed.get() {
+            // All code counts as outside a read, also what an earlier pass took for a reader's.
+            (next.lock_roots, next.lock_boxes) = Default::default();
+        }
         for v in values {
             let mut roots = FxHashSet::default();
             let mut boxes = FxHashSet::default();
@@ -255,6 +259,20 @@ impl Cx<'_> {
             work.extend(parts);
         }
         false
+    }
+
+    /// Do the program's readers take turns (rw_calls/whose.rs)?
+    pub(in crate::lower) fn in_turns(&self) -> bool {
+        self.boxing.reads_mixed.get()
+    }
+
+    /// Is `v` a value whose readers could share it, and take turns only as the program's readers do? They
+    /// hold the lock shared, and the program's one turn (std's rw_turn.velt).
+    pub(in crate::lower) fn reads_in_turn(&mut self, v: TyId) -> bool {
+        self.in_turns() && {
+            let b = self.boxing.clone();
+            self.lock_reach_all(&b, v, &mut vec![])
+        }
     }
 
     /// May `read` on an `RwLock` of `v` run beside other readers (module docs)?

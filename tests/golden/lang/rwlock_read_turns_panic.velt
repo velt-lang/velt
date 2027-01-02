@@ -1,0 +1,58 @@
+// check: also with VELT_THREADS=8
+// A panic caught out of a `read` whose program's readers take turns gives the turn back, also where the
+// panic came from a read nested in another: the readers after it go in.
+import { catchPanic } from "velt/task";
+
+class Node {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+class Store {
+  nodes: Node[] = [new Node(1), new Node(2)];
+}
+
+class Hold {
+  n: Node | null = null;
+}
+
+type S = shared<RwLock<Store>>;
+
+function mixes(s: S, mine: Hold, c: Node, many: boolean): number {
+  return s.read((g) => {
+    const h = many ? mine : new Hold();
+    h.n = c;
+    return g.nodes.length;
+  });
+}
+
+async function fails(a: S, b: S, at: number, nested: boolean): Promise<number> {
+  return a.read((g) => (nested ? b.read((h) => h.nodes[at].id) : g.nodes[at].id));
+}
+
+async function main() {
+  const a: S = shared(new RwLock<Store>(new Store()));
+  const b: S = shared(new RwLock<Store>(new Store()));
+  const mine = new Hold();
+  let caught = 0;
+  for (let r = 0; r < 20; r++) {
+    try {
+      await catchPanic(async () => await fails(a, b, 7, r % 2 === 0));
+    } catch (e) {
+      caught++;
+    }
+    const all: Promise<number>[] = [];
+    for (let i = 0; i < 4; i++) {
+      all.push(spawn(fails(i % 2 === 0 ? a : b, i % 2 === 0 ? b : a, 1, true)));
+    }
+    for (const t of all) {
+      caught += (await t) - 2;
+    }
+    mixes(a, mine, new Node(5), r % 2 === 0);
+  }
+  console.log(caught, mine.n?.id);
+}
+
+main();

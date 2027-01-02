@@ -63,6 +63,11 @@ macro_rules! with_module_hooks {
             /// The end of the read that returned the second argument.
             rw_read_alone_unlock => lang_hooks_mutex_slow, "rwReadAloneUnlock", sig((usize, usize) -> void), lowered,
                 prebuilt, constructs(RwLock);
+            /// `rw.read(f)`'s lock in a program whose readers take turns, and its end.
+            rw_read_in_turn => lang_hooks_mutex_slow, "rwReadInTurn", sig((usize, usize) -> usize), lowered, prebuilt,
+                constructs(RwLock);
+            rw_read_in_turn_unlock => lang_hooks_mutex_slow, "rwReadInTurnUnlock", sig((usize, usize) -> void), lowered,
+                prebuilt, constructs(RwLock);
             // read_mode.velt: what code that counts or writes the objects an `RwLock`'s value
             // reaches asks and tells read mode (velt_vir `rc.rs`, `leave_levels.rs`,
             // `glue/transfer.rs`, `callers_own.rs`) on every target.

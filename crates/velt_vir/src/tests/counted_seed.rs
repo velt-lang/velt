@@ -189,6 +189,8 @@ pub(super) fn writes(v: &str) -> bool {
         "rwReadAlone",
         "velt_hook_rw_write",
         "velt_hook_rw_read_alone",
+        "rwReadInTurn",
+        "velt_hook_rw_read_in_turn",
     ];
     calls.iter().any(|c| v.contains(c))
 }
@@ -197,7 +199,9 @@ pub(super) fn writes(v: &str) -> bool {
 pub(super) fn reads(v: &str) -> bool {
     let v = v
         .replace("rwReadAlone", "")
-        .replace("velt_hook_rw_read_alone", "");
+        .replace("velt_hook_rw_read_alone", "")
+        .replace("rwReadInTurn", "")
+        .replace("velt_hook_rw_read_in_turn", "");
     v.contains("rwRead") || v.contains("velt_hook_rw_read")
 }
 

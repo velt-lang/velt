@@ -721,6 +721,7 @@ as a `Mutex`'s (std `prelude/rw_lock.velt`; §9.2); zero is unlocked and biased,
 | `rwRead` (rw_read.velt) | `(u64* lock, u64 reader) -> u64 how` | `rw.read(f)`: the lock shared with other readers; the thread is in read mode (§9.1) until the unlock, which takes `how` back. `reader` is `how & ~7` of an earlier `read` or `write` in the same call of the calling function (never across an `await`: the task may continue on another thread), else 0 |
 | `rwReadUnlock` (rw_read.velt) | `(u64* lock, u64 how)` | the end of the read that returned `how`, on the same thread (callbacks never await) |
 | `rwWrite` (rw_write.velt) | `(u64* lock, u64 reader) -> u64` | `rw.write(f)`: the lock exclusively; in read mode it stops the program before locking (§9.1). `reader` as for `read`; the result is this thread's reader state, for the unlock and later calls |
+| `rwReadInTurn`, `rwReadInTurnUnlock` (rw_turn.velt) | `(u64* lock, u64 reader) -> u64 how`, `(u64* lock, u64 how)` | `rw.read(f)` and its end in a program whose readers take turns (§9.1): `rwRead`, then the program's one turn, which a nested read gives up while it waits for its lock |
 | `rwWriteUnlock` (rw_write.velt) | `(u64* lock, u64 reader)` | the end of the `write` that returned `reader` |
 | `lkMode` (read_mode.velt) | `() -> u8` | 1 when this thread is in read mode (a thread-local read, §9.1) |
 | `lkCallerMode` (read_mode.velt) | `() -> u8` | `lkMode` in a program with a call that runs for the caller (`lkAsCaller`): 2 in such code |
@@ -791,8 +792,12 @@ counts and writes lock-set objects by these rules, inline (velt_vir `rc.rs`):
   caller holds, it runs for the caller: the callback sets `lkAsCaller` around the call, `lkCallerMode`
   is 2 there, and the code counts as outside read mode, its last references handed to
   `freeAfterReads` (velt_vir `rw_calls/as_caller.rs`). It may meet no object of the store: in a
-  program where such a call is given one too, or returns what can't be handed to the reader, every
-  `read` is exclusive (`Boxing::reads_mixed`).
+  program where such a call is given one too, or returns what can't be handed to the reader, or a reader
+  changes an object that may be the caller's or its own (velt_vir `rw_calls/whose.rs`), readers take
+  turns (`Boxing::reads_mixed`): all code counts as outside read mode, the locks stay shared, and a
+  callback runs while its thread holds the program's one turn (`rwReadInTurn`). The thread gives it up
+  while it waits for the lock of a nested read, so that reads of two locks in opposite orders don't
+  wait for each other. A `with` and a `write` stop the program there as in any read.
 
 Code whose mode is fixed counts without asking: functions only called directly from outside read
 mode (and `with` / `write` callbacks, which never run in read mode) count by the counts outside read

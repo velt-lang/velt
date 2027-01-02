@@ -460,6 +460,32 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Does the call by name of `def` with `args` (by `modes`), which may change what is the caller's among
+    /// them, run by the caller's counts, its result of type `ret` handed to the reader? It counts
+    /// whatever it is given so: where that may be the store's too, which other readers are at, or the
+    /// result can't be handed, readers take turns. A container of std's only looks at what it is lent.
+    pub(in crate::lower) fn runs_for_caller(
+        &mut self,
+        def: DefId,
+        ret: hir::TyId,
+        args: &[hir::Expr],
+        modes: &[hir::PassMode],
+    ) -> bool {
+        let handed = self.hand_result_ok(ret, args, modes);
+        if self.mode != LkMode::Read || self.cx.fn_def(def).name.starts_with("std/") {
+            return handed;
+        }
+        let mixes = (args.iter().enumerate()).any(|(i, a)| match self.callers_value(a) {
+            // The caller's own, which it changes, where the result leaves the call to the reader.
+            true => !handed && self.cx.changes_arg(def, i as u32),
+            false => !self.gives_none_of_value(a) && !self.new_for_call(a),
+        });
+        if mixes {
+            self.cx.facts.reads_mixed.set();
+        }
+        handed
+    }
+
     /// Whose are `args`, of a `read` callback's call with a closure among them, which is given them
     /// or a part of them? `None`: a reader's, or there is no closure.
     pub(in crate::lower) fn gives(&mut self, args: &[hir::Expr]) -> Option<Whose> {

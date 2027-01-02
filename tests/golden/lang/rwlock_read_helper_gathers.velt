@@ -1,0 +1,218 @@
+// check: no leaks
+// check: also with VELT_THREADS=8
+// check: also with VELT_DEBUG_ALLOC=1
+// Readers of an `RwLock` on several threads give a function or a method an object of their own, which it
+// changes, and the store or a part of it, which it gathers from: the store's objects stay as they were.
+// Node, with `read(f)` as `f(value)`, prints the same.
+class Node {
+  id: number;
+  text: string;
+  constructor(id: number) {
+    this.id = id;
+    this.text = `node ${id}, long enough for the heap`;
+  }
+}
+
+class Store {
+  nodes: Node[] = [];
+}
+
+class Count {
+  n = 0;
+  ids: number[] = [];
+  names: string[] = [];
+  last: Node | null = null;
+  tally(ns: Node[]): number {
+    const l = [ns[0]!, ns[1]!, ...ns];
+    this.n += l.length;
+    return l.length;
+  }
+}
+
+function tally(g: Store, c: Count): number {
+  const l: Node[] = [];
+  for (const x of g.nodes) {
+    l.push(x);
+  }
+  c.n += l.length;
+  return l.length;
+}
+
+function first(g: Store, c: Count): number {
+  const a = g.nodes[3]!;
+  const b = a;
+  const l = [a, b];
+  c.n = l.length;
+  return l[0]!.id;
+}
+
+function list(out: number[], g: Store): number {
+  const l = [g.nodes[1]!, g.nodes[2]!];
+  out[0] = l[0]!.id;
+  return l.length;
+}
+
+function nodearg(x: Node, c: Count): number {
+  const l = [x, x];
+  c.n++;
+  return l.length + l[1]!.id;
+}
+
+function c_nested_a1(g: Store, c: Count): number {
+  return c_nested_b1(g, c) + 1;
+}
+
+function c_nested_b1(g: Store, c: Count): number {
+  const l: Node[] = [];
+  for (const x of g.nodes) {
+    l.push(x);
+  }
+  c.n += l.length;
+  return l.length;
+}
+
+function c_returns_pickOf(g: Store, c: Count): Node {
+  const l = [g.nodes[1]!, g.nodes[2]!];
+  c.n++;
+  return l[1]!;
+}
+
+function c_find_by(g: Store, c: Count, id: number): Node | undefined {
+  c.n++;
+  return g.nodes.find((x) => x.id === id);
+}
+
+function* c_iter_walk(g: Store, c: Count): Generator<number> {
+  const l: Node[] = [];
+  for (const x of g.nodes) {
+    l.push(x);
+  }
+  for (const x of l) {
+    c.n++;
+    yield x.id;
+  }
+}
+
+type Row = { item: Node; rank: number };
+
+function c_rows_rows(g: Store, out: Count): string {
+  const rs: Row[] = [];
+  for (const item of g.nodes) {
+    rs.push({ item, rank: 0 });
+  }
+  rs.sort((a, b) => b.item.id - a.item.id);
+  let i = 0;
+  for (const r of rs) {
+    r.rank = i++;
+  }
+  out.n = rs.length;
+  return JSON.stringify(rs.slice(0, 3).map((r) => ({ id: r.item.id, rank: r.rank })));
+}
+
+function c_generic_gen<T extends { n: number }>(g: Store, c: T): number {
+  const l: Node[] = [];
+  for (const x of g.nodes) {
+    l.push(x);
+  }
+  c.n += l.length;
+  return l.length;
+}
+
+function c_genericval_gen<T>(xs: T[], c: Count): T {
+  const l = [xs[1]!, ...xs];
+  c.n += l.length;
+  return l[0]!;
+}
+
+function way(k: string, st: shared<RwLock<Store>>, c: Count): number {
+  switch (k) {
+    case "tally":
+      return st.read((g) => tally(g, c));
+    case "first":
+      return st.read((g) => first(g, c));
+    case "list":
+      return st.read((g) => list(c.ids, g));
+    case "nodearg":
+      return st.read((g) => nodearg(g.nodes[5]!, c));
+    case "c_nested":
+      return st.read((g) => c_nested_a1(g, c));
+    case "c_returns":
+      return st.read((g) => c_returns_pickOf(g, c).id);
+    case "c_find":
+      return st.read((g) => c_find_by(g, c, 7)!.id);
+    case "c_iter":
+      return st.read((g) => {
+        let k = 0;
+        for (const x of c_iter_walk(g, c)) {
+          k += x;
+        }
+        return k;
+      });
+    case "c_rows":
+      return st.read((g) => c_rows_rows(g, c).length);
+    case "c_generic":
+      return st.read((g) => c_generic_gen(g, c));
+    case "c_genericval":
+      return st.read((g) => c_genericval_gen(g.nodes, c).id);
+    case "c_method":
+      return st.read((g) => g.nodes.length > 0 ? c.tally(g.nodes) : 0);
+  }
+  return -1;
+}
+
+async function task(k: string, st: shared<RwLock<Store>>): Promise<number> {
+  const c = new Count();
+  let t = 0;
+  for (let r = 0; r < 300; r++) {
+    t += way(k, st, c);
+    if (r % 64 === 0) {
+      await Promise.resolve(0);
+    }
+  }
+  return t + c.n;
+}
+
+async function main(): Promise<void> {
+  const st = shared(new RwLock<Store>(new Store()));
+  st.write((g) => {
+    for (let i = 0; i < 20; i++) {
+      g.nodes.push(new Node(i));
+    }
+  });
+  for (const k of [
+    "tally",
+    "first",
+    "list",
+    "nodearg",
+    "c_nested",
+    "c_returns",
+    "c_find",
+    "c_iter",
+    "c_rows",
+    "c_generic",
+    "c_genericval",
+    "c_method",
+  ]) {
+    const ts: Promise<number>[] = [];
+    for (let i = 0; i < 8; i++) {
+      ts.push(spawn(task(k, st)));
+    }
+    const a: number[] = [];
+    for (const x of ts) {
+      a.push(await x);
+    }
+    console.log(
+      k,
+      a.join(),
+      st.read((g) => {
+        let n = 0;
+        for (const x of g.nodes) {
+          n += x.id + x.text.length;
+        }
+        return n;
+      }),
+    );
+  }
+}
+
+main();

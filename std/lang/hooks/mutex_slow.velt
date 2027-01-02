@@ -31,6 +31,7 @@ import { mutexLock } from "./mutex";
 import { fairDue, finishUnpark, hasMore, park, takeFirst } from "./park_table";
 import * as rm from "./read_mode";
 import * as rr from "./rw_read";
+import * as rt from "./rw_turn";
 import * as rw from "./rw_write";
 import { flushForExit, writeStrCold } from "./stdout";
 import { endProcess } from "./exit";
@@ -188,6 +189,16 @@ export function rwReadAlone(p: usize, reader: usize): usize {
 /** The end of the read of the `RwLock` at `p` that `rwReadAlone` returned `how` for. */
 export function rwReadAloneUnlock(p: usize, how: usize): void {
   rw.rwReadAloneUnlock(p, how);
+}
+
+/** `rw.read(f)`'s lock of the `RwLock` at `p` in a program whose readers take turns. */
+export function rwReadInTurn(p: usize, reader: usize): usize {
+  return rt.rwReadInTurn(p, reader);
+}
+
+/** The end of the read of the `RwLock` at `p` that `rwReadInTurn` returned `how` for. */
+export function rwReadInTurnUnlock(p: usize, how: usize): void {
+  rt.rwReadInTurnUnlock(p, how);
 }
 
 /** 1 when this thread runs a `read` callback (std's executor asks too, by role). */

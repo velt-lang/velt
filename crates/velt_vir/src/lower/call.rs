@@ -170,7 +170,7 @@ impl FnLower<'_, '_> {
             });
         self.note_unknown(def, args, (pre.len(), ret));
         let rty = ret;
-        let plain = changes_captured && self.hand_result_ok(rty, args, &modes);
+        let plain = changes_captured && self.runs_for_caller(def, rty, args, &modes);
         let own = matches!(work, Work::Apart(..));
         let mode = match plain {
             true => LkMode::Deferred,
