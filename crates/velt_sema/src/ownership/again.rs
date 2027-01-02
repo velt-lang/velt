@@ -100,13 +100,14 @@ pub(crate) struct Kept<'m> {
     consts: Vec<DefId>,
     /// What else the inference reads ([`surroundings`]), from the first type the passes made on.
     from: usize,
-    surroundings: [u64; 4],
+    surroundings: [u64; 5],
 }
 
 /// What the inference reads of the program beside its functions, and an edit may change: the types
 /// from `from` on (as many, they may be others), the implementations (whose methods share slots),
-/// whether something is read out of a `shared`, and whether a promise's settlers wait.
-fn surroundings(cx: &Ctx, from: usize) -> [u64; 4] {
+/// whether something is read out of a `shared`, whether a promise's settlers wait, and how many names of std's
+/// there are.
+fn surroundings(cx: &Ctx, from: usize) -> [u64; 5] {
     let mut types = FxHasher::default();
     for t in from..cx.ty.table.len() {
         types.write_u64(content_of(cx.ty.table.kind(TyId(t as u32))));
@@ -117,6 +118,8 @@ fn surroundings(cx: &Ctx, from: usize) -> [u64; 4] {
         content_of(&cx.impls),
         cx.frozen_reads.into(),
         waits.into(),
+        // A save may bring the first name of a class whose module is there already.
+        cx.prelude.len() as u64,
     ]
 }
 

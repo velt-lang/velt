@@ -1,0 +1,12 @@
+<div><b>one</b>#1<p><b>two</b></p><p><b>three</b></p><b>four</b>#2</div>
+start one
+shared 1
+start two
+start three
+start four
+shared 2
+written
+end two
+end four
+end three
+end one

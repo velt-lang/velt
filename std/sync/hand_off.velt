@@ -231,6 +231,12 @@ export function waiting<T>(h: shared<HandOff<T>>): bool {
   return m.load32(h.block + B_STATE) === WAITING;
 }
 
+/** Is the wait for `h` over without an item (the waiter left, or the hand-off ended)? A `give` gets its item back. */
+export function isOver<T>(h: shared<HandOff<T>>): bool {
+  const s = m.load32(h.block + B_STATE);
+  return s === LEFT || s === ENDED;
+}
+
 /**
  * `h.park()`, but an item already given at its first poll ends the wait at the next one, after a
  * wake: a blocking pool's result is an I/O event, which JS handles after the reactions of the

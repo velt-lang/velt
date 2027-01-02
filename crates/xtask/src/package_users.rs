@@ -19,7 +19,7 @@ pub(crate) struct Users {
 pub(crate) const USERS: &[Users] = &[
     // The documentation (`docs` compiles snippets against every package without native code).
     Users {
-        package: "web",
+        package: "http-router",
         goldens: &[],
         binaries: &["docs"],
     },
@@ -194,7 +194,7 @@ mod tests {
     fn manifests_name_their_path_dependencies() {
         let text = r#"dependencies: { "velt/net/http/server": { path: "../../packages/http-server" },
             gui: { path: "../packages/gui" },
-            sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/web"#;
+            sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/http-router"#;
         assert_eq!(path_dependencies(text), ["http-server", "gui"]);
     }
 

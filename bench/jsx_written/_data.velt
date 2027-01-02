@@ -1,0 +1,15 @@
+export type Product = { id: string; name: string; price: number; stock: number; tags: string[] };
+
+export function products(n: number): Product[] {
+  const words = ["Lamp", "Chair & table", "Desk", "\"Shelf\"", "Rug"];
+  return Array.from(
+    { length: n },
+    (_, i) => ({
+      id: `p${i}`,
+      name: `${words[i % words.length]} ${i}`,
+      price: 5 + (i * 7) % 60,
+      stock: i % 4,
+      tags: words.slice(0, i % 3),
+    }),
+  );
+}
