@@ -1,0 +1,22 @@
+// Objects held as `any` taken as an interface at the caller's own type arguments (#7472).
+interface Base {}
+interface Context<A, B> extends Base { a: A; b: B; }
+class Made implements Context<number, string> { a = 7; b = "seven"; }
+class Other<T> implements Context<T, string> { constructor(public a: T, public b: string) {} }
+function second<Q, S>(v: any, q: Q): S {
+  const c = v as Context<any, S>;
+  console.log(c.a, q);
+  return c.b;
+}
+function first<S>(v: any): S {
+  const c = v as Context<S, any>;
+  console.log(c.b);
+  return c.a;
+}
+console.log(second<boolean, string>(new Made(), true));
+console.log(first<number>(new Made()));
+console.log(second<number, string>(new Other<boolean>(false, "no"), 1));
+console.log(first<string>(new Other("text", "b")));
+// At `any` itself, where the number comes out as one of any type.
+console.log(second<boolean, any>(new Made(), false));
+console.log(first<any>(new Other(true, "c")));

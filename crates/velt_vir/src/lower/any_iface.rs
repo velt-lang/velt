@@ -155,7 +155,7 @@ impl Cx<'_> {
                     true => None,
                     false => {
                         let dynamic = adapter.and_then(|a| {
-                            let (aty, wrapped) = self.adapter_instance(a, &from)?;
+                            let (aty, wrapped) = self.adapter_instance(a, &from, &to)?;
                             Some((a.0, aty, wrapped))
                         });
                         match dynamic.or_else(|| self.never_adapter_instance(iface, &from, &to)) {
