@@ -694,3 +694,13 @@ fn a_package_s_copy_of_an_object_keeps_its_hidden_keys() {
     let why = Some("one of them copies an object whose type hides keys");
     check_programs("hides", &[("main", why)]);
 }
+
+/// Which functions get to the workers is followed through the program and its packages together: a unit with a
+/// package in it took a function for one that stays (`installs/changes`).
+#[test]
+fn what_is_installed_on_the_workers_is_followed_through_packages() {
+    let installs = Some("it installs functions on the workers");
+    // (A program that is refused is checked with its packages for that.)
+    check_programs("installs", &[("reads", installs), ("changes", installs)]);
+    refuse_programs("installs_own", &["main"]);
+}

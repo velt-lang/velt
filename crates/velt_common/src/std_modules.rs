@@ -402,8 +402,7 @@ table! {
     net_http_fetch => "net/http/fetch",
     net_http_fetch_response => "net/http/fetch/response",
     net_url => "net/url",
-    /// `velt/ops/operators`, the interfaces of the operator methods `velt/ops` exports (sema
-    /// `collect/operators.rs`).
+    /// The interfaces of the operator methods `velt/ops` exports (sema `collect/operators.rs`).
     ops_operators => "ops/operators",
     process_child_reactor => "process/child/child_reactor",
     process_stdout => "process/stdout",
@@ -419,6 +418,7 @@ table! {
     test => "test",
     test_registry => "test/registry",
     test_run => "test/run",
+    task_install => "task/install",
     task_signal => "task/signal",
     text_regex_engine => "text/regex/engine",
     text_regex_regexp => "text/regex/regexp",
