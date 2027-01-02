@@ -298,7 +298,10 @@ impl FnLower<'_, '_> {
                 of.then_some(From::Var(asked.0))
             }
             Some((_, Some(flag))) => match (kept.fields.get(&flag), local_of(value)) {
-                (Some(&(v, from, f)), Some(l)) if v == l && f == field => Some(From::Kept(from)),
+                // (Of this type: one of a narrower type has the field in the same place.)
+                (Some(&(v, from, f)), Some(l)) if v == l && f == field => {
+                    (self.info[from.0 as usize].ty == ty).then_some(From::Kept(from))
+                }
                 _ => None,
             },
             _ => None,
