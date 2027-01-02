@@ -167,10 +167,11 @@ pub fn extract_all(inputs: &[Input]) -> Vec<DocModule> {
     modules
 }
 
-/// Sidebar links to every module page (`prefix`: the pages' directory relative to the root).
+/// Sidebar links to the module pages, without internal modules' (`prefix`: the pages' directory relative to the root).
 pub fn module_nav(modules: &[DocModule], prefix: &str) -> Vec<html::NavLink> {
     modules
         .iter()
+        .filter(|m| !m.internal())
         .map(|m| html::NavLink {
             title: m.name.clone(),
             href: format!("{prefix}{}", html::module_file(&m.name)),

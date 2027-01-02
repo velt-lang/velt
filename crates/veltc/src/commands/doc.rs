@@ -301,6 +301,15 @@ mod tests {
         doc_command(&args).unwrap();
         let fs = std::fs::read_to_string(tmp.path().join("std.fs.html")).unwrap();
         assert!(fs.contains("readFile"), "{fs}");
+        // Inner files of a module have a page for the links to them, and are listed nowhere.
+        assert!(tmp.path().join("std.collections.btree.leaf.html").is_file());
+        for list in ["index.html", "search-index.js"] {
+            let list = std::fs::read_to_string(tmp.path().join(list)).unwrap();
+            assert!(list.contains("std.collections.html"));
+            assert!(list.contains("std.prelude."));
+            assert!(!list.contains("std.collections.btree.leaf.html"));
+            assert!(!list.contains("std.lang."));
+        }
     }
 
     #[test]
