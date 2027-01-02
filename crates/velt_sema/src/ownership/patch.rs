@@ -102,7 +102,7 @@ pub(super) fn patch_calls(
                         modified = cx.fn_info(c).modified_params >> 1;
                     }
                     shared_from = Some((c, 1));
-                    (Some(modes_of(cx, c)[1..].to_vec()), args, false)
+                    (Some(told_modes(cx, c)[1..].to_vec()), args, false)
                 }
                 None => return,
             },
@@ -307,7 +307,7 @@ pub(super) fn call_target(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Ta
 /// The modes of a call's callee (`this` first for methods), when known statically.
 fn call_modes(cx: &mut Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<PassMode>> {
     match call_target(cx, callee, args)? {
-        Target::Fn(d) => Some(modes_of(cx, d)),
+        Target::Fn(d) => Some(told_modes(cx, d)),
         Target::Iface(iface, slot) => iface_modes(cx, iface, slot),
     }
 }
@@ -359,6 +359,25 @@ pub(in crate::ownership) fn implementation_modes(cx: &Ctx, method: DefId) -> Vec
     let mut modes = modes_of(cx, method);
     if cx.fn_info(method).kind == crate::defs::FnKind::Closure {
         modes.insert(0, PassMode::Borrow);
+    }
+    modes
+}
+
+/// [`modes_of`], as the body visited is told them: of a function it calls only in code nothing compiles, the same
+/// whether that was checked or not. So another version, or a check that asked for less, has the same of the caller.
+fn told_modes(cx: &mut Ctx, d: DefId) -> Vec<PassMode> {
+    let mut modes = modes_of(cx, d);
+    let by = cx.kept_fns.visited;
+    let changes = |m: &PassMode| matches!(m, PassMode::Owned | PassMode::BorrowMut);
+    if !modes.iter().any(changes) || cx.fn_info(d).fixed_modes {
+        return modes;
+    }
+    if by.is_some_and(|f| crate::body::lazy_std::never_runs_in(cx, f, d)) {
+        cx.kept_fns.unsaid.insert(d);
+        modes
+            .iter_mut()
+            .filter(|m| changes(m))
+            .for_each(|m| *m = PassMode::Borrow);
     }
     modes
 }

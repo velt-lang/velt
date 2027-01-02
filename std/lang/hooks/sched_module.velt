@@ -29,7 +29,7 @@
 // outside a task), as any access does. A program without the executor reaches neither: it has
 // one thread, and its blocks no lock (module_blocks.velt).
 
-import { atomicAddress, atomicSpinHint, hookCall, noInline } from "velt/lang/intrinsics";
+import { atomicAddress, atomicSpinHint, hookCall, noInline, stdUsed } from "velt/lang/intrinsics";
 import { statsAsked } from "#mem-lasting";
 import * as r from "#reactor";
 import * as ib from "./sched_isolate_blocks";
@@ -197,7 +197,9 @@ export function dropAtExit(): void {
   BLOCK.store(0, "relaxed");
   // The workers' copies first (#5224): their values may share nothing with these, but the copies
   // were made from them.
-  ib.dropAtExit();
+  if (stdUsed("isolates")) {
+    ib.dropAtExit();
+  }
   hookCall("module_drop");
 }
 

@@ -35,6 +35,7 @@ fn emit(program: &Program, target: &str) -> Result<Vec<u8>, String> {
         target: target.into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     emit_object(program, &opts)
 }

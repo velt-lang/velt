@@ -740,7 +740,7 @@ console.log(g(), await all[0]());
     assert!(!said.contains("can't serve"), "{said}");
 }
 
-/// A build of a program that may throw an error has std's methods of an `any`, whose calls of the
+/// A build of a program that calls methods of an `any` has std's for one, whose calls of the
 /// program's functions throw what those do. Checking them brings in more of std's modules, which
 /// changes only the bodies with a dispatch over classes: the others are checked once. Before, they were
 /// once for each time modules came in, twice here and three times with `readFile`.
@@ -749,7 +749,9 @@ fn std_s_methods_of_an_any_are_checked_once_for_a_program() {
     let dir = test_dir::TestDir::new();
     let disk = dir.path().join("units");
     let src = r#"import { readFile } from "velt/fs";
-console.log(await readFile("main.velt"));
+const v: any = [await readFile("main.velt")];
+console.log(v.map((x: any) => x), v.filter((x: any) => x !== 1), v.join("-"));
+console.log(v[0].split("a"), v[0].replace("a", "b"));
 "#;
     let (ok, _, _) = glue_again_in("build", &disk, src);
     assert!(ok);

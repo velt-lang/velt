@@ -64,7 +64,7 @@ fn small_programs_load_only_the_std_modules_they_need() {
         (bench.join("hello.velt"), 26_985, 28_090),
         (bench.join("sync_fs.velt"), 41_795, 42_880),
         (bench.join("async_fs.velt"), 77_778, 78_863),
-        (regex, 50_856, 51_941),
+        (regex, 51_925, 53_010),
         (root.join("examples/http_hello.velt"), 142_382, 143_425),
     ] {
         let baseline = if cfg!(debug_assertions) {

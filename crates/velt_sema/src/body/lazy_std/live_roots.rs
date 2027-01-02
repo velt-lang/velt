@@ -95,6 +95,11 @@ pub(super) fn of_live_types(cx: &mut Ctx) {
     if cx.freezes_arrays() {
         super::note_std_uses(cx, vec!["frozenArrays".to_string()], vec![]);
     }
+    // A record's writes, which ask whether it was frozen through a view of it (velt_vir `frozen_mark.rs`).
+    let freezes = !cx.objects.frozen_keys.is_empty() || !cx.objects.freezable.is_empty();
+    if freezes && cx.sees_through_objects() {
+        super::note_std_uses(cx, vec!["recordFrozen".to_string()], vec![]);
+    }
     string_tag_root(cx);
     added_keys_root(cx);
     velt_dev_root(cx);
@@ -363,12 +368,16 @@ fn find_hooks(cx: &Ctx) -> Vec<ListedHook> {
     // (`note_object_method`), also where std is loaded up front. Those for a proxy are live where
     // the program calls one.
     let [own, _] = velt_common::std_hooks::OWN_MODULE_ENTRIES;
+    // Nor those of the executor's jobs, which are live where the program asks for one
+    // (`super::super::sched_lists::sched_job_hooks`).
+    let job = |name| super::super::SCHED_JOBS.iter().any(|j| j.1 == name);
     let looked = HOOKS.iter().filter(|h| {
         h.lowered
             && h.constructs.is_empty()
             && h.module_entry != blocks
             && h.module_entry != share_off
             && h.module_entry != own
+            && !job(h.qualified())
     });
     looked
         .filter_map(|h| {
