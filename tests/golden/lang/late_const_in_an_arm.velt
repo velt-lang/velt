@@ -1,0 +1,79 @@
+// A closure that reads a later `const` in a part that may not run, an arm of a conditional, what follows
+// `&&`, `||`, `??` or `?.`, before the constant has its value: only a read that runs throws (#6705).
+interface C { (n: number): string; key: string }
+const o = Object.assign((n: number): string => `o${n}`, { key: "first" }) as C;
+type P = { name: string; n?: { v: number } };
+const first: P = { name: "first" };
+function say(what: string, f: () => unknown): void {
+  try { console.log(what, String(f())); } catch (e) { console.log(what, (e as Error).name, (e as Error).message); }
+}
+function cast(go: boolean): string {
+  const find = (b: boolean): C | undefined => (b ? o : (w as C | undefined));
+  const w = find(go) as C;
+  return w.key;
+}
+function field(go: boolean): string {
+  const find = (b: boolean): string => (b ? first.name : w.name);
+  const w: P = { name: find(go) };
+  return w.name;
+}
+function and(go: boolean): string {
+  const find = (b: boolean): boolean => b && w.name === "x";
+  const w: P = { name: String(find(go)) };
+  return w.name;
+}
+function or(go: boolean): string {
+  const find = (b: boolean): boolean => b || w.name.length > 2;
+  const w: P = { name: String(find(go)) };
+  return w.name;
+}
+function nullish(a: string | null): string {
+  const find = (b: string | null): string => b ?? w.name.toUpperCase();
+  const w: P = { name: find(a) };
+  return w.name;
+}
+function call(go: boolean): string {
+  const find = (b: boolean): string => (b ? "no" : [w].map((p) => p.name).join());
+  const w: P = { name: find(go) };
+  return w.name;
+}
+function chain(a: string[] | undefined): string {
+  const find = (b: string[] | undefined): boolean | undefined => b?.includes(w.name);
+  const w: P = { name: String(find(a)) };
+  return w.name;
+}
+function nested(x: boolean, y: boolean): string {
+  const find = (): string => (x ? (y ? "both" : w.name) : w.name + "!");
+  const w: P = { name: find() };
+  return w.name;
+}
+function both(x: boolean): string {
+  const find = (): string => (w.name === "q" ? "a" : x ? w.name : "c");
+  const w: P = { name: find() };
+  return w.name;
+}
+function assign(x: string | undefined): string {
+  let kept = x;
+  const find = (): string => { kept ??= w.name; return kept; };
+  const w: P = { name: find() };
+  return w.name;
+}
+function later(): string {
+  const find = (b: boolean): string => (b ? "now" : w.name);
+  const w: P = { name: find(true) };
+  return w.name + find(false);
+}
+for (const go of [true, false]) {
+  say(`cast ${go}`, () => cast(go));
+  say(`field ${go}`, () => field(go));
+  say(`and ${go}`, () => and(go));
+  say(`or ${go}`, () => or(go));
+  say(`call ${go}`, () => call(go));
+  say(`nested ${go}`, () => nested(true, go));
+  say(`nested2 ${go}`, () => nested(false, go));
+  say(`both ${go}`, () => both(go));
+}
+say("nullish", () => nullish("a")); say("nullish null", () => nullish(null));
+say("chain", () => chain(["x"])); say("chain undefined", () => chain(undefined));
+say("assign", () => assign("v")); say("assign undefined", () => assign(undefined));
+say("later", later);

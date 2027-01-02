@@ -12,9 +12,10 @@
 //! checks it and throws JavaScript's `ReferenceError` (`Cannot access 'x' before
 //! initialization`, which a `catch` takes) while the initializer is still running (the temporal
 //! dead zone): a value read right before it, a use in place at the start of its statement (of an
-//! expression-bodied arrow's body). An initializer that only creates values (the closure itself,
-//! an object literal: `forward_consts::inert`) runs none of them early, and has no flag, so the
-//! closures throw nothing for it. Closures created inside such a
+//! expression-bodied arrow's body) or of the part of it that may not run (`late_arms`). An
+//! initializer that only creates values (the closure itself, an object literal:
+//! `forward_consts::inert`) runs none of them early, and has no flag, so the closures throw
+//! nothing for it. Closures created inside such a
 //! closure capture the cells by value too (`FnCx::capture_modes`, `crate::moves`), so they all
 //! share them. Closures created once the constant is assigned capture its value as usual.
 //! A `let` works the same way, with a `let`'s type (a literal's is widened, a function's throws
