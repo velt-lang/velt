@@ -611,8 +611,7 @@ struct FnLower<'c, 'h> {
     lazy_returns: Vec<*const hir::Expr>,
     /// A `spawn`'s question whether a function is async (async_fn/ask.rs).
     ask: async_fn::Ask,
-    /// The next call through `any` lowered is awaited at once, and, in its slot, whether the call
-    /// is (any_awaited.rs).
+    /// The next call through `any` lowered is awaited at once, and, in its slot, whether it is (any_awaited.rs).
     awaited_call: bool,
     awaited_result: Option<Operand>,
     /// The next promise conversion lowered is an operand's before a later one that awaits: its
