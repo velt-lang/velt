@@ -234,10 +234,12 @@ impl Cx<'_> {
         let mut seen = FxHashSet::default();
         let mut work = vec![t];
         while let Some(t) = work.pop() {
+            // (A placeholder's answer is its representative's, shape/.)
+            let t = self.ph_rep(t);
             if !seen.insert(t) {
                 continue;
             }
-            if self.lock_counted(t) {
+            if self.lock_counted(t) || self.is_ph(t) {
                 return true;
             }
             let parts = match self.kind(t) {

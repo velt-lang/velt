@@ -145,8 +145,7 @@ impl FnLower<'_, '_> {
             }
             if self.mode == LkMode::Read
                 && self.own_captures
-                && self.captured_root(e)
-                && !self.body_changes(local)
+                && (self.captured_root(e) && !self.body_changes(local) || self.callers_generator(e))
             {
                 self.caller_bound.insert(local);
             }

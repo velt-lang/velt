@@ -316,7 +316,10 @@ impl FnLower<'_, '_> {
     pub(super) fn kept_args_of(&mut self, args: &[hir::Expr], modes: &[PassMode]) -> u64 {
         let mut mask = 0;
         for (i, (a, m)) in args.iter().zip(modes).enumerate().take(64) {
-            if !matches!(m, PassMode::Borrow | PassMode::BorrowMut) || self.captured_root(a) {
+            if !matches!(m, PassMode::Borrow | PassMode::BorrowMut)
+                || self.captured_root(a)
+                || self.callers_outside(a)
+            {
                 continue;
             }
             let ty = self.sub(a.ty);

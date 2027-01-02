@@ -79,7 +79,7 @@ impl FnLower<'_, '_> {
     }
 
     /// The variables of this function that closure `def` changes so.
-    fn variables_changed(&mut self, def: DefId) -> Vec<LocalId> {
+    pub(in crate::lower) fn variables_changed(&mut self, def: DefId) -> Vec<LocalId> {
         let hir = self.cx.hir;
         let hir::Def::Fn(f) = hir.def(def) else {
             return vec![];

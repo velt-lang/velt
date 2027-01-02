@@ -522,21 +522,8 @@ impl FnLower<'_, '_> {
         if let hir::ExprKind::Local(l, _) = &g.kind {
             self.info[l.0 as usize].gen_object = None;
         }
-        let gr = self.gen_ref(g);
-        let state = self.gen_state(&gr);
-        let r = match &gr {
-            GenRef::Inline { gen, .. } => {
-                let f = self.cx.func(Work::GenReturn(gen.def, gen.targs.clone()));
-                let r = self.temp(Ty::U32);
-                let callee = vir::Callee::Func(f);
-                self.call(callee, vec![state, how], Some(Place::local(r)), false);
-                Operand::Copy(Place::local(r))
-            }
-            GenRef::Boxed { obj, .. } => {
-                let f = self.gen_table_entry(obj.clone(), TABLE_RETURN);
-                self.call_entry(f, vec![state, how], vec![Ty::Ptr; 2], Ty::U32)
-            }
-        };
+        let (caller, gr) = (self.steps_as_caller(g), self.gen_ref(g));
+        let r = self.step_as_caller(caller, |lw| lw.gen_leave(&gr, how));
         let r = Operand::Copy(Place::local(self.copy_to_temp(r, Ty::U32)));
         let gty = self.sub(g.ty);
         if self.steps_throw(g) {

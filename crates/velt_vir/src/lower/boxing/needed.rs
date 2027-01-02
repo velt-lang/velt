@@ -49,7 +49,11 @@ impl Cx<'_> {
         // The tests count what a pass asks itself, which this is no part of.
         #[cfg(test)]
         let counts = (WALK_ANSWERS.take(), CYCLE_EDGES.take());
-        let needs = self.closed_from(Boxing::initial(self.hir));
+        let mut from = Boxing::initial(self.hir);
+        // Where readers take turns, no code counts as a reader: what said so in an earlier pass
+        // (rw_calls/as_caller.rs) isn't lowered any more, and says nothing in this one.
+        from.reads_mixed |= self.boxing.reads_mixed.get();
+        let needs = self.closed_from(from);
         #[cfg(test)]
         {
             WALK_ANSWERS.set(counts.0);

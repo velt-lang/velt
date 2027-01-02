@@ -7,7 +7,9 @@
 //! old runtime functions', an address passed as a `usize`.
 
 mod as_caller;
+mod whose;
 pub(super) use as_caller::AsCaller;
+pub(super) use whose::Whose;
 
 use crate::lower::hook_calls::{self as hooks, ty, Call, Construct, HookTy};
 use crate::lower::{cint, ice, FnLower};

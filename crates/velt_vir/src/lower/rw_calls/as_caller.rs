@@ -19,14 +19,12 @@ use std::rc::Rc;
 use rustc_hash::FxHashSet;
 use velt_sema::hir::{self, DefId, ExprKind as K, Intrinsic, LocalId, TyId, TyKind};
 
+use super::whose::Whose;
 use super::LockCall;
 use crate::lower::cleanup::Awaited;
 use crate::lower::record::{self, Say};
 use crate::lower::{callers_own, cint, takes_out, Cx, FnLower, LkMode, ScopeKind};
 use crate::vir::{Operand, Place, Ty};
-
-/// How many variables of the callback `callers_value` follows to what they are bound to.
-const DEPTH: u32 = 8;
 
 /// What is known of the program's closures and methods, once asked.
 #[derive(Default)]
@@ -81,9 +79,15 @@ impl FnLower<'_, '_> {
             if !self.cx.reaches_lock_set(t) && !self.cx.is_dynamic(t) {
                 continue;
             }
+            let changes = |lw: &mut Self| {
+                let recv = lw.sub(args[0].ty);
+                slot.is_none_or(|s| lw.slot_changes(recv, s, i))
+            };
             if self.callers_value(a) || i == 0 && self.made_by_callers(a) {
-                let recv = self.sub(args[0].ty);
-                callers |= slot.is_none_or(|s| self.slot_changes(recv, s, i));
+                callers |= changes(self);
+            } else if self.unknown_outside(a) && changes(self) {
+                self.cx.facts.reads_mixed.set();
+                return false;
             } else if !self.new_for_call(a) && !self.gives_none_of_value(a) {
                 store = true;
             }
@@ -138,36 +142,11 @@ impl FnLower<'_, '_> {
         })
     }
 
-    /// Is `e` a value of the code outside every read: a place in a variable the callback
-    /// captured from it, what a function or a method reads from one (`m.get(k)`), or a variable
-    /// bound to such a value and never given another?
+    /// Is `e` a value of the code outside every read, or one of several that all are: a place in a
+    /// variable the callback captured from it, what a function or a method reads from one
+    /// (`m.get(k)`), or a variable given only such values?
     pub(in crate::lower) fn callers_value(&mut self, e: &hir::Expr) -> bool {
-        self.own_captures && self.callers_value_at(e, 0)
-    }
-
-    fn callers_value_at(&mut self, e: &hir::Expr, depth: u32) -> bool {
-        let e = takes_out::strip(e);
-        if self.caller_object(e) {
-            return true;
-        }
-        match &e.kind {
-            K::Local(l, _) if depth < DEPTH => {
-                let l = *l;
-                let Some(hir::Def::Fn(f)) = self.cx.cur_def.map(|d| self.cx.hir.def(d)) else {
-                    return false;
-                };
-                if f.body.locals[l.0 as usize].boxed || !self.bound_once(l) {
-                    return false;
-                }
-                let init = callers_own::let_init(&f.body.block, l);
-                init.is_some_and(|i| self.callers_value_at(&i, depth + 1))
-            }
-            K::Field { base, .. }
-            | K::Index { base, .. }
-            | K::WrapSome(base)
-            | K::ToDyn { expr: base, .. } => self.callers_value_at(base, depth + 1),
-            _ => false,
-        }
+        self.own_captures && self.whose(takes_out::strip(e)) == Whose::Callers
     }
 
     /// Is the place `e` in what the code outside every read holds: of a variable the callback
@@ -177,11 +156,20 @@ impl FnLower<'_, '_> {
         if self.captured_root(e) {
             return true;
         }
+        if !self.own_captures {
+            return false;
+        }
         let (K::Field { base, .. } | K::Index { base, .. }) = &e.kind else {
             return false;
         };
         let t = self.sub(base.ty);
-        self.outside_lock(t) && self.callers_value(base)
+        if !self.outside_lock(t) {
+            return false;
+        }
+        if self.unknown_outside(base) {
+            self.cx.facts.reads_mixed.set();
+        }
+        self.callers_value(base)
     }
 
     /// Is `a` an object outside the lock set that the code outside every read holds, read from
@@ -193,6 +181,7 @@ impl FnLower<'_, '_> {
 
     /// Is `ty` an object (or an option of one) outside the lock set that may hold one of it?
     fn outside_lock(&mut self, ty: TyId) -> bool {
+        let ty = self.cx.ph_rep(ty);
         let t = match self.cx.kind(ty) {
             TyKind::Option(e, _) => e,
             _ => ty,
@@ -203,14 +192,14 @@ impl FnLower<'_, '_> {
             && matches!(self.cx.kind(t), TyKind::Adt(..))
     }
 
-    /// The parameters of `f` that are objects outside the lock set.
+    /// The parameters of `f` that are objects outside the lock set, or may be (an interface's).
     pub(in crate::lower) fn outside_params(&mut self, f: &hir::FnDef) -> Vec<LocalId> {
         let own = f.params.iter().skip(f.captures.len());
         let params: Vec<_> = own.map(|p| (p.local, p.ty)).collect();
         (params.into_iter())
             .filter(|&(_, t)| {
                 let t = self.sub(t);
-                self.outside_lock(t)
+                self.outside_lock(t) || self.untold(t) && matches!(self.cx.kind(t), TyKind::Dyn(..))
             })
             .map(|(l, _)| l)
             .collect()
@@ -236,25 +225,16 @@ impl FnLower<'_, '_> {
 
     /// Is closure `def` given to a call (`gives_callers`) that hands it what it changes?
     pub(in crate::lower) fn given_callers(&mut self, def: DefId) -> bool {
-        let given = self.read_info.gives_callers && self.changes_params(def);
+        let gives = self.read_info.gives;
+        let changed = gives.is_some() && self.changes_params(def);
+        if changed && gives == Some(Whose::Unknown) || self.closure_mixes(def) {
+            self.cx.facts.reads_mixed.set();
+        }
+        let given = changed && gives == Some(Whose::Callers);
         if given {
             self.cx.as_caller.given.insert(def);
         }
         given
-    }
-
-    /// Are `args`, of a `read` callback's call with a closure among them, all the caller's, or able
-    /// to give that closure nothing of the store?
-    pub(in crate::lower) fn gives_callers(&mut self, args: &[hir::Expr]) -> bool {
-        let closure = args.iter().any(|a| matches!(a.kind, K::Closure(_)));
-        let reader = self.mode == LkMode::Read && self.own_captures;
-        reader
-            && closure
-            && args.iter().all(|a| {
-                matches!(a.kind, K::Closure(_))
-                    || self.callers_value(a)
-                    || self.gives_none_of_value(a)
-            })
     }
 
     /// Is `e` a new object the reader makes here, which it gives the callee (`o.set(new Item())`)?
@@ -279,6 +259,14 @@ impl FnLower<'_, '_> {
         let v = self.keep_for_caller(a);
         let p = Place::local(self.copy_to_temp(v, vt));
         self.kept_drops.push((p.clone(), ty, LkMode::Deferred));
+        // A way out of the call that leaves the callback too.
+        let here = p.clone();
+        let go: Awaited = Rc::new(move |lw: &mut FnLower| {
+            let mode = std::mem::replace(&mut lw.mode, LkMode::Deferred);
+            lw.drop_glue(here.clone(), ty);
+            lw.mode = mode;
+        });
+        self.own_run(p.local, go.clone(), go);
         match vt {
             Ty::Agg(_) => self.addr(p),
             _ => Operand::Copy(p),
@@ -398,6 +386,12 @@ impl FnLower<'_, '_> {
         }
     }
 
+    /// Is `e` a generator `made_by_callers`, whose own variables its code counted as the caller's?
+    pub(in crate::lower) fn callers_generator(&mut self, e: &hir::Expr) -> bool {
+        let t = self.sub(e.ty);
+        self.cx.is_generator_obj(t) && self.made_by_callers(e)
+    }
+
     /// `member`, a write or a call of a member of an `any`, given `args` (the `any` first) and
     /// returning `ret`, run for the caller where these are the caller's.
     pub(in crate::lower) fn any_as_caller(
@@ -441,6 +435,7 @@ impl FnLower<'_, '_> {
     /// Lets go of what `made_for_caller` counted for a call, kept since `before`.
     pub(in crate::lower) fn drop_made_for_caller(&mut self, before: Vec<(Place, TyId, LkMode)>) {
         for (p, t, m) in std::mem::replace(&mut self.kept_drops, before) {
+            self.take_run(p.local);
             let mode = std::mem::replace(&mut self.mode, m);
             self.drop_glue(p, t);
             self.mode = mode;
