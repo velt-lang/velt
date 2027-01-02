@@ -7,7 +7,8 @@
 //!   never assigned, moved or captured (`flags::Scan::fate`), whole or, unless it is counted
 //!   itself (what leaves it is a share), in part; and it is a param,
 //!   a variable of its own, or a binding by reference known to live as long (`LInfo::held`). What
-//!   holds any other binding (a loop's element) may go first.
+//!   holds any other binding (a loop's element) may go first. So is a value a closure captured, whose
+//!   environment holds it while the closure runs; `p` may then be that object itself.
 //!   A module's `const` is such an `s` for the whole program, and so is a `let` nothing assigns.
 //! - `p` is only read: whatever keeps it (a `return`, a closure, a store) moves or captures it.
 //!   A read of it that keeps the object (`kept.push(p)`, used again) shares it there.
@@ -27,7 +28,7 @@
 //! What the read tells the boxing pass stays the same: the object still has two names, so its
 //! type is counted when they are compared, and a part taken out of `p` is a share.
 
-use velt_sema::hir::{self, LocalId, TyId, TyKind, UseMode};
+use velt_sema::hir::{self, LocalId, PassMode, TyId, TyKind, UseMode};
 
 use super::flags::{GOES, PARTED};
 use super::place::part_root;
@@ -141,7 +142,8 @@ impl FnLower<'_, '_> {
         let Some(root) = part_root(place) else {
             return false;
         };
-        let object = self.lendable(ty) && !matches!(place.kind, hir::ExprKind::Local(..));
+        let other = !matches!(place.kind, hir::ExprKind::Local(..)) || self.kept_by_env(root);
+        let object = self.lendable(ty) && other;
         object && self.holds_to_the_end(root) && !self.frozen_root(place)
     }
 
@@ -231,10 +233,10 @@ impl FnLower<'_, '_> {
     /// for the call.
     pub(super) fn holds_to_the_end(&mut self, root: LocalId) -> bool {
         let lent = self.asyncx.is_none() && self.own_param(root);
-        let steady = self.steady(root);
+        let (steady, kept) = (self.steady(root), self.kept_by_env(root));
         let holder = &self.info[root.0 as usize];
         steady
-            && (lent || !holder.indirect)
+            && (lent || !holder.indirect || kept)
             && !holder.in_cell
             && holder.weak.is_none()
             && holder.gen.is_none()
@@ -254,6 +256,22 @@ impl FnLower<'_, '_> {
             _ => ty,
         };
         fate & PARTED == 0 || self.cx.counted(object)
+    }
+
+    /// Is `l` a value this closure captured that no code gives another one? Its environment holds it, and
+    /// lives while the closure runs, as all that a closure reads after a call does.
+    fn kept_by_env(&self, l: LocalId) -> bool {
+        let Some(hir::Def::Fn(f)) = self.cx.cur_def.map(|d| self.cx.hir.def(d)) else {
+            return false;
+        };
+        let local = &f.body.locals[l.0 as usize];
+        self.asyncx.is_none()
+            && !f.is_async
+            && !f.is_generator
+            && !local.boxed
+            && !local.mutable
+            && (f.captures.iter())
+                .any(|c| c.inner == l && matches!(c.mode, PassMode::Owned | PassMode::Copy))
     }
 
     /// Is `l` a param of the function being lowered (not a capture)?

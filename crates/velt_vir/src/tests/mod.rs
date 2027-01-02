@@ -115,6 +115,7 @@ mod view_reads;
 mod vir_ext;
 mod vtable_word;
 mod walk_answers;
+mod walks_lent;
 mod wasm_promises;
 mod with_pads;
 mod yield_cancel;

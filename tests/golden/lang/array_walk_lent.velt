@@ -1,0 +1,143 @@
+// Methods that only walk a list, called on one that other code holds too: what they give back is the
+// program's own, also where their callback changes the list, the variable or the field it is read from.
+type Handler = (n: number) => void;
+
+class Item {
+  constructor(public id: string, public n: number) {}
+}
+
+// How callbacks reach the store another way.
+const stores: Store[] = [];
+
+class Store {
+  items: Item[] = [];
+  without(id: string): void {
+    this.items = this.items.filter((x) => x.id !== id);
+  }
+  at(id: string): number {
+    return this.items.findIndex((x) => x.id === id);
+  }
+  // Callbacks that give the field another list, or empty the one that is walked.
+  replaced(): Item[] {
+    return this.items.filter((x) => {
+      stores[0].items = [new Item("new", 0)];
+      return x.n > 1;
+    });
+  }
+  emptied(): string[] {
+    return this.items.slice().map((x) => {
+      stores[0].items.length = 0;
+      return x.id + x.n;
+    });
+  }
+  popped(): Item | undefined {
+    return this.items.find((x) => stores[0].items.pop() !== undefined && x.n === 1);
+  }
+}
+
+function bus() {
+  let handlers: Handler[] = [];
+  let seen = 0;
+  const wipe = (): void => {
+    handlers = [];
+  };
+  return {
+    on(h: Handler): () => void {
+      handlers.push(h);
+      return () => {
+        handlers = handlers.filter((x) => x !== h);
+      };
+    },
+    emit(n: number): number {
+      handlers.slice().forEach((h) => h(n));
+      handlers.forEach((h) => {
+        seen++;
+      });
+      return handlers.length;
+    },
+    clear(): boolean {
+      return handlers.some((h) => {
+        wipe();
+        h(0);
+        return false;
+      });
+    },
+    seen: () => seen,
+  };
+}
+
+// A set and an object that functions captured, whose owner goes while they run.
+type Emitter = { emit: (n: number) => number; on: (h: Handler) => void };
+
+function setBus(label: string): Emitter {
+  const handlers = new Set<Handler>();
+  const info = new Item(label + label, 1);
+  return {
+    emit: (n: number): number => {
+      const mine = info;
+      for (const h of handlers) {
+        h(n);
+      }
+      return handlers.size * 100 + mine.id.length + info.n;
+    },
+    on: (h: Handler): void => {
+      handlers.add(h);
+    },
+  };
+}
+
+const emitters: (Emitter | null)[] = [];
+
+function gone(): void {
+  emitters.push(setBus("first"));
+  let calls = 0;
+  for (let i = 0; i < 3; i++) {
+    emitters[0]!.on((n) => {
+      calls += n;
+      if (i === 1) {
+        // The one that runs, and all it captured, has no other owner now.
+        emitters[0]!.emit = () => -1;
+        emitters[0] = null;
+        emitters.length = 0;
+      }
+    });
+  }
+  console.log(emitters[0]!.emit(2), calls, emitters.length);
+}
+
+function main(): void {
+  gone();
+  const s = new Store();
+  stores.push(s);
+  for (const [i, id] of ["a", "b", "c", "d"].entries()) {
+    s.items.push(new Item(id + id, i));
+  }
+  const held = s.items;
+  s.without("bb");
+  console.log(held.length, s.items.map((x) => x.id), s.at("cc"), s.at("bb"));
+  console.log(s.replaced().map((x) => x.id), s.items.map((x) => x.id));
+  s.items = held;
+  console.log(s.popped()?.id, s.items.length);
+  console.log(s.emptied(), held.length);
+
+  const b = bus();
+  let sum = 0;
+  const offs = [1, 2, 3].map((k) =>
+    b.on((n) => {
+      sum += n * k;
+    }),
+  );
+  offs.push(
+    b.on(() => {
+      offs[0]();
+    }),
+  );
+  console.log(b.emit(1), b.emit(2), sum, b.seen());
+  offs[1]();
+  console.log(b.emit(1), sum, b.clear(), b.emit(5), sum);
+  const rows = [["x", "y"], ["z"]];
+  const all = rows;
+  console.log(rows[0].map((r) => r + "!"), all[0].includes("y"), rows[1].indexOf("z"));
+}
+
+main();
