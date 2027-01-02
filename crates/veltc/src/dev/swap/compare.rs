@@ -19,14 +19,15 @@ pub(super) type Unlike = (Result<Program, driver::BuildError>, String);
 
 /// The sources built cold into `cold`, which starts from the counted types the warm build started
 /// from: `Ok` when that gives `program` and the diagnostics of `warm`, else the cold build and
-/// where the two first differ.
+/// where the two first differ. `library`: the warm one has std's modules in the hook library.
 pub(super) fn verify(
     opts: &BuildOptions,
     warm: &Session,
     program: &Program,
     cold: &mut Session,
+    library: bool,
 ) -> Result<(), Box<Unlike>> {
-    let built = driver::compile_for_jit(cold, opts);
+    let built = driver::compared_with_library(library, || driver::compile_for_jit(cold, opts));
     let (said, says) = (warm.render_diagnostics(), cold.render_diagnostics());
     let why = match &built {
         Err(_) => "the cold build fails".to_string(),
