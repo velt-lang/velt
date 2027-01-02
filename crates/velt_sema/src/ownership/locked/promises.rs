@@ -20,13 +20,15 @@ use velt_common::{Diagnostic, Span};
 use super::dispatch::dispatched;
 use super::gives::passed_fns;
 use super::own_copies::Copies;
-use super::regions::{Regions, GIVEN, IN, MOVED};
-use super::stores::wrap;
+use super::regions::{Regions, GIVEN, IN, MOVED, OUT};
+use super::stores::{stored_closures, unshared, wrap};
 use super::summary::outer_mode;
 use super::summary::Summaries;
-use crate::body::places::is_place;
+use crate::body::places::{is_place, place_root};
 use crate::ctx::Ctx;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Stmt, TyId, UseMode};
+use crate::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, Stmt, TyId, TyKind, UseMode,
+};
 use crate::visit::{self, VisitMut};
 
 /// A promise made from the locked value.
@@ -138,6 +140,13 @@ impl Promises<'_, '_, '_, '_, '_, '_> {
             self.copy_given(e.span, callee, args, given);
             return;
         }
+        // (An async generator runs as a promise does, when it is asked for the next value.)
+        if let Callee::Def(g, _) = callee {
+            let info = self.cx.fn_info(*g);
+            if info.is_async_gen {
+                self.copy_given(e.span, callee, args, (0..args.len()).collect());
+            }
+        }
         // A call by name follows its callee's summary; a dispatched one, each method it may run.
         for &(g, a) in self.s.dispatch.hidden(e.span) {
             let promises = self.s.get(g).is_some_and(|s| s.promises & 1 != 0);
@@ -184,6 +193,9 @@ impl Promises<'_, '_, '_, '_, '_, '_> {
             return;
         }
         for i in at {
+            if let (true, E::Closure(n)) = (self.copy, &unshared(&args[i]).kind) {
+                self.copies.param(self.r, *n, span);
+            }
             let b = self.r.mentions(self.cx, self.def, &args[i]);
             if !self.copy || b & GIVEN == 0 || b & (IN | MOVED) != 0 {
                 continue;
@@ -191,14 +203,53 @@ impl Promises<'_, '_, '_, '_, '_, '_> {
             if self.copies.runs(&args[i]) || self.cx.owns_uncopyable(args[i].ty) {
                 continue;
             }
+            // (A copy of a function that changes what it captured would be one of another task. One that isn't known
+            // stays as it is.)
+            let f = matches!(
+                self.cx.ty.kind(args[i].ty),
+                TyKind::FnPtr { .. } | TyKind::Closure(_)
+            );
+            if f && is_place(unshared(&args[i])) {
+                self.copies.by_name(self.r, self.def, &args[i]);
+                continue;
+            }
             // (What a promise uses was copied where that was started.)
             if self.cx.holds_promise(args[i].ty) {
                 continue;
             }
             let changes = self.changes(callee, i);
-            self.copies.argument(&args[i], span, changes);
+            self.copies
+                .argument((self.r, self.def), &args[i], span, changes);
             copy_arg(self.cx, &mut args[i]);
         }
+    }
+
+    /// A closure written where it is stored outside the lock (`out.push(() => run(e));`) is called there: it captures
+    /// copies, as one that a promise runs.
+    fn goes_out(&mut self, e: &Expr) {
+        let (into, values) = match &e.kind {
+            E::Assign { place, value } => (&**place, std::slice::from_ref(&**value)),
+            E::Call { args, .. } if args.len() > 1 => (&args[0], &args[1..]),
+            _ => return,
+        };
+        let Some(root) = place_root(into) else {
+            return;
+        };
+        if self.r.get(self.def, root) & (IN | MOVED | OUT) != OUT {
+            return;
+        }
+        let mut closures = vec![];
+        for v in values {
+            stored_closures(unshared(v), &mut closures);
+            let f = matches!(
+                self.cx.ty.kind(v.ty),
+                TyKind::FnPtr { .. } | TyKind::Closure(_)
+            );
+            if f && closures.is_empty() {
+                self.copies.by_name(self.r, self.def, v);
+            }
+        }
+        self.copies.run(closures);
     }
 
     /// May `callee` change its parameter `i`?
@@ -303,6 +354,7 @@ impl VisitMut for Promises<'_, '_, '_, '_, '_, '_> {
 
     fn expr(&mut self, e: &mut Expr) {
         if self.copy {
+            self.goes_out(e);
             self.copies.closure(self.cx, self.r, self.def, e);
         }
         match &e.kind {

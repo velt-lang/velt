@@ -1,0 +1,27 @@
+// A locked value that holds promises (requests on their way) can't be copied. An async closure that is done with the value
+// when it waits needs no copy.
+async function load(k: string): Promise<number> {
+  await yieldNow();
+  return k.length;
+}
+
+class Cache {
+  hits = 0;
+  pending = new Map<string, Promise<number>>();
+}
+
+async function main(): Promise<void> {
+  const m = shared(new Mutex<Cache>(new Cache()));
+  const ps: Promise<number>[] = [];
+  m.with((c) => {
+    const count = async (): Promise<number> => {
+      c.hits++;
+      const n = c.hits;
+      await yieldNow();
+      return n * 10;
+    };
+    ps.push(count(), count());
+  });
+  console.log(await ps[0], await ps[1], m.with((c) => c.hits), await load("abc"));
+}
+await main();

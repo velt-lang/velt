@@ -1,0 +1,73 @@
+// An object that a lock's callback makes and the locked value keeps, used by a promise or by a function that goes out of
+// the lock: each of these has a copy of its own, however the object gets into the value.
+class Nd {
+  id = 1;
+}
+
+class Store {
+  more: Nd[] = [];
+}
+
+async function read(d: Nd): Promise<number> {
+  await yieldNow();
+  return d.id;
+}
+
+async function change(d: Nd): Promise<number> {
+  await yieldNow();
+  d.id += 100;
+  return d.id;
+}
+
+async function main(): Promise<void> {
+  const m = shared(new Mutex<Store>(new Store()));
+  const out: (() => Promise<number>)[] = [];
+  const ps: Promise<number>[] = [];
+  m.with((s) => {
+    const a = new Nd();
+    s.more.push(a);
+    out.push(async () => {
+      await yieldNow();
+      a.id += 100;
+      return a.id;
+    });
+    const b = new Nd();
+    s.more.push(b);
+    out.push(() => read(b));
+    const c = new Nd();
+    s.more.push(c);
+    out.push(() => change(c));
+  });
+  m.with((s) => {
+    const put = (x: Nd): void => {
+      s.more.push(x);
+    };
+    const d = new Nd();
+    put(d);
+    ps.push(read(d));
+    const make = (): Nd => {
+      const x = new Nd();
+      s.more.push(x);
+      return x;
+    };
+    ps.push(read(make()));
+    const start = (x: Nd): void => {
+      s.more.push(x);
+      ps.push(read(x));
+    };
+    start(new Nd());
+  });
+  m.with((s) => {
+    for (const x of s.more) {
+      x.id = 50;
+    }
+  });
+  for (const f of out) {
+    console.log("out", await f());
+  }
+  for (const p of ps) {
+    console.log("promise", await p);
+  }
+  console.log(m.with((s) => s.more.map((x) => x.id).join()));
+}
+await main();

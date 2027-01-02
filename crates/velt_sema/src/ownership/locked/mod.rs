@@ -49,6 +49,7 @@ mod stores;
 mod summary;
 mod taken_in;
 mod values;
+mod waits;
 mod wrapped;
 
 pub(crate) use of_unit::{of as of_unit, OfUnit};
@@ -368,7 +369,11 @@ fn crossings_by(
     let std = cx.scopes[cx.fn_info(c).module].is_std;
     let (mut made, mut instead) = (vec![], vec![]);
     let (mut unseen, mut without) = (vec![], vec![]);
-    let closures = own_copies::Closures::of(cx, &r, bodies);
+    let (mut later, mut done) = (FxHashSet::default(), FxHashSet::default());
+    let mut closures = own_copies::Closures::of(cx, &r, bodies);
+    if !std {
+        unseen.extend(closures.find_whole(cx, &r, s, c, bodies));
+    }
     for (d, f) in bodies.iter_mut() {
         // An async closure's body runs when it is called (that call makes the promise).
         if *d == c || !cx.fn_info(*d).is_async {
@@ -383,6 +388,8 @@ fn crossings_by(
                 !std,
             ));
             copies.finish(f);
+            later.extend(copies.later);
+            done.extend(copies.made);
             instead.extend(copies.instead);
             unseen.extend(copies.missed);
             without.extend(copies.without);
@@ -392,7 +399,10 @@ fn crossings_by(
         bodies.clone_from_slice(&before);
         return None;
     }
-    own_copies::capture_copies(bodies, &instead);
+    let (more, missed) = own_copies::give_copies(cx, &r, &closures, bodies, later, done);
+    instead.extend(more);
+    unseen.extend(missed);
+    own_copies::capture_copies(&mut r, &closures, bodies, &instead);
     let mut unfixable = vec![];
     if let Some((_, f)) = bodies.iter().find(|(d, _)| *d == c) {
         unfixable.extend(resource_results(cx, &r, c, f));
@@ -410,6 +420,9 @@ fn crossings_by(
             unfixable.extend(read_results(cx, &r, c, f));
         }
         unfixable.extend(stored_then_given(&r));
+    }
+    if !std {
+        closures.split(cx, &r, s, c, bodies);
     }
     Some(Crossings {
         made,

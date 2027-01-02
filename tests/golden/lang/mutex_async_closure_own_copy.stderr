@@ -1,1 +1,1 @@
-:43:7: warning: this changes the locked value after an `await`, when `with` has released the lock
+:43:7: warning: this changes a copy of `g`: the promise runs after `with` releases the lock, and `g` is in the locked value, which doesn't get the change

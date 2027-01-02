@@ -1,6 +1,6 @@
 // An async closure that a lock's callback calls and that reads the locked value has its own copy of it, as the promise
-// runs when the lock is released. One that changes the value after an `await` does so without the lock, which is warned
-// about; before the first one it is under the lock. (Node has the one value.)
+// runs when the lock is released. What it changes before its first `await` is changed in the value; after it, in the copy,
+// which is warned about. (Node has the one value.)
 class D {
   l: number[] = [1, 2, 3];
 }

@@ -7,14 +7,15 @@ use rustc_hash::FxHashSet;
 use velt_common::{Diagnostic, Span};
 
 use super::handles::is_handle;
+use super::own_copies::changes_param;
 use super::regions::holds_shared;
 use super::summary::{outer_mode, Summaries};
 use super::values;
 use crate::body::places::place_root;
 use crate::ctx::Ctx;
 use crate::hir::{
-    Capture, Def, DefId, Expr, ExprKind as E, LocalId, PassMode, Stmt, StmtKind as S, TyId, TyKind,
-    UseMode,
+    Callee, Capture, Def, DefId, Expr, ExprKind as E, LocalId, PassMode, Stmt, StmtKind as S, TyId,
+    TyKind, UseMode,
 };
 use crate::visit::{self, VisitMut};
 
@@ -58,7 +59,7 @@ pub(super) fn later_uses(
         if !seen.insert(l) {
             continue;
         }
-        let Some(use_at) = later(cx, f, l, at, how == Stored::Plain) else {
+        let Some(use_at) = later(cx, (how == Stored::Plain).then_some(&mut *res), f, l, at) else {
             continue;
         };
         if !reported.insert(use_at) {
@@ -113,11 +114,18 @@ fn resource_used_later(cx: &mut Ctx, name: &str, ty: TyId, use_at: Span, stored:
 /// source, or anywhere in a loop around `at` that does not declare `l` (the next iteration;
 /// one declaring it has a new `l` each time).
 pub(super) fn later_use(cx: &mut Ctx, f: DefId, l: LocalId, at: Span) -> Option<Span> {
-    later(cx, f, l, at, false)
+    later(cx, None, f, l, at)
 }
 
-/// [`later_use`]; with `changes`, only one that changes what `l` is.
-fn later(cx: &mut Ctx, f: DefId, l: LocalId, at: Span, changes: bool) -> Option<Span> {
+/// [`later_use`]; with `res`, only one that changes what `l` is.
+fn later(
+    cx: &mut Ctx,
+    mut res: Option<&mut values::Resolver>,
+    f: DefId,
+    l: LocalId,
+    at: Span,
+) -> Option<Span> {
+    let changes = res.is_some();
     let Some(Def::Fn(mut body)) = cx.defs[f.0 as usize].take() else {
         return None;
     };
@@ -128,6 +136,8 @@ fn later(cx: &mut Ctx, f: DefId, l: LocalId, at: Span, changes: bool) -> Option<
         loops: vec![],
         uses: vec![],
         decl: None,
+        calls: vec![],
+        given: vec![],
     };
     // Closures capturing `l` use it where they are made.
     visit::block(&mut body.body.block, &mut uses);
@@ -137,9 +147,22 @@ fn later(cx: &mut Ctx, f: DefId, l: LocalId, at: Span, changes: bool) -> Option<
         loops,
         uses,
         decl,
+        calls,
+        given,
         ..
     } = uses;
     let mut all = uses;
+    // A function value of which it is known that it changes what it is given.
+    for (callee, i, span) in calls {
+        let of = res.as_mut().and_then(|res| res.expr(cx, f, &callee));
+        let changes = |n: &DefId| match &cx.defs[n.0 as usize] {
+            Some(Def::Fn(g)) => changes_param(g, i),
+            _ => false,
+        };
+        if of.is_some_and(|of| of.iter().any(changes)) {
+            all.push(span);
+        }
+    }
     for (n, span) in captures {
         if let Some(Def::Fn(c)) = &cx.defs[n.0 as usize] {
             let used = |k: &Capture| !changes || k.mode == PassMode::BorrowMut;
@@ -156,6 +179,8 @@ fn later(cx: &mut Ctx, f: DefId, l: LocalId, at: Span, changes: bool) -> Option<
         .collect();
     all.into_iter()
         .filter(|u| !inside(*u, at))
+        // (A change of what it was given since is none of the stored object.)
+        .filter(|u| !changes || !given.iter().any(|g| g.lo >= at.hi && g.hi <= u.lo))
         .filter(|u| u.lo >= at.hi || around.iter().any(|lp| inside(*u, *lp)))
         .min_by_key(|u| u.lo)
 }
@@ -171,6 +196,10 @@ struct Uses {
     uses: Vec<Span>,
     /// The `let` / `const` statement declaring the local.
     decl: Option<Span>,
+    /// Calls of function values with the local: the function, the place among the arguments and where.
+    calls: Vec<(Expr, usize, Span)>,
+    /// Where the local is given another value.
+    given: Vec<Span>,
 }
 
 impl VisitMut for Uses {
@@ -195,6 +224,23 @@ impl VisitMut for Uses {
             }
             _ => false,
         };
+        if let (
+            true,
+            E::Call {
+                callee: Callee::Indirect(c),
+                args,
+            },
+        ) = (self.changes, &e.kind)
+        {
+            let of = args.iter().enumerate().filter(|(_, a)| root(a));
+            self.calls
+                .extend(of.map(|(i, _)| ((**c).clone(), i, e.span)));
+        }
+        if let E::Assign { place, .. } = &e.kind {
+            if matches!(place.kind, E::Local(l, _) if l == self.local) {
+                self.given.push(e.span);
+            }
+        }
         match &e.kind {
             E::Local(l, _) if *l == self.local && !self.changes => self.uses.push(e.span),
             E::Closure(n) => self.captures.push((*n, e.span)),

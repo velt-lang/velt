@@ -333,6 +333,25 @@ impl Regions {
         self.captured.get(&n).cloned().unwrap_or_default()
     }
 
+    /// Closure `n` captures `copy`, a variable of its own, as its `inner`, in place of `old`.
+    pub(super) fn captures_copy(
+        &mut self,
+        n: DefId,
+        inner: LocalId,
+        (old, copy): (LocalId, LocalId),
+    ) {
+        self.alias.remove(&(n, inner));
+        let of = self.captured.get_mut(&n).into_iter().flatten();
+        of.filter(|l| **l == old).for_each(|l| *l = copy);
+    }
+
+    /// Variable `k`, which is or holds the closures `of` alone, reaches what they capture, and nothing else.
+    pub(super) fn reaches_closures(&mut self, k: Key, of: &[DefId]) {
+        let all = of.iter().flat_map(|n| self.captures(*n));
+        let bits = all.fold(0, |b, l| b | self.get(k.0, l));
+        self.bits.insert(k, bits);
+    }
+
     /// The variable of the function making the callback that local `l` of body `d` is (a
     /// capture of the callback, or of a closure made in it), if any.
     pub(super) fn captured_var(&self, d: DefId, l: LocalId) -> Option<LocalId> {

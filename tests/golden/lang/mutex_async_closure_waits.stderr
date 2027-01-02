@@ -1,0 +1,2 @@
+:128:7: warning: this changes a copy of `g`: the promise runs after `with` releases the lock, and `g` is in the locked value, which doesn't get the change
+:96:9: warning: this changes a copy of `g`: the promise runs after `with` releases the lock, and `g` is in the locked value, which doesn't get the change
