@@ -1,0 +1,14 @@
+map_changed_after_spawn.velt:26:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:36:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:46:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:58:5: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:69:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:79:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:89:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:99:3: warning: `o` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:110:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:124:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:136:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:151:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:162:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was
+map_changed_after_spawn.velt:172:3: warning: `m` is changed after the `spawn` that gave a task a copy of it: the task goes on with the value as it was

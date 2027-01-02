@@ -13,6 +13,8 @@ use crate::hir::{
 
 use super::super::changes::in_library;
 use super::flow::{meet, Flow, Part};
+use super::keys::Key;
+use super::Whose;
 
 /// The part of an array, a `Map` or a `Set` its elements are, as a field.
 pub(super) const ELEMENT: &str = "[]";
@@ -159,6 +161,7 @@ pub(super) struct Touched {
     flows: FxHashMap<DefId, Option<Rc<Flow>>>,
     asked: FxHashMap<(Into, Vec<String>), Touch>,
     changes: FxHashMap<Into, Vec<Part>>,
+    entries: FxHashMap<(Into, Vec<String>, Key), bool>,
 }
 
 impl Touched {
@@ -210,6 +213,25 @@ impl Touched {
         let c = c.unwrap_or_default();
         self.changes.insert(into, c.clone());
         c
+    }
+
+    /// Is `into` certain to read what the `Map` or `Set` at `path` of the value it is given has: all of it,
+    /// or the entry `of`, a key as it has it?
+    pub fn reads_entries(&mut self, cx: &Ctx, into: Into, path: &[String], of: &Key) -> bool {
+        let key = (into, path.to_vec(), of.clone());
+        if let Some(r) = self.entries.get(&key) {
+            return *r;
+        }
+        // Of a call of itself: nothing more.
+        self.entries.insert(key.clone(), false);
+        let v = Whose::Local(into.1);
+        let r = self.flow(cx, into.0).is_some_and(|f| {
+            f.reads_entries(v, (path, of), false, &mut |i, rest| {
+                self.reads_entries(cx, i, rest, &of.within(cx, i.0, &f))
+            })
+        });
+        self.entries.insert(key, r);
+        r
     }
 
     /// May what `d` changes change after the call returned?
