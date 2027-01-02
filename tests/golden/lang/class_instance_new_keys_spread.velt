@@ -1,0 +1,92 @@
+// check: no leaks
+// A spread of an instance of a class that was given keys copies them, with the fields of the class the
+// instance is of, where its class is extended, has `#` fields alone, or is std's (#4511).
+class Base {
+  x = 1;
+  toJSON(): object {
+    return { ...this };
+  }
+}
+class Sub extends Base {
+  z = [3];
+}
+class Hidden {
+  #s = 7;
+  private kept = "text";
+  constructor(k: string) {
+    (this as any)[k] = 1;
+  }
+  copy(): object {
+    return { ...this };
+  }
+  secret(): number {
+    return this.#s + this.kept.length;
+  }
+}
+class Only {
+  #s = 7;
+  constructor(k: string) {
+    (this as any)[k] = [k];
+  }
+  copy(): object {
+    return { ...this };
+  }
+  secret(): number {
+    return this.#s;
+  }
+}
+const base = new Base();
+(base as any).e = 2;
+console.log(JSON.stringify(base), JSON.stringify({ base }), base.toJSON());
+const sub = new Sub();
+(sub as any).more = "a text that is long enough for the heap";
+const seen: Base = sub;
+const copy = { ...seen };
+console.log(copy, { ...sub }, { a: 0, ...seen, b: 1 }, { more: "", ...seen }, { ...seen, more: 0 });
+sub.z.push(4);
+(sub as any).more = "changed";
+(copy as any).x = 5;
+console.log(copy, seen.x, { ...seen });
+const plain: Base = new Sub();
+const { x, ...rest } = seen;
+console.log({ ...plain }, { ...new Base() }, x, rest, { ...{ ...seen } });
+console.log(Object.assign({}, seen), Object.assign({ x: 0, q: 1 }, seen as object));
+const hidden = new Hidden("dyn");
+console.log(hidden.copy(), Object.keys({ ...hidden }).join(), hidden.secret());
+const only = new Only("dyn");
+console.log(only.copy(), { ...only }, Object.assign({}, only), only.secret(), { ...only, last: 1 });
+const list: Base[] = [base, sub, plain];
+console.log(JSON.stringify(list.map((b) => ({ ...b, n: Object.keys(b).length }))));
+const err = new TypeError("boom");
+(err as any).code = "E1";
+console.log(({ ...err } as any).code);
+// Only an instance of the class that extends was given one.
+class Above {
+  x = 1;
+}
+class Below extends Above {
+  z = 3;
+}
+class Same extends Above {}
+function spread(k: Above): unknown {
+  return { ...k };
+}
+const below = new Below();
+(below as any).e = [1];
+const same = new Same();
+(same as any).e = "same";
+console.log(spread(below), spread(same), spread(new Above()), spread(new Below()));
+console.log(JSON.stringify([below, same, new Above()].map((k: Above) => ({ ...k, i: 1 }))));
+function others({ x, ...r }: Above): string {
+  return JSON.stringify(r) + x;
+}
+console.log(others(below), others(same), others(new Above()));
+const read: { x: number; e?: unknown } = { ...(below as Above) };
+console.log(read.e, Object.keys(read).join());
+function listed(u: Above): void {
+  const held: any = u;
+  console.log(Object.keys(u), JSON.stringify(u), u, held.e);
+  console.log("e" in u, "z" in u, Object.hasOwn(u, "e"), "e" in held);
+  for (const k in u) console.log(k, held[k]);
+}
+for (const u of [below, same, new Above()]) listed(u);

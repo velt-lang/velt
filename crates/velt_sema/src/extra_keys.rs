@@ -307,6 +307,22 @@ impl Ctx<'_> {
         may
     }
 
+    /// May a view add a field to an instance of class `d`, or of one that extends it? A `no` is noted, for
+    /// all of them.
+    #[track_caller]
+    pub(crate) fn may_be_given_keys(&self, d: DefId) -> bool {
+        let some = !self.object_impls.views.added_classes.is_empty();
+        let may = some
+            && (self.gains_field(d)
+                || (crate::ownership::subclasses_now(self, d).into_iter())
+                    .any(|s| self.gains_field(s)));
+        if !may {
+            let who = std::panic::Location::caller();
+            crate::view_refusal::early::told_no_field_below(self, d, who);
+        }
+        may
+    }
+
     /// [`Self::may_gain_field`], for who leaves the noting to others.
     pub(crate) fn gains_field(&self, d: DefId) -> bool {
         let names = &self.object_impls.views.added_classes;

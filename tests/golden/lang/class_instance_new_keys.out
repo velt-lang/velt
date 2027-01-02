@@ -1,0 +1,41 @@
+P {"x":1,"extra":"p"} x,extra x,extra [["x",1],["extra","p"]] true true p
+P { x: 1, extra: 'p' }
+{"x":1,"extra":"p"}
+2 moved 2 moved
+Q {"x":9,"y":2,"extra":{"deep":[1]}} x,y,extra x,y,extra [["x",9],["y",2],["extra",{"deep":[1]}]] true true { deep: [ 1 ] }
+Q { x: 9, y: 2, extra: { deep: [ 1 ] } }
+{"x":9,"y":2,"extra":{"deep":[1]}}
+9 18
+Q as P {"x":1,"y":2,"extra":1} x,y,extra x,y,extra [["x",1],["y",2],["extra",1]] true true 1
+Q { x: 1, y: 2, extra: 1 }
+{"x":1,"y":2,"extra":1}
+G {"v":"v","extra":null} v,extra v,extra [["v","v"],["extra",null]] true true null
+G { v: 'v', extra: null }
+{"v":"v","extra":null}
+G number, none {"v":5} v v [["v",5]] false false undefined
+G { v: 5 }
+{"v":5}
+Opt {"a":5,"b":2} a,b,extra a,b,extra [["a",5],["b",2],["extra",null]] true true undefined
+Opt { a: 5, b: 2, extra: undefined }
+{"a":5,"b":2}
+5
+Priv {"z":3,"extra":true} z,extra z,extra [["z",3],["extra",true]] true true true
+Priv { z: 3, extra: true }
+{"z":3,"extra":true}
+1
+Self {"a":7,"extra":4,"other":1} a,extra,other a,extra,other [["a",7],["extra",4],["other",1]] true true 4
+Self { a: 7, extra: 4, other: 1 }
+{"a":7,"extra":4,"other":1}
+Record {"x":1,"extra":1,"k1":2} x,extra,k1 x,extra,k1 [["x",1],["extra",1],["k1",2]] true true 1
+P { x: 1, extra: 1, k1: 2 }
+{"x":1,"extra":1,"k1":2}
+deleted {"x":1,"k1":2} x,k1 x,k1 [["x",1],["k1",2]] false false undefined
+P { x: 1, k1: 2 }
+{"x":1,"k1":2}
+1 E1 extra,code m
+2 why,extra w mine
+3 0
+4 1 1
+[{"x":1},{"x":1,"extra":"second"}]
+p true 1
+{ x: 1, extra: 'p' }

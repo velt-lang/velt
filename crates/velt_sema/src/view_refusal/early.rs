@@ -79,6 +79,8 @@ pub(crate) struct Early {
     doubt_extends: Cell<Option<&'static str>>,
     /// The classes someone asked about whether an instance may gain a field, and was told no.
     doubt_classes: RefCell<FxHashMap<DefId, &'static Location<'static>>>,
+    /// As `doubt_classes`, of an instance of the class or of one that extends it.
+    doubt_below: RefCell<FxHashMap<DefId, &'static Location<'static>>>,
     /// Someone asked for all the classes whose instances may gain one.
     doubt_all: Cell<bool>,
 }
@@ -141,24 +143,45 @@ pub(crate) fn told_no_field(cx: &Ctx, d: DefId, who: &'static Location<'static>)
     asked.entry(d).or_insert(who);
 }
 
+/// [`told_no_field`] of class `d` and every one that extends it (`Ctx::may_be_given_keys`).
+pub(crate) fn told_no_field_below(cx: &Ctx, d: DefId, who: &'static Location<'static>) {
+    let mut asked = cx.views_early.doubt_below.borrow_mut();
+    asked.entry(d).or_insert(who);
+}
+
 /// The classes whose instances may gain a field (`Views::added_classes`) are asked for, all of them.
 pub(crate) fn told_all_fields(cx: &Ctx) {
     cx.views_early.doubt_all.set(true);
 }
 
-/// Did the round ask about one of `classes` ([`told_no_field`])? Who did, for `VELT_SEMA_TIMINGS`.
+/// Did the round ask about one of `classes` ([`told_no_field`], [`told_no_field_below`])? Who did, for
+/// `VELT_SEMA_TIMINGS`.
 fn asked_of(cx: &Ctx, classes: &[String]) -> bool {
+    if classes.is_empty() {
+        return false;
+    }
     let asked = cx.views_early.doubt_classes.borrow();
     let name = |d: &DefId| cx.adt(*d).map(|a| a.qual_name.clone());
     let mut of: Vec<_> = (asked.iter())
         .filter_map(|(d, who)| Some((name(d).filter(|n| classes.contains(n))?, who)))
         .map(|(n, who)| format!("{n} by {}:{}", who.file(), who.line()))
         .collect();
+    let below = cx.views_early.doubt_below.borrow();
+    if !below.is_empty() {
+        let gains = |d: DefId| Some(&cx.adt(d)?.qual_name).filter(|n| classes.contains(n));
+        for &d in cx.adt_defs().iter() {
+            let Some(n) = gains(d) else { continue };
+            let base = |d: &DefId| Some(cx.class_of(cx.adt(*d)?.base?)?.0);
+            let chain = std::iter::successors(Some(d), base).take(64);
+            let who = chain.filter_map(|d| below.get(&d)).next();
+            of.extend(who.map(|who| format!("{n} by {}:{}", who.file(), who.line())));
+        }
+    }
     of.sort_unstable();
     if !of.is_empty() {
         crate::timings::say(|| format!("views: fields of classes asked: {}", told(&of)));
     }
-    !classes.is_empty() && (cx.views_early.doubt_all.get() || !of.is_empty())
+    cx.views_early.doubt_all.get() || !of.is_empty()
 }
 
 /// At the end of a round that expected views that add fields: takes those of `classes`, which it found

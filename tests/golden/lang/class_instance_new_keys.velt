@@ -1,0 +1,34 @@
+// check: no leaks
+// A new key written to an instance of a class through an `any` or a `Record` made of it is a property of the
+// instance, as in JavaScript: it is listed, spread and written as JSON, also for a class that extends it, a
+// generic one and std's own (#4511).
+class P { x = 1; get double(): number { return this.x * 2; } move(): string { return "moved"; } }
+class Q extends P { y = 2; }
+class G<T> { constructor(v: T) { this.v = v; } v: T; }
+class Opt { a?: number; b = 2; }
+class Priv { #s = 1; z = 3; secret(): number { return this.#s; } }
+class Self { a = 1; constructor(more: Record<string, number>) { for (const k of Object.keys(more)) (this as any)[k] = more[k]; } }
+function tell(name: string, o: object): void {
+  const a: any = o;
+  const ks: string[] = []; for (const k in a) ks.push(k);
+  console.log(name, JSON.stringify(o), Object.keys(o).join(), ks.join(), JSON.stringify(Object.entries(a)), "extra" in a, Object.hasOwn(a, "extra"), a.extra);
+  console.log(o);
+  console.log(JSON.stringify({ ...a }));
+}
+const p = new P(); (p as any).extra = "p"; tell("P", p);
+console.log(p.double, p.move(), (p as any).double, (p as any).move());
+const q = new Q(); const qa: any = q; qa.extra = { deep: [1] }; qa.x = 9; tell("Q", q); console.log(q.x, q.double);
+const asP: P = new Q(); (asP as any).extra = 1; tell("Q as P", asP);
+const g = new G("v"); (g as any).extra = null; tell("G", g);
+const g2 = new G(5); tell("G number, none", g2);
+const o = new Opt(); (o as any).extra = undefined; (o as any).a = 5; tell("Opt", o); console.log(o.a);
+const s = new Priv(); (s as any).extra = true; tell("Priv", s); console.log(s.secret());
+tell("Self", new Self({ extra: 4, a: 7, other: 1 }));
+const r = new P() as any as Record<string, any>; r["extra"] = 1; r["k" + 1] = 2; tell("Record", r); delete r["extra"]; tell("deleted", r);
+const e = new Error("m"); (e as any).extra = 1; (e as any).code = "E1"; console.log((e as any).extra, (e as any).code, Object.keys(e).join(), e.message);
+class MyErr extends Error { why = "w"; } const me = new MyErr("mine"); (me as any).extra = 2; console.log((me as any).extra, Object.keys(me).join(), me.why, me.message);
+const date = new Date(0); (date as any).extra = 3; console.log((date as any).extra, date.getTime());
+const m = new Map<string, number>([["a", 1]]); (m as any).extra = 4; console.log((m as any).extra, m.get("a"), m.size);
+const list = [new P(), new P()]; (list[1] as any).extra = "second"; console.log(JSON.stringify(list));
+const back = (p as any) as P; console.log((back as any).extra, back === p, back.x);
+console.log(Object.assign({}, p as object) as any);

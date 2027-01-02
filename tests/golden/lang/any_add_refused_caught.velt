@@ -3,12 +3,17 @@
 // `catch` around the write takes, and the program goes on; also from a function that has none.
 class Row { n: i32 = 0; }
 
+// (A write that names the object adds the key: class_instance_new_keys.)
+function asAny(o: any): any {
+  return o;
+}
+
 function put(r: any, v: any): void {
   r.other = v;
 }
 
 const row = new Row();
-const r: any = row;
+const r: any = asAny(row);
 try {
   r.zz = "a text that is long enough for the heap";
   console.log("no");

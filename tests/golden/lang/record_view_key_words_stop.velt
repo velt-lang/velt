@@ -2,10 +2,14 @@
 // (`field_alphb`, `field_alpha`), written through a view of a class instance: it is no field, so
 // the write stops the program with Node's `TypeError` naming it (#4472; record_view_key_words),
 // the field keeping its value. Node twin: record_view_key_words_stop.mjs (the instance sealed).
+// (Nothing says what `x` holds: a write that names the object adds the key.)
+function asAny(o: any): any {
+  return o;
+}
 class P {
   field_alpha = 0;
 }
-const x: any = new P();
+const x: any = asAny(new P());
 const r = x as Record<string, any>;
 const head = "field_alp";
 r[head + "ha"] = 1;
