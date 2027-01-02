@@ -566,6 +566,8 @@ with_proxied_hooks! {
     sched_module_state => lang_hooks_sched, "schedModuleState", sig((usize, u64) -> usize), lowered, prebuilt;
     sched_module_block => lang_hooks_sched, "schedModuleBlock", sig((usize) -> usize), lowered, prebuilt;
     sched_module_ready => lang_hooks_sched, "schedModuleReady", sig((usize, u64) -> void), lowered, prebuilt;
+    /// `main` of a program whose module state can hold a promise (velt_vir `state_promises`).
+    sched_module_promises => lang_hooks_sched, "schedModulePromises", sig(() -> void), lowered, prebuilt;
 
     // syntax.velt: what the parser writes some syntax as (velt_syntax `ast_names.rs`).
     /// `value satisfies T`.
