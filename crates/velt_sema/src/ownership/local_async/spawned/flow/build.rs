@@ -291,6 +291,7 @@ impl Build<'_, '_> {
             S::Block(b) => self.block(b),
             S::If { cond, then, els } => {
                 self.expr(cond);
+                self.flow.tests(self.cx, cond, self.cur);
                 self.either(
                     |b| b.block(then),
                     |b| {
@@ -620,10 +621,12 @@ impl Build<'_, '_> {
             }
             E::Logical { lhs, rhs, .. } => {
                 self.expr(lhs);
+                self.flow.tests(self.cx, lhs, self.cur);
                 self.either(|b| b.expr(rhs), |_| {});
             }
             E::If { cond, then, els } => {
                 self.expr(cond);
+                self.flow.tests(self.cx, cond, self.cur);
                 self.either(|b| b.expr(then), |b| b.expr(els));
             }
             E::Match { scrutinee, arms } => {
@@ -646,6 +649,7 @@ impl Build<'_, '_> {
                 } else {
                     self.expr(scrutinee);
                 }
+                self.flow.tests(self.cx, scrutinee, self.cur);
                 let end = self.node();
                 let mut test = self.step();
                 for (i, a) in arms.iter().enumerate() {

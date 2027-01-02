@@ -20,6 +20,7 @@ use super::Whose;
 mod build;
 mod found;
 mod later;
+mod maybe;
 mod renewed;
 mod replaced;
 mod same;
@@ -67,7 +68,7 @@ pub(super) struct Place {
 #[derive(Clone)]
 pub(super) struct Part {
     pub fields: Vec<String>,
-    /// It is on every way through the body.
+    /// It is on every way through the body, or [`each`](Self::each).
     pub sure: bool,
     /// It only adds to what is there.
     pub adds: bool,
@@ -75,7 +76,8 @@ pub(super) struct Part {
     pub same: bool,
     /// It gives it that (`r.n = r.n`).
     itself: bool,
-    /// It is made to each element of an array by a callback, or in a loop over a copy: where there is one.
+    /// It is made to each element of an array by a callback, or in a loop over a copy: where there is one. Or
+    /// not on every way through the body ([`Flow::maybe`]).
     pub each: bool,
     /// It is one of [`found::Found`]: a warning, as `each` is.
     pub added: bool,
@@ -163,6 +165,8 @@ pub(super) struct Flow {
     renewed: renewed::Renewed,
     /// What this check alone follows.
     found: found::Found,
+    /// The places asked whether there is something ([`maybe`]).
+    tested: Vec<maybe::Test>,
     /// The closures `const`s and variables are declared with.
     closures: FxHashMap<LocalId, DefId>,
     /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
@@ -234,13 +238,14 @@ impl Flow {
             };
             let of = self.newness(*w, a.at, levels);
             let itself = self.found.itself.contains(&a.span);
+            let maybe = !self.runs(a.at) && self.maybe(v, a, a.span);
             found.push(Part {
                 fields,
-                sure: self.runs(a.at) && of != New::Itself && !(added && itself),
+                sure: (maybe || self.runs(a.at)) && of != New::Itself && !(added && itself),
                 adds: *adds,
                 same: self.same.contains(&a.span),
                 itself,
-                each: added && self.may_miss(*w, a.span),
+                each: maybe || added && self.may_miss(*w, a.span),
                 added,
                 levels,
                 held: of == New::Holder,
@@ -254,7 +259,8 @@ impl Flow {
                 let Some((p, added)) = p else { continue };
                 // Of a function that isn't a method, only that it may.
                 let each = self.found.each.contains(&a.at) && self.named_once(*w);
-                let sure = (a.method || each) && self.runs(a.at);
+                let maybe = !self.runs(a.at) && self.maybe(v, a, a.span);
+                let sure = (a.method || each) && (maybe || self.runs(a.at));
                 let unnamed = self.unnamed.contains(&a.span);
                 for x in ask(into) {
                     let levels = a.fields.len() + x.levels;
@@ -270,7 +276,7 @@ impl Flow {
                         adds: x.adds,
                         same: x.same,
                         itself: x.itself,
-                        each: x.each || each || added && self.may_miss(*w, a.span),
+                        each: x.each || each || maybe || added && self.may_miss(*w, a.span),
                         added: x.added || added,
                         levels,
                         held,

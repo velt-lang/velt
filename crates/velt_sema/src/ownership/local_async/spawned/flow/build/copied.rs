@@ -6,13 +6,13 @@
 use crate::ctx::Ctx;
 use crate::hir::{
     AdtKind, Block, Callee, Def, Expr, ExprKind as E, Intrinsic, Lit, LocalId, Pat, PatKind,
-    StmtKind as S, TyKind,
+    StmtKind as S, TyId, TyKind,
 };
 use crate::ownership::local_async::changes::in_library;
 
 use super::super::super::touched::{
-    any_element, changes_it, element_params, given, is_any, is_method, is_unnumbered, object,
-    Given, Into, ELEMENT,
+    any_element, changes_it, container, element, element_params, given, is_any, is_method,
+    is_unnumbered, object, Given, Into, ELEMENT,
 };
 use super::super::super::{unshared, Whose};
 use super::super::{member, place};
@@ -97,8 +97,12 @@ fn element_by(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
     let E::Call { callee, args } = &unshared(e).kind else {
         return None;
     };
-    let of = args.first().filter(|a| holds_objects(cx, a))?;
     let m = method(cx, callee).filter(|m| *m == "at" || FINDS.contains(m))?;
+    let holds = |a: &&Expr| match m {
+        "get" => maps_objects(cx, a),
+        _ => holds_objects(cx, a),
+    };
+    let of = args.first().filter(holds)?;
     let itself = written(cx, of);
     let index = args.get(1).filter(|_| m == "at" && itself.is_some());
     let (v, mut fields) = itself.or_else(|| source(cx, of))?;
@@ -158,8 +162,16 @@ fn asserted(e: &Expr) -> Option<&Expr> {
     }
 }
 
-/// The methods of an array that give an element, if there is one.
-const FINDS: [&str; 2] = ["find", "findLast"];
+/// The methods of an array, and of a `Map`, that give an element, if there is one.
+const FINDS: [&str; 3] = ["find", "findLast", "get"];
+
+/// Is `e` a `Map` whose values are objects, each the one it was given?
+fn maps_objects(cx: &Ctx, e: &Expr) -> bool {
+    let ty = unshared(e).ty;
+    let map =
+        container(cx, ty) && matches!(cx.ty.kind(ty), TyKind::Adt(_, args) if args.len() == 2);
+    map && element(cx, ty).is_some_and(|of| is_one_object(cx, of))
+}
 
 /// Is `e` an array whose elements are objects, each the one it was given: not values of their own (a declared
 /// `struct`), nor numbers and the like?
@@ -167,12 +179,17 @@ fn holds_objects(cx: &Ctx, e: &Expr) -> bool {
     let TyKind::Array(of) = cx.ty.kind(unshared(e).ty) else {
         return false;
     };
-    match cx.ty.kind(*of) {
+    is_one_object(cx, *of)
+}
+
+/// Is a value of `ty` an object, not one of its own wherever it is?
+fn is_one_object(cx: &Ctx, ty: TyId) -> bool {
+    match cx.ty.kind(ty) {
         TyKind::Adt(d, _) => {
             !(cx.adt(*d)).is_some_and(|a| a.kind == AdtKind::Struct && a.decl.get().is_some())
         }
         TyKind::Tuple(_) | TyKind::Param(_) => false,
-        _ => object(cx, *of),
+        _ => object(cx, ty),
     }
 }
 

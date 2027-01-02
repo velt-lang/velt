@@ -1,0 +1,395 @@
+// A change that a task makes only under a condition (`if (r) { r.v = 9; }`, `r?.add(1)`, after an early `return`),
+// in the closure or in a method: it is lost where the program uses the value afterwards, which is a
+// warning (Node prints 9 and the like). Nothing is said of what a value makes for itself when it is first
+// asked (`if (this.memo == null)`, a `ready` flag, a `Map` as a cache), of a new object, nor where the
+// program doesn't read what may be changed.
+const nap = (ms: number) => new Promise<void>((r) => {
+  setTimeout(r, ms);
+});
+
+class Row {
+  id: number;
+  v: number;
+  constructor(id: number, v: number) {
+    this.id = id;
+    this.v = v;
+  }
+  add(n: number): void {
+    this.v += n;
+  }
+}
+
+class Shelf {
+  rows = [new Row(1, 1), new Row(2, 2)];
+  on = true;
+  n = 1;
+  list: number[] = [1];
+  memo: number | null = null;
+  ready = false;
+  table: number[] = [];
+  cache = new Map<string, number>();
+  hits = 0;
+  set(id: number): void {
+    const r = this.rows.find((x) => x.id === id);
+    if (r) {
+      r.v = 9;
+    }
+  }
+  add(id: number): void {
+    const r = this.rows.find((x) => x.id === id);
+    r?.add(1);
+  }
+  setN(): void {
+    if (this.on) {
+      this.n = 5;
+    }
+  }
+  push(): void {
+    if (this.on) {
+      this.list.push(5);
+    }
+  }
+  early(x: number): void {
+    if (x < 0) {
+      return;
+    }
+    this.n = 7;
+  }
+  off(): void {
+    if (!this.on) {
+      this.n = 5;
+    }
+  }
+  sum(): number {
+    if (this.memo == null) {
+      this.memo = this.rows.reduce((a, r) => a + r.v, 0);
+    }
+    return this.memo;
+  }
+  sum2(): number {
+    return this.memo ??= 4;
+  }
+  all(): number[] {
+    if (!this.ready) {
+      this.ready = true;
+      this.table = [1, 2, 3];
+    }
+    return this.table;
+  }
+  get(k: string): number {
+    let v = this.cache.get(k);
+    if (v === undefined) {
+      v = k.length;
+      this.cache.set(k, v);
+    }
+    return v;
+  }
+  get2(k: string): number {
+    if (!this.cache.has(k)) {
+      this.cache.set(k, k.length);
+    }
+    return this.cache.get(k)!;
+  }
+  total(): number {
+    let t = 0;
+    for (const r of this.rows) {
+      if (r.v > 1) {
+        t += r.v;
+      }
+    }
+    return t;
+  }
+  label(): string {
+    const r = this.rows.find((x) => x.id === 2);
+    if (r) {
+      return `${r.v}`;
+    }
+    return "none";
+  }
+  fresh(): number {
+    const r = new Row(3, 3);
+    if (this.on) {
+      r.v = 4;
+    }
+    return r.v;
+  }
+}
+
+async function findIf(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    if (r) {
+      r.v = 9;
+    }
+  });
+  console.log("findIf", rows[1].v);
+}
+
+async function indexIf(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows[1];
+    if (r) {
+      r.v = 9;
+    }
+  });
+  console.log("indexIf", rows[1].v);
+}
+
+async function mapIf(): Promise<void> {
+  const m = new Map([["a", new Row(1, 1)]]);
+  await spawn(async () => {
+    const r = m.get("a");
+    if (r) {
+      r.v = 9;
+    }
+  });
+  console.log("mapIf", m.get("a")!.v);
+}
+
+async function findOpt(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    r?.add(7);
+  });
+  console.log("findOpt", rows[1].v);
+}
+
+async function methodFind(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.set(2);
+  });
+  console.log("methodFind", s.rows[1].v);
+}
+
+async function methodOpt(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.add(2);
+  });
+  console.log("methodOpt", s.rows[1].v);
+}
+
+async function methodField(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.setN();
+  });
+  console.log("methodField", s.n);
+}
+
+async function methodPush(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.push();
+  });
+  console.log("methodPush", s.list.length);
+}
+
+async function earlyReturn(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.early(1);
+  });
+  console.log("earlyReturn", s.n);
+}
+
+async function afterAwait(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    await nap(1);
+    s.setN();
+  });
+  console.log("afterAwait", s.n);
+}
+
+async function work(s: Shelf) {
+  const r = s.rows.find((x) => x.id === 2);
+  if (r) {
+    r.v = 9;
+  }
+}
+
+async function byCall(): Promise<void> {
+  const s = new Shelf();
+  await spawn(work(s));
+  console.log("byCall", s.rows[1].v);
+}
+
+async function findAnd(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    if (r && r.v < 5) {
+      r.v = 9;
+    }
+  });
+  console.log("findAnd", rows[1].v);
+}
+
+async function findNull(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    if (r === undefined) {
+      return;
+    }
+    r.v = 9;
+  });
+  console.log("findNull", rows[1].v);
+}
+
+// Nothing is said of these.
+
+async function memo(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.sum();
+  });
+  console.log("memo", s.sum(), s.rows.length);
+}
+
+async function memo2(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.sum2();
+  });
+  console.log("memo2", s.sum2());
+}
+
+async function lazy(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.all();
+  });
+  console.log("lazy", s.all().length, s.table.length);
+}
+
+async function cache(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.get("ab");
+  });
+  console.log("cache", s.get("ab"));
+}
+
+async function cache2(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.get2("ab");
+  });
+  console.log("cache2", s.get2("ab"), s.cache.size);
+}
+
+async function reads(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.total();
+    s.label();
+  });
+  console.log("reads", s.total(), s.label());
+}
+
+async function ofANew(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.fresh();
+  });
+  console.log("ofANew", s.fresh());
+}
+
+async function unused(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    if (r) {
+      r.v = 9;
+    }
+  });
+  console.log("unused", rows.length);
+}
+
+async function other(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.setN();
+  });
+  console.log("other", s.list.length);
+}
+
+async function readonly(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    if (r) {
+      console.log(r.v);
+    }
+  });
+  console.log("readonly", rows[1].v);
+}
+
+async function notused(): Promise<void> {
+  const s = new Shelf();
+  await spawn(async () => {
+    s.setN();
+  });
+  console.log("notused", 1);
+}
+
+async function own(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const mine = rows.map((r) => new Row(r.id, r.v));
+    const r = mine.find((x) => x.id === 2);
+    if (r) {
+      r.v = 9;
+    }
+  });
+  console.log("own", rows[1].v);
+}
+
+async function result(): Promise<void> {
+  const rows = [new Row(1, 1), new Row(2, 2)];
+  await spawn(async () => {
+    const r = rows.find((x) => x.id === 2);
+    const c = { ...r! };
+    if (c.v > 1) {
+      c.v = 9;
+    }
+  });
+  console.log("result", rows[1].v);
+}
+
+async function main() {
+  await findIf();
+  await indexIf();
+  await mapIf();
+  await findOpt();
+  await methodFind();
+  await methodOpt();
+  await methodField();
+  await methodPush();
+  await earlyReturn();
+  await afterAwait();
+  await byCall();
+  await findAnd();
+  await findNull();
+  await memo();
+  await memo2();
+  await lazy();
+  await cache();
+  await cache2();
+  await reads();
+  await ofANew();
+  await unused();
+  await other();
+  await readonly();
+  await notused();
+  await own();
+  await result();
+}
+
+await main();
