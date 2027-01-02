@@ -22,6 +22,8 @@ mod always;
 mod any_uses;
 #[path = "module_state_facts.rs"]
 mod facts;
+#[path = "module_state_finer.rs"]
+mod finer;
 #[path = "locked_plain.rs"]
 mod locked_plain;
 #[path = "locked_props.rs"]
@@ -550,7 +552,7 @@ fn check_locked_access_of(cx: &mut Ctx) {
         withs,
         callbacks,
         proxies,
-        seen_as,
+        mut seen_as,
     } = scanned;
     if !state && !props {
         return;
@@ -592,7 +594,11 @@ fn check_locked_access_of(cx: &mut Ctx) {
     if !state {
         return;
     }
-    let reach = propagate(&facts);
+    let mut reach = propagate(&facts);
+    if reach::refuses(cx, &reach, withs.iter().map(|w| &w.0)) {
+        (facts, seen_as) = finer::facts(cx);
+        reach = propagate(&facts);
+    }
     reach::refuse_in_exports(cx, &reach);
     let mut refused = vec![];
     for (cb, span, method) in withs {
