@@ -1,0 +1,42 @@
+// A function handed on in a literal is refused for a method of its name only where that method
+// may be taken as a value (#8408): here it is, twice. `Named.clear` is read by its name without a
+// call. An object of `Keyed` is made an `any`, and a member of an `any` is read by a key that
+// isn't written, which may give its `reset`. (`lang/literal_function_beside_method_name` has the
+// same literals beside methods nothing takes.)
+type Slots = { clear?: () => void; reset?: () => void };
+
+function handedOn(slots: Slots): void {
+  const kept = { slots: { clear: slots.clear, reset: slots.reset } };
+  kept.slots.clear?.();
+  kept.slots.reset?.();
+}
+
+function read(of: any, name: string): any {
+  return of[name];
+}
+
+class Named {
+  n: number = 1;
+  clear(): void {
+    this.n = 0;
+  }
+}
+
+class Keyed {
+  n: number = 1;
+  reset(): void {
+    this.n = 1;
+  }
+}
+
+function main() {
+  const named = new Named();
+  const clear = named.clear;
+  const keyed = new Keyed();
+  const seen: any = keyed;
+  const reset: () => void = read(seen, "reset");
+  handedOn({ clear, reset });
+  console.log(named.n, keyed.n);
+}
+
+main();
