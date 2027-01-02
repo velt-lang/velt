@@ -172,6 +172,122 @@ fn a_listed_waiting_promise_raced_then_handed_over_is_dropped() {
     check("race_handed", RACE_HANDED, "used 20\n", 3);
 }
 
+/// A promise of one task, handed to another and shared there, has a race and a `Promise.all` waiting
+/// for it. The race settles with its other input and drops its holder, so the `Promise.all`'s is the
+/// hub's first waiter, and the promise's end, on its own task, has to wake that one
+/// (sched_share_drop.velt `release`). Gates order the ends, no clock: one only ends a run that stands.
+/// Without the waker handed on, every run stands in its first round (#3593).
+#[test]
+fn a_waiter_behind_a_race_that_left_is_woken_from_the_other_task() {
+    check("race_left", RACE_LEFT, "races 300, alls 300, wrong 0\n", 5);
+}
+
+/// The program of [`a_waiter_behind_a_race_that_left_is_woken_from_the_other_task`].
+const RACE_LEFT: &str = r#"// A promise of task X, handed to task Y and shared there, so its hub on Y waits for a promise of
+// another task. Two holders wait in the hub: a race's (first), then a Promise.all's. Gates say what
+// settles when, in turn:
+//   0: the race's other input first. The race drops its holder, so the Promise.all's is the hub's
+//      first waiter, and the shared promise settles after that.
+//   1: the shared promise first: both holders go on.
+//   2: both at once: the race takes either.
+class Holder {
+  p: Promise<number>;
+  constructor(p: Promise<number>) {
+    this.p = p;
+  }
+}
+
+const ROUNDS: i64 = 300;
+const WAITING = new Atomic<i64>(0);
+const OPEN_Q = new Atomic<i64>(0);
+const OPEN_P = new Atomic<i64>(0);
+const RACES = new Atomic<i64>(0);
+const ALLS = new Atomic<i64>(0);
+const WRONG = new Atomic<i64>(0);
+
+async function other(round: i64): Promise<number> {
+  while (OPEN_Q.load() <= round) {
+    await yieldNow();
+  }
+  return 2;
+}
+
+async function shared(round: i64): Promise<number> {
+  while (OPEN_P.load() <= round) {
+    await yieldNow();
+  }
+  return 1;
+}
+
+async function race(q: Promise<number>, h: Holder, round: i64): Promise<void> {
+  const v = await Promise.race([q, h.p]);
+  const mode = round % 3;
+  if (mode === 0 && v !== 2 || mode === 1 && v !== 1) {
+    WRONG.add(1);
+  }
+  RACES.add(1);
+}
+
+async function all(h: Holder): Promise<void> {
+  const v = await Promise.all([h.p]);
+  if (v[0] !== 1) {
+    WRONG.add(1);
+  }
+  ALLS.add(1);
+}
+
+async function y(q: Promise<number>, p: Promise<number>, round: i64): Promise<void> {
+  const a = new Holder(p);
+  const b = new Holder(a.p);
+  void race(q, a, round);
+  void all(b);
+  WAITING.add(1);
+  while (ALLS.load() <= round || RACES.load() <= round) {
+    await yieldNow();
+  }
+}
+
+async function x(round: i64): Promise<void> {
+  const q = other(round);
+  const p = shared(round);
+  void spawn(y(q, p, round), { worker: 2 });
+}
+
+const START = Date.now();
+
+async function until(count: () => i64, want: i64, what: string): Promise<void> {
+  while (count() < want) {
+    await yieldNow();
+    if (Date.now() - START > 60000) {
+      console.log(`${what} stands in round ${want - 1}: races ${RACES.load()}, alls ${ALLS.load()}`);
+      process.exit(3);
+    }
+  }
+}
+
+async function main() {
+  for (let i: i64 = 0; i < ROUNDS; i++) {
+    void spawn(x(i), { worker: 1 });
+    await until(() => WAITING.load(), i + 1, "the start");
+    const mode = i % 3;
+    if (mode === 0) {
+      OPEN_Q.store(i + 1);
+      await until(() => RACES.load(), i + 1, "the race");
+      OPEN_P.store(i + 1);
+    } else {
+      OPEN_P.store(i + 1);
+      if (mode === 1) {
+        await until(() => RACES.load(), i + 1, "the race");
+      }
+      OPEN_Q.store(i + 1);
+    }
+    await until(() => ALLS.load(), i + 1, "Promise.all");
+    await until(() => RACES.load(), i + 1, "the race");
+  }
+  console.log(`races ${RACES.load()}, alls ${ALLS.load()}, wrong ${WRONG.load()}`);
+}
+"#;
+
 /// The program of [`a_listed_waiting_promise_raced_then_handed_over_is_dropped`].
 const RACE_HANDED: &str = r#"// #3502 review: a promise of the task (`side`) is listed while it waits in a shared promise's hub;
 // then its owner races it against a promise that finishes first (the race's poll waits in its
