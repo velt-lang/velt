@@ -333,3 +333,86 @@ fn a_package_that_fails_for_a_phone_alone_is_recorded_without_it() {
     let (done, out) = record();
     assert!(!done && out.contains("no phones"), "{out}");
 }
+
+/// An entry made on another machine goes with each thing it was read with that changed, though the headers
+/// are what they were.
+#[test]
+fn an_entry_of_another_machine_goes_when_what_it_was_read_with_changes() {
+    let Some(zig) = zig_env::zig("run clang") else {
+        return;
+    };
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    project(dir);
+    let ndk = dir.join("ndk");
+    clang(
+        &ndk.join("toolchains/llvm/prebuilt/this-host/bin/clang"),
+        &zig,
+        "",
+    );
+    let bind = dir.join("bind");
+    // Constants alone: no library's entry tells of its defines.
+    let header = "#ifndef PHONE\n#define PHONE 0\n#endif\n#define KIND (LEVEL + PHONE)\n";
+    write(&bind.join("native/bind.h"), header);
+    write(&bind.join("native/other.h"), "#define KIND 7\n");
+    let lib = "import { more } from \"#more\";\n\ndeclare c const KIND: i32;\n\nexport function numbers(): i32 {\n  return KIND + more();\n}\n";
+    write(&bind.join("src/lib.velt"), lib);
+    let more = "export function more(): i32 {\n  return 0;\n}\n";
+    write(&bind.join("src/more.velt"), more);
+    write(
+        &bind.join("src/more_android.velt"),
+        "declare c const LEVEL: i32;\n\nexport function more(): i32 {\n  return LEVEL;\n}\n",
+    );
+    let manifest = bind.join("package.velt");
+    let text_of = std::fs::read_to_string(&manifest).unwrap();
+    let text_of = text_of
+        .replace(
+            "headers: [\"native/bind.h\"]",
+            "headers: [\"native/bind.h\"], defines: { LEVEL: \"1\" }, platforms: { android: { defines: { PHONE: \"5\" } } }",
+        )
+        .replace(
+            "native: {",
+            "imports: { \"#more\": { android: \"./src/more_android.velt\", default: \"./src/more.velt\" } }, native: {",
+        );
+    std::fs::write(&manifest, &text_of).unwrap();
+    let phone = "aarch64-linux-android";
+    let record = |ndk: Option<&Path>| {
+        let mut velt = velt_cli::command();
+        for name in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT", "ANDROID_HOME"] {
+            velt.env_remove(name);
+        }
+        velt.envs(ndk.map(|ndk| ("ANDROID_NDK_HOME", ndk)))
+            .args(["native", "headers"])
+            .current_dir(&bind)
+            .env("NO_COLOR", "1")
+            .env("VELT_HOME", dir.join("home"));
+        let o = velt.output().unwrap();
+        assert!(o.status.success(), "{}", text(&o));
+        let made = vpm::c_headers::CHeaders::read(&bind).unwrap().unwrap();
+        made.constants.contains_key(phone)
+    };
+    let mut wrong: Vec<String> = vec![];
+    for (file, old, new, kept) in [
+        ("src/more.velt", "return 0", "return 1", true),
+        ("package.velt", "LEVEL: \"1\"", "LEVEL: \"2\"", false),
+        ("package.velt", "PHONE: \"5\"", "PHONE: \"6\"", false),
+        (
+            "package.velt",
+            "[\"native/bind.h\"]",
+            "[\"native/other.h\"]",
+            false,
+        ),
+        ("src/more_android.velt", "LEVEL: i32", "LEVEL: i64", false),
+    ] {
+        assert!(record(Some(&ndk)), "{old}");
+        let path = bind.join(file);
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(before.matches(old).count(), 1, "{file}: {old}");
+        std::fs::write(&path, before.replace(old, new)).unwrap();
+        if record(None) != kept {
+            wrong.push(format!("{file}, {old}: kept is {}", !kept));
+        }
+        std::fs::write(&path, before).unwrap();
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
