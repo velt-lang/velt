@@ -13,7 +13,6 @@ fn walked(lock: &str, files: &[(&str, &str)], also: &str) -> bool {
         "Mutex" => ("with", "with"),
         _ => ("read", "write"),
     };
-    let dir = test_dir::TestDir::new();
     let main = format!(
         "type Product = {{ name: string; attributes: Record<string, string> }};
 class Store {{ products: Product[] = []; }}
@@ -27,7 +26,14 @@ store.{write}((s) => {{
 console.log(store.{read}((s) => JSON.stringify(s.products[0])));
 "
     );
-    std::fs::write(dir.path().join("main.velt"), main).unwrap();
+    let mut all = vec![("main.velt", main.as_str())];
+    all.extend(files);
+    walks_store(&all)
+}
+
+/// Is the class `Store` of the program in `files` walked?
+fn walks_store(files: &[(&str, &str)]) -> bool {
+    let dir = test_dir::TestDir::new();
     for (name, text) in files {
         let at = dir.path().join(name);
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
@@ -38,7 +44,7 @@ console.log(store.{read}((s) => JSON.stringify(s.products[0])));
         .current_dir(dir.path());
     let out = velt.output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{lock}, {also}: {said}");
+    assert!(out.status.success(), "{}: {said}", files[0].1);
     (String::from_utf8_lossy(&out.stdout).lines()).any(|l| l.contains("_Gmanycheck_5Store"))
 }
 
@@ -71,4 +77,31 @@ fn a_property_a_package_defines_counts() {
     ];
     let also = "import { hide } from \"hide\"; const own: Record<string, string> = {}; hide(own);";
     assert!(walked("RwLock", &files, also));
+}
+
+#[test]
+fn a_class_of_the_program_named_record_is_its_own() {
+    // One with functions in a field of the same name is walked for them.
+    for lock in ["Mutex", "RwLock"] {
+        for (field, walks) in [("", false), ("accessors: (() => V)[] = [];", true)] {
+            let (read, write) = if lock == "Mutex" {
+                ("with", "with")
+            } else {
+                ("read", "write")
+            };
+            let src = format!(
+                "class Record<K, V> {{ entries: V[] = []; {field} }}
+class Store {{ r: Record<string, string> = new Record<string, string>(); }}
+const store = shared(new {lock}<Store>(new Store()));
+store.{write}((s) => {{ s.r.entries.push(\"a\"); }});
+console.log(store.{read}((s) => s.r.entries.length));
+"
+            );
+            assert_eq!(
+                walks_store(&[("main.velt", &src)]),
+                walks,
+                "{lock}, {field}"
+            );
+        }
+    }
 }
