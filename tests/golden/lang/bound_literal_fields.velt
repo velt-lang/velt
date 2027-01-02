@@ -1,0 +1,82 @@
+// check: no leaks
+// An argument that meets a bound of fields with its literals, `null`, getters, or through
+// another parameter's bound.
+function kind<A extends { type: "x" | "y" }>(a: A): string {
+  return a.type;
+}
+console.log(kind({ type: "x" }), kind({ type: "y", more: [1, 2] }));
+interface Level {
+  level: 1 | 2;
+  on: true;
+}
+function level<L extends Level>(l: L): L {
+  return l;
+}
+const l = level({ on: true, level: 2, name: "two" });
+console.log(l, l.name, l.level + 1);
+
+function shown<T extends { u?: number | null }>(t: T): string {
+  return String(t.u);
+}
+console.log(shown({ u: null }), shown({ u: 3 }), shown({}), shown({ u: undefined }));
+
+class Circle {
+  constructor(public r: number) {}
+  get type(): "circle" {
+    return "circle";
+  }
+}
+class Ring extends Circle {}
+function typed<T extends { type: string }>(t: T): string {
+  return t.type + "!";
+}
+console.log(typed(new Circle(1)), typed(new Ring(2)), typed({ type: "line" }));
+// A getter that a nullable or an optional field of the bound is read through.
+class Square {
+  constructor(private side: number) {}
+  get area(): number {
+    return this.side * this.side;
+  }
+}
+class Tile extends Square {}
+function nullable<T extends { area: number | null }>(t: T): string {
+  return String(t.area);
+}
+function optional<T extends { area?: number }>(t: T): string {
+  return String(t.area);
+}
+console.log(nullable(new Square(4)), nullable(new Tile(3)), nullable({ area: null }));
+console.log(optional(new Square(4)), optional(new Tile(3)), optional({}));
+
+function sum<A extends { v: number }, B extends A>(a: A, b: B): number {
+  return a.v + b.v;
+}
+console.log(sum({ v: 1 }, { v: 2, w: 3 }));
+function last<C extends B, B extends A, A extends { v: number }>(c: C): number {
+  return c.v;
+}
+console.log(last<{ v: number; w: number }, { v: number }, { v: number }>({ v: 9, w: 1 }));
+
+// A bound that is a union of object types.
+type Ev = { type: "add"; n: number } | { type: "clear"; n: string };
+function typeOf<E extends Ev>(e: E): string {
+  return e.type;
+}
+console.log(typeOf({ type: "clear", n: "x" }), typeOf({ type: "add", n: 1 }));
+
+// Values of one type parameter in an array and in a rest parameter.
+interface Cmd {
+  op: "a" | "b";
+  on?: boolean;
+}
+function ops<C extends Cmd>(cs: C[]): string {
+  return cs.map((c) => c.op).join();
+}
+function rest<C extends Cmd>(...cs: C[]): string {
+  return ops(cs);
+}
+console.log(ops([{ op: "a" }, { op: "b", on: true }]), rest({ op: "a" }, { op: "b" }));
+class Held<C extends Cmd> {
+  constructor(public c: C) {}
+}
+console.log(new Held({ op: "b" }).c.op, ops([{ op: "b", n: 1 }]));

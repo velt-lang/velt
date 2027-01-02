@@ -48,7 +48,9 @@ impl Ctx<'_> {
         }
         for f in &fields {
             let want = self.subst(f.ty, &b.args);
-            let reads = match self.public_member_ty(ty, &f.name) {
+            let have =
+                (self.public_member_ty(ty, &f.name)).or_else(|| self.own_getter_ty(ty, &f.name));
+            let reads = match have {
                 Some(have) => self.reads_as(have, want),
                 None => self.lacks_optional(ty, f, want).is_some(),
             };
@@ -57,6 +59,37 @@ impl Ctx<'_> {
             }
         }
         self.make_converting_impl(ty, b, &fields)
+    }
+
+    /// The type the public getter `name` of class instance `ty` gives.
+    pub(crate) fn own_getter_ty(&mut self, ty: TyId, name: &str) -> Option<TyId> {
+        let TyKind::Adt(d, args) = self.ty.kind(ty).clone() else {
+            return None;
+        };
+        self.class_of(ty)?;
+        if self.protected_field(d, name).is_some() {
+            return None;
+        }
+        let found = crate::collect::lookup_method(self, d, &args, name)?;
+        let get = self.fn_info(found.def());
+        let ret = Some(get.ret).filter(|r| get.is_getter && *r != self.ty.error)?;
+        Some(self.subst(ret, &found.owner_args()))
+    }
+
+    /// May a bound's field `name` of type `want` be missing in `ty`, which has no such field: one that
+    /// no getter of another type gives either ([`Self::converting_bound`])?
+    pub(crate) fn may_lack(&mut self, ty: TyId, name: &str, want: TyId) -> bool {
+        self.ty.opt_payload(want).is_some() && self.own_getter_ty(ty, name).is_none()
+    }
+
+    /// The method giving what getter `name` of class instance `ty` gives, as a `want`.
+    fn narrower_getter(&mut self, ty: TyId, name: &str, want: TyId) -> Option<DefId> {
+        self.made_getter(ty, name, want, |g, obj, span| {
+            let name = name.to_string();
+            let prop = velt_syntax::ast::Ident { name, span };
+            let read = g.getter_read(obj, &prop, span).ok()?;
+            g.try_coerce(read, want).ok()
+        })
     }
 
     /// The implementation of `b`'s interface for `ty` itself at `b`'s arguments, not a generic one.
@@ -109,6 +142,9 @@ impl Ctx<'_> {
                     Some(self.absent_dynamic_getter(d, ty, &f.name, want))
                 }
                 Some(d) => Some(absent_getter(self, d, ty, &f.name, want)),
+                None if self.own_getter_ty(ty, &f.name).is_some() => {
+                    self.narrower_getter(ty, &f.name, want)
+                }
                 None => self.part_getter(ty, &f.name, want),
             };
             match getter {
@@ -184,7 +220,8 @@ impl Ctx<'_> {
         let has = |a: &crate::defs::AdtInfo| {
             a.methods.contains_key(&f.name) || a.fields.iter().any(|own| own.name == f.name)
         };
-        (undefined && self.adt(d).is_some_and(|a| !has(a))).then_some(d)
+        let lacks = undefined && self.adt(d).is_some_and(|a| !has(a));
+        (lacks && self.own_getter_ty(ty, &f.name).is_none()).then_some(d)
     }
 
     /// The interface and arguments of `t` when it is one made of a bound's fields.
