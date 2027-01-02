@@ -26,3 +26,12 @@ if (maybe !== null) { try { f32x4.splat(2.0).store(maybe); } catch (e) { console
 const f = () => { try { f32x4.splat(2.0).store(shut.xs); } catch (e) { console.log("fn", (e as Error).message); } };
 f();
 console.log(shut.xs.join());
+// What makes the vector runs before the test: it is seen, and may freeze the array or change it.
+try { vec().store(shut.xs); } catch (e) { console.log((e as Error).message); }
+const late: f32[] = [1.0, 2.0, 3.0, 4.0];
+function freezes(): f32x4 { Object.freeze(late); return f32x4.splat(4.0); }
+try { freezes().store(late); } catch (e) { console.log((e as Error).message); }
+let some: f32[] = shut.xs;
+function other(): f32x4 { some = [0.0, 0.0, 0.0, 0.0]; return f32x4.splat(4.0); }
+other().store(some);
+console.log(late.join(), some.join());

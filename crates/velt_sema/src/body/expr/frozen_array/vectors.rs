@@ -42,12 +42,17 @@ impl FnCx<'_, '_> {
             return call;
         }
         let mut lets = vec![];
-        if !(is_path(xs) && reads_only(at)) {
-            // Each evaluated once, in order.
-            for e in [&mut *v, &mut *xs, &mut *at] {
-                let held = self.share_if_place(e.clone());
-                *e = self.temp("<stored>", held, &mut lets);
-            }
+        // Each evaluated once, in order, before the test: the vector may be made by code that freezes the
+        // array or changes it. An array and a place that only read are read after it, by both.
+        let simple = is_path(xs) && reads_only(at);
+        let held = match simple {
+            true if is_path(v) => vec![],
+            true => vec![v],
+            false => vec![v, &mut *xs, &mut *at],
+        };
+        for e in held {
+            let value = self.share_if_place(e.clone());
+            *e = self.temp("<stored>", value, &mut lets);
         }
         let (mut array, at) = (xs.clone(), at.clone());
         set_place_mode(&mut array, UseMode::Borrow);

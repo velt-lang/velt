@@ -17,3 +17,7 @@ outer Cannot assign to read only property '0' of object '[object Array]'
 Cannot assign to read only property '0' of object '[object Array]'
 fn Cannot assign to read only property '0' of object '[object Array]'
 1,2,3,4
+vector 7
+Cannot assign to read only property '0' of object '[object Array]'
+Cannot assign to read only property '0' of object '[object Array]'
+1,2,3,4 4,4,4,4
