@@ -24,6 +24,8 @@ pub(super) struct Resolver {
     params: FxHashMap<(DefId, usize), Option<Vec<DefId>>>,
     /// Parameters being resolved (a recursive function passing its parameter on).
     pending: FxHashSet<(DefId, usize)>,
+    /// Locals being resolved (one bound to another).
+    binding: FxHashSet<(DefId, LocalId)>,
     /// Functions whose results are being resolved.
     returning: FxHashSet<DefId>,
     /// The functions whose bodies told what a function value may be.
@@ -44,6 +46,8 @@ impl Resolver {
                 Some(a)
             }
             E::Local(l, _) => self.local(cx, d, *l),
+            // An adapter: the function kept in a hidden variable, and the closure that calls it.
+            E::Block(b) => self.expr(cx, d, b.value.as_deref()?),
             E::Call {
                 callee: Callee::Def(g, _),
                 ..
@@ -94,8 +98,8 @@ impl Resolver {
         let ncap = f.captures.len();
         let captured = pos.filter(|&i| i < ncap).map(|i| f.captures[i].outer);
         let bound = match pos {
-            None => fn_locals(&f.body.block).remove(&l),
-            Some(_) => None,
+            None => bound_to(&f.body.block, l),
+            Some(_) => vec![],
         };
         cx.defs.give(d, f);
         match (pos, captured) {
@@ -104,7 +108,26 @@ impl Resolver {
                 self.local(cx, parent, outer)
             }
             (Some(i), None) => self.param(cx, d, i),
-            (None, _) => bound,
+            (None, _) => {
+                if bound.is_empty() {
+                    return None;
+                }
+                if !self.binding.insert((d, l)) {
+                    return Some(vec![]);
+                }
+                let each = bound.iter().map(|e| self.bound(cx, d, e));
+                let out = each.collect::<Option<Vec<_>>>().map(|v| v.concat());
+                self.binding.remove(&(d, l));
+                out.filter(|fs| !fs.is_empty())
+            }
+        }
+    }
+
+    /// The functions `e`, the value of a local of body `d`, may be: one written there, or another local's.
+    fn bound(&mut self, cx: &mut Ctx, d: DefId, e: &Expr) -> Option<Vec<DefId>> {
+        match unwrap(e).kind {
+            E::Closure(_) | E::FnRef(..) | E::Local(..) => self.expr(cx, d, e),
+            _ => None,
         }
     }
 
@@ -152,52 +175,32 @@ fn unwrap(e: &Expr) -> &Expr {
     }
 }
 
-/// Locals every value of which is a closure literal or a named function (their `let`/`const`
-/// initializer and every assignment), with those functions.
-fn fn_locals(b: &Block) -> FxHashMap<LocalId, Vec<DefId>> {
-    #[derive(Default)]
-    struct Lets {
-        fns: FxHashMap<LocalId, Vec<DefId>>,
-        other: FxHashSet<LocalId>,
-    }
-    impl Lets {
-        fn value(&mut self, l: LocalId, e: &Expr) {
-            match unwrap(e).kind {
-                E::Closure(c) | E::FnRef(c, _) => self.fns.entry(l).or_default().push(c),
-                _ => {
-                    self.other.insert(l);
-                }
-            }
-        }
-    }
-    impl visit_ref::Visit for Lets {
+/// What local `l` of a body is given: its `let`/`const` initializer and every assignment.
+fn bound_to(b: &Block, l: LocalId) -> Vec<Expr> {
+    struct Values(LocalId, Vec<Expr>);
+    impl visit_ref::Visit for Values {
         fn stmt(&mut self, s: &Stmt) {
-            match &s.kind {
-                S::Let {
-                    local,
-                    init: Some(init),
-                } => self.value(*local, init),
-                S::Let { local, init: None } => {
-                    self.fns.entry(*local).or_default();
+            if let S::Let {
+                local,
+                init: Some(init),
+            } = &s.kind
+            {
+                if *local == self.0 {
+                    self.1.push(init.clone());
                 }
-                _ => {}
             }
         }
         fn expr(&mut self, e: &Expr) {
             if let E::Assign { place, value } = &e.kind {
-                if let E::Local(l, _) = place.kind {
-                    let value = (**value).clone();
-                    self.value(l, &value);
+                if matches!(place.kind, E::Local(l, _) if l == self.0) {
+                    self.1.push((**value).clone());
                 }
             }
         }
     }
-    let mut v = Lets::default();
+    let mut v = Values(l, vec![]);
     visit_ref::block(b, &mut v);
-    let Lets { fns, other } = v;
-    fns.into_iter()
-        .filter(|(l, fs)| !other.contains(l) && !fs.is_empty())
-        .collect()
+    v.1
 }
 
 /// The body making each closure of the program.

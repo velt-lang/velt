@@ -139,6 +139,13 @@ impl Stores<'_, '_, '_, '_> {
 
     /// `place = value`.
     fn assign(&mut self, place: &Expr, value: &mut Expr) {
+        if self.r.taken.contains(&value.span) {
+            // (It can be copied: `super::taken_in` asked.)
+            if self.rewrite && self.transfer_owned(value, IN | MIXED).is_err() {
+                unreachable!("ICE: a value that can't be copied is taken for one that can");
+            }
+            return;
+        }
         let b = self.mentions(value);
         let (root, dest) = self.dest(place);
         let own = matches!(&place.kind, E::Field { base, .. } | E::Index { base, .. }
@@ -299,6 +306,9 @@ impl Stores<'_, '_, '_, '_> {
                 }
                 continue;
             }
+            if self.only_calls(&args[a], b.filter(|_| k < stores).map(|b| &args[b])) {
+                continue;
+            }
             let (root, dest) = match b {
                 // Its body is checked where it is (`super::regions`).
                 Some(b) if matches!(args[b].kind, E::Closure(_)) => continue,
@@ -386,6 +396,21 @@ impl Stores<'_, '_, '_, '_> {
             if let Err(kind) = self.transfer_arg(&mut args[a], dest) {
                 self.unfixable.push(Unfixable { span, kind });
             }
+        }
+    }
+
+    /// Is `f` a function known here that a call doesn't keep, so it stays itself: its body is checked where it is? The
+    /// call may store it into `into`, if that could hold one (a builtin of a `Node[]`, as `map`, only calls it).
+    fn only_calls(&mut self, f: &Expr, into: Option<&Expr>) -> bool {
+        if self.r.read.is_some() || !self.r.resolved.contains(&f.span) || !is_fn_value(self.cx, f) {
+            return false;
+        }
+        let Some(into) = into else {
+            return true;
+        };
+        match *self.cx.ty.kind(into.ty) {
+            TyKind::Array(t) => !crate::ownership::local_async::types::may_hold_fn(self.cx, t),
+            _ => false,
         }
     }
 

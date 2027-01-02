@@ -113,6 +113,8 @@ pub(super) struct Regions {
     /// Calls that put one object into the locked value and outside it (`super::both`): where, the function's name, the
     /// argument outside, and whether that is sure.
     pub(super) both: Vec<BothSides>,
+    /// Values stored as copies, each into an object that goes into the locked value (`super::taken_in`).
+    pub(super) taken: FxHashSet<Span>,
     /// Something is [`GIVEN`].
     pub(super) some_given: bool,
     /// Of each closure among the bodies: may its call make a promise from what it captured (`super::kept`)?
@@ -168,6 +170,7 @@ impl Regions {
             own_new: FxHashSet::default(),
             only_called: FxHashSet::default(),
             both: vec![],
+            taken: FxHashSet::default(),
             some_given: false,
             promise_makers: FxHashMap::default(),
             left_at: FxHashMap::default(),

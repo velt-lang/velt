@@ -38,6 +38,7 @@ mod moves;
 mod of_unit;
 mod opaque;
 mod promises;
+mod reached;
 mod read_only;
 mod read_parts;
 mod regions;
@@ -45,6 +46,7 @@ mod resources;
 mod stored_parts;
 mod stores;
 mod summary;
+mod taken_in;
 mod values;
 mod wrapped;
 
@@ -309,6 +311,7 @@ struct Crossings {
     mixed: Vec<(crate::hir::LocalId, Span, later::Stored)>,
     /// Calls that put one object into the value and outside it (`both`).
     both: Vec<regions::BothSides>,
+    lost: Vec<taken_in::Lost>,
     stored_fns: Vec<(DefId, Span)>,
     made_stored: Vec<(DefId, crate::hir::LocalId, Span)>,
     kept: wrapped::Kept,
@@ -355,33 +358,10 @@ fn crossings_by(
     (moved, read, all_lock_tys): Taking,
     own: bool,
 ) -> Option<Crossings> {
-    let mut r = regions::Regions::new(c, bodies, moved);
-    r.sums = s.sums.clone();
-    r.promise_makers = kept::promise_makers(cx, bodies);
-    r.read = read;
-    if read.is_some() {
-        let value = bodies.iter().find(|(d, _)| *d == c).and_then(|(_, f)| {
-            let n = f.captures.len();
-            f.params.get(n).map(|p| p.ty)
-        });
-        if let Some(t) = value {
-            let mut tys = FxHashSet::default();
-            r.lock_opaque = regions::lock_types(cx, t, &mut tys);
-            r.lock_tys = tys;
-        }
-    }
-    r.resolved = resolved.clone();
-    (r.named, r.closures) = (named.clone(), closures.clone());
-    r.note_results(bodies);
-    if own {
-        r.find_own_new(cx, bodies);
-    }
-    r.find_only_called(bodies);
-    stores::grow(cx, &mut r, s, bodies);
+    let at = (c, moved, read, own);
+    let values = (resolved, named, closures);
+    let (mut r, lost) = reached::with_taken(cx, s, at, bodies, values);
     let before = (own && r.any_mixed()).then(|| bodies.to_vec());
-    for n in kept::put_across(cx, &r, bodies) {
-        r.promise_makers.insert(n, true);
-    }
     let std = cx.scopes[cx.fn_info(c).module].is_std;
     let mut made = vec![];
     for (d, f) in bodies.iter_mut() {
@@ -418,6 +398,7 @@ fn crossings_by(
         inward,
         mixed: std::mem::take(&mut r.mixed),
         both: std::mem::take(&mut r.both),
+        lost: if std { vec![] } else { lost },
         stored_fns,
         made_stored: std::mem::take(&mut r.made_stored),
         kept: wrapped::Kept {
@@ -485,6 +466,7 @@ fn check_callback(
         }
         unfixable_error(cx, u);
     }
+    taken_in::report(cx, found.lost, reported);
     for x in found.both {
         if reported.insert(x.0) {
             both::both_error(cx, x);

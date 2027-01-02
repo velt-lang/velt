@@ -1,0 +1,42 @@
+// An object that the callback makes and puts into the locked value holds one of the caller's that the callback uses
+// again: the value gets a copy of the whole, and a change after that is not in it. That is warned about, and the
+// program runs as before. Nothing is said where nothing is changed afterwards.
+class User {
+  tags: string[] = [];
+  constructor(public name: string) {}
+}
+
+class Store {
+  list: User[] = [];
+  add(u: User): void {
+    this.list.push(u);
+  }
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  const tags = ["a"];
+  m.with((s) => {
+    const u = new User("one");
+    u.tags = tags;
+    s.list.push(u);
+    u.name = "first";
+    console.log(tags.length, u.name);
+  });
+  m.with((s) => {
+    const u = new User("two");
+    u.tags = tags;
+    console.log(tags.length);
+    s.add(u);
+    u.tags.push("b");
+  });
+  m.with((s) => {
+    const u = new User("three");
+    u.tags = tags;
+    console.log(tags.length);
+    s.list.push(u);
+    console.log(u.name);
+  });
+  console.log(m.with((s) => s.list.map((u) => u.name + u.tags.join("")).join()));
+}
+main();

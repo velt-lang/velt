@@ -108,7 +108,7 @@ mod shares;
 mod spawned;
 pub(in crate::ownership) mod targets;
 mod traced;
-mod types;
+pub(in crate::ownership) mod types;
 mod unknown_callees;
 mod untyped_calls;
 mod values;

@@ -39,6 +39,7 @@ impl Regions {
             made: FxHashMap::default(),
             closures: vec![],
             called: vec![],
+            called_at: FxHashSet::default(),
             named: vec![],
             loops: vec![],
         };
@@ -65,6 +66,16 @@ impl Regions {
             let calls = called.get(k).map_or(&[][..], Vec::as_slice);
             let all = named.get(k).copied().unwrap_or(0) == calls.len() && calls.iter().all(known);
             if once && all && self.results.contains_key(n) {
+                found.push(*n);
+            }
+        }
+        // Those made outside the callback, which the bodies do nothing with but call: outside the lock they are
+        // given what is outside.
+        for (n, _) in bodies {
+            let here = *n == self.callback || uses.closures.contains(n);
+            let mut at = self.closures.iter().filter(|(_, c)| c.contains(n));
+            let called = |s: &Span| uses.called_at.contains(s);
+            if !here && at.all(|(s, _)| called(s)) && self.results.contains_key(n) {
                 found.push(*n);
             }
         }
@@ -216,6 +227,7 @@ struct Uses {
     closures: Vec<DefId>,
     /// Where one is called, and where one is named, in a call too.
     called: Vec<(Key, Span)>,
+    called_at: FxHashSet<Span>,
     named: Vec<Key>,
     loops: Vec<Span>,
 }
@@ -244,6 +256,7 @@ impl Visit for Uses {
                 callee: Callee::Indirect(f),
                 ..
             } => {
+                self.called_at.insert(f.span);
                 if let E::Local(l, _) = f.kind {
                     self.called.push(((self.body, l), f.span));
                 }
