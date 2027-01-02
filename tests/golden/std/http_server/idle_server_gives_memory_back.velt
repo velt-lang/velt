@@ -1,4 +1,4 @@
-// check: only with VELT_THREADS=1
+// check: only with VELT_THREADS=1 VELT_DEBUG_ALLOC=0
 // timing: the waits of at least a second, so the worker sleeps long enough to give memory back;
 // the output is the same however long the server takes.
 // An idle server gives the memory of a burst back to the system: 400 connections each send a
@@ -7,6 +7,7 @@
 // answered, the connections stay open and idle: within 2.5 s each gives its buffers back to
 // the allocator (packages/http-server), and the worker, going to sleep with nothing to do, has
 // the allocator give the emptied pages back to the system (std/lang/hooks/sched_trim.velt).
+// Without the checking allocator, which keeps up to 64 MB of what was freed for its checks.
 // Linux only: the figure is the process's anonymous resident pages there; other systems count
 // memory given back this way differently.
 import { serve } from "velt/net/http/server";
