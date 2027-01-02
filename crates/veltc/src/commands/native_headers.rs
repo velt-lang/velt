@@ -123,7 +123,7 @@ pub(super) fn record(root: &Path) -> Result<CHeaders, String> {
                 _ => format!("the package's check for {target} failed; nothing was recorded"),
             });
         }
-        let Some(zig_target) = crate::native::zig_target(target) else {
+        let Some(zig_target) = crate::native::header_target(target) else {
             continue;
         };
         let mine = sess

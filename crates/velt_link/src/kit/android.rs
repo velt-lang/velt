@@ -8,7 +8,7 @@ use super::Arch;
 
 /// The lowest Android a program runs on (Android 10): the first whose loader has real thread data
 /// (bionic's docs/elf-tls.md); before it each `thread_local` is a call.
-pub const API_LEVEL: u32 = 29;
+pub use velt_common::ndk::API_LEVEL;
 
 /// The stub libraries, in link order, and the export map of each in a bionic checkout.
 pub const LIBS: [(&str, &str); 3] = [

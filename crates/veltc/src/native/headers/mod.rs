@@ -1,7 +1,7 @@
 //! Checking `declare c` functions against their library's C headers
 //! (docs/internals/design/c-ffi.md "Checking declarations against C headers"): for a package
 //! built here (the program's own, a path dependency, a workspace member) whose C library lists
-//! `headers` in package.velt, the pinned zig's clang parses them for the build's target, and
+//! `headers` in package.velt, the pinned zig's clang (`clang`) parses them for the build's target, and
 //! each declaration must name a function they declare, with parameters and a result that
 //! match. A mismatch is an error naming the header line. A result that passed is remembered
 //! (`$VELT_HOME/cache/headers/`), so clang runs again only when a header, a declaration, the
@@ -12,6 +12,7 @@
 //! doesn't. A library lists its headers or says `unchecked: true`. `declare c const`'s values
 //! come the same way (`constants`).
 
+mod clang;
 mod compare;
 mod constants;
 mod ctype;
@@ -36,12 +37,14 @@ use vpm::c_headers::LibraryRecord;
 use vpm::graph::GraphPackage;
 use vpm::PackageGraph;
 
+use clang::Clang;
 use compare::Shape;
 use ctype::Headers;
 use digest::file_digest;
 use record::{compare_record, library_record};
 use shape::shape;
 
+pub use clang::header_target;
 pub use constants::{inputs_hold, read as read_constants, stamp_entry_holds, Constants};
 pub use std_check::{check_std, never_met};
 
@@ -149,9 +152,13 @@ pub fn check(
             diags.push(no_headers(&package.name, &library, decls[0].span));
             continue;
         }
-        let Some(zig_target) = zig_target(target) else {
+        let Some(zig_target) = header_target(target) else {
             continue;
         };
+        // No registry package was checked for a phone's system yet.
+        if clang::of_system(target) && (package.fetched || clang::is_missing(target)) {
+            continue;
+        }
         // A crate's header, written here from the crate (a published package has the record).
         let here = checked_here(package);
         if here {
@@ -173,15 +180,7 @@ pub fn check(
         };
         let record = match here {
             false => compare_record(package, &library, &decls, read, zig_target, diags),
-            true => check_library(
-                &root,
-                &library,
-                read,
-                &decls,
-                (zig_target, target),
-                inputs,
-                diags,
-            ),
+            true => check_library(&root, &library, read, &decls, target, inputs, diags),
         };
         if let Some(record) = record {
             checked.entry(root).or_default().insert(library, record);
@@ -311,7 +310,7 @@ fn check_library(
     library: &str,
     read: LibraryHeaders,
     decls: &[Decl],
-    (zig_target, target): (&str, &str),
+    target: &str,
     inputs: &mut Vec<String>,
     diags: &mut Diagnostics,
 ) -> Option<LibraryRecord> {
@@ -330,8 +329,7 @@ fn check_library(
         constants::stamp_absent(&read, inputs);
         return Some(library_record(root, decls, (defines, includes), &read));
     }
-    let parsed =
-        velt_toolchain::zig::zig(&home).and_then(|zig| parse(&zig, &home, root, read, zig_target));
+    let parsed = Clang::find(&home, target).and_then(|clang| parse(&clang, &home, root, read));
     let (mut parsed, files, places) = match parsed {
         Ok(parsed) => parsed,
         Err(e) => {
@@ -373,22 +371,14 @@ fn check_library(
         let dir = work_dir(&home);
         let laid_out = std::fs::create_dir_all(&dir)
             .map_err(|e| format!("{}: {e}", dir.display()))
-            .and_then(|()| velt_toolchain::zig::zig(&home))
-            .and_then(|zig| {
+            .and_then(|()| Clang::find(&home, target))
+            .and_then(|clang| {
                 let read = LibraryHeaders {
                     headers,
                     defines,
                     includes,
                 };
-                structs::check_layouts(
-                    &zig,
-                    &dir,
-                    root,
-                    read,
-                    (zig_target, target),
-                    &layouts,
-                    diags,
-                )
+                structs::check_layouts(&clang, &dir, root, read, target, &layouts, diags)
             });
         let _ = std::fs::remove_dir_all(&dir);
         if let Err(e) = laid_out {
@@ -560,7 +550,7 @@ fn cache_key(root: &Path, read: LibraryHeaders, decls: &[Decl], target: &str) ->
     for dir in read.includes {
         h.update(format!("-I{dir}\0"));
     }
-    h.update(velt_toolchain::zig::VERSION);
+    h.update(clang::version(target));
     h.update([0]);
     h.update(target);
     h.update([0]);
@@ -581,23 +571,15 @@ fn cache_key(root: &Path, read: LibraryHeaders, decls: &[Decl], target: &str) ->
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub use velt_toolchain::zig::target as zig_target;
-
 /// What headers declare, the files clang read for it, and where it could newly find others (`sought`).
 type Parsed = (Headers, Vec<PathBuf>, Vec<PathBuf>);
 
-/// Parse `headers` (of the package at `root`) with zig's clang for `zig_target`: what they
+/// Parse `headers` (of the package at `root`) with `clang`: what they
 /// declare, and what the parse read.
-fn parse(
-    zig: &Path,
-    home: &Path,
-    root: &Path,
-    read: LibraryHeaders,
-    zig_target: &str,
-) -> Result<Parsed, String> {
+fn parse(clang: &Clang, home: &Path, root: &Path, read: LibraryHeaders) -> Result<Parsed, String> {
     let dir = work_dir(home);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let result = parse_in(zig, &dir, root, read, zig_target);
+    let result = parse_in(clang, &dir, root, read);
     let _ = std::fs::remove_dir_all(&dir);
     result
 }
@@ -628,16 +610,15 @@ fn includes(root: &Path, headers: &[String]) -> Result<String, String> {
 }
 
 fn parse_in(
-    zig: &Path,
+    clang: &Clang,
     dir: &Path,
     root: &Path,
     read: LibraryHeaders,
-    zig_target: &str,
 ) -> Result<Parsed, String> {
     let source = includes(root, read.headers)?;
     let file = dir.join("headers.c");
     std::fs::write(&file, source).map_err(|e| e.to_string())?;
-    let mut full = cc1_command(zig, dir, root, "headers.c", read, zig_target)?;
+    let mut full = cc1_command(clang, dir, root, "headers.c", read)?;
     full.push("-ast-dump=json".into());
     full.extend(
         [
@@ -649,10 +630,9 @@ fn parse_in(
         ]
         .map(str::to_string),
     );
-    let out = zig_command(zig, dir)
-        .args(&full)
-        .output()
-        .map_err(|e| format!("running {}: {e}", zig.display()))?;
+    let mut command = clang.cc1(dir);
+    let out = command.args(&full).output();
+    let out = out.map_err(|e| clang.failed(&e))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let errors: Vec<&str> = stderr
@@ -671,27 +651,15 @@ fn parse_in(
     Ok((Headers::from_json(&json), files, places))
 }
 
-/// zig, run in `dir` with its caches there.
-fn zig_command(zig: &Path, dir: &Path) -> std::process::Command {
-    let dir = vpm::relpath::plain(dir);
-    let cache = dir.join("zig-cache");
-    let mut c = std::process::Command::new(zig);
-    c.current_dir(&dir)
-        .env("ZIG_GLOBAL_CACHE_DIR", &cache)
-        .env("ZIG_LOCAL_CACHE_DIR", &cache);
-    c
-}
-
-/// zig's arguments for clang to read `file` (in `dir`, including from the package at `root`)
-/// with the library's `defines` and `includes` for `zig_target`, producing nothing yet: the caller
+/// The arguments for clang itself to read `file` (in `dir`, including from the package at `root`)
+/// with the library's `defines` and `includes`, producing nothing yet: the caller
 /// says what it wants out.
 fn cc1_command(
-    zig: &Path,
+    clang: &Clang,
     dir: &Path,
     root: &Path,
     file: &str,
     read: LibraryHeaders,
-    zig_target: &str,
 ) -> Result<Vec<String>, String> {
     // `zig cc -###` prints the clang command it would run; that command with the AST dump in
     // place of the object is what clang parses the headers with (zig's own `-fsyntax-only`
@@ -705,31 +673,29 @@ fn cc1_command(
     let includes: Vec<String> = (read.includes.iter())
         .map(|dir| include_arg(&root.join(dir)))
         .collect();
-    let mut plan_args = vec!["cc", "-target", zig_target, &include];
+    let mut plan_args = vec!["-target", &clang.target, &include];
     plan_args.extend(velt_h.as_deref());
     plan_args.extend(defines.iter().map(String::as_str));
     plan_args.extend(includes.iter().map(String::as_str));
     plan_args.extend(["-c", file, "-o", "probe.o", "-###"]);
-    let plan = zig_command(zig, dir)
-        .args(&plan_args)
-        .output()
-        .map_err(|e| format!("running {}: {e}", zig.display()))?;
+    let plan = clang.cc(dir).args(&plan_args).output();
+    let plan = plan.map_err(|e| clang.failed(&e))?;
     let plan = String::from_utf8_lossy(&plan.stderr);
     let line = plan
         .lines()
         .rev()
         .find(|l| l.contains("\"-cc1\""))
-        .ok_or("zig cc printed no clang command")?;
+        .ok_or("the compiler printed no clang command")?;
     let mut args = split_quoted(line);
     if args.len() < 2 || args[1] != "-cc1" {
-        return Err("zig cc printed an unexpected clang command".into());
+        return Err("the compiler printed an unexpected clang command".into());
     }
     let mut cc1: Vec<String> = args.split_off(2);
     cc1.retain(|a| a != "-emit-obj");
     if let Some(i) = cc1.iter().position(|a| a == "-o") {
         cc1.drain(i..(i + 2).min(cc1.len()));
     }
-    let mut full = vec!["clang".to_string(), "-cc1".to_string()];
+    let mut full = vec!["-cc1".to_string()];
     full.extend(cc1);
     Ok(full)
 }
