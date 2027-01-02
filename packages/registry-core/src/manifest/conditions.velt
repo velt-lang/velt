@@ -1,0 +1,60 @@
+// registry-core (internal): the conditions of `package.velt`'s `imports` and `host`
+// (crates/vpm/src/imports.rs). Each check returns why a value is refused, or null; the messages
+// are vpm's.
+
+import { isDigitAscii, isLowerAscii } from "./chars";
+
+/** The built-in conditions of conditional imports; `default` matches every build. */
+export const CONDITIONS: string[] = [
+  "native",
+  "ios",
+  "darwin",
+  "android",
+  "linux",
+  "win32",
+  "x64",
+  "arm64",
+  "wasm",
+  "wasi",
+  "js",
+  "default",
+];
+
+/** A host's own condition: a lowercase letter, then lowercase letters, digits and `-`. */
+export function conditionSpelling(c: string): bool {
+  let first = true;
+  let ok = c.length > 0;
+  for (const ch of c) {
+    ok = ok && (isLowerAscii(ch) || (!first && (isDigitAscii(ch) || ch == "-")));
+    first = false;
+  }
+  return ok;
+}
+
+export function checkHostCondition(condition: string): string | null {
+  if (CONDITIONS.includes(condition)) {
+    return `\`${condition}\` is a built-in condition, which the target sets: name the host's own`;
+  }
+  return conditionSpelling(condition)
+    ? null
+    : `\`${condition}\`: a host's condition is a lowercase letter, then lowercase letters, digits and \`-\``;
+}
+
+export function checkCondition(condition: string): string | null {
+  return CONDITIONS.includes(condition) || conditionSpelling(condition)
+    ? null
+    : `\`${condition}\` is not a condition: the built-in ones are ${CONDITIONS.join(", ")}, and a host package's is lowercase letters, digits and \`-\``;
+}
+
+/**
+ * The condition in `earlier` (written before `condition`) that every build with `condition` has
+ * too, so that its variant is never chosen: an iOS build has `darwin` as well, an Android build
+ * `linux`.
+ */
+export function hiddenBy(condition: string, earlier: string[]): string | null {
+  const general = condition == "ios" ? "darwin" : condition == "android" ? "linux" : null;
+  if (general == null) {
+    return null;
+  }
+  return earlier.find((c: string): boolean => c == "native" || c == general) ?? null;
+}

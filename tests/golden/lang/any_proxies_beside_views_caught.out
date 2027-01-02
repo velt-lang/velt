@@ -1,0 +1,21 @@
+view caught true
+view any caught true
+around 2
+read 2
+has true
+keys n,s
+view of proxy 2
+view of proxy as any 2
+typed 2
+list 2,2,2
+one 2
+around caught true
+read caught true
+has caught true
+keys caught true
+view of proxy caught true
+view of proxy as any caught true
+typed 2
+list caught true
+one caught true
+last 10

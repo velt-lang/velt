@@ -1,0 +1,19 @@
+/** @jsxImportSource ./_out */
+import { products } from "./_data";
+import { Out } from "./_out/jsx-runtime";
+import { Page } from "./_page_written";
+
+function draw(f: (out: Out) => void): string {
+  const out = new Out();
+  f(out);
+  return out.text.take();
+}
+
+function main() {
+  const list = products(100);
+  let length = 0;
+  for (let i = 0; i < 1000; i++) {
+    length += draw(() => <Page products={list} />).length;
+  }
+  console.log(length);
+}
