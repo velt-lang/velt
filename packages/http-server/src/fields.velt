@@ -2,6 +2,8 @@
 // §5.6.2), the values a handler may set (Node's `ERR_INVALID_HTTP_TOKEN`, `ERR_INVALID_CHAR`),
 // a Content-Length a handler set, and comma-separated token lists.
 
+import { u8x16 } from "velt/simd";
+
 const SP: u8 = 32;
 const TAB: u8 = 9;
 const DEL: u8 = 127;
@@ -44,16 +46,50 @@ export function checkField(b: u8[], nameStart: i64, nameEnd: i64, valueStart: i6
   if (nameStart == nameEnd) {
     throw new TypeError("a header name must not be empty");
   }
-  for (let i = nameStart; i < nameEnd; i++) {
-    if (!isTchar(b[i])) {
-      throw new TypeError(`invalid header name: ${b.utf8Slice(nameStart, nameEnd)}`);
+  // Letters and `-` 16 bytes at a time; a name with any other byte is looked at byte by byte.
+  for (let i = nameStart; i < nameEnd; i += 16) {
+    if (i + 16 > (b.length as i64)) {
+      checkToken(b, nameStart, nameEnd);
+      break;
+    }
+    const v = u8x16.load(b, i as usize);
+    const low = v.or(u8x16.splat(0x20));
+    const letter = low.ge(u8x16.splat(0x61)).and(low.le(u8x16.splat(0x7a)));
+    const plain = letter.or(v.eq(u8x16.splat(0x2d))).bitmask();
+    if ((plain & within(nameEnd - i)) != within(nameEnd - i)) {
+      checkToken(b, nameStart, nameEnd);
+      break;
     }
   }
-  for (let i = valueStart; i < valueEnd; i++) {
-    const c = b[i];
-    // Rare: a control byte or DEL (TAB is allowed).
-    if ((c < SP || c == DEL) && c != TAB) {
+  for (let i = valueStart; i < valueEnd; i += 16) {
+    let bad: bool;
+    if (i + 16 > (b.length as i64)) {
+      bad = false;
+      for (let k = i; k < valueEnd; k++) {
+        bad ||= (b[k] < SP || b[k] == DEL) && b[k] != TAB;
+      }
+    } else {
+      const v = u8x16.load(b, i as usize);
+      const control = v.lt(u8x16.splat(SP)).or(v.eq(u8x16.splat(DEL))).bitmask();
+      const tabs = v.eq(u8x16.splat(TAB)).bitmask();
+      bad = (control & ~tabs & within(valueEnd - i)) != 0;
+    }
+    if (bad) {
       throw new TypeError(`invalid character in header ${b.utf8Slice(nameStart, nameEnd)}`);
+    }
+  }
+}
+
+/// The lanes of the first `n` bytes of 16, a bit each.
+function within(n: i64): u64 {
+  return n >= 16 ? 0xffff : ((1 as u64) << (n as u64)) - 1;
+}
+
+/// Throws `TypeError` unless `b[start..end)` is a token.
+function checkToken(b: u8[], start: i64, end: i64) {
+  for (let i = start; i < end; i++) {
+    if (!isTchar(b[i])) {
+      throw new TypeError(`invalid header name: ${b.utf8Slice(start, end)}`);
     }
   }
 }
