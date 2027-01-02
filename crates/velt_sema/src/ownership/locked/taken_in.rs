@@ -91,7 +91,7 @@ pub(super) fn find(
 }
 
 /// May a value of type `t` be an object of type `of`, hold one, or be or hold a function, which may have captured it?
-fn may_reach(cx: &mut Ctx, t: TyId, of: TyId, seen: &mut FxHashSet<TyId>) -> bool {
+pub(super) fn may_reach(cx: &mut Ctx, t: TyId, of: TyId, seen: &mut FxHashSet<TyId>) -> bool {
     if t == of {
         return true;
     }

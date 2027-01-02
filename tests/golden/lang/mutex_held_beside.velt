@@ -1,0 +1,43 @@
+// An object of the caller's that a lock's callback only reads, while it changes it by another name that holds it: what
+// goes into the locked value has the change, and both names have the one object.
+class Nd {
+  kid: Nd | null = null;
+  constructor(public id: number) {}
+}
+
+class Store {
+  one: Nd | null = null;
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  const k = new Nd(7);
+  const box = { n: k };
+  m.with((s) => {
+    const u = new Nd(5);
+    u.kid = k;
+    box.n.id = 8;
+    console.log(u.kid === box.n);
+    s.one = u;
+  });
+  console.log("object", m.with((s) => s.one!.kid!.id), box.n.id);
+  const a = new Nd(1);
+  const list = [a];
+  const grow = (): void => {
+    list[0].id++;
+  };
+  m.with((s) => {
+    grow();
+    s.one = a;
+  });
+  console.log("function", m.with((s) => s.one!.id), list[0].id);
+  // Nothing in the callback can change it by another name.
+  const b = new Nd(3);
+  const all = [b];
+  m.with((s) => {
+    s.one = b;
+  });
+  all[0].id = 4;
+  console.log("apart", m.with((s) => s.one!.id), all[0].id);
+}
+main();

@@ -31,6 +31,7 @@ use velt_common::Span;
 use super::changed::{self, Does, Missed};
 use super::later::later_use;
 use super::summary::Summaries;
+use super::taken_in::may_reach;
 use super::values::Resolver;
 use crate::body::places::place_root;
 use crate::ctx::Ctx;
@@ -105,7 +106,11 @@ pub(super) fn into_lock(
         let can = !keep_changed && movable(cx, f, c, outer, at);
         match changed::does(cx, sums, res, (c, cb), inner) {
             Does::Reads if can && !keep_all && !at_write && mode == PassMode::Borrow => {
-                take.push(k)
+                // (Taken along it is a copy where something else holds it, which misses what the callback changes
+                // through that: `box.n.id = 1;`.)
+                if !(others_reach(cx, cb, k) && changed::given(cx, f, outer, at)) {
+                    take.push(k)
+                }
             }
             Does::Reads | Does::Changes => {}
             Does::ChangesStored(after) => {
@@ -133,6 +138,15 @@ pub(super) fn into_lock(
         }
     }
     (moved, missed)
+}
+
+/// May another capture of `cb` reach what its capture `k` is, or call a function that does?
+fn others_reach(cx: &mut Ctx, cb: &FnDef, k: usize) -> bool {
+    let ty = |c: &Capture| cb.body.locals[c.inner.0 as usize].ty;
+    let of = ty(&cb.captures[k]);
+    let others = cb.captures.iter().enumerate().filter(|(i, _)| *i != k);
+    let types: Vec<TyId> = others.map(|(_, c)| ty(c)).collect();
+    (types.into_iter()).any(|t| may_reach(cx, t, of, &mut FxHashSet::default()))
 }
 
 /// Does `f` nothing else with local `l` than call it, or a function in it, by this name or by one
