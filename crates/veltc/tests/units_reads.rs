@@ -12,6 +12,13 @@ const READS_A_FILE: &str = "import { readFile } from \"velt/fs\";\n\
                             const text = await readFile(\"main.velt\");\n\
                             console.log(text.length);\n";
 
+/// A program whose closures may be reached through what it stores them in.
+const KEEPS_CLOSURES: &str =
+    "class Holder {\n  fns: (() => string)[] = [(): string => \"hi\"];\n  \
+    get first(): () => string {\n    return this.fns[0];\n  }\n  \
+    call(): string {\n    return this.first();\n  }\n}\n\
+    console.log(new Holder().call());\n";
+
 fn velt(dir: &Path, args: &[&str], trace: Option<&str>) -> String {
     let mut cmd = no_window::command(env!("CARGO_BIN_EXE_velt"));
     cmd.args(args)
@@ -71,4 +78,23 @@ fn passes_over_every_definition_leave_std_s_unread() {
             "{pass:?} read {read} entries of std's unit: {said}"
         );
     }
+}
+
+/// What a program puts in its containers is looked for in its own functions and types: reading each of
+/// std's to see that it is std's decoded 39,000 entries, and was half of the check of this program.
+#[test]
+fn the_containers_of_closures_are_looked_for_without_reading_std() {
+    let tmp = test_dir::TestDir::new();
+    let dir = tmp.path();
+    std::fs::write(dir.join("main.velt"), KEEPS_CLOSURES).unwrap();
+    velt(dir, &["check", "main.velt"], None);
+    let said = velt(dir, &["build", "main.velt", "--emit", "vir"], Some("sites"));
+    assert!(said.contains("velt-decode: total "), "{said}");
+    if cfg!(windows) {
+        return;
+    }
+    assert!(read_first_by(&said, &["::"]) > 1000, "{said}");
+    // Std's constants, which may hold closures, are still read: 5,200.
+    let read = read_first_by(&said, &["containers::Containers"]);
+    assert!(read <= 7000, "{read} entries: {said}");
 }
