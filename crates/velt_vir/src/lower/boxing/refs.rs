@@ -22,6 +22,8 @@ use crate::lower::{record, Cx};
 pub(in crate::lower) enum Node {
     Ty(TyId),
     Held,
+    /// A value of this uncounted type in the box of a dynamic value (`Cx::value_box`).
+    Boxed(TyId),
     /// An object of any built class that extends this one: stored inline, or (`true`) counted.
     /// One node for every instantiation of the class, whose subclasses are the same: a program
     /// where each of its classes extends the base at arguments of its own would otherwise walk
@@ -300,11 +302,14 @@ impl Cx<'_> {
                     w.at = from;
                 }
             }
-            // An interface value: the object its data points to, one of the class instances its
-            // implementation tables were built for (glue/trace_dyn.rs).
+            // An interface value: the object its data points to, one of those its implementation
+            // tables were built for, or what the value in its own box refers to (glue/trace_dyn.rs).
             TyKind::Dyn(i, _) if !self.is_dynamic(t) => {
                 for (_, c) in self.iface_counted(b, i) {
                     w.found(c);
+                }
+                for (_, c) in self.iface_boxed(b, i) {
+                    self.walk_refs(b, c, w);
                 }
             }
             // An uncounted object: its owner holds the only reference, so what its fields
@@ -379,6 +384,17 @@ impl Cx<'_> {
                 // A function value in its box: what its environment owns (weak_object.rs
                 // `trace_dyn`).
                 self.walk_refs(b, d, w);
+            } else if self.value_box(d) && self.enter_ref(w, Node::Boxed(d)) {
+                // An object literal in its box: what it holds, but for the keys its type lacks, which
+                // one that nothing writes to has from the start.
+                let from = w.at.replace(Node::Boxed(d));
+                let extras = self.extras_part(d);
+                for p in self.part_types(d) {
+                    if Some(p) != extras {
+                        self.walk_refs(b, p, w);
+                    }
+                }
+                w.at = from;
             }
         }
     }
@@ -542,7 +558,7 @@ impl Cx<'_> {
         let mut met: Vec<TyId> = (holders.keys())
             .filter_map(|n| match n {
                 Node::Ty(t) => Some(*t),
-                Node::Held | Node::Below(..) => None,
+                Node::Held | Node::Boxed(_) | Node::Below(..) => None,
             })
             .collect();
         met.sort_by_key(|t| t.0);

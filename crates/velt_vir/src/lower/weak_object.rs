@@ -75,10 +75,13 @@ impl Cx<'_> {
     ///
     /// Where only a cycle collection reads it (`Cx::traces_any`), it is the trace glue of a counted
     /// object, 1 for one that refers to nothing, or 2 for one of a tracked class with a table. And
-    /// there it is that of a function's box (glue/trace_env.rs).
+    /// there it is that of a function's box (glue/trace_env.rs), or of an object literal's.
     pub(in crate::lower) fn weak_slot(&mut self, t: TyId) -> WeakSlot {
         if self.holds_env(t) && self.traces_fn_box(t) {
             return WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::FnBoxTrace, t))));
+        }
+        if self.traces_value_box(t) {
+            return WeakSlot::Trace(Const::Func(self.func(Work::Glue(Glue::TraceIn, t))));
         }
         let object = match self.weak_object() {
             true => self.weak_keyable(t),
@@ -363,7 +366,7 @@ impl FnLower<'_, '_> {
         if !self.cx.weak_object() {
             self.visit_by_table(word.clone(), data.clone(), tv, done);
         }
-        if self.cx.traces_fn_boxes() {
+        if self.cx.traces_boxes() {
             let tag = self.any_tag_word(desc.clone());
             let bit = cint(super::any::TAG_FN_BOX_BIT as i128, Ty::U64);
             let bit = self.rvalue_temp(Ty::U64, Rvalue::Binary(BinOp::BitAnd, tag, bit));
@@ -423,10 +426,36 @@ impl Cx<'_> {
         !self.weak_object() && self.traces_any() && self.refers(t)
     }
 
-    /// Does [`Self::traces_fn_box`] hold for a function type that dynamic values hold?
-    fn traces_fn_boxes(&mut self) -> bool {
+    /// Does a dynamic value keep a value of type `t` that is no counted object, an object literal above all
+    /// (`h.bag = { host: h }`), in a box of its own or of its copies' (any_borrowed.rs), as it does a
+    /// function? (The weak core knows no such box.)
+    pub(in crate::lower) fn value_box(&mut self, t: TyId) -> bool {
+        !self.weak_graph()
+            && !self.is_class(t)
+            && !self.boxed(t)
+            && !self.counted(t)
+            && !self.holds_env(t)
+            && (self.has_lock_set() || self.shared_dyn_box(t))
+    }
+
+    /// Does the `any` table of `t` name the glue of such a box, for a cycle collection?
+    pub(super) fn traces_value_box(&mut self, t: TyId) -> bool {
+        !self.weak_object() && self.traces_any() && self.value_box(t) && self.refers(t)
+    }
+
+    /// The types that dynamic values keep so and a collection looks into.
+    pub(in crate::lower) fn value_boxes(&mut self) -> Vec<TyId> {
         let held: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
-        (held.into_iter()).any(|t| self.holds_env(t) && self.traces_fn_box(t))
+        (held.into_iter())
+            .filter(|&t| self.traces_value_box(t))
+            .collect()
+    }
+
+    /// Does a dynamic value hold a box, of a function or a value, that a collection looks into?
+    fn traces_boxes(&mut self) -> bool {
+        let held: Vec<TyId> = self.facts.dyn_held.iter().copied().collect();
+        (held.into_iter())
+            .any(|t| self.holds_env(t) && self.traces_fn_box(t) || self.traces_value_box(t))
     }
 
     /// The function types a dynamic value may hold in a box of its own (`trace_dyn_fn`) whose

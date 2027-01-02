@@ -1,0 +1,134 @@
+// check: no leaks
+// A ring through an object literal that an `any` or `unknown` keeps in a box of its own (`h.bag = { host: h }`) is
+// freed: in a field, two in turn, one in another, in a map, beside a function, a tuple, a text and an
+// interface value, and held by a list or a generator. Each literal has keys of its own: a type that the
+// program shares anywhere, writes to or computes with is counted, and its objects were visited before.
+interface Run {
+  run(): number;
+}
+
+class Host {
+  n: number;
+  bag: any = null;
+  other: unknown = 0;
+  map = new Map<string, any>();
+  constructor(n: number) {
+    this.n = n;
+  }
+}
+
+class Job implements Run {
+  host: Host;
+  constructor(host: Host) {
+    this.host = host;
+  }
+  run(): number {
+    return this.host.n;
+  }
+}
+
+function field(i: number): number {
+  const h = new Host(i);
+  h.bag = { inField: h };
+  return h.bag.inField.n;
+}
+
+function inTurn(i: number): number {
+  const h = new Host(i);
+  h.bag = { first: h };
+  const n: number = h.bag.first.n;
+  h.bag = { second: h };
+  const m: number = h.bag.second.n;
+  return n + m;
+}
+
+function behindInterface(i: number): number {
+  const h = new Host(i);
+  const job: Run = new Job(h);
+  h.bag = { job, up: h };
+  return h.bag.up.n;
+}
+
+function nested(i: number): number {
+  const h = new Host(i);
+  h.other = { outer: { middle: { inmost: h } } };
+  return (h.other as any).outer.middle.inmost.n;
+}
+
+function inMap(i: number): number {
+  const h = new Host(i);
+  h.map.set("a", { inMap: h });
+  return h.map.get("a").inMap.n;
+}
+
+function besideFunction(i: number): number {
+  const h = new Host(i);
+  h.bag = { call: () => h.n, beside: h };
+  return h.bag.call();
+}
+
+function takenOut(i: number): number {
+  const h = new Host(i);
+  h.bag = { owner: h, go: () => h.n };
+  const go: any = h.bag.go;
+  return go();
+}
+
+function inTuple(i: number): number {
+  const h = new Host(i);
+  h.bag = { at: [h, i] as [Host, number] };
+  return h.bag.at[0].n;
+}
+
+function besideText(i: number): number {
+  const h = new Host(i);
+  h.bag = { text: `text number ${i}, on the heap`, of: h };
+  return h.bag.of.n;
+}
+
+function held(i: number): number {
+  const h = new Host(i);
+  h.other = { deep: { listed: h } };
+  const kept: unknown[] = [];
+  kept.push(h.other);
+  return kept.length;
+}
+
+function* steps(i: number): Generator<number> {
+  const h = new Host(i);
+  h.bag = { stepped: h, i };
+  yield h.bag.i;
+  yield h.n;
+}
+
+function halfRun(i: number): number {
+  let n = 0;
+  for (const x of steps(i)) {
+    n += x;
+    if (i % 2 === 0) {
+      break;
+    }
+  }
+  return n;
+}
+
+const shapes: [string, (i: number) => number][] = [
+  ["field", field],
+  ["in turn", inTurn],
+  ["behind an interface", behindInterface],
+  ["nested", nested],
+  ["in a map", inMap],
+  ["beside a function", besideFunction],
+  ["a function taken out", takenOut],
+  ["in a tuple", inTuple],
+  ["beside a text", besideText],
+  ["held by a list", held],
+  ["in a generator", halfRun],
+];
+for (const [name, shape] of shapes) {
+  let sum = 0;
+  for (let i = 0; i < 1000; i++) {
+    sum += shape(i);
+  }
+  console.log(name, sum);
+}

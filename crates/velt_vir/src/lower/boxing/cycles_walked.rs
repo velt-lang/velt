@@ -159,7 +159,7 @@ impl Cx<'_> {
                         left[i] = false;
                     }
                 }
-                RefNode::Ty(_) | RefNode::Below(..) => {}
+                RefNode::Ty(_) | RefNode::Boxed(_) | RefNode::Below(..) => {}
                 RefNode::Held => any = true,
             }
         }
