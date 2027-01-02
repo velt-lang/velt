@@ -21,17 +21,17 @@ use crate::hir::{self, DefId, TyId};
 use crate::ide::record::Target;
 
 /// The props being built.
-struct Filled {
+pub(super) struct Filled {
     /// Field types, mentioning the component's type parameters (`slots`).
-    fields: Vec<(String, TyId)>,
+    pub(super) fields: Vec<(String, TyId)>,
     /// Values by field index, checked but not yet converted to their field type.
-    values: Vec<Option<hir::Expr>>,
+    pub(super) values: Vec<Option<hir::Expr>>,
     /// Where each value was written: the index of its attribute (`attrs.len()` for the
     /// children).
-    seq: Vec<Option<usize>>,
+    pub(super) seq: Vec<Option<usize>>,
     /// The temporaries of spread sources (and of values an optional spread field may keep),
     /// with the index of the attribute they belong to.
-    staged: Vec<(usize, Vec<hir::Stmt>)>,
+    pub(super) staged: Vec<(usize, Vec<hir::Stmt>)>,
     /// What was written (for the "missing" message).
     given: Vec<(String, TyId)>,
     /// The keys each attribute adds, with its index, for those an object spread here has and its
@@ -42,7 +42,7 @@ struct Filled {
     /// Fields given by a written attribute (a second one is an error).
     written: Vec<usize>,
     /// The component's type arguments inferred so far.
-    slots: Vec<Option<TyId>>,
+    pub(super) slots: Vec<Option<TyId>>,
     /// `JSX.IntrinsicAttributes` (its def and fields besides `key`): attributes are checked
     /// against these too, as TypeScript checks `Props & IntrinsicAttributes`.
     common: Option<(DefId, Vec<CommonField>)>,
@@ -546,9 +546,19 @@ impl FnCx<'_, '_> {
                     None => self.plan_sources(&fields),
                 };
                 filled.plan.push((seq, items));
-                for (name, h, optional) in self.held_fields(fields, &mut lets) {
+                // Whether the source has each field that an earlier attribute gave a value.
+                let there: Vec<Option<hir::Expr>> = (fields.iter())
+                    .map(|(n, _, src)| {
+                        let i = filled.fields.iter().position(|(f, _)| f == n)?;
+                        filled.values[i].as_ref()?;
+                        (src.given.clone()).or_else(|| self.source_guard(src, expr.span))
+                    })
+                    .collect();
+                let held = self.held_fields(fields, &mut lets);
+                for ((name, h, optional), there) in held.into_iter().zip(there) {
                     if let Some(i) = filled.fields.iter().position(|(n, _)| *n == name) {
                         self.check_common_too(filled, &name, h.ty, h.span);
+                        let h = self.over_earlier(filled, (i, optional), (there, h));
                         self.set_prop(filled, (i, seq), name, h);
                     } else {
                         let span = h.span;
