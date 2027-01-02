@@ -610,6 +610,8 @@ impl Body<'_, '_> {
             I::Attempt | I::KeyRead | I::KeyWrite | I::AnyAccessor => return false,
             I::RecordViewGet | I::RecordViewSet | I::RecordViewDelete => return false,
             I::GeneratorEmbed | I::YieldDelegate => return false,
+            // (`Scan::copies_whole`.)
+            I::WholeSource | I::SpreadObject if !p.whole_copies.is_empty() => return false,
             I::AnyLooseEq | I::LooseEq if !args.iter().any(nothing_lit) => return false,
             _ => {}
         }

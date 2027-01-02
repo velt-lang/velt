@@ -63,6 +63,11 @@ impl Forms {
         &self.forms[i as usize].ty
     }
 
+    /// Is form `i` the type of a `...rest` of a type parameter's value?
+    pub(crate) fn is_rest(&self, i: u32) -> bool {
+        self.forms[i as usize].rest
+    }
+
     /// Form `i` as written with `args`, each as it is shown, in place of its parameters.
     pub(crate) fn shown(&self, i: u32, args: &[String]) -> String {
         let form = &self.forms[i as usize];

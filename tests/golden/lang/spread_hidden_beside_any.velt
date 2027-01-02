@@ -1,0 +1,21 @@
+// What a class that extends the one written adds is copied in a program that writes a key through an
+// `any` too, where a read of an object may run code.
+class A {
+  constructor(
+    public kind: string,
+    private secret = 7,
+  ) {}
+  sum(): number {
+    return this.secret;
+  }
+}
+class B extends A {
+  extra = [1, 2];
+  x = "mine";
+}
+function copy(t: A) {
+  return { ...t };
+}
+const late = { q: 1 };
+(late as any).z = { deep: true };
+console.log(copy(new B("b")), { ...late });

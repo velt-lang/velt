@@ -1,0 +1,24 @@
+{"leg":4,"bark":"w"} {"kind":"d","leg":4,"bark":"w"}
+{ kind: 'd', leg: 4, bark: 'w', n: 1 } {"kind":"d","leg":4,"bark":"w","n":1}
+{ kind: 'a', leg: 4, n: 1 } {"kind":"a","leg":4,"n":1}
+{"leg":4} {"kind":"a","leg":4} {"leg":4,"bark":"w"} {"kind":"e","leg":4,"bark":"w"}
+{"q":1,"late":"L"} {"kind":"e","q":1,"late":"L"}
+{ kind: 'e', q: 1, late: 'L', n: 1 } {"kind":"e","q":1,"late":"L","n":1}
+{"q":1}
+{ kind: 'b', secret: 7, extra: [ 1, 2 ], x: 'mine' } { kind: 'a', secret: 7 } { kind: 'c', secret: 7, extra: [ 1, 2 ], x: 'mine' }
+{"x":"mine","kind":"b","secret":7,"extra":[1,2]} {"kind":"b","secret":7,"extra":[1,2],"x":"last"}
+4 true
+{
+  kind: 'b',
+  secret: 7,
+  extra: [ 1, 2 ],
+  x: 'mine',
+  q: 1,
+  z: { deep: true }
+} { kind: 'k', q: 1, z: { deep: true } } { kind: 'b', secret: 7, extra: [ 1, 2 ], x: 'mine', q: 3 }
+{ kind: 'k', q: 1, z: { deep: true }, r: 1 }
+{ kind: 'b', secret: 7, extra: [ 1, 2 ], x: 'mine', n: 1 }
+leg;bark;leg,bark leg;leg
+[ { kind: '1', leg: 4 }, { kind: '2', leg: 4, bark: 'w' } ]
+{ kind: 'b', n: 2, late: 'L' }
+{ kind: 'p', leg: 4, q: 1, z: { deep: true } }

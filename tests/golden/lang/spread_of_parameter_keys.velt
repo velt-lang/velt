@@ -1,0 +1,100 @@
+// check: no leaks
+// What a class that extends the one written adds, a `private` field and a key given through an `any`:
+// `{ ...t }` and the `...rest` of a type parameter's value have them, as those of a plain value do.
+class An {
+  constructor(public kind: string) {}
+  leg = 4;
+}
+class Dog extends An {
+  bark = "w";
+}
+function rest<T extends { kind: string }>(t: T): string {
+  const { kind, ...r } = t;
+  return JSON.stringify(r);
+}
+function spread<T extends { kind: string }>(t: T): string {
+  return JSON.stringify({ ...t });
+}
+function more<T extends { kind: string }>(t: T) {
+  const o = { ...t, n: 1 };
+  console.log(o, JSON.stringify(o));
+}
+const an: An = new Dog("d");
+console.log(rest(an), spread(an));
+more(an);
+more(new An("a"));
+console.log(rest(new An("a")), spread(new An("a")), rest(new Dog("e")), spread(new Dog("e")));
+const ex = { kind: "e", q: 1 };
+(ex as any).late = "L";
+console.log(rest(ex), spread(ex));
+more(ex);
+console.log(rest({ kind: "e", q: 1 }));
+
+class A {
+  constructor(
+    public kind: string,
+    private secret = 7,
+  ) {}
+  sum(): number {
+    return this.secret;
+  }
+}
+class B extends A {
+  extra = [1, 2];
+  x = "mine";
+}
+function copy<T extends A>(t: T) {
+  return { ...t };
+}
+function under<T extends { kind: string }>(t: T) {
+  return { x: "first", ...t };
+}
+function over<T extends { kind: string }>(t: T) {
+  return { ...t, x: "last" };
+}
+const held: A = new B("b");
+console.log(copy(held), copy(new A("a")), copy(new B("c")));
+console.log(JSON.stringify(under(held)), JSON.stringify(over(held)));
+console.log(Object.keys(copy(held)).length, "extra" in copy(held));
+function both<T extends { kind: string }, U extends { q: number }>(t: T, u: U) {
+  return { ...t, ...u };
+}
+const late = { q: 1 };
+(late as any).z = { deep: true };
+console.log(both(held, late), both({ kind: "k" }, late), both(held, { q: 3 }));
+const again = both({ kind: "k" }, late);
+console.log({ ...again, r: 1 });
+class Box<T extends { kind: string }> {
+  constructor(private held: T) {}
+  all() {
+    return { ...this.held, n: 1 };
+  }
+}
+console.log(new Box(held).all());
+function keys<T extends { kind: string }>(t: T): string {
+  const { kind, ...rest } = t;
+  let out = "";
+  for (const k in rest) out += k + ";";
+  return out + Object.keys(rest).join();
+}
+class P {
+  constructor(public kind: string) {}
+  leg = 4;
+}
+class Q extends P {
+  bark = "w";
+}
+const p: P = new Q("q");
+console.log(keys(p), keys(new P("p")));
+const several: P[] = [new P("1"), new Q("2")];
+console.log(several.map((m) => copy2(m)));
+function copy2<T extends { kind: string }>(t: T) {
+  return { ...t };
+}
+function patched<T extends { kind: string; n: number }>(t: T, patch: Partial<T>): T {
+  return { ...t, ...patch };
+}
+const base = { kind: "b", n: 1 };
+(base as any).late = "L";
+console.log(patched(base, { n: 2 }));
+console.log(both(new P("p"), late));

@@ -105,6 +105,11 @@ impl FnCx<'_, '_> {
                 ast::ObjectProp::Spread(e) => {
                     self.flush_props(&mut run, &mut parts, &mut lets, span);
                     let h = self.expr(e, None, Want::Borrow);
+                    // A key its type lacks may be the value of an earlier part's field, which is
+                    // converted (velt_vir `extra_spread.rs`).
+                    if !parts.is_empty() {
+                        self.note_cast_fault();
+                    }
                     // `Object.assign`'s parts aren't spreads a program looks with: its copy of
                     // the target is checked as one (`Ctx::reduce_assign`).
                     if op == TyOp::Spread {

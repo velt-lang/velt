@@ -1,0 +1,1 @@
+{ kind: 'b', secret: 7, extra: [ 1, 2 ], x: 'mine' } { q: 1, z: { deep: true } }

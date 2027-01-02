@@ -661,6 +661,7 @@ impl<'p> Scan<'p, '_> {
             }
             Callee::Intrinsic(i) => {
                 self.asks_accessors |= matches!(i, I::AnyAccessor);
+                self.copies_whole(*i, args);
                 let of = match i {
                     I::SlotTake => Some(ret),
                     I::SlotPut | I::SlotStore | I::SlotTransfer => args.last().map(|a| a.ty),

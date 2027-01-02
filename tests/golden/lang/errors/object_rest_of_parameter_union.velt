@@ -1,0 +1,8 @@
+// A `...rest` of a type parameter's value where the type argument is a union of object types, which
+// has no one list of fields: reported at the rest, with the call that makes it so.
+type Shape = { kind: "a"; x: number } | { kind: "b"; y: string };
+function rest<T extends { kind: string }>(t: T): string {
+  const { kind, ...others } = t;
+  return JSON.stringify(others);
+}
+console.log(rest<Shape>({ kind: "a", x: 1 }));

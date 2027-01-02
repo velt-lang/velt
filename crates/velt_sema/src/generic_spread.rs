@@ -129,6 +129,7 @@ impl Ctx<'_> {
             })
             .collect();
         self.note_parts_order(&parts, into);
+        self.note_generic_spread(&parts, into);
         for (i, &p) in parts.iter().enumerate() {
             let after: Vec<String> = names[i + 1..].iter().flatten().cloned().collect();
             self.object_copies.type_spreads.push((p, span, into, after));
@@ -282,16 +283,13 @@ impl Ctx<'_> {
     }
 
     /// The requirement of a `...rest` of a value of type `from`, which is a `rest`: `from` is an
-    /// object type whose fields are all there is of its values (a class without `private` fields).
+    /// object type whose fields are all there is of its values (a class without `private` or `protected` fields).
     fn reduce_rest(&mut self, from: TyId, rest: TyId, span: Span) -> TyId {
-        if self.ty.has_error(rest) {
-            return rest;
-        }
-        let hidden = (self.class_of(from).and_then(|(d, _)| self.adt(d))).is_some_and(|a| {
-            let private = |f: &crate::defs::FieldInfo| {
-                f.private_to.is_some() && !f.name.starts_with(velt_syntax::ast::PRIVATE_NAME_PREFIX)
-            };
-            a.fields.iter().any(private)
+        let hidden = self.class_of(from).is_some_and(|(d, _)| {
+            let fields = self.adt(d).map(|a| &a.fields[..]).unwrap_or_default();
+            (fields.iter())
+                .filter(|f| !f.name.starts_with(velt_syntax::ast::PRIVATE_NAME_PREFIX))
+                .any(|f| f.private_to.is_some() || self.protected_field(d, &f.name).is_some())
         });
         let whole = self.spread_part_fields(from).is_some() && !hidden;
         if !whole || self.spread_part_fields(rest).is_none() {
@@ -301,10 +299,11 @@ impl Ctx<'_> {
                     format!("`...rest` of a value of type `{tn}` is not supported yet in a generic function"),
                     span,
                 )
-                .with_note("`...rest` of a type parameter takes the rest of an object type, an interface of fields or a class instance without `private` fields"),
+                .with_note("`...rest` of a type parameter takes the rest of an object type, an interface of fields or a class instance without `private` or `protected` fields"),
             );
             return self.ty.error;
         }
+        self.note_generic_spread(&[from], rest);
         let spreads = &mut self.object_copies.type_spreads;
         spreads.push((from, span, rest, vec![]));
         rest
@@ -349,6 +348,7 @@ impl Ctx<'_> {
         }
         if self.type_level.spread_into.contains(&c) && self.spread_fits(a, b) {
             self.note_parts_order(&[a], b);
+            self.whole.generic_made_as(a, b);
             return to;
         }
         // An object type with the target's fields and more (`T & { $set }` as `T`, or as its

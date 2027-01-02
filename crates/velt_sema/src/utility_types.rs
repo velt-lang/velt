@@ -456,6 +456,8 @@ impl Ctx<'_> {
                 );
                 None
             }
+            // (The type of a `...rest`, which is reported at it: `Ctx::reduce_rest`.)
+            _ if span == Span::DUMMY => None,
             _ => {
                 self.err(
                     format!("`{op}` needs an object type; found `{shown}`"),

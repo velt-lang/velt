@@ -26,7 +26,11 @@ use crate::types::{children, collect_params};
 /// (`Ctx::note_parts_order`), which the models have. Not where the instantiations have no end,
 /// which is reported later.
 pub(crate) fn reach_spreads(cx: &mut Ctx) {
-    let spreads = |t: &TyId| matches!(cx.ty.kind(*t), TyKind::Op(TyOp::Spread | TyOp::Assign, _));
+    let spreads = |t: &TyId| match cx.ty.kind(*t) {
+        TyKind::Op(TyOp::Spread | TyOp::Assign, _) => true,
+        TyKind::Op(TyOp::Inline(f), _) => cx.type_level.inline.is_rest(*f),
+        _ => false,
+    };
     if !cx.type_level.op_sites.keys().any(spreads) {
         return;
     }
