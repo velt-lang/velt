@@ -74,6 +74,9 @@ pub const SHAPES: &str = "shapes";
 /// The fact of which variables the program keeps in its module state.
 pub const MODULE_STATE: &str = "module state";
 
+/// The fact of which types implement which interfaces, and by what.
+pub const IMPLEMENTATIONS: &str = "implementations";
+
 /// The fact of which orders the program's literals write the keys of a type in.
 pub const KEY_ORDERS: &str = "key orders";
 
@@ -213,7 +216,7 @@ impl Summary {
             .chain(p.union_templates.values().copied())
             .collect();
         let slots: FxHashSet<DefId> = (p.module_state.iter())
-            .flat_map(|m| m.slots.iter().copied())
+            .flat_map(|m| m.in_order().into_iter().map(|i| m.slots[i as usize]))
             .collect();
         for (i, d) in p.defs.iter().enumerate() {
             let id = DefId(i as u32);
@@ -249,7 +252,8 @@ impl Summary {
         }
         fns.values_mut().for_each(|hashes| hashes.sort_unstable());
         let facts = tables::facts(&mut h);
-        let slots = p.module_state.iter().flat_map(|m| &m.slots);
+        let slots = (p.module_state.iter())
+            .flat_map(|m| m.in_order().into_iter().map(|i| &m.slots[i as usize]));
         Summary {
             fns,
             facts,
