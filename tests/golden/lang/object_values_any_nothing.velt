@@ -1,0 +1,47 @@
+// `Object.values` and `Object.entries` of an `any` that holds a nothing: the `TypeError` is one a
+// `catch` takes, of the same function or of one that calls it (#7616).
+const none: any = null;
+const absent: any = undefined;
+const held: any = { a: 1, b: null };
+function said(name: string, f: () => void): void {
+  try {
+    f();
+    console.log(name, "no error");
+  } catch (e) {
+    console.log(name, e instanceof TypeError, (e as Error).message);
+  }
+}
+try {
+  console.log(Object.values(none).length);
+} catch (e) {
+  console.log((e as Error).message);
+}
+said("keys", () => console.log(Object.keys(none)));
+said("values", () => console.log(Object.values(none)));
+said("entries", () => console.log(Object.entries(absent)));
+said("values of a member", () => console.log(Object.values(held.b)));
+said("values, held", () => console.log(Object.values(held).length, Object.entries(held).length));
+let calls = 0;
+const made = (o: any): any => {
+  calls++;
+  return o;
+};
+said("values of a call", () => console.log(Object.values(made({ x: 1, y: "z" })).join()));
+said("entries of a call", () => console.log(Object.entries(made(null))));
+console.log(calls);
+for (const o of [held, none] as any[]) {
+  try {
+    for (const [k, v] of Object.entries(o)) console.log(k, v);
+  } catch (e) {
+    console.log("loop", (e as Error).message);
+  }
+}
+async function later(o: any): Promise<number> {
+  await null;
+  return Object.values(o).length;
+}
+async function main(): Promise<void> {
+  const all = await Promise.allSettled([later(held), later(none)]);
+  console.log(all.map((r) => r.status).join());
+}
+main();

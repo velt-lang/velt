@@ -1,0 +1,19 @@
+// `for…in` over an `any` that holds a text visits its indices; over other values that are no objects, nothing.
+const s: any = "ab€";
+for (const k in s) console.log(k, typeof k, s[Number(k)]);
+function keys(v: any): string {
+  const out: string[] = [];
+  for (const k in v) out.push(k);
+  return `[${out.join()}]`;
+}
+console.log(keys("xyz"), keys(""), keys(5), keys(true), keys(Symbol("s")), keys(() => 1));
+console.log(keys(["p", "q"]), keys({ a: 1 }), keys(null));
+const parsed: any = JSON.parse('{"text":"hi","list":["a"]}');
+for (const k in parsed) {
+  for (const i in parsed[k]) console.log(k, i, parsed[k][Number(i)]);
+}
+let changed: any = "uv";
+for (const k in changed) {
+  console.log(k);
+  changed = null;
+}
