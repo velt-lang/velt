@@ -73,3 +73,26 @@ fn a_first_value_calls_none_of_the_functions_own_closures() {
     cx.scan_block(&f.body.block, &mut s);
     assert_eq!(s.calls.len(), 1, "of `twice`, and none of it for `swap`");
 }
+
+/// Three calls below `a` an `any` is let go, whose object std may end.
+const DEEP: &str = "let held: any = [1];
+function d(): void { held = null; }
+function c(): void { d(); }
+function b(): void { c(); }
+function a(): void { b(); }
+function main() { a(); }
+";
+
+#[test]
+fn what_a_deep_callee_ends_is_told_of_the_first_caller() {
+    let hir = check_src(DEEP);
+    let (at, _) = (hir.defs.iter().enumerate())
+        .find(|(_, d)| matches!(d, Def::Fn(f) if f.name == "a"))
+        .expect("the function");
+    let mut cx = Cx::new(Whole::new(&hir), hir.types.clone(), Default::default());
+    // (Nothing says here which functions are std's: its generators would be the program's.)
+    cx.program_disposes = Some(false);
+    let id = cx.callee_id(DefId(at as u32), &[]);
+    let stores = cx.stores_of(id).expect("all of it is known");
+    assert!(stores.ends() && !stores.unknown());
+}

@@ -292,7 +292,9 @@ impl Target {
     /// (velt_link `startup_order`), which it can do only with a section of each function's own.
     /// Not on Windows, whose release link folds the identical functions that have one (`/OPT:ICF`):
     /// the cycle collector tells the types of objects apart by the addresses of their trace glue
-    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code.
+    /// (velt_vir `glue/cycle_desc.rs`), and two types' may be the same code. Two functions of a
+    /// program with the same body are told apart by their addresses too (`===`; velt_vir
+    /// `module_state/fixed.rs`, the golden `lang/module_fn_const_compared`).
     pub fn function_sections(&self) -> bool {
         self.os == Os::Linux
     }

@@ -31,6 +31,7 @@ export function buildHelp(): CommandHelp {
       "build [<file.velt>] [-o <out>] [--release] [-g] [--target <triple> | --host " +
         "<package>] [--threads] [--static] [--cpu <name>] [--backend <name>] [--emit <kind>] [--locked] [--json] [-v] " +
         "[--timings] [--report numbers]",
+      "build --js <file> [-o <dir>] [--locked] [--json]",
       "build (--workspace | -p <glob>... | --affected [<base>]) [--fail-fast] [<build " +
         "options>]",
     ],
@@ -56,6 +57,11 @@ export function buildHelp(): CommandHelp {
         "--host <package>",
         "build for the platform of host package <package>, a dependency: its target, and its " +
           "condition for `#name` imports",
+      ],
+      [
+        "--js",
+        "write the file and what it imports as JavaScript modules for a page: <dir> (default " +
+          "target/velt/js/<stem>) gets a module and a source map for each, and js.json, the list",
       ],
       CPU,
       BACKEND,
@@ -203,7 +209,7 @@ export function devHelp(): CommandHelp {
     summary: "Run, then rebuild and restart on every change",
     usage: [
       "dev [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] " +
-        "[--control] [--locked] [-v] [--timings] [-- <program args>...]",
+        "[--js <file>] [--control] [--locked] [-v] [--timings] [-- <program args>...]",
       "dev -p <member> [<dev options>]",
     ],
     about:
@@ -214,6 +220,10 @@ export function devHelp(): CommandHelp {
     options: [
       MEMBER,
       ["--exe", "link an executable for each version instead of the JIT"],
+      [
+        "--js <file>",
+        "a page's first file: its script is kept as `velt build --js` would write it, for the program to send",
+      ],
       [
         "--control",
         "for editors: build when a line of the input says so, tell what happened in JSON lines",

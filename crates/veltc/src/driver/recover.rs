@@ -109,6 +109,7 @@ fn check_recovering_once(
         std_key: None,
         wasm32: super::wasm32(opts),
         jit: scope.jit,
+        supervised: scope.jit || opts.supervised,
         std_stubs: false,
         check_only: scope.check_only,
         make_std_known: false,

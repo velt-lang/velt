@@ -59,7 +59,7 @@ impl FnLower<'_, '_> {
         let v = hooks::added_at(self, Construct::AddedProps, o, i).emit_std(self);
         self.pop_scope();
         self.store(out.clone(), v);
-        self.ret_status(ST_OK);
+        self.ret_found();
         self.switch_to(absent);
     }
 

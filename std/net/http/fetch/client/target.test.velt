@@ -68,10 +68,10 @@ describe("the client's URL check", () => {
       }
     }
     expect(why).toEqual([
-      "EINVAL Invalid URL: not a url",
+      "TypeError: Failed to parse URL from not a url",
       "ENOTSUP fetch supports http: and https: URLs, not ftp",
-      "EINVAL Invalid URL: http://1.2.3.256/",
-      "EINVAL Invalid URL: http://h:65536/",
+      "TypeError: Failed to parse URL from http://1.2.3.256/",
+      "TypeError: Failed to parse URL from http://h:65536/",
     ]);
   });
 });

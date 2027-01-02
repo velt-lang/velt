@@ -172,7 +172,7 @@ fn module_state_takes_one_path_decided_after_the_initializers() {
 fn state_read_by_code_only_an_initializer_reaches_takes_one_path() {
     let dep = "export let count = 1;\nfunction arm() {\n  \
                setTimeout(() => console.log(\"timer\"), 1);\n}\n\
-               function read(): number {\n  const c = count;\n  arm();\n  return c;\n}\n\
+               function read(): number {\n  const c = count++;\n  arm();\n  return c;\n}\n\
                export const total = read();\n";
     let main = "import \"./dep\";\nfunction main() {\n  console.log(\"main\");\n}\n";
     let std = vir_of(&[("main.velt", main), ("dep.velt", dep)]);
@@ -187,6 +187,77 @@ fn state_read_by_code_only_an_initializer_reaches_takes_one_path() {
         "an access calls the runtime's entry:\n{}",
         runtime.join("\nfn#")
     );
+}
+
+/// Constants whose references are counted without atomics keep the lock: two tasks that take one out
+/// at once would lose counts. The type decides, at any depth: a list, an object that holds one, a map,
+/// `any`, and a union with a list in it. Beside them a text, which needs no lock.
+#[test]
+fn a_constant_with_plain_counts_is_read_with_the_lock() {
+    let taken = |name: &str, init: &str, ty: &str| {
+        let main = format!(
+            "function made(): {ty} {{ return {init}; }}\nconst held: {ty} = made();\n\
+             async function take(): Promise<{ty}> {{ await null; return held; }}\n\
+             async function main() {{ const got = await spawn(take()); console.log(got !== null); }}\n"
+        );
+        let vir = vir_of(&[("main.velt", &main)]);
+        let state = vir.contains("call fn#") && calls(&vir, "_Gmodule_state");
+        (name.to_string(), state, calls(&vir, "_Gmodule_fixed"))
+    };
+    let lock = |name: &str| (name.to_string(), true, false);
+    assert_eq!(taken("list", "[1, 2]", "number[]"), lock("list"));
+    assert_eq!(
+        taken("object", "{ n: [1] }", "{ n: number[] }"),
+        lock("object")
+    );
+    assert_eq!(
+        taken("map", "new Map([[\"a\", 1]])", "Map<string, number>"),
+        lock("map")
+    );
+    assert_eq!(taken("any", "[1]", "any"), lock("any"));
+    assert_eq!(taken("union", "[1]", "string | number[]"), lock("union"));
+    let text = ("text".to_string(), false, true);
+    assert_eq!(taken("text", "String(Date.now())", "string"), text);
+}
+
+/// An object of numbers, texts and functions is read without the lock where no code of the program can
+/// write into it, and with the lock where some does, in whatever way.
+#[test]
+fn an_object_some_code_writes_into_is_read_with_the_lock() {
+    let fixed = |write: &str| {
+        let main = format!(
+            "function made(): {{ n: number; f: () => number }} {{\n  \
+             return {{ n: Date.now(), f: () => 7 }};\n}}\nconst held = made();\n\
+             async function take(): Promise<number> {{\n  await null;\n  {write}\n  \
+             return held.n + held.f();\n}}\n\
+             async function main() {{\n  console.log(await spawn(take()));\n}}\n"
+        );
+        let vir = vir_of(&[("main.velt", &main)]);
+        (
+            calls(&vir, "_Gmodule_fixed"),
+            calls(&vir, "schedModuleState") || calls(&vir, "_Gmodule_state"),
+        )
+    };
+    let (free, _) = fixed("");
+    assert!(free, "an object nothing writes into takes the lock");
+    for write in [
+        "held.n = 5;",
+        "const o = held; o.n = 5;",
+        "const a: any = held; a.n = 5;",
+        "const a: any = held; const k = \"n\"; a[k] = 5;",
+        "const a: any = held; Reflect.set(a, \"n\", 5);",
+        "Object.assign(held, { n: 5 });",
+        "Object.defineProperty(held, \"n\", { value: 5 });",
+        "const p = new Proxy(held, {}); p.n = 5;",
+    ] {
+        assert_eq!(fixed(write), (false, true), "{write}");
+    }
+}
+
+/// Does a function of the program's own file call the access function `name`?
+fn calls(vir: &str, name: &str) -> bool {
+    let mut own = vir.split("\nfn#").filter(|f| f.contains("take"));
+    own.any(|f| f.lines().any(|l| l.contains("call") && l.contains(name)))
 }
 
 /// A copy of std in `dir`, for a test to change.

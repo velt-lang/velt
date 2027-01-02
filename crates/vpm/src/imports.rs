@@ -32,12 +32,16 @@ pub const DEFAULT: &str = "default";
 /// `darwin`, `linux` and `win32` (Node's `process.platform` names) refine `native`; `ios` refines
 /// `darwin` and `android` refines `linux` ([`REFINED`]), whose files mostly serve both; and so do
 /// `x64` and `arm64` (Node's `process.arch` names), the processor; `wasi` (`wasm32-wasip1`) and
-/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`. A variant may also name a host package's condition (`crate::host`), which only
+/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`; [`BROWSER`] is `velt build --js`'s. A variant may also name a host package's condition (`crate::host`), which only
 /// a `--host` build for that package has, as Node's custom conditions.
 pub const CONDITIONS: &[&str] = &[
     "native", "ios", "darwin", "android", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js",
-    DEFAULT,
+    BROWSER, DEFAULT,
 ];
+
+/// The condition of the modules written as JavaScript for a page (`velt build --js`), which no
+/// target sets: `js` is a program compiled to WebAssembly, that runs on a server too.
+pub const BROWSER: &str = "browser";
 
 /// The conditions of a system that has a more general one's too, and that one: an iOS build takes
 /// the `ios` variant where there is one, else the `darwin` one.
