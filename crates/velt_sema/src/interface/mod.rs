@@ -54,6 +54,11 @@ pub struct Summary {
     fns: FxHashMap<String, Vec<u64>>,
     /// Per kind of fact, in a fixed order.
     facts: Vec<Fact>,
+    /// The names of the module state's variables, hashed, in the order they are initialized in.
+    slots: Vec<u64>,
+    /// Those of the functions it lists (`hir::ModuleState::fns`), but for closures, which are their functions';
+    /// `None` without module state.
+    listed: Option<FxHashSet<u64>>,
     defs: Defined,
     /// The std functions lazy std left unchecked (stubs): a body edit that makes the program
     /// reach one is a change of the `reached std` fact, not of the function's interface.
@@ -65,6 +70,9 @@ pub const MARKS: &str = "types' marks";
 
 /// The fact of which types the program has that no code names, each by its shape.
 pub const SHAPES: &str = "shapes";
+
+/// The fact of which variables the program keeps in its module state.
+pub const MODULE_STATE: &str = "module state";
 
 /// The fact of which orders the program's literals write the keys of a type in.
 pub const KEY_ORDERS: &str = "key orders";
@@ -91,6 +99,11 @@ impl Change {
     /// Does it say nothing of what the program's code declares?
     pub fn is_undeclared(&self) -> bool {
         matches!(self, Change::News(_) | Change::Made(_)) || *self == Change::Fact(REACHED_STD)
+    }
+
+    /// Does it say which types no code names the program has? A definition that comes or goes has its own.
+    pub fn is_of_shapes(&self) -> bool {
+        *self == Change::Fact(SHAPES)
     }
 
     /// Is it the interface of a closure of one of `fns` (`main`, `User.greet`, without their module)?
@@ -199,8 +212,15 @@ impl Summary {
             .chain(p.union_shapes.values().copied())
             .chain(p.union_templates.values().copied())
             .collect();
+        let slots: FxHashSet<DefId> = (p.module_state.iter())
+            .flat_map(|m| m.slots.iter().copied())
+            .collect();
         for (i, d) in p.defs.iter().enumerate() {
             let id = DefId(i as u32);
+            // A variable that is gone, which only keeps its number (`crate::kept_numbers`).
+            if matches!(d, Def::Global(g) if g.is_slot && !slots.contains(&id)) {
+                continue;
+            }
             let Def::Fn(f) = d else {
                 let name = h.name(id);
                 if !p.unchecked.contains(&id) {
@@ -229,9 +249,17 @@ impl Summary {
         }
         fns.values_mut().for_each(|hashes| hashes.sort_unstable());
         let facts = tables::facts(&mut h);
+        let slots = p.module_state.iter().flat_map(|m| &m.slots);
         Summary {
             fns,
             facts,
+            slots: slots.map(|d| named(h.name(*d))).collect(),
+            listed: p.module_state.as_ref().map(|m| {
+                (m.fns.iter().map(|d| h.name(*d)))
+                    .filter(|name| outer(name) == *name)
+                    .map(named)
+                    .collect()
+            }),
             unchecked,
             defs,
         }
@@ -244,12 +272,18 @@ impl Summary {
         if std::ptr::eq(self, newer) {
             return vec![];
         }
+        let moved = self.slots_moved(newer) || self.lists_others(newer);
         let mut out: Vec<Change> = (self.facts.iter().zip(&newer.facts))
-            .filter_map(|(a, b)| match a.differs(b, (&self.defs, &newer.defs)) {
-                Differs::No => None,
-                Differs::News => Some(Change::News(a.what)),
-                Differs::Made => Some(Change::Made(a.what)),
-                Differs::Yes => Some(Change::Fact(a.what)),
+            .filter_map(|(a, b)| {
+                if moved && a.what == MODULE_STATE {
+                    return Some(Change::Fact(MODULE_STATE));
+                }
+                match a.differs(b, (&self.defs, &newer.defs)) {
+                    Differs::No => None,
+                    Differs::News => Some(Change::News(a.what)),
+                    Differs::Made => Some(Change::Made(a.what)),
+                    Differs::Yes => Some(Change::Fact(a.what)),
+                }
             })
             .collect();
         // A closure of an unchecked function has no definition in that version, nor has an unchecked method
@@ -286,6 +320,31 @@ impl Summary {
         fns.sort();
         out.extend(fns);
         out
+    }
+
+    /// Does the module state list a function that both have in one of them alone?
+    fn lists_others(&self, newer: &Summary) -> bool {
+        let Some((a, b)) = self.listed.as_ref().zip(newer.listed.as_ref()) else {
+            return false;
+        };
+        let both = |n: &&u64| self.defs.all.contains(n) && newer.defs.all.contains(n);
+        a.symmetric_difference(b).any(|n| both(&n))
+    }
+
+    /// Are the variables of the module state that both have initialized in another order?
+    fn slots_moved(&self, newer: &Summary) -> bool {
+        let both = |of: &Summary, other: &Summary| -> Vec<u64> {
+            let has: FxHashSet<u64> = other.slots.iter().copied().collect();
+            (of.slots.iter().copied())
+                .filter(|s| has.contains(s))
+                .collect()
+        };
+        self.slots != newer.slots && both(self, newer) != both(newer, self)
+    }
+
+    /// Does the program have a function of this name, checked?
+    pub fn has(&self, name: &str) -> bool {
+        self.fns.contains_key(name)
     }
 
     /// The number of functions summarized.
