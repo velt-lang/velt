@@ -19,7 +19,7 @@
 
 use velt_sema::hir::{TyId, TyKind};
 
-use super::{Glue, VtableKey};
+use super::Glue;
 use crate::lower::operand::proj;
 use crate::lower::weak::WordKind;
 use crate::lower::{cfunc, cint, unit, Cx, FnLower, Work};
@@ -353,7 +353,6 @@ impl FnLower<'_, '_> {
             Ty::Ptr,
             Rvalue::Use(Operand::Copy(proj(&target, Proj::Field(1)))),
         );
-        let imp = self.cx.hir.any_impl().unwrap_or(0);
         let done = self.new_block();
         if walked {
             let has_table = self.rvalue_temp(
@@ -370,7 +369,8 @@ impl FnLower<'_, '_> {
             self.switch_to(go);
         }
         for c in cands {
-            let want = self.vtable_addr(VtableKey::Impl(imp, c));
+            // A type that only other code converts a proxy to may be held as `any` nowhere.
+            let want = self.table_mark_addr(c);
             let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table.clone(), want));
             let (yes, no) = (self.new_block(), self.new_block());
             self.branch(is, yes, no);
