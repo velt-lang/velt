@@ -1,0 +1,15 @@
+// A bound's nullable field that a getter gives as a value that doesn't convert: the read stops, where
+// it gave null. Node reads the value.
+class Spot {
+  constructor(public a: number) {}
+}
+class Place {
+  get at(): Spot {
+    return new Spot(5);
+  }
+}
+function at<T extends { at: { a: number } | null }>(t: T): string {
+  return String(t.at?.a);
+}
+console.log("before");
+console.log(at(new Place()));

@@ -1,0 +1,17 @@
+// A bound's field asks for a public one: a `private` or `protected` getter doesn't give it, as in
+// TypeScript.
+class Hidden {
+  private get type(): "x" {
+    return "x";
+  }
+}
+class Kept {
+  protected get type(): "x" {
+    return "x";
+  }
+}
+function kind<T extends { type: string }>(t: T): string {
+  return t.type;
+}
+console.log(kind(new Hidden()));
+console.log(kind(new Kept()));

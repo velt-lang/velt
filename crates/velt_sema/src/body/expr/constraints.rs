@@ -5,6 +5,9 @@
 //! moves on to its next signature as `tsc` does (`signal<T extends Primitive>` then
 //! `signal<T extends object>`).
 
+#[path = "bound_literals.rs"]
+mod bound_literals;
+
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
@@ -31,6 +34,9 @@ impl FnCx<'_, '_> {
         expected: TyId,
         (known, slots): (&[Option<TyId>], &[Option<TyId>]),
     ) -> TyId {
+        if let Some(t) = self.bound_literal_fields(c, arg, pty, slots) {
+            return t;
+        }
         if c.constraints.iter().all(Option::is_none) {
             return expected;
         }
