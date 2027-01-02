@@ -39,6 +39,8 @@ export class Parser {
   none: u8[] = [];
   /// What the connection's buffers came in, and go back in: null while it waits.
   lent: Buffers | null = null;
+  /// `buf` came in `lent`. Not when part of a request was in one already.
+  took: bool = false;
   /// The first byte of the next request, and the bytes read.
   pos: i64 = 0;
   end: i64 = 0;
@@ -117,8 +119,8 @@ export class Parser {
       this.scanned = 0;
       this.filled = false;
       head.detach(this.none);
-    } else {
-      // Part of a request is in it: `b` goes on without.
+    } else if (this.took) {
+      // Part of a request is in the buffer that came in `b`: `b` goes on without.
       b.input = [];
     }
   }

@@ -34,7 +34,8 @@ export function newSpares(): Spares {
 /// empty ones, which grow.
 export function takeBuffers(spares: Spares, parser: Parser, out: Out) {
   const b = spares.with((s) => s.take()) ?? new Buffers();
-  if (parser.buf.length == 0) {
+  parser.took = parser.buf.length == 0;
+  if (parser.took) {
     parser.buf = b.input;
   }
   if (out.buf.length == 0) {

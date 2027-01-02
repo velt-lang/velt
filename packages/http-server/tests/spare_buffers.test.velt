@@ -3,6 +3,7 @@
 import { AbortController } from "velt/task";
 import { connect, listen, TcpStream } from "velt/net";
 import { describe, expect, it } from "velt/test";
+import { delay } from "velt/time";
 import { connection, Limits } from "../src/http1/connection";
 import { byteClasses } from "../src/http1/head_parser";
 import { HeadParts } from "../src/http1/head_parts";
@@ -111,6 +112,36 @@ describe("the buffers of a connection that waits", () => {
     }
     first.close();
     second.close();
+    await one;
+    await two;
+  });
+
+  it("stay there while another connection's request comes in pieces", async () => {
+    const l = await listen("127.0.0.1:0");
+    const spares = newSpares();
+    const slow = await connect(`127.0.0.1:${l.port}`);
+    const one = serve(await l.accept(), spares);
+    const quick = await connect(`127.0.0.1:${l.port}`);
+    const two = serve(await l.accept(), spares);
+    await slow.write("GET /sl");
+    // The quick one's answer, and its buffers back.
+    for (let i = 0; i < 3; i++) {
+      await quick.write("GET /quick HTTP/1.1\r\nHost: a\r\n\r\n");
+      expect(await answer(quick, 6)).toBe("/quick");
+    }
+    for (const piece of ["ow ", "HTTP/1.1\r\n", "Host: a\r\n"]) {
+      await slow.write(piece);
+      await delay(20);
+      const b = await given(spares);
+      expect(b?.input.length as i64).toBe(INPUT_SIZE);
+      if (b != null) {
+        spares.with((s) => s.give(b));
+      }
+    }
+    await slow.write("\r\n");
+    expect(await answer(slow, 5)).toBe("/slow");
+    slow.close();
+    quick.close();
     await one;
     await two;
   });
