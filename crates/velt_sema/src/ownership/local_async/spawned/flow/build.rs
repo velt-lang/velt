@@ -256,6 +256,9 @@ impl Build<'_, '_> {
                 }
                 if let PatKind::Binding(l, _) = pat.kind {
                     self.also_named(l, init);
+                    self.takes_handle(l, init);
+                } else {
+                    self.takes(&bindings(pat), init);
                 }
                 self.declare(bindings(pat));
             }
@@ -539,6 +542,7 @@ impl Build<'_, '_> {
                     self.literals.assigned(self.cx, dest, value, e.span);
                 }
                 self.also_assigned(to, Some(value), false);
+                self.puts(to, value);
                 self.assigned(at, false);
                 (self.flow).renews(self.cx, whole.filter(|_| all), value, self.cur);
             }
@@ -578,6 +582,9 @@ impl Build<'_, '_> {
                 for (i, a) in args.iter().enumerate() {
                     let to = holder.filter(|_| i > 0);
                     self.given_to(to, |b| b.value(a));
+                    if i > 0 {
+                        self.puts(&args[0], a);
+                    }
                 }
                 // What the call does with them, once all are there.
                 if let Callee::Indirect(c) = callee {

@@ -1,3 +1,8 @@
+collected done 1
+collectedByName done 1,done 2
+collectedInMap done 1
+collectedFromQueue done 1
+putBack done 1
 objectId n1 1
 objectId n2 2
 objectId 1,2

@@ -16,7 +16,7 @@ use crate::ownership::local_closures::walk::{self, Visit};
 
 use super::super::changes::{Memo, Root, Roots};
 use super::super::reach::{is_part, plain, reached_locals, reaches};
-use super::body::{declared, locals_of, Used};
+use super::body::{awaited_in, declared, locals_of, Used};
 use super::flow::{meet, member, touch, Ask, Flow, Place, Read, Spawned};
 use super::touched::{element, is_element, Changed, Into, Touched};
 use super::{unshared, Lost, Whose};
@@ -31,8 +31,9 @@ const MAX_ROUNDS: usize = 32;
 /// A read of a value out of what holds it.
 struct Held {
     at: usize,
-    /// The locals it names.
+    /// The locals it names, and those awaited in it.
     by: Vec<LocalId>,
+    awaited: Vec<LocalId>,
     /// The fields read of a value of this type, a part of the one asked about or itself; without
     /// them where it is of what holds that.
     ty: TyId,
@@ -194,10 +195,9 @@ impl Uses {
             };
             let fields = &[&r.before, fields].concat();
             // (What the task gave isn't what it was given.)
-            let gave = |l: &LocalId| {
-                self.flow.is_result(s.at, *l) || s.results && self.flow.is_given(s.at, *l)
-            };
-            let result = s.precise && r.by.iter().any(gave);
+            let gave = |l: &LocalId| self.flow.is_result(s.at, *l, s.results);
+            let result =
+                s.precise && (self.flow.waits_at(s.at, &r.awaited) || r.by.iter().any(gave));
             if result || !r.before.is_empty() && !s.loose {
                 continue;
             }
@@ -230,11 +230,12 @@ impl Uses {
             if !value && !p.fields.is_empty() {
                 continue;
             }
-            let by = locals_of(cx, e);
+            let (by, awaited) = (locals_of(cx, e), awaited_in(cx, e));
             for (before, t, into) in gives_part(cx, e, ty, &taint, memo) {
                 out.push(Held {
                     at: p.at,
                     by: by.clone(),
+                    awaited: awaited.clone(),
                     ty: t,
                     fields: vec![],
                     into: Some(into),
@@ -249,6 +250,7 @@ impl Uses {
                 out.push(Held {
                     at: p.at,
                     by,
+                    awaited,
                     ty: e.ty,
                     fields: p.fields.clone(),
                     into: p.into,

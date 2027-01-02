@@ -5,12 +5,15 @@ use crate::ctx::Ctx;
 use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, TyId, TyKind};
 use crate::ownership::local_closures::walk::{self, Visit};
 
-use super::super::super::body::locals_of;
-use super::super::super::touched::{container, ELEMENT};
+use super::super::super::body::{awaited_in, locals_of};
+use super::super::super::touched::{container, object, ELEMENT};
 use super::super::super::{unshared, Whose};
 use super::super::{place, Access};
 use super::copied::{method, source, written};
 use super::Build;
+
+/// The locals awaited in a value, and those it is read from.
+pub(in super::super::super) type Made = (Vec<LocalId>, Vec<LocalId>);
 
 impl Build<'_, '_> {
     /// The locals `to` are taken from `e` (`for (const h of hs)`), or made of it, a promise (`const all =
@@ -26,10 +29,44 @@ impl Build<'_, '_> {
     pub(super) fn takes_handle(&mut self, l: LocalId, e: &Expr) {
         if is_promise(self.cx, e.ty) {
             self.takes(&[l], e);
-        } else if let E::Await(h) = &unshared(e).kind {
-            if place(self.cx, h).is_some() {
-                self.flow.results.insert(l, locals_of(self.cx, h));
+        } else {
+            self.holds(vec![l], e);
+        }
+    }
+
+    /// The place `to` is given `value`, or put into it (`rs.push(await h)`).
+    pub(super) fn puts(&mut self, to: &Expr, value: &Expr) {
+        let Some((Whose::Local(l), _)) = place(self.cx, to) else {
+            return;
+        };
+        // With what it is a part of: `x.j = await x.h` of `for (const x of hs)`.
+        let mut all = vec![l];
+        let mut i = 0;
+        while let Some(l) = all.get(i).copied().filter(|_| i < 8) {
+            let of = self.flow.taken_from.get(&l).into_iter().flatten().copied();
+            let part = self.flow.parts.get(&l).and_then(|(v, _)| match v {
+                Whose::Local(x) => Some(*x),
+                Whose::Global(_) => None,
+            });
+            for x in of.chain(part) {
+                if !all.contains(&x) {
+                    all.push(x);
+                }
             }
+            i += 1;
+        }
+        self.holds(all, value);
+    }
+
+    /// Notes what locals `to` hold of `value`: the locals it reads, and those awaited in it.
+    fn holds(&mut self, to: Vec<LocalId>, value: &Expr) {
+        if !object(self.cx, value.ty) {
+            return;
+        }
+        let (awaited, of) = (awaited_in(self.cx, value), locals_of(self.cx, value));
+        for l in to {
+            let list = self.flow.holds.entry(l).or_default();
+            list.push((awaited.clone(), of.clone()));
         }
     }
 

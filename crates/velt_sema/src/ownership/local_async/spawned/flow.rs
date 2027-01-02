@@ -25,7 +25,7 @@ mod renewed;
 mod replaced;
 mod same;
 
-pub(super) use build::handles::holder;
+pub(super) use build::handles::{holder, Made};
 pub(super) use later::Later;
 pub(super) use replaced::GivenTo;
 pub(super) use same::{own_values, sets_field_of, starts_differ};
@@ -152,8 +152,8 @@ pub(super) struct Flow {
     taken_from: FxHashMap<LocalId, Vec<LocalId>>,
     /// Where a handle that may be missing was waited for (`await hs[0]`), and the locals it is read from.
     waited: Vec<(Node, Vec<LocalId>)>,
-    /// The locals with what a task gave (`const r = await h`), and those its handle is read from.
-    results: FxHashMap<LocalId, Vec<LocalId>>,
+    /// What each local is given or has put into it: the locals awaited for it, and those it is read from.
+    holds: FxHashMap<LocalId, Vec<Made>>,
     /// What the closures a body gives back read of what they captured.
     given_back: Vec<(Whose, Access)>,
     /// The values given to each as a whole, or to fields of it; `true` where it is declared.
@@ -529,16 +529,39 @@ impl Flow {
         out
     }
 
-    /// Is local `l` what the task the call at `at` started gave (`const r = await hs[0]`)?
-    pub fn is_result(&self, at: Span, l: LocalId) -> bool {
-        let (call, by) = (self.calls.get(&at), self.results.get(&l));
-        let handles = call.zip(by);
-        handles.is_some_and(|(c, by)| by.iter().any(|h| self.waits_for(*h, &c.given)))
+    /// Is one of `awaited` a handle of a task that the call at `at` started?
+    pub fn waits_at(&self, at: Span, awaited: &[LocalId]) -> bool {
+        let call = self.calls.get(&at);
+        call.is_some_and(|c| awaited.iter().any(|h| self.waits_for(*h, &c.given)))
     }
 
-    /// Is local `l` given what the call at `at` gives?
-    pub fn is_given(&self, at: Span, l: LocalId) -> bool {
-        self.calls.get(&at).is_some_and(|c| c.given.contains(&l))
+    /// May local `l` have what a task gave that the call at `at` started: `const r = await hs[0]`,
+    /// `rs.push(await h)`, or what is made of those? `all`: anything made of what the call gives is.
+    pub fn is_result(&self, at: Span, l: LocalId, all: bool) -> bool {
+        let Some(c) = self.calls.get(&at) else {
+            return false;
+        };
+        let (mut todo, mut seen) = (vec![l], vec![]);
+        while let Some(l) = todo.pop() {
+            if seen.contains(&l) {
+                continue;
+            }
+            seen.push(l);
+            if all && c.given.contains(&l) {
+                return true;
+            }
+            for (awaited, of) in self.holds.get(&l).into_iter().flatten() {
+                if awaited.iter().any(|h| self.waits_for(*h, &c.given)) {
+                    return true;
+                }
+                todo.extend(of);
+            }
+            if let Some((Whose::Local(of), _)) = self.parts.get(&l) {
+                todo.push(*of);
+            }
+            todo.extend(self.taken_from.get(&l).into_iter().flatten());
+        }
+        false
     }
 
     /// Does the body read `fields` of its parameter or capture `l` before it gives them another value? `ask`: does

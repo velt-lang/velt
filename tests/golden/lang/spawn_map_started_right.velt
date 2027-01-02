@@ -44,6 +44,58 @@ class Pool {
   }
 }
 
+async function collected(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => spawn(run(j)));
+  const rs: Job[] = [];
+  for (const h of hs) {
+    rs.push(await h);
+  }
+  console.log("collected", rs[0].out);
+}
+
+async function collectedByName(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => spawn(run(j)));
+  const rs: Job[] = [];
+  for (const h of hs) {
+    const r = await h;
+    rs.push(r);
+  }
+  console.log("collectedByName", rs.map((r) => r.out).join());
+}
+
+async function collectedInMap(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => spawn(run(j)));
+  const by = new Map<string, Job>();
+  for (const h of hs) {
+    const r = await h;
+    by.set(r.name, r);
+  }
+  console.log("collectedInMap", by.get("n1")!.out);
+}
+
+async function collectedFromQueue(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => spawn(run(j)));
+  const rs: Job[] = [];
+  while (hs.length > 0) {
+    const h = hs.shift()!;
+    rs.push(await h);
+  }
+  console.log("collectedFromQueue", rs[0].out);
+}
+
+async function putBack(): Promise<void> {
+  const jobs = mks();
+  const hs = jobs.map((j) => ({ j, h: spawn(run(j)) }));
+  for (const x of hs) {
+    x.j = await x.h;
+  }
+  console.log("putBack", hs[0].j.out);
+}
+
 async function objectId(): Promise<void> {
   const jobs = mks();
   const hs = jobs.map((j) => ({ j, h: spawn(work(j)) }));
@@ -166,6 +218,11 @@ async function roundsNew(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  await collected();
+  await collectedByName();
+  await collectedInMap();
+  await collectedFromQueue();
+  await putBack();
   await objectId();
   await objectResult();
   await beforeWait();

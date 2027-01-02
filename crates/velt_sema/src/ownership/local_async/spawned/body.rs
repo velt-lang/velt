@@ -48,6 +48,21 @@ pub(super) fn locals_of(cx: &Ctx, e: &Expr) -> Vec<LocalId> {
     v.1
 }
 
+/// The locals whose values are awaited in `e`.
+pub(super) fn awaited_in(cx: &Ctx, e: &Expr) -> Vec<LocalId> {
+    struct Awaited<'a, 'c>(&'a Ctx<'c>, Vec<LocalId>);
+    impl Visit for Awaited<'_, '_> {
+        fn expr(&mut self, e: &Expr) {
+            if let E::Await(x) = &e.kind {
+                self.1.extend(locals_of(self.0, x));
+            }
+        }
+    }
+    let mut v = Awaited(cx, vec![]);
+    walk::expr(e, &mut v);
+    v.1
+}
+
 /// How a value is used after a call ([`super::uses::Uses::after`]).
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Used {
