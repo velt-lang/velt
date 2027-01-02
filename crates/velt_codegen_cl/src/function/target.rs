@@ -72,6 +72,15 @@ impl<'a> Target<'a> {
         self.tls.get(&key).copied().map(Data::Tls)
     }
 
+    /// Does a Velt panic's search end at `func`: one C calls, and on Windows x64 the entry of a `velt dev`
+    /// version? A raise nobody catches ends a built program in the filter std installs
+    /// (unwind_seh.velt `unclaimed`). Under `velt dev`, where that filter is JIT code, Windows ended the
+    /// process with the exception and didn't call it.
+    pub(crate) fn stops_unwind(&self, func: &vir::Function) -> bool {
+        let entry = matches!(self.naming, Naming::Dev(..)) && func.symbol == "velt_main";
+        func.stops_unwind || entry && crate::eh_seh::applies(self.isa)
+    }
+
     /// How the functions of this module are reached by its calls.
     pub(crate) fn reached(&self) -> Reached {
         match self.naming {
@@ -153,7 +162,7 @@ impl<'a> Target<'a> {
                 )
             }
             // Thread-local data the module defines itself.
-            Data::Tls(_) | Data::Slot => (true, true),
+            Data::Tls(_) => (true, true),
         };
         let user_name_ref = func.declare_imported_user_function(ir::UserExternalName {
             namespace: 1,

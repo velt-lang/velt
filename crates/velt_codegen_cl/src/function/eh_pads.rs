@@ -1,14 +1,15 @@
-//! Calls with cleanup pads in an object for Windows x64 (crate::eh_pads): a plain call tagged with
-//! `PAD_TAG`, then a check of the object's slot. The slot holds this frame's `rbp` only when the
-//! frame's language handler unwound to this call; then the call goes to the pad with the
-//! exception object (kept for `velt_eh_resume`, which raises it again).
+//! Calls with cleanup pads on Windows x64 (crate::eh_pads): a plain call tagged with `PAD_TAG`, then
+//! a check of the function's slot for the exception object. It holds one only when the frame's
+//! language handler unwound to this call; then the call goes to the pad with the object (kept for
+//! `velt_eh_resume`, which raises it again).
 
-use cranelift_codegen::ir::{self, condcodes::IntCC, types, DebugTag, InstBuilder, MemFlags};
-use velt_vir::vir::{BlockId, Callee};
+use cranelift_codegen::ir::{self, types, DebugTag, InstBuilder};
+use cranelift_codegen::ir::{StackSlotData, StackSlotKey, StackSlotKind};
+use velt_vir::vir::{BlockId, Callee, Terminator};
 
 use super::Translator;
-use crate::eh_pads::PAD_TAG;
-use crate::ids::{Data, Func};
+use crate::eh_pads::{PAD_TAG, SLOT_KEY};
+use crate::ids::Func;
 use crate::CodegenResult;
 
 /// `EXCEPTION_NONCONTINUABLE`, as std raises it.
@@ -16,11 +17,33 @@ const NONCONTINUABLE: i64 = 1;
 
 impl Translator<'_, '_> {
     /// The pad of a call with the unwind edge `unwind`, if the call
-    /// is a plain call and a check: one of a Velt function or a function value, in an object for
-    /// Windows x64, not in a function C calls (an unwind stops before it).
+    /// is a plain call and a check: one of a Velt function or a function value, on Windows x64, not in a function C calls (an unwind stops before it).
     pub(super) fn checked_pad(&self, callee: &Callee, unwind: Option<BlockId>) -> Option<BlockId> {
-        let pads = self.module.seh_pads && !self.function.stops_unwind;
+        let pads = self.module.seh_pads && !self.module.stops_unwind(self.function);
         unwind.filter(|_| pads && velt_vir::eh::may_unwind(callee))
+    }
+
+    /// At the function's start: the slot for the exception object, empty, if a call of it has such
+    /// a pad.
+    pub(super) fn make_pad_slot(&mut self) {
+        let padded = self.function.blocks.iter().any(|b| match &b.term {
+            Terminator::Call { callee, unwind, .. } => self.checked_pad(callee, *unwind).is_some(),
+            _ => false,
+        });
+        if !padded {
+            return;
+        }
+        let slot = self
+            .builder
+            .create_sized_stack_slot(StackSlotData::new_with_key(
+                StackSlotKind::ExplicitSlot,
+                8,
+                3,
+                StackSlotKey::new(SLOT_KEY),
+            ));
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        self.builder.ins().stack_store(zero, slot, 0);
+        self.pad_slot = Some(slot);
     }
 
     /// `callee(args)` and the check after it, which goes to `pad`'s landing block when the
@@ -34,41 +57,34 @@ impl Translator<'_, '_> {
         let inst = self.emit_call(callee, args)?;
         (self.builder.func.debug_tags).set(inst, [DebugTag::User(PAD_TAG)]);
         let result = self.builder.inst_results(inst).first().copied();
-        let flags = MemFlags::trusted();
-        let slot = self.slot_address();
-        let frame = self.builder.ins().load(types::I64, flags, slot, 0);
-        let (ok, unwound) = (self.builder.create_block(), self.builder.create_block());
-        self.builder.ins().brif(frame, unwound, &[], ok, &[]);
-        let landing = self.landing(pad)?;
-        self.builder.set_cold_block(unwound);
-        self.builder.switch_to_block(unwound);
-        let rbp = self.builder.ins().get_frame_pointer(types::I64);
-        let mine = self.builder.ins().icmp(IntCC::Equal, frame, rbp);
-        self.builder.ins().brif(mine, landing, &[], ok, &[]);
+        let slot = self.pad_slot()?;
+        let object = self.builder.ins().stack_load(types::I64, slot, 0);
+        let ok = self.builder.create_block();
+        let made = self.landings.get(&pad.0).copied();
+        let landing = made.unwrap_or_else(|| self.builder.create_block());
+        self.builder.ins().brif(object, landing, &[], ok, &[]);
+        if made.is_none() {
+            self.landings.insert(pad.0, landing);
+            self.land(landing, pad)?;
+        }
         self.builder.switch_to_block(ok);
         Ok(result)
     }
 
-    /// The block a check goes to for `pad`: it takes the object from the slot, clears the slot
-    /// and goes to the pad. One per pad; the current block must be filled.
-    fn landing(&mut self, pad: BlockId) -> CodegenResult<ir::Block> {
-        if let Some(&b) = self.landings.get(&pad.0) {
-            return Ok(b);
-        }
-        let b = self.builder.create_block();
-        self.landings.insert(pad.0, b);
+    /// Fills `b`, the block the checks go to for `pad`: it takes the object from the slot, clears the
+    /// slot and goes to the pad. The current block must be filled.
+    fn land(&mut self, b: ir::Block, pad: BlockId) -> CodegenResult<()> {
         self.builder.set_cold_block(b);
         self.builder.switch_to_block(b);
-        let flags = MemFlags::trusted();
-        let slot = self.slot_address();
-        let object = self.builder.ins().load(types::I64, flags, slot, 8);
+        let slot = self.pad_slot()?;
+        let object = self.builder.ins().stack_load(types::I64, slot, 0);
         let zero = self.builder.ins().iconst(types::I64, 0);
-        self.builder.ins().store(flags, zero, slot, 0);
+        self.builder.ins().stack_store(zero, slot, 0);
         let exn = self.exn_var();
         self.builder.def_var(exn, object);
         let pad_block = self.block(pad)?;
         self.builder.ins().jump(pad_block, &[]);
-        Ok(b)
+        Ok(())
     }
 
     /// `velt_eh_resume` here: `RaiseException(SEH_CODE, EXCEPTION_NONCONTINUABLE, 1, &object)`
@@ -90,18 +106,8 @@ impl Translator<'_, '_> {
         Ok(())
     }
 
-    /// The address of the slot on this thread.
-    fn slot_address(&mut self) -> ir::Value {
-        let gv = match self.data_refs.get(&Data::Slot) {
-            Some(g) => *g,
-            None => {
-                let g = self
-                    .module
-                    .declare_data_in_func(Data::Slot, self.builder.func);
-                self.data_refs.insert(Data::Slot, g);
-                g
-            }
-        };
-        self.builder.ins().tls_value(types::I64, gv)
+    fn pad_slot(&self) -> CodegenResult<ir::StackSlot> {
+        let slot = self.pad_slot;
+        slot.ok_or_else(|| "ICE: a call with a cleanup pad without the function's slot".into())
     }
 }

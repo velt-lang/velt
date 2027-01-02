@@ -1,6 +1,7 @@
 //! Cleanup pads in an object for Windows x64 (crate::eh_pads): a function with a call that has a
-//! pad names `velt_eh_pad_handler` in its `UNWIND_INFO`, whose data is its frame offset and the
-//! call's return address; the call is a plain call, and the check after it reads the slot. A
+//! pad names `velt_eh_pad_handler` in its `UNWIND_INFO`, whose data is where the slot in its frame
+//! is and the call's return address; the call is a plain call, and the check after it reads the
+//! slot. tests/eh.rs runs such calls in the JIT. A
 //! program without pads, and an object for another target, get none of it.
 
 use object::{Object, ObjectSection, ObjectSymbol};
@@ -117,11 +118,15 @@ fn a_call_with_a_pad_is_checked_under_the_handler() {
     assert_eq!(record[3] & 0x0f, 5, "frame register rbp");
     let codes = usize::from(record[2]).div_ceil(2) * 2;
     let at = 4 + 2 * codes;
-    // The handler, the frame offset, one call.
+    // The handler, the slot's place, one call.
     assert_eq!(relocs[0].0, at);
     assert_eq!(relocs[0].1, "velt_eh_pad_handler");
     let word = |i: usize| u32::from_le_bytes(record[i..i + 4].try_into().unwrap());
-    assert_eq!(word(at + 4), u32::from(record[3] >> 4) * 16);
+    let slot = word(at + 4) as i32 - i32::from(record[3] >> 4) * 16;
+    assert!(
+        slot < 0 && slot % 8 == 0,
+        "in the frame, below `rbp`: {slot}"
+    );
     assert_eq!(word(at + 8), 1);
     assert_eq!(relocs.len(), 2);
     let (offset, symbol, ret) = &relocs[1];
@@ -133,8 +138,13 @@ fn a_call_with_a_pad_is_checked_under_the_handler() {
         .unwrap();
     let code = &text.data().unwrap()[outer.address() as usize..];
     assert_eq!(code[*ret as usize - 5], 0xE8, "call rel32 before {ret}");
-    // The slot, thread-local, and `RtlUnwindEx` for the handler.
-    for name in ["velt_eh_landing", "RtlUnwindEx", "RaiseException"] {
+    // `mov qword [rsp + ...], 0`: the slot is empty before the call.
+    let before = &code[..*ret as usize - 5];
+    let store = [0x48, 0xC7, 0x44, 0x24];
+    let stored = before.windows(4).any(|w| w == store) && before.ends_with(&[0; 4]);
+    assert!(stored, "{before:x?} leaves the slot as it is");
+    // `RtlUnwindEx` for the handler.
+    for name in ["RtlUnwindEx", "RaiseException"] {
         assert!(
             file.symbols().any(|s| s.name() == Ok(name)),
             "`{name}` in the object"
@@ -152,7 +162,7 @@ fn a_program_without_pads_gets_no_handler() {
     let (record, relocs) = record_of(&file, "outer");
     assert_eq!(record[0], 0x01);
     assert!(relocs.is_empty());
-    for name in ["velt_eh_landing", "velt_eh_pad_handler", "RtlUnwindEx"] {
+    for name in ["velt_eh_pad_handler", "RtlUnwindEx"] {
         assert!(!file.symbols().any(|s| s.name() == Ok(name)), "`{name}`");
     }
 }
@@ -161,7 +171,7 @@ fn a_program_without_pads_gets_no_handler() {
 fn other_targets_keep_their_landing_pads() {
     let bytes = object_for(&padded_call(true), "x86_64-unknown-linux-gnu");
     let file = object::File::parse(&*bytes).unwrap();
-    for name in ["velt_eh_landing", "velt_eh_pad_handler", "RtlUnwindEx"] {
+    for name in ["velt_eh_pad_handler", "RtlUnwindEx"] {
         assert!(!file.symbols().any(|s| s.name() == Ok(name)), "`{name}`");
     }
     assert!(file.symbols().any(|s| s.name() == Ok("_Unwind_Resume")));
