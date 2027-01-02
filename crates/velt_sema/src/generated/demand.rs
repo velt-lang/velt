@@ -125,24 +125,6 @@ fn compare(cx: &mut Ctx, found: &[Instance]) {
     );
 }
 
-/// Does no concrete code reach a generated function ([`may_reach`])? Told without the instances
-/// themselves; what is recorded for the answer is there for [`compute`].
-pub(crate) fn none(cx: &mut Ctx) -> bool {
-    let mut walked = std::mem::take(&mut cx.gen.binding.walked);
-    let none = match &walked.found {
-        Some((n, found)) if *n == cx.defs.len() => found.is_empty(),
-        _ if !walked.uses.is_empty() => false,
-        _ => {
-            crate::body::lazy_std::prepare_walk(cx);
-            let generated = generated_fns(cx);
-            generated.is_empty()
-                || matches!(may_reach(cx, &generated, &mut walked.calls), Reach::None)
-        }
-    };
-    cx.gen.binding.walked = walked;
-    none
-}
-
 /// The generated functions of the program: in a check by units all of std's, as code the program
 /// doesn't reach may lead to one ([`record_unreached`]).
 fn generated_fns(cx: &Ctx) -> FxHashSet<DefId> {

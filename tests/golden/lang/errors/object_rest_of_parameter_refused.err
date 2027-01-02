@@ -1,0 +1,2 @@
+object_rest_of_parameter_refused.velt:13:20: error: `...rest` of a value of type `Hidden` is not supported yet in a generic function
+object_rest_of_parameter_refused.velt:16:13: `rest` is instantiated here

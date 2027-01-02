@@ -456,6 +456,8 @@ impl Ctx<'_> {
                 );
                 None
             }
+            // (The type of a `...rest`, which is reported at it: `Ctx::reduce_rest`.)
+            _ if span == Span::DUMMY => None,
             _ => {
                 self.err(
                     format!("`{op}` needs an object type; found `{shown}`"),
@@ -595,7 +597,8 @@ impl Ctx<'_> {
         // `never`, and a generic alias reaches this with any key.
         let unknown = self.dynamic(t) == Some(crate::any::Dynamic::Unknown);
         for key in &keys {
-            if names.contains(key) || (unknown && op == "Omit") {
+            // Nor in the type of a `...rest` (`FnCx::parameter_rest`, which is written nowhere).
+            if names.contains(key) || ((unknown || span == Span::DUMMY) && op == "Omit") {
                 continue;
             }
             let shown = self.display(t);

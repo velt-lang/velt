@@ -288,7 +288,9 @@ impl Ctx<'_> {
             TyKind::Op(o, args) if !matches!(o, TyOp::ErrSite(_)) => (o, args),
             _ => return t,
         };
-        if args.iter().any(|x| self.ty.has_error(*x)) {
+        // (A `...rest` whose type is an error is reported where it stands: `Ctx::reduce_rest`.)
+        let rest = matches!((o, &args[..]), (TyOp::Convert(_), &[from, _, _, _, _]) if !self.ty.has_error(from));
+        if !rest && args.iter().any(|x| self.ty.has_error(*x)) {
             return self.ty.error;
         }
         if let TyOp::Inline(i) = o {

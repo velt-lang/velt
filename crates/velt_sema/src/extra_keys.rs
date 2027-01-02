@@ -150,6 +150,13 @@ fn with_spreads(
             }
         });
     }
+    // And those of generic code, by instantiation.
+    for (from, to) in cx.whole.generic_kept() {
+        if let TyKind::Adt(d, _) = *cx.ty.kind(to) {
+            let into = [Some(d), twin_of(cx, d)].into_iter().flatten();
+            spreads.extend(into.filter(|d| keeps(cx, *d)).map(|d| (d, vec![from])));
+        }
+    }
     let mut alike = alike::Alike::new(cx);
     let mut todo: Vec<DefId> = keepers.iter().copied().collect();
     loop {

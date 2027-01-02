@@ -1,0 +1,15 @@
+// The keys a rest of a type parameter's value has beyond its type's are listed in a program that
+// shows such a rest in no other way.
+class An {
+  constructor(public kind: string) {}
+}
+class Dog extends An {
+  bark = "w";
+}
+function count<T extends { kind: string }>(t: T): string {
+  const { kind, ...rest } = t;
+  return Object.keys(rest).join() + ("bark" in rest);
+}
+const an: An = new Dog("d");
+console.log(count(an));
+console.log(count(new An("a")));

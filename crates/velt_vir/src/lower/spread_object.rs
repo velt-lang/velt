@@ -7,7 +7,8 @@
 //! name, and an optional field (which sema allows only from one part) keeps that part's presence.
 //! A class's optional field is always present (an own property holding `undefined` until set).
 //! An object of a type whose objects carry their own key order lists the parts' keys in the
-//! order their objects do (`parts_word`, spread_word.rs).
+//! order their objects do (`parts_word`, spread_word.rs), and one of a type that keeps the keys it
+//! lacks takes those the parts' objects have (`generic_kept`, whole_copies.rs).
 
 use velt_sema::hir::{self, LitValue, Nothing, TyId, TyKind};
 
@@ -40,6 +41,7 @@ impl FnLower<'_, '_> {
             .collect();
         let tys = self.cx.adt_field_tys(rty);
         let word = (self.cx.order_slot(rty)).map(|_| self.parts_word(&srcs, rty));
+        let kept = self.generic_kept(&srcs, &names, rty);
         let mut ops = vec![];
         let mut flags = vec![];
         for (i, name) in names.iter().enumerate() {
@@ -73,7 +75,16 @@ impl FnLower<'_, '_> {
         }
         ops.extend(flags);
         ops.extend(word);
-        self.build_agg(rty, ops)
+        let made = self.build_agg(rty, ops);
+        if let Some(s) = kept {
+            self.spread_finish(&made, (&s, None), names.len(), rty);
+            // A module's variable declared later may have the number of one of these.
+            for l in &s.sources {
+                self.kept_now.remove(l);
+                self.rest_took.remove(l);
+            }
+        }
+        made
     }
 
     /// The value of a spread field of type `fty` (and its presence flag, when `flagged`), from
