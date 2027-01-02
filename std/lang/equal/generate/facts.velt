@@ -47,8 +47,8 @@ export function byFields(t: Type): bool {
 
 /**
  * What a std type that keeps its state private (`opaque` to the model) is compared as: a bigint
- * (velt/math's `BigInt`) by its value, `===` (#1088); a typed array by its elements; "" for any
- * other.
+ * (velt/math's `BigInt`) by its value, `===` (#1088); a typed array by its elements; a `URL`, a
+ * `URLSearchParams` and `Headers` by their text; "" for any other.
  */
 export function opaqueKind(t: Type): string {
   if (t.kind != "opaque") {
@@ -58,7 +58,26 @@ export function opaqueKind(t: Type): string {
   if (q == "std/math/bigint::BigInt") {
     return "bigint";
   }
-  return q.startsWith("std/lang/typed_array/") && q.endsWith("Array") ? "typed" : "";
+  return q.startsWith("std/lang/typed_array/") && q.endsWith("Array")
+    ? "typed"
+    : textOf(t, "") != "" ? "text" : "";
+}
+
+/**
+ * The expression that gives all an `x` of the opaque type `t` holds as one text; "" where none does.
+ * (A header's value has no line break.)
+ */
+export function textOf(t: Type, x: string): string {
+  switch (t.qualifiedName) {
+    case "std/net/url/url::URL":
+      return `${x}.href`;
+    case "std/net/url/search_params::URLSearchParams":
+      return `${x}.toString()`;
+    case "std/net/http/fetch/headers::Headers":
+      return `[...${x}].join("\\n")`;
+    default:
+      return "";
+  }
 }
 
 /** The types whose values a comparison of a `t` compares by content. */
