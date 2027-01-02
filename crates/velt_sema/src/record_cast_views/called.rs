@@ -136,8 +136,7 @@ impl Sites<'_, '_> {
             Callee::Virtual { .. } | Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
                 // (A value of std's own interface may be one of std's.)
                 let of = args.first().map(|a| self.cx.ty.kind(self.cx.present(a.ty)));
-                let std =
-                    matches!(of, Some(TyKind::Dyn(d, _) | TyKind::Adt(d, _)) if std_def(self.cx, *d));
+                let std = matches!(of, Some(TyKind::Dyn(d, _) | TyKind::Adt(d, _)) if std_def(self.cx, *d));
                 (!std).then_some(CALLED)
             }
             Callee::Intrinsic(_) => None,
@@ -190,14 +189,14 @@ impl Sites<'_, '_> {
                         _ => false,
                     };
                     if made {
-self.flow.came.insert(CALLED);
+                        self.flow.came.insert(CALLED);
                     }
                 }
                 Callee::Intrinsic(i) => {
                     let own = |a: &&Expr| matches!(a.kind, E::Closure(_) | E::FnRef(..));
                     args.iter().filter(own).for_each(|a| self.lends(a));
                     if *i == Intrinsic::AnyTo && is_giver(self.cx, e.ty) {
-self.flow.came.insert(CALLED);
+                        self.flow.came.insert(CALLED);
                     }
                 }
                 // (In a generic function nothing tells what the call gives.)
@@ -206,9 +205,10 @@ self.flow.came.insert(CALLED);
                 }
                 _ => {}
             },
-            E::New { def, args, .. } | E::AdtLit { def, fields: args, .. } if std_def(self.cx, *def) => {
-                args.iter().for_each(|a| self.lends(a))
-            }
+            E::New { def, args, .. }
+            | E::AdtLit {
+                def, fields: args, ..
+            } if std_def(self.cx, *def) => args.iter().for_each(|a| self.lends(a)),
             E::ToDyn { expr, .. } => {
                 self.lends(expr);
                 if self.cx.dynamic(e.ty).is_some() {
@@ -218,7 +218,7 @@ self.flow.came.insert(CALLED);
             E::FnRef(d, _) if std_def(self.cx, *d) => {
                 let gives = |f: &FnDef| may_give(self.cx, f.ret);
                 if function(self.cx, *d).is_none_or(gives) {
-self.flow.came.insert(CALLED);
+                    self.flow.came.insert(CALLED);
                 }
             }
             _ => {}
@@ -269,7 +269,11 @@ self.flow.came.insert(CALLED);
 
     /// Joins what the functions `values` and the methods `methods` return with what the calls give that
     /// may be of any of them (module docs).
-    pub(in super::super) fn calls_by_value(&mut self, values: &FxHashSet<DefId>, methods: &[DefId]) {
+    pub(in super::super) fn calls_by_value(
+        &mut self,
+        values: &FxHashSet<DefId>,
+        methods: &[DefId],
+    ) {
         let cx = self.cx;
         let lent = std::mem::take(&mut self.flow.lent);
         let mut held = Parts::default();
@@ -302,7 +306,7 @@ self.flow.came.insert(CALLED);
             if iface {
                 self.flow.goes.extend(own.map(|d| result(*d)));
             } else if i.methods.iter().any(|d| std_def(cx, *d) && gives_known(d)) {
-self.flow.came.insert(CALLED);
+                self.flow.came.insert(CALLED);
             }
         }
         for &d in methods.iter().filter(|d| gives(d)) {

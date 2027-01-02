@@ -533,7 +533,7 @@ impl Sites<'_, '_> {
         let goes = reach(flow.goes.iter().chain(&flow.parts).copied(), back);
         // What is put in an object, or may be where it goes, came from elsewhere.
         let filled = reach(flow.filled.iter().copied(), back);
-        let came = reach(came.into_iter().chain(filled), next);
+        let brought = reach(came.into_iter().chain(filled), next);
         // Of one of which only a part goes, no more is changed elsewhere.
         let whole = |from: Var, to: Var| {
             let steps = flow.steps.get(&from).into_iter().flatten();
@@ -546,8 +546,8 @@ impl Sites<'_, '_> {
             .flat_map(|v| flow.steps.get(v).into_iter().flatten())
             .filter(|s| s.part)
             .map(|s| s.to);
-        let given = reach(came.iter().copied().chain(given).chain(parts), next);
-        let came = reach(came.into_iter().chain(goes.iter().copied()), next);
+        let given = reach(brought.iter().copied().chain(given).chain(parts), next);
+        let came = reach(brought.iter().copied().chain(goes.iter().copied()), next);
         // What a call leaves that may change what it was given after it (module docs).
         let inner: FxHashSet<Var> = self.captured.values().flatten().copied().collect();
         let lasts = |v: &Var| {
@@ -566,7 +566,9 @@ impl Sites<'_, '_> {
             // What other functions gave may be the same object each time this one runs; what it has in a
             // variable of its own is another. Of that one, what came before the cast is in the copy.
             let own = cast.filter(|(v, f)| {
-                let outlives = |o: &Var| is_result(*o) || o.0 != *f && self.captured.contains_key(o);
+                let outlives = |o: &Var| {
+                    is_result(*o) || brought.contains(o) || o.0 != *f && !inner.contains(o)
+                };
                 v.0 == *f && !is_result(*v) && !origins.iter().any(outlives)
             });
             // Each call made it, and only handed it back.

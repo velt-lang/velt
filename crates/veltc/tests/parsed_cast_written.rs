@@ -271,7 +271,7 @@ fn all_copies(programs: &[String]) {
 
 /// The object comes from a function run as a value, a method or an interface, or only a part of it is
 /// handed on: declarations, the body of `main`, and what it prints.
-const THROUGH: [(&str, &str, &str); 46] = [
+const THROUGH: [(&str, &str, &str); 61] = [
     ("class C { get(): any { const x: any = JSON.parse(TEXT); kept.push(x); return x; } }", "const o = new C().get() as P; kept[0].n = 6; console.log(o.n, o.in.k);", "6 2"),
     ("class C { x: any = JSON.parse(TEXT); get(): any { return this.x; } bump() { this.x.n = 6; } }", "const c = new C(); const o = c.get() as P; c.bump(); console.log(o.n, o.in.k);", "6 2"),
     ("class C { x: any = JSON.parse(TEXT); get(): any { return this.x; } }", "const c = new C(); const o = c.get() as P; c.get().n = 6; console.log(o.n, o.in.k);", "6 2"),
@@ -318,6 +318,21 @@ const THROUGH: [(&str, &str, &str); 46] = [
     ("const x: any = JSON.parse(TEXT); const fs = new Map<string, () => any>(); fs.set(\"a\", () => x);", "const o = fs.get(\"a\")!() as P; for (const f of fs.values()) f().n = 6; console.log(o.n, o.in.k);", "6 2"),
     ("interface G { get(): Promise<any> }\nclass C implements G { x: any = JSON.parse(TEXT); async get(): Promise<any> { return this.x; } }", "const c: G = new C(); const o = (await c.get()) as P; const y = await c.get(); y.n = 6; console.log(o.n, o.in.k);", "6 2"),
     ("const x: any = JSON.parse(TEXT); const get = (): any => x; async function slow(): Promise<any> { await Promise.resolve(); get().n = 6; return 1; }", "const p = slow(); const o = get() as P; await p; console.log(o.n, o.in.k);", "6 2"),
+    ("const x: any = JSON.parse(TEXT); const get = (): any => x;", "const all: P[] = []; for (let i = 0; i < 2; i++) { get().n = 5 + i; all.push(get() as P); } const o = all[0]; console.log(o.n, o.in.k);", "6 2"),
+    ("const x: any = JSON.parse(TEXT); const get = (): any => x;\nconst all: P[] = []; function step(i: number) { get().n = i; all.push(get() as P); }", "step(5); step(6); const o = all[0]; console.log(o.n, o.in.k);", "6 2"),
+    ("const all: P[] = []; function step(y: any, i: number) { y.n = i; all.push(y as P); }", "const x: any = JSON.parse(TEXT); step(x, 5); step(x, 6); const o = all[0]; console.log(o.n, o.in.k);", "6 2"),
+    ("const all: P[] = []; class S { x: any = JSON.parse(TEXT); step(i: number) { const y = this.x; y.n = i; all.push(y as P); } }", "const s = new S(); s.step(5); s.step(6); const o = all[0]; console.log(o.n, o.in.k);", "6 2"),
+    ("function get(): any { const x: any = JSON.parse(TEXT); setTimeout(() => { x.n = 6; }, 1); return x; }", "const o = get() as P; await new Promise<void>((d) => setTimeout(() => d(), 15)); console.log(o.n, o.in.k);", "6 2"),
+    ("const inn: any = { k: 2 }; function get(): any { const x: any = JSON.parse(TEXT); x.in = inn; return x; }", "const o = get() as P; inn.k = 6; console.log(o.n, o.in.k);", "1 6"),
+    ("const inn: any = { k: 2 }; class C { get(): any { return { n: 1, s: \"a\", in: inn }; } }", "const c = new C(); const o = c.get() as P; c.get().in.k = 6; console.log(o.n, o.in.k);", "1 6"),
+    ("const m = new Map<string, any>(); const load = (k: string): any => { let v = m.get(k); if (!v) { v = JSON.parse(TEXT); m.set(k, v); } return v; };", "const o = load(\"a\") as P; load(\"a\").n = 6; console.log(o.n, o.in.k);", "6 2"),
+    ("const m = new Map<string, Promise<any>>(); class Api { async raw(): Promise<any> { return JSON.parse(TEXT); } get(k: string): Promise<any> { let v = m.get(k); if (!v) { v = this.raw(); m.set(k, v); } return v; } }", "const a = new Api(); const o = (await a.get(\"a\")) as P; (await a.get(\"a\")).n = 6; console.log(o.n, o.in.k);", "6 2"),
+    ("const load = async (): Promise<any> => JSON.parse(TEXT);", "const p = load(); const o = (await p) as P; const y = await p; y.n = 6; console.log(o.n, o.in.k);", "6 2"),
+    ("class C { p: Promise<any> = (async (): Promise<any> => JSON.parse(TEXT))(); get(): Promise<any> { return this.p; } }", "const c = new C(); const o = (await c.get()) as P; (await c.get()).n = 6; console.log(o.n, o.in.k);", "6 2"),
+    ("function each<T>(l: T[], f: (x: T) => void) { for (const x of l) f(x); }", "const a: any = JSON.parse(TEXT); const o = a as P; each<any>([a], (x) => { x.n = 6; }); console.log(o.n, o.in.k);", "6 2"),
+    ("const x: any = JSON.parse(TEXT); const get = (): any => x; class C { d: any = get(); }", "const o = get() as P; new C().d.n = 6; console.log(o.n, o.in.k);", "6 2"),
+    ("function link(p: any, c: any) { c.up = p; p.c = c; }", "const a: any = JSON.parse(TEXT); link(a, a.in); kept.push(a.in); const o = kept[0].up as P; a.n = 6; console.log(o.n, o.in.k);", "6 2"),
+    ("const get = (): any => JSON.parse(TEXT);", "const a = get(); const o = a as P; const b: any = { ...a }; b.in.k = 6; console.log(o.n, o.in.k);", "1 6"),
 ];
 
 const PARSED: &str = r#"const TEXT = '{"n":1,"s":"a","in":{"k":2}}';
