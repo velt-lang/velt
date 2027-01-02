@@ -5,6 +5,8 @@
 //! read-only and whose records have `string` keys, seen as views of the instantiation's value);
 //! and `keyof M`, a nullable bound and another type parameter, where every value passes the test.
 
+mod member;
+
 use crate::body::FnCx;
 use crate::hir::{self, ExprKind as H, TyId, TyKind};
 
