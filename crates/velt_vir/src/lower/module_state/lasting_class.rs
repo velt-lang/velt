@@ -46,7 +46,7 @@ use crate::lower::Cx;
 impl Cx<'_> {
     /// May the objects of the class type `t` last (module docs)?
     pub(in crate::lower) fn lasting_class(&mut self, t: TyId) -> bool {
-        if self.jit || !self.executor_loaded() {
+        if self.jit || self.has_isolates() || !self.executor_loaded() {
             return false;
         }
         let t = self.ph_rep(t);

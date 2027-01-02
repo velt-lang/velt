@@ -66,7 +66,7 @@ impl Cx<'_> {
         if self.used_in_place.is_none() {
             // Set first: what is asked below asks nothing of it.
             self.used_in_place = Some(UsedInPlace::default());
-            if !self.isolates && self.executor_loaded() {
+            if !self.has_isolates() && self.executor_loaded() {
                 let found = self.constants_used_in_place();
                 self.used_in_place = Some(found);
             }
