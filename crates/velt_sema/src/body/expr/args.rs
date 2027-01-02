@@ -63,6 +63,7 @@ impl FnCx<'_, '_> {
         let guarded = std::mem::take(&mut self.guard_async_defaults) && self.throwing_default(c);
         let ordered = std::mem::take(&mut self.order_defaults);
         let signature_result = self.signature_result_hint.take();
+        let awaited = self.awaited_whole.take().filter(|(at, _)| *at == span);
         let receiver = std::mem::take(&mut self.f32_receiver);
         let explicit = std::mem::take(&mut self.explicit_type_spans)
             .filter(|(at, _)| *at == span)
@@ -114,7 +115,7 @@ impl FnCx<'_, '_> {
         // as an `i32`), but the arguments' own types decide the slots. Error types are not
         // inferred from it (the `Promise<T>` an `await` expects may reject with anything).
         let mut context = slots.clone();
-        let mut untold = None;
+        let (mut untold, mut wider) = (None, vec![]);
         // A bare `T` result expected as `R | undefined`: an arrow may give `T = R`.
         let ret_core = self.ret_core(c, exp);
         let whole = exp;
@@ -131,7 +132,10 @@ impl FnCx<'_, '_> {
         });
         if let Some(e) = exp {
             let e = self.cx.ty.without_error_types(e);
-            self.cx.match_context(c.ret, e, &mut context);
+            wider = self.cx.match_context(c.ret, e, &mut context);
+            if let Some(whole) = awaited {
+                wider.extend(self.awaited_wider(c, whole, &slots, &context));
+            }
             untold = self.untold_context(c, args, &slots, e);
         }
         let nulls = self.null_args(c, args);
@@ -174,20 +178,17 @@ impl FnCx<'_, '_> {
         self.cx.type_level.tuple_rest_miss = None;
         let flags = (collect, system, ret_core, c_fn);
         let at = (span, exp.zip(whole));
-        let checked = self.args_told_apart(
-            (c, args),
-            at,
-            &mut slots,
-            &mut context,
-            untold,
-            |s, ts, by| {
-                s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
-                    s.beside_f32s(&receiver, |s| {
-                        s.args_in_rounds((c, span), slots, by, args, flags)
-                    })
+        let rounds = |s: &mut Self, ts: &mut _, by: (&[Option<TyId>], &_)| {
+            s.args_of_wrapper((c, args.len()), ts, (span, exp), |s, slots| {
+                s.beside_f32s(&receiver, |s| {
+                    s.args_in_rounds((c, span), slots, by, args, flags)
                 })
-            },
-        );
+            })
+        };
+        let taking = (&wider[..], &mut slots, &mut context);
+        let checked = self.args_giving_nothing((c, args), span, taking, |s, slots, context| {
+            s.args_told_apart((c, args), at, slots, context, untold.clone(), rounds)
+        });
         self.null_ok.truncate(nulls);
         self.c_args = CCall::No;
         let reported = self.cx.diags.len() > args_before;

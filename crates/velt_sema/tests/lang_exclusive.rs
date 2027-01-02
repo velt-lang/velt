@@ -113,12 +113,15 @@ fn modifying_methods_and_this() {
         ),
         "{r}"
     );
-    let r = err_src(
+    // A closure that is the argument may change the instance beside a part of it: it shares the instance.
+    ok_src(
         "class Acc { items: i64[] = []; total: i64 = 0;
-           bad(): void { this.items.forEach((x) => { this.total += x; }); } }
-         function main() { new Acc().bad(); }",
+           sum(): void { this.items.forEach((x) => { this.total += x; }); } }
+         function main() { new Acc().sum(); }",
     );
-    assert!(r.contains("`this` is modified by this closure"), "{r}");
+    // An array the closure itself captures and changes is refused as before.
+    let r = err_main("const xs: i64[] = [1]; xs.forEach((x) => { xs.push(x); });");
+    assert!(r.contains("`xs` is modified by this closure"), "{r}");
 }
 
 #[test]

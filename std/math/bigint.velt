@@ -9,6 +9,7 @@
 
 import { BigIntError } from "velt/math/errors";
 import { INSPECT } from "velt/lang/hooks/keys";
+import { keyPartBySecret } from "velt/lang/hooks/str_key";
 import { noInline, strByteAt, strByteLen } from "velt/lang/intrinsics";
 import { natAssign, natCmp, natOfWord, natUnfilled } from "velt/math/nat_add";
 import { natFromF64, natToF64 } from "velt/math/nat_bits";
@@ -306,15 +307,15 @@ export class BigInt implements Comparable<BigInt> {
   }
 
   /**
-   * A hash of the sign and every limb, the same for equal bigints: what a `Map` or `Set` key
-   * hashes (velt_vir bigint_eq.rs), which tells apart any two that differ.
+   * A hash of the sign and every limb, the same for equal bigints, by `secret` (odd): where a `Map` or
+   * `Set` places a key (velt_vir bigint_eq.rs), the limbs mixed in as a string's words are.
    */
-  hashKey(): u64 {
+  hashKey(secret: u64): u64 {
     const h = this.#handle;
     const a = limbsTake(h);
-    let x: u64 = signOf(h) ? 0x9e3779b97f4a7c15 : 0xcbf29ce484222325;
+    let x: u64 = secret ^ (signOf(h) ? 0x9e3779b97f4a7c15 : a.length as u64);
     for (const w of a) {
-      x = (x ^ w) * 0x100000001b3;
+      x = keyPartBySecret(x, w, secret);
     }
     limbsLeave(a);
     return x;

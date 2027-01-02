@@ -19,6 +19,7 @@ pub(crate) mod default_types;
 mod expr;
 mod field_types;
 mod fn_exprs;
+mod for_js;
 mod for_loop;
 mod import_meta;
 mod import_types;
@@ -119,6 +120,8 @@ pub(crate) struct Parser<'a> {
     default_overloads: bool,
     /// A `.ts` or `.tsx` file: `export default enum` is refused, as TypeScript refuses it.
     pub(crate) typescript: bool,
+    /// The module is only written as JavaScript ([`crate::ParseOptions::for_js`]).
+    for_js: bool,
     /// The abstract setter of the abstract property just parsed (`members::abstracts`), for
     /// the class body to add after its getter.
     abstract_setter: Option<Method>,
@@ -239,6 +242,7 @@ impl<'a> Parser<'a> {
             anonymous_default: None,
             default_overloads: false,
             typescript: false,
+            for_js: false,
             abstract_setter: None,
             override_field: None,
             static_blocks: 0,
@@ -276,12 +280,24 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Before the first token is read: also read what only JavaScript has.
+    pub(crate) fn read_for_js(&mut self) {
+        self.for_js = true;
+        self.lx.read_for_js();
+    }
+
     /// Lexer diagnostics followed by parser diagnostics, and the comment ranges.
     pub(crate) fn finish(self) -> (Vec<Diagnostic>, Vec<std::ops::Range<u32>>) {
         let lx = self.lx;
         let mut diags = lx.diags;
         diags.extend(self.diags);
         (diags, lx.comments)
+    }
+
+    /// The byte ranges of the tokens as they were read in the end, JSX as JSX.
+    pub(crate) fn token_ranges(self) -> Vec<std::ops::Range<u32>> {
+        let toks = self.lx.toks.iter().filter(|t| t.lo < t.hi);
+        toks.map(|t| t.lo..t.hi).collect()
     }
 
     /// Token `i` (the `Eof` token past the end), lexing up to it if needed.
