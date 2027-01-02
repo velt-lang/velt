@@ -5,7 +5,7 @@
 mod common;
 
 use common::hir_walk::def_id;
-use common::programs::{err_src, ok_src, ok_src_prebuilt};
+use common::programs::{err_src, load_src_at, ok_src, ok_src_prebuilt, repo_root};
 use velt_sema::hir::{Def, Program};
 
 /// The names of the unchecked definitions of `p`.
@@ -899,5 +899,25 @@ fn the_epoch_reclaimer_is_checked_only_for_an_atomic_that_holds_a_reference() {
         for f in epoch {
             assert!(checked(&p, f), "{f} is not checked: {src}");
         }
+    }
+}
+
+/// A `.ts` file may throw any value, so the walk over live code asks what is thrown also where its type is
+/// not known for an error.
+#[test]
+fn a_thrown_value_of_an_unknown_class_is_an_error_of_its_name() {
+    for thrown in ["new Lost()", "lost(1)", "lost"] {
+        let mut l = load_src_at(
+            &repo_root().join("tests/inline/main.ts"),
+            &format!("throw {thrown};\n"),
+        );
+        let root = (l.modules.iter_mut().find(|m| m.path == "main")).expect("the root");
+        std::sync::Arc::make_mut(&mut root.ast).typescript = true;
+        let (p, d) = l.check();
+        let told = l.render(&d);
+        assert!(
+            p.is_none() && told.contains("cannot find"),
+            "{thrown}: {told}"
+        );
     }
 }
