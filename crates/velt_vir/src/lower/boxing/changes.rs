@@ -82,6 +82,7 @@ impl Boxing {
             unwritten,
             written_after,
             never_fns,
+            bared_fns,
             lock_values,
             lock_roots,
             lock_boxes,

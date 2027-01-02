@@ -445,6 +445,8 @@ impl Cx<'_> {
             written_after: _,
             // Not seeded: what a call asks, no representation.
             never_fns: _,
+            // Not seeded: it decides what a read of such a member does.
+            bared_fns: _,
             lock_values,
             lock_roots,
             lock_boxes,
