@@ -1,0 +1,10 @@
+// A package's module (live_superset.rs): `unused` converts an `any` to a function type, and nobody calls it.
+export class Load {
+  constructor(readonly key: string) {}
+}
+
+type Visit = { on: (a: Load, b: string) => void };
+
+export function unused(x: unknown): Visit {
+  return x as any;
+}
