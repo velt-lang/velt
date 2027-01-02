@@ -1,0 +1,28 @@
+// velt/text (internal): what a regex shows of its pattern and flags (regexp.velt): as the engine writes it, or as it
+// stands by a pattern kept for the life of the process (kept.velt).
+
+import { hookCall } from "velt/lang/intrinsics";
+import { PROGRAM_FLAGS } from "velt/text/regex/flag_words";
+import { shownText } from "velt/text/regex/words";
+
+/** The `source` of `pattern`; `shown`: its block's (words.velt `shownBy`). */
+export function sourceOf(pattern: string, shown: usize): string {
+  return shown == 0 ? hookCall("regex_source", pattern) : shownText(shown, 0);
+}
+
+/** The `flags` of a regex made with `flags`. */
+export function flagsOf(flags: string, shown: usize): string {
+  return shown == 0 ? hookCall("regex_flags", flags) : shownText(shown, 2);
+}
+
+/** The bits of `flags` (flag_words.velt), all of them for flags JavaScript refuses. */
+export function bitsOf(flags: string): u64 {
+  return hookCall("regex_flag_bits", flags);
+}
+
+/** Does a regex with the flags `flags` have the program of one with the (valid) flags `of`? When
+ * `flags` are valid and differ from `of` only in `d g y`: only `i m s u v` change a program. */
+export function sharesProgram(of: string, flags: string): bool {
+  const bits = bitsOf(flags);
+  return bits <= 255 && (bits & PROGRAM_FLAGS) == (bitsOf(of) & PROGRAM_FLAGS);
+}

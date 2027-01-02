@@ -68,23 +68,15 @@ fn a_size_from_a_part_of_std_a_save_loads_is_a_number() {
     }
 }
 
+/// The first `await` loads the executor, whose modules have classes: none that an `any` may hold, so the text of one,
+/// which tells all classes apart that may be in it, stays as it is (velt_sema `units::asked`, the question `Classes`).
 #[test]
 fn the_first_use_of_a_part_of_std_is_no_cold_check() {
-    for line in [NUMBER, MAP, MAP_METHOD, SORT, DATE] {
+    for line in [NUMBER, MAP, MAP_METHOD, ASYNC, SORT, DATE] {
         let mut d = started();
         let first = saved(&mut d, &with(line));
         assert!(first.is_ok(), "{line}: {first:?}");
     }
-}
-
-/// The first `await` loads the executor, whose modules have classes. The program prints (`console.log`), and
-/// what writes the text of an `any` matches over all classes there are: that body was checked without them, so
-/// the save is checked cold (`velt_sema` `units::asked::answered_otherwise_since`, the question `Classes`).
-/// A known restart: whether a value of one of those classes can reach the match isn't told per class yet.
-#[test]
-fn the_first_use_of_async_is_a_cold_check_for_the_classes_it_loads() {
-    let why = saved(&mut started(), &with(ASYNC)).expect_err(ASYNC);
-    assert!(why.contains("a type that code asked about"), "{why}");
 }
 
 /// Once the kept check has the modules, only the edited code is lowered.
@@ -168,11 +160,14 @@ fn a_module_whose_classes_extend_others_is_loaded_by_a_cold_check() {
     }
 }
 
-/// The state every version shares has no place for it.
+/// What nothing in the program did before: it is lowered whole, and starts again.
 #[test]
-fn a_module_with_state_of_its_own_is_loaded_by_a_cold_check() {
-    let why = saved(&mut started(), &with(STORAGE)).expect_err(STORAGE);
-    assert!(why.contains("module state"), "{why}");
+fn a_module_with_state_of_its_own_is_lowered_whole() {
+    let mut d = started();
+    let out = d.reload(&[("main.velt", &with(STORAGE))]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let whole = d.whole.as_deref().unwrap_or_default();
+    assert!(whole.contains("something new"), "{whole}");
 }
 
 #[test]

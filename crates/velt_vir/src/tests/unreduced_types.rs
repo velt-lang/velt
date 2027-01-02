@@ -77,3 +77,38 @@ fn a_method_no_any_calls_asks_for_nothing() {
     let found = messages(&p);
     assert!(found.iter().any(|m| m.contains(MESSAGE)), "{found:?}");
 }
+
+/// A class whose method takes a name of `I`, used at `void`, which has none: nothing calls the method
+/// there. Its objects are in no `any`, but the callback that takes one is.
+const NOT_CALLED: &str = "interface Issue { field: string; says: string }
+class Issues<I> {
+  all: Issue[] = [];
+  wrong(field: (keyof I) & string, says: string): void { this.all.push({ field: `${field}`, says }); }
+}
+type Options<I> = { check?: (input: I, issues: Issues<I>) => void; give: () => number };
+class Answer<I> {
+  options: Options<I>;
+  constructor(options: Options<I>) { this.options = options; }
+  run(input: I): number {
+    const issues = new Issues<I>();
+    this.options.check?.(input, issues);
+    return issues.all.length > 0 ? 0 : this.options.give();
+  }
+}
+function answer<I>(options: Options<I>): Answer<I> { return new Answer<I>(options); }
+const all: any = { one: answer<void>({ give: () => 1 }) };
+console.log(typeof all.one, Object.keys(all));
+";
+
+#[test]
+fn a_method_nothing_calls_is_none_where_lowering_is_kept_for_a_reload() {
+    let p = check_src(NOT_CALLED);
+    assert_eq!(messages(&p), Vec::<String>::new());
+    let opts = crate::LowerOptions {
+        jit: true,
+        ..Default::default()
+    };
+    if let Err(errors) = crate::KeptLowering::lower(Box::new(p), &opts) {
+        panic!("{errors:?}");
+    }
+}

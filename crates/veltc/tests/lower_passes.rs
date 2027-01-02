@@ -580,13 +580,26 @@ a.names[\"c\"] = 3;
 console.log(a.next.names[k], Object.keys(a.names).join());
 ";
 
+/// A write through a view found by a generic function's conversion, and functions held as `any`: these
+/// may have properties then, whose getters are called.
+const VIEW_IN_GENERIC: &str = "
+interface Counter { n: number; label?: string; }
+interface Holder { name: string; counter: Counter; }
+function cast<T>(u: unknown): T { return u as T; }
+const counter = { n: 1, label: \"c\" };
+const init = { name: \"b\", counter };
+const h = cast<Holder>(init);
+h.counter.n = 2;
+console.log(counter.n, JSON.stringify(h));
+";
+
 /// A function that asked too early whether something is used is lowered again in the same pass, so
 /// what it shares then takes no pass more (late_answers.rs), and the program is the same.
 #[test]
 fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
     for (src, late, pass_by_pass) in [
         (RECORD_IN_CYCLE, 2, 3),
-        (KEYS_OF_ANY, 2, 3),
+        (KEYS_OF_ANY, 2, 4),
         (KEPT_AS_ANY, 2, 3),
         (VIEW_OF_ANY, 3, 4),
     ] {
@@ -600,6 +613,15 @@ fn an_answer_that_turns_within_a_pass_takes_no_pass_more() {
             "VIR differs from lowering every pass whole: {src}"
         );
     }
+}
+
+/// The pass that learns that functions may have properties knows that a getter of one may be called.
+/// (With the build cache the first program of its kind takes passes for std's own start.)
+#[test]
+fn the_getters_of_functions_properties_take_no_pass_of_their_own() {
+    let env = [("VELT_LOWER_PROFILE", "1"), ("VELT_BUILD_CACHE", "off")];
+    let (_, err) = lower(VIEW_IN_GENERIC, &env);
+    assert_eq!(passes(&err).len(), 3, "{err}");
 }
 
 /// A loop over an `any` that holds a `Map` asks the map for its walk by a name that only std has.

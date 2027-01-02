@@ -142,7 +142,7 @@ impl<'h> Cx<'h> {
             ("module_state", _) => return Some(self.hir.module_state().is_some().say()),
             ("hooks_demanded", _) => return Some(self.demands(usize::unsay(of)?).say()),
             ("impls_of", Said::Def(d)) => {
-                let all = self.impls_of(*d);
+                let all = self.impls_for(*d);
                 return Some(Said::List(all.iter().map(|&i| Said::Imp(i)).collect()));
             }
             ("scope_stores", _) => {
@@ -238,6 +238,7 @@ impl<'h> Cx<'h> {
             fields_of: |t| TyId => cx.adt_field_tys(t);
             closure_parent: |d| DefId => cx.closure_parent(d);
             cycle_class: |d| DefId => cx.cycle_root(d);
+            cycle_cell: |t| TyId => cx.cycle_cell(t);
             cycle_object: |t| TyId => cx.cycle_object(t);
             collected: |d| DefId => cx.collected_root(d);
             collections_run_code: |()| () => cx.collections_run_code();
