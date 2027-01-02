@@ -557,6 +557,29 @@ fn the_space_for_a_text_is_nobody_else_s() {
     assert_eq!(noalias("str_append"), [false, false]);
 }
 
+/// [`every_object_is_made`] for WebAssembly, whose variants of std's modules are its own.
+#[test]
+fn every_object_of_webassembly_is_made() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let mut failed = vec![];
+    for (target, js_host) in [("wasm32-wasip1", false), ("wasm32-unknown-unknown", true)] {
+        let mut objects: Vec<&str> = (HOOKS.iter())
+            .filter(|h| h.prebuilt)
+            .map(|h| prebuilt::object_of(h.module_entry, true))
+            .filter(|o| prebuilt::for_target(o, true, js_host))
+            .collect();
+        objects.sort_unstable();
+        objects.dedup();
+        assert!(objects.contains(&"lang_hooks_number_shortest"));
+        for o in objects {
+            if let Err(why) = build(o, &std_root, target, None, ObjectHeap::Hooks) {
+                failed.push(format!("{target}: {o}: {why}"));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// Every object a debug build of this machine links has a world that checks and lowers, each hook as
 /// its table says. One that doesn't is made by no fill, and nothing but a build's time says so.
 #[test]
@@ -578,6 +601,32 @@ fn every_object_is_made() {
         })
         .collect();
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// The executor's object for a browser cuts no text by positions: its note of the top-level `await`
+/// that waits copied the place with `slice(0)`, which brought that code into every module that
+/// awaits, an eighth of the small ones.
+#[test]
+fn the_browser_s_executor_cuts_no_text_by_positions() {
+    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
+    let target = "wasm32-unknown-unknown";
+    let (program, _, _) = world(
+        prebuilt::EXECUTOR,
+        &std_root,
+        target,
+        None,
+        ObjectHeap::Hooks,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let defined: Vec<&str> = (program.funcs.iter())
+        .filter(|f| !f.blocks.is_empty())
+        .map(|f| f.symbol.as_str())
+        .collect();
+    assert!(defined.contains(&"velt_hook_sched_tla_at"), "{defined:?}");
+    let found: Vec<_> = (defined.iter())
+        .filter(|f| f.contains("P6stringP9positions"))
+        .collect();
+    assert!(found.is_empty(), "{found:?}");
 }
 
 /// The functions whose address the object's code takes, in a body or a static's relocations,
