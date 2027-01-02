@@ -33,6 +33,8 @@ struct Held {
 #[derive(Clone, Copy)]
 pub(super) enum By<'a> {
     Task,
+    /// A function that a task has in something ([`super::carried`]).
+    Carried,
     /// Those of a task that calls the function at these fields of what was installed.
     Workers(&'a [String]),
 }
@@ -103,7 +105,7 @@ impl Body<'_, '_> {
     }
 
     /// The variables closure `k` captured, each with the capture.
-    fn captured_by(&self, k: DefId) -> Vec<(LocalId, Into)> {
+    pub(super) fn captured_by(&self, k: DefId) -> Vec<(LocalId, Into)> {
         match &self.cx.defs[k.0 as usize] {
             Some(Def::Fn(f)) => (f.captures.iter())
                 .map(|c| (c.outer, (k, c.inner)))
@@ -155,7 +157,7 @@ impl Body<'_, '_> {
             } else if object(self.cx, ty) && !self.flow.reassigned(l) {
                 all = self.changes(v);
                 // (Of a `Map` or a `Set` that was installed, `installed_may` warns.)
-                let task = matches!(by, By::Task);
+                let task = !matches!(by, By::Workers(_));
                 let list = (self.changes(v).into_iter())
                     .filter(|c| !c.same && (task || c.entries.is_none()));
                 let (may, sure): (Vec<Later>, Vec<Later>) = list.partition(|c| c.entries.is_some());
@@ -169,7 +171,7 @@ impl Body<'_, '_> {
                 let whole = rest.is_empty();
                 (whole || self.flow.follows(v, at, c, &all))
                     && match by {
-                        By::Task => self.flow.at_once(at, c),
+                        By::Task | By::Carried => self.flow.at_once(at, c),
                         By::Workers(fields) => self.called_after(at, c, fields),
                     }
                     && match (&c.entries, rest.split_last()) {
@@ -244,13 +246,22 @@ impl Body<'_, '_> {
                 "spawned here",
                 "the `spawn`",
             ),
+            By::Carried => (
+                format!("`{name}` is changed after the `spawn`, and a function that the task was given goes on with {old}: it has a copy of `{name}`"),
+                "spawned here",
+                "the `spawn`",
+            ),
             By::Workers(_) => (
                 format!("`{name}` is changed after the install that gave each worker a copy of it: the workers go on with {old}"),
                 "installed on the workers here",
                 "the install",
             ),
         };
-        let d = said(c, msg).with_label(at, label);
+        let d = match by {
+            By::Carried => Diagnostic::warning(msg, c.span),
+            _ => said(c, msg),
+        };
+        let d = d.with_label(at, label);
         self.say(
             c.span,
             d.with_note(format!("change it before {before}, or {fix}")),

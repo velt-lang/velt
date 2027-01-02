@@ -1,0 +1,15 @@
+spawn_functions_carried.velt:47:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:58:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:69:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:80:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:91:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:103:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:115:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:126:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:137:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:151:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:158:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:166:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:177:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`
+spawn_functions_carried.velt:188:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the value as it was: it has a copy of `b`
+spawn_functions_carried.velt:199:3: warning: `b` is changed after the `spawn`, and a function that the task was given goes on with the old `id`: it has a copy of `b`

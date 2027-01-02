@@ -6,9 +6,9 @@ use velt_common::Span;
 use crate::hir::{DefId, LocalId};
 
 use super::super::keys::{Entries, Key};
-use super::super::touched::{Into, ELEMENT};
+use super::super::touched::{Into, ELEMENT, LENGTH};
 use super::super::Whose;
-use super::{meet, Access, Ask, Flow, Loop, Node, Walk, START};
+use super::{meet, Access, Ask, At, Flow, Loop, Node, Walk, START};
 
 /// A change of a part of a value.
 pub(in super::super) struct Later {
@@ -173,6 +173,55 @@ impl Flow {
         };
         let there = |n: Node| !soon.get(n).copied().unwrap_or(false) && self.runs(n);
         (self.called.iter()).any(|(x, fields, n)| *x == l && fields.is_empty() && there(*n))
+    }
+
+    /// Is the function that parameter or capture `l` has at `place` certain to be called: here, or by a function
+    /// `l` is given to (`ask`, with the rest of the way)? `whole`: what reads `l` takes it out; `any`: `l` is one.
+    pub fn calls_in(
+        &self,
+        (l, place): (LocalId, &At),
+        (late, whole, any): (bool, bool, bool),
+        ask: &mut dyn FnMut(Into, &At) -> bool,
+    ) -> bool {
+        let soon = match late {
+            true => self.soon(),
+            false => vec![],
+        };
+        let there = |n: Node| !soon.get(n).copied().unwrap_or(false) && self.runs(n);
+        let v = Whose::Local(l);
+        let is = |fields: &[String]| place.path.as_ref().is_none_or(|p| p == fields);
+        let mut called = self.called.iter();
+        if called.any(|(x, fields, n)| *x == l && is(fields) && there(*n)) {
+            return true;
+        }
+        let mut unknown = self.unknown.get(&v).into_iter().flatten();
+        if any && unknown.any(|a| there(a.at)) {
+            return true;
+        }
+        let reads = self.reads.get(&v).into_iter().flatten();
+        let walked = self.walked.iter().filter(|x| x.0 == v).map(|x| &x.1);
+        for a in reads.chain(walked).filter(|a| there(a.at)) {
+            let path = match &place.path {
+                Some(p) => match p.strip_prefix(&a.fields[..]) {
+                    Some(rest) => Some(rest.to_vec()),
+                    None => continue,
+                },
+                None => None,
+            };
+            let length = a.fields.last().is_some_and(|f| f == LENGTH);
+            let other = |k: &Key| !place.key.as_ref().is_some_and(|of| of.is(k));
+            let calls = match a.into {
+                Some(i) => {
+                    let key = place.key.clone();
+                    ask(i, &At { path, key })
+                }
+                None => whole && !length && !self.asked.get(&a.span).is_some_and(other),
+            };
+            if calls {
+                return true;
+            }
+        }
+        false
     }
 
     /// The nodes reached before the body has waited for anything.

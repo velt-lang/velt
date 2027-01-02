@@ -47,7 +47,8 @@ fn method<'c>(cx: &'c Ctx, callee: &Callee, args: &[Expr]) -> Option<&'c str> {
     }
 }
 
-fn named(args: &[Expr]) -> Key {
+/// The key that is the first argument of a method, after what it is called on.
+pub(super) fn named(args: &[Expr]) -> Key {
     match args.get(1).map(|k| &unshared(k).kind) {
         Some(E::Lit(x)) => Key::Literal(format!("{x:?}")),
         Some(E::Local(l, _)) => Key::Local(*l),

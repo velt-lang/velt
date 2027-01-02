@@ -1,0 +1,481 @@
+// A function that reads `b.id` and that a task gets by something else than its name: in an object, a list or a
+// `Map`, through another function, from one that makes it, as an argument of the spawned call. The task has a
+// copy of `b`, so a change after the `spawn` is lost for it (Node prints the new value), which is a warning.
+// Nothing is said where the task doesn't call it after it waited, calls another one, or reads something else.
+const nap = (ms: number) => new Promise<void>((r) => {
+  setTimeout(r, ms);
+});
+
+class B {
+  id = 1;
+  xs: number[] = [];
+  name = "b";
+}
+
+class Hold {
+  g: () => number;
+  tag = "h";
+  constructor(g: () => number) {
+    this.g = g;
+  }
+  call(): number {
+    return this.g();
+  }
+}
+
+function same<T>(x: T): T {
+  return x;
+}
+
+async function run(f: () => number): Promise<number> {
+  await nap(1);
+  return f();
+}
+
+async function runOpt(f: () => number, on: boolean): Promise<number> {
+  await nap(1);
+  return on ? f() : 0;
+}
+
+async function asAField(): Promise<void> {
+  const b = new B();
+  const h = new Hold(() => b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return h.g();
+  });
+  b.id = 5;
+  console.log("asAField", await t, b.id);
+}
+
+async function method(): Promise<void> {
+  const b = new B();
+  const h = new Hold(() => b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return h.call();
+  });
+  b.id = 5;
+  console.log("method", await t, b.id);
+}
+
+async function generic(): Promise<void> {
+  const b = new B();
+  const f = same(() => b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return f();
+  });
+  b.id = 5;
+  console.log("generic", await t, b.id);
+}
+
+async function asAny(): Promise<void> {
+  const b = new B();
+  const f: any = () => b.id;
+  const t = spawn(async () => {
+    await nap(1);
+    return f() as number;
+  });
+  b.id = 5;
+  console.log("asAny", await t, b.id);
+}
+
+async function inAList(): Promise<void> {
+  const b = new B();
+  const fs = [() => b.id];
+  const t = spawn(async () => {
+    await nap(1);
+    return fs[0]();
+  });
+  b.id = 5;
+  console.log("inAList", await t, b.id);
+}
+
+async function pushed(): Promise<void> {
+  const b = new B();
+  const fs: (() => number)[] = [];
+  fs.push(() => b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return fs[0]();
+  });
+  b.id = 5;
+  console.log("pushed", await t, b.id);
+}
+
+async function inAMap(): Promise<void> {
+  const b = new B();
+  const fs = new Map<string, () => number>();
+  fs.set("a", () => b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return fs.get("a")!();
+  });
+  b.id = 5;
+  console.log("inAMap", await t, b.id);
+}
+
+async function member(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  b.id = 5;
+  console.log("member", await t, b.id);
+}
+
+async function maker(): Promise<void> {
+  const b = new B();
+  const mk = () => () => b.id;
+  const t = spawn(async () => {
+    await nap(1);
+    return mk()();
+  });
+  b.id = 5;
+  console.log("maker", await t, b.id);
+}
+
+async function inALet(): Promise<void> {
+  const b = new B();
+  let f = () => b.id;
+  if (b.id > 100) {
+    f = () => 0;
+  }
+  const t = spawn(async () => {
+    await nap(1);
+    return f();
+  });
+  b.id = 5;
+  console.log("inALet", await t, b.id);
+}
+
+async function argument(): Promise<void> {
+  const b = new B();
+  const t = spawn(run(() => b.id));
+  b.id = 5;
+  console.log("argument", await t, b.id);
+}
+
+async function argNamed(): Promise<void> {
+  const b = new B();
+  const f = () => b.id;
+  const t = spawn(run(f));
+  b.id = 5;
+  console.log("argNamed", await t, b.id);
+}
+
+async function forof(): Promise<void> {
+  const b = new B();
+  const fs = [() => b.id];
+  const t = spawn(async () => {
+    await nap(1);
+    return fs.map((f) => f())[0];
+  });
+  b.id = 5;
+  console.log("forof", await t, b.id);
+}
+
+async function pushChange(): Promise<void> {
+  const b = new B();
+  const o = { count: () => b.xs.length };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.count();
+  });
+  b.xs.push(1);
+  console.log("pushChange", await t, b.xs.length);
+}
+
+async function nested(): Promise<void> {
+  const b = new B();
+  const o = { in: { get: () => b.id } };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.in.get();
+  });
+  b.id = 5;
+  console.log("nested", await t, b.id);
+}
+
+// Nothing is said of these.
+async function before(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id };
+  b.id = 3;
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  console.log("before", await t, b.id);
+}
+
+async function othermember(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id, tag: () => "x" };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.tag();
+  });
+  b.id = 5;
+  console.log("othermember", await t, b.id);
+}
+
+async function otherfield(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  b.name = "c";
+  console.log("otherfield", await t, b.name);
+}
+
+async function afterwait(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  const r = await t;
+  b.id = 5;
+  console.log("afterwait", r, b.id);
+}
+
+async function early(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id };
+  const t = spawn(async () => {
+    const v = o.get();
+    await nap(1);
+    return v;
+  });
+  b.id = 5;
+  console.log("early", await t, b.id);
+}
+
+async function notcalled(): Promise<void> {
+  const b = new B();
+  const h = new Hold(() => b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return h.tag;
+  });
+  b.id = 5;
+  console.log("notcalled", await t, b.id);
+}
+
+async function writes(): Promise<void> {
+  const b = new B();
+  const o = {
+    add: () => {
+      b.xs.push(1);
+    },
+  };
+  const t = spawn(async () => {
+    await nap(1);
+    return (o.add(), 1);
+  });
+  console.log("writes", await t, 1);
+}
+
+async function sameval(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  b.id = b.id;
+  console.log("sameval", await t, b.id);
+}
+
+async function underALock(): Promise<void> {
+  const b = shared(new Mutex(new B()));
+  const o = { get: () => b.with((x) => x.id) };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  b.with((x) => {
+    x.id = 5;
+  });
+  console.log("underALock", await t, b.with((x) => x.id));
+}
+
+async function otherobj(): Promise<void> {
+  const b = new B();
+  const c = new B();
+  const o = { get: () => c.id };
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  b.id = 5;
+  console.log("otherobj", await t, b.id);
+}
+
+async function maybe(): Promise<void> {
+  const b = new B();
+  const t = spawn(runOpt(() => b.id, false));
+  b.id = 5;
+  console.log("maybe", await t, b.id);
+}
+
+async function arraylen(): Promise<void> {
+  const b = new B();
+  const fs = [() => b.id];
+  const t = spawn(async () => {
+    await nap(1);
+    return fs.length;
+  });
+  b.id = 5;
+  console.log("arraylen", await t, b.id);
+}
+
+async function options(): Promise<void> {
+  const b = new B();
+  const opts = { retry: () => 3, name: "x" };
+  const t = spawn(async () => {
+    await nap(1);
+    return opts.retry();
+  });
+  b.id = 2;
+  console.log("options", await t, b.id);
+}
+
+async function format(): Promise<void> {
+  const b = new B();
+  const f = { show: (n: number) => `${b.name}${n}` };
+  const t = spawn(async () => {
+    await nap(1);
+    return f.show(1);
+  });
+  b.id = 2;
+  console.log("format", await t, b.id);
+}
+
+async function counter(): Promise<void> {
+  const b = new B();
+  let done = 0;
+  const jobs = [1, 2, 3].map(
+    (n) => spawn(async () => {
+      await nap(n);
+      return n;
+    }),
+  );
+  for (const j of jobs) {
+    done += await j;
+  }
+  b.id = done;
+  console.log("counter", b.id);
+}
+
+async function ids(): Promise<void> {
+  const b = new B();
+  const ids = [1, 2].map((n) => n + b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return ids.join();
+  });
+  b.id = 9;
+  console.log("ids", await t, b.id);
+}
+
+async function sorted(): Promise<void> {
+  const b = new B();
+  const list = [3, 1, 2].sort((x, y) => (x - y) * b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return list[0];
+  });
+  b.id = 9;
+  console.log("sorted", await t, b.id);
+}
+
+async function changedThenSpawned(): Promise<void> {
+  const b = new B();
+  const o = { get: () => b.id };
+  b.id = 4;
+  const t = spawn(async () => {
+    await nap(1);
+    return o.get();
+  });
+  const r = await t;
+  b.id = 5;
+  console.log("changedThenSpawned", r, b.id);
+}
+
+async function loop(): Promise<void> {
+  const b = new B();
+  const out: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const c = new B();
+    c.id = i;
+    const o = { get: () => c.id };
+    out.push(
+      await spawn(async () => {
+        await nap(1);
+        return o.get();
+      }),
+    );
+  }
+  console.log("loop", out.join());
+}
+
+async function registry(): Promise<void> {
+  const b = new B();
+  const handlers = new Map<string, (n: number) => number>();
+  handlers.set("double", (n) => n * 2);
+  handlers.set("add", (n) => n + b.id);
+  const t = spawn(async () => {
+    await nap(1);
+    return handlers.get("double")!(4);
+  });
+  b.id = 7;
+  console.log("registry", await t, b.id);
+}
+
+async function main() {
+  await asAField();
+  await method();
+  await generic();
+  await asAny();
+  await inAList();
+  await pushed();
+  await inAMap();
+  await member();
+  await maker();
+  await inALet();
+  await argument();
+  await argNamed();
+  await forof();
+  await pushChange();
+  await nested();
+  await before();
+  await othermember();
+  await otherfield();
+  await afterwait();
+  await early();
+  await notcalled();
+  await writes();
+  await sameval();
+  await underALock();
+  await otherobj();
+  await maybe();
+  await arraylen();
+  await options();
+  await format();
+  await counter();
+  await ids();
+  await sorted();
+  await changedThenSpawned();
+  await loop();
+  await registry();
+}
+
+await main();
