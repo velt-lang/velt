@@ -46,6 +46,7 @@ mod literal_method;
 mod live;
 mod live_set;
 mod number_text;
+mod panic_parts;
 mod record_conversions;
 mod sched_lists;
 mod share_off;
@@ -188,10 +189,8 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
         && velt_common::std_hooks::find(qualified).is_some_and(|h| {
             !h.fallback
                 && h.constructs.is_empty()
-                && !SCHED_HOOKS.contains(&qualified)
-                && !SCHED_JOBS.iter().any(|j| j.1 == qualified)
-                && !HOST_HOOKS.contains(&qualified)
-                && !MODULE_HOOKS.contains(&qualified)
+                && !sched_lists::has(qualified)
+                && !panic_parts::PANIC_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
                 && !velt_common::std_hooks::OWN_MODULE_ENTRIES.contains(&h.module_entry)
         }))
@@ -590,6 +589,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
             module_hooks(cx, &mut found);
             share_off::share_off_hooks(cx, &mut found);
             cpu_hook(cx, &mut found);
+            panic_parts::panic_hooks(cx, &mut found);
             string_core::string_core(cx, &mut found);
         }
         let mut checked = false;

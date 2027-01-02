@@ -277,7 +277,7 @@ with_proxied_hooks! {
     /// `process.stdout.write(s)` / `process.stderr.write(s)`.
     process_write => lang_hooks_process, "processWrite", sig((u32, &string) -> bool);
     /// `process.env.NAME` / `process.env[name]`.
-    process_env => lang_hooks_process, "processEnv", sig((&string) -> or_undefined(string));
+    process_env => lang_hooks_process, "programEnv", sig((&string) -> or_undefined(string));
     /// The variable `name` as the OS's environment module gives it (`#env-sys`), by role from
     /// `processEnv`, so that the module loads only where live code reads a variable.
     process_env_read => lang_hooks_process_env, "envRead", sig((&string) -> or_undefined(string));
@@ -324,6 +324,20 @@ with_proxied_hooks! {
     /// `(message, flush)`: stdout flushed unless the panic is the writer's own, `panic: <message>`
     /// to stderr, exit code 101 (`velt_vir` `lower/cfg.rs` `panic_exit`).
     panic_exit => lang_hooks_panic, "panicExit", sig((&string, bool) -> never), lowered;
+    // panic_parts.velt: a panic's message in parts, on WebAssembly (`velt_vir`
+    // `lower/panic_parts.rs`), where sema demands the module (`lazy_std` `panic_hooks`).
+    /// `(flush)`: the message begins.
+    panic_starts => lang_hooks_panic_parts, "panicStarts", sig((bool) -> void), lowered;
+    /// The next part: a text, a whole number (`signed`: an `i64`'s bits), a float, a typed array's
+    /// index.
+    panic_text => lang_hooks_panic_parts, "panicText", sig((&string) -> void), lowered;
+    panic_whole => lang_hooks_panic_parts, "panicWhole", sig((u64, bool) -> void), lowered;
+    panic_float => lang_hooks_panic_parts, "panicFloat", sig((f64) -> void), lowered;
+    panic_index => lang_hooks_panic_parts, "panicIndex", sig((f64) -> void), lowered;
+    /// `(at)`: the message ends with the place, and the process.
+    panic_ends => lang_hooks_panic_parts, "panicEnds", sig((&string) -> never), lowered;
+    /// `(message, at, flush)`: a message of two parts.
+    panic_exit_at => lang_hooks_panic_parts, "panicExitAt", sig((&string, &string, bool) -> never), lowered;
     /// `(key)`: a member key known only at run time as a panic's message shows it, a symbol's
     /// without its U+FFFF (`velt_vir` `lower/any_member.rs` `panic_with_key`).
     panic_key_text => lang_hooks_panic, "panicKeyText", sig((&string) -> string), lowered;
