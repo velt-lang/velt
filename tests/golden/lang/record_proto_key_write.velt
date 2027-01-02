@@ -1,0 +1,73 @@
+// check: no leaks
+// `r[k] = v` where `k` is `__proto__` at run time: a number, a string, a boolean or `undefined` does
+// nothing, as in Node, where the write reaches the setter every object inherits (#6516). It made a key.
+// A literal's computed key, a spread and `Object.fromEntries` define the key, and `Object.create(null)`
+// has no such setter.
+const words = "the __proto__ of the __proto__ a constructor".split(" ");
+
+const counts: Record<string, number> = {};
+for (const w of words) {
+  counts[w] = 1;
+}
+console.log(counts, Object.keys(counts).length, "__proto__" in counts, Object.hasOwn(counts, "__proto__"));
+
+const texts: Record<string, string> = {};
+const flags: Record<string, boolean> = {};
+const mixed: Record<string, any> = {};
+for (const w of words) {
+  texts[w] = "text " + w;
+  flags[w] = w.length > 3;
+  mixed[w] = w.length;
+}
+console.log(texts, flags, mixed);
+
+const key = words[1];
+const literal: Record<string, number> = { [key]: 1, a: 2 };
+literal[key] = 3;
+console.log(literal, literal[key]);
+literal[key] += 1;
+literal[key]++;
+console.log(literal[key], delete literal[key], Object.hasOwn(literal, key));
+literal[key] = 6;
+console.log(literal);
+
+const copy: Record<string, number> = { ...{ [key]: 7 } as Record<string, number> };
+copy[key] = 8;
+console.log(copy, Object.fromEntries([[key, "x " + key]]));
+
+const bare: Record<string, number> = Object.create(null);
+bare[key] = 9;
+console.log(bare[key], Object.keys(bare).join());
+
+// Through `any`.
+const held: any = counts;
+held[key] = 10;
+held["other"] = 11;
+console.log(Object.keys(held).join(), Object.hasOwn(held, key));
+const own: any = literal;
+own[key] = 12;
+const defined: any = copy;
+defined[key] = 13;
+console.log(Object.keys(own).join(), copy[key]);
+
+// By a loop over records of one shape, and with keys that are array indexes beside it.
+for (const r of [{ x: 1 }, { x: 2 }] as Record<string, number>[]) {
+  r[key] = 5;
+  r["7"] = 1;
+  r[key] ??= 6;
+  console.log(Object.keys(r).join(), JSON.stringify(r));
+}
+const added: Record<string, number> = {};
+Object.assign(added, counts);
+for (const k of ["b", "__proto__", "a", "__proto_", "___proto__"]) added[k] = 1;
+console.log(Object.keys(added).join(), Object.values(added).length, Object.entries(added).length);
+
+// After a `null` there is no setter any more.
+const proto: string = "__pro" + "to__";
+const cleared: Record<string, any> = { q: 1 };
+cleared[proto] = null;
+console.log(Object.keys(cleared).join(), "toString" in cleared);
+cleared[proto] = undefined;
+console.log(Object.keys(cleared).join());
+cleared[proto] = 7;
+console.log(cleared[proto], Object.keys(cleared).join());

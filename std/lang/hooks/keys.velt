@@ -214,6 +214,8 @@ export const RECORD_MAP = Symbol("recordMap");
 export const RECORD_PERM = Symbol("recordPerm");
 /** `Record`: what `positions` does for the compiler. */
 export const RECORD_POSITIONS = Symbol("recordPositions");
+/** `Record`: an entry defined, as a literal and a spread do, whatever its key. */
+export const RECORD_PUT = Symbol("recordPut");
 /** `Record`: what `set` does for the compiler. */
 export const RECORD_SET = Symbol("recordSet");
 /** `Record`: what `size` does for the compiler. */

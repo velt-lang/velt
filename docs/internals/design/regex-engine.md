@@ -39,11 +39,34 @@ contributes what every string operation uses: a string of a byte range and the s
 
 `RegExp` reaches the engine through the functions of `std/text/regex/engine.velt` alone, whose
 parameters and results are numbers and strings, so that one of std's prebuilt objects can hold it
-([std objects](std-object.md)). An open regex is the address of a block (`engine_block.velt`): a
+([std objects](std-object.md)), in debug and in release builds. Every text `RegExp` makes comes from
+there too: `source`, `flags`, a match's text and its groups, the pieces of a subject, and the parts
+of a replacement, as places in it (`replacement.velt`). So the class imports none of the engine's
+modules, and a program with a regular expression loads and compiles neither the pattern's compiler
+nor the matchers. What a program can change stays with it: a replacement function is called, and
+the `exec` and the `[Symbol.replace]` of a class that extends `RegExp` are, by code compiled with the
+program. An open regex is the address of a block (`engine_block.velt`): a
 lock, the number of calls, the compiled program, the tables of its automatons, and the number of its
 groups. A copy shares the program, starts with the tables, and has a block of its own, a cache line
 long: one block for all copies was slower with eight tasks (185 against 143 ms). The block is freed with the
 regex (`cursor.velt`).
+
+### A pattern that the program has as text is compiled once
+
+A literal in a function makes a new `RegExp` each time it runs, as JavaScript asks: with a `lastIndex` of its own, and
+never the same object. What is compiled is the same, so the engine keeps it (`kept.velt`): a table of the process, by
+where the pattern and the flags are in the program's own text, gives the block. That holds for `/x/g`, for
+`new RegExp("x", "g")`, and for a text handed on to `RegExp`; a pattern put together at run time is compiled by its
+regex and freed with it.
+
+- An entry is only added, by one compare-and-swap, and never changes or goes: a look reads it without a lock and
+  counts nothing. Of two threads that compile a pattern at the same time one's block stays.
+- The block says itself that it is kept: its regexes and their copies use it itself, and closing one leaves it. It
+  has the `source`, the `flags` and their bits with it, so that making an object writes no text.
+- The tables of its automatons are learned for all its regexes together, under the block's lock as for any block.
+- The table has room for 4,096 patterns, far more than a program writes; beyond that a pattern is its regex's own. With
+  the leak counters on nothing is kept.
+- Each copy of the engine (std's prebuilt object, a program that compiles it in) has a table of its own.
 
 ### The text model
 

@@ -35,7 +35,7 @@ import {
 } from "./cycles_slots";
 import { dropBlocks } from "./cycles_blocks";
 import { R_BLOCKS, R_CANDIDATES, R_LINKS, R_STACK } from "./cycles_notes";
-import { DUE, STATE } from "./cycles_due";
+import { DUE, KEPT, STATE } from "./cycles_due";
 import { inline, noInline } from "velt/lang/intrinsics";
 import { ownerSet, setOwnerSet } from "./cycles_owner_sched";
 
@@ -86,7 +86,9 @@ export const TS_HOLDS: usize = 80;
 export const TS_LOCK: usize = 88;
 /** The least threshold. */
 export const TS_LEAST: usize = 96;
-const TS: usize = 104;
+/** 1 where the last collection left garbage whose end may run code (cycles_due.velt `KEPT`). */
+export const TS_KEPT: usize = 104;
+const TS: usize = 112;
 
 /** The bound of a search that follows whatever it meets (cycles_collect.velt). */
 export const NO_BOUND: usize = 0xffff_ffff_ffff_ffff;
@@ -124,6 +126,7 @@ export function newSet(): usize {
   st(ts + TS_HOLDS, 0);
   st(ts + TS_LOCK, 0);
   st(ts + TS_LEAST, FIRST_THRESHOLD);
+  st(ts + TS_KEPT, 0);
   return ts;
 }
 
@@ -243,6 +246,7 @@ function addSlow(ts: usize, o: usize, d: usize): usize {
   setJoins(ts, n);
   if (n >= ld(ts + TS_THRESHOLD)) {
     STATE.set(STATE.get() | DUE);
+    KEPT.set(0);
   }
   return s;
 }

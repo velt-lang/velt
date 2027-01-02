@@ -62,10 +62,6 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
         // reach it with any type arguments, whatever its calls by name give (#2860).
         let escaped_self = matches!(&cx.defs[f.0 as usize], Some(Def::Fn(fd))
             if fd.self_ty.is_some_and(|s| matches!(cx.ty.kind(s), TyKind::Adt(d, _) if g.dyn_calls.type_escaped(*d))));
-        if escaped_self {
-            out.push(t);
-            continue;
-        }
         // A class method's class type parameters are what each object of the class is made
         // with (`class_insts`: `new`, and each subclass's `extends`), however the method is
         // reached: by name, by dispatch, or through `any` (#2952). Not a struct's or an object
@@ -82,6 +78,13 @@ pub(super) fn instances(cx: &mut Ctx, g: &Graph, c: DefId, ty: TyId) -> Vec<TyId
             }
             _ => None,
         };
+        // (A class that escaped still has no object but what a `new` made: its own type parameters
+        // are known, where one is seen. Kept generic, a value of type `In` given to
+        // `Action<In>.run` would carry any closure.)
+        if class.is_none() && escaped_self {
+            out.push(t);
+            continue;
+        }
         let Some(sites) = class.map(Cow::Owned).or_else(|| calls(cx, g, f)) else {
             out.push(t);
             continue;
