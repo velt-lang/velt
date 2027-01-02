@@ -1,0 +1,39 @@
+// Printing and reading doubles with every power of ten there is: 60 of each exponent, and texts with
+// exponents from -360 to 339 (WebAssembly makes the powers when they are asked for:
+// std/lang/number/powers_small.velt). The sum is Node's (number_every_power.mjs).
+const view = new DataView(new ArrayBuffer(8));
+let a: u32 = 123456789;
+let b: u32 = 362436069;
+
+function next(): u32 {
+  a = a ^ (a << 13);
+  a = a ^ (a >> 17);
+  a = a ^ (a << 5);
+  b = b * 69069 + 1234567;
+  return a + b;
+}
+
+let sum: u32 = 0;
+
+function add(text: string): void {
+  for (let i = 0; i < text.length; i++) {
+    sum = sum * 31 + (text.charCodeAt(i) as u32);
+  }
+}
+
+let wrong = 0;
+for (let e: u32 = 0; e < 2047; e++) {
+  for (let k = 0; k < 60; k++) {
+    const hi: u32 = (e << 20) | (k === 0 ? 0 : next() & 0xfffff);
+    view.setUint32(0, hi);
+    view.setUint32(4, k === 0 ? 0 : k === 1 ? 1 : next());
+    const x = view.getFloat64(0);
+    const text = String(x);
+    add(text);
+    if (Number(text) !== x) {
+      wrong++;
+    }
+    add(String(Number(`${next() % 1000000}${next()}e${((next() % 700) as i64) - 360}`)));
+  }
+}
+console.log(wrong, sum);

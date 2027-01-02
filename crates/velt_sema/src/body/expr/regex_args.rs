@@ -663,16 +663,21 @@ fn literal_shape(e: &ast::Expr) -> Option<(usize, String)> {
 
 /// The pattern and flags of `new RegExp("…", "…")` with literal arguments (a regex literal).
 pub(super) fn regex_literal(e: &ast::Expr) -> Option<(&str, &str)> {
-    let E::New { args, .. } = &strip_parens(e).kind else {
-        return None;
-    };
+    match &strip_parens(e).kind {
+        E::New { args, .. } => literal_texts(args),
+        _ => None,
+    }
+}
+
+/// The pattern and flags that `args`, those of `RegExp`'s constructor, are when both are literals.
+pub(super) fn literal_texts(args: &[ast::Expr]) -> Option<(&str, &str)> {
     fn text(a: &ast::Expr) -> Option<&str> {
         match &a.kind {
             E::Lit(ast::Lit::Str(s)) => Some(s.as_str()),
             _ => None,
         }
     }
-    match args.as_slice() {
+    match args {
         [p] => Some((text(p)?, "")),
         [p, f] => Some((text(p)?, text(f)?)),
         _ => None,

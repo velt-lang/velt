@@ -274,6 +274,8 @@ impl super::super::Cx<'_> {
         ];
         let layout = self.ty(ty);
         let id = self.cycle_desc_with(ty, words, layout, vec![ty]);
+        // std's `D_CELL`: released once, so a task's end keeps it (std/lang/hooks/cycles_kept.velt).
+        self.statics[id.0 as usize].bytes[32] |= 4;
         self.cycle_cell_descs.insert(ty, id);
         id
     }

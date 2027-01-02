@@ -130,3 +130,11 @@ export declare function noteStdUse(name: string): void;
  */
 @intrinsic
 export declare function stdUsed(name: string): bool;
+
+/**
+ * A constant: what the build's own run of std's pattern compiler made of the regular expressions of the
+ * program (std/text/regex/image.velt), `""` in a program that compiles them when it runs
+ * (`stdUsed("regexText")`).
+ */
+@intrinsic
+export declare function regexImages(): string;

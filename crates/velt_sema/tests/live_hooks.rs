@@ -184,7 +184,7 @@ fn a_float_printed_checks_its_writers() {
     let number_write = hook_index::number_write;
     for body in [
         "  const x: f64 = 0.5;\n  console.log(x);",
-        "  const x: f32 = 0.5;\n  console.error(\"x\", x);",
+        "  const x: f32 = 0.5;\n  console.log(\"x\", x);",
     ] {
         let p = ok_src_prebuilt(&format!("function main() {{\n{body}\n}}\n"));
         assert_eq!(demanded(&p), Vec::<&str>::new(), "{body}");
@@ -213,6 +213,12 @@ fn a_float_printed_checks_its_writers() {
     assert!(
         checked(&p, hook_index::number_inspect_push),
         "numberInspectPush is not checked"
+    );
+    // So is one in a line to stderr, which is made whole first (velt_vir `console.rs`).
+    let p = main_of("  const x: f64 = 0.5;\n  console.error(\"x\", x);");
+    assert!(
+        checked(&p, hook_index::number_inspect_push),
+        "numberInspectPush is not checked for console.error"
     );
     let p = main_of("  const n: i64 = 7;\n  console.log(n);");
     assert!(

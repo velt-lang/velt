@@ -1,0 +1,5 @@
+Record { entries: [ 1, 2 ], last: 'b' }
+{"entries":[1,2],"last":"b"} [object Object]
+b 2 entries,last
+1
+4
