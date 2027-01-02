@@ -1,0 +1,39 @@
+// A function of the locked value that starts a timer and gives nothing back, called through a list, a `Map` or a variable
+// of the callback that holds another one too: the timer would change the value after the lock is free.
+class Job {
+  constructor(public id: number) {}
+}
+function later(job: Job): void {
+  setTimeout(() => {
+    job.id += 100;
+  }, 0);
+}
+class Store {
+  job = new Job(1);
+  slow: () => void;
+  constructor() {
+    const job = this.job;
+    this.slow = () => later(job);
+  }
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  m.with((s) => {
+    const all: (() => void)[] = [() => {}];
+    all.push(s.slow);
+    all[1]!();
+  });
+  m.with((s) => {
+    const all = new Map<number, () => void>();
+    all.set(0, () => {});
+    all.set(1, s.slow);
+    all.get(1)!();
+  });
+  m.with((s) => {
+    let f = (): void => {};
+    f = s.slow;
+    f();
+  });
+}
+main();

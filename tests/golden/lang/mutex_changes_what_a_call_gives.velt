@@ -1,0 +1,112 @@
+// A method called, in a `with` callback, on what another call gives (`q.get(1)!.addTo(4, out)`) changes that object and
+// not a copy, also where what it made goes into the locked value afterwards (as a copy). The same for an argument.
+class Job {
+  constructor(public id: number) {}
+}
+interface Adds {
+  addTo(id: number, to: Job[]): void;
+}
+class Batch implements Adds {
+  jobs: Job[] = [];
+  add(id: number): Job {
+    const job = new Job(id);
+    this.jobs.push(job);
+    return job;
+  }
+  addTo(id: number, to: Job[]): void {
+    to.push(this.add(id));
+  }
+}
+class Store {
+  jobs: Job[] = [];
+}
+function addIt(id: number, batch: Batch, to: Job[]): void {
+  to.push(batch.add(id));
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  const out: Job[] = [];
+  const made: string[] = [];
+  m.with((s) => {
+    const r = new Batch();
+    const q = new Map<number, Batch>();
+    q.set(1, r);
+    q.get(1)!.addTo(4, out);
+    s.jobs.push(...r.jobs);
+    made.push("map " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    const q = [r];
+    q.at(0)!.addTo(4, out);
+    s.jobs.push(...r.jobs);
+    made.push("at " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    const q = [r];
+    q.find((b) => b.jobs.length === 0)!.addTo(4, out);
+    s.jobs.push(...r.jobs);
+    made.push("find " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    const get = (): Batch => r;
+    get().addTo(4, out);
+    s.jobs.push(...r.jobs);
+    made.push("closure " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    const q = new Map<number, Batch>();
+    q.set(1, r);
+    q.get(1)?.addTo(4, out);
+    s.jobs.push(...r.jobs);
+    made.push("optional " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    const q = new Map<number, Adds>();
+    q.set(1, r);
+    q.get(1)!.addTo(4, out);
+    s.jobs.push(...r.jobs);
+    made.push("interface " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    const q = [r];
+    addIt(4, q.at(0)!, out);
+    s.jobs.push(...r.jobs);
+    made.push("argument " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    const q = [r];
+    q[0]!.addTo(4, out);
+    s.jobs.push(...r.jobs);
+    made.push("index " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    for (const b of [r]) {
+      b.addTo(4, out);
+    }
+    s.jobs.push(...r.jobs);
+    made.push("loop " + r.jobs.length);
+  });
+  m.with((s) => {
+    const r = new Batch();
+    [r].forEach((b) => {
+      b.addTo(4, out);
+    });
+    s.jobs.push(...r.jobs);
+    made.push("each " + r.jobs.length);
+  });
+  console.log(made);
+  for (const job of out) {
+    job.id = 0;
+  }
+  console.log(out.length, m.with((s) => s.jobs.map((j) => j.id).join()));
+}
+main();
