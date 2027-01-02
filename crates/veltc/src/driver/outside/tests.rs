@@ -126,7 +126,7 @@ fn the_start_up_check_of_the_cpu_is_no_input() {
 #[test]
 fn a_lock_is_no_input() {
     let source = "function main() {\n  const m = shared(new Mutex<number>(0));\n  \
-                  console.log(m.with((v) => v + 1));\n}\n";
+                      console.log(m.with((v) => v + 1));\n}\n";
     for target in ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"] {
         let opts = crate::driver::BuildOptions {
             input: "main.velt".into(),
@@ -190,7 +190,7 @@ fn the_secret_of_a_map_is_no_input() {
     let program = |value: &str, target: &str| {
         let source = format!(
             "function main() {{\n  const m = new Map<string, number>();\n  \
-             m.set(`k${{m.size}}`, {value});\n  console.log(m.get(\"k0\"));\n}}\n"
+                 m.set(`k${{m.size}}`, {value});\n  console.log(m.get(\"k0\"));\n}}\n"
         );
         compiled(source, target)
     };
@@ -349,6 +349,14 @@ fn only_what_is_known_to_be_pure_is_inside() {
     ] {
         assert_eq!(reason(inside), None, "{inside}");
     }
+    for i in 0..velt_vir::arch::ROWS.len() {
+        let symbol = velt_vir::arch::ArchOp(i as u16).symbol();
+        assert_eq!(reason(&symbol), None, "{symbol}");
+    }
+    assert_eq!(
+        outside("velt_arch_avx2_x"),
+        "a runtime function `velt_arch_avx2_x`"
+    );
 }
 
 /// The writer's files by their mangled names: each file's items are the writer's, a file

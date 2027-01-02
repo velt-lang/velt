@@ -380,6 +380,10 @@ fn reason(symbol: &str) -> Option<String> {
     if velt_vir::wasm::WasmCall::of_symbol(symbol).is_some() {
         return Some("the environment".into());
     }
+    // The CPU's own vector and bit instructions (velt_vir::arch): each computes from its operands.
+    if velt_vir::arch::ArchOp::of_symbol(symbol).is_some() {
+        return None;
+    }
     if rest.contains("__") {
         return Some(format!("a C function `{symbol}`"));
     }
