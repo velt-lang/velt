@@ -90,11 +90,16 @@ fn files(disk: &Path, kind: &str) -> Vec<PathBuf> {
 
 const HELLO: &str = "import type { Cookie } from \"velt/net/http\";\nawait sleep(0);\nconsole.log(\"hi\", new Map([[1, 2]]).size);\n";
 
-/// Programs that load little of std, without `async` code (the second only says so) and with it.
-const SMALL: [&str; 3] = [
-    "console.log(\"hi\", new Map([[1, 2]]).size);\n",
+/// Programs that load little of std and name nothing that uses more of it (the second only says so).
+const SMALL: [&str; 2] = [
+    "console.log(\"hi\", [1, 2].length);\n",
     "// Nothing here is async.\nconsole.log([1, 2].map((x) => x + 1));\n",
-    "await sleep(0);\nconsole.log(new Map([[1, 2]]).size);\n",
+];
+
+/// Ones that do: a map, `async` code.
+const NAMING: [&str; 2] = [
+    "console.log(\"hi\", new Map([[1, 2]]).size);\n",
+    "await sleep(0);\nconsole.log(1);\n",
 ];
 
 /// A program without `async` code that loads much of std.
@@ -173,15 +178,14 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
 
     // A check of a program that loads little of std costs more from the unit, however it is
     // written; one that loads much of std costs less.
-    for small in SMALL {
+    for small in SMALL.iter().chain(&NAMING) {
         let (served, ok, said) = on.check(small, &[]);
         assert!(!served && ok, "{small}: {said}");
     }
     let (served, ok, said) = on.check(MUCH_OF_STD, &[]);
     assert!(served && ok, "{said}");
 
-    // So does a build, for a program that loads very many of std's modules, whatever it uses of them;
-    // without `async` code no other one goes by units.
+    // So does a build, and the first one of a program that names what uses much of the little it loads.
     let dir = test_dir::TestDir::new();
     let built = |src: &str| {
         std::fs::write(dir.path().join("main.velt"), src).unwrap();
@@ -196,9 +200,13 @@ fn a_unit_of_the_same_std_target_and_compiler_serves_a_check_and_no_other_does()
     };
     let (by_unit, said) = built(MUCH_OF_STD);
     assert!(by_unit, "{said}");
-    for small in &SMALL[..2] {
+    for small in SMALL {
         let (by_unit, said) = built(small);
         assert!(!by_unit, "{small}: {said}");
+    }
+    for naming in NAMING {
+        let (by_unit, said) = built(naming);
+        assert!(by_unit, "{naming}: {said}");
     }
 
     // One whose modules the lint reads after it is whole: std's are stubs in the unit's. It has the
