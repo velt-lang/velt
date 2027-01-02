@@ -1,6 +1,6 @@
 //! How often a program is loaded at its first check, build and start of `velt dev`: a check from std's unit
 //! on disk and a whole one read std another way, and which of the two it is to be is guessed before the load
-//! (`driver::units_pay`). None parses a file of the program twice.
+//! (`driver::units_pay`). None parses a file of the program twice, and most are loaded once.
 
 mod no_window;
 mod test_dir;
@@ -51,7 +51,7 @@ fn module(lines: usize, next: Option<&str>) -> String {
 /// The programs: their names, the files each has beside its root file, with how many lines.
 const PROGRAMS: [(&str, &[usize]); 3] = [
     ("small", &[1, 1]),
-    // Over the 40,000 bytes from which on a first check is whole: by one import, and by the last of several.
+    // Over the 40,000 bytes of a large program: by one import, and by the last of several.
     ("large", &[4000, 1]),
     ("grows", &[600, 600, 600, 600, 1]),
 ];
@@ -89,12 +89,7 @@ fn a_first_check_or_start_parses_no_file_twice() {
                 };
                 let said = velt(dir, cache, &args);
                 let at = format!("{command} of {name}, {cache} cache: {said}");
-                let twice = said.lines().filter(|l| l.contains(AGAIN)).count();
-                // One that is found to be large on the way is loaded whole then.
-                let large = name != "small" && cache == "warm" && command != "dev";
-                assert_eq!(twice, usize::from(large), "{at}");
-                let none = "loaded again, 0 files of the program parsed again";
-                assert_eq!(said.contains(none), large, "{at}");
+                assert!(!said.contains(AGAIN), "{at}");
             }
         }
     }
