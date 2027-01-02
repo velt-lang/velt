@@ -1,7 +1,9 @@
 //! Reference counts of counted objects (docs/internals/design/semantics.md "Operations"): a
 //! counted object is a heap block `[count: u64][payload]` whose value is the address of the
 //! payload, so a pointer to it is exactly what the borrow ABI passes for an inline value. The
-//! count is plain (non-atomic): counted objects never cross threads (semantics.md "Threads").
+//! count is plain (non-atomic): counted objects never cross threads (semantics.md "Threads"), but
+//! for those that a module constant holds for every task, whose word nobody writes any more
+//! (rc_lasting.rs; the `_of` variants, given the object's type).
 //! Inline code only — no runtime calls on the hot paths — except for the lock set
 //! (boxing/locks.rs), whose objects readers of an `RwLock` share: their count operations go
 //! through read_mode.velt's `lk*` hooks, which leave the shared ones alone in a `read` callback (the `_of`
@@ -222,7 +224,8 @@ impl FnLower<'_, '_> {
     /// a reader's own objects are counted (std's read_mode.velt).
     pub(super) fn retain_of(&mut self, p: Operand, ty: TyId) {
         if !self.cx.lock_counted(ty) {
-            return self.retain(p);
+            let q = p.clone();
+            return self.unless_lasting(&p, ty, |lw| lw.retain(q));
         }
         let q = p.clone();
         self.lk_split(
@@ -249,6 +252,12 @@ impl FnLower<'_, '_> {
         weak: bool,
         last: impl FnOnce(&mut Self),
     ) {
+        let q = p.clone();
+        self.unless_lasting(&p, ty, |lw| lw.release_counted(q, ty, weak, last));
+    }
+
+    /// [`Self::release_of`] of an object that doesn't last.
+    fn release_counted(&mut self, p: Operand, ty: TyId, weak: bool, last: impl FnOnce(&mut Self)) {
         // A tracked cycle-capable class: the plain release, the collector finding its garbage
         // among the objects it tracks from their allocation (`object_alloc`); an object in no
         // set (sent from another task) joins this task's when it stays shared.

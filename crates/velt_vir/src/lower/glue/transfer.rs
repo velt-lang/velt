@@ -191,6 +191,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Set when the fields are kept under an object the reader still references.
         let entered = self.temp(Ty::U8);
         self.assign(Place::local(entered), Rvalue::Use(cint(0, Ty::U8)));
+        // One that a constant holds to the end is every task's, and stays itself (rc_lasting.rs).
+        self.leave_lasting(&o, ty, done);
         if self.cx.counted(ty) {
             let (unique, shared) = (self.new_block(), self.new_block());
             let one = self.unique_of(o.clone(), ty);
@@ -376,8 +378,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             // the full sequence, which frees it if this was its last reference.
             let p = self.operand_place(v, Ty::Ptr);
             self.drop_glue(p, ty);
-        } else if self.cx.lock_counted(ty) {
-            // Above 1, or a store object a reader never counted (locks.rs).
+        } else if self.cx.lock_counted(ty) || self.cx.lasting_class(ty) {
+            // Above 1, or a store object a reader never counted (locks.rs), or one that lasts
+            // (rc_lasting.rs).
             self.release_of(v, ty, false, |_| {});
         } else {
             let c = self.count_place(v);
