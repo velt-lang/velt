@@ -362,7 +362,7 @@ fn outside(cx: &mut Ctx, d: DefId, clause: Option<TyId>) -> Option<(TyId, Span)>
 /// What `d` throws, without what no clause has to name: the errors of a plain field's write, where
 /// some proxy of the program may refuse one, and the like (`Ctx::hidden_throws`). They reach the
 /// caller's `catch` all the same.
-pub(super) fn shown_srcs(cx: &Ctx, d: DefId) -> Vec<ThrowSrc> {
+pub(crate) fn shown_srcs(cx: &Ctx, d: DefId) -> Vec<ThrowSrc> {
     let srcs = cx.fn_info(d).throw_srcs.iter();
     srcs.filter(|s| !cx.hidden_throws.contains(&s.span()))
         .cloned()

@@ -81,9 +81,18 @@ macro_rules! unit_fields {
 
         /// A number for what each field a unit saves holds, but the definitions.
         pub(crate) fn contents_of_all(cx: &Ctx) -> Vec<(&'static str, u64)> {
+            contents_of(cx, |_| true)
+        }
+
+        /// [`contents_of_all`] of the fields `wanted` names.
+        pub(crate) fn contents_of(
+            cx: &Ctx,
+            wanted: impl Fn(&str) -> bool,
+        ) -> Vec<(&'static str, u64)> {
             let mut out = vec![];
             $(
-                if !matches!(stringify!($p), "defs" | "info" | "std_stubs" | "std_walks") {
+                let is_def = matches!(stringify!($p), "defs" | "info" | "std_stubs" | "std_walks");
+                if !is_def && wanted(stringify!($p)) {
                     out.push((stringify!($p), content_of(&cx.$p)));
                 }
             )*

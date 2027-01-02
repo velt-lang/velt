@@ -122,6 +122,39 @@ main();
     }
 }
 
+/// A write of a field that a proxy's trap may refuse throws what no clause has to name, and its place is kept: another
+/// in every version of the code.
+#[test]
+fn a_write_a_proxy_may_refuse_stays_within_its_function() {
+    let src = "type Row = { id: number; name: string };
+function guarded(row: Row): Row {
+  return new Proxy<Row>(row, {
+    set(t, k, v, r) { if (k === \"id\" && v === 7) throw new TypeError(\"no seven\"); return Reflect.set(t, k, v, r); },
+  });
+}
+function page(row: Row): () => void {
+  return () => { row.id += 1; row.name = `row ${row.id}`; };
+}
+function main() {
+  const row = guarded({ id: 3, name: \"three\" });
+  const press = page(row);
+  for (let i = 0; i < 6; i++) { try { press(); } catch (e) { console.log(String(e)); } }
+  console.log(row.id, row.name);
+}
+main();
+";
+    let edits = [
+        ("row.id += 1;", "row.id = row.id * 2;"),
+        (
+            "row.id = row.id * 2;",
+            "const by = row.id > 9 ? 1 : 2; row.id += by;",
+        ),
+        ("row.id += by;", "row.id += by; row.id += 0;"),
+    ];
+    // (The first has one write of another kind.)
+    assert_eq!(asked(src, &edits)[1..], [None, None]);
+}
+
 /// A function that is a value for the first time, or no longer, where the body keeps nothing of it but a text.
 #[test]
 fn a_function_that_is_a_value_is_something_new() {
