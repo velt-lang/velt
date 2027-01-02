@@ -43,9 +43,9 @@ impl Reader<'_> {
                 // A Rust crate's library (the old native ABI, removed in velt-lang/velt#2563).
                 "path" | "wasm" => self.error(
                     format!(
-                        "`native.{}` was a Rust crate's, and velt no longer builds Rust crates: \
-                         declare the package's C functions with `declare c` and their libraries \
-                         in `native.c`",
+                        "`native.{}` is gone: a Rust crate is a C library of the package, \
+                         `native: {{ c: {{ name: {{ crate: \"native/name\" }} }} }}`, and its \
+                         `extern \"C\"` functions are declared with `declare c`",
                         key.name
                     ),
                     key.span,
@@ -56,8 +56,7 @@ impl Reader<'_> {
         let Some(libraries) = libraries else {
             self.error(
                 "`native` has no `c`: a package's native code is C libraries, declared with \
-                 `declare c` and listed in `native.c` (a Rust crate's library is no longer \
-                 supported)",
+                 `declare c` and listed in `native.c`, a Rust crate's too (`crate`)",
                 value.span,
             );
             return;
