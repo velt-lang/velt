@@ -4,7 +4,9 @@
 
 use std::path::Path;
 
-use vpm::c_headers::{CHeaders, FILE};
+use sha2::{Digest, Sha256};
+use vpm::c_headers::{compile_digest, CHeaders, FILE};
+use vpm::manifest::Manifest;
 
 use crate::driver::{BuildError, Session};
 use crate::native::{header_target, headers_machine, headers_missing};
@@ -23,11 +25,13 @@ const PHONES: [(&str, &str); 4] = [
 /// meant for it, and is left out with a warning.
 pub(super) fn record(root: &Path, record: &mut CHeaders) -> Result<(), String> {
     let before = CHeaders::read(root).ok().flatten().unwrap_or_default();
-    let promised = vpm::manifest::Manifest::from_dir(root)?.c_targets;
+    let manifest = Manifest::from_dir(root)?;
+    let promised = |target: &str| manifest.c_targets.iter().any(|t| t == target);
     let mut missing: Vec<(&str, Vec<&str>)> = vec![];
     for (target, like) in PHONES {
         if headers_missing(target) {
-            if !keep(root, &before, record, target, like) {
+            let with = read_with(root, &manifest, target)?;
+            if !keep(root, &before, record, (target, like), with) {
                 let machine = headers_machine(target);
                 match missing.last_mut().filter(|(m, _)| *m == machine) {
                     Some((_, targets)) => targets.push(target),
@@ -39,9 +43,14 @@ pub(super) fn record(root: &Path, record: &mut CHeaders) -> Result<(), String> {
         let mut sess = Session::new();
         let Err(e) = super::super::check::check_package_for(&mut sess, target) else {
             super::add(record, sess, root, target);
+            let name = header_target(target).unwrap_or(target);
+            if record.checked.contains_key(name) || record.constants.contains_key(name) {
+                let with = read_with(root, &manifest, target)?;
+                record.phones.insert(name.to_string(), with);
+            }
             continue;
         };
-        if promised.iter().any(|t| t == target) {
+        if promised(target) {
             super::super::build::report(&sess, false);
             return Err(match e {
                 BuildError::Failed(msg) => msg,
@@ -62,17 +71,58 @@ pub(super) fn record(root: &Path, record: &mut CHeaders) -> Result<(), String> {
     }
     let nothing = record.checked.is_empty() && record.constants.is_empty();
     for (machine, targets) in missing.into_iter().filter(|_| !nothing) {
-        style::note(&format!(
-            "{FILE} has no entry for {}: run this on {machine} too, for those who build an app for it",
-            targets.join(" and ")
-        ));
+        let named = targets.join(" and ");
+        let say = format!("{FILE} has no entry for {named}: run this on {machine} too");
+        // The package says it is for that phone.
+        match targets.iter().any(|t| promised(t)) {
+            true => style::warning(&format!("{say}, as `native.targets` names it")),
+            false => style::note(&format!("{say}, for those who build an app for it")),
+        }
     }
     Ok(())
 }
 
+/// A digest of what the package at `root` has its declarations for `target` read with, besides the
+/// headers' own text: each C library's headers, defines and includes there (its `platforms` too), and
+/// the modules that declare C, of which `target` alone may load some.
+fn read_with(root: &Path, manifest: &Manifest, target: &str) -> Result<String, String> {
+    let mut h = Sha256::new();
+    let mut add = |text: &str| {
+        h.update((text.len() as u64).to_le_bytes());
+        h.update(text);
+    };
+    for (name, library) in manifest.c_libraries.iter().flatten() {
+        let library = library.for_target(target);
+        add(name);
+        add(if library.unchecked { "unchecked" } else { "" });
+        add(&compile_digest(&library.defines, &library.includes));
+        add(&library.headers.len().to_string());
+        library.headers.iter().for_each(|header| add(header));
+    }
+    for file in vpm::contents::list_files(root)? {
+        let path = root.join(&file);
+        if !vpm::sources::is_source_file(&path) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path);
+        let text = text.map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+        if text.contains("declare c") {
+            add(&file);
+            add(&text.replace("\r\n", "\n"));
+        }
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// Keeps the entry for `target` that the package's record had `before`, made where its headers are: when
-/// the one for `like` is what it was, and every header that either read.
-fn keep(root: &Path, before: &CHeaders, now: &mut CHeaders, target: &str, like: &str) -> bool {
+/// what it is read `with` is what it was, the entry for `like`, and every header that it read.
+fn keep(
+    root: &Path,
+    before: &CHeaders,
+    now: &mut CHeaders,
+    (target, like): (&str, &str),
+    with: String,
+) -> bool {
     let (Some(name), Some(like)) = (header_target(target), header_target(like)) else {
         return false;
     };
@@ -92,6 +142,7 @@ fn keep(root: &Path, before: &CHeaders, now: &mut CHeaders, target: &str, like: 
         .chain(constants.map(|c| &c.headers))
         .flatten();
     let same = (checked.is_some() || constants.is_some())
+        && before.phones.get(name) == Some(&with)
         && declared(before) == declared(now)
         && headers.all(|(file, digest)| {
             crate::native::header_digest(&root.join(file)).as_ref() == Some(digest)
@@ -100,7 +151,9 @@ fn keep(root: &Path, before: &CHeaders, now: &mut CHeaders, target: &str, like: 
         let name = name.to_string();
         now.checked
             .extend(checked.map(|l| (name.clone(), l.clone())));
-        now.constants.extend(constants.map(|c| (name, c.clone())));
+        now.constants
+            .extend(constants.map(|c| (name.clone(), c.clone())));
+        now.phones.insert(name, with);
     }
     same
 }

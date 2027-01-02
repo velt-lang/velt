@@ -1058,7 +1058,8 @@ native: {
   build's target, and each recorded header it ships must have its digest. Users of a published package never run clang.
 - **Phones in the record.** Android's headers come with its NDK and those of iOS with Xcode, so the record
   gets a phone's entry on a machine that has them: one key more in the same file. Elsewhere an entry that
-  was there is kept while the package's declarations and headers are what they were, and the command says
+  was there is kept while all it was read with is what it was (the headers' text and list, `defines`,
+  `includes`, `platforms`, the modules that declare C: a digest beside the entry), and the command says
   which phones are missing and where to run it. A package whose check fails for a phone alone is recorded
   without it, with a warning, unless `native.targets` names that phone. A build for a phone of a
   fetched package without an entry warns that its functions were not checked; a `declare c const` has no
