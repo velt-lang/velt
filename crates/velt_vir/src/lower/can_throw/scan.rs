@@ -794,9 +794,6 @@ pub(super) fn quiet(i: I) -> bool {
         )
         || matches!(i, AnyRecordSymbols | AnySymbolField | AnyProxyTarget)
         || matches!(i, AnyPromise | AnyIsPromise | AnyAccessor | AnyHasAccessor)
-        || matches!(
-            i,
-            AnyToExact | AnyReflectInfo | AnyReflectCount | AnyClassText
-        )
-        || matches!(i, AnyReflectName | AnyReflectOptional)
+        || matches!(i, AnyToExact | AnyReflectInfo | AnyReflectCount)
+        || matches!(i, AnyReflectName | AnyReflectOptional | AnyClassText)
 }
