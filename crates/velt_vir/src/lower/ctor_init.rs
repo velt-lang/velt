@@ -235,7 +235,8 @@ impl FnLower<'_, '_> {
     /// `let` (`init_locals`), instead of naming this body's locals with the same ids.
     /// One that uses `this` gets `obj`'s object as it (velt_sema `init_this`).
     fn consume_detached(&mut self, e: &hir::Expr, obj: &Place) -> Operand {
-        let base = self.info.len() as u32;
+        // After those of a module constant's initializer too, which are declared one by one.
+        let base = self.info.len().max(self.init_flagged.len()) as u32;
         let Some((e, n)) = velt_sema::rebase_detached_locals(e, base) else {
             return self.consume(e);
         };

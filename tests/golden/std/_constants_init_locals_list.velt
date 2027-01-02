@@ -1,0 +1,54 @@
+export type Box = { id: string; hits: number[] };
+export type Plugin = { id: string; setup: () => number };
+
+class World {
+  n = 1;
+  [Symbol.dispose](): void {
+    this.n = -1;
+  }
+}
+
+function viewOf(w: World): Plugin {
+  return {
+    id: "view",
+    setup: () => {
+      w.n += 1;
+      return w.n;
+    },
+  };
+}
+
+const other: Box = { id: "other", hits: [] };
+export const base: Box = { id: "base", hits: [1] };
+const held: { box?: Box } = { box: base };
+export const again: Box = held.box ?? other;
+export const BOXES: readonly Box[] = [held.box ?? other, base];
+
+export const view = viewOf(new World());
+const given: { view?: Plugin } = { view };
+export const PLUGINS: readonly Plugin[] = [given.view ?? view, view];
+
+// A field's initializer, run within the constant's.
+const COUNTS = shared<{ tags?: string[] }>({ tags: ["a", "b", "c"] });
+
+export class Reader {
+  n: number = COUNTS.tags?.length ?? 0;
+}
+
+export const PAIR: [Reader, Box] = [new Reader(), held.box ?? other];
+
+// Spread: the list being built is a local too.
+export const ALL: readonly Plugin[] = [...PLUGINS, view, viewOf(new World())];
+export const MORE: readonly Box[] = [...BOXES, other];
+
+// A new object, converted to the type of the list.
+export type Tool = { id: string; about?: string; run: () => number };
+
+function toolOf(w: World) {
+  return { id: "tool", run: () => w.n };
+}
+
+const world = new World();
+const first: Tool = { id: "first", run: () => world.n };
+export const TOOLS: readonly Tool[] = [first, toolOf(world)];
+export const MORE_TOOLS: readonly Tool[] = [...TOOLS, first, toolOf(world)];
