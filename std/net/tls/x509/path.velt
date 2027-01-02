@@ -6,10 +6,12 @@
 // as the issuer; an issuer is one whose subject is the issuer field, byte for byte. A
 // certificate already on the path (same subject and key) is not taken again.
 //
-// Before a certificate's issuer is looked for: it is within its validity; the server's is not
-// a CA, an issuer is one, and a CA's pathLenConstraint covers the CAs under it; and an
-// extKeyUsage, when there, has serverAuth (on every certificate of the path). keyUsage is not
-// checked, as webpki does not.
+// Before a certificate's issuer is looked for: it is within its validity; an issuer is a CA, whose
+// pathLenConstraint covers the CAs under it; and an extKeyUsage, when there, has serverAuth (on
+// every certificate of the path). keyUsage is not checked, as webpki does not, but for the one
+// rule that is OpenSSL's, and so Node's, in place of webpki's: a server's certificate may be a CA,
+// as the self-signed one of `openssl req -x509` is, unless its keyUsage leaves out what a server
+// uses its key for.
 //
 // When a path reaches an anchor, its signatures are checked from the anchor down, then the
 // name constraints of the anchor and of each CA over the certificates under it. An anchor is a
@@ -55,6 +57,9 @@ import {
 } from "velt/net/tls/x509/verify_error";
 
 const MAX_INTERMEDIATES: usize = 6;
+
+// keyUsage's digitalSignature, keyEncipherment and keyAgreement: a server uses its key for one.
+const KU_SERVER: i64 = 1 | 4 | 16;
 
 // Whether `a[as..ae]` and `b[bs..be]` are the same bytes.
 function sameBytes(a: u8[], as_: usize, ae: usize, b: u8[], bs: usize, be: usize): bool {
@@ -211,7 +216,7 @@ export class PathBuilder {
       return CERT_EXPIRED;
     }
     if (endEntity) {
-      if (cert.isCa) {
+      if (cert.isCa && cert.keyUsage >= 0 && (cert.keyUsage & KU_SERVER) == 0) {
         return CA_USED_AS_END_ENTITY;
       }
     } else {
