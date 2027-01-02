@@ -27,7 +27,7 @@ impl Cx<'_> {
                 return None;
             }
             // Itself while its fields are made canonical.
-            self.keep_as_itself(t);
+            self.anon.memo.insert_new(t, t);
         }
         let fields = a.fields.iter();
         let key: Vec<ShapeField> = fields
@@ -37,7 +37,7 @@ impl Cx<'_> {
             })
             .collect();
         match recursive {
-            true => Some(self.type_of_recursive_shape(key, t)),
+            true => Some(*self.anon.recursive_shapes.entry(key).or_insert(t)),
             false => self.anon.recursive_shapes.get(&key).copied(),
         }
     }

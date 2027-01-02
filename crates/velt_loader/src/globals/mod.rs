@@ -293,8 +293,7 @@ fn makes_proxy(words: &Words, module: &ast::Module) -> bool {
 /// Whether module `module` (its source's `words`) needs global `name` for code the compiler
 /// writes, whatever the module binds itself: `JSON` for a `console.log("%j", x)`, whose `%j`
 /// sema writes through std's `jsonText` ([`console_json`]), `BigInt` for the type `bigint`
-/// ([`bigint_type`]), and `AggregateError` for a read of `Promise.any`, which rejects with one
-/// (`AbortSignal.any` is none).
+/// ([`bigint_type`]), and `AggregateError` for a read of `Promise.any`, which rejects with one.
 pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &str) -> bool {
     (name == "JSON"
         && words.has("console")
@@ -303,8 +302,7 @@ pub(super) fn compiler_needs_global(words: &Words, module: &ast::Module, name: &
         || (name == "BigInt" && words.has("bigint") && bigint_type::names_bigint(module))
         || (name == "AggregateError"
             && words.has("Promise")
-            && words.has("any")
-            && reads_property(module, "any", Some("AbortSignal")))
+            && mentions_word(words, module, ".any"))
 }
 
 /// Whether module `module` (its source's `words`), which binds the names `own` itself, needs a
@@ -400,18 +398,17 @@ fn has_this_fn(module: &ast::Module) -> bool {
 /// `name` as a whole identifier, or for `.name` reads property `name` ([`reads_property`]).
 pub(super) fn mentions_word(words: &Words, module: &ast::Module, word: &str) -> bool {
     match word.strip_prefix('.') {
-        Some(prop) => words.has(prop) && reads_property(module, prop, None),
+        Some(prop) => words.has(prop) && reads_property(module, prop),
         None => words.has(word),
     }
 }
 
 /// Whether `module` reads property `prop`: `x.prop`, `x["prop"]`, or a destructuring pattern
 /// with the key `prop` (`const { prop } = x`, and in parameters, `for…of` and `catch`). An
-/// object literal's `{ prop: … }` is not a read, nor is `but.prop`.
-fn reads_property(module: &ast::Module, prop: &str, but: Option<&str>) -> bool {
+/// object literal's `{ prop: … }` is not a read.
+fn reads_property(module: &ast::Module, prop: &str) -> bool {
     struct Find<'p> {
         prop: &'p str,
-        but: Option<&'p str>,
         found: bool,
     }
     impl Find<'_> {
@@ -451,11 +448,7 @@ fn reads_property(module: &ast::Module, prop: &str, but: Option<&str>) -> bool {
         }
         fn expr(&mut self, e: &'a ast::Expr) {
             match &e.kind {
-                ast::ExprKind::Member { object, prop, .. } => {
-                    let but = matches!(&object.kind,
-                        ast::ExprKind::Ident(of) if Some(of.name.as_str()) == self.but);
-                    self.found |= prop.name == self.prop && !but;
-                }
+                ast::ExprKind::Member { prop, .. } => self.found |= prop.name == self.prop,
                 ast::ExprKind::Index { index, .. } => {
                     self.found |= matches!(&index.kind,
                         ast::ExprKind::Lit(ast::Lit::Str(key)) if key == self.prop);
@@ -470,11 +463,7 @@ fn reads_property(module: &ast::Module, prop: &str, but: Option<&str>) -> bool {
             }
         }
     }
-    let mut find = Find {
-        prop,
-        but,
-        found: false,
-    };
+    let mut find = Find { prop, found: false };
     visit::walk_module(module, &mut find);
     find.found
 }

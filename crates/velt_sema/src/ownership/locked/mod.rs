@@ -20,7 +20,6 @@ mod asked;
 mod callbacks;
 mod candidates;
 mod dispatch;
-pub(in crate::ownership) use dispatch::never_runs;
 mod facts;
 mod gives;
 mod handles;
