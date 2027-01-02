@@ -1,0 +1,49 @@
+/** @jsxImportSource ./_out */
+// A list page: a component for each row, a condition and a list in it. Two files, this pragma apart:
+// elements of velt/jsx, precompiled, and JSX written to an output (`_out`).
+import type { Product } from "./_data";
+
+function Tag(props: { name: string }) {
+  return <li class="tag">{props.name}</li>;
+}
+
+function Row(props: { product: Product; at: number }) {
+  const p = props.product;
+  return (
+    <tr id={p.id} class={p.stock > 0 ? "in" : "out"}>
+      <td>{props.at + 1}</td>
+      <td>
+        <a href="/products" title={p.name}>
+          {p.name}
+        </a>
+        {p.price < 20 && <b>Sale</b>}
+      </td>
+      <td>{p.price}</td>
+      <td>
+        <ul>
+          {p.tags.map((t) => (
+            <Tag key={t} name={t} />
+          ))}
+        </ul>
+      </td>
+      <td>{p.stock > 0 ? <i>{p.stock} left</i> : <em>Sold out</em>}</td>
+    </tr>
+  );
+}
+
+export function Page(props: { products: Product[] }) {
+  return (
+    <table>
+      <tr>
+        <th>#</th>
+        <th>Name</th>
+        <th>Price</th>
+        <th>Tags</th>
+        <th>Stock</th>
+      </tr>
+      {props.products.map((p, i) => (
+        <Row key={p.id} product={p} at={i} />
+      ))}
+    </table>
+  );
+}

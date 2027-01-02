@@ -29,11 +29,15 @@ pub const DEFAULT: &str = "default";
 /// The built-in conditions, which the target sets. `native` and `wasm` split the targets;
 /// `darwin`, `linux` and `win32` (Node's `process.platform` names) refine `native`, and so do
 /// `x64` and `arm64` (Node's `process.arch` names), the processor; `wasi` (`wasm32-wasip1`) and
-/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`. A variant may also name a host package's condition (`crate::host`), which only
+/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`; [`BROWSER`] is `velt build --js`'s. A variant may also name a host package's condition (`crate::host`), which only
 /// a `--host` build for that package has, as Node's custom conditions.
 pub const CONDITIONS: &[&str] = &[
-    "native", "darwin", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js", DEFAULT,
+    "native", "darwin", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js", BROWSER, DEFAULT,
 ];
+
+/// The condition of the modules written as JavaScript for a page (`velt build --js`), which no
+/// target sets: `js` is a program compiled to WebAssembly, that runs on a server too.
+pub const BROWSER: &str = "browser";
 
 /// The condition of a native build, whose tasks the executor in Velt runs (#2649): only the
 /// standard library's map names it (its sockets on the Velt reactor), and the loader adds it

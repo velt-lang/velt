@@ -1,0 +1,25 @@
+// Functions of module constants, compared and with properties, in code installed on the workers: the
+// same function there, with the properties it had at the install.
+import { installOnWorkers } from "velt/task";
+
+function declared(n: number): number {
+  return n + 1;
+}
+const arrow = (n: number): number => n + 1;
+const other = (n: number): number => n + 1;
+const kept = new Map<(n: number) => number, string>([[arrow, "arrow"], [other, "other"]]);
+
+async function main() {
+  (declared as any).tag = "one";
+  (arrow as any).tag = "two";
+  const read = (k: number): string => {
+    const tags = `${(declared as any).tag} ${(arrow as any).tag} ${(other as any).tag}`;
+    return `${tags} ${arrow === arrow} ${arrow === other} ${kept.get(arrow)} ${kept.get(other)} ${arrow(k)}`;
+  };
+  const inst = installOnWorkers(read);
+  for (const w of [0, 1, 0]) {
+    console.log(await inst.spawnOn(w, async (f: (k: number) => string) => f(w)));
+  }
+  console.log(read(5));
+}
+main();
