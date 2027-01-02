@@ -3,6 +3,9 @@
 //! through the base class call it. So the class gets a method calling the function the field holds,
 //! which fills the method's vtable slot. While the field holds nothing (the base class's
 //! constructor runs before it is set), the base class's method is the one called.
+//!
+//! The method gives what the base class's gives. Where that is taken from its body (`ret_infer`), it is
+//! made to give what the field's function gives, and put right once the other is known ([`given`]).
 
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
@@ -11,9 +14,10 @@ use super::abstracts::inherited;
 use super::fill_defaults::{same_literal, written_default};
 use super::forwarders::{synth_method, Host, Target};
 use super::lookup::Found;
+use super::ret_infer;
 use crate::body::expr::converted_results::ConvertedResult;
 use crate::ctx::Ctx;
-use crate::defs::ThrowSrc;
+use crate::defs::{RetCheck, RetSource, RetWant, ThrowSrc};
 use crate::hir::{
     self, Callee, Def, DefId, ExprKind as H, Intrinsic, LocalId, StmtKind as S, TyId, TyKind,
     UseMode,
@@ -92,7 +96,11 @@ pub(super) fn method(
     for p in &mut params {
         p.ty = cx.subst(p.ty, &args);
     }
-    let ret = cx.subst(ret, &args);
+    let pending = ret_infer::is_pending(cx, base.def());
+    let ret = match (cx.ty.kind(fn_ty), pending) {
+        (TyKind::FnPtr { ret, .. }, true) => *ret,
+        _ => cx.subst(ret, &args),
+    };
     let wants: Vec<TyId> = params.iter().map(|p| p.ty).collect();
     let unless = mismatch(cx, (&name, span), fn_ty, (&wants, ret), is_abstract);
     let TyKind::FnPtr {
@@ -106,14 +114,7 @@ pub(super) fn method(
     };
     let given: Vec<TyId> = params.iter().take(takes.len()).map(|p| p.ty).collect();
     let same = cx.same_ty(gives, ret);
-    // A promise may reject with other errors than the method's; one of another value would convert
-    // only as a call's result does.
-    let promise = match (cx.ty.promise_payload(gives), cx.ty.promise_payload(ret)) {
-        (Some(g), Some(r)) => cx.same_ty(g, r).then(|| cx.ty.promise_error(gives)),
-        (None, _) => Some(None),
-        (Some(_), None) => (ret == cx.ty.unit).then_some(None),
-    };
-    let (true, Some(rejects)) = (cx.same_tys(&takes, &given), promise) else {
+    let (true, Some(rejects)) = (cx.same_tys(&takes, &given), rejects(cx, gives, ret)) else {
         cx.error(unless);
         return None;
     };
@@ -137,13 +138,117 @@ pub(super) fn method(
     };
     let result = if same { ret } else { gives };
     let def = synth_method(cx, &host, self_ty, name, params, result, false, target);
-    let unset =
-        (!is_abstract).then(|| base_call(cx, self_ty, (index, fn_ty), base, def, ret, span));
+    let field = (index, fn_ty, takes.len());
+    gives_as(
+        cx,
+        def,
+        field,
+        (!is_abstract).then(|| (base.def(), args.clone())),
+        ret,
+    );
+    if !is_abstract {
+        let src = ThrowSrc::Call(base.def(), args.clone(), span);
+        cx.fn_info_mut(def).throw_srcs.push(src);
+    }
+    if let Some(e) = rejects {
+        match e == cx.ty.never {
+            true => cx.promise_forwarders.push((def, gives)),
+            false => super::forwarders::await_forwarded(cx, def, gives, e, span),
+        }
+    } else if !same && ret != cx.ty.unit {
+        cx.converted_results.push(ConvertedResult {
+            entry: def,
+            method: def,
+            site: None,
+            unless,
+        });
+    }
+    if pending {
+        cx.fn_info_mut(def).ret_source = RetSource::Base(base.def(), args.clone());
+        cx.ret_checks.push(RetCheck {
+            def,
+            args: vec![],
+            want: RetWant::Field(index, base.def(), args),
+            span,
+            message: String::new(),
+        });
+    }
+    Some(def)
+}
+
+/// What the promise of a field's function, which gives `gives`, rejects with, if it gives one (`Some(None)`:
+/// it doesn't), in the place of a method that gives `ret`; `None` where it doesn't fit. A promise may
+/// reject with other errors than the method's; one of another value would convert only as a call's
+/// result does.
+fn rejects(cx: &mut Ctx, gives: TyId, ret: TyId) -> Option<Option<TyId>> {
+    match (cx.ty.promise_payload(gives), cx.ty.promise_payload(ret)) {
+        (Some(g), Some(r)) => cx.same_ty(g, r).then(|| cx.ty.promise_error(gives)),
+        (None, _) => Some(None),
+        (Some(_), None) => (ret == cx.ty.unit).then_some(None),
+    }
+}
+
+/// Method `def`, made for field `index` in the place of method `base` (of a class with these arguments)
+/// before the result of that one was known, which is `ret`.
+pub(super) fn given(
+    cx: &mut Ctx,
+    def: DefId,
+    (index, base, args): (usize, DefId, &[TyId]),
+    ret: TyId,
+    span: Span,
+) {
+    let owner = cx.fn_info(def).owner.and_then(|d| cx.adt(d));
+    let Some(f) = owner.and_then(|a| a.fields.get(index)) else {
+        return;
+    };
+    let (fn_ty, name) = (f.ty, f.name.clone());
+    let TyKind::FnPtr {
+        params, ret: gives, ..
+    } = cx.ty.kind(fn_ty).clone()
+    else {
+        return;
+    };
+    cx.fn_info_mut(def).ret_source = RetSource::Known;
+    if cx.same_ty(gives, ret) || cx.ty.has_error(ret) {
+        return;
+    }
+    let wants: Vec<TyId> = cx.fn_info(def).params.iter().map(|p| p.ty).collect();
+    let unless = mismatch(cx, (&name, span), fn_ty, (&wants, ret), false);
+    match rejects(cx, gives, ret) {
+        None => return cx.error(unless),
+        // (The same value, whatever it rejects with: that is in its type already.)
+        Some(Some(_)) => return,
+        Some(None) => {}
+    }
+    let field = (index, fn_ty, params.len());
+    gives_as(cx, def, field, Some((base, args.to_vec())), ret);
+    if ret != cx.ty.unit {
+        cx.converted_results.push(ConvertedResult {
+            entry: def,
+            method: def,
+            site: None,
+            unless,
+        });
+        // (The other entries have their conversion since before the bodies were checked.)
+        crate::body::expr::converted_results::build(cx, def.0);
+    }
+}
+
+/// Makes the synthesized method `def`, whose last statement calls the function in field `index` (of type
+/// `fn_ty`, which takes `takes` parameters), give `ret`, and call `base` while the field is unset.
+fn gives_as(
+    cx: &mut Ctx,
+    def: DefId,
+    (index, fn_ty, takes): (usize, TyId, usize),
+    base: Option<(DefId, Vec<TyId>)>,
+    ret: TyId,
+) {
     let unit = cx.ty.unit;
     let Some(Def::Fn(body)) = &mut cx.defs[def.0 as usize] else {
         panic!("ICE: a synthesized method has a body");
     };
     body.ret = ret;
+    let (self_ty, span) = (body.self_ty, body.span);
     let stmts = &mut body.body.block.stmts;
     let last = stmts
         .pop()
@@ -152,33 +257,19 @@ pub(super) fn method(
         panic!("ICE: a synthesized method returns its call");
     };
     if let H::Call { args, .. } = &mut call.kind {
-        args.truncate(takes.len());
+        args.truncate(takes);
     }
-    stmts.extend(unset);
     let kind = match ret == unit {
         true => S::Expr(call),
         false => S::Return(Some(call)),
     };
-    stmts.push(hir::Stmt { kind, span });
+    let call = hir::Stmt { kind, span };
+    let self_ty = self_ty.expect("ICE: a method has a this");
+    let unset = base.map(|b| base_call(cx, self_ty, (index, fn_ty), b, def, ret, span));
+    if let Some(Def::Fn(body)) = &mut cx.defs[def.0 as usize] {
+        body.body.block.stmts = unset.into_iter().chain([call]).collect();
+    }
     cx.fn_info_mut(def).ret = ret;
-    if !is_abstract {
-        let src = ThrowSrc::Call(base.def(), args, span);
-        cx.fn_info_mut(def).throw_srcs.push(src);
-    }
-    if let Some(e) = rejects {
-        match e == cx.ty.never {
-            true => cx.promise_forwarders.push((def, gives)),
-            false => super::forwarders::await_forwarded(cx, def, gives, e, span),
-        }
-    } else if !same && ret != unit {
-        cx.converted_results.push(ConvertedResult {
-            entry: def,
-            method: def,
-            site: None,
-            unless,
-        });
-    }
-    Some(def)
 }
 
 /// `if (<field unset>) return base(this, …)`, the first statement of method `def`.
@@ -186,7 +277,7 @@ fn base_call(
     cx: &mut Ctx,
     self_ty: TyId,
     (index, fn_ty): (usize, TyId),
-    base: &Found,
+    base: (DefId, Vec<TyId>),
     def: DefId,
     ret: TyId,
     span: Span,
@@ -210,7 +301,7 @@ fn base_call(
         let p = mk(H::Local(LocalId(i as u32 + 1), mode), p.ty);
         args.push(crate::body::never_params::forwarded(cx, p));
     }
-    let callee = Callee::Def(base.def(), base.owner_args());
+    let callee = Callee::Def(base.0, base.1);
     let call = mk(H::Call { callee, args }, ret);
     let unit = cx.ty.unit;
     let stmt = |kind| hir::Stmt { kind, span };
