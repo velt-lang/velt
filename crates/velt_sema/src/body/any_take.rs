@@ -77,15 +77,15 @@ impl Take {
         ty: Option<ast::TypeExpr>,
         init: Expr,
     ) -> ast::Stmt {
-        self.syn.stmt(ast::StmtKind::Var(ast::VarDecl {
+        self.syn.stmt(ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern,
-            ty,
+            ty: ty.map(Box::new),
             init: Some(init),
             span: self.syn.at,
             c_const: false,
             c_global: None,
-        }))
+        })))
     }
 
     fn assign(&self, target: Expr, value: Expr) -> ast::Stmt {
@@ -94,21 +94,6 @@ impl Take {
             target: Box::new(target),
             value: Box::new(value),
         }))
-    }
-
-    /// `e as any`.
-    fn as_any(&self, e: Expr) -> Expr {
-        let span = e.span;
-        let mut ty = self.syn.named_type("any");
-        ty.span = span;
-        Expr {
-            id: ast::NodeId(u32::MAX),
-            kind: E::Cast {
-                expr: Box::new(e),
-                ty,
-            },
-            span,
-        }
     }
 
     /// Element `k`'s read through `take`: `take.gen ? take.next() : take.src[k]`.
@@ -136,8 +121,8 @@ impl Take {
             s.stmt(ast::StmtKind::Throw(s.name(&e))),
         ]);
         out.push(s.stmt(ast::StmtKind::Try {
-            body: s.block(body),
-            catch: Some((Some(s.ident_pat(&e)), handler)),
+            body: Box::new(s.block(body)),
+            catch: Some((Some(Box::new(s.ident_pat(&e))), handler)),
             finally: None,
         }));
         out.push(s.expr_stmt(s.method(s.name(take), "close", vec![])));
@@ -254,7 +239,29 @@ impl FnCx<'_, '_> {
         for s in &stmts {
             self.stmt(s, out);
         }
+        self.remember_elems(tmp, elems);
         true
+    }
+
+    /// The names a declaration bound to the elements `elems` of what `tmp` holds, a result of an
+    /// overloaded function, remember what these are of the first signature's result, as `tmp[k]`
+    /// does (`expr/overload_parts.rs`).
+    fn remember_elems(&mut self, tmp: &Expr, elems: &[ast::Pattern]) {
+        let E::Ident(whole) = &tmp.kind else { return };
+        let Some(whole) = self.lookup_local(&whole.name, tmp.span) else {
+            return;
+        };
+        for (k, p) in elems.iter().enumerate() {
+            let P::Ident(x) = &p.kind else { continue };
+            let ty = self.f.locals[whole.0 as usize].ty;
+            let (Some(part), Some(l)) = (
+                self.overload_elem(ty, k, x.span),
+                self.lookup_local(&x.name, x.span),
+            ) else {
+                continue;
+            };
+            self.f.locals[l.0 as usize].ty = part;
+        }
     }
 
     /// The elements `elems` of an array pattern read through `take`, in order, into `out`.
@@ -272,7 +279,7 @@ impl FnCx<'_, '_> {
                     let s = &t.syn;
                     let next = s.expr_stmt(s.method(s.name(take), "next", vec![]));
                     out.push(s.stmt(ast::StmtKind::If {
-                        cond: s.member(s.name(take), "gen"),
+                        cond: Box::new(s.member(s.name(take), "gen")),
                         then: s.block(vec![next]),
                         els: None,
                     }));
@@ -337,7 +344,7 @@ impl FnCx<'_, '_> {
                 );
                 let value = t.syn.expr(E::Cond {
                     cond: Box::new(test),
-                    then: Box::new(t.as_any((**value).clone())),
+                    then: Box::new(super::pattern_defaults::as_any((**value).clone())),
                     els: Box::new(t.syn.name(&d)),
                 });
                 self.take_bind(t, take, pattern, value, out);

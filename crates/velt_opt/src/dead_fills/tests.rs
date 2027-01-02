@@ -71,7 +71,7 @@ fn env() -> Env {
 fn field(w: Local, obj: AggId, k: u32) -> Place {
     Place {
         local: w,
-        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(k)],
+        proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(k)].into(),
     }
 }
 
@@ -121,7 +121,7 @@ impl Env {
 fn check(original: Program, expect_dropped: bool) {
     let mut p = original.clone();
     let aggs = p.aggs.clone();
-    let allocator = Allocator::find(&p);
+    let allocator = Allocator::find(&p, &[]);
     let changed = run(&aggs, allocator, &mut p.funcs[0]);
     assert_eq!(changed, expect_dropped, "{p}");
     assert_valid(&p);
@@ -326,7 +326,7 @@ fn a_fill_in_a_block_another_path_reaches_is_kept() {
     let p = env.pb.finish();
     let mut opt = p.clone();
     let aggs = opt.aggs.clone();
-    let allocator = Allocator::find(&opt);
+    let allocator = Allocator::find(&opt, &[]);
     run(&aggs, allocator, &mut opt.funcs[0]);
     let fill_at_join = |p: &Program| {
         let stmts = &p.funcs[0].blocks[join.0 as usize].stmts;

@@ -27,21 +27,20 @@ vpm.workspace = true
 velt_opt.workspace = true
 velt_fmt.workspace = true
 velt_lsp.workspace = true
+velt_js.workspace = true
 velt_tscompat.workspace = true
 velt_lint.workspace = true
 velt_doc = { path = "../velt_doc" }
 # The archive native programs link, made beside `velt` by its build script.
 velt_support = { path = "../velt_support" }
-# `velt`'s own allocator (src/lib.rs).
-mimalloc = { version = "0.1.52", default-features = false }
-# mimalloc's C functions, which `velt dev`'s programs allocate with through std's heap hooks
-# (src/dev/process_statics.rs): the library of `velt`'s own allocator.
+# mimalloc's C functions: `velt`'s own allocator (src/allocator.rs), and what `velt dev`'s programs
+# allocate with through std's heap hooks (src/dev/process_statics.rs).
 libmimalloc-sys = { version = "0.1.49", default-features = false }
 # `velt check --json`.
 serde_json = "1.0.151"
 notify = "8"
 velt_toolchain.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Stopping the supervised program with SIGTERM.
@@ -49,7 +48,7 @@ libc = "0.2.189"
 
 [target.'cfg(windows)'.dependencies]
 # velt dev: the job object that ends programs with the supervisor, and the Ctrl-C handler.
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Networking_WinSock", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [dev-dependencies]
 # The reference VIR interpreter: what a std object compiled under the wrong parameter attributes

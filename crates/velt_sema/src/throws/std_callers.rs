@@ -3,7 +3,7 @@
 //! check infers them with the program's functions, so the app's inference takes them in
 //! ([`Ctx::std_throw_callers`]) and raises what std's check gave them (`units::raised`).
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::groups::Groups;
 use crate::ctx::Ctx;
@@ -61,12 +61,64 @@ impl Ctx<'_> {
         self.unit_sums.typed_throws = typed;
         for (d, src, given) in more {
             let now = super::infer::src_final(self, &src);
+            // A check that makes a unit has no program, so nothing is stored into a trap.
+            let now = match self.makes_unit() {
+                true => self.assume_trap_vars_empty(now),
+                false => now,
+            };
             let given = self.canon_error(given);
             if self.join_errors(given, now) == given {
                 continue;
             }
             self.fn_sites.grew |= self.fn_sites.found.std_catches.insert(d);
         }
+    }
+}
+
+/// The unit's functions that give a type what a call through `any` throws, where less was known to throw in
+/// the unit (a `catch` of what `String(value)` throws, whose `value` may be the program's). The unit keeps
+/// them (`units::Summaries::catch_any_calls`), so that no check of a program looks for them. Sorted.
+pub(crate) fn catching_any_calls(cx: &mut Ctx) -> Vec<DefId> {
+    let all = [cx.common_error(), cx.any_type()];
+    let cx = &*cx;
+    let mut throwing: FxHashMap<DefId, bool> = FxHashMap::default();
+    let whole = |t: Option<TyId>| t.is_some() && all.contains(&t);
+    let mut out: Vec<DefId> = (cx.unit_sums.typed_throws.iter())
+        .filter(|(_, srcs)| {
+            (srcs.iter()).any(|(s, given)| !whole(*given) && calls_any(cx, s, &mut throwing))
+        })
+        .map(|(d, _)| *d)
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// Those of them ([`catching_any_calls`]) to check with a program whose calls through `any` may throw:
+/// [`Ctx::std_types_grown`] would find each that the program reaches at the end of the round, and the whole
+/// program would be checked again for it.
+pub(crate) fn catches_any_calls(cx: &Ctx) -> Vec<DefId> {
+    match cx.units_stage == crate::units::Stage::App && cx.any_calls_flagged() {
+        true => cx.unit_sums.catch_any_calls.clone(),
+        false => vec![],
+    }
+}
+
+/// Does `src`, of std's, lead to a call through `any`?
+fn calls_any(cx: &Ctx, src: &ThrowSrc, known: &mut FxHashMap<DefId, bool>) -> bool {
+    match src {
+        ThrowSrc::AnyCall(_) => true,
+        ThrowSrc::Call(d, ..) => {
+            if let Some(&yes) = known.get(d) {
+                return yes;
+            }
+            // (Of one on the way: the others around it say.)
+            known.insert(*d, false);
+            let srcs = cx.try_fn(*d).map_or(&[][..], |f| &f.throw_srcs);
+            let yes = cx.glue_bodies.contains(d) || srcs.iter().any(|s| calls_any(cx, s, known));
+            known.insert(*d, yes);
+            yes
+        }
+        _ => false,
     }
 }
 
@@ -123,9 +175,13 @@ impl Grown {
 /// (whose stubs keep that)?
 fn function(cx: &Ctx, d: DefId) -> bool {
     let raised = &cx.unit_sums.raised.throws;
-    cx.fn_throws(d).is_some()
-        && ((cx.unit_glue.contains(&d) && unit_throws(cx, d) != Some(cx.fn_throws(d)))
-            || (raised.contains_key(&d) && raised[&d] != cx.fn_info(d).throws))
+    // `never` is what a function found to throw nothing has, or none.
+    let some = |t: Option<TyId>| t.filter(|&t| t != cx.ty.never);
+    let now = some(cx.fn_throws(d));
+    let of_unit = |t: Option<TyId>| some(t) != now;
+    now.is_some()
+        && ((cx.unit_glue.contains(&d) && unit_throws(cx, d).is_none_or(of_unit))
+            || (raised.contains_key(&d) && of_unit(cx.fn_info(d).throws)))
 }
 
 /// What std's unit has its function `d` throw; `None` where its stub isn't kept, as for a closure

@@ -55,6 +55,7 @@ impl fmt::Display for Program {
             writeln!(f, "extern#{i} {sym}({params}) -> {}{nr}{host}", e.ret)?;
         }
         for (i, func) in self.funcs.iter().enumerate() {
+            let func = &*func.whole();
             let link = match func.linkage {
                 Linkage::Export => "export",
                 Linkage::Internal => "internal",
@@ -64,7 +65,7 @@ impl fmt::Display for Program {
             let open = if func.blocks.is_empty() { "" } else { " {" };
             writeln!(
                 f,
-                "fn#{} {} {}({}) -> {}{}{}{}{}{open}",
+                "fn#{} {} {}({}) -> {}{}{}{}{}{}{open}",
                 i,
                 link,
                 func.symbol,
@@ -72,6 +73,11 @@ impl fmt::Display for Program {
                 func.ret,
                 if func.cold { " cold" } else { "" },
                 if func.rare { " rare" } else { "" },
+                if func.keeps_registers {
+                    " keepsregisters"
+                } else {
+                    ""
+                },
                 if func.baseline { " baseline" } else { "" },
                 match func.inline {
                     crate::vir::Inline::Default => "",
@@ -94,7 +100,7 @@ impl fmt::Display for Program {
                 } else {
                     String::new()
                 };
-                match &l.name {
+                match l.name() {
                     Some(n) => writeln!(f, "  {kind} _{li}: {}{attrs} // {n}", l.ty)?,
                     None => writeln!(f, "  {kind} _{li}: {}{attrs}", l.ty)?,
                 }

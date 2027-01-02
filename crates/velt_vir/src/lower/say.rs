@@ -36,6 +36,12 @@ impl Say for velt_sema::hir::ThisUse {
     }
 }
 
+impl Say for velt_sema::hir::ReadFirst {
+    fn say(&self) -> Said {
+        Said::Num(*self as u64)
+    }
+}
+
 impl Say for velt_sema::hir::PassMode {
     fn say(&self) -> Said {
         format!("{self:?}").say()

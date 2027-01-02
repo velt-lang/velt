@@ -105,7 +105,7 @@ impl FnCx<'_, '_> {
         let any = self.any_ty()?;
         for m in members.iter_mut().filter(|m| m.read != Read::Refused) {
             if self.static_converts(&static_read(m, span), module, any) {
-                let write = static_write(m, any_param(span), span);
+                let write = static_write(m, some_any(span), span);
                 m.written = m.field && self.static_converts(&write, module, any);
                 continue;
             }
@@ -115,6 +115,19 @@ impl FnCx<'_, '_> {
             }
         }
         Some(answer(&members, self.constructor_length(d), span))
+    }
+
+    /// Has the object of class `d` a function that answers for its static members (`class_statics`)?
+    /// Its module is asked for then.
+    pub(super) fn answers_statics(&mut self, d: DefId, always: bool) -> bool {
+        let std = |m: usize| self.cx.scopes[m].is_std;
+        let own = self.cx.adt(d).is_some_and(|a| !std(a.module));
+        let has = own && (always || !self.static_members(d).is_empty());
+        if has {
+            let hooks_module = velt_common::std_module!(lang_hooks_class_statics);
+            self.cx.demand_std(hooks_module);
+        }
+        has
     }
 
     /// Does `e`, in `module`, give a value that `any` holds? Checked and undone.
@@ -264,7 +277,7 @@ fn answer(members: &[Static], length: usize, span: Span) -> ast::Expr {
     let text = |s: &str| e(E::Lit(ast::Lit::Str(s.to_string())));
     let is_op = |n: u128| {
         let n = ast::Lit::Int {
-            value: n,
+            value: velt_common::U128::new(n),
             suffix: None,
         };
         equal(ident_expr("op", span), e(E::Lit(n)), span)
@@ -326,7 +339,7 @@ fn answer(members: &[Static], length: usize, span: Span) -> ast::Expr {
     let params = [(KEY, "string"), ("op", "number"), ("v", "any")]
         .into_iter()
         .map(|(name, t)| ast::ArrowParam {
-            ty: Some(named(t, span)),
+            ty: Some(Box::new(named(t, span))),
             ..arrow_param(name, false, span)
         })
         .collect();
@@ -361,7 +374,7 @@ fn static_read(m: &Static, span: Span) -> ast::Expr {
             false => any,
         };
         params.push(ast::ArrowParam {
-            ty: Some(ty),
+            ty: Some(Box::new(ty)),
             ..arrow_param(&arg(k), rest, span)
         });
         let a = ident_expr(&arg(k), span);
@@ -394,12 +407,13 @@ fn static_write(m: &Static, v: ast::Expr, span: Span) -> ast::Expr {
     )
 }
 
-/// `undefined as any`: some `any`, for a check of what takes one.
-fn any_param(span: Span) -> ast::Expr {
+/// `false as any`: some `any`, for a check of what takes one. (Of an `undefined` that check would count
+/// as one the program puts in any slot, `FnCx::note_nothing_slot`: every class might be a proxy then.)
+fn some_any(span: Span) -> ast::Expr {
     synth(
         E::Cast {
-            expr: Box::new(synth(E::Lit(ast::Lit::Undefined), span)),
-            ty: named("any", span),
+            expr: Box::new(synth(E::Lit(ast::Lit::Bool(false)), span)),
+            ty: Box::new(named("any", span)),
         },
         span,
     )
@@ -413,9 +427,9 @@ fn arrow(
 ) -> ast::Expr {
     synth(
         E::Arrow {
-            type_params: vec![],
-            params,
-            ret,
+            type_params: vec![].into(),
+            params: params.into(),
+            ret: ret.map(Box::new),
             throws: None,
             body: ast::ArrowBody::Expr(Box::new(body)),
             is_async: false,

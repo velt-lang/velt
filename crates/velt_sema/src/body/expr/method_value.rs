@@ -589,7 +589,7 @@ fn literal_defaults(params: &[ast::Param]) -> Vec<Option<ast::Expr>> {
     for p in params {
         match &p.default {
             None => out.push(None),
-            Some(e) if is_literal(e) => out.push(Some(e.clone())),
+            Some(e) if is_literal(e) => out.push(Some((**e).clone())),
             Some(_) => break,
         }
     }
@@ -627,7 +627,7 @@ fn bound_arrow(
             name: name(k),
             pattern: None,
             ty: None,
-            default: defaults.get(k).cloned().flatten(),
+            default: defaults.get(k).cloned().flatten().map(Box::new),
             optional: false,
             rest: false,
         })
@@ -652,19 +652,19 @@ fn bound_arrow(
         span,
     );
     let body = if discard {
-        ast::ArrowBody::Block(ast::Block {
+        ast::ArrowBody::Block(Box::new(ast::Block {
             stmts: vec![ast::Stmt {
                 kind: ast::StmtKind::Expr(call),
                 span,
             }],
             span,
-        })
+        }))
     } else {
         ast::ArrowBody::Expr(Box::new(call))
     };
     synth(
         ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params,
             ret: None,
             throws: None,

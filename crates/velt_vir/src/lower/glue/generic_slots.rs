@@ -38,9 +38,33 @@ pub(in crate::lower) struct GenericSlot {
 pub(in crate::lower) type SlotKey = (DefId, Vec<TyId>, u32);
 
 impl Cx<'_> {
+    /// The lists of every slot so far, for the lowerings after this one (boxing/seed/lists.rs):
+    /// in `velt dev` alone.
+    pub(in crate::lower) fn slot_lists(&self) -> Vec<(SlotKey, Vec<Vec<TyId>>)> {
+        let all = self.lay.generic_slots.iter().filter(|_| self.jit);
+        let mut all: Vec<_> = all.map(|(k, g)| (k.clone(), g.keys.clone())).collect();
+        all.sort_by_key(|((iface, args, slot), _)| {
+            (iface.0, args.iter().map(|t| t.0).collect::<Vec<_>>(), *slot)
+        });
+        all
+    }
+
+    /// Starts with `lists`, before any table is made: each has an entry for all of them.
+    pub(in crate::lower) fn take_slot_lists(&mut self, lists: Vec<(SlotKey, Vec<Vec<TyId>>)>) {
+        for (key, lists) in lists {
+            let g = self.lay.generic_slots.entry(key).or_default();
+            for list in lists {
+                if !g.index.contains_key(&list) {
+                    g.index.insert(list.clone(), g.keys.len() as u32);
+                    g.keys.push(list);
+                }
+            }
+        }
+    }
+
     /// The key of the lists of generic slot `key`: the instances of a generic function type whose
     /// method doesn't mention its arguments are one value (`Program::arg_free_generic_fns`).
-    fn slot_key(&self, key: SlotKey) -> SlotKey {
+    pub(in crate::lower) fn slot_key(&self, key: SlotKey) -> SlotKey {
         match self.hir.arg_free_generic_fns().contains(&key.0) {
             true => (key.0, vec![], key.2),
             false => key,
@@ -124,18 +148,22 @@ impl Cx<'_> {
 
     /// Appends the entry of `entry` at the slot's own type arguments `margs` to table `id`.
     fn push_slot_entry(&mut self, key: &SlotKey, id: StaticId, entry: &Entry, margs: &[TyId]) {
-        let f = match entry {
-            Entry::Method(m, targs) => {
-                let all = [targs.as_slice(), margs].concat();
-                self.entry_meets(key, (*m, &all));
-                self.self_entry(*m, all)
+        let (Entry::Method(def, targs) | Entry::Closure(def, targs)) = entry;
+        let all = [targs.as_slice(), margs].concat();
+        let adds = self.entry_adds_errors(key, *def);
+        if adds.is_none() {
+            self.entry_meets(key, (*def, &all));
+        }
+        let f = match (entry, adds) {
+            (Entry::Closure(..), adds) => {
+                self.func(Work::Thunk(ThunkKind::BoxedClosure(adds), *def, all))
             }
-            Entry::Closure(def, targs) => {
-                let all = [targs.as_slice(), margs].concat();
-                self.entry_meets(key, (*def, &all));
-                self.func(Work::Thunk(ThunkKind::BoxedClosure, *def, all))
+            (Entry::Method(..), None) => self.self_entry(*def, all),
+            (Entry::Method(..), Some(e)) => {
+                self.func(Work::Thunk(ThunkKind::SelfThrows(e), *def, all))
             }
         };
+        self.note_iface_entry(key.clone(), margs, f, None);
         let data = &mut self.statics[id.0 as usize];
         let at = 8 * data.relocs.len();
         data.bytes.resize(data.bytes.len().max(at + 8), 0);
@@ -173,7 +201,7 @@ impl FnLower<'_, '_> {
         let pp = self.operand_place(p, Ty::Ptr);
         let entry = Place {
             local: pp.local,
-            proj: vec![Proj::Deref(Ty::Ptr)],
+            proj: [Proj::Deref(Ty::Ptr)].into(),
         };
         self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(entry)))
     }

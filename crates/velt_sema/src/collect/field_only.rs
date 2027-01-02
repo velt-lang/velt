@@ -131,10 +131,14 @@ fn parent_iface(cx: &Ctx, module: usize, t: &ast::TypeExpr) -> Option<DefId> {
 /// interface's generic bounds. It may contain itself (`next?: Node`): lowering stores such a
 /// type behind a pointer (#376).
 pub(super) fn fill(cx: &mut Ctx, from: u32) {
-    let pairs: Vec<(DefId, DefId)> = (cx.field_only.iter())
+    let mut pairs: Vec<(DefId, DefId)> = (cx.field_only.iter())
         .filter(|(i, _)| i.0 >= from)
         .map(|(i, a)| (*i, *a))
         .collect();
+    // As they are declared: of several of one shape the first one's object type stands for all. In the
+    // table's order that was another one after any edit that adds a definition, and all that was kept of
+    // code with such a type was made again (#7066).
+    pairs.sort_unstable();
     for (iface, adt) in &pairs {
         let i = cx.iface(*iface).expect("ICE: iface");
         let own = i

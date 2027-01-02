@@ -1,0 +1,35 @@
+// A `JsonValue` holds no object of the program, so comparing two with `===` tells no copy of one from
+// its source: beside it an object may convert to a type with fewer fields and be made an `any`, in this
+// module and in another. The answers are Node's.
+import { Line, same } from "./_json_lines";
+
+type Stand = { readonly at: number; readonly scale: number; readonly line: Line };
+type Place = { readonly at: number; readonly scale: number };
+
+function show(p: Place): number {
+  return p.at * p.scale;
+}
+
+function orNull(a: JsonValue | null, b: JsonValue | null): boolean {
+  return a === b;
+}
+
+function loose(a: JsonValue, b: JsonValue): boolean {
+  return a == b;
+}
+
+function orText(a: string | JsonValue, b: string | JsonValue): boolean {
+  return a !== b;
+}
+
+const line: Line = { id: "a", json: JSON.parseValue("{}") };
+const stand: Stand = { at: 1.5, scale: 2, line };
+const kept: Place = stand;
+const held: any = { place: kept };
+console.log(show(stand), show(held.place), kept.at, stand.line.id);
+
+const one = JSON.parseValue("[1]");
+console.log(same(line, line), same(line, { id: "a", json: one }));
+console.log(orNull(one, one), orNull(one, line.json), orNull(null, null), orNull(null, one));
+console.log(loose(one, one), loose(one, line.json));
+console.log(orText("a", "a"), orText("a", one), orText(one, one));

@@ -43,7 +43,7 @@ fn program(shape: Shape) -> (Program, BlockId, usize) {
     );
     let len_through = |p: Local| Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     // The append grows the length by one; the other function sets it to 0.
     let (symbol, grows) = match shape {

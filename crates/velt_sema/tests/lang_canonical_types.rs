@@ -281,3 +281,28 @@ fn a_large_object_types_name_is_short_and_its_own() {
         assert_eq!(a, cut(&chained_names("string"), field));
     }
 }
+
+/// Interfaces of one shape have their object types in the order they are declared, whatever else the program
+/// declares: the first stands for all, and another one after an edit elsewhere has all code of such a type made
+/// again.
+#[test]
+fn the_first_interface_of_a_shape_stands_for_all() {
+    let interfaces: String = (0..12)
+        .map(|n| {
+            format!(
+                "interface Item{n} {{ id: i64; }}\ninterface Props{n} {{ items: Item{n}[]; }}\n"
+            )
+        })
+        .collect();
+    let shown = |more: &str| -> Vec<String> {
+        let p = ok_src(&format!("{more}{interfaces}function main() {{}}\n"));
+        let names = p.defs.iter().filter_map(|d| match d {
+            Def::Adt(a) if a.name.starts_with("{ items: Item") => Some(a.name.clone()),
+            _ => None,
+        });
+        names.collect()
+    };
+    let expected: Vec<String> = (0..12).map(|n| format!("{{ items: Item{n}[] }}")).collect();
+    assert_eq!(shown(""), expected);
+    assert_eq!(shown("function more() {}\nclass More {}\n"), expected);
+}

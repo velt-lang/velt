@@ -10,7 +10,7 @@ async function make(n: number): Promise<number> {
   return n;
 }
 
-async function use(p: Promise<number, Bad>): Promise<void> {
+async function use(p: Promise<number>): Promise<void> {
   console.log(await p);
 }
 

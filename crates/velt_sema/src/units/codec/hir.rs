@@ -6,18 +6,34 @@
 //! duplicate is an unreachable pattern, which the build denies); tag 0 of every recursive enum is
 //! a variant whose fields decode from zeros without recursing.
 
-use super::{enums, structs};
+use super::{enums as codec_enums, structs as codec_structs};
+use crate::hir::numbers::{numbered_enums, numbered_structs};
 use crate::hir::spread_lit::SpreadLit;
 use crate::hir::*;
+
+/// The lists below say what a type is saved by, and where it holds numbers (`crate::hir::numbers`).
+macro_rules! structs {
+    ($($list:tt)*) => {
+        codec_structs! { $($list)* }
+        numbered_structs! { $($list)* }
+    };
+}
+
+macro_rules! enums {
+    ($($list:tt)*) => {
+        codec_enums! { $($list)* }
+        numbered_enums! { $($list)* }
+    };
+}
 
 structs! {
     // Definitions.
     FnDef {
         name, generics, params, ret, is_async, is_generator, self_ty, captures,
-        shares_captures, body, throws, span,
+        shares_captures, let_go, body, throws, span,
     }
     Param { local, ty, mode }
-    Capture { outer, inner, mode, share, counted }
+    Capture { outer, inner, mode, share, counted, late }
     SpreadLit { sources, finished_later, copied, kept, quiet }
     Body { locals, block }
     LocalDef { name, ty, mutable, boxed, weak, cursor, span }
@@ -52,10 +68,10 @@ structs! {
     FnShape { name, length, wraps }
     DynMember { name, kind, def, owner, rest }
     ImplBound { param, iface, args }
-    // `process` (#5224) came without a new `FORMAT`: std's unit holds no program's module state.
-    ModuleState { ty, slots, deferred, process, fns }
+    // `process` (#5224) and `keys` came without a new `FORMAT`: std's unit holds no program's module state.
+    ModuleState { ty, slots, keys, gone, deferred, process, fns }
     Decorator { def, args, span }
-    CExport { def, name, params, ret, span }
+    CExport { def, name, params, ret, first, span }
 }
 
 enums! {
@@ -362,6 +378,7 @@ enums! {
         4 => Entry(a),
         5 => HiddenLocal(a, b),
         6 => HiddenFn(a, b, c),
+        7 => Method(a),
     }
     @fielded FreshClosure {
         0 => New(a),
@@ -673,7 +690,12 @@ enums! {
         281 => AnyHasAccessor,
         282 => SpreadExtra,
         283 => WholeSource,
-        // The next new one is 284 (a tag is a `u16`, #4702).
+        284 => PromiseRejects,
+        285 => FnMayThrow,
+        286 => AnyIsBuffer,
+        287 => IsObject,
+        288 => OwnHashBySecret,
+        // The next new one is 289 (a tag is a `u16`, #4702).
     }
 }
 

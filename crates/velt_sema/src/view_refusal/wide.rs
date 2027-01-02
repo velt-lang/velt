@@ -8,7 +8,7 @@
 use rustc_hash::FxHashSet;
 use velt_common::Span;
 
-use super::{Fit, Known};
+use super::{Fit, Known, Uses};
 use crate::ctx::Ctx;
 use crate::hir::{TyId, TyKind};
 use crate::object_copies::{holders::Holders, holds_by, Seen};
@@ -28,24 +28,12 @@ impl Ctx<'_> {
         // A field that holds anything (one written `null` or `undefined` in the literal) is read as
         // what it holds, an array as one view.
         if self.dynamic(self.view_core(have)).is_some() {
-            let core = self.view_core(want);
-            if self.only_primitives(want) || matches!(self.ty.kind(core), TyKind::Array(_)) {
-                return Some(vec![]);
+            if let Some(parts) = known.held_parts.get(&(have, want)) {
+                return parts.clone();
             }
-            // An object it may hold is a view too, where each object type of the program that has
-            // the type's fields is one (`next: null` in the last object of a list).
-            if !self.view_object(core) {
-                return None;
-            }
-            let mut parts: Vec<(TyId, TyId)> = vec![];
-            let sources = (known.sources).get_or_insert_with(|| self.view_sources());
-            for &s in &*sources {
-                if s != core && self.may_be(s, core) && !parts.contains(&(s, core)) {
-                    parts.push((s, core));
-                }
-            }
-            parts.extend(self.open_lists(have, want, known).unwrap_or_default());
-            return Some(parts);
+            let parts = self.held_parts(have, want, known);
+            known.held_parts.insert((have, want), parts.clone());
+            return parts;
         }
         if self.dynamic(want).is_some() {
             return Some(vec![]);
@@ -61,7 +49,12 @@ impl Ctx<'_> {
         let to = self.union_members(w).unwrap_or_else(|| vec![w]);
         let mut parts = vec![];
         for h in of {
-            if to.iter().any(|&w| self.one_type(h, w)) {
+            if to.iter().any(|&w| {
+                self.one_type(h, w)
+                    || self.holds_literals_of(w, h)
+                    || self.holds_literals_of(h, w)
+                    || self.numbers(h, w)
+            }) {
                 continue;
             }
             // An object of another type: each object type it may be seen as.
@@ -89,7 +82,83 @@ impl Ctx<'_> {
         Some(parts)
     }
 
-    /// [`Self::wide_fit`] of an object's optional field of type `have` where the view's isn't: the
+    /// Is `t` a `T | undefined` (an optional field's type), `T` no `null` either?
+    pub(super) fn undefined_option(&self, t: TyId) -> bool {
+        self.ty.nothing_of(t) == Some(crate::hir::Nothing::Undefined)
+            && self.ty.nothing_of(self.view_core(t)).is_none()
+    }
+
+    /// Is an object of one of the pairs `parts`, which a field of a view of `of` has, a view, or are there none? What another noted and took
+    /// to fit is forgotten.
+    pub(super) fn any_views_as(
+        &mut self,
+        of: (TyId, TyId),
+        parts: &[(TyId, TyId)],
+        (uses, known, wide): (&Uses, &mut Known, bool),
+        seen: &mut FxHashSet<(TyId, TyId)>,
+    ) -> bool {
+        let mut any = parts.is_empty();
+        for &(h, w) in parts {
+            let (taken, noted) = (known.taken.len(), known.tested.noted());
+            if self.views_as(h, w, (uses, &mut *known, wide), seen) {
+                any = true;
+                continue;
+            }
+            known.tested.forget(noted);
+            // (Each had to be a view before.)
+            known.walked.rule(of);
+            for pair in known.taken.drain(taken..) {
+                seen.remove(&pair);
+            }
+        }
+        any
+    }
+
+    /// The pairs of a field that holds anything, of type `have`, seen at `want`.
+    fn held_parts(
+        &mut self,
+        have: TyId,
+        want: TyId,
+        known: &mut Known,
+    ) -> Option<Vec<(TyId, TyId)>> {
+        let core = self.view_core(want);
+        if self.only_primitives(want) || matches!(self.ty.kind(core), TyKind::Array(_)) {
+            return Some(vec![]);
+        }
+        // An object it may hold is a view too, where each object type of the program that has
+        // the type's fields is one (`next: null` in the last object of a list), at each object
+        // type of a union.
+        let members = self.union_members(core).unwrap_or_else(|| vec![core]);
+        let mut parts: Vec<(TyId, TyId)> = vec![];
+        for m in members {
+            if self.only_primitives(m) || matches!(self.ty.kind(m), TyKind::Array(_)) {
+                continue;
+            }
+            // A function or an instance of a class is read as itself, or refused there: never a copy.
+            if matches!(self.ty.kind(m), TyKind::FnPtr { .. }) || self.class_of(m).is_some() {
+                continue;
+            }
+            if !self.view_object(m) {
+                return None;
+            }
+            let sources = (known.sources).get_or_insert_with(|| self.view_sources());
+            for &s in &*sources {
+                // (An object with none of its fields, all optional, is none of its views.)
+                if s != m
+                    && self.may_be(s, m)
+                    && self.shares_field(s, m)
+                    && !parts.contains(&(s, m))
+                {
+                    parts.push((s, m));
+                }
+            }
+        }
+        parts.extend(self.open_lists(have, want, known).unwrap_or_default());
+        Some(parts)
+    }
+
+    /// [`Self::wide_fit`] of an object's field of type `have` that is optional, or that may hold
+    /// `undefined`, where the view's isn't: the
     /// objects of a literal's array have one type (`[{ t: "a", x: 1 }, { t: "b", y: 2 }]`), at which
     /// each lacks what the others have. A read of one that is absent stops, as its conversion does.
     pub(super) fn present_fit(&mut self, have: TyId, want: TyId, known: &mut Known) -> Option<Fit> {
@@ -142,7 +211,42 @@ impl Ctx<'_> {
         let of = self.union_members(h).unwrap_or_else(|| vec![h]);
         let to = self.union_members(w).unwrap_or_else(|| vec![w]);
         self.nothings_fit(have, want)
-            && (of.into_iter()).all(|h| to.iter().any(|&w| self.one_type(h, w)))
+            && (of.into_iter()).all(|h| {
+                to.iter()
+                    .any(|&w| self.one_type(h, w) || self.numbers(h, w))
+            })
+    }
+
+    /// Are `a` and `b` types of numbers, of any size? A read of an `f32` or an `i32` converts the
+    /// number the object holds, as a cast of that number does: a literal under `any` has `number`s.
+    pub(super) fn numbers(&self, a: TyId, b: TyId) -> bool {
+        let number = |t| matches!(self.ty.kind(t), TyKind::Int(_) | TyKind::Float(_));
+        number(a) && number(b)
+    }
+
+    /// Is `t` a number of a size (`f32`, `i32`), or an array of them?
+    fn sized_number(&self, t: TyId) -> bool {
+        match *self.ty.kind(t) {
+            TyKind::Array(e) => self.sized_number(self.view_core(e)),
+            TyKind::Int(_) => true,
+            TyKind::Float(_) => t != self.ty.f64,
+            _ => false,
+        }
+    }
+
+    /// Has a view's field of type `want` only some literals of what the object's, of type `have`, may
+    /// hold: a `number | "auto"` of a `string`? The object is looked through as it is cast
+    /// (`crate::view_refusal::walked`): another string is refused there, not where it is read.
+    pub(super) fn some_literals(&mut self, have: TyId, want: TyId) -> bool {
+        let (h, w) = (self.view_core(have), self.view_core(want));
+        let of = self.union_members(h).unwrap_or_else(|| vec![h]);
+        let to = self.union_members(w).unwrap_or_else(|| vec![w]);
+        of.into_iter().any(|h| {
+            !to.iter().any(|&w| self.one_type(h, w))
+                && to
+                    .iter()
+                    .any(|&w| !self.one_type(h, w) && self.holds_literals_of(h, w))
+        })
     }
 
     /// Is each nothing (`null`, `undefined`) a value of type `have` may be one of type `want`?
@@ -170,7 +274,7 @@ impl Ctx<'_> {
     }
 
     /// Is each value of type `t` a string, a number, a boolean, `null` or `undefined`?
-    fn only_primitives(&mut self, t: TyId) -> bool {
+    pub(super) fn only_primitives(&mut self, t: TyId) -> bool {
         let core = self.view_core(t);
         match self.union_members(core) {
             Some(members) => members.into_iter().all(|m| self.only_primitives(m)),
@@ -183,6 +287,16 @@ impl Ctx<'_> {
                     | TyKind::Literal(_)
                     | TyKind::Never
             ),
+        }
+    }
+
+    /// Has an object of type `from` one of the fields of object type `to`, or that has none?
+    pub(super) fn shares_field(&self, from: TyId, to: TyId) -> bool {
+        match self.ty.kind(to) {
+            TyKind::Adt(d, _) => (self.adt(*d)).is_some_and(|a| {
+                a.fields.is_empty() || a.fields.iter().any(|f| self.has_field(from, &f.name))
+            }),
+            _ => false,
         }
     }
 
@@ -233,10 +347,47 @@ impl Ctx<'_> {
     pub(crate) fn note_looked(&mut self, seen: &[(TyId, Span, Seen)]) {
         let targets = self.told_targets();
         self.object_impls.views.looked = self.looked_at(targets, seen);
+        self.object_impls.views.compared = self.compared_among(seen);
+    }
+
+    /// The object types dynamic values are converted to whose values, or one within them, the
+    /// program compares by identity (`Views::compared`).
+    fn compared_among(&mut self, seen: &[(TyId, Span, Seen)]) -> Vec<TyId> {
+        let by = |s: &&(TyId, Span, Seen)| matches!(s.2, Seen::Identity | Seen::Key);
+        let mut types: FxHashSet<TyId> = seen.iter().filter(by).map(|s| s.0).collect();
+        // Beside a value that is dynamic already, any value made one anywhere may be the other.
+        if types.iter().any(|&t| self.dynamic(t).is_some()) {
+            let boxed = seen.iter().filter(|s| matches!(s.2, Seen::Dynamic(_)));
+            types.extend(boxed.map(|s| s.0));
+        }
+        let mut parts = FxHashSet::default();
+        for t in types {
+            parts.extend(self.compared_parts(t, &mut FxHashSet::default()));
+        }
+        parts.retain(|&t| self.is_object_type(t));
+        if parts.is_empty() {
+            return vec![];
+        }
+        let views = &self.object_impls.views;
+        let mut out = views.targets.clone();
+        out.extend(views.members.iter().chain(&views.elements));
+        out.extend(views.given.iter().map(|g| g.0));
+        out.extend(self.instantiated_view_targets());
+        out.sort_unstable();
+        out.dedup();
+        let mut is =
+            |cx: &mut Ctx, x: TyId| parts.contains(&x) || parts.iter().any(|&p| cx.one_type(p, x));
+        let mut known = Holders::default();
+        out.retain(|&t| known.holds(self, t, &mut is));
+        // The parts themselves: what else is seen at one (`Ctx::unkept`).
+        out.extend(parts);
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// Has object type `t`, or one within it, a field of a type that holds others: a union, a
-    /// dynamic type, an array of objects, or an option that isn't an optional field's? `wide`: what
+    /// dynamic type, an array of objects, a number of a size, or an option that isn't an optional field's? `wide`: what
     /// is known of others.
     fn has_wide_field(&mut self, t: TyId, wide: &mut Holders) -> bool {
         let mut is = |cx: &mut Ctx, x: TyId| {
@@ -254,6 +405,7 @@ impl Ctx<'_> {
                 cx.dynamic(core).is_some()
                     || cx.union_members(core).is_some()
                     || cx.array_of_objects(core)
+                    || cx.sized_number(core)
                     || core != f && !optional
             })
         };

@@ -24,6 +24,30 @@ async function tokenOf(s: Sandbox, args: string[]): Promise<string> {
 }
 
 describe("a registry server", () => {
+  it("gives packages whose errors name no folder of the machine", async () => {
+    const s = await Sandbox.make();
+    const server = await Server.start(s, ["registry", "serve", "--port", "0", "--dir", "served"]);
+    const env: Env = { VELT_REGISTRY: server.url };
+    const manifest = (name: string, more: string) =>
+      `import type { Package } from "velt/package";\n` +
+      `export const pkg: Package = { name: "${name}", version: "0.1.0"${more} };\n`;
+    try {
+      s.write("picky/package.velt", manifest("picky", ""));
+      s.write("picky/src/lib.velt", `export function pick(): void {\n  throw new Error("x");\n}\n`);
+      await s.ok("picky", ["publish"], env);
+      s.write("app/package.velt", manifest("app", `, dependencies: { picky: "0.1.0" }`));
+      s.write("app/src/main.velt", `import { pick } from "picky";\npick();\n`);
+      const cached = `${s.path("home")}/cache/picky-0.1.0/src/lib.velt:2:3`.replaceAll("\\", "/");
+      expect(await s.fails("app", ["run", "--release"], env)).toContain(
+        "Uncaught Error: x at picky-0.1.0/src/lib.velt:2:3",
+      );
+      // One made to run here names the file that is here.
+      expect(await s.fails("app", ["run"], env)).toContain(`Uncaught Error: x at ${cached}`);
+    } finally {
+      await server.stop();
+    }
+  });
+
   it("shares a package between machines", async () => {
     const s = await Sandbox.make();
     const a: Env = { VELT_HOME: s.path("a"), VELT_REGISTRY: s.path("a/registry") };

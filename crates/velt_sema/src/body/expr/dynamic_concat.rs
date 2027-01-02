@@ -134,7 +134,7 @@ impl FnCx<'_, '_> {
             .into_iter()
             .chain([hir::Stmt {
                 kind: S::If {
-                    cond: is_symbol,
+                    cond: Box::new(is_symbol),
                     then: hir::Block {
                         stmts: vec![hir::Stmt {
                             kind: S::Expr(stop),

@@ -7,7 +7,8 @@ use crate::body::FnCx;
 use crate::hir::{self, TyId, TyKind};
 
 impl FnCx<'_, '_> {
-    pub(super) fn no_field(&mut self, t: TyId, obj: Span, prop: &ast::Ident) {
+    /// `written`: `t` is the type written for the value ([`FnCx::of_written_type`]).
+    pub(super) fn no_field(&mut self, t: TyId, (obj, written): (Span, bool), prop: &ast::Ident) {
         if self.private_accessor_outside(t, prop, false) || self.shadowed_private_name(t, prop) {
             return;
         }
@@ -28,7 +29,9 @@ impl FnCx<'_, '_> {
             ),
             prop.span,
         );
-        if self.adt_of(t).is_some() {
+        if let Some(note) = self.error_member_note(t, &prop.name, prop.span) {
+            d = d.with_note(note);
+        } else if self.adt_of(t).is_some() {
             d = d.with_note(
                 "objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys",
             );
@@ -63,7 +66,10 @@ impl FnCx<'_, '_> {
                 ),
             });
         }
-        self.cx.settle_member(t, &d);
+        match written && self.cx.union_members(t).is_none() && !self.cx.ty.has_error(t) {
+            true => self.cx.settle_written(&d, Some(t)),
+            false => self.cx.settle_member(t, &d),
+        }
         self.cx.error(d);
     }
 }

@@ -73,6 +73,14 @@ fn stable_hash(text: &str) -> u64 {
 }
 
 impl KeyNames {
+    /// The module constant whose own symbol has the key name `key`.
+    pub(crate) fn constant(&self, key: &str) -> Option<DefId> {
+        match self.taken.get(key)? {
+            KnownSymbol::Own(d, _) => Some(*d),
+            KnownSymbol::Registered(_) => None,
+        }
+    }
+
     /// Gives the getter named at `span` `Error`'s `ERROR_MESSAGE` key (`crate::error_message`).
     pub(crate) fn mark_error_message_getter(&mut self, span: Span) {
         self.error_message_getters.insert(span);
@@ -240,7 +248,7 @@ impl Ctx<'_> {
             span,
         };
         let args = vec![
-            lit(hir::Lit::Int(id), self.ty.i64),
+            lit(hir::Lit::Int(velt_common::U128::new(id)), self.ty.i64),
             lit(
                 hir::Lit::Str(desc.clone().unwrap_or_default()),
                 self.ty.str_,

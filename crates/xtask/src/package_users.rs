@@ -19,7 +19,7 @@ pub(crate) struct Users {
 pub(crate) const USERS: &[Users] = &[
     // The documentation (`docs` compiles snippets against every package without native code).
     Users {
-        package: "web",
+        package: "http-router",
         goldens: &[],
         binaries: &["docs"],
     },
@@ -37,8 +37,11 @@ pub(crate) const USERS: &[Users] = &[
         // of `serve` (`workers`), a kept-alive connection served under the executor in Velt
         // (`std_scheduler_net`), a plain `serve` that must build no TLS server
         // (`std_scheduler_tls`), the server a client's `fetch` must not wait for
-        // (`fetch_idle_exit`), and a release server whose start-up functions come first
-        // (`startup_order`).
+        // (`fetch_idle_exit`), a release server whose start-up functions come first
+        // (`startup_order`), edits of a server built again (`traced_edits`), what the unit of
+        // std with the package keeps of it (`units_packages_lists`), a copy of it that is checked in
+        // that unit (`units_packages_by_contents`), and that unit made over std's own
+        // (`units_packages_over`).
         binaries: &[
             "std_tests",
             "bench_programs",
@@ -52,6 +55,10 @@ pub(crate) const USERS: &[Users] = &[
             "std_scheduler_tls",
             "fetch_idle_exit",
             "startup_order",
+            "traced_edits",
+            "units_packages_lists",
+            "units_packages_by_contents",
+            "units_packages_over",
         ],
     },
     // `--host` builds (`workers`, `cloudflare` and `workerd` copy it beside their fixtures) and
@@ -79,6 +86,23 @@ pub(crate) const USERS: &[Users] = &[
         package: "registry-conformance",
         goldens: &[],
         binaries: &["docs"],
+    },
+    // What a build starts in the background outlives the launcher and `velt` (`background_outlives_velt`
+    // builds the launcher, and reads how vpm runs the compiler). What is kept for the next command is used
+    // through it (`launcher_answers` builds it, `check_again` reads which variables it sets).
+    Users {
+        package: "velt-launcher",
+        goldens: &[],
+        binaries: &[
+            "background_outlives_velt",
+            "launcher_answers",
+            "check_again",
+        ],
+    },
+    Users {
+        package: "vpm",
+        goldens: &[],
+        binaries: &["background_outlives_velt"],
     },
 ];
 
@@ -168,9 +192,9 @@ mod tests {
 
     #[test]
     fn manifests_name_their_path_dependencies() {
-        let text = r#"dependencies: { "http-server": { path: "../../packages/http-server" },
+        let text = r#"dependencies: { "velt/net/http/server": { path: "../../packages/http-server" },
             gui: { path: "../packages/gui" },
-            sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/web"#;
+            sqlite: { git: "https://h/db", path: "packages/sqlite" } }, // see packages/http-router"#;
         assert_eq!(path_dependencies(text), ["http-server", "gui"]);
     }
 

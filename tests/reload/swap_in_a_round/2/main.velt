@@ -1,6 +1,6 @@
 // Functions are swapped while a round of `main`'s loop waits in one of them: the round ends in the
 // version it began with, the next one is the new version's.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let opened = 0;
 let latest = "nothing";

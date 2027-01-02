@@ -134,6 +134,11 @@ export function last(xs: number[]): number { return xs[7]; }
 /// A program drawn by a JSX runtime in a package beside it: `app` is its `buttons.velt`, which has
 /// the views `Buttons` and `Links` and a function `last`.
 pub(super) fn gallery(app: &str) -> Differential {
+    gallery_with(app, &[])
+}
+
+/// [`gallery`] with the files `more` beside the app's.
+pub(super) fn gallery_with(app: &str, more: &[(&str, &str)]) -> Differential {
     let runtime = |name: &str| golden(&format!("_jsx_test_provider/{name}"));
     let (jsx, render, types) = (runtime("jsx-runtime"), runtime("render"), runtime("types"));
     let kit = "import { Element } from \"./render\";
@@ -157,7 +162,7 @@ async function main() {
   console.log(await render(Buttons()), await render(Links()), last([1, 2, 3]));
 }
 ";
-    let files = [
+    let mut files = vec![
         ("main.velt", main),
         ("buttons.velt", app),
         (
@@ -182,6 +187,7 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
         ("_kit/src/render.velt", &render),
         ("_kit/src/types.velt", &types),
     ];
+    files.extend(more);
     Differential::start(&files).expect("the program builds")
 }
 
@@ -282,7 +288,15 @@ function main() {
         "g = (n: number) => { if (n > 0) throw new Error(\"x\"); return n; }",
         1,
     );
-    refused(&reloads(src, &[thrown]), "sees of");
+    // The type of `g` is the same: any function may throw. The program had no error before.
+    let out = reloads(src, std::slice::from_ref(&thrown));
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
+    // Nor is one where it had.
+    let h = "function h(n: number): number { if (n > 5) throw new Error(\"h\"); return n; }
+console.log(h(1));
+";
+    let out = reloads(&format!("{src}{h}"), &[format!("{thrown}{h}")]);
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// Expressions as bodies, whose end is their declaration's: without a semicolon, in a static field
@@ -339,8 +353,8 @@ function main() { console.log(f(), g()); }
     refused(&edit(src, "n = 5;", "n = 7;"), "a declaration in the body");
 }
 
-/// So is a function declared in an edited body: one left as and where it was reloads warm, an edit
-/// in it, or one that moves it, refuses.
+/// So is a function declared in an edited body: an edit in it refuses, one before or after it, which leaves it
+/// where it was, reloads warm.
 #[test]
 fn an_edit_of_a_function_declared_in_a_body_refuses() {
     let src = "function f(): number {
@@ -353,10 +367,8 @@ function main() { console.log(f()); }
     let out = edit(src, "add(by) * 2", "add(by) * 2 + 3");
     assert!(matches!(out[0], Reload::Warm), "{out:?}");
     refused(&edit(src, "n + 1;", "n + 7;"), "a declaration in the body");
-    refused(
-        &edit(src, "by = 1;", "by = 100;"),
-        "a declaration in the body",
-    );
+    let out = edit(src, "by = 1;", "by = 100;");
+    assert!(matches!(out[0], Reload::Warm), "{out:?}");
 }
 
 /// What the first check kept by an expression's place is not read for what is there now: a call
@@ -442,6 +454,7 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\" };
 #[test]
 fn an_edit_that_breaks_a_rule_of_unsafe_code_refuses() {
     let main = "import { one } from \"kit\";
+import * as kit from \"kit\";
 function two(): number { return 2; }
 function main() { console.log(one(), two()); }
 ";
@@ -449,6 +462,8 @@ function main() { console.log(one(), two()); }
   // SAFETY: nothing here needs any.
   return unsafe { 1 };
 }
+// SAFETY: nothing here needs any.
+export unsafe function bare(): number { return 4; }
 ";
     let app = "import type { Package } from \"velt/package\";
 export const pkg: Package = {
@@ -474,10 +489,17 @@ export const pkg: Package = { name: \"kit\", version: \"0.1.0\", native: { c: {}
     let kept = kit.replace("{ 1 }", "{ 10 }");
     let out = d.reload(&[("kit/src/lib.velt", &kept)]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    let bare = kit.replace("SAFETY: nothing", "Nothing");
+    let bare = kit.replacen("SAFETY: nothing", "Nothing", 1);
     refused(&[d.reload(&[("kit/src/lib.velt", &bare)])], "unsafe code");
     let raw = main.replace("return 2;", "return unsafe { 3 };");
     refused(&[start().reload(&[("app/main.velt", &raw)])], "unsafe code");
+    // By the name of the whole module: what is raw of it is not the program's to use.
+    let mut d = start();
+    let whole = main.replace("return 2;", "return kit.one();");
+    let out = d.reload(&[("app/main.velt", &whole)]);
+    assert!(matches!(out, Reload::Warm), "{out:?}");
+    let raw = main.replace("return 2;", "return kit.bare();");
+    refused(&[d.reload(&[("app/main.velt", &raw)])], "unsafe code");
 }
 
 /// A constant that is an object or a call is made by a function of its own: an edit of its

@@ -74,7 +74,7 @@ extend<T> Array<T> {
    * visited are those below the length when the call starts that are still there, as in JS.
    * @throws what `f` throws.
    */
-  flatMap<U, E>(f: (x: T, i: i64) => U | (readonly U[]) throws E): U[] throws E {
+  flatMap<U>(f: (x: T, i: i64) => U | (readonly U[])): U[] {
     const out: U[] = [];
     const n = this.length;
     for (let i: usize = 0; i < n && i < this.length; i++) {
@@ -98,7 +98,7 @@ extend<T> Array<T> {
    * empty array.
    * @throws what `f` throws, and a `TypeError` for an empty array.
    */
-  [ARRAY_REDUCE_FIRST]<E>(f: (acc: T, x: T, i: i64) => T throws E): T throws E | TypeError {
+  [ARRAY_REDUCE_FIRST](f: (acc: T, x: T, i: i64) => T): T throws TypeError {
     if (this.length === 0) {
       throw new TypeError("Reduce of empty array with no initial value");
     }
@@ -117,7 +117,7 @@ extend<T> Array<T> {
    * @returns the accumulated value: `init` for an empty array.
    * @throws what `f` throws.
    */
-  reduceRight<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
+  reduceRight<A>(f: (acc: A, x: T, i: i64) => A, init: A): A {
     let acc = init;
     for (let i: i64 = this.length as i64 - 1; i >= 0; i--) {
       if ((i as usize) < this.length) {
@@ -132,7 +132,7 @@ extend<T> Array<T> {
    * one argument): the last element is the accumulator. Throws JS's `TypeError` on an empty array.
    * @throws what `f` throws, and a `TypeError` for an empty array.
    */
-  [ARRAY_REDUCE_RIGHT_FIRST]<E>(f: (acc: T, x: T, i: i64) => T throws E): T throws E | TypeError {
+  [ARRAY_REDUCE_RIGHT_FIRST](f: (acc: T, x: T, i: i64) => T): T throws TypeError {
     if (this.length === 0) {
       throw new TypeError("Reduce of empty array with no initial value");
     }

@@ -1,0 +1,5 @@
+export type Slot = { value: any };
+
+export function slot(v: any): Slot {
+  return { value: v };
+}

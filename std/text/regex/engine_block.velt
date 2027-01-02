@@ -1,0 +1,196 @@
+// velt/text (internal): the block of a regular expression (engine.velt): its compiled program, which
+// never changes and which the blocks of its copies share, and what calls keep for the next ones: how
+// many there were, and the tables of the automatons (dfa_tables.velt), so that they are worked out
+// once per regex, not once per call. The tables are read and changed under the block's lock, held for
+// as long as a count or a pointer takes to write. A copy has a block of its own (`copyOf`), so that
+// tasks that each have a copy of one regex don't wait for each other or share a cache line. Calls on
+// several threads may use one block all the same: each starts from what is there, and the last to
+// finish keeps its tables.
+
+import {
+  addressAtomicCasWeak,
+  addressAtomicRmw,
+  addressAtomicLoad,
+  addressAtomicStore,
+  addressStore,
+  atomicSpinHint,
+  noInline,
+  rawAlloc,
+  rawFree,
+  slotForget,
+  slotStore,
+  slotTake,
+} from "velt/lang/intrinsics";
+import { DfaTables, grew } from "velt/text/regex/dfa_tables";
+import { Program } from "velt/text/regex/program";
+import { Search } from "velt/text/regex/search";
+import { SHAPE, SHOWN, shownBy } from "velt/text/regex/words";
+
+// The words of a block: the lock and the number of calls (32 bits each), then a value in each, and the
+// pattern's shape (words.velt `SHAPE`), which the program reads in place. A block fills a cache line,
+// so that no two regexes write to one.
+const LOCK: usize = 0;
+const CALLS: usize = 4;
+const PROGRAM: usize = 8;
+const ENDS: usize = 16;
+const STARTS: usize = 24;
+const SIZE: usize = 64;
+
+/** A new block of `prog`. */
+export function blockOf(prog: shared<Program>): u64 {
+  const shape = (prog.groups as u64) | (prog.units ? 0x100000000 : 0);
+  const h = rawAlloc(SIZE);
+  // SAFETY: a new block, each of whose words holds nothing yet.
+  unsafe {
+    addressStore<u64>(h + LOCK, 0);
+    addressStore<u64>(h + SHAPE, shape);
+    addressStore<u64>(h + SHOWN, 0);
+    slotStore<shared<Program>>(h + PROGRAM, prog);
+    slotStore<shared<DfaTables> | null>(h + ENDS, null);
+    slotStore<shared<DfaTables> | null>(h + STARTS, null);
+  }
+  return h as u64;
+}
+
+/** The new block `h` is kept for the life of the process: its regexes use it itself, show `shown`
+ * (words.velt `SHOWN`), and none frees it. */
+export function lasts(h: u64, shown: usize): void {
+  // SAFETY: the block is its maker's alone.
+  unsafe {
+    addressStore<u64>(h as usize + SHOWN, shown as u64);
+  }
+}
+
+/** Is the block `h` kept for the life of the process? */
+export function isLasting(h: u64): bool {
+  return shownBy(h) != 0;
+}
+
+/** A new block of the program of `h`, for a copy of its regex: the tables its automatons worked out so
+ * far are the copy's too (#3883). */
+export function copyOf(h: u64): u64 {
+  const own = programOf(h);
+  const mine = own;
+  const learns = own.automaton;
+  // SAFETY: the block `h` still owns it.
+  unsafe {
+    slotForget(own);
+  }
+  const copy = blockOf(mine);
+  if (learns) {
+    putAt(copy as usize, ENDS, endsKept(h));
+    putAt(copy as usize, STARTS, startsKept(h));
+  }
+  return copy;
+}
+
+/** Drops what the block `h` holds, and the block. */
+export function freeBlock(h: u64): void {
+  const at = h as usize;
+  // SAFETY: a block of `blockOf`, freed once: each value is taken out once.
+  unsafe {
+    slotTake<shared<Program>>(at + PROGRAM);
+    slotTake<shared<DfaTables> | null>(at + ENDS);
+    slotTake<shared<DfaTables> | null>(at + STARTS);
+    rawFree(at, SIZE);
+  }
+}
+
+/** The program of `h`, which the block goes on owning: the caller gives it up with `slotForget`. */
+export function programOf(h: u64): shared<Program> {
+  // SAFETY: every open block holds one, which never changes.
+  return unsafe { slotTake<shared<Program>>(h as usize + PROGRAM) };
+}
+
+/** A search of `prog` with `slots` capture slots, as the next call of `h`. */
+export function searchOf(h: u64, prog: Program, slots: usize): Search {
+  const m = new Search(slots);
+  prepare(h, prog, m);
+  return m;
+}
+
+/** Makes `m` the search of the next call of `h`, with the tables that earlier calls kept. */
+function prepare(h: u64, prog: Program, m: Search): void {
+  // Only whether there was one before matters: then the word is read alone, which threads do side by side.
+  // SAFETY: the block's own word, changed atomically alone.
+  m.uses = unsafe { addressAtomicLoad<u32>(h as usize + CALLS, "relaxed") } + 1;
+  if (m.uses == 1) {
+    // SAFETY: as above.
+    m.uses = unsafe { addressAtomicRmw<u32>(h as usize + CALLS, "add", 1, "relaxed") } + 1;
+  }
+  if (!prog.automaton) {
+    return;
+  }
+  // A program whose matches end where the subject does runs only the backward automaton.
+  if (!prog.endsAtEnd) {
+    m.endsKept = endsKept(h);
+  }
+  m.startsKept = startsKept(h);
+}
+
+/** The kept tables of `h`'s automaton that finds where a match ends. */
+@noInline
+export function endsKept(h: u64): shared<DfaTables> | null {
+  return keptAt(h as usize, ENDS);
+}
+
+/** The kept tables of `h`'s backward automaton. */
+@noInline
+export function startsKept(h: u64): shared<DfaTables> | null {
+  return keptAt(h as usize, STARTS);
+}
+
+function keptAt(h: usize, word: usize): shared<DfaTables> | null {
+  lock(h);
+  // SAFETY: the lock is held, and the block goes on owning what it holds.
+  const own = unsafe { slotTake<shared<DfaTables> | null>(h + word) };
+  const mine = own;
+  // SAFETY: as above.
+  unsafe {
+    slotForget(own);
+  }
+  unlock(h);
+  return mine;
+}
+
+/** Keeps `t` at `word` of `h` for the next calls; what was there is dropped after the lock. */
+function putAt(h: usize, word: usize, t: shared<DfaTables> | null): void {
+  lock(h);
+  // SAFETY: the lock is held; the word holds nothing between the two.
+  const old = unsafe { slotTake<shared<DfaTables> | null>(h + word) };
+  // SAFETY: as above.
+  unsafe {
+    slotStore<shared<DfaTables> | null>(h + word, t);
+  }
+  unlock(h);
+}
+
+/** Keeps the tables of `m`'s automatons for the next calls of `h`, when they worked out more. */
+export function keep(h: u64, m: Search): void {
+  const ends = m.ends;
+  if (m.endsFull) {
+    putAt(h as usize, ENDS, null);
+  } else if (ends != null && grew(ends, endsKept(h))) {
+    putAt(h as usize, ENDS, shared(new DfaTables(ends)));
+  }
+  const starts = m.starts;
+  if (m.startsFull) {
+    putAt(h as usize, STARTS, null);
+  } else if (starts != null && grew(starts, startsKept(h))) {
+    putAt(h as usize, STARTS, shared(new DfaTables(starts)));
+  }
+}
+
+function lock(h: usize): void {
+  // SAFETY: the block's lock word, changed atomically alone.
+  while (!unsafe { addressAtomicCasWeak<u32>(h + LOCK, 0, 1, "acquire", "relaxed") }) {
+    atomicSpinHint();
+  }
+}
+
+function unlock(h: usize): void {
+  // SAFETY: as `lock`, by the thread that holds it.
+  unsafe {
+    addressAtomicStore<u32>(h + LOCK, 0, "release");
+  }
+}

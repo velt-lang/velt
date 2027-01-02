@@ -1,4 +1,5 @@
-// registry-core (internal): `dependencies` of `package.velt` and `velt.workspace.velt`
+// registry-core (internal): `dependencies` and `devDependencies` of `package.velt`, and `dependencies`
+// of `velt.workspace.velt`
 // (crates/vpm/src/manifest/read.rs `dependencies`).
 
 import { checkDependencyName } from "../names";
@@ -6,27 +7,16 @@ import { Data, DataKind } from "./data";
 import { Dependency } from "./dependency";
 import { checkDependency } from "./fields";
 import { Problems } from "./problems";
+import { wholeNumber } from "./whole_number";
 
 /** Most leading directories `strip` removes. */
 const MAX_STRIP = 16;
-
-/** `v` as a small whole number, however the integer is written (`1`, `0x1`, `1_0`). */
-function smallInteger(p: Problems, v: Data, key: string): i32 | null {
-  const digits = v.kind == DataKind.Num && !v.str.includes(".") ? v.str.replaceAll("_", "") : "";
-  const decimal = !digits.toLowerCase().includes("e") || digits.toLowerCase().startsWith("0x");
-  const n = digits != "" && decimal ? Number(digits) : NaN;
-  if (n >= 0 && n <= MAX_STRIP) {
-    return n as i32;
-  }
-  p.problems.push(`\`${key}\` must be a whole number from 0 to ${MAX_STRIP}`);
-  return null;
-}
 
 function detailed(p: Problems, value: Data, dep: Dependency): void {
   for (let i = 0; i < value.keys.length; i++) {
     const field = value.keys[i];
     if (field == "strip") {
-      dep.strip = smallInteger(p, value.items[i], field);
+      dep.strip = wholeNumber(p, value.items[i], field, 0, MAX_STRIP);
       continue;
     }
     const known = ["version", "path", "git", "branch", "tag", "rev", "url", "sha256"];
@@ -63,10 +53,14 @@ function detailed(p: Problems, value: Data, dep: Dependency): void {
   }
 }
 
-/** The dependencies by name, in the order written. */
-export function decodeDependencies(p: Problems, v: Data): Map<string, Dependency> {
+/** The dependencies by name, in the order written; `field` is the key they are at. */
+export function decodeDependencies(
+  p: Problems,
+  v: Data,
+  field: string = "dependencies",
+): Map<string, Dependency> {
   const out: Map<string, Dependency> = new Map();
-  if (!p.object(v, "`dependencies`")) {
+  if (!p.object(v, `\`${field}\``)) {
     return out;
   }
   for (let i = 0; i < v.keys.length; i++) {

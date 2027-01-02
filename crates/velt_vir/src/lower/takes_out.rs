@@ -1,6 +1,7 @@
 //! Which closures a `read` callback makes run as its own code (`Work::ReadOwn`, closure.rs
 //! `inner`): only those that take an element out of a container they captured (`out.shift()`,
-//! `out.pop()`, `out.splice(…)`) and drop it there (`n += out.shift()!.length`), which the
+//! `out.pop()`, `out.splice(…)`, which is std's `[ARRAY_CUT]` as a statement) and drop it there
+//! (`n += out.shift()!.length`), which the
 //! `Work::Checked` code a closure otherwise gets leaves counted in read mode (#3126). One that
 //! puts what it took back (`const e = out.pop()!; out.unshift(e)`), or takes nothing out, keeps
 //! the `Checked` code, which runs it right (and without read mode's deferred frees each read).
@@ -187,7 +188,8 @@ impl Scan<'_> {
                         self.expr(init);
                     }
                 }
-                S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+                S::LetPat { init, .. } => self.expr(init),
+                S::Expr(init) | S::Return(Some(init)) => self.expr(init),
                 S::Return(None) | S::Break(_) | S::Continue(_) => {}
                 S::If { cond, then, els } => {
                     self.expr(cond);
@@ -291,7 +293,9 @@ impl Scan<'_> {
                 Intrinsic::ArrayPop | Intrinsic::ArrayRemove | Intrinsic::ArrayTake,
             ) => true,
             Callee::Def(d, _) => matches!(self.hir.def(*d), hir::Def::Fn(f)
-                if [".shift", ".splice", ".pop"].iter().any(|m| f.name.ends_with(m))),
+                if [".shift", ".splice", ".pop", velt_common::std_key!(array_cut)]
+                    .iter()
+                    .any(|m| f.name.ends_with(m))),
             _ => false,
         };
         takes && args.first().is_some_and(|a| self.captured_root(a))

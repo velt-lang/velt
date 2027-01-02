@@ -1,0 +1,18 @@
+import { big, div } from "lib";
+import type { Div } from "velt/ops";
+function d<T extends Div<T>>(a: T, b: T): T {
+  return a / b;
+}
+for (const by of [BigInt(3), BigInt(0)]) {
+  try {
+    console.log(`${div(BigInt(6), by)}`);
+    console.log(`${d(BigInt(6), by)}`);
+  } catch (e) {
+    console.log("caught", (e as Error).name);
+  }
+}
+try {
+  console.log(big(BigInt(1)));
+} catch (e) {
+  console.log("caught", (e as Error).message);
+}

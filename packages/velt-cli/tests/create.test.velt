@@ -8,8 +8,8 @@ import { REPO } from "../../vpm/tests/support/build_program";
 import { Sandbox } from "./support/sandbox";
 
 /**
- * Points the `http-server` dependency of the package `name`, which is the Velt repository's on GitHub, to
- * this checkout's: a test needs no network.
+ * Points the `velt/net/http/server` dependency of the package `name`, which is the Velt
+ * repository's on GitHub, to this checkout's: a test needs no network.
  */
 async function useLocalServer(s: Sandbox, name: string): Promise<void> {
   const manifest = s.read(`${name}/package.velt`);
@@ -24,8 +24,8 @@ async function useLocalServer(s: Sandbox, name: string): Promise<void> {
   s.write(
     `${name}/package.velt`,
     manifest.replace(
-      /"http-server": \{[^}]*\}/,
-      `"http-server": { path: "${REPO}/packages/http-server" }`,
+      /"velt\/net\/http\/server": \{[^}]*\}/,
+      `"velt/net/http/server": { path: "${REPO}/packages/http-server" }`,
     ),
   );
   await s.ok(name, ["fmt", "package.velt"]);
@@ -106,6 +106,12 @@ describe("a new package with segments in its name", () => {
     const readme = s.read("kit/README.md");
     expect(readme).toContain("velt add acme/kit --path ../kit ");
     expect(readme).toContain(`from "acme/kit";`);
+    await s.ok("", ["new", "acme/3d"]);
+    expect(s.read("3d/package.velt")).toContain(`name: "acme/3d"`);
+    await s.ok("3d", ["build"]);
+    expect(s.has(`3d/target/velt/3d${EXE_SUFFIX}`)).toBe(true);
+    expect(await s.fails("", ["new", "3d"])).toContain("starting with a letter");
+    expect(await s.fails("", ["new", "acme/3"])).toContain("with a letter among them");
     expect(await s.fails("", ["new", "acme/con"])).toContain("the segment `con`");
     expect(await s.fails("", ["new", "std/hello"])).toContain("reserved");
   });
@@ -130,7 +136,7 @@ describe("velt init", () => {
     // The README stays, .gitignore gets `target/`, and .gitattributes the line that makes GitHub
     // highlight `.velt` files.
     expect(s.read("My Tool/README.md")).toBe("my readme\n");
-    expect(s.read("My Tool/.gitignore")).toBe("*.log\ntarget/\n");
+    expect(s.read("My Tool/.gitignore")).toBe("*.log\ntarget/\npackage.local.velt\n");
     expect(s.read("My Tool/.gitattributes")).toBe(
       "* text=auto\n*.velt linguist-language=TypeScript\n",
     );
@@ -147,6 +153,19 @@ describe("velt init", () => {
     expect(s.has("w/src/lib.velt")).toBe(true);
     mkdirSync(s.path("w/sub"));
     expect(await s.fails("w/sub", ["init"])).toContain("already inside package");
+  });
+
+  it("leaves `velt` to the workspace that lists the package", async () => {
+    const s = await Sandbox.make();
+    s.write("velt.workspace.velt", `export const workspace: Workspace = { members: ["*", "!x"] };
+`);
+    await s.ok("", ["new", "m", "--lib"]);
+    await s.ok("", ["new", "x", "--lib"]);
+    expect(s.read("m/package.velt")).not.toContain("velt:");
+    expect(s.read("x/package.velt")).toContain("velt:");
+    mkdirSync(s.path("n"));
+    await s.ok("n", ["init"]);
+    await s.ok("", ["check", "--workspace"]);
   });
 
   it("--editor adds only the files that are missing", async () => {

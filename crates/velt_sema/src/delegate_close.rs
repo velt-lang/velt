@@ -30,7 +30,7 @@ pub(crate) fn finish(cx: &mut Ctx, any_call_names: &[String]) -> bool {
         made: FxHashSet::default(),
         found: false,
     };
-    for d in cx.defs.iter_mut() {
+    for (_, d) in cx.defs.present_mut() {
         if let Some(Def::Fn(f)) = d {
             held.made.clear();
             visit::block(&mut f.body.block, &mut held);
@@ -48,7 +48,7 @@ pub(crate) fn finish(cx: &mut Ctx, any_call_names: &[String]) -> bool {
         unit,
         promise_unit,
     };
-    for d in cx.defs.iter_mut() {
+    for (_, d) in cx.defs.present_mut() {
         if let Some(Def::Fn(f)) = d {
             visit::block(&mut f.body.block, &mut v);
         }

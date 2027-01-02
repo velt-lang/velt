@@ -386,7 +386,8 @@ impl Plain {
                     }
                 }
             }
-            S::LetPat { init, .. } | S::Expr(init) | S::Return(Some(init)) => self.expr(init),
+            S::LetPat { init, .. } => self.expr(init),
+            S::Expr(init) | S::Return(Some(init)) => self.expr(init),
             S::Return(None) | S::Break(_) | S::Continue(_) => {}
             S::If { cond, then, els } => {
                 self.expr(cond);

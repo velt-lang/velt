@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "name": "velt/net/http/server",
+      "version": "0.1.0",
+      "source": "path+../http-server"
+    }
+  ]
+}

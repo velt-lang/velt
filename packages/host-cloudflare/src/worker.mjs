@@ -1,4 +1,4 @@
-// The entry of a Cloudflare Worker built with `velt build --host host-cloudflare`: Workers' module
+// The entry of a Cloudflare Worker built with `velt build --host velt/cloudflare/host`: Workers' module
 // syntax over the runtime glue's host-neutral server core (velt_serve.mjs, beside this file in
 // the build's directory, with the program and the host modules it imports).
 //

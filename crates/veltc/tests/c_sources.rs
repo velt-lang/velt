@@ -10,6 +10,11 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 mod c_source_platforms;
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+mod c_sources_ahead;
+mod c_sources_beside;
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+mod c_sources_handed;
 mod no_window;
 #[allow(dead_code)]
 mod reload_support;
@@ -169,6 +174,15 @@ fn a_package_s_c_sources_build_and_link_in_every_mode() {
         .unwrap_or_else(|e| panic!("{e}"));
 }
 
+/// `dir/home`, where zig has the target's C runtime, for a test that waits for a `velt dev` which builds
+/// `dir/tiny`: its first library for a target builds the runtime, minutes on Windows.
+#[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+fn home_with_the_c_runtime(dir: &Path) -> PathBuf {
+    let home = zig_home::home(dir);
+    ok(velt(&dir.join("tiny"), &home, &[], &["native", "build"]));
+    home
+}
+
 /// A zig that builds nothing: it writes the files it is asked for, and fails while a file `fail` is
 /// beside it.
 #[cfg(unix)]
@@ -266,10 +280,15 @@ fn a_changed_source_rebuilds_and_an_unchanged_one_does_not() {
             "an unchanged build ran zig or lost its library (release: {release})"
         );
     }
-    // A bundle gone is built again, though nothing else changed.
+    // A bundle gone is there again, though nothing else changed: from the build cache, and without that
+    // it is built.
     let bundles = tiny.join("target/velt-native");
-    std::fs::remove_dir_all(bundles.join(host_triple(&bundles))).unwrap();
-    let o = velt(&app, &home, &no_zig, &["run", "--release"]);
+    let bundle = bundles.join(host_triple(&bundles));
+    std::fs::remove_dir_all(&bundle).unwrap();
+    assert_eq!(run_host(&app, &home, &no_zig, true), "42\n4\n9\n");
+    std::fs::remove_dir_all(&bundle).unwrap();
+    let no_cache = [no_zig[0], ("VELT_BUILD_CACHE", "off")];
+    let o = velt(&app, &home, &no_cache, &["run", "--release"]);
     assert!(!o.status.success(), "{}", text(&o));
     assert!(text(&o).contains("no-such-zig"), "{}", text(&o));
     assert_eq!(run_host(&app, &home, &[], true), "42\n4\n9\n");
@@ -705,7 +724,9 @@ fn a_published_package_needs_no_zig() {
     assert!(sources.is_some() || find_file(&home.join("registry"), "tiny.c").is_some());
     let musl = |envs: &[(&str, &str)]| {
         let args = ["build", "--target", "x86_64-unknown-linux-musl"];
-        let o = velt(&user, &home, envs, &args);
+        // The machine's build cache may have the library.
+        let envs = [envs, &[("VELT_BUILD_CACHE", "off")]].concat();
+        let o = velt(&user, &home, &envs, &args);
         assert!(!o.status.success(), "{}", text(&o));
         text(&o)
     };

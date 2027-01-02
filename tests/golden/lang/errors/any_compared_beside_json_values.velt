@@ -1,0 +1,19 @@
+// Beside comparisons of two `JsonValue`s, which tell no copy of an object from its source, one with an
+// `any` on a side does: it may be the copy. The error names where the copy is made dynamic.
+type Stand = { readonly at: number; readonly scale: number; readonly name: string };
+type Place = { readonly at: number; readonly scale: number };
+
+const stand: Stand = { at: 1.5, scale: 2, name: "a" };
+const kept: Place = stand;
+const held: any = { place: kept };
+
+function same(a: JsonValue, b: JsonValue): boolean {
+  return a === b;
+}
+
+function isIt(a: any, b: JsonValue): boolean {
+  return a === b;
+}
+
+const one = JSON.parseValue("[1]");
+console.log(same(one, one), isIt(held.place, one), stand.name);

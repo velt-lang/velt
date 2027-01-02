@@ -178,7 +178,7 @@ fn f_fingerprint(v: &Variant, mode: Mode) -> Fingerprint {
     }
     let field = Place {
         local: Local(0),
-        proj: vec![Proj::Deref(Ty::Agg(point)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(point)), Proj::Field(1)].into(),
     };
     f.blocks = vec![
         BasicBlock {
@@ -572,13 +572,20 @@ fn thrower_fingerprint(lines: usize, mode: Mode) -> Fingerprint {
     };
     let v = crate::lower_with(&hir, &opts);
     let f = super::user_fn(&v, "f");
-    let set = crate::mangle::mangle(velt_common::std_hook!(set_thrown_at));
-    let records = super::frozen_uncaught::calls(&v, f).contains(&set);
-    assert!(records, "`f` records no location:\n{v}");
+    let calls = super::frozen_uncaught::calls(&v, f);
+    // Its own throw's place, and that of its calls of `g` where `g` recorded none: one call each.
+    for (hook, times) in [
+        (velt_common::std_hook!(set_thrown_at), 1..),
+        (velt_common::std_hook!(fill_thrown_at), 2..),
+    ] {
+        let hook = crate::mangle::mangle(hook);
+        let n = calls.iter().filter(|c| **c == hook).count();
+        assert!(times.contains(&n), "{n} calls of {hook} in `f`:\n{v}");
+    }
     Canon::new(&v, mode).function(f)
 }
 
-/// Lowered code hands `setThrownAt` the location itself: a temporary computed before the call
+/// Lowered code hands `setThrownAt` and `fillThrownAt` the location itself: a temporary computed before the call
 /// would hold it, and moving a line would change every function that throws.
 #[test]
 fn moving_a_throw_to_another_line_changes_no_hot_reload_fingerprint() {
@@ -615,7 +622,7 @@ fn a_hook_call_through_its_function_or_its_entry_is_the_same_for_the_state_key()
         f
     };
     let hook_fn = Function::new(
-        crate::mangle::mangle(&hook.qualified()),
+        crate::mangle::mangle(hook.qualified()),
         vec![],
         Ty::Unit,
         Linkage::Internal,
@@ -662,6 +669,35 @@ fn a_hook_call_through_its_function_or_its_entry_is_the_same_for_the_state_key()
         b.function_hooks_as_entries(fb),
         c.function_hooks_as_entries(fc)
     );
+}
+
+/// Each word that names a hook's function is its entry point, wherever it stands; no other word is, nor
+/// one the name is a part of.
+#[test]
+fn a_hook_is_spelled_as_its_entry_in_any_place() {
+    use crate::fingerprint::{fingerprint, hooks_as_entries};
+    use velt_common::std_hooks::{prebuilt, HOOKS};
+    let mut hooks = HOOKS.iter().filter(|h| h.prebuilt);
+    let mut next = || {
+        let h = hooks.next().expect("two prebuilt hooks");
+        (crate::mangle::mangle(h.qualified()), prebuilt::symbol(h))
+    };
+    let ((a, to_a), (b, to_b)) = (next(), next());
+    let same = |text: String, spelled: String| {
+        assert_eq!(hooks_as_entries(&text), fingerprint(&spelled), "{text}");
+    };
+    same(format!("F{a}"), format!("E{to_a}"));
+    same(
+        format!("fn F{a} F{b}\nF{b}\n F{a} Fé\n"),
+        format!("fn E{to_a} E{to_b}\nE{to_b}\n E{to_a} Fé\n"),
+    );
+    for text in [
+        "".into(),
+        "F".into(),
+        format!("F{a}x xF{a} {a} F_{b}\nFF{a}"),
+    ] {
+        same(text.clone(), text);
+    }
 }
 
 /// A static counts by its bytes, however alike two look written out, by their number and by its
@@ -728,7 +764,7 @@ fn a_function_s_text_names_each_type_and_place() {
     for n in [0, 9, 10, 1_203, u32::MAX] {
         let place = Place {
             local: Local(n),
-            proj: vec![Proj::Field(n)],
+            proj: [Proj::Field(n)].into(),
         };
         f.blocks = vec![BasicBlock {
             stmts: vec![],

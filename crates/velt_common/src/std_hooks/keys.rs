@@ -64,6 +64,8 @@ keys! {
     // `xs.reduce(f)` without an initial value (`velt_sema` `method_call.rs`).
     array_reduce_first => "ARRAY_REDUCE_FIRST", "arrayReduceFirst";
     array_reduce_right_first => "ARRAY_REDUCE_RIGHT_FIRST", "arrayReduceRightFirst";
+    // `xs.splice(i, n);` whose removed elements nothing takes (`velt_sema` `unused_splice.rs`).
+    array_cut => "ARRAY_CUT", "arrayCut";
     // JsonValue: what `console.log` prints a value with (`velt_vir` `glue/format.rs`), what
     // appends one's text (velt/encoding/json/append) and what decoders read one with
     // (velt/encoding/json/generate/read_value).
@@ -89,9 +91,14 @@ keys! {
     map_load => "MAP_LOAD", "mapLoad";
     map_step => "MAP_STEP", "mapStep";
     map_store => "MAP_STORE", "mapStore";
-    // A step of a loop through `any` over an iterator (std/lang/hooks/any_walk.velt).
+    // What a loop through `any` walks a Map or a Set by (std/lang/hooks/any_walk.velt), and its step
+    // over an iterator.
+    map_walk => "MAP_WALK", "mapWalk";
+    set_walk => "SET_WALK", "setWalk";
     any_next => "ANY_NEXT", "anyNext";
     any_value => "ANY_VALUE", "anyValue";
+    // What `re.lastIndex = n` calls for a number, not the setter, which takes any value.
+    set_last_index => "SET_LAST_INDEX", "setLastIndex";
     // Generator, AsyncGenerator: `return(value)` called through `any`, which finishes with
     // `value` (`velt_vir` `any_generator.rs`).
     generator_return_value => "GENERATOR_RETURN_VALUE", "generatorReturnValue";
@@ -127,6 +134,7 @@ keys! {
     record_map => "RECORD_MAP", "recordMap";
     record_perm => "RECORD_PERM", "recordPerm";
     record_positions => "RECORD_POSITIONS", "recordPositions";
+    record_put => "RECORD_PUT", "recordPut";
     record_set => "RECORD_SET", "recordSet";
     record_size => "RECORD_SIZE", "recordSize";
     record_spread_takes => "RECORD_SPREAD_TAKES", "recordSpreadTakes";

@@ -154,13 +154,14 @@ pub(super) enum Work {
     /// `(state, visit, ctx)`: the trace glue of a generator instance's state, in a program with
     /// weak references (async_fn/gen_trace.rs).
     GenTrace(DefId, Vec<TyId>),
-    /// `(state: ptr)`: the initializer of module state slots `from..to` (module_state.rs):
-    /// the state's own (`0..deferred`), or the root file's slots its `main` initializes.
-    ModuleInit(u32, u32),
+    /// `(state: ptr)`: the initializer of some of the module state's slots (module_state.rs).
+    ModuleInit(super::module_state::Slots),
     /// `(state: ptr)`: the initializer of one module state slot, in a program for `velt dev`
     /// alone: `ModuleInit` calls it, and a reload that changed it runs it over the running value
     /// (module_state.rs, std's module_blocks.velt `takeOver`).
     ModuleSlot(u32),
+    /// The drop of one slot of the module state, for `velt dev` alone: `ModuleDrop` calls it.
+    ModuleSlotDrop(u32),
     /// `(out: ptr)`: the value of a constant evaluated at each use, in a program for `velt dev`
     /// alone (constant_fn.rs).
     Constant(DefId),
@@ -189,6 +190,42 @@ pub(super) enum Work {
     CTrampoline(TyId, u32),
     /// The entry std's drain calls for such a callback's queued calls (c_callback.rs).
     CDrain(TyId, u32),
+}
+
+impl Work {
+    /// Is it run in one mode alone (`Cx::in_mode`): built for one already, or of the kind that counts
+    /// nothing a lock may hold?
+    pub(super) fn has_one_mode(&self) -> bool {
+        matches!(
+            self,
+            Work::Checked(_)
+                | Work::Read(_)
+                | Work::ReadOwn(_)
+                | Work::ByMode(_)
+                | Work::Deferred(_)
+                | Work::Main
+                | Work::ModuleInit(..)
+                | Work::ModuleSlot(_)
+                | Work::ModuleSlotDrop(_)
+                | Work::Constant(_)
+                | Work::ModuleDrop
+                | Work::ModuleCopy
+                | Work::StaticsDrop
+                | Work::CExport(_)
+                | Work::CThunk(..)
+                | Work::CTrampoline(..)
+                | Work::CDrain(..)
+                | Work::AddressThunk(..)
+                | Work::ArrayGrow
+                | Work::ArrayTooLong
+                | Work::RcOverflow
+                | Work::ArrayAppend(_)
+                | Work::ArrayOwnerDrop
+                | Work::KeyOrderMove
+                | Work::Oob(_)
+                | Work::UndefinedIndex(..)
+        )
+    }
 }
 
 impl Cx<'_> {

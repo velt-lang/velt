@@ -243,7 +243,11 @@ impl FnCx<'_, '_> {
         let mut call_args = vec![held, key, v, g];
         call_args.extend(flags);
         let i64_ = self.cx.ty.i64;
-        call_args.push(self.mk(H::Lit(hir::Lit::Int(given)), i64_, at));
+        call_args.push(self.mk(
+            H::Lit(hir::Lit::Int(velt_common::U128::new(given))),
+            i64_,
+            at,
+        ));
         let call = H::Call {
             callee: hir::Callee::Def(f, vec![]),
             args: call_args,
@@ -264,7 +268,7 @@ impl FnCx<'_, '_> {
         };
         let is = |op: ast::BinaryOp, value: u128| {
             let answer = ast::Lit::Int {
-                value,
+                value: velt_common::U128::new(value),
                 suffix: None,
             };
             let kind = ast::ExprKind::Binary {
@@ -288,7 +292,7 @@ impl FnCx<'_, '_> {
         }
         let error = synth(
             ast::ExprKind::New {
-                class: ast::TypeExpr {
+                class: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![ast::Ident {
                             name: "TypeError".to_string(),
@@ -297,14 +301,14 @@ impl FnCx<'_, '_> {
                         args: vec![],
                     },
                     span,
-                },
+                }),
                 args: vec![msg],
             },
             span,
         );
         let stmt = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond,
+                cond: Box::new(cond),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Throw(error),
@@ -346,7 +350,7 @@ impl FnCx<'_, '_> {
         );
         let error = synth(
             ast::ExprKind::New {
-                class: ast::TypeExpr {
+                class: Box::new(ast::TypeExpr {
                     kind: ast::TypeExprKind::Named {
                         path: vec![ast::Ident {
                             name: "TypeError".to_string(),
@@ -355,14 +359,14 @@ impl FnCx<'_, '_> {
                         args: vec![],
                     },
                     span,
-                },
+                }),
                 args: vec![id],
             },
             span,
         );
         let stmt = ast::Stmt {
             kind: ast::StmtKind::If {
-                cond,
+                cond: Box::new(cond),
                 then: ast::Block {
                     stmts: vec![ast::Stmt {
                         kind: ast::StmtKind::Throw(error),

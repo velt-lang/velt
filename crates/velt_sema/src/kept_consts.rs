@@ -28,6 +28,12 @@ pub(crate) fn keep(cx: &mut Ctx, d: DefId) -> bool {
         && !cx.modules[g.module].is_std
         && g.ty != cx.ty.error
         && !crate::body::holds_promise_by_value(cx, g.ty, 0);
+    // A package's in std's unit, whose code was checked with a value at each use (its own
+    // constants that read this one too): this check doesn't count.
+    if keepable && cx.is_frozen(d) {
+        crate::units::at::check_again(format_args!("it keeps or changes a constant of one"));
+        return true;
+    }
     if keepable {
         set_stored(cx, d, true);
         cx.kept_consts.push(d);
@@ -45,6 +51,8 @@ pub(crate) struct ForFns {
     pub kept: Vec<DefId>,
     /// The parameters only called (`crate::called_params`), found on first use.
     pub called: Option<FxHashSet<velt_common::Span>>,
+    /// Those of any function that were asked about (`crate::source_answers::ask_again`).
+    pub asked: FxHashSet<velt_common::Span>,
 }
 
 /// [`keep`] for a use of a function that is a part of `d` as a value (`body/expr/per_use.rs`): the

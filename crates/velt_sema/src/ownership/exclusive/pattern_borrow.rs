@@ -48,12 +48,12 @@ pub(super) fn mark_changed(
         // Checked as `const name = <part>`.
         let mut alone = Stmt {
             kind: S::LetPat {
-                pat: Pat {
+                pat: Box::new(Pat {
                     ty: part.ty,
                     span: part.span,
                     kind: PatKind::Binding(name, UseMode::Borrow),
-                },
-                init: part,
+                }),
+                init: Box::new(part),
             },
             span,
         };
@@ -99,7 +99,7 @@ fn parts(pat: &Pat, base: &Expr, out: &mut Vec<(LocalId, Expr)>) {
         }
         PatKind::Array { elems, .. } => {
             for (i, p) in elems.iter().enumerate() {
-                let index = Box::new(part(p, E::Lit(Lit::Int(i as u128))));
+                let index = Box::new(part(p, E::Lit(Lit::Int(velt_common::U128::new(i as u128)))));
                 let base = Box::new(base.clone());
                 let mode = UseMode::Borrow;
                 parts(p, &part(p, E::Index { base, index, mode }), out);

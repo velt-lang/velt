@@ -30,7 +30,7 @@ impl FnCx<'_, '_> {
         }
         let index = match args {
             [i] => match &i.kind {
-                ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => u32::try_from(*value).ok(),
+                ast::ExprKind::Lit(ast::Lit::Int { value, .. }) => u32::try_from(value.get()).ok(),
                 _ => None,
             },
             _ => None,
@@ -65,7 +65,7 @@ impl FnCx<'_, '_> {
         }
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant,
             args: vec![],
         };

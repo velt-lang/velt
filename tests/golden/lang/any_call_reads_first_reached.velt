@@ -1,0 +1,45 @@
+// An argument replaces the method of the very call it is in, by code it reaches in some way: the call
+// is of the method read before. Between the lines `back` puts the first one there again.
+const o: any = { m: (k: any) => "a" + k, n: 0 };
+function swap(): number { o.m = (k: any) => "b" + k; return 1; }
+function back(): void { o.m = (k: any) => "a" + k; }
+function say(what: string, x: any): void { console.log(what, x, o.m(0)); back(); }
+
+function far(n: number): number { return n === 0 ? swap() : far(n - 1); }
+say("chain", o.m(far(3)));
+class By { x: number; constructor() { this.x = swap(); } }
+say("constructor", o.m(new By().x));
+class Field { x = swap(); }
+say("field value", o.m(new Field().x));
+class Sub extends By { y = 2; }
+say("base class", o.m(new Sub().y));
+class Get { get v(): number { return swap(); } }
+const got = new Get();
+say("getter", o.m(got.v));
+const given: any = { get v(): number { return swap(); } };
+say("getter of any", o.m(given.v));
+say("callback", o.m([1, 2].map(() => swap()).length));
+say("sort", o.m([2, 1].sort((a, b) => a - b - swap() + 1).length));
+const held = (): number => swap();
+say("arrow", o.m(held()));
+const list: (() => number)[] = [held];
+say("from a list", o.m(list[0]!()));
+interface Runs { run(): number; }
+class Runner implements Runs { run(): number { return swap(); } }
+const runs: Runs = new Runner();
+say("interface", o.m(runs.run()));
+function* each(): Generator<number> { yield swap(); }
+say("spread", o.m([...each()].length));
+function late(k: number = swap()): number { return k; }
+say("default", o.m(late()));
+function put(on: any, key: string): number { on[key] = (k: any) => "c" + k; return 2; }
+say("computed", o.m(put(o, "m")));
+say("in an object", o.m({ a: [swap()] }.a[0]));
+say("either", o.m(o.n > 0 ? 1 : swap()));
+
+// These replace nothing.
+let count = 0;
+function counts(): number { count++; return count; }
+class Plain { v: number; constructor(v: number) { this.v = v; } }
+const at = { k: 5 };
+say("none", [o.m(counts()), o.m(new Plain(4).v), o.m(at.k * 2 + 1), o.m([at.k][0])].join());

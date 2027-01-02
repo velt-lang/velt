@@ -30,6 +30,10 @@ impl super::Cx<'_> {
 
 impl FnLower<'_, '_> {
     /// The type of `ThisFn`, when the program has it.
+    pub(super) fn has_this_fns(&mut self) -> bool {
+        self.this_fn_ty().is_some()
+    }
+
     fn this_fn_ty(&mut self) -> Option<TyId> {
         let d = self.cx.class_loaded(STD_THIS_FN)?;
         Some(self.cx.intern(TyKind::Adt(d, vec![])))
@@ -267,7 +271,7 @@ impl FnLower<'_, '_> {
         (argv, argc, out): (Operand, Operand, Operand),
     ) -> Option<Operand> {
         let t = self.this_fn_ty().or_else(|| self.cx.prelude_proxy_ty())?;
-        self.cx.note_any_apply();
+        self.cx.note_any_slot(super::any_member::SLOT_APPLY);
         let args = vec![data, desc, this, argv, argc, out];
         Some(self.call_glue(super::glue::Glue::AnyApplyThis, t, args))
     }

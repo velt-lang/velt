@@ -96,3 +96,54 @@ fn a_kept_check_stands_where_its_list_was_cut() {
     assert_eq!(at(7).cut(at(3)), at(3));
     assert_eq!(at(2).cut(at(3)), at(2));
 }
+
+fn write(cx: &mut Ctx, site: u32) {
+    let span = velt_common::Span {
+        lo: site,
+        hi: site + 1,
+        ..velt_common::Span::DUMMY
+    };
+    cx.object_copies.record_writes.push((cx.ty.str_, span));
+}
+
+/// A cast trial drops a write before the next mark. A second trial reaches
+/// the same length and keeps a child when it rolls back to that mark.
+fn trials(cx: &mut Ctx, own: bool) {
+    enter(cx);
+    write(cx, 1);
+    let before = cx.object_copies.mark();
+    write(cx, 2);
+    made_once(cx, |cx| write(cx, 3));
+    cx.object_copies.rollback(before);
+    let mark = Mark::here(cx);
+    write(cx, 4);
+    made_once(cx, |cx| write(cx, 5));
+    if own {
+        mark.rollback_own(cx);
+    } else {
+        mark.rollback_keeping_bodies(cx);
+    }
+}
+
+#[test]
+fn an_earlier_child_cannot_stand_past_one_kept_at_the_mark() {
+    let mut cx = Ctx::new(&[], 0);
+    trials(&mut cx, false);
+    let sites: Vec<_> = children(&cx).iter().map(|n| n.at.record_writes).collect();
+    assert_eq!(sites, [1, 1]);
+}
+
+#[test]
+fn a_write_by_a_kept_child_survives_before_the_next_parent_write() {
+    let mut cx = Ctx::new(&[], 0);
+    trials(&mut cx, true);
+    write(&mut cx, 6);
+    leave(&mut cx, Of::Once);
+    let sites: Vec<_> = cx
+        .object_copies
+        .record_writes
+        .iter()
+        .map(|(_, span)| span.lo)
+        .collect();
+    assert_eq!(sites, [1, 3, 5, 6]);
+}

@@ -117,7 +117,15 @@ const READ: &str = "const p = new Proxy({ a: 1 } as any, {});\nconsole.log(p.a a
 /// view.velt's `viewGet` (822), and an array's methods take the rest (92,290 on Windows before,
 /// 96,090 with it). `Reflect.get` asks a proxy at one place: at two, the traps' read is compiled
 /// twice (2,700 lines, 98,468 in all).
-const READ_BUDGET: usize = 96_100;
+/// About 8,900 more since an error is one type for every function (#7066): `p.a as number` may throw
+/// out of `main`, which reports it as Node does (std's `uncaughtHeader`, about 1,100), and an error
+/// is held as `any`, whose tables for std's eleven error classes are some 5,000 lines. 104,913 on
+/// Linux (Windows counts about 4,700 more).
+/// About 1,700 more since keys and reads of an `any` throw all they refuse (#8453): a read whose
+/// error goes on is a call of `Glue::ProxyGetTry` (133), and `Reflect.get` +316, the `get` trap's
+/// read +400, `viewGet` +118. That call takes the instance the slots' glue calls; with one of its
+/// own it was 3,317 more. 106,587 on Windows and 100,879 on Linux before, 108,312 and 102,617 with it.
+const READ_BUDGET: usize = 110_000;
 
 #[test]
 fn one_proxy_stays_within_its_budget() {
@@ -126,6 +134,17 @@ fn one_proxy_stays_within_its_budget() {
     assert!(
         lines <= READ_BUDGET,
         "one `new Proxy` is {lines} lines of release IR, over its budget of {READ_BUDGET}"
+    );
+    // The `get` trap's read stands twice: the one the glue calls, and the one that takes its
+    // caller's place as an argument. A third (about 3,300 lines) says a line of std's own.
+    let reads = (ir.lines())
+        .filter(|l| {
+            l.starts_with("define ") && l.contains("N5ProxyM29_ef_bf_bfSymbol_28proxyGet_29")
+        })
+        .count();
+    assert!(
+        reads <= 2,
+        "the `get` trap's read is compiled {reads} times"
     );
     // Nothing formats a dynamic value: no quoting of a string inside a container
     // (std/lang/hooks/inspect_quote, about 2,100 lines), which only format glue reaches.
@@ -189,8 +208,11 @@ const PRINTS_ANY: &str = "const a: any = { a: 1 };\nconsole.log(a.a);\n";
 /// Linux (78,361 before). 1,653 more on Windows since std's callers of `joinedText`
 /// (std/lang/string/text_parts.velt) always have it inlined, so that a program is the same whatever
 /// the build cache holds (#7569): 83,475 there. LLVM inlined it on Linux before too, which stays at 79,021.
-/// A real build links them prebuilt.
-const PRINTS_ANY_BUDGET: usize = 84_200;
+/// A real build links them prebuilt. About 2,830 more since `a.a` of a `null` throws (#7066), where it
+/// ended the program by a panic: std's `keyTypeError` makes the `TypeError` (555 lines), whose class
+/// comes along (`errorText` 315, the rest of `Error` about 390), and `main` reports what nobody catches
+/// (1,467): 86,304 on Windows, 81,853 on Linux.
+const PRINTS_ANY_BUDGET: usize = 87_000;
 
 #[test]
 fn printing_an_any_stays_within_its_budget() {
@@ -555,25 +577,25 @@ console.log(r.a);
     assert!(functions_of("setTimeout(() => console.log(1), 1);\n", "sched") > 0);
 }
 
-/// A generator that calls through `any`, given to an iterable type that names no error: what it
-/// throws ends the program (std/lang/iterator/uncaught.velt).
-const ENDS: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
+/// A generator that calls through `any`, given to an iterable type: what it throws is thrown where
+/// the values are read.
+const READ_AS_ITERABLE: &str = "const api: any = { check: (k: number) => { if (k < 0) throw new Error(\"a\"); return k; } };
 function* each(n: number): Generator<number> { for (let i = 0; i < n; i++) yield api.check(i) as number; }
 function sum(xs: Iterable<number>): number { let s = 0; for (const x of xs) s += x; return s; }
 try { api.check(-2); } catch (e) { console.log(\"caught\"); }
 console.log(sum(each(3)));
 ";
 
-/// Reporting that error needs no task, so a program without async code gets no executor for it
-/// (about 210 KB of a release executable, #6680).
+/// That needs no task, so a program without async code gets no executor for it (about 210 KB of a
+/// release executable, #6680).
 #[test]
-fn a_generator_that_ends_the_program_brings_no_executor() {
+fn a_generator_read_as_an_iterable_brings_no_executor() {
     let run = "P4langP5hooksP10sched__run";
-    let ir = release_ir(ENDS);
-    assert!(ir.contains("endUncaught"), "nothing ends the program");
+    let ir = release_ir(READ_AS_ITERABLE);
     assert!(!ir.contains(run), "the executor in a program without tasks");
     // The same name in a program with one: the test looks for the right one.
-    let task = format!("{ENDS}async function later() {{ await sleep(1); }}\nlater();\n");
+    let task =
+        format!("{READ_AS_ITERABLE}async function later() {{ await sleep(1); }}\nlater();\n");
     assert!(release_ir(&task).contains(run), "no executor for a task");
 }
 
@@ -588,7 +610,7 @@ const one: P = { a: 1, b: \"x\" };
 const seen: { a?: number } = one;
 console.log(pr.a, seen.a ?? 0, Object.keys(one).length);
 ";
-    let views = "hooksP11array__viewN13arrayViewSync_T6string";
+    let views = "hooksP11array__viewN15arrayViewSyncAt_T6string";
     assert_eq!(functions_of(two, views), 0);
     // What the test looks for is there in a program that has such a view.
     let view = format!("{two}const xs: any = [\"a\", 1];\nconst ys = xs as string[];\nys.push(\"b\");\nconsole.log(xs.length);\n");

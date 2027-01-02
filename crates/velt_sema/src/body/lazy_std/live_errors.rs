@@ -6,7 +6,8 @@ use rustc_hash::FxHashSet;
 use velt_common::std_hooks::hook_index as h;
 use velt_common::std_hooks::HookSet;
 
-use super::{held, live_insts, mark_hook, note_prints};
+use super::circular::{held, live_insts};
+use super::{mark_hook, note_prints};
 use crate::body::lazy_std::{hook_stubs, lowers};
 use crate::ctx::Ctx;
 use crate::hir::{DefId, TyId, TyKind};
@@ -71,7 +72,8 @@ pub(super) fn demand(cx: &mut Ctx, demanded: &HookSet) -> bool {
     if !cx.lazy.live.error_prints.found {
         let live = &cx.lazy.live;
         let now = (
-            live.error_prints.types.len(),
+            // (Whether the program holds a promise is known only as its code is walked.)
+            live.error_prints.types.len() * 2 + usize::from(live.promises),
             cx.lazy.dyn_held.len() + live.held.targs.len(),
             live.adts.len(),
             cx.impls.len(),
@@ -136,6 +138,11 @@ fn may_print_error(cx: &mut Ctx) -> bool {
         }
         // A type whose fields never end: the program is rejected (`crate::expansive_types`).
         if matches!(&kind, TyKind::Adt(d, a) if cx.cut_growing(*d, a)) {
+            continue;
+        }
+        // Printed as `Promise { <rejected> reason }`: one of std's own doesn't get into what a program
+        // prints that holds none itself.
+        if matches!(kind, TyKind::Promise(..)) && !cx.lazy.live.promises {
             continue;
         }
         let is_error = match &kind {

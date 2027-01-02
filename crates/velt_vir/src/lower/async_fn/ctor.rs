@@ -21,15 +21,17 @@ use crate::lower::{cint, ice, unit, Cx, FnLower};
 use crate::vir::{self, BinOp, Function, Local, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 impl<'c, 'h> FnLower<'c, 'h> {
-    /// A fresh (unpolled) state at `dst`: tag 0 and every stored input.
+    /// A fresh (unpolled) state of `def` at `dst`: tag 0 and every stored input.
     pub(in crate::lower) fn init_state(
         &mut self,
+        def: DefId,
         info: &AsyncInfo,
         dst: &Place,
         vals: Vec<Option<Operand>>,
         spawned: bool,
     ) {
         self.assign(proj(dst, Proj::Field(0)), Rvalue::Use(cint(0, Ty::U32)));
+        self.note_state_made(def);
         for (i, v) in vals.into_iter().enumerate() {
             if let (Some(Some(field)), Some(v)) = (info.inputs.get(i), v) {
                 self.store(proj(dst, Proj::Field(*field)), v);
@@ -156,9 +158,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
             _ => None,
         };
+        // What the environment holds was asked about when it was handed over, and it holds that
+        // still: nothing is reported of the copies made from it.
         if let (Some(given), Some(env)) = (&given, env) {
             let env = Operand::Copy(Place::local(env));
-            lw.when_given(given, |lw| lw.park_transfer(env, false));
+            lw.when_given(given, |lw| {
+                lw.park_transfer(env, false);
+                lw.xfer_quiet(true);
+            });
         }
         // Two captures that reach one object get one copy of it (#6555).
         let as_one = lw.copied_captures(def) > 1;
@@ -187,10 +194,13 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         if let (Some(given), Some(env)) = (&given, env) {
             let env = Operand::Copy(Place::local(env));
-            lw.when_given(given, |lw| lw.park_transfer(env, true));
+            lw.when_given(given, |lw| {
+                lw.xfer_quiet(false);
+                lw.park_transfer(env, true);
+            });
         }
         let s = lw.temp(Ty::Agg(info.state));
-        lw.init_state(&info, &Place::local(s), vals, false);
+        lw.init_state(def, &info, &Place::local(s), vals, false);
         (lw, params, info, s, out)
     }
 
@@ -304,7 +314,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let value = match vt {
             Ty::Agg(_) => Operand::Copy(Place {
                 local: l,
-                proj: vec![Proj::Deref(vt)],
+                proj: [Proj::Deref(vt)].into(),
             }),
             _ => Operand::Copy(Place::local(l)),
         };
@@ -352,7 +362,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let st = lw.new_local(Ty::Ptr, Some("state".into()));
         let tag = Place {
             local: st,
-            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)].into(),
         };
         let t = lw.rvalue_temp(
             Ty::U32,
@@ -390,9 +400,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let owned: Vec<Option<TyId>> = (args.iter().zip(&modes))
             .map(|(a, m)| self.state_owns(a, *m).then_some(a.ty))
             .collect();
-        self.transfer_given(&mut vals, &owned);
+        // (The object of a method is no argument: nothing at the call shows that it is copied.)
+        let method = self.cx.fn_def(def).self_ty.is_some();
+        self.transfer_given(&mut vals, &owned, |i| method && i == 0);
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vals, true);
+        self.init_state(def, &info, &Place::local(s), vals, true);
         Some((info, s))
     }
 
@@ -465,9 +477,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }));
         }
         // The task may run on another thread: its captures are transferred.
-        self.transfer_given(&mut vals, &owned);
+        self.transfer_given(&mut vals, &owned, |_| true);
         let s = self.temp(Ty::Agg(info.state));
-        self.init_state(&info, &Place::local(s), vals, true);
+        self.init_state(def, &info, &Place::local(s), vals, true);
         Some((info, s))
     }
 }

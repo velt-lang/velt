@@ -1,0 +1,22 @@
+a variable | a closure that changes captured `n` reported
+only the variable | a closure that changes captured `n` reported
+an object | a closure that changes captured `c` reported
+to several | a closure that changes captured `n` reported
+in a class | a closure that changes captured `n` reported
+an element | a closure that changes captured `n` reported
+a list | a closure that changes captured `n` reported
+through a function value | a closure that changes captured `n` reported
+two, the variable read after | a closure that changes captured `n` reported
+two, one stays | a closure that changes captured `n` reported
+two, to two tasks | a closure that changes captured `n` reported
+done with two | 111
+done with two, one reads | 101
+done with two by name | 212
+done with two in a list | 4
+done with two in a record | 103
+done with three | 1,11,11
+done with it | 2
+done with it by name | 3
+done with a list | 3
+the variable read before | 13
+changes nothing | 12

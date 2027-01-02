@@ -285,7 +285,8 @@ impl FnCx<'_, '_> {
     ) -> Option<hir::Expr> {
         let h = self.fn_own_read(obj, prop, want, span);
         if h.is_none() {
-            self.no_field(obj.ty, obj.span, prop);
+            let written = self.of_written_type(obj);
+            self.no_field(obj.ty, (obj.span, written), prop);
         }
         h
     }

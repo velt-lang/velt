@@ -171,8 +171,20 @@ impl FnLower<'_, '_> {
         }
         // A key the shape has no member for: one of those the object keeps, or a new one of them,
         // for a type whose objects keep keys it lacks (extra_keys.rs), which `AnySet` writes.
-        let kept = self.cx.extras_slot(ty).is_some();
-        self.ret_status(if kept { ST_SLOW } else { ST_ABSENT });
+        if self.cx.extras_slot(ty).is_none() {
+            return self.ret_status(ST_ABSENT);
+        }
+        // Of a frozen object neither: the view's write site throws, as for its fields.
+        if frozen.is_some() {
+            self.unless_frozen(&frozen, |s| {
+                if let Some((_, absent)) = s.extras_find(data, key, ty, None) {
+                    s.ret_status(ST_FROZEN_FIELD);
+                    s.switch_to(absent);
+                }
+                s.ret_status(ST_ABSENT);
+            });
+        }
+        self.ret_status(ST_SLOW);
     }
 
     /// The write of the `any` at `*v` to field `i` of the `ty` at `vp` (module docs).

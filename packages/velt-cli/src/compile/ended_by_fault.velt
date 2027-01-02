@@ -1,0 +1,19 @@
+// velt-cli (internal): the compiler ended by a fault. On Windows such a process says nothing itself, and
+// its exit code (an NTSTATUS) is all there is to know of it. On macOS and Linux `velt` has become the
+// compiler, whose end the shell names.
+
+/** The first NTSTATUS that is an error. */
+const FIRST_ERROR: i64 = 0xc0000000;
+/** `STATUS_CONTROL_C_EXIT`: the user's Ctrl-C. */
+const CONTROL_C: i64 = 0xc000013a;
+/** They run the program or its tests: the code may be the program's. */
+const RUN_PROGRAMS = ["run", "dev", "test"];
+
+/** What to say when `velt <command>` got `code` from the compiler; null when there is nothing. */
+export function faultOf(command: string, code: i32): string | null {
+  const status = (code as i64) & 0xffffffff;
+  if (status < FIRST_ERROR || status == CONTROL_C || RUN_PROGRAMS.includes(command)) {
+    return null;
+  }
+  return `velt: the compiler ended with 0x${status.toString(16).toUpperCase()}`;
+}

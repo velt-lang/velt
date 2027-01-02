@@ -1,0 +1,77 @@
+// A field added to an object through the `any` that holds it is there at a later cast that requires it: a
+// view, whose writes reach the object (#7757).
+interface Req {
+  b: number;
+}
+
+interface Both {
+  a: number;
+  b: number;
+}
+
+const o: any = { a: 1 };
+o.b = 5;
+const c = o as Req;
+c.b++;
+console.log(o.b, c.b);
+o.b = 9;
+console.log(c.b);
+
+// In a function, and given to a parameter.
+function add(x: any, v: number): void {
+  x.b = v;
+}
+
+function inc(r: Both): void {
+  r.b++;
+  r.a++;
+}
+
+const p: any = { a: 1 };
+add(p, 2);
+inc(p as Both);
+inc(p);
+console.log(p.a, p.b);
+
+// An instance of a class.
+class Point {
+  x = 1;
+  bump(): void {
+    this.x++;
+  }
+}
+
+const point = new Point();
+const held: any = point;
+held.b = 3;
+const seen = held as { b: number; x: number };
+seen.b++;
+seen.x = 9;
+point.bump();
+console.log(held.b, seen.b, point.x, seen.x);
+
+// A string, a spread of the view, and a key known at run time.
+const s: any = { a: 1 };
+s.name = "x";
+const named = s as { name: string };
+named.name += "y";
+const copy = { ...named };
+copy.name = "z";
+console.log(s.name, named.name, copy.name, JSON.stringify(s));
+const k: any = { a: 1 };
+const key = ["b"].join("");
+k[key] = 4;
+const keyed = k as Req;
+keyed.b++;
+console.log(k.b, keyed.b);
+
+async function later(x: any): Promise<void> {
+  const r = x as Req;
+  await null;
+  r.b++;
+}
+
+const t: any = { a: 1 };
+t.b = 5;
+await Promise.all([later(t), later(t)]);
+console.log(t.b);

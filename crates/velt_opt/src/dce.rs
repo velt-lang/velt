@@ -81,7 +81,7 @@ fn remove_dead_stores(aggs: &[AggLayout], func: &mut Function) -> bool {
     let mut stores: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
     let mut scratch = Vec::new();
     for (i, l) in func.locals.iter().enumerate() {
-        if l.debug.is_some() {
+        if l.debug().is_some() {
             mark(Local(i as u32), &mut live, &mut work);
         }
     }
@@ -151,7 +151,7 @@ fn remove_unread_copies(func: &mut Function) -> bool {
     let mut own: Vec<bool> = (func.locals.iter().enumerate())
         .map(|(i, l)| {
             let u = &usage.locals[i];
-            i >= params && l.ty == Ty::Bool && l.debug.is_none() && !u.address_taken && u.defs > 1
+            i >= params && l.ty == Ty::Bool && l.debug().is_none() && !u.address_taken && u.defs > 1
         })
         .collect();
     if !own.contains(&true) {
@@ -373,7 +373,7 @@ mod tests {
         fb.assign(b0, x, Rvalue::Use(int(1, Ty::I64)));
         fb.ret(b0, int(0, Ty::I64));
         let mut f = fb.finish();
-        f.locals[x.0 as usize].debug = Some(Box::new(velt_vir::vir::LocalDebug {
+        f.locals[x.0 as usize].set_debug(Some(velt_vir::vir::LocalDebug {
             decl: velt_vir::vir::SrcLoc {
                 file: 0,
                 line: 1,

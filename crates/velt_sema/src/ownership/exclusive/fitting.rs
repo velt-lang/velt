@@ -3,7 +3,6 @@
 use super::stores::Stores;
 use crate::ctx::Ctx;
 use crate::hir::{DefId, Expr, TyId, TyKind};
-use crate::units::Stage;
 
 /// The function values of the program that a call of the function value `f` may run; `None`
 /// where they are not all known.
@@ -16,9 +15,10 @@ pub(super) fn run_by_call(cx: &Ctx, stores: &Stores, f: &Expr) -> Option<Vec<Def
         return None;
     };
     // std checked before the program is known: the value may be any of its.
-    if cx.units_stage == Stage::Std {
+    if cx.makes_unit() {
         return None;
     }
+    stores.looked_around.set(true);
     let values = stores.values.iter().copied();
     Some(values.filter(|v| fits(cx, *v, params, *ret)).collect())
 }
@@ -29,10 +29,17 @@ pub(super) fn run_by_call(cx: &Ctx, stores: &Stores, f: &Expr) -> Option<Vec<Def
 /// result where none is wanted.
 fn fits(cx: &Ctx, v: DefId, params: &[TyId], ret: TyId) -> bool {
     let info = cx.fn_info(v);
-    let own = info.params.iter().map(|p| p.ty);
-    let same = |(a, b): (TyId, &TyId)| same_type(cx, a, *b);
-    (info.rest || info.params.len() <= params.len() && own.zip(params).all(same))
-        && (matches!(cx.ty.kind(ret), TyKind::Unit) || same_type(cx, info.ret, ret))
+    if !info.rest {
+        if info.params.len() > params.len() {
+            return false;
+        }
+        for (i, own) in info.params.iter().enumerate() {
+            if !same_type(cx, own.ty, params[i]) {
+                return false;
+            }
+        }
+    }
+    matches!(cx.ty.kind(ret), TyKind::Unit) || same_type(cx, info.ret, ret)
 }
 
 /// May `a` and `b` be one type, a type parameter standing for any?

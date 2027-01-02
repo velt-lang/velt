@@ -1,0 +1,103 @@
+// A function with a rest parameter given where one of plain parameters is asked for, and the other
+// way round: an error it throws goes to the nearest handler, whatever the type it is called by.
+
+let refuses = false;
+
+function check(what: string): void {
+  if (refuses) {
+    throw new RangeError(`${what} refuses`);
+  }
+}
+
+const sum = (...xs: number[]): number => {
+  check("sum");
+  return xs.reduce((a, b) => a + b, 0);
+};
+const texts = (...xs: readonly string[]): number => {
+  check("texts");
+  return xs.length;
+};
+const pair = (n: number, s: string): number => {
+  check("pair");
+  return n + s.length;
+};
+const mixed = (first: number, ...xs: number[]): number => {
+  check("mixed");
+  return first + xs.length;
+};
+const loose = (...xs: any[]): number => {
+  check("loose");
+  return xs.length;
+};
+
+function one(f: (n: number) => number): number {
+  return f(4);
+}
+
+function two(f: (a: number, b: number) => number): number {
+  return f(4, 5);
+}
+
+function none(f: () => number): number {
+  return f();
+}
+
+function text(f: (s: string) => number): number {
+  return f("a");
+}
+
+function both(f: (n: number, s: string) => number): number {
+  return f(1, "ab");
+}
+
+function many(f: (...xs: number[]) => number): number {
+  return f(1, 2, 3);
+}
+
+function spread<A extends any[]>(f: (...args: A) => number, ...args: A): number {
+  return f(...args);
+}
+
+function wrapped<A extends any[]>(f: (...args: A) => number): (...args: A) => number {
+  return (...args: A): number => f(...args) + 100;
+}
+
+function quiet(n: number): number {
+  return n * 2;
+}
+
+const held: any = sum;
+const byAny = held as (n: number) => number;
+const list: ((n: number) => number)[] = [quiet, sum, mixed, loose];
+const named: { f: (a: number, b: number) => number } = { f: sum };
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, String(f()));
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+for (const now of [false, true]) {
+  refuses = now;
+  tried("one", () => one(sum));
+  tried("one of two", () => one(mixed));
+  tried("two", () => two(sum));
+  tried("none", () => none(sum));
+  tried("text", () => text(texts));
+  tried("both", () => both(pair));
+  tried("loose", () => both(loose));
+  tried("many", () => many(sum));
+  tried("many of loose", () => many(loose));
+  tried("spread", () => spread(sum, 1, 2));
+  tried("spread pair", () => spread(pair, 1, "abc"));
+  tried("spread one", () => spread(quiet, 3));
+  tried("wrapped", () => one(wrapped<number[]>(sum)));
+  tried("wrapped pair", () => wrapped<[number, string]>(pair)(2, "a"));
+  tried("through any", () => held(1, 2));
+  tried("out of any", () => byAny(6));
+  tried("list", () => list.map((f) => f(1)).join());
+  tried("quiet", () => list[0](1));
+  tried("named", () => named.f(1, 2));
+}

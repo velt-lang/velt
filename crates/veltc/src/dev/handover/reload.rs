@@ -5,12 +5,18 @@
 //!   line;
 //! - host → supervisor: `swapped <n>\n` (n functions swapped in), `restart <reason>\n` (the
 //!   program must restart to run the new version), or `failed\n` (the new version did not
-//!   build); then one line per source file the build read, and an empty line.
+//!   build); then one line per source file the build read, and an empty line; after `failed` one line
+//!   more, the diagnostics as JSON. Before it builds, one
+//!   line says whether the next host may start beside it ([`Word`]). With a version to restart into
+//!   the line is `hands <reason>` in place of `restart`, and the version ([`program`]) comes after the files.
+//!   Only to a supervisor that said it takes one (`handed::TAKES_ENV`).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 
-use super::{expect_line, read_line_unbuffered, ReadFile, Stream, MAX_REPORT};
+use crate::dev::ahead::Word;
+
+use super::{expect_line, program, read_line_unbuffered, ReadFile, Stream, MAX_REPORT};
 
 /// What a host did with a new version.
 #[derive(Debug, PartialEq, Eq)]
@@ -33,6 +39,8 @@ pub enum Reloaded {
     Failed {
         /// Every source file the build read.
         files: Vec<ReadFile>,
+        /// The diagnostics, as `check --json` lists them.
+        diagnostics: String,
     },
 }
 
@@ -50,23 +58,45 @@ pub fn wait_reload(stream: &Stream) -> io::Result<Vec<PathBuf>> {
     }
 }
 
-/// Host side: answer a reload request.
-pub fn reply_reload(stream: &Stream, reply: &Reloaded) -> io::Result<()> {
+/// Host side: say whether the next host may start meanwhile.
+pub fn say_ahead(stream: &Stream, word: &Word) -> io::Result<()> {
+    (&*stream).write_all(word.line().as_bytes())
+}
+
+/// Host side: answer a reload request; with a restart goes the version to restart into, if this process
+/// hands it over (`dev/handed.rs`).
+pub fn reply_reload(stream: &Stream, reply: &Reloaded, program: Option<&[u8]>) -> io::Result<()> {
     let (head, files) = match reply {
         Reloaded::Swapped { functions, files } => (format!("swapped {functions}"), files),
         Reloaded::Restart { reason, files } => {
-            (format!("restart {}", reason.replace('\n', " ")), files)
+            let head = program.map_or("restart", |_| "hands");
+            (format!("{head} {}", reason.replace('\n', " ")), files)
         }
-        Reloaded::Failed { files } => ("failed".to_string(), files),
+        Reloaded::Failed { files, .. } => ("failed".to_string(), files),
     };
     let mut text = format!("{head}\n");
     super::push_files(&mut text, files);
-    (&*stream).write_all(text.as_bytes())
+    if let Reloaded::Failed { diagnostics, .. } = reply {
+        text.push_str(diagnostics);
+        text.push('\n');
+    }
+    (&*stream).write_all(text.as_bytes())?;
+    match (reply, program) {
+        (Reloaded::Restart { .. }, Some(_)) => program::send(stream, program),
+        _ => Ok(()),
+    }
 }
 
 /// Supervisor side: ask the host on `stream` to take the current sources, of which `changed` were
-/// seen to change; blocks until it has.
-pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reloaded> {
+/// seen to change; blocks until it has. `ahead` is given the host's word on a version
+/// built ahead, before the answer; `program` becomes the version to restart into, if the answer has one.
+pub fn request_reload(
+    stream: &Stream,
+    changed: &[PathBuf],
+    mut ahead: impl FnMut(Word),
+    program: &mut Option<Vec<u8>>,
+) -> io::Result<Reloaded> {
+    *program = None;
     let mut request = String::from("reload\n");
     for path in changed {
         let path = path.to_string_lossy();
@@ -81,11 +111,16 @@ pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reload
     request.push('\n');
     (&*stream).write_all(request.as_bytes())?;
     let mut reader = BufReader::new(stream.take(MAX_REPORT));
-    let mut line = String::new();
-    if reader.read_line(&mut line)? == 0 {
-        return Err(io::ErrorKind::UnexpectedEof.into());
-    }
-    let head = line.trim_end().to_string();
+    let head = loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        match Word::read(line.trim_end()) {
+            Some(word) => ahead(word),
+            None => break line.trim_end().to_string(),
+        }
+    };
     let files = super::read_files(&mut reader)?;
     if let Some(n) = head.strip_prefix("swapped ") {
         let functions = n
@@ -97,16 +132,44 @@ pub fn request_reload(stream: &Stream, changed: &[PathBuf]) -> io::Result<Reload
         let reason = reason.to_string();
         return Ok(Reloaded::Restart { reason, files });
     }
+    if let Some(reason) = head.strip_prefix("hands ") {
+        let reason = reason.to_string();
+        // (Without it the restart is one that builds.)
+        *program = read_program(&mut reader).unwrap_or(None);
+        return Ok(Reloaded::Restart { reason, files });
+    }
     match head.as_str() {
-        "failed" => Ok(Reloaded::Failed { files }),
+        "failed" => Ok(Reloaded::Failed {
+            files,
+            diagnostics: super::read_diagnostics(&mut reader)?.unwrap_or_default(),
+        }),
         other => Err(io::Error::other(format!("bad reload reply `{other}`"))),
     }
+}
+
+/// The version after an answer that asks for a restart.
+pub(super) fn read_program(
+    reader: &mut BufReader<io::Take<&Stream>>,
+) -> io::Result<Option<Vec<u8>>> {
+    reader.get_mut().set_limit(super::MAX_LINE as u64);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let n = program::length(line.trim_end())?;
+    reader.get_mut().set_limit(n);
+    program::receive(reader, n)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::{report_build, Server};
     use super::*;
+
+    fn word() -> Word {
+        Word {
+            likely: true,
+            refused: Some("the program has C code".into()),
+        }
+    }
 
     fn changed() -> Vec<PathBuf> {
         vec!["/a/b c.velt".into(), "/a/main.velt".into()]
@@ -125,7 +188,7 @@ mod tests {
         ];
         let sent = files.clone();
         let host = std::thread::spawn(move || {
-            let stream = report_build(&name, true, &sent).unwrap().unwrap();
+            let stream = report_build(&name, None, &sent).unwrap().unwrap();
             let replies = [
                 Reloaded::Swapped {
                     functions: 3,
@@ -135,11 +198,17 @@ mod tests {
                     reason: "Point gained\na field".into(),
                     files: vec![],
                 },
-                Reloaded::Failed { files: sent },
+                Reloaded::Failed {
+                    files: sent,
+                    diagnostics: "[2]".into(),
+                },
             ];
             for reply in &replies {
                 assert_eq!(wait_reload(&stream).unwrap(), changed());
-                reply_reload(&stream, reply).unwrap();
+                if matches!(reply, Reloaded::Restart { .. }) {
+                    say_ahead(&stream, &word()).unwrap();
+                }
+                reply_reload(&stream, reply, Some(b"a\nb")).unwrap();
             }
             // The supervisor hangs up: the host's wait ends with an error.
             assert!(wait_reload(&stream).is_err());
@@ -151,17 +220,96 @@ mod tests {
             functions: 3,
             files: files.clone(),
         };
-        assert_eq!(request_reload(&s, &changed()).unwrap(), swapped);
+        let mut told = 0;
+        let mut program = Some(vec![1]);
+        let mut request = |handed: Option<&[u8]>| {
+            let ahead = |w| {
+                assert_eq!(w, word());
+                told += 1;
+            };
+            let reply = request_reload(&s, &changed(), ahead, &mut program).unwrap();
+            assert_eq!(program.as_deref(), handed, "{reply:?}");
+            reply
+        };
+        assert_eq!(request(None), swapped);
         let restart = Reloaded::Restart {
             reason: "Point gained a field".into(),
             files: vec![],
         };
-        assert_eq!(request_reload(&s, &changed()).unwrap(), restart);
+        // Only a restart has a version to restart into.
+        assert_eq!(request(Some(b"a\nb")), restart);
         assert_eq!(
-            request_reload(&s, &changed()).unwrap(),
-            Reloaded::Failed { files }
+            request(None),
+            Reloaded::Failed {
+                files,
+                diagnostics: "[2]".into()
+            }
         );
+        assert_eq!(told, 1);
         drop(s);
         host.join().unwrap();
+    }
+
+    /// A host and a supervisor on one channel.
+    fn channel() -> (Stream, Stream, Server) {
+        let mut server = Server::bind().unwrap();
+        let host = super::super::connect(server.name()).unwrap();
+        (host, server.accept().unwrap(), server)
+    }
+
+    /// A host of a `velt` that hands nothing over answers, and waits on the open channel for the next save.
+    #[test]
+    fn a_restart_without_a_version_is_not_waited_on() {
+        let (host, supervisor, _server) = channel();
+        let (done, answered) = std::sync::mpsc::channel();
+        let asks = std::thread::spawn(move || {
+            let mut program = Some(vec![1]);
+            let reply = request_reload(&supervisor, &changed(), |_| (), &mut program);
+            let _ = done.send((reply.unwrap(), program));
+        });
+        assert_eq!(wait_reload(&host).unwrap(), changed());
+        (&host)
+            .write_all(b"restart Point gained a field\n-\t/a/main.velt\n\n")
+            .unwrap();
+        // timing: without the marker's check nothing ever comes.
+        let answer = answered.recv_timeout(std::time::Duration::from_secs(20));
+        drop(host);
+        asks.join().unwrap();
+        let restart = Reloaded::Restart {
+            reason: "Point gained a field".into(),
+            files: vec![PathBuf::from("/a/main.velt").into()],
+        };
+        assert_eq!(answer.expect("it is answered"), (restart, None));
+    }
+
+    /// A restart may be refused by the supervisor (the next host fails to build), and the host is asked again on
+    /// the same channel: after a restart without a version nothing is left there of the first answer.
+    #[test]
+    fn a_host_is_asked_again_after_a_restart() {
+        let (host, supervisor, _server) = channel();
+        let restart = || Reloaded::Restart {
+            reason: "Point gained a field".into(),
+            files: vec![],
+        };
+        let swapped = Reloaded::Swapped {
+            functions: 1,
+            files: vec![],
+        };
+        let handed: [Option<&[u8]>; 3] = [None, Some(b"swapped 7\n\n"), None];
+        let answers = std::thread::spawn(move || {
+            for (reply, program) in [restart(), restart(), swapped].iter().zip(handed) {
+                wait_reload(&host).unwrap();
+                reply_reload(&host, reply, program).unwrap();
+            }
+        });
+        let mut program = None;
+        let mut ask = || {
+            let reply = request_reload(&supervisor, &[], |_| (), &mut program).unwrap();
+            (matches!(reply, Reloaded::Restart { .. }), program.clone())
+        };
+        assert_eq!(ask(), (true, None));
+        assert_eq!(ask(), (true, handed[1].map(<[u8]>::to_vec)));
+        assert_eq!(ask(), (false, None));
+        answers.join().unwrap();
     }
 }

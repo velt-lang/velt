@@ -48,6 +48,7 @@ pub(crate) fn run(program: &mut Program) -> bool {
     let mut i = 0;
     while i < program.funcs.len() {
         let sites = sites(&exits, &program.funcs[i]);
+        make_room(&mut program.funcs[i], &sites);
         for &(bi, f, k) in &sites {
             let body = match present[f] {
                 Some(id) => id,
@@ -63,6 +64,25 @@ pub(crate) fn run(program: &mut Program) -> bool {
         i += 1;
     }
     changed
+}
+
+/// Room for exactly what [`guard`] adds at `sites`: a list that grows by itself doubles, and in a large
+/// program most functions have a site, right where the optimizer holds the most.
+fn make_room(func: &mut Function, sites: &[(usize, usize, usize)]) {
+    if sites.is_empty() {
+        return;
+    }
+    func.blocks.reserve_exact(sites.len());
+    func.locals.reserve_exact(2 * sites.len());
+    if !func.locs.is_empty() {
+        func.locs.reserve_exact(sites.len());
+    }
+    for &(bi, ..) in sites {
+        func.blocks[bi].stmts.reserve_exact(2);
+        if let Some(locs) = func.locs.get_mut(bi) {
+            locs.reserve_exact(2);
+        }
+    }
 }
 
 /// The calls of `func` that `run` guards: (block, callee, parameter).

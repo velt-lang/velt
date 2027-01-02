@@ -15,11 +15,21 @@ use std::path::Path;
 /// time) that is reported as a rejection.
 pub const MAX_REJECTED_PERCENT: usize = 2;
 
+/// The share of generated programs that Node may refuse, and the share it may be too slow for, in percent
+/// as above: nothing is compared of one.
+const MAX_NODE_REJECTED_PERCENT: usize = 2;
+const MAX_ORACLE_TIMEOUT_PERCENT: usize = 2;
+
+/// The share of `--casts` programs that may stop with a `TypeError` where Node goes on, in percent of the
+/// seeds: of 300 58 do (19 %). More, and `velt` refuses what it shared before.
+const MAX_STOPPED_PERCENT: usize = 30;
+
 /// How many diagnostics a failing campaign prints for each mode with too many rejections.
 const SHOWN_REJECTIONS: usize = 3;
 
 /// Runs a campaign over `seeds`; returns the number of distinct bug signatures plus one for each
-/// mode in which `velt` rejected more than [`MAX_REJECTED_PERCENT`] of the programs.
+/// mode in which `velt` rejected more than [`MAX_REJECTED_PERCENT`] of the programs, and one where too many
+/// weren't compared ([`too_few_compared`]).
 pub fn fuzz(
     cfg: &Config,
     opts: gen::Options,
@@ -81,7 +91,31 @@ pub fn fuzz(
         .keys()
         .filter(|s| s.starts_with("mismatch") || s.starts_with("crash"))
         .count();
-    Ok(bugs + too_many_rejections(&rejected, seeds.len()))
+    let rejections = too_many_rejections(&rejected, seeds.len());
+    Ok(bugs + rejections + too_few_compared(&tally, seeds.len()))
+}
+
+/// Reports each verdict that leaves a program, or the rest of it, without a comparison and that more
+/// than its share of `total` seeds have; returns how many do.
+fn too_few_compared(tally: &BTreeMap<String, usize>, total: usize) -> usize {
+    let shares = [
+        ("node-rejected", MAX_NODE_REJECTED_PERCENT, "Node refused"),
+        (
+            "oracle-timeout",
+            MAX_ORACLE_TIMEOUT_PERCENT,
+            "the oracle ran out of time for",
+        ),
+        ("stopped", MAX_STOPPED_PERCENT, "velt stopped in"),
+    ];
+    let mut failed = 0;
+    for (kind, percent, what) in shares {
+        let (n, allowed) = (tally.get(kind).copied().unwrap_or(0), total * percent / 100);
+        if n > allowed {
+            failed += 1;
+            println!("FAIL: {what} {n} of {total} generated programs (at most {allowed} allowed, {percent}%)");
+        }
+    }
+    failed
 }
 
 /// Reports each mode whose rejections exceed [`MAX_REJECTED_PERCENT`] of `total` seeds, with its
@@ -123,7 +157,7 @@ pub fn shrink_file(cfg: &Config, file: &Path, out: &Path) -> Result<(), String> 
     let verdict = check::check_source(cfg, &text, &scratch)?;
     if matches!(
         verdict,
-        Verdict::Agree | Verdict::NodeRejected(_) | Verdict::OracleTimeout
+        Verdict::Agree | Verdict::Stopped | Verdict::NodeRejected(_) | Verdict::OracleTimeout
     ) {
         return Err(format!("nothing to shrink: {}", verdict.signature()));
     }
@@ -194,6 +228,16 @@ pub fn parse_seeds(spec: &str) -> Result<Vec<u64>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_campaign_that_compares_too_little_fails() {
+        let of = |kind: &str, n: usize| BTreeMap::from([(kind.to_string(), n)]);
+        assert_eq!(too_few_compared(&of("agree", 200), 200), 0);
+        for (kind, allowed) in [("stopped", 60), ("node-rejected", 4), ("oracle-timeout", 4)] {
+            assert_eq!(too_few_compared(&of(kind, allowed), 200), 0, "{kind}");
+            assert_eq!(too_few_compared(&of(kind, allowed + 1), 200), 1, "{kind}");
+        }
+    }
 
     #[test]
     fn rejections_fail_past_two_percent_per_mode() {

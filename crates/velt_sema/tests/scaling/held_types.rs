@@ -4,7 +4,7 @@
 //! thousands of types more than 15 minutes.
 
 use super::common::programs::load_src;
-use super::{assert_linear_counted, check_work, serial};
+use super::{assert_linear_counted, check_work, counted_work, serial};
 
 /// `n` object types, each holding the one before, all of them converted to `any`, and `n` casts of
 /// an `any` to types of their own that hold each other the same way.
@@ -35,6 +35,16 @@ fn casts(n: usize) -> String {
 fn what_types_of_views_hold_is_looked_at_once() {
     let steps = || [check_work().held_types];
     let program = |n| load_src(&casts(n));
+    assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}
+
+/// [`casts`] in a program that holds a record of `any`, which may be cast to each of the types: what
+/// its parts may be is looked at once for all of them (`Ctx::held_below`).
+#[test]
+fn what_types_of_records_hold_is_looked_at_once() {
+    let steps = || [check_work().held_types];
+    let record = "const record: Record<string, any> = { v0: 1 };\n  let sum = cast0(record);";
+    let program = |n| load_src(&casts(n).replace("let sum = frozen.z;", record));
     assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
 }
 
@@ -167,4 +177,105 @@ fn what_a_look_at_a_copy_holds_is_looked_at_once() {
     let steps = || [check_work().held_types];
     let program = |n| load_src(&looks(n));
     assert_linear_counted(&[25, 50, 100], program, ["held_types"], steps, 1.5);
+}
+
+/// `n` object types whose values are copied where another one with fewer fields is expected, `n`
+/// classes that hold another and are converted to `any`, and a write through an `any` to a key known
+/// only at run time, which may be to any of the copies.
+fn copies_beside_any(n: usize) -> String {
+    let mut out = String::from("function set(o: any, k: string): void {\n  o[k] = 1;\n}\n");
+    for i in 0..n {
+        out += &format!(
+            "interface Few{i} {{ id: string; f{i}: number; }}\n\
+             interface More{i} {{ id: string; f{i}: number; g{i}: string; }}\n\
+             function take{i}(x: Few{i}): number {{\n  return x.f{i};\n}}\n\
+             class Item{i} {{\n  constructor(public label{i}: string) {{}}\n}}\n\
+             class List{i} {{\n  items: Item{i}[] = [];\n  size{i} = 0;\n}}\n"
+        );
+    }
+    out += "function main() {\n  let sum = 0;\n";
+    for i in 0..n {
+        out += &format!(
+            "  const m{i}: More{i} = {{ id: \"m\", f{i}: {i}, g{i}: \"g\" }};\n  \
+             sum += take{i}(m{i}) + m{i}.g{i}.length;\n  set(new List{i}(), \"size{i}\");\n"
+        );
+    }
+    out + "  console.log(sum);\n}\n"
+}
+
+/// What each class holds was walked again for each type that is copied, and each type found
+/// compared with it: 8 seconds of the check of a program with thousands of types (#7066).
+#[test]
+fn what_values_made_dynamic_hold_is_walked_once_for_all_copies() {
+    let steps = || [check_work().held_types, check_work().related];
+    let program = |n| load_src(&copies_beside_any(n));
+    let counts = ["held_types", "related"];
+    assert_linear_counted(&[50, 100, 200], program, counts, steps, 1.5);
+}
+
+/// `n` classes that hide a field, an instance of each spread into an object literal, and `n` classes that
+/// hold another and are converted to `any`: which of the literals the program shows is asked of all it
+/// makes dynamic.
+fn spreads_beside_any(n: usize) -> String {
+    let mut out = String::from("function show(o: any): void {\n  console.log(typeof o);\n}\n");
+    for i in 0..n {
+        out += &format!(
+            "class Node{i} {{\n  private hidden{i} = 1;\n  constructor(public name{i}: string) {{}}\n  \
+             sum(): number {{\n    return this.hidden{i};\n  }}\n}}\n\
+             class Item{i} {{\n  constructor(public label{i}: string) {{}}\n}}\n\
+             class List{i} {{\n  items: Item{i}[] = [];\n  size{i} = 0;\n}}\n"
+        );
+    }
+    out += "function main() {\n  let sum = 0;\n";
+    for i in 0..n {
+        out += &format!(
+            "  const n{i} = new Node{i}(\"n\");\n  const c{i} = {{ ...n{i}, more{i}: 2 }};\n  \
+             sum += c{i}.more{i} + n{i}.sum();\n  show(new List{i}());\n"
+        );
+    }
+    out + "  console.log(sum);\n}\n"
+}
+
+/// What each class holds was walked again for each type a class instance is spread into (#6860).
+#[test]
+fn what_values_made_dynamic_hold_is_walked_once_for_all_spreads() {
+    let steps = || [check_work().held_types, check_work().related];
+    let program = |n| load_src(&spreads_beside_any(n));
+    let counts = ["held_types", "related"];
+    assert_linear_counted(&[50, 100, 200], program, counts, steps, 1.5);
+}
+
+/// `n` interfaces, each implemented by a class of its own and held by another that is printed.
+fn holders(n: usize) -> String {
+    let mut out = String::new();
+    for i in 0..n {
+        out += &format!(
+            "interface Rule{i} {{ apply(n: number): number }}\n\
+             class Fixed{i} implements Rule{i} {{\n  constructor(public by: number) {{}}\n  \
+             apply(n: number): number {{ return n + this.by; }}\n}}\n\
+             class Price{i} {{\n  constructor(public rule: Rule{i}) {{}}\n}}\n"
+        );
+    }
+    out += "function main() {\n";
+    for i in 0..n {
+        out += &format!(
+            "  const any{i}: any = new Fixed{i}({i});\n  console.log(any{i}, new Price{i}(new Fixed{i}({i})));\n"
+        );
+    }
+    out + "}\n"
+}
+
+/// What a printed interface value may hold, asked to tell whether a printed object may hold itself
+/// (`velt_sema` `body/lazy_std/live_circular.rs`): for each interface, every type put into an `any`
+/// was compared with every implementation of the program.
+#[test]
+fn what_an_interface_holds_is_looked_up() {
+    let steps = || [check_work().printed_steps];
+    let load = |n| load_src(&holders(n));
+    assert_linear_counted(&[20, 40, 80], load, ["steps"], steps, 1.5);
+    let _serial = serial();
+    assert!(
+        counted_work(&load(20), &steps)[0] >= 20,
+        "nothing is looked up"
+    );
 }

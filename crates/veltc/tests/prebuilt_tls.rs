@@ -7,7 +7,11 @@
 use std::path::Path;
 use std::process::Output;
 
+mod dev_takes_it;
 mod no_window;
+// Its HTTP and signal helpers serve tests/reload.rs.
+#[allow(dead_code)]
+mod reload_support;
 mod test_dir;
 
 /// A server and clients over loopback: echoes in pieces and in bulk, the protocol ALPN picks,
@@ -168,8 +172,9 @@ fn a_debug_build_takes_the_tls_engine_from_its_object() {
     build(dir, "fill", &[]);
     let with = build(dir, "1", &["-v"]);
     assert!(takes_it(&with), "{}", String::from_utf8_lossy(&with.stderr));
-    assert_eq!(run(dir), [want.clone(), want]);
+    assert_eq!(run(dir), [want.clone(), want.clone()]);
     // Neither the engine nor the crypto is in what the program compiles.
     let (with, without) = (functions(&with), functions(&without));
     assert!(with + 400 < without, "{with} functions, {without} without");
+    dev_takes_it::dev_takes_it(dir, |l| l.contains("std/net/tls/engine_"), &want);
 }

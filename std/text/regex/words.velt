@@ -1,0 +1,149 @@
+// velt/text (internal): the blocks the engine (engine.velt) answers with: how many words follow, how
+// many it has room for, then the words, which the program reads in place (`slotAt`) and frees.
+
+import {
+  addressCopy,
+  addressLoad,
+  addressStore,
+  arrayReadAddress,
+  rawAlloc,
+  rawFree,
+  rawRealloc,
+  strBorrowedWords,
+} from "velt/lang/intrinsics";
+
+/** Where a compiled pattern's block (engine_block.velt) says its shape. */
+export const SHAPE: usize = 32;
+
+/** Where it says, for a pattern kept for the life of the process (kept.velt), what its regexes show; 0 for
+ * another pattern: the address of five words, the place and length of the `source`, those of the `flags`,
+ * and the bits of the flags. */
+export const SHOWN: usize = 40;
+
+/** What the regexes of the block `h` show, or 0 ([`SHOWN`]). */
+export function shownBy(h: u64): usize {
+  // SAFETY: an open block, whose word changes only before others see it.
+  return unsafe { addressLoad<u64>(h as usize + SHOWN) } as usize;
+}
+
+/** The `source` (`at` 0) or the `flags` (`at` 2) of `shown`. */
+export function shownText(shown: usize, at: usize): string {
+  // SAFETY: the words never change, and the text they tell of stays as it is for the life of the process.
+  return unsafe { strBorrowedWords(
+    addressLoad<u64>(shown + 8 * at),
+    addressLoad<u64>(shown + 8 * at + 8),
+  ) };
+}
+
+/** The bits of the flags of `shown`. */
+export function shownBits(shown: usize): u64 {
+  // SAFETY: as above.
+  return unsafe { addressLoad<u64>(shown + 32) };
+}
+
+/** The groups of the pattern compiled in the block `h`, not counting the whole match, and bit 32: it
+ * matches code units. */
+export function shapeOf(h: u64): u64 {
+  // SAFETY: an open block, whose word never changes.
+  return unsafe { addressLoad<u64>(h as usize + SHAPE) };
+}
+
+/** The bytes before a block's words. */
+const HEAD: usize = 16;
+
+/** The words `slots` in a block of their own. */
+export function wordsOf(slots: i64[]): u64 {
+  const n = slots.length;
+  const list = emptyWords(n);
+  // SAFETY: a new block with room for them.
+  unsafe {
+    addressCopy(list as usize + HEAD, arrayReadAddress(slots), 8 * n);
+    addressStore<u64>(list as usize, n as u64);
+  }
+  return list;
+}
+
+/** A block with no word and room for `room`. */
+export function emptyWords(room: usize): u64 {
+  const at = rawAlloc(HEAD + 8 * room);
+  // SAFETY: a new block.
+  unsafe {
+    addressStore<u64>(at, 0);
+    addressStore<u64>(at + 8, room as u64);
+  }
+  return at as u64;
+}
+
+/** Append `count` uninitialized slots, at most the original capacity. The caller fills
+ * them before reading any of them. As with `pushWords`, only the returned block is live. */
+export function addSlots(list: u64, count: usize): u64 {
+  let at = list as usize;
+  // SAFETY: this is the only owner of the block. Doubling suffices since count <= room.
+  unsafe {
+    const n = addressLoad<u64>(at) as usize;
+    const room = addressLoad<u64>(at + 8) as usize;
+    if (n + count > room) {
+      at = rawRealloc(at, HEAD + 8 * room, HEAD + 16 * room);
+      addressStore<u64>(at + 8, 2 * (room as u64));
+    }
+    addressStore<u64>(at, (n + count) as u64);
+  }
+  return at as u64;
+}
+
+/** Start of the slots in a live block, valid until the next growth or free. */
+export function slotsOf(list: u64): usize {
+  return list as usize + HEAD;
+}
+
+/** The block `list`, or the one it moved to, with the words `a` and `b` after its others. */
+export function pushWords(list: u64, a: i64, b: i64): u64 {
+  const n = wordsIn(list);
+  const out = addSlots(list, 2);
+  const at = slotsOf(out) + 8 * n;
+  // SAFETY: the two slots just appended.
+  unsafe {
+    addressStore<i64>(at, a);
+    addressStore<i64>(at + 8, b);
+  }
+  return out;
+}
+
+/** How many words the block `list` has (0: no block). */
+export function wordsIn(list: u64): usize {
+  // SAFETY: a block of this module's, not freed yet.
+  return list == 0 ? 0 : unsafe { addressLoad<u64>(list as usize) } as usize;
+}
+
+/** Leaves the block `list` its first `n` words. */
+export function cutWords(list: u64, n: usize): void {
+  // SAFETY: as `wordsIn`; it has more than `n`.
+  unsafe {
+    addressStore<u64>(list as usize, n as u64);
+  }
+}
+
+/** Word `k` of the block `list`. */
+export function slotAt(list: u64, k: usize): i64 {
+  // SAFETY: as `wordsIn`, for a `k` below what it says.
+  return unsafe { addressLoad<i64>(list as usize + HEAD + 8 * k) };
+}
+
+/** Sets word `k` of the block `list` to `v`. */
+export function setSlot(list: u64, k: usize, v: i64): void {
+  // SAFETY: as `slotAt`.
+  unsafe {
+    addressStore<i64>(list as usize + HEAD + 8 * k, v);
+  }
+}
+
+/** Frees the block `list` (0: none). */
+export function freeWords(list: u64): void {
+  if (list != 0) {
+    // SAFETY: a block of this module's, freed once.
+    unsafe {
+      const room = addressLoad<u64>(list as usize + 8) as usize;
+      rawFree(list as usize, HEAD + 8 * room);
+    }
+  }
+}

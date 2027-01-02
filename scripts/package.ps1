@@ -17,18 +17,22 @@
 # (vcruntime140.dll) on the machine they run on.
 #
 # Usage: pwsh scripts/package.ps1 [-StdDir <dir>] [-SkipBuild] [-NoArchive] [-Lld <path>] [-NoBundledLinker]
+#                                 [-ProfileData <path>]
 #   -StdDir           std sources to ship (default: <repo>/std)
 #   -SkipBuild        reuse the existing cargo build (velt.exe and the launcher are always built)
 #   -NoArchive        only assemble the directory
 #   -Lld              the lld.exe to bundle (scripts/build-lld.ps1 builds one; default: build it
 #                     once into $env:VELT_LLD_CACHE, %LOCALAPPDATA%\velt\lld-<LLVM version>)
 #   -NoBundledLinker  ship no lld and no link kit (programs link with link.exe)
+#   -ProfileData      build the compiler guided by this profile (scripts/guided-build.py makes it
+#                     on this machine; default: a plain build). Needs python
 param(
     [string]$StdDir = "",
     [switch]$SkipBuild,
     [switch]$NoArchive,
     [string]$Lld = $env:VELT_LLD,
-    [switch]$NoBundledLinker
+    [switch]$NoBundledLinker,
+    [string]$ProfileData = ""
 )
 $ErrorActionPreference = "Stop"
 
@@ -43,6 +47,9 @@ if (-not $Version -or -not $HostTriple) { throw "could not determine the version
 
 $Manifest = Join-Path $Repo "Cargo.toml"
 $Release = Join-Path $TargetDir "release"
+$Guided = $PSBoundParameters.ContainsKey("ProfileData")
+if ($Guided -and -not $ProfileData) { throw "-ProfileData names no file" }
+$Exe = if ($Guided) { Join-Path $TargetDir "guided/$HostTriple/release/velt.exe" } else { Join-Path $Release "velt.exe" }
 $Name = "velt-$Version-$HostTriple"
 $Dist = Join-Path $Repo "dist"
 $Out = Join-Path $Dist $Name
@@ -50,9 +57,20 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 foreach ($d in @("bin", "lib", "std", "share\velt\lldb", "share\velt\warm")) { New-Item -ItemType Directory -Force (Join-Path $Out $d) | Out-Null }
 
 if (-not $SkipBuild) {
-    Write-Host "building release veltc + velt_support + velt-kit..."
-    cargo build --release -p veltc -p velt_support -p velt_link --manifest-path $Manifest
-    if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    if ($Guided) {
+        Write-Host "building release velt_support + velt-kit, and veltc guided by $ProfileData..."
+        cargo build --release -p velt_support -p velt_link --manifest-path $Manifest
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+        # With the bundled linker it is built below, linked with that.
+        if ($NoBundledLinker) {
+            python (Join-Path $PSScriptRoot "guided-build.py") build $ProfileData
+            if ($LASTEXITCODE -ne 0) { throw "the guided build of veltc.exe failed" }
+        }
+    } else {
+        Write-Host "building release veltc + velt_support + velt-kit..."
+        cargo build --release -p veltc -p velt_support -p velt_link --manifest-path $Manifest
+        if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+    }
     Write-Host "building the WebAssembly runtime..."
     cargo build --release -p velt_support --target wasm32-unknown-unknown --manifest-path $Manifest
     if ($LASTEXITCODE -ne 0) { throw "cargo build of the WebAssembly runtime failed" }
@@ -86,12 +104,16 @@ if (-not $NoBundledLinker) {
         $KitLibs = Get-ChildItem (Join-Path $Kit "*.lib") | ForEach-Object { "-Clink-arg=$($_.Name)" }
         $Common = @("-Clinker=$(Join-Path $LinkDir 'lld-link.exe')", "-Clink-arg=/NODEFAULTLIB", "-Clink-arg=/LIBPATH:$Kit") + $KitLibs
         Write-Host "linking veltc.exe with lld-link..."
-        cargo rustc --release -p veltc --bin velt --manifest-path $Manifest -- @Common "-Clink-arg=$(Join-Path $Kit 'velt_crt.obj')"
+        $LinkArgs = $Common + "-Clink-arg=$(Join-Path $Kit 'velt_crt.obj')"
+        if ($Guided) {
+            python (Join-Path $PSScriptRoot "guided-build.py") build $ProfileData -- @LinkArgs
+        } else {
+            cargo rustc --release -p veltc --bin velt --manifest-path $Manifest -- @LinkArgs
+        }
         if ($LASTEXITCODE -ne 0) { throw "linking veltc.exe with lld-link failed" }
     }
 }
 
-$Exe = Join-Path $Release "velt.exe"
 $RtLib = Join-Path $Release "velt_support.lib"
 $WasmRt = Join-Path $TargetDir "wasm32-unknown-unknown/release/libvelt_support.a"
 foreach ($f in @($Exe, $RtLib, $WasmRt)) {
@@ -130,6 +152,8 @@ foreach ($List in @("programs.txt", "all.txt")) {
         }
     }
 }
+# Those it builds as a user's program is built (crates/veltc/src/commands/warm.rs).
+Copy-Item -Recurse (Join-Path $WarmDir "users") (Join-Path $Out "share\velt\warm\users")
 if (Test-Path $StdDir -PathType Container) {
     Copy-Item -Recurse (Join-Path $StdDir "*") (Join-Path $Out "std")
     # std's white-box tests (`velt test std/`, docs/internals/design/std-layout.md §9) are not

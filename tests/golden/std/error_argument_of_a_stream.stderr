@@ -1,0 +1,2 @@
+error_argument_of_a_stream.velt:13:32: warning: no type names its errors any more: the type of the errors written as a type argument here is left out, and in 1 other place of this file
+leave the last type argument out, and test the error where it is caught

@@ -8,6 +8,7 @@
 mod answers;
 mod build;
 pub(crate) mod check;
+mod check_kept;
 mod clean;
 pub mod cpu;
 mod discarded_output;
@@ -15,6 +16,7 @@ mod doc;
 mod doctor;
 mod fmt;
 mod host;
+pub(crate) mod js;
 mod lint;
 pub mod lsp;
 mod native_headers;
@@ -23,9 +25,11 @@ mod playground;
 pub(crate) mod project;
 mod target_packs;
 pub mod test;
+mod tools;
 mod ts_compat;
 pub(crate) mod version;
-mod warm;
+pub(crate) mod warm;
+pub(crate) mod warm_packages;
 mod wasm;
 
 use std::process::ExitCode;
@@ -33,12 +37,28 @@ use std::process::ExitCode;
 use crate::cli::{Command, DevMode};
 use crate::style;
 
-pub(crate) use build::{argv_env, ARGV_VAR, SCRIPT_VAR};
+pub(crate) use build::names_here;
+pub(crate) use build::{argv_env, reported, ARGV_VAR, SCRIPT_VAR};
 pub use build::{build_options, exit_code, failure_code, report};
 
 /// Run `cmd` and return the process exit code (`velt run` exits directly with the program's code).
 pub fn execute(cmd: Command) -> ExitCode {
+    let code = execute_command(cmd);
+    // The last thing a command does: its result is out.
+    crate::driver::units_background::start_wanted();
+    code
+}
+
+fn execute_command(cmd: Command) -> ExitCode {
     velt_codegen_llvm::set_probe_memo(&crate::build_cache::ClangProbes);
+    style::set_verbose(match &cmd {
+        Command::Build(args) => args.verbose,
+        Command::Run { build, .. } => build.verbose,
+        Command::Check(args) => args.verbose,
+        Command::Test { verbose, .. } => *verbose,
+        Command::Dev(args) => args.build.verbose,
+        _ => false,
+    });
     if !matches!(cmd, Command::Version | Command::Ask(_)) {
         if let Err(msg) = crate::driver::all_std::check_setting() {
             style::error(&msg);
@@ -62,19 +82,28 @@ pub fn execute(cmd: Command) -> ExitCode {
         Command::CacheGeneratorHost { out } => crate::generate::ship_host(&out).map(|dir| {
             eprintln!("velt: wrote the generator host to {}", dir.display());
         }),
+        Command::MakeStdUnit { mark } => crate::driver::units_background::make_std(&mark),
+        Command::MakePackagesUnit { mark, program } => warm_packages::after(&program, || {
+            crate::driver::units_background::make_packages(&mark, &program)
+        }),
+        Command::WarmPackages { background, dir } => {
+            warm_packages::warm_packages_command(background, dir.as_deref())
+        }
+        Command::WarmPackage(args) => return warm_packages::warm_package_command(&args),
         Command::CacheHookLibrary {
             target,
             key,
             say,
             objects,
             thread_locals,
+            words,
         } => {
-            let linked =
-                crate::driver::prebuilt_link_library(&target, &key, &objects, &thread_locals);
-            if say {
-                return crate::driver::prebuilt_say_link(linked);
+            let defines = [&thread_locals[..], &words];
+            let linked = crate::driver::prebuilt_link_library(&target, &key, &objects, defines);
+            match say {
+                Some(name) => return crate::driver::prebuilt_say_link(&name, linked),
+                None => linked,
             }
-            linked
         }
         Command::Build(args) => return build::build_command(&args),
         Command::Run {
@@ -98,6 +127,7 @@ pub fn execute(cmd: Command) -> ExitCode {
             jobs,
             no_cache,
             no_fallback,
+            verbose,
         } => {
             let opts = test::TestOptions {
                 release,
@@ -111,6 +141,7 @@ pub fn execute(cmd: Command) -> ExitCode {
                 jobs,
                 no_cache,
                 no_fallback,
+                verbose,
             };
             return test::test_command(path.as_deref(), &opts, watch);
         }

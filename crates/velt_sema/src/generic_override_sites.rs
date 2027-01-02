@@ -244,14 +244,21 @@ fn collect(cx: &mut Ctx) -> Collected {
                 }
             }
             E::Call {
-                callee: Callee::Def(g, targs),
+                callee: Callee::Def(g, _),
                 args,
             }
-            | E::New {
-                def: g,
-                type_args: targs,
-                args,
-            } if !targs.is_empty() => {
+            | E::New { def: g, args, .. } => {
+                let targs: &[TyId] = match &e.kind {
+                    E::Call {
+                        callee: Callee::Def(_, targs),
+                        ..
+                    } => targs,
+                    E::New { type_args, .. } => type_args,
+                    _ => &[],
+                };
+                if targs.is_empty() {
+                    return;
+                }
                 for (j, t) in targs.iter().enumerate() {
                     if let Some(p) = param(*t).filter(|_| generic) {
                         edges.push(((me, p), (*g, j as u32)));
@@ -272,20 +279,23 @@ fn collect(cx: &mut Ctx) -> Collected {
                     ),
                     _ => None,
                 };
-                sites.push((*g, targs.clone(), e.span, given));
+                sites.push((*g, targs.to_vec(), e.span, given));
             }
-            E::FnRef(g, targs)
-            | E::AdtLit {
-                def: g,
-                type_args: targs,
-                ..
-            } if !targs.is_empty() => {
+            E::FnRef(g, _) | E::AdtLit { def: g, .. } => {
+                let targs: &[TyId] = match &e.kind {
+                    E::FnRef(_, targs) => targs,
+                    E::AdtLit { type_args, .. } => type_args,
+                    _ => &[],
+                };
+                if targs.is_empty() {
+                    return;
+                }
                 for (j, t) in targs.iter().enumerate() {
                     if let Some(p) = param(*t).filter(|_| generic) {
                         edges.push(((me, p), (*g, j as u32)));
                     }
                 }
-                sites.push((*g, targs.clone(), e.span, None));
+                sites.push((*g, targs.to_vec(), e.span, None));
             }
             _ => {}
         });

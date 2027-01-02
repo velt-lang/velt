@@ -1,0 +1,28 @@
+// `Object.assign` with an object written in the call, to an object cast to a type of fewer fields: the
+// write reaches the object, and other writes in the program still do.
+type W = { id: number; note?: string };
+type Row = { id: number };
+
+const own: W[] = [
+  { id: 1, note: "a" },
+  { id: 2, note: "b" },
+  { id: 3, note: "c" },
+];
+const rows = own as any as Row[];
+Object.assign(rows[0]!, { id: 10 });
+rows[1]!.id = 20;
+const one = own[2] as any as Row;
+Object.assign(one, { id: 30 });
+console.log(JSON.stringify(own));
+
+// Of another object of the type.
+const plain: Row = { id: 4 };
+Object.assign(plain, { id: 40 }, { id: 41 });
+console.log(plain.id, rows[0]!.id, one.id);
+
+// Several sources, one with a spread of literals, and a new object.
+const more: Partial<Row> = { id: 50 };
+Object.assign(rows[1]!, more, { id: 51 });
+Object.assign(rows[2]!, { ...{ id: 60 }, id: 61 });
+const fresh = Object.assign({ tag: "t" }, { id: 70 });
+console.log(JSON.stringify(own), JSON.stringify(fresh));

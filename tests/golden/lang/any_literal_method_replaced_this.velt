@@ -1,0 +1,31 @@
+// `lang/any_literal_method_replaced` in a program with functions that take a `this`, a proxy, and
+// methods read as values (#7925).
+const lit: any = { n: 1, add(k: number): number { return this.n + k; }, get m() { return this.n * 2; } };
+console.log("method", lit.add(1));
+lit.add = function (this: any, k: number) { return this.n * 100 + k; };
+console.log("takes this", lit.add(1), lit.m);
+lit.n = 2;
+console.log("the object", lit.add(1));
+lit.add = (k: number) => k - 1;
+console.log("takes none", lit.add(1));
+
+// Another literal's method, read as a value: its `this` is the object it is called on.
+const other: any = { n: 40, sub(k: number): number { return this.n - k; } };
+lit.add = other.sub;
+console.log("moved", lit.add(1), other.sub(1));
+
+// Through a proxy, whose `this` is the proxy.
+const seen: string[] = [];
+const target: any = { n: 3, add(k: number): number { return this.n + k; } };
+const p: any = new Proxy(target, {
+  get(t: any, k: any, r: any) { seen.push(String(k)); return Reflect.get(t, k, r); },
+});
+console.log("proxy", p.add(1));
+target.add = function (this: any, k: number) { return this.n * 10 + k; };
+console.log("proxy replaced", p.add(1), target.add(1), seen.join());
+p.add = (k: number) => k + 1000;
+console.log("written through it", p.add(1), target.add(1));
+
+// Read, kept and called with another object.
+const f = lit.add;
+console.log("call", f.call({ n: 7 }, 2), f.apply({ n: 8 }, [2]));

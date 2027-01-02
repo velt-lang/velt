@@ -85,7 +85,7 @@ impl FnLower<'_, '_> {
         (size, buffer_align(size, align))
     }
 
-    fn arr_field(arr: &Place, n: u32) -> Operand {
+    pub(super) fn arr_field(arr: &Place, n: u32) -> Operand {
         Operand::Copy(proj(arr, Proj::Field(n)))
     }
 
@@ -134,6 +134,39 @@ impl FnLower<'_, '_> {
         self.elem_place_checked_or(arr, arr_ty, i, ity, None)
     }
 
+    /// The range error of index `i` (of type `ity`) past the length `len` of the array `arr`; `set`: a
+    /// store.
+    pub(super) fn out_of_bounds(
+        &mut self,
+        arr: &Place,
+        arr_ty: TyId,
+        (i, ity): (Operand, Ty),
+        len: Operand,
+        set: bool,
+    ) {
+        let signed = ity.is_signed();
+        let shown = if signed {
+            self.cast_to(i, ity, Ty::I64)
+        } else {
+            self.cast_to(i, ity, Ty::U64)
+        };
+        let at = self.panic_at();
+        // An array that may be the `undefined` box: the out-of-line helper tells it, with
+        // Node's `TypeError` naming the index (undefined_array.rs); the in-bounds path is the same.
+        let (f, args) = match self.cx.may_be_undefined_array(arr_ty) {
+            true => {
+                let p = self.addr(arr.clone());
+                (
+                    self.cx.func(Work::UndefinedIndex(signed, set)),
+                    vec![p, len, shown, at],
+                )
+            }
+            false => (self.cx.func(Work::Oob(signed)), vec![len, shown, at]),
+        };
+        self.call(vir::Callee::Func(f), args, None, false);
+        self.terminate(vir::Terminator::Unreachable);
+    }
+
     /// [`Self::elem_place_checked`], where an index equal to the length goes to `at_len`
     /// (when given) instead of panicking: tested on the out-of-bounds path only, so a store
     /// inside the array tests nothing more (#1526's write at the length).
@@ -150,6 +183,7 @@ impl FnLower<'_, '_> {
         let iu = self.rvalue_temp(Ty::U64, Rvalue::Use(iu));
         let len = self.rvalue_temp(Ty::U64, Rvalue::Use(Self::arr_field(arr, 1)));
         let ok = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Lt, iu.clone(), len.clone()));
+        self.note_view_check(&ok);
         let ok_bb = self.new_block();
         let oob_bb = self.new_block();
         self.branch(ok, ok_bb, oob_bb);
@@ -161,28 +195,13 @@ impl FnLower<'_, '_> {
             self.branch(eq, at_len, past);
             self.switch_to(past);
         }
-        let signed = ity.is_signed();
-        let shown = if signed {
-            self.cast_to(i, ity, Ty::I64)
+        // (An unsigned index is shown as it was tested.)
+        let shown = if ity.is_signed() {
+            (i, ity)
         } else {
-            iu.clone()
+            (iu.clone(), Ty::U64)
         };
-        let at = self.panic_at();
-        // An array that may be the `undefined` box: the out-of-line helper tells it, with
-        // Node's `TypeError` naming the index (undefined_array.rs); the in-bounds path is the same.
-        let (f, args) = match self.cx.may_be_undefined_array(arr_ty) {
-            true => {
-                let p = self.addr(arr.clone());
-                let set = at_len.is_some();
-                (
-                    self.cx.func(Work::UndefinedIndex(signed, set)),
-                    vec![p, len, shown, at],
-                )
-            }
-            false => (self.cx.func(Work::Oob(signed)), vec![len, shown, at]),
-        };
-        self.call(vir::Callee::Func(f), args, None, false);
-        self.terminate(vir::Terminator::Unreachable);
+        self.out_of_bounds(arr, arr_ty, shown, len, at_len.is_some());
         self.switch_to(ok_bb);
         self.elem_place(arr, iu, elem)
     }
@@ -259,6 +278,7 @@ impl FnLower<'_, '_> {
     pub(super) fn array_lit(&mut self, es: &[hir::Expr], ty: TyId) -> Operand {
         let ty = self.sub(ty);
         let elem = self.elem_ty(ty);
+        self.cycle_safepoint_literal(ty);
         let vals = self.consume_each(es);
         if self.dead() {
             return unit();

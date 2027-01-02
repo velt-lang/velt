@@ -35,6 +35,11 @@ pub(super) fn note_demand(cx: &mut Ctx) {
         cx.lazy.live.present |= bit;
         return;
     }
+    // Nothing is converted from an `any` where live code has none yet. (What goes into an interface
+    // value is among `dyn_held` too, as every `Map`'s iterator does.)
+    if cx.lazy.live.kinds & super::DYNAMIC == 0 {
+        return;
+    }
     // Where conversions make views of the object, which have every key, only a record's fill
     // builds one (velt_vir `any_view.rs`, `any_record.rs`), and a spread of a view.
     let only_views = live.makes_proxies || cx.nothing_slots;
@@ -47,6 +52,14 @@ pub(super) fn note_demand(cx: &mut Ctx) {
             cx.lazy.live.present |= bit;
         }
     }
+}
+
+/// Do the program's objects keep a key their type lacks, as far as live code tells? Otherwise a write of one
+/// through an `any` stops.
+pub(crate) fn keeps_keys(cx: &mut Ctx) -> bool {
+    super::units_walk::as_walked(cx, |cx| {
+        cx.lazy.live.present & Construct::ExtraKeys.bit() != 0
+    })
 }
 
 /// Does the program convert an `any` to object types and spread an object of a type that may keep
@@ -73,6 +86,9 @@ fn live_targets(cx: &mut Ctx) -> Option<(Targets, Vec<TyId>, Vec<Option<String>>
 
 /// The object types whose objects may have extra keys, as far as live code tells once every body
 /// is checked, for the generators (`crate::generated::model`): none in a program that keeps none.
+///
+/// The classes a view adds a field to are among them, as far as the round knows: who looks a class up
+/// here asks `Ctx::may_gain_field` first, or says so (`view_refusal::early::told_all_fields`).
 pub(crate) fn live_keepers(cx: &mut Ctx) -> FxHashSet<DefId> {
     super::units_walk::as_walked(cx, keepers_now)
 }
@@ -91,7 +107,7 @@ fn keepers_now(cx: &mut Ctx) -> FxHashSet<DefId> {
     // The classes a view adds a field to an instance of (#7208).
     if !cx.object_impls.views.added_classes.is_empty() {
         let all = (0..cx.info.len() as u32).map(DefId);
-        out.extend(all.filter(|&d| cx.may_gain_field(d)));
+        out.extend(all.filter(|&d| cx.gains_field(d)));
     }
     out
 }
@@ -122,6 +138,15 @@ pub(crate) fn takes_dynamic(cx: &Ctx) -> bool {
         || cx.lazy.dyn_held.iter().any(function)
 }
 
+/// Is `d` a function of std's `Reflect`, which writes for its caller (`Reflect.set(o, k, v)`)?
+fn of_reflect(cx: &Ctx, d: DefId) -> bool {
+    let owner = match &cx.info[d.0 as usize] {
+        crate::defs::DefInfo::Fn(f) => f.owner,
+        _ => None,
+    };
+    owner.is_some() && owner == cx.prelude_adt("Reflect")
+}
+
 /// Has live code a record or a map?
 pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
     let map = kind_bit(&TyKind::Map(TyId(0), TyId(0)));
@@ -130,15 +155,39 @@ pub(crate) fn has_keyed_types(cx: &Ctx) -> bool {
     live.kinds & map != 0 || record.is_some_and(|r| live.adts.contains(&r))
 }
 
+/// The types of the values the walk `w` found put into an `any` or an interface value are held
+/// by live code (`Lazy::dyn_held`, and for `crate::extra_keys::named`).
+pub(super) fn note_held(cx: &mut Ctx, w: &Walk) {
+    let held = w.into_any.iter().map(|&(t, _)| t);
+    cx.lazy.dyn_held.extend(held.clone());
+    cx.note_held_any(held);
+}
+
 /// Notes what `d`, walked into `w` (its values held as `any` from `into_any` on), writes through
 /// `any`, and whether it is the program's own code and makes a proxy. std's code may hold one in
-/// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then.
-pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, into_any: usize) {
+/// a program that makes none (a promise, `JSON.parse`), whose conversions make no views then. What
+/// `d` names is from `refs` on.
+pub(super) fn note_dynamic(cx: &mut Ctx, d: DefId, w: &mut Walk, (into_any, refs): (usize, usize)) {
     super::counted::note_captures(cx, d);
     let own = program_code(cx, d);
     let mut written = std::mem::take(&mut w.any_written);
     if !own {
         KeySources::std_writes(&mut written);
+    }
+    // What the program's own code writes may reach any object it holds as an `any`; std's writes
+    // reach std's objects (a regex's `lastIndex`). A function of `Reflect` writes for its caller:
+    // the program's code, or std's proxies, which every program that makes one has.
+    if own {
+        if !written.is_empty() {
+            cx.added_keys.own_write();
+        }
+        for r in &w.refs[refs..] {
+            if of_reflect(cx, *r) {
+                cx.added_keys.names_reflect(*r);
+            }
+        }
+    } else if !written.is_empty() && of_reflect(cx, d) {
+        cx.added_keys.reflect_writes(d);
     }
     for k in written {
         if !cx.lazy.live.any_written.contains(&k) {

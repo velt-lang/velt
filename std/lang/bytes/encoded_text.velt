@@ -1,10 +1,11 @@
-// velt/lang/bytes (internal): a range of a byte array as text in one of Node's encodings other
-// than UTF-8 (`buf.toString(encoding, start, end)`, std/prelude/bytes.velt; UTF-8 is
+// velt/lang/bytes (internal): a range of a byte array as text in one of Node's encodings
+// (`buf.toString(encoding, start, end)`, std/prelude/bytes.velt; UTF-8 is
 // range_text.velt's): hex and Base64 by velt/encoding's encoders, Latin-1, ASCII and UTF-16LE a
 // code unit at a time.
 
-import { base64Encode, base64UrlEncode } from "velt/encoding/base64";
-import { hexEncode } from "velt/encoding/hex";
+import { base64Encode, base64UrlEncode } from "velt/encoding/base64_encode";
+import { hexEncode } from "velt/encoding/hex_encode";
+import { hookCall } from "velt/lang/intrinsics";
 import { asciiText } from "velt/lang/bytes/utf8_text";
 import { bytesSlice } from "velt/lang/bytes/raw";
 import { StringBuilder } from "velt/text/string_builder";
@@ -15,11 +16,13 @@ import { StringBuilder } from "velt/text/string_builder";
  * `base64url` without, `latin1` / `binary` each byte as the code unit of its value, `ascii` each
  * byte's low seven bits, `utf16le` / `ucs2` each two bytes as a code unit, the low one first (a
  * last odd byte is dropped; a surrogate pair is one character, a lone surrogate stays one). Names
- * ignore case; an unknown one (the empty name too) throws Node's `TypeError`. UTF-8 is not
- * decoded here (the caller's `rangeText`).
+ * ignore case. An unknown name (the empty name too) throws Node's `TypeError`.
  */
 export function encodedText(b: u8[], encoding: string, from: usize, to: usize): string {
   const e = encoding.toLowerCase();
+  if (e == "utf8" || e == "utf-8") {
+    return hookCall("bytes_range_text", b, from, to);
+  }
   if (e == "hex") {
     return hexEncode(rangeOf(b, from, to));
   }
@@ -39,12 +42,6 @@ export function encodedText(b: u8[], encoding: string, from: usize, to: usize): 
     return unitText(b, from, to);
   }
   throw new TypeError(`Unknown encoding: ${encoding}`);
-}
-
-/** Does `encoding` name UTF-8 (`utf8` / `utf-8`, any case)? */
-export function isUtf8Name(encoding: string): bool {
-  const e = encoding.toLowerCase();
-  return e == "utf8" || e == "utf-8";
 }
 
 // `b[from..to)` as an array of its own (the whole array as it is).

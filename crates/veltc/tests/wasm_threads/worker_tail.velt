@@ -1,0 +1,8 @@
+// Worker 1 writes. The program ends on worker 0.
+async function say(): Promise<void> {
+  process.stdout.write("last");
+}
+
+async function main() {
+  await spawn(say(), { worker: 1 });
+}

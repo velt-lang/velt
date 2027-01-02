@@ -1,0 +1,4 @@
+array_subclass.velt:1:17: error: `Array` cannot be extended yet
+use a class with an array field instead
+array_subclass.velt:2:23: error: `Array` cannot be extended yet
+use a class with an array field instead

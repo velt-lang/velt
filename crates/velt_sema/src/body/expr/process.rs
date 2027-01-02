@@ -77,7 +77,7 @@ impl FnCx<'_, '_> {
         }
         let fd = synthetic(
             ast::ExprKind::Lit(ast::Lit::Int {
-                value: fd as u128,
+                value: velt_common::U128::new(fd as u128),
                 suffix: None,
             }),
             stream.span,

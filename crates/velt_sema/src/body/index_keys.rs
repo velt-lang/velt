@@ -78,7 +78,7 @@ impl FnCx<'_, '_> {
             let read = match arity {
                 // A tuple's `length` is its arity.
                 Some(n) if key.name == "length" => E::Lit(ast::Lit::Int {
-                    value: n as u128,
+                    value: velt_common::U128::new(n as u128),
                     suffix: None,
                 }),
                 _ => E::Member {

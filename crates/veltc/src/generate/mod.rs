@@ -13,7 +13,9 @@
 //! reported.
 
 mod cache;
+pub(crate) mod clean;
 pub(crate) mod editor;
+mod guard;
 mod host;
 mod process;
 mod run;
@@ -64,13 +66,15 @@ pub(crate) fn check(
         return program;
     }
     let declares = modules.iter().any(declares_generated);
+    sess.declares_generated |= modules.iter().any(|m| !m.is_std && declares_generated(m));
     // Absolute: the offer is the program's, not that of whichever program has the same path
     // relative to its working directory.
     let root_path = (modules.get(root)).map(|m| vpm::relpath::absolute(&sess.sm.get(m.file).path));
     let offer_key = (declares.then_some(root_path).flatten()).and_then(|p| {
-        let whole_package = more.0.as_ref().is_some_and(|m| m.whole_package());
+        let whole = more.0.as_ref().is_some_and(|m| m.whole_package());
+        let packages = opts.units && velt_sema::units_with_packages();
         let (main, std) = (opts.require_main, opts.eager_std);
-        cache::offer_key(&p, main, std, whole_package, opts.check_only)
+        cache::offer_key(&p, [main, std, whole, opts.check_only, packages])
     });
     if let Some(offer) = offer_key.as_ref().and_then(cache::load_offer) {
         let mark = sess.diagnostics.len();
@@ -149,6 +153,7 @@ fn check_without_generators(
     let of_unit = sess.unit_objects.clone();
     let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
+    let std_before = sess.std_before();
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let entry = |name: &str| finder.and_then(|f| f.entry(name));
@@ -174,6 +179,7 @@ fn check_without_generators(
         entry_facts,
         known,
         same: Some(&same),
+        std_before: &std_before,
     });
     crate::driver::check_starts();
     let (out, diags) =
@@ -263,6 +269,7 @@ fn check_offered(
     let of_unit = sess.unit_objects.clone();
     let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
+    let std_before = sess.std_before();
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let entry = |name: &str| finder.and_then(|f| f.entry(name));
@@ -288,6 +295,7 @@ fn check_offered(
         entry_facts,
         known,
         same: Some(&same),
+        std_before: &std_before,
     });
     let keep = shared.lock().is_ok_and(|s| s.0.keep_check);
     crate::driver::check_starts();
@@ -344,6 +352,7 @@ fn rounds(
     let of_unit = sess.unit_objects.clone();
     let finder = (more.as_ref().and_then(|m| m.prebuilt)).or(of_unit.as_deref());
     let known = more.as_ref().and_then(|m| m.known);
+    let std_before = sess.std_before();
     let linked = |hook: usize| finder.is_some_and(|f| f.linked(hook));
     let prebuilt = finder.map(|_| &linked as &velt_sema::PrebuiltFn);
     let entry = |name: &str| finder.and_then(|f| f.entry(name));
@@ -388,6 +397,7 @@ fn rounds(
             entry_facts,
             known,
             same: Some(&same),
+            std_before: &std_before,
         });
         let (gen, srcs) = (&input, &sources[..]);
         crate::driver::check_starts();
@@ -644,7 +654,7 @@ fn generated_module(
 }
 
 fn file_path_of(sm: &velt_common::SourceMap, file: FileId) -> String {
-    sm.get(file).path.display().to_string()
+    velt_common::shown::shown(&sm.get(file).path).to_string()
 }
 
 /// Note the globals (velt_loader `globals`) not loaded that the code `text`, generated for module
@@ -749,7 +759,7 @@ fn blame_generators(
                 return d;
             }
             let (line, col) = sm.line_col(span.file, span.lo);
-            let path = sm.get(span.file).path.display().to_string();
+            let path = velt_common::shown::shown(&sm.get(span.file).path).to_string();
             let line_text = sm
                 .get(span.file)
                 .text()
@@ -769,31 +779,4 @@ fn blame_generators(
             out
         })
         .collect()
-}
-
-/// Generators that need generated code to be built: a host's own build that reaches a generated
-/// function is a cycle (std's generators use none). Builds of hosts in other threads of this
-/// process (parallel builds) are not. A JIT host (a child process) inherits the depth.
-mod guard {
-    use std::process::Command;
-
-    const DEPTH_ENV: &str = "VELT_GENERATE_DEPTH";
-    const MAX_DEPTH: usize = 4;
-
-    fn depth_from_env() -> usize {
-        std::env::var(DEPTH_ENV)
-            .ok()
-            .and_then(|d| d.parse().ok())
-            .unwrap_or(0)
-    }
-
-    /// Whether running a host now is a cycle: `nested` (this build is a host's own) or too deep.
-    pub fn building(nested: bool) -> bool {
-        nested || depth_from_env() >= MAX_DEPTH
-    }
-
-    /// Give a JIT host process the depth of its build.
-    pub fn pass_depth(cmd: &mut Command) {
-        cmd.env(DEPTH_ENV, (depth_from_env() + 1).to_string());
-    }
 }

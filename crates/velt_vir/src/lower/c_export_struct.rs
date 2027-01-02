@@ -152,12 +152,12 @@ impl FnLower<'_, '_> {
                 self.assign(Place::local(slot), Rvalue::Aggregate(wagg, ws));
                 Place {
                     local: slot,
-                    proj: vec![Proj::Cast(sagg)],
+                    proj: [Proj::Cast(sagg)].into(),
                 }
             }
             &Arrives::Pointer(i) => Place {
                 local: locals[i],
-                proj: vec![Proj::Deref(vt)],
+                proj: [Proj::Deref(vt)].into(),
             },
             Arrives::Scalar(_) => ice("a struct parameter that arrives as a scalar"),
         };
@@ -185,7 +185,7 @@ impl FnLower<'_, '_> {
             let slot = slot.unwrap_or_else(|| ice("an sret export without its slot"));
             let at = Place {
                 local: slot,
-                proj: vec![Proj::Deref(vt)],
+                proj: [Proj::Deref(vt)].into(),
             };
             self.assign(at, Rvalue::Use(v));
             return super::unit();

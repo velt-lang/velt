@@ -289,7 +289,7 @@ impl Casts<'_, '_> {
     /// primitives and records?
     pub(super) fn runs_program(&self, callee: &Callee, args: &[Expr]) -> bool {
         let plain = |a: &Expr| {
-            let t = self.cx.ty.opt_payload(a.ty).unwrap_or(a.ty);
+            let t = self.cx.present(a.ty);
             let primitive = matches!(
                 self.cx.ty.kind(t),
                 TyKind::Str | TyKind::Bool | TyKind::Float(_) | TyKind::Int(_) | TyKind::Literal(_)

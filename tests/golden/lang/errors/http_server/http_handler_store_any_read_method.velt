@@ -1,6 +1,6 @@
 // A store by key through a method read from an `any` and called (#854): the push reaches the
 // captured list, so Node sees it in `a.plugins`.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = [];

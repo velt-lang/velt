@@ -13,7 +13,7 @@ pub fn cases() -> Vec<Case> {
 fn through(p: Local, agg: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(n)].into(),
     }
 }
 

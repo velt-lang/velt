@@ -5,7 +5,8 @@
 
 use super::super::{DONE, PLACEHOLDER};
 use super::flow::{live_in_at, maybe_written, Accesses, Bits, Susp, Universe, WORDS};
-use super::overlap::{interference, interference_reference, LIVE_VISITS, ROW_UNIONS};
+use super::overlap::{interference, LIVE_VISITS, ROW_UNIONS};
+use super::reference::interference_reference;
 use crate::lower::successors;
 use crate::vir::{
     BasicBlock, BlockId, Callee, Const, FuncId, Function, Linkage, Local, LocalDecl, Operand,
@@ -15,13 +16,7 @@ use crate::vir::{
 mod many_awaits;
 
 fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
-    let decl = |ty| LocalDecl {
-        ty,
-        name: None,
-        debug: None,
-        lent: false,
-        counts_live: false,
-    };
+    let decl = |ty| LocalDecl::new(ty, None);
     Function {
         symbol: "t$poll".into(),
         params: vec![Ty::Ptr, Ty::Ptr],
@@ -36,6 +31,7 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         is_poll: false,
         cold: false,
         rare: false,
+        keeps_registers: false,
         target: crate::simd::ExtSet::NONE,
         baseline: false,
         inline: crate::vir::Inline::Default,
@@ -43,13 +39,14 @@ fn func(locals: usize, blocks: Vec<BasicBlock>) -> Function {
         stops_unwind: false,
         called_by_name: false,
         c_abi: None,
+        packed: Default::default(),
     }
 }
 
 fn local(l: usize) -> Place {
     Place {
         local: Local(l as u32),
-        proj: vec![],
+        proj: [].into(),
     }
 }
 
@@ -64,7 +61,7 @@ fn copy(l: usize) -> Operand {
 fn tag() -> Place {
     Place {
         local: Local(0),
-        proj: vec![Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)],
+        proj: [Proj::Deref(Ty::Agg(PLACEHOLDER)), Proj::Field(0)].into(),
     }
 }
 
@@ -137,11 +134,11 @@ fn random_fn(seed: u64, nb: usize, n: usize) -> Function {
                     let dst = match rnd(4) {
                         0 => Place {
                             local: Local(d as u32),
-                            proj: vec![Proj::Field(0)],
+                            proj: [Proj::Field(0)].into(),
                         },
                         1 => Place {
                             local: Local(d as u32),
-                            proj: vec![Proj::Deref(Ty::I64)],
+                            proj: [Proj::Deref(Ty::I64)].into(),
                         },
                         _ => local(d),
                     };
@@ -329,7 +326,7 @@ fn long_poll(n: usize) -> Function {
     assert_eq!(blocks.len(), resume);
     let deref_p = Place {
         local: Local(p as u32),
-        proj: vec![Proj::Deref(Ty::I64)],
+        proj: [Proj::Deref(Ty::I64)].into(),
     };
     blocks.push(block(
         vec![
@@ -613,7 +610,7 @@ fn a_local_the_dispatch_block_sets_gets_no_field() {
 fn a_pointer_kept_to_a_fresh_local_keeps_its_bytes_apart() {
     let deref3 = Place {
         local: Local(3),
-        proj: vec![Proj::Deref(Ty::I64)],
+        proj: [Proj::Deref(Ty::I64)].into(),
     };
     let blocks = vec![
         block(
@@ -675,7 +672,7 @@ fn a_pointer_kept_to_a_fresh_local_keeps_its_bytes_apart() {
 fn the_states_of_two_awaits_in_a_loop_share_bytes() {
     let field = |l: usize, i: u32| Place {
         local: Local(l as u32),
-        proj: vec![Proj::Field(i)],
+        proj: [Proj::Field(i)].into(),
     };
     let start = |l: usize| Stmt::Assign(field(l, 0), Rvalue::Use(int(0, Ty::U32)));
     let read =

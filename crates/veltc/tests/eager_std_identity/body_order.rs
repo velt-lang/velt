@@ -58,12 +58,6 @@ const KNOWN: &[(&str, Kind)] = &[
     ),
     ("golden/lang/generator_default_value.velt", Kind::Thrown),
     ("golden/std/performance_observer.velt", Kind::Thrown),
-    // Refused in reverse: the narrowed field's copy has its type from a check of the function that
-    // writes the field, which comes first then.
-    ("golden/lang/narrow_member_copy_panics.velt", Kind::Accepted),
-    // `W<null>` is thrown by no code: a first round stored it, before the result of `probe` was
-    // known.
-    ("body_order/stored_again.velt", Kind::Thrown),
     // The message names the first of several places, which is the order's.
     (
         "golden/lang/errors/fewer_param_hide_followed.velt",

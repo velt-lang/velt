@@ -5,6 +5,7 @@
 use velt_common::{Diagnostic, Span};
 
 use crate::body::FnCx;
+use crate::fn_hiding::Unwrap;
 use crate::hir::{self, DefId, ExprKind as H, TyId, TyKind};
 
 /// `FnCx::dyn_fn`: the closure being made calls a value held as `any` (`forwarding`: what that
@@ -14,10 +15,27 @@ pub(crate) struct DynFnState {
     pub forwarding: bool,
     /// In a conversion function lowering calls (`dynamic_fn_views.rs`): the function types the
     /// program widens a value of. A closure made there as one of them gets a rest entry
-    /// (`hidden_entry.rs` `dynamic_entry`).
-    pub widened: std::rc::Rc<crate::fn_hiding::Widened>,
+    /// (`hidden_entry.rs` `dynamic_entry`). `None` in a body: they are not known yet.
+    pub widened: Option<std::rc::Rc<crate::fn_hiding::Widened>>,
     /// The last closure made has one.
     pub entered: bool,
+    /// The one made for the last closure of a body, which gets it if the program widens a value of
+    /// its type (`crate::fn_hiding::settle_entries`).
+    pub waiting: Option<DefId>,
+    /// The next `forwarding` passes its first argument as `this` (`dynamic_fn_views/method.rs`).
+    pub method: bool,
+}
+
+impl DynFnState {
+    /// The rest entry of the last closure made, as the hide of its conversion has it.
+    pub(super) fn take_entry(&mut self) -> Unwrap {
+        let entered = std::mem::take(&mut self.entered);
+        match self.waiting.take() {
+            Some(entry) => Unwrap::Waiting(entry),
+            None if entered => Unwrap::Cast,
+            None => Unwrap::No,
+        }
+    }
 }
 
 impl FnCx<'_, '_> {
@@ -41,7 +59,7 @@ impl FnCx<'_, '_> {
         if slots.get(k as usize).is_none_or(|s| s.is_some()) || !self.cx.any_calls_now() {
             return;
         }
-        slots[k as usize] = self.cx.any_type();
+        slots[k as usize] = self.cx.any_error();
     }
 
     /// A value held as `any` called as function type `exp`: what the function it holds throws
@@ -60,6 +78,9 @@ impl FnCx<'_, '_> {
             return;
         }
         let promise = matches!(self.cx.ty.kind(ret), TyKind::Promise(..));
+        // With one error type for all, a call of any function value may throw, one that returns a promise
+        // too.
+        let promise = promise && !crate::throws::common::common().types;
         if !promise && !self.allows_no_any(throws) {
             return;
         }

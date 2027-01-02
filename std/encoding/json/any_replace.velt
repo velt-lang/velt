@@ -21,6 +21,7 @@ import { writeJsonAnyReads } from "velt/encoding/json/any_raw";
 import {
   jsonReplaced,
   jsonReplacedMembers,
+  jsonReplacedUnwritten,
   jsonReplacerDepth,
   jsonReplacerKept,
   jsonReplacerView,
@@ -110,6 +111,9 @@ function replaceAny(
     }
     // `return this`: the view written of it, and what that read, are this value's.
     hook = false;
+  }
+  if (!hook && !jsonPresent(v)) {
+    return jsonReplacedUnwritten(key, replacer, depth);
   }
   const kind = t.kind;
   const hooked = kind == "class" && t.hasHook("toJSON") && !holdsJsonValue(v);

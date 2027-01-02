@@ -19,20 +19,22 @@ mod cycles_sites;
 mod cycles_walked;
 mod dyn_to_any;
 mod fields;
+mod flags;
 mod kinds;
+mod lists;
 mod locks;
 mod module_reach;
+mod needed;
+pub(crate) use needed::not_counted;
 mod notes;
 mod reads_built;
 mod recursive;
 pub(in crate::lower) mod refs;
 mod replay;
 mod seed;
-mod seed_envs;
-mod seed_made;
 mod set_kinds;
 mod shapes;
-mod told;
+pub(super) mod told;
 mod transfers;
 mod tuples;
 mod weak;
@@ -51,9 +53,12 @@ use super::Cx;
 use recursive::recursive_objects;
 
 pub(super) use cycles_keys::CycleKey;
+pub(super) use flags::outgrown;
 pub(super) use kinds::ShareKind;
+pub(super) use lists::ListWrites;
 pub(super) use seed::without_seed;
 pub use seed::CountedSeed;
+pub(super) use seed::{Names, Started};
 pub(super) use tuples::calls_back;
 
 /// `Boxing::env_traced`: closure instances per cycle key.
@@ -100,10 +105,10 @@ pub(super) struct Boxing {
     /// A write through a record view tries its source's own write first (`AnyTrySet`,
     /// record_view.rs): the `any` tables have the try-write slot (any_set.rs).
     pub(super) any_try_writes: Known<bool>,
-    /// Code built in a program sema gave no member slots (`hir::Program::dyn_members`) reads or
-    /// calls a member through `any`: a std hook a generic body reaches at a dynamic type
-    /// argument (`a == b` with `T = unknown`, #2578). The `any` tables have the member slots,
-    /// filled with fields only (any_member.rs `any_member_entries`).
+    /// Code of the program reads, writes, calls or asks for a member through `any`: the `any`
+    /// tables have member slots (any_member.rs `any_member_entries`), filled with fields only where
+    /// sema saw no such use (`hir::Program::dyn_members`): a std hook a generic body reaches at a
+    /// dynamic type argument (`a == b` with `T = unknown`, #2578).
     pub(super) any_members: Known<bool>,
     /// The program writes through `any` and holds functions there: a function may have
     /// properties (any_fn_props.rs), a declared function's are module state the runtime keeps,
@@ -154,6 +159,11 @@ pub(super) struct Boxing {
     /// does a function's apply slot call one that returns a promise, whose table, glue and
     /// executor a program that never calls it would carry for nothing (any_glue.rs).
     pub(super) any_applies: Known<bool>,
+    /// The program calls a member of an `any` (`SLOT_CALL`), or reads an element of one by its
+    /// number (`SLOT_INDEX`): only then do the `any` tables have that slot, as the one that calls
+    /// the value itself ([`Boxing::any_applies`]).
+    pub(super) any_calls: Known<bool>,
+    pub(super) any_indexes: Known<bool>,
     /// The overload set types whose function the program holds as `any` (set_identity.rs): only
     /// values of these keep it.
     pub(super) set_fns: Sorted<TyId>,
@@ -225,6 +235,10 @@ pub(super) struct Boxing {
     /// Environments and captured variables' cells may be weakly held (some are traced): their
     /// releases take the three-way sequence (rc.rs `release_weak`).
     pub(super) weak_envs: Known<bool>,
+    /// The types of the captured variables whose cells the weak core may come to, by a closure that a
+    /// weak map's key or value leads to: such a cell's count word may get its marks, so the collector
+    /// tracks none of them (`Cx::walked_roots`). Sorted; found again by each lowering, as the weak sets.
+    pub(super) weak_cells: Known<Vec<TyId>>,
     /// The trace glue looks into some closure (`env_traced` has one).
     pub(super) closures_traced: Known<bool>,
     /// Interfaces whose values are converted to `any` / `unknown`: their tables hold the
@@ -264,6 +278,11 @@ pub(super) struct Boxing {
     /// of, counted, whose count word may carry the frozen mark. Empty in a program that freezes
     /// no array.
     pub(super) frozen_arrays: Set<TyId>,
+    /// The list and object types asked of ([`Cx::stays_unwritten`]) that no code of the last pass wrote a
+    /// value of but one it had just made (lists.rs)...
+    unwritten: Set<TyId>,
+    /// ... and those of them that a later pass did write, which may not last.
+    written_after: Set<TyId>,
     /// The function types with a parameter at `never` that a function may be held as which takes
     /// another type there (never_seen.rs): a call through one asks the function's code.
     pub(super) never_fns: Set<TyId>,
@@ -285,7 +304,7 @@ pub(super) struct Boxing {
 
 impl Boxing {
     /// The sets of types (not of class hierarchies) the counted types are made of (shape/).
-    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 16] {
+    pub(super) fn ty_sets(&self) -> [&Set<TyId>; 18] {
         [
             &self.boxes,
             &self.interior,
@@ -299,6 +318,8 @@ impl Boxing {
             &self.record_shaped,
             &self.tuple_views,
             &self.frozen_arrays,
+            &self.unwritten,
+            &self.written_after,
             &self.lock_values,
             &self.lock_boxes,
             &self.lock_exclusive,
@@ -325,6 +346,12 @@ impl Boxing {
     /// No type is known to be borrowed inside a counted object (`VELT_LOWER_LATE_INTERIOR`).
     pub(in crate::lower) fn forget_interior(&mut self) {
         self.interior = Set::default();
+    }
+
+    /// The types borrowed inside a counted object in `next` are so in this set too.
+    pub(in crate::lower) fn add_interior(&mut self, next: &Boxing) {
+        let new = self.new_interior(next);
+        self.interior.extend(new);
     }
 
     /// The types `next` has among those and this set lacks.
@@ -437,7 +464,7 @@ pub(super) struct Facts {
     any_set: Note,
     /// A record view's source is written through its try-write slot (`Boxing::any_try_writes`).
     any_try_set: Note,
-    /// A member slot is called in a program without them (`Boxing::any_members`).
+    /// A member slot is called (`Boxing::any_members`).
     any_member_call: Note,
     /// `key in x` is tested on an `any`.
     any_has: Note,
@@ -462,6 +489,9 @@ pub(super) struct Facts {
     contexts: Notes<TyId>,
     /// A value held as `any` is called.
     any_applies: Note,
+    /// A member of an `any` is called, or an element of one read by its number.
+    any_calls: Note,
+    any_indexes: Note,
     /// The overload set types whose function is held as `any`.
     set_fns: Notes<TyId>,
     /// Method names called through `any`.
@@ -484,6 +514,8 @@ pub(super) struct Facts {
     pub(super) weak_object: Note,
     /// Concrete types an `any` table was built for: the types dynamic values hold.
     pub(super) dyn_types: Notes<TyId>,
+    /// One of them is a function.
+    pub(super) fn_held: Note,
     /// Those of them a value is held at, not only compared with (`Cx::vtable_compared`).
     pub(in crate::lower) dyn_held: Notes<TyId>,
     /// The function types looked for in values held as `any` (`Boxing::direct_fns`).
@@ -499,6 +531,9 @@ pub(super) struct Facts {
     pub(super) proxy_new: Note,
     /// Concrete targets of `AnyTo` in the program's own code (proxy_typed.rs).
     pub(super) proxy_targets: Notes<TyId>,
+    /// The types a proxy may stand for (proxy_close/origin.rs), and whether any may.
+    pub(super) proxied: Notes<TyId>,
+    pub(super) proxied_any: Note,
     /// `(from, to)` of the `Upcast`s lowered: a proxiable `from` makes `to` proxiable.
     pub(super) proxy_casts: Notes<(TyId, TyId)>,
     /// `(base, field)` types of the field values read in a program that makes proxies: on a
@@ -548,6 +583,13 @@ pub(super) struct Facts {
     pub(super) gen_frames: Notes<(TyId, DefId, Vec<TyId>)>,
     /// The array types `Intrinsic::Freeze` was given (`Boxing::frozen_arrays`).
     pub(super) frozen_arrays: Notes<TyId>,
+    /// An element of an `any` is written, by other code than that of views and proxies (lists.rs).
+    list_any_write: Note,
+    /// The list and object types some code writes that it has not just made, and those asked of.
+    list_writes: Notes<TyId>,
+    writes_asked: Notes<TyId>,
+    /// Those of the written ones that are written by more than elements put into them.
+    list_cuts: Notes<TyId>,
     /// The function types of `Boxing::never_fns`.
     pub(super) never_fns: Notes<TyId>,
 }
@@ -555,46 +597,18 @@ pub(super) struct Facts {
 impl Cx<'_> {
     /// The counted types implied by this pass's facts (a superset of the current ones).
     pub(super) fn close_boxing(&mut self) -> Boxing {
-        let mut next = self.boxing.clone();
+        self.closed_from(self.boxing.clone())
+    }
+
+    /// `next` with the counted types this pass's facts ask for.
+    fn closed_from(&mut self, mut next: Boxing) -> Boxing {
         self.share_from.clear();
         self.shared_locks.clear();
-        // A function that may get properties through `any` needs an identity to carry them
-        // (any_fn_props.rs): in a program that writes through `any` and holds functions there.
-        let held_fn = (self.facts.dyn_types.iter())
-            .any(|t| matches!(self.kind(*t), TyKind::FnPtr { .. } | TyKind::Closure(_)));
-        let fn_props = self.facts.any_set.get() && held_fn;
-        let callables = self.holds_callables();
-        next.callable_anys |= callables;
-        next.fn_identity |= self.facts.fn_compared.get() || fn_props;
-        // Wrappers of an `any` lead back to it without an identity of every other function.
-        next.fn_wrappers |= (next.fn_identity.get() || callables) && self.facts.fn_wrapper.get();
-        next.rest_wrappers |= self.facts.rest_wrapper.get() && self.facts.rest_unwrap.get();
-        next.fn_props |= fn_props;
-        next.generic_any |= self.facts.generic_any.get();
-        next.any_identity |= self.facts.any_identity.get();
-        next.any_writes |= self.facts.any_set.get();
-        next.any_try_writes |= self.facts.any_try_set.get();
+        self.close_flags(&mut next);
         self.close_any_held(&mut next);
-        next.any_members |= self.facts.any_member_call.get();
-        next.any_has |= self.facts.any_has.get();
-        next.shared_fns |= self.facts.shared_fns.get();
-        next.cycle_walks |= self.facts.cycle_walks.get();
-        next.any_delete |= self.facts.any_delete.get();
-        next.array_owners |= self.facts.array_owners.get();
-        next.any_keys |= self.facts.any_keys.get();
-        next.any_reflect |= self.facts.any_reflect.get();
-        next.any_named_reads |= self.facts.any_named_reads.get();
-        next.any_number |= self.facts.any_number.get();
         next.contexts
             .set((next.contexts.get()).or_else(|| self.facts.contexts.iter().min().copied()));
-        next.any_applies |= self.facts.any_applies.get();
         next.set_fns.extend(self.facts.set_fns.iter().copied());
-        next.any_promise_types |= (self.facts.dyn_types.iter())
-            .filter(|t| matches!(self.kind(**t), TyKind::Promise(..)))
-            .nth(1)
-            .is_some();
-        let held: Vec<TyId> = self.facts.dyn_types.iter().copied().collect();
-        next.any_never_calls |= held.into_iter().any(|t| self.never_call(t));
         self.note_any_bigint();
         next.any_call_keys
             .extend(self.facts.any_call_keys.iter().cloned());
@@ -629,11 +643,12 @@ impl Cx<'_> {
         self.close_item_views();
         // Before the proxies: a record view's type is not proxiable (`proxiable_in`).
         self.close_record_views(&mut next);
-        next.fn_views |= held_fn && !next.record_views.is_empty();
+        next.fn_views |= self.holds_fns() && !next.record_views.is_empty();
         self.close_record_shaped(&mut next);
         self.close_proxies(&mut next);
         self.close_array_views(&mut next);
         self.close_tuple_views(&mut next);
+        self.close_lists(&mut next);
         let mut work: Vec<TyId> = self.facts.shares.iter().copied().collect();
         // A frozen array keeps its mark in its count word (frozen_mark.rs): it is counted.
         next.frozen_arrays

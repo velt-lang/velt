@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use velt_sema::hir::{self, Pat, TyId, UseMode};
 
+use super::live_tags::picks_member;
 use super::pattern::{binds_by_ref, RefBinds};
 use super::stabilize::shared_place;
 use super::{FnLower, ScopeKind};
@@ -143,7 +144,8 @@ impl FnLower<'_, '_> {
             to: self.sub(ty),
             join: self.new_block(),
         };
-        let tag = self.live_tag_of(&sp, sty);
+        let picks = live.iter().any(|a| picks_member(&a.pat));
+        let tag = picks.then(|| self.live_tag_of(&sp, sty)).flatten();
         let outer_tag = std::mem::replace(&mut self.live_tag, tag);
         let pats: Vec<&Pat> = live.iter().map(|a| &a.pat).collect();
         let plan = live
@@ -389,6 +391,10 @@ impl FnLower<'_, '_> {
             }
             return;
         }
+        // What the pattern doesn't name of an object stored in place is left alone.
+        if self.let_pat_in_place(pat, init, ty) {
+            return;
+        }
         // A destructuring `const` of a place (`const { a } = o`) binds by reference into it.
         // When other owners or a closure may replace parts of it while the bindings live (it is,
         // or is reached through, a counted object, or lies in a shared cell), they take shares.
@@ -396,7 +402,10 @@ impl FnLower<'_, '_> {
         // A share of the place (another name of the pattern is given away) is the same object.
         let at = shared_place(init).unwrap_or(init);
         let by_ref = binds_by_ref(pat);
-        let (how, written) = if by_ref && local_place(at) {
+        let apart = !matches!(pat.kind, hir::PatKind::Binding(..)) && self.let_go_apart(at, ty);
+        let (how, written) = if apart {
+            (RefBinds::Share, true)
+        } else if by_ref && local_place(at) {
             // A counted object is held to the end of the scope (`own_rest`), whatever happens to
             // the place: a part stays unless something writes a field on the way to it.
             let held = self.cx.counted(ty) && self.init_locals.is_none();
@@ -421,7 +430,17 @@ impl FnLower<'_, '_> {
             && !self.needs_drop(init.ty);
         self.push_scope(ScopeKind::Temps);
         // Each binding records whether it names a tuple (pattern.rs `bind_local`).
-        let v = self.consume_read(init);
+        let v = match (apart, &init.kind) {
+            // A parameter that is only this pattern: nothing else names it.
+            (true, hir::ExprKind::Local(l, _)) if self.hidden_as(*l, "#param") => {
+                let kind = hir::ExprKind::Local(*l, UseMode::Move);
+                self.consume(&hir::Expr {
+                    kind,
+                    ..init.clone()
+                })
+            }
+            _ => self.consume_read(init),
+        };
         let vt = self.cx.ty(ty);
         let v = match in_place {
             true => {
@@ -452,14 +471,39 @@ impl FnLower<'_, '_> {
         }
         let outer_copy = std::mem::replace(&mut self.binds_copy, !in_place);
         let stores = self.stores_while_bound(pat, None);
-        self.part_private = if in_place || whole { 0 } else { 2 };
+        // (One let go of below stays for no name: each text takes its share.)
+        self.part_private = if in_place || whole || apart { 0 } else { 2 };
         self.bind_declared((pat, how, written), stores, &sp, ty, true);
         self.part_private = 0;
         self.binds_copy = outer_copy;
         if whole {
             self.take_temp(&sp);
         }
+        if apart && !self.dead() {
+            return self.drop_rest(sp, ty, pat);
+        }
         self.own_rest(sp, ty, Rc::new(pat.clone()));
+    }
+
+    /// Is `l` a variable the compiler made, whose name starts with `prefix`, that owns its value?
+    fn hidden_as(&self, l: hir::LocalId, prefix: &str) -> bool {
+        let info = &self.info[l.0 as usize];
+        let name = info.vir.and_then(|v| self.locals[v.0 as usize].name());
+        info.droppable && name.is_some_and(|n| n.starts_with(prefix))
+    }
+
+    /// Is the value `init`, of type `ty`, let go of once a pattern has taken its parts, and not at the
+    /// end of the block? One no name holds, in a program where a closure in it may go to another task
+    /// and is reported if this one still holds it (closure_left.rs): `const { inc } = counter()`.
+    fn let_go_apart(&mut self, init: &hir::Expr, ty: TyId) -> bool {
+        let named = match &init.kind {
+            hir::ExprKind::Local(l, _) => !self.hidden_as(*l, "#"),
+            _ => local_place(init) || self.rooted_in_slot(init),
+        };
+        !named
+            && self.has_xfer()
+            && !self.cx.hir.closure_changes().is_empty()
+            && self.cx.reaches_fn(ty)
     }
 }
 

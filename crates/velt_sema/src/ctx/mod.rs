@@ -61,9 +61,9 @@ pub(crate) struct Ctx<'m> {
     pub unit_base: u32,
     /// Where the program's modules start, by units ([`Ctx::in_first_unit`]).
     pub app_modules: usize,
-    /// In a check of both units in one context (`VELT_UNITS=1`), where std's definitions end
-    /// once its bodies are checked (`crate::units::check_definitions`): the live walk takes the
-    /// program to start there (`body::lazy_std::walk_base`). 0 before, and in every other check.
+    /// [`Ctx::note_package_vars`].
+    pub package_var_sets: Vec<usize>,
+    /// Where std's definitions end, with both units in one context (`lazy_std::walk_base`). Else 0.
     pub both_std_end: u32,
     /// An analysis whose answer is the program's, not std's own, is running in a check of both
     /// units in one context: the live walk applies to it (`body::lazy_std::walk_base`).
@@ -75,13 +75,14 @@ pub(crate) struct Ctx<'m> {
     pub fills_early: crate::view_refusal::early_fills::EarlyFills,
     pub views_early: crate::view_refusal::early::Early,
     pub(crate) added_keys: crate::extra_keys::named::AddedKeys, // by casts and writes
+    pub(crate) keys_given: crate::extra_keys::named::KeysGiven, // by such writes
     /// A function checked so far takes the arguments kept for its `never` parameters
-    /// (`body/never_params.rs`): not whether that module of std is loaded, which it always is where
-    /// all of std is.
+    /// (`body/never_params.rs`): not whether that module of std is loaded.
     pub takes_never: bool,
     /// Functions of std's unit whose bodies are checked for the program (`crate::units::glue`).
     pub unit_glue: FxHashSet<DefId>,
-    pub wasm32: bool, // the target is wasm32 (`CheckOptions::wasm32`)
+    pub library: bool, // the program is a library (`CheckOptions::library`)
+    pub wasm32: bool,  // the target is wasm32 (`CheckOptions::wasm32`)
     /// Each module's scope: by units, std's unit's are decoded on first use (`DefTable`), so a
     /// program pays for the scopes of the std modules it reads.
     pub scopes: DefTable<ModuleScope>,
@@ -171,8 +172,8 @@ pub(crate) struct Ctx<'m> {
     /// [`Self::array_twins`], [`Self::readonly_twins`] and `field_only_of` with their lengths
     /// then: the three only gain new keys, so it is made again when a length changes.
     pub(crate) erase_twins: crate::body::expr::readonly_nested::EraseTwins,
-    /// Memo of `Ctx::without_readonly`.
-    pub(crate) without_readonly: crate::readonly::WithoutReadonly,
+    pub(crate) without_readonly: crate::readonly::WithoutReadonly, // of `Ctx::without_readonly`
+    pub(crate) one_types: Option<crate::view_refusal::LookKept>,   // in the views' pass
     /// The `(from, to, out)` pairs `readonly_widens` is comparing: one met again inside itself
     /// (a recursive type, `L<T> { next: L<T> | null }`) holds, as structural relations take it.
     pub readonly_widening: Vec<(TyId, TyId, bool)>,
@@ -434,14 +435,12 @@ pub(crate) struct Ctx<'m> {
     /// The closures with a call through `any` whose error their function type can't take
     /// (`Frame::any_calls_kept`), which ends the program there (`throws::any_missed`).
     pub any_kept_fns: FxHashSet<DefId>,
-    /// The functions of the program that may give back a wrapper (`throws::wrappers`).
-    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>,
-    /// The generators whose errors end the program, and where a promise held in a type parameter's
-    /// value may throw (`throws::any_endings`).
-    pub any_endings: Vec<crate::throws::any_endings::AnyEnding>,
-    pub held_errors: FxHashSet<Span>,
+    pub wrapped_params: Option<std::rc::Rc<crate::throws::Wrapped>>, // `throws::wrappers`.
+    pub(crate) source_facts: Option<crate::source_facts::SourceFacts>, // One walk's answers.
     /// Where the `catch` clauses checked are, but for std's.
     pub catch_spans: FxHashSet<Span>,
+    /// Functions without a written result that return a caught error (`thrown_values.rs`).
+    pub returns_caught: FxHashSet<DefId>,
     /// The function types a program's module writes with `throws` (`throws::fn_types`).
     pub written_throws_fns: FxHashSet<TyId>,
     /// The literal interfaces being displayed (`display.rs`): one inside its own members
@@ -482,14 +481,14 @@ pub(crate) struct Ctx<'m> {
     pub converted_results: Vec<crate::body::expr::converted_results::ConvertedResult>,
     /// Entries that call a method taking wider parameters (`body::expr::converted_params`).
     pub converted_params: Vec<crate::body::expr::converted_params::WiderParams>,
-    /// Slot methods of object literals returning the promise of a function value that never
-    /// rejects, and that type: made async when their dispatch group's promises may reject
-    /// (`collect::forwarders::await_forwarded`).
+    /// Slot methods of object literals returning the promise of a function value that never rejects, and
+    /// that type: async when their group's promises may reject (`collect::forwarders::await_forwarded`).
     pub promise_forwarders: Vec<(crate::hir::DefId, TyId)>,
     /// Items declared inside blocks, visible by name within their block.
     pub nested: Vec<crate::collect::NestedItem>,
     /// Names bound in each nested definition's enclosing functions ("cannot capture" error).
     pub nested_locals: FxHashMap<DefId, Vec<String>>,
+    pub(crate) taken_names: FxHashSet<Span>, // Uses already refused: taken_names.rs
     /// The compile-time decorators checked so far (`crate::decorators`).
     pub decorator_uses: FxHashMap<crate::hir::DecoratorTarget, Vec<crate::hir::Decorator>>,
     /// The functions marked `@gpu` and the calls of `gpuCode` (`crate::gpu`).
@@ -503,8 +502,8 @@ pub(crate) struct Ctx<'m> {
     /// The functions converted to C function pointers (`CFunction<F>`, #2187 step 5) and where:
     /// C may call them on any thread, so module state is refused in them as in `c_exports`.
     pub c_thunks: Vec<(crate::hir::DefId, velt_common::Span)>,
-    /// The closures of `NativeCallback`s made with `thread: "any"`, and where: they run on C's
-    /// threads, so module state is refused in them as in `c_thunks`.
+    pub locks_held: bool, // Has a body checked so far a call of a lock's `with`, `read` or `write`?
+    /// The closures of `NativeCallback`s made with `thread: "any"`, and where (as `c_thunks`).
     pub any_thread_callbacks: Vec<(crate::hir::DefId, velt_common::Span)>,
     /// Where each `NativeCallback` is made (`hir::Program::c_callbacks`).
     pub native_callbacks: Vec<velt_common::Span>,
@@ -631,9 +630,6 @@ pub(crate) struct Ctx<'m> {
     pub ret_checks: Vec<crate::defs::RetCheck>,
     /// Uses of functions whose return types are being inferred (`body::recursion`).
     pub rec: crate::body::recursion::RecState,
-    /// Methods some subclass overrides (`collect::ret_infer`): a result inferred from JS-number
-    /// integers is a `number` (`f64`) there, which an override may return a fraction in.
-    pub overridden: FxHashSet<DefId>,
     /// The names of the program's `protected` members (`ctx/protected.rs`).
     pub protected_names: FxHashSet<String>,
     /// The address of a local near the bottom of the checking thread's stack, and how much of
@@ -645,7 +641,7 @@ pub(crate) struct Ctx<'m> {
     /// second check of a program the borrowing version rejects (`crate::check_with`).
     pub held_borrows: bool,
     /// The errors that no round takes away.
-    pub settled_errors: crate::settled_errors::Settled,
+    pub settled_errors: crate::settled_errors::Settled<'m>,
     /// Per module: namespace members visible only inside their namespace (`crate::namespaces`).
     pub ns_private: Vec<crate::namespaces::Private>,
     /// The namespaces of `declare global` blocks and their modules (`crate::namespaces`).
@@ -678,15 +674,18 @@ pub(crate) struct Ctx<'m> {
     pub(crate) method_facts: crate::body::expr::proxy_method_values::MethodFacts,
     /// Functions that write a type parameter's field (`struct_tuples::check_field_writes`).
     pub param_field_writes: Vec<(DefId, TyId)>,
-    /// Functions that make a type parameter's `Proxy` (`struct_tuples::check_proxy_targets`).
+    /// The same of those that make a `Proxy` of it (`struct_tuples::check_proxy_targets`).
     pub param_proxy_targets: Vec<(DefId, TyId)>,
-    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>, // `hir::Program::throwing_ops`
-    /// The spans of the `super.m(args)` calls (`hir::Program::super_calls`).
+    /// The spans of `hir::Program::throwing_ops`, `tested_reads` and `super_calls`.
+    pub throwing_ops: rustc_hash::FxHashSet<velt_common::Span>,
+    pub tested_reads: rustc_hash::FxHashSet<velt_common::Span>,
     pub super_calls: rustc_hash::FxHashSet<velt_common::Span>,
+    /// Those of `throwing_ops` that are never a compile error (`FnCx::note_throwing`).
+    pub hidden_throws: rustc_hash::FxHashSet<velt_common::Span>,
     /// Resolved type-parameter defaults (`crate::type_defaults`).
     pub type_defaults: crate::type_defaults::TypeDefaults,
-    /// Protocol types' second arguments written before base classes were known (`ts_protocol`).
-    pub deferred_ts_returns: Vec<crate::ts_protocol::TsReturnCheck>,
+    /// Type arguments written before base classes were known.
+    pub deferred_arguments: crate::ts_protocol::DeferredArguments,
     pub diags: Diagnostics,
     /// The checks under way, innermost last (`body::recheck`).
     pub rechecks: Vec<crate::body::recheck::Frame>,
@@ -698,17 +697,17 @@ pub(crate) struct Ctx<'m> {
     pub checked: Vec<crate::body::Node>,
     /// What a reload from this check compares its own with (crate `kept`).
     pub for_reload: crate::kept_reload::ForReload,
+    pub(crate) rules: crate::kept_rules::Asked<'m>, // `kept_rules.rs`
     /// Each body's check, for a kept one to do it again (`recheck::record`), in a check that is kept.
-    pub body_records: Option<FxHashMap<DefId, crate::body::recheck::BodyRecord>>,
-    /// A std module was demanded that the check could not load (it loads none: a kept check's
-    /// clone, `kept`).
+    pub body_records: Option<crate::body::recheck::Records>,
+    /// A std module was demanded that the check could not load (a kept check's clone loads none).
     pub std_missed: bool,
-    /// The hooks `hook_fn` found missing and reported (each once, not again at every use).
-    pub missing_hooks: Vec<&'static str>,
+    pub missing_hooks: Vec<&'static str>, // `hook_fn` reported them: once each
     /// A write through `any` may be refused: live code has `Construct::Refusals`.
     pub write_refusals: bool,
     /// One in a `try` with a `catch`, or a call through `any` (`hir::Program::refusals_caught`).
     pub refusals_caught: bool,
+    pub refusal_and_catch: (bool, bool), // of the program's own code (`settle_refusals`)
     /// A body calls std's `addedDefine` (`body::expr::added_props`): live code has
     /// `Construct::AddedProps`.
     pub added_props: bool,
@@ -730,10 +729,6 @@ pub(crate) struct Ctx<'m> {
     /// attempt, a recheck) may leave a record behind; it is the same expression's, and only a
     /// `let`, a property or an inferred type argument taken from that expression reads it.
     pub widening_values: FxHashMap<velt_common::Span, u8>,
-    /// The modules of the JS API (`body::expr::numbers::is_js_api`): each prelude module
-    /// (`None`: all of it), and each module the prelude's globals re-export from, with the
-    /// names re-exported from it (`Some`).
-    pub js_api_modules: std::cell::OnceCell<FxHashMap<usize, Option<FxHashSet<String>>>>,
     /// Where the native libraries' modules are (`json::handles`): computed when first asked.
     pub native_libraries: std::cell::OnceCell<crate::json::handles::NativeLibraries>,
     pub tag_written: std::cell::Cell<(usize, bool)>, // `writes_string_tag`: modules seen, found
@@ -742,13 +737,15 @@ pub(crate) struct Ctx<'m> {
     pub cause_given: std::cell::OnceCell<bool>,
     /// What the program's `Promise.any` calls may be rejected with (`names_errors.rs`).
     pub any_reasons: std::cell::OnceCell<Option<Vec<TyId>>>,
+    /// The types of the values that are no errors and that the program throws (`names_errors.rs`).
+    pub values_thrown: std::cell::OnceCell<Option<Vec<TyId>>>,
     /// The program's functions that may move elements (`body::element_movers`), found when asked.
     pub(crate) element_movers: std::cell::OnceCell<crate::body::element_movers::Movers>,
     /// Each module's scopes below module level, for its decorators (`decorators::scope`):
     /// found for a module when one of them first asks.
     pub decorator_scopes: std::cell::RefCell<FxHashMap<usize, crate::decorators::Scopes>>,
-    /// Integer types of locals declared from literals, by function and span (`literal_locals`).
-    pub literal_types: FxHashMap<DefId, FxHashMap<Span, TyId>>,
+    /// What earlier checks of a function decided about locals declared from literals (`literal_locals`).
+    pub literal_types: FxHashMap<DefId, crate::body::literal_locals::Decided>,
     /// The unions of returned object literals, where a field left out reads as `undefined`.
     pub(crate) literal_unions: crate::body::literal_unions::LiteralUnions,
     /// The `catch`es that take a check's error as the program is written.

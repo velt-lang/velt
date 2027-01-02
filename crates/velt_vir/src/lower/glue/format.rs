@@ -42,7 +42,7 @@ pub(in crate::lower) const HIDDEN: i128 = 0x4000_0000;
 const HIDDEN_DEPTH: i128 = 4;
 
 /// Node's depth of a `console.log` argument.
-fn top_depth() -> Operand {
+pub(super) fn top_depth() -> Operand {
     cint(0, Ty::U32)
 }
 
@@ -208,7 +208,8 @@ impl FnLower<'_, '_> {
     /// Has the program a `%o` (sema's `Construct::FormatHidden`, which demands `inspectLength`)?
     /// Only then does the glue write `%o`'s branches; without, it is as before `%o` (#4584).
     pub(in crate::lower) fn hidden_on(&self) -> bool {
-        (self.cx.hir.hooks_demanded()).contains(velt_common::std_hooks::hook_index::inspect_length)
+        self.cx
+            .demands(velt_common::std_hooks::hook_index::inspect_length)
     }
 
     /// Node's depth of a `%o` argument ([`HIDDEN`]), as a `u32` operand.
@@ -347,13 +348,14 @@ impl FnLower<'_, '_> {
                 let obj = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(place.clone())));
                 let args = vec![buf.clone(), obj.clone(), depth.clone()];
                 if self.cx.has_header(d) {
-                    assert!(
-                        self.cx.format_demanded(),
-                        "ICE: formatting {} reached by lowering but not demanded by sema \
-                         (construct {}): its table has no format slot",
-                        self.cx.type_name(ty),
-                        velt_common::std_hooks::Construct::Format.name(),
-                    );
+                    if !self.cx.format_demanded() {
+                        crate::lower::ice(format_args!(
+                            "formatting {} reached by lowering but not demanded by sema \
+                             (construct {}): its table has no format slot",
+                            self.cx.type_name(ty),
+                            velt_common::std_hooks::Construct::Format.name(),
+                        ));
+                    }
                     let vt = self.obj_vtable(obj, ty);
                     let f = self.dispatch_class_glue(vt, SLOT_FORMAT, ty);
                     self.call_entry(f, args, vec![Ty::Ptr, Ty::Ptr, Ty::U32], Ty::Unit);

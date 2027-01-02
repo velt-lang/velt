@@ -34,7 +34,7 @@ impl ConstElem {
     pub fn lit(&self) -> Lit {
         match self.float {
             true => Lit::Float(f64::from_bits(self.bits)),
-            false => Lit::Int(u128::from(self.bits)),
+            false => Lit::Int(velt_common::U128::new(u128::from(self.bits))),
         }
     }
 
@@ -53,7 +53,7 @@ impl ConstElem {
             return None;
         }
         let (bits, float) = match &e.kind {
-            ExprKind::Lit(Lit::Int(n)) => (u64::try_from(*n).ok()?, false),
+            ExprKind::Lit(Lit::Int(n)) => (u64::try_from(n.get()).ok()?, false),
             ExprKind::Lit(Lit::Float(f)) => (f.to_bits(), true),
             _ => return None,
         };

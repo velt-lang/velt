@@ -83,7 +83,7 @@ impl<'a> Parser<'a> {
             .into_iter()
             .map(|v| Stmt {
                 span: v.span,
-                kind: StmtKind::Var(v),
+                kind: StmtKind::Var(Box::new(v)),
             })
             .collect()
     }
@@ -110,7 +110,7 @@ impl<'a> Parser<'a> {
         if self.at_using_decl() {
             let var = self.parse_using_decl()?;
             self.expect_semi()?;
-            return Ok(StmtKind::Var(var));
+            return Ok(StmtKind::Var(Box::new(var)));
         }
         let Some(kw) = self.cur_kw() else {
             return match self.peek() {
@@ -140,7 +140,7 @@ impl<'a> Parser<'a> {
             Kw::Let | Kw::Const => {
                 let var = self.parse_var_decl()?;
                 self.expect_semi()?;
-                Ok(StmtKind::Var(var))
+                Ok(StmtKind::Var(Box::new(var)))
             }
             Kw::If => self.parse_if(),
             Kw::While => self.parse_while(),
@@ -231,7 +231,7 @@ impl<'a> Parser<'a> {
         let then = self.parse_body()?;
         if !self.eat_kw(Kw::Else) {
             return Ok(StmtKind::If {
-                cond,
+                cond: Box::new(cond),
                 then,
                 els: None,
             });
@@ -246,7 +246,7 @@ impl<'a> Parser<'a> {
             }
         };
         Ok(StmtKind::If {
-            cond,
+            cond: Box::new(cond),
             then,
             els: Some(Box::new(els)),
         })
@@ -256,7 +256,10 @@ impl<'a> Parser<'a> {
         self.bump(); // while
         let cond = self.parse_paren_cond()?;
         let body = self.parse_body()?;
-        Ok(StmtKind::While { cond, body })
+        Ok(StmtKind::While {
+            cond: Box::new(cond),
+            body,
+        })
     }
 
     fn parse_do_while(&mut self) -> PResult<StmtKind> {
@@ -266,7 +269,10 @@ impl<'a> Parser<'a> {
         let cond = self.parse_paren_cond()?;
         // A `;` is inserted after a `do`-`while` even on the same line (ECMAScript 2015).
         self.eat(Tok::Semi);
-        Ok(StmtKind::DoWhile { body, cond })
+        Ok(StmtKind::DoWhile {
+            body,
+            cond: Box::new(cond),
+        })
     }
 
     /// `return [value]`: a restricted production, so a line break right after `return` ends
@@ -299,9 +305,13 @@ impl<'a> Parser<'a> {
     }
 
     /// `catch (e: unknown)` / `catch (e: any)`: TypeScript allows only these annotations on the
-    /// catch binding (else TS1196). They are dropped: the binding has the caught value's type.
-    fn catch_annotation(&mut self) -> PResult<()> {
+    /// catch binding (else TS1196). With one, and in a TypeScript file,
+    /// the binding is the thrown value itself (`Module::value_catches`).
+    fn catch_annotation(&mut self, binding: velt_common::Span) -> PResult<()> {
         if !self.eat(Tok::Colon) {
+            if self.typescript {
+                self.value_catches.push((binding, true));
+            }
             return Ok(());
         }
         let ty = self.parse_type()?;
@@ -313,6 +323,8 @@ impl<'a> Parser<'a> {
                 ty.span,
             );
         }
+        let any = matches!(&ty.kind, TypeExprKind::Named { path, .. } if path[0].name == "any");
+        self.value_catches.push((binding, any));
         Ok(())
     }
 
@@ -322,9 +334,9 @@ impl<'a> Parser<'a> {
         let catch = if self.eat_kw(Kw::Catch) {
             let binding = if self.eat(Tok::LParen) {
                 let p = self.parse_binding_pattern()?;
-                self.catch_annotation()?;
+                self.catch_annotation(p.span)?;
                 self.expect(Tok::RParen)?;
-                Some(p)
+                Some(Box::new(p))
             } else {
                 None
             };
@@ -341,9 +353,9 @@ impl<'a> Parser<'a> {
             self.error_expected("`catch` or `finally`");
         }
         Ok(StmtKind::Try {
-            body,
+            body: Box::new(body),
             catch,
-            finally,
+            finally: finally.map(Box::new),
         })
     }
 }

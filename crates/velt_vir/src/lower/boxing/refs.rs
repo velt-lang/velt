@@ -57,6 +57,19 @@ pub(in crate::lower) struct RefsMemo {
 }
 
 impl RefsMemo {
+    /// Takes the closures that are `gone` out of the answers about the version before: the glue that
+    /// looked into one is lowered again once the closures of this version are known (kept.rs
+    /// `trace_again`).
+    pub(in crate::lower) fn forget(&mut self, gone: impl Fn(DefId) -> bool) {
+        for closures in self.closures.values_mut() {
+            if closures.iter().any(|(d, _)| gone(*d)) {
+                *closures = (closures.iter().filter(|(d, _)| !gone(*d)))
+                    .cloned()
+                    .collect();
+            }
+        }
+    }
+
     /// Does an answer both have differ (a splice, kept_answers.rs)?
     pub(in crate::lower) fn differs(&self, now: &RefsMemo) -> bool {
         let fns = self.held_fns.as_ref().zip(now.held_fns.as_ref());
@@ -85,6 +98,9 @@ pub(in crate::lower) struct RefsWalk {
     /// Those links are for the collector's table ([`Cx::ways_to_tracked`]): what the glue of this pass
     /// visits, not what it would once the analysis says so.
     as_built: bool,
+    /// The types of the captured variables whose cells the walk came to, where it lists them
+    /// (`Boxing::weak_cells`).
+    pub(in crate::lower) cells: Option<Vec<TyId>>,
 }
 
 #[derive(Default)]
@@ -94,6 +110,14 @@ struct Reached {
 }
 
 impl RefsWalk {
+    /// A walk that lists the captured variables whose cells it comes to (`cells`).
+    pub(in crate::lower) fn listing_cells() -> Self {
+        RefsWalk {
+            cells: Some(vec![]),
+            ..Default::default()
+        }
+    }
+
     fn found(&mut self, t: TyId) {
         if self.listed.insert(t) {
             self.found.push(t);
@@ -135,6 +159,7 @@ impl Cx<'_> {
     /// Does a value of `t` stored inline refer to counted objects the trace glue visits (one
     /// that is counted is one)?
     pub(in crate::lower) fn refers(&mut self, t: TyId) -> bool {
+        self.asks_early(crate::lower::late_answers::traces::Early::Refers(t));
         crate::lower::record::answer("refers", t, |_| self.find_refers(t))
     }
 
@@ -220,6 +245,33 @@ impl Cx<'_> {
                 w.later = true;
                 self.walk_refs(b, e, w);
             }
+            // A function value: what the environments of the closures made at its key own
+            // (glue/trace_env.rs). An environment is counted, so what it owns are the children
+            // of a child; listing them here is what the weak-capable walk needs, and the trace
+            // glue visits a function value exactly when this finds something.
+            _ if self.holds_env(t) => {
+                let closures = self.traced_closures(b, t);
+                for (def, targs) in closures {
+                    // One that changes a variable is visited whatever it owns (`env_refers`).
+                    let watched = self.hir.closure_changes().get(&def).is_some();
+                    if let (true, Some(m), Some(at)) = (watched, &mut w.memo, w.at) {
+                        m.refer.push(at);
+                    }
+                    for (ct, cell) in self.env_owned(def, &targs) {
+                        // A tracked cell is visited itself.
+                        if cell && b.is_none() && self.cycle_cell(ct) {
+                            if let (Some(m), Some(at)) = (&mut w.memo, w.at) {
+                                m.refer.push(at);
+                            }
+                        }
+                        if let (true, Some(cells)) = (cell, &mut w.cells) {
+                            cells.push(ct);
+                        }
+                        w.later = cell;
+                        self.walk_refs(b, ct, w);
+                    }
+                }
+            }
             // A dynamic value may hold any counted type a dynamic value holds (issue #926);
             // the trace glue asks its descriptor (weak_object.rs). So may an interface value
             // whose tables keep `any` tables.
@@ -246,24 +298,6 @@ impl Cx<'_> {
                     w.later = false;
                     self.walk_held(b, w);
                     w.at = from;
-                }
-            }
-            // A function value: what the environments of the closures made at its key own
-            // (glue/trace_env.rs). An environment is counted, so what it owns are the children
-            // of a child; listing them here is what the weak-capable walk needs, and the trace
-            // glue visits a function value exactly when this finds something.
-            TyKind::FnPtr { .. } => {
-                let closures = self.traced_closures(b, t);
-                for (def, targs) in closures {
-                    // One that changes a variable is visited whatever it owns (`env_refers`).
-                    let watched = self.hir.closure_changes().get(&def).is_some();
-                    if let (true, Some(m), Some(at)) = (watched, &mut w.memo, w.at) {
-                        m.refer.push(at);
-                    }
-                    for (ct, cell) in self.env_owned(def, &targs) {
-                        w.later = cell;
-                        self.walk_refs(b, ct, w);
-                    }
                 }
             }
             // An interface value: the object its data points to, one of the class instances its
@@ -313,7 +347,10 @@ impl Cx<'_> {
         for (i, p) in parts.into_iter().enumerate() {
             w.later = match fields.get(i) {
                 _ if older => false,
-                Some(&f) => self.field_rewritten(t, f),
+                Some(&f) => {
+                    self.note_read_by_all(crate::lower::kept::About::Written(t, f, false));
+                    self.field_given_late(t, f)
+                }
                 None => true,
             };
             self.walk_refs(b, p, w);
@@ -338,9 +375,9 @@ impl Cx<'_> {
             };
             if counted {
                 w.found(d);
-            } else if matches!(self.kind(d), TyKind::FnPtr { .. }) {
-                // A function value in its box, which the `any` owns alone: what its environment
-                // owns (weak_object.rs `trace_dyn`).
+            } else if self.holds_env(d) {
+                // A function value in its box: what its environment owns (weak_object.rs
+                // `trace_dyn`).
                 self.walk_refs(b, d, w);
             }
         }
@@ -418,6 +455,9 @@ impl Cx<'_> {
 
     /// Does the program build the tables of class `t`?
     pub(in crate::lower) fn class_built(&self, b: Option<&Boxing>, t: TyId) -> bool {
+        if b.is_none() {
+            self.asks_early(crate::lower::late_answers::traces::Early::Built(t));
+        }
         record::answer("class_built", t, |o| {
             // By type number (`close_weak`).
             let built = b.unwrap_or(&self.boxing).built_classes.whole(o);
@@ -437,10 +477,11 @@ impl Cx<'_> {
     /// What the objects of the counted types `roots` lead to, and what those lead to in turn: a
     /// link per reference, from a type to a counted type or to a type stored inline, whose own
     /// links follow, so that each type is walked once however many objects hold it. `enters`:
-    /// the counted types whose objects are walked. `as_built`: `RefsWalk::as_built`.
+    /// the counted types whose objects are walked. `as_built`: `RefsWalk::as_built`. And from the values of
+    /// the types `variables`, that captured variables' cells hold.
     pub(super) fn ref_links(
         &mut self,
-        roots: Vec<TyId>,
+        (roots, variables): (Vec<TyId>, &[TyId]),
         enters: impl Fn(&mut Self, TyId) -> bool,
         as_built: bool,
     ) -> Vec<Link> {
@@ -459,6 +500,12 @@ impl Cx<'_> {
         };
         let mut seen: FxHashSet<TyId> = roots.iter().copied().collect();
         let (mut work, mut taken) = (roots, 0);
+        for &v in variables {
+            w.at = None;
+            self.walk_refs(None, v, &mut w);
+        }
+        work.extend(w.found.iter().copied().filter(|&c| seen.insert(c)));
+        taken += w.found.len();
         while let Some(t) = work.pop() {
             if !enters(self, t) {
                 continue;
@@ -479,16 +526,17 @@ impl Cx<'_> {
 
     /// The blocks a collection looks through, by type: the counted types of no class, whose objects
     /// have descriptors, nor lock-set, whose objects another task may reach, that the trace glue of
-    /// the tracked classes `of` leads to and that lead to one again. And everything the walk met
+    /// the tracked classes `of`, and the tracked `cells` of variables, lead to and that lead to one again. And everything the walk met
     /// that leads to a tracked class. Asked of the types, not noted as the glue is lowered: a function
     /// kept from an earlier pass isn't. Each type is walked once, however many refer to it, then the
     /// links are followed back.
     pub(in crate::lower) fn ways_to_tracked(
         &mut self,
         of: Vec<TyId>,
+        cells: &[TyId],
     ) -> (Vec<TyId>, FxHashSet<Node>) {
         let mut holders: FxHashMap<Node, Vec<Node>> = FxHashMap::default();
-        for Link { from, to, .. } in self.ref_links(of, |_, _| true, true) {
+        for Link { from, to, .. } in self.ref_links((of, cells), |_, _| true, true) {
             holders.entry(to).or_default().push(from);
         }
         let mut met: Vec<TyId> = (holders.keys())
@@ -505,13 +553,20 @@ impl Cx<'_> {
                 back.push(Node::Ty(t));
             }
         }
+        // A variable of such a type is held in a tracked cell, or as one is.
+        back.extend(cells.iter().map(|&t| Node::Ty(t)));
         let mut leads = FxHashSet::default();
         while let Some(n) = back.pop() {
             if leads.insert(n) {
                 back.extend(holders.remove(&n).unwrap_or_default());
             }
         }
-        met.retain(|&t| leads.contains(&Node::Ty(t)) && !self.is_class(t) && !self.lock_counted(t));
+        met.retain(|&t| {
+            leads.contains(&Node::Ty(t))
+                && !self.is_class(t)
+                && !self.tracked_class(t)
+                && !self.lock_counted(t)
+        });
         (met, leads)
     }
 

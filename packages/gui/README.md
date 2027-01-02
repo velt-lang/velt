@@ -1,18 +1,18 @@
-# gui
+# velt/gui
 
-`import { App, Window, Event, Key } from "gui"`. Desktop windows, their input events, and an
+`import { App, Window, Event, Key } from "velt/gui"`. Desktop windows, their input events, and an
 event loop that hosts Velt's executor: while an app runs, GLFW's loop owns the process's first
 thread (velt/task's `ForeignLoop`), and the executor's work runs there between its waits, so
 timers, sockets and tasks go on while windows are open, and the program's code may await.
 
 ```ts ignore
 // package.velt
-allowNative: ["gui"],
-dependencies: { gui: { path: "../velt/packages/gui" } },
+allowNative: ["velt/gui"],
+dependencies: { "velt/gui": { path: "../velt/packages/gui" } },
 ```
 
 ```ts ignore
-import { App, Key } from "gui";
+import { App, Key } from "velt/gui";
 
 async function main() {
   const clicks = await App.run(async (app) => {

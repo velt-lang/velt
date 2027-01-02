@@ -100,7 +100,7 @@ impl FnCx<'_, '_> {
                 c_global: None,
             };
             typed.push(ast::Stmt {
-                kind: A::Var(decl),
+                kind: A::Var(Box::new(decl)),
                 span: at,
             });
         }
@@ -111,7 +111,7 @@ impl FnCx<'_, '_> {
         };
         let by_case = ast::Stmt {
             kind: A::If {
-                cond: cond.expect("ICE: a loop with a const"),
+                cond: Box::new(cond.expect("ICE: a loop with a const")),
                 then: block(typed),
                 els: Some(Box::new(ast::Stmt {
                     kind: A::Block(block(vec![body])),

@@ -1,0 +1,20 @@
+name: chrome
+description: >-
+  The pinned Chrome (scripts/fetch-chrome.sh), checked against its SHA-256, as VELT_BROWSER for the
+  later steps, from the Actions cache. One of the WebAssembly goldens' jobs on Linux uses it, the
+  one whose tests run programs of several threads in a browser
+  (crates/xtask/src/golden_archive.rs, `shard_tests`).
+runs:
+  using: composite
+  steps:
+    # The script has the version and the checksum.
+    - uses: actions/cache@v4
+      with:
+        path: ~/.velt-chrome
+        key: chrome-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-chrome.sh') }}
+    - name: the pinned Chrome
+      shell: bash
+      run: |
+        chrome=$(scripts/fetch-chrome.sh "$HOME/.velt-chrome")
+        "$chrome" --version
+        echo "VELT_BROWSER=$chrome" >> "$GITHUB_ENV"

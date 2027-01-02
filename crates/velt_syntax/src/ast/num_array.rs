@@ -51,7 +51,7 @@ impl NumElem {
                 suffix: None,
             },
             false => Lit::Int {
-                value: u128::from(self.bits),
+                value: u128::from(self.bits).into(),
                 suffix: None,
             },
         }

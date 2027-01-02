@@ -193,7 +193,11 @@ impl FnCx<'_, '_> {
         let strings = params.iter().any(|&t| self.cx.is_c_str_or_null(t));
         let bytes = match strings {
             true => bytes,
-            false => self.mk(H::Lit(Lit::Int(0)), self.cx.ty.usize, written.span),
+            false => self.mk(
+                H::Lit(Lit::Int(velt_common::U128::new(0))),
+                self.cx.ty.usize,
+                written.span,
+            ),
         };
         let c = closure.ty;
         let matches = match self.cx.ty.kind(c) {
@@ -252,7 +256,11 @@ impl FnCx<'_, '_> {
             span: at,
         }];
         let (usize_ty, bool_ty) = (self.cx.ty.usize, self.cx.ty.bool_);
-        let ctx_lit = self.mk(H::Lit(Lit::Int(ctx as u128)), usize_ty, at);
+        let ctx_lit = self.mk(
+            H::Lit(Lit::Int(velt_common::U128::new(ctx as u128))),
+            usize_ty,
+            at,
+        );
         let entry = |s: &mut Self, i: Intrinsic| {
             let held = s.mk(H::Local(local, UseMode::Borrow), c, at);
             s.intrinsic(i, vec![held, ctx_lit.clone()], usize_ty, at)
@@ -274,7 +282,11 @@ impl FnCx<'_, '_> {
             self.mk(H::Lit(Lit::Bool(any)), bool_ty, at),
             self.mk(H::Lit(Lit::Bool(queueable)), bool_ty, at),
             capacity,
-            self.mk(H::Lit(Lit::Int(taken.len() as u128)), usize_ty, at),
+            self.mk(
+                H::Lit(Lit::Int(velt_common::U128::new(taken.len() as u128))),
+                usize_ty,
+                at,
+            ),
             bytes,
             site,
         ];
@@ -337,9 +349,20 @@ impl FnCx<'_, '_> {
             }
         }
         let span = options.map_or(Span::default(), |o| o.span);
-        let capacity =
-            capacity.unwrap_or_else(|| self.mk(H::Lit(Lit::Int(CAPACITY)), usize_ty, span));
-        let bytes = bytes.unwrap_or_else(|| self.mk(H::Lit(Lit::Int(BYTES)), usize_ty, span));
+        let capacity = capacity.unwrap_or_else(|| {
+            self.mk(
+                H::Lit(Lit::Int(velt_common::U128::new(CAPACITY))),
+                usize_ty,
+                span,
+            )
+        });
+        let bytes = bytes.unwrap_or_else(|| {
+            self.mk(
+                H::Lit(Lit::Int(velt_common::U128::new(BYTES))),
+                usize_ty,
+                span,
+            )
+        });
         Some((any, capacity, bytes))
     }
 }

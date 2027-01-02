@@ -166,13 +166,13 @@ fn undefined_after(arrow: ast::Expr, undefined: bool, span: velt_common::Span) -
             let call = (**call).clone();
             let undef = synth(ast::ExprKind::Lit(ast::Lit::Undefined), span);
             let stmt = |kind| ast::Stmt { kind, span };
-            *body = ast::ArrowBody::Block(ast::Block {
+            *body = ast::ArrowBody::Block(Box::new(ast::Block {
                 stmts: vec![
                     stmt(ast::StmtKind::Expr(call)),
                     stmt(ast::StmtKind::Return(Some(undef))),
                 ],
                 span,
-            });
+            }));
         }
     }
     arrow

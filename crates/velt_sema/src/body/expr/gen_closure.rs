@@ -174,7 +174,7 @@ impl FnCx<'_, '_> {
         let n = self.cx.generator_next_ty(ret);
         frame.next_ty = (!self.cx.ty.is_bottom(n)).then_some(n);
         frame.fn_expr_name = Some(sig.name.name.clone()).filter(|n| !n.is_empty());
-        let defaults = sig.params.iter().filter_map(|p| p.default.as_ref());
+        let defaults = sig.params.iter().filter_map(|p| p.default.as_deref());
         frame.assign_ends =
             crate::body::assign_ends::assignment_ends(&d.body.stmts, defaults.clone());
         let assigned = crate::body::assigned::assigned_by_closures(&d.body.stmts, defaults);
@@ -227,14 +227,14 @@ impl FnCx<'_, '_> {
             sig.params.iter().map(|p| p.name.name.as_str()),
             &|u| {
                 u.of_fn(
-                    sig.params.iter().filter_map(|p| p.default.as_ref()),
+                    sig.params.iter().filter_map(|p| p.default.as_deref()),
                     &d.body,
                 )
             },
             &mut stmts,
         );
         self.destructure_params(
-            (sig.params.iter()).map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
+            (sig.params.iter()).map(|p| (&p.name, p.pattern.as_deref(), p.optional)),
             &mut stmts,
         );
         self.cx.fn_value_depth += 1;
@@ -259,10 +259,13 @@ impl FnCx<'_, '_> {
         let frame = std::mem::replace(&mut self.f, parent);
         self.note_closure(def, &frame);
         self.no_captured_generators(&frame);
+        // What it changes as it is stepped: for where it leaves its task (`ownership::local_async`).
+        let mutated = super::closure_captures::mutated_captures(&frame);
+        let through = self.mutated_through(&frame);
         let captures = self.capture_modes(&frame, span);
         let clause = sig
             .throws
-            .as_ref()
+            .as_deref()
             .or(sig.ret.as_ref())
             .map_or(span, |t| t.span);
         // As a closure's (`closure_in`): the functions it calls run when it does.
@@ -277,7 +280,11 @@ impl FnCx<'_, '_> {
             throws: never,
             rest: false,
         });
-        self.cx.fn_info_mut(def).escaping = true;
+        let info = self.cx.fn_info_mut(def);
+        info.escaping = true;
+        info.assigns_capture = !mutated.is_empty();
+        info.mutated_captures = mutated;
+        info.mutated_through = through;
         let ret = self.cx.with_generator_error(ret, never);
         self.finish_closure(Checked {
             def,
@@ -320,7 +327,7 @@ fn arrow_param(p: &ast::Param) -> ast::ArrowParam {
     ast::ArrowParam {
         name: p.name.clone(),
         pattern: p.pattern.clone(),
-        ty: Some(p.ty.clone()),
+        ty: Some(Box::new(p.ty.clone())),
         default: p.default.clone(),
         optional: p.optional,
         rest: p.rest,

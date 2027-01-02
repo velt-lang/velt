@@ -59,7 +59,7 @@ setInterval(() => {
 `;
 
 const SERVER = `
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 let requests = 0;
 async function main() {
@@ -77,7 +77,7 @@ const PACKAGE = `import type { Package } from "velt/package";
 export const pkg: Package = {
   name: "server",
   version: "0.1.0",
-  dependencies: { "http-server": { path: ${JSON.stringify(path.resolve(import.meta.dirname, "../../packages/http-server"))} } },
+  dependencies: { "velt/net/http/server": { path: ${JSON.stringify(path.resolve(import.meta.dirname, "../../packages/http-server"))} } },
 };
 `;
 

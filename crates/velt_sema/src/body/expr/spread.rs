@@ -72,6 +72,7 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let props = &*self.literal_key_names(props);
         if self.spreads_deferred(props) {
             return self.deferred_spread(props, exp, span);
         }
@@ -501,7 +502,7 @@ impl FnCx<'_, '_> {
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
         let kind = H::AdtLit {
             def,
-            type_args,
+            type_args: type_args.into(),
             fields: hs,
             converted: hir::Conversion::No,
             spread: None,

@@ -1,0 +1,25 @@
+// check: no leaks
+function local<T extends () => void>(f: T): any {
+  const r = f();
+  return r;
+}
+function saved<T extends () => void>(o: { cb: T }): any {
+  const cb = o.cb;
+  const r = cb();
+  return r;
+}
+function member<T extends () => void>(f: T): any {
+  return { v: f() };
+}
+function pair<T extends () => void>(o: { a: T; b: T }): any {
+  const f = o.a;
+  const g = o.b;
+  return [f(), g()];
+}
+console.log(local(() => 3), saved({ cb: () => 4 }));
+console.log(member(() => 5).v);
+const one = () => 1;
+const two = () => 2;
+console.log(JSON.stringify(pair({ a: one, b: two })));
+console.log(JSON.stringify(pair({ a: () => 7, b: () => "eight" })));
+console.log(local(() => {}), saved({ cb: () => "nine" }));

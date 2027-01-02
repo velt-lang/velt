@@ -1,7 +1,7 @@
 // A program that draws only when it is woken: `onSwap` tells it that functions were swapped, and
 // `swaps` how often, once the new functions are in place. A library's function is called after the
 // program's, until the program takes it off; one added during a call is called from the next swap.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { onSwap, swaps } from "velt/dev";
 
 const WOKEN = new Atomic<u32>(0);

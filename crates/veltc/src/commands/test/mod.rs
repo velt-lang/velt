@@ -67,6 +67,8 @@ pub struct TestOptions {
     /// `--no-fallback`: when the files that share a harness don't compile as one program, report
     /// that program's errors and run nothing.
     pub no_fallback: bool,
+    /// `-v`: say all that keeps a file's result from being kept.
+    pub verbose: bool,
 }
 
 /// Settings shared by every test file of one `velt test` run.
@@ -74,6 +76,8 @@ struct Run<'o> {
     opts: &'o TestOptions,
     /// Where test executables go (`<package or cwd>/target/velt/test`).
     out_dir: PathBuf,
+    /// Where `velt test` was started.
+    cwd: PathBuf,
     packages: Option<vpm::PackageGraph>,
     /// The CPU the harnesses are built for (`super::cpu`).
     cpu: Option<String>,
@@ -175,8 +179,9 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
         .map(|(dir, hash)| (PathBuf::from(dir), hash))
         .collect();
     let mut watched = files.clone();
-    if project.is_some() {
+    if let Some(project) = &project {
         watched.push(base.join(vpm::manifest::MANIFEST_FILE));
+        watched.extend(crate::dev::packages::edited_manifests(Some(&project.graph)));
         watched.push(base.join(vpm::lockfile::LOCK_FILE));
     }
     if files.is_empty() && opts.json {
@@ -214,6 +219,7 @@ pub fn run_all(path: Option<&Path>, opts: &TestOptions) -> Result<Outcome, Strin
     let mut run = Run {
         opts,
         out_dir,
+        cwd,
         cpu: super::cpu::for_running_here(cpu, &host, opts.release),
         root: project.as_ref().map(|p| p.root.clone()),
         packages: project.map(|p| p.graph),
@@ -369,7 +375,9 @@ impl Run<'_> {
                     "registers": p.found.registers,
                     "skipped": skipped,
                     "cached": b.as_ref().and_then(|(exe, i)| harnesses[exe].cached(*i).cloned()),
-                    "uncacheable": b.as_ref().and_then(|(exe, i)| harnesses[exe].uncacheable(*i)),
+                    "uncacheable": b.as_ref()
+                        .and_then(|(exe, i)| harnesses[exe].uncacheable(*i))
+                        .map(|why| cache::said(&why, self.opts.verbose)),
                 })
             })
             .collect();
@@ -403,7 +411,7 @@ impl Run<'_> {
         for var in harness::CHILD_VARS {
             command.env_remove(var);
         }
-        let status = command.status();
+        let status = crate::link::start(&runner, || command.status());
         let _ = std::fs::remove_file(&plan_file);
         if let Some(results) = &results {
             keep_passed(results, &built, &mut harnesses);
@@ -628,7 +636,14 @@ impl Run<'_> {
     /// The build of a harness running the tests of `files`: next to the file when it is one, else
     /// in the directory that holds them all.
     fn harness_options(&mut self, files: &[&Planned]) -> BuildOptions {
-        let dir = common_dir(files.iter().map(|p| p.file.as_path()));
+        // The runner has no file of the tests: one serves runs from any directory.
+        let home = self.root.as_ref().unwrap_or(&self.cwd);
+        let paths = files.iter().map(|p| p.file.as_path());
+        let (dir, cwd) = match files {
+            [] => (home.clone(), home),
+            _ => (common_dir(paths), &self.cwd),
+        };
+        let names_for = driver::NamesFor::run_in(cwd, self.opts.release, false);
         let name = match files {
             [] => "runner".to_string(),
             [one] => one.module_name.clone(),
@@ -655,13 +670,15 @@ impl Run<'_> {
         let source = harness::harness_source(&harness_files);
         // Named by what it is built from, not by its place in this run: two runs in a package at
         // once (std's tests run each folder in parallel) build different harnesses under
-        // different names, and the same harness under one name (`build_locked`).
+        // different names, and the same harness under one name (`build_locked`); one per directory
+        // that runs are started in, from which its files are named.
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
             (
                 &source,
-                &dir,
+                vpm::relpath::absolute(&dir),
+                &names_for,
                 self.opts.release,
                 self.opts.no_run,
                 &self.cpu,
@@ -677,6 +694,7 @@ impl Run<'_> {
             output: Some(out_dir.join(format!("{}_{key:016x}", name.replace('.', "_")))),
             release: self.opts.release,
             cpu: self.cpu.clone(),
+            names_for,
             // What `--no-run` builds is for a debugger.
             debug_vars: self.opts.no_run,
             // Tests are where a package's `#name` variants are compared, as `velt check` does.

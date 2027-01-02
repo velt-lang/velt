@@ -15,10 +15,13 @@
 //!   future (`VeltFut*`, result at +16; rt_abi_async.md), dropped through its header (`f->drop(f)`);
 //! - function values and closures → `{ code: ptr, env: ptr }`; interface values → `{ data, vtable }`.
 
+pub(super) mod asking;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, set_flags, AdtKind, DefId, Nothing, TyId, TyKind};
 
+use super::record::Say;
 use super::scalar_ty::scalar_ty;
 use super::{ice, Cx};
 use crate::vir::Ty;
@@ -140,7 +143,7 @@ impl<'h> Cx<'h> {
                     let r = self.reduce_op(op);
                     self.find_canon(r)
                 };
-                self.anon.memo.insert(t, out);
+                self.keep_canon(t, out);
                 return out;
             }
             TyKind::Array(e) => TyKind::Array(c(self, e)),
@@ -184,7 +187,7 @@ impl<'h> Cx<'h> {
                 }
             }
             _ => {
-                self.anon.memo.insert(t, t);
+                self.keep_canon(t, t);
                 return t;
             }
         };
@@ -214,13 +217,13 @@ impl<'h> Cx<'h> {
                     .collect();
                 out = match self.concrete_anon(&key) {
                     Some(dc) => self.intern(TyKind::Adt(dc, vec![])),
-                    None => *self.anon.reps.entry(key).or_insert(out),
+                    None => self.type_of_shape(key, out),
                 };
             } else if let Some(u) = self.canon_union(d, &args) {
                 out = u;
             }
         }
-        self.anon.memo.insert(t, out);
+        self.keep_canon(t, out);
         out
     }
 
@@ -284,9 +287,10 @@ impl<'h> Cx<'h> {
             return r;
         }
         if self.anon.ops.is_none() {
-            let keys: Vec<(TyId, TyId)> = super::record::table(|o| {
+            let mut keys: Vec<(TyId, TyId)> = super::record::table(|o| {
                 self.hir.type_ops().all(o).map(|(k, v)| (*k, *v)).collect()
             });
+            keys.sort_unstable_by_key(|(k, _)| k.0);
             let mut by_canon = FxHashMap::default();
             for (k, v) in keys {
                 let TyKind::Op(o, args) = self.kind(k) else {
@@ -314,20 +318,6 @@ impl<'h> Cx<'h> {
         }
     }
 
-    /// `look`, which only asks: for a whole table of the program, not for code. A type it can't
-    /// reduce is no error (`Cx::unreduced`), and [`Self::canon`] forgets what it made of it and the
-    /// shapes with it, so that code which has the type gets its error, and no other code does.
-    pub(super) fn asking<T>(&mut self, look: impl FnOnce(&mut Self) -> T) -> T {
-        let (mark, known) = (self.unreduced.len(), self.anon.without_ops());
-        let out = look(self);
-        if self.unreduced.len() > mark {
-            self.unreduced.truncate(mark);
-            let ops = self.anon.ops.take();
-            self.anon = AnonShapes { ops, ..known };
-        }
-        out
-    }
-
     /// VIR type of a concrete HIR type. `Unit` and `Never` map to `Ty::Unit` (no value), and
     /// an option of such a type to `Bool`.
     pub(super) fn ty(&mut self, t: TyId) -> Ty {
@@ -335,7 +325,7 @@ impl<'h> Cx<'h> {
         if let Some(ty) = scalar_ty(self.raw_kind(t)) {
             return ty;
         }
-        match self.kind(t) {
+        match *self.raw_kind(t) {
             // The address of a symbol record (rt_abi.md "Symbols"), never null.
             TyKind::Symbol => Ty::Ptr,
             // A C pointer (#3094), never `NULL`: `Ptr<T> | null` is the same word, 0 for `null`.
@@ -349,12 +339,21 @@ impl<'h> Cx<'h> {
                 hir::Def::Enum(_) => Ty::Agg(self.value_agg(t)),
                 _ => ice("type refers to a non-type definition"),
             },
-            TyKind::Option(inner, _) if self.has_null_niche(inner) => Ty::Ptr,
-            // No payload to store (`void`, `never`, a literal): the option is its present flag.
-            TyKind::Option(inner, _) if self.ty(inner) == Ty::Unit => Ty::Bool,
-            TyKind::Tuple(_) | TyKind::Option(..) | TyKind::Result(..) => {
-                Ty::Agg(self.value_agg(t))
+            TyKind::Option(..) => {
+                // Of `T | null | undefined` the `T | null`, as `kind` has it.
+                let inner =
+                    (self.types.payload(t)).unwrap_or_else(|| ice("an option without a payload"));
+                if self.has_null_niche(inner) {
+                    Ty::Ptr
+                } else if self.ty(inner) == Ty::Unit {
+                    // No payload to store (`void`, `never`, a literal): the option is its present
+                    // flag.
+                    Ty::Bool
+                } else {
+                    Ty::Agg(self.value_agg(t))
+                }
             }
+            TyKind::Tuple(_) | TyKind::Result(..) => Ty::Agg(self.value_agg(t)),
             TyKind::Array(_) => Ty::Agg(self.array_agg()),
             TyKind::Shared(_) | TyKind::Promise(..) => Ty::Ptr,
             TyKind::FnPtr { .. } | TyKind::Closure(_) => Ty::Agg(self.closure_agg()),
@@ -362,7 +361,7 @@ impl<'h> Cx<'h> {
             TyKind::Op(hir::TyOp::ErrSite(_), _) => {
                 ice("an error-set variable reached lowering: sema replaces every one by its set")
             }
-            k => ice(format_args!("type {k:?} cannot be lowered")),
+            ref k => ice(format_args!("type {k:?} cannot be lowered")),
         }
     }
 
@@ -379,6 +378,8 @@ impl<'h> Cx<'h> {
         // Provisional answer for recursive types (a type reached again through itself).
         self.lay.drop_memo.insert(t, false);
         let b = match self.kind(t) {
+            // (The options of an error, in a program that gives none a `cause`.)
+            TyKind::Adt(d, _) if self.never_made_def(d) => false,
             _ if self.boxed(t) => true,
             TyKind::Str
             | TyKind::Array(_)
@@ -441,9 +442,9 @@ impl<'h> Cx<'h> {
 
     /// Type of field `index` of an object type or tuple.
     pub(super) fn member_ty(&mut self, t: TyId, index: u32) -> TyId {
-        match self.kind(t) {
+        match self.raw_kind(t) {
             TyKind::Tuple(es) => es[index as usize],
-            _ => self.adt_field_tys(t)[index as usize],
+            _ => self.fields_of(t)[index as usize],
         }
     }
 
@@ -531,6 +532,44 @@ impl<'h> Cx<'h> {
 
     /// Field types of a struct/class/anon instance, substituted with its type args.
     pub(super) fn adt_field_tys(&mut self, t: TyId) -> Vec<TyId> {
+        self.fields_of(t).to_vec()
+    }
+
+    /// [`adt_field_tys`](Self::adt_field_tys), worked out once: every field place asks.
+    pub(super) fn fields_of(&mut self, t: TyId) -> std::rc::Rc<[TyId]> {
+        super::record::answer_as(
+            "fields_of",
+            t,
+            |_| {
+                if let Some(known) = self.lay.fields_of.get(&t).cloned() {
+                    // Another answer by now would be a wrong layout.
+                    debug_assert!(
+                        *known == *self.find_fields_of(t),
+                        "ICE: the field types of a type changed in a pass"
+                    );
+                    return known;
+                }
+                let clashes = self.nothing_clashes.len();
+                let tys: std::rc::Rc<[TyId]> = self.find_fields_of(t).into();
+                // Whoever asks for a type whose nothings clash has the error noted, but the
+                // prelude's maps, which keep them apart: neither answers for the others. What a
+                // placeholder stands for is noted by who asks, too. An overload set's go by which
+                // sets' functions are read (`Boxing::set_fns`): `close_boxing` asks under the next
+                // pass's answers. Nothing else here goes by `boxing`.
+                if self.nothing_clashes.len() == clashes
+                    && !self.keeps_nothings_apart()
+                    && !self.mentions_ph(t)
+                    && !self.is_overload_set(t)
+                {
+                    self.lay.fields_of.insert(t, tys.clone());
+                }
+                tys
+            },
+            |tys| tys.as_ref().say(),
+        )
+    }
+
+    fn find_fields_of(&mut self, t: TyId) -> Vec<TyId> {
         let TyKind::Adt(d, args) = self.kind(t) else {
             ice("field types of a non-ADT type")
         };
@@ -627,7 +666,7 @@ impl<'h> Cx<'h> {
             TyKind::Adt(d, _) | TyKind::Dyn(d, _) => match self.hir.def(*d) {
                 hir::Def::Adt(a) => a.name.clone(),
                 hir::Def::Enum(e) => e.name.clone(),
-                hir::Def::Interface(i) => i.name.clone(),
+                hir::Def::Interface(i) => super::keys::shown_name(&i.name).to_string(),
                 _ => "?".into(),
             },
             TyKind::Str => "string".into(),
@@ -661,7 +700,7 @@ pub(super) type ShapeField = (String, TyId, bool, bool);
 pub(super) struct AnonShapes {
     pub(super) memo: super::ty_memo::TyMemo,
     /// The type of each shape that sema has no concrete def for.
-    reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
+    pub(super) reps: FxHashMap<Vec<(String, TyId, bool, bool)>, TyId>,
     /// The same for unions, by sorted member list.
     pub(super) union_reps: FxHashMap<Vec<TyId>, TyId>,
     /// Anonymous defs that reach themselves through fields (`Cx::reaches_itself`).
@@ -673,16 +712,9 @@ pub(super) struct AnonShapes {
 }
 
 impl AnonShapes {
-    /// A copy, but of `ops`: sema's types, which no question changes.
-    fn without_ops(&self) -> AnonShapes {
-        AnonShapes {
-            memo: self.memo.clone(),
-            reps: self.reps.clone(),
-            union_reps: self.union_reps.clone(),
-            recursive: self.recursive.clone(),
-            recursive_shapes: self.recursive_shapes.clone(),
-            ops: None,
-        }
+    /// Is there a type for the shape `key` that sema had no definition for?
+    pub(super) fn stands_for(&self, key: &Vec<ShapeField>) -> bool {
+        self.reps.contains_key(key)
     }
 }
 

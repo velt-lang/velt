@@ -218,7 +218,7 @@ fn a_frozen_length_read_twice_is_one_value() {
     let len = || {
         copy_place(Place {
             local: Local(0),
-            proj: vec![Proj::Deref(Ty::Agg(arr)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(arr)), Proj::Field(1)].into(),
         })
     };
     let (l1, t1, lm, t2, l2, at, t3) = (
@@ -271,7 +271,7 @@ fn a_frozen_length_read_twice_is_one_value() {
     assert_eq!(decided(&unwritten.funcs[0], b2), Some(true));
     let cap = Place {
         local: Local(0),
-        proj: vec![Proj::Deref(Ty::Agg(arr)), Proj::Field(2)],
+        proj: [Proj::Deref(Ty::Agg(arr)), Proj::Field(2)].into(),
     };
     plain.funcs[0].blocks[b2.0 as usize]
         .stmts
@@ -479,13 +479,7 @@ fn padded(pad: usize, live_across: bool, counts: Counts) -> (Program, Program, B
                 Local(f.locals.len() as u32 + 1),
             );
             for ty in [Ty::F64, Ty::Bool] {
-                f.locals.push(LocalDecl {
-                    ty,
-                    name: None,
-                    debug: None,
-                    lent: false,
-                    counts_live: false,
-                });
+                f.locals.push(LocalDecl::new(ty, None));
             }
             stmts.push(Stmt::Assign(
                 Place::local(w),
@@ -515,20 +509,8 @@ fn padded(pad: usize, live_across: bool, counts: Counts) -> (Program, Program, B
     }
     let first = f.locals.len() as u32;
     for _ in 0..pad {
-        f.locals.push(LocalDecl {
-            ty: Ty::U64,
-            name: None,
-            debug: None,
-            lent: false,
-            counts_live: false,
-        });
-        f.locals.push(LocalDecl {
-            ty: Ty::Bool,
-            name: None,
-            debug: None,
-            lent: false,
-            counts_live: false,
-        });
+        f.locals.push(LocalDecl::new(Ty::U64, None));
+        f.locals.push(LocalDecl::new(Ty::Bool, None));
     }
     for i in 0..pad as u32 {
         let (x, t) = (Local(first + 2 * i), Local(first + 2 * i + 1));

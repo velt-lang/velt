@@ -16,7 +16,7 @@
 
 use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, AdtKind, Callee, DefId, ExprKind as K, StmtKind as S, TyId, TyKind};
 
 use super::callee_stores::Stores;
@@ -52,8 +52,8 @@ pub(super) struct FieldWrites {
     pub(super) loose: Written,
     /// Fields constructors write once others may see the object (ctor_writes.rs).
     pub(super) late: LateWrites,
-    /// What each definition does, by its number (field_scans.rs), which the rest is made of.
-    pub(super) scans: Vec<Scan>,
+    /// What each definition that has code does (field_scans.rs), which the rest is made of.
+    pub(super) scans: FxHashMap<DefId, Scan>,
 }
 
 /// The same answers, whatever definitions they come from.
@@ -93,6 +93,8 @@ pub(super) struct Scan {
     pub(super) moved: Vec<String>,
     /// The place being marked is moved from.
     moving: bool,
+    /// Read are first values of fields, whose variables are numbered on their own.
+    inits: bool,
     pub(super) tuples: bool,
     /// An element of an array that holds something to release may be replaced or removed.
     pub(super) arrays: bool,
@@ -102,6 +104,9 @@ pub(super) struct Scan {
     /// It calls a function value, or a method chosen at run time, that isn't known, or drops a
     /// value whose drop can run a `dispose`: what may run is the program's loose code (loose.rs).
     pub(super) unknown: bool,
+    /// It drops a value that may hold one with a `dispose` of std's, and none that runs the program's
+    /// code (disposes.rs).
+    pub(super) ends: bool,
     /// It runs code the scan can't see.
     pub(super) opaque: bool,
     /// The functions it uses as values.
@@ -125,6 +130,12 @@ pub(super) struct Scan {
 }
 
 impl Written {
+    /// Is field `name` of the class whose root is `root` assigned outside constructors (`.0`; a move out of
+    /// it is none, [`Self::moved`])? Is some write one the scan cannot name (`.1`)?
+    pub(super) fn in_class(&self, root: DefId, name: &str) -> (bool, bool) {
+        (self.classes.contains(&(root, name.to_string())), self.keyed)
+    }
+
     pub(super) fn add(&mut self, s: &Scan) {
         // A name is copied the first time: most are written in many places.
         for c in &s.classes {
@@ -178,21 +189,27 @@ impl<'h> Cx<'h> {
     }
 
     pub(super) fn field_written_as(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+        self.note_reader(super::kept::About::Written(base, index, moves));
         super::record::answer("field_written", (base, index, moves), |_| {
             self.find_field_written(base, index, moves)
         })
     }
 
-    fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
+    pub(super) fn find_field_written(&mut self, base: TyId, index: u32, moves: bool) -> bool {
         self.written_in(base, index, moves, |w| &w.all)
     }
 
     /// May a call of a function value, or of a method chosen at run time, that isn't known give
     /// field `index` of a value of type `base` another value (loose.rs)?
     pub(in crate::lower) fn loose_may_write(&mut self, base: TyId, index: u32) -> bool {
+        self.note_reader(super::kept::About::LooseWrites(base, index));
         super::record::answer("loose_may_write", (base, index), |_| {
-            self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
+            self.find_loose_write(base, index)
         })
+    }
+
+    pub(super) fn find_loose_write(&mut self, base: TyId, index: u32) -> bool {
+        self.written_in(base, index, true, |w| &w.loose) || self.written_late(base, index)
     }
 
     /// Does the code `of` picks write field `index` of a value of type `base`?
@@ -219,7 +236,7 @@ impl<'h> Cx<'h> {
                 let hir::Def::Adt(a) = self.hir.def(d) else {
                     return true;
                 };
-                if w.keyed && self.hir.assigned_objects().contains(&d) {
+                if w.keyed && self.marked(crate::lower::std_defs::not_there::Mark::Assigned, d) {
                     return true;
                 }
                 let Some((root, name)) = self.field_root(d, index) else {
@@ -260,7 +277,8 @@ impl<'h> Cx<'h> {
         let Some(s) = s else {
             return true;
         };
-        if s.unknown() && self.loose_may_write(base, index) {
+        let any = s.unknown() || s.ends() && !self.apart_from_std(base);
+        if any && self.loose_may_write(base, index) {
             return true;
         }
         match self.kind(base) {
@@ -279,23 +297,6 @@ impl<'h> Cx<'h> {
         callee
             .and_then(|c| self.stores_of(c))
             .is_none_or(|s| s.closures())
-    }
-
-    /// Of a call of `callee` with `args` arguments, those that may reach a function value
-    /// (`velt_sema::value_params`).
-    pub(super) fn value_param_bits(&mut self, callee: CalleeId, args: usize) -> u64 {
-        let def = self.callees[callee.0 as usize].0;
-        self.value_param_bits_of(def, args)
-    }
-
-    /// [`Self::value_param_bits`] of a call of `def`.
-    pub(super) fn value_param_bits_of(&mut self, def: DefId, args: usize) -> u64 {
-        super::record::answer("value_params", (def, args), |o| {
-            let hir = self.hir;
-            let of = || Rc::new(velt_sema::value_params::of_program(hir.program(o)));
-            let params = self.value_params.get_or_insert_with(of);
-            params.of_args(def, args)
-        })
     }
 
     /// The id of direct callee `def` with type arguments `targs`.
@@ -340,24 +341,35 @@ impl<'h> Cx<'h> {
     }
 
     /// [`Self::held_fn`] of the expression at `at` (keep/again.rs).
-    pub(super) fn held_fn_at(&mut self, at: velt_common::Span) -> Option<Held> {
+    pub(super) fn held_fn_at(&mut self, d: DefId, at: velt_common::Span) -> Option<Held> {
         let hir = self.hir;
-        self.known_calls().at(hir, at)
+        match hir.def(d) {
+            hir::Def::Fn(f) => self.known_calls().at(hir, f, at),
+            _ => None,
+        }
     }
 
     /// What the callee or argument `e` of a call is known to be, when it is a function.
-    fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
-        super::record::answer("held_fn", e.span, |_| {
-            let hir = self.hir;
+    pub(super) fn held_fn(&mut self, e: &hir::Expr) -> Option<Held> {
+        let hir = self.hir;
+        let Some((d, hir::Def::Fn(f))) = self.cur_def.map(|d| (d, hir.def(d))) else {
+            return self.known_calls().get(hir, None, e);
+        };
+        super::record::answer("held_fn", (d, e.span), |_| {
             // A default argument is of its declaration's file, and in the function that leaves it out.
-            if let Some(hir::Def::Fn(f)) = self.cur_def.map(|d| hir.def(d)) {
-                self.look_for_calls(f.span.file);
-            }
-            self.known_calls().get(hir, e)
+            self.look_for_calls(f.span.file);
+            self.known_calls().get(hir, Some(f), e)
         })
     }
 
-    fn known_calls(&mut self) -> &KnownCalls {
+    /// [`Self::held_fn`] in what `s` reads.
+    fn held_in(&mut self, e: &hir::Expr, s: &Scan) -> Option<Held> {
+        let hir = self.hir;
+        let alone = s.inits.then(|| self.known_calls().get(hir, None, e));
+        alone.unwrap_or_else(|| self.held_fn(e))
+    }
+
+    pub(super) fn known_calls(&mut self) -> &KnownCalls {
         let hir = self.hir;
         if self.known_calls.is_none() {
             let reassigned = self.reassigned();
@@ -380,7 +392,7 @@ impl<'h> Cx<'h> {
     /// Argument `x` of a call. A known function is only lent; a literal's environment is dropped
     /// after the call, with what it owns.
     fn scan_arg(&mut self, x: &hir::Expr, s: &mut Scan) {
-        if self.held_fn(x).is_none() {
+        if self.held_in(x, s).is_none() {
             return self.scan_expr(x, s);
         }
         note_taken(x, s);
@@ -394,7 +406,7 @@ impl<'h> Cx<'h> {
         let f = self.fn_def(d);
         for c in f.captures.iter().filter(|c| c.mode == hir::PassMode::Owned) {
             let t = self.subst(f.body.locals[c.inner.0 as usize].ty, &s.targs);
-            s.unknown |= self.drops_dispose(t);
+            self.note_drop(t, s);
         }
     }
 
@@ -480,7 +492,7 @@ impl<'h> Cx<'h> {
         }
         if s.drops && !s.unknown {
             let t = self.subst(e.ty, &s.targs);
-            s.unknown = self.drops_dispose(t);
+            self.note_drop(t, s);
         }
         if s.atomics == Some(false) {
             s.atomics = Some(self.changes_atomics_holder(e, &s.targs));
@@ -508,7 +520,7 @@ impl<'h> Cx<'h> {
                 // The value the place held is dropped.
                 if s.drops && !s.unknown {
                     let t = self.subst(place.ty, &s.targs);
-                    s.unknown = self.drops_dispose(t);
+                    self.note_drop(t, s);
                 }
                 self.scan_place(place, s);
                 self.scan_expr(value, s);
@@ -553,18 +565,18 @@ impl<'h> Cx<'h> {
                 Callee::Def(..) if s.drops && args.iter().any(|x| self.never_made(x.ty)) => return,
                 Callee::Def(def, t) => {
                     let targs = t.iter().map(|&x| self.subst(x, &s.targs)).collect();
-                    let fns = args.iter().map(|x| self.held_fn(x)).collect();
+                    let fns = args.iter().map(|x| self.held_in(x, s)).collect();
                     let def = *def;
                     s.calls.push(Called { def, targs, fns });
                     return args.iter().for_each(|x| self.scan_arg(x, s));
                 }
                 // The callee itself is only read, and never the last reference.
-                Callee::Indirect(c) if self.held_fn(c).is_some() => {
+                Callee::Indirect(c) if self.held_in(c, s).is_some() => {
                     s.closures = true;
-                    match self.held_fn(c) {
+                    match self.held_in(c, s) {
                         Some(Held::Closure(def)) => {
                             let targs = s.targs.clone();
-                            let fns = args.iter().map(|x| self.held_fn(x)).collect();
+                            let fns = args.iter().map(|x| self.held_in(x, s)).collect();
                             s.calls.push(Called { def, targs, fns });
                         }
                         Some(Held::Param(i)) if i < 64 => s.params |= 1 << i,
@@ -581,6 +593,7 @@ impl<'h> Cx<'h> {
                     | hir::Intrinsic::KeyEq
                     | hir::Intrinsic::IncludesEq
                     | hir::Intrinsic::Same
+                    | hir::Intrinsic::SameValue
                     | hir::Intrinsic::ToString
                     | hir::Intrinsic::TemplateToString
                     | hir::Intrinsic::ConcatToString
@@ -593,7 +606,7 @@ impl<'h> Cx<'h> {
                 // On the word of a number.
                 Callee::Intrinsic(i) if s.drops && self.number_atomic(*i, args, &s.targs) => {}
                 // Two objects (or null) are compared by address.
-                Callee::Intrinsic(hir::Intrinsic::Same)
+                Callee::Intrinsic(hir::Intrinsic::Same | hir::Intrinsic::SameValue)
                     if s.drops && args.iter().all(|a| self.holds_object(a.ty, &s.targs)) => {}
                 Callee::Intrinsic(i) => {
                     s.opaque |= !runs_nothing(*i);
@@ -620,6 +633,7 @@ impl<'h> Cx<'h> {
         s.unknown |= self.new_may_run_code(ty);
         let hir = self.hir;
         let outer = std::mem::take(&mut s.targs);
+        let inits = std::mem::replace(&mut s.inits, true);
         let mut at = Some(ty);
         while let Some(c) = at {
             let def = match self.raw_kind(c) {
@@ -630,9 +644,9 @@ impl<'h> Cx<'h> {
                 s.opaque = true;
                 break;
             };
-            let inits = a.inherited_inits.iter().map(|i| &i.init);
+            let inherited = a.inherited_inits.iter().map(|i| &i.init);
             let first = a.fields.iter().filter_map(|f| f.default.as_ref());
-            first.chain(inits).for_each(|e| self.scan_expr(e, s));
+            first.chain(inherited).for_each(|e| self.scan_expr(e, s));
             if let (true, Some(def)) = (c == ty, a.ctor) {
                 let targs = self.ctor_type_args(def, ty);
                 // A function it is given may be any.
@@ -644,7 +658,7 @@ impl<'h> Cx<'h> {
             }
             at = a.base;
         }
-        s.targs = outer;
+        (s.targs, s.inits) = (outer, inits);
     }
 
     /// Is a value of type `t` an object of a class or an object type, an array, or one of them or

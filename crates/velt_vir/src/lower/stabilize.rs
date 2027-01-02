@@ -14,15 +14,33 @@
 //! and shared for the statement, so a closure the callee runs cannot free it. A module `let`'s
 //! slot is such a cell too: every function reaches it, so the callee may replace its value.
 
+#[path = "plain_array_arg.rs"]
+mod plain_array_arg;
+
 use velt_sema::hir::{self, PassMode, TyId, TyKind};
 
 use super::boxing::ShareKind;
-use super::call::Stabilize;
 use super::lent_read::Writes;
 use super::operand::proj;
 use super::sequence::root_local;
 use super::FnLower;
 use crate::vir::{Const, Operand, Place, Proj, Rvalue, Ty};
+
+/// How a direct call's borrowed arguments are kept alive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stabilize {
+    /// A function value or a method chosen at run time, which may run any user code: borrows
+    /// through counted objects are shared or retained.
+    Share,
+    /// A direct call of a function: `Share`, with what the function can write known
+    /// (replaceable.rs).
+    Direct(super::replaceable::CalleeId),
+    /// A quiet callee (quiet.rs): the same facts recorded, no shares.
+    Facts,
+    IfView, // Quiet where the array it is given is no view: a view alone is shared.
+    /// A runtime extern: plain borrows.
+    No,
+}
 
 impl FnLower<'_, '_> {
     /// A borrowed argument (or receiver) of a call that may run user code (see the module docs).
@@ -53,6 +71,13 @@ impl FnLower<'_, '_> {
         share: bool,
         reach: ArgReach,
     ) -> Operand {
+        // An instance seen as a class it extends (the receiver of a method it inherits) is the object
+        // itself: borrowed as that is.
+        if let Some(object) = self.seen_as_base(a) {
+            let (from, to) = (self.sub(object.ty), self.sub(a.ty));
+            self.cx.note_proxy_cast(from, to);
+            return self.stable_borrow_in(object, later, share, reach);
+        }
         // A frozen value (frozen.rs): nothing changes it, its box is retained where something
         // could replace its handle (async_fn/sync.rs `shared_value`), and its counts must not
         // change.
@@ -73,7 +98,12 @@ impl FnLower<'_, '_> {
             true => Writes::Of(reach.callee),
             false => Writes::None,
         };
-        if self.cx.counted(ty)
+        // (Nor does one that may be `null`: `walk(n.next)` of a list.)
+        let object = match self.cx.kind(ty) {
+            TyKind::Option(inner, _) => inner,
+            _ => ty,
+        };
+        if self.cx.counted(object)
             && (is_part(a) || matches!(a.kind, hir::ExprKind::Global(_)))
             && !reach.moved
             && !reach.sibling
@@ -161,6 +191,24 @@ impl FnLower<'_, '_> {
         t
     }
 
+    /// The object `e` is, where `e` only sees an instance as a class it extends.
+    fn seen_as_base<'e>(&mut self, e: &'e hir::Expr) -> Option<&'e hir::Expr> {
+        let hir::ExprKind::Upcast(object) = &e.kind else {
+            return None;
+        };
+        let mut instance = |t: TyId| {
+            let t = self.sub(t);
+            match self.cx.kind(t) {
+                TyKind::Option(inner, _) => {
+                    let inner = self.sub(inner);
+                    self.cx.is_class(inner)
+                }
+                _ => self.cx.is_class(t),
+            }
+        };
+        (instance(object.ty) && instance(e.ty)).then_some(object)
+    }
+
     /// Does the place `e` stay where it is whatever a call does: a path from a variable no closure
     /// can assign, with no field on the way written anywhere? Then nothing can replace or free it
     /// (`k(ctx, o.name)`): what the path starts from lives on, as this frame owns it, its caller keeps
@@ -197,9 +245,10 @@ impl FnLower<'_, '_> {
                     && self.cx.callee_may_write(reach.callee, bty, *index);
                 written || !self.cx.counted(bty) && self.may_replace(base, reach)
             }
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.may_replace(base, reach)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.may_replace(base, reach),
             _ => false,
         }
     }
@@ -210,9 +259,10 @@ impl FnLower<'_, '_> {
         use hir::ExprKind as K;
         let base = match &e.kind {
             K::Field { base, .. } | K::Index { base, .. } => base,
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                return self.through_counted(base, value)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => return self.through_counted(base, value),
             _ => return false,
         };
         let bty = self.sub(base.ty);
@@ -255,9 +305,10 @@ impl FnLower<'_, '_> {
             K::Field { base, .. } | K::Index { base, .. } => {
                 self.in_shared_cell(base) || self.rooted_in_slot(base)
             }
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } => {
-                self.in_shared_cell(base)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.in_shared_cell(base),
             _ => false,
         }
     }
@@ -301,9 +352,10 @@ impl FnLower<'_, '_> {
                 let bty = self.sub(base.ty);
                 !self.cx.counted(bty) && self.in_array_buffer(base)
             }
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.in_array_buffer(base)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.in_array_buffer(base),
             _ => false,
         }
     }
@@ -319,9 +371,10 @@ impl FnLower<'_, '_> {
         match &e.kind {
             K::Global(d) => self.slot_of(*d).is_some(),
             K::Field { base, .. } | K::Index { base, .. } => self.in_module_slot(base),
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.in_module_slot(base)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.in_module_slot(base),
             _ => false,
         }
     }
@@ -602,9 +655,10 @@ impl FnLower<'_, '_> {
                     || self.callee_writes_path(base, callee)
             }
             K::Index { .. } => true,
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.callee_writes_path(base, callee)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.callee_writes_path(base, callee),
             _ => false,
         }
     }
@@ -641,7 +695,8 @@ impl FnLower<'_, '_> {
         | K::Index { base, .. }
         | K::UnwrapSome(base, _)
         | K::UnwrapVariant { expr: base, .. }
-        | K::Downcast(base) = &e.kind
+        | K::Downcast(base)
+        | K::Upcast(base) = &e.kind
         {
             bases.push(self.sub(base.ty));
             e = base;

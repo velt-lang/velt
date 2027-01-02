@@ -85,7 +85,7 @@ fn a_function_of_exactly_the_type_is_called_without_the_closure() {
     let v = vir(SRC);
     let start = v
         .lines()
-        .position(|l| l.starts_with("fn#") && l.contains("_V4main()"))
+        .position(|l| l.starts_with("fn#") && l.contains(" _V4main("))
         .unwrap_or_else(|| panic!("no `main` in\n{v}"));
     let body: String = v
         .lines()
@@ -119,7 +119,8 @@ fn a_function_of_exactly_the_type_is_called_without_the_closure() {
         "no closure environment in `main`:\n{body}"
     );
     // The call of the converted function, `f(i)`, in the loop.
-    let calls = has("fn(ptr, f64) -> f64)");
+    // (An `L` may throw: what it gives, or the error, goes out through its last parameter.)
+    let calls = has("fn(ptr, f64, ptr) -> unit)");
     let call = calls
         .iter()
         .find(|b| !envs.contains(*b))
@@ -147,5 +148,41 @@ fn a_function_of_exactly_the_type_is_called_without_the_closure() {
     assert!(
         reached,
         "the call in {call} is reached only through the closure's environment:\n{body}"
+    );
+}
+
+/// A narrowed optional field captured by the loop stays borrowed for
+/// each call. There is no environment share to give back afterwards.
+#[test]
+fn an_optional_visitor_is_borrowed_in_the_loop() {
+    let v = vir(
+        r#"function each<T extends (x: number) => void>(xs: number[], options: { visit?: T }): void {
+  const visit = options.visit;
+  if (!visit) return;
+  xs.forEach(x => { visit(x); });
+}
+function run(): void {
+  let total = 0;
+  const add = (n: number) => { total += n; };
+  each([1, 2, 3], { visit: add });
+  console.log(total);
+}
+run();
+"#,
+    );
+    let bodies = v.lines().skip_while(|line| {
+        !(line.starts_with("fn#") && line.contains("_V4eachN") && line.contains("closure"))
+    });
+    let body = bodies
+        .take_while(|line| *line != "}")
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        body.contains("fn(ptr, f64) -> unit"),
+        "missing visitor call: {body}"
+    );
+    assert!(
+        !body.contains("_Gdrop_"),
+        "released a borrowed visitor: {body}"
     );
 }

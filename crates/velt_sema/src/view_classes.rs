@@ -10,6 +10,48 @@ use crate::defs::{is_setter_key, key_member_name};
 use crate::hir::{AdtKind, DefId, TyId, TyKind};
 
 impl Ctx<'_> {
+    /// The object types a function held as an `any` may be seen as, each with a function type that stands for
+    /// every function (velt_vir any_view/walk.rs `for_view_sources`): its properties are the ones written
+    /// through an `any`, which a copy would not follow (#7529). So only those of `casts`, and of what is given
+    /// without a cast, with a field of a name that is written so.
+    pub(crate) fn function_pairs(&mut self, casts: &[TyId]) -> Vec<(TyId, TyId)> {
+        let views = &self.object_impls.views;
+        let written: FxHashSet<String> = (views.writes.iter())
+            .filter(|w| w.2)
+            .map(|w| w.1.clone())
+            .collect();
+        if written.is_empty() {
+            return vec![];
+        }
+        let given = views.given.iter().map(|g| g.0);
+        let mut to: Vec<TyId> = casts.iter().copied().chain(given).collect();
+        to.sort_unstable();
+        to.dedup();
+        to.retain(|&t| {
+            self.view_object(t)
+                && !self.declared_by_std(t)
+                && (self.view_fields(t)).is_some_and(|fs| fs.iter().any(|f| written.contains(&f.0)))
+        });
+        if to.is_empty() || !self.holds_functions() {
+            return vec![];
+        }
+        let any_function = TyKind::FnPtr {
+            params: vec![],
+            ret: self.ty.unit,
+            throws: self.ty.never,
+            rest: false,
+        };
+        let f = self.ty.intern(any_function);
+        to.into_iter().map(|t| (f, t)).collect()
+    }
+
+    /// Does the program convert a function to an `any`?
+    fn holds_functions(&mut self) -> bool {
+        let held = crate::any_iface_sites::held_types(self);
+        (held.into_iter())
+            .any(|t| matches!(self.ty.kind(t), TyKind::FnPtr { .. } | TyKind::Closure(_)))
+    }
+
     /// The types of the objects converted to `any`: those noted, with the classes that inherit
     /// from a class noted (its object may be of one, #5492), a literal with accessors as the
     /// type of its object ([`Self::literal_object`]), also where its function is instantiated, and
@@ -20,6 +62,10 @@ impl Ctx<'_> {
         sources.extend(self.object_impls.views.classes.iter().copied());
         self.own_sources(&mut sources);
         sources.extend(self.noted_subclasses());
+        let rows = self.rows_held();
+        sources.extend(rows);
+        let mut seen = FxHashSet::default();
+        sources.retain(|&t| seen.insert(t));
         let literal = |cx: &Self, t: TyId| matches!(cx.ty.kind(t), TyKind::Dyn(..));
         if sources
             .iter()
@@ -72,7 +118,7 @@ impl Ctx<'_> {
     /// The type a cast's value of static type `t` tells its object by: an object type, an interface
     /// of the program's or the type of a literal; `None` where the object may be of any type.
     pub(crate) fn cast_source(&mut self, t: TyId) -> Option<TyId> {
-        let t = self.ty.opt_payload(t).unwrap_or(t);
+        let t = self.present(t);
         if self.dynamic(t).is_some() || self.has_type_params(t) || self.union_members(t).is_some() {
             return None;
         }
@@ -99,17 +145,10 @@ impl Ctx<'_> {
             if f == s || self.one_type(f, s) {
                 return true;
             }
-            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+            if !matches!(self.ty.kind(f), TyKind::Dyn(..)) {
                 continue;
-            };
-            let types = made.entry(f).or_insert_with(|| {
-                let mut types: FxHashSet<TyId> = (self.impls.iter())
-                    .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
-                    .map(|m| m.ty)
-                    .collect();
-                types.extend(self.literal_object(f));
-                types
-            });
+            }
+            let types = self.objects_of(f, made);
             if types.contains(&s) {
                 return true;
             }
@@ -117,10 +156,29 @@ impl Ctx<'_> {
         false
     }
 
+    /// The types of the objects a value of interface type `f` may be. `made`: those of each, once asked.
+    pub(crate) fn objects_of<'m>(
+        &mut self,
+        f: TyId,
+        made: &'m mut FxHashMap<TyId, FxHashSet<TyId>>,
+    ) -> &'m FxHashSet<TyId> {
+        made.entry(f).or_insert_with(|| {
+            let TyKind::Dyn(i, _) = *self.ty.kind(f) else {
+                return FxHashSet::default();
+            };
+            let mut types: FxHashSet<TyId> = (self.impls.iter())
+                .filter(|m| self.extends_or_is_iface(m.iface, i, 0) && self.loads_impl(m))
+                .map(|m| m.ty)
+                .collect();
+            types.extend(self.literal_object(f));
+            types
+        })
+    }
+
     /// Is object type `t` (or the core of an optional one) an interface or a class of std? An
     /// anonymous one isn't: its definition is the first of its shape, std's or the program's.
     pub(crate) fn declared_by_std(&self, t: TyId) -> bool {
-        match self.ty.kind(self.ty.opt_payload(t).unwrap_or(t)) {
+        match self.ty.kind(self.present(t)) {
             TyKind::Adt(d, _) => {
                 std_def(self, *d) && self.adt(*d).is_some_and(|a| a.kind != AdtKind::Anon)
             }
@@ -204,8 +262,14 @@ impl Ctx<'_> {
 
     /// Is `t` a class of the program's, whose instances an object type may be a view of?
     pub(crate) fn view_class(&self, t: TyId) -> bool {
-        let class = self.class_of(t).map(|c| c.0);
-        class.is_some_and(|d| !std_def(self, d)) && !self.has_type_params(t)
+        self.object_class(t) && !self.declared_by_std(t)
+    }
+
+    /// Likewise, or one of std's, which is seen so for a field alone that the program adds
+    /// (`Ctx::std_refused`). Not a record, whose keys are seen as fields in ways of their own
+    /// (`Ctx::view_record`).
+    pub(crate) fn object_class(&self, t: TyId) -> bool {
+        self.class_of(t).is_some() && self.record_type_args(t).is_none() && !self.has_type_params(t)
     }
 
     /// The classes from `t` to its last base.
@@ -305,7 +369,7 @@ impl Ctx<'_> {
         // class too (one whose methods use `this`).
         if !self.literal_structs.contains(&d) {
             let field = |a: &crate::defs::AdtInfo| a.fields.iter().any(|f| f.name == name);
-            if !self.view_class(t) || self.adt(d).is_some_and(field) {
+            if !self.object_class(t) || self.adt(d).is_some_and(field) {
                 return (false, false);
             }
             let members = self.class_members(t);
@@ -329,7 +393,12 @@ impl Ctx<'_> {
     /// May the getter or the setter `name` of class `t` (or of its bases), or of the literal with
     /// accessors whose hidden struct is `t`, throw? A view reads and writes through `any`, whose
     /// accessor calls end the process on an error a `catch` would take.
+    /// With one error type for all, what such a call throws reaches the `catch` (velt_vir
+    /// lower/any_threw.rs `getter_catches`).
     pub(crate) fn accessor_throws(&mut self, t: TyId, name: &str) -> bool {
+        if self.ty.table.one_error.is_some() {
+            return false;
+        }
         if self.literal_struct(t) {
             // A literal's accessors are functions in its fields `name` and `set name`.
             let TyKind::Adt(d, args) = self.ty.kind(t).clone() else {
@@ -348,7 +417,7 @@ impl Ctx<'_> {
                 _ => false,
             });
         }
-        let chain = match self.view_class(t) {
+        let chain = match self.object_class(t) {
             true => self.class_chain(t),
             false => return false,
         };
@@ -380,23 +449,29 @@ impl Ctx<'_> {
     /// May `f`, an accessor, throw? Before the throws of the program's functions are inferred
     /// (`view_refusal/early.rs`), by what its body and those it calls throw as they were checked.
     fn accessor_fn_throws(&mut self, f: DefId) -> bool {
-        let throws = match self.views_early.asking() {
-            true => crate::throws::throws_now(self, f, &[]),
-            false => self.fn_throws(f),
-        };
-        throws.is_some_and(|e| self.may_throw(e))
+        if !self.views_early.asking() {
+            return self.fn_throws(f).is_some_and(|e| self.may_throw(e));
+        }
+        if let Some(may) = self.views_early.throws(f) {
+            return may;
+        }
+        crate::check_work::add_early_accessor();
+        let throws = crate::throws::throws_now(self, f, &[]);
+        let may = throws.is_some_and(|e| self.may_throw(e));
+        self.views_early.note_throws(f, may);
+        may
     }
 
     /// Is `e`, an error type, one that may hold an error? Not `never`, nor the error set of a
     /// function type written without `throws` (`TyOp::ErrSite`) nothing is known to throw into.
     fn may_throw(&mut self, e: TyId) -> bool {
-        e != self.ty.never && !self.var_known_empty(e)
+        !self.no_errors(e) && !self.var_known_empty(e)
     }
 
     /// Is `name` a `readonly` field of class `t` or of one of its bases? Node writes it through a
     /// type without `readonly`, where nothing writes it through `any` yet.
     pub(crate) fn readonly_field(&mut self, t: TyId, name: &str) -> bool {
-        if !self.view_class(t) {
+        if !self.object_class(t) {
             return false;
         }
         for c in self.class_chain(t) {

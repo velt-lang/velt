@@ -23,6 +23,9 @@ impl Codec for bool {
             }
         }
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((format!("{at}?"), usize::from(*self)));
+    }
 }
 
 impl Codec for u8 {
@@ -86,6 +89,16 @@ impl Codec for i64 {
     fn dec(r: &mut Reader) -> Self {
         let v = r.uint();
         ((v >> 1) as i64) ^ -((v & 1) as i64)
+    }
+}
+
+/// As the `u128` it holds.
+impl Codec for velt_common::U128 {
+    fn enc(&self, w: &mut Writer) {
+        self.get().enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        u128::dec(r).into()
     }
 }
 
@@ -188,7 +201,7 @@ impl Codec for std::rc::Rc<str> {
 
 impl Codec for Span {
     fn enc(&self, w: &mut Writer) {
-        if *self == Span::DUMMY {
+        if *self == Span::DUMMY || w.placeless {
             w.byte(0);
             return;
         }
@@ -254,7 +267,28 @@ impl Codec for LocalId {
     }
 }
 
-/// A memo a unit keeps (`Ctx::js_api_modules`): as an `Option` of what it holds.
+/// Its types as definitions, apart from its other numbers.
+impl Codec for crate::hir::spread_lit::Plan {
+    fn enc(&self, w: &mut Writer) {
+        let mut rest = self.0.clone();
+        let mut types = vec![];
+        for i in crate::key_order::plan_types(self) {
+            types.push(DefId(std::mem::take(&mut rest[i])));
+        }
+        rest.enc(w);
+        types.enc(w);
+    }
+    fn dec(r: &mut Reader) -> Self {
+        let mut all: Vec<u32> = Codec::dec(r);
+        let types: Vec<DefId> = Codec::dec(r);
+        for (i, d) in crate::key_order::plan_types(&all).into_iter().zip(types) {
+            all[i] = d.0;
+        }
+        Self(all)
+    }
+}
+
+/// A memo a unit keeps: as an `Option` of what it holds.
 impl<T: Codec + Clone> Codec for std::cell::OnceCell<T> {
     fn enc(&self, w: &mut Writer) {
         self.get().cloned().enc(w);
@@ -286,6 +320,11 @@ impl<T: Codec> Codec for Option<T> {
                 r.fail();
                 None
             }
+        }
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        if let Some(v) = self {
+            v.lists(at, out);
         }
     }
 }
@@ -324,6 +363,9 @@ impl<T: Codec> Codec for Box<T> {
         r.leave();
         v
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        (**self).lists(at, out);
+    }
 }
 
 /// A cell's contents (the caches of `ownership::local_async::targets::Literals`): no identity
@@ -334,6 +376,25 @@ impl<T: Codec> Codec for std::cell::RefCell<T> {
     }
     fn dec(r: &mut Reader) -> Self {
         std::cell::RefCell::new(T::dec(r))
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        self.borrow().lists(at, out);
+    }
+}
+
+/// As the `Vec` it is.
+impl<T: Codec> Codec for velt_syntax::ast::Few<T> {
+    fn enc(&self, w: &mut Writer) {
+        w.uint(self.len() as u64);
+        for v in self {
+            v.enc(w);
+        }
+    }
+    fn dec(r: &mut Reader) -> Self {
+        Vec::dec(r).into()
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 
@@ -357,6 +418,9 @@ impl<T: Codec> Codec for Vec<T> {
         }
         r.leave();
         out
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 
@@ -435,6 +499,9 @@ impl<K: Codec + std::hash::Hash + Eq, V: Codec> Codec for FxHashMap<K, V> {
         r.leave();
         out
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
+    }
 }
 
 impl<K: Codec + std::hash::Hash + Eq> Codec for FxHashSet<K> {
@@ -458,6 +525,9 @@ impl<K: Codec + std::hash::Hash + Eq> Codec for FxHashSet<K> {
         }
         r.leave();
         out
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 
@@ -483,6 +553,9 @@ impl<K: Codec + Ord, V: Codec> Codec for std::collections::BTreeMap<K, V> {
         r.leave();
         out
     }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
+    }
 }
 
 impl<K: Codec + Ord> Codec for std::collections::BTreeSet<K> {
@@ -504,6 +577,9 @@ impl<K: Codec + Ord> Codec for std::collections::BTreeSet<K> {
         }
         r.leave();
         out
+    }
+    fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+        out.push((at.to_string(), self.len()));
     }
 }
 

@@ -246,7 +246,7 @@ impl FnCx<'_, '_> {
         let ends = [0u128, i64::MAX as u128];
         while bounds.len() < 2 {
             let v = ends[bounds.len()];
-            bounds.push(self.mk(H::Lit(hir::Lit::Int(v)), i64_, span));
+            bounds.push(self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(v))), i64_, span));
         }
         let ty = xs.ty;
         let mut all = vec![xs];

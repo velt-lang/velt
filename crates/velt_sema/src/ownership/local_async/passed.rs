@@ -23,12 +23,23 @@ use super::changes::Memo;
 use super::held_types::held_types;
 use super::holds::captured;
 use super::reach::{is_part, plain};
+use super::replies::Question;
 use super::types;
 use super::values;
 
 /// Is a callback's parameter of type `param` handed what a value of type `root` holds: `Some(true)`,
 /// it may be such a value itself, `Some(false)`, a new one that may hold one; `None`: neither.
-pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> Option<bool> {
+pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &Memo) -> Option<bool> {
+    let d = hands(cx, root, param, memo);
+    if let Some(s) = &memo.settled {
+        s.ask(root, Question::Hands(param), d.is_some());
+        s.ask(root, Question::HandsItself(param), d == Some(true));
+    }
+    d
+}
+
+/// [`handed`], not noted as asked by the walk under way.
+pub(super) fn hands(cx: &mut Ctx, root: TyId, param: TyId, memo: &Memo) -> Option<bool> {
     if memo.exact {
         return Some(is_part(cx, param, root, memo));
     }
@@ -48,7 +59,7 @@ pub(super) fn handed(cx: &mut Ctx, root: TyId, param: TyId, memo: &mut Memo) -> 
 }
 
 /// Does a value of type `t` hold a dynamic one?
-fn has_dynamic(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> bool {
+fn has_dynamic(cx: &mut Ctx, t: TyId, memo: &Memo) -> bool {
     let held = held_types(cx, t, memo);
     held.types.iter().any(|&t| cx.dynamic(t).is_some())
 }
@@ -56,7 +67,7 @@ fn has_dynamic(cx: &mut Ctx, t: TyId, memo: &mut Memo) -> bool {
 /// The types of what a dynamic value may hold that can change; with `out`, of what the program
 /// gets out of one again: a value of another type stays behind the `any`, where every use of it
 /// is one of the dynamic value.
-fn dynamic_data(cx: &mut Ctx, out: bool, memo: &mut Memo) -> Vec<TyId> {
+fn dynamic_data(cx: &mut Ctx, out: bool, memo: &Memo) -> Vec<TyId> {
     let known = cx.local_async.dynamic(cx);
     if !out {
         return known.converted.clone();
@@ -95,7 +106,7 @@ fn open(cx: &Ctx, t: TyId) -> bool {
 
 /// The types of the values a value of type `t` may be or hold that can change, or `None`: any.
 /// `out`: of a dynamic value it holds, only what the program converts back ([`dynamic_data`]).
-fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &mut Memo) -> Option<Rc<Vec<TyId>>> {
+fn data(cx: &mut Ctx, t: TyId, out: bool, memo: &Memo) -> Option<Rc<Vec<TyId>>> {
     if let Some(d) = memo.types.data.borrow().get(&(t, out)) {
         return d.clone();
     }

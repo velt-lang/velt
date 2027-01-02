@@ -9,7 +9,7 @@
 //! The objects are placed before anything is taken out, so one that has gone from the cache
 //! since it was found is one more miss, and no build has to start over.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -17,7 +17,7 @@ use velt_build_cache::{Cache, Key, KeyHasher};
 use velt_vir::fingerprint::{Canon, Mode};
 use velt_vir::vir;
 
-use super::{compile, key, select, statics, stats, take_out, Place, KIND};
+use super::{compile, key, made, select, statics, stats, take_out, Place, KIND};
 use crate::driver::BuildOptions;
 
 /// What a debug build's objects are compiled with: the small functions they call. Calls of the
@@ -59,6 +59,15 @@ pub(in crate::driver) fn serve(
     if !(fill || cache.has_files(KIND)) || !default_cpu_runs(opts, &cg.target) {
         return vec![];
     }
+    // A fill looks for all, and compiles those that are missing.
+    let made = (!fill).then(|| made::symbols(cache, &cg.target));
+    if made.as_ref().is_some_and(HashSet::is_empty) {
+        return vec![];
+    }
+    match &made {
+        Some(made) if !stats() => select::unpack_named(program, made, DEPTH),
+        _ => program.unpack(),
+    }
     let helpers = velt_opt::debug_inlined(&program.funcs);
     let user_sites = select::user_sites(program);
     let rule = select::Rule::Debug {
@@ -75,7 +84,12 @@ pub(in crate::driver) fn serve(
         );
     }
     let inputs = key::Inputs::debug(&cg.target);
-    let candidates = select::candidates(program, &names, rule);
+    let candidates: Vec<usize> = match &made {
+        Some(made) => (select::named(program, made).into_iter())
+            .filter(|&i| select::serves(program, &names, rule, i))
+            .collect(),
+        None => select::candidates(program, &names, rule),
+    };
     let keys = keys_of(program, &canon, &inputs, &candidates);
     drop(canon);
     let mut found: Vec<(usize, PathBuf)> = vec![];
@@ -95,6 +109,7 @@ pub(in crate::driver) fn serve(
             target: cg.target.clone(),
             optimize: true,
             cpu: None,
+            library: false,
         };
         let missing = (missing.into_iter())
             .map(|(i, key)| (i, key, PROGRAM))
@@ -102,6 +117,10 @@ pub(in crate::driver) fn serve(
         let stored = compile_missing(program, &names, &optimized, cache, missing, DEPTH, false);
         compiled = stored.len();
         found.extend(stored);
+        let symbols = found.iter().map(|(i, _)| program.funcs[*i].symbol.as_str());
+        if !made::add(cache, &cg.target, symbols) {
+            UNSTORED.fetch_add(compiled.max(1), Ordering::Relaxed);
+        }
     }
     let catches = super::prebuilt_pair::catches(program);
     place.clear();

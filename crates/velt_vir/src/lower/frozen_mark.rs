@@ -9,7 +9,10 @@
 //! the next lowering pass on, its box's count word carrying the mark.
 //!
 //! A typed proxy or a view keeps no mark: `Object.freeze` and `Object.isFrozen` of one go to the
-//! object behind it, through proxies of proxies (`FnLower::behind_proxy`, #4730).
+//! object behind it, through proxies of proxies (`FnLower::behind_proxy`, #4730). That may be a record,
+//! a view's of what `JSON.parse` made, whose mark is its map's (std/lang/record/frozen.velt, #8282).
+
+mod record;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
@@ -56,7 +59,7 @@ impl super::Cx<'_> {
             return false;
         }
         let t = self.ph_rep(t);
-        matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.hir.freezable().contains(d))
+        matches!(self.raw_kind(t), TyKind::Adt(d, _) if self.marked(crate::lower::std_defs::not_there::Mark::Freezable, *d))
             && self.boxed(t)
     }
 
@@ -100,7 +103,17 @@ impl FnLower<'_, '_> {
         match self.proxied(t) {
             true => self.proxy_split(
                 &v,
-                |lw, u| lw.behind_proxy(u, false, |lw, data| lw.set_frozen(data)),
+                |lw, u| {
+                    lw.cx.note_std_use("recordFrozen");
+                    lw.behind_proxy(
+                        u,
+                        false,
+                        |lw, data| lw.set_frozen(data),
+                        |lw, r, v| {
+                            hooks::record_freeze(lw, [v], ty::Record::arg(r)).emit(lw);
+                        },
+                    )
+                },
                 mark,
             ),
             false => mark(self),
@@ -142,7 +155,14 @@ impl FnLower<'_, '_> {
     /// `then` on the data pointer of the object behind the `Proxy` object `u` (a view's object, a
     /// typed proxy's target, through proxies of proxies), where it is of a type that keeps a
     /// frozen mark; nothing for any other. `write`: nor for a proxy with a `set` trap.
-    fn behind_proxy(&mut self, u: Operand, write: bool, then: impl Fn(&mut Self, Operand)) {
+    /// `record`: on a record there and the type of its values.
+    fn behind_proxy(
+        &mut self,
+        u: Operand,
+        write: bool,
+        then: impl Fn(&mut Self, Operand),
+        record: impl Fn(&mut Self, Operand, TyId),
+    ) {
         let any = self.cx.any_ty();
         let table = self.proxy_table();
         let held = self.any_from_parts(&u, &table);
@@ -158,7 +178,10 @@ impl FnLower<'_, '_> {
         let o = crate::lower::record::never_kept("the types that keep a frozen mark");
         let defs: Vec<hir::DefId> = (0..self.cx.hir.all_defs(o).len() as u32)
             .map(hir::DefId)
-            .filter(|d| self.cx.hir.freezable().contains(d))
+            .filter(|d| {
+                self.cx
+                    .marked(crate::lower::std_defs::not_there::Mark::Freezable, *d)
+            })
             .collect();
         let done = self.new_block();
         for d in defs {
@@ -177,6 +200,18 @@ impl FnLower<'_, '_> {
             then(self, Operand::Copy(proj(&inner, Proj::Field(0))));
             self.goto(done);
             self.switch_to(next);
+        }
+        if let Some(t) = self.frozen_record() {
+            let want = self.vtable_addr(super::glue::VtableKey::Impl(imp, t));
+            let table = Operand::Copy(proj(&inner, Proj::Field(1)));
+            let is = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, table, want));
+            let yes = self.new_block();
+            self.branch(is, yes, done);
+            self.switch_to(yes);
+            let data = Operand::Copy(proj(&inner, Proj::Field(0)));
+            let data = self.copy_to_temp(data, Ty::Ptr);
+            let r = self.any_this(data, t);
+            record(self, r, any);
         }
         self.goto(done);
         self.switch_to(done);
@@ -277,7 +312,13 @@ impl FnLower<'_, '_> {
         };
         self.proxy_split(
             &v,
-            |lw, u| lw.behind_proxy(u, write, into),
+            |lw, u| {
+                lw.behind_proxy(u, write, into, |lw, r, v| {
+                    let r = ty::Record::arg(r);
+                    let is = hooks::record_is_frozen(lw, [v], r).emit(lw).op();
+                    lw.assign(out.clone(), Rvalue::Use(is));
+                })
+            },
             |lw| {
                 let p = lw.count_ptr(v.clone(), t);
                 into(lw, p);
@@ -560,7 +601,7 @@ impl FnLower<'_, '_> {
     /// its error type does (velt_sema `json_trap_src`, #5424); any other error is as above
     /// (`any_error_into`).
     pub(super) fn json_fault(&mut self, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.user_body && self.cx.hir.proxy_field_errors() && self.error_leaves() {
+        if self.user_body && self.cx.trap_errors() && self.error_leaves() {
             return call(self);
         }
         let via = match self.user_throws() {
@@ -570,8 +611,14 @@ impl FnLower<'_, '_> {
         self.fault_as(via, call)
     }
 
-    /// Does a function of the program throw anything but one of std's errors?
+    /// Does a function of the program throw anything but one of std's errors? With one error type for all
+    /// each says that it may. There an `any` that is an `Error` is reported as one whatever its class, and
+    /// what is asked is whether the program throws, or gives std to throw, a value that is none: velt_sema
+    /// notes it (`note_thrown`).
     pub(super) fn user_throws(&mut self) -> bool {
+        if self.cx.hir.types().one_error.is_some() {
+            return self.cx.std_used(super::thrown_value::USED);
+        }
         crate::lower::record::answer("user_throws", (), |o| {
             self.cx.hir.all_defs(o).iter().any(|d| match d {
                 hir::Def::Fn(f) if !f.name.starts_with("std/") => {
@@ -613,7 +660,11 @@ impl FnLower<'_, '_> {
     }
 
     fn fault_as(&mut self, via: UncaughtVia, call: impl FnOnce(&mut Self) -> Operand) -> Operand {
-        if self.routes_type_error() {
+        // With one error type for all such a call is one of a function that throws, as any other:
+        // can_throw/ has seen it, and the error leaves this function.
+        let one = self.cx.hir.types().one_error.is_some()
+            && (self.throws.is_some() || self.never_throws.is_some());
+        if one || self.routes_type_error() {
             return call(self);
         }
         self.push_scope(ScopeKind::Uncaught);
@@ -640,11 +691,15 @@ impl FnLower<'_, '_> {
         self.branch(hit, yes, no);
         self.switch_to(yes);
         let obj = self.downcast_value(Operand::Copy(p), (any, et), true, false);
-        self.uncaught_glue = UncaughtVia::Glue;
+        let via = std::mem::replace(&mut self.uncaught_glue, UncaughtVia::Glue);
         self.uncaught_error(obj, et);
-        self.uncaught_glue = UncaughtVia::StdErrorGlue;
+        self.uncaught_glue = via;
         self.switch_to(no);
-        self.terminate(vir::Terminator::Unreachable);
+        match self.uncaught_glue {
+            UncaughtVia::StdErrorGlue => self.terminate(vir::Terminator::Unreachable),
+            // (Were can_throw/ wrong of the function too, the program ends, without its value.)
+            _ => self.panic_msg("Uncaught error"),
+        }
     }
 
     pub(super) fn pop_uncaught(&mut self) {
@@ -658,11 +713,14 @@ impl FnLower<'_, '_> {
         }
     }
 
-    /// The body of `Glue::Uncaught` for an error of type `ty` at `*err`: the report
-    /// `errors.rs` `uncaught_error` makes inline, made once per error type.
+    /// The report shared by all exits with an uncaught error of type `ty`.
+    /// `uncaught_error` passes a pointer value directly and other errors by address.
     pub(super) fn uncaught_body(&mut self, err: vir::Local, ty: TyId) {
         let vt = self.cx.ty(ty);
-        let ep = proj(&Place::local(err), Proj::Deref(vt));
+        let ep = match vt {
+            Ty::Ptr => Place::local(err),
+            _ => proj(&Place::local(err), Proj::Deref(vt)),
+        };
         self.report_uncaught(&ep, ty);
         if vt != Ty::Unit {
             self.drop_glue(ep, ty);

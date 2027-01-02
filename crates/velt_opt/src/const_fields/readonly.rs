@@ -13,9 +13,10 @@
 use rustc_hash::FxHashMap;
 
 use velt_vir::vir::{
-    Callee, Function, Local, Operand, Place, Program, Proj, Rvalue, Stmt, Terminator, Ty,
+    Callee, FuncId, Function, Local, Operand, Place, Program, Proj, Rvalue, Stmt, Terminator, Ty,
 };
 
+use crate::away::Away;
 use crate::visit::{stmt_operands, term_operands};
 
 /// `params[f][i]`: whether param `i` of function `f` is read-only.
@@ -23,9 +24,42 @@ pub(crate) struct ReadOnly {
     params: Vec<Vec<bool>>,
 }
 
+/// What a body does with its pointer params, whatever its callees do with those they are given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reads {
+    /// The params it does more with than read through them.
+    otherwise: Vec<u32>,
+    /// Of the others, those it hands on: the function called, the argument's index, the param.
+    handed: Vec<(FuncId, u32, u32)>,
+}
+
+impl Reads {
+    pub(crate) fn of(func: &Function) -> Reads {
+        let candidates: Vec<Local> = (0..func.params.len())
+            .filter(|&pi| func.params[pi] == Ty::Ptr)
+            .map(|pi| Local(pi as u32))
+            .collect();
+        if candidates.is_empty() || func.blocks.is_empty() {
+            return Reads::default();
+        }
+        let mut handed = vec![];
+        let ok = scan(func, &candidates, false, |callee, i, p| match callee {
+            Callee::Func(id) => {
+                handed.push((*id, i as u32, p.0));
+                true
+            }
+            _ => false,
+        });
+        let failed = candidates.iter().zip(ok).filter(|(_, ok)| !ok);
+        let otherwise: Vec<u32> = failed.map(|(p, _)| p.0).collect();
+        handed.retain(|(_, _, p)| !otherwise.contains(p));
+        Reads { otherwise, handed }
+    }
+}
+
 impl ReadOnly {
     /// Analyze the whole program.
-    pub fn of(program: &Program) -> ReadOnly {
+    pub fn of(program: &Program, away: &Away) -> ReadOnly {
         let mut ro = ReadOnly {
             params: program
                 .funcs
@@ -33,7 +67,7 @@ impl ReadOnly {
                 // A declaration (an `Import` without a body, vir.rs invariant 11) may do anything
                 // with what it is given: none of its params is read-only.
                 .map(|f| {
-                    let body = !f.blocks.is_empty();
+                    let body = f.has_body();
                     f.params.iter().map(|&t| t == Ty::Ptr && body).collect()
                 })
                 .collect(),
@@ -44,31 +78,24 @@ impl ReadOnly {
         let mut handed: FxHashMap<(usize, usize), Vec<(usize, usize)>> = FxHashMap::default();
         let mut work: Vec<(usize, usize)> = vec![];
         for (fi, func) in program.funcs.iter().enumerate() {
-            let candidates: Vec<Local> = (0..func.params.len())
-                .filter(|&pi| ro.params[fi][pi])
-                .map(|pi| Local(pi as u32))
-                .collect();
-            if candidates.is_empty() {
+            if !ro.params[fi].contains(&true) {
                 continue;
             }
-            let mut to: Vec<((usize, usize), Local)> = vec![];
-            let ok = scan(func, &candidates, false, |callee, i, p| match callee {
-                Callee::Func(id) if ro.get(id.0 as usize, i) => {
-                    to.push(((id.0 as usize, i), p));
-                    true
-                }
-                _ => false,
-            });
-            for (p, ok) in candidates.iter().zip(ok) {
-                if !ok {
-                    ro.params[fi][p.0 as usize] = false;
-                    work.push((fi, p.0 as usize));
-                }
+            let reads = away.reads(fi, func);
+            for &p in &reads.otherwise {
+                ro.params[fi][p as usize] = false;
+                work.push((fi, p as usize));
             }
-            for (param, p) in to {
-                handed.entry(param).or_default().push((fi, p.0 as usize));
+            for &(callee, i, p) in &reads.handed {
+                handed
+                    .entry((callee.0 as usize, i as usize))
+                    .or_default()
+                    .push((fi, p as usize));
             }
         }
+        // One handed to no pointer param of a function with a body.
+        let to: Vec<(usize, usize)> = handed.keys().copied().collect();
+        work.extend(to.into_iter().filter(|&(f, i)| !ro.get(f, i)));
         while let Some(param) = work.pop() {
             for (fi, pi) in handed.remove(&param).into_iter().flatten() {
                 if std::mem::replace(&mut ro.params[fi][pi], false) {

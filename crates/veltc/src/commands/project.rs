@@ -15,13 +15,15 @@ pub struct Project {
     pub manifest: Manifest,
     /// Installed dependency graph (root package first).
     pub graph: PackageGraph,
+    /// The `package.local.velt` files that changed it.
+    pub local_files: Vec<PathBuf>,
 }
 
 impl Project {
     /// The package enclosing `start`, installed with the native libraries for `target`;
     /// `Ok(None)` if `start` is not inside a package.
     pub fn find(start: &Path, locked: bool, target: &str) -> Result<Option<Project>, String> {
-        match vpm::manifest::find_package_root(start) {
+        match vpm::manifest::package_around(start)? {
             Some(root) => Project::open(
                 &root,
                 OpenOptions {
@@ -30,6 +32,21 @@ impl Project {
                 },
             )
             .map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Installs the package enclosing `start` before a build that opens it again: what every open warns of
+    /// is left to that one.
+    pub fn settle(start: &Path, locked: bool, target: &str) -> Result<(), String> {
+        Project::settled(start, locked, target).map(drop)
+    }
+
+    /// The package enclosing `start`, installed first if it has to be, with nothing said.
+    pub fn settled(start: &Path, locked: bool, target: &str) -> Result<Option<Project>, String> {
+        let target = Some(target);
+        match vpm::manifest::package_around(start)? {
+            Some(root) => Project::opened(&root, OpenOptions { locked, target }, false).map(Some),
             None => Ok(None),
         }
     }
@@ -43,13 +60,38 @@ impl Project {
     pub fn current_root() -> Result<PathBuf, String> {
         let cwd = std::env::current_dir()
             .map_err(|e| format!("cannot read the current directory: {e}"))?;
-        vpm::manifest::find_package_root(&cwd).ok_or_else(|| no_package_message(&cwd))
+        vpm::manifest::package_around(&cwd)?.ok_or_else(|| no_package_message(&cwd))
     }
 
     /// The package rooted at `root`, installed first if it has to be. A compiler with no `velt` to
     /// do that (cargo's own build, which compiles `velt` itself) opens packages whose dependencies
     /// are all directories.
+    ///
+    /// A process that works in the background, which nobody asked for, installs nothing: whoever
+    /// removes or changes a package meanwhile would find it fetched again, from the registry of
+    /// another command, and files written that he didn't expect. It is an error there.
     pub fn open(root: &Path, opts: OpenOptions) -> Result<Project, String> {
+        Project::opened(root, opts, true)
+    }
+
+    /// The package rooted at `root` when it is installed as it is written. It installs nothing and says
+    /// nothing.
+    pub fn installed(root: &Path, opts: OpenOptions) -> Result<Option<Project>, String> {
+        let root = vpm::relpath::absolute(root);
+        let manifest = Manifest::from_dir(&root)?;
+        let Some(opened) = vpm::record::installed(&root, opts)? else {
+            return Ok(None);
+        };
+        Ok(Some(Project {
+            root,
+            manifest: opened.local.manifest.unwrap_or(manifest),
+            graph: opened.graph,
+            local_files: opened.local.files,
+        }))
+    }
+
+    /// [`Project::open`]; `warns`: also of what is so each time, not only of what the install did.
+    fn opened(root: &Path, opts: OpenOptions, warns: bool) -> Result<Project, String> {
         let root = vpm::relpath::absolute(root);
         let manifest = Manifest::from_dir(&root)?;
         // A member's `velt` is its workspace's; a broken workspace is reported by the install.
@@ -57,18 +99,32 @@ impl Project {
             .ok()
             .flatten()
             .and_then(|ws| ws.member_at(&root).map(|m| ws.effective_manifest(m)));
-        warn_toolchain_mismatch(member.as_ref().unwrap_or(&manifest));
+        if warns {
+            warn_toolchain_mismatch(member.as_ref().unwrap_or(&manifest));
+        }
         let opened = match Cli::find() {
+            Some(_)
+                if crate::build_cache::in_background()
+                    || crate::dev::ahead::refuse("install packages").is_err() =>
+            {
+                vpm::record::installed(&root, opts)?.ok_or_else(|| not_installed(&root))?
+            }
             Some(cli) => vpm::record::open(&root, opts, &cli)?,
             None => vpm::record::Opened {
                 graph: vpm::local::graph(&root, opts.target)?,
                 warnings: vec![],
+                local: Default::default(),
             },
         };
+        let short = (opened.local.short.as_ref()).filter(|_| !crate::style::verbose());
+        if let Some(line) = short.or(opened.local.line.as_ref()).filter(|_| warns) {
+            crate::style::line(format_args!("note: {line}"));
+        }
         for warning in &opened.warnings {
             crate::style::warning(warning);
         }
-        for c in vpm::host::unreachable_conditions(&opened.graph) {
+        let unreachable = warns.then(|| vpm::host::unreachable_conditions(&opened.graph));
+        for c in unreachable.into_iter().flatten() {
             crate::style::warning(&format!(
                 "`imports` in {}/package.velt names the condition `{c}`, which is not a built-in one \
                  ({}) nor any dependency's host condition: its variants are never chosen",
@@ -78,8 +134,9 @@ impl Project {
         }
         Ok(Project {
             root,
-            manifest,
+            manifest: opened.local.manifest.unwrap_or(manifest),
             graph: opened.graph,
+            local_files: opened.local.files,
         })
     }
 
@@ -106,6 +163,13 @@ impl Project {
     pub fn target_dir(&self) -> PathBuf {
         self.root.join("target").join("velt")
     }
+}
+
+fn not_installed(root: &Path) -> String {
+    format!(
+        "the packages of `{}` are not installed as they were, and nothing is installed in the background",
+        root.display()
+    )
 }
 
 /// Why the package at `root` has nothing to build: it names the missing entry, and says the
@@ -175,6 +239,7 @@ fn velt_files(dir: &Path) -> Vec<String> {
 /// probably meant (the same name with `.velt`, a similarly named file, or the package inside a
 /// directory).
 pub fn check_input_file(file: &Path) -> Result<(), String> {
+    use velt_common::shown::shown;
     if file.is_file() {
         return Ok(());
     }
@@ -182,17 +247,17 @@ pub fn check_input_file(file: &Path) -> Result<(), String> {
         let hint = if file.join(vpm::manifest::MANIFEST_FILE).is_file() {
             format!(
                 "it is a package: run `velt build`/`velt run` without a file inside `{}`",
-                file.display()
+                shown(file)
             )
         } else {
             "name a `.velt`, `.ts` or `.tsx` file".to_string()
         };
-        return Err(format!("`{}` is a directory ({hint})", file.display()));
+        return Err(format!("`{}` is a directory ({hint})", shown(file)));
     }
-    let mut msg = format!("`{}` does not exist", file.display());
+    let mut msg = format!("`{}` does not exist", shown(file));
     let with_ext = file.with_extension("velt");
     if file.extension().is_none() && with_ext.is_file() {
-        msg.push_str(&format!("; did you mean `{}`?", with_ext.display()));
+        msg.push_str(&format!("; did you mean `{}`?", shown(&with_ext)));
         return Err(msg);
     }
     let dir = file
@@ -206,10 +271,7 @@ pub fn check_input_file(file: &Path) -> Result<(), String> {
     let files = velt_files(dir);
     let candidates: Vec<&str> = files.iter().map(String::as_str).collect();
     if let Some(similar) = crate::cli::suggest::closest(&name, &candidates) {
-        msg.push_str(&format!(
-            "; did you mean `{}`?",
-            dir.join(similar).display()
-        ));
+        msg.push_str(&format!("; did you mean `{}`?", shown(&dir.join(similar))));
     }
     Err(msg)
 }

@@ -50,7 +50,8 @@ pub use hosts::{HOSTS, HOST_LOCK};
 use pack::Packs;
 use warm::WARM;
 pub use warm::{
-    hold_warm_out, hook_manifest, hooks_dir, hooks_swept, warm_marker, warm_out, Warmed,
+    at_work, hold_warm_out, hook_manifest, hooks_dir, hooks_swept, is_at_work, package_marker,
+    packages_lock, warm_marker, warm_out, Warmed,
 };
 
 /// The layout version: a change of the layout or of how keys are made starts a new directory

@@ -1,0 +1,5 @@
+// `any_call_reads_first` where an argument replaces the method by one way alone: a static field of the class that is called.
+class C { static m: (k: any) => any = (k: any): any => "a" + k; }
+const o: any = C;
+function swap(): number { C.m = (k: any): any => "b" + k; return 1; }
+console.log(o.m(swap()), o.m(0));

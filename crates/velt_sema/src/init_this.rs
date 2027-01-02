@@ -25,17 +25,19 @@ use crate::ast_walk_mut::{walk_class, MutWalk};
 use crate::body::{FnCx, LocalKind, Want};
 use crate::ctx::Ctx;
 use crate::hir::{self, DefId, TyId};
+use crate::to_rewrite::Looks;
 use crate::SourceModule;
 
 /// What the name of a hidden method starts with, before the field's (module docs).
 const PREFIX: &str = "#init ";
 
 /// The program with its initializers that use `this` made methods (`None`: there are none).
-pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Vec<SourceModule>> {
+pub(crate) fn rewrite(modules: &[SourceModule], looks: &Looks) -> Option<Vec<SourceModule>> {
+    let look = looks.of("look: init_this", modules);
     // Std has none: they were an error before.
-    let done = crate::kept_scans::each("init_this", modules, |_, m| {
+    let done = crate::kept_scans::each("init_this", modules, |i, m| {
         let mut f = Finds(false);
-        if !m.is_std {
+        if !m.is_std && look[i].init_this {
             visit::walk_module(&m.ast, &mut f);
         }
         (f.0).then(|| m.changed(|items| items.iter_mut().for_each(|i| Rw.item(i))))
@@ -86,7 +88,7 @@ impl MutWalk for Rw {
 }
 
 /// Is `f` an instance field whose initializer uses `this` or `super`?
-fn moves(f: &ast::Field) -> bool {
+pub(crate) fn moves(f: &ast::Field) -> bool {
     !f.is_static && f.default.as_ref().is_some_and(uses_this)
 }
 

@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::c_build::{CBuildRequest, Tool};
-use super::{c_library_files, CLibraryFiles};
+use super::crate_tools::{self, Remap};
+use super::{c_library_files, c_runtime, CLibraryFiles};
 use crate::manifest::C_SOURCES_DIR;
 
 /// The cargo to build with: `CARGO` (set by cargo for what it runs), else `cargo` on the path.
@@ -28,17 +29,21 @@ fn cargo() -> PathBuf {
 
 /// The rustc cargo runs: `RUSTC`, else `rustc` on the path (rustup's, which picks the toolchain
 /// as cargo's does).
-fn rustc() -> PathBuf {
+pub(super) fn rustc() -> PathBuf {
     std::env::var_os("RUSTC")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("rustc"))
 }
 
 /// What the bundle's key adds for the crate at `dir`: the versions of cargo and rustc that build
-/// it, asked in its directory as the build runs them, where rustup honours the crate's
+/// it for `target`, asked in its directory as the build runs them, where rustup honours the crate's
 /// `rust-toolchain.toml`.
-pub(super) fn tool_versions(dir: &Path) -> Result<String, String> {
-    let mut out = String::new();
+pub(super) fn tool_versions(dir: &Path, target: &str) -> Result<String, String> {
+    let mut out = format!("{}\n", super::crate_tools::VERSION);
+    // Only where it decides something, so the key for another target stays what it was.
+    if c_runtime::applies(target) {
+        out.push_str(&format!("{}\n", c_runtime::VERSION));
+    }
     for mut c in version_commands(dir) {
         let o = c.output().map_err(|e| no_cargo(&e.to_string()))?;
         if !o.status.success() {
@@ -94,6 +99,12 @@ pub(super) fn build_library(
     zig: &Tool,
     bundle: &Path,
 ) -> Result<CLibraryFiles, String> {
+    if super::c_build::compiled_by_xcode(req.target) {
+        return Err(format!(
+            "crate `{dir}` can't be built for `{}` yet: only C and Objective-C sources are",
+            req.target
+        ));
+    }
     let root = crate::relpath::plain(&crate::relpath::absolute(&req.root.join(dir)));
     for file in ["Cargo.toml", "Cargo.lock"] {
         if !root.join(file).is_file() {
@@ -103,7 +114,7 @@ pub(super) fn build_library(
         }
     }
     let files = c_library_files(&req.manifest.package.name, lib, req.target);
-    let artifacts = run_cargo(req, dir, &root, &files)?;
+    let artifacts = run_cargo(req, dir, &root, &files, zig)?;
     let found = |ext: &str| {
         artifacts
             .iter()
@@ -128,8 +139,20 @@ pub(super) fn build_library(
         ("so", Some("a"))
     };
     copy(found(shared_ext)?, &files.shared)?;
+    if c_runtime::applies(req.target) {
+        let needed = c_runtime::redistributable(&bundle.join(&files.shared))?;
+        if !needed.is_empty() {
+            (req.needs_redistributable)(lib, &needed);
+        }
+    }
     if let (Some(to), Some(ext)) = (&files.static_lib, static_ext) {
         copy(found(ext)?, to)?;
+        if crate_tools::with_zig(req.target) {
+            crate_tools::add_cxx_library(&bundle.join(to), zig, bundle)?;
+        }
+        let exports = super::together::of_shared(&bundle.join(&files.shared))?.exports;
+        let archive = bundle.join(to);
+        crate_tools::keep_names(&archive, &root, req.target, &exports, zig, bundle)?;
     }
     if let Some(import) = &files.import_lib {
         import_library(
@@ -142,14 +165,36 @@ pub(super) fn build_library(
     Ok(files)
 }
 
-/// `cargo rustc` for the crate's library as a shared and a static library: the files it wrote.
+/// The files cargo wrote for the crate's library, on Windows with the C runtime that needs no
+/// redistributable where the crate builds with it ([`c_runtime`]).
 fn run_cargo(
     req: &CBuildRequest,
     dir: &str,
     root: &Path,
     files: &CLibraryFiles,
+    zig: &Tool,
 ) -> Result<Vec<PathBuf>, String> {
-    let target_dir = req.out.with_extension("cargo");
+    if !c_runtime::applies(req.target) || c_runtime::is_chosen(root, req.target) {
+        return cargo_rustc(req, dir, root, files, zig, false);
+    }
+    match cargo_rustc(req, dir, root, files, zig, true) {
+        Err(e) if c_runtime::may_be_why(&e) => cargo_rustc(req, dir, root, files, zig, false),
+        built => built,
+    }
+}
+
+/// `cargo rustc` for the crate's library as a shared and a static library: the files it wrote.
+/// `own_runtime`: with Visual C++'s runtime in the DLL.
+fn cargo_rustc(
+    req: &CBuildRequest,
+    dir: &str,
+    root: &Path,
+    files: &CLibraryFiles,
+    zig: &Tool,
+    own_runtime: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let target_dir = crate::relpath::absolute(&req.out.with_extension("cargo"));
+    let target_dir = crate::relpath::plain(&target_dir);
     let file = Path::new(&files.shared)
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -167,16 +212,20 @@ fn run_cargo(
     .arg("--manifest-path")
     .arg(root.join("Cargo.toml"))
     .arg("--target-dir")
-    .arg(crate::relpath::plain(&crate::relpath::absolute(
-        &target_dir,
-    )))
-    .arg("--")
-    .args(link_args(req.target, &file))
-    // This machine's path of the crate in panic messages and debug information: the
-    // package's instead.
-    .arg(format!("--remap-path-prefix={}={dir}", root.display()))
+    .arg(&target_dir)
     .current_dir(root)
     .env("CARGO_TERM_COLOR", "never");
+    let remap = Remap::new(req.root, root, zig, &target_dir);
+    let scripts = target_dir.join("velt-tools");
+    let (flags, linked): (&[&str], &[&str]) = match own_runtime {
+        true => (&c_runtime::RUSTC_FLAGS, &c_runtime::LINK_ARGS),
+        false => (&[], &[]),
+    };
+    crate_tools::configure(&mut c, req.target, root, &remap, zig, &scripts, flags)?;
+    c.arg("--").args(link_args(req.target, &file)).args(linked);
+    // As for C `sources`: what a linker adds to a shared library (zig's parts of glibc) has debug
+    // information that names directories of this machine. The static library keeps the crate's own.
+    c.args(["-C", "strip=debuginfo"]);
     let out = c
         .output()
         .map_err(|e| no_cargo(&format!("cannot run `{}`: {e}", cargo().display())))?;

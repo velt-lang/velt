@@ -29,7 +29,9 @@ impl Cx<'_> {
     pub(in crate::lower) fn self_entry(&mut self, def: DefId, targs: Vec<TyId>) -> FuncId {
         let f = self.fn_def(def);
         let this = f.params.first().map(|p| p.ty);
-        let modes: Vec<(PassMode, TyId)> = f.params.iter().map(|p| (p.mode, p.ty)).collect();
+        let modes: Vec<(PassMode, TyId)> = (self.passed_modes(def).into_iter())
+            .zip(f.params.iter().map(|p| p.ty))
+            .collect();
         let this_scalar = match this {
             Some(t) => {
                 let t = self.subst(t, &targs);
@@ -54,11 +56,11 @@ impl Cx<'_> {
 
 impl<'c, 'h> FnLower<'c, 'h> {
     /// Another reference to a borrowed incoming argument (param local `l`), passed as owned.
-    fn owned_copy(&mut self, l: vir::Local, vt: Ty, pty: TyId) -> Operand {
+    pub(in crate::lower) fn owned_copy(&mut self, l: vir::Local, vt: Ty, pty: TyId) -> Operand {
         let src = match vt {
             Ty::Agg(_) => Operand::Copy(Place {
                 local: l,
-                proj: vec![Proj::Deref(vt)],
+                proj: [Proj::Deref(vt)].into(),
             }),
             _ => Operand::Copy(Place::local(l)),
         };
@@ -77,7 +79,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             s => {
                 let v = Operand::Copy(Place {
                     local: first,
-                    proj: vec![Proj::Deref(s)],
+                    proj: [Proj::Deref(s)].into(),
                 });
                 self.share_value(v, this)
             }
@@ -107,17 +109,18 @@ impl<'c, 'h> FnLower<'c, 'h> {
             ThunkKind::SelfData | ThunkKind::SelfThrows(_) | ThunkKind::Unbound => 1,
             // The closure's code takes its env (when it captures anything), then the declared
             // params.
-            ThunkKind::BoxedClosure => {
+            ThunkKind::BoxedClosure(_) => {
                 if !f.captures.is_empty() {
                     let agg = lw.cx.closure_agg();
                     args.push(Operand::Copy(Place {
                         local: first,
-                        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(1)],
+                        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(1)].into(),
                     }));
                 }
                 f.captures.len()
             }
         };
+        let passed = lw.cx.passed_modes(def);
         // An owned receiver is copied once the params are declared (they come first).
         let mut owned_this = None;
         if matches!(kind, ThunkKind::SelfData | ThunkKind::SelfThrows(_)) {
@@ -127,7 +130,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 .map(|p| p.ty)
                 .unwrap_or_else(|| crate::lower::ice("method without this"));
             let tt = lw.sub(this);
-            let owned = f.params[0].mode == PassMode::Owned && lw.cx.tracked(tt);
+            let owned = passed[0] == PassMode::Owned && lw.cx.tracked(tt);
             let reg = match by_ref_this(lw.cx, def, targs) {
                 true => None,
                 false => lw.cx.reg_param(def, tt, f.params[0].mode),
@@ -140,7 +143,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     let reg = reg.unwrap_or_else(|| crate::lower::ice("reg"));
                     let v = Operand::Copy(Place {
                         local: first,
-                        proj: vec![Proj::Deref(lw.cx.ty(tt))],
+                        proj: [Proj::Deref(lw.cx.ty(tt))].into(),
                     });
                     let ops = lw.reg_arg(v, &reg);
                     args.extend(ops);
@@ -148,14 +151,14 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Ty::Agg(_) | Ty::Ptr => args.push(Operand::Copy(Place::local(first))),
                 s => args.push(Operand::Copy(Place {
                     local: first,
-                    proj: vec![Proj::Deref(s)],
+                    proj: [Proj::Deref(s)].into(),
                 })),
             }
         }
         // Params (and the out-pointer) must be the first locals; adapt them afterwards.
         let mut incoming = vec![];
         let by_ref = lw.cx.by_ref_param(def, targs);
-        for p in f.params.iter().skip(skip) {
+        for (at, p) in f.params.iter().enumerate().skip(skip) {
             // A rest parameter that is a tuple here: its elements, passed on as they come
             // (`rest_tuple_params.rs`).
             if let Some(ts) = lw.rest_tuple_of(def, f, p) {
@@ -190,7 +193,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             };
             let adapt = if let Some(reg) = reg {
                 Incoming::Reg(reg)
-            } else if p.mode == PassMode::Owned && lw.cx.tracked(pty) {
+            } else if passed[at] == PassMode::Owned
+                && lw.cx.tracked(pty)
+                // A closure with an environment takes its own references.
+                && !matches!(kind, ThunkKind::Closure(_))
+            {
                 Incoming::Owned
             } else {
                 Incoming::Pass
@@ -199,13 +206,15 @@ impl<'c, 'h> FnLower<'c, 'h> {
         }
         let (ret, throws) = lw.cx.call_sig(def, targs);
         let own = match kind {
-            ThunkKind::Env(Some(e)) | ThunkKind::Closure(e) | ThunkKind::SelfThrows(e) => {
-                lw.cx.error_ty(Some(e))
-            }
+            ThunkKind::Env(Some(e))
+            | ThunkKind::Closure(e)
+            | ThunkKind::SelfThrows(e)
+            | ThunkKind::BoxedClosure(Some(e)) => lw.cx.error_ty(Some(e)),
             _ => throws,
         };
         let abi = lw.cx.ret_abi(ret, own);
-        let out = abi.out.map(|_| {
+        let out = abi.out.map(|out| {
+            lw.cx.note_out(out);
             params.push(Ty::Ptr);
             lw.new_local(Ty::Ptr, Some("ret.out".into()))
         });
@@ -230,7 +239,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 Incoming::Reg(reg) => {
                     let v = Operand::Copy(Place {
                         local: l,
-                        proj: vec![Proj::Deref(vt)],
+                        proj: [Proj::Deref(vt)].into(),
                     });
                     let ops = lw.reg_arg(v, &reg);
                     args.extend(ops);
@@ -258,13 +267,25 @@ impl<'c, 'h> FnLower<'c, 'h> {
                     lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
                 )
             }
-            ThunkKind::BoxedClosure => "boxfn".into(),
+            ThunkKind::BoxedClosure(None) => "boxfn".into(),
+            ThunkKind::BoxedClosure(Some(e)) => {
+                format!(
+                    "boxfn_E{}",
+                    lw.cx.number_of(crate::lower::program::Numbered::Type, e.0)
+                )
+            }
             ThunkKind::Unbound => crate::lower::ice("a method read as a value has code of its own"),
         };
         let sym = format!("_Gthunk_{tag}_{}", lw.cx.instance_symbol(&f.name, targs));
+        let attrs = lw.cx.sized_out(params.len(), abi.out);
+        let done = |lw: Self| {
+            let mut thunk = lw.finish(sym, params, abi.ret);
+            thunk.param_attrs = attrs;
+            thunk
+        };
         if own != throws {
             lw.adapt_errors(target, args, (ret, throws, own), out);
-            return lw.finish(sym, params, abi.ret);
+            return done(lw);
         }
         if let Some(out) = out {
             args.push(Operand::Copy(Place::local(out)));
@@ -286,7 +307,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
             }
         };
         lw.terminate(Terminator::Return(r));
-        lw.finish(sym, params, abi.ret)
+        done(lw)
     }
 
     /// Thunk body calling `target` (which throws `inner`) and returning its result as a

@@ -91,7 +91,7 @@ fn arrow_parts(e: &ast::Expr) -> (&[ast::Stmt], Vec<&ast::Expr>) {
     let ast::ExprKind::Arrow { params, body, .. } = &e.kind else {
         return (&[], vec![]);
     };
-    let mut exprs: Vec<&ast::Expr> = params.iter().filter_map(|p| p.default.as_ref()).collect();
+    let mut exprs: Vec<&ast::Expr> = params.iter().filter_map(|p| p.default.as_deref()).collect();
     match body {
         ast::ArrowBody::Block(b) => (&b.stmts, exprs),
         ast::ArrowBody::Expr(x) => {

@@ -11,7 +11,10 @@ use velt_vir::vir::{BinOp, BlockId, Callee, Const, Program, Terminator};
 fn at(p: Local, ty: Ty, path: &[u32]) -> Place {
     let mut proj = vec![Proj::Deref(ty)];
     proj.extend(path.iter().map(|n| Proj::Field(*n)));
-    Place { local: p, proj }
+    Place {
+        local: p,
+        proj: proj.into(),
+    }
 }
 
 /// What the test program does besides the plain slot accesses.
@@ -289,4 +292,82 @@ fn frame_is_noalias_only_when_no_address_leaves_the_function() {
     assert!(noalias(Variant::Private));
     // A generator's body may resume itself through its `Generator` object (to panic): never.
     assert!(!noalias(Variant::Generator));
+}
+
+/// A poll function whose loop reads the frame's field `.1`, of type `kept`, at 8, and a number that
+/// field `.2`, at `other`, holds in its payload (`viewed`: it does): state `{ tag: u32 @0,
+/// kept @8, { u8 } @other }`, and the payload `{ u8 @0, f64 @8 }`.
+fn beside_a_payload(kept: Ty, other: u32, viewed: bool) -> (Program, AggId) {
+    let mut pb = ProgramBuilder::new();
+    let tagged = pb.agg("result", 16, 8, &[(Ty::U8, 0)]);
+    let ok = pb.agg("result::Ok", 16, 8, &[(Ty::U8, 0), (Ty::F64, 8)]);
+    let fields = [(Ty::U32, 0), (kept, 8), (Ty::Agg(tagged), other)];
+    let state = pb.agg("state", 32, 8, &fields);
+    let s = Ty::Agg(state);
+    let mut fb = FuncBuilder::internal("f$poll", &[Ty::Ptr, Ty::Ptr], Ty::U32);
+    let p = fb.param(0);
+    let (tag, v, n) = (fb.local(Ty::U32), fb.local(kept), fb.local(Ty::F64));
+    let (entry, body, done) = (fb.block(), fb.block(), fb.block());
+    fb.assign(entry, tag, Rvalue::Use(copy_place(at(p, s, &[0]))));
+    fb.goto(entry, body);
+    fb.assign(body, v, Rvalue::Use(copy_place(at(p, s, &[1]))));
+    fb.push(
+        body,
+        Stmt::Assign(at(p, s, &[1]), Rvalue::Use(copy_local(v))),
+    );
+    if viewed {
+        let mut payload = at(p, s, &[2]);
+        payload.proj.extend([Proj::Cast(ok), Proj::Field(1)]);
+        fb.assign(body, n, Rvalue::Use(copy_place(payload)));
+    }
+    let cases = vec![(0, body)];
+    let value = copy_local(tag);
+    fb.term(
+        body,
+        Terminator::Switch {
+            value,
+            cases,
+            default: done,
+        },
+    );
+    fb.ret(done, int(1, Ty::U32));
+    let mut poll = fb.finish();
+    poll.is_poll = true;
+    pb.add(poll);
+    (pb.finish(), state)
+}
+
+/// A pointer in a local may be narrower than its eight bytes in the frame (wasm32): stored and
+/// loaded around the read of a number that lies there, it would clear the number's upper half.
+#[test]
+fn a_pointer_stays_in_the_frame_where_a_payload_has_its_bytes() {
+    let promoted = |kept, other, viewed| {
+        let (mut p, state) = beside_a_payload(kept, other, viewed);
+        let aggs = p.aggs.clone();
+        run(&aggs, &mut p.funcs[0], None);
+        assert_valid(&p);
+        // Kept in a local, the field is loaded on entry.
+        let field = at(Local(0), Ty::Agg(state), &[1]);
+        let mut uses = 0;
+        for s in p.funcs[0].blocks.iter().take(1).flat_map(|b| &b.stmts) {
+            crate::visit::stmt_places(s, &mut |pl: &Place, _| uses += usize::from(*pl == field));
+        }
+        uses == 1
+    };
+    // The payload's number at 8, where the field is, and at 24.
+    assert!(!promoted(Ty::Ptr, 0, true));
+    assert!(promoted(Ty::Ptr, 16, true));
+    assert!(promoted(Ty::Ptr, 0, false));
+    // A local of these types holds all of the field's bytes.
+    for whole in [
+        Ty::U64,
+        Ty::F64,
+        Ty::F32,
+        Ty::U32,
+        Ty::U16,
+        Ty::U8,
+        Ty::Bool,
+    ] {
+        assert!(promoted(whole, 0, true), "{whole:?}");
+    }
 }

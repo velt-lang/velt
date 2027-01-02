@@ -27,7 +27,7 @@ use velt_syntax::visit::{self, Visit};
 use super::object_builtins::strip_parens;
 use crate::body::FnCx;
 use crate::ctx::Ctx;
-use crate::hir::TyId;
+use crate::hir::{self, TyId, TyKind};
 
 /// The array methods that put a value in.
 const WRITERS: [&str; 5] = ["push", "unshift", "splice", "fill", "with"];
@@ -36,11 +36,72 @@ impl FnCx<'_, '_> {
     /// Is the array literal of `elems` at `span`, where a `t` is expected, one of these (module
     /// docs), or one with one in it?
     pub(super) fn written_literal(&mut self, t: TyId, elems: &[ast::Expr], span: Span) -> bool {
-        self.is_any(t) && self.holds_written(elems, span)
+        let dynamic = self.is_any(t);
+        dynamic && self.holds_written(elems, span)
+            // (An `unknown` is written to through the types it is converted to.)
+            || !dynamic && self.cx.dynamic(t).is_some() && elems.iter().any(|x| self.roomy(x))
     }
 
     fn holds_written(&mut self, elems: &[ast::Expr], span: Span) -> bool {
         self.written_span(span) || elems.iter().any(|x| self.holds_written_literal(x))
+    }
+
+    /// The array literal `e` of `elems` ([`Self::array_lit`]), noted where it is made as an `any`.
+    pub(super) fn array_made(
+        &mut self,
+        (e, elems): (&ast::Expr, &[ast::Expr]),
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
+        let made = self.array_lit(elems, exp, span);
+        let dynamic = exp.is_some_and(|t| self.cx.dynamic(t).is_some());
+        if dynamic && !self.cx.scopes[self.module].is_std {
+            self.note_made(e, made.ty);
+        }
+        made
+    }
+
+    /// Notes the types of the object literals in `e`, of type `t`: a part of a literal made as an `any`,
+    /// so its properties can be given room (`crate::deleted_props`).
+    pub(super) fn note_made(&mut self, e: &ast::Expr, t: TyId) {
+        let t = self.cx.present(t);
+        match &strip_parens(e).kind {
+            E::Array(xs) => {
+                let elem = self.cx.ty.array_elem(t);
+                (xs.iter().zip(elem.into_iter().cycle())).for_each(|(x, t)| self.note_made(x, t));
+            }
+            E::Object(props) => {
+                for m in self.cx.union_members(t).unwrap_or_else(|| vec![t]) {
+                    let TyKind::Adt(d, _) = *self.cx.ty.kind(m) else {
+                        continue;
+                    };
+                    self.cx.object_impls.views.made.push(m);
+                    for p in props {
+                        let field = |k: &ast::Ident| {
+                            let fields = &self.cx.adt(d)?.fields;
+                            fields.iter().find(|f| f.name == k.name).map(|f| f.ty)
+                        };
+                        if let ast::ObjectProp::KeyValue(k, v) = p {
+                            field(k).into_iter().for_each(|t| self.note_made(v, t));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Is `e` an object literal with a property that holds anything (`crate::deleted_props`), or an array
+    /// literal with one?
+    fn roomy(&self, e: &ast::Expr) -> bool {
+        match &strip_parens(e).kind {
+            E::Array(xs) => xs.iter().any(|x| self.roomy(x)),
+            E::Object(props) => props.iter().any(|p| match p {
+                ast::ObjectProp::KeyValue(k, v) => self.widens_member(&k.name) || self.roomy(v),
+                _ => false,
+            }),
+            _ => false,
+        }
     }
 
     /// Is `e`, the value of a property of an object literal held as an `any`, one of these, or an
@@ -53,7 +114,9 @@ impl FnCx<'_, '_> {
             E::NumArray(_) => self.written_span(e.span),
             E::Object(props) => props.iter().any(|p| match p {
                 ast::ObjectProp::KeyValue(k, v) => {
-                    self.deletes_member(&k.name) || self.holds_written_literal(v)
+                    self.deletes_member(&k.name)
+                        || self.widens_member(&k.name)
+                        || self.holds_written_literal(v)
                 }
                 _ => false,
             }),

@@ -5,7 +5,8 @@
 //!   modified in the caller: the next round propagates it). Module constants cannot be.
 //! - Callbacks: a call that also passes a function value which may modify its arguments hands
 //!   the callee a way to modify the other arguments. A closure literal or named function that
-//!   modifies a non-Copy param makes every other argument borrowed mutably; a function value
+//!   modifies a non-Copy param makes every other argument borrowed mutably (one that takes only
+//!   values no write changes, strings and numbers, modifies none); a function value
 //!   of unknown origin (a variable, param or field) conservatively does the same for arguments
 //!   in their root's own memory (`p`, `p.f` — not array elements, which the callee's own
 //!   exclusivity checks cover at the call site that knows the closure).
@@ -21,7 +22,8 @@ use super::infer::force_move;
 use crate::body::places::{frozen_root, is_place, set_place_mode};
 use crate::ctx::Ctx;
 use crate::hir::{
-    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PassMode, TyKind, UseMode,
+    Block, Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, PassMode, TyId, TyKind,
+    UseMode,
 };
 use crate::visit;
 
@@ -49,8 +51,10 @@ pub(super) fn patch_calls(
         let mut modified = 0u64;
         // The function called, and the index of its parameter the first argument fills.
         let mut shared_from = None;
+        let mut by_program = false;
         let (modes, args, unknown) = match &mut e.kind {
             E::Call { callee, args } => {
+                by_program = super::by_program::may_run_program(cx, callee);
                 // A closure literal passed to a parameter of a generic type may be kept as a
                 // `T` (`forward<T>(sink, t)` handing it to a method that stores it), so it
                 // escapes (`super::kept_fns`).
@@ -98,14 +102,18 @@ pub(super) fn patch_calls(
                         modified = cx.fn_info(c).modified_params >> 1;
                     }
                     shared_from = Some((c, 1));
-                    (Some(modes_of(cx, c)[1..].to_vec()), args, false)
+                    (Some(told_modes(cx, c)[1..].to_vec()), args, false)
                 }
                 None => return,
             },
             _ => return,
         };
         if unknown {
-            table_args(cx, args, &mut errors);
+            table_args(cx, args, "a function value", &mut errors);
+        } else if by_program && super::by_program::std_wrote(cx, span) {
+            let to = "a method that a program may write (`crate::units`)";
+            // The object whose method it is keeps its own rules (`super::exclusive`).
+            table_args(cx, args.get(1..).unwrap_or_default(), to, &mut errors);
         }
         if let Some(values) = shaped_values(args) {
             for v in values {
@@ -299,7 +307,7 @@ pub(super) fn call_target(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<Ta
 /// The modes of a call's callee (`this` first for methods), when known statically.
 fn call_modes(cx: &mut Ctx, callee: &Callee, args: &[Expr]) -> Option<Vec<PassMode>> {
     match call_target(cx, callee, args)? {
-        Target::Fn(d) => Some(modes_of(cx, d)),
+        Target::Fn(d) => Some(told_modes(cx, d)),
         Target::Iface(iface, slot) => iface_modes(cx, iface, slot),
     }
 }
@@ -344,8 +352,38 @@ pub(super) fn getter_read(cx: &Ctx, e: &Expr) -> Option<(DefId, u32)> {
     }
 }
 
+/// The modes of `method`, an implementation of an interface's method, as the slot counts them:
+/// `this` first. A generic closure implementing a generic function type (`crate::generic_fns`)
+/// has none: its environment stands for `this`.
+pub(in crate::ownership) fn implementation_modes(cx: &Ctx, method: DefId) -> Vec<PassMode> {
+    let mut modes = modes_of(cx, method);
+    if cx.fn_info(method).kind == crate::defs::FnKind::Closure {
+        modes.insert(0, PassMode::Borrow);
+    }
+    modes
+}
+
+/// [`modes_of`], as the body visited is told them: of a function it calls only in code nothing compiles, the same
+/// whether that was checked or not. So another version, or a check that asked for less, has the same of the caller.
+fn told_modes(cx: &mut Ctx, d: DefId) -> Vec<PassMode> {
+    let mut modes = modes_of(cx, d);
+    let by = cx.kept_fns.visited;
+    let changes = |m: &PassMode| matches!(m, PassMode::Owned | PassMode::BorrowMut);
+    if !modes.iter().any(changes) || cx.fn_info(d).fixed_modes {
+        return modes;
+    }
+    if by.is_some_and(|f| crate::body::lazy_std::never_runs_in(cx, f, d)) {
+        cx.kept_fns.unsaid.insert(d);
+        modes
+            .iter_mut()
+            .filter(|m| changes(m))
+            .for_each(|m| *m = PassMode::Borrow);
+    }
+    modes
+}
+
 /// A function's modes, `this` first.
-pub(super) fn modes_of(cx: &Ctx, d: DefId) -> Vec<PassMode> {
+pub(in crate::ownership) fn modes_of(cx: &Ctx, d: DefId) -> Vec<PassMode> {
     // A finished unit's function as the app's passes raised it (`units::raised`).
     if let Some(m) = cx.raised_modes_of(d) {
         return m.clone();
@@ -434,7 +472,7 @@ fn iface_modes(cx: &mut Ctx, iface: DefId, slot: u32) -> Option<Vec<PassMode>> {
 /// modify them, and they are read-only data.
 /// A module constant passed to such a callee, which may modify it, is the one object the module
 /// state keeps (`crate::kept_consts::keep`); a table that can't be kept is an error.
-fn table_args(cx: &mut Ctx, args: &[Expr], errors: &mut Vec<Diagnostic>) {
+fn table_args(cx: &mut Ctx, args: &[Expr], to: &str, errors: &mut Vec<Diagnostic>) {
     for a in args {
         let table = table_arg(cx, a);
         if !table && !object_global_arg(cx, a) {
@@ -444,7 +482,7 @@ fn table_args(cx: &mut Ctx, args: &[Expr], errors: &mut Vec<Diagnostic>) {
             continue;
         }
         let name = global_root(cx, a).unwrap_or_default();
-        let msg = format!("cannot pass module constant `{name}` to a function value");
+        let msg = format!("cannot pass module constant `{name}` to {to}");
         errors.push(crate::body::pure_init::table_escapes(&name, msg, a.span));
     }
     // The same for a value read out of a `shared<T>`, which other tasks read at the same time.
@@ -452,7 +490,7 @@ fn table_args(cx: &mut Ctx, args: &[Expr], errors: &mut Vec<Diagnostic>) {
         let tn = cx.display(a.ty);
         errors.push(
             Diagnostic::error(
-                format!("cannot pass a `{tn}` read out of a `shared` value to a function value"),
+                format!("cannot pass a `{tn}` read out of a `shared` value to {to}"),
                 a.span,
             )
             .with_note("the function may modify it, and a shared value is read-only: pass a copy, or call a named function"),
@@ -581,7 +619,7 @@ fn callback(cx: &mut Ctx, a: &Expr) -> Callback {
     let TyKind::FnPtr { params, .. } = cx.ty.kind(a.ty).clone() else {
         return Callback::None;
     };
-    if params.iter().all(|t| cx.is_copy(*t)) {
+    if params.iter().all(|t| cx.is_copy(*t) || unchanging(cx, *t)) {
         return Callback::None;
     }
     let modifies = match &a.kind {
@@ -598,6 +636,25 @@ fn callback(cx: &mut Ctx, a: &Expr) -> Callback {
     match modifies {
         true => Callback::Modifies,
         false => Callback::None,
+    }
+}
+
+/// Is a value of type `t` one that no write changes, though it isn't copied: a string, a union or an
+/// option of those and of numbers? A function given one can at most assign its own parameter.
+fn unchanging(cx: &Ctx, t: TyId) -> bool {
+    match cx.ty.kind(t) {
+        TyKind::Option(t, _) => unchanging(cx, *t),
+        TyKind::Int(_)
+        | TyKind::Float(_)
+        | TyKind::Bool
+        | TyKind::Str
+        | TyKind::Unit
+        | TyKind::Never
+        | TyKind::Literal(_)
+        | TyKind::Symbol => true,
+        _ => (cx.union_def(t))
+            .and_then(|(d, _)| cx.enum_info(d))
+            .is_some_and(|e| e.variants.iter().all(|v| unchanging(cx, v.payload[0]))),
     }
 }
 

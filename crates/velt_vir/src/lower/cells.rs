@@ -14,11 +14,12 @@
 //! sched.rs), nor does a WebAssembly one (one thread). Without `cell_checks` the generated code
 //! is unchanged.
 
-use velt_sema::hir::{self, FnDef, PassMode};
+use velt_sema::hir::{self, FnDef, LocalId, PassMode};
 
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::operand::proj;
-use super::FnLower;
+use super::{cint, FnLower};
+use crate::tls::TlsCall;
 use crate::vir::{Operand, Place, Proj, Ty};
 
 /// What a cell check reports of a cell ([`FnLower::cell_check`]).
@@ -34,6 +35,20 @@ pub(super) enum CellCheck {
     Free,
 }
 
+/// What a body does to give its calls to other tasks (async_fn/spawn.rs).
+#[derive(Default)]
+pub(super) struct Spawning {
+    /// The next call lowered is spawned through a function value, vtable or interface: its
+    /// arguments are transferred (transfer.rs). Taken by that call before anything else.
+    pub(super) transfer_call: bool,
+    /// A call was made for another task since that was last said to be over (`call_handing`).
+    handing: bool,
+    /// What the body's `spawn`s let go of (`FnDef::let_go`), and what the one being lowered does
+    /// (drops.rs `let_go_now`).
+    pub(super) let_go: Vec<(velt_common::Span, LocalId)>,
+    pub(super) going: Vec<LocalId>,
+}
+
 impl FnLower<'_, '_> {
     /// A new cell for the (declared, not yet initialized) cell local `id`, holding the
     /// all-zero value (which drops as nothing) until it is assigned.
@@ -43,8 +58,9 @@ impl FnLower<'_, '_> {
             return;
         };
         let vt = self.cx.ty(ty);
+        self.cycle_safepoint_cell(ty);
         let c = self.counted_alloc(vt);
-        let name = self.locals[l.0 as usize].name.clone();
+        let name = self.locals[l.0 as usize].name().map(str::to_string);
         self.cell_check_new(c.clone(), name.as_deref());
         self.assign(Place::local(l), crate::vir::Rvalue::Use(c));
         // Every byte a drop may read, which for a union is more than its tag (`stmt.rs` `let_cell`
@@ -60,7 +76,7 @@ impl FnLower<'_, '_> {
         let (l, vt) = (info.vir, self.cx.ty(info.ty));
         let v = Operand::Copy(Place::local(self.copy_to_temp(v, vt)));
         let c = self.counted_alloc(vt);
-        let name = l.and_then(|l| self.locals[l.0 as usize].name.clone());
+        let name = l.and_then(|l| self.locals[l.0 as usize].name().map(str::to_string));
         self.cell_check_new(c.clone(), name.as_deref());
         let at = self.operand_place(c.clone(), Ty::Ptr);
         self.store(proj(&at, Proj::Deref(vt)), v);
@@ -95,6 +111,12 @@ impl FnLower<'_, '_> {
         let q = ptr.clone();
         self.cell_check(CellCheck::Use, vec![ptr.clone()]);
         let weak = self.cx.boxing.weak_envs.get();
+        if !weak_var {
+            self.held_by_cell(ptr.clone(), ty);
+            if self.cx.cycle_cell(ty) {
+                return self.release_tracked_cell(ptr, ty);
+            }
+        }
         self.release_as(ptr.clone(), weak, |lw| {
             let p = lw.operand_place(q.clone(), Ty::Ptr);
             let value = super::operand::proj(&p, crate::vir::Proj::Deref(vt));
@@ -105,6 +127,15 @@ impl FnLower<'_, '_> {
             lw.cell_check(CellCheck::Free, vec![q.clone()]);
             lw.counted_free(q, vt);
         });
+    }
+
+    /// Is the function's reference to the cell `ptr`, of a value of type `ty`, the only one?
+    pub(super) fn cell_is_unique(&mut self, ptr: Operand, ty: hir::TyId) -> Operand {
+        if !self.cx.cycle_cell(ty) {
+            return self.count_is_one(ptr);
+        }
+        let word = Operand::Copy(self.count_place(ptr));
+        self.tracked_unique(word, false)
     }
 
     /// One more reference to the cell `ptr`.
@@ -139,6 +170,39 @@ impl FnLower<'_, '_> {
             }
             _ => super::ice("a cell check with other arguments"),
         }
+    }
+
+    /// Report that a call starts (`on`), or is over, whose promise goes to another task with what the
+    /// call was given: the call's copies of these cells are made here, and are that task's.
+    pub(super) fn cell_check_handing(&mut self, on: bool) {
+        if self.cells_checked() {
+            hooks::sched_cell_handing(self, ty::U8::arg(cint(i128::from(on), Ty::U8))).emit(self);
+        }
+    }
+
+    /// Says that a call starts whose promise goes to another task with what the call was given: to the
+    /// check above, and where a promise may be among that (`promises`) to the first share of one, which
+    /// the call takes for the task and not for this one (std's sched_share.velt).
+    pub(super) fn call_handing(&mut self, promises: bool) {
+        self.cell_check_handing(true);
+        if promises && !self.dead() {
+            self.spawning.handing = true;
+            self.set_handing(1);
+        }
+    }
+
+    /// The calls [`Self::call_handing`] told of are made, and what they were given is released.
+    pub(super) fn call_handed(&mut self) {
+        self.cell_check_handing(false);
+        if std::mem::take(&mut self.spawning.handing) && !self.dead() {
+            self.set_handing(0);
+        }
+    }
+
+    fn set_handing(&mut self, on: i128) {
+        let id = crate::tls::stable_id(crate::tls::CALL_HANDING_SLOT);
+        let (bits, init) = (32, 0);
+        self.tls_call(TlsCall::Set { id, bits, init }, vec![cint(on, Ty::U32)]);
     }
 
     /// Report the new cell `ptr` of variable `name` to the executor in Velt's check.

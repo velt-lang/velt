@@ -93,9 +93,8 @@ impl Body {
                     self.block(then, locals);
                     els.iter().for_each(|b| self.block(b, locals));
                 }
-                S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => {
-                    self.block(body, locals)
-                }
+                S::Block(body) => self.block(body, locals),
+                S::While { body, .. } | S::ForOf { body, .. } => self.block(body, locals),
                 S::Try {
                     body,
                     catch,
@@ -157,7 +156,8 @@ fn returned(b: &hir::Block, see: &mut dyn FnMut(&hir::Expr)) {
                 returned(then, see);
                 els.iter().for_each(|b| returned(b, see));
             }
-            S::While { body, .. } | S::ForOf { body, .. } | S::Block(body) => returned(body, see),
+            S::While { body, .. } | S::ForOf { body, .. } => returned(body, see),
+            S::Block(body) => returned(body, see),
             S::Try {
                 body,
                 catch,

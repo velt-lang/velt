@@ -270,11 +270,9 @@ fn replace(func: &mut Function, counters: &[Counter]) {
         twins[c.local.0 as usize] = Some(Twin { local, up: c.up });
         // The twin holds the variable from now on (debuggers read its type).
         let decl = &mut func.locals[c.local.0 as usize];
-        let (name, debug) = (decl.name.clone(), decl.debug.take());
-        func.locals.push(LocalDecl {
-            debug,
-            ..LocalDecl::new(Ty::I64, name)
-        });
+        let (name, debug) = (decl.name().map(str::to_string), decl.take_debug());
+        func.locals
+            .push(LocalDecl::new(Ty::I64, name).with_debug(debug));
     }
     let sums: FxHashSet<At> = (counters.iter().flat_map(|c| &c.steps))
         .filter_map(|s| Some((s.block, s.sum?)))

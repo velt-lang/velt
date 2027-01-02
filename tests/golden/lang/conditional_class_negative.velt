@@ -1,0 +1,23 @@
+type Num<T> = T extends { run(): number } ? "yes" : "no";
+type Via<T> = Num<T>;
+class Read { value: string = "s"; run() { return this.value; } }
+class Call { run() { return text(); } }
+function text(): string { return "s"; }
+class Calc { run() { return "a" + "b"; } }
+class Box<T> {
+  value: T;
+  constructor(value: T) { this.value = value; }
+  run() { return this.value; }
+}
+class TextBox extends Box<string> {}
+class Early {
+  a: Num<Read> = "no";
+  b: Via<Call> = "no";
+  c: Num<Calc> = "no";
+  d: Via<Box<string>> = "no";
+  e: Via<TextBox> = "no";
+}
+const chosen = new Early();
+const same: Num<Read> = chosen.a;
+const inherited: Num<TextBox> = chosen.e;
+console.log(same, chosen.b, chosen.c, chosen.d, inherited);

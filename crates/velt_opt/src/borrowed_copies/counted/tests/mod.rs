@@ -152,7 +152,7 @@ fn kit() -> Kit {
 fn field_of(p: Local, agg: AggId, n: u32) -> Place {
     Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(n)],
+        proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(n)].into(),
     }
 }
 
@@ -160,7 +160,7 @@ fn field_of(p: Local, agg: AggId, n: u32) -> Place {
 fn count(q: Local) -> Place {
     Place {
         local: q,
-        proj: vec![Proj::Deref(Ty::U64)],
+        proj: [Proj::Deref(Ty::U64)].into(),
     }
 }
 
@@ -355,8 +355,13 @@ fn program(between: Between) -> (Program, FuncId) {
 
 /// Whether `f`'s count changes were removed (no store to a count word, no free).
 fn borrowed(between: Between) -> bool {
+    borrowed_in(between, false)
+}
+
+/// [`borrowed`] in a program where freeing an object may run a `[Symbol.dispose]` or not.
+fn borrowed_in(between: Between, disposes: bool) -> bool {
     let (mut p, f) = program(between);
-    let changed = run(&mut p)[f.0 as usize];
+    let changed = run(&mut p, disposes)[f.0 as usize];
     assert_valid(&p);
     let func = &p.funcs[f.0 as usize];
     let counts = (func.blocks.iter().flat_map(|b: &BasicBlock| &b.stmts))
@@ -405,6 +410,35 @@ fn a_copy_something_may_free_or_take_keeps_its_count() {
     ] {
         assert!(!borrowed(b), "{b:?}");
     }
+}
+
+#[test]
+fn a_call_that_may_dispose_keeps_a_count_nothing_reads_after_it() {
+    // `v = this.data; x = v.len; other(); return x`: `other` may let go of `this.data`, and its
+    // hook is to run where `v` dies.
+    assert!(!borrowed_in(Between::UnknownExternAfter, true));
+    for b in [Between::Nothing, Between::Alloc, Between::StringExtern] {
+        assert!(borrowed_in(b, true), "{b:?}");
+    }
+}
+
+#[test]
+fn a_program_with_a_hook_or_not_whole_disposes() {
+    let with = |symbols: &[&str]| {
+        let mut pb = ProgramBuilder::new();
+        for s in symbols {
+            let mut fb = FuncBuilder::export(s, &[], Ty::Unit);
+            let b = fb.block();
+            fb.ret(b, Operand::Const(Const::Unit, Ty::Unit));
+            pb.add(fb.finish());
+        }
+        disposes(&pb.finish())
+    };
+    let hook = velt_vir::mangle::mangle("File.[Symbol.dispose]");
+    assert!(!with(&["velt_main", "f"]));
+    assert!(with(&["f"]));
+    assert!(hook.contains(DISPOSE_HOOK), "{hook}");
+    assert!(with(&["velt_main", &hook]));
 }
 
 /// `_Gdrop_Db(slot)`: the release of the pointer in `*slot` (glue.rs).
@@ -488,7 +522,7 @@ fn released_through(mut k: Kit, glue: FuncId, escapes: bool) -> (bool, bool) {
     fb.ret(b, copy_local(x));
     let f = k.pb.add(fb.finish());
     let mut p = k.pb.finish();
-    let changed = run(&mut p)[f.0 as usize];
+    let changed = run(&mut p, false)[f.0 as usize];
     assert_valid(&p);
     let calls_glue = p.funcs[f.0 as usize]
         .blocks
@@ -538,7 +572,7 @@ fn read_len(fb: &mut FuncBuilder, k: &Kit, b: BlockId, v: Local) -> Local {
 /// Runs the pass and returns, per family (the count pointers of its increment and releases),
 /// whether `f` borrowed it: no store through those count pointers is left.
 fn decide(mut p: Program, f: FuncId, families: &[[Local; 2]]) -> Vec<bool> {
-    let changed = run(&mut p)[f.0 as usize];
+    let changed = run(&mut p, false)[f.0 as usize];
     assert_valid(&p);
     let func = &p.funcs[f.0 as usize];
     let stores_through = |qs: &[Local; 2]| {

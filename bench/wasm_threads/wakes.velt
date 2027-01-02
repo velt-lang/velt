@@ -1,0 +1,62 @@
+import { workerCount, currentWorker } from "velt/task";
+
+async function answer(): Promise<i64> {
+  return currentWorker();
+}
+
+function median(xs: f64[]): f64 {
+  xs.sort((a, b) => a - b);
+  return Math.round(xs[Math.trunc(xs.length / 2)] * 1000.0) as f64 / 1000.0;
+}
+
+let sink: f64 = 0.0;
+
+async function piece(k: i64): Promise<f64> {
+  let x = k as f64;
+  for (let i = 0; i < 30000; i++) {
+    x = x * 1.0000001 + 0.5;
+  }
+  return x;
+}
+
+async function main() {
+  await spawn(answer(), { worker: 1 });
+  await sleep(100);
+  const busy: f64[] = [];
+  for (let i = 0; i < 2000; i++) {
+    const t = performance.now();
+    await spawn(answer(), { worker: 1 });
+    busy.push(performance.now() - t);
+  }
+  const idle: f64[] = [];
+  for (let i = 0; i < 100; i++) {
+    await sleep(5);
+    const t = performance.now();
+    await spawn(answer(), { worker: 1 });
+    idle.push(performance.now() - t);
+  }
+  const alone: f64[] = [];
+  const split: f64[] = [];
+  const n = workerCount();
+  for (let i = 0; i < 100; i++) {
+    await sleep(5);
+    let t = performance.now();
+    for (let k = 0; k < 12; k++) {
+      sink += await piece(k);
+    }
+    alone.push(performance.now() - t);
+    await sleep(5);
+    t = performance.now();
+    const tasks: Promise<f64>[] = [];
+    for (let k = 0; k < 12; k++) {
+      tasks.push(spawn(piece(k), { worker: k % n }));
+    }
+    for (const x of await Promise.all(tasks)) {
+      sink += x;
+    }
+    split.push(performance.now() - t);
+  }
+  console.log(
+    `round trip in a row ${median(busy)} ms, after 5 ms idle ${median(idle)} ms; 12 pieces alone ${median(alone)} ms, over ${n} workers ${median(split)} ms`,
+  );
+}

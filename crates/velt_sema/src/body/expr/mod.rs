@@ -25,7 +25,7 @@ mod array_ctor;
 mod array_elems;
 mod array_rest;
 mod arrow_defaults;
-mod arrow_result_core;
+pub(super) mod arrow_result_core;
 mod asserted_rmw;
 mod assertion_fits;
 mod assertion_overlaps;
@@ -112,6 +112,7 @@ mod ctor_any_fits;
 pub(crate) mod ctor_locals;
 mod ctor_name;
 mod ctor_objects;
+pub(crate) use ctor_objects::{answer_statics, finish_class_objects, LateStatics};
 mod ctor_values;
 pub(super) mod default_args;
 mod differing_objects;
@@ -196,7 +197,6 @@ mod frozen_array;
 mod frozen_write;
 mod gen_closure;
 mod gen_value;
-mod generator_widen;
 pub(crate) use dynamic_fn_throws::DynFnState;
 mod generic_closure_type;
 mod generic_conversions;
@@ -264,8 +264,10 @@ mod literal_receiver;
 mod literal_reserved_keys;
 mod literal_this;
 mod literal_this_result;
+pub(crate) mod own_facts;
+mod plain_values;
 mod protected;
-mod species;
+pub(crate) mod species;
 mod timer_task;
 mod tuple_to_array;
 mod tuple_view_cast;
@@ -277,6 +279,7 @@ mod literal_union_cast;
 mod literal_union_compare;
 mod logical_stmt;
 mod logical_write;
+pub(crate) mod made_up;
 mod matching;
 mod math_f32;
 mod math_minmax;
@@ -319,7 +322,7 @@ mod object_define;
 mod object_frozen;
 pub(crate) mod object_keys;
 mod object_method;
-mod object_own;
+pub(crate) mod object_own;
 mod object_prototypes;
 mod object_test;
 mod object_text;
@@ -358,7 +361,7 @@ mod promise_union;
 mod prop_values;
 pub(crate) mod proxy;
 mod proxy_call;
-pub(in crate::body) mod proxy_field_errors;
+pub(crate) mod proxy_field_errors;
 pub(crate) mod proxy_method_values;
 mod proxy_record_errors;
 mod proxy_refusals;
@@ -369,7 +372,7 @@ mod push_rule;
 mod record;
 mod record_call;
 mod record_compound;
-mod record_literal;
+pub(crate) mod record_literal;
 mod record_logical;
 mod record_present;
 mod record_props;
@@ -431,6 +434,7 @@ mod this_fn_expr;
 mod this_param;
 mod this_type;
 mod three_state;
+mod thrown_values;
 mod throws_mismatch;
 mod to_string_calls;
 mod top_level_await;
@@ -479,7 +483,7 @@ pub(crate) use args::deferred;
 pub(crate) use async_defaults::set_throw_srcs;
 pub(crate) use atomic::static_atomic_init;
 pub(crate) use call_apply::{is_member_read, read_root};
-pub(crate) use callables::{callable_writes, PendingWrites};
+pub(crate) use callables::{callable_writes, written_object, PendingWrites};
 pub(crate) use cast_member::CastTest;
 pub(crate) use kept_casts::{tested_init_cast, KeptCast};
 pub(crate) use key_tests::decide as key_reads_decide;
@@ -512,24 +516,16 @@ impl FnCx<'_, '_> {
         let h = self.missing_in_call(e, h);
         let h = self.missing_json(e, h);
         let made = node.map(|node| self.any_node_end(e.span, node));
-        // A value typed by error-set variables (a rejection reason): its set must be known
-        // (`throws::var_known`).
-        self.cx.value_typed_by_vars(h.ty);
-        // A check by units: std's traps as this round's seeds give them (`seeded_trap_value`).
-        let h = self.seeded_trap_value(h);
+        let plain = self.is_everyday(h.ty);
+        let h = if plain { h } else { self.found_typed(h) };
         let temps = std::mem::replace(&mut self.call_temps, outer);
         let h = self.with_lets(temps, h);
         // `s.add(x)`: the receiver it hands back, read as `want` says (`hand_back`).
         let h = self.hand_back_want(h, want);
-        // An `f32` that the body joins with a number (`number_reads`).
-        let h = self.read_as_number(h, e.span);
-        // An integer from the standard library is a number in user code (`numbers`).
-        let h = self.std_number(h);
-        // An `any | null` (a generic `T | undefined` with `T = any`: `Map.get`, `find`, an
-        // optional field) is an `any` in user code, as in TypeScript.
-        let h = self.collapse_dynamic_option(h);
-        // A generic union holding `null` / `undefined` through a member, in its written form.
-        let h = self.flatten_hidden_nothings(h);
+        let h = match plain {
+            true => h,
+            false => self.read_as_typed(h, e.span),
+        };
         // A string a test found to be an enum's member, where one is wanted (`enum_values`).
         let h = self.tested_enum(e, h, exp);
         // The operand of a reflective operation sees a class instance brand's class.
@@ -560,7 +556,13 @@ impl FnCx<'_, '_> {
 
     fn expr_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
         use ast::ExprKind as A;
-        let span = e.span;
+        // A name, a literal or `this`, more than half of all: it has no operand to note.
+        if matches!(e.kind, A::Ident(_) | A::Lit(_) | A::This) {
+            return match self.literal_typed(e, exp) {
+                Some(h) => h,
+                None => self.expr_by_kind(e, exp, want),
+            };
+        }
         self.keep_tested_casts(e);
         self.note_key_uses(e, exp);
         if let Some(h) = self.literal_typed(e, exp) {
@@ -591,9 +593,15 @@ impl FnCx<'_, '_> {
         if let Some(h) = self.short_circuit(e, exp, want) {
             return h;
         }
-        if let Some(h) = self.per_branch_expr(e, span) {
+        if let Some(h) = self.per_branch_expr(e, e.span) {
             return h;
         }
+        self.expr_by_kind(e, exp, want)
+    }
+
+    fn expr_by_kind(&mut self, e: &ast::Expr, exp: Option<TyId>, want: Want) -> hir::Expr {
+        use ast::ExprKind as A;
+        let span = e.span;
         match &e.kind {
             A::Lit(l) => self.lit(l, exp, span, false),
             A::Template { quasis, exprs } => self.template(quasis, exprs, span),
@@ -756,7 +764,7 @@ impl FnCx<'_, '_> {
             },
             A::Arrow { .. } => self.closure(e, exp, true),
             A::Function(d) => self.function_expr(d, exp, span),
-            A::Array(elems) => self.array_lit(elems, exp, span),
+            A::Array(elems) => self.array_made((e, elems), exp, span),
             A::NumArray(n) => self.num_array(n, exp, span),
             A::Object(props) => {
                 self.per_use_spreads(props);

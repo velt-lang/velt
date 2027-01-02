@@ -1,0 +1,23 @@
+// One loop of yields alone on worker 0 while `main` waits for the host again and again: worker 0 has
+// to go back to its host.
+
+declare host("page") async function later(n: f64): Promise<f64>;
+
+const stop = new Atomic<bool>(false);
+
+async function spins(): Promise<bool> {
+  while (!stop.load()) {
+    await yieldNow();
+  }
+  return true;
+}
+
+async function main() {
+  const loop = spawn(spins(), { worker: 0 });
+  let sum = 0.0;
+  for (let i = 0; i < 5; i++) {
+    sum += await later(0.0);
+  }
+  stop.store(true);
+  console.log(sum, await loop);
+}

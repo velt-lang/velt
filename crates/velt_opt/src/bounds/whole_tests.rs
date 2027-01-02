@@ -115,7 +115,7 @@ fn program(shape: Shape) -> (Program, BlockId) {
     fb.assign(grow, p, Rvalue::AddrOf(Place::local(xs)));
     let cap_through = Place {
         local: p,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(2)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(2)].into(),
     };
     fb.assign(grow, cap, Rvalue::Use(copy_place(cap_through.clone())));
     fb.assign(

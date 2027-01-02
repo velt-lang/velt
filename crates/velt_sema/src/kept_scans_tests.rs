@@ -75,11 +75,12 @@ fn a_rewrite_hands_on_the_tree_it_made_before() {
         module(0, "function f(o: { n?: number }) { o.n! += 1; }"),
         module(1, "function g() {}"),
     ];
-    let rewrite = || crate::asserted_targets::rewrite(&modules).modules;
+    let rewrite = || crate::asserted_targets::rewrite(&modules, &Default::default()).modules;
     let mut scans = Scans::default();
     let first = with(&mut scans, rewrite).expect("one is rewritten");
     let again = with(&mut scans, rewrite).expect("one is rewritten");
-    assert_eq!(scans.found(), 2);
+    // Of each module, what is in it (`crate::to_rewrite`) and what the rewrite made of it.
+    assert_eq!(scans.found(), 4);
     assert!(!Arc::ptr_eq(&first[0].ast, &modules[0].ast));
     assert!(Arc::ptr_eq(&first[0].ast, &again[0].ast));
     assert!(Arc::ptr_eq(&again[1].ast, &modules[1].ast));
@@ -108,7 +109,9 @@ function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
     ];
     let mut scans = Scans::default();
     let mut brands = |ms: &[SourceModule]| {
-        let out = with(&mut scans, || crate::defined_props::rewrite(ms).1);
+        let out = with(&mut scans, || {
+            crate::defined_props::rewrite(ms, &Default::default()).1
+        });
         out.expect("`Cell` gets a member")[0].ast.clone()
     };
     let first = brands(&modules);
@@ -124,7 +127,9 @@ function count() {{ (globalThis as {{ n?: {ty} }}).n = {value}; }}"
 
     let mut scans = Scans::default();
     let mut slots = |ms: &[SourceModule]| {
-        let out = with(&mut scans, || crate::global_this::rewrite(ms).2);
+        let out = with(&mut scans, || {
+            crate::global_this::rewrite(ms, &Default::default()).2
+        });
         out.expect("a slot is made")[1].ast.clone()
     };
     let first = slots(&modules);
@@ -159,4 +164,117 @@ fn a_tree_another_module_augments_is_handed_on_while_that_stays() {
     let now = merged(&modules);
     assert!(format!("{:?}", now[0]).contains("\"c\""), "{now:?}");
     assert!(!format!("{:?}", now[0]).contains("\"b\""), "{now:?}");
+}
+
+/// So does the overloads' rewrite, of a module with overloads, one that imports them and one whose
+/// method overrides one of another module's, while what it is told of the others is the same.
+#[test]
+fn the_overloads_rewrite_hands_on_the_trees_it_made_before() {
+    let lib = "export function f(a: number): number; export function f(a: string): string;
+export function f(a: any): any { return a; }
+export class Base { at(a: number): number; at(a: string): string; at(a: any): any { return a; } }";
+    let sub = "import { Base } from \"./m0\";
+export class Sub extends Base {
+  override at(a: number): number; override at(a: string): string; override at(a: any): any { return a; }
+}";
+    let user = "import { f } from \"./m0\"; const x = f(1);";
+    let imports = |mut m: SourceModule| {
+        m.imports = vec![("./m0".to_string(), "m0".to_string())].into();
+        m
+    };
+    let mut modules = vec![
+        module(0, lib),
+        imports(module(1, sub)),
+        imports(module(2, user)),
+        module(3, "let c = 1;"),
+    ];
+    let mut scans = Scans::default();
+    let mut rewrite = |modules: &[SourceModule]| {
+        let made = with(&mut scans, || crate::overloads::rewrite(modules));
+        let made = made.expect("it has overloads").modules;
+        let fresh = crate::overloads::rewrite(modules)
+            .expect("the same")
+            .modules;
+        for (a, b) in made.iter().zip(&fresh) {
+            assert_eq!(format!("{:?}", a.ast), format!("{:?}", b.ast));
+        }
+        made
+    };
+    let same = |a: &[SourceModule], b: &[SourceModule]| -> Vec<bool> {
+        (a.iter().zip(b))
+            .map(|(a, b)| Arc::ptr_eq(&a.ast, &b.ast))
+            .collect()
+    };
+    let first = rewrite(&modules);
+    assert_eq!(same(&first, &rewrite(&modules)), [true; 4]);
+    // An edit of another module, and one of a body of the module with the overloads.
+    modules[3] = module(3, "let c = 2;");
+    assert_eq!(same(&first, &rewrite(&modules)), [true, true, true, false]);
+    modules[0] = module(0, &lib.replace("return a;", "return (a);"));
+    assert_eq!(same(&first, &rewrite(&modules)), [false, true, true, false]);
+    // One signature more: whoever imports or overrides them is told another number.
+    let more = "export function f(a: boolean): boolean; export function f(a: number)";
+    modules[0] = module(0, &lib.replacen("export function f(a: number)", more, 1));
+    assert_eq!(
+        same(&first, &rewrite(&modules)),
+        [false, true, false, false]
+    );
+    let less = lib.replace(
+        "at(a: number): number; at(a: string): string; at(a: any)",
+        "at(a: any)",
+    );
+    modules[0] = module(0, &less);
+    // (The importer is told of two signatures again: only the last reload's answers are kept.)
+    let before = rewrite(&modules);
+    assert_eq!(same(&first, &before), [false; 4]);
+    assert_eq!(same(&before, &rewrite(&modules)), [true; 4]);
+}
+
+/// The constants of enums used as values are made once for a module, until it or what is used
+/// elsewhere of its enums changes.
+#[test]
+fn the_rewrite_of_enums_hands_on_the_trees_it_made_before() {
+    let imports = |mut m: SourceModule| {
+        m.imports = vec![("./m0".to_string(), "m0".to_string())].into();
+        m
+    };
+    let user = |used: &str| {
+        imports(module(
+            1,
+            &format!("import {{ A, B }} from \"./m0\"; {used}"),
+        ))
+    };
+    let mut modules = vec![
+        module(0, "export enum A { X, Y } export enum B { Z }"),
+        user("const o = Object.keys(A);"),
+        module(2, "let c = 1;"),
+    ];
+    let mut scans = Scans::default();
+    let mut rewrite = |modules: &[SourceModule]| {
+        let made = with(&mut scans, || {
+            crate::enum_keys::rewrite(modules, &Default::default())
+        })
+        .expect("it uses one");
+        let fresh = crate::enum_keys::rewrite(modules, &Default::default()).expect("the same");
+        for (a, b) in made.iter().zip(&fresh) {
+            assert_eq!(format!("{:?}", a.ast), format!("{:?}", b.ast));
+        }
+        made
+    };
+    let same = |a: &[SourceModule], b: &[SourceModule]| -> Vec<bool> {
+        (a.iter().zip(b))
+            .map(|(a, b)| Arc::ptr_eq(&a.ast, &b.ast))
+            .collect()
+    };
+    let first = rewrite(&modules);
+    assert!(
+        !Arc::ptr_eq(&first[0].ast, &modules[0].ast),
+        "A's constants"
+    );
+    assert_eq!(same(&first, &rewrite(&modules)), [true; 3]);
+    modules[2] = module(2, "let c = 2;");
+    assert_eq!(same(&first, &rewrite(&modules)), [true, true, false]);
+    // The module of the enums is told that the other one is used now, too.
+    modules[1] = user("const o = [Object.keys(A), Object.keys(B)];");
+    assert_eq!(same(&first, &rewrite(&modules)), [false; 3]);
 }

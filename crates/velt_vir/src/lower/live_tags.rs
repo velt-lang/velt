@@ -6,8 +6,8 @@
 //! through another name (`s.st = "off"` of an `s: any`), as a reducer does. In Node the value read
 //! again is that object, so it is the other member then (#7010).
 //!
-//! So a `match` on such a union asks the object: where the value is a view, the member whose literals
-//! its fields have now, among those an object can be viewed at. An object with none of them (`st =
+//! So a `match` on such a union asks the object: where the value is a view, or a proxy the program made
+//! (its `get`, once for each tag), the member whose literals its fields have now, among those an object can be viewed at. An object with none of them (`st =
 //! "x"`, or `kind = "a"` of one that lacks what that member needs) is no member: `u.st === "on"` is
 //! false, a `switch` takes its `default`, and what needs a member (`u.st` as a value) is a
 //! `TypeError`, as the read of any other field of a view that isn't what its type says. A program that
@@ -15,9 +15,10 @@
 //! members.
 //!
 //! Only a union with a member the program may write such a tag of asks (`ObjectViews::tested`,
-//! velt_sema view_refusal/tested.rs); any other is matched by its own tag.
+//! velt_sema view_refusal/tested.rs), or one that it converts an `any` to in a program that makes proxies
+//! (`ObjectViews::proxied_tags`, #7464); any other is matched by its own tag.
 
-use velt_sema::hir::{TyId, TyKind};
+use velt_sema::hir::{Pat, PatKind, TyId, TyKind};
 
 use super::operand::proj;
 use super::record;
@@ -36,6 +37,18 @@ pub(super) struct LiveTag {
     none: String,
 }
 
+/// Does `pat` tell the members of a union apart? A `match` that only asks whether there is a value
+/// (`slot != null`) has no use for the member, so it doesn't look at the object: `Map` and `Set` share
+/// a value they hold without a `get` of the program's, or an error, in between.
+pub(super) fn picks_member(pat: &Pat) -> bool {
+    match &pat.kind {
+        PatKind::Variant { .. } => true,
+        PatKind::Some(p) => picks_member(p),
+        PatKind::Or(ps) => ps.iter().any(picks_member),
+        _ => false,
+    }
+}
+
 impl FnLower<'_, '_> {
     /// The tag of the union value at `place` that a pattern tests: the object's, in a `match` that
     /// asked it, else the value's own.
@@ -49,7 +62,9 @@ impl FnLower<'_, '_> {
     /// For the `match` on the value at `place`, a union or a `T | null` of one: the union's place and
     /// the member it is now. `None` for a type whose values keep theirs.
     pub(super) fn live_tag_of(&mut self, place: &Place, ty: TyId) -> Option<LiveTag> {
-        if self.dead() || self.cx.hir.object_views().tested().is_empty() || !self.views_on() {
+        let views = self.cx.hir.object_views();
+        let viewed = !views.tested().is_empty() && self.views_on();
+        if self.dead() || !viewed && views.proxied_tags().is_empty() {
             return None;
         }
         let (union, option) = match self.cx.kind(ty) {
@@ -65,7 +80,12 @@ impl FnLower<'_, '_> {
         let n = self.cx.enum_def(d).variants.len() as u32;
         let mut members = self.union_literal_members(union, n)?;
         members.retain(|(_, t, _)| self.cx.proxiable(*t) && self.cx.ty(*t) == Ty::Ptr);
-        let names = self.written_tags(members.iter().map(|m| m.1).collect());
+        let mut names = self.written_tags(members.iter().map(|m| m.1).collect());
+        // (Asked in the order the type names them, whatever wrote them.)
+        names.sort_by_key(|n| {
+            let mut fields = members.iter().flat_map(|(_, _, fs)| fs);
+            fields.position(|(f, _)| f == n)
+        });
         let (first, name) = (members.first()?.0, names.first()?.clone());
         let tag = self.temp(Ty::U32);
         let out = Place::local(tag);
@@ -94,12 +114,7 @@ impl FnLower<'_, '_> {
         let (payload, _) = self.variant_part(&at, union, first, 0);
         let ptr = self.rvalue_temp(Ty::Ptr, Rvalue::Use(Operand::Copy(payload)));
         let ask = |lw: &mut Self, u: Operand| {
-            let (pd, pty) = lw.proxy_def();
-            let view = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#view"));
-            lw.when(Operand::Copy(view), done);
-            let target = lw.proxy_hot_place(&u, pty, lw.proxy_field_index(pd, "#target"));
-            let data = Operand::Copy(proj(&target, Proj::Field(0)));
-            let desc = Operand::Copy(proj(&target, Proj::Field(1)));
+            let (data, desc) = lw.tag_asked_of(u);
             let any = lw.cx.any_ty();
             let avt = lw.cx.ty(any);
             let mut is: Vec<Operand> =
@@ -140,10 +155,32 @@ impl FnLower<'_, '_> {
         Some(LiveTag {
             place: at,
             tag,
-            none: format!(
-                "TypeError: the object is no `{text}` any more: its `{name}` was written"
-            ),
+            none: format!("the object is no `{text}` any more: its `{name}` was written"),
         })
+    }
+
+    /// The `(data, table)` of the `any` that the untagged `Proxy` object `u` stands for (borrowed):
+    /// the object a view is of, or a proxy the program made, whose `get` is asked.
+    fn tag_asked_of(&mut self, u: Operand) -> (Operand, Operand) {
+        let (d, t) = (self.temp(Ty::Ptr), self.temp(Ty::Ptr));
+        let table = self.proxy_table();
+        self.assign(Place::local(d), Rvalue::Use(u.clone()));
+        self.assign(Place::local(t), Rvalue::Use(table));
+        let join = self.new_block();
+        let (pd, pty) = self.proxy_def();
+        let view = self.proxy_hot_place(&u, pty, self.proxy_field_index(pd, "#view"));
+        self.when(Operand::Copy(view), join);
+        let target = self.proxy_hot_place(&u, pty, self.proxy_field_index(pd, "#target"));
+        for (i, to) in [d, t].into_iter().enumerate() {
+            let part = Operand::Copy(proj(&target, Proj::Field(i as u32)));
+            self.assign(Place::local(to), Rvalue::Use(part));
+        }
+        self.goto(join);
+        self.switch_to(join);
+        (
+            Operand::Copy(Place::local(d)),
+            Operand::Copy(Place::local(t)),
+        )
     }
 
     /// Ends the block that a `match` for `live` reaches when no arm takes the value. An object without
@@ -152,8 +189,10 @@ impl FnLower<'_, '_> {
     pub(super) fn no_live_member(&mut self, live: &LiveTag, skip: Option<BlockId>) {
         match skip {
             Some(join) => self.goto(join),
+            // (Counted: can_throw/ `asks_tag`.)
+            None if self.throw_type_error(&live.none) => {}
             None => {
-                self.panic_msg(&live.none);
+                self.panic_msg(&format!("TypeError: {}", live.none));
                 self.terminate(Terminator::Unreachable);
             }
         }
@@ -179,12 +218,15 @@ impl FnLower<'_, '_> {
     }
 
     /// The names of the literal fields of one of `types` that the program writes to an object viewed
-    /// at it.
+    /// at it, or that a proxy answers.
     pub(super) fn written_tags(&mut self, types: Vec<TyId>) -> Vec<String> {
-        let tested = self.cx.hir.object_views().tested();
+        let views = self.cx.hir.object_views();
+        let (tested, proxied) = (views.tested(), views.proxied_tags());
         record::answer("written_tags", types.clone(), |o| {
             let mut out: Vec<String> = vec![];
-            for (_, t, name) in tested.all(o) {
+            let tested = tested.all(o).iter().map(|(_, t, name)| (t, name));
+            let proxied = proxied.all(o).iter().map(|(t, name)| (t, name));
+            for (t, name) in tested.chain(proxied) {
                 let t = self.cx.canon(*t);
                 if types.contains(&t) && !out.contains(name) {
                     out.push(name.clone());

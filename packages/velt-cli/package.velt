@@ -16,7 +16,7 @@ export const pkg: Package = {
   // Its functions differ by platform, so no one list of headers has them all.
   native: { c: { c: { unchecked: true } } },
   dependencies: {
-    "http-server": { path: "../http-server" },
+    "velt/net/http/server": { path: "../http-server" },
     "registry-core": { path: "../registry-core" },
     "registry-server": { path: "../registry-server" },
     vpm: { path: "../vpm" },

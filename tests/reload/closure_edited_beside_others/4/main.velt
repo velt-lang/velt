@@ -1,5 +1,5 @@
 // A closure edited in the save that writes others beside it: the program goes on where its name says
-// which one it was, and restarts where nothing does. One made before never runs another one's code.
+// which one it was, and where nothing does, one made before keeps its old code. It never runs another one's.
 const held: (() => string)[] = [];
 const on = (f: () => string): string => {
   if (held.length < 3) held.push(f);

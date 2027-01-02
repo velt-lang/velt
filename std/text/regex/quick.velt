@@ -9,18 +9,12 @@
 // whole way (find.velt).
 
 import { findByte } from "velt/lang/string/byte_scan";
-import {
-  addressLoad,
-  arrayReadAddress,
-  noInline,
-  strByteLen,
-  strDataAddress,
-} from "velt/lang/intrinsics";
+import { addressLoad, arrayReadAddress, strByteLen, strDataAddress } from "velt/lang/intrinsics";
 import { FAILED, MATCHED } from "velt/text/regex/backtrack";
 import { DEAD, ENDS, HIT, MATCH, ROW, SKIPS, SLOW, UNKNOWN } from "velt/text/regex/dfa";
 import { DfaTables } from "velt/text/regex/dfa_tables";
 import { candidate } from "velt/text/regex/prefilter";
-import { Cursor } from "velt/text/regex/cursor";
+import { endsKept, startsKept } from "velt/text/regex/engine_block";
 import { Program, SCAN_NONE } from "velt/text/regex/program";
 import { straight } from "velt/text/regex/straight";
 
@@ -223,43 +217,24 @@ function look(prog: Program, s: string, at: usize, sticky: bool): i64 {
   return prog.scan == SCAN_NONE ? at as i64 : candidate(prog, null, s, at, len);
 }
 
-/** The kept tables of the backward automaton and of the forward one. A function that loads a
- * `shared` value from an `Atomic` is a section of the epoch (velt/sync/epoch) from its start to
- * its end: these are called only when a call reads the tables, not on every call. */
-@noInline
-function startsOf(cursor: shared<Cursor>): shared<DfaTables> | null {
-  return cursor.starts.load("acquire");
-}
-
-@noInline
-function endsOf(cursor: shared<Cursor>): shared<DfaTables> | null {
-  return cursor.ends.load("acquire");
-}
-
 /** A program's `quick` search from byte `at`, its slots in `slots`: `YES`, `NO`, or -3 when it
  * cannot say. */
-function quickly(prog: Program, cursor: shared<Cursor>, s: string, at: usize, slots: i64[]): i64 {
+function quickly(prog: Program, h: u64, s: string, at: usize, slots: i64[]): i64 {
   const first =
     prog.required >= 0 ? findByte(s, prog.required as u8, at, strByteLen(s)) : at as i64;
   if (first < 0) {
     return NO;
   }
-  const q = quick(prog, startsOf(cursor), s, at, first, slots);
+  const q = quick(prog, startsKept(h), s, at, first, slots);
   return q == UNSURE ? UNSURE : q == MATCHED ? YES : NO;
 }
 
 /** What a `test` of `prog` in `s` from byte `at` (at `at` only when `sticky`) can say before it
  * makes a search memory: `YES`, `NO`, or where the search has to start looking. */
-export function lookTest(
-  prog: Program,
-  cursor: shared<Cursor>,
-  s: string,
-  at: usize,
-  sticky: bool,
-): i64 {
+export function lookTest(prog: Program, h: u64, s: string, at: usize, sticky: bool): i64 {
   if (!sticky && prog.quick) {
     const none: i64[] = [];
-    const q = quickly(prog, cursor, s, at, none);
+    const q = quickly(prog, h, s, at, none);
     if (q != UNSURE) {
       return q;
     }
@@ -267,7 +242,7 @@ export function lookTest(
   const from = look(prog, s, at, sticky);
   // The kept tables are loaded once the scan has found a place a match may start.
   if (from >= 0 && !sticky && prog.automaton && !prog.anchored && !prog.quick) {
-    const q = quickTest(prog, endsOf(cursor), s, from as usize);
+    const q = quickTest(prog, endsKept(h), s, from as usize);
     if (q != UNSURE) {
       return q == MATCHED ? YES : NO;
     }
@@ -278,14 +253,14 @@ export function lookTest(
 /** As `lookTest`, for an `exec`: on `YES` the match's slots are in `slots`. */
 export function lookExec(
   prog: Program,
-  cursor: shared<Cursor>,
+  h: u64,
   s: string,
   at: usize,
   sticky: bool,
   slots: i64[],
 ): i64 {
   if (!sticky && prog.quick) {
-    const q = quickly(prog, cursor, s, at, slots);
+    const q = quickly(prog, h, s, at, slots);
     if (q != UNSURE) {
       return q;
     }

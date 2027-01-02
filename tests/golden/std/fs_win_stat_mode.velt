@@ -1,0 +1,44 @@
+// requires: windows
+// `Stats.mode` on Windows, by libuv's rule (`fs__stat_assign_statbuf`, src/win/fs.c): what kind of
+// file it is, and `0o444` for all with the read-only attribute, else `0o666`; so has a folder, and a
+// link (here a junction, which needs no rights) described by `lstat`. The twin is fs_win_stat_mode.mjs.
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openRead,
+  removeSync,
+  stat,
+  statSync,
+  writeFileSync,
+} from "velt/fs";
+import { execSync } from "velt/process/child";
+
+async function main() {
+  const dir = "velt_fs_win_stat_mode_tmp";
+  if (existsSync(dir)) {
+    removeSync(dir, { recursive: true }); // left by an interrupted run
+  }
+  mkdirSync(`${dir}\\sub`, { recursive: true });
+  const file = `${dir}\\file`;
+  writeFileSync(file, "abc");
+  execSync("cmd", ["/c", "mklink", "/J", `${dir}\\link`, `${dir}\\sub`]);
+  for (const attribute of ["-R", "+R", "-R"]) {
+    for (const name of ["file", "sub"]) {
+      const path = `${dir}\\${name}`;
+      execSync("attrib", [attribute, path]);
+      const s = statSync(path);
+      console.log(attribute, name, s.mode.toString(8), s.isFile(), s.isDirectory());
+      console.log((await stat(path)).mode == s.mode, lstatSync(path).mode == s.mode);
+    }
+    const reader = await openRead(file);
+    console.log("openedStats", reader.openedStats().mode.toString(8));
+    reader.close();
+  }
+  const link = lstatSync(`${dir}\\link`);
+  console.log("link", link.mode.toString(8), link.isDirectory(), link.isSymbolicLink());
+  console.log("its folder", statSync(`${dir}\\link`).mode.toString(8));
+  removeSync(dir, { recursive: true });
+}
+
+main();

@@ -7,6 +7,25 @@ use super::super::containers::is_element;
 use super::{Node, Read, To, Walk};
 
 impl Walk<'_, '_> {
+    /// Destructuring a getter binds the result of a getter call to
+    /// one local. The call has already selected the part being bound.
+    pub(super) fn bound_getter(&mut self, pat: &Pat, init: &Expr) {
+        let PatKind::Binding(l, _) = pat.kind else {
+            return;
+        };
+        let E::Call {
+            callee: crate::hir::Callee::Dyn { slot, .. },
+            args,
+        } = &init.kind
+        else {
+            return;
+        };
+        if let Some(recv) = args.first() {
+            let n = self.local(l, pat.ty);
+            self.read_getter(recv.ty, *slot, init.ty, To::Node(n, None));
+        }
+    }
+
     pub(super) fn bind(&mut self, p: &Pat) {
         self.bind_from(p, None, None);
     }
@@ -19,6 +38,7 @@ impl Walk<'_, '_> {
             PatKind::Binding(l, _) => {
                 let n = self.local(*l, p.ty);
                 self.g.unknown[n] = true;
+                self.g.fn_fields.other_values.insert(n);
                 if exact.is_none() {
                     self.g.fn_fields.loosen(n);
                 }
@@ -60,7 +80,7 @@ impl Walk<'_, '_> {
                 if let Some(l) = rest {
                     let n = self.local(*l, p.ty);
                     self.g.unknown[n] = true;
-                    self.g.fn_fields.loosen(n);
+                    self.g.fn_fields.binds_part(n);
                     self.g.opaque[n] = true;
                 }
             }

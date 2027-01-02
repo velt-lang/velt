@@ -60,6 +60,10 @@ pub(crate) struct KeptFns {
     /// (`evidence::closure_locals`). Neither the inference nor a pass after it adds a closure to a
     /// body, so those that look for one pass these bodies over ([`creates_no_closure`]).
     pub closure_free: FxHashSet<DefId>,
+    /// The function whose body is visited.
+    pub visited: Option<DefId>,
+    /// The functions whose modes a caller was told as if nobody had checked them (`super::patch::told_modes`).
+    pub unsaid: FxHashSet<DefId>,
 }
 
 /// Does the body of function `d` create no closure? Known from the mode inference on
@@ -70,8 +74,18 @@ pub(crate) fn creates_no_closure(cx: &Ctx, d: DefId) -> bool {
 
 /// Record the function creating each closure of `fns`, and those creating none.
 pub(super) fn find_parents(cx: &mut Ctx, fns: &[DefId]) {
-    let mut parents = FxHashMap::default();
-    let mut closure_free = FxHashSet::default();
+    // A unit made over std's finished one has std's too, whose bodies this pass has not.
+    if !cx.makes_unit() {
+        cx.kept_fns.parents = FxHashMap::default();
+        cx.kept_fns.closure_free = FxHashSet::default();
+    }
+    note_parents(cx, fns);
+}
+
+/// The same of `fns` alone, bodies checked again.
+pub(super) fn note_parents(cx: &mut Ctx, fns: &[DefId]) {
+    let mut parents = std::mem::take(&mut cx.kept_fns.parents);
+    let mut closure_free = std::mem::take(&mut cx.kept_fns.closure_free);
     for &d in fns {
         let Some(Def::Fn(f)) = &mut cx.defs[d.0 as usize] else {
             continue;
@@ -83,9 +97,10 @@ pub(super) fn find_parents(cx: &mut Ctx, fns: &[DefId]) {
                 creates = true;
             }
         });
-        if !creates {
-            closure_free.insert(d);
-        }
+        match creates {
+            true => closure_free.remove(&d),
+            false => closure_free.insert(d),
+        };
     }
     cx.kept_fns.parents = parents;
     cx.kept_fns.closure_free = closure_free;
@@ -134,10 +149,13 @@ pub(super) fn sharable(cx: &Ctx, d: DefId, f: &FnDef, l: LocalId) -> bool {
     if cx.has_fixed_modes(rd) || cx.kept_fns.forced.contains(&(rd, rl)) {
         return true;
     }
-    let params = match (rd == d, &cx.defs[rd.0 as usize]) {
-        (true, _) => &f.params,
-        (false, Some(Def::Fn(p))) => &p.params,
-        _ => return false,
+    // (`f` itself is out of the table while its body is read, `DefTable::lend`.)
+    let params = match rd == d {
+        true => &f.params,
+        false => match &cx.defs[rd.0 as usize] {
+            Some(Def::Fn(p)) => &p.params,
+            _ => return false,
+        },
     };
     params
         .iter()
@@ -212,28 +230,28 @@ pub(super) fn local_of(e: &Expr) -> Option<LocalId> {
 /// Does some function with fixed modes keep a borrowed function variable (the errors
 /// `super::validate` would report otherwise)?
 pub(super) fn any_kept(cx: &mut Ctx, fns: &[DefId]) -> bool {
-    for &d in fns {
-        let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
-            continue;
-        };
-        // A parameter of a function with inferred modes that the body keeps is owned (the HIR
-        // params get their inferred modes only after inference).
-        let fixed = cx.has_fixed_modes(d);
-        let kinds = &cx.fn_info(d).local_kinds;
-        // A variable of a generic type may hold a function too (`put(t: T) { this.items.push(t);
-        // }` in a class implementing `Sink<T>`).
-        let borrowed: FxHashSet<LocalId> = super::fn_values::borrowed_fn_locals(cx, d, &f)
-            .into_iter()
-            .chain(borrowed_generic_locals(cx, d, &f))
-            .filter(|l| fixed || kinds.get(l.0 as usize) != Some(&LocalKind::Param))
-            .collect();
-        let kept = !borrowed.is_empty() && !exposed(cx, &f, &borrowed, false).is_empty();
-        cx.defs[d.0 as usize] = Some(Def::Fn(f));
-        if kept {
-            return true;
-        }
-    }
-    false
+    fns.iter().any(|&d| keeps(cx, d))
+}
+
+/// Does `d`, a function with fixed modes, keep one ([`any_kept`])?
+pub(super) fn keeps(cx: &mut Ctx, d: DefId) -> bool {
+    let Some(Def::Fn(f)) = cx.defs[d.0 as usize].take() else {
+        return false;
+    };
+    // A parameter of a function with inferred modes that the body keeps is owned (the HIR
+    // params get their inferred modes only after inference).
+    let fixed = cx.has_fixed_modes(d);
+    let kinds = &cx.fn_info(d).local_kinds;
+    // A variable of a generic type may hold a function too (`put(t: T) { this.items.push(t);
+    // }` in a class implementing `Sink<T>`).
+    let borrowed: FxHashSet<LocalId> = super::fn_values::borrowed_fn_locals(cx, d, &f)
+        .into_iter()
+        .chain(borrowed_generic_locals(cx, d, &f))
+        .filter(|l| fixed || kinds.get(l.0 as usize) != Some(&LocalKind::Param))
+        .collect();
+    let kept = !borrowed.is_empty() && !exposed(cx, &f, &borrowed, false).is_empty();
+    cx.defs[d.0 as usize] = Some(Def::Fn(f));
+    kept
 }
 
 /// Do the functions that settle a promise, which keep the borrowed functions they are given, wait
@@ -334,23 +352,26 @@ pub(super) fn borrowed_locals(
 
 /// May the callee of a call keep its arguments? A function value or interface method can
 /// (`super::patch::fixed_callee`), and with [`KeptFns::on`] so can any method with fixed modes
-/// (an override reached through `super` or a class type).
+/// (an override reached through `super` or a class type), and one a program may override.
 pub(super) fn may_keep_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> bool {
     if super::patch::fixed_callee(cx, callee, args) {
         return true;
     }
-    cx.kept_fns.on
-        && matches!(
-            super::patch::call_target(cx, callee, args),
-            Some(super::patch::Target::Fn(m)) if cx.has_fixed_modes(m)
-        )
+    match super::patch::call_target(cx, callee, args) {
+        Some(super::patch::Target::Fn(m)) => {
+            cx.kept_fns.on && cx.has_fixed_modes(m) || super::by_program::may_override(cx, m)
+        }
+        _ => false,
+    }
 }
 
 /// Bit `k`: argument `k` of a direct call is a function value lent to the callee
-/// (`FnInfo::lent_fn_params`), which never keeps it, whatever its modes.
+/// (`FnInfo::lent_fn_params`), which never keeps it, whatever its modes. A program's override may.
 pub(super) fn lent_args(cx: &Ctx, callee: &Callee) -> u64 {
     match callee {
-        Callee::Def(d, _) => cx.fn_info(*d).lent_fn_params,
+        Callee::Def(d, _) if !super::by_program::may_override(cx, *d) => {
+            cx.fn_info(*d).lent_fn_params
+        }
         _ => 0,
     }
 }
@@ -377,6 +398,6 @@ pub(super) fn generic_param_args(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Ve
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     KeptFns {
-        on, forced, parents, closure_free,
+        on, forced, parents, closure_free, visited, unsaid,
     }
 }

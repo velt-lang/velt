@@ -100,10 +100,10 @@ impl FnCx<'_, '_> {
             ),
             true => (
                 vec![],
-                ast::ArrowBody::Block(ast::Block {
+                ast::ArrowBody::Block(Box::new(ast::Block {
                     stmts: vec![],
                     span,
-                }),
+                })),
             ),
             false => (
                 vec![ast::ArrowParam {
@@ -136,9 +136,9 @@ impl FnCx<'_, '_> {
             span,
         };
         let arrow = syn(ast::ExprKind::Arrow {
-            type_params: vec![],
-            params,
-            ret: Some(b_ty),
+            type_params: vec![].into(),
+            params: params.into(),
+            ret: Some(Box::new(b_ty)),
             throws: None,
             body,
             is_async: false,

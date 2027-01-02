@@ -28,13 +28,18 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use velt_common::target::System;
+
+mod archive;
 pub mod bundled;
 mod coff_run;
 mod fast_ld;
 mod hook_library;
 mod host;
 mod host_libs;
+mod ios;
 pub mod kit;
+mod library;
 mod lld;
 mod macos_ld;
 mod macos_sdk;
@@ -44,6 +49,7 @@ mod startup_order;
 mod system;
 pub mod wasm;
 
+pub use archive::{archive_index, write_archive};
 pub use hook_library::{hook_library_extension, link_hook_library, HostExports};
 pub use host::{host_triple, same_target};
 pub use native::NativeLink;
@@ -71,6 +77,8 @@ pub struct LinkRequest<'a> {
     /// The C libraries of packages' `declare c` functions, as linker arguments (`-lsqlite3`,
     /// `-framework Accelerate`, `sqlite3.lib`): linked into every build of the program.
     pub c_libs: &'a [String],
+    /// Make a shared library that exports these functions and nothing else, not an executable.
+    pub library: Option<&'a [String]>,
 }
 
 /// Operating-system family a target triple links for.
@@ -80,22 +88,23 @@ pub enum TargetOs {
     Windows,
     /// Apple `cc`/`ld64`.
     MacOs,
+    /// Xcode's clang ([`ios`]).
+    Ios,
     /// GNU/Linux `cc`.
     Linux,
 }
 
 impl TargetOs {
-    /// Classify a target triple (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, ...).
+    /// Classify a target triple (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, ...); `None`
+    /// for a system without a link of its own here, which is not linked as a relative of it.
     pub fn from_triple(target: &str) -> Option<TargetOs> {
-        if target.contains("windows") {
-            Some(TargetOs::Windows)
-        } else if target.contains("apple") || target.contains("darwin") || target.contains("macos")
-        {
-            Some(TargetOs::MacOs)
-        } else if target.contains("linux") {
-            Some(TargetOs::Linux)
-        } else {
-            None
+        match System::of(target)? {
+            System::Windows => Some(TargetOs::Windows),
+            System::MacOs => Some(TargetOs::MacOs),
+            // The objects and the linker are Linux's; the kit says what differs (`kit::KitKind`).
+            System::Linux | System::Android => Some(TargetOs::Linux),
+            System::Ios { .. } => Some(TargetOs::Ios),
+            System::Wasi | System::Web => None,
         }
     }
 
@@ -118,6 +127,15 @@ pub fn runtime_lib_name(target: &str) -> &'static str {
     platform(os).runtime_lib_name
 }
 
+/// Why no program for `target` can be linked on this machine, whatever is installed: one for iOS off
+/// a Mac. Asked before a build, which would compile the whole program first.
+pub fn refuse_link_here(target: &str) -> Result<(), String> {
+    match TargetOs::from_triple(target) {
+        Some(TargetOs::Ios) => ios::refusal(target, TargetOs::host()).map_or(Ok(()), Err),
+        _ => Ok(()),
+    }
+}
+
 /// CONTRACT: produce an executable. Error string should include the linker's stderr.
 pub fn link(req: &LinkRequest) -> Result<(), String> {
     if let Some(flavor) = wasm::WasmFlavor::from_triple(req.target) {
@@ -126,7 +144,10 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
     let os = TargetOs::from_triple(req.target)
         .ok_or_else(|| format!("unsupported target `{}`", req.target))?;
     let choice = bundled::choose(bundled::Request::from_env(), || bundled::find(req.target))?;
-    if os != TargetOs::host() && !matches!(choice, bundled::Choice::Bundled(_)) {
+    refuse_link_here(req.target)?;
+    // Android is a Linux to `TargetOs`, and this machine's `cc` would take its own C library for it.
+    let other = os != TargetOs::host() || System::of(req.target) == Some(System::Android);
+    if os != TargetOs::Ios && other && !matches!(choice, bundled::Choice::Bundled(_)) {
         return Err(format!(
             "cross-OS linking needs the bundled linker and a link kit for `{}`, and this toolchain \
              has none ({})",
@@ -152,11 +173,14 @@ pub fn link(req: &LinkRequest) -> Result<(), String> {
         bundled::Choice::System { why } => why.clone(),
         _ => None,
     };
-    match choice {
+    library::check(req, os)?;
+    let linked = match choice {
         bundled::Choice::Bundled(b) => link_with_bundled(req, &b, os),
         _ => link_with_system(req, os)
             .map_err(|e| with_bundled_reason(e, why_not_bundled.as_deref())),
-    }
+    };
+    library::done(req);
+    linked
 }
 
 /// The system linker's link (`link.exe`, `cc`).
@@ -179,8 +203,13 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
             }
             native::place_dlls(req.native, req.output)
         }
+        TargetOs::Ios => {
+            let mut cmd = ios::linker(req.target);
+            cmd.args(unix_args(req, os)?);
+            run_linker(cmd)
+        }
         TargetOs::Linux | TargetOs::MacOs => {
-            let args = unix_args(req, os);
+            let args = unix_args(req, os)?;
             let fast = fast_ld::applies(os, linker_override().is_some())
                 .then(fast_ld::fast)
                 .flatten();
@@ -219,6 +248,10 @@ fn link_with_system(req: &LinkRequest, os: TargetOs) -> Result<(), String> {
 /// recurses as deep on every platform.
 const WINDOWS_STACK: &str = "/STACK:8388608";
 
+/// The program names its PDB without the directory it was built in: a debugger looks beside the
+/// program for it.
+const WINDOWS_PDB_NAME: &str = "/PDBALTPATH:%_PDB%";
+
 /// How the error starts when the linker program cannot be started (see [`with_bundled_reason`]).
 const LINKER_NOT_RUN: &str = "failed to run linker";
 
@@ -250,6 +283,22 @@ pub fn link_bundled(req: &LinkRequest, b: &bundled::Bundled) -> Result<(), Strin
     }
     native::check_files(req.native)?;
     link_with_bundled(req, b, os)
+}
+
+/// Link `req`'s objects into a shared library for Android, which an app loads, with the version
+/// script `exports`: the names it lists as global are the only ones the file exports.
+pub fn link_bionic_library(
+    req: &LinkRequest,
+    b: &bundled::Bundled,
+    exports: &Path,
+) -> Result<(), String> {
+    if b.kit.kind != kit::KitKind::Android {
+        return Err(format!("`{}` is not an Android target", req.target));
+    }
+    native::check_files(req.native)?;
+    let mut cmd = b.command(lld::flavor(b.kit.kind));
+    cmd.args(lld::elf_bionic_library_args(req, &b.kit, exports));
+    run_linker(cmd)
 }
 
 fn link_with_bundled(req: &LinkRequest, b: &bundled::Bundled, os: TargetOs) -> Result<(), String> {
@@ -513,7 +562,17 @@ mod tests {
             TargetOs::from_triple("x86_64-unknown-linux-gnu"),
             Some(TargetOs::Linux)
         );
-        assert_eq!(TargetOs::from_triple("wasm32-unknown-unknown"), None);
+        assert_eq!(
+            TargetOs::from_triple("aarch64-linux-android"),
+            Some(TargetOs::Linux)
+        );
+        for none in [
+            "wasm32-unknown-unknown",
+            "aarch64-apple-tvos",
+            "x86_64-unknown-linux-ohos",
+        ] {
+            assert_eq!(TargetOs::from_triple(none), None, "{none}");
+        }
         assert_eq!(
             runtime_lib_name("x86_64-pc-windows-msvc"),
             "velt_support.lib"
@@ -526,6 +585,34 @@ mod tests {
             .unwrap_err()
             .contains("unsupported target"));
         assert_eq!(runtime_lib_name("wasm32-wasip1"), "libvelt_support.a");
+    }
+
+    #[test]
+    fn ios_is_linked_as_itself() {
+        let target = "aarch64-apple-ios-sim";
+        assert_eq!(TargetOs::from_triple(target), Some(TargetOs::Ios));
+        assert_eq!(runtime_lib_name(target), "libvelt_support.a");
+        let objects = [PathBuf::from("p.o")];
+        let libs = ["-framework", "UIKit", "-lSystem"].map(String::from);
+        let args = unix_args(
+            &LinkRequest {
+                target,
+                objects: &objects,
+                runtime_lib: Path::new("libvelt_support.a"),
+                output: Path::new("out"),
+                release: false,
+                native: &[],
+                c_libs: &libs,
+                library: None,
+            },
+            TargetOs::Ios,
+        )
+        .unwrap();
+        let args: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        assert!(args[1].starts_with("arm64-apple-ios") && args[1].ends_with("-simulator"));
+        assert!(!args.iter().any(|a| a.contains("macosx")), "{args:?}");
+        let end = ["-framework", "UIKit", "libvelt_support.a", "-o", "out"];
+        assert_eq!(args[args.len() - end.len()..], end);
     }
 
     #[test]
@@ -542,6 +629,7 @@ mod tests {
             release: false,
             native: &[],
             c_libs: &[],
+            library: None,
         })
         .unwrap_err();
         assert!(err.contains("cross-OS linking"), "{err}");

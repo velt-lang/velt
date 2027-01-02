@@ -33,7 +33,7 @@ impl FnCx<'_, '_> {
         let converts = {
             let mut probe = self.error_expr(span);
             probe.ty = m;
-            self.try_coerce(probe, target).is_ok()
+            self.would_convert(probe, target)
         };
         let class = self.cx.class_of(target).map(|c| c.0);
         let tested = !converts

@@ -35,11 +35,11 @@ impl Parser<'_> {
             span: kw,
         };
         let arrow = ExprKind::Arrow {
-            type_params: vec![],
-            params: vec![],
-            ret: Some(void.clone()),
+            type_params: Few::default(),
+            params: Few::default(),
+            ret: Some(Box::new(void.clone())),
             throws: None,
-            body: ArrowBody::Block(body),
+            body: ArrowBody::Block(Box::new(body)),
             is_async: false,
         };
         let arrow = self.mk_expr(arrow, span);

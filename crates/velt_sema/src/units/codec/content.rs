@@ -138,7 +138,7 @@ fn numbered(kind: &ExprKind, w: &mut Writer) -> bool {
             else {
                 return false;
             };
-            let Ok(n) = u32::try_from(*n) else {
+            let Ok(n) = u32::try_from(n.get()) else {
                 return false;
             };
             w.puts_aside(Aside::Export(n));
@@ -184,6 +184,7 @@ fn signature(f: &FnDef, w: &mut Writer) {
         self_ty,
         captures,
         shares_captures,
+        let_go: _, // Of the body.
         body: Body { locals, block: _ },
         throws,
         span: _,
@@ -204,6 +205,15 @@ fn signature(f: &FnDef, w: &mut Writer) {
     self_ty.enc(w);
     let captures: &Vec<Capture> = captures;
     captures.enc(w);
+}
+
+/// Does `x` name a type numbered `from` or later?
+pub(crate) fn names_types_from<T: Codec>(x: &T, from: usize) -> bool {
+    let mut w = Writer::new();
+    w.aside = Some(Asides::default());
+    x.enc(&mut w);
+    let named = w.aside.map(|a| a.all).unwrap_or_default();
+    (named.iter()).any(|a| matches!(a, Aside::Ty(t) if t.0 as usize >= from))
 }
 
 /// Writes what definitions say, one after the other, into the same room.
@@ -259,6 +269,15 @@ impl Contents {
         self.write(None, |w| match def {
             Def::Fn(f) => signature(f, w),
             d => d.enc(w),
+        })
+    }
+
+    /// What an expression says wherever it stands: without its places.
+    pub(crate) fn of_expr_anywhere(&mut self, e: &Expr) -> (&[u8], &[Aside]) {
+        self.0.placeless = true;
+        self.write(None, |w| {
+            e.enc(w);
+            w.placeless = false;
         })
     }
 

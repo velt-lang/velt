@@ -1,5 +1,5 @@
-//! The startup order list (crates/velt_link/startup_order/linux.txt) names functions the HTTP
-//! hello server still has. The release link on Linux puts them first in `.text` and skips a name
+//! The startup order list (crates/velt_link/startup_order/linux.txt) names functions the two HTTP
+//! servers it was made from still have. The release link on Linux puts them first in `.text` and skips a name
 //! the program doesn't have, so a list older than the code never breaks a build: it only orders
 //! less, and an idle server keeps more of its program resident again. This test fails first.
 
@@ -31,37 +31,45 @@ fn defined(ir: &str) -> HashSet<String> {
 
 /// `examples/http_hello.velt` in a directory of its own, as `main.velt` of a package.
 fn hello_server() -> test_dir::TestDir {
+    server("examples/http_hello.velt")
+}
+
+/// The repository's server `source` in a directory of its own, as `main.velt` of a package.
+fn server(source: &str) -> test_dir::TestDir {
     let dir = test_dir::TestDir::new();
     let server = manifest().join("../../packages/http-server");
     let at = server.to_string_lossy().replace('\\', "/");
     std::fs::write(
         dir.path().join("package.velt"),
         format!(
-            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"startup-order\",\n  version: \"0.0.0\",\n  dependencies: {{ \"http-server\": {{ path: \"{at}\" }} }},\n}};\n"
+            "import type {{ Package }} from \"velt/package\";\n\nexport const pkg: Package = {{\n  name: \"startup-order\",\n  version: \"0.0.0\",\n  dependencies: {{ \"velt/net/http/server\": {{ path: \"{at}\" }} }},\n}};\n"
         ),
     )
     .unwrap();
-    let hello = std::fs::read_to_string(manifest().join("../../examples/http_hello.velt")).unwrap();
-    std::fs::write(dir.path().join("main.velt"), hello).unwrap();
+    let source = std::fs::read_to_string(manifest().join("../..").join(source)).unwrap();
+    std::fs::write(dir.path().join("main.velt"), source).unwrap();
     dir
 }
 
 #[test]
-fn the_startup_order_names_functions_the_hello_server_has() {
+fn the_startup_order_names_functions_its_servers_have() {
     let list =
         std::fs::read_to_string(manifest().join("../velt_link/startup_order/linux.txt")).unwrap();
-    let dir = hello_server();
-    let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
-        .args(["build", "--release", "main.velt", "--emit", "llvm"])
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let have = defined(&String::from_utf8_lossy(&out.stdout));
+    let mut have = HashSet::new();
+    for source in ["examples/http_hello.velt", "bench/startup_order/app.velt"] {
+        let dir = server(source);
+        let out = crate::no_window::command(env!("CARGO_BIN_EXE_velt"))
+            .args(["build", "--release", "main.velt", "--emit", "llvm"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        have.extend(defined(&String::from_utf8_lossy(&out.stdout)));
+    }
     // The compiler's own names (std, packages, generated helpers); the C runtime's (mimalloc,
     // crt) are not in the program's IR.
     let ours: Vec<&str> = list
@@ -76,7 +84,7 @@ fn the_startup_order_names_functions_the_hello_server_has() {
     );
     assert!(
         missing.len() * 10 <= ours.len(),
-        "{} of the {} names in the startup order list are not in the hello server: regenerate \
+        "{} of the {} names in the startup order list are in neither server: regenerate \
          it (bench/startup_order/gen.sh). Missing: {missing:?}",
         missing.len(),
         ours.len()

@@ -60,7 +60,7 @@ fn slot_place(frame: &Frame, path: &[u32]) -> Place {
     proj.extend(path.iter().map(|n| Proj::Field(*n)));
     Place {
         local: frame.param,
-        proj,
+        proj: proj.into(),
     }
 }
 

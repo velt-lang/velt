@@ -7,11 +7,13 @@ use crate::{lower_seeded, CountedSeed, LowerOptions};
 
 use super::std_src::check_src;
 
+mod cells;
 mod envs;
+mod starts;
 
 /// Objects shared through a closure and a second binding: their classes are counted, which a
 /// lowering without a seed finds in its first pass and builds again in a second one.
-const V1: &str = "class Node { v: number = 0; next: Node | null = null; }
+pub(super) const V1: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
   const a = new Node();
   const b = a;
@@ -81,7 +83,7 @@ fn a_seed_carries_over_to_an_edited_version() {
 
 /// An array literal beside the array type it is given to: the checker makes a twin of `string[]`
 /// (`TyTable::twin`), which has the same name in a seed.
-const TWIN: &str = "function firsts(xs: string[]): string[] { return [xs[0]]; }
+pub(super) const TWIN: &str = "function firsts(xs: string[]): string[] { return [xs[0]]; }
 function main() {
   const a: string[] = [\"a\"];
   const b = a;
@@ -102,7 +104,8 @@ fn a_seed_names_a_type_and_not_its_twin() {
 }
 
 /// A `new` whose collection may run code of the program: a function holds what it read before it.
-const COLLECTED: &str = include_str!("../../../../tests/golden/lang/new_may_collect.velt");
+pub(super) const COLLECTED: &str =
+    include_str!("../../../../tests/golden/lang/new_may_collect.velt");
 
 /// A seed says which classes the collector tracks and whether a collection may run code: one
 /// pass, and the functions hold those values.
@@ -116,9 +119,22 @@ fn a_seeded_program_holds_what_it_read_before_a_collection() {
 }
 
 /// [`V1`] after an edit that stops sharing `Node`: one binding, no closure.
-const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
+pub(super) const V3_PLAIN: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
   const a = new Node();
+  a.v += 1;
+  console.log(a.v);
+}
+";
+
+/// [`V3_PLAIN`] with a function value: `main` calls one in every version compared here, which may
+/// throw, and its signature says so.
+const V3: &str = "class Node { v: number = 0; next: Node | null = null; }
+function hello(): void { console.log(\"hello\"); }
+function main() {
+  const a = new Node();
+  const say: () => void = hello;
+  say();
   a.v += 1;
   console.log(a.v);
 }
@@ -146,7 +162,7 @@ fn a_stale_seed_keeps_its_types_counted_in_one_pass() {
 
 /// An `RwLock` of a class a `WeakRef` points at: its `read` is exclusive (a weak-capable object
 /// cannot be read beside others), a write lock.
-const WEAK_V1: &str = "class Config { n: number = 1; }
+pub(super) const WEAK_V1: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
   const w = new WeakRef(c);
@@ -157,7 +173,7 @@ function main() {
 ";
 
 /// [`WEAK_V1`] after an edit that drops the `WeakRef`: `read` is shared again.
-const WEAK_V2: &str = "class Config { n: number = 1; }
+pub(super) const WEAK_V2: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
   const lk = new RwLock(c);
@@ -195,7 +211,7 @@ fn a_stale_seed_never_makes_a_read_exclusive() {
 /// A `Config` shared through a second binding (counted), a `WeakMap` whose key is a `Holder` of a
 /// `Config`, and an `RwLock` of a `Config`: the weak walk from `Holder` reaches the counted
 /// `Config`, which becomes weak-capable, so the lock's `read` is exclusive.
-const WALK_V1: &str = "class Config { n: number = 1; }
+pub(super) const WALK_V1: &str = "class Config { n: number = 1; }
 class Holder { cfg: Config = new Config(); }
 function main() {
   const a = new Config();
@@ -213,7 +229,7 @@ function main() {
 
 /// [`WALK_V1`] after an edit that stops sharing `Config`: not counted, the weak walk stops at
 /// it, and `read` is shared.
-const WALK_V2: &str = "class Config { n: number = 1; }
+pub(super) const WALK_V2: &str = "class Config { n: number = 1; }
 class Holder { cfg: Config = new Config(); }
 function main() {
   const a = new Config();
@@ -333,7 +349,11 @@ function main() {{
             "{name}: {why:?}"
         );
         assert!(change(&after, &plain).is_some(), "{name}: the other way");
-        assert_eq!(change(&after, &after.replace("bump();", "")), None);
+        // An edit of code alone. (Without the call `main`, which hands on what a refused write in it
+        // throws, would have another signature.)
+        let edited = after.replace("o2.w += 1;", "o2.w += 2;");
+        assert_ne!(edited, after);
+        assert_eq!(change(&after, &edited), None);
     }
 }
 
@@ -347,7 +367,7 @@ fn a_class_that_stops_being_counted_is_a_representation_change() {
 }
 
 /// [`V3`] after an edit that compares function values: every closure gets an identity.
-const V3_FN_COMPARED: &str = "class Node { v: number = 0; next: Node | null = null; }
+pub(super) const V3_FN_COMPARED: &str = "class Node { v: number = 0; next: Node | null = null; }
 function main() {
   const a = new Node();
   a.v += 1;
@@ -366,7 +386,7 @@ fn closures_that_get_an_identity_are_a_representation_change() {
 }
 
 /// A `Config` a `WeakRef` points at: counted and weak-capable.
-const WEAKREF_V1: &str = "class Config { n: number = 1; }
+pub(super) const WEAKREF_V1: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
   const w = new WeakRef(c);
@@ -375,7 +395,7 @@ function main() {
 ";
 
 /// [`WEAKREF_V1`] after an edit that drops the `WeakRef`: `Config` stays counted (the seed), but
-/// is no longer weak-capable.
+/// is no longer weak-capable, as nothing loads what releases weak objects.
 const WEAKREF_V2: &str = "class Config { n: number = 1; }
 function main() {
   const c = new Config();
@@ -383,12 +403,42 @@ function main() {
 }
 ";
 
-/// Weak-capable sets are never seeded, but live objects carry the flag: an edit that drops the
-/// `WeakRef` changes how `Config`'s objects are released.
+/// Live objects carry the flag, and with the `WeakRef` the edit drops the hook that releases them:
+/// `Config` can't stay weak-capable.
 #[test]
 fn a_class_that_stops_being_weak_capable_is_a_representation_change() {
     let reason = change(WEAKREF_V1, WEAKREF_V2).expect("a change");
-    assert!(reason.ends_with("is no longer weak-capable"), "{reason}");
+    assert!(reason.starts_with("class Config is no longer"), "{reason}");
+}
+
+/// [`WEAKREF_V1`] after an edit that makes the `WeakRef` one of another class.
+const WEAKREF_OTHER: &str = "class Config { n: number = 1; }
+class Other { n: number = 2; }
+function main() {
+  const c = new Config();
+  const w = new WeakRef(new Other());
+  console.log(c.n, w.deref() !== undefined);
+}
+";
+
+/// A class stays weak-capable where only an earlier version held it weakly, as its live objects are;
+/// one held weakly now that was not before is a change.
+#[test]
+fn a_class_held_weakly_before_stays_weak_capable() {
+    let reason = change(WEAKREF_V1, WEAKREF_OTHER);
+    assert_eq!(reason, None, "`Other` is new");
+    let both = "class Config { n: number = 1; }
+class Other { n: number = 2; }
+function main() {
+  const c = new Config(); const o = new Other(); const kept = o;
+  const bump = () => { kept.n += 1; };
+  bump();
+  const w = new WeakRef(c);
+  console.log(c.n, o.n, w.deref() !== undefined);
+}
+";
+    let reason = change(both, WEAKREF_OTHER).expect("`Other` is newly held weakly");
+    assert!(reason.ends_with("is now weak-capable"), "{reason}");
 }
 
 /// A program whose values of `Holder`, in `Outer` and as they are, live as long as `kept`.
@@ -532,7 +582,13 @@ fn a_seed_carries_the_types_that_may_hold_a_proxy() {
     assert!(cold_passes >= 3, "found a pass at a time: {cold_passes}");
     let (warm, again, warm_passes) = lower(PROXY_V1, Some(&seed));
     assert_eq!(warm_passes, 1, "the seed's types are the program's");
-    assert_eq!(again, seed);
+    assert_eq!(seed.representation_change(&again), None);
+    // But for the names of types only an earlier pass asked for (any_same_fn.rs), which count nothing.
+    let counted = |mut s: CountedSeed| {
+        s.known.clear();
+        s
+    };
+    assert_eq!(counted(again), counted(seed.clone()));
     assert!(warm == cold, "the same program with and without the seed");
     let v2 = PROXY_V1.replace("s.count += 1;", "s.count += 2;");
     let (cold, _, _) = lower(&v2, None);
@@ -722,7 +778,8 @@ fn a_cycle_through_an_any_changes_the_tables_and_is_seeded() {
 /// A `Holder` whose `any` may hold a `Holder`: cycle-capable, as `Tree` is by its fields.
 const HOLDER_V1: &str = "class Tree { parent: Tree | null = null; kids: Tree[] = []; }
 class Holder { held: any = null; n: number = 1; }
-function hold(h: Holder): number { h.held = h; return h.n; }
+let last: Holder | null = null;
+function hold(h: Holder): number { last = h; h.held = h; return h.n; }
 function main() {
   const t = new Tree();
   const kid = new Tree();
@@ -731,6 +788,7 @@ function main() {
   const h = new Holder();
   const g = h;
   console.log(t.kids.length, hold(h), g.n);
+  console.log(last === h);
 }
 ";
 
@@ -739,6 +797,7 @@ function main() {
 /// as the old did.
 #[test]
 fn a_class_that_was_cycle_capable_stays_so() {
+    // Both versions keep h in last. Only the cycle changes, not who keeps the argument.
     let edited = HOLDER_V1.replace("h.held = h;", "h.held = 1;");
     let holder = |src: &str| {
         let (_, seed, _) = lower(src, None);

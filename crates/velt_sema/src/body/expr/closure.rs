@@ -23,6 +23,7 @@ use velt_syntax::ast;
 
 use super::closure_captures::mutated_captures;
 use super::closure_sig::Expected;
+use super::jsx::{value_first, Writes};
 use crate::body::stmt_shapes::void_op;
 use crate::body::{FnCx, Frame, LocalKind, Want};
 use crate::collect::fn_placeholder;
@@ -134,6 +135,12 @@ impl FnCx<'_, '_> {
             [one] => Some(*one),
             several => Some(self.member_by_trial(e, several, escaping)),
         };
+        let writes = self.arrow_writes(e, exp);
+        if writes != Writes::No {
+            if let Some(first) = value_first(e) {
+                return self.closure_in(&first, exp, escaping);
+            }
+        }
         // The rest entry of a hidden arrow (`hidden_entry.rs`): its parameters' types.
         let entry = self.take_rest_entry(e.span);
         if entry.is_none() {
@@ -151,7 +158,8 @@ impl FnCx<'_, '_> {
                 return h;
             }
         }
-        let void_task = self.void_task == Some(e.span) && self.is_void_task(params, ret, body);
+        let void_task =
+            self.void_task == Some(e.span) && self.is_void_task(params, ret.as_deref(), body);
         if void_task {
             self.void_task = None;
         }
@@ -195,6 +203,7 @@ impl FnCx<'_, '_> {
         ptys.extend(&extra);
         let std_callback = std::mem::take(&mut self.std_callback);
         let promise_callback = std::mem::take(&mut self.promise_callback);
+        let rejection = std::mem::take(&mut self.rejection_handler);
         // Trailing parameters with defaults beyond the expected function type's
         // (`apply((x, k = 2) => x * k)`): never passed, so they are locals set to the default.
         let n_params = exp_params
@@ -237,12 +246,15 @@ impl FnCx<'_, '_> {
             Some(r) => Some(self.cx.ty.async_result(r)).filter(|r| self.open_tuple_in(*r, 0)),
             None => None,
         };
+        frame.ret_of_arrows = (open_ret.filter(|_| !is_async))
+            .filter(|r| !self.cx.ty.has_error_outside_error_types(*r));
         frame.scopes[0].hi = span.hi;
         frame.closure_assigned = self.arrow_scans.closure_assigned(e);
         frame.assign_ends = self.arrow_scans.assignment_ends(e);
         // A future owns everything it uses: async closures always capture by value.
         frame.escaping = escaping || is_async;
         frame.discards_value = ret.is_none() && !is_async && ret_ty == Some(self.cx.ty.unit);
+        frame.jsx_out = writes;
         frame.asserted_ret = ret.is_none() && self.asserted_fn == Some(e.span);
         frame.never_end = ret.is_none() && (exp.is_none() || promise_callback || never_ctx);
         frame.never_ctx = never_ctx;
@@ -268,16 +280,13 @@ impl FnCx<'_, '_> {
         frame.truthy_any = self.f.trap_answers.contains(&span);
         // What the executor of a `new Promise` throws rejects the promise.
         let open = self.open_executor == Some(span) && self.cx.sites_may_grow();
-        let sort_cmp = self.cx.sort_takes_errors(span);
         frame.any_calls_kept = !self.dyn_fn.forwarding
-            && !sort_cmp
             && declared_err.is_some_and(|t| self.allows_no_any(t))
             && !(open || exp.is_some_and(|t| self.cx.infers_any_error(t)));
         frame.err_fixed = declared_err.is_some_and(|t| !self.cx.mentions_err_var(t));
         frame.proxy_kept = throws.is_none() && !open && self.keeps_trap_errors(exp, exp_throws);
         frame.refusals_kept = throws.is_some() && self.clause_keeps_refusals(declared_err);
-        frame.tdz_kept =
-            !sort_cmp && declared_err.is_some_and(|t| self.allows_no_reference_error(t));
+        frame.tdz_kept = declared_err.is_some_and(|t| self.allows_no_reference_error(t));
         let saved = std::mem::replace(&mut self.f, frame);
         self.outer.push(saved);
         if let Some((g, m, _)) = member {
@@ -319,7 +328,13 @@ impl FnCx<'_, '_> {
                 continue;
             }
             let l = self.declare_local_mut(&p.name, *ty, LocalKind::Param, false);
-            self.note_readonly_array(l, p.ty.as_ref());
+            self.note_readonly_array(l, p.ty.as_deref());
+            if rejection && p.ty.is_none() && self.is_plain_error(*ty) {
+                self.f.plain_catch.push(l);
+            }
+            if rejection && self.cx.dynamic(*ty).is_some() {
+                self.f.value_catch.push(p.name.span);
+            }
             if std_int && p.ty.is_none() && self.cx.ty.is_int(*ty) {
                 locals.push(self.number_shadow(l));
             }
@@ -337,6 +352,14 @@ impl FnCx<'_, '_> {
             let l = self.declare_local_mut(&name, *ty, LocalKind::Param, false);
             declared.push(l);
         }
+        // (A list's function has it from around it.)
+        if let (true, Some(l)) = (
+            writes != Writes::No && self.jsx_row != Some(span),
+            declared.last(),
+        ) {
+            self.bind_output(*l);
+        }
+        self.rec_predicate(ret.map(|t| &**t));
         self.closure_never_prologue(params, &ptys, &mut locals);
         self.default_prologue(
             params
@@ -347,7 +370,15 @@ impl FnCx<'_, '_> {
                 } else {
                     n_params
                 })
-                .map(|(p, ty)| (&p.name, p.default.as_ref(), p.optional, p.ty.as_ref(), *ty)),
+                .map(|(p, ty)| {
+                    (
+                        &p.name,
+                        p.default.as_deref(),
+                        p.optional,
+                        p.ty.as_deref(),
+                        *ty,
+                    )
+                }),
             &mut locals,
         );
         self.flat_names(
@@ -358,7 +389,7 @@ impl FnCx<'_, '_> {
         self.destructure_params(
             params
                 .iter()
-                .map(|p| (&p.name, p.pattern.as_ref(), p.optional)),
+                .map(|p| (&p.name, p.pattern.as_deref(), p.optional)),
             &mut locals,
         );
         for (t, w) in ptys.iter_mut().zip(&wide) {
@@ -415,16 +446,16 @@ impl FnCx<'_, '_> {
         // Throwing only a typed proxy's trap errors where the expected type allows none: typed
         // by its body, and converted through the adapter (`proxy_trap_adapt`).
         let adapts = throws.is_none() && !open && self.trap_only_closure(declared_err, exp, &frame);
-        if adapts {
-            if let Some(err) = self.body_error_now(&frame) {
-                self.sort_cmp_throws(span, err);
-            }
-        }
         let declared_err = declared_err.filter(|_| !adapts);
         if declared_err.is_none() {
             self.provisional_slot(span, &frame.uncaught);
         }
         let err = self.closure_error(def, declared_err, &frame, clause);
+        if throws.is_some() {
+            if let Some(t) = &mut self.cx.fn_info_mut(def).declared_throws {
+                t.written = declared_err;
+            }
+        }
         self.cx.fn_value_depth -= 1;
         if rest {
             self.cx.fn_sites.rest_closures.insert(def);
@@ -482,7 +513,7 @@ impl FnCx<'_, '_> {
         let inner = crate::body::defaults::without_undefined(self.cx, ty)
             .filter(|_| crate::body::defaults::in_callee(self.cx, e, ty) && !p.optional);
         let (init, ty) = match inner {
-            Some(inner) => match self.own_default(e, ty, inner, p.ty.as_ref()) {
+            Some(inner) => match self.own_default(e, ty, inner, p.ty.as_deref()) {
                 Ok(d) => (d, inner),
                 Err(d) => (self.coerce(d, ty), ty),
             },
@@ -559,7 +590,9 @@ impl FnCx<'_, '_> {
         match body {
             ast::ArrowBody::Expr(e) => {
                 let voided = self.f.ret == Some(self.cx.ty.unit) && void_op(e).is_some();
+                let written = self.written_result(e);
                 let h = match self.f.ret {
+                    _ if written.is_some() => written.expect("ICE: written JSX"),
                     Some(_) if self.f.discards_value => {
                         let h = self.expr_stmt(e);
                         self.note_dropped(h.ty);
@@ -584,6 +617,7 @@ impl FnCx<'_, '_> {
                     None => {
                         // `(s) => log.push(s)` gives nothing: no function's type comes from `push`.
                         self.inferred_result(e);
+                        self.forwarded_result(e);
                         let shape = self.result_shape(e);
                         let h = self.expr(e, shape, Want::Move);
                         let h = self.void_read_result(h);

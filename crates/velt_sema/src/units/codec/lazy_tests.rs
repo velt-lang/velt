@@ -12,13 +12,14 @@ use super::{with_decode_stack, Arena, Codec, Reader, Writer};
 use crate::ctx::{Ctx, DefTable};
 use crate::defs::DefInfo;
 use crate::hir::{Expr, ExprKind, Lit, TyId};
+use crate::units::disk::bytes::Bytes;
 
 /// `t` encoded, as a unit's bytes and files.
-fn encoded<T: Codec>(t: &DefTable<T>) -> (Rc<Vec<u8>>, Rc<Vec<FileId>>) {
+fn encoded<T: Codec>(t: &DefTable<T>) -> (Rc<Bytes>, Rc<Vec<FileId>>) {
     let mut w = Writer::new();
     t.enc(&mut w);
     let (bytes, files) = w.finish();
-    (Rc::new(bytes), Rc::new(files))
+    (Rc::new(bytes.into()), Rc::new(files))
 }
 
 /// Each read path of a table decoded on demand, on a fresh table each: the entries it gives,
@@ -116,11 +117,46 @@ fn deep(levels: u32) -> Expr {
         ty: TyId(0),
         span: Span::DUMMY,
     };
-    let mut e = expr(ExprKind::Lit(Lit::Int(1)));
+    let mut e = expr(ExprKind::Lit(Lit::Int(velt_common::U128::new(1))));
     for _ in 0..levels {
         e = expr(ExprKind::Cast(Box::new(e)));
     }
     e
+}
+
+/// The head of a type's record is read apart ([`DefTable::adt_head`]): it says what the record says, of a
+/// table decoded on demand and of one that isn't, and nothing of an entry that is no type.
+#[test]
+fn a_type_s_head_says_what_its_record_says() {
+    let checks = |cx: &Ctx| -> usize {
+        let (bytes, files) = encoded(&cx.info);
+        let arena = Arena::default();
+        // SAFETY: every value decoded here is dropped in this function, before `arena`.
+        let mut r = unsafe { Reader::over_unit(&bytes, 0, &files, &arena) };
+        let lazy: DefTable<DefInfo> = Codec::dec(&mut r);
+        let mut types = 0;
+        for i in 0..cx.info.len() {
+            let want = match &cx.info[i] {
+                DefInfo::Adt(a) => Some((a.qual_name.clone(), a.kind, a.generics.len())),
+                _ => None,
+            };
+            types += usize::from(want.is_some());
+            for t in [&lazy, &cx.info] {
+                let head = t.adt_head(i).map(|h| (h.qual_name, h.kind, h.generics));
+                assert_eq!(head, want, "entry {i}");
+            }
+        }
+        types
+    };
+    let (inspect, found) = inspect_once(checks);
+    let hook = Hook {
+        inspect: Some(inspect),
+        program_facts: false,
+    };
+    let (program, diags) = check_by_units(super::hir_tests::SRC, hook);
+    assert!(program.is_some(), "the program checks: {diags:?}");
+    let types = found.lock().unwrap().take();
+    assert!(types.is_some_and(|n| n > 100), "std's types: {types:?}");
 }
 
 /// A unit opened with sema's decode stack decodes an entry deeper than an ordinary stack holds
@@ -170,9 +206,9 @@ fn a_damaged_entry_marks_its_unit_and_does_not_stop_the_check() {
     let at = (bytes.windows(7))
         .position(|w| w == b"\x06second")
         .expect("the entry");
-    let mut damaged = (*bytes).clone();
+    let mut damaged = bytes.to_vec();
     damaged[at] = 0x7f;
-    let damaged = Rc::new(damaged);
+    let damaged = Rc::new(damaged.into());
     // SAFETY: what is decoded is dropped in this function, before `arena`.
     let mut r = unsafe { Reader::over_unit(&damaged, 0, &files, &arena) };
     let t: DefTable<String> = Codec::dec(&mut r);
@@ -186,11 +222,11 @@ fn a_damaged_entry_marks_its_unit_and_does_not_stop_the_check() {
     // and the second two bytes long, which the framing's total still allows.
     let two: DefTable<String> = vec![String::new(), String::new()].into();
     let (bytes, files) = encoded(&two);
-    let mut empty = (*bytes).clone();
+    let mut empty = bytes.to_vec();
     let ends = empty.len() - 8;
     assert_eq!(&empty[ends..], &[1, 0, 0, 0, 2, 0, 0, 0]);
     empty[ends] = 0;
-    let empty = Rc::new(empty);
+    let empty = Rc::new(empty.into());
     // SAFETY: as above.
     let mut r = unsafe { Reader::over_unit(&empty, 0, &files, &arena) };
     let t: DefTable<String> = Codec::dec(&mut r);

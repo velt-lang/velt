@@ -4,11 +4,12 @@
 /// A package manifest: the one `export const pkg: Package = { … }` of a `package.velt`.
 export type Package = {
   /// The package name, which is also its import path: one or more segments joined by `/`
-  /// (`text-kit`, `acme/auth`), each of lowercase letters and digits, starting with a letter, words
-  /// joined by single `-` or `_`. `std`, `velt` and Windows device names (`con`, `nul`, …) are
+  /// (`text-kit`, `acme/auth`, `acme/3d`), each of lowercase letters and digits, words joined by
+  /// single `-` or `_`. The first starts with a letter; each has a letter somewhere. `std`, `velt` and Windows device names (`con`, `nul`, …) are
   /// reserved.
   name: string;
-  /// A semantic version, such as `"0.1.0"`.
+  /// A semantic version, such as `"0.1.0"`. A member of a workspace may write `"workspace"`: it has the
+  /// `version` of `velt.workspace.velt` then.
   version: string;
   /// The velt versions that build the package, such as `"0.1"`: the newest installed `0.1.x`
   /// (`"0.1.3"`: at least `0.1.3`; `"=0.1.3"`: exactly). The velt launcher runs that
@@ -35,13 +36,18 @@ export type Package = {
   /// Dependencies by package name: a semver requirement (`"^1.2"`), a `DependencySource`, or
   /// `"workspace"` in a member of a workspace (another member, or the workspace's requirement).
   dependencies?: Record<string, Dependency>;
+  /// Dependencies of the package's own tests, benches and tools, written as in `dependencies`. Whoever
+  /// depends on the package doesn't get them, `velt publish` leaves them out, and what the package
+  /// exports (its modules under `src/`, tests aside, and its `entry`) can't import them.
+  /// `velt add --dev <package>` adds one.
+  devDependencies?: Record<string, Dependency>;
   /// Import aliases, like TypeScript's `compilerOptions.paths`: `{ "@app/*": "src/*" }`. A
   /// pattern and its target have at most one `*`, at the end; targets stay inside the package.
   paths?: Record<string, string>;
   /// Conditional imports, like Node's `imports`: `#name` → a file, or the files per build
   /// condition, `{ "#io": { js: "./src/io/js.velt", default: "./src/io/native.velt" } }`. The first
-  /// condition the build has wins; `default` comes last. A `#name` resolves only in the package's
-  /// own modules.
+  /// condition the build has wins; `default` comes last. `development` is every build's but a
+  /// `--release` one's. A `#name` resolves only in the package's own modules.
   imports?: Record<string, Import>;
   /// The JavaScript of the host modules the package's `declare host("m")` functions import, for
   /// the glue a `velt build --host <package>` build writes: `{ kv: "./src/kv.mjs" }`.
@@ -51,6 +57,10 @@ export type Package = {
   /// Makes the package a host package: `velt build --host <package>` builds programs for the
   /// JavaScript platform it describes.
   host?: Host;
+  /// Programs for the command line of the projects that depend on the package, by name: with
+  /// `{ pack: "src/tools/pack.velt" }`, `velt pack` runs it there, and so does `velt tool <package>
+  /// pack`. One runs only when somebody types its name.
+  tools?: Record<string, Tool>;
   /// How the package's modules compile JSX.
   jsx?: Jsx;
   /// Build-time constants, as Vite's `define`: `{ __DEV__: "false" }`. Each value is the source
@@ -61,7 +71,7 @@ export type Package = {
   /// The package's native code: the C libraries its `declare c` functions name.
   native?: Native;
   /// The packages with native code (C libraries) the program allows:
-  /// `["sqlite"]` from the registry (or a local path), `{ name: "llama", git: "https://…" }` from
+  /// `["velt/db/sqlite"]` from the registry (or a local path), `{ name: "llama", git: "https://…" }` from
   /// that repository, `{ name: "duck", url: "https://…/releases/download/" }` from archives under
   /// that prefix. Installing or building with any other package that has native code, or with a
   /// listed one from another source, is an error. Only the root package's applies.
@@ -92,6 +102,18 @@ export type Package = {
 /// `default` (every build), and a host package's own condition (`Host.condition`), which only a
 /// `velt build --host` build for that package has.
 export type Import = string | Record<string, string>;
+
+/// A program a package brings for its users' command line: its root file, a `/`-separated path below
+/// `src/`, or an object that says what it does too.
+export type Tool = string | ToolEntry;
+
+/// A tool with a description.
+export type ToolEntry = {
+  /// The tool's root file, a `/`-separated path below `src/`: `"src/tools/pack.velt"`.
+  entry: string;
+  /// One line about the tool, which `velt --help` shows in a project that has it.
+  description?: string;
+};
 
 /// A host package's platform (`velt build --host <package>`): the compiler knows no platform, so
 /// everything a platform needs is here.
@@ -193,6 +215,19 @@ export type Build = {
   /// `"znver4"`. `--cpu` and `VELT_CPU` take precedence; a CPU of another architecture does not
   /// apply to a build for this one.
   cpu?: string;
+  /// How the program is built for WebAssembly.
+  wasm?: Wasm;
+};
+
+/// How a package's program is built for WebAssembly.
+export type Wasm = {
+  /// Runs the program's tasks on several threads in a browser, as `velt build --threads`: tasks on
+  /// workers, locks and channels work as in a native program. For `wasm32-unknown-unknown`; other
+  /// builds do not use it. The page needs the headers
+  /// `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`;
+  /// without them the program runs on one thread. Only the root package's applies; a browser build
+  /// without threads names the dependencies that ask for them.
+  threads?: bool;
 };
 
 export type Workers = {
@@ -269,10 +304,12 @@ export type CLibrary = {
   /// after the package root: `["native/glfw/include"]` is `-Inative/glfw/include`, for bundled
   /// sources written for an include path.
   includes?: string[];
-  /// What targets with a build condition (`darwin`, `linux`, `win32`, `native`, `default`)
+  /// What targets with a build condition (`darwin`, `ios`, `linux`, `android`, `win32`, `native`, `default`)
   /// compile and link besides `sources`, `defines` and `includes`: `{ darwin: { sources:
   /// ["native/cocoa.m"], links: ["framework:Cocoa"] } }`. Every condition the build has applies,
-  /// in the order written. Only for a library with `sources`.
+  /// in the order written, but `darwin` not to iOS where there is an `ios`, nor `linux` to Android
+  /// where there is an `android`. Only for a library with `sources`, its own or here: one with none of
+  /// its own is there only on the targets that have some here.
   platforms?: Record<string, CPlatform>;
 };
 

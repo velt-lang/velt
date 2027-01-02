@@ -24,6 +24,8 @@ pub(crate) struct NestedItem {
     pub lo: u32,
     pub hi: u32,
     pub name: String,
+    /// Its name with those of the functions around it, which no other item has.
+    pub qual: String,
     pub item: Item,
 }
 
@@ -45,20 +47,32 @@ enum Found<'m> {
 pub(super) fn declare_nested(cx: &mut Ctx, defs: &mut Vec<DefId>, ms: &[usize]) {
     let mut used = FxHashSet::default();
     for &m in ms {
-        let module = &cx.modules[m];
-        for item in &module.ast.items {
-            let Some(name) = item_name(item) else {
-                continue;
-            };
-            let qual = cx.qualify(m, name);
-            let class = match (&item.kind, cx.scopes[m].items.get(name)) {
-                (ast::ItemKind::Struct(_) | ast::ItemKind::Class(_), Some(Item::Def(d))) => {
-                    Some(*d)
-                }
-                _ => None,
-            };
-            item_bodies(cx, m, item, &qual, (&[], &[]), class, defs, &mut used);
-        }
+        declare_nested_in(cx, defs, (m, 0), &mut used);
+    }
+}
+
+/// [`declare_nested`] of the items of module `m` from `from` on.
+pub(super) fn declare_nested_from(cx: &mut Ctx, defs: &mut Vec<DefId>, m: usize, from: usize) {
+    declare_nested_in(cx, defs, (m, from), &mut FxHashSet::default());
+}
+
+fn declare_nested_in(
+    cx: &mut Ctx,
+    defs: &mut Vec<DefId>,
+    (m, from): (usize, usize),
+    used: &mut FxHashSet<String>,
+) {
+    let module = &cx.modules[m];
+    for item in &module.ast.items[from..] {
+        let Some(name) = item_name(item) else {
+            continue;
+        };
+        let qual = cx.qualify(m, name);
+        let class = match (&item.kind, cx.scopes[m].items.get(name)) {
+            (ast::ItemKind::Struct(_) | ast::ItemKind::Class(_), Some(Item::Def(d))) => Some(*d),
+            _ => None,
+        };
+        item_bodies(cx, m, item, &qual, (&[], &[]), class, defs, used);
     }
 }
 
@@ -239,6 +253,7 @@ fn fn_body<'m>(
             lo: scope.lo,
             hi: scope.hi,
             name: ident.name.clone(),
+            qual: q.clone(),
             item: it,
         });
         item_bodies(cx, m, item, &q, (&locals, tparams), inner_class, defs, used);
@@ -475,6 +490,6 @@ fn reject_nested_statics(cx: &mut Ctx, item: &ast::Item) {
 // The encoding of a finished unit (`units::codec`): every field, so a new one fails to build.
 crate::units::codec::structs! {
     NestedItem {
-        module, lo, hi, name, item,
+        module, lo, hi, name, qual, item,
     }
 }

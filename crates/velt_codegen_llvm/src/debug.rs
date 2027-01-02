@@ -48,9 +48,14 @@ impl DebugInfo {
             files: vec![],
             subroutine_type: 0,
         };
-        let cwd = std::env::current_dir()
-            .map(|p| p.display().to_string().replace('\\', "/"))
-            .unwrap_or_default();
+        // An optimized program is one to give away: it doesn't say where it was built, and a
+        // debugger looks for its files from the directory it is started in.
+        let cwd = match optimized {
+            true => ".".to_string(),
+            false => std::env::current_dir()
+                .map(|p| p.display().to_string().replace('\\', "/"))
+                .unwrap_or_default(),
+        };
         for path in &program.files {
             let (name, dir) = file_and_directory(path, &cwd);
             let id = d.node(format!(

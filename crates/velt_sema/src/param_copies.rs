@@ -25,6 +25,7 @@ use velt_syntax::visit::{self, Visit};
 
 use crate::ast_walk::children_mut;
 use crate::ast_walk_mut::MutWalk;
+use crate::to_rewrite::Looks;
 use crate::SourceModule;
 
 /// The prefix of a renamed parameter (module docs).
@@ -79,10 +80,11 @@ pub(crate) struct Copied {
 }
 
 /// The program with its arrows' assigned parameters copied (`None`: no arrow assigns one).
-pub(crate) fn rewrite(modules: &[SourceModule]) -> Option<Copied> {
+pub(crate) fn rewrite(modules: &[SourceModule], looks: &Looks) -> Option<Copied> {
+    let look = looks.of("look: param_copies", modules);
     // Std is not scanned: none of its arrows assigns a parameter, which was an error before.
-    let done = crate::kept_scans::each("param_copies", modules, |_, m| {
-        (!m.is_std && found_in(&m.ast)).then(|| {
+    let done = crate::kept_scans::each("param_copies", modules, |i, m| {
+        (!m.is_std && look[i].assigned_param && found_in(&m.ast)).then(|| {
             let mut rw = Rw::default();
             let m = m.changed(|items| items.iter_mut().for_each(|i| rw.item(i)));
             (m, rw.renamed)
@@ -103,12 +105,17 @@ fn found_in(m: &ast::Module) -> bool {
     f.0
 }
 
+/// Is `e` an arrow that assigns one of its parameters that may be renamed?
+pub(crate) fn assigns_param(e: &ast::Expr) -> bool {
+    !renamed(e).is_empty()
+}
+
 /// Does some arrow assign one of its parameters that may be renamed?
 struct Finds(bool);
 
 impl<'a> Visit<'a> for Finds {
     fn expr(&mut self, e: &'a ast::Expr) {
-        if !self.0 && matches!(e.kind, E::Arrow { .. }) && !renamed(e).is_empty() {
+        if !self.0 && assigns_param(e) {
             self.0 = true;
         }
     }
@@ -368,7 +375,7 @@ fn copy_params(
             span: name.span,
         };
         lets.push(ast::Stmt {
-            kind: S::Var(ast::VarDecl {
+            kind: S::Var(Box::new(ast::VarDecl {
                 kind: ast::VarKind::Let,
                 pattern: ast::Pattern {
                     id: ast::NodeId(u32::MAX),
@@ -380,7 +387,7 @@ fn copy_params(
                 span: name.span,
                 c_const: false,
                 c_global: None,
-            }),
+            })),
             span: name.span,
         });
     }
@@ -403,10 +410,10 @@ fn copy_params(
                 kind: S::Return(Some(value)),
                 span: at,
             });
-            *body = ast::ArrowBody::Block(ast::Block {
+            *body = ast::ArrowBody::Block(Box::new(ast::Block {
                 stmts: lets,
                 span: at,
-            });
+            }));
         }
     }
 }

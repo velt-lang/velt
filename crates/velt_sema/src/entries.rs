@@ -23,9 +23,14 @@ pub(crate) struct EntryFacts {
     /// In a check by units: the objects whose functions the program doesn't call though the build
     /// could link them ([`conflict`]).
     off: Vec<&'static str>,
+    /// In a check by units: what [`unit_links`] said of each object asked about, for as long as
+    /// `off` is what it was.
+    links: std::cell::RefCell<Vec<(&'static str, bool)>>,
     /// In a check by units: the hooks of the executor's object lowering may call, once the program
     /// calls one of it ([`take_from_unit`]).
     executor_hooks: Vec<DefId>,
+    /// The executor's exports are its object's ([`leave_exports`]).
+    exports_left: bool,
     /// `CheckOptions::entry_world`.
     pub(crate) world: bool,
 }
@@ -43,8 +48,7 @@ fn program_s_own(name: &str) -> bool {
         velt_common::std_hook!(process_exit),
     ];
     // Asked of every function of std a check reads.
-    static CALLS_OUT: std::sync::OnceLock<rustc_hash::FxHashSet<String>> =
-        std::sync::OnceLock::new();
+    static CALLS_OUT: std::sync::OnceLock<rustc_hash::FxHashSet<&str>> = std::sync::OnceLock::new();
     let calls_out = CALLS_OUT.get_or_init(|| {
         (velt_common::std_hooks::prebuilt::calls_out().map(|h| h.qualified())).collect()
     });
@@ -147,7 +151,7 @@ fn object_of(cx: &Ctx, d: DefId, kind: Entry) -> &'static str {
 
 /// The prebuilt hook named `name` (its index in `HOOKS`), told once for every hook.
 fn hook_of(name: &str) -> Option<usize> {
-    static BY_NAME: OnceLock<FxHashMap<String, usize>> = OnceLock::new();
+    static BY_NAME: OnceLock<FxHashMap<&'static str, usize>> = OnceLock::new();
     let by_name = BY_NAME.get_or_init(|| {
         (HOOKS.iter().enumerate())
             .filter(|(_, h)| h.prebuilt && matches!(h.sig, Sig::Fn(_)))
@@ -157,8 +161,20 @@ fn hook_of(name: &str) -> Option<usize> {
     by_name.get(name).copied()
 }
 
-/// In a check by units, does the build link `object` and those it calls for this program?
-fn unit_links(cx: &Ctx, object: &str) -> bool {
+/// In a check by units, does the build link `object` and those it calls for this program? The walk
+/// of what is live asks it of nearly every function of std it reaches.
+fn unit_links(cx: &Ctx, object: &'static str) -> bool {
+    let told = |&(o, links): &(&str, bool)| (o == object).then_some(links);
+    if let Some(links) = cx.entry.links.borrow().iter().find_map(told) {
+        return links;
+    }
+    let links = all_linked(cx, object);
+    cx.entry.links.borrow_mut().push((object, links));
+    links
+}
+
+/// [`unit_links`], looked up.
+fn all_linked(cx: &Ctx, object: &str) -> bool {
     let Some(linked) = cx.unit_objects.and_then(|l| l.prebuilt) else {
         return false;
     };
@@ -203,7 +219,7 @@ pub(crate) fn take_from_unit(cx: &mut Ctx, d: DefId) -> bool {
         if cx.entry.executor_hooks.is_empty() {
             cx.entry.executor_hooks = (prebuilt::of_object(prebuilt::EXECUTOR, false, false))
                 .filter(|(_, h)| h.lowered)
-                .filter_map(|(_, h)| cx.prelude_fn(&h.qualified()))
+                .filter_map(|(_, h)| cx.prelude_fn(h.qualified()))
                 .collect();
         }
         let hooks = std::mem::take(&mut cx.entry.executor_hooks);
@@ -268,6 +284,7 @@ pub(crate) fn conflict(cx: &mut Ctx, live: &FxHashSet<DefId>) -> bool {
         off.join(", ")
     ));
     cx.entry.off.extend(off);
+    cx.entry.links.get_mut().clear();
     let gone: Vec<DefId> = (cx.entries.iter())
         .filter(|(&d, &kind)| !unit_links(cx, object_of(cx, d, kind)))
         .map(|(&d, _)| d)
@@ -301,11 +318,13 @@ pub(crate) fn leave_exports(cx: &mut Ctx, exported: &mut rustc_hash::FxHashSet<D
                 && unit_links(cx, prebuilt::EXECUTOR)
                 && l.entries.is_some_and(|entry| entry(start).is_some())
         }
-        None => {
-            crate::body::lazy_std::entries_linked(cx)
-                && (cx.loads.and_then(|l| l.entries)).is_some_and(|entry| entry(start).is_some())
-        }
+        None => match cx.loads.and_then(|l| l.entries) {
+            Some(entry) => crate::body::lazy_std::entries_linked(cx) && entry(start).is_some(),
+            // A kept check's reload has no build to ask, also where it can load: what its check was told.
+            None => cx.entry.exports_left,
+        },
     };
+    cx.entry.exports_left = there;
     if there {
         for d in own {
             exported.remove(&d);
@@ -363,8 +382,9 @@ pub fn is_entry(p: &hir::Program, d: DefId) -> bool {
         })
 }
 
-/// The facts of a program (`noteStdUse`, `stdUsed`) std's code in `p` notes, and those it reads.
-pub fn facts(p: &hir::Program) -> (Vec<String>, Vec<String>) {
+/// The facts of a program (`noteStdUse`, `stdUsed`) std's code in `p` notes, each with the name of
+/// the function that does, and those it reads.
+pub fn facts(p: &hir::Program) -> (Vec<(String, String)>, Vec<String>) {
     use crate::hir::{Callee, ExprKind as E, Intrinsic as I};
     let (mut noted, mut read) = (vec![], vec![]);
     for d in &p.defs {
@@ -379,16 +399,16 @@ pub fn facts(p: &hir::Program) -> (Vec<String>, Vec<String>) {
             };
             if let Some(E::Lit(hir::Lit::Str(n))) = args.first().map(|a| &a.kind) {
                 match i {
-                    I::NoteStdUse => noted.push(n.clone()),
+                    I::NoteStdUse => noted.push((f.name.clone(), n.clone())),
                     _ => read.push(n.clone()),
                 }
             }
         });
     }
-    for list in [&mut noted, &mut read] {
-        list.sort_unstable();
-        list.dedup();
-    }
+    noted.sort_unstable();
+    noted.dedup();
+    read.sort_unstable();
+    read.dedup();
     (noted, read)
 }
 

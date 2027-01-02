@@ -22,7 +22,7 @@ async function main() {
   let failed: i64 = 0;
   for (let round: i64 = 0; round < 300000; round++) {
     try {
-      const ps: Promise<i64, Failed | Other>[] = [a(round), b(round), b(round)];
+      const ps: Promise<i64>[] = [a(round), b(round), b(round)];
       await Promise.all(ps);
     } catch (e) {
       failed += e instanceof Failed ? 1 : 1000000;

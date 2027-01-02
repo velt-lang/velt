@@ -34,12 +34,18 @@ pub struct Launch {
     pub env: Vec<(OsString, OsString)>,
     /// `--exe` mode: the version's output path (see `versions`), retired once it has exited.
     pub output: Option<PathBuf>,
+    /// Starts in a process group of its own (Unix), which ends with it while it builds: what it runs
+    /// to build (generators) with it. On Windows the job object ends them.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub own_group: bool,
 }
 
 /// A running version of the program.
 pub struct Running {
     child: Child,
     output: Option<PathBuf>,
+    #[cfg(unix)]
+    own_group: bool,
 }
 
 impl Drop for Running {
@@ -52,11 +58,17 @@ impl Drop for Running {
 
 impl Running {
     /// Start `launch` with inherited stdio. On Windows the program joins the supervisor's job, so
-    /// it cannot outlive the supervisor (Unix: the terminal's process group does that).
+    /// it cannot outlive the supervisor (Unix: a host ends itself, `orphan`; an executable of `--exe`
+    /// ends with the terminal's process group).
     pub fn start(launch: &Launch) -> Result<Running, String> {
-        let child = Command::new(&launch.program)
-            .args(&launch.args)
-            .envs(launch.env.iter().map(|(k, v)| (k, v)))
+        let mut command = Command::new(&launch.program);
+        command.args(&launch.args);
+        command.envs(launch.env.iter().map(|(k, v)| (k, v)));
+        #[cfg(unix)]
+        if launch.own_group {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        let child = command
             .spawn()
             .map_err(|e| format!("cannot start `{}`: {e}", launch.program.display()))?;
         #[cfg(windows)]
@@ -65,6 +77,8 @@ impl Running {
         Ok(Running {
             child,
             output: launch.output.clone(),
+            #[cfg(unix)]
+            own_group: launch.own_group,
         })
     }
 
@@ -83,6 +97,25 @@ impl Running {
         // Reaped: the pid may be reused from now on.
         super::interrupt::untrack(self.id());
         Some(code)
+    }
+
+    /// Asks the program to stop, as [`Running::stop`] does, without waiting; one that can't be asked is
+    /// killed.
+    pub fn ask(&mut self, handover: &Handover) {
+        if self.exited().is_none() && !self.ask_to_stop(handover) {
+            let _ = self.child.kill();
+        }
+    }
+
+    /// Kills the program if it still runs, and cleans up after it: its output path.
+    pub fn end(mut self, handover: &Handover) -> Option<PathBuf> {
+        self.end_now(handover);
+        self.output.take()
+    }
+
+    /// How the program ended, once it has.
+    pub fn ended(&mut self) -> Option<ExitStatus> {
+        self.wait_status(Duration::ZERO)
     }
 
     /// How the program ended, waiting up to `within` for it to end; `None` if it still runs.
@@ -124,6 +157,18 @@ impl Running {
     /// End a program that has not started running user code (a JIT host before `go`): no
     /// graceful stop needed.
     pub fn kill(mut self, handover: &Handover) {
+        #[cfg(unix)]
+        if let (true, Ok(group)) = (
+            self.own_group && self.exited().is_none(),
+            i32::try_from(self.id()),
+        ) {
+            // SAFETY: a plain system call; the group's leader is our child, not yet reaped.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+        }
+        self.end_now(handover);
+    }
+
+    fn end_now(&mut self, handover: &Handover) {
         let _ = self.child.kill();
         super::interrupt::untrack(self.id());
         let _ = self.child.wait();

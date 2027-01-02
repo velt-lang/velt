@@ -1,0 +1,8 @@
+// An empty object that is a property of a literal made as an `any` takes keys too
+// (#8399).
+// check: no leaks
+const nested: any = { in: {}, deep: { er: {} } };
+nested.in.a = 1;
+nested.in[7] = "seven";
+nested.deep.er.d = [4];
+console.log(JSON.stringify(nested), Object.keys(nested.in).join(), nested.deep.er.d[0]);

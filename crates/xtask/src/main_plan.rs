@@ -3,8 +3,9 @@
 //!
 //! - `main (ubuntu-latest)`, on every push: it builds and saves Linux's build cache (and
 //!   `clang-objects` saves what the run that tested the commit compiled);
-//! - the gate, `main (<os>)` (.github/workflows/main-gate.yml): per OS a test job per test shard
-//!   (`os::TEST_SHARDS`) and the goldens' build and shards (queue-goldens.yml, `os::GOLDEN_SHARDS`).
+//! - the gate, `main (<os>)` (.github/workflows/main-gate.yml): per OS a job for what isn't a test,
+//!   the tests' build and shards as a merge train has them (queue-tests.yml,
+//!   `queue_checks::TEST_SHARDS`) and the goldens' (queue-goldens.yml, `os::GOLDEN_SHARDS`).
 //!
 //! Which OSes the gate runs on ([`decide`]):
 //!
@@ -25,6 +26,7 @@ use std::path::Path;
 use crate::graph::Graph;
 use crate::os;
 use crate::plan::Plan;
+use crate::queue_checks;
 use crate::train_steps;
 
 const WINDOWS_MACOS: &[&str] = &["windows-latest", "macos-latest"];
@@ -94,15 +96,16 @@ pub fn decide(
 }
 
 /// The `$GITHUB_OUTPUT` lines for `d`: `cache`, `gate_os` and the shards of each of its OSes
-/// (`test_shards`, `golden_shards`), and how much of the VIR identity the golden shards compare
+/// (`test_shards`, `unit_shards`, `golden_shards`), and how much of the VIR identity the golden shards compare
 /// (`vir_identity`: the whole gate's plan, as the queue's `--full` gives it).
 pub fn github_output_text(d: &Decision) -> String {
     let quoted: Vec<String> = d.gate.iter().map(|os| format!("\"{os}\"")).collect();
+    let (tests, units) = queue_checks::shards(&d.gate, false);
     format!(
-        "cache={}\ngate_os=[{}]\ntest_shards={}\ngolden_shards={}\nvir_identity={}\n",
+        "cache={}\ngate_os=[{}]\ntest_shards={tests}\nunit_shards={units}\ngolden_shards={}\n\
+         vir_identity={}\n",
         d.cache,
         quoted.join(","),
-        os::test_shards_json(&d.gate),
         os::golden_shards_json(&d.gate),
         Plan::everything("--full").vir_identity_queue(),
     )
@@ -253,18 +256,51 @@ mod tests {
             let found = text.lines().find_map(|l| l.strip_prefix(prefix.as_str()));
             found.unwrap_or_default().to_string()
         };
-        assert!(line("test_shards").contains(r#""windows-latest":["1/3","2/3","3/3"]"#));
+        // A train's shards: jobs that each build everything ran into their time limit.
+        let (tests, units) = queue_checks::shards(os::QUEUE_OSES, false);
+        assert_eq!(line("test_shards"), tests);
+        assert_eq!(line("unit_shards"), units);
+        assert!(tests.contains(r#""macos-latest":["1/7","#), "{tests}");
         assert!(line("golden_shards").contains(r#""windows-latest":["1/10","2/10","#));
         // The VIR identity's sample, as in the queue, never every golden (`all`).
         assert_eq!(line("vir_identity"), "sample", "{text}");
         let none = github_output_text(&decide(Event::Push, Tested::Queue, false, None));
         assert!(
-            none.contains("gate_os=[]\ntest_shards={}\ngolden_shards={}\n"),
+            none.contains("gate_os=[]\ntest_shards={}\nunit_shards={}\ngolden_shards={}\n"),
             "{none}"
         );
         let nightly = github_output_text(&decide(Event::Schedule, Tested::No, false, None));
         assert!(nightly.starts_with("cache=false\n"), "{nightly}");
         assert!(!nightly.contains("ubuntu"), "{nightly}");
+    }
+
+    /// The gate's workflow takes the shards from the plan, runs what isn't a test beside them, and
+    /// passes only when every job did.
+    #[test]
+    fn the_gate_runs_the_tests_as_a_train_does() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let ci = read(".github/workflows/ci.yml");
+        for name in ["test_shards", "unit_shards", "golden_shards"] {
+            let output = format!("      {name}: ${{{{ steps.plan.outputs.{name} }}}}\n");
+            let input = format!(
+                "      {name}: ${{{{ toJSON(fromJSON(needs.main-plan.outputs.{name} || '{{}}')[matrix.os]) }}}}\n"
+            );
+            assert_eq!(ci.matches(&output).count(), 1, "ci.yml: `{output}`");
+            assert_eq!(ci.matches(&input).count(), 1, "ci.yml: `{input}`");
+        }
+        let gate = read(".github/workflows/main-gate.yml");
+        for want in [
+            "uses: ./.github/workflows/queue-tests.yml",
+            "shards: ${{ inputs.test_shards }}",
+            "unit_shards: ${{ inputs.unit_shards }}",
+            "run: cargo xtask check --full --part lint,steps\n",
+            "save-cache: ${{ runner.os != 'Linux' }}",
+            "needs: [check, tests, golden]\n    if: always()",
+            "[ \"$CHECK\" = success ] && [ \"$TESTS\" = success ] && [ \"$GOLDENS\" = success ]",
+        ] {
+            assert_eq!(gate.matches(want).count(), 1, "main-gate.yml: `{want}`");
+        }
     }
 
     #[test]

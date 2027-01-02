@@ -103,7 +103,11 @@ pub(super) fn note(cx: &mut Ctx) {
     let mut taken: Vec<TyId> = vec![];
     // The function types the program holds as `any`.
     let mut held: Vec<TyId> = vec![];
+    // The methods of object literals.
+    let literals = cx.written_literals(|m| uses.writes(m));
+    let mut methods: Vec<TyId> = vec![];
     while let Some(t) = work.pop() {
+        velt_common::give_up::point();
         if cx.has_type_params(t) || !seen.insert(t) {
             continue;
         }
@@ -145,8 +149,16 @@ pub(super) fn note(cx: &mut Ctx) {
                 members(cx, *d, args, &uses, &mut taken, &mut work);
             }
             TyKind::Adt(..) => work.extend(cx.union_members(t).unwrap_or_default()),
+            TyKind::Dyn(iface, args) => {
+                cx.written_methods((*iface, args), &literals, &mut methods);
+                work.extend(args);
+            }
             _ => work.extend(crate::types::children(&k)),
         }
+    }
+    // Also where no function is held: another literal's method, read as a value, is one.
+    for t in methods {
+        cx.note_method_view(t);
     }
     // In the order the types were made, which doesn't depend on the walk.
     taken.sort_unstable_by_key(|t| t.0);
@@ -165,6 +177,7 @@ pub(super) fn note(cx: &mut Ctx) {
     let places = generic_places(cx);
     let mut noted: FxHashSet<TyId> = FxHashSet::default();
     for t in stored {
+        velt_common::give_up::point();
         for f in cx.fn_types_in(t) {
             if cx.has_type_params(f) || !cx.takes_any_error(f) || !noted.insert(f) {
                 continue;

@@ -49,6 +49,7 @@ mod eh_pads;
 mod eh_seh;
 mod entry;
 mod externs;
+mod finished;
 mod function;
 mod hook_libraries;
 mod ids;
@@ -77,17 +78,20 @@ pub use cpu::{
     required_features, x86_features_from_macros, ARM_FEATURES, DEFAULT_X86_CPU, X86_FEATURES,
     X86_FEATURE_MACROS,
 };
-pub use dev::{DevSession, JitProgram, Reload};
+pub use dev::{
+    called_as, reader, Called, DevSession, Edited, FunctionRead, JitProgram, Reload, Rest, Whole,
+};
+pub use finished::Finished;
 pub use hook_libraries::{
-    hook_library_foreign_import, hook_library_open, load_hook_library, open_hook_library,
-    ForeignImport,
+    hook_library_foreign_import, hook_library_open, load_hook_library, load_lasting_library,
+    open_hook_library, ForeignImport,
 };
 pub use isa::has_thread_local_data;
 pub use kept::{
     call_shape, Code, CodeData, CodeLines, CodePosition, CodeReloc, CodeUnwind, Extent, Hole,
-    KeptCode, Placed, SharedStatic, Target as CodeTarget, TypeName,
+    KeptCode, Placed, Refs, SharedStatic, Stored, Target as CodeTarget, TypeName,
 };
-pub use ready::{compile_functions, emit_ready, Prepare, Ready};
+pub use ready::{compile_functions, compiled_by, emit_ready, Before, Keyed, Prepare, Ready};
 
 /// Internal result type: errors are human-readable messages.
 pub(crate) type CodegenResult<T> = Result<T, String>;
@@ -103,6 +107,10 @@ pub struct CodegenOptions {
     /// `--cpu` (`baseline`, `x86-64-v2`, `native`, an LLVM CPU name; see `cpu`); `None`: the
     /// default, [`DEFAULT_X86_CPU`] on x86_64 (`native` when `target` is empty or `native`).
     pub cpu: Option<String>,
+    /// The object goes into a shared library that another program loads (`velt build --emit
+    /// lib`): thread-local values by TLS descriptors, as room for `initialexec` ones is there
+    /// only at a program's start (the LLVM backend alone).
+    pub library: bool,
 }
 
 /// CONTRACT: emit a relocatable object file (COFF / Mach-O / ELF per target) for the program.
@@ -153,6 +161,7 @@ pub fn emit_object_freeing(
             cache,
             kept: None,
             ready: None,
+            used: None,
             jobs,
         },
         timings,
@@ -176,6 +185,7 @@ pub fn emit_object_keeping(
             cache,
             kept: Some(kept),
             ready: None,
+            used: None,
             jobs,
         },
         timings,
@@ -197,6 +207,7 @@ fn emit_object_on(
             cache,
             kept: None,
             ready: None,
+            used: None,
             jobs,
         },
         timings,

@@ -212,7 +212,7 @@ impl FnLower<'_, '_> {
         let &(_, constant) = (hir.symbol_members().all(o).iter()).find(|(n, _)| n == name)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_symbol_get];
-        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        self.cx.std_hook_if_loaded(hook.qualified())?;
         let (_, v) = self.prelude_record(rec)?;
         let symbol_ty = self.cx.intern(TyKind::Symbol);
         let symbol = self.expr(&hir::Expr {
@@ -449,11 +449,80 @@ impl FnLower<'_, '_> {
             let this = ty::Record::arg(self.any_this(data, ty));
             let k = ty::Str::arg(Operand::Copy(Place::local(key)));
             hooks::record_defined_get(self, [v], this, k).emit_to(self, out.clone());
-            self.ret_status(ST_OK);
+            self.ret_asked(data, key, ty);
             self.switch_to(plain);
         }
-        self.record_get_into(&r, (data, key), out, ty);
-        self.ret_status(ST_OK);
+        self.record_get_told(&r, (data, key), out, ty);
+    }
+
+    /// `record_get_into` and the slot's answer: [`ST_HOLDS`](super::any_member::ST_HOLDS) where a
+    /// conversion asks for it and the record has the key, which the search for the value has told, but
+    /// for a record of `T | undefined`: there an absent value may be either, and the `has` slot tells.
+    fn record_get_told(
+        &mut self,
+        r: &Ready,
+        (data, key): (vir::Local, vir::Local),
+        out: &Place,
+        ty: TyId,
+    ) {
+        let option = matches!(self.cx.kind(r.ret), TyKind::Option(..));
+        if !option || !self.record_asked(ty) {
+            self.record_get_into(r, (data, key), (out, out), ty);
+            return self.ret_status(ST_OK);
+        }
+        let (this, args) = self.record_get_args(data, key, ty);
+        let v = match self.getter_catches(r.throws) {
+            Some(e) => self.call_catching(e, out, vec![], |s| s.invoke_ready(r, this, args)),
+            None => self.invoke_ready(r, this, args),
+        };
+        let vt = self.cx.ty(r.ret);
+        let v = Place::local(self.copy_to_temp(v, vt));
+        let there = self.option_is_some(&v, r.ret);
+        let there = Operand::Copy(Place::local(self.copy_to_temp(there, Ty::Bool)));
+        self.any_box_result(Operand::Copy(v), r, out);
+        if !(self.prelude_record(ty)).is_some_and(|(_, v)| self.cx.is_dynamic(v)) {
+            let (some, none) = (self.new_block(), self.new_block());
+            self.branch(there, some, none);
+            self.switch_to(some);
+            self.ret_status(ST_OK);
+            self.switch_to(none);
+            return self.ret_asked(data, key, ty);
+        }
+        // What a view's source has is for the source to say.
+        if self.cx.record_view(ty) {
+            let this = self.any_this(data, ty);
+            let rp = self.record_place(this);
+            let word = self.view_word(&rp, ty);
+            let view = Rvalue::Binary(BinOp::Ne, word, super::cint(0, Ty::U64));
+            let view = self.rvalue_temp(Ty::Bool, view);
+            let (source, own) = (self.new_block(), self.new_block());
+            self.branch(view, source, own);
+            self.switch_to(source);
+            self.ret_asked(data, key, ty);
+            self.switch_to(own);
+        }
+        let any = self.cx.any_ty();
+        self.ret_read(any, |_| Some(there));
+    }
+
+    /// Does a conversion ask whether a record of type `ty` has a key that reads as `undefined`?
+    fn record_asked(&mut self, ty: TyId) -> bool {
+        (self.prelude_record(ty)).is_some_and(|(_, v)| self.reads_undefined(v))
+            && self.cx.std_used(super::any_object_fill::KEEPS_UNDEFINED)
+    }
+
+    /// The end of the `AnyGet` body where only the `has` slot can tell whether the record has the key.
+    pub(super) fn ret_asked(&mut self, data: vir::Local, key: vir::Local, ty: TyId) {
+        if !self.record_asked(ty) {
+            return self.ret_status(ST_OK);
+        }
+        let arg = |l| Operand::Copy(Place::local(l));
+        let args = vec![arg(data), arg(key), super::cint(0, Ty::Ptr)];
+        let st = self.direct_glue(super::glue::Glue::AnyHas, ty, args);
+        let yes = super::cint(super::any_has::HAS_YES, Ty::U8);
+        let yes = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, st, yes));
+        let any = self.cx.any_ty();
+        self.ret_read(any, |_| Some(yes));
     }
 
     /// Goes to `named` where the string `key` is one of `Object.prototype`'s names, else to `other`.
@@ -478,7 +547,7 @@ impl FnLower<'_, '_> {
     ) -> Option<(TyId, vir::BlockId)> {
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
-        self.cx.std_hook_if_loaded(&hook.qualified())?;
+        self.cx.std_hook_if_loaded(hook.qualified())?;
         let (k, v) = self.prelude_record(ty)?;
         if !matches!(self.cx.kind(k), TyKind::Str) {
             return None;
@@ -497,7 +566,7 @@ impl FnLower<'_, '_> {
         self.prelude_record(ty)?;
         let hook =
             &velt_common::std_hooks::HOOKS[velt_common::std_hooks::hook_index::record_defined_get];
-        if self.cx.std_hook_if_loaded(&hook.qualified()).is_some() {
+        if self.cx.std_hook_if_loaded(hook.qualified()).is_some() {
             return None;
         }
         self.record_get_ready(ty)
@@ -518,14 +587,26 @@ impl FnLower<'_, '_> {
     }
 
     /// The value the record (`data`, of type `ty`) holds at the string `key`, boxed into `out`
-    /// (`undefined` for a key it lacks), read with its `[RECORD_GET]` `r`.
+    /// (`undefined` for a key it lacks), read with its `[RECORD_GET]` `r`; what that throws (an
+    /// accessor of the object the record is a view of) goes to `err`.
     fn record_get_into(
         &mut self,
         r: &Ready,
         (data, key): (vir::Local, vir::Local),
-        out: &Place,
+        (out, err): (&Place, &Place),
         ty: TyId,
     ) {
+        let (this, args) = self.record_get_args(data, key, ty);
+        self.any_invoke_handing(r, this, args, out, err);
+    }
+
+    /// The record at `data` and its own copy of the key, for a call of its `[RECORD_GET]`.
+    fn record_get_args(
+        &mut self,
+        data: vir::Local,
+        key: vir::Local,
+        ty: TyId,
+    ) -> (Operand, Vec<(Place, TyId)>) {
         let (k, _) = self
             .prelude_record(ty)
             .unwrap_or_else(|| super::ice("record"));
@@ -533,8 +614,7 @@ impl FnLower<'_, '_> {
         let kp = self.deref_param(key, k);
         let ks = self.share_value(Operand::Copy(kp), k);
         let kslot = Place::local(self.copy_to_temp(ks, kvt));
-        let this = self.any_this(data, ty);
-        self.any_invoke(r, this, vec![(kslot, k)], out);
+        (self.any_this(data, ty), vec![(kslot, k)])
     }
 
     /// `rec.k(args)` on a record with string keys held by an `any` (`Object.create(null)`
@@ -578,7 +658,8 @@ impl FnLower<'_, '_> {
             self.switch_to(plain);
             read
         });
-        self.record_get_into(&r, (data, key), &held, ty);
+        let err = self.any_out(out);
+        self.record_get_into(&r, (data, key), (&held, &err), ty);
         if let Some(read) = read {
             self.goto(read);
             self.switch_to(read);

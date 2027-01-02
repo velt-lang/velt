@@ -1,5 +1,5 @@
-//! The test shards of the merge queue (ci.yml, [`crate::queue_checks`]), of the after-merge gate
-//! (.github/workflows/main-gate.yml, `os::TEST_SHARDS`) and of the nightly: with
+//! The test shards of the merge queue and of the after-merge gate (ci.yml and main-gate.yml,
+//! [`crate::queue_checks`]) and of the nightly: with
 //! `VELT_TEST_SHARD=<i>/<n>`, a run builds as usual and runs every n-th unit and integration test
 //! (nextest's `--partition slice:<i>/<n>`: round-robin over the tests of all binaries. `count:`
 //! starts anew in each binary, so the first shard got the only test of every small one, and

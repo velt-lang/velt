@@ -17,12 +17,11 @@ use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
 use super::children::real_children;
-use super::component::{ComponentFn, TypeParams};
+use super::component::{ComponentFn, Second, TypeParams};
 use super::key::is_key;
 use super::props::is_constant;
 use super::provider::{children_field_of, string_const, Provider};
-use crate::body::places::is_place;
-use crate::body::{FnCx, Want};
+use crate::body::{places::is_place, FnCx, Want};
 use crate::collect::export_of;
 use crate::ctx::{Ctx, Item};
 use crate::hir::{self, Callee, DefId, ExprKind as H, LitValue, StmtKind as S, TyId, TyKind};
@@ -206,6 +205,7 @@ pub(super) fn load(cx: &mut Ctx, m: usize, t: usize, source: String, at: Span) -
         FactoryFn::Def(d) | FactoryFn::Value(d) => d,
     };
     Some(Provider {
+        writer: None,
         source,
         jsx: def,
         fragment: def,
@@ -536,7 +536,7 @@ impl FnCx<'_, '_> {
             return Some((ty, decl, none, tag));
         }
         let tag = name.to_source();
-        let c = self.component(name, &tag, true)?;
+        let c = self.component(name, &tag, Second::Any)?;
         // A tag holding a string (polymorphic `as`) is that intrinsic element; a known one is
         // checked as one.
         if let ComponentFn::Value(v) = &c.func {
@@ -570,7 +570,7 @@ impl FnCx<'_, '_> {
             return true;
         }
         let probe = self.mk(H::Lit(hir::Lit::Unit), core, span);
-        if self.try_coerce(probe, element).is_ok() {
+        if self.would_convert(probe, element) {
             return true;
         }
         let (r, e) = (self.cx.display(ret), self.cx.display(element));
@@ -768,7 +768,7 @@ impl FnCx<'_, '_> {
         };
         if let Some(d) = declared {
             let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, h.span);
-            if self.try_coerce(probe, d).is_err() {
+            if !self.would_convert(probe, d) {
                 self.not_assignable(d, &h, "in attribute 'key'");
                 return (Some(self.error_expr(h.span)), None);
             }
@@ -790,7 +790,7 @@ impl FnCx<'_, '_> {
     fn key_as(&mut self, h: hir::Expr, t: TyId, source: &str) -> hir::Expr {
         let what = format!("as the `key` the JSX provider '{source}' takes");
         let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, h.span);
-        if self.try_coerce(probe, t).is_err() && self.cx.ty.is_numeric(h.ty) {
+        if !self.would_convert(probe, t) && self.cx.ty.is_numeric(h.ty) {
             let (str_, span) = (self.cx.ty.str_, h.span);
             let s = self.intrinsic(hir::Intrinsic::ToString, vec![h], str_, span);
             return self.jsx_coerce(s, t, &what);

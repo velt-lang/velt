@@ -14,7 +14,7 @@ import { Place, writeTree } from "../extract/write";
 import { FileLock } from "../files/file_lock";
 import { isDirectory, isFile } from "../files/kind";
 import { checkLinks, treeChecksum } from "../git/tree";
-import { manifestAt } from "../manifest/manifest_at";
+import { writtenManifestAt } from "../manifest/manifest_at";
 import { Locations } from "../registry/locations";
 import { VpmError } from "../vpm_error";
 import { ArchiveRecord } from "./archive_record";
@@ -204,7 +204,7 @@ export async function entryFor(loc: Locations, url: string, path: string | null)
       `the archive at ${url} has no \`package.velt\` at ${at}, nor inside one top directory there: name the package's directory with \`--path\``,
     );
   }
-  return { name: manifestAt(dir).name, spec };
+  return { name: writtenManifestAt(dir).name, spec };
 }
 
 function withManifest(raw: string, spec: UrlSpec): string | null {

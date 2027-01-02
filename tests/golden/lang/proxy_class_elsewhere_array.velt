@@ -1,0 +1,20 @@
+// An element of an array cast to `Table[]`, a proxy of a plain object made elsewhere (#7708): Node reads its
+// traps, Velt throws a `TypeError` that names the ways out.
+class Table {
+  p: number[] = [1, 2];
+  name: string = "tbl";
+}
+
+function given(): any {
+  return new Proxy({ value: null } as any, {
+    get(_t: any, _k: any, _r: any): any {
+      return "far";
+    },
+  });
+}
+
+const all: any[] = [new Table(), given()];
+const xs: any = all;
+console.log("start");
+const ts = xs as Table[];
+console.log(ts[1].name);

@@ -1,2 +1,3 @@
 action: swap
-stdout: c2,A2!,B2!,new2,2; held: A1!,B1!,1
+jit stdout: c2,A2!,B2!,new2,2; held: A1!,B1!,own1
+exe stdout: c2,A2!,B2!,new2,2; held: A1!,B1!,1

@@ -63,6 +63,25 @@ fn own(out: &mut Vec<NotConstant>, diag: Diagnostic) {
 /// Memoized purity of functions (`None` while being decided: a call back into it is recursion).
 pub(crate) type PurityMemo = FxHashMap<DefId, Option<Result<(), Impure>>>;
 
+/// Of the functions `defs`: is each pure, if the check of a constant's value asked?
+pub(crate) fn asked(cx: &Ctx, defs: &[DefId]) -> Vec<(DefId, Option<bool>)> {
+    let pure = |d| Some(cx.pure_fns.get(&d)?.as_ref()?.is_ok());
+    defs.iter().map(|&d| (d, pure(d))).collect()
+}
+
+/// Of functions a kept check checked again (`crate::kept`), with what [`asked`] said of them before: is
+/// each still what the constants whose values call it were checked by?
+pub(crate) fn as_asked(cx: &mut Ctx, were: &[(DefId, Option<bool>)]) -> Result<(), String> {
+    for (d, _) in were {
+        cx.pure_fns.remove(d);
+    }
+    let same = |(d, was): &(DefId, Option<bool>)| was.is_none_or(|p| purity(cx, *d).is_ok() == p);
+    match were.iter().all(same) {
+        true => Ok(()),
+        false => Err("the edit changes whether a constant's value is made at each use".into()),
+    }
+}
+
 /// Check the initializer of module constant `name` (type `ty`): constant expressions, and calls
 /// of pure named functions with constant arguments.
 pub(crate) fn check_init(
@@ -135,13 +154,15 @@ pub(crate) fn has_call(e: &Expr) -> bool {
     }
 }
 
-/// Does initializer `e` make an object the program can change and put it into a dynamic value
-/// (`const ctx: any = { m: null }`, `const xs: any[] = [{ n: 1 }]`)?
+/// Does initializer `e` make an object the program can change, or a function, and put it into a dynamic
+/// value (`const ctx: any = { m: null }`, `const xs: any[] = [{ n: 1 }]`, `const f: any = () => 1`)? A
+/// function is one object too, which `===` and its properties show.
 pub(crate) fn boxes_object(cx: &Ctx, e: &Expr) -> bool {
     let mut found = false;
     crate::visit_ref::exprs_in(e, &mut |x: &Expr| {
         if let H::ToDyn { expr, .. } = &x.kind {
-            found |= cx.dynamic(x.ty).is_some() && mutable_identity(cx, expr.ty);
+            let made = mutable_identity(cx, expr.ty) || matches!(expr.kind, H::Closure(_));
+            found |= cx.dynamic(x.ty).is_some() && made;
         }
     });
     found
@@ -693,9 +714,11 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::DropMayDispose
         | I::GeneratorClosing
         | I::ModuleStateUsed
+        | I::PromiseRejects
         | I::MayAlias
         | I::HoldsNull
         | I::IsExactClass
+        | I::IsObject
         | I::NullAs
         | I::Truthy
         | I::IsNull
@@ -707,8 +730,10 @@ fn effect_of(i: Intrinsic) -> Option<String> {
         | I::StdUsed
         | I::HoldsDynamic
         | I::HoldsString
+        | I::OwnHashBySecret
         | I::HoldsDynamicOrClass
         | I::FnCapturesNothing
+        | I::FnMayThrow
         | I::FnLength
         | I::FnName
         | I::Sqrt

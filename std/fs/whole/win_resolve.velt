@@ -7,6 +7,12 @@
 // prefix (`open 'C:\work\a.txt'`). Pure string code: the working directories come from `Dirs`
 // (Win32's in win_path.velt, fixed ones in the tests).
 
+import { strByteLen } from "velt/lang/intrinsics";
+import { asciiAt } from "velt/lang/string/ascii_at";
+import { byteSlice, UNCOUNTED } from "velt/lang/string/byte_slice";
+
+const SLASH: u8 = 47;
+
 /** Where a relative path is resolved from. */
 export class Dirs {
   /** The working directory. */
@@ -233,13 +239,30 @@ export function plainKind(path: string): i32 {
   return kind;
 }
 
+/** `path` with a `\` for each `/`. */
+function backslashed(path: string): string {
+  const end = strByteLen(path) as u64;
+  let at = asciiAt(path, SLASH);
+  if (at === end) {
+    return path;
+  }
+  let out = "";
+  let from: u64 = 0;
+  while (at < end) {
+    out += `${byteSlice(path, from, at, UNCOUNTED)}\\`;
+    from = at + 1;
+    at = asciiAt(path, SLASH, from);
+  }
+  return out + byteSlice(path, from, end, UNCOUNTED);
+}
+
 /**
  * `namespaced(path)` for a path `plainKind` calls `kind` (not `NOT_PLAIN`), a relative one on
  * the working directory `cwd`; null when `cwd` is not a drive's (`X:\…`), which `namespaced`
  * takes then.
  */
 export function plainNamespaced(path: string, kind: i32, cwd: string): string | null {
-  const named = path.includes("/") ? path.replaceAll("/", "\\") : path;
+  const named = backslashed(path);
   if (kind === PLAIN_ABSOLUTE) {
     return `\\\\?\\${named}`;
   }
@@ -258,7 +281,11 @@ export function plainNamespaced(path: string, kind: i32, cwd: string): string | 
  * the `\\?\` prefix (`C:\work\a.txt`; `\\server\share\x` for `\\?\UNC\server\share\x`).
  */
 export function shownPath(path: string, dirs: Dirs): string {
-  const n = namespaced(path, dirs);
+  return shownName(namespaced(path, dirs));
+}
+
+/** [`shownPath`] of the path that `namespaced` (or `plainNamespaced`) made `n` of. */
+export function shownName(n: string): string {
   if (n.startsWith("\\\\?\\UNC\\")) {
     return `\\\\${n.slice(8)}`;
   }

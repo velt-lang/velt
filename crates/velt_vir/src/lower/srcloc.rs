@@ -4,8 +4,9 @@
 //!
 //! Texts compiled into the program name a standard-library file relative to the std root
 //! (`std/encoding/json/scan.velt:12:3`), so they are the same on every machine: code compiled once and
-//! shared, such as a cached std object (#1728), must not carry one machine's paths. Debug info
-//! keeps the path as loaded, where a debugger finds the file.
+//! shared, such as a cached std object (#1728), must not carry one machine's paths. The other files
+//! are named by `LowerOptions::file_names`: those of a package by the package, so that a program
+//! doesn't tell where it was built. Debug info keeps a path a debugger finds the file by.
 //!
 //! Functions defined in the standard library that panic on behalf of their caller (`unwrap`,
 //! `assert*`, …) *track the caller*, like Rust's `#[track_caller]`: a small one gets an instance
@@ -14,12 +15,14 @@
 
 use std::rc::Rc;
 
+use rustc_hash::FxHashMap;
 use velt_common::{FileId, Room, SourceFile, SourceMap, Span};
 use velt_sema::property_order::SYMBOL_KEY_PREFIX;
 
 use super::hook_calls::{self as hooks, ty, HookTy};
 use super::FnLower;
 use crate::vir::{self, Operand, SrcLoc, Ty};
+use crate::{FileName, LowerOptions};
 
 /// The caller location of a caller-tracking instance called from glue, which has none: its
 /// panics report no location (`FnLower::panic_suffix`).
@@ -44,15 +47,16 @@ pub(super) struct LocMap {
     /// Path per `FileId` in texts the program prints: as `files`, but `std/<path>` for a
     /// standard-library file.
     shown: Vec<String>,
-    /// Byte offset of the start of each line, per file: of a file whose text is read on its first
-    /// use (std's files a check by units has stubs of), made on the first location asked of it.
+    /// Byte offset of the start of each line, per file: made on the first location asked of it (a
+    /// program has places in a few of its files, and std's are many).
     line_starts: Vec<std::sync::OnceLock<Vec<u32>>>,
-    /// The files whose texts are read on their first use and were not when the tables were made.
-    unread: Vec<Option<SourceFile>>,
-    /// The spare blanks of each file's text, which its columns leave out.
-    rooms: Vec<Room>,
     /// Paths (per `FileId`) that belong to the standard library.
     std_files: Vec<bool>,
+    /// Those edited while the program runs (`LowerOptions::edited_files`), per `FileId`; none: empty.
+    pub(super) edited: Rc<[bool]>,
+    /// Each file as the source map has it: the path the names above are made of, the text its lines
+    /// are of, and the spare blanks in it, which its columns leave out.
+    of: Vec<SourceFile>,
 }
 
 /// The byte offset of the start of each line of `text`. Eight bytes at a time: a searcher that starts
@@ -78,18 +82,59 @@ fn line_starts_of(text: &str) -> Vec<u32> {
     out
 }
 
+/// `path` with forward slashes.
+fn slashed(path: &std::path::Path) -> String {
+    forward(path.to_string_lossy().into_owned())
+}
+
+/// `path`, a path's text, with forward slashes.
+fn forward(path: String) -> String {
+    match path.contains('\\') {
+        true => path.replace('\\', "/"),
+        false => path,
+    }
+}
+
+/// The names given to files so far: a symbol has its file's name in it (`Cx::file_tag`), so no two
+/// files have one.
+#[derive(Default)]
+struct Named(FxHashMap<String, std::path::PathBuf>);
+
+impl Named {
+    /// What the program calls the file at `path`, whose path's text is `text`.
+    fn name(&mut self, path: &std::path::Path, text: String, opts: &LowerOptions) -> FileName {
+        let mut name = (opts.file_names.and_then(|of| of(path))).unwrap_or(FileName {
+            shown: text,
+            debug: None,
+        });
+        let first = name.shown.clone();
+        let mut n = 1;
+        while (self.0.get(&name.shown)).is_some_and(|other| other != path) {
+            n += 1;
+            // `levels~2/src/lib.velt`
+            let at = first.find('/').unwrap_or(first.len());
+            name.shown = format!("{}~{n}{}", &first[..at], &first[at..]);
+        }
+        (self.0).insert(name.shown.clone(), path.to_path_buf());
+        name
+    }
+}
+
 /// Where the source map holds the code generated for std's modules (veltc `GENERATED_DIR`).
 const GENERATED_STD: &str = "<generated>/std/";
 
 impl LocMap {
-    /// Tables for every file of `sm`. `std_root` marks standard-library files.
-    pub(super) fn new(sm: &SourceMap, std_root: Option<&std::path::Path>) -> LocMap {
+    /// Tables for every file of `sm`. `LowerOptions::std_root` marks standard-library files, and
+    /// `LowerOptions::file_names` names the others.
+    pub(super) fn new(sm: &SourceMap, opts: &LowerOptions) -> LocMap {
+        let std_root = opts.std_root;
+        let mut named = Named::default();
         let mut files = vec![];
         let mut line_starts = vec![];
-        let mut unread = vec![];
-        let mut rooms = vec![];
         let mut std_files = vec![];
+        let mut edited = vec![];
         let mut shown = vec![];
+        let mut of = vec![];
         // The loader names a file a conditional import picks (`#name`, std/imports.velt) by its
         // canonical path, which a std root spelled another way (`crates/x/../../std`, a symlink,
         // another drive-letter case) doesn't prefix, and a file it reaches by a plain import by
@@ -97,58 +142,106 @@ impl LocMap {
         // a file the root doesn't prefix as it is is compared canonically too. A std file the
         // root prefixes costs no call.
         let canonical_root = std_root.and_then(|r| std::fs::canonicalize(r).ok());
+        // Nearly every file of std has the root's own text before it: no path is taken apart then. As
+        // the system spells them: a `\` is part of a name on Unix. (`C:` is no root.)
+        let root_text = std_root.and_then(|r| r.to_str());
+        let root_text = root_text.filter(|r| !r.ends_with(':'));
+        let root_text = root_text.map(|r| format!("{r}{}", std::path::MAIN_SEPARATOR));
         for (_, f) in sm.files() {
-            let path = f.path.display().to_string().replace('\\', "/");
-            let in_std = std_root
-                .and_then(|r| {
-                    f.path
-                        .strip_prefix(r)
-                        .ok()
-                        .map(std::path::Path::to_path_buf)
+            let path = forward(velt_common::shown::shown(&f.path).to_string());
+            let below = root_text.as_deref().zip(f.path.to_str());
+            let in_std = below
+                .and_then(|(r, file)| file.strip_prefix(r))
+                .filter(|rel| !rel.starts_with(['/', '\\', '.']))
+                // (With forward slashes it is as long.)
+                .map(|rel| ["std/", &path[path.len() - rel.len()..]].concat())
+                .or_else(|| {
+                    let rel = f.path.strip_prefix(std_root?).ok()?;
+                    Some(format!("std/{}", slashed(rel)))
                 })
                 .or_else(|| {
                     let root = canonical_root.as_ref()?;
                     let file = std::fs::canonicalize(&f.path).ok()?;
-                    file.strip_prefix(root)
-                        .ok()
-                        .map(std::path::Path::to_path_buf)
+                    let rel = file.strip_prefix(root).ok()?;
+                    Some(format!("std/{}", slashed(rel)))
                 });
             let generated_std = path.starts_with(GENERATED_STD);
-            shown.push(match &in_std {
-                Some(rel) => format!("std/{}", rel.display().to_string().replace('\\', "/")),
-                None => path.clone(),
-            });
-            files.push(path);
-            let starts = std::sync::OnceLock::new();
-            if f.is_unread() {
-                unread.push(Some(f.copy()));
-            } else {
-                let _ = starts.set(line_starts_of(f.text()));
-                unread.push(None);
-            }
-            line_starts.push(starts);
-            rooms.push(f.room().clone());
+            line_starts.push(std::sync::OnceLock::new());
+            of.push(f.copy());
             // Code a std generator wrote for a std module (`<generated>/std/…`, veltc's
             // generated modules) is std's too: an error it throws is reported at the user's
             // call, as one thrown in std is.
-            std_files.push(in_std.is_some() || generated_std);
+            let in_std_file = in_std.is_some() || generated_std;
+            std_files.push(in_std_file);
+            let name = match in_std {
+                Some(std) => FileName {
+                    shown: std,
+                    debug: Some(path),
+                },
+                None => named.name(&f.path, path, opts),
+            };
+            let debug = name.debug.filter(|_| !opts.debug_as_shown);
+            if let Some(is) = opts.edited_files {
+                edited.push(!in_std_file && is(&f.path));
+            }
+            files.push(debug.unwrap_or_else(|| name.shown.clone()));
+            shown.push(name.shown);
         }
         LocMap {
             files,
             shown,
             line_starts,
-            unread,
-            rooms,
             std_files,
+            edited: edited.into(),
+            of,
         }
     }
 
     /// Where each line of file `i` starts.
     fn starts(&self, i: usize) -> Option<&[u32]> {
-        Some(self.line_starts.get(i)?.get_or_init(|| {
-            let file = self.unread.get(i).and_then(Option::as_ref);
-            file.map_or_else(|| vec![0], |f| line_starts_of(f.text()))
-        }))
+        let starts = self.line_starts.get(i)?;
+        Some(starts.get_or_init(|| line_starts_of(self.of[i].text())))
+    }
+
+    /// The tables for `sm`, a reload's files: those of the files it shares with the ones at hand
+    /// stay.
+    pub(super) fn again(mut self, sm: &SourceMap, opts: &LowerOptions) -> LocMap {
+        let files: Vec<&SourceFile> = sm.files().map(|(_, f)| f).collect();
+        let same = self.files.len() == files.len()
+            && (self.of.iter().zip(&files)).all(|(had, f)| had.path == f.path);
+        if !same {
+            return LocMap::new(sm, opts);
+        }
+        for (i, f) in files.into_iter().enumerate() {
+            // (The text of one read on its first use may be read by now.)
+            if f.is_deferred() || !std::sync::Arc::ptr_eq(&self.of[i].src, &f.src) {
+                self.line_starts[i] = std::sync::OnceLock::new();
+            }
+            self.of[i] = f.copy();
+        }
+        debug_assert!(
+            self.is_of(&LocMap::new(sm, opts)),
+            "ICE: the line tables kept are other files'"
+        );
+        self
+    }
+
+    /// Are these the tables `new` has, as far as both know?
+    #[cfg(debug_assertions)]
+    fn is_of(&self, new: &LocMap) -> bool {
+        self.files == new.files
+            && self.shown == new.shown
+            && self.std_files == new.std_files
+            && self.edited == new.edited
+            && (self.of.iter().zip(&new.of))
+                .all(|(a, b)| format!("{:?}", a.room()) == format!("{:?}", b.room()))
+            && (self.line_starts.iter().zip(&new.line_starts))
+                .all(|(a, b)| a.get().zip(b.get()).is_none_or(|(a, b)| a == b))
+    }
+
+    #[cfg(not(debug_assertions))]
+    fn is_of(&self, _: &LocMap) -> bool {
+        true
     }
 
     /// Location of the start of `span`; `None` for unknown files.
@@ -157,11 +250,19 @@ impl LocMap {
         let starts = self.starts(i)?;
         let line = starts.partition_point(|&s| s <= span.lo).max(1);
         let start = starts[line - 1];
-        let col = span.lo - start - self.rooms[i].within(start, span.lo) + 1;
+        let col = span.lo - start - self.of[i].room().within(start, span.lo) + 1;
         Some(SrcLoc {
             file: span.file.0,
             line: line as u32,
             col,
+        })
+    }
+
+    /// The lines of `file` as they were written; none where it isn't read.
+    pub(super) fn lines(&self, file: velt_common::FileId) -> Vec<String> {
+        let of = self.of.get(file.0 as usize).filter(|f| !f.is_deferred());
+        of.map_or(vec![], |f| {
+            f.written().split('\n').map(String::from).collect()
         })
     }
 
@@ -231,7 +332,7 @@ impl velt_sema::Files for DigestFiles {
     }
 
     fn room(&self, file: FileId) -> Option<&Room> {
-        self.0.as_ref()?.rooms.get(file.0 as usize)
+        Some(self.0.as_ref()?.of.get(file.0 as usize)?.room())
     }
 }
 
@@ -401,6 +502,64 @@ mod tests {
     use super::*;
     use velt_common::FileId;
 
+    fn below(std_root: &std::path::Path) -> LowerOptions<'_> {
+        LowerOptions {
+            std_root: Some(std_root),
+            ..Default::default()
+        }
+    }
+
+    /// Files are called what the build says, std's not, and no two the same: a symbol has the
+    /// file's name in it.
+    #[test]
+    fn files_are_called_what_the_build_says_and_no_two_the_same() {
+        let mut sm = SourceMap::new();
+        for path in [
+            "/a/levels/x.velt",
+            "/b/levels/x.velt",
+            "/c/x.velt",
+            "/std/x.velt",
+        ] {
+            sm.add(path, "x");
+        }
+        sm.add("/a/levels/x.velt", "x");
+        let names = |path: &std::path::Path| {
+            let is_other = !path.starts_with("/c");
+            is_other.then(|| FileName {
+                shown: "levels/x.velt".into(),
+                debug: path.starts_with("/a").then(|| "../levels/x.velt".into()),
+            })
+        };
+        let opts = LowerOptions {
+            file_names: Some(&names),
+            ..below(std::path::Path::new("/std"))
+        };
+        let m = LocMap::new(&sm, &opts);
+        let shown = [
+            "levels/x.velt",
+            "levels~2/x.velt",
+            "/c/x.velt",
+            "std/x.velt",
+            "levels/x.velt",
+        ];
+        assert_eq!(m.shown, shown);
+        let debug = [
+            "../levels/x.velt",
+            "levels~2/x.velt",
+            "/c/x.velt",
+            "/std/x.velt",
+            "../levels/x.velt",
+        ];
+        assert_eq!(m.files, debug);
+        let bare = LowerOptions {
+            debug_as_shown: true,
+            ..opts
+        };
+        assert_eq!(LocMap::new(&sm, &bare).files, shown);
+        // A reload has them too.
+        assert_eq!(m.again(&sm, &opts).shown, shown);
+    }
+
     /// Every text of up to nine of these: line ends beside each other, across the words the search
     /// takes, and bytes one bit from a line end (`\u{8a}` holds 0x8a, a vertical tab is 0x0b).
     #[test]
@@ -426,7 +585,7 @@ mod tests {
         let shown = |path: &str| {
             let mut sm = SourceMap::new();
             sm.add(path, "x");
-            let m = LocMap::new(&sm, None);
+            let m = LocMap::new(&sm, &LowerOptions::default());
             let at = m.loc(Span::new(FileId(0), 0, 0)).unwrap();
             (m.shown_path(FileId(0)).map(String::from), m.describe(at))
         };
@@ -440,7 +599,7 @@ mod tests {
     fn line_and_column() {
         let mut sm = SourceMap::new();
         sm.add("a.velt", "ab\ncd\n\nxyz");
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, &LowerOptions::default());
         let at = |lo| m.loc(Span::new(FileId(0), lo, lo)).unwrap();
         assert_eq!((at(0).line, at(0).col), (1, 1));
         assert_eq!((at(1).line, at(1).col), (1, 2));
@@ -464,7 +623,7 @@ mod tests {
         let read = sm.add_deferred("b.velt", Box::new(|| Ok("x\nyz\n".to_string())));
         let never = sm.add_deferred("c.velt", Box::new(|| Ok("z".to_string())));
         let failed = sm.add_deferred("d.velt", Box::new(|| Err("gone".to_string())));
-        let m = LocMap::new(&sm, None);
+        let m = LocMap::new(&sm, &LowerOptions::default());
         assert!(sm.get(read).is_unread() && sm.get(never).is_unread());
         let at = |file, lo| m.loc(Span::new(file, lo, lo)).map(|l| (l.line, l.col));
         assert_eq!(at(read, 3), Some((2, 2)));
@@ -475,13 +634,64 @@ mod tests {
         assert_eq!(at(FileId(0), 4), Some((2, 2)));
     }
 
+    /// A program loads hundreds of std's files and has places in a few: only those are read for
+    /// their lines.
+    #[test]
+    fn the_lines_of_a_file_are_found_when_a_place_in_it_is_asked() {
+        let mut sm = SourceMap::new();
+        for i in 0..100 {
+            sm.add(format!("f{i}.velt"), "a\nb\n");
+        }
+        let m = LocMap::new(&sm, &LowerOptions::default());
+        let made = || -> Vec<usize> {
+            let made = |i: &usize| m.line_starts[*i].get().is_some();
+            (0..100).filter(made).collect()
+        };
+        assert!(made().is_empty());
+        assert_eq!(m.loc(Span::new(FileId(7), 2, 3)).map(|l| l.line), Some(2));
+        assert!(m.shown_path(FileId(8)).is_some() && !m.is_std(Span::new(FileId(9), 0, 0)));
+        assert_eq!(made(), [7]);
+    }
+
+    /// The root's text before a path says the same as the path taken apart.
+    #[test]
+    fn a_path_below_the_std_root_is_std_however_it_is_written() {
+        let root = std::path::Path::new("/opt/velt/std");
+        let shown = |path: &str| {
+            let mut sm = SourceMap::new();
+            sm.add(path, "x");
+            let m = LocMap::new(&sm, &below(root));
+            m.shown_path(FileId(0)).map(String::from).unwrap()
+        };
+        assert_eq!(shown("/opt/velt/std/fs/open.velt"), "std/fs/open.velt");
+        assert_eq!(shown("/opt/velt/std//fs/open.velt"), "std/fs/open.velt");
+        assert_eq!(shown("/opt/velt/std/./fs/open.velt"), "std/fs/open.velt");
+        assert_eq!(
+            shown("/opt/velt/std2/open.velt"),
+            "/opt/velt/std2/open.velt"
+        );
+        assert_eq!(shown("/opt/velt/std"), "std/");
+    }
+
+    /// On Unix a backslash is part of a name: this file lies beside the root, not below it.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_beside_the_std_root_with_a_backslash_in_its_name_is_not_std() {
+        let mut sm = SourceMap::new();
+        sm.add(r"/opt/velt/std\app.velt", "x");
+        sm.add(r"/opt/velt/std/a\b.velt", "x");
+        let m = LocMap::new(&sm, &below(std::path::Path::new("/opt/velt/std")));
+        let std = |i| m.is_std(Span::new(FileId(i), 0, 0));
+        assert_eq!((std(0), std(1)), (false, true));
+    }
+
     #[test]
     fn std_files_are_shown_relative_to_the_std_root() {
         let root = std::path::Path::new("/opt/velt/std");
         let mut sm = SourceMap::new();
         sm.add("/home/me/app.velt", "x");
         sm.add(root.join("encoding/json").join("scan.velt"), "\n y");
-        let m = LocMap::new(&sm, Some(root));
+        let m = LocMap::new(&sm, &below(root));
         let loc = |file, line, col| SrcLoc { file, line, col };
         assert_eq!(m.describe(loc(0, 1, 1)), "/home/me/app.velt:1:1");
         assert_eq!(m.describe(loc(1, 2, 2)), "std/encoding/json/scan.velt:2:2");
@@ -508,7 +718,7 @@ mod tests {
             .join("a.velt");
         let mut sm = SourceMap::new();
         sm.add(spelled, "x");
-        let m = LocMap::new(&sm, Some(&root));
+        let m = LocMap::new(&sm, &below(&root));
         let _ = std::fs::remove_dir_all(&base);
         let loc = SrcLoc {
             file: 0,

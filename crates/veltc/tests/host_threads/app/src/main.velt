@@ -1,0 +1,79 @@
+// Every worker works, and worker 0 talks to the page: a function of it, an answer that comes later.
+import { answer, before, left, tell } from "page";
+import { currentWorker, workerCount } from "velt/task";
+
+async function where(): Promise<i64> {
+  return currentWorker();
+}
+
+struct Row {
+  a: f64;
+  b: f64;
+  c: f64;
+  d: f64;
+  e: f64;
+  f: f64;
+  g: f64;
+  h: f64;
+}
+
+struct Page {
+  a: Row;
+  b: Row;
+  c: Row;
+  d: Row;
+  e: Row;
+  f: Row;
+  g: Row;
+  h: Row;
+}
+
+struct Book {
+  a: Page;
+  b: Page;
+  c: Page;
+  d: Page;
+  e: Page;
+  f: Page;
+  g: Page;
+  h: Page;
+}
+
+function row(x: f64): Row {
+  return { a: x, b: x, c: x, d: x, e: x, f: x, g: x, h: x };
+}
+
+function page(x: f64): Page {
+  return { a: row(x), b: row(x), c: row(x), d: row(x), e: row(x), f: row(x), g: row(x), h: row(x) };
+}
+
+function book(x: f64): Book {
+  return { a: page(x), b: page(x), c: page(x), d: page(x), e: page(x), f: page(x), g: page(x), h: page(x) };
+}
+
+/** Until the stack is out, with frames so large that the program's ends before a browser's own. */
+function down(n: i64, w: Book): Book {
+  if (n === 0) {
+    return w;
+  }
+  const r = down(n - 1, book(w.a.b.c + 1.0));
+  return { a: r.b, b: r.a, c: w.c, d: r.e, e: w.d, f: r.g, g: w.f, h: r.h };
+}
+
+async function main() {
+  const began = before();
+  const n = workerCount();
+  const tasks: Promise<i64>[] = [];
+  for (let i: i64 = 0; i < n; i++) {
+    tasks.push(spawn(where(), { worker: i }));
+  }
+  const on = await Promise.all(tasks);
+  const said = await answer();
+  if (said == 7) {
+    panic("in the page's event");
+  }
+  if (said == 8) {
+    tell(`${down(1_000_000_000, book(1.0)).a.a.a}`);
+  }
+  tell(`${on.join(",")} answer ${said} entered ${began} left ${left()}`);
+}

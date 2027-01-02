@@ -55,7 +55,7 @@ fn kit() -> Kit {
     fb.ret(b, copy_local(r));
     let hash = pb.add(fb.finish());
     let mut fb = FuncBuilder::internal(
-        "_V3stdP4langP3mapP6spreadN12textBySecret_T6string",
+        "_V3stdP4langP3mapP6spreadN14lookupBySecret_T6string",
         &[Ty::Ptr, Ty::U64],
         Ty::U64,
     );
@@ -125,7 +125,7 @@ fn get_then_set(between: Between, different_key: bool) -> Program {
     for (i, w) in words.iter().enumerate() {
         let place = Place {
             local: z,
-            proj: vec![Proj::Field(i as u32)],
+            proj: [Proj::Field(i as u32)].into(),
         };
         fb.assign(cloned, *w, Rvalue::Use(copy_place(place)));
     }
@@ -310,7 +310,7 @@ fn key_in_a_local(middle: Middle) -> Program {
     );
     let map_field = || Place {
         local: holder,
-        proj: vec![Proj::Deref(Ty::Ptr)],
+        proj: [Proj::Deref(Ty::Ptr)].into(),
     };
     let m1 = fb.local(Ty::Ptr);
     fb.assign(b, m1, Rvalue::Use(copy_place(map_field())));

@@ -34,6 +34,7 @@ export const W_LINKED: usize = 64;
 export const W_DEADLINE: usize = 72;
 export const W_TNEXT: usize = 80;
 export const W_TPREV: usize = 88;
+/** The I/O block whose timer list it is in, 0: in none. */
 export const W_TIMED: usize = 96;
 export const W_EXPIRED: usize = 104;
 /** The source it was linked into last (0: never), whose lock guards its links and waker. */

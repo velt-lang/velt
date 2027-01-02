@@ -1,0 +1,26 @@
+// A promise cast to `Promise<Table>`, a proxy of a plain object made elsewhere (#7708): Node reads its
+// traps, Velt throws a `TypeError` that names the ways out.
+class Table {
+  p: number[] = [1, 2];
+  name: string = "tbl";
+}
+
+function given(): any {
+  return new Proxy({ value: null } as any, {
+    get(_t: any, _k: any, _r: any): any {
+      return "far";
+    },
+  });
+}
+
+async function later(): Promise<any> {
+  return given();
+}
+
+async function main(): Promise<void> {
+  console.log("start");
+  const t = await (later() as Promise<Table>);
+  console.log(t.name);
+}
+
+main();

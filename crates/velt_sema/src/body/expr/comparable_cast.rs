@@ -230,6 +230,23 @@ impl FnCx<'_, '_> {
         if weak && !shares {
             return Err(h);
         }
+        // A `string` is no `"add"` (TS2322): taken for one, each object was the first member of a union that
+        // such a tag tells apart. Refused, a tag written `as const` keeps its literal type in the next round
+        // (`crate::body::kept_literals`), as in a program without proxies (#5794).
+        let literal = |s: &Self, t: Option<TyId>| t.is_some_and(|t| s.cx.lit_value(t).is_some());
+        let tagged = |m: &&Member| literal(self, m.1);
+        let wide = |t: TyId| {
+            matches!(
+                self.cx.ty.kind(t),
+                TyKind::Str | TyKind::Float(_) | TyKind::Bool
+            )
+        };
+        if want.iter().filter(tagged).any(|w| {
+            let held = have.iter().find(|m| m.0 == w.0).and_then(|m| m.1);
+            held.is_some_and(wide)
+        }) {
+            return Err(h);
+        }
         let pair = (from, core);
         if !self.cx.object_copies.view_pairs.contains(&pair) {
             self.cx.object_copies.view_pairs.push(pair);
@@ -291,7 +308,7 @@ impl FnCx<'_, '_> {
         let mark = self.cx.object_copies.mark();
         let mut probe = self.error_expr(span);
         probe.ty = from;
-        let converts = self.try_coerce(probe, to).is_ok();
+        let converts = self.would_convert(probe, to);
         self.cx.object_copies.rollback(mark);
         converts
     }

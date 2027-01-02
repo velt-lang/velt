@@ -189,6 +189,7 @@ impl Ctx<'_> {
             .copied()
             .collect();
         for (have, want) in pairs {
+            velt_common::give_up::point();
             let mut from = self.converting_to(have);
             from.push(have);
             let of: Vec<u32> = (self.impls.iter().enumerate())

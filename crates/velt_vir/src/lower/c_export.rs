@@ -16,13 +16,15 @@
 //! (LLVM: a landing pad calling `abort`; Cranelift: no unwind information, so the unwinder can't
 //! pass it).
 //!
-//! WebAssembly has no C callers to link with: an export there is an error (a module export
-//! of the function would come with the host's own ABI, not C's).
+//! A module for a JS host keeps the program's as exports of the module, which JavaScript calls by
+//! their names with numbers (`crate::wasm::is_program_export`). A C struct has no form there, and
+//! WASI's modules have no C callers to link with: those are errors.
 
 use velt_sema::hir::{self, CTy, ExprKind as E, LocalId, UseMode};
 
 use super::c_call;
 use super::c_export_struct::Arrives;
+use super::hook_calls as hooks;
 use super::{unit, Cx, FnLower, LInfo, LState, Work};
 use crate::vir::{Const, Function, Linkage, Operand, Rvalue, Terminator, Ty};
 
@@ -38,8 +40,19 @@ const SCHED_EXPORTS: &str = "std_sched_";
 /// that links a debug runtime, report a fault or put the previous handler back.
 const UNHELD_EXPORTS: &[&str] = &[
     "std_stdout_flush_at_exit",
+    "velt_flush",
     "std_heap_check_fault",
     "std_heap_check_exception",
+];
+
+/// What a library's host calls (std/lang/hooks/sched_library.velt): the program's start, turn and
+/// end themselves, no call into it.
+const LIBRARY_EXPORTS: &[&str] = &[
+    "velt_start",
+    "velt_run_ready",
+    "velt_fd",
+    "velt_end",
+    "velt_on_fault",
 ];
 
 /// The exports of the modules std calls by role (`hookCall`, #2882), which a program loads only
@@ -58,6 +71,7 @@ const HOST_LEAF_EXPORTS: &[&str] = &["std_sched_host_poll", "std_sched_host_drop
 /// `velt_host_str_ptr` and the others, rt_abi.md "Host values"): module exports of a JS host's
 /// program whose std defines them (velt_link exports each if defined), and nowhere else.
 const JS_HOST_EXPORTS: &[&str] = &[
+    "velt_flush",
     "velt_turn",
     "velt_settle",
     "velt_host_str_ptr",
@@ -66,6 +80,32 @@ const JS_HOST_EXPORTS: &[&str] = &[
     "velt_host_str_new",
     "velt_host_bytes_new",
 ];
+
+/// The name by which a module gives its host the memory.
+const MEMORY: &str = "memory";
+
+/// The C library's allocator as std defines it in a WebAssembly program of several threads
+/// (std/lang/hooks/heap_threads_c.velt), whose one heap every thread uses: wasi-libc's is made for one
+/// thread. Exports by name, so that the linker takes none of the library's.
+const C_HEAP: &[&str] = &["malloc", "calloc", "realloc", "aligned_alloc", "free"];
+
+/// The functions of wasi-libc std may call on a JS host: those that import nothing from WASI.
+pub(super) const JS_HOST_C: &[&str] = &[
+    "malloc",
+    "calloc",
+    "realloc",
+    "aligned_alloc",
+    "free",
+    "memcpy",
+    "memmove",
+    "memset",
+    "memchr",
+];
+
+/// Does a module built for a JS host export std's C function `name`?
+pub(crate) fn js_host_export(name: &str) -> bool {
+    JS_HOST_EXPORTS.contains(&name) || C_HEAP.contains(&name)
+}
 
 /// std's exports that only std's own code hands to C, by their address (`exportedAddress`, which
 /// builds them): a thread's end call giving its `RwLock` record back (rw_end.velt `threadEnd`,
@@ -88,7 +128,22 @@ fn handed_by_address(function: &str, c_name: &str) -> bool {
 }
 
 impl Cx<'_> {
-    /// Queues the C function of every `@export` of the program (on WebAssembly, reports each).
+    /// The function that the C library's allocator function `symbol` is in this program, where std
+    /// defines it itself ([`C_HEAP`]).
+    pub(super) fn own_c_heap(&mut self, symbol: &str) -> Option<crate::vir::FuncId> {
+        // A library's start runs the program's own (std/lang/hooks/sched_library.velt).
+        if self.library && symbol == "velt_main" {
+            return Some(self.func(Work::Main));
+        }
+        if !C_HEAP.contains(&symbol) || !self.target.trim().ends_with("-threads") {
+            return None;
+        }
+        let o = super::record::between();
+        let i = (self.hir.c_exports().all(o).iter()).position(|e| e.name == symbol)?;
+        Some(self.func(Work::CExport(i as u32)))
+    }
+
+    /// Queues the C function of every `@export` of the program.
     pub(super) fn seed_c_exports(&mut self) {
         let o = super::record::between();
         if self.hir.c_exports().is_empty() {
@@ -97,28 +152,15 @@ impl Cx<'_> {
         if self.target.trim().starts_with("wasm") {
             if super::host::js_host(&self.target) {
                 for i in 0..self.hir.c_exports().all(o).len() {
-                    if JS_HOST_EXPORTS.contains(&self.hir.c_exports().all(o)[i].name.as_str()) {
+                    let name = &self.hir.c_exports().all(o)[i].name;
+                    if js_host_export(name) && name != "velt_flush" {
                         self.func(Work::CExport(i as u32));
                     }
                 }
             }
-            // The executor in Velt's exports (std/lang/hooks/sched*.velt) are live whenever it is
-            // loaded. Both WebAssembly targets run the executor in Velt, whose code takes the address of each it uses (`exportedAddress` builds it): not seeded, not
-            // reported. The functions a JS host's glue calls are module exports, seeded above. std's
-            // exports handed to the C library by address (`WASM_ADDRESS_EXPORTS`) are built by it.
-            for e in self.hir.c_exports().all(o).iter().filter(|e| {
-                !e.name.starts_with("std_sched_")
-                    && !JS_HOST_EXPORTS.contains(&e.name.as_str())
-                    && !WASM_ADDRESS_EXPORTS.contains(&e.name.as_str())
-            }) {
-                self.c_clashes.push(
-                    velt_common::Diagnostic::error(
-                        format!("`@export(\"{}\")` has no WebAssembly form: a module has no C callers to link with", e.name),
-                        e.span,
-                    )
-                    .with_note("export functions to C on native targets; a WebAssembly host calls into a module through its own exports (#2203)"),
-                );
-            }
+            // Not among them: std's that its own code takes by address, whose `exportedAddress` builds
+            // them (the executor's, `WASM_ADDRESS_EXPORTS`), and those seeded above for the glue.
+            self.seed_module_exports();
             return;
         }
         // The executor in Velt's own exports wait until the program is known to run on it
@@ -140,6 +182,59 @@ impl Cx<'_> {
             {
                 self.func(Work::CExport(i as u32));
             }
+        }
+    }
+
+    /// Queues the functions of a program for WebAssembly that are exports of its module, and reports
+    /// those that can be none.
+    fn seed_module_exports(&mut self) {
+        let js_host = super::host::js_host(&self.target);
+        let exports = self.hir.c_exports().all(super::record::between());
+        for (i, e) in exports.iter().enumerate() {
+            let of_std = e.name.starts_with(SCHED_EXPORTS)
+                || js_host_export(&e.name)
+                || WASM_ADDRESS_EXPORTS.contains(&e.name.as_str());
+            if of_std {
+                continue;
+            }
+            let why = match js_host {
+                false => "a module for WASI has no C callers to link with",
+                true if e.params.contains(&CTy::Struct) || e.ret == CTy::Struct => {
+                    "JavaScript passes numbers, and no C struct"
+                }
+                true if e.name == MEMORY => "the module exports its memory by that name",
+                true => {
+                    self.func(Work::CExport(i as u32));
+                    continue;
+                }
+            };
+            self.c_clashes.push(velt_common::Diagnostic::error(
+                format!("`@export(\"{}\")` has no WebAssembly form: {why}", e.name),
+                e.span,
+            ));
+        }
+    }
+
+    /// Each way of writing stdout marks the thread (process.velt, stdoutWritten).
+    /// Ask after lowering all callers. The writer itself is no evidence: even a
+    /// silent program builds its entries for code in a prebuilt object.
+    pub(super) fn seed_trap_flush(&mut self) {
+        if !super::host::js_host(&self.target) {
+            return;
+        }
+        let Some(mark) = self.std_hook_if_loaded(velt_common::std_hook!(stdout_written)) else {
+            return;
+        };
+        if !self
+            .work_map
+            .keys()
+            .any(|w| super::work_defs::work_def(w) == Some(mark))
+        {
+            return;
+        }
+        let exports = self.hir.c_exports().all(super::record::between());
+        if let Some(i) = exports.iter().position(|e| e.name == "velt_flush") {
+            self.func(Work::CExport(i as u32));
         }
     }
 
@@ -188,6 +283,8 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // On wasm32 `usize` crosses as C's 32-bit `size_t`, as in a call through an address
         // (address_thunk.rs), and is widened for the call.
         let wasm32 = c_call::wasm32(&lw.cx.target);
+        // JavaScript passes any number for a `bool`, where C has 0 or 1.
+        let of_js = super::host::js_host(&lw.cx.target);
         // C structs by value: the target's convention places the parameters (c_export_struct.rs).
         let structs = e.params.contains(&CTy::Struct) || e.ret == CTy::Struct;
         let tys: Vec<_> = f.params.iter().map(|p| p.ty).collect();
@@ -195,7 +292,10 @@ impl<'c, 'h> FnLower<'c, 'h> {
         let params: Vec<Ty> = match &layout {
             Some(l) => l.params.clone(),
             None => (e.params.iter())
-                .map(|t| c_call::c_vir(*t, wasm32))
+                .map(|t| match *t {
+                    CTy::Bool if of_js => Ty::I32,
+                    t => c_call::c_vir(t, wasm32),
+                })
                 .collect(),
         };
         // The function parameter a declared scalar parameter `k` is.
@@ -207,6 +307,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // One HIR local per parameter, as the call's arguments read them: the value itself.
         // The parameters are the function's first locals.
         let locals: Vec<_> = params.iter().map(|&t| lw.new_local(t, None)).collect();
+        if e.first {
+            lw.on_first_thread(&e.name);
+        }
         let mut info = vec![];
         let mut args = vec![];
         for (k, (ct, p)) in e.params.iter().zip(&f.params).enumerate() {
@@ -245,6 +348,17 @@ impl<'c, 'h> FnLower<'c, 'h> {
                 }
                 false => local,
             };
+            let local = match ct {
+                CTy::Bool if of_js => {
+                    let v = Operand::Copy(crate::vir::Place::local(local));
+                    let is = Rvalue::Binary(crate::vir::BinOp::Ne, v, super::cint(0, Ty::I32));
+                    match lw.rvalue_temp(Ty::Bool, is) {
+                        Operand::Copy(b) => b.local,
+                        _ => super::ice("a tested argument is not a temporary"),
+                    }
+                }
+                _ => local,
+            };
             info.push(LInfo::new(Some(local), p.ty, false, false, LState::Init));
             args.push(read(p.ty));
         }
@@ -273,7 +387,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
         // Around the call, the executor in Velt holds the tasks a C library's thread starts, so
         // the call's synchronous run comes first (sched.rs `sched_export_call`). Not for its own
         // exports, which are the executor's, nor for std's that start no tasks.
-        let held = !e.name.starts_with(SCHED_EXPORTS) && !UNHELD_EXPORTS.contains(&e.name.as_str());
+        let name = e.name.as_str();
+        let held = !(name.starts_with(SCHED_EXPORTS)
+            || UNHELD_EXPORTS.contains(&name)
+            || LIBRARY_EXPORTS.contains(&name)
+            || C_HEAP.contains(&name));
         if held {
             lw.sched_export_call(true);
         }
@@ -308,5 +426,31 @@ impl<'c, 'h> FnLower<'c, 'h> {
         func.called_by_name = !handed_by_address(&f.name, &e.name);
         func.c_abi = layout.map(|l| l.abi);
         func
+    }
+}
+
+impl FnLower<'_, '_> {
+    /// The start of the C function `name` that may use module state (`{ thread: "first" }`): a
+    /// call on another thread, or while a library does not run, stops the program.
+    fn on_first_thread(&mut self, name: &str) {
+        if self.cx.library {
+            let runs = hooks::library_runs(self).emit(self).op();
+            self.stop_unless(runs, &format!(
+                "C called `{name}` before `velt_start` or after `velt_end`: it uses the library's state (`thread: \"first\"`)"
+            ));
+        }
+        let here = hooks::on_program_thread(self).emit(self).op();
+        self.stop_unless(here, &format!(
+            "C called `{name}` on another thread than the program's first: it was exported with `thread: \"first\"`"
+        ));
+    }
+
+    /// Stops the program with `message` unless `ok`.
+    fn stop_unless(&mut self, ok: Operand, message: &str) {
+        let (on, stop) = (self.new_block(), self.new_block());
+        self.branch(ok, on, stop);
+        self.switch_to(stop);
+        self.panic_msg(message);
+        self.switch_to(on);
     }
 }

@@ -1,0 +1,98 @@
+// `map` whose results own nothing sets the new array's length once and stores into it; one whose
+// results own something appends them. Both give what Node gives, also where the callback throws
+// midway, runs `map` again, or changes or reads the array it maps.
+type Point = { x: number; y: number };
+
+function attempt(name: string, run: () => unknown): void {
+  try {
+    console.log(name, JSON.stringify(run()));
+  } catch (e) {
+    console.log(name, "threw", (e as Error).message);
+  }
+}
+
+const numbers = [1, 2, 3, 4, 5];
+attempt("numbers", () => numbers.map((x) => x * 2));
+attempt("index", () => numbers.map((x, i) => x * 10 + i));
+attempt("booleans", () => numbers.map((x) => x % 2 === 0));
+attempt("points", () => numbers.map((x): Point => ({ x, y: -x })));
+attempt("strings", () => numbers.map((x) => `s${x}`));
+attempt("arrays", () => numbers.map((x) => [x, x + 0.5]));
+attempt("maybe", () => numbers.map((x) => (x > 2 ? x : null)));
+const none: number[] = [];
+attempt("empty", () => none.map((x) => x + 1));
+attempt("empty strings", () => none.map((x) => `s${x}`));
+
+for (const at of [0, 2, 4]) {
+  attempt(
+    `numbers, throws at ${at}`,
+    () => numbers.map((x, i) => {
+      if (i === at) {
+        throw new Error(`no ${x}`);
+      }
+      return x * 2;
+    }),
+  );
+  attempt(
+    `strings, throws at ${at}`,
+    () => numbers.map((x, i) => {
+      if (i === at) {
+        throw new Error(`no ${x}`);
+      }
+      return `s${x}`;
+    }),
+  );
+}
+attempt("after the throws", () => numbers);
+
+attempt(
+  "inside itself",
+  () => numbers.map((x) => numbers.map((y) => x * y).reduce((a, b) => a + b, 0)),
+);
+
+// The callback changes the array through the closure.
+const grown = [1, 2, 3];
+attempt(
+  "grows",
+  () => grown.map((x) => {
+    grown.push(x * 100);
+    return x + 1;
+  }),
+);
+attempt("grown", () => grown);
+const written = [1, 2, 3, 4];
+attempt(
+  "writes ahead",
+  () => written.map((x, i) => {
+    if (i + 1 < written.length) {
+      written[i + 1] += 10;
+    }
+    return x;
+  }),
+);
+attempt("reads", () => written.map((x, i) => x + written[written.length - 1 - i] + written.length));
+
+// What becomes of the result.
+const kept: any = numbers.map((x) => x + 0.25);
+kept.push(7.5);
+console.log(kept.length, kept[4], kept[5]);
+const longer = numbers.map((x) => x * x);
+longer.push(36);
+longer.length = 4;
+longer.push(7, 8);
+console.log(longer.join(), longer.map((x) => x > 8).filter((b) => b).length);
+
+function* each(xs: number[]): Generator<number> {
+  for (const x of xs.map((y) => y + 1)) {
+    yield x;
+  }
+}
+
+console.log([...each(numbers)].join());
+
+async function waits(): Promise<number> {
+  const made = await Promise.all(numbers.map(async (x) => x * 3));
+  return made.map((x) => x + 1).reduce((a, b) => a + b, 0);
+}
+
+console.log(await waits());

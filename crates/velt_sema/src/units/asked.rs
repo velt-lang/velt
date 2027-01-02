@@ -123,6 +123,21 @@ impl Question {
         changed
     }
 
+    /// Is it about the classes and interfaces there are?
+    fn is_of_types(self) -> bool {
+        use Question as Q;
+        matches!(
+            self,
+            Q::Classes
+                | Q::Subclasses(_)
+                | Q::Implementers(_)
+                | Q::ValueOf
+                | Q::ToPrimitive
+                | Q::ToJson
+                | Q::Interfaces
+        )
+    }
+
     fn answer_differs(self, cx: &Ctx, d: DefId, own: &OwnTypes) -> bool {
         match self {
             Question::Proxy => super::glue::proxy_differs(cx, d),
@@ -169,7 +184,7 @@ pub(crate) struct OwnTypes {
     bases: FxHashSet<DefId>,
     /// The interfaces the program has an implementation of, or extends.
     ifaces: FxHashSet<DefId>,
-    /// It has a class.
+    /// It has a class whose objects an `any` may hold: no other is asked for ([`Question::Classes`]).
     classes: bool,
     /// It has an interface.
     interfaces: bool,
@@ -192,10 +207,11 @@ impl OwnTypes {
     fn add(&mut self, cx: &Ctx) {
         let first = cx.unit_base.max(cx.both_std_end).max(self.seen);
         self.seen = cx.info.len() as u32;
+        let never = crate::body::expr::object_own::never_dynamic(cx);
         for i in first..self.seen {
             match &cx.info[i as usize] {
                 DefInfo::Adt(a) if a.kind == AdtKind::Class => {
-                    self.classes = true;
+                    self.classes |= !a.c_type && !never.contains(&DefId(i));
                     for name in NAMES {
                         if a.methods.contains_key(name) && !self.names.contains(&name) {
                             self.names.push(name);
@@ -255,6 +271,25 @@ pub(crate) fn answered_otherwise(cx: &mut Ctx) -> Vec<DefId> {
     out
 }
 
+/// Did a body ask about the types of the program, in the check `cx` goes on from or since, what the definitions
+/// from the first `types` on and the implementations from the first `impls` on answer otherwise?
+pub(crate) fn answered_otherwise_since(cx: &Ctx, (types, impls): (u32, usize)) -> bool {
+    let asked = cx.for_reload.types_asked.borrow();
+    if asked.is_empty() || (cx.info.len() as u32, cx.impls.len()) == (types, impls) {
+        return false;
+    }
+    let mut own = OwnTypes {
+        seen: types,
+        impls,
+        ..OwnTypes::default()
+    };
+    own.add(cx);
+    // (No answer about types is asked of a function.)
+    asked
+        .iter()
+        .any(|q| q.answer_differs(cx, DefId(types), &own))
+}
+
 /// Did the unit's function `d` ask one ([`answered_otherwise`])? Asked while bodies are checked, of
 /// each function of the unit whose errors one of them needs: the program's types are looked through
 /// once.
@@ -290,7 +325,7 @@ pub(crate) fn begin(cx: &mut Ctx) -> BTreeSet<Question> {
 /// The check of `d`'s body ended; `outer` is what [`begin`] gave.
 pub(crate) fn end(cx: &mut Ctx, d: DefId, outer: BTreeSet<Question>) {
     let asked = std::mem::replace(cx.asking.get_mut(), outer);
-    if cx.units_stage != Stage::Std && !cx.checks_std_first() {
+    if !cx.makes_unit() && !cx.checks_std_first() {
         return;
     }
     match asked.is_empty() {
@@ -307,6 +342,9 @@ impl Ctx<'_> {
 
     /// The body being checked asks `q`.
     pub(crate) fn ask(&self, q: Question) {
+        if self.body_records.is_some() && q.is_of_types() {
+            self.for_reload.types_asked.borrow_mut().insert(q);
+        }
         let noted = match self.units_stage {
             Stage::Std => true,
             // In one context std's bodies are checked with the program's modules there, and its
@@ -314,7 +352,7 @@ impl Ctx<'_> {
             Stage::Both => {
                 self.checks_std_first() && !matches!(q, Question::Proxy | Question::TypedProxies)
             }
-            Stage::App => false,
+            Stage::App => self.makes_unit(),
         };
         if noted && q != Question::Pass {
             self.asking.borrow_mut().insert(q);
@@ -379,7 +417,7 @@ impl Ctx<'_> {
     /// The types that aren't std's: the program's, those of packages in a unit before it, and the
     /// object types of that unit that the program has too. Told without reading one of the unit's
     /// definitions. In a check that is not by units, every definition from the unit's base on.
-    fn own_types(&self) -> Vec<DefId> {
+    pub(crate) fn own_types(&self) -> Vec<DefId> {
         let base = self.unit_base;
         let mut of_unit: Vec<DefId> = (self.shared_shapes.iter().copied())
             .filter(|d| d.0 < base)

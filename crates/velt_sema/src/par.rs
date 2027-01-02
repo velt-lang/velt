@@ -51,9 +51,11 @@ where
         return items.iter().map(f).collect();
     }
     let next = AtomicUsize::new(0);
+    let token = velt_common::give_up::shared_token();
     let work = || {
         let mut done = vec![];
         loop {
+            velt_common::give_up::point();
             let i = next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(i) else { break };
             done.push((i, f(item)));
@@ -68,12 +70,12 @@ where
                 std::thread::Builder::new()
                     .name("velt-sema-worker".into())
                     .stack_size(SEMA_STACK_BYTES)
-                    .spawn_scoped(s, work)
+                    .spawn_scoped(s, || velt_common::give_up::go_on(token.clone(), work))
                     .ok()
             })
             .collect();
         // The checking thread works too (and alone when no worker could be started).
-        parts.push(work());
+        parts.push(velt_common::give_up::go_on(token.clone(), work));
         for handle in spawned {
             match handle.join() {
                 Ok(part) => parts.push(part),
@@ -104,6 +106,28 @@ pub(crate) fn module_weight<'a>(
 /// work they would split.
 const MIN_WEIGHT: usize = 2_000;
 
+/// A source scan visits many modules whose trees it can skip almost at once. Even a small
+/// program with std can weigh 170,000 here, and pays for starting workers for every scan.
+/// The moves check and the gathering of source answers do more work per item and keep
+/// [`map`]'s lower threshold.
+pub(crate) fn scan<T, R>(items: &[T], weight: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R>
+where
+    T: Sync,
+    R: Send,
+{
+    if weight >= 200_000 {
+        return map(items, weight, f);
+    }
+    // Keep the workers' cancellation points between modules on the checking thread too.
+    items
+        .iter()
+        .map(|item| {
+            velt_common::give_up::point();
+            f(item)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +145,22 @@ mod tests {
         let items = [1, 2, 3];
         let out = map(&items, 0, |_| std::thread::current().id() == here);
         assert!(out.into_iter().all(|same| same));
+    }
+
+    #[test]
+    fn a_small_source_scan_stays_on_the_checking_thread_and_can_stop() {
+        use velt_common::give_up::{until, Token};
+
+        let items: Vec<_> = (0..1754).collect();
+        let here = std::thread::current().id();
+        let run = || {
+            scan(&items, 139_000, |&i| {
+                assert_eq!(std::thread::current().id(), here);
+                i
+            })
+        };
+        assert_eq!(run(), items);
+        assert_eq!(until(&Token::after(10), run), None);
     }
 
     #[test]

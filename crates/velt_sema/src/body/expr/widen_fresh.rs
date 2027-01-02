@@ -211,7 +211,7 @@ impl FnCx<'_, '_> {
         let span = h.span;
         let mut probe = self.error_expr(span);
         probe.ty = v1;
-        if k1 != k2 || v1 == v2 || self.try_coerce(probe, v2).is_err() {
+        if k1 != k2 || v1 == v2 || !self.would_convert(probe, v2) {
             return Err(h);
         }
         let copy = self.with_temp("<record>", h, span, span, |s, r| {
@@ -384,9 +384,9 @@ impl FnCx<'_, '_> {
         };
         let kind = S::ForOf {
             label: None,
-            binding,
-            iter,
-            body,
+            binding: Box::new(binding),
+            iter: Box::new(iter),
+            body: Box::new(body),
             consume: !copy,
             share_elems: false,
             elems_stay: false,
@@ -425,7 +425,7 @@ impl FnCx<'_, '_> {
         let source = self.mk(H::Local(src, UseMode::Borrow), src_ty, span);
         let lit = H::AdtLit {
             def,
-            type_args,
+            type_args: type_args.into(),
             fields: values,
             converted: hir::Conversion::No,
             spread: self.copied_order(&source, exp),

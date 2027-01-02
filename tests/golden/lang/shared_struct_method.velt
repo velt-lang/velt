@@ -1,0 +1,188 @@
+// check: no leaks
+// A method called on a shared struct works on the struct itself: what it does to an `Atomic` in it is there
+// for the next reader (docs/internals/design/atomics.md "A word in place").
+import { Atom } from "velt/sync";
+
+struct Counter {
+  n: Atomic<i64>;
+  bump(): void {
+    this.n.add(1);
+  }
+  get now(): i64 {
+    return this.n.load();
+  }
+  get next(): i64 {
+    return this.n.add(1);
+  }
+}
+
+extend Counter {
+  twice(): void {
+    this.n.add(2);
+  }
+}
+
+const made = (): Counter => ({ n: new Atomic<i64>(0) });
+
+const s = shared(made());
+s.bump();
+s.bump();
+console.log("method", s.n.load(), s.now);
+s.next;
+s.twice();
+console.log("getter, extend", s.n.load());
+
+function through(c: Counter, f: (c: Counter) => void): void {
+  c.bump();
+  f(c);
+}
+
+through(s, (c) => {
+  c.bump();
+});
+const add = () => {
+  s.bump();
+};
+add();
+const other = s;
+other.bump();
+console.log("argument, closure, other name", s.n.load());
+
+// Given without a method, and from what gives the box.
+function direct(c: Counter): void {
+  c.n.add(1);
+}
+
+direct(s);
+
+function byDefault(c: Counter = s): void {
+  c.n.add(1);
+}
+
+byDefault();
+const make = (): shared<Counter> => s;
+make().bump();
+const held = new Map<string, shared<Counter>>([["a", s]]);
+held.get("a")!.bump();
+held.get("a")?.bump();
+const list: shared<Counter>[] = [s, s];
+for (const c of list) {
+  c.bump();
+}
+list.forEach((c) => c.bump());
+list[0]!.bump();
+const maybeNot: shared<Counter> | undefined = s;
+maybeNot?.bump();
+maybeNot!.bump();
+console.log("direct, result, map, list, optional", s.now);
+
+// By a path, from its own method, beside an array, and one with a counted part.
+struct Two {
+  a: Counter;
+  b: Counter;
+  both(): i64 {
+    this.a.bump();
+    return this.b.next;
+  }
+}
+
+const two = shared<Two>({ a: made(), b: made() });
+two.both();
+two.a.bump();
+console.log("path", two.a.n.load(), two.b.now);
+
+struct Listed {
+  c: Counter;
+  xs: i64[];
+  name: string;
+  sum(): i64 {
+    let t: i64 = 0;
+    for (const x of this.xs) {
+      this.c.bump();
+      t += x;
+    }
+    return t;
+  }
+}
+
+const listed = shared<Listed>({
+  c: made(),
+  xs: [1, 2, 3],
+  name: "a name longer than the inline text",
+});
+for (const _ of listed.xs) {
+  listed.c.bump();
+}
+console.log("array", listed.sum(), listed.c.n.load(), listed.name.length);
+
+struct Maybe {
+  c: Counter | null;
+}
+
+const maybe = shared<Maybe>({ c: made() });
+if (maybe.c !== null) {
+  maybe.c.bump();
+}
+if (maybe.c !== null) {
+  console.log("narrowed", maybe.c.n.load());
+}
+
+struct Box<T> {
+  v: T;
+  run(f: (t: T) => void): void {
+    f(this.v);
+  }
+}
+
+const box = shared<Box<Counter>>({ v: made() });
+box.run((c) => {
+  c.bump();
+});
+box.v.bump();
+console.log("generic", box.v.n.load());
+
+// The method goes on with the struct it was called on, also where the variable gets another.
+struct Runs {
+  c: Counter;
+  run(f: () => void): i64 {
+    f();
+    this.c.bump();
+    return this.c.now;
+  }
+}
+
+let runs = shared<Runs>({ c: made() });
+const first = runs;
+console.log(
+  "replaced",
+  runs.run(() => {
+    runs = shared<Runs>({ c: made() });
+  }),
+  first.c.now,
+  runs.c.now,
+);
+
+// From several tasks at once.
+async function work(c: shared<Counter>): Promise<void> {
+  for (let i = 0; i < 1000; i++) {
+    c.bump();
+    if (i % 100 === 0) {
+      await sleep(0);
+    }
+  }
+}
+
+const all = shared(made());
+await Promise.all([spawn(() => work(all)), spawn(() => work(all)), work(all)]);
+console.log("tasks", all.now);
+
+// Std's struct that holds a counted value in an atomic.
+class Row {
+  name: string = "x".repeat(44);
+}
+
+const row = shared(Atom.create(shared(new Row())));
+for (let i = 0; i < 20000; i++) {
+  row.store(shared(new Row()));
+}
+console.log("atom", row.load().name.length);

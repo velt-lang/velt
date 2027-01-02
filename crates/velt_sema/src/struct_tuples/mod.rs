@@ -341,7 +341,7 @@ pub(crate) fn check_generic_bodies(cx: &mut Ctx, uses: &[(DefId, Uses)]) {
     let mut s = Found::default();
     for (f, u) in uses {
         let (mut w, mut own) = (Walk::default(), vec![]);
-        for (t, span) in &u.types {
+        for (t, span) in u.types() {
             stored_types(cx, *t, &mut w, &mut own, 0);
             if std::mem::take(&mut w.cut) {
                 s.limits.push(*span);
@@ -390,6 +390,8 @@ fn is_tuple(cx: &mut Ctx, t: TyId) -> bool {
 /// reach the caller's value, as a struct argument may be passed by address.
 pub(crate) fn check_field_writes(cx: &mut Ctx, uses: &[(DefId, Uses)]) {
     let writes = std::mem::take(&mut cx.param_field_writes);
+    // The program may give a struct for the type parameter.
+    cx.param_field_writes = cx.keep_of_packages(&writes, |cx, (d, _)| Some(cx.try_fn(*d)?.module));
     let what =
         "the function called here writes a field of a struct (`{}`), and struct fields are readonly";
     let note = "a struct value never changes: return a new value from the function, or make the type a class";

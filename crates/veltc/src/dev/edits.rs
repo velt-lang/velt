@@ -2,15 +2,25 @@
 //! step 3, "A. Change detection"): the gate of the body-edit fast path. Each top-level definition
 //! of the program's files is kept as its *shape* (its source text with every body cut out:
 //! `velt_syntax::bodies`) and the text of each of those bodies, by name. A save then either
-//! changed nothing, changed the bodies of some functions and nothing else, or changed something
-//! else (a signature, a type, an import, a definition added or removed), which only the cold
-//! front end handles. Comparing source text is conservative: a comment or a blank line inside a
-//! body counts as a body edit, and one between definitions as another change.
+//! changed nothing, changed the bodies of some functions (and the names an import takes:
+//! `import_names`) and nothing else, or changed something else (a signature, a type, an import, a
+//! definition added or removed), which only the cold front end handles. Comparing source text is
+//! conservative: a comment or a blank line inside a body counts as a body edit, and one inside a type or a
+//! parameter list as another change. One between definitions changes no code, but the lines of what is
+//! below it ([`PLACES`]).
 
+mod import_names;
+mod more;
+mod runs_once;
+mod touched;
 mod users;
+mod written;
+
+pub use touched::touched;
 
 use std::path::{Path, PathBuf};
 
+use crate::driver::{MORE, PLACES};
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -35,10 +45,16 @@ struct File {
     /// Its text, which a later snapshot of the same text reuses the parse of.
     src: String,
     defs: Vec<Def>,
-    /// The text between and around the definitions (comments, blank lines).
+    /// The text between and around the definitions, where it is more than comments and blanks.
     rest: String,
     /// The text of its top-level statements, which `rest` has too.
     script: Vec<String>,
+    /// Definitions in it overlap: `defs` has none, and `rest` is the whole text.
+    whole: bool,
+    /// The variables these statements change ([`written`]).
+    changes: Vec<String>,
+    /// The items the parser made ([`made`]).
+    made: Vec<String>,
 }
 
 /// One top-level definition.
@@ -51,8 +67,14 @@ struct Def {
     /// Its bodies by name (`greet`, `User.greet`, `User.constructor`, `const App` for each
     /// function literal in a variable's initializer).
     bodies: Vec<Body>,
+    /// Its text without the bodies of functions (`velt_syntax::bodies::outline`); empty for a
+    /// function, whose shape says that.
+    outline: String,
     /// It is an import or a list of exports.
     import: bool,
+    is_function: bool,
+    /// The names an import has in braces.
+    names: Option<import_names::Names>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +83,8 @@ struct Body {
     text: String,
     /// `velt_syntax::bodies::Body::copied`.
     copied: bool,
+    /// It is a constant's or a static field's initializer, or a function literal in it.
+    of_value: bool,
 }
 
 /// What a save changed.
@@ -68,7 +92,10 @@ struct Body {
 pub enum Edit {
     /// Nothing in the program's own files.
     None,
-    /// Only these function bodies (`greet`, `User.greet`), in file order.
+    /// Only comments and blank lines between definitions.
+    Comments,
+    /// Only these function bodies (`greet`, `User.greet`), in file order, and the names a file's imports
+    /// take (`velt_sema::IMPORTS`).
     Bodies(Vec<String>),
     /// Something else, the first such change said in words.
     Other(String),
@@ -78,7 +105,17 @@ impl std::fmt::Display for Edit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Edit::None => write!(f, "no change to the program's code"),
-            Edit::Bodies(names) => write!(f, "the bodies of {}", names.join(", ")),
+            Edit::Comments => write!(f, "comments and blank lines"),
+            Edit::Bodies(names) => {
+                let (imports, names): (Vec<&str>, Vec<&str>) =
+                    (names.iter().map(String::as_str)).partition(|n| *n == velt_sema::IMPORTS);
+                let imports = if imports.is_empty() {
+                    ""
+                } else {
+                    "names imported, and "
+                };
+                write!(f, "{imports}the bodies of {}", names.join(", "))
+            }
             Edit::Other(why) => write!(f, "{why}"),
         }
     }
@@ -142,7 +179,6 @@ impl Snapshot {
     }
 
     /// The definitions of the given files (path, source), parsed on their own.
-    #[cfg(test)]
     pub fn of<'a>(files: impl IntoIterator<Item = (&'a Path, &'a str)>) -> Snapshot {
         Snapshot {
             files: (files.into_iter())
@@ -150,6 +186,18 @@ impl Snapshot {
                 .collect(),
             others: vec![],
         }
+    }
+
+    /// Takes `src` for the text of the own file `path`; `None` where that is none of these.
+    pub fn replace(&mut self, path: &Path, src: &str) -> Option<()> {
+        let file = self.files.get_mut(path)?;
+        *file = Arc::new(File::of(src));
+        Some(())
+    }
+
+    /// The program's own files.
+    pub fn own(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files.keys()
     }
 
     /// Has this snapshot this very `file` at `path`, so that nothing of it can differ?
@@ -170,62 +218,138 @@ fn own_dir(root: &Path) -> PathBuf {
 
 impl File {
     fn of(src: &str) -> File {
-        let (module, _) = velt_syntax::parse_file(FileId(0), src);
+        let (module, _, comments) = velt_syntax::parse_file_and_comments(FileId(0), src);
+        // The text of `from..to`, where it isn't all comments and blanks.
+        let code = |from: usize, to: usize| -> &str {
+            let first = comments.partition_point(|c| (c.start as usize) < from);
+            let mut at = from;
+            let mut blank = true;
+            for c in (comments[first..].iter()).take_while(|c| c.end as usize <= to) {
+                blank &= src[at..c.start as usize].trim().is_empty();
+                at = c.end as usize;
+            }
+            match blank && src[at..to].trim().is_empty() {
+                true => "",
+                false => &src[from..to],
+            }
+        };
         let mut file = File {
             src: src.to_string(),
             ..File::default()
         };
-        let mut at = 0usize;
+        // A comment at the top may name the JSX runtime of the file.
+        file.made.extend(module.jsx_import_source.clone());
+        let (mut at, mut unnamed) = (0usize, 0);
         // In source order, without the function the parser makes of the top-level statements
         // (`velt_syntax::is_script_main`, after the declarations and spanning them): the
         // statements are text outside the definitions, any edit of which the cold front end
         // takes.
         let script = |item: &ast::Item| matches!(&item.kind, ast::ItemKind::Function(f) if velt_syntax::is_script_main(&f.sig.name));
-        let mut items: Vec<(usize, &ast::Item)> = (module.items.iter().enumerate())
-            .filter(|(_, item)| !script(item))
-            .collect();
-        items.sort_by_key(|(_, item)| item.span.lo);
+        let mut items: Vec<&ast::Item> =
+            (module.items.iter()).filter(|item| !script(item)).collect();
+        items.sort_by_key(|item| item.span.lo);
+        // `const A = 1, B = 2;` is an item for each, the first with all of the statement for its text: that ends
+        // where the next one starts.
+        let mut parts: Vec<(usize, ast::Item)> = vec![];
+        for (k, pair) in items.windows(2).enumerate() {
+            let (item, next) = (pair[0], pair[1].span.lo);
+            if let ast::ItemKind::Var(v) = &item.kind {
+                if next < item.span.hi && v.span.hi <= next {
+                    let mut part = item.clone();
+                    part.span.hi = next;
+                    parts.push((k, part));
+                }
+            }
+        }
+        for (k, part) in &parts {
+            items[*k] = part;
+        }
         for item in module.items.iter().filter(|item| script(item)) {
             if let ast::ItemKind::Function(f) = &item.kind {
                 let text = |s: &ast::Stmt| src.get(s.span.lo as usize..s.span.hi as usize);
                 // One made by the parser, of nothing: the whole file.
                 let text = |s| text(s).filter(|t| !t.is_empty()).unwrap_or(src).to_string();
                 file.script = f.body.stmts.iter().map(text).collect();
+                file.changes = written::by(&module, &f.body);
             }
         }
-        for (i, item) in items {
+        for item in items {
             let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
-            if lo < at || hi > src.len() {
+            // One the parser made of text inside another: the constant `import.meta` reads, the list
+            // of `export default function f`. Or its own import, empty at the start of the file.
+            // Whether it is there is compared, its text with that of the item it is in.
+            let own = matches!(&item.kind, ast::ItemKind::Import(i) if velt_syntax::is_synthesized_import(i));
+            if let Some(made) = made(item).filter(|_| own || hi <= at) {
+                file.made.push(made);
+                continue;
+            }
+            if lo < at || hi <= at || hi > src.len() {
                 // Definitions that overlap (a script's generated `main` spanning the file):
                 // compare the whole text.
                 file.rest = src.to_string();
                 file.defs.clear();
+                file.whole = true;
                 return file;
             }
-            file.rest.push_str(&src[at..lo]);
+            file.rest.push_str(code(at, lo));
             file.rest.push('\u{0}');
             at = hi;
-            file.defs.push(Def::of(src, item, i));
+            file.defs.push(Def::of(src, item, &mut unnamed));
         }
-        file.rest.push_str(&src[at..]);
+        file.rest.push_str(code(at, src.len()));
         file
     }
 }
 
+/// What an item the parser made is: the names it brings, and from where. `None` for one that isn't of
+/// the kinds it makes inside another, whose text may be all there is to compare.
+fn made(item: &ast::Item) -> Option<String> {
+    match &item.kind {
+        ast::ItemKind::Import(i) => {
+            let names = i.names.iter().map(|n| n.alias.as_ref().unwrap_or(&n.name));
+            let names: Vec<&str> = (names.chain(&i.namespace)).map(|n| &*n.name).collect();
+            Some(format!("{} from {}", names.join(", "), i.from))
+        }
+        ast::ItemKind::Var(ast::VarDecl { pattern, .. }) => match &pattern.kind {
+            ast::PatternKind::Ident(id) if id.name == ast::IMPORT_META => Some(id.name.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 impl Def {
-    fn of(src: &str, item: &ast::Item, index: usize) -> Def {
+    /// `unnamed`: how many without a name were before it.
+    fn of(src: &str, item: &ast::Item, unnamed: &mut usize) -> Def {
+        let mut nth = || {
+            *unnamed += 1;
+            format!("#{unnamed}")
+        };
         let name = match &item.kind {
             ast::ItemKind::Function(f) => f.sig.name.name.clone(),
             ast::ItemKind::Class(t) | ast::ItemKind::Struct(t) => t.name.name.clone(),
             ast::ItemKind::Var(ast::VarDecl { pattern, .. }) => match &pattern.kind {
                 ast::PatternKind::Ident(id) => format!("const {}", id.name),
-                _ => format!("#{index}"),
+                _ => nth(),
             },
-            _ => format!("#{index}"),
+            ast::ItemKind::Interface(i) => format!("type {}", i.name.name),
+            ast::ItemKind::TypeAlias(t) => format!("type {}", t.name.name),
+            _ => nth(),
         };
-        let mut bodies: Vec<(String, Span, bool)> = (velt_syntax::bodies::bodies(src, item).iter())
-            .map(|b| (velt_sema::body_name(&name, b.of), b.span, b.copied))
-            .collect();
+        let of_value = |b: &velt_syntax::bodies::Body| {
+            use velt_syntax::bodies::Owner;
+            matches!(b.of, Owner::Variable(_) | Owner::Static(_))
+        };
+        let mut bodies: Vec<(String, Span, (bool, bool))> =
+            (velt_syntax::bodies::bodies(src, item).iter())
+                .map(|b| {
+                    (
+                        velt_sema::body_name(&name, b.of),
+                        b.span,
+                        (b.copied, of_value(b)),
+                    )
+                })
+                .collect();
         // Bodies the parser recovered without a span, or out of the item: none of them.
         let (lo, hi) = (item.span.lo as usize, item.span.hi as usize);
         bodies.retain(|(_, s, _)| lo <= s.lo as usize && s.lo <= s.hi && s.hi as usize <= hi);
@@ -233,7 +357,7 @@ impl Def {
         let mut shape = String::new();
         let mut at = lo;
         let mut texts = vec![];
-        for (name, s, copied) in bodies {
+        for (name, s, (copied, of_value)) in bodies {
             let (blo, bhi) = (s.lo as usize, s.hi as usize);
             if blo < at {
                 continue;
@@ -244,6 +368,7 @@ impl Def {
                 name,
                 text: src[blo..bhi].to_string(),
                 copied,
+                of_value,
             });
             at = bhi;
         }
@@ -252,7 +377,13 @@ impl Def {
             name,
             shape,
             bodies: texts,
+            outline: match &item.kind {
+                ast::ItemKind::Function(_) => String::new(),
+                _ => velt_syntax::bodies::outline(src, item),
+            },
             import: matches!(item.kind, ast::ItemKind::Import(_)),
+            is_function: matches!(item.kind, ast::ItemKind::Function(_)),
+            names: import_names::Names::of(src, item),
         }
     }
 }
@@ -262,12 +393,21 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
     match located(old, new) {
         Err(why) => Edit::Other(why),
         Ok(changed) if changed.is_empty() => Edit::None,
-        Ok(changed) => Edit::Bodies(changed.into_iter().map(|(_, name)| name).collect()),
+        Ok(changed) if changed.iter().all(|(_, name)| name == PLACES) => Edit::Comments,
+        Ok(changed) => {
+            let names = changed
+                .iter()
+                .map(|(_, name)| name.trim_start_matches(MORE));
+            let names = names.filter(|n| *n != PLACES).map(str::to_string);
+            Edit::Bodies(names.collect())
+        }
     }
 }
 
-/// The function bodies changed from `old` to `new`, each with its file, in file order; why not
-/// when something else changed.
+/// The function bodies changed from `old` to `new`, each with its file, in file order, the functions more
+/// ([`MORE`] before their names) after a file's others, and [`PLACES`] of a file that is another without
+/// either; why not when something else changed. Where the names of a file's
+/// imports changed, `velt_sema::IMPORTS` with the file, and the bodies that name them.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
     if old.others != new.others {
         return Err("a file of a fetched package changed".into());
@@ -286,13 +426,23 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         let (Some(a), Some(b)) = (old.files.get(&path), new.files.get(&path)) else {
             return Err(format!("{} was added or removed", path.display()));
         };
-        if a.rest != b.rest || a.defs.len() != b.defs.len() {
+        let paired = more::paired(a, b).filter(|_| a.made == b.made);
+        let Some((pairs, more)) = paired else {
             return Err(format!(
-                "{}: a definition, comment or import outside the functions changed",
+                "{}: a definition or import outside the functions changed",
                 path.display()
             ));
-        }
-        for (x, y) in a.defs.iter().zip(&b.defs) {
+        };
+        // The names imported otherwise, where an import differs.
+        let mut imported: Option<Vec<String>> = None;
+        let before = changed.len();
+        for (x, y) in pairs {
+            if x.shape != y.shape {
+                if let Some(names) = import_names::changed(x, y) {
+                    imported.get_or_insert_default().extend(names);
+                    continue;
+                }
+            }
             if x.name != y.name || x.shape != y.shape || x.bodies.len() != y.bodies.len() {
                 return Err(format!("{}: `{}` changed", path.display(), y.name));
             }
@@ -307,8 +457,40 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                 }
             }
         }
+        if let Some(names) = imported {
+            let users = import_names::users(a, b, &names)
+                .map_err(|why| format!("{}: {why}", path.display()))?;
+            for body in [velt_sema::IMPORTS.to_string()].into_iter().chain(users) {
+                let edit = (path.clone(), body);
+                if !changed.contains(&edit) {
+                    changed.push(edit);
+                }
+            }
+        }
+        changed.extend(
+            more.iter()
+                .map(|d| (path.clone(), format!("{MORE}{}", d.name))),
+        );
+        if changed.len() == before && a.src != b.src {
+            changed.push((path, PLACES.to_string()));
+        }
     }
     Ok(changed)
+}
+
+impl Snapshot {
+    /// The module-level variables that the program's top-level statements changed when they ran, each file's by
+    /// their names in it ([`written`]).
+    pub fn changed_once(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .files
+            .values()
+            .flat_map(|f| f.changes.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
 }
 
 /// The functions and methods whose text differs from `old` to `new`, in the files of the program
@@ -359,13 +541,20 @@ pub fn located_since(
     new: &Snapshot,
 ) -> Result<Vec<(PathBuf, String)>, String> {
     let mut found = located(base, new)?;
+    more::has_no_name_used(base, &found)?;
     if let Some(last) = last {
-        for edit in located(last, new)? {
+        let (last, more) = last.without_more(base);
+        for edit in located(&last, new)?.into_iter().chain(more) {
             if !found.contains(&edit) {
                 found.push(edit);
             }
         }
     }
+    // One that is new to the kept check is all new.
+    let new_ones: Vec<(PathBuf, String)> = (found.iter())
+        .filter_map(|(p, n)| Some((p.clone(), n.strip_prefix(MORE)?.to_string())))
+        .collect();
+    found.retain(|e| !new_ones.contains(e));
     let before: Vec<&Snapshot> = [base].into_iter().chain(last).collect();
     users::with_users(&before, new, found)
 }
@@ -396,200 +585,4 @@ pub fn cutoff(edit: &Edit, changes: &[Change]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn edit(before: &str, after: &str) -> Edit {
-        let p = Path::new("main.velt");
-        classify(&Snapshot::of([(p, before)]), &Snapshot::of([(p, after)]))
-    }
-
-    const V1: &str = "import { helper } from \"./util\";
-
-class User {
-  name: string = \"a\";
-  constructor(n: string) { this.name = n; }
-  greet(): string { return `hi ${this.name}`; }
-}
-
-function twice(n: number): number {
-  return n * 2;
-}
-
-function main() {
-  console.log(new User(\"x\").greet(), twice(2), helper());
-}
-";
-
-    #[test]
-    fn nothing_changed() {
-        assert_eq!(edit(V1, V1), Edit::None);
-    }
-
-    #[test]
-    fn a_function_body_or_a_method_body() {
-        let after = V1.replace("return n * 2;", "return n * 2 + 1;");
-        assert_eq!(edit(V1, &after), Edit::Bodies(vec!["twice".into()]));
-        let after = V1.replace("`hi ${this.name}`", "`hello ${this.name}`");
-        assert_eq!(edit(V1, &after), Edit::Bodies(vec!["User.greet".into()]));
-        let after = V1
-            .replace("this.name = n;", "this.name = n + \"!\";")
-            .replace("twice(2)", "twice(3)");
-        let both = vec!["User.constructor".into(), "main".into()];
-        assert_eq!(edit(V1, &after), Edit::Bodies(both));
-    }
-
-    #[test]
-    fn a_function_literal_in_an_initializer_is_a_body() {
-        let v = "const App = component((n: number) => {\n  return n;\n}, 1);
-const on = [() => 1, () => 2];
-class T { static f = () => { return 3; }; }
-const SPEED = 5;
-";
-        let bodies = |names: &[&str]| Edit::Bodies(names.iter().map(|s| s.to_string()).collect());
-        let to = |a: &str, b: &str| edit(v, &v.replace(a, b));
-        assert_eq!(to("return n;", "return n + 1;"), bodies(&["const App"]));
-        assert_eq!(
-            edit(
-                v,
-                &v.replace("() => 1", "() => 10")
-                    .replace("() => 2", "() => 20")
-            ),
-            bodies(&["const on"])
-        );
-        assert_eq!(to("return 3;", "return 4;"), bodies(&["const T.f"]));
-        // One that makes its value, or has no function literal, is a body as a whole.
-        assert_eq!(to("= 5", "= [6, 7]"), bodies(&["const SPEED"]));
-        assert_eq!(to("}, 1);", "}, 2);"), bodies(&["const App"]));
-        for (a, b) in [
-            ("App = component(", "App: Part = component("),
-            ("SPEED = 5", "SPEED: number = 5"),
-            ("() => 1", "(x) => 1"),
-        ] {
-            assert!(matches!(to(a, b), Edit::Other(_)), "{b}");
-        }
-    }
-
-    #[test]
-    fn a_body_edit_that_moves_later_definitions_is_still_one() {
-        // Later definitions move down; their text, shape and bodies stay the same.
-        let after = V1.replace("return n * 2;", "const m = n;\n  return m * 2;");
-        assert_eq!(edit(V1, &after), Edit::Bodies(vec!["twice".into()]));
-    }
-
-    #[test]
-    fn a_module_with_top_level_statements_still_has_body_edits() {
-        // The parser puts the statements after the declarations; the edit is still a body's.
-        let v = "const xs: number[] = [];\nfunction add(n: number) { xs.push(n); }\n\
-                 for (const n of [1, 2]) add(n);\nfunction size(): number { return xs.length; }\n\
-                 console.log(size());\n";
-        let after = v.replace("return xs.length;", "return xs.length + 1;");
-        assert_eq!(edit(v, &after), Edit::Bodies(vec!["size".into()]));
-        let after = v.replace("[1, 2]", "[1, 3]");
-        assert!(matches!(edit(v, &after), Edit::Other(_)));
-    }
-
-    #[test]
-    fn everything_else_is_another_change() {
-        let other = |after: String| matches!(edit(V1, &after), Edit::Other(_));
-        assert!(other(V1.replace(
-            "(n: number): number",
-            "(n: number, k: number): number"
-        )));
-        assert!(other(
-            V1.replace("name: string = \"a\";", "name: string = \"b\";")
-        ));
-        assert!(other(
-            V1.replace("import { helper }", "import { helper, more }")
-        ));
-        assert!(other(format!("{V1}\nfunction added() {{}}\n")));
-        assert!(other(V1.replace("function twice", "function thrice")));
-        assert!(other(
-            V1.replace("class User {", "// a comment\nclass User {")
-        ));
-    }
-
-    #[test]
-    fn a_file_added_or_removed_is_another_change() {
-        let p = Path::new("main.velt");
-        let q = Path::new("util.velt");
-        let one = Snapshot::of([(p, V1)]);
-        let two = Snapshot::of([(p, V1), (q, "export function helper() { return 1; }")]);
-        assert!(matches!(classify(&one, &two), Edit::Other(_)));
-    }
-
-    #[test]
-    fn a_body_edit_keeps_interfaces_unless_the_summaries_differ() {
-        let edit = Edit::Bodies(vec!["twice".into(), "User.greet".into()]);
-        let f = |n: &str| Change::Fn(n.to_string());
-        let same = cutoff(
-            &edit,
-            &[f("twice::{closure#0}"), f("app::User.greet::{closure#2}")],
-        );
-        assert!(same.unwrap().starts_with("the same interfaces"));
-        let changed = cutoff(&edit, &[f("twice"), f("thrice::{closure#0}")]).unwrap();
-        assert_eq!(changed, "interfaces changed: twice, thrice::{closure#0}");
-        let fact = cutoff(&edit, &[Change::Fact("declarations")]).unwrap();
-        assert_eq!(fact, "interfaces changed: the program's declarations");
-        let many: Vec<Change> = (0..8).map(|i| f(&format!("g{i}"))).collect();
-        assert!(cutoff(&edit, &many).unwrap().ends_with("and 2 more"));
-        assert_eq!(cutoff(&Edit::None, &[]), None);
-        assert_eq!(cutoff(&Edit::Other("x".into()), &[]), None);
-    }
-
-    #[test]
-    fn a_bare_root_file_name_is_in_the_working_directory() {
-        let cwd = std::fs::canonicalize(".").expect("cwd");
-        assert_eq!(own_dir(Path::new("main.velt")), cwd);
-        assert_eq!(own_dir(Path::new("./main.velt")), cwd);
-        assert!(!own_dir(Path::new("main.velt")).as_os_str().is_empty());
-    }
-
-    /// A snapshot reads no std stub's text (`all_std::add_stubs`, read on its first use), also
-    /// one the build doesn't list as std's: it is no file of the program's or a package's.
-    #[test]
-    fn a_snapshot_reads_no_stub_text() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("main.velt");
-        // On disk, as a build's files are: the program's own are told by their canonical path
-        // (`own_dir`), which on Windows is not the path as given.
-        std::fs::write(&root, "function main() {}\n").unwrap();
-        let mut sess = crate::driver::Session::new();
-        sess.sm.add(&root, "function main() {}\n");
-        sess.sm.add("/opt/pkg/lib.velt", "export const x = 1;\n");
-        let stub = (sess.sm).add_deferred("/opt/velt/std/x.velt", Box::new(|| Ok("x".into())));
-        let snapshot = Snapshot::of_build(&sess, &root);
-        assert!(sess.sm.get(stub).is_unread(), "the stub's text was read");
-        let others: Vec<&Path> = snapshot.others.iter().map(|(p, _)| p.as_path()).collect();
-        assert_eq!(others, [Path::new("/opt/pkg/lib.velt")]);
-    }
-
-    /// A snapshot after another holds that one's files where the text is the same, a comparison
-    /// passes over those, and it finds what a snapshot taken on its own does.
-    #[test]
-    fn a_later_snapshot_shares_the_files_that_are_the_same() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = |name: &str| dir.path().join(name);
-        let of = |a: &str, prev: Option<&Snapshot>| {
-            let mut sess = crate::driver::Session::new();
-            for (name, text) in [("main.velt", "function main() {}\n"), ("a.velt", a)] {
-                std::fs::write(path(name), text).unwrap();
-                sess.sm.add(path(name), text);
-            }
-            sess.sm.add("/opt/pkg/lib.velt", "export const x = 1;\n");
-            Snapshot::of_build_after(&sess, &path("main.velt"), prev)
-        };
-        let first = of("function a() { return 1; }\n", None);
-        let now = of("function a() { return 2; }\n", Some(&first));
-        assert!(first.shares(&path("main.velt"), &now.files[&path("main.velt")]));
-        assert!(!first.shares(&path("a.velt"), &now.files[&path("a.velt")]));
-        assert_eq!(now, of("function a() { return 2; }\n", None));
-        let edited = [(path("a.velt"), "a".to_string())];
-        assert_eq!(located(&first, &now).unwrap(), edited);
-        assert_eq!(functions(&first, &now, &path("main.velt")), ["a::a"]);
-        // Undone, it is the first one's text again, in a file of its own.
-        let back = of("function a() { return 1; }\n", Some(&now));
-        assert_eq!(located(&first, &back).unwrap(), []);
-        assert_eq!(located(&now, &back).unwrap(), edited);
-    }
-}
+mod tests;

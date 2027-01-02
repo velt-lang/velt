@@ -478,7 +478,7 @@ fn quick_fix_imports_an_unknown_name() {
         format!("import {{ readFile }} from \"velt/fs\";\n\n{text}")
     );
     client.change(&doc, 2, &fixed);
-    let errors: Vec<Value> = client.diagnostics(&doc)["diagnostics"]
+    let errors: Vec<Value> = client.checked(&doc)["diagnostics"]
         .as_array()
         .unwrap()
         .iter()

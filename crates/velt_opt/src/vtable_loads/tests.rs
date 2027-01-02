@@ -72,7 +72,7 @@ fn env() -> Env {
 fn field(w: Local, obj: AggId, k: u32) -> Place {
     Place {
         local: w,
-        proj: vec![Proj::Deref(Ty::Agg(obj)), Proj::Field(k)],
+        proj: [Proj::Deref(Ty::Agg(obj)), Proj::Field(k)].into(),
     }
 }
 
@@ -125,7 +125,7 @@ fn devirtualized(original: &Program) -> bool {
     let mut p = original.clone();
     let main = p.funcs.len() - 1;
     let (aggs, statics) = (p.aggs.clone(), p.statics.clone());
-    let allocator = Allocator::find(&p);
+    let allocator = Allocator::find(&p, &[]);
     run(&aggs, &statics, allocator, &mut p.funcs[main]);
     let signatures = crate::callgraph::signatures(&p);
     let fold = crate::constfold::Program::of(&signatures);

@@ -1,0 +1,129 @@
+// A package.velt above the current folder counts when it belongs to the user who runs velt, to the
+// administrator or to the owner of the folder. The package manager and the compiler each look for it: one
+// table of cases for both. Only an administrator can give a file to somebody else, so what is refused is
+// asked where the test runs as one.
+
+import { symlinkSync } from "velt/fs";
+import { platform } from "velt/os";
+import { exec, execSync } from "velt/process/child";
+import { describe, expect, it } from "velt/test";
+import { testCompiler } from "../../../vpm/tests/support/build_program";
+import { Sandbox } from "../support/sandbox";
+
+type Case = {
+  what: string;
+  /** Makes `top/sub` below the package `top`, both the runner's, as the case has them. */
+  change: (s: Sandbox) => void;
+  /** Where the command starts. */
+  from: string;
+  used: bool;
+};
+
+const ANOTHER = "12345";
+const THIRD = "12346";
+
+/** Gives `rel` to the user `owner`, or throws. */
+function give(s: Sandbox, rel: string, owner: string): void {
+  execSync("chown", [owner, s.path(rel)]);
+}
+
+const CASES: Case[] = [
+  { what: "the runner's own", change: () => {}, from: "top/sub", used: true },
+  {
+    what: "the runner's own where everything is open to all",
+    change: (s) => {
+      execSync("chmod", ["-R", "777", s.path("top")]);
+    },
+    from: "top/sub",
+    used: true,
+  },
+  {
+    what: "another user's",
+    change: (s) => {
+      give(s, "top/package.velt", ANOTHER);
+    },
+    from: "top/sub",
+    used: false,
+  },
+  {
+    what: "another user's, in its own folder",
+    change: (s) => {
+      give(s, "top/package.velt", ANOTHER);
+    },
+    from: "top",
+    used: true,
+  },
+  {
+    what: "another user's, from a folder of the same user",
+    change: (s) => {
+      give(s, "top/package.velt", ANOTHER);
+      give(s, "top/sub", ANOTHER);
+    },
+    from: "top/sub",
+    used: true,
+  },
+  {
+    what: "another user's, from a folder of a third",
+    change: (s) => {
+      give(s, "top/package.velt", ANOTHER);
+      give(s, "top/sub", THIRD);
+    },
+    from: "top/sub",
+    used: false,
+  },
+  {
+    what: "another user's, through a link to a folder below it",
+    change: (s) => {
+      give(s, "top/package.velt", ANOTHER);
+      symlinkSync(s.path("top/sub"), s.path("link"));
+    },
+    from: "link",
+    used: false,
+  },
+];
+
+/** What the package manager's `install` and the compiler's `run` of a file in `from` say. */
+async function said(s: Sandbox, from: string): Promise<string[]> {
+  const env = new Map<string, string>(Object.entries(s.env));
+  const file = from == "top" ? "sub/x.velt" : "x.velt";
+  const alone = await exec(testCompiler(), ["run", file], { cwd: s.path(from), env });
+  const install = await s.run(from, ["install"]);
+  const run = await s.run(from, ["run", file]);
+  const formatted = await s.run(from, ["fmt"]);
+  return [
+    alone.ok ? "ok" : alone.stderr,
+    install.code == 0 ? "ok" : install.err,
+    run.code == 0 ? "ok" : run.err,
+    formatted.code == 0 ? "ok" : formatted.err,
+  ];
+}
+
+describe("a package.velt above the current folder", () => {
+  for (const { what, change, from, used } of CASES) {
+    it(what, async () => {
+      if (platform() == "win32") {
+        return;
+      }
+      const s = await Sandbox.make();
+      s.write(
+        "top/package.velt",
+        `export const pkg: Package = { name: "top", version: "0.1.0" };\n`,
+      );
+      s.write("top/src/lib.velt", "export const one: number = 1;\n");
+      s.write("top/sub/x.velt", `console.log("x");\n`);
+      s.write("probe", "");
+      if (!used && !execSync("chown", [ANOTHER, s.path("probe")]).ok) {
+        return;
+      }
+      change(s);
+      for (const answer of await said(s, from)) {
+        if (used) {
+          expect(answer).toBe("ok");
+        } else {
+          expect(answer).toContain("top/package.velt belongs to another user");
+          expect(answer).toContain("run the command in its folder");
+        }
+      }
+    });
+  }
+});

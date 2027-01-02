@@ -211,14 +211,14 @@ fn std_objects_are_linked_again_and_must_stay_as_they_were() {
     let stamp = render(&key, &SourceMap::new(), &built);
     let path = tmp.path().join("app.build-stamp");
     std::fs::write(&path, &stamp).unwrap();
-    let (objects, std, _) = read(&path, &key).unwrap();
+    let Holds { objects, std, .. } = read(&path, &key).unwrap();
     assert_eq!((objects, std), (1, vec![vpm::relpath::absolute(&member)]));
     set(&member, std::time::SystemTime::now());
-    assert_eq!(read(&path, &key), None, "touched");
+    assert_eq!(read(&path, &key).map(|h| h.objects), None, "touched");
     set(&member, old);
     assert!(read(&path, &key).is_some());
     std::fs::remove_file(&member).unwrap();
-    assert_eq!(read(&path, &key), None, "removed");
+    assert_eq!(read(&path, &key).map(|h| h.objects), None, "removed");
 }
 
 /// A build after a change reuses the hashes the old stamp has for the files that still have the
@@ -344,7 +344,7 @@ fn the_c_libraries_are_handed_back() {
         };
         let path = dir.path().join("a.build-stamp");
         write(&path, &render(&key, &sm, &built)).unwrap();
-        assert_eq!(read(&path, &key).unwrap().2, libs);
+        assert_eq!(read(&path, &key).unwrap().c_libs, libs);
     }
 }
 
@@ -517,4 +517,30 @@ fn a_generator_host_that_wrote_no_whole_inputs_never_matches() {
             "cut at {cut}"
         );
     }
+}
+
+/// The entry of the executable is renewed in the stamp that was checked, whose time stays; one that another
+/// build left meanwhile is of another program.
+#[test]
+fn a_relink_renews_the_stamp_that_was_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = vpm::relpath::absolute(tmp.path());
+    let exe = dir.join("app");
+    let (sm, seen) = build(&dir, &[("a.velt", "1")]);
+    std::fs::write(&exe, "linked").unwrap();
+    let (at, key) = (path(&exe), Key::of(&[b"opts"]));
+    let stamp = render_of(&sm, &seen, std::slice::from_ref(&exe));
+    std::fs::write(&at, &stamp).unwrap();
+    let written = set_time(&at, 1_000_000);
+    let held = read(&at, &key).expect("it holds");
+    std::fs::write(&exe, "linked again").unwrap();
+    assert!(read(&at, &key).is_none(), "the executable is another");
+    linked_again(&at, &held, &exe);
+    assert!(read(&at, &key).is_some(), "it is the stamp's");
+    assert_eq!(probe::stat(&at).unwrap().1, written);
+
+    let others = stamp.replace("objects ", "objects 1");
+    std::fs::write(&at, &others).unwrap();
+    linked_again(&at, &held, &exe);
+    assert_eq!(std::fs::read_to_string(&at).unwrap(), others);
 }

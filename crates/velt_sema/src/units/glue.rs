@@ -6,27 +6,80 @@
 //! checks the ones its code reaches again, over every class, as a whole-program check has them
 //! (#2943). So are std's functions whose check asked something of the whole program that this
 //! program answers otherwise ([`super::asked`]). The unit keeps their source for it ([`sources`]),
-//! which it keeps of no other body.
+//! which it keeps of no other body of std's.
 
 use rustc_hash::FxHashSet;
 
 use crate::ctx::Ctx;
-use crate::defs::{BodyState, FnSource};
+use crate::defs::{BodyState, DefInfo, FnSource};
 use crate::hir::DefId;
 
 /// The declarations, by address, whose bodies std's unit keeps: those of its functions that are
 /// the program's glue or ask something of the program, and of those whose types name what their calls throw (a
 /// `catch` variable's, a `Promise<T, E>`'s), which are the program's when it makes them throw
-/// more (`Ctx::std_types_grown`).
+/// more (`Ctx::std_types_grown`). With packages in the unit, those of all their functions, classes
+/// and interfaces: the passes over the program's own code read them as they read the program's
+/// (`collect::static_this::uses_this`).
 pub(super) fn sources(cx: &Ctx) -> FxHashSet<usize> {
+    let package = |m: usize| !cx.modules[m].is_std;
+    let of_packages = cx.info.iter().filter_map(|d| match d {
+        DefInfo::Fn(f) if package(f.module) => f.source.get().map(address),
+        DefInfo::Adt(a) if package(a.module) => a.decl.get().map(|d| std::ptr::from_ref(d).addr()),
+        DefInfo::Iface(i) if package(i.module) => {
+            i.decl.get().map(|d| std::ptr::from_ref(d).addr())
+        }
+        _ => None,
+    });
     (cx.glue_bodies.iter())
         .chain(cx.unit_sums.typed_throws.keys())
         .chain(cx.unit_sums.asked.keys())
-        .filter_map(|&d| match cx.try_fn(d)?.source.get()? {
-            FnSource::Decl(decl) => Some(decl as *const _ as usize),
-            FnSource::Default(_, body) => Some(body as *const _ as usize),
-        })
+        .filter_map(|&d| cx.try_fn(d)?.source.get().map(address))
+        .chain(of_packages)
         .collect()
+}
+
+/// Is `d` a function of std's unit whose body may be checked again for a program: glue, one that asked
+/// something of the whole program, or one that gave a type the errors of its calls? No other is
+/// ([`check_again`]), and what relies on a unit's body asks this (`ownership::by_program`).
+pub(crate) fn may_check_again(cx: &Ctx, d: DefId) -> bool {
+    cx.unit_sums.asked.contains_key(&d)
+        || cx.glue_bodies.contains(&d)
+        || cx.unit_sums.typed_throws.contains_key(&d)
+}
+
+impl Ctx<'_> {
+    /// Library function `d`, whose body is being checked, dispatches over the program's classes: it is
+    /// the program's glue.
+    pub(crate) fn note_dispatch(&mut self, d: DefId) {
+        self.glue_bodies.insert(d);
+        if self.makes_unit() {
+            self.unit_sums.dispatches.insert(d);
+        }
+    }
+}
+
+/// The program has more modules of std than when the bodies of `Ctx::unit_glue` were checked: those
+/// that depend on it are to be checked again. A dispatch does, over the classes of those modules, and
+/// so may what a body asked (`asked`). A body that is glue for its calls through `any` alone
+/// does not: whether they throw is told by the program's own code (`throws::any_calls`).
+fn forget_for_modules(cx: &mut Ctx, asked: &[DefId]) {
+    let stays = |d: &DefId| {
+        cx.glue_bodies.contains(d)
+            && !cx.unit_sums.dispatches.contains(d)
+            && asked.binary_search(d).is_err()
+    };
+    let mut kept: FxHashSet<DefId> = cx.unit_glue.iter().copied().filter(stays).collect();
+    let closures: Vec<DefId> = kept.iter().flat_map(|&d| closures_of(cx, d)).collect();
+    kept.extend(closures.into_iter().filter(|c| cx.unit_glue.contains(c)));
+    cx.unit_glue = kept;
+}
+
+/// Where the declaration is whose body `source` has.
+fn address(source: FnSource) -> usize {
+    match source {
+        FnSource::Decl(decl) => std::ptr::from_ref(decl).addr(),
+        FnSource::Default(_, body) => std::ptr::from_ref(body).addr(),
+    }
 }
 
 /// Check std's bodies that are the program's glue and that its code reaches, once the bodies of
@@ -37,13 +90,15 @@ pub(super) fn check(cx: &mut Ctx, app: u32) {
 }
 
 /// [`check`]; `again`: a body checked already is checked again when the walk loads more std
-/// modules (the dispatches are over the classes of those), else only the bodies the walk
+/// modules and it depends on them ([`forget_for_modules`]), else only the bodies the walk
 /// reaches anew are. Whether any was checked.
 fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
     let asked = super::asked::answered_otherwise(cx);
+    let caught = crate::throws::std_callers::catches_any_calls(cx);
     let mut glue: Vec<DefId> = (cx.glue_bodies.iter())
         .chain(&cx.fn_sites.seeds.std_catches)
         .chain(&asked)
+        .chain(&caught)
         .copied()
         .filter(|d| d.0 < app)
         .collect();
@@ -74,7 +129,7 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
         let live = crate::body::lazy_std::units_live_set(cx);
         if again && cx.lazy.units_loaded_memo != loaded {
             loaded = cx.lazy.units_loaded_memo.clone();
-            cx.unit_glue.clear();
+            forget_for_modules(cx, &asked);
         }
         let reached: Vec<DefId> = (glue.iter().copied())
             .filter(|d| live.contains(d) && !cx.unit_glue.contains(d))
@@ -101,7 +156,7 @@ fn check_from(cx: &mut Ctx, app: u32, again: bool) -> bool {
 /// whole-program check reaches them only from the generated code it checks. Then what the bodies
 /// checked here refer to, as `body::check_generated` does.
 pub(crate) fn after_generated(cx: &mut Ctx) {
-    if !cx.units || cx.units_stage == super::Stage::Std {
+    if !cx.units || cx.makes_unit() {
         return;
     }
     // Checked as the bodies of [`check`] are: with std's modes as declared, and a body one of them
@@ -129,6 +184,11 @@ fn check_again(cx: &mut Ctx, d: DefId) {
         let name = cx.try_fn(d).map_or("?", |f| f.name.as_str());
         eprintln!("velt-units: glue checked again: {name}");
     }
+    debug_assert!(
+        cx.units_stage != super::Stage::App || may_check_again(cx, d),
+        "ICE: `{}` is checked again, which its unit doesn't know may be",
+        cx.fn_info(d).name
+    );
     cx.thaw_def(d);
     cx.unit_glue.insert(d);
     let old = closures_of(cx, d);

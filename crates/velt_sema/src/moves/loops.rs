@@ -45,7 +45,7 @@ impl Moves<'_> {
                 always: matches!(cond.kind, ExprKind::Lit(Lit::Bool(true))),
                 binding: None,
                 body,
-                step: step.as_ref(),
+                step: step.as_deref(),
                 own,
             },
             StmtKind::ForOf {

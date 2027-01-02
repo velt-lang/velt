@@ -26,11 +26,12 @@ use std::sync::Arc;
 use lsp_types::CompletionItem;
 
 use crate::analysis::Analysis;
+use crate::documents::Documents;
 use crate::ProgramLoader;
 use context::ImportContext;
 use exports::{Export, ExportCache};
 
-pub use auto::has_unknown_names;
+pub use auto::{has_unknown_names, same_file};
 
 /// At most this many auto-import completions are offered.
 const MAX_AUTO_IMPORTS: usize = 50;
@@ -72,6 +73,17 @@ impl ImportHelp {
     /// The file at `path` changed on disk (the editor's file watcher says so).
     pub fn forget(&mut self, path: &Path) {
         self.exports.forget(path);
+    }
+
+    /// The open documents are `docs`: their texts count, not the files on disk.
+    pub fn open_texts(&mut self, docs: &Documents) {
+        self.exports.open_texts(docs);
+    }
+
+    /// The exports of the file at `path`, by parsing.
+    pub fn exports_of(&mut self, loader: &dyn ProgramLoader, path: &Path) -> Arc<Vec<Export>> {
+        let resolve = |spec: &str, from: &Path| loader.resolve_module(spec, from);
+        self.exports.exports(path, &resolve)
     }
 
     /// Completion inside an import of the document at `doc` (byte `offset`, the word at the
@@ -127,9 +139,8 @@ impl ImportHelp {
                 .map(|d| exports::of_decl(analysis, d))
                 .collect();
         }
-        let resolve = |spec: &str, from: &Path| loader.resolve_module(spec, from);
         match loader.resolve_module(spec, doc) {
-            Some(path) => self.exports.exports(&path, &resolve).to_vec(),
+            Some(path) => self.exports_of(loader, &path).to_vec(),
             None => vec![],
         }
     }

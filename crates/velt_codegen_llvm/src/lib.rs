@@ -25,6 +25,7 @@
 //! - `llc`: locating LLVM's `opt`/`llc` and running them for the WebAssembly targets.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use velt_vir::vir;
@@ -193,8 +194,8 @@ fn emit_object_for(
 
 /// [`emit_object_timed`] for large programs: one object per codegen unit, compiled by parallel
 /// clang processes (see `units`), at most one per core. `units`: how many (`None`: from the size
-/// of the program, one below 64 000 VIR statements). WebAssembly targets always get one
-/// object.
+/// of the program, one below 64 000 VIR statements). A WebAssembly program is one unit unless a
+/// count is named, whose optimized module `llc` may take in parts, an object each (`llc::parts`).
 pub fn emit_objects_timed(
     program: &vir::Program,
     opts: &CodegenOptions,
@@ -214,28 +215,116 @@ pub fn emit_objects_cached(
     timings: &mut Vec<(&'static str, Duration)>,
     cache: Option<&dyn CodeCache>,
 ) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
-    let triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
-    // A program past one unit is split by content (`units::plan_groups`), into units by its size;
-    // `VELT_CODEGEN_GROUPS` names another count, or `0` for the contiguous split of
-    // `units::plan_apart` (for comparisons).
+    emit_objects_from(Program::Whole(program), opts, units, timings, cache)
+}
+
+/// [`emit_objects_cached`] for a caller that is done with `program`: once a program of several units
+/// is split, its functions are put away (`vir::Function::pack`), so that it isn't kept beside the clang
+/// processes, and `give_back` is called: the time to give what they took back to the system.
+pub fn emit_objects_packing(
+    program: &mut vir::Program,
+    opts: &CodegenOptions,
+    units: Option<usize>,
+    timings: &mut Vec<(&'static str, Duration)>,
+    cache: Option<&dyn CodeCache>,
+    give_back: &dyn Fn(),
+) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
+    let program = Program::Packing(program, give_back);
+    emit_objects_from(program, opts, units, timings, cache)
+}
+
+/// The program of a build.
+enum Program<'a> {
+    Whole(&'a vir::Program),
+    /// [`emit_objects_packing`]'s.
+    Packing(&'a mut vir::Program, &'a dyn Fn()),
+}
+
+impl<'a> Program<'a> {
+    fn get(&self) -> &vir::Program {
+        match self {
+            Program::Whole(p) => p,
+            Program::Packing(p, _) => p,
+        }
+    }
+
+    /// The program for the units to print, with its functions put away. (By threads of their own: what
+    /// those make goes into pages of theirs, not into the gaps of the ones that become free here.)
+    fn pack(self) -> &'a vir::Program {
+        let (program, give_back) = match self {
+            Program::Whole(p) => return p,
+            Program::Packing(p, give_back) => (p, give_back),
+        };
+        let parts: Vec<_> = (program.funcs.chunks_mut(PACK_AT_ONCE))
+            .map(Mutex::new)
+            .collect();
+        velt_vir::parallel::map_chunks(&parts, 1, 2, velt_vir::parallel::jobs(), |_, part| {
+            for part in part {
+                let mut part = part.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut packer = vir::Packer::default();
+                (part.iter().enumerate()).for_each(|(i, f)| packer.add(i, f));
+                packer.finish(&mut part);
+            }
+        });
+        drop(parts);
+        give_back();
+        program
+    }
+}
+
+/// How many functions a thread puts away at a time.
+const PACK_AT_ONCE: usize = 64;
+
+/// [`emit_objects_cached`].
+fn emit_objects_from(
+    whole: Program,
+    opts: &CodegenOptions,
+    units: Option<usize>,
+    timings: &mut Vec<(&'static str, Duration)>,
+    cache: Option<&dyn CodeCache>,
+) -> Result<(Vec<Vec<u8>>, CacheStats), String> {
+    let program = whole.get();
+    let mut triple = target::normalize(&opts.target)?.with_cpu(opts.cpu.as_deref())?;
+    triple.library = opts.library;
+    // A large program is split by content (`units::plan_groups`), into units by its size
+    // (`VELT_CODEGEN_GROUPS` names another count, or `0` for the contiguous split of
+    // `units::plan_apart`, for comparisons); a small one into the executor and the rest
+    // (`units::plan_executor`) or not at all.
+    // A WebAssembly program is one unit unless a count is named (`VELT_CODEGEN_UNITS`, or
+    // `VELT_CODEGEN_GROUPS`, where `size` is the native split).
+    let wasm = triple.is_wasm();
     let groups = match std::env::var("VELT_CODEGEN_GROUPS").as_deref() {
-        Ok("size") | Err(_) => Some(units::GroupCount::BySize),
+        Ok("size") => Some(units::GroupCount::BySize),
+        Err(_) => (!wasm).then_some(units::GroupCount::BySize),
         Ok(n) => n
             .parse::<usize>()
             .ok()
             .filter(|&n| n > 1)
             .map(units::GroupCount::Fixed),
     }
-    .filter(|_| units.is_none() && !triple.is_wasm())
-    // A program small enough for one unit stays one.
-    .filter(|_| units::unit_count(program, None) > 1);
-    let count = if triple.is_wasm() {
-        1
-    } else if groups.is_some() {
+    .filter(|_| units.is_none())
+    .filter(|_| units::by_content(program));
+    let count = if groups.is_some() {
         2
+    } else if wasm && units.is_none() {
+        1
     } else {
         units::unit_count(program, units)
     };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // One object for whoever asked for one unit (`--emit obj`).
+    if count == 1 && wasm && opts.optimize && units.is_none() {
+        let start = Instant::now();
+        if let Err(errs) = velt_vir::verify(program) {
+            return Err(format!("invalid VIR:\n  {}", errs.join("\n  ")));
+        }
+        let ir = module::emit_module_as(program, &triple, true, false)?;
+        timings.push(("ir", start.elapsed()));
+        let start = Instant::now();
+        let objects = llc::compile_parts(ir, &triple, "", cores);
+        timings.push(("opt + llc", start.elapsed()));
+        return Ok((objects?, CacheStats::of(&[false])));
+    }
     if count == 1 {
         let (obj, hit) = emit_object_cached(program, opts, timings, cache, false)?;
         return Ok((vec![obj], CacheStats::of(&[hit])));
@@ -248,26 +337,41 @@ pub fn emit_objects_cached(
     let plan = match (units, groups) {
         (_, Some(g)) => units::plan_groups(program, g),
         (Some(_), None) => units::plan(program, count),
+        (None, None) if units::executor_apart(program) => units::plan_executor(program),
         (None, None) => units::plan_apart(program, count),
     };
     let caps = inlining::Caps::of_units(program, &plan.shared.funcs);
     timings.push(("units", start.elapsed()));
     let start = Instant::now();
-    let compile = |unit: &units::Unit| -> Result<(Vec<u8>, bool, Duration), String> {
+    let program = whole.pack();
+    timings.push(("pack", start.elapsed()));
+    let start = Instant::now();
+    let numbers: Vec<usize> = (0..plan.units.len()).collect();
+    let at_once = cores.div_ceil(numbers.len().max(1));
+    let compile = |&number: &usize| -> Result<(Vec<Vec<u8>>, bool, Duration), String> {
+        let unit = &plan.units[number];
         let ir =
             module::emit_unit_capped(program, &triple, opts.optimize, unit, &plan.shared, &caps)?;
         let start = Instant::now();
-        let (obj, hit) = clang::compile_cached(ir, &triple, opts.optimize, cache)?;
-        Ok((obj, hit, start.elapsed()))
+        let (objects, hit) = if wasm && opts.optimize {
+            let tag = format!(".u{number}");
+            (llc::compile_parts(ir, &triple, &tag, at_once)?, false)
+        } else if wasm {
+            (vec![llc::compile(&ir, &triple, false)?], false)
+        } else {
+            let (obj, hit) = clang::compile_cached(ir, &triple, opts.optimize, cache)?;
+            (vec![obj], hit)
+        };
+        Ok((objects, hit, start.elapsed()))
     };
-    let results = parallel(&plan.units, compile);
+    let results = parallel(&numbers, cores, compile);
     let mut objects = Vec::with_capacity(results.len());
     let mut hits = Vec::with_capacity(results.len());
     let mut slowest = Duration::ZERO;
     for r in results {
         let (obj, hit, clang) = r?;
         slowest = slowest.max(clang);
-        objects.push(obj);
+        objects.extend(obj);
         hits.push(hit);
     }
     timings.push(("ir + clang (parallel)", start.elapsed()));
@@ -275,15 +379,15 @@ pub fn emit_objects_cached(
     Ok((objects, CacheStats::of(&hits)))
 }
 
-/// `f` of every item, in order, on at most one thread per core (each takes the next item left).
+/// `f` of every item, in order, on at most `threads` threads (each takes the next item left).
 fn parallel<T: Sync, R: Send>(
     items: &[T],
+    threads: usize,
     f: impl Fn(&T) -> Result<R, String> + Sync,
 ) -> Vec<Result<R, String>> {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
     let next = AtomicUsize::new(0);
     let mut done: Vec<(usize, Result<R, String>)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..cores.min(items.len()))
+        let workers: Vec<_> = (0..threads.min(items.len()))
             .map(|_| {
                 scope.spawn(|| {
                     let mut out = Vec::new();

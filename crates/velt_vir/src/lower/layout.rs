@@ -29,8 +29,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, AdtKind, DefId, PassMode, TyId, TyKind};
 
+use super::types::UNION_VIEW_VARIANT;
 use super::{ice, Cx};
 use crate::lower::record::Overview;
+use crate::mangle::short_spelling;
 use crate::vir::{AggId, AggLayout, Ty};
 
 #[derive(Default)]
@@ -108,11 +110,19 @@ pub(super) struct Layouts {
     /// The `any` tables code has only compared an address with (`Cx::table_mark`): empty statics,
     /// which become the tables where a value of the type is held as `any` after all.
     pub(super) marks: FxHashMap<TyId, crate::vir::StaticId>,
+    /// The classes code of this pass allocates an object of, with their bases; the definitions of
+    /// those shared code allocates, at whatever type arguments; and the classes of the program whose
+    /// `any` table was asked for while none was allocated (`Cx::note_made`).
+    pub(super) made: FxHashSet<TyId>,
+    pub(super) made_defs: FxHashSet<DefId>,
+    pub(super) unmade_held: FxHashSet<TyId>,
     /// Instantiation tables of generic interface methods, per (impl, concrete type, slot), and
     /// the type argument lists of each slot (glue/generic_slots.rs).
     pub(super) slot_tables: FxHashMap<(u32, TyId, u32), crate::vir::StaticId>,
     pub(super) generic_slots: FxHashMap<super::glue::SlotKey, super::glue::GenericSlot>,
     pub(super) drop_memo: FxHashMap<TyId, bool>,
+    /// `Cx::fields_of` per type.
+    pub(super) fields_of: FxHashMap<TyId, std::rc::Rc<[TyId]>>,
     /// `Cx::tracked` per type.
     pub(super) tracked_memo: FxHashMap<TyId, bool>,
     /// Memoized `collected` answers, by hierarchy (boxing/cycles.rs).
@@ -256,12 +266,20 @@ impl Cx<'_> {
                 a
             }
             TyKind::Tuple(es) => {
+                let state = es
+                    .last()
+                    .is_some_and(|&t| *self.raw_kind(t) == TyKind::Never);
                 let mut tys = self.stored_tys(es);
                 // A tuple view type's word before the elements (tuple_view.rs).
                 if self.tuple_view(t) {
                     tys.insert(0, Ty::Ptr);
                 }
-                self.new_agg("tuple".into(), &tys)
+                let name = if state {
+                    crate::STATE_AGG_NAME
+                } else {
+                    "tuple"
+                };
+                self.new_agg(name.into(), &tys)
             }
             TyKind::Option(e, _) => {
                 let vt = self.ty(e);
@@ -287,18 +305,18 @@ impl Cx<'_> {
     /// VIR field index of HIR field `i` of a struct/tuple value or class object `t` (after the
     /// vtable pointer, skipping `void` fields). Meaningless for a `void` field itself.
     pub(super) fn vir_field(&mut self, t: TyId, i: u32) -> u32 {
-        let (tys, base) = match self.kind(t) {
-            TyKind::Tuple(es) => (es, self.tuple_view_base(t)),
+        let (tys, base): (std::rc::Rc<[TyId]>, u32) = match *self.raw_kind(t) {
+            TyKind::Tuple(ref es) => (es.as_slice().into(), self.tuple_view_base(t)),
             TyKind::Adt(d, _) if self.is_class(t) => {
                 let mut base = self.obj_field_base(t);
                 // Past the key order record (class_order.rs).
                 if let Some(rec) = self.class_record(d).filter(|r| i as usize >= r.after) {
                     base += rec.words;
                 }
-                (self.adt_field_tys(t), base)
+                (self.fields_of(t), base)
             }
-            TyKind::Adt(..) => (self.adt_field_tys(t), 0),
-            k => ice(format_args!("field of {k:?}")),
+            TyKind::Adt(..) => (self.fields_of(t), 0),
+            ref k => ice(format_args!("field of {k:?}")),
         };
         // Past the fields: a struct's presence flags (`Cx::part_types`, `Cx::presence_slot`),
         // stored after them in field order.
@@ -323,25 +341,47 @@ impl Cx<'_> {
             align = align.max(l.align);
         }
         self.lay.views.insert(t, views);
+        let (name, _) = self.tagged_names(t);
         self.push_agg(AggLayout {
-            name: self.type_name(t),
+            name,
             size: size.next_multiple_of(align),
             align,
             fields: vec![(tag, 0)],
         })
     }
 
-    fn variant_views(&mut self, t: TyId, tag: Ty) -> Vec<AggId> {
+    /// What the layout of a tagged enum/result `t` is called, and each of its variants. A union
+    /// goes by its members at `t`'s type arguments: its definition may be a generic one
+    /// (`string | T` at `T = number`) or, where the program writes `string | number` anywhere, that
+    /// one, and a function's fingerprint has the name in it, which must not change with what else
+    /// the program holds. The members are in the order of their tags: `velt dev` keeps a value over
+    /// a reload when its layout's name is the same. A long text is cut: in a syntax tree that is one
+    /// union of its nodes each member spells them all.
+    fn tagged_names(&mut self, t: TyId) -> (String, Vec<String>) {
         let names: Vec<String> = match self.kind(t) {
-            TyKind::Adt(d, _) => self
-                .enum_def(d)
-                .variants
-                .iter()
+            TyKind::Adt(d, _) => (self.enum_def(d).variants.iter())
                 .map(|v| v.name.clone())
                 .collect(),
             _ => vec!["Ok".into(), "Err".into()],
         };
-        let base = self.type_name(t);
+        if !self.is_union(t) {
+            return (self.type_name(t), names);
+        }
+        let mut members = vec![];
+        for (i, name) in names.into_iter().enumerate() {
+            members.push(match name == UNION_VIEW_VARIANT {
+                true => name,
+                false => {
+                    let member = self.variant_tys(t, i as u32)[0];
+                    short_spelling(self.type_key(member))
+                }
+            });
+        }
+        (short_spelling(members.join(" | ")), members)
+    }
+
+    fn variant_views(&mut self, t: TyId, tag: Ty) -> Vec<AggId> {
+        let (base, names) = self.tagged_names(t);
         let mut views = vec![];
         for (i, vname) in names.into_iter().enumerate() {
             let mut tys = vec![tag];
@@ -379,6 +419,10 @@ impl Cx<'_> {
         let TyKind::Adt(d, _) = self.kind(t) else {
             ice("object layout of a non-class type")
         };
+        if self.hir.is_head(d) {
+            let class = self.type_name(t);
+            ice(format_args!("class `{class}` is in the program by its name alone, and a value of it is laid out"));
+        }
         let mut tys = vec![];
         if self.has_header(d) {
             tys.push(Ty::Ptr);
@@ -392,8 +436,15 @@ impl Cx<'_> {
             tys.extend((0..rec.words).map(|_| Ty::U64));
             fields = rest;
         }
-        // The keys the type of an object literal lacks, after them (extra_keys.rs).
-        fields.extend(self.extras_part(t));
+        // The keys the type of an object literal lacks, after them (extra_keys.rs). An object of a class may
+        // be written to as one of its base, which has room for them then.
+        let extras = self.extras_part(t);
+        debug_assert!(
+            extras.is_some() || !self.base_keeps_extras(d),
+            "ICE: `{}` has no room for the keys its base class keeps",
+            self.type_name(t)
+        );
+        fields.extend(extras);
         tys.extend(self.stored_tys(fields));
         let name = format!("{}{}", self.type_name(t), crate::OBJECT_AGG_SUFFIX);
         self.lay.laying.push(t);
@@ -560,3 +611,7 @@ impl Cx<'_> {
         a
     }
 }
+
+#[cfg(test)]
+#[path = "union_name_tests.rs"]
+mod union_name_tests;

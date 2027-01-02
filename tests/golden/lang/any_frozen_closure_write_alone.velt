@@ -1,0 +1,18 @@
+// As any_frozen_closure_writes.velt, where one compound write in a closure is the program's only one, and the
+// closure has locals of its own.
+const o: any = Object.freeze({ a: 1 });
+const r = o as Record<string, any>;
+const write = (by: number): string => {
+  const plain: Record<string, number> = {};
+  plain["x"] = by;
+  const own: any = { y: by };
+  own.z = by;
+  r["n"] += by;
+  return JSON.stringify(plain) + JSON.stringify(own);
+};
+try {
+  console.log(write(1));
+} catch (e) {
+  console.log((e as Error).message);
+}
+console.log(JSON.stringify(o));

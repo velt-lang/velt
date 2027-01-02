@@ -242,7 +242,7 @@ fn member_test(name: &str, x: &ast::Expr, tag: &str, negate: bool, span: Span) -
         }));
         synth(ast::ExprKind::Paren(Box::new(synth(ast::ExprKind::Cast {
             expr: Box::new(bound),
-            ty: any,
+            ty: Box::new(any),
         }))))
     };
     let prop = match &x.kind {

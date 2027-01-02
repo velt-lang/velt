@@ -1,0 +1,8 @@
+error_type_argument_left.velt:8:33: error: type `Promise` takes 1 type argument(s) but 3 were supplied
+error_type_argument_left.velt:12:38: error: the type of a generator's return value isn't kept yet
+error_type_argument_left.velt:16:37: error: an error isn't named in a generator's or an iterator's type
+error_type_argument_left.velt:25:36: error: cannot find type `Missing` in this scope
+error_type_argument_left.velt:27:5: error: expected 1 type argument(s), found 2
+error_type_argument_left.velt:28:5: error: expected 1 type argument(s), found 2
+error_type_argument_left.velt:29:5: error: expected 1 type argument(s), found 3
+write `Generator<number>`

@@ -70,7 +70,7 @@ impl<'a> Parser<'a> {
         Ok(VarDecl {
             kind: VarKind::Const,
             pattern,
-            ty: Some(ty),
+            ty: Some(Box::new(ty)),
             init: None,
             span: self.span_from(lo),
             c_const: true,
@@ -184,11 +184,11 @@ impl<'a> Parser<'a> {
         Ok(VarDecl {
             kind,
             pattern,
-            ty: Some(ty),
+            ty: Some(Box::new(ty)),
             init: None,
             span: self.span_from(lo),
             c_const: false,
-            c_global: Some(c),
+            c_global: Some(Box::new(c)),
         })
     }
 
@@ -229,7 +229,7 @@ impl<'a> Parser<'a> {
                 self.c_async_ptrs |= crate::held_ptr_param(&p.ty).is_some();
             }
         }
-        sig.c = Some(c);
+        sig.c = Some(Box::new(c));
         if sig.is_generator {
             self.error("a C function cannot be a generator", sig.name.span);
         }

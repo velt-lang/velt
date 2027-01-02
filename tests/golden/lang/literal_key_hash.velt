@@ -1,0 +1,35 @@
+// check: no leaks
+// A key the program writes out finds the entry that a key made at run time was stored under, and the other
+// way round: the hash of a literal is worked out by the compiler, in every length and script.
+const made = (s: string): string => {
+  let out = "";
+  for (const c of s) out += c;
+  return out;
+};
+const m = new Map<string, number>();
+const r: Record<string, number> = {};
+const names = ["", "a", "id", "seven77", "eight888", "nine99999", "a name of 24 characters!", "a name longer than twenty-four characters", "é", "naïve", "日本語", "日本語の長い名前です", "🙂", "🙂🙂🙂 smile"];
+names.forEach((n, i) => {
+  m.set(made(n), i);
+  r[made(n)] = i;
+});
+console.log(m.get(""), m.get("a"), m.get("id"), m.get("seven77"), m.get("eight888"), m.get("nine99999"));
+console.log(m.get("a name of 24 characters!"), m.get("a name longer than twenty-four characters"));
+console.log(m.get("é"), m.get("naïve"), m.get("日本語"), m.get("日本語の長い名前です"), m.get("🙂"), m.get("🙂🙂🙂 smile"));
+console.log(r["id"], r["eight888"], r["a name longer than twenty-four characters"], r["日本語"], r["🙂🙂🙂 smile"], r["none"]);
+const w = new Map<string, number>();
+w.set("", 1);
+w.set("id", 2);
+w.set("eight888", 3);
+w.set("a name longer than twenty-four characters", 4);
+w.set("日本語の長い名前です", 5);
+w.set("🙂🙂🙂 smile", 6);
+console.log(names.map((n) => w.get(made(n)) ?? "-").join());
+const s = new Set<string>(["on", "off"]);
+console.log(s.has("on"), s.has("of"), s.has(made("off")), s.delete("on"), s.has("on"));
+let sum = 0;
+for (let i = 0; i < 100; i++) {
+  m.set("id", (m.get("id") ?? 0) + 1);
+  sum += m.get(i % 2 === 0 ? "a" : "id")!;
+}
+console.log(m.get("id"), sum, m.get(made("id")));

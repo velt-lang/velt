@@ -89,7 +89,7 @@ fn a_string_word_read_out_of_the_object_and_used_after_a_freeing_call_keeps_the_
         let read = match inline {
             true => Place {
                 local: r,
-                proj: vec![Proj::Deref(Ty::Agg(row)), Proj::Field(0), Proj::Field(1)],
+                proj: [Proj::Deref(Ty::Agg(row)), Proj::Field(0), Proj::Field(1)].into(),
             },
             false => field_of(r, k.arr, 1),
         };
@@ -228,7 +228,7 @@ fn ended(ends: Ends, catches: bool, returns: bool) -> bool {
     let mut pb = k.pb;
     let f = pb.add(fb.finish());
     let mut p = pb.finish();
-    run(&mut p);
+    run(&mut p, false);
     assert_valid(&p);
     let stores = (p.funcs[f.0 as usize].blocks.iter().flat_map(|b| &b.stmts))
         .filter(

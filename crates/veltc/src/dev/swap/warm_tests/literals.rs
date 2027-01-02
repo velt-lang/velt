@@ -2,12 +2,13 @@
 //! before gets the new values, no pass run again. `Differential` compares each version with a cold
 //! build.
 
-use super::differential::{Differential, Reload};
-use super::{bodies::gallery, golden};
+use super::bodies::{gallery, gallery_with};
+use super::differential::{refused, reloads, Differential, Reload};
+use super::golden;
 
 /// `src` with each of `edits` made on top of the one before, reloaded; how many were taken as
 /// edits of literals alone, one entry for each.
-fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
+pub(super) fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let mut now = src.to_string();
     let mut out = vec![];
@@ -17,6 +18,11 @@ fn taken(src: &str, edits: &[(&str, &str)]) -> Vec<bool> {
         let before = d.literals;
         let reloaded = d.reload(&[("main.velt", &now)]);
         assert!(matches!(reloaded, Reload::Warm), "{to}: {reloaded:?}");
+        if d.literals == before {
+            // What a failed comparison of the answers goes by.
+            let why = d.kept.as_ref().and_then(|k| k.more_than_literals());
+            println!("{to}: {}", why.unwrap_or_default());
+        }
         out.push(d.literals > before);
     }
     out
@@ -183,6 +189,123 @@ export function last(xs: number[]): number { return xs[2]; }
     }
 }
 
+/// The function that lists the keys of what is spread into an element is the program's, made for the
+/// first body that has such a spread: that one checked again makes it again as it was, where its
+/// spread is now. So is the one written by then, for objects with keys their type lacks, while its
+/// spread stays where it was.
+#[test]
+fn an_edit_beside_a_spread_into_an_element_reloads_warm() {
+    let app = |attrs: &str| {
+        format!(
+            "import {{ component }} from \"kit\";
+type Attrs = {{ class?: string; title?: string }};
+function wide(n: number): string {{ return \"w\" + n; }}
+export const Buttons = component(({{ signal }}) => {{
+  const count = signal(1);
+  console.log(wide(10));
+  {attrs}
+  return () => <p {{...attrs}}>{{count.value}} clicks</p>;
+}});
+export const Links = component(({{ signal, name }}) => {{
+  const seen = signal(5);
+  const attrs: Attrs = {{ class: name }};
+  return () => <span {{...attrs}}>Links: {{seen.value}}</span>;
+}});
+export function last(xs: number[]): number {{ return xs[2]; }}
+"
+        )
+    };
+    let plain = "const attrs: Attrs = { class: \"a\" };";
+    let more = "const attrs = { class: \"a\", id: \"b\" } as any as Attrs;";
+    let edits = [
+        ("wide(10)", "wide(12)"),
+        ("Links: ", "Where to go: "),
+        ("wide(12)", "wide(9)"),
+        ("console.log(wide(9));", "console.log(wide(9), \"more\");"),
+        ("<span {...attrs}>", "<span class={attrs.class}>"),
+        ("<span class={attrs.class}>", "<span {...attrs}>"),
+    ];
+    for (attrs, warm) in [(plain, 6), (more, 2)] {
+        let mut now = app(attrs);
+        let mut d = gallery(&now);
+        for (from, to) in &edits[..warm] {
+            assert!(now.contains(from), "{from}");
+            now = now.replacen(from, to, 1);
+            let before = d.literals;
+            let out = d.reload(&[("buttons.velt", &now)]);
+            assert!(matches!(out, Reload::Warm), "{attrs} {to}: {out:?}");
+            let literals = !to.contains("more") && !to.contains("<span");
+            assert_eq!(d.literals > before, literals, "{attrs} {to}");
+        }
+    }
+}
+
+/// The one body with such a spread without it, and with it again: the program then has less or more of
+/// std, so each is refused, or is the cold program (`Differential`).
+#[test]
+fn a_spread_into_an_element_goes_and_comes_back() {
+    let app = "import { component } from \"kit\";
+type Attrs = { class?: string; title?: string };
+export const Buttons = component(({ signal }) => {
+  const count = signal(1);
+  const attrs: Attrs = { class: \"a\" };
+  return () => <p {...attrs}>{count.value} clicks</p>;
+});
+export const Links = component(({ signal, name }) => () => <span>{name}</span>);
+export function last(xs: number[]): number { return xs[2]; }
+";
+    let mut d = gallery(app);
+    let without = app.replace("<p {...attrs}>", "<p class={attrs.class}>");
+    for now in [&without, app, &without] {
+        let out = d.reload(&[("buttons.velt", now)]);
+        refused(&[out], "the edit ");
+    }
+}
+
+/// The same with the first body that has such a spread in another file than the one edited, and the
+/// two edited in turn.
+#[test]
+fn elements_with_a_spread_in_two_files_reload_warm() {
+    let mut kinds = "import { component } from \"kit\";
+export type Attrs = { class?: string; title?: string };
+export function wide(n: number): string { return \"w\" + n; }
+export const First = component(({ signal }) => {
+  const attrs: Attrs = { class: \"a\" };
+  return () => <p {...attrs}>{wide(20)}</p>;
+});
+"
+    .to_string();
+    let mut app = "import { component } from \"kit\";
+import { Attrs, First, wide } from \"./kinds\";
+export const Buttons = component(({ signal }) => {
+  const attrs: Attrs = { title: \"t\" };
+  console.log(wide(10));
+  return () => <p {...attrs}>{First()}</p>;
+});
+export const Links = component(({ signal, name }) => () => <span>{name}</span>);
+export function last(xs: number[]): number { return xs[2]; }
+"
+    .to_string();
+    let mut d = gallery_with(&app, &[("kinds.velt", &kinds)]);
+    for (file, from, to) in [
+        ("buttons.velt", "wide(10)", "wide(11)"),
+        ("kinds.velt", "wide(20)", "wide(21)"),
+        ("kinds.velt", "\"a\"", "\"a longer one\""),
+        ("buttons.velt", "\"t\"", "\"another title\""),
+        ("kinds.velt", "wide(21)", "wide(2)"),
+    ] {
+        let text = if file == "kinds.velt" {
+            &mut kinds
+        } else {
+            &mut app
+        };
+        assert!(text.contains(from), "{from}");
+        *text = text.replacen(from, to, 1);
+        let out = d.reload(&[(file, text)]);
+        assert!(matches!(out, Reload::Warm), "{to}: {out:?}");
+    }
+}
+
 /// A function made for a cast has the place of the cast, which a longer text before it moves: the
 /// line tables are compared with a cold build's.
 #[test]
@@ -216,7 +339,7 @@ function main() { console.log(tell(new Box(), [1]), tell(null, null)); }
         ("x + n", "x + n + 1"),
         ("\"a longer one\"", "\"\""),
     ];
-    assert_eq!(taken(src, &edits), [true, true, false, true]);
+    assert_eq!(taken(src, &edits), [true; 4]);
 }
 
 /// A constant's value that the check, a pass or lowering reads where the constant is named: the
@@ -262,7 +385,7 @@ function g(): number { return 2; }
         ("3 + 5", "2 + 5"),
         ("x ?? 0", "x ?? 9"),
     ];
-    assert_eq!(taken(src, &edits), [true, false, true, false, true, true]);
+    assert_eq!(taken(src, &edits), [true, true, true, false, true, true]);
 }
 
 /// An error at run time that names a place in the edited body (a closure that changes what it
@@ -318,6 +441,107 @@ fn a_literal_the_compiler_reads_is_no_literal_edit() {
         // Warm or refused: `Differential` compares a warm one with the cold build.
         let _ = d.reload(&[("main.velt", &src.replacen(from, to, 1))]);
         assert_eq!(d.literals, 0, "{body}");
+    }
+}
+
+/// A literal given to a field that had it is no change, and another one is: a program that changes
+/// what it handed to a task doesn't build. The constructor's literal is what the field had.
+#[test]
+fn a_literal_a_field_may_have_already_is_no_literal_edit_beside_a_task() {
+    let src = "class C { n: number = 1; id: number; constructor() { this.id = 1; this.n = 5; } }
+async function f(c: C): Promise<number> { await sleep(1); return c.id; }
+async function round(): Promise<string> {
+  const c = new C();
+  const t = spawn(f(c));
+  c.id = 1;
+  return `task saw ${await t} main has ${c.id}`;
+}
+async function main() { console.log(await round()); }
+";
+    for (from, to) in [("  c.id = 1", "  c.id = 2"), ("this.id = 1", "this.id = 2")] {
+        let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+        let out = d.reload(&[("main.velt", &src.replacen(from, to, 1))]);
+        assert_eq!(d.literals, 0, "{to}: {out:?}");
+        assert!(!matches!(out, Reload::Warm), "{to}: {out:?}");
+    }
+    assert_eq!(taken(src, &[("this.n = 5", "this.n = 6")]), [true]);
+    // Both in one save: they were the same and no longer are.
+    let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
+    let both = src
+        .replace("this.id = 1", "this.id = 2")
+        .replace("  c.id = 1", "  c.id = 3");
+    let out = d.reload(&[("main.velt", &both)]);
+    assert_eq!(d.literals, 0, "{out:?}");
+    assert!(!matches!(out, Reload::Warm), "{out:?}");
+    // What the field starts with in the class is no literal of a body.
+    let init = src.replace(
+        "id: number; constructor() { this.id = 1; this.n = 5; }",
+        "id: number = 1;",
+    );
+    let mut d = Differential::start(&[("main.velt", &init)]).expect("the program builds");
+    let out = d.reload(&[(
+        "main.velt",
+        &init.replace("id: number = 1", "id: number = 2"),
+    )]);
+    assert_eq!(d.literals, 0, "{out:?}");
+    assert!(!matches!(out, Reload::Warm), "{out:?}");
+    // Nothing goes to a task: the values are the program's alone.
+    let alone = src.replace("spawn(f(c))", "f(c)");
+    let edits = [("  c.id = 1", "  c.id = 2"), ("this.id = 1", "this.id = 2")];
+    assert_eq!(taken(&alone, &edits), [true, true]);
+}
+
+/// A number out of the range a function of std's takes makes the call fail. A constant whose value
+/// calls such a function is made once, when the program starts, and another at each use: so an edit
+/// from the one to the other makes the program again, whatever makes the call one that can't be
+/// repeated.
+#[test]
+fn an_edit_that_makes_a_constant_s_value_fail_is_no_literal_edit() {
+    let src = "function text(): string { return (3.14159).toFixed(2); }
+const T = text();
+function main() { console.log(\"T is\", T); }
+";
+    let with = |n: u32| src.replace("toFixed(2)", &format!("toFixed({n})"));
+    assert_eq!(taken(src, &[("toFixed(2)", "toFixed(4)")]), [true]);
+    assert_eq!(taken(&with(200), &[("(200)", "(201)")]), [true]);
+    let printing = src.replace("return (3", "console.log(\"made\", \"\"); return (3");
+    for (old, new) in [
+        (src.to_string(), with(200)),
+        (with(200), src.to_string()),
+        (src.to_string(), printing.clone()),
+        (printing, src.to_string()),
+    ] {
+        let mut d = Differential::start(&[("main.velt", &old)]).expect("the program builds");
+        refused(
+            &[d.reload(&[("main.velt", &new)])],
+            "a constant's value is made",
+        );
+        assert_eq!(d.literals, 0, "{new}");
+    }
+}
+
+/// Any text `"cause"` tells that the program may give an error one, wherever it goes: an edit to it is
+/// no edit of a literal alone, nor is one from it.
+#[test]
+fn a_text_that_names_a_cause_is_no_literal_edit() {
+    let src = "function put(o: any, k: string): void { o[k] = 1; }
+function shown(show: (s: string) => string): string { return show(\"title\"); }
+function main() {
+  const o: any = {};
+  put(o, \"name\");
+  console.log(o, shown((s) => s + \"!\"));
+}
+";
+    for (from, to) in [
+        ("o, \"name\"", "o, \"cause\""),
+        ("show(\"title\")", "show(\"cause\")"),
+    ] {
+        let named = src.replacen(from, to, 1);
+        for (old, new) in [(src, &named[..]), (&named, src)] {
+            let mut d = Differential::start(&[("main.velt", old)]).expect("the program builds");
+            let out = d.reload(&[("main.velt", new)]);
+            assert_eq!(d.literals, 0, "{to}: {out:?}");
+        }
     }
 }
 
@@ -408,4 +632,74 @@ fn a_literal_beside_gpu_code_is_a_literal_edit() {
         ("), 10,", "), 2000,"),
     ];
     assert_eq!(taken(SHADED, &edits), [true, false, true, true]);
+}
+
+/// What is live of std goes by some texts too: a format's `%o`, the name of a member given to an `any`. A save of
+/// another text asks what the code reaches only where one may be such a text (velt_sema `kept_again.rs`).
+#[test]
+fn a_text_that_std_is_live_for_is_found_in_an_edit() {
+    let src = "const deep = { a: { b: { c: { d: 1 } } } };
+const given: any = {};
+function show(): void { console.log(\"it is %s\", deep); }
+function give(): void { given[\"other\"] = () => \"as text\"; console.log(JSON.stringify(given)); }
+show();
+give();
+";
+    for (from, to) in [
+        ("it is %s", "it is %o"),
+        ("it is %s", "it is not"),
+        ("\"other\"", "\"toJSON\""),
+        ("as text", "as another text"),
+    ] {
+        let out = reloads(src, &[src.replace(from, to), src.to_string()]);
+        assert_eq!(out.len(), 2, "{to}: {out:?}");
+    }
+}
+
+/// The source scans keep the place of a key such as `i` in `all[i] = 1`, which another length of a text before it
+/// moves: what they found isn't taken for the edited file's then (velt_sema `kept_alike.rs`).
+#[test]
+fn a_text_before_a_place_the_scans_keep_is_an_edit_of_its_own() {
+    let src = "function fill(): number[] {
+  console.log(\"fill it\");
+  const all: number[] = [0, 0];
+  for (let i = 0; i < 2; i++) all[i] = 1;
+  return all;
+}
+console.log(fill().length);
+";
+    let to = |text: &str| src.replace("fill it", text);
+    let out = reloads(src, &[to("fill in"), to("fill all of it"), src.to_string()]);
+    assert_eq!(out.len(), 3);
+    assert!(matches!(out[0], Reload::Warm), "nothing moves: {out:?}");
+}
+
+/// The key of a property of `globalThis` may be a constant of another module: its text names something, though
+/// nothing beside it says so (velt_sema `kept_alike.rs`).
+#[test]
+fn a_text_that_is_a_key_of_globals_in_another_module_is_found_in_an_edit() {
+    for key in [
+        "Symbol.for(\"a b\")",
+        "Symbol.for(`a b`)",
+        "\"a b\" satisfies string",
+        "\"a b\"",
+        "`a b`",
+    ] {
+        let keys = format!("export const K = {key};\nexport const other = \"not a key\";\n");
+        let main = "import { K, other } from \"./keys\";
+function f(): void { (globalThis as Record<symbol | string, number | undefined>)[K] = 1; }
+f();
+console.log(other);
+";
+        let mut d = Differential::start(&[("main.velt", main), ("keys.velt", &keys)])
+            .expect("the program builds");
+        for (from, to) in [
+            ("a b", "a b more"),
+            ("not a key", "no key at all"),
+            ("", ""),
+        ] {
+            // (Refused, or as a cold build's: this compiler compares.)
+            d.reload(&[("keys.velt", &keys.replacen(from, to, 1))]);
+        }
+    }
 }

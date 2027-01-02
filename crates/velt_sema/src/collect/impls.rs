@@ -274,6 +274,10 @@ fn field_getters(
                 ),
                 p.span,
             );
+            // A class has the members it declares, in every round.
+            if have.is_none() {
+                cx.settle(&d);
+            }
             let below = cache.below.declares(cx, p.d, &f.name);
             if let (true, Some(c)) = (f.optional, below.filter(|c| *c != p.d)) {
                 let sub = cx.adt(c).map(|a| a.name.clone()).unwrap_or_default();

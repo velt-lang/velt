@@ -8,21 +8,55 @@
 //!
 //! Types are spelled as symbols spell them (`Cx::type_key`): a named type by its name, whose own
 //! entry is compared, and an object type or a union written out, which is another type once a
-//! member of it changes. A definition only one version has says nothing: no value of the other's
-//! is of it.
+//! member of it changes. A name missing from one version may still have been in an earlier
+//! one. The host compares a returning name with the record kept when it went away.
 
 use rustc_hash::FxHashMap;
-use velt_sema::hir::{AdtKind, Def, DefId, FieldDef};
+use velt_sema::hir::{AdtKind, Def, DefId, FieldDef, FnDef, PassMode};
 
 use crate::lower::Cx;
 
 /// A definition's parts in order: a name and what is said of it.
-type Shape = Vec<(String, String)>;
+pub(super) type Shape = Vec<(String, String)>;
+
+/// A pointer looks the same whether the caller or the callee keeps the argument.
+/// Record the final modes used by call.rs and abi.rs, including the receiver. A
+/// result belongs to the caller by its type. The VIR passes don't change this ABI.
+/// An empty string stands for all Copy. Its arity is in the signature.
+/// Keep the key even for that case: a missing key means no code yet.
+/// `lent`: which params it keeps and is lent all the same (param_attrs/lent.rs).
+fn ownership(f: &FnDef, lent: u64) -> Box<str> {
+    if f.params.iter().all(|p| matches!(p.mode, PassMode::Copy)) {
+        return Box::default();
+    }
+    f.params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| match i < 64 && lent >> i & 1 == 1 {
+            true => passing(PassMode::Borrow),
+            false => passing(p.mode),
+        })
+        .collect::<String>()
+        .into_boxed_str()
+}
+
+fn passing(mode: PassMode) -> char {
+    match mode {
+        PassMode::Owned => 'o',
+        PassMode::Copy => 'c',
+        PassMode::Borrow | PassMode::BorrowMut => 'b',
+    }
+}
 
 /// The shapes of a program's named definitions, by kind and qualified name. One name may be
 /// several definitions' (the hidden structs of object literals, overloads).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(in crate::lower) struct Shapes(FxHashMap<String, Vec<Shape>>);
+pub(in crate::lower) struct Shapes(
+    pub(super) FxHashMap<String, Vec<Shape>>,
+    // Exactly one list per emitted symbol. No nested vectors or second
+    // copy of the function's name, even on a large program's first start.
+    pub(super) FxHashMap<Box<str>, Box<str>>,
+);
 
 impl Shapes {
     /// How a definition both versions have changed, as a restart's reason; the first by name.
@@ -36,8 +70,18 @@ impl Shapes {
             })
             .collect();
         changed.sort_by_key(|(name, ..)| *name);
-        let (name, before, after) = changed.first()?;
-        Some(describe(name, before, after))
+        if let Some((name, before, after)) = changed.first() {
+            return Some(describe(name, before, after));
+        }
+        let changed = self
+            .1
+            .iter()
+            .filter_map(|(key, modes)| (next.1.get(key)? != modes).then_some(key))
+            .min()?;
+        Some(format!(
+            "the signature of {} changed",
+            crate::mangle::demangle(changed)
+        ))
     }
 }
 
@@ -71,14 +115,44 @@ impl Cx<'_> {
         let mut out: FxHashMap<String, Vec<Shape>> = FxHashMap::default();
         for i in 0..self.hir.all_defs(crate::lower::record::between()).len() {
             let d = DefId(i as u32);
+            if self.is_left_over(d) || !self.is_used(d) {
+                continue;
+            }
             for (name, shape) in self.shapes_of(self.hir.def(d)) {
                 out.entry(name).or_default().push(shape);
             }
         }
-        Shapes(out)
+        let mut shapes = Shapes(out, FxHashMap::default());
+        self.passing_shapes(None, |key, shape| {
+            shapes.1.insert(key.into(), shape);
+        });
+        shapes
     }
 
-    fn shapes_of(&self, def: &Def) -> Vec<(String, Shape)> {
+    /// Only a lowered body has callers compiled to its passing convention.
+    /// Before it is needed, a declaration can have provisional modes. Use
+    /// the emitted symbol, including the instance and any calling adapter.
+    pub(super) fn passing_shapes(
+        &self,
+        built: Option<&rustc_hash::FxHashSet<usize>>,
+        mut record: impl FnMut(&str, Box<str>),
+    ) {
+        for (work, id) in &self.work_map {
+            let i = id.0 as usize;
+            if built.is_some_and(|ids| !ids.contains(&i)) {
+                continue;
+            }
+            let Some(d) = crate::lower::work_defs::work_def(work) else {
+                continue;
+            };
+            if let (Def::Fn(f), Some(code)) = (self.hir.def(d), self.funcs[i].as_ref()) {
+                let lent = self.lent_params.get(&d).copied().unwrap_or_default();
+                record(&code.symbol, ownership(f, lent));
+            }
+        }
+    }
+
+    pub(super) fn shapes_of(&self, def: &Def) -> Vec<(String, Shape)> {
         match def {
             // An object type is spelled out where it is used.
             Def::Adt(a) if a.kind == AdtKind::Anon => vec![],
@@ -109,14 +183,21 @@ impl Cx<'_> {
             }
             Def::Fn(f) => {
                 let params: Vec<String> = f.params.iter().map(|p| self.type_key(p.ty)).collect();
-                let throws = f.throws.map(|t| self.type_key(t)).unwrap_or_default();
+                // With one error type for all it tells nothing: whether a function throws is in its
+                // compiled signature. (A closure the edit removed, whose definition a warm check
+                // leaves, has none.)
+                let own = (f.throws).filter(|_| self.hir.types().one_error.is_none());
+                let throws = own.map(|t| self.type_key(t)).unwrap_or_default();
                 let ret = self.type_key(f.ret);
                 let sig = format!("({}) => {ret} throws {throws}", params.join(", "));
                 let mut out = vec![(format!("fn {}", f.name), vec![(String::new(), sig)])];
                 if !f.captures.is_empty() {
                     let local = |c: &velt_sema::hir::Capture| {
                         let l = f.body.locals.get(c.inner.0 as usize)?;
-                        Some((l.name.clone(), self.type_key(l.ty)))
+                        // The environment uses the capture's own mode, including in an async body.
+                        let ty = self.type_key(l.ty);
+                        let how = (passing(c.mode), c.counted, l.boxed, f.shares_captures);
+                        Some((l.name.clone(), format!("{how:?} {ty}")))
                     };
                     let captures = f.captures.iter().filter_map(local).collect();
                     out.push((format!("captures {}", f.name), captures));

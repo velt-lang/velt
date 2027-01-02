@@ -164,13 +164,13 @@ impl FnCx<'_, '_> {
             hir::Stmt {
                 kind: hir::StmtKind::While {
                     label: None,
-                    cond,
-                    body: hir::Block {
+                    cond: Box::new(cond),
+                    body: Box::new(hir::Block {
                         stmts: vec![expr_stmt(set_ok, span)],
                         value: None,
                         span,
-                    },
-                    step: Some(step),
+                    }),
+                    step: Some(Box::new(step)),
                 },
                 span,
             },
@@ -226,7 +226,7 @@ impl FnCx<'_, '_> {
             Nothing::Null => (hir::BinOp::Eq, 1),
             Nothing::Both => (hir::BinOp::LtEq, 1),
         };
-        let n = self.mk(H::Lit(hir::Lit::Int(n)), i64_, span);
+        let n = self.mk(H::Lit(hir::Lit::Int(velt_common::U128::new(n))), i64_, span);
         self.fit_binary(op, tag, n, span)
     }
 

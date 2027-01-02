@@ -1,4 +1,4 @@
-// check: only with VELT_THREADS=1
+// check: only with VELT_THREADS=1 VELT_DEBUG_ALLOC=0
 // timing: the waits of at least a second, so the worker sleeps long enough to give memory back;
 // the output is the same however long the server takes.
 // An idle server gives the memory of a burst back to the system: 400 connections each send a
@@ -7,9 +7,10 @@
 // answered, the connections stay open and idle: within 2.5 s each gives its buffers back to
 // the allocator (packages/http-server), and the worker, going to sleep with nothing to do, has
 // the allocator give the emptied pages back to the system (std/lang/hooks/sched_trim.velt).
+// Without the checking allocator, which keeps up to 64 MB of what was freed for its checks.
 // Linux only: the figure is the process's anonymous resident pages there; other systems count
 // memory given back this way differently.
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { connect, TcpStream } from "velt/net";
 import { platform } from "velt/os";
 import { delay } from "velt/time";
@@ -17,7 +18,8 @@ import { delay } from "velt/time";
 // Server and client side, within the default limit of 1,024 open files.
 const N = 400;
 const BODY = 12000;
-// What the connections' buffers hold at least: 16 KB each for the responses.
+// What the connections' buffers held at least: 16 KB each for the responses. An idle server has less than
+// that beside what it began with and what the client keeps, however early it gave them back.
 const HELD = N * 16384;
 
 // One response, read until all of its body came, every piece kept: what the client frees doesn't
@@ -54,6 +56,7 @@ async function main() {
     await all.promise;
     return new Response(body);
   });
+  const before = process.memoryUsage().heapUsed;
   const conns: TcpStream[] = [];
   const kept: string[] = [];
   for (let i = 0; i < N; i++) {
@@ -67,11 +70,14 @@ async function main() {
     await readOne(c, kept);
   }
   console.log(`answered ${arrived.get()}`);
-  const busy = process.memoryUsage().heapUsed;
+  let own = before;
+  for (const piece of kept) {
+    own += piece.length;
+  }
   let back = platform() != "linux";
   for (let i = 0; i < 10 && !back; i++) {
     await delay(1500);
-    back = busy - process.memoryUsage().heapUsed >= HELD;
+    back = process.memoryUsage().heapUsed - own < HELD;
   }
   console.log(back ? "memory given back" : "memory kept", kept.length >= N);
   for (const c of conns) {

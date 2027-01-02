@@ -7,6 +7,7 @@
 use velt_common::{Diagnostic, Span};
 use velt_syntax::ast;
 
+use super::closure_sig::gives_arrow;
 use super::mixed_array::first_typed_elem;
 use super::setters::synth;
 use crate::body::{FnCx, Want};
@@ -60,7 +61,9 @@ impl FnCx<'_, '_> {
         }
         // `const d: any = [null, "s"]`, written through later.
         let written = exp.filter(|&t| self.written_literal(t, elems, span));
-        let raw_elem = written.or_else(|| exp.and_then(|t| self.literal_elem(t, elems)));
+        let raw_elem = written
+            .or_else(|| exp.and_then(|t| self.literal_elem(t, elems)))
+            .or_else(|| self.caught_elems(exp, elems));
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         // A tuple element type that is only partly known (`[K, V][]` while inferring `K` and
         // `V`) still says the elements are tuples: the first one is checked against it. So does a
@@ -103,6 +106,21 @@ impl FnCx<'_, '_> {
     ) -> hir::Expr {
         let exp_elem = raw_elem.filter(|t| !self.cx.ty.has_error(*t));
         let mut out: Vec<Option<hir::Expr>> = elems.iter().map(|_| None).collect();
+        let mut exp_elem = exp_elem;
+        if let Some((_, bound)) = self.void_bound_arg.filter(|(at, _)| *at == span) {
+            // Infer each result separately before choosing a common
+            // representation. Only arrays for a void bound come here.
+            let hint = self.void_bound_result(bound, super::fn_bounds::CallbackResult::Infer);
+            for (slot, e) in out.iter_mut().zip(elems) {
+                *slot = Some(self.expr(e, hint, Want::Move));
+            }
+            let mut tys = out.iter().flatten().map(|h| h.ty);
+            if let Some(first) = tys.next() {
+                if tys.any(|ty| self.callback_results_differ(first, ty)) {
+                    exp_elem = Some(self.common_callback(bound));
+                }
+            }
+        }
         let elem = match exp_elem {
             Some(e) => e,
             None => {
@@ -250,8 +268,12 @@ impl FnCx<'_, '_> {
         let mut tys = vec![];
         for (e, &t) in elems.iter().zip(ts) {
             let h = if self.cx.ty.has_error(t) {
-                // A nested tuple still says the element is a tuple (`[[Promise<A>, number], …]`).
-                let shape = matches!(self.cx.ty.kind(t), TyKind::Tuple(_)).then_some(t);
+                // A nested tuple still says the element is a tuple (`[[Promise<A>, number], …]`), and a
+                // function what its parameters are.
+                let shape = match self.cx.ty.kind(t) {
+                    TyKind::Tuple(_) => Some(t),
+                    _ => (self.error_types_unknown(t)).filter(|_| gives_arrow(e)),
+                };
                 let h = self.expr(e, shape, Want::Move);
                 let w = self.cx.widened(h.ty);
                 self.coerce(h, w)
@@ -302,6 +324,18 @@ impl FnCx<'_, '_> {
         exp: Option<TyId>,
         span: Span,
     ) -> hir::Expr {
+        let outer = self.picked_member;
+        let h = self.object_lit_in(props, exp, span);
+        self.picked_member = outer;
+        h
+    }
+
+    fn object_lit_in(
+        &mut self,
+        props: &[ast::ObjectProp],
+        exp: Option<TyId>,
+        span: Span,
+    ) -> hir::Expr {
         self.instance_spreads(props);
         // A literal with getters where a union with a view is expected: the view (union_view.rs).
         if let Some(h) = self.union_view_literal(props, exp, span) {
@@ -319,8 +353,14 @@ impl FnCx<'_, '_> {
                 return h;
             }
         }
-        // A union's member by the literal's discriminants or fields (`union_member_for`).
-        let exp = match self.union_literal_member(props, exp) {
+        // A union's member by the literal's discriminants or fields (`union_member_for`), or the one
+        // this literal made (`own_member`).
+        let member = match self.own_member(exp, span) {
+            Some(own) => Ok(Some(own)),
+            None => self.union_literal_member(props, exp),
+        };
+        self.picked_member |= !matches!(member, Ok(None));
+        let exp = match member {
             Ok(Some(d)) if self.cx.dynamic(d).is_some() => {
                 let h = self.object_lit(props, None, span);
                 return self.coerce(h, d);
@@ -389,7 +429,10 @@ impl FnCx<'_, '_> {
             if super::spread::has_spread(props) {
                 return self.spread_object(props, Some((d, slots)), None, span);
             }
-            return self.fill_struct(d, slots, &hints, props, None, span);
+            let before = self.cx.diags.len();
+            let h = self.fill_struct(d, slots, &hints, props, None, span);
+            self.settle_literal(d, props, span, before);
+            return h;
         }
         if self.reserved_keys(props) {
             return self.error_expr(span);
@@ -430,9 +473,15 @@ impl FnCx<'_, '_> {
         // type after erasure, and its literals' orders must not decide this one's (#1593).
         self.note_literal_order(def, fields.len(), (0..fields.len() as u32).collect(), None);
         let ty = self.cx.ty.intern(TyKind::Adt(def, type_args.clone()));
+        if dynamic && !self.cx.scopes[self.module].is_std {
+            self.cx.object_impls.views.made.push(ty);
+            for ((_, value), h) in ps.iter().zip(&hs) {
+                value.iter().for_each(|v| self.note_made(v, h.ty));
+            }
+        }
         let kind = H::AdtLit {
             def,
-            type_args,
+            type_args: type_args.into(),
             fields: hs,
             converted: hir::Conversion::No,
             spread: None,
@@ -697,7 +746,7 @@ impl FnCx<'_, '_> {
         let ty = self.cx.ty.intern(TyKind::Adt(d, type_args.clone()));
         let kind = H::AdtLit {
             def: d,
-            type_args,
+            type_args: type_args.into(),
             fields: hs,
             converted: hir::Conversion::No,
             spread: None,

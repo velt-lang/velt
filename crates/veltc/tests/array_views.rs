@@ -239,14 +239,12 @@ fn a_runtime_function_gets_an_array_of_a_view_type_in_place() {
             );
         }
     }
-    let flush = exec[call..]
-        .iter()
-        .any(|l| l.contains("call fn#") && l.contains("arrayViewFlush"));
-    assert!(
-        flush,
-        "no write-back of a view after the call:\n{}",
-        exec.join("\n")
-    );
+    // The write-back, before the next store: a call of std's, which may refuse a value (then the error
+    // goes on from here, so it isn't in the glue that accesses share).
+    let rest = &exec[call + 1..];
+    let next = rest.iter().position(|l| l.contains(EXTERN));
+    let between = rest[..next.unwrap_or(rest.len())].join("\n");
+    assert_eq!(calls(&between, "arrayViewFlush_T"), 1, "{between}");
 }
 
 #[test]

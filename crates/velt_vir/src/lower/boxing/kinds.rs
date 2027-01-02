@@ -63,7 +63,8 @@ impl Cx<'_> {
                 hir::Def::Adt(a) if a.kind == AdtKind::Class => ShareKind::Object,
                 hir::Def::Adt(a) if a.is_copy => ShareKind::Plain,
                 hir::Def::Adt(a)
-                    if self.hir.assigned_objects().contains(&d) || a.dispose.is_some() =>
+                    if self.marked(crate::lower::std_defs::not_there::Mark::Assigned, d)
+                        || a.dispose.is_some() =>
                 {
                     ShareKind::Object
                 }

@@ -64,6 +64,15 @@ impl FnLower<'_, '_> {
             // In a slot catching the error, the scope it pushed takes it (any_threw.rs).
             return self.finish_call(callee, argv, r.ret, r.throws);
         };
+        // With one error type for all it goes where any error does, to a `catch` or out of a
+        // function that throws. Glue has neither; a function that has neither either was found to
+        // throw nothing (can_throw/), and says so with `VELT_CAN_THROW=why`.
+        if self.cx.hir.types().one_error.is_some() {
+            if self.leaves_to().is_some() || self.in_try() {
+                return self.finish_call(callee, argv, r.ret, r.throws);
+            }
+            self.say_lost(&self.cx.fn_def(r.def).name);
+        }
         if self.type_error_def().is_some_and(|(_, te)| te == e) {
             return self.panic_on_error(callee, argv, r, e);
         }
@@ -123,12 +132,22 @@ impl FnLower<'_, '_> {
             return None;
         }
         let (pty, r) = self.proxy_method_ready(name)?;
-        if r.throws.is_none()
+        // (A write may be refused without a trap.)
+        if (r.throws.is_none() || !self.cx.proxy_traps())
             && !(name == velt_common::std_key!(proxy_set) && self.routes_refusal())
         {
             return None;
         }
         Some((pty, r))
+    }
+
+    /// [`proxy_route`](Self::proxy_route) of an operation on an `any`. Most programs only have views,
+    /// which no `any` holds: a test before each of those was one for nothing.
+    pub(super) fn any_proxy_route(&mut self, name: &str) -> Option<(TyId, Ready)> {
+        let route = self.proxy_route(name)?;
+        let (held, throws) = self.cx.any_proxies();
+        let refuses = held && name == velt_common::std_key!(proxy_set);
+        (throws || refuses && self.routes_refusal()).then_some(route)
     }
 
     /// Does the `TypeError` of a write a proxy's trap refuses reach a `catch` here, of this
@@ -166,7 +185,7 @@ impl FnLower<'_, '_> {
         desc: &Operand,
         direct: impl FnOnce(&mut Self, vir::Local, TyId, &Ready) -> R,
     ) -> Option<(vir::BlockId, R)> {
-        let (pty, r) = self.proxy_route(name)?;
+        let (pty, r) = self.any_proxy_route(name)?;
         let imp = self.cx.hir.any_impl()?;
         let table = self.vtable_addr(VtableKey::Impl(imp, pty));
         let is_proxy = self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, desc.clone(), table));
@@ -198,9 +217,17 @@ impl FnLower<'_, '_> {
         pty: TyId,
         args: Vec<(Place, TyId)>,
     ) -> Operand {
-        let f = self.cx.fn_def(r.def);
-        let modes: Vec<hir::PassMode> = f.params.iter().map(|p| p.mode).collect();
-        let fid = self.cx.func_for(r.def, r.targs.clone());
+        let modes = self.cx.passed_modes(r.def);
+        // The instance the slots' glue calls (`invoke_ready`), which reports no place of its own:
+        // the one with its line in std is the trap's read compiled a second time.
+        let fid = match self.cx.tracks_caller(r.def) {
+            true => self.cx.func(super::Work::Tracked(
+                r.def,
+                r.targs.clone(),
+                super::srcloc::UNKNOWN_LOC,
+            )),
+            false => self.cx.func_for(r.def, r.targs.clone()),
+        };
         let this = self.any_this(obj, pty);
         // The borrowed arguments are dropped when this scope ends, also on the error's way out.
         self.push_scope(ScopeKind::Block);

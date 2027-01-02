@@ -3,7 +3,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{Dependency, Manifest, DEFAULT_ENTRY};
+use super::{Dependency, Manifest, WorkersConfig, DEFAULT_ENTRY};
 
 /// The first line of every generated manifest.
 pub(crate) const TYPES_IMPORT: &str = "import type { Package } from \"velt/package\";";
@@ -37,12 +37,15 @@ pub(super) fn to_velt(m: &Manifest) -> String {
             (m.registries.iter()).map(|(root, url)| format!("{}: {}", key(root), string_lit(url)));
         fields.push(format!("registries: {}", inline_object(roots)));
     }
-    if !m.dependencies.is_empty() {
-        let deps = m
-            .dependencies
-            .iter()
-            .map(|(name, dep)| format!("{}: {}", key(name), dependency_lit(dep)));
-        fields.push(format!("dependencies: {}", multiline_object(deps)));
+    for (field, deps) in [
+        ("dependencies", &m.dependencies),
+        ("devDependencies", &m.dev_dependencies),
+    ] {
+        if !deps.is_empty() {
+            let deps =
+                (deps.iter()).map(|(name, dep)| format!("{}: {}", key(name), dependency_lit(dep)));
+            fields.push(format!("{field}: {}", multiline_object(deps)));
+        }
     }
     if !m.paths.is_empty() {
         let paths = m
@@ -81,6 +84,22 @@ pub(super) fn to_velt(m: &Manifest) -> String {
             parts.push(format!("scaffold: {}", inline_object(files)));
         }
         fields.push(format!("host: {}", inline_object(parts.into_iter())));
+    }
+    if !m.tools.is_empty() {
+        let tools = m.tools.iter().map(|(name, tool)| {
+            let entry = string_lit(&tool.entry);
+            match &tool.description {
+                None => format!("{}: {entry}", key(name)),
+                Some(text) => {
+                    let parts = [
+                        format!("entry: {entry}"),
+                        format!("description: {}", string_lit(text)),
+                    ];
+                    format!("{}: {}", key(name), inline_object(parts.into_iter()))
+                }
+            }
+        });
+        fields.push(format!("tools: {}", multiline_object(tools)));
     }
     if let Some(jsx) = &m.jsx {
         let source = jsx
@@ -166,7 +185,18 @@ pub(super) fn to_velt(m: &Manifest) -> String {
     }
     if let Some(build) = &m.build {
         let cpu = build.cpu.iter().map(|c| format!("cpu: {}", string_lit(c)));
-        fields.push(format!("build: {}", inline_object(cpu)));
+        let wasm = build.wasm.iter().map(|w| {
+            let threads = w.threads.iter().map(|on| format!("threads: {on}"));
+            format!("wasm: {}", inline_object(threads))
+        });
+        fields.push(format!("build: {}", inline_object(cpu.chain(wasm))));
+    }
+    if let Some(workers) = &m.workers {
+        let lists = worker_lists(workers).map(|(key, items)| {
+            let items: Vec<String> = items.iter().map(|i| string_lit(i)).collect();
+            format!("{key}: [{}]", items.join(", "))
+        });
+        fields.push(format!("workers: {}", inline_object(lists)));
     }
     let text = format!(
         "{TYPES_IMPORT}\n\nexport const pkg: Package = {};\n",
@@ -198,40 +228,13 @@ pub(super) fn to_json(m: &Manifest) -> Value {
     if !m.registries.is_empty() {
         out.insert("registries".into(), json!(m.registries));
     }
-    let deps: Map<String, Value> = m
-        .dependencies
-        .iter()
-        .map(|(name, dep)| {
-            let value = match dep {
-                Dependency::Version(req) => json!(req),
-                Dependency::Detailed(d) => {
-                    let mut o = Map::new();
-                    if let Some(v) = &d.version {
-                        o.insert("version".into(), json!(v));
-                    }
-                    for (key, value) in [
-                        ("path", &d.path),
-                        ("git", &d.git),
-                        ("branch", &d.branch),
-                        ("tag", &d.tag),
-                        ("rev", &d.rev),
-                        ("url", &d.url),
-                        ("sha256", &d.sha256),
-                    ] {
-                        if let Some(v) = value {
-                            o.insert(key.into(), json!(v));
-                        }
-                    }
-                    if let Some(n) = d.strip {
-                        o.insert("strip".into(), json!(n));
-                    }
-                    Value::Object(o)
-                }
-            };
-            (name.clone(), value)
-        })
-        .collect();
-    out.insert("dependencies".into(), Value::Object(deps));
+    out.insert("dependencies".into(), dependencies_json(&m.dependencies));
+    if !m.dev_dependencies.is_empty() {
+        out.insert(
+            "devDependencies".into(),
+            dependencies_json(&m.dev_dependencies),
+        );
+    }
     out.insert("paths".into(), json!(m.paths));
     if !m.imports.is_empty() {
         // An object's keys keep their order in `serde_json` only with `preserve_order`: the
@@ -262,6 +265,9 @@ pub(super) fn to_json(m: &Manifest) -> Value {
                 "scaffold": host.scaffold,
             }),
         );
+    }
+    if !m.tools.is_empty() {
+        out.insert("tools".into(), json!(m.tools));
     }
     if let Some(jsx) = &m.jsx {
         let mut o = Map::new();
@@ -357,9 +363,31 @@ pub(super) fn to_json(m: &Manifest) -> Value {
         if let Some(cpu) = &build.cpu {
             o.insert("cpu".into(), json!(cpu));
         }
+        if let Some(wasm) = &build.wasm {
+            let mut w = Map::new();
+            if let Some(threads) = wasm.threads {
+                w.insert("threads".into(), json!(threads));
+            }
+            o.insert("wasm".into(), Value::Object(w));
+        }
         out.insert("build".into(), Value::Object(o));
     }
+    if let Some(workers) = &m.workers {
+        let lists = worker_lists(workers).map(|(key, items)| (key.to_string(), json!(items)));
+        out.insert("workers".into(), Value::Object(lists.collect()));
+    }
     Value::Object(out)
+}
+
+/// The lists of `workers` that name something, by their keys.
+fn worker_lists(w: &WorkersConfig) -> impl Iterator<Item = (&'static str, &Vec<String>)> {
+    [
+        ("process", &w.process),
+        ("perWorker", &w.per_worker),
+        ("checked", &w.checked),
+    ]
+    .into_iter()
+    .filter(|(_, items)| !items.is_empty())
 }
 
 /// `{ … }` with one property per line (`velt fmt` joins it when it fits on one line).
@@ -495,4 +523,40 @@ fn lint_velt(lint: &super::LintConfig) -> String {
         parts.push(format!("rules: {}", inline_object(rules)));
     }
     inline_object(parts.into_iter())
+}
+
+/// `dependencies` or `devDependencies` as `velt manifest --json` prints them.
+fn dependencies_json(deps: &std::collections::BTreeMap<String, Dependency>) -> Value {
+    let entries: Map<String, Value> = (deps.iter())
+        .map(|(name, dep)| {
+            let value = match dep {
+                Dependency::Version(req) => json!(req),
+                Dependency::Detailed(d) => {
+                    let mut o = Map::new();
+                    if let Some(v) = &d.version {
+                        o.insert("version".into(), json!(v));
+                    }
+                    for (key, value) in [
+                        ("path", &d.path),
+                        ("git", &d.git),
+                        ("branch", &d.branch),
+                        ("tag", &d.tag),
+                        ("rev", &d.rev),
+                        ("url", &d.url),
+                        ("sha256", &d.sha256),
+                    ] {
+                        if let Some(v) = value {
+                            o.insert(key.into(), json!(v));
+                        }
+                    }
+                    if let Some(n) = d.strip {
+                        o.insert("strip".into(), json!(n));
+                    }
+                    Value::Object(o)
+                }
+            };
+            (name.clone(), value)
+        })
+        .collect();
+    Value::Object(entries)
 }

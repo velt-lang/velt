@@ -24,14 +24,13 @@
 use velt_sema::hir::{self, Nothing, TyId, TyKind};
 
 use super::any::{TAG_NUMBER, TAG_STRING};
-use super::any_awaited::Awaits;
 use super::any_nullish::NullKey;
 use super::any_proxy::ProxyKey;
 use super::glue::{Glue, VtableKey};
 use super::late_answers::No;
 use super::operand::proj;
 use super::{cint, ice, Cx, FnLower, Work};
-use crate::vir::{self, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
+use crate::vir::{self, BinOp, Callee, Const, Operand, Place, Proj, Rvalue, Terminator, Ty};
 
 pub(super) const SLOT_GET: i128 = 5;
 pub(super) const SLOT_INDEX: i128 = 6;
@@ -57,6 +56,10 @@ pub(super) const ST_NOT_FN: i128 = 2;
 pub(super) const ST_CLASS_CALL: i128 = 3;
 /// The function called threw: `*out` holds its error, boxed (any_threw.rs).
 pub(super) const ST_THREW: i128 = 4;
+
+/// Set in the status of `AnyGet` where the object has the key and it may hold `undefined`, in a program
+/// with a conversion that asks (any_object_fill.rs `KEEPS_UNDEFINED`): `ST_OK` to every other reader.
+pub(super) const ST_HOLDS: i128 = 128;
 
 /// The `stdUsed` name of "the program's own code indexes an `any`" ([`FnLower::note_own_index`]).
 pub(super) const ANY_INDEX: &str = "anyIndex";
@@ -155,28 +158,43 @@ impl Cx<'_> {
         yes
     }
 
-    /// Records `Intrinsic::NoteStdUse`.
+    /// Records `Intrinsic::NoteStdUse`. (A `cause` read or written counts only in a program that may
+    /// give an error one: in any other, where the errors thrown are held as `any`, their accessors
+    /// are compiled for a table alone.)
     pub(super) fn note_std_use(&mut self, name: &str) {
+        if name == "errorCause" && !self.hir.gives_cause() {
+            return;
+        }
         self.note_any_call_key(&format!("\u{1}{name}"));
     }
 
     /// The member slots of the `any` table of `ty` (module docs), when the program has them.
     pub(super) fn any_member_entries(&mut self, ty: TyId) -> Vec<(i128, Const)> {
-        if self.hir.dyn_members().is_none() && !self.boxing.any_members.get() {
+        // `velt dev` has them all, so that an edit that uses the first one is no new start.
+        let all = self.jit || self.glue_slots.keep_all;
+        if !(self.boxing.any_members.get() || all && self.hir.dyn_members().is_some()) {
             return vec![];
         }
-        let mut slots = vec![
-            (SLOT_GET, Glue::AnyGet),
-            (SLOT_INDEX, Glue::AnyIndex),
-            (SLOT_CALL, Glue::AnyCall),
-            (SLOT_APPLY, Glue::AnyApply),
+        let mut slots = vec![(SLOT_GET, Glue::AnyGet)];
+        // Each of these only when the program uses it on some `any` (from the pass before): the code
+        // of all of them was the largest part of a program that reads one field of an `any`.
+        let b = &self.boxing;
+        let used = [
+            (b.any_indexes.get(), SLOT_INDEX, Glue::AnyIndex),
+            (b.any_calls.get(), SLOT_CALL, Glue::AnyCall),
+            (b.any_applies.get(), SLOT_APPLY, Glue::AnyApply),
         ];
+        slots.extend(used.into_iter().filter(|u| all || u.0).map(|u| (u.1, u.2)));
         // The write slots only when the program writes through `any` (from the pass before).
         if self.boxing.any_writes.get() {
             slots.push((super::any_set::SLOT_SET, Glue::AnySet));
             slots.push((super::any_set::SLOT_SET_INDEX, Glue::AnySetIndex));
         }
-        if self.boxing.any_has.get() {
+        if self.boxing.any_has.get()
+            || self.std_used(super::any_object_fill::KEEPS_UNDEFINED)
+                && self.asks_proxies()
+                && self.is_prelude_proxy(ty)
+        {
             slots.push((super::any_has::SLOT_HAS, Glue::AnyHas));
         }
         if self.boxing.any_delete.get() {
@@ -285,7 +303,7 @@ impl FnLower<'_, '_> {
         let vt = self.cx.ty(any);
         Place {
             local: out,
-            proj: vec![Proj::Deref(vt)],
+            proj: [Proj::Deref(vt)].into(),
         }
     }
 
@@ -473,11 +491,10 @@ impl FnLower<'_, '_> {
 
     /// Call descriptor slot `slot` of `desc` with `args` of VIR types `params`. A member slot
     /// (`SLOT_GET` to `SLOT_APPLY`, and the write, `has` and `delete` slots, which
-    /// `any_member_entries` adds only with them) is in the tables when sema saw a member of an
-    /// `any` used (`hir::Program::dyn_members`), or when a pass before built such a call
-    /// (`Boxing::any_members`): without it the call would jump past the table (#2578). Std
-    /// called by name doesn't tell sema (`FnCx::note_dyn_members`), so a `"k" in v` there in a
-    /// program with no member use of its own is one (#3492).
+    /// `any_member_entries` adds only with them) is in the tables when a pass before built such a
+    /// call (`Boxing::any_members`, and for some its own flag): without it the call would jump past
+    /// the table (#2578). What sema saw (`hir::Program::dyn_members`) doesn't say: the use may be in
+    /// a function nobody calls, and std called by name doesn't tell it (#3492).
     pub(super) fn any_slot(
         &mut self,
         desc: Operand,
@@ -485,12 +502,10 @@ impl FnLower<'_, '_> {
         args: Vec<Operand>,
         params: Vec<Ty>,
     ) -> Operand {
-        if is_member_slot(slot) && self.cx.hir.dyn_members().is_none() {
+        if is_member_slot(slot) {
             self.cx.note_any_member_call();
         }
-        if slot == SLOT_APPLY {
-            self.cx.note_any_apply();
-        }
+        self.cx.note_any_slot(slot);
         let f = self.dispatch(desc, slot);
         let out = Place::local(self.temp(Ty::U8));
         let callee = Callee::ptr(f, params, Ty::U8);
@@ -531,12 +546,19 @@ impl FnLower<'_, '_> {
         let ty = self.sub(ty);
         let (data, desc) = self.any_receiver(o);
         let kt = self.sub(k.ty);
+        let avt = self.cx.ty(ty);
+        if let hir::ExprKind::Lit(hir::Lit::Str(name)) = &k.kind {
+            if let (false, Some(key)) = (self.dead(), self.name_key(name)) {
+                let out = self.temp(avt);
+                let oa = self.addr(Place::local(out));
+                self.any_get_name(&data, &desc, name, (key, oa));
+                return self.own_value(Operand::Copy(Place::local(out)), ty);
+            }
+        }
         let kv = self.expr(k);
         if self.dead() {
-            let vt = self.cx.ty(ty);
-            return self.zero_value(vt);
+            return self.zero_value(avt);
         }
-        let avt = self.cx.ty(ty);
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
         if self.cx.is_dynamic(kt) {
@@ -565,10 +587,7 @@ impl FnLower<'_, '_> {
             self.any_index_at(&data, &desc, num, oa);
             self.goto(done);
             self.switch_to(bad);
-            self.panic_msg(
-                "TypeError: a key of this type is not supported through `any` yet (#924)",
-            );
-            self.terminate(Terminator::Unreachable);
+            self.refuse_any("a key of this type is not supported through `any` yet (#924)");
             self.switch_to(done);
         } else {
             let kp = self.place_of(kv, kt);
@@ -591,6 +610,19 @@ impl FnLower<'_, '_> {
         out: Operand,
     ) {
         self.any_nullish_check(desc, NullKey::Str(&key));
+        self.any_get_str_or(data, desc, key, out, true);
+    }
+
+    /// [`Self::any_get_str`] of a value that has members. What can't be read stops (`stops`), or
+    /// leaves `out` as it is.
+    pub(super) fn any_get_str_or(
+        &mut self,
+        data: &Operand,
+        desc: &Operand,
+        key: Operand,
+        out: Operand,
+        stops: bool,
+    ) {
         let done = self.proxy_branch(
             velt_common::std_key!(proxy_get),
             data,
@@ -606,10 +638,15 @@ impl FnLower<'_, '_> {
         );
         let args = vec![data.clone(), key.clone(), out.clone()];
         let st = self.any_slot(desc.clone(), SLOT_GET, args, vec![Ty::Ptr; 3]);
+        let st = self.any_get_status(st);
         let st = self.any_get_again(st, (data, desc), (&key, &out));
+        let st = self.any_read_threw(st, &out);
+        if !stops {
+            return self.proxy_join(done);
+        }
         let st = match self.in_reflect {
             true => self.reflect_fn_method_read(st, &key, &out),
-            false => st,
+            false => self.mark_refused(st, &out),
         };
         // In `Reflect.get`, the read a proxy forwards to its target: a method of a class
         // instance, which a method call through a proxy with traps reads, is the common case.
@@ -621,6 +658,53 @@ impl FnLower<'_, '_> {
         self.uses_this_check(&st, None, true);
         self.any_status_check(st, ("TypeError: reading '", Some(&key), tail), None, None);
         self.proxy_join(done);
+    }
+
+    /// The status `st` of the slot of `AnyGet` without [`ST_HOLDS`], which goes to `self.holds` where a
+    /// conversion waits for it.
+    pub(super) fn any_get_status(&mut self, st: Operand) -> Operand {
+        if !self.cx.std_used(super::any_object_fill::KEEPS_UNDEFINED) {
+            return st;
+        }
+        let st = Operand::Copy(Place::local(self.copy_to_temp(st, Ty::U8)));
+        if let Some(holds) = self.holds.clone() {
+            let is = Rvalue::Binary(BinOp::Eq, st.clone(), cint(ST_HOLDS, Ty::U8));
+            self.assign(holds, is);
+        }
+        let rest = Rvalue::Binary(BinOp::BitAnd, st, cint(ST_HOLDS - 1, Ty::U8));
+        self.rvalue_temp(Ty::U8, rest)
+    }
+
+    /// May a value of type `t` be `undefined`?
+    pub(super) fn reads_undefined(&self, t: TyId) -> bool {
+        self.cx.is_dynamic(t)
+            || match self.cx.raw_kind(t) {
+                TyKind::Option(_, n) => n.has_undefined(),
+                TyKind::Unit => true,
+                _ => false,
+            }
+    }
+
+    /// Ends the `AnyGet` body with the value of a key the object has (`there`: a `bool` that says
+    /// whether; `None`: it does), of type `t`: [`ST_HOLDS`] where that may be `undefined` and a
+    /// conversion asks.
+    pub(super) fn ret_read(&mut self, t: TyId, there: impl FnOnce(&mut Self) -> Option<Operand>) {
+        if !self.reads_undefined(t) || !self.cx.std_used(super::any_object_fill::KEEPS_UNDEFINED) {
+            return self.ret_status(ST_OK);
+        }
+        let Some(there) = there(self) else {
+            return self.ret_status(ST_HOLDS);
+        };
+        let st = self.rvalue_temp(Ty::U8, Rvalue::Cast(there, Ty::U8));
+        let st = Rvalue::Binary(BinOp::Mul, st, cint(ST_HOLDS, Ty::U8));
+        let st = self.rvalue_temp(Ty::U8, st);
+        self.terminate(Terminator::Return(st));
+    }
+
+    /// [`Self::ret_read`] of a key the object has, with a value of any type.
+    pub(super) fn ret_found(&mut self) {
+        let any = self.cx.any_ty();
+        self.ret_read(any, |_| None);
     }
 
     pub(super) fn any_index_at(
@@ -675,119 +759,6 @@ impl FnLower<'_, '_> {
         let out = self.temp(avt);
         let oa = self.addr(Place::local(out));
         self.any_index_at(&data, &desc, iv, oa);
-        self.own_value(Operand::Copy(Place::local(out)), ty)
-    }
-
-    /// `AnyCall` (`key` given) and `AnyApply`: the arguments boxed into a buffer the slot owns.
-    pub(super) fn any_call(
-        &mut self,
-        o: &hir::Expr,
-        key: Option<&hir::Expr>,
-        this: Option<&hir::Expr>,
-        text: &hir::Expr,
-        args: &[hir::Expr],
-        ty: TyId,
-    ) -> Operand {
-        let ty = self.sub(ty);
-        // Not a call in the receiver or an argument.
-        let awaited = std::mem::take(&mut self.awaited_call);
-        if let Some(k) = key {
-            // The built-in methods the `AnyCall` slots look for (any_builtin.rs).
-            match &k.kind {
-                hir::ExprKind::Lit(hir::Lit::Str(name)) => self.cx.note_any_call_key(name),
-                _ => self.cx.note_any_call_key(""),
-            }
-        }
-        let (data, desc) = self.any_receiver(o);
-        // `AnyApplyThis`: the address of the borrowed `this`, read before the arguments.
-        let this = this.map(|t| {
-            let tt = self.sub(t.ty);
-            let tv = self.expr(t);
-            let tp = self.place_of(tv, tt);
-            self.addr(tp)
-        });
-        let ka = key.map(|k| {
-            let kt = self.sub(k.ty);
-            let kv = self.expr(k);
-            let kp = self.place_of(kv, kt);
-            self.addr(kp)
-        });
-        // A `null` / `undefined` receiver throws before the arguments are evaluated, as in
-        // JavaScript (`n.f(g())` never calls `g`).
-        if let (Some(ka), false) = (&ka, self.dead()) {
-            self.any_nullish_check(&desc, NullKey::Str(ka));
-        }
-        // A spread call (`f(...xs)`, `o.m(a, ...xs)`): sema built the arguments as one `any[]`,
-        // whose elements move into the call; its buffer is freed after it.
-        let spread = match args {
-            [a] => {
-                let at = self.sub(a.ty);
-                matches!(self.cx.kind(at), TyKind::Array(_)).then_some(at)
-            }
-            _ => None,
-        };
-        let vals = self.consume_each(args);
-        if self.dead() {
-            let vt = self.cx.ty(ty);
-            return self.zero_value(vt);
-        }
-        let text = match &text.kind {
-            hir::ExprKind::Lit(hir::Lit::Str(s)) => s.clone(),
-            _ => "the value".to_string(),
-        };
-        let avt = self.cx.ty(ty);
-        let (argv, argc) = match spread {
-            Some(at) => {
-                let v = vals
-                    .into_iter()
-                    .next()
-                    .expect("ICE: spread call without its array");
-                let vt = self.cx.ty(at);
-                let held = Place::local(self.copy_to_temp(v, vt));
-                let arr = self.content(&held, at);
-                let argv = Operand::Copy(proj(&arr, Proj::Field(0)));
-                let argc = Rvalue::Use(Operand::Copy(proj(&arr, Proj::Field(1))));
-                let argc = self.rvalue_temp(Ty::U64, argc);
-                // The call owns the elements: the array keeps none of them, and its buffer is
-                // freed after the call, also when it throws.
-                self.assign(proj(&arr, Proj::Field(1)), Rvalue::Use(cint(0, Ty::U64)));
-                self.own_place(held, at);
-                (argv, argc)
-            }
-            None if vals.is_empty() => (cint(0, Ty::Ptr), cint(0, Ty::U64)),
-            None => {
-                let tvt = self.cx.any_args_ty(vals.len());
-                let buf = Place::local(self.temp(tvt));
-                for (k, v) in vals.into_iter().enumerate() {
-                    self.assign(proj(&buf, Proj::Field(k as u32)), Rvalue::Use(v));
-                }
-                (self.addr(buf), cint(args.len() as i128, Ty::U64))
-            }
-        };
-        let out = self.temp(avt);
-        let awaits = match awaited {
-            true => Awaits::Yes,
-            false => Awaits::No,
-        };
-        let call = (argv, argc, out);
-        let st = self.any_call_status((key, ka.as_ref(), this), (data, desc), call, awaits);
-        self.class_call_check(&st, Place::local(out), ty);
-        let what = "TypeError: calling '";
-        let tail = "' through `any` is not supported for this value yet (#924)";
-        let threw = Some((&Place::local(out), true));
-        match &ka {
-            Some(k) => self.any_status_check(st, (what, Some(k), tail), Some((&text, true)), threw),
-            None => self.any_status_check(
-                st,
-                (
-                    "TypeError: calling this function through `any` is not supported yet (#924)",
-                    None,
-                    "",
-                ),
-                Some((&text, true)),
-                threw,
-            ),
-        }
         self.own_value(Operand::Copy(Place::local(out)), ty)
     }
 }

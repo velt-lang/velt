@@ -1,0 +1,68 @@
+// A function value that changes the object through what it captured is refused where it goes with the
+// object in a loop over a part of it.
+class Tree {
+  names: string[] = ["a", "b"];
+  count = 1;
+  bump(t: string): string {
+    this.count++;
+    return t;
+  }
+}
+
+class Check {
+  readonly found: number[] = [1, 2];
+  readonly tree: Tree = new Tree();
+}
+
+function inner(tree: Tree, words: (t: string) => string): number {
+  return words(tree.names[0]).length + tree.count;
+}
+
+function outer(tree: Tree, words: (t: string) => string): number {
+  return inner(tree, words);
+}
+
+function looped() {
+  const check = new Check();
+  let n = 0;
+  for (const f of check.found) {
+    n += outer(check.tree, (t) => {
+      check.found.push(f);
+      return t;
+    });
+  }
+  return n;
+}
+
+// A function that takes what a write can change may change what goes with it.
+function list(tree: Tree, f: (t: readonly string[]) => number): number {
+  return f(tree.names);
+}
+
+function lists(check: Check, f: (t: readonly string[]) => number): number {
+  return list(check.tree, f);
+}
+
+function read(f: (t: readonly string[]) => number) {
+  const check = new Check();
+  for (const n of check.found) {
+    console.log(n + lists(check, f));
+  }
+}
+
+function generic<T>(tree: Tree, v: T, f: (t: T) => number): number {
+  return f(v) + tree.count;
+}
+
+function generics<T>(check: Check, v: T, f: (t: T) => number): number {
+  return generic(check.tree, v, f);
+}
+
+function each(f: (t: Tree) => number) {
+  const check = new Check();
+  for (const n of check.found) {
+    console.log(n + generics(check, check.tree, f));
+  }
+}
+
+console.log(looped());

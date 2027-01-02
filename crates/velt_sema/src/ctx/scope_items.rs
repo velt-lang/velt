@@ -50,6 +50,11 @@ impl ScopeItems {
         self.names.insert(name, item);
     }
 
+    /// Unbinds `name`, which is no member of a namespace.
+    pub fn remove(&mut self, name: &str) {
+        self.names.remove(name);
+    }
+
     /// Bind each of `exports` as `path.x`.
     pub fn insert_members(&mut self, path: &str, exports: &Exports) {
         if self.dotted || self.members.contains_key(path) {

@@ -101,7 +101,7 @@ impl FnCx<'_, '_> {
             } => {
                 all(body)
                     && catch.as_ref().is_none_or(|(_, b)| all(b))
-                    && finally.as_ref().is_none_or(all)
+                    && finally.as_deref().is_none_or(all)
             }
             S::Var(_)
             | S::Expr(_)

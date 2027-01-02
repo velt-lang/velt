@@ -71,6 +71,10 @@
 //! loop's `DataView` on the heap. Only the calls through those objects' vtables qualify, at most
 //! one or two per object.
 //!
+//! A callee's size leaves out the blocks that only lead out of it with an error
+//! (`error_exits`) where it is held to a limit; what the budget is charged, the caller's size and
+//! the program's count them. One that only throws is as cold as one that never returns.
+//!
 //! Functions that never return normally (panic helpers, and `never` functions that throw) are
 //! never inlined: their calls are cold. A `@cold` function (`Function::rare`), whose calls are
 //! rare but return, is inlined only where it is trivial (`TRIVIAL_COST`), as LLVM's inliner
@@ -100,25 +104,32 @@
 //! travelling by pointer.
 
 mod budget;
+mod calls;
 mod consts;
+mod error_exits;
+mod facts;
 pub(crate) mod helpers;
 pub(crate) mod hints;
 mod splice;
 mod statics;
 
 pub(crate) use budget::Budget;
+pub(crate) use calls::loop_blocks;
+use calls::{calls, library};
 use consts::{any_constant, call_args, keeps_nested, Consts};
+use error_exits::cost_without_errors;
+pub(crate) use error_exits::is_result;
+use facts::{is_leaf, leaf_unless, Facts};
 use helpers::GENERATED_STD;
-pub(crate) use helpers::{run_helpers, run_helpers_into, run_helpers_where, std_forwarders};
+pub(crate) use helpers::{help, Helped};
+pub(crate) use helpers::{run_helpers_into, run_helpers_where, std_forwarders};
 use statics::passes_static;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use velt_vir::vir::{
-    Callee, FuncId, Function, Inline, Intrinsic, Program, Rvalue, Stmt, Terminator,
-};
+use velt_vir::vir::{Callee, FuncId, Function, Inline, Program, Stmt, Terminator};
 
+use crate::away::Away;
 use crate::callgraph::{direct_calls, CallGraph};
-use crate::scc::on_cycle;
 use crate::visit::successors;
 
 /// Callees at most this big are always inlined.
@@ -266,9 +277,15 @@ fn level(wants: &[u64], pool: u64) -> Option<u64> {
 }
 
 /// Inline call sites across the program; returns whether anything was inlined. Into the functions
-/// `served` names too, but their bodies get no pass after it (`crate::optimize_served`).
-pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Served) -> bool {
-    let (mut state, sccs) = round(program);
+/// `served` names too, but their bodies get no pass after it (`crate::optimize_served`). With `away`,
+/// each function is put away once its visit is over (`crate::away`).
+pub(crate) fn run(
+    program: &mut Program,
+    budget: &mut Budget,
+    served: crate::Served,
+    mut away: Option<&mut Away>,
+) -> bool {
+    let (mut state, sccs) = round(program, &budget.dropped);
     state.made_direct = std::mem::take(&mut budget.made_direct);
     let wants = wants(program, &mut state, budget, &sccs);
     budget.share(wants);
@@ -293,13 +310,29 @@ pub(crate) fn run(program: &mut Program, budget: &mut Budget, served: crate::Ser
                 crate::bounds::run_with(&program.aggs, &appends, f);
             }
         }
+        // Not before: those of a cycle ask about each other.
+        if let Some(away) = &mut away {
+            for &f in scc {
+                state.facts.of(program, f);
+            }
+            scc.iter().for_each(|&f| away.put(program, f));
+        }
+    }
+    if let Some(away) = &mut away {
+        away.finish(program);
     }
     changed
 }
 
 /// A round's view of the call graph: its state for [`decide`], and the SCCs bottom-up.
-fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
-    let graph = CallGraph::of(program);
+fn round(program: &Program, dropped: &budget::Dropped) -> (State, Vec<Vec<FuncId>>) {
+    let mut graph = CallGraph::of(program);
+    for f in &dropped.calls {
+        graph.call_sites[f.0 as usize] += 1;
+    }
+    for f in &dropped.addresses {
+        graph.address_taken[f.0 as usize] = true;
+    }
     let mut scc_of = vec![0usize; program.funcs.len()];
     let sccs = graph.sccs_bottom_up();
     for (i, scc) in sccs.iter().enumerate() {
@@ -322,6 +355,7 @@ fn round(program: &Program) -> (State, Vec<Vec<FuncId>>) {
         call_sites: graph.call_sites.clone(),
         address_taken: graph.address_taken,
         made_direct: FxHashMap::default(),
+        facts: facts::Noted::default(),
     };
     (state, sccs)
 }
@@ -347,6 +381,8 @@ struct State {
     address_taken: Vec<bool>,
     /// This round's [`Budget::made_direct`].
     made_direct: FxHashMap<FuncId, Vec<FuncId>>,
+    /// What [`decide`] asks of the functions whose visit is over.
+    facts: facts::Noted,
 }
 
 /// How a call site gets inlined (decides whether the budget is charged).
@@ -368,23 +404,26 @@ struct Site<'a> {
     from: &'a [FuncId],
     /// What the caller may still be charged ([`Budget::room`]).
     room: u64,
-    /// The callee's size: its [`cost`], or in [`wants`] the size it will have by then.
+    /// The callee's size: its [`cost_without_errors`], or in [`wants`] the size it will have by
+    /// then.
     size: u64,
+    /// What a copy of it adds, its ways out with an error too: what the budget is charged.
+    adds: u64,
     /// In [`wants`], whether the callee will be a leaf by then ([`is_leaf`] once its own visit
-    /// has inlined its calls); `None`: as its body is now.
+    /// has inlined its calls); `None`: as its body is now ([`Facts::leaf`]).
     leaf: Option<bool>,
 }
 
 fn decide(
     state: &State,
     program: &Program,
-    callee: FuncId,
+    (callee, facts): (FuncId, &Facts),
     site: &Site,
     budget: &Budget,
 ) -> Option<Decision> {
     let ci = callee.0 as usize;
     let target = program.funcs.get(ci)?;
-    if target.blocks.is_empty() || never_returns(target) || target.inline == Inline::Never {
+    if !facts.body || facts.ends || target.inline == Inline::Never {
         return None;
     }
     // Module state's functions (`_Gmodule_…`, velt_vir's lower/module_state.rs: its lookup,
@@ -418,14 +457,19 @@ fn decide(
         }
     }
     let size = site.size;
-    if size <= TRIVIAL_COST || (target.inline == Inline::Always && !recursive) {
+    let always = target.inline == Inline::Always && !recursive;
+    if !always && facts.only_throws {
+        return None;
+    }
+    let trivial = size <= TRIVIAL_COST && site.adds <= SMALL_COST;
+    if trivial || always {
         return Some(Decision::Free);
     }
     // `@cold`: its calls are rare, so a copy only grows the hot code around them.
     if target.rare {
         return None;
     }
-    if site.caller_cost + size > CALLER_LIMIT {
+    if site.caller_cost + site.adds > CALLER_LIMIT {
         return None;
     }
     // A call the round before made direct through a known vtable (an object's drop, a getter):
@@ -440,7 +484,7 @@ fn decide(
         && !state.address_taken[ci];
     // Its cleanup pads (a program that catches) don't count here: the copy replaces the callee,
     // and what it adds to the caller's hot code is the rest (`hot_cost`).
-    if once && hot_cost(target) <= ONCE_COST {
+    if once && facts.hot_cost <= ONCE_COST {
         return Some(Decision::Free);
     }
     if recursive {
@@ -453,47 +497,12 @@ fn decide(
         NESTED_LOOP_COST
     } else if site.in_loop {
         LOOP_COST
-    } else if size > SMALL_COST && site.leaf.unwrap_or_else(|| is_leaf(program, target)) {
+    } else if size > SMALL_COST && site.leaf.unwrap_or(facts.leaf) {
         LEAF_COST
     } else {
         SMALL_COST
     };
     (size <= limit && size <= site.room).then_some(Decision::Charged(size))
-}
-
-/// Whether `func` calls nothing but functions that never return (its checks' reports).
-///
-/// A math operation (`Intrinsic::Math`) counts as the call of its runtime function it was
-/// lowered from before #1981, so this decides as it did then: taken as a leaf, a function like
-/// `energy` in `bench/nbody.velt`, which divides by a `Math.sqrt`, is inlined into the caller
-/// that holds the hot loop, which then runs 1% more instructions. Whether functions doing math
-/// should be leaves is a decision of its own, to measure separately.
-fn is_leaf(program: &Program, func: &Function) -> bool {
-    leaf_unless(program, func, |_| false)
-}
-
-/// [`is_leaf`], where a call of a function that returns is no obstacle when `goes(block)`: in
-/// [`wants`], a call its visit inlines, of a callee that is a leaf by then.
-fn leaf_unless(program: &Program, func: &Function, goes: impl Fn(usize) -> bool) -> bool {
-    let math = (func.blocks.iter().flat_map(|b| &b.stmts))
-        .any(|s| matches!(s, Stmt::Assign(_, Rvalue::Intrinsic(Intrinsic::Math(_), _))));
-    !math
-        && func.blocks.iter().enumerate().all(|(bi, b)| match &b.term {
-            Terminator::Call { callee, .. } => match callee {
-                // An append at an array's length is the store's rare path: the function stays
-                // a leaf, as it was when that store panicked (#4037).
-                Callee::Func(f) => {
-                    let g = program.funcs.get(f.0 as usize);
-                    g.is_some_and(|g| never_returns(g) || is_append(g)) || goes(bi)
-                }
-                Callee::Extern(e) => program
-                    .externs
-                    .get(e.0 as usize)
-                    .is_some_and(|e| e.noreturn),
-                Callee::Ptr(_) => false,
-            },
-            _ => true,
-        })
 }
 
 /// Whether `func` is an append at an array's length (`velt_vir::ARRAY_APPEND_PREFIX`).
@@ -577,8 +586,15 @@ fn inline_into(
         if !splice::arity_matches(args, target) || elsewhere {
             continue;
         }
+        // Within a cycle nothing is inlined ([`decide`]), and the callee's own visit may be to come.
+        if state.scc_of[callee.0 as usize] == state.scc_of[fi] {
+            continue;
+        }
+        let Some(facts) = state.facts.of(program, callee) else {
+            continue;
+        };
         // Only a nested call in a loop asks, and only of a callee the nested limit would refuse.
-        let size = cost(target);
+        let size = facts.size;
         let between = size > NESTED_LOOP_COST && size <= LOOP_COST;
         let is_nested = nested[here]
             || (in_loop[here]
@@ -595,9 +611,10 @@ fn inline_into(
             from: &from[here],
             room: budget.room(caller, local, in_loop[here]),
             size,
+            adds: facts.cost,
             leaf: None,
         };
-        let Some(decision) = decide(state, program, callee, &site, budget) else {
+        let Some(decision) = decide(state, program, (callee, &facts), &site, budget) else {
             continue;
         };
         // What the callee's blocks come with: the call's own provenance, the callee if it is
@@ -613,7 +630,7 @@ fn inline_into(
         if let Decision::Charged(size) = decision {
             budget.charge(caller, local, size, in_loop[here]);
         }
-        let body = program.funcs[callee.0 as usize].clone();
+        let body = program.funcs[callee.0 as usize].whole().into_owned();
         budget.count_copy(&mut state.call_sites, callee, &body);
         for nested in direct_calls(&body) {
             if in_loop[here] {
@@ -676,7 +693,7 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
         .filter(|f| !budget.spends_own(f))
         .flat_map(direct_calls)
         .filter_map(|c| program.funcs.get(c.0 as usize))
-        .map(cost)
+        .map(|f| cost_without_errors(program, f))
         .filter(|&c| c <= SHARE_COST)
         .sum();
     if most <= budget.remaining {
@@ -690,12 +707,21 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
     }
     let mut wants = vec![0; n];
     // Per function, its size once visited.
-    let mut grown: Vec<u64> = program.funcs.iter().map(cost).collect();
+    let mut grown: Vec<u64> = (program.funcs.iter())
+        .map(|f| cost_without_errors(program, f))
+        .collect();
+    // Per function, its ways out with an error, which its size leaves out.
+    let ways: Vec<u64> = (program.funcs.iter().zip(&grown))
+        .map(|(f, g)| cost(f) - g)
+        .collect();
     // Per function, whether it is a leaf once visited (a reader whose only call, of a helper,
     // its visit inlines): what `decide` will see when its callers are visited.
+    let ends = |f: FuncId| (program.funcs.get(f.0 as usize)).is_some_and(never_returns);
     let mut leaf: Vec<bool> = (program.funcs.iter())
-        .map(|f| is_leaf(program, f))
+        .map(|f| is_leaf(program, f, &ends))
         .collect();
+    // As the bodies are before their visits.
+    let mut facts = facts::Noted::default();
     for &caller in sccs.iter().flatten() {
         let fi = caller.0 as usize;
         let func = &program.funcs[fi];
@@ -726,11 +752,15 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
                 from: &[],
                 room: u64::MAX,
                 size,
+                adds: size + ways[callee.0 as usize],
                 leaf: Some(leaf[callee.0 as usize]),
             };
             let target = &program.funcs[callee.0 as usize];
             let spliced = || splice::added(&program.aggs, func, bi, target);
-            let decision = decide(state, program, callee, &site, budget);
+            let Some(noted) = facts.of(program, callee) else {
+                continue;
+            };
+            let decision = decide(state, program, (callee, &noted), &site, budget);
             if decision.is_some() && leaf[callee.0 as usize] {
                 goes[bi] = true;
             }
@@ -746,54 +776,12 @@ fn wants(program: &Program, state: &mut State, budget: &Budget, sccs: &[Vec<Func
             }
         }
         grown[fi] += growth;
-        leaf[fi] = leaf_unless(program, func, |bi| goes[bi]);
+        leaf[fi] = leaf_unless(program, func, &ends, |bi| goes[bi]);
         if !budget.spends_own(func) {
             wants[fi] = want;
         }
     }
     wants
-}
-
-/// Whether `func` is the standard library's (its C exports too: `std_sched_worker` and the other
-/// threads' entries are `@cExport("std_…")`) or generated glue (`_G…`: drop, clone, the closures'
-/// environments), not the program's own code: a call of it past `SHARE_COST` counts in no
-/// caller's share ([`wants`]).
-fn library(func: &Function) -> bool {
-    let s = &func.symbol;
-    ["_V3std", GENERATED_STD, "std_", "_G"]
-        .iter()
-        .any(|p| s.starts_with(p))
-}
-
-/// The direct calls in `func` that could be inlined into it (as [`inline_into`] filters them), with
-/// their blocks.
-fn calls<'a>(
-    program: &'a Program,
-    func: &'a Function,
-) -> impl Iterator<Item = (FuncId, usize)> + 'a {
-    (func.blocks.iter().enumerate()).filter_map(move |(bi, block)| {
-        let Terminator::Call {
-            callee: Callee::Func(callee),
-            args,
-            ..
-        } = &block.term
-        else {
-            return None;
-        };
-        let target = program.funcs.get(callee.0 as usize)?;
-        let gated_elsewhere = !target.target.is_empty() && target.target != func.target;
-        (splice::arity_matches(args, target) && !gated_elsewhere).then_some((*callee, bi))
-    })
-}
-
-/// Per block of `func`: whether it lies on a cycle of the control-flow graph (in a loop).
-fn loop_blocks(func: &Function) -> Vec<bool> {
-    let edges: Vec<Vec<usize>> = func
-        .blocks
-        .iter()
-        .map(|b| successors(&b.term).iter().map(|s| s.0 as usize).collect())
-        .collect();
-    on_cycle(&edges)
 }
 
 #[cfg(test)]

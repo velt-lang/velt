@@ -31,7 +31,8 @@
 //!   of an npm package in `node_modules` or the workspace, as its `package.json` `exports` name
 //!   it ([`vpm::npm`]).
 //!
-//! Non-std modules parse with the root package's `define` constants, and ambient
+//! Non-std modules parse with their own package's `define` constants and the root package's
+//! over them, and ambient
 //! `declare const`s come from modules and their packages' `.d.ts` files ([`ambient`]).
 //!
 //! The names an import spells must match the files on disk in case, on every OS ([`case`]); a
@@ -50,10 +51,13 @@
 //! The loader looks at the file system only through [`vpm::probe`] (as the npm resolver does),
 //! so a build can record what decided how its imports resolved (the build stamp).
 
+mod add;
 mod ambient;
 mod case;
 mod conditional;
+mod dev_imports;
 mod edit_room;
+mod for_js;
 mod globals;
 mod import_meta;
 mod jsx;
@@ -62,7 +66,9 @@ mod more;
 mod old_extension;
 mod once;
 mod options;
+mod own_code;
 mod packages;
+mod parsed;
 mod paths;
 mod pick;
 mod resolve;
@@ -80,16 +86,21 @@ mod wanted;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
+use velt_common::shown::shown;
 use velt_common::{std_modules, Diagnostic, Diagnostics, FileId, SourceMap, Span};
 use velt_sema::SourceModule;
 use velt_syntax::ast;
 
+pub use dev_imports::unpublishable;
 pub use edit_room::{is_edited_here, EditRoom};
 pub use globals::LaterGlobals;
+pub use jsx::first_jsx;
 use locate::Origin;
 pub use locate::{module_path, PackageImports, PackageResolver};
 pub use more::{demand_std_on, load_more, loaded_up_front, LoadState};
-pub use options::{lazy_std_bodies, LoadOptions};
+pub use options::{lazy_std_bodies, Apart, LoadOptions};
+pub use own_code::{OwnCode, OwnUses};
+pub use parsed::ParsedFiles;
 use paths::{file_key, is_std_path, shown_in_package, shown_path};
 pub use resolve::resolve_module;
 pub use spec::{package_module, resolve_spec, ModuleRef};
@@ -107,6 +118,10 @@ pub struct Loaded {
     pub state: LoadState,
     /// The globals left out that generated code may need.
     pub later: LaterGlobals,
+    /// What was asked of the program's own code, whose modules a load has from the start.
+    pub own: OwnCode,
+    /// The load ended before it had all of the program ([`LoadOptions::stop_above`]).
+    pub stopped: bool,
 }
 
 /// Read and parse the root file, the extra roots ([`LoadOptions::extra_roots`]) and everything
@@ -125,11 +140,7 @@ pub fn reparse(
     src: &str,
     main: bool,
 ) -> Option<(ast::Module, Diagnostics)> {
-    let opts = velt_syntax::ParseOptions {
-        plain_ts: vpm::sources::is_plain_ts(path),
-        tsx: path.extension().is_some_and(|e| e == "tsx"),
-        defines: None,
-    };
+    let opts = vpm::sources::parse_options(path);
     let parsed = velt_syntax::parse_with(file, src, &opts);
     if parsed.diags.iter().any(Diagnostic::is_error) || !parsed.ambient.is_empty() {
         return None;
@@ -150,7 +161,7 @@ pub fn load_program(
         .map(|o| o.iter().map(|(p, s)| (file_key(p), s.clone())).collect())
         .unwrap_or_default();
     let mut loader = Loader::new(sm, diags, &opts, overlay, LoadState::default());
-    if let Some(std) = &opts.std_root {
+    if let Some(std) = opts.std_root.as_ref().filter(|_| !opts.for_js) {
         match prelude_files(std) {
             Ok(files) => {
                 for file in files {
@@ -165,7 +176,7 @@ pub fn load_program(
         Some(src) => src.clone(),
         None => loader
             .read(root)
-            .map_err(|e| format!("cannot read `{}`: {e}", root.display()))?,
+            .map_err(|e| format!("cannot read `{}`: {e}", shown(root)))?,
     };
     let dir = root.parent().unwrap_or(Path::new("")).to_path_buf();
     let origin = Origin::Root(dir);
@@ -195,26 +206,46 @@ pub fn load_program(
     more::preload(&mut loader, &mut queue);
     loader.extra_phase = true;
     for file in opts.extra_roots {
+        if loader.stops() {
+            break;
+        }
         loader.add_extra_root(file, &origin, &mut queue);
         loader.resolve_all(&mut queue);
     }
-    if !opts.demand_std {
+    if !opts.demand_std && !opts.for_js && !loader.stops() {
         more::load_up_front(&mut loader, &mut queue);
     }
+    if loader.stops() {
+        return Ok(Loaded {
+            modules: std::mem::take(&mut loader.modules),
+            root: root_index,
+            later: LaterGlobals::default(),
+            state: loader.into_state(),
+            own: OwnCode::default(),
+            stopped: true,
+        });
+    }
+    loader.check_dev_imports();
     loader.check_variants();
-    loader.check_ambients();
+    // A page has names of its own, which `declare const` tells of.
+    if !opts.for_js {
+        loader.check_ambients();
+    }
     loader.declare_global_types();
     let modules = std::mem::take(&mut loader.modules);
-    let canonical = |file: &Path| {
-        let std = opts.std_root.clone().unwrap_or_default();
-        Origin::Std(std).canonical(file)
-    };
-    let later = LaterGlobals::of(std::mem::take(&mut loader.globals), &modules, canonical);
+    let std = opts.std_root.clone().unwrap_or_default();
+    let globals = std::mem::take(&mut loader.globals);
+    let canonical = |file: &Path| Origin::Std(std.clone()).canonical(file);
+    let later = LaterGlobals::of(&globals, &modules, canonical);
+    let mut state = loader.into_state();
+    state.left_out = globals::LeftOut { globals, std };
     Ok(Loaded {
         modules,
         root: root_index,
         later,
-        state: loader.into_state(),
+        state,
+        own: OwnCode::default(),
+        stopped: false,
     })
 }
 
@@ -253,6 +284,8 @@ struct Loader<'a, 'o> {
     clashes: HashMap<String, Result<(), locate::LocateError>>,
     /// The dependencies already warned about for an npm package they win over (#2619).
     shadowed: std::collections::HashSet<String>,
+    /// The imports of dev dependencies so far ([`dev_imports`]).
+    dev_imports: Vec<dev_imports::DevImport>,
     /// npm packages found so far ([`vpm::npm`]).
     npm: vpm::npm::NpmResolver,
     /// Build-time constants and ambient declarations ([`ambient`]).
@@ -296,6 +329,14 @@ struct Loader<'a, 'o> {
     variant_busy: std::collections::HashSet<(PathBuf, String)>,
     variant_star_busy: std::collections::HashSet<PathBuf>,
     variant_cut: bool,
+    /// The variant [`variants`] is reading is the page's ([`vpm::imports::BROWSER`]).
+    variant_page: bool,
+    /// [`LoadState::parsed_alone`] and [`LoadState::parses`].
+    parsed_alone: std::collections::HashSet<FileId>,
+    parses: usize,
+    /// The bytes of the source that counts for [`LoadOptions::stop_above`], and of the packages'
+    /// [`LoadOptions::apart`].
+    size: (usize, usize),
 }
 
 impl Loader<'_, '_> {
@@ -309,7 +350,7 @@ impl Loader<'_, '_> {
             }
             Err(e) => {
                 self.diags.push(Diagnostic::error(
-                    format!("cannot read prelude `{}`: {e}", file.display()),
+                    format!("cannot read prelude `{}`: {e}", shown(file)),
                     Span::DUMMY,
                 ));
                 None
@@ -340,85 +381,13 @@ impl Loader<'_, '_> {
         }
     }
 
-    /// Parse and register a module (`key`: its [`file_key`]); returns its index.
-    fn add(
-        &mut self,
-        path: &Path,
-        key: PathBuf,
-        src: String,
-        canonical: String,
-        origin: Origin,
-    ) -> usize {
-        let edited = || {
-            !self.overlay.contains_key(&key)
-                && match &origin {
-                    Origin::Std(_) => false,
-                    Origin::Root(_) => true,
-                    Origin::Package { .. } => is_edited_here(path),
-                }
-        };
-        let file = match self.opts.edit_room.as_ref().filter(|_| edited()) {
-            Some(room) => room.add(self.sm, path, src),
-            None => self.sm.add(path, src),
-        };
-        let is_std = matches!(origin, Origin::Std(_));
-        self.warn_old_extension(file, path, &origin);
-        let plain_ts = vpm::sources::is_plain_ts(path);
-        // A std function body nothing before the type check reads is kept encoded until the
-        // check reaches it (#5249).
-        let mut lazy_bodies = Default::default();
-        let mut ast = if is_std {
-            let on_disk = !self.overlay.contains_key(&key);
-            let (ast, lazy) = self.parse_std(path, file, plain_ts, on_disk);
-            lazy_bodies = lazy;
-            ast
-        } else {
-            self.ambient.read_declarations(self.sm, path);
-            let opts = velt_syntax::ParseOptions {
-                plain_ts,
-                tsx: path.extension().is_some_and(|e| e == "tsx"),
-                defines: self.ambient.defines(),
-            };
-            let parsed = velt_syntax::parse_with(file, self.sm.get(file).text(), &opts);
-            self.diags.extend(parsed.diags);
-            let typed = ambient::global_vars(&parsed.ambient);
-            if !typed.is_empty() {
-                self.global_vars.push((self.modules.len(), typed));
-            }
-            self.ambient
-                .declared(parsed.ambient, file, parsed.is_module);
-            parsed.module
-        };
-        import_meta::fill(&mut ast, path, canonical == "main");
-        if is_std {
-            import_meta::no_suppressed_error(&mut ast);
-        }
-        let index = self.modules.len();
-        self.by_file.insert(key, index);
-        let package = match &origin {
-            Origin::Package { name, .. } => Some(name.clone()),
-            _ => None,
-        };
-        self.modules.push(SourceModule {
-            path: canonical,
-            is_std,
-            package,
-            worker_class: locate::workers::class(self.opts.packages, path, &origin),
-            extra: is_std && self.std_extras,
-            file,
-            ast: ast.into(),
-            imports: Default::default(),
-            jsx_runtime: None,
-            lazy_bodies,
-        });
-        self.origins.push((path.to_path_buf(), origin));
-        index
-    }
-
     /// Resolve the imports of every queued module, and of the modules that loads.
     fn resolve_all(&mut self, queue: &mut VecDeque<usize>) {
         loop {
             while let Some(index) = queue.pop_front() {
+                if self.stops() {
+                    return;
+                }
                 self.resolve_imports(index, queue);
             }
             // Conditional globals once everything else is loaded: what they add may load more.
@@ -467,11 +436,7 @@ impl Loader<'_, '_> {
                     }
                     Err(e) => {
                         let span = Span::new(self.sm.add(file, String::new()), 0, 0);
-                        self.error(
-                            format!("cannot read `{}`: {e}", file.display()),
-                            vec![],
-                            span,
-                        );
+                        self.error(format!("cannot read `{}`: {e}", shown(file)), vec![], span);
                     }
                 }
                 return;
@@ -526,12 +491,31 @@ impl Loader<'_, '_> {
             modules
                 .iter()
                 .filter(|m| !m.is_std && owner.is_none_or(|f| f == m.file))
-                .any(|m| {
+                .filter(|m| {
                     globals::mentions(sm.get(m.file).text(), name)
                         && !velt_syntax::scope::free_values(&m.ast, &|n| n == name).is_empty()
                 })
+                .map(|m| m.file)
+                .collect::<Vec<_>>()
         };
-        let found = self.ambient.check(&mentioned);
+        // A value took the name's place in the module's syntax: its text is parsed without it.
+        let reads = |name: &str, files: &[velt_common::FileId]| {
+            modules.iter().filter(|m| files.contains(&m.file)).any(|m| {
+                let file = sm.get(m.file);
+                globals::mentions(file.text(), name) && {
+                    let opts = vpm::sources::parse_options(&file.path);
+                    let parsed = velt_syntax::parse_with(m.file, file.text(), &opts);
+                    !velt_syntax::scope::free_values(&parsed.module, &|n| n == name).is_empty()
+                }
+            })
+        };
+        let package =
+            |file| (modules.iter().find(|m| m.file == file)).and_then(|m| m.package.clone());
+        let found = self.ambient.check(&ambient::Modules {
+            mentioned: &mentioned,
+            reads: &reads,
+            package: &package,
+        });
         self.diags.extend(found);
     }
 
@@ -561,6 +545,7 @@ impl Loader<'_, '_> {
         let syntax = self.base.get(index).unwrap_or(&self.modules[index]);
         let items: Vec<(ast::Import, bool)> = (syntax.ast.items.iter())
             .filter_map(|item| match &item.kind {
+                ast::ItemKind::Import(imp) if self.opts.for_js && for_js::types_only(imp) => None,
                 ast::ItemKind::Import(imp) if !imp.from.is_empty() => {
                     Some((imp.clone(), item.exported))
                 }
@@ -587,6 +572,10 @@ impl Loader<'_, '_> {
                 wanted::names_taken(&imp),
                 written,
             ));
+        }
+        if self.opts.for_js {
+            let dynamic = for_js::dynamic_imports(&self.modules[index].ast);
+            imports.extend(dynamic.map(|(spec, span)| (spec, span, None, true)));
         }
         let first = self.resolved.insert(index);
         for (spec, span, names, written) in imports {
@@ -641,6 +630,9 @@ impl Loader<'_, '_> {
             Some(file) => ModuleRef::Relative { file },
             None => {
                 let in_std = matches!(from, Origin::Std(_));
+                if !in_std {
+                    self.note_dev_import(index, &importer, spec, span);
+                }
                 let classified = packages::classify(spec, &importer, in_std, self.opts.packages);
                 if let (true, Ok(ModuleRef::Package { name, .. })) =
                     (classified.declared, &classified.module)
@@ -663,6 +655,8 @@ impl Loader<'_, '_> {
                         aliased = true;
                         ModuleRef::Relative { file }
                     }
+                    // One without a source Velt reads is for whoever joins the page's modules.
+                    Some(Err(_)) if self.opts.for_js => return None,
                     Some(Err((msg, notes))) => return self.error(msg, notes, span),
                     None => {
                         npm_missed = !classified.declared
@@ -693,6 +687,9 @@ impl Loader<'_, '_> {
                 return self.error(msg, notes, span);
             }
         };
+        if self.opts.for_js && matches!(target.origin, Origin::Std(_)) {
+            return None;
+        }
         let shown = pick::Shown {
             dir,
             relative: aliased || spec.starts_with('.'),
@@ -716,7 +713,10 @@ impl Loader<'_, '_> {
             Ok(s) => s,
             Err(e) => {
                 return self.error(
-                    format!("cannot read module `{spec}` (`{}`): {e}", file.display()),
+                    format!(
+                        "cannot read module `{spec}` (`{}`): {e}",
+                        velt_common::shown::shown(&file)
+                    ),
                     vec![],
                     span,
                 )

@@ -250,7 +250,7 @@ impl FnCx<'_, '_> {
         let new = self.mk(
             H::New {
                 def: f.record,
-                type_args: rec_args,
+                type_args: rec_args.into(),
                 args: vec![],
             },
             ty,
@@ -317,7 +317,7 @@ impl FnCx<'_, '_> {
                     };
                     stmts.push(hir::Stmt {
                         kind: S::If {
-                            cond,
+                            cond: Box::new(cond),
                             then,
                             els: None,
                         },
@@ -501,7 +501,7 @@ impl FnCx<'_, '_> {
             h = self.checked_as_written(h, target, what);
             if let Some(also) = d.also {
                 let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, at);
-                if self.try_coerce(probe, also).is_err() {
+                if !self.would_convert(probe, also) {
                     self.not_assignable(also, &h, what);
                 }
             }
@@ -517,7 +517,7 @@ impl FnCx<'_, '_> {
             return self.jsx_coerce(h, target, what);
         }
         let probe = self.mk(H::Lit(hir::Lit::Unit), h.ty, h.span);
-        if self.try_coerce(probe, target).is_err() {
+        if !self.would_convert(probe, target) {
             self.not_assignable(target, &h, what);
         }
         h
@@ -795,6 +795,6 @@ fn child_ast(c: &ast::JsxChild) -> ast::Expr {
         ast::JsxChild::Expr { expr: None, span } => {
             synthetic(ast::ExprKind::Lit(ast::Lit::Undefined), *span)
         }
-        ast::JsxChild::Element(el) => synthetic(ast::ExprKind::Jsx(Box::new(el.clone())), el.span),
+        ast::JsxChild::Element(el) => synthetic(ast::ExprKind::Jsx(el.clone()), el.span),
     }
 }

@@ -53,7 +53,8 @@
 //!
 //! So does the closure that a write or a call through `any` stores as a function type
 //! (`self.k = f` into a `Record<string, () => void>`, `body/expr/dynamic_fn_views.rs`), where the
-//! program widens a value of that type (#5946).
+//! program widens a value of that type (#5946). A conversion written in a body (`o.f as () =>
+//! void`) has its entry made with it, and gets it once all widenings are known (`entries`).
 //!
 //! A hide that stays where it is made matches no widening (`stays`): a function passed to a
 //! parameter of a function called by name, whose body only calls that parameter (`run(tick)`
@@ -65,10 +66,12 @@ use crate::ctx::Ctx;
 use crate::hir::{DefId, LocalId, TyId, TyKind};
 
 mod boxed;
+mod entries;
 mod follow;
 mod instances;
 
 use boxed::{boxed_fns, may_hide};
+pub(crate) use entries::settle_entries;
 use follow::{closure_vals, resolve, stays, values, Arg, Calls, Follow, Val};
 pub(crate) use instances::Sites;
 
@@ -113,6 +116,9 @@ pub(crate) enum Unwrap {
     No,
     /// One made from a rest function (a cast), or an arrow with a rest entry (#4681).
     Cast,
+    /// A dynamic value converted in a body, whose closure gets this rest entry where the program
+    /// widens a value of its type ([`settle_entries`]): then a `Cast`, else a `No`.
+    Waiting(DefId),
     /// One made from a rest wrapper converted to another function type taking no parameters,
     /// made only where the program makes one of `Cast`: a hide only in such a program.
     Derived,
@@ -194,8 +200,8 @@ impl Ctx<'_> {
     }
 
     /// A dynamic value converted to function type `ty` at `span` (module docs), by a closure with a
-    /// rest entry when `entered` (`body/expr/hidden_entry.rs` `dynamic_entry`).
-    pub(crate) fn note_dynamic_fn(&mut self, ty: TyId, span: Span, entered: bool) {
+    /// rest entry or without (`body/expr/hidden_entry.rs` `dynamic_entry`).
+    pub(crate) fn note_dynamic_fn(&mut self, ty: TyId, span: Span, unwrap: Unwrap) {
         if arity(self, ty).is_some() {
             (self.fn_hiding).push(Event::Hide {
                 ty,
@@ -203,10 +209,7 @@ impl Ctx<'_> {
                 closure: None,
                 dynamic: true,
                 rest: true,
-                unwrap: match entered {
-                    true => Unwrap::Cast,
-                    false => Unwrap::No,
-                },
+                unwrap,
                 within: self.checking.last().copied(),
             });
         }
@@ -317,6 +320,7 @@ pub(crate) struct Widened {
 /// Report the widenings of a type a function was hidden into.
 pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
     let events = std::mem::take(&mut cx.fn_hiding);
+    refuse_in_unit(cx, &events);
     let hides: Vec<Hidden> = (events.iter())
         .filter_map(|e| match *e {
             Event::Hide {
@@ -333,7 +337,7 @@ pub(crate) fn check(cx: &mut Ctx, mut sites: Sites) {
                 closure,
                 dynamic,
                 rest,
-                unwrap,
+                unwrap: entries::settled(cx, unwrap),
                 within,
             }),
             Event::Widen { .. } => None,
@@ -742,4 +746,28 @@ fn report(
         "declare the parameters the function reads in `{f}` (optional ones as `x?: T`), or convert the function itself to `{t}`"
     ));
     cx.error(d);
+}
+
+/// A function hidden into a type in the program is refused, or gets a rest entry, where a widening
+/// of that type is, in whichever module: packages that hide or widen one are not checked in std's
+/// unit, before there is a program (`units::at`). That leaves out one with the usual
+/// `new Promise<void>((resolve) => setTimeout(resolve, 1))`, whose `resolve` takes a parameter that a
+/// `() => void` hides, and not one that writes `() => resolve()`: a finer rule would let it in.
+/// The check of a program notes it of the packages with it, so that no unit is tried for them
+/// (`units::at::note_fit`).
+fn refuse_in_unit(cx: &Ctx, events: &[Event]) {
+    use crate::units::at::{self, CONVERTS};
+    let files: rustc_hash::FxHashMap<_, usize> = (cx.modules.iter().enumerate())
+        .filter(|(_, m)| !m.is_std)
+        .map(|(i, m)| (m.file, i))
+        .collect();
+    let mut found = events.iter().filter_map(|e| {
+        let (Event::Hide { span, .. } | Event::Widen { span, .. }) = e;
+        files.get(&span.file).copied()
+    });
+    if !cx.makes_unit() {
+        at::note_fit(cx, CONVERTS, found);
+    } else if found.next().is_some() {
+        at::refuse_packages(format_args!("one of them {CONVERTS}"));
+    }
 }

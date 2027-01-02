@@ -367,7 +367,7 @@ impl FnCx<'_, '_> {
         let as_key = |x: &ast::Expr| {
             let kind = ast::ExprKind::Cast {
                 expr: Box::new(x.clone()),
-                ty: key_ty.clone(),
+                ty: Box::new(key_ty.clone()),
             };
             synth(kind, span)
         };
@@ -390,7 +390,11 @@ impl FnCx<'_, '_> {
         let miss = match self.cx.ty.kind(call.ty) {
             TyKind::Bool => self.mk(H::Lit(hir::Lit::Bool(false)), call.ty, span),
             TyKind::Int(_) | TyKind::Float(_) => {
-                let one = self.mk(H::Lit(hir::Lit::Int(1)), call.ty, span);
+                let one = self.mk(
+                    H::Lit(hir::Lit::Int(velt_common::U128::new(1))),
+                    call.ty,
+                    span,
+                );
                 let kind = H::Unary {
                     op: hir::UnOp::Neg,
                     expr: Box::new(one),
@@ -469,7 +473,7 @@ fn plain_literal(e: &ast::Expr) -> Option<f64> {
         ast::ExprKind::Lit(ast::Lit::Int {
             value,
             suffix: None,
-        }) => Some(*value as f64),
+        }) => Some(value.get() as f64),
         ast::ExprKind::Lit(ast::Lit::Float {
             value,
             suffix: None,

@@ -18,6 +18,7 @@ import {
   PROXY_KEYS,
   PROXY_OWN_KEYS,
   PROXY_TARGET,
+  RECORD_PUT,
   THIS_FN_APPLY,
 } from "velt/lang/hooks/keys";
 import { SymbolConstructor } from "velt/lang/symbol";
@@ -27,6 +28,7 @@ import { PropertyDescriptor, proxyCompatible, proxyComplete } from "velt/lang/pr
 import { proxyKey, proxyKeyText, proxyNameText } from "velt/lang/proxy/keys";
 import { Reflect } from "velt/lang/proxy/reflect";
 import { Proxy } from "velt/lang/proxy";
+import type { Thrown } from "velt/lang/hooks/thrown";
 
 /**
  * The own keys of this proxy (`[[OwnPropertyKeys]]`): the `ownKeys` trap's answer, checked as
@@ -234,7 +236,7 @@ export function proxyJson(p: Proxy, self: any): any {
   }
   const out: Record<string, any> = {};
   for (const k of p[PROXY_KEYS]()) {
-    out[k] = p[PROXY_GET](k, self);
+    out[RECORD_PUT](k, p[PROXY_GET](k, self));
   }
   return out;
 }
@@ -361,7 +363,7 @@ function proxyOrPlain(v: any, hint: string, at: string): any {
 
 // Ends the process with the report of `e` (`proxyPrimitive`): a call through `any` here sends
 // what it throws there (velt_vir `any_threw.rs`).
-function uncaught(e: any): any {
+function uncaught(e: Thrown): any {
   const rethrow: any = (): void => {
     throw e;
   };

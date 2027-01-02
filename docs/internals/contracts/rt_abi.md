@@ -259,7 +259,7 @@ collector never decrements, frees or enters such a block. A static block with a 
 
 **Cycle collector** (#3119; [cycles.md](../design/cycles.md) "Tracked sets"; std
 `std/lang/hooks/cycles*.velt`). An object of a tracked cycle-capable class (velt_vir
-`boxing/cycles.rs` `tracked_class`) has the header of any counted object, one count word, and no
+`boxing/cycles.rs` `tracked_class`; or an object type's box) has the header of any counted object, one count word, and no
 marks in it: bits 0 to 33 are its count, bits 34 to 61 the number of its slot in its owner's
 tracked set, 0 in none. So a uniqueness test of such an object leaves the upper bits out, and a
 retain adds 1 as elsewhere. Allocation writes the count 1 and zeroes the payload (a collection may
@@ -267,7 +267,9 @@ reach the object through a field before its constructor has written the others).
 count of 1 is the last reference; any other is decremented, and an object with no slot then joins the running owner's set through `cycleAdopt(obj, desc)` (cold; it notes
 that a collection is due and never collects). A due collection starts in `cycleSafepoint()`,
 called before the allocation of each `new` of a tracked class in the program's own code (never
-std's), and before a call copies what its closure captured (cycles.md). Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
+std's), and before a call copies what its closure captured (cycles.md); before an object literal of a tracked type
+it starts in `cycleSafepoint()` or, where collections may run code of the program, in `cycleSafepointKeeping()`, which
+frees nothing that does. Code of the program that a drop runs (a dispose hook, the close of an embedded generator)
 is called between `cycleHold()` and `cycleUnhold(before)`, which is given the first's result, also when a panic leaves it: no collection
 starts in between. The callback of a `with`, `write` or exclusive `read` whose lock may hold a tracked object
 runs between `cycleLocked(at, open)` and `cycleUnlocked(before)` (`cycleUnlockedUnwinding(before)` where a panic
@@ -301,15 +303,20 @@ so a cycle through only such blocks stays allocated: cycles.md "What stays alloc
 
 **The vtable word.** An object whose class has a vtable (its first field, which `Callee::Virtual`
 calls and the drop glue of a class with subclasses read; hir_encodings.md) gets that word from its
-construction only. Lowering's `new` stores the class's vtable right after the allocation, the
-count and the zero fill, before anything reads the object, and nothing stores into the word
-afterwards: no method, function value, glue (drop, clone, transfer, equality) or runtime function.
-The one other write is a copy: the clone glue (`obj_clone_body`, `_Gobjclone_*`, for `clone()`
-and a transfer's deep copy) copies a whole object onto a new object of the same class, so the word
-is that class's vtable again (and `devirt` keeps the loads of a local whose object is stored
-whole). `velt_opt`'s `heap_sroa::devirt` depends on this: where every allocation a local can hold
-stores the same vtable first, it reads that vtable as a constant, so the drop through it becomes
-a direct call (#1718). A change that writes the word later must change `devirt` with it.
+construction: lowering's `new` stores the class's vtable right after the allocation, the count and
+the zero fill, before anything reads the object. No method, function value, glue (drop, clone,
+transfer, equality) or runtime function stores into the word afterwards, with two exceptions. The
+first is a copy: the clone glue (`obj_clone_body`, `_Gobjclone_*`, for `clone()` and a transfer's
+deep copy) copies a whole object onto a new object of the same class, so the word is that class's
+vtable again (and `devirt` keeps the loads of a local whose object is stored whole). The second is a
+dispose: an object disposed of by `x[Symbol.dispose]()`, or by its last reference's drop, that
+something still holds afterwards gets its class's second table (velt_vir `glue/dispose_keeps.rs`),
+the class's in every slot but the drop's, which is `_Gobjdropdisposed_<class>`. `velt_opt`'s
+`heap_sroa::devirt` depends on this: where every allocation a local can hold stores the same vtable
+first, it reads that vtable as a constant, so the drop through it becomes a direct call (#1718); for
+a class with a second table the drop's only where the function gives the object to no call but its
+drop (`heap_sroa/second_table.rs`). A change that writes the word in another place must change
+`devirt` with it.
 `velt_vir`'s test `tests/vtable_word.rs` checks a lowered program for other writes into the word:
 stores, whole stores, fills and copies, as its header lists.
 
@@ -330,9 +337,11 @@ that task holds the module lock (below) makes the cell *guarded*, and from then 
 hold the module lock; one that does not prints ``velt debug-cells: captured variable `<name>` is
 shared through module state, and task … used it without the module lock`` and aborts.
 Lowering calls the check's hooks directly (`schedCellNew`, `schedCellUse`, `schedCellGive`,
-`schedCellCopy`, `schedCellFree`; velt_vir `lower/cells.rs`): a new cell, each count change and
-each entry to a closure that assigns the captured variable, the transfer glue's hand-over of the
-only reference and its fresh copy of a shared cell, and the last reference's free. A program that
+`schedCellCopy`, `schedCellFree`, `schedCellHanding`; velt_vir `lower/cells.rs`): a new cell, each
+count change and each entry to a closure that assigns the captured variable, the transfer glue's
+hand-over of the only reference and its fresh copy of a shared cell, the last reference's free, and
+the start and end of a call whose promise goes to another task (`spawn(run())`), whose copies no
+use in between claims. A program that
 runs nothing on the executor (it doesn't load it) has no task to tell apart and reports nothing,
 nor does a WebAssembly program (one thread); release builds report nothing either, and the cell
 layout is the same. The runtimes have no cell entries.
@@ -910,6 +919,15 @@ verifier checks a declaration against it, and the LLVM backend emits the call as
 as the allocator or the host grows the memory, so passes treat the call as any other extern, not
 as arithmetic.
 
+Three more are the same way WebAssembly's, for a program of several threads
+([wasm-threads.md](../design/wasm-threads.md)); addresses are `u32`:
+
+| Extern | Instruction |
+|---|---|
+| `velt_wasm_memory_grow(pages: u32) -> i32` | `memory.grow` of memory 0: its size before in pages, -1 when it can't grow; in a program of several threads it also tells the others the size (wasm-threads.md "Growth") |
+| `velt_wasm_atomic_wait32(address: u32, expected: u32, ns: i64) -> i32` | `memory.atomic.wait32`: sleeps while the word is `expected`; 0 woken, 1 another value, 2 after `ns` nanoseconds (negative: no limit) |
+| `velt_wasm_atomic_notify(address: u32, count: u32) -> i32` | `memory.atomic.notify`: wakes up to `count` waiting threads; how many it woke |
+
 ## Module state
 
 ```c
@@ -917,9 +935,10 @@ struct ModuleDesc {
   uint64_t size, align;
   void (*init)(void *state);
   void (*drop)(void *state);
-  const char *names;   /* each slot's name, NUL-terminated, in slot order */
+  const char *names;   /* each slot's name, NUL-terminated, in the order of initialization */
   void (*rest)(void *state); /* the root file's slots, or NULL */
   void **refresh;     /* `velt dev`: the word with the last reload's record, else NULL */
+  const uint64_t *keys; /* there only where `refresh` isn't NULL: the number each of the names' slots is asked for by */
 };
 /* no runtime defines these: lowering calls std's hooks (#2196 9c): */
 void *velt_module_state(const struct ModuleDesc *desc, uint64_t slot);
@@ -955,7 +974,10 @@ has the block reads there how many of its slots are initialized, without a furth
 slot whose initializer has not run yet (through a function an earlier initializer or statement
 calls) prints `Uncaught ReferenceError: Cannot access '<name>' before initialization` and exits
 with code 1. The block is not dropped while the program runs (only at exit under the debug
-runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized). A
+runtime's `VELT_RC_STATS=1`, for the leak counters, and only once every slot is initialized:
+`drop` takes the last slot first and calls `velt_module_ready(state, i)` before a slot `i` whose
+drop may run code (it holds a class, a function, an interface value or an `any`), which reaches
+the slots below `i`; one from `i` on is the `ReferenceError` above). A
 call with a different descriptor than the block was made with (code swapped in by `velt dev`)
 gets a block of its own, which `rest` (when not null) completes after `init`, as that code's
 `main` does not run again; or, when the record in the word at `refresh` names the descriptor, it
@@ -975,6 +997,56 @@ thread is about to wait for it while it holds a `Mutex` (#3467): a `with` counts
 (std/lang/hooks/mutex_held.velt) only in a build for the `velt dev` JIT. Other builds lower no
 call, and their check is one relaxed load of a flag only the count sets. `RwLock` holds are not
 counted.
+
+A module constant that holds a function without captures, or a class as a value, is the same value
+whenever it is made, so reading it takes no lock (velt_vir `module_state/fixed.rs`): the read calls
+`schedModuleFixed(desc, slot)`, which answers as `schedModuleState` does and takes the lock only
+where the slot is not initialized yet, and then uses the function itself. `velt_module_ready` stores
+its count with release order for that. A constant of a type without counts or with atomic ones (numbers,
+booleans, texts, `shared<T>`, `null` and unions of them) is read through its slot in the block that
+`schedModuleFixed` answers, without the lock too. With the leak counters on, which drop the block at the
+end, `schedModuleFixed` always takes the lock. As before are a program without the executor, a `velt dev`
+version, a worker's isolate, and a variable the program assigns. In a program that compares functions,
+such a function has no environment either: its code, which makes one function only, is its identity, as
+a declared function's is ("Function properties" below).
+
+A module constant whose function has captures (`const Page = component(setup)`) keeps its environment in
+its slot. Once an initializer has filled the slot, and `schedModuleLasting()` says so (not with the leak
+counters on), the function is made to *last*: the three header words of its environment go to null and its
+count to `RC_IMMORTAL`, so a share, a drop and a transfer leave it alone, as they do any environment without
+these entries, and tasks use it at the same time. An environment lasts if all it captured does: values
+without a count or with an atomic one, and functions whose environments last. The environment's drop entry
+is asked, called with the count `1 << 42`: it answers with the count `RC_IMMORTAL`, or, as every entry that
+doesn't know the question, with another one, and the count is put back (velt_vir `module_state/lasting.rs`).
+A read calls `schedModuleFixed` and looks at the function's first header word: not null, it calls
+`schedModuleState`, so a function whose captures change, or that captured a list, takes the lock.
+
+A module constant that holds an object of a class whose fields never change (`const router = new
+Injectable("router", make)`) is read without the lock as well, whatever the program does with the object.
+The object is there until the process ends, so nobody needs its count: when the slot has been filled, glue
+of each class (`asklast`; of a class that others extend, the entry of the object's own in its table, slot
+-7) walks the value under the lock, asks the functions in it to last, and marks every object it meets: its
+count word becomes `3 << 62 | walk << 2 | 2`, `walk` the slot's number. **A count word with the mark is never
+written again**, by any thread. A retain and a release of an object of such a class look at the word's sign
+first and do nothing where it is set; a uniqueness test never finds 1; a transfer to another task gives the
+object itself; and the cycle collector, whose slot number goes out of the word when the mark comes, lets
+such an object join no set (`cycles_roots.velt` `add`), so it counts as referenced from outside. The mark is
+made of the bits `RC_WEAK` and `RC_GATED`, which no object of such a class has. An object met again is not
+walked again, so what is shared is walked once and a ring ends. When all in the value lasts, a word beside
+the slot gets the address of the module state's block, which a read loads (acquire): the one load says that the
+slot is initialized, that it lasts and where it is; while it is 0, a read takes the lock. A value with a function
+that doesn't last, or a walk more than 500 objects deep (a chain in the last field of its class counts as one),
+leaves it 0. With the leak counters on nothing is marked.
+
+Which classes have that test in their counts is one answer for a family, a class without a base and all that
+extend it, since a count through a base type doesn't know the object's class. It is asked of the classes as
+declared: a constant nothing assigns has a class of the family as its type, in a field of such a class, or
+holds a function that may have captured its object; none has a `dispose`; nothing else marks their count words
+or stands for the objects (weak references and weak maps, `Object.freeze`, a lock set, extra keys, a proxy);
+and each field is `#` or `readonly`, set in the constructor alone, and declared as a value without a count or
+with an atomic one, a class of such a family, or a function. Every other class counts as ever, and so does
+every class of a program without the executor and of a `velt dev` version (velt_vir
+`module_state/lasting_class.rs`, `module_state/lasting_deep.rs`, `rc_lasting.rs`).
 
 A program that gives functions properties through `any` takes the module lock around each
 `with`, `read` and `write` whose callback may reach a declared function's properties (below),
@@ -1209,7 +1281,8 @@ lowering calls through the hooks `fnPropIndex`, `fnPropAt`, `fnPropSet`, `fnProp
 `fnPropLen`, `fnPropKey`, `fnPropIdentity` and `fnPropIdentityOf` (velt_common `std_hooks`,
 `Construct::FnProps`: a program without a write through `any` or a record view of a function
 (`live_walk.rs`) loads none of it). The function's identity is its closure environment (a
-program with writes through `any` that holds functions there gives every closure a counted one), so the table maps the environment's address (a `u64`)
+program with writes through `any` that holds functions there gives every closure a counted one but
+those a module's initializers make once, which are known by their code as declared functions are), so the table maps the environment's address (a `u64`)
 to its properties in insertion order, each a name, an `any` value and Node's attributes (a word:
 1 enumerable, 2 writable, 4 configurable, 8 an accessor, whose value is its getter, a function
 taking nothing). `fnPropIndex(env, key)` answers the property's index or -1, and `fnPropAt(env,
@@ -1246,6 +1319,10 @@ program that may give functions properties calls `schedModuleWith` before each `
 on an identity keeps its entries. The table keeps identities to the end; with the leak counters
 on (`VELT_RC_STATS=1`), `velt_main` calls `fnPropsExit` at a normal end, after module state
 went, which frees them with their properties.
+
+An environment that lasts (a module constant's function, "Module state" above) keeps its null entries when
+it gets a property, as an identity keeps its own; one that has properties when it is asked to last is asked
+with its original entries back in place, and keeps them null.
 
 The first `fnPropSet` on an environment replaces its drop entry (its first word) and its transfer
 entry (its third) with std's (`envDrop`, `envTransfer`: C-callable functions of
@@ -1333,7 +1410,9 @@ record or a map) or the program writes another key through `any` (`any_iface_sit
 where a value's types grow without end, past the bounds of the calls through `any`, any key counts
 as possible and every such type as a target). So are the types of the objects a write through a view
 adds a field to (#5791, velt_sema `view_refusal.rs` `extended_by`), an object literal whose methods use
-`this` among them, though its hidden type is a class. Never a program's class, a function with
+`this` among them, though its hidden type is a class, and of those a write names (`extra_keys/named.rs`):
+`(o as any).k = v`, and one through a constant made of the object where it is declared and seen as `any`
+or as a record (`const o: any = { a: 1 }; o.b = 2`, #8084). Never a program's class, a function with
 properties or a type std declares. In a program with proxies a proxiable type is one only when records fill objects: its
 conversions make views. Each object of such a type has one more field after its presence flags and
 its order word (after the fields of a literal that is a class), a pointer whose low three bits say what it points to (velt_vir
@@ -1512,17 +1591,24 @@ which later passes and backends must keep:
 
 | Function | Result | Parameters | Function attributes |
 |---|---|---|---|
-| `velt_heap_alloc`, `velt.heap.alloc` | `noalias noundef` | `align`: `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
-| `velt_heap_realloc`, `velt.heap.realloc` | `noalias noundef` | `p`: `allocptr`; `align`: `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
-| `velt_heap_free` | | `p`: `allocptr` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
-| `mi_malloc`, `mi_malloc_aligned` | `noalias` | | `nounwind memory(inaccessiblemem: readwrite)` |
-| `mi_realloc`, `mi_realloc_aligned`, `mi_free` | | | `nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)` |
+| `velt_heap_alloc` | `noalias noundef` | `align` has `allocalign` | `nounwind allockind("alloc,uninitialized,aligned") allocsize(0) memory(inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt.heap.alloc` | `noalias noundef` | | `nounwind allocsize(0) memory(inaccessiblemem: readwrite)` |
+| `velt_heap_realloc`, `velt.heap.realloc` | `noalias noundef` | `p` has `allocptr nocapture` except as described below, `align` has `allocalign` | `nounwind allockind("realloc,aligned") allocsize(3) memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `velt_heap_free` | | `p` has `allocptr nocapture` | `nounwind allockind("free") memory(argmem: readwrite, inaccessiblemem: readwrite) "alloc-family"="velt_heap_alloc"` |
+| `mi_malloc`, `mi_malloc_aligned`, `mi_zalloc`, `mi_zalloc_aligned` | `noalias` | Any alignment has `allocalign` | `nounwind allocsize(0) memory(inaccessiblemem: readwrite)` and the mimalloc attributes below |
+| `mi_realloc`, `mi_realloc_aligned` | `noalias` | `p` has `allocptr nocapture`, any alignment has `allocalign` | `nounwind allocsize(1) memory(argmem: readwrite, inaccessiblemem: readwrite)` and the mimalloc attributes below |
+| `mi_free` | | `p` has `allocptr nocapture` | `nounwind memory(argmem: readwrite, inaccessiblemem: readwrite)` and the mimalloc attributes below |
 
-Every parameter of these functions is `noundef`. The `mi_*` declarations have no `allockind`: with
-it LLVM deletes an allocation whose block is never read together with the hook's null check after
-it, so a request larger than memory would no longer stop the program
-(tests/golden/lang/array_from_past_memory.velt). A call of the runtime's functions or of a wrapper
-keeps its check inside, where LLVM doesn't see it. Every native AOT build, debug or release,
+LLVM reads `nocapture` as `captures(none)`. A successful reallocation returns a new
+allocation even when its address is unchanged. A debug compiler omits `nocapture`
+on the first parameter of `velt.heap.realloc`. Its checking allocator keeps the old
+address in quarantine to check the freed block for writes.
+
+All parameters except mimalloc's pointer inputs carry `noundef`. The `mi_*` declarations
+have `"alloc-family"="mimalloc"` and the matching `allockind` (see `runtime::Allocator`).
+LLVM may delete an unused allocation together with its null check. For a request
+that may fail, an out-of-line wrapper keeps the check
+(`tests/golden/lang/array_from_past_memory.velt`). Every native AOT build, debug or release,
 calls std's hooks, and so do the prebuilt hook objects it links (veltc's
 driver/heap_hooks.rs `prebuilt_heap`): no code of a linked native program calls the runtime's
 allocator. A debug `velt` compiles std's checking variant (std/lang/hooks/heap_check.velt), which checks and counts
@@ -1569,30 +1655,36 @@ No runtime exports an exit.
 
 Where the last error was thrown on a thread and the report of an uncaught error are std's
 (std/lang/hooks/uncaught.velt). At each `throw` compiled code calls `setThrownAt(loc)` with a
-static ` at <path>:<line>:<col>` string's address, or null; `velt dev` leaves that argument out of
-a function's fingerprint, so `loc` is the call's own operand. A report starts with
-`uncaughtReport()`, which returns on the first thread to report (and on it again) and makes any
-other thread wait until the process ends, so one report is printed; it appends the string at
-`thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush of stdout,
-then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal`
-(std/lang/hooks/thrown_at.velt) on every target.
+static ` at <path>:<line>:<col>` string's address, or null, and where a call in user code threw
+`fillThrownAt(loc)`, which sets the call's place if none is set (std's throws record null); `velt
+dev` leaves that argument out of a function's fingerprint, so `loc` is the call's own operand. A
+report starts with `uncaughtReport()`, which returns on the first thread to report (and on it again)
+and makes any other thread wait until the process ends, so one report is printed; it appends the
+string at `thrownAt()` (null: none) and is written whole by `uncaughtWrite(text)`: a bounded flush
+of stdout, then stderr straight to the OS, as a panic's line. The slot is a `ThreadLocal`
+(std/lang/hooks/thrown_at.velt) on every target. A `TypeError` of one of lowering's checks that no
+`catch` takes has no error object: `uncaughtFault(text)` reports it by its text (`TypeError: …`) the
+same way, also where the check is in code many places share (a conversion out of `any`, a write's
+slot), which has no location. The exit code is 1. That is said of the check, not of the program: a
+read in a called function that has no way to give the error back ends so too, though a `catch`
+stands around the call (#7702).
 
-A panic (`panic(msg)`, and every check lowering emits: an index out of range, a division by zero,
-a failed cast) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes stdout
-(`flush` is false only in the writer's own code; the flush waits about two seconds at most for a
-thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS, past
-the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another thread
-blocked in a stdout write may hold the lock), and ends the process with `processExit(101)`; a
-panic while that runs on the same thread exits with 101 at once. A member key naming a symbol
-shows as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a
-message known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time.
-Since the end is `processExit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the
-debug runtime prints its `rc stats:` line, and its quarantine check runs.
-In a program that calls `catchUnwind` the panic
-calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit` where no
-catch is running; with a catch running it writes the line the same way, after a flush that waits
-for another thread's write about two seconds at most (`flushBounded`). The runtimes have no panic entry; their own failures (a Rust panic inside them,
-an allocation they cannot make) print the same way and exit 101 from Rust.
+A panic (`panic(msg)`, and every check lowering emits that is no `TypeError`: an index out of range,
+a division by zero) calls std's `panicExit(msg, flush)` (std/lang/hooks/panic.velt): it flushes
+stdout (`flush` is false only in the writer's own code; the flush waits about two seconds at most
+for a thread that holds the writer's lock), writes `panic: <msg>\n` to stderr straight to the OS,
+past the writer's lock and buffers (stream 3, `STDERR_NOW`, std/lang/hooks/stdout.velt: another
+thread blocked in a stdout write may hold the lock), and ends the process with `processExit(101)`; a
+panic while that runs on the same thread exits with 101 at once. A member key naming a symbol shows
+as `Symbol(desc)`, as Node's messages do, without its U+FFFF: lowering leaves it out of a message
+known when compiling (`panic_lit`), std's `panicKeyText` out of a key known at run time. Since the
+end is `processExit`'s, a panic ends as any exit does: with `VELT_RC_STATS=1` the debug runtime
+prints its `rc stats:` line, and its quarantine check runs. In a program that calls `catchUnwind`
+the panic calls `panicRaise` (docs/internals/design/unwinding.md) first, which calls `panicExit`
+where no catch is running; with a catch running it writes the line the same way, after a flush that
+waits for another thread's write about two seconds at most (`flushBounded`). The runtimes have no
+panic entry; their own failures (a Rust panic inside them, an allocation they cannot make) print the
+same way and exit 101 from Rust.
 
 Division by zero: lowering emits a check that panics with message `division by zero`.
 With source locations (`lower_with`), compiler-emitted panic messages end in

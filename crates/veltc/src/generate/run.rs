@@ -72,14 +72,19 @@ pub(super) fn run(
             true => spec.clone(),
             false => format!("g{i}"),
         };
-        let h = hosts.iter().position(|h| h.dir == dir).unwrap_or_else(|| {
-            hosts.push(HostPlan {
-                dir,
-                imports: vec![],
-                entries: vec![],
+        // A generator module has one host, which serves all its functions, also where files of two directories
+        // declare them (#6955): a request goes to the host of its module.
+        let own = |h: &HostPlan| h.imports.iter().any(|(k, _)| *k == key);
+        let h = (hosts.iter().position(own))
+            .or_else(|| hosts.iter().position(|h| h.dir == dir))
+            .unwrap_or_else(|| {
+                hosts.push(HostPlan {
+                    dir,
+                    imports: vec![],
+                    entries: vec![],
+                });
+                hosts.len() - 1
             });
-            hosts.len() - 1
-        });
         let host = &mut hosts[h];
         if !host.imports.iter().any(|(k, _)| *k == key) {
             host.imports.push((key.clone(), spec));

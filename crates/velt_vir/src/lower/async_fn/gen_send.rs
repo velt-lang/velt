@@ -214,7 +214,7 @@ impl FnLower<'_, '_> {
 
     /// Finish a `throw()` nothing caught: done, [`GEN_REJECTED`].
     fn reject(&mut self) {
-        self.set_tag(DONE);
+        self.end_state();
         self.terminate(Terminator::Return(cint(GEN_REJECTED, Ty::U32)));
     }
 
@@ -318,7 +318,7 @@ impl FnLower<'_, '_> {
         let err = lw.new_local(Ty::Ptr, Some("error".into()));
         let tag = Place {
             local: st,
-            proj: vec![Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)],
+            proj: [Proj::Deref(Ty::Agg(info.state)), Proj::Field(0)].into(),
         };
         let t = lw.rvalue_temp(
             Ty::U32,

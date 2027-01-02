@@ -12,6 +12,7 @@ pub(crate) fn analyze(
     opts: CheckOptions,
 ) -> Option<hir::DefId> {
     check_definitions(cx);
+    units::at::say_lists(cx);
     if crate::field_inference::starts_over(cx) || cx.load_refused() {
         return None;
     }
@@ -22,10 +23,15 @@ pub(crate) fn analyze(
     // reload checks edited bodies again from here and runs the rest (`reanalyze`), the
     // generated code's check only when the edit demands other instances of it.
     if cx.body_records.is_some() {
+        // Before the point that is kept: the edited bodies are checked with its answer.
+        timings::pass("views: early", || crate::view_refusal::early::decide(cx));
         before_generated(cx);
         generated_phase(cx);
         // What the phase demanded last; nothing when it had no generated code to check.
         cx.for_reload.kept_demand = cx.gen.binding.last_found.clone();
+        // A body edit starts from this copy. Give lowering's union templates their
+        // definitions now so a new closure cannot take one of their numbers.
+        cx.union_templates();
         kept::stash(cx);
         analyze_after_phase(cx);
     } else {
@@ -33,7 +39,10 @@ pub(crate) fn analyze(
     }
     // std's unit alone has no root of its own (`crate::units`). Its aliases nothing used are
     // checked here, with its unit: a check from it then checks only the app's.
-    if cx.units_stage == units::Stage::Std {
+    if cx.makes_unit() {
+        if cx.units_stage == units::Stage::App {
+            units::over::write_raised(cx);
+        }
         alias_expand::check_unused_aliases(cx);
         return None;
     }
@@ -112,6 +121,7 @@ fn check_definitions(cx: &mut ctx::Ctx) {
 
 /// What follows the bodies' check: generated code, ownership and throws inferred, moves checked.
 fn analyze_after_bodies(cx: &mut ctx::Ctx) {
+    timings::pass("static_tables::decide", || crate::static_tables::decide(cx));
     timings::pass("views: early", || crate::view_refusal::early::decide(cx));
     before_generated(cx);
     generated_phase(cx);
@@ -125,6 +135,7 @@ fn analyze_after_bodies(cx: &mut ctx::Ctx) {
 /// ([`before_generated_differs`]), and makes the first again (`analyze_after_phase`).
 fn before_generated(cx: &mut ctx::Ctx) {
     cx.settled_errors.of_bodies = crate::rounds::errors_of(&cx.diags);
+    crate::units::plant_late_error(cx);
     cx.make_implied();
     crate::any_defaults::method_calls::generic_entries(cx);
     // Before generated code reads the key orders.
@@ -140,6 +151,7 @@ fn before_generated(cx: &mut ctx::Ctx) {
 pub(crate) fn before_generated_differs(cx: &mut ctx::Ctx) -> bool {
     crate::any_defaults::method_calls::called(cx) != cx.for_reload.any_called_methods
         || key_order_writes::dynamic_orders(cx) != cx.for_reload.dynamic_orders
+        || generated::model_orders_differ(cx)
         || body::expr::kept_lists::differ(cx)
         || object_copies::whole_copies::differ(cx)
 }
@@ -149,7 +161,7 @@ fn generated_phase(cx: &mut ctx::Ctx) {
     // Code is generated for a program (`crate::units`): std's unit holds no generated module
     // (`generating::install` adds the ones the driver hands in to the app's copies), so it does not depend
     // on the check's generator; the app's stage generates for std's demands too.
-    if cx.units_stage == units::Stage::Std {
+    if cx.makes_unit() {
         return;
     }
     timings::pass("generated::phase", || generated::phase::run(cx));
@@ -228,8 +240,15 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     units::app_reads_shared(cx);
     crate::gpu::share_params(cx);
     cx.body_errors = crate::rounds::plain_errors(&cx.diags);
+    if cx.rules.over() {
+        return;
+    }
+    // Its answer reads every function, so it is found before a pass has one out (`DefTable::lend`).
+    if !cx.makes_unit() {
+        names_cause::gives_cause(cx);
+    }
     let sites = timings::pass("ownership_passes", || ownership_passes(cx));
-    if cx.fn_sites.again() {
+    if cx.fn_sites.again() || cx.rules.over() {
         return;
     }
     ownership::sync_hidden_entries(cx);
@@ -252,13 +271,36 @@ pub(crate) fn analyze_after_phase(cx: &mut ctx::Ctx) {
     cx.module_slots = module_state::order(cx);
     // Over the std code the program has, in one context too (`lazy_std::program_walk`, #5128).
     timings::pass("module_state::check_locked_access", || {
-        crate::body::lazy_std::program_walk(cx, module_state::check_locked_access)
+        kept_rules::check_locked_access(cx)
+    });
+}
+
+/// The passes that look at one body at a time, each at what the one before left (`crate::kept_block`).
+fn one_body_passes(cx: &mut ctx::Ctx) {
+    timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
+    timings::pass("ownership::validate_moves", || {
+        ownership::validate_moves(cx)
+    });
+    let moved = timings::pass("moves::check_all", || moves::check_all(cx));
+    timings::pass("ownership::clone_reused", || {
+        ownership::clone_reused(cx, &moved.reused);
+    });
+    timings::pass("atomic_copies::check", || atomic_copies::check(cx));
+    timings::pass("thread_locals::check", || thread_locals::check(cx));
+    timings::pass("ownership::box_cells", || {
+        ownership::box_cells(cx, &moved.boxed);
+        for (d, going) in moved.going {
+            if let Some(hir::Def::Fn(f)) = &mut cx.defs[d.0 as usize] {
+                f.let_go = going.settled(&f.body.locals);
+            }
+        }
     });
 }
 
 /// The passes from `demote_local_closures` on: the ones whose errors may come from a held
 /// closure or `const me = this` borrowing ([`retry_sharing`]). The instantiation sites it found, and
-/// how many definitions there were then; `None` when the program is checked again anyway.
+/// how many definitions there were then; `None` when the program is checked again anyway, or they were not
+/// asked for ([`kept_calls`]).
 fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::Uses)>, usize)> {
     timings::pass("ownership::demote_local_closures", || {
         ownership::demote_local_closures(cx)
@@ -266,7 +308,13 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::infer_local_async", || {
         ownership::infer_local_async(cx)
     });
-    timings::pass("ownership::infer_modes", || ownership::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
+    timings::pass("ownership::infer_modes", || kept_rules::infer_modes(cx));
+    if cx.rules.over() {
+        return None;
+    }
     let (before, at) = (error_count(cx), cx.diags.len());
     timings::pass("throws::infer_all", || throws::infer_all(cx));
     // What throws doesn't depend on what a closure borrows: another check that shares reports
@@ -287,37 +335,31 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("hooks::check_throws", || hooks::check_throws(cx));
     crate::error_message::check_throws(cx);
     decorators::export_throws(cx);
+    let mut calls = kept_calls::Way::of(cx);
     let uses = timings::pass("record_keys::check_instantiations", || {
-        record_keys::check_instantiations(cx)
+        calls.first(cx, record_keys::check_instantiations)
     });
     let defs = cx.defs.len();
     timings::pass("json::check_json_types", || json::check_json_types(cx));
-    timings::pass("struct_tuples::check_instantiations", || {
-        struct_tuples::check_instantiations(cx);
-        struct_tuples::check_generic_bodies(cx, &uses);
-        struct_tuples::check_field_writes(cx, &uses);
-        struct_tuples::check_proxy_targets(cx, &uses)
-    });
-    timings::pass("undefined_args::check_instantiations", || {
-        undefined_args::check_instantiations(cx)
+    calls.second(cx, uses.as_deref(), |cx, uses| {
+        timings::pass("struct_tuples::check_instantiations", || {
+            struct_tuples::check_instantiations(cx);
+            struct_tuples::check_generic_bodies(cx, uses);
+            struct_tuples::check_field_writes(cx, uses);
+            struct_tuples::check_proxy_targets(cx, uses)
+        });
+        timings::pass("undefined_args::check_instantiations", || {
+            undefined_args::check_instantiations(cx)
+        });
     });
     timings::pass("ownership::check_leases", || ownership::check_leases(cx));
-    timings::pass("ownership::soften_moves", || ownership::soften_moves(cx));
-    timings::pass("ownership::validate_moves", || {
-        ownership::validate_moves(cx)
-    });
-    let moved = timings::pass("moves::check_all", || moves::check_all(cx));
-    timings::pass("ownership::clone_reused", || {
-        ownership::clone_reused(cx, &moved.reused)
-    });
-    timings::pass("atomic_copies::check", || atomic_copies::check(cx));
-    timings::pass("thread_locals::check", || thread_locals::check(cx));
-    timings::pass("ownership::box_cells", || {
-        ownership::box_cells(cx, &moved.boxed)
-    });
+    kept_block::run(cx, one_body_passes);
     timings::pass("ownership::check_exclusive", || {
-        ownership::check_exclusive(cx)
+        kept_rules::check_exclusive(cx)
     });
+    if cx.rules.over() {
+        return None;
+    }
     timings::pass("ownership::check_boundaries", || {
         ownership::check_boundaries(cx)
     });
@@ -327,7 +369,7 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("ownership::check_changes_after_handover", || {
         ownership::check_changes_after_handover(cx)
     });
-    let weak = timings::pass("ownership::check_locked", || ownership::check_locked(cx));
+    let weak = timings::pass("ownership::check_locked", || kept_rules::check_locked(cx));
     timings::pass("ownership::record_changed_captures", || {
         ownership::record_changed_captures(cx)
     });
@@ -337,5 +379,5 @@ fn ownership_passes(cx: &mut ctx::Ctx) -> Option<(Vec<(hir::DefId, inst_sites::U
     timings::pass("weak_threads::check", || {
         crate::body::lazy_std::program_walk(cx, |cx| weak_threads::check(cx, weak))
     });
-    Some((uses, defs))
+    Some((uses?, defs))
 }

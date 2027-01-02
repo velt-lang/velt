@@ -16,8 +16,6 @@ mod alias_mentions;
 mod alike_types;
 #[path = "scaling/asked_guards.rs"]
 mod asked_guards;
-#[path = "scaling/catch_missed.rs"]
-mod catch_missed;
 mod common;
 #[path = "scaling/concat_operands.rs"]
 mod concat_operands;
@@ -27,6 +25,8 @@ mod copy_flow;
 mod crossing_rounds;
 #[path = "scaling/dropped_interfaces.rs"]
 mod dropped_interfaces;
+#[path = "scaling/early_views.rs"]
+mod early_views;
 #[path = "scaling/held_stores.rs"]
 mod held_stores;
 #[path = "scaling/held_types.rs"]
@@ -63,6 +63,8 @@ mod record_casts;
 mod repeated_types;
 #[path = "scaling/replaced_once.rs"]
 mod replaced_once;
+#[path = "scaling/reruns.rs"]
+mod reruns;
 #[path = "scaling/run_time_accessors.rs"]
 mod run_time_accessors;
 #[path = "scaling/shared_closures.rs"]
@@ -75,6 +77,8 @@ mod stringify_args;
 mod struct_tuples;
 #[path = "scaling/untold_unions.rs"]
 mod untold_unions;
+#[path = "scaling/view_pairs.rs"]
+mod view_pairs;
 #[path = "scaling/wide_types.rs"]
 mod wide_types;
 #[path = "scaling/worker_held.rs"]

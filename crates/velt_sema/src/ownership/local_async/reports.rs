@@ -102,6 +102,16 @@ pub(super) fn report_mutated(cx: &mut Ctx, c: DefId, why: Option<Why>, what: &st
         }
         false => std::mem::take(&mut cx.fn_info_mut(c).mutated_captures),
     };
+    report_changes(cx, c, why, what, mutated);
+}
+
+pub(super) fn report_changes(
+    cx: &mut Ctx,
+    c: DefId,
+    why: Option<Why>,
+    what: &str,
+    mutated: Vec<(String, velt_common::Span)>,
+) {
     let closure = cx.def_spans.get(c.0 as usize).copied();
     for (name, at) in mutated {
         // Also through the closures that call `c` (`mutated_captures`): one change, one error.

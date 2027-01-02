@@ -12,7 +12,7 @@
 
 use velt_syntax::ast;
 
-use crate::overloads::{same_type, sig_name, signature_fn, Rewritten};
+use crate::overloads::{same_type, sig_name, signature_fn, Found};
 
 /// Does interface `d` declare a method more than once without a body (its overloads)?
 pub(crate) fn has_overloads(d: &ast::InterfaceDecl) -> bool {
@@ -26,7 +26,7 @@ pub(crate) fn has_overloads(d: &ast::InterfaceDecl) -> bool {
 /// signatures as default methods `m#k` (module docs). A set this can't merge (generic or rest
 /// signatures, getters, a `void` result next to another) is left as it is: collection reports
 /// it.
-pub(crate) fn rewrite(d: &mut ast::InterfaceDecl, out: &mut Rewritten) {
+pub(crate) fn rewrite(d: &mut ast::InterfaceDecl, out: &mut Found) {
     let mut names: Vec<String> = vec![];
     for (i, m) in d.methods.iter().enumerate() {
         if plain(m)
@@ -144,11 +144,11 @@ fn merge(sigs: &[ast::FnSig]) -> Option<ast::FnSig> {
                     span: p.span,
                 };
                 param.ty = union(vec![ty, undefined], p.span);
-                param.default = Some(ast::Expr {
+                param.default = Some(Box::new(ast::Expr {
                     id: ast::NodeId(u32::MAX),
                     kind: ast::ExprKind::Lit(ast::Lit::Undefined),
                     span: p.span,
-                });
+                }));
             }
             false => {
                 param.ty = ty;

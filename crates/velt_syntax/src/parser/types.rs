@@ -325,10 +325,12 @@ impl<'a> Parser<'a> {
             let head = self.parse_import_type_head()?;
             if !self.at(Tok::Dot) {
                 let span = self.span_from(lo);
-                self.error(
-                    "`typeof import(...)` of a whole module is not supported yet (#936)",
-                    span,
-                );
+                if !self.for_js {
+                    self.error(
+                        "`typeof import(...)` of a whole module is not supported yet (#936)",
+                        span,
+                    );
+                }
                 return Ok(TypeExpr {
                     kind: TypeExprKind::Query(vec![]),
                     span,
@@ -521,7 +523,7 @@ impl<'a> Parser<'a> {
                 rest: sig.params.last().is_some_and(|p| p.rest),
                 params: sig.params.into_iter().map(|p| p.ty).collect(),
                 ret: Box::new(ret),
-                throws: sig.throws.map(Box::new),
+                throws: sig.throws,
             },
             span,
         };

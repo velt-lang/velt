@@ -11,14 +11,17 @@ mod entry;
 mod frames;
 mod half;
 mod hot_swap;
+mod hot_swap_left;
 mod hot_swap_positions;
 mod hot_swap_state;
 mod hot_swap_tables;
-mod jit;
+pub(crate) mod jit;
 mod jit_relocs;
 mod keep_exports;
+mod keeps_registers;
 mod kept;
 mod kept_lines;
+mod late_code;
 mod link;
 mod math_ops;
 mod objects;
@@ -127,7 +130,10 @@ pub(crate) fn float(v: f64, ty: Ty) -> Operand {
 }
 /// Place with projections.
 pub(crate) fn place(l: Local, proj: Vec<Proj>) -> Place {
-    Place { local: l, proj }
+    Place {
+        local: l,
+        proj: proj.into(),
+    }
 }
 
 /// `STR_AGG` layout (rt `VeltStr`).

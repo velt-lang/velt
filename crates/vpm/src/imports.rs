@@ -10,14 +10,16 @@
 //! ```
 //!
 //! A build has a set of conditions ([`conditions`]: `native` or `wasm`, the operating system or
-//! `wasi`/`js`, the condition of the host package a `--host` build is for (`crate::host`), always
-//! `default`). The first variant, in the order written, whose condition the
-//! build has wins; `default` matches every build and so comes last. A `#name` resolves only in
-//! the package that defines it (its own modules' imports); the compiler checks that the variants
+//! `wasi`/`js`, [`DEVELOPMENT`] when it is no `--release` one, the condition of the host package a
+//! `--host` build is for (`crate::host`), always `default`). The first variant, in the order
+//! written, whose condition the build has wins; `default` matches every build and so comes last. A
+//! `#name` resolves only in the package that defines it (its own modules' imports); the compiler checks that the variants
 //! of one name export the same API.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
+
+use velt_common::target::System;
 
 /// The standard library's map, in the std root: `export const imports: Imports = { … }`, its
 /// variants `./`-relative to the std root.
@@ -27,13 +29,58 @@ pub const STD_IMPORTS_FILE: &str = "imports.velt";
 pub const DEFAULT: &str = "default";
 
 /// The built-in conditions, which the target sets. `native` and `wasm` split the targets;
-/// `darwin`, `linux` and `win32` (Node's `process.platform` names) refine `native`, and so do
+/// `darwin`, `linux` and `win32` (Node's `process.platform` names) refine `native`; `ios` refines
+/// `darwin` and `android` refines `linux` ([`REFINED`]), whose files mostly serve both; and so do
 /// `x64` and `arm64` (Node's `process.arch` names), the processor; `wasi` (`wasm32-wasip1`) and
-/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`. A variant may also name a host package's condition (`crate::host`), which only
+/// `js` (`wasm32-unknown-unknown`, a module the JavaScript glue runs) refine `wasm`; [`BROWSER`] is `velt build --js`'s, and [`DEVELOPMENT`] that of every build but a `--release` one. A variant may also name a host package's condition (`crate::host`), which only
 /// a `--host` build for that package has, as Node's custom conditions.
 pub const CONDITIONS: &[&str] = &[
-    "native", "darwin", "linux", "win32", "x64", "arm64", "wasm", "wasi", "js", DEFAULT,
+    "native",
+    "ios",
+    "darwin",
+    "android",
+    "linux",
+    "win32",
+    "x64",
+    "arm64",
+    "wasm",
+    "wasi",
+    "js",
+    BROWSER,
+    DEVELOPMENT,
+    DEFAULT,
 ];
+
+/// The condition of everything but a `--release` build: `velt dev`, `run`, `test`, `check`, the
+/// language server and a plain `velt build` (with `--js` too), for the packages a program depends on
+/// as for its own. The command alone sets it, on every target. The standard library's map doesn't
+/// name it, so std's unit is one for both kinds of build.
+pub const DEVELOPMENT: &str = "development";
+
+/// `conditions`, with [`DEVELOPMENT`] before [`DEFAULT`] when `on`.
+pub fn with_development(mut conditions: Vec<String>, on: bool) -> Vec<String> {
+    if on {
+        let at = conditions.len().saturating_sub(1);
+        conditions.insert(at, DEVELOPMENT.to_string());
+    }
+    conditions
+}
+
+/// The condition of the modules written as JavaScript for a page (`velt build --js`), which no
+/// target sets: `js` is a program compiled to WebAssembly, that runs on a server too.
+pub const BROWSER: &str = "browser";
+
+/// The conditions of a system that has a more general one's too, and that one: an iOS build takes
+/// the `ios` variant where there is one, else the `darwin` one.
+pub(crate) const REFINED: &[(&str, &str)] = &[("ios", "darwin"), ("android", "linux")];
+
+/// The condition in `earlier` (the ones written before `condition`) that every build with
+/// `condition` has too, so that its variant is never chosen: only for the systems of [`REFINED`].
+pub(crate) fn hidden_by<'a>(condition: &str, earlier: &[&'a str]) -> Option<&'a str> {
+    let (_, general) = REFINED.iter().find(|(c, _)| *c == condition)?;
+    let hides = |c: &&&str| **c == "native" || *c == general;
+    earlier.iter().find(hides).copied()
+}
 
 /// The condition of a native build, whose tasks the executor in Velt runs (#2649): only the
 /// standard library's map names it (its sockets on the Velt reactor), and the loader adds it
@@ -56,8 +103,14 @@ pub fn with_std_scheduler(mut conditions: Vec<String>) -> Vec<String> {
 /// that links a debug runtime has it, as that runtime counts and checks.
 pub const DEBUG_RUNTIME: &str = "debug-runtime";
 
+/// The condition of a WebAssembly build for several threads (`wasm32-unknown-unknown-threads`,
+/// docs/internals/design/wasm-threads.md): only the standard library's map names it, for the parts
+/// of the executor, the heap and the output that a program of one thread has simpler. A variant
+/// under it comes before the ones under `wasm` and `js`, which such a build has too.
+pub const THREADS: &str = "threads";
+
 /// The conditions only the standard library's map names.
-pub const STD_ONLY: &[&str] = &[STD_SCHEDULER, DEBUG_RUNTIME];
+pub const STD_ONLY: &[&str] = &[STD_SCHEDULER, DEBUG_RUNTIME, THREADS];
 
 /// `conditions`, with [`DEBUG_RUNTIME`] before [`DEFAULT`] when `on`.
 pub fn with_debug_runtime(mut conditions: Vec<String>, on: bool) -> Vec<String> {
@@ -94,15 +147,19 @@ pub fn conditions(triple: &str, host: Option<&str>) -> Vec<String> {
         out.extend(["wasm", "wasi"]);
     } else if triple.starts_with("wasm") {
         out.extend(["wasm", "js"]);
+        if triple.ends_with("-threads") {
+            out.push(THREADS);
+        }
     } else {
         out.push("native");
-        if triple.contains("-darwin") || triple.contains("-apple-") {
-            out.push("darwin");
-        } else if triple.contains("-linux") {
-            out.push("linux");
-        } else if triple.contains("-windows") {
-            out.push("win32");
-        }
+        out.extend_from_slice(match System::of(triple) {
+            Some(System::MacOs) => &["darwin"],
+            Some(System::Ios { .. }) => &["ios", "darwin"],
+            Some(System::Linux) => &["linux"],
+            Some(System::Android) => &["android", "linux"],
+            Some(System::Windows) => &["win32"],
+            Some(System::Wasi | System::Web) | None => &[],
+        });
         if triple.starts_with("x86_64") {
             out.push("x64");
         } else if triple.starts_with("aarch64") || triple.starts_with("arm64") {
@@ -126,6 +183,8 @@ const REPRESENTATIVE_TARGETS: &[&str] = &[
     "x86_64-pc-windows-msvc",
     "wasm32-wasip1",
     "wasm32-unknown-unknown",
+    "aarch64-apple-ios",
+    "aarch64-linux-android",
 ];
 
 /// A target whose build uses the file `target` (a variant's `./`-relative path) for some `#name`
@@ -188,6 +247,11 @@ fn condition_spelling(name: &str) -> bool {
 /// Check a variant's condition: a built-in one, or, when `hosts` (a package's map, not std's), a
 /// host package's (any name spelled as one).
 pub(crate) fn check_condition(condition: &str, hosts: bool) -> Result<(), String> {
+    if !hosts && condition == DEVELOPMENT {
+        return Err(format!(
+            "`{DEVELOPMENT}`: the standard library is the same in every kind of build"
+        ));
+    }
     if !hosts && STD_ONLY.contains(&condition) {
         return Ok(());
     }
@@ -220,7 +284,7 @@ pub(crate) fn check_condition(condition: &str, hosts: bool) -> Result<(), String
 pub(crate) fn check_host_condition(condition: &str) -> Result<(), String> {
     if CONDITIONS.contains(&condition) || STD_ONLY.contains(&condition) {
         return Err(format!(
-            "`{condition}` is a built-in condition, which the target sets: name the host's own"
+            "`{condition}` is a built-in condition, which the target or the command sets: name the host's own"
         ));
     }
     if !condition_spelling(condition) {
@@ -319,6 +383,21 @@ mod tests {
             conditions("x86_64-apple-darwin", None),
             ["native", "darwin", "x64", "default"]
         );
+        for ios in ["aarch64-apple-ios", "aarch64-apple-ios-sim"] {
+            assert_eq!(
+                conditions(ios, None),
+                ["native", "ios", "darwin", "arm64", "default"]
+            );
+        }
+        assert_eq!(
+            conditions("x86_64-linux-android", None),
+            ["native", "android", "linux", "x64", "default"]
+        );
+        // Another system of Apple's has no macOS files.
+        assert_eq!(
+            conditions("aarch64-apple-tvos", None),
+            ["native", "arm64", "default"]
+        );
         assert_eq!(
             conditions("x86_64-unknown-linux-gnu", None),
             ["native", "linux", "x64", "default"]
@@ -342,6 +421,10 @@ mod tests {
         assert_eq!(
             conditions("wasm32-unknown-unknown", None),
             ["wasm", "js", "default"]
+        );
+        assert_eq!(
+            conditions("wasm32-unknown-unknown-threads", None),
+            ["wasm", "js", "threads", "default"]
         );
         // A host package's condition comes after the target's.
         assert_eq!(
@@ -374,6 +457,20 @@ mod tests {
         assert!(check_condition("js", true).is_ok());
     }
 
+    /// The command sets it, on every target; neither std's map nor a host package may name it.
+    #[test]
+    fn the_development_condition_is_a_package_s_on_every_target() {
+        for triple in ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"] {
+            let base = conditions(triple, None);
+            let with = with_development(base.clone(), true);
+            assert_eq!(with[with.len() - 2..], [DEVELOPMENT, DEFAULT], "{triple}");
+            assert_eq!(with_development(base.clone(), false), base);
+        }
+        assert!(check_condition(DEVELOPMENT, true).is_ok());
+        assert!(check_condition(DEVELOPMENT, false).is_err());
+        assert!(check_host_condition(DEVELOPMENT).is_err());
+    }
+
     #[test]
     fn the_first_variant_the_build_has_wins() {
         let v = variants(&[
@@ -402,12 +499,28 @@ mod tests {
     }
 
     #[test]
+    fn a_system_takes_its_own_variant_else_its_relatives() {
+        let both = variants(&[("ios", "./src/i.velt"), ("darwin", "./src/d.velt")]);
+        let one = variants(&[("darwin", "./src/d.velt"), ("default", "./src/o.velt")]);
+        let pick = |v: &[Variant], t: &str| select(v, &conditions(t, None)).unwrap().target.clone();
+        assert_eq!(pick(&both, "aarch64-apple-ios"), "./src/i.velt");
+        assert_eq!(pick(&both, "aarch64-apple-darwin"), "./src/d.velt");
+        assert_eq!(pick(&one, "aarch64-apple-ios"), "./src/d.velt");
+        assert_eq!(pick(&one, "aarch64-linux-android"), "./src/o.velt");
+        assert_eq!(hidden_by("ios", &["linux", "darwin"]), Some("darwin"));
+        assert_eq!(hidden_by("android", &["native"]), Some("native"));
+        assert_eq!(hidden_by("ios", &["linux", "arm64"]), None);
+        assert_eq!(hidden_by("darwin", &["native", "ios"]), None);
+    }
+
+    #[test]
     fn a_variant_the_host_does_not_use_gets_a_target_that_does() {
         let map = ImportMap::from([(
             "#io".to_string(),
             variants(&[
                 ("js", "./src/io/js.velt"),
                 ("win32", "./src/io/win.velt"),
+                ("ios", "./src/io/ios.velt"),
                 ("default", "./src/io/native.velt"),
             ]),
         )]);
@@ -419,6 +532,10 @@ mod tests {
         assert_eq!(
             target_selecting(&map, "./src/io/win.velt", host),
             Some("x86_64-pc-windows-msvc")
+        );
+        assert_eq!(
+            target_selecting(&map, "./src/io/ios.velt", host),
+            Some("aarch64-apple-ios")
         );
         assert_eq!(target_selecting(&map, "./src/io/native.velt", host), None);
         assert_eq!(target_selecting(&map, "./src/other.velt", host), None);
@@ -460,7 +577,7 @@ mod tests {
             .unwrap_err()
             .contains("only the built-in"));
         let err = check_condition("No_de", true).unwrap_err();
-        assert!(err.contains("native, darwin"), "{err}");
+        assert!(err.contains("native, ios, darwin"), "{err}");
         assert!(check_target("./src/a/b.velt", true).is_ok());
         assert!(check_target("./net/x.velt", false).is_ok());
         for (bad, why) in [

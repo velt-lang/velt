@@ -7,6 +7,7 @@
 //! ([`untraced_field`]). One that copies a field (`m.data = this.data`, `m.data ??= 1`, a spread)
 //! is traced: the value comes from that field's node ([`Walk::trace`]).
 
+use crate::ctx::Ctx;
 use crate::defs::DefInfo;
 use velt_common::Span;
 
@@ -19,12 +20,15 @@ use super::super::{containers, from_std, types, unknown_callees};
 use super::{Graph, Node, To, UntypedCall, Walk, STORE, STORED};
 
 /// A store in a member of an `any`, `x.key = v`.
+#[derive(Clone, PartialEq)]
 pub(in crate::ownership::local_async) struct AnyStore {
     /// The key, if it is known.
     pub key: Option<String>,
     /// The nodes of `v` and of `x`.
     pub value: usize,
     pub object: usize,
+    /// The function the store is in.
+    pub at: DefId,
 }
 
 /// An element of a container of dynamic values, read by the program (`xs[0]`, `m.get(k)`), which
@@ -115,8 +119,20 @@ impl Walk<'_, '_> {
             return;
         };
         let value = self.local(p.local, p.ty);
+        self.g.counted.insert(value);
+        self.g.cause_param = Some(value);
         if let Some(n) = self.dyn_field(d, i) {
             self.g.srcs[n].push((value, None));
+        }
+    }
+
+    /// In std's writes to the object that a record is a view of, which the compiler alone calls: the
+    /// value is one written to the record (`Graph::view_stores`).
+    pub(super) fn view_write(&mut self) {
+        if let Some(p) = self.f.params.get(2) {
+            let value = self.local(p.local, p.ty);
+            self.g.counted.insert(value);
+            self.g.writes_views = true;
         }
     }
 
@@ -160,6 +176,7 @@ impl Walk<'_, '_> {
                 key,
                 value: n,
                 object: callee,
+                at: self.d,
             });
             self.value(object, To::Node(callee, None));
             // A member of a member (`x.a.key = v`) is part of `x` too.
@@ -211,7 +228,12 @@ impl Walk<'_, '_> {
         let read = !self.std && containers::reads_element(self.cx, e);
         match read {
             true => self.read(m, Read::At(self.d, e.span)),
-            false => self.mark_opaque(m),
+            false => {
+                if !self.std {
+                    self.g.origins.entry(m).or_default().insert((self.d, e.ty));
+                }
+                self.mark_opaque(m)
+            }
         }
         read
     }
@@ -406,6 +428,17 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// The call `e` of std's `thrownInside(x)` gives `to` what was thrown: the error `x`, or the value
+    /// it carries.
+    pub(super) fn thrown_inside(&mut self, e: &Expr, x: &Expr, to: To) {
+        let n = self.g.node(Node::Conv(self.g.nodes.len() as u32), e.ty);
+        self.value(x, To::Node(n, None));
+        self.g.unknown[n] = true;
+        self.g.opaque[n] = true;
+        self.g.caught.insert(n);
+        self.connect(n, to);
+    }
+
     /// `value` is stored in `place`, no local.
     pub(super) fn store(&mut self, place: &Expr, value: &Expr) {
         let field = self
@@ -428,7 +461,11 @@ impl Walk<'_, '_> {
     /// there.
     pub(super) fn store_in(&mut self, n: Option<usize>, value: &Expr) {
         match n {
-            Some(n) if !self.std || matches!(value.kind, E::ToDyn { .. }) => {
+            Some(n)
+                if !self.std
+                    || matches!(value.kind, E::ToDyn { .. })
+                    || super::call::takes_out(self.cx, value) =>
+            {
                 self.value(value, To::Node(n, None))
             }
             _ => self.value(value, STORE),
@@ -439,7 +476,11 @@ impl Walk<'_, '_> {
     /// dynamic one, or an object it holds.
     pub(super) fn converted(&mut self, e: &Expr, x: &Expr, to: To) {
         let dynamic = |t| types::is_dynamic(self.cx, t);
-        if !dynamic(e.ty) && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x) {
+        // Not the object lowering makes of a list of the fields of one of the same type, for a spread of
+        // it (`crate::spread_sources`): it holds what is stored in those.
+        let copied = lists_fields(self.cx, x);
+        let holds_fn = !copied && types::carries_fn(self.cx, e.ty) && may_hold_fn(self.cx, x);
+        if !dynamic(e.ty) && holds_fn {
             self.g.fn_fields.converted.push((self.d, e.ty));
         }
         let mut fields = vec![];
@@ -505,11 +546,13 @@ fn variable(cx: &crate::ctx::Ctx, e: &Expr) -> Option<LocalId> {
 }
 
 impl Graph {
-    /// The values stored in a member of an `any` that may be the field `name`.
+    /// The values stored in a member of an `any`, or of a view of an object, that may be the field
+    /// `name`.
     pub(in crate::ownership::local_async) fn any_stores_in(&self, name: &str) -> Vec<usize> {
         let named = |s: &&AnyStore| s.key.as_ref().is_none_or(|k| k == name);
         (self.any_stores.iter().filter(named))
             .map(|s| s.value)
+            .chain(self.view_values.iter().copied())
             .collect()
     }
 
@@ -554,6 +597,23 @@ impl Graph {
     }
 }
 
+/// Is `x` the list of an object's fields a spread of a typed proxy reads: a call of std's
+/// `proxySpreadFields` or `proxySpreadFieldsUncaught` (`body/expr/spread_proxy.rs`)?
+fn lists_fields(cx: &Ctx, x: &Expr) -> bool {
+    let E::Call {
+        callee: Callee::Def(d, _),
+        ..
+    } = &x.kind
+    else {
+        return false;
+    };
+    (cx.try_fn(*d)).is_some_and(|f| {
+        let name = f.name.rsplit("::").next().unwrap_or_default();
+        matches!(name, "proxySpreadFields" | "proxySpreadFieldsUncaught")
+            && cx.scopes[f.module].is_std
+    })
+}
+
 /// What is stored in a member of an `any` may be stored in each field of that name, and what is
 /// stored through an object type in each class's field of that name (an object may be seen as
 /// one).
@@ -596,6 +656,10 @@ pub(in crate::ownership::local_async) fn untraced_field(
         if !seen.insert(m) || matches!(g.nodes[m], Node::Dyn(_) | Node::Lit(_)) {
             continue;
         }
+        // A thrown value crosses as one ([`Walk::thrown_inside`]).
+        if matches!(g.nodes[m], Node::Conv(_)) && g.caught.contains(&m) {
+            continue;
+        }
         // What a function of std gives is judged where it is called ([`Walk::std_result`]).
         if matches!(g.nodes[m], Node::Ret(_)) && unknown_callees::std_node(cx, g, m) {
             continue;
@@ -605,6 +669,7 @@ pub(in crate::ownership::local_async) fn untraced_field(
             _ if given => false,
             // A field nothing is stored in.
             Node::DynField(_) => false,
+            _ if g.counted.contains(&m) => super::dynamic::called_unseen(cx, g, m),
             // With no source it may have a value the graph has no node for (a literal).
             _ if g.unknown[m] => super::dynamic::called_unseen(cx, g, m),
             _ => super::dynamic::untraced_seed(cx, g, m),

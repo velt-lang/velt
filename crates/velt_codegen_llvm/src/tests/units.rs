@@ -6,7 +6,9 @@ use velt_vir::vir::*;
 
 use crate::module::emit_unit;
 use crate::target::normalize;
-use crate::units::{count_for, plan, plan_placed, unit_count, Unit};
+use crate::units::{
+    by_content, count_for, executor_apart, plan, plan_executor, plan_placed, unit_count, Unit,
+};
 
 /// `a` (tiny), `b` (calls `a`), `c` (calls `b`; returns a vtable static holding `a`'s address)
 /// and `velt_main` (calls `c` and `a`, reads the vtable): 2 + 62 + 63 + 65 weight.
@@ -200,9 +202,18 @@ fn imported_functions_are_declared_never_defined() {
 
 /// `n` internal functions of 1 000 statements each (weight 1 001).
 fn sized(n: usize) -> Program {
+    sized_with_executor(n, 0)
+}
+
+/// [`sized`], the last `executor` of the functions of the executor's.
+fn sized_with_executor(n: usize, executor: usize) -> Program {
     let mut pb = ProgramBuilder::new();
     for i in 0..n {
-        let mut fb = FuncBuilder::internal(&format!("f{i}"), &[], Unit);
+        let name = match i < n - executor {
+            true => format!("f{i}"),
+            false => format!("_V3stdP4langP5hooksP11sched__wakeN2f{i}"),
+        };
+        let mut fb = FuncBuilder::internal(&name, &[], Unit);
         let b = fb.block();
         let x = fb.local(I64);
         for k in 0..1_000 {
@@ -223,14 +234,62 @@ fn unit_count_from_size_unless_requested() {
     // Never more units than functions.
     assert_eq!(unit_count(&p, Some(64)), 4);
     assert_eq!(plan(&p, 64).units.len(), 4);
-    // One unit below 80 000 statements, 4 from there on (one per 16 000, at most 4); a request
-    // overrides it.
-    assert_eq!(unit_count(&sized(31), None), 1);
+    // One unit below 80 000 statements, by content from there on; a request overrides it.
     assert_eq!(unit_count(&sized(79), None), 1);
     assert_eq!(unit_count(&sized(80), None), 4);
+    assert!(!by_content(&sized(79)));
+    assert!(by_content(&sized(80)));
     assert_eq!(unit_count(&sized(200), None), 4);
     assert_eq!(unit_count(&sized(200), Some(1)), 1);
     assert_eq!(unit_count(&sized(200), Some(12)), 12);
+}
+
+/// A small program with the executor is one unit and two of the executor's; its calls of the
+/// executor's small functions have the bodies at hand. Without it, with little of it or large, it
+/// isn't.
+#[test]
+fn the_executor_of_a_small_program_has_units_of_its_own() {
+    let p = sized_with_executor(40, 20);
+    assert!(executor_apart(&p));
+    assert_eq!(unit_count(&p, None), 3);
+    assert_eq!(unit_count(&p, Some(1)), 1);
+    let units = plan_executor(&p).units;
+    let defines: Vec<Vec<usize>> = units.into_iter().map(|u| u.defines).collect();
+    assert_eq!(defines.len(), 3);
+    assert_eq!(defines[0], (0..20).collect::<Vec<_>>());
+    assert!(defines[1..].iter().all(|d| d.len() >= 5), "{defines:?}");
+    let mut executor = defines[1..].concat();
+    executor.sort_unstable();
+    assert_eq!(executor, (20..40).collect::<Vec<_>>());
+    for (n, executor) in [(40, 0), (40, 15), (80, 30)] {
+        let p = sized_with_executor(n, executor);
+        assert!(!executor_apart(&p), "{executor} of {n}");
+    }
+
+    let mut pb = ProgramBuilder::new();
+    let sized = |pb: &mut ProgramBuilder, name: &str, statements: i128| {
+        let mut fb = FuncBuilder::internal(name, &[], Unit);
+        let b = fb.block();
+        let x = fb.local(I64);
+        for k in 0..statements {
+            fb.assign(b, x, Rvalue::Use(int(k, I64)));
+        }
+        fb.ret(b, Operand::Const(Const::Unit, Unit));
+        pb.add(fb.finish())
+    };
+    let small = sized(&mut pb, "_V3stdP4langP5hooksP11sched__wakeN4push", 300);
+    let large = sized(&mut pb, "_V3stdP4langP5hooksP10sched__runN3run", 500);
+    let mut fb = FuncBuilder::new("velt_main", &[], Unit, Linkage::Export);
+    let b = fb.block();
+    let b = fb.call(b, Callee::Func(small), vec![], None);
+    let b = fb.call(b, Callee::Func(large), vec![], None);
+    fb.ret(b, Operand::Const(Const::Unit, Unit));
+    pb.add(fb.finish());
+    let plan = plan_executor(&pb.finish());
+    assert_eq!(plan.units[0].defines, [2]);
+    assert_eq!(plan.units[0].imports, [0]);
+    assert_eq!(plan.units[0].declares, [1]);
+    assert!(plan.units[1..].iter().all(|u| u.imports.is_empty()));
 }
 
 /// Large programs get units of at most 200,000 statements, at most 16; up to 4 units of that,
@@ -298,6 +357,28 @@ fn unit_modules_link_across_units() {
     assert!(ir.contains("define internal i64 @\"a\"("));
     assert!(ir.contains(&format!("{vtable} = private constant")));
     assert!(!ir.contains("hidden") && !ir.contains("declare i64"));
+}
+
+/// Functions put away once the units are planned (`emit_objects_packing`): every unit's text is what it
+/// is of the whole program, and the program stays put away.
+#[test]
+fn units_of_a_packed_program_are_the_same() {
+    let mut p = program();
+    let plan = plan_placed(&p, &SPLIT);
+    let caps = crate::inlining::Caps::of_units(&p, &plan.shared.funcs);
+    let target = normalize("x86_64-unknown-linux-gnu").unwrap();
+    let texts = |p: &Program| -> Vec<String> {
+        let of = |u| crate::module::emit_unit_capped(p, &target, true, u, &plan.shared, &caps);
+        plan.units.iter().map(|u| of(u).unwrap()).collect()
+    };
+    let whole = texts(&p);
+    let told = std::cell::Cell::new(0);
+    let give_back = || told.set(told.get() + 1);
+    let packed = crate::Program::Packing(&mut p, &give_back).pack();
+    assert_eq!(told.get(), 1);
+    assert!(packed.funcs.iter().all(Function::is_packed));
+    assert_eq!(texts(packed), whole);
+    assert!(packed.funcs.iter().all(Function::is_packed));
 }
 
 /// An exported function used from another unit is declared `dso_local` (a direct call, no GOT)

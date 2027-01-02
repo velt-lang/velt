@@ -201,7 +201,7 @@ mod tests {
     fn place(l: u32) -> Place {
         Place {
             local: Local(l),
-            proj: vec![],
+            proj: [].into(),
         }
     }
 

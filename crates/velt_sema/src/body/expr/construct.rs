@@ -67,7 +67,7 @@ impl FnCx<'_, '_> {
     pub(crate) fn new_class(
         &mut self,
         d: DefId,
-        slots: Vec<Option<TyId>>,
+        mut slots: Vec<Option<TyId>>,
         written: (Span, Option<&[ast::TypeExpr]>),
         args: &[ast::Expr],
         exp: Option<TyId>,
@@ -109,6 +109,7 @@ impl FnCx<'_, '_> {
             self.check_args_loose(args);
             return self.error_expr(span);
         }
+        self.cx.error_param_slots(d, &mut slots);
         let n = slots.len();
         let self_ty = crate::collect::self_type(self.cx, d, n);
         let ctor = self.cx.adt(d).and_then(|a| a.ctor);
@@ -167,6 +168,7 @@ impl FnCx<'_, '_> {
             let spans = targs.iter().enumerate().map(|(i, t)| (i, t.span));
             self.explicit_type_spans = Some((span, spans.collect()));
         }
+        self.holds_args(false);
         let ck = self.check_call(&c, slots, args, self.hint(exp), span);
         if !self.cx.scopes[self.module].is_std {
             // Also for a subclass, whose base class names the key type (`class Cache extends
@@ -202,11 +204,12 @@ impl FnCx<'_, '_> {
         }
         let kind = H::New {
             def: d,
-            type_args: ck.type_args,
+            type_args: ck.type_args.into(),
             args: ck.args,
         };
         let h = self.mk(kind, ck.ret, span);
-        self.proxy_new(d, h, span)
+        let h = self.proxy_new(d, h, span);
+        self.guarded_call(h, ck.guard)
     }
 
     /// Can `k` be the key type of a `WeakMap` or `WeakSet`, or a `WeakRef`'s target type
@@ -360,8 +363,13 @@ impl FnCx<'_, '_> {
             .map(|i| i.name.as_str())
             .collect::<Vec<_>>()
             .join(".");
-        let item =
-            (self.lookup_type_path(path)).or_else(|| self.cx.global_this_type(self.module, path));
+        let item = self.lookup_type_path(path).or_else(|| {
+            // A local class can hide the bare name. In that case the lookup
+            // above did not record the class at the end of globalThis.C.
+            let global = self.cx.global_this_type(self.module, path)?;
+            self.cx.rec_item(path.last()?.span, Some(global));
+            Some(global)
+        });
         let Some(Item::Def(d)) = item else {
             let msg = format!("cannot find class `{name}` in this scope");
             match item {

@@ -15,7 +15,7 @@ const SRC: &str = "  let z\n  print before\n  print 10 / z\n  print after\n";
 /// Point statement `i` of `main`'s body at line `i + 1`, column 3 of [`SRC`].
 fn place_statements(p: &mut Program) {
     let main = p.entry.expect("entry");
-    let Def::Fn(f) = &mut p.defs[main.0 as usize] else {
+    let Some(Def::Fn(f)) = p.defs.get_mut(main.0 as usize) else {
         panic!("main is not a function")
     };
     let starts: Vec<u32> = std::iter::once(0)
@@ -37,6 +37,9 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
     let opts = LowerOptions {
         source_map: Some(sm),
         std_root: None,
+        file_names: None,
+        edited_files: None,
+        debug_as_shown: false,
         cell_checks: false,
         debug_info: false,
         debug_std: false,
@@ -46,6 +49,7 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
         no_cpu_extensions: false,
         native_threads: &[],
         counted_seed: None,
+        library: false,
         jit: false,
         heap_hooks: false,
         heap_checks: false,
@@ -54,6 +58,7 @@ fn lower_located(p: &Program, sm: &SourceMap) -> crate::vir::Program {
         executor_object: false,
         entries: false,
         asked: None,
+        packs_after: None,
     };
     let v = crate::lower_with(p, &opts);
     if let Err(errs) = crate::verify(&v) {

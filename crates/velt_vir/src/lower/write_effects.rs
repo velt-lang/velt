@@ -16,17 +16,22 @@
 //! fields, is known as a function is, and what std keeps for a thread (the state of stdout) is no
 //! variable.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use velt_sema::hir::{self, AdtKind, Intrinsic, TyKind};
 
 use super::index_order::root_of;
-use super::module_state::{walk_block_all, walk_expr_all, walk_expr_writes, walk_writes};
+use super::module_state::{walk_expr_writes, walk_writes_of};
 use super::record::{self, Said, Say};
 use super::whole::Whole;
 use super::FnLower;
 use crate::lower::record::Overview;
+
+mod called;
+
+use called::{given_again, same_paths, Fixed, Target, Uses};
 
 impl Say for Writes {
     fn say(&self) -> Said {
@@ -198,161 +203,6 @@ impl Writes {
     }
 }
 
-/// A module variable, or a field reached from it by field reads (`ops.math.next`).
-type Path = (hir::DefId, Vec<u32>);
-
-/// The path `e` reads.
-fn path(e: &hir::Expr) -> Option<Path> {
-    match &e.kind {
-        hir::ExprKind::Global(d) => Some((*d, vec![])),
-        hir::ExprKind::Field { base, index, .. } => {
-            let (d, mut fields) = path(base)?;
-            fields.push(*index);
-            Some((d, fields))
-        }
-        _ => None,
-    }
-}
-
-/// What a function value that is called is read from.
-enum Target {
-    /// The function itself.
-    Fn(hir::DefId),
-    Read(Path),
-    Unknown,
-}
-
-impl Target {
-    fn of(mut f: &hir::Expr) -> Target {
-        loop {
-            f = match &f.kind {
-                hir::ExprKind::Closure(d) | hir::ExprKind::FnRef(d, _) => return Target::Fn(*d),
-                // The same function, held twice.
-                hir::ExprKind::Call {
-                    callee: hir::Callee::Intrinsic(Intrinsic::Share),
-                    args,
-                } => match args.first() {
-                    Some(x) => x,
-                    None => return Target::Unknown,
-                },
-                _ => return path(f).map_or(Target::Unknown, Target::Read),
-            };
-        }
-    }
-}
-
-/// What tells which function a call through a module variable runs.
-#[derive(Default)]
-struct Fixed {
-    /// The variables assigned as a whole somewhere.
-    assigned: FxHashSet<hir::DefId>,
-    /// The paths used otherwise than to read a field: another name may write into the object.
-    /// Asked only of an object that a called function is read from: few programs have one.
-    given: OnceCell<FxHashSet<Path>>,
-}
-
-impl Fixed {
-    fn given(&self, hir: Whole<'_>) -> &FxHashSet<Path> {
-        self.given.get_or_init(|| {
-            // Found once for all functions: not a question of the one that asks first.
-            record::table(|o| given_paths(hir, o))
-        })
-    }
-
-    /// The function a call of `f` runs, where `f` reads a module variable that holds an arrow
-    /// (`const next = (i: number) => …`), or a field of the object literal one holds
-    /// (`const ops = { next }`).
-    fn called(&self, hir: Whole<'_>, f: &hir::Expr) -> Option<hir::DefId> {
-        self.runs(hir, Target::of(f))
-    }
-
-    fn runs(&self, hir: Whole<'_>, mut f: Target) -> Option<hir::DefId> {
-        // A constant initialized with another: each step goes to one written before.
-        for _ in 0..8 {
-            f = match f {
-                Target::Fn(d) => return Some(d),
-                Target::Read(p) => Target::of(self.value(hir, p)?),
-                Target::Unknown => return None,
-            };
-        }
-        None
-    }
-
-    /// The expression whose value the path reads, where no code changes it.
-    fn value<'h>(&self, hir: Whole<'h>, (d, fields): Path) -> Option<&'h hir::Expr> {
-        let hir::Def::Global(g) = hir.def(d) else {
-            return None;
-        };
-        if self.assigned.contains(&d) {
-            return None;
-        }
-        let mut at = &g.init;
-        let mut object = (d, vec![]);
-        for i in fields {
-            let hir::ExprKind::AdtLit {
-                fields,
-                spread: None,
-                ..
-            } = &at.kind
-            else {
-                return None;
-            };
-            if self.given(hir).contains(&object) {
-                return None;
-            }
-            at = fields.get(i as usize)?;
-            object.1.push(i);
-        }
-        Some(at)
-    }
-}
-
-/// [`Fixed::given`].
-fn given_paths(hir: Whole<'_>, o: Overview<'_>) -> FxHashSet<Path> {
-    let mut uses = FxHashMap::default();
-    for def in hir.all_defs(o) {
-        let mut f = |e: &hir::Expr| other_uses(e, &mut uses);
-        match def {
-            hir::Def::Fn(d) => walk_block_all(&d.body.block, &mut f),
-            hir::Def::Global(g) => walk_expr_all(&g.init, &mut f),
-            hir::Def::Adt(a) => {
-                for x in a.fields.iter().filter_map(|f| f.default.as_ref()) {
-                    walk_expr_all(x, &mut f);
-                }
-                for x in &a.inherited_inits {
-                    walk_expr_all(&x.init, &mut f);
-                }
-            }
-            _ => {}
-        }
-    }
-    (uses.into_iter().filter(|u| u.1 != 0))
-        .map(|u| u.0)
-        .collect()
-}
-
-/// Count in `uses` the uses of each path in `e` (itself, not its parts) other than to read a
-/// field: each use, less those as the object of a field that is read.
-fn other_uses(e: &hir::Expr, uses: &mut FxHashMap<Path, i32>) {
-    use hir::ExprKind as H;
-    // The object of the field `e` is.
-    let object = |e: &hir::Expr| match &e.kind {
-        H::Field { base, mode, .. } if *mode != hir::UseMode::BorrowMut => path(base),
-        _ => None,
-    };
-    if let H::Assign { place, .. } | H::CompoundAssign { place, .. } = &e.kind {
-        if let Some(p) = object(place) {
-            *uses.entry(p).or_default() += 1;
-        }
-    }
-    if let Some(p) = path(e) {
-        *uses.entry(p).or_default() += 1;
-    }
-    if let Some(p) = object(e) {
-        *uses.entry(p).or_default() -= 1;
-    }
-}
-
 /// What each function may store, with what the functions it calls store (a fixpoint over the
 /// call graph, so recursion is covered), and what the hook methods store together.
 pub(super) struct FnWrites {
@@ -360,6 +210,8 @@ pub(super) struct FnWrites {
     /// The same asked for the variables of the program only ([`Apart`]).
     variables: Summary,
     fixed: Fixed,
+    /// What each function says, where a later version may have others ([`fn_writes`]).
+    own: FxHashMap<hir::DefId, Own>,
 }
 
 impl FnWrites {
@@ -373,8 +225,9 @@ impl FnWrites {
     ) -> Option<Vec<(hir::DefId, bool)>> {
         let whole = self.places.hooks == was.places.hooks
             && self.variables.hooks == was.variables.hooks
+            && self.places.own_hooks == was.places.own_hooks
             && self.fixed.assigned == was.fixed.assigned
-            && (was.fixed.given.get()).is_none_or(|g| g == self.fixed.given(hir));
+            && (was.fixed.given.get()).is_none_or(|g| same_paths(g, self.fixed.given(hir)));
         if !whole {
             return None;
         }
@@ -397,79 +250,182 @@ impl FnWrites {
 struct Summary {
     fns: FxHashMap<hir::DefId, Writes>,
     hooks: Writes,
+    /// The part of `hooks` that the program's own types have.
+    own_hooks: Writes,
 }
 
-/// What the walk of the program finds of one function.
+/// What one function's code (or a variable's initializer) says.
+#[derive(Default, PartialEq, Eq)]
 struct Own {
-    def: hir::DefId,
-    /// The variables it captured, as it names them.
-    captures: Vec<hir::LocalId>,
     writes: Writes,
     /// It may store into any place ([`Apart`]).
     any_place: bool,
+    /// The functions it calls, in order of their numbers.
     calls: Vec<hir::DefId>,
     /// The function values it calls.
     targets: Vec<Target>,
+    /// The module variables it assigns as a whole, as `module_state::reassigned_slots`.
+    assigned: Vec<hir::DefId>,
+    /// The functions the variable holds, by the fields that lead to each ([`Fixed::value`]).
+    holds: Vec<(Vec<u32>, Target)>,
 }
 
-/// [`FnWrites`] of the program.
-pub(super) fn fn_writes(hir: Whole<'_>, o: Overview<'_>) -> FnWrites {
-    let mut found: Vec<Own> = vec![];
-    let mut fixed = Fixed::default();
-    let slots = hir.module_state().is_some();
-    walk_writes(hir, o, &mut |d, e| {
-        // The expressions of a function come one after the other.
-        if found.last().is_none_or(|o| o.def != d) {
-            let captures = match hir.def(d) {
-                hir::Def::Fn(f) => f.captures.iter().map(|c| c.inner).collect(),
-                _ => vec![],
-            };
-            found.push(Own {
-                def: d,
-                captures,
-                writes: Writes::default(),
-                any_place: false,
-                calls: vec![],
-                targets: vec![],
-            });
-        }
-        let Some(own) = found.last_mut() else { return };
-        if let hir::ExprKind::Assign { place, .. } | hir::ExprKind::CompoundAssign { place, .. } =
-            &e.kind
+impl Own {
+    /// Adds the functions `e` holds, the value at `path` of the variable.
+    fn hold(&mut self, e: &hir::Expr, path: &mut Vec<u32>) {
+        if let hir::ExprKind::AdtLit {
+            fields,
+            spread: None,
+            ..
+        } = &e.kind
         {
-            // As `module_state::reassigned_slots`.
-            if let (hir::ExprKind::Global(g), true) = (&place.kind, slots) {
-                fixed.assigned.insert(*g);
+            for (i, e) in (0..).zip(fields) {
+                path.push(i);
+                self.hold(e, path);
+                path.pop();
             }
+            return;
         }
-        match own.writes.direct(hir, e, &own.captures, &mut own.calls) {
-            Apart::No => {}
-            Apart::Set => own.any_place = true,
-            Apart::Calls(f) => {
-                own.any_place = true;
-                own.targets.push(Target::of(f));
-            }
+        match Target::of(e) {
+            Target::Unknown => {}
+            of => self.holds.push((path.clone(), of)),
         }
-    });
-    let mut variables = vec![];
-    let mut places = vec![];
-    for own in found {
-        let (mut w, mut calls) = (own.writes.clone(), own.calls.clone());
-        for t in own.targets {
-            match fixed.runs(hir, t) {
-                Some(d) => calls.push(d),
-                None => w.all = true,
-            }
-        }
-        variables.push((own.def, w, calls));
-        let mut w = own.writes;
-        w.all |= own.any_place;
-        places.push((own.def, w, own.calls));
     }
-    FnWrites {
-        places: summary((hir, o), places, false),
-        variables: summary((hir, o), variables, true),
-        fixed,
+
+    /// Of definition `d`; `None` where it has no code that may write.
+    fn of((hir, o): (Whole<'_>, Overview<'_>), d: hir::DefId) -> Option<Own> {
+        let captures: Vec<hir::LocalId> = match hir.def(d) {
+            hir::Def::Fn(f) => f.captures.iter().map(|c| c.inner).collect(),
+            _ => vec![],
+        };
+        let slots = hir.module_state().is_some();
+        let mut found = false;
+        let mut own = Own::default();
+        walk_writes_of((hir, o), d, &mut |e| {
+            found = true;
+            if let hir::ExprKind::Assign { place, .. }
+            | hir::ExprKind::CompoundAssign { place, .. } = &e.kind
+            {
+                if let (hir::ExprKind::Global(g), true) = (&place.kind, slots) {
+                    own.assigned.push(*g);
+                }
+            }
+            match own.writes.direct(hir, e, &captures, &mut own.calls) {
+                Apart::No => {}
+                Apart::Set => own.any_place = true,
+                Apart::Calls(f) => {
+                    own.any_place = true;
+                    own.targets.push(Target::of(f));
+                }
+            }
+        });
+        own.calls.sort_unstable_by_key(|d| d.0);
+        own.calls.dedup();
+        if let hir::Def::Global(g) = hir.def(d) {
+            own.hold(&g.init, &mut vec![]);
+        }
+        (found || !own.holds.is_empty()).then_some(own)
+    }
+}
+
+/// [`FnWrites`] of the program. `keep`: with what each function says, for [`FnWrites::read_again`].
+pub(super) fn fn_writes(hir: Whole<'_>, o: Overview<'_>, keep: bool) -> FnWrites {
+    let defs = (0..hir.all_defs(o).len() as u32).map(hir::DefId);
+    let own = defs
+        .filter_map(|d| Some((d, Own::of((hir, o), d)?)))
+        .collect();
+    let mut all = FnWrites::sum((hir, o), &own, None);
+    if keep {
+        all.own = own;
+    }
+    all
+}
+
+impl FnWrites {
+    /// The program's answers from what each definition says; `given`: [`Fixed::given`], where known.
+    fn sum(
+        (hir, o): (Whole<'_>, Overview<'_>),
+        own: &FxHashMap<hir::DefId, Own>,
+        given: Option<Uses>,
+    ) -> FnWrites {
+        let fixed = Fixed {
+            assigned: own.values().flat_map(|o| &o.assigned).copied().collect(),
+            given: given.map_or_else(OnceCell::new, OnceCell::from),
+        };
+        let mut variables = vec![];
+        let mut places = vec![];
+        for (&d, own) in own {
+            let mut w = own.writes.clone();
+            let mut calls = Cow::Borrowed(&own.calls[..]);
+            for t in &own.targets {
+                match fixed.runs(hir, t.clone()) {
+                    Some(d) => calls.to_mut().push(d),
+                    None => w.all = true,
+                }
+            }
+            variables.push((d, w, calls));
+            let mut w = own.writes.clone();
+            w.all |= own.any_place;
+            places.push((d, w, Cow::Borrowed(&own.calls[..])));
+        }
+        FnWrites {
+            places: summary((hir, o), places, false),
+            variables: summary((hir, o), variables, true),
+            fixed,
+            own: FxHashMap::default(),
+        }
+    }
+
+    /// Of the program at hand, in which only the definitions `again` may say something else than in `old`, the
+    /// one before (without it, only values of literals are others): what the answers were, unless they
+    /// are the same.
+    pub(super) fn read_again(
+        &mut self,
+        old: Option<Whole<'_>>,
+        (hir, o): (Whole<'_>, Overview<'_>),
+        again: &[hir::DefId],
+    ) -> Option<FnWrites> {
+        let mut same = true;
+        if old.is_none() && !again.is_empty() && self.fixed.given.take().is_some() {
+            same = false;
+        }
+        for &d in again {
+            let was = self.own.remove(&d);
+            let now = Own::of((hir, o), d);
+            same &= was == now;
+            self.own.extend(now.map(|now| (d, now)));
+        }
+        // Every use of a variable says whether another name may write into what it holds.
+        let given = (self.fixed.given.get())
+            .zip(old)
+            .and_then(|(was, old)| given_again(was, (old, hir, o), again));
+        if let Some(now) = &given {
+            same &= (self.fixed.given.get()).is_some_and(|was| same_paths(was, now));
+        }
+        if same {
+            if let Some(now) = given {
+                self.fixed.given = OnceCell::from(now);
+            }
+            return None;
+        }
+        let given = given.or_else(|| self.fixed.given.get().cloned());
+        let own = std::mem::take(&mut self.own);
+        let now = FnWrites::sum((hir, o), &own, given);
+        let was = std::mem::replace(self, now);
+        self.own = own;
+        Some(was)
+    }
+
+    /// They are what one walk over the whole program gives.
+    #[cfg(debug_assertions)]
+    pub(super) fn assert_read_again(&self, hir: Whole<'_>, o: Overview<'_>) {
+        let all = fn_writes(hir, o, true);
+        let same = all.own == self.own
+            && all.places == self.places
+            && all.variables == self.variables
+            && all.fixed.assigned == self.fixed.assigned
+            && (self.fixed.given.get()).is_none_or(|g| g == all.fixed.given(hir));
+        assert!(same, "ICE: reread: what functions store");
     }
 }
 
@@ -477,7 +433,7 @@ pub(super) fn fn_writes(hir: Whole<'_>, o: Overview<'_>) -> FnWrites {
 /// function stores is handed on to its callers, and by each of them where that is news.
 fn summary(
     (hir, o): (Whole<'_>, Overview<'_>),
-    own: Vec<(hir::DefId, Writes, Vec<hir::DefId>)>,
+    own: Vec<(hir::DefId, Writes, Cow<'_, [hir::DefId]>)>,
     variables: bool,
 ) -> Summary {
     let at: FxHashMap<hir::DefId, usize> = (own.iter().enumerate())
@@ -488,7 +444,7 @@ fn summary(
         if w.all {
             continue;
         }
-        for c in calls {
+        for c in calls.iter() {
             if let Some(&c) = at.get(c) {
                 // A function's calls come together: this finds the repeated ones.
                 if callers[c].last() != Some(&i) {
@@ -519,7 +475,7 @@ fn summary(
         writes[i] = w;
     }
     let fns: FxHashMap<hir::DefId, Writes> = ids.into_iter().zip(writes).collect();
-    let mut hooks = Writes::default();
+    let (mut hooks, mut own_hooks) = (Writes::default(), Writes::default());
     for d in hir.all_defs(o) {
         if let hir::Def::Adt(a) = d {
             let std = a
@@ -536,11 +492,35 @@ fn summary(
                 }
                 if let Some(w) = fns.get(&h) {
                     hooks.add(w);
+                    if !std {
+                        own_hooks.add(w);
+                    }
                 }
             }
         }
     }
-    Summary { fns, hooks }
+    Summary {
+        fns,
+        hooks,
+        own_hooks,
+    }
+}
+
+/// The constructor `new` of class `d` runs, if it has one; `None` where the values of its fields, or a
+/// class it extends, may run other code.
+fn made_by(hir: Whole<'_>, d: hir::DefId) -> Option<Option<hir::DefId>> {
+    let hir::Def::Adt(a) = hir.def(d) else {
+        return None;
+    };
+    let mut values = (a.fields.iter().filter_map(|f| f.default.as_ref()))
+        .chain(a.inherited_inits.iter().map(|i| &i.init));
+    if values.any(velt_sema::effects::may_change_memory) {
+        return None;
+    }
+    match a.ctor {
+        None if a.base.is_some() => None,
+        ctor => Some(ctor),
+    }
 }
 
 impl FnLower<'_, '_> {
@@ -557,6 +537,54 @@ impl FnLower<'_, '_> {
     /// [`writes_of`]: Self::writes_of
     pub(super) fn variable_writes(&mut self, e: &hir::Expr) -> Writes {
         self.writes_with(e, true)
+    }
+
+    /// May evaluating `e` write a member `name` of an object: does it, or a function it calls by name,
+    /// store in one or run code not known here? `new C()` runs its constructor. What a hook of std's
+    /// own types stores (std's inspect methods) is no member of the program's.
+    pub(super) fn may_write_member(&mut self, e: &hir::Expr, name: &str) -> bool {
+        if self.reads_may_run_code() {
+            return true;
+        }
+        let hir = self.cx.hir;
+        let (mut w, mut calls) = (Writes::default(), vec![]);
+        let mut called = vec![];
+        walk_expr_writes(e, &mut |x| match &x.kind {
+            hir::ExprKind::New { def, .. } => match made_by(hir, *def) {
+                Some(ctor) => calls.extend(ctor),
+                None => w.all = true,
+            },
+            _ => {
+                if let Apart::Calls(f) = w.direct(hir, x, &[], &mut calls) {
+                    called.push(match f.kind {
+                        hir::ExprKind::Local(l, _) => self.const_closures.get(&l).copied(),
+                        _ => None,
+                    });
+                }
+            }
+        });
+        for c in called {
+            match c {
+                Some(c) => calls.push(c),
+                None => return true,
+            }
+        }
+        for c in calls {
+            if let Some(cw) = self.cx.fn_writes_of(c, false) {
+                w.add(&cw);
+            }
+        }
+        w.add(&self.cx.own_hook_writes());
+        let named = |&(d, i): &(hir::DefId, u32)| {
+            let fields = &self.cx.adt_def(d).fields;
+            fields.get(i as usize).is_none_or(|f| f.name == name)
+        };
+        // A static field of a class is a variable of the module (`C.m`).
+        let is_static = |d: &hir::DefId| match hir.def(*d) {
+            hir::Def::Global(g) => g.name.rsplit_once('.').is_some_and(|(_, f)| f == name),
+            _ => true,
+        };
+        w.all || w.any_field || w.fields.iter().any(named) || w.globals.iter().any(is_static)
     }
 
     /// `const f = () => …`: calls of `f` run that closure (`variable_writes`).
@@ -576,10 +604,11 @@ impl FnLower<'_, '_> {
             w.all = true;
             return w;
         }
+        let keep = self.cx.glue_slots.keep_all;
         let table = self
             .cx
             .fn_writes
-            .get_or_insert_with(|| record::table(|o| fn_writes(hir, o)));
+            .get_or_insert_with(|| record::table(|o| fn_writes(hir, o, keep)));
         let mut calls = vec![];
         walk_expr_writes(e, &mut |x| match w.direct(hir, x, &[], &mut calls) {
             Apart::No => {}
@@ -632,11 +661,19 @@ impl super::Cx<'_> {
         super::record::answer(what, (), |_| self.writes_table(variables).hooks.clone())
     }
 
+    /// [`Self::hook_writes`] of the program's own types.
+    pub(super) fn own_hook_writes(&mut self) -> Writes {
+        super::record::answer("own_hook_writes", (), |_| {
+            self.writes_table(false).own_hooks.clone()
+        })
+    }
+
     fn writes_table(&mut self, variables: bool) -> &Summary {
         let hir = self.hir;
+        let keep = self.glue_slots.keep_all;
         let table = self
             .fn_writes
-            .get_or_insert_with(|| record::table(|o| fn_writes(hir, o)));
+            .get_or_insert_with(|| record::table(|o| fn_writes(hir, o, keep)));
         match variables {
             false => &table.places,
             true => &table.variables,

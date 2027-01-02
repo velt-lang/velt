@@ -693,7 +693,7 @@ impl FnCx<'_, '_> {
         let lit = self.mk(
             H::AdtLit {
                 def: d,
-                type_args,
+                type_args: type_args.into(),
                 fields,
                 converted: hir::Conversion::No,
                 spread: None,

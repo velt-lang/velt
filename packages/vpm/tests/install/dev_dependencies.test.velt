@@ -1,0 +1,128 @@
+// `devDependencies`: what the package itself is built with, and nobody who depends on it.
+
+import { WORKSPACE_FILE } from "registry-core";
+import { readFileSync } from "velt/fs";
+import { join } from "velt/path";
+import { describe, expect, it } from "velt/test";
+import { install, installWorkspace } from "../../src/install/install";
+import { GraphPackage, Installed } from "../../src/install/installed";
+import { recordFile, writeRecord } from "../../src/install/record";
+import { publish } from "../../src/registry/publish";
+import { Workspace } from "../../src/workspace/workspace";
+import { makePackage, put } from "../registry/_packages";
+import { LOCKED, lockIn, packageOf, PLAIN, World } from "./_world";
+
+function names(installed: Installed): string[] {
+  return installed.packages.map((p: GraphPackage): string => p.name);
+}
+
+function dependenciesOf(installed: Installed, name: string): string[] {
+  return [...packageOf(installed, name).dependencies.keys()].sort();
+}
+
+const DEV_GONE = `devDependencies: { gone: { path: "../gone" } }`;
+
+describe("a package's dev dependencies", () => {
+  it("are installed and locked for itself", async () => {
+    const w = new World();
+    await w.publish("json", "1.0.0");
+    await w.publish("kit", "1.0.0", `dependencies: { json: "1" }`);
+    w.depends("", `devDependencies: { kit: "1" }`);
+    const installed = await w.install();
+    expect(names(installed)).toEqual(["app", "json", "kit"]);
+    expect(dependenciesOf(installed, "app")).toEqual(["kit"]);
+    expect(w.locked("kit")).toBe("1.0.0");
+    expect((await w.install(LOCKED)).lockChanged).toBe(false);
+  });
+
+  it("are not followed in what it depends on, wherever that is from", async () => {
+    const w = new World();
+    w.local("near", DEV_GONE);
+    const far = makePackage("far", "1.0.0", `${DEV_GONE}, dependencies: { }`);
+    const entry = await publish(far, w.loc);
+    expect(entry.dependencies.size).toBe(0);
+    w.depends(`near: { path: "../near" }`, `devDependencies: { far: "1" }`);
+    const installed = await w.install();
+    expect(names(installed)).toEqual(["app", "far", "near"]);
+    expect(dependenciesOf(installed, "near")).toEqual([]);
+  });
+
+  it("may depend back on it", async () => {
+    const w = new World();
+    w.local("kit", `dependencies: { app: { path: "../app" } }`);
+    w.depends("", `devDependencies: { kit: { path: "../kit" } }`);
+    const installed = await w.install();
+    // Once, with its dev dependencies.
+    expect(names(installed)).toEqual(["app", "kit"]);
+    expect(dependenciesOf(installed, "app")).toEqual(["kit"]);
+    expect(packageOf(installed, "kit").dependencies.get("app")).toBe(w.app);
+    expect((await w.install(LOCKED)).lockChanged).toBe(false);
+  });
+
+  it("need `allowNative` as any", async () => {
+    const w = new World();
+    w.local("db", `native: { c: { db: { sources: ["native/db.c"] } } }`);
+    w.depends("", `devDependencies: { db: { path: "../db" } }`);
+    expect(await w.error()).toContain("package `db` has native code");
+    w.depends("", `devDependencies: { db: { path: "../db" } }, allowNative: ["db"]`);
+    expect(names(await w.install())).toEqual(["app", "db"]);
+  });
+
+  it("are named as such where versions conflict", async () => {
+    const w = new World();
+    await w.publish("json", "1.0.0");
+    await w.publish("json", "2.0.0");
+    await w.publish("kit", "1.0.0", `dependencies: { json: "2" }`);
+    w.depends(`json: "1"`, `devDependencies: { kit: "1" }`);
+    const error = await w.error();
+    expect(error).toContain("\n  app 0.1.0 requires `json ^1`");
+    expect(error).toContain("\n  app 0.1.0 (devDependencies) → kit 1.0.0 requires `json ^2`");
+  });
+
+  it("are left out of the published manifest", async () => {
+    const w = new World();
+    const dir = makePackage("lib", "1.0.0", `${DEV_GONE}, dependencies: { json: "1" }`);
+    await publish(dir, w.loc);
+    const text = readFileSync(join(w.loc.registry, "lib/1.0.0/package.velt"));
+    expect(text).toContain(`dependencies: { json: "1" }`);
+    expect(text).not.toContain("devDependencies");
+    // The package's own stays as it is.
+    expect(readFileSync(join(dir, "package.velt"))).toContain(DEV_GONE);
+  });
+});
+
+describe("a workspace member's dev dependencies", () => {
+  /** `core`, whose tests use `kit`, which is built on `core`; and `site`, which uses `core`. */
+  async function repo(): Promise<{ w: World; dir: string }> {
+    const w = new World();
+    await w.publish("json", "1.0.0");
+    const dir = join(w.root, "repo");
+    const file = `members: ["*"], dependencies: { json: "1" }`;
+    put(dir, WORKSPACE_FILE, `export const workspace: Workspace = { ${file} };\n`);
+    const dev = `devDependencies: { kit: "workspace", json: "workspace" }`;
+    makePackage("core", "0.1.0", dev, join(dir, "core"));
+    makePackage("kit", "0.1.0", `dependencies: { core: "workspace" }`, join(dir, "kit"));
+    makePackage("site", "0.1.0", `dependencies: { core: "workspace" }`, join(dir, "site"));
+    return { w, dir };
+  }
+
+  it("are its own, and all are in the one lock", async () => {
+    const { w, dir } = await repo();
+    const core = await install(join(dir, "core"), w.loc, PLAIN);
+    expect(names(core)).toEqual(["core", "json", "kit"]);
+    expect(dependenciesOf(core, "core")).toEqual(["json", "kit"]);
+    const site = await install(join(dir, "site"), w.loc, LOCKED);
+    expect(names(site)).toEqual(["site", "core"]);
+    expect(dependenciesOf(site, "core")).toEqual([]);
+    expect(lockIn(dir).get("core")?.dependencies).toEqual(["json", "kit"]);
+    const all = await installWorkspace(Workspace.load(dir), null, w.loc, LOCKED);
+    expect(names(all)).toEqual(["core", "json", "kit", "site"]);
+  });
+
+  it("leave a record without npm packages of theirs", async () => {
+    const { w, dir } = await repo();
+    const core = join(dir, "core");
+    writeRecord(core, await install(core, w.loc, PLAIN), w.loc, PLAIN);
+    expect(readFileSync(recordFile(core, null))).toContain(`"devNpm": []`);
+  });
+});

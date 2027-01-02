@@ -129,7 +129,7 @@ impl FnLower<'_, '_> {
         };
         let rec = self
             .cx
-            .symbol_record(id, described.then_some(desc.as_str()));
+            .symbol_record(id.get(), described.then_some(desc.as_str()));
         Operand::Const(vir::Const::Static(rec), Ty::Ptr)
     }
 

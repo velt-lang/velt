@@ -52,7 +52,7 @@ impl Store {
 /// The definition of `f`: from its first place to the last line it has in that file.
 fn extent(f: &Function) -> Option<Extent> {
     let start = f.first_loc()?;
-    let vars = f.locals.iter().filter_map(|l| Some(l.debug.as_ref()?.decl));
+    let vars = f.locals.iter().filter_map(|l| Some(l.debug()?.decl));
     let locs = f.locs.iter().flatten().flatten().copied().chain(vars);
     let own = locs.filter(|l| l.file == start.file).map(|l| l.line);
     let start = SrcLoc {
@@ -90,6 +90,7 @@ pub(super) fn emit(program: &Program, target: &str, optimize: bool, store: &Stor
         target: target.into(),
         optimize,
         cpu: None,
+        library: false,
     };
     let mut program = program.clone();
     let made = emit_object_keeping(&mut program, &opts, None, store, &mut vec![]);
@@ -102,6 +103,7 @@ pub(super) fn try_emit(program: &Program, target: &str, store: &Store) -> Result
         target: target.into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     let mut program = program.clone();
     let made = emit_object_keeping(&mut program, &opts, None, store, &mut vec![]);
@@ -376,7 +378,7 @@ fn an_out_pointer_is_part_of_the_shape() {
     let program = Program::default();
     let shape = |name: Option<&str>, ret| {
         let mut f = Function::new("f".into(), vec![Ty::I64, Ty::Ptr], ret, Linkage::Internal);
-        f.locals[1].name = name.map(str::to_string);
+        f.locals[1].set_name(name.map(str::to_string));
         crate::call_shape(&program, &f)
     };
     assert_eq!(shape(None, Ty::Unit), shape(Some("p"), Ty::Unit));
@@ -428,6 +430,7 @@ fn a_missing_function_is_named() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     emit(&program, &opts.target, false, &first);
     let mut kept = first.made();

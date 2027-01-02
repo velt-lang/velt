@@ -4,8 +4,9 @@
 //! the time to lower and compile follows.
 //!
 //! Counted is what the program is lowered to (`--emit vir`), before anything is taken from the
-//! build cache, std's cached objects or a prebuilt hook module: how much of it a build compiles
-//! itself depends on what the machine has built before, and this does not. For one target, so that
+//! build cache, std's cached objects or a prebuilt hook module, and with std checked with it, not
+//! as a unit: how much of it a build compiles itself depends on what the machine has built before,
+//! and this does not. For one target, so that
 //! the counts are the same on each system.
 //!
 //! `function_counts/<program>.txt` holds the two and how they fall to the modules. A build may
@@ -53,7 +54,7 @@ fn counts(program: &Path) -> Counts {
         .args(["--emit", "vir", "--target", TARGET])
         .env("VELT_HOME", dir.path())
         .env("VELT_BUILD_CACHE", "off")
-        .env_remove("VELT_UNITS")
+        .env("VELT_UNITS", "off")
         .output()
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
@@ -284,7 +285,10 @@ fn a_symbol_tells_its_module() {
     let of = [
         ("_V3stdP3netP3urlP5parseN8parseUrl", "std/net/url"),
         ("_V3stdP4langP5hooksP8str__keyN9strEquals", "std/lang/hooks"),
-        ("_V13http_2dserverP5serveN5serve_T3u32$poll", "http-server"),
+        (
+            "_V4veltP3netP4httpP6serverP5serveN5serve_T3u32$poll",
+            "velt/net/http/server",
+        ),
         ("_V13_3cmade_3e__aP1bN1c", "<made>_a"),
         ("_Gdrop_53Option_3cfn_28_29", "drop glue"),
         ("_V4main$poll", "the program"),

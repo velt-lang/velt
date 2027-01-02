@@ -1,0 +1,26 @@
+// An awaited writer can replace a field, but not a reference held across the await.
+interface Shape {
+  area(): number;
+}
+class Rect implements Shape {
+  constructor(public width: number, public height: number) {}
+  area(): number {
+    return this.width * this.height;
+  }
+}
+class Draw {
+  constructor(public geometry: Shape) {}
+}
+async function replace(d: Draw): Promise<Draw> {
+  await Promise.resolve(0);
+  d.geometry = new Rect(3, 4);
+  return d;
+}
+async function run(): Promise<void> {
+  const d = new Draw(new Rect(1, 2));
+  const kept = d.geometry as Rect;
+  const w = (d.geometry as Rect).width;
+  const changed = await spawn(replace(d));
+  console.log(w, (changed.geometry as Rect).height, kept.height);
+}
+await run();

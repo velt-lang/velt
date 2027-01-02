@@ -6,7 +6,7 @@
 // Each request does WORK lookups (`/heavy`: 10 × WORK) and answers with a checksum, so a poll
 // is long enough for a process-wide lock to show. bench/http/modlock/run.sh measures it.
 
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 import { args } from "velt/process";
 
 const KEYS = 32;

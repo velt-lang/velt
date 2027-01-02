@@ -117,7 +117,8 @@ fn layout_and_signature_changes_restart() {
         &sig("n: number", "label(2)"),
         &sig("n: number, m: number", "label(2, 3)"),
     );
-    assert_eq!(reason, "the signature of label changed");
+    // `label` gets a slot of its own, but `main`, which calls it, already ran.
+    assert_eq!(reason, "main changed (it already ran)");
 }
 
 /// An object type without a name is another type once a field changes, whatever its last one is: a
@@ -203,16 +204,14 @@ fn module_state_edits_swap_unless_the_layout_changes() {
 /// `Node` is not counted: each one is handed over to the array.
 const UNCOUNTED: &str = "class Node { v: number = 0; }
 let saved: Node[] = [];
-function put(n: Node) { saved.push(n); }
-function make(): number { const a = new Node(); put(a); return saved.length; }
+function make(): number { const a = new Node(); saved.push(a); return saved.length; }
 async function main() { console.log(make()); await sleep(1); }
 ";
 
 /// [`UNCOUNTED`] after an edit that keeps using a `Node` after storing it twice: counted.
 const COUNTED: &str = "class Node { v: number = 0; }
 let saved: Node[] = [];
-function put(n: Node) { saved.push(n); }
-function make(): number { const a = new Node(); put(a); put(a); a.v += 1; return saved.length; }
+function make(): number { const a = new Node(); saved.push(a); saved.push(a); a.v += 1; return saved.length; }
 async function main() { console.log(make()); await sleep(1); }
 ";
 
@@ -231,30 +230,33 @@ fn host_reload(
     let flags = super::Report {
         verbose: false,
         details: false,
+        hands: false,
+        behind: true,
     };
     super::reload_with(session, &opts, flags, carried, |_| load)
 }
 
-/// A version that fails after lowering (a C library that does not load) never ran: the next
-/// version is compared with the running one, not with it (#2653). Here the failed version
-/// starts counting `Node`, and the fixed one that follows must restart.
-#[test]
-fn a_version_that_failed_after_lowering_is_not_the_baseline() {
-    use crate::dev::handover::reload::Reloaded;
+/// A host that runs `source`.
+fn running(source: &str) -> (DevSession, super::Carried) {
     let mut sess = Session::new();
     sess.counted_seed = Some(velt_vir::CountedSeed::default());
+    sess.keep_lowering = super::warm_enabled();
+    sess.closures_before = Some(Default::default());
     let opts = BuildOptions {
         input: PathBuf::from("main.velt"),
-        root_source: Some(UNCOUNTED.to_string()),
+        root_source: Some(source.to_string()),
         ..BuildOptions::default()
     };
     let first = driver::compile_for_jit(&mut sess, &opts).expect("v1");
     let mut session = DevSession::new(&crate::dev::process_statics::symbol_table());
     session.load(&first).expect("load");
-    let mut carried = super::Carried {
+    let carried = super::Carried {
+        c: false,
         seed: sess.counted_seed.take(),
+        params: sess.dev_params.clone(),
         own: None,
         interfaces: None,
+        retired: Default::default(),
         kept: None,
         kept_own: None,
         kept_files: None,
@@ -263,8 +265,31 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         kept_lowering: None,
         dev_program: None,
         ahead: Default::default(),
-        closures: Default::default(),
+        library: None,
+        lasting: driver::lasting::library(),
+        refused: false,
+        generators: vec![],
+        c_libs: vec![],
+        open_libs: None,
+        c_inputs: vec![],
+        known: true,
+        unlike: false,
+        handed: None,
+        stale: Default::default(),
+        stand_for: vec![],
+        keeper: Default::default(),
+        closures: sess.closures.take().unwrap_or_default(),
     };
+    (session, carried)
+}
+
+/// A version that fails after lowering (a C library that does not load) never ran: the next
+/// version is compared with the running one, not with it (#2653). Here the failed version
+/// starts counting `Node`, and the fixed one that follows must restart.
+#[test]
+fn a_version_that_failed_after_lowering_is_not_the_baseline() {
+    use crate::dev::handover::reload::Reloaded;
+    let (mut session, mut carried) = running(UNCOUNTED);
     let failed = host_reload(
         &mut session,
         &mut carried,
@@ -272,8 +297,37 @@ fn a_version_that_failed_after_lowering_is_not_the_baseline() {
         Err("no library".into()),
     );
     assert!(matches!(failed, Reloaded::Failed { .. }), "{failed:?}");
-    match host_reload(&mut session, &mut carried, COUNTED, Ok(())) {
-        Reloaded::Restart { reason, .. } => assert_eq!(reason, "class Node is now counted"),
+    // Nor is one that only a restart takes in, when the program goes on without it.
+    for _ in 0..2 {
+        match host_reload(&mut session, &mut carried, COUNTED, Ok(())) {
+            Reloaded::Restart { reason, .. } => assert_eq!(reason, "class Node is now counted"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let back = host_reload(&mut session, &mut carried, UNCOUNTED, Ok(()));
+    assert!(matches!(back, Reloaded::Swapped { .. }), "{back:?}");
+}
+
+/// A closure that such a version doesn't have is still the running program's: put back, it is the one
+/// it was.
+#[test]
+fn a_closure_a_failed_version_lacks_keeps_its_number() {
+    use crate::dev::handover::reload::Reloaded;
+    const TWO: &str = "function made(n: number): (() => string)[] {
+  return [
+    () => `a ${n}`,
+    () => `b ${n + 1}`,
+  ];
+}
+async function main() { for (const f of made(1)) { console.log(f()); } await sleep(1); }
+";
+    let (mut session, mut carried) = running(TWO);
+    let one = TWO.replace("    () => `a ${n}`,\n", "");
+    let failed = host_reload(&mut session, &mut carried, &one, Err("no library".into()));
+    assert!(matches!(failed, Reloaded::Failed { .. }), "{failed:?}");
+    match host_reload(&mut session, &mut carried, TWO, Ok(())) {
+        Reloaded::Swapped { .. } => {}
+        Reloaded::Restart { reason, .. } => panic!("restarted: {reason}"),
         other => panic!("{other:?}"),
     }
 }
@@ -587,7 +641,7 @@ fn other_edits_reload_cold() {
     };
     let sig = WARM_MAIN.replace("score(xs: number[])", "score(xs: Array<number>)");
     assert!(refused(&[("main.velt", &sig)]).contains("`score` changed"));
-    let added = format!("{WARM_MAIN}function extra() {{}}\n");
+    let added = format!("{WARM_MAIN}class Extra {{}}\n");
     assert!(refused(&[("main.velt", &added)]).contains("outside the functions"));
     let util = "export function label(n: number) { return n; }\n";
     let why = refused(&[("util.velt", util)]);

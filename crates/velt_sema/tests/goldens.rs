@@ -341,13 +341,13 @@ fn golden_arith() {
     let u8_lits = exprs
         .iter()
         .filter(|e| {
-            matches!(e.kind, E::Lit(hir::Lit::Int(5)))
+            matches!(e.kind, E::Lit(hir::Lit::Int(n)) if n.get() == 5)
                 && *p.types.kind(e.ty) == TyKind::Int(hir::IntTy::U8)
         })
         .count();
     assert_eq!(u8_lits, 1);
     assert!(exprs.iter().any(|e| matches!(&e.kind, E::Cast(inner)
-        if matches!(inner.kind, E::Lit(hir::Lit::Int(300))) && *p.types.kind(inner.ty) == TyKind::Int(hir::IntTy::I64))
+        if matches!(inner.kind, E::Lit(hir::Lit::Int(n)) if n.get() == 300) && *p.types.kind(inner.ty) == TyKind::Int(hir::IntTy::I64))
         && *p.types.kind(e.ty) == TyKind::Int(hir::IntTy::U8)));
     // `!(a <= b) && true || false` → Logical.
     assert!(exprs.iter().any(|e| matches!(

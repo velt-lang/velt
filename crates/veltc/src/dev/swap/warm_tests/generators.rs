@@ -133,3 +133,48 @@ function main() { console.log(names(), text({ left: twice(4), right: \"b\" })); 
         ],
     );
 }
+
+/// A version built ahead of need is taken while what it read is there as it was: the code generated for it
+/// is no file, but what it was generated from counts, and so do the generators' own files.
+#[test]
+fn a_version_built_ahead_counts_what_its_code_was_generated_from() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let main = "import { describe } from \"./_generators/index\";
+import { Row } from \"./row\";
+function main() { console.log(describe<Row>(), JSON.stringify(JSON.parse<Row>(`{\"n\":1}`))); }
+";
+    let row = "export type Row = { n: number };\n";
+    write(dir.path(), &LIBRARY);
+    write(dir.path(), &[("main.velt", main), ("row.velt", row)]);
+    let opts = BuildOptions {
+        input: dir.path().join("main.velt"),
+        ..BuildOptions::default()
+    };
+    let mut sess = Session::new();
+    if let Err(e) = driver::compile_for_jit(&mut sess, &opts) {
+        panic!("{e:?}: {}", sess.render_diagnostics());
+    }
+    let generated = |p: &std::path::Path| p.starts_with(crate::generate::GENERATED_DIR);
+    let wrote = sess.sm.files().filter(|(_, f)| generated(&f.path)).count();
+    assert!(wrote >= 2, "the library's code and JSON's: {wrote}");
+    // What isn't as it was read: files, and what the generators read, each by itself.
+    let others = || {
+        let files = crate::dev::read_files_ahead(&sess);
+        let files = files.iter().filter(|f| !f.is_current());
+        let mut others: Vec<String> = files.map(|f| f.path.display().to_string()).collect();
+        let one = |line: &&String| !driver::stamp::holds(std::slice::from_ref(line));
+        others.extend(sess.generator_inputs.iter().filter(one).cloned());
+        others
+    };
+    assert_eq!(others(), Vec::<String>::new(), "nothing changed");
+    for (file, text) in [
+        ("row.velt", row),
+        ("_generators/gen.velt", LIBRARY[1].1),
+        ("_generators/index.velt", LIBRARY[0].1),
+    ] {
+        write(dir.path(), &[(file, &format!("{text}\n// edited\n"))]);
+        assert!(!others().is_empty(), "{file} was edited");
+        write(dir.path(), &[(file, text)]);
+        assert_eq!(others(), Vec::<String>::new(), "{file} is as it was");
+    }
+}

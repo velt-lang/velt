@@ -1,0 +1,4 @@
+// `any_call_reads_first` where an argument replaces the method by one way alone: `Object.defineProperty`.
+const o: any = { m: (k: any): any => "a" + k, n: 0 };
+function swap(): number { Object.defineProperty(o, "m", { value: (k: any): any => "b" + k, configurable: true, writable: true }); return 1; }
+console.log(o.m(swap()), o.m(0));

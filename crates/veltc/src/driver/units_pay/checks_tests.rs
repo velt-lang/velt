@@ -1,4 +1,4 @@
-use super::{Checks, PAUSES};
+use super::{Checks, LIMITS};
 
 /// The rounds of a program whole and by the unit.
 type Rounds = (usize, usize);
@@ -6,6 +6,11 @@ type Rounds = (usize, usize);
 /// Which of the checks of `programs`, one after another, go by the unit, and after which a whole
 /// one had told that the rounds before were few enough.
 fn checks(programs: impl IntoIterator<Item = Rounds>) -> (Vec<usize>, Vec<usize>) {
+    checks_of(false, programs)
+}
+
+/// [`checks`] of a `large` program or not.
+fn checks_of(large: bool, programs: impl IntoIterator<Item = Rounds>) -> (Vec<usize>, Vec<usize>) {
     let mut note = Checks::default();
     let (mut by_unit, mut told) = (vec![], vec![]);
     for (k, (whole, unit)) in programs.into_iter().enumerate() {
@@ -13,7 +18,7 @@ fn checks(programs: impl IntoIterator<Item = Rounds>) -> (Vec<usize>, Vec<usize>
         if goes {
             by_unit.push(k);
         }
-        note = note.after(goes, if goes { unit } else { whole });
+        note = note.after(goes, if goes { unit } else { whole }, large);
         // Every step goes through the note's text.
         let text = note.text();
         let words: Vec<&str> = text.split_whitespace().collect();
@@ -39,6 +44,20 @@ fn a_program_goes_whole_when_the_unit_takes_more_than_twice_the_rounds() {
     }
     for over in [(1, 3), (1, 4), (2, 5), (4, 13)] {
         assert_eq!(same(over), [0, 4], "{over:?}");
+    }
+}
+
+/// Each round of a large program costs more than the unit saves. Its first check is whole
+/// (`Note::not_for_large`), which this rule alone doesn't have: the first try pays it here.
+#[test]
+fn a_large_program_goes_whole_when_the_unit_takes_a_round_more() {
+    let same = |rounds: Rounds| checks_of(true, [rounds; 200]).0;
+    for few in [(1, 1), (2, 1), (3, 3)] {
+        assert_eq!(same(few).len(), 200 - usize::from(few.0 == 3), "{few:?}");
+    }
+    // 20 whole checks after the first try, then 40, 80 and 100.
+    for more in [(1, 2), (2, 3), (1, 4)] {
+        assert_eq!(same(more), [0, 21, 62, 143], "{more:?}");
     }
 }
 
@@ -92,7 +111,7 @@ fn no_two_telling_checks_are_within_a_pause() {
         let told = checks(programs).1;
         some += told.len();
         close += (told.windows(2))
-            .filter(|w| w[1] - w[0] <= PAUSES.0)
+            .filter(|w| w[1] - w[0] <= LIMITS.pauses.0)
             .count();
     }
     assert!(some > 1000, "{some} telling checks");

@@ -207,9 +207,13 @@ pub fn compute<'a>(
 }
 
 impl ValueParams {
-    /// Of the finished program `hir`, in which only the definitions `again` may do something else
-    /// than in the one these are of: does every function that was there have the same?
-    pub fn read_again(&mut self, hir: &Program, again: &[DefId]) -> bool {
+    /// Makes these those of the finished program `hir`, in which only the definitions `again` may do
+    /// something else than in the one they are of. `moved`: the numbers that are other functions' now.
+    pub fn read_again(&mut self, hir: &Program, again: &[DefId], moved: &[DefId]) {
+        if !moved.is_empty() {
+            // Their callers may be anywhere, so every body is read.
+            return *self = of_program(hir);
+        }
         let edited: Vec<(DefId, &FnDef)> = (again.iter())
             .filter_map(|&d| match hir.def(d) {
                 Def::Fn(f) => Some((d, f)),
@@ -218,6 +222,12 @@ impl ValueParams {
             .collect();
         let captures = captures(&edited);
         let mut other = false;
+        // One that is gone has no caller left.
+        for d in again.iter().filter(|d| matches!(hir.def(**d), Def::Absent)) {
+            self.params.remove(d);
+            self.bits.remove(d);
+            other |= self.parts.remove(d).is_some();
+        }
         let mut params = vec![];
         for &(d, f) in &edited {
             let part = part_of(d, f, &Lowered(hir), &captures);
@@ -228,23 +238,30 @@ impl ValueParams {
             other |= was.as_ref().unwrap_or(&Part::default())
                 != self.parts.get(&d).unwrap_or(&Part::default());
             match self.params.get(&d) {
-                Some(&n) if n != f.params.len() => return false,
+                Some(&n) if n != f.params.len() => return *self = of_program(hir),
                 Some(_) => {}
                 None => params.push((d, f.params.len())),
             }
         }
         if !other {
-            self.params.extend(params);
-            return true;
+            return self.params.extend(params);
         }
         let fns: Vec<(DefId, &FnDef)> = fns_of(hir).collect();
-        let now = of_parts(&fns, std::mem::take(&mut self.parts));
-        let same = (self.params.iter())
-            .all(|(d, n)| now.params.get(d) == Some(n) && now.bits.get(d) == self.bits.get(d))
-            && now.methods == self.methods
-            && (self.ctors.iter()).all(|(d, c)| now.ctors.get(d).is_none_or(|n| n == c));
-        *self = now;
-        same
+        *self = of_parts(&fns, std::mem::take(&mut self.parts));
+    }
+}
+
+impl ValueParams {
+    /// Do the bodies `fns`, which are all closures of those among them, do with their params what they
+    /// did when these answers were made?
+    pub(crate) fn say_the_same<'a>(&self, fns: &[(DefId, &FnDef)], calls: &dyn Calls<'a>) -> bool {
+        let captures = captures(fns);
+        fns.iter().all(|&(d, f)| {
+            let was = self.parts.get(&d);
+            let now = part_of(d, f, calls, &captures);
+            self.params.get(&d) == Some(&f.params.len())
+                && was.map_or(now == Part::default(), |was| *was == now)
+        })
     }
 }
 

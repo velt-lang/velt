@@ -3,7 +3,9 @@
 
 use velt_common::Span;
 
-use super::{Body, CallSig, Decorator, Expr, FnDecl, FnSig, GenericParam, Ident, TypeExpr};
+use super::{
+    ArrowParam, Body, CallSig, Decorator, Expr, FnDecl, FnSig, GenericParam, Ident, TypeExpr,
+};
 
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -165,4 +167,18 @@ pub struct CLibrary {
     /// function's calls leave. Additive.
     pub errno: bool,
     pub span: Span,
+}
+
+impl ArrowParam {
+    /// `name`, without a type or a default: `x` in `(x) => …`.
+    pub fn named(name: Ident) -> ArrowParam {
+        ArrowParam {
+            name,
+            pattern: None,
+            ty: None,
+            default: None,
+            optional: false,
+            rest: false,
+        }
+    }
 }

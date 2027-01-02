@@ -1,0 +1,6 @@
+// check: no leaks
+// A module constant nothing reads is made all the same where making it reads a field of a proxy: its
+// handler is asked, as in Node.
+import { used } from "./_unread_constants_proxy/kit";
+
+console.log(used());

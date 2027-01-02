@@ -265,7 +265,7 @@ impl FnCx<'_, '_> {
         };
         hir::Stmt {
             kind: S::If {
-                cond: self.mk(field, self.cx.ty.bool_, span),
+                cond: Box::new(self.mk(field, self.cx.ty.bool_, span)),
                 then: hir::Block {
                     stmts: then,
                     value: None,

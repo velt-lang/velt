@@ -152,6 +152,17 @@ impl<'p> Digests<'p> {
         Some(hashed((name, line, at.lo - begin - room, len)))
     }
 
+    /// A place in the body of the function `of`, from where that starts: its line and column follow,
+    /// as the function's own part has the lines of its body ([`Self::lines`]).
+    fn within(&self, of: Option<&Def>, at: Span) -> Option<Digest> {
+        match of {
+            Some(Def::Fn(f)) if f.span.file == at.file && f.span.lo <= at.lo => {
+                Some(hashed((at.lo - f.span.lo, at.hi.wrapping_sub(at.lo))))
+            }
+            _ => self.at(at),
+        }
+    }
+
     /// Where `d` starts and the part of its file its places are in ([`Own::place`]), also where it
     /// has no digest.
     pub fn place(&mut self, d: DefId) -> Option<Near> {
@@ -274,8 +285,9 @@ impl<'p> Digests<'p> {
             }
             Aside::Export(i) => hashed(&self.p.c_exports.get(i as usize)?.name),
             Aside::Slot(i) => {
-                let slots = &self.p.module_state.as_ref()?.slots;
-                hashed(self.name(*slots.get(i as usize)?)?)
+                let m = self.p.module_state.as_ref()?;
+                let at = *m.in_order().get(i as usize)?;
+                hashed(self.name(*m.slots.get(at as usize)?)?)
             }
         })
     }
@@ -324,6 +336,7 @@ impl<'p> Digests<'p> {
             Some(FnWrapped::Local(l)) => Some((0u8, l.0, "", vec![], "")),
             Some(FnWrapped::Fn(f, ts)) => Some((1, 0, self.name(*f)?, self.tys_of(ts)?, "")),
             Some(FnWrapped::Rest(l)) => Some((2, l.0, "", vec![], "")),
+            Some(FnWrapped::Method(l)) => Some((7, l.0, "", vec![], "")),
             Some(FnWrapped::Hidden(e)) => Some((3, 0, self.name(*e)?, vec![], "")),
             Some(FnWrapped::Entry(h)) => Some((4, 0, self.name(*h)?, vec![], "")),
             Some(FnWrapped::HiddenLocal(l, e)) => Some((5, l.0, self.name(*e)?, vec![], "")),
@@ -348,6 +361,14 @@ impl<'p> Digests<'p> {
             Some((m, own, hidden)) => Some((self.name(*m)?, *own, hidden)),
         };
         let targets = p.cpu_targets.get(&d);
+        let changes = match p.closure_changes.get(&d) {
+            None => None,
+            Some((alone, all)) => {
+                let of = p.defs.get(d.0 as usize);
+                let all = all.iter().map(|(n, at)| Some((n, self.within(of, *at)?)));
+                Some((*alone, all.collect::<Option<Vec<_>>>()?))
+            }
+        };
         Some(hashed((
             sets,
             upcasts?,
@@ -357,6 +378,7 @@ impl<'p> Digests<'p> {
             bounds,
             copied,
             decorators?,
+            changes,
         )))
     }
 }
@@ -371,10 +393,10 @@ impl Ty {
 }
 
 /// A set of definitions as the program has it.
-pub type DefSet = std::collections::HashSet<DefId>;
+pub type DefSet = rustc_hash::FxHashSet<DefId>;
 
 /// The program's sets of definitions that say something of each: part of its digest.
-pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 12] {
+pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 13] {
     [
         ("assigned_objects", &p.assigned_objects),
         ("kept_closures", &p.kept_closures),
@@ -386,6 +408,7 @@ pub fn sets_of_defs(p: &Program) -> [(&'static str, &DefSet); 12] {
         ("weak_crossed", &p.weak_crossed),
         ("arg_free_generic_fns", &p.arg_free_generic_fns),
         ("lock_free_callbacks", &p.lock_free_callbacks),
+        ("ends_uncaught", &p.ends_uncaught),
         ("viewless_callbacks", &p.viewless_callbacks),
         ("unchecked", &p.unchecked),
     ]

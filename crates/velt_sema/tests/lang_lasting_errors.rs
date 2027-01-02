@@ -43,14 +43,14 @@ fn an_error_that_lasts_starts_the_check_over_once() {
         .map(|d| d.message.as_str())
         .collect();
     assert_eq!(errors, ["mismatched types"]);
-    assert_eq!(rounds, 5, "more when each is turned off by itself");
+    assert_eq!(rounds, 3, "more when each is turned off by itself");
 
-    // One that is the same in every round (`settled_errors`) needs no check with everything off.
+    // One that is the same in every round (`settled_errors`) is told by the first.
     let before = velt_sema::check_rounds();
     let settled = "const wrong: number = \"text\";\n";
     let (_, diags) = load_src(&format!("{PROGRAM}{settled}")).check();
     assert_eq!(diags.iter().filter(|d| d.is_error()).count(), 1);
-    assert_eq!(velt_sema::check_rounds() - before, 2);
+    assert_eq!(velt_sema::check_rounds() - before, 1);
 
     // Without the error, and with one that only the first round reports (a class no error set
     // holds before the rounds find what the trap throws): no check with everything off.
@@ -64,7 +64,7 @@ fn an_error_that_lasts_starts_the_check_over_once() {
     ok_src(include_str!(
         "../../../tests/golden/lang/any_call_fn_type_named.velt"
     ));
-    assert_eq!(velt_sema::check_rounds() - before, 3);
+    assert_eq!(velt_sema::check_rounds() - before, 1);
 
     // Errors that a check with other types for some literals takes away: nor for them.
     let asked = include_str!("../../../tests/golden/lang/predicate_const_arrows_asked.velt");
@@ -76,5 +76,5 @@ try { console.log(call(h)); } catch (e) { console.log("caught"); }
 "#;
     let before = velt_sema::check_rounds();
     ok_src(&format!("{asked}{calls}"));
-    assert_eq!(velt_sema::check_rounds() - before, 4);
+    assert_eq!(velt_sema::check_rounds() - before, 2);
 }

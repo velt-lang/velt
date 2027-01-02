@@ -53,7 +53,7 @@ impl FnCx<'_, '_> {
         let variant = members.iter().position(|x| *x == m).unwrap_or(0) as u32;
         let kind = H::Variant {
             def,
-            type_args,
+            type_args: type_args.into(),
             variant,
             args: vec![value],
         };

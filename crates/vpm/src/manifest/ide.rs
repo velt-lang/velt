@@ -40,8 +40,19 @@ pub struct Hover {
     pub range: Range<u32>,
 }
 
-/// The completions at byte `offset` of manifest text `src`.
-pub fn completions(src: &str, offset: u32) -> Vec<Completion> {
+/// The fields of the object at `path` of a `package.velt`, or with `local` of a `package.local.velt`.
+fn fields_at(path: &[String], local: bool) -> Option<Vec<&'static Field>> {
+    let fields = schema::object_at(path)?.iter();
+    Some(match local && path.is_empty() {
+        true => (fields.filter(|f| !schema::NOT_LOCAL.contains(&f.key)))
+            .chain([&schema::NATIVE_FROM_SOURCE])
+            .collect(),
+        false => fields.collect(),
+    })
+}
+
+/// The completions at byte `offset` of manifest text `src`; `local`: of a `package.local.velt`.
+pub fn completions(src: &str, offset: u32, local: bool) -> Vec<Completion> {
     let scan = scan(src, offset);
     let Some(cursor) = scan.cursor else {
         return vec![];
@@ -49,7 +60,7 @@ pub fn completions(src: &str, offset: u32) -> Vec<Completion> {
     let written = &scan.frames[cursor.frame];
     match cursor.at {
         At::Key => {
-            let Some(fields) = schema::object_at(&written.path) else {
+            let Some(fields) = fields_at(&written.path, local) else {
                 return vec![];
             };
             let taken: Vec<&str> = written
@@ -102,10 +113,10 @@ pub fn completions(src: &str, offset: u32) -> Vec<Completion> {
     }
 }
 
-/// Hover text for the key under byte `offset`, if the schema knows it.
-pub fn hover(src: &str, offset: u32) -> Option<Hover> {
+/// Hover text for the key under byte `offset`, if the schema knows it; `local` as in [`completions`].
+pub fn hover(src: &str, offset: u32, local: bool) -> Option<Hover> {
     let (path, key, range) = scan(src, offset).hovered?;
-    let field = schema::field(schema::object_at(&path)?, &key)?;
+    let field = *fields_at(&path, local)?.iter().find(|f| f.key == key)?;
     let optional = if field.required { "" } else { "?" };
     Some(Hover {
         markdown: format!(

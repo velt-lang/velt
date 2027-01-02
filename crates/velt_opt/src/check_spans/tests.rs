@@ -55,7 +55,7 @@ fn program(ks: &[i128], shape: Shape) -> Program {
     let (hv, h) = (fb.local(Ty::Agg(hdr)), fb.local(Ty::Ptr));
     let header_len = Place {
         local: h,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     let from_header = matches!(
         shape,

@@ -26,6 +26,7 @@
 #![allow(dead_code)] // Until the unit is saved (#2943 M2).
 
 pub(crate) mod ast_refs;
+pub(crate) mod away;
 pub(crate) mod content;
 mod def_table;
 mod defs;
@@ -46,20 +47,25 @@ pub(crate) mod lazy_value;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod types;
 pub(crate) mod unit;
 #[cfg(test)]
 mod unit_tests;
 mod values;
 pub(crate) mod words;
 
+pub(crate) use defs::{adt_head, AdtHead};
 use std::rc::Rc;
 
+use crate::units::disk::bytes::Bytes;
 use rustc_hash::FxHashMap;
 use velt_common::FileId;
 
 /// How deeply decoded values may nest (boxes and containers), whatever stack there is: far more
 /// than a checked program's. A chain of a thousand operands (`a + b + ...`) nests a thousand
 /// levels, so the stack is what stops a decode first ([`with_decode_stack`]).
+///
+/// A `Box` counts as a level: each `else if` of a chain and each loop in a loop takes two.
 const MAX_DEPTH: u32 = 1 << 14;
 
 /// The stack a decode may use when its thread has not said how much there is
@@ -136,6 +142,8 @@ pub(crate) struct Writer {
     pub(crate) ast_bytes: usize,
     /// The program's own numbers, kept out of the bytes ([`content`]).
     aside: Option<content::Asides>,
+    /// No place is written ([`shape_of`]).
+    placeless: bool,
 }
 
 impl Writer {
@@ -151,6 +159,7 @@ impl Writer {
             module_files: Rc::default(),
             ast_bytes: 0,
             aside: None,
+            placeless: false,
         }
     }
 
@@ -172,6 +181,7 @@ impl Writer {
             module_files: Rc::default(),
             ast_bytes: 0,
             aside: None,
+            placeless: w.placeless,
         }
     }
 
@@ -266,7 +276,7 @@ pub(crate) struct Reader<'a> {
 /// What a unit's tables decoded on demand read from: the whole encoding, its file table and
 /// fragments (`DefTable`'s codec).
 pub(crate) struct Src {
-    pub(crate) bytes: Rc<Vec<u8>>,
+    pub(crate) bytes: Rc<Bytes>,
     pub(crate) files: Rc<Vec<FileId>>,
     pub(crate) frags: Rc<Frags>,
     /// The stack address the unit's readers stop at: the decode stack the unit was opened with
@@ -363,7 +373,7 @@ impl<'a> Reader<'a> {
         files: &'a [FileId],
         arena: &'a Arena,
     ) -> Reader<'a> {
-        let owned = Rc::new(bytes.to_vec());
+        let owned = Rc::new(Bytes::from(bytes.to_vec()));
         let files_rc = Rc::new(files.to_vec());
         match Frags::read(&owned, 0, files_rc, Some(arena as *const Arena)) {
             Some(frags) => {
@@ -387,7 +397,7 @@ impl<'a> Reader<'a> {
     ///
     /// As [`Reader::with_arena`]'s, for every value decoded from it, then or later.
     pub(crate) unsafe fn over_unit(
-        bytes: &'a Rc<Vec<u8>>,
+        bytes: &'a Rc<Bytes>,
         pos: usize,
         files: &'a Rc<Vec<FileId>>,
         arena: &'a Arena,
@@ -410,7 +420,7 @@ impl<'a> Reader<'a> {
     ///
     /// As [`Reader::with_arena`]'s, of the arena `frags` decode into.
     pub(crate) unsafe fn over_frags(
-        bytes: &'a Rc<Vec<u8>>,
+        bytes: &'a Rc<Bytes>,
         files: &'a Rc<Vec<FileId>>,
         frags: Rc<Frags>,
     ) -> Reader<'a> {
@@ -585,6 +595,9 @@ pub(crate) trait Codec: Sized {
     fn enc(&self, w: &mut Writer);
     /// The value, or (once the reader failed) any value.
     fn dec(r: &mut Reader) -> Self;
+    /// How many entries each list in it holds, `at` being its place (`unit::saved_lists`): of a
+    /// struct's fields, not of a list's entries.
+    fn lists(&self, _at: &str, _out: &mut Vec<(String, usize)>) {}
 }
 
 /// `Codec` for structs: `Name { field, … }`, in declaration order (`Name<'_> { … }` for one
@@ -600,6 +613,13 @@ macro_rules! structs {
             fn dec(r: &mut $crate::units::codec::Reader) -> Self {
                 // Struct expression fields are evaluated in the order written.
                 $ty { $($f: $crate::units::codec::Codec::dec(r)),* }
+            }
+            fn lists(&self, at: &str, out: &mut Vec<(String, usize)>) {
+                let $ty { $($f),* } = self;
+                $(
+                    let at_field = format!("{at}.{}", stringify!($f));
+                    $crate::units::codec::Codec::lists($f, &at_field, out);
+                )*
             }
         }
     )*};
@@ -729,10 +749,12 @@ pub(crate) use {enums, is_fielded, no_more, structs, tuples};
 
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use ast_refs::{Arena, AstNode};
+pub(crate) use content::names_types_from;
 pub(crate) use frags::Frags;
 #[allow(unused_imports)] // Until the unit is saved (#2943 M2).
 pub(crate) use unit::{
-    decode_unit, encode_unit, encode_unit_sized, unit_module_paths, Opened, FORMAT,
+    content_of, contents_of_all, decode_unit, encode_unit, encode_unit_sized, shape_of,
+    unit_module_paths, Opened, FORMAT,
 };
 
 impl Reader<'_> {

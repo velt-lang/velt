@@ -86,6 +86,7 @@ fn objects_carry_line_tables() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&program, &opts).unwrap();
         let file = object::File::parse(&*bytes).unwrap();
@@ -189,8 +190,8 @@ fn fib_with_variables() -> Program {
         .unwrap();
     for (local, name, line) in [(0, "n", 1), (6, "s", 5)] {
         let l = &mut fib.locals[local];
-        l.name = Some(name.into());
-        l.debug = Some(Box::new(vir::LocalDebug {
+        l.set_name(Some(name.into()));
+        l.set_debug(Some(vir::LocalDebug {
             decl: SrcLoc {
                 file: 0,
                 line,
@@ -281,6 +282,7 @@ fn objects_describe_variables() {
             target: triple.into(),
             optimize: false,
             cpu: None,
+            library: false,
         };
         let bytes = emit_object(&program, &opts).unwrap();
         let file = object::File::parse(&*bytes).unwrap();
@@ -323,6 +325,7 @@ fn freeing_the_code_after_compiling_writes_the_same_object() {
                 target: triple.into(),
                 optimize: false,
                 cpu: None,
+                library: false,
             };
             let kept = emit_object(&program, &opts).unwrap();
             let mut freed = program.clone();
@@ -389,7 +392,7 @@ fn ranges_size(function: crate::debug_info::FunctionLines) -> usize {
     let frame = Some(gimli::X86_64::RBP);
     let start = function.decl.unwrap();
     let lines = finished(&function, &program.files, start, &types, frame);
-    let mut unit = unit::Unit::of(&program);
+    let mut unit = unit::Unit::of(&program, false);
     let described = unit::Described {
         id: cranelift_module::FuncId::from_u32(0),
         size: function.size,
@@ -455,6 +458,7 @@ fn no_debug_info_without_locations() {
         target: "x86_64-unknown-linux-gnu".into(),
         optimize: false,
         cpu: None,
+        library: false,
     };
     let bytes = emit_object(&program, &opts).unwrap();
     let file = object::File::parse(&*bytes).unwrap();

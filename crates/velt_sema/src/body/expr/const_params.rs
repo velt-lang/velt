@@ -87,7 +87,7 @@ impl FnCx<'_, '_> {
                 }
                 E::Cast {
                     expr: Box::new(e.clone()),
-                    ty: const_type(e)?,
+                    ty: Box::new(const_type(e)?),
                 }
             }
             (E::Array(xs), TyKind::Array(el)) => {

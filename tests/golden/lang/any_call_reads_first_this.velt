@@ -1,0 +1,9 @@
+// `any_call_reads_first` where an argument replaces the method by one way alone: a field that a method writes to `this`, as the constructor did.
+class Q {
+  m: (k: any) => any;
+  constructor() { this.m = (k: any): any => "a" + k; }
+  again(): number { this.m = (k: any): any => "b" + k; return 1; }
+}
+const q = new Q();
+const o: any = q;
+console.log(o.m(q.again()), o.m(0));

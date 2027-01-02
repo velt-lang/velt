@@ -120,7 +120,7 @@ So the language server treats `package.velt` as a document kind of its own
    `crates/velt_lsp/src/registry.rs` and cached per session:
    - completion of versions inside a dependency's requirement, newest first, skipping yanked
      versions;
-   - completion of package names at a new key in `dependencies`, through the registry's search
+   - completion of package names at a new key in `dependencies` or `devDependencies`, through the registry's search
      (`velt for-compiler search`), writing the whole entry (`sqlite: "^0.3.1"`);
    - hover on a dependency: the latest version, whether the requirement matches it, the locked
      version, whether the package has native code;
@@ -140,7 +140,7 @@ import resolves.
 `velt add` edits the manifest without losing comments (`packages/vpm/src/manifest/edit.velt`):
 
 1. It splices text at syntax-tree spans: it replaces the value of an existing dependency key, or
-   inserts `name: "req"` before the closing `}` of `dependencies`, adding a `,` after the last
+   inserts `name: "req"` before the closing `}` of `dependencies` (`devDependencies` with `--dev`), adding a `,` after the last
    property when it has none (and a `dependencies` property when there is none).
 2. It formats the file with `velt_fmt`, which keeps comments.
 3. It reads the result again to validate it.

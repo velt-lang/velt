@@ -1,3 +1,2 @@
-action: restart
-reason: build::{closure#3} was removed, but live values may still call it
+action: swap
 stdout: one, edited, now, two 2 true, last now; before: one, edited, first, two 1 true

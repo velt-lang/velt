@@ -67,7 +67,7 @@ impl Toolchain {
             .env("VELT_BUILD_CACHE", self.dir.path().join("cache"))
             .env("VELT_STD_KNOWN_TRACE", "1")
             .env_remove("VELT_STD_KNOWN")
-            .env_remove("VELT_UNITS")
+            .env("VELT_UNITS", "off")
             .env_remove("VELT_STD_SUMMARY_EAGER")
             .env_remove("VELT_CHECK_ALL_STD")
             .env_remove("VELT_EAGER_STD");
@@ -92,13 +92,14 @@ impl Toolchain {
     fn check_by_units(&self, file: &Path) -> (bool, Answer) {
         let mut c = self.velt(&["check"]);
         c.env("VELT_UNITS", "2")
-            .env("VELT_UNITS_PACKAGES", "1")
+            .env("VELT_UNITS_PACKAGES", "all")
             .env("VELT_UNITS_DISK", self.dir.path().join("units"))
             .env("VELT_UNITS_MAKE", "1")
             .env_remove("VELT_UNITS_FREEZE");
         let (_, (code, out, said)) = answer(c.arg(file).output().unwrap());
-        let (units, rest): (Vec<&str>, Vec<&str>) =
-            said.lines().partition(|l| l.starts_with("velt-units: "));
+        let (units, rest): (Vec<&str>, Vec<&str>) = said
+            .split('\n')
+            .partition(|l| l.starts_with("velt-units: "));
         let served = units.iter().any(|l| l.contains("loaded from disk"));
         (served, (code, out, rest.join("\n")))
     }
@@ -602,11 +603,29 @@ const KNOWN_HARD: &[&str] = &[
     "lang/errors/json_private_fields.velt",
     "lang/errors/json_to_json_member.velt",
     "lang/errors/json_union_errors.velt",
+    "lang/errors/c_callback_state/main.velt",
+    "lang/errors/c_callback_state_below_std/main.velt",
+    "lang/errors/lock_callback_state_below_std.velt",
     "lang/errors/lock_callback_state_of_std.velt",
     "lang/errors/object_copies_dynamic_keys.velt",
     "lang/errors/object_copies_keys.velt",
     "lang/errors/rwlock_read_probe_m10.velt",
     "lang/errors/shared_fn_changes_buffer_view.velt",
+    // Functions C calls.
+    "lang/c_async/sort.velt",
+    "lang/c_callbacks/thread_any.velt",
+    "lang/c_callbacks/thread_throw.velt",
+    "lang/c_functions/at_exit.velt",
+    "lang/c_functions/choose.velt",
+    "lang/c_functions/null_argument.velt",
+    "lang/c_functions/sort.velt",
+    "lang/c_functions/table.velt",
+    "lang/c_functions/thread.velt",
+    "lang/c_functions/thread_throw.velt",
+    "lang/c_functions/throw.velt",
+    "lang/errors/c_callback_rules/main.velt",
+    "lang/errors/c_handle_rules/main.velt",
+    "lang/errors/c_str_rules/main.velt",
     "std/http_server/handler_bigint_capture.velt",
     "std/http_server/handler_new_encoder.velt",
     "std/species_copy_fallback.velt",
@@ -696,6 +715,27 @@ fn compare(what: &str, t: &Toolchain, check: impl Fn(&Path) -> (bool, Answer) + 
     eprintln!("{n} goldens compared, {used} of them with {what}");
 }
 
+/// A function under a lock and one C may call on any thread may not use module state, also state of
+/// std's that only what std's functions call uses: `velt check` says what a build says (the
+/// golden's errors), with the table and with every body.
+#[test]
+fn state_below_std_is_told_as_a_build_tells_it() {
+    let t = Toolchain::new();
+    for name in [
+        "lock_callback_state_below_std.velt",
+        "c_callback_state_below_std/main.velt",
+        "c_callback_state/main.velt",
+    ] {
+        let file = Path::new("tests/golden/lang/errors").join(name);
+        let errors = std::fs::read_to_string(repo().join(&file).with_extension("err")).unwrap();
+        let (_, (code, _, said)) = t.same(&file);
+        assert_eq!(code, Some(1), "{name}: {said}");
+        for line in errors.lines() {
+            assert!(said.contains(line), "{name}: no `{line}` in\n{said}");
+        }
+    }
+}
+
 #[test]
 fn goldens_check_the_same_with_the_table() {
     let t = Toolchain::new();
@@ -714,4 +754,53 @@ fn goldens_check_the_same_over_the_unit() {
     let made = t.check_by_units(Path::new("tests/golden/m1/hello.velt"));
     assert_eq!(made.1 .0, Some(0), "{made:?}");
     compare("std's unit", &t, |p| t.check_by_units(p));
+}
+
+/// The snapshots of std in `t`'s build cache.
+fn snapshots(t: &Toolchain) -> usize {
+    let versions = std::fs::read_dir(t.dir.path().join("cache")).unwrap();
+    (versions.flatten())
+        .filter_map(|v| std::fs::read_dir(v.path().join("std-snapshot/own")).ok())
+        .flatten()
+        .count()
+}
+
+/// The first check of a cache keeps which of std's files are the toolchain's, though its process ends
+/// without freeing what it loaded: each check after it compared all of them again. So do several at
+/// once, and one whose cache can't be written says the same.
+#[test]
+fn a_check_keeps_its_snapshot_of_std() {
+    let t = Toolchain::new();
+    let check = |k: usize| {
+        let program = t.dir.path().join(format!("a{k}.velt"));
+        std::fs::write(&program, format!("console.log([1, {k}].join());\n")).unwrap();
+        let mut velt = t.velt(&["check"]);
+        velt.arg(&program)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        velt.spawn().unwrap()
+    };
+    let ends_well = |child: std::process::Child| {
+        let out = child.wait_with_output().unwrap();
+        let said = text(&out.stderr);
+        assert!(out.status.success() && !said.contains("error"), "{said}");
+    };
+    ends_well(check(0));
+    assert_eq!(snapshots(&t), 1);
+    let cache = t.dir.path().join("cache");
+    std::fs::remove_dir_all(&cache).unwrap();
+    let at_once: Vec<_> = (0..4).map(check).collect();
+    at_once.into_iter().for_each(ends_well);
+    assert_eq!(snapshots(&t), 1);
+    ends_well(check(4));
+
+    // A file where its directory would be.
+    let version = std::fs::read_dir(&cache).unwrap().flatten();
+    let kept = version.map(|v| v.path().join("std-snapshot"));
+    let kept: Vec<_> = kept.filter(|d| d.is_dir()).collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    std::fs::remove_dir_all(&kept[0]).unwrap();
+    std::fs::write(&kept[0], "").unwrap();
+    ends_well(check(5));
+    assert_eq!(snapshots(&t), 0);
 }

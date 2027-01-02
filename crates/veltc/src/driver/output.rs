@@ -87,6 +87,15 @@ impl OutputPaths {
             };
         }
 
+        if emit.library() {
+            let executable = output.map_or_else(
+                || dir.join(library_name(&stem, target, emit)),
+                Path::to_path_buf,
+            );
+            let object = executable.with_extension(obj_ext);
+            return OutputPaths { executable, object };
+        }
+
         let executable = match output {
             // `link.exe /OUT:foo` would produce an unrunnable `foo`; Windows executables need `.exe`.
             Some(o) if windows && o.extension().is_none() => o.with_extension("exe"),
@@ -180,23 +189,50 @@ pub(super) fn link_stage(
 ) -> Result<(), BuildError> {
     let t = Instant::now();
     let packages = opts.packages.as_ref();
-    let native = crate::native::program_links(packages, &sess.c_libs, opts.release, target);
+    let libraries = crate::native::program_links(packages, &sess.c_libs, opts.release, target);
+    super::c_sources::record(sess, t);
+    let libraries = libraries.map_err(BuildError::Failed)?;
+    let t = Instant::now();
+    if opts.emit == Emit::StaticLib {
+        // No stamp: the linker that reads it is the host's.
+        velt_link::find_runtime_lib(target)
+            .and_then(|runtime| {
+                let to = &paths.executable;
+                velt_link::write_archive(target, objects, &runtime, &libraries.native, to)
+            })
+            .map_err(BuildError::Failed)?;
+        sess.record("archive", t);
+        return Ok(());
+    }
     let linked = crate::link::link_executable(
         target,
         objects,
         &paths.executable,
         // Release settings strip debug info (and PDB generation on Windows).
         opts.release && !opts.debug_info,
-        &native.map_err(BuildError::Failed)?,
-        &crate::native::c_link_args(&sess.c_libs, target),
+        &libraries.native,
+        &crate::native::c_link_args(&libraries.c_libs, target),
+        sess.library.as_deref(),
     )
-    .map_err(|e| crate::native::explain_missing_libraries(e, packages, &sess.c_libs, target))
+    .map_err(|e| crate::native::explain_missing_libraries(e, packages, &libraries.c_libs, target))
     .map_err(BuildError::Failed)?;
     sess.record("link", t);
     if linked == crate::link::Linked::UpToDate {
         sess.record_details("link", &[("up to date", t.elapsed())]);
     }
     Ok(())
+}
+
+/// The file name of library `name` on `target`.
+pub(crate) fn library_name(name: &str, target: &str, emit: Emit) -> String {
+    if emit == Emit::StaticLib {
+        return format!("lib{name}.a");
+    }
+    match velt_link::TargetOs::from_triple(target) {
+        Some(velt_link::TargetOs::Windows) => format!("{name}.dll"),
+        Some(velt_link::TargetOs::MacOs) => format!("lib{name}.dylib"),
+        _ => format!("lib{name}.so"),
+    }
 }
 
 /// `$VELT_CODEGEN_UNITS`: how many codegen units the LLVM backend splits a program into, at most

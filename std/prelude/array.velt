@@ -4,18 +4,17 @@
 // - Callbacks are non-escaping function params; elements are passed to them as borrows, so
 //   iterating never copies non-Copy elements. Like JS, they also get the element's index (a
 //   callback may take fewer parameters: `xs.map((x) => …)`). A callback may throw: the method throws what its
-//   callback throws (`E`, inferred per call; `never` when the callback cannot throw).
+//   callback throws.
 // - A callback may change the array through another reference (an alias, or an object holding
 //   it). Lowering passes a share of the element instead of a borrow when the array is one
 //   other references may reach (velt_vir stabilize.rs), so the argument stays valid when a
 //   push moves the buffer or a `pop` drops the element. The methods visit the indices below
-//   the length they started with, and stop at the length the callback leaves when it is
-//   shorter: `forEach`, `filter`, `reduce`, `some` and `every` skip the missing indices as JS
-//   does; JS's `find` family visits them with `undefined`, which a `T` cannot be; `map`, whose
-//   JS result would have holes, panics. `mayAlias(this)` is a constant, false when
-//   no other reference to an array of this type can exist: the length cannot change then, and
-//   the plain loop on `this.length` is all that is compiled. Otherwise the loop compares the
-//   index with one bound `n`, lowered after a callback shortened the array.
+//   the length they started with, each where the array has it by then: `forEach`, `filter`,
+//   `reduce`, `some` and `every` skip the missing indices as JS does, and visit what a callback
+//   pushed there after it removed another; JS's `find` family visits them with `undefined`,
+//   which a `T` cannot be; `map`, whose JS result would have holes, panics. `mayAlias(this)` is
+//   a constant, false when no other reference to an array of this type can exist: the length
+//   cannot change then, and the plain loop on `this.length` is all that is compiled.
 // - Methods that return elements *out of* the array (`find`, `filter`, `slice`, `concat`) return
 //   the elements themselves, like JS: objects are shared (another reference to the same object,
 //   a count increment), numbers, bool and strings are copied.
@@ -26,6 +25,7 @@
 //   copy) is compiler-provided.
 
 import {
+  arraySetLen,
   arrayWithCapacity,
   dropMayDispose,
   includesEq,
@@ -48,19 +48,19 @@ extend<T> Array<T> {
    * not visited, and elements removed meanwhile are skipped, as in JS.
    * @throws what `f` throws.
    */
-  forEach<E>(f: (x: T, i: i64) => void throws E) throws E {
+  forEach(f: (x: T, i: i64) => void) {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         f(this[i], i as i64);
       }
       return;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
-      f(this[i], i as i64);
-      if (this.length < n) {
-        n = this.length;
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
       }
+      f(this[i], i as i64);
     }
   }
 
@@ -72,20 +72,29 @@ extend<T> Array<T> {
    * another reference to it), `map` panics, where JS would return an array with holes.
    * @throws what `f` throws.
    */
-  map<U, E>(f: (x: T, i: i64) => U throws E): U[] throws E {
+  map<U>(f: (x: T, i: i64) => U): U[] {
     const out: U[] = arrayWithCapacity(this.length);
     if (!mayAlias(this)) {
-      for (let i: usize = 0; i < this.length; i++) {
-        out.push(f(this[i], i as i64));
+      const n = this.length;
+      for (let i: usize = 0; i < n; i++) {
+        const u = f(this[i], i as i64);
+        if (needsDrop(u)) {
+          out.push(u);
+          continue;
+        }
+        // Results that own nothing: the length once, then stores without `push`'s test for room.
+        // Where `f` throws, the slots not written yet are freed with the array, never read.
+        if (i == 0) {
+          arraySetLen(out, n);
+        }
+        out[i] = u;
       }
       return out;
     }
     const n = this.length;
-    let end = n;
-    for (let i: usize = 0; i < end; i++) {
-      out.push(f(this[i], i as i64));
-      if (this.length < end) {
-        end = this.length;
+    for (let i: usize = 0; i < n; i++) {
+      if (i < this.length) {
+        out.push(f(this[i], i as i64));
       }
     }
     if (out.length < n) {
@@ -104,7 +113,7 @@ extend<T> Array<T> {
    * filter method calls `keep` one time for each element in the array.
    * @throws what `keep` throws.
    */
-  filter<E>(keep: (x: T, i: i64) => bool throws E): T[] throws E {
+  filter(keep: (x: T, i: i64) => bool): T[] {
     const out: T[] = [];
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
@@ -114,8 +123,11 @@ extend<T> Array<T> {
       }
       return out;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (needsDrop(this[i]) && isUnique(this)) {
         // Nothing `keep` can reach leads to the array: the element is still there. (A number is
         // held for nothing.)
@@ -130,9 +142,6 @@ extend<T> Array<T> {
           // it was written in two, and waits for that (half the time of the loop).
           out.push(share(x));
         }
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return out;
@@ -149,7 +158,7 @@ extend<T> Array<T> {
    * @returns the accumulated value: `init` for an empty array.
    * @throws what `f` throws.
    */
-  reduce<A, E>(f: (acc: A, x: T, i: i64) => A throws E, init: A): A throws E {
+  reduce<A>(f: (acc: A, x: T, i: i64) => A, init: A): A {
     let acc = init;
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
@@ -157,12 +166,12 @@ extend<T> Array<T> {
       }
       return acc;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
-      acc = f(acc, this[i], i as i64);
-      if (this.length < n) {
-        n = this.length;
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
       }
+      acc = f(acc, this[i], i as i64);
     }
     return acc;
   }
@@ -171,7 +180,7 @@ extend<T> Array<T> {
    * First element matching `pred` (see header), or `undefined`. If `pred` shortens the array
    * (through another reference to it), the walk ends there, where JS would give it `undefined`.
    */
-  find<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
+  find(pred: (x: T, i: i64) => bool): T | undefined {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (pred(this[i], i as i64)) {
@@ -180,22 +189,22 @@ extend<T> Array<T> {
       }
       return undefined;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       // The element `pred` was given, whatever it did to the array.
       const x = share(this[i]);
       if (pred(x, i as i64)) {
         return x;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return undefined;
   }
 
   /** Index of the first element matching `pred`, or -1. Walks as `find` does. */
-  findIndex<E>(pred: (x: T, i: i64) => bool throws E): i64 throws E {
+  findIndex(pred: (x: T, i: i64) => bool): i64 {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (pred(this[i], i as i64)) {
@@ -204,20 +213,20 @@ extend<T> Array<T> {
       }
       return -1;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (pred(this[i], i as i64)) {
         return i as i64;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return -1;
   }
 
   /** Last element matching `pred` (see header), or `undefined`. */
-  findLast<E>(pred: (x: T, i: i64) => bool throws E): T | undefined throws E {
+  findLast(pred: (x: T, i: i64) => bool): T | undefined {
     // Calls `pred` itself, as `find` does: handing it to another method beside `this` would
     // count as a call that may change `this` (an `RwLock.read` callback could not use it).
     let i = this.length;
@@ -240,7 +249,7 @@ extend<T> Array<T> {
   }
 
   /** Index of the last element matching `pred`, or -1. */
-  findLastIndex<E>(pred: (x: T, i: i64) => bool throws E): i64 throws E {
+  findLastIndex(pred: (x: T, i: i64) => bool): i64 {
     let i = this.length;
     while (i > 0) {
       i--;
@@ -291,7 +300,7 @@ extend<T> Array<T> {
    * end of the array.
    * @throws what `pred` throws.
    */
-  some<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+  some(pred: (x: T, i: i64) => bool): bool {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (pred(this[i], i as i64)) {
@@ -300,13 +309,13 @@ extend<T> Array<T> {
       }
       return false;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (pred(this[i], i as i64)) {
         return true;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return false;
@@ -319,7 +328,7 @@ extend<T> Array<T> {
    * end of the array.
    * @throws what `pred` throws.
    */
-  every<E>(pred: (x: T, i: i64) => bool throws E): bool throws E {
+  every(pred: (x: T, i: i64) => bool): bool {
     if (!mayAlias(this)) {
       for (let i: usize = 0; i < this.length; i++) {
         if (!pred(this[i], i as i64)) {
@@ -328,13 +337,13 @@ extend<T> Array<T> {
       }
       return true;
     }
-    let n = this.length;
+    const n = this.length;
     for (let i: usize = 0; i < n; i++) {
+      if (i >= this.length) {
+        continue; // Removed; one pushed after may stand there later.
+      }
       if (!pred(this[i], i as i64)) {
         return false;
-      }
-      if (this.length < n) {
-        n = this.length;
       }
     }
     return true;

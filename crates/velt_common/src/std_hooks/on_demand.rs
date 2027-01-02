@@ -65,6 +65,11 @@ pub const FN_PROP_DEFINE: &str = "std/lang/hooks/fn_props_define::FnPropDefine";
 /// dispatch depend on whether the loop or the dispatch was checked first.
 pub const ANY_WALK: &str = "std/lang/hooks/any_walk::AnyWalk";
 
+/// The lock of a snapshot of module state while it is made (`sched_isolate`): held in the locals of its
+/// functions alone. A dispatch over the classes a dynamic value may hold leaves it out, as
+/// [`ANY_WALK`]: the executor's modules may be loaded before the dispatch is checked or after it.
+pub const ISOLATE_MAKING: &str = "std/lang/hooks/sched_isolate::Making";
+
 /// The std modules of hooks no program needs by default: not loaded with the prelude. Sema demands
 /// each when it finds the hook needed, during the check (#2161 (a1): `velt_sema` `std_load`), so
 /// each follows the rule of `velt_loader::std_index`. `VELT_EAGER_STD=1` loads them all up front,
@@ -75,6 +80,13 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/number_write",
     "std/lang/hooks/number_float",
     "std/lang/hooks/any_record",
+    // Built-in methods of an `any` and views of one as an array (lazy_std/live_dynamic.rs).
+    "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_methods",
+    "std/lang/hooks/any_string_patterns",
+    "std/lang/hooks/array_view",
+    "std/lang/hooks/array_view_bytes",
+    "std/lang/hooks/array_view_sort",
     // `{ ...r }` of a record that may give `r` itself (#379), demanded by sema for such a
     // literal. Its variant for a program that can define properties on records
     // (lang/record/spread_defined) is demanded only where those are loaded, and is not here.
@@ -150,6 +162,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     // The keys an object has that its type lacks (#5360), demanded where the program's code
     // converts an `any` to an object type (`Construct::ExtraKeys`).
     "std/lang/hooks/extra_keys",
+    "std/lang/hooks/extra_inspect",
     // Those of an object spread into a record (`Construct::SpreadRecord`).
     "std/lang/hooks/extra_into",
     // The static members of a class held as `any` (#5478), demanded where the program uses such a
@@ -213,6 +226,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
     "std/lang/hooks/date_zone_name",
     // A byte range as a string, which the prelude's `utf8Slice` calls by role (#2196).
     "std/lang/bytes/range_text",
+    "std/lang/bytes/encoded_text",
     // The CPU's features (#3222 step 3): every program with an entry demands it (`velt_main`
     // calls `cpuStart` first thing; velt_sema `lazy_std` `cpu_hook`).
     "std/lang/hooks/cpu",
@@ -226,7 +240,7 @@ pub const ON_DEMAND_MODULES: &[&str] = &[
 ];
 
 /// The qualified names of the hooks named in `names` ([`ON_DEMAND_FLOAT`]).
-pub fn on_demand(names: &'static [&'static str]) -> impl Iterator<Item = String> {
+pub fn on_demand(names: &'static [&'static str]) -> impl Iterator<Item = &'static str> {
     super::HOOKS
         .iter()
         .filter(move |h| names.contains(&h.name))

@@ -61,6 +61,20 @@ pub(crate) struct Apart {
 }
 
 impl Apart {
+    /// Does it say nothing a check doesn't begin with?
+    pub(crate) fn is_none(&self) -> bool {
+        let Apart {
+            at,
+            written,
+            off,
+            given_up,
+            written_off,
+        } = self;
+        at.is_empty() && written.is_empty() && given_up.is_empty() && !off && !written_off
+    }
+}
+
+impl Apart {
     /// Is `span` one of the places, or inside one?
     fn holds(&self, span: Span) -> bool {
         let i = (self.at).partition_point(|s| (s.file.0, s.lo) <= (span.file.0, span.lo));
@@ -174,7 +188,7 @@ pub(super) fn find_shown(
     let copies: Vec<Copy> = left.made.iter().filter(distinct).cloned().collect();
     let mut into = FxHashSet::default();
     let spreads: Vec<derived::SpreadInto> = (spreads.iter())
-        .filter(|s| into.insert((s.part, s.into, &s.after)))
+        .filter(|s| into.insert((s.part, s.into, &s.after, s.read_at_once)))
         .map(|s| derived::SpreadInto {
             after: s.after.clone(),
             ..*s
@@ -285,6 +299,12 @@ pub(crate) fn retry(cx: &mut Ctx, assumed: &mut Apart) -> bool {
 pub(crate) fn may_retry(cx: &Ctx) -> bool {
     let left = &cx.object_copies.left_out;
     !left.apart.off && (!left.made.is_empty() || !left.apart.at.is_empty())
+}
+
+/// May a literal checked as a `t` in the round that ended in `cx` keep fields in another that it lost?
+pub(crate) fn may_keep(cx: &Ctx, t: TyId) -> bool {
+    let left = &cx.object_copies.left_out;
+    !left.apart.off && (!left.apart.at.is_empty() || left.made.iter().any(|c| c.to == t))
 }
 
 /// Starts a round with what the rounds before found.

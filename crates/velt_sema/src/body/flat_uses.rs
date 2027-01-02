@@ -61,7 +61,7 @@ impl<'a> FlatUses<'a> {
         params: &'a [ast::ArrowParam],
         body: &'a ast::ArrowBody,
     ) -> bool {
-        let defaults = params.iter().filter_map(|p| p.default.as_ref());
+        let defaults = params.iter().filter_map(|p| p.default.as_deref());
         match body {
             ast::ArrowBody::Block(b) => self.of_fn(defaults, b),
             ast::ArrowBody::Expr(e) => {
@@ -237,6 +237,12 @@ impl FnCx<'_, '_> {
             }
             _ => false,
         };
+    }
+
+    /// Notes a `typeof` test of a `t`: with a union as a member (`Or<string | number, boolean>`)
+    /// it asks for the tag of that member as a whole.
+    pub(crate) fn note_typeof_of(&mut self, t: TyId, span: Span) {
+        self.flat.typeofs |= self.written_out(t, span).is_some();
     }
 
     /// [`Self::flat_type`] of what is written for a `t`, in a body that needs it.

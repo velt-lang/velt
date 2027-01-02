@@ -120,6 +120,10 @@ pub const XFER_PARKED_SLOT: &str = "std/lang/hooks/transfer::PARKED:U64";
 /// (lower/async_fn/ask.rs; 0: none, or it answered). No word of std's.
 pub const ASKED_WORD: &str = "velt.lower.asked";
 
+/// Whether a call whose promise goes to another task is being made on the thread: std's `HANDING` in
+/// std/lang/hooks/cell_handing.velt, named the same way (lower/cells.rs `call_handing`).
+pub const CALL_HANDING_SLOT: &str = "std/lang/hooks/cell_handing::HANDING:U32";
+
 /// A constant's id: the 64-bit FNV-1a hash of its qualified name (`module::name`), stable across
 /// versions of a program, unlike its `DefId`.
 pub fn stable_id(qualified_name: &str) -> u64 {
@@ -132,6 +136,16 @@ pub fn stable_id(qualified_name: &str) -> u64 {
 /// it is made), where a backend uses the keys (crate docs).
 pub fn key_symbol(id: u64) -> String {
     format!("velt_tls_key_{id}")
+}
+
+/// What the word of a closure that `velt dev` counts ([`living_word`]) is at least once a value of it was made
+/// that no end is seen of: one without an environment.
+pub const LIVING_UNCOUNTED: u64 = 1 << 32;
+
+/// The id of the word that counts the living values of the closure named `name`, in code for `velt dev`
+/// (lower/closure/living.rs).
+pub fn living_word(name: &str) -> u64 {
+    stable_id(&format!("velt.lower.living:{name}"))
 }
 
 #[cfg(test)]

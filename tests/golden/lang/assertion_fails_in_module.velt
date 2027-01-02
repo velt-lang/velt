@@ -1,0 +1,15 @@
+// A type assertion that fails in a module without a `catch`: its `TypeError` reaches the only one, in
+// the module that calls it (#7066).
+import { named, Row } from "./_assertion_fails_lib";
+
+function shown(r: Row): string {
+  return "<" + named(r) + ">";
+}
+
+console.log(shown({ kind: "s", s: "a" }));
+try {
+  console.log(shown({ kind: "n", n: 2 }));
+} catch (e) {
+  console.log(e instanceof TypeError);
+}
+console.log(shown({ kind: "none" }));

@@ -435,7 +435,7 @@ fn calling_arrow(f: &str, (n, taken): (usize, usize), rest: bool, span: Span) ->
     ast::Expr {
         id: ast::NodeId(u32::MAX),
         kind: ast::ExprKind::Arrow {
-            type_params: vec![],
+            type_params: vec![].into(),
             params,
             ret: None,
             throws: None,

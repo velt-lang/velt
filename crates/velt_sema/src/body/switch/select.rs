@@ -139,7 +139,7 @@ impl FnCx<'_, '_> {
             },
             LitValue::Int(_, v) => ast::SignedLit {
                 lit: ast::Lit::Int {
-                    value: v.unsigned_abs(),
+                    value: velt_common::U128::new(v.unsigned_abs()),
                     suffix: None,
                 },
                 negative: v < 0,

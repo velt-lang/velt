@@ -1,0 +1,20 @@
+// check: no leaks
+// The same where the program sees nothing but arrays through `any`: an element of another type stops the
+// read, for a `catch` in any caller (#8084).
+function first(xs: number[]): number { return xs[0]!; }
+function total(xs: number[]): number { return xs.reduce((a, b) => a + b, 0); }
+function sorted(xs: number[]): number[] { return [...xs].sort((a, b) => a - b); }
+const mixed: any = [1, "x", 3];
+const xs = mixed as number[];
+for (const [what, f] of [["first", first], ["total", total], ["last", (l: number[]) => sorted(l)[2]!]] as [string, (l: number[]) => number][]) {
+  try {
+    console.log(what, f(xs));
+  } catch (e) {
+    console.log(what, e instanceof TypeError, (e as Error).message);
+  }
+}
+mixed[1] = 2;
+console.log(total(xs), sorted(xs).join());
+mixed[1] = "y";
+async function later(xs: number[]): Promise<number> { await Promise.resolve(); return total(xs); }
+await later(xs).catch((e) => { console.log("promise", (e as Error).message); return 0; });

@@ -22,6 +22,8 @@ export const ARRAY_ENTRY_AT = Symbol("arrayEntryAt");
 export const ARRAY_REDUCE_FIRST = Symbol("arrayReduceFirst");
 /** `xs.reduceRight(f)` without an initial value: the last element starts the accumulation. */
 export const ARRAY_REDUCE_RIGHT_FIRST = Symbol("arrayReduceRightFirst");
+/** `xs.splice(start, deleteCount)` where nothing takes the removed elements. */
+export const ARRAY_CUT = Symbol("arrayCut");
 /** Typed arrays: element `i` as a number (in range). */
 export const TYPED_ARRAY_GET = Symbol("typedArrayGet");
 /** Typed arrays: writes element `i` (in range). */
@@ -34,6 +36,8 @@ export const VIEW_EMPTY_TEXT = Symbol("viewEmptyText");
 export const VIEW_BYTES = Symbol("viewBytes");
 /** Buffer views: the memory one is of, and its range in it. */
 export const VIEW_RANGE = Symbol("viewRange");
+/** Whether a view is a Uint8Array, including a subclass of it. */
+export const VIEW_UINT8 = Symbol("viewUint8");
 
 /** `JsonValue`: appends what `console.log` prints for the value to a string builder. */
 export const JSON_INSPECT = Symbol("jsonInspect");
@@ -75,6 +79,8 @@ export const MAP_STORE = Symbol("mapStore");
 export const ANY_NEXT = Symbol("anyNext");
 /** The same: the value `ANY_NEXT` moved to, as an `any`. */
 export const ANY_VALUE = Symbol("anyValue");
+/** `RegExp`: `re.lastIndex = n` of a number (its setter takes any value). */
+export const SET_LAST_INDEX = Symbol("setLastIndex");
 
 /**
  * What the object of a class with static members answers a read of these keys through `any` with
@@ -187,6 +193,9 @@ export const RECORD_HAS = Symbol("recordHas");
 export const RECORD_IN_ANY = Symbol("recordInAny");
 /** `Record`: what `isNullProto` does for the compiler. */
 export const RECORD_IS_NULL_PROTO = Symbol("recordIsNullProto");
+/** `Record`: marks it frozen, and was it (velt/lang/record/frozen)? */
+export const RECORD_FREEZE = Symbol("recordFreeze");
+export const RECORD_IS_FROZEN = Symbol("recordIsFrozen");
 /** `Record`: what `keyNames` does for the compiler. */
 export const RECORD_KEY_NAMES = Symbol("recordKeyNames");
 /** `Record`: the keys a `for (k in r)` loop goes over, a list only the loop holds. */
@@ -210,6 +219,8 @@ export const RECORD_MAP = Symbol("recordMap");
 export const RECORD_PERM = Symbol("recordPerm");
 /** `Record`: what `positions` does for the compiler. */
 export const RECORD_POSITIONS = Symbol("recordPositions");
+/** `Record`: an entry defined, as a literal and a spread do, whatever its key. */
+export const RECORD_PUT = Symbol("recordPut");
 /** `Record`: what `set` does for the compiler. */
 export const RECORD_SET = Symbol("recordSet");
 /** `Record`: what `size` does for the compiler. */

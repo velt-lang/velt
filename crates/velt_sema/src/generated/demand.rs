@@ -15,6 +15,8 @@ use crate::types::children;
 
 #[path = "demand_kept.rs"]
 pub(crate) mod kept_calls;
+#[path = "demand_unit.rs"]
+pub(crate) mod of_unit;
 
 /// How deeply what a function needs may nest its type parameters, and how deep the fields of a
 /// type without one are followed before [`grows`] asks whether they end. A type may nest deeper
@@ -32,7 +34,7 @@ pub(crate) type Instance = (DefId, Vec<TyId>, Span);
 /// call may run (a vtable entry, an interface implementation's or default method) needs
 /// instances: those types only say which methods a body may dispatch to (`Dispatch`), and the
 /// calls of a method that needs none add nothing. When one does, everything is walked again
-/// with them.
+/// with them. So when a method does that a dynamic value may run by name (`crate::named_calls`).
 #[derive(Clone, Default)]
 pub(crate) struct Walked {
     full: bool,
@@ -49,6 +51,8 @@ pub(crate) struct Walked {
     /// In a check by units, std's definitions collected so far: the walk of std's code the
     /// program has (`lazy_std::walks`) grows as generated code is added, below `upto`.
     std_collected: FxHashSet<DefId>,
+    /// It reads every definition of std's unit ([`compare`]).
+    every: bool,
 }
 
 /// A call: the caller, the callee and the range of its type arguments ([`Calls`]).
@@ -79,6 +83,7 @@ pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
         Some((n, found)) if *n == cx.defs.len() => found.clone(),
         _ => {
             let mut found = compute_with(cx, &mut walked);
+            compare(cx, &found);
             // A type with an error in it (an unknown name, a bad type argument) is reported
             // where it is written: no generator is asked about it, which would report it again
             // as a value it cannot handle (`_`).
@@ -94,6 +99,28 @@ pub(crate) fn compute(cx: &mut Ctx) -> Vec<Instance> {
     };
     cx.gen.binding.walked = walked;
     found
+}
+
+/// `VELT_UNITS_KEPT_CHECK`: reading every definition the program has of std's unit finds the
+/// instances `found`, for which those that add nothing were left out ([`of_unit`]).
+fn compare(cx: &mut Ctx, found: &[Instance]) {
+    if cx.units_stage != crate::units::Stage::App || !crate::body::lazy_std::kept_check() {
+        return;
+    }
+    let mut walked = Walked {
+        every: true,
+        ..Walked::default()
+    };
+    let every = compute_with(cx, &mut walked);
+    let set = |of: &[Instance]| -> FxHashSet<(DefId, Vec<TyId>)> {
+        of.iter().map(|(d, targs, _)| (*d, targs.clone())).collect()
+    };
+    let (every, found) = (set(&every), set(found));
+    assert!(
+        every == found,
+        "ICE: std's unit leaves out what adds to the demand: {:?}",
+        every.symmetric_difference(&found).collect::<Vec<_>>()
+    );
 }
 
 /// Does no concrete code reach a generated function ([`may_reach`])? Told without the instances
@@ -175,7 +202,7 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
                     crate::inst_sites::collect_units(cx, &units)
                 });
                 let mut sites = FxHashMap::default();
-                let (found, method_needs) = crate::timings::pass("demand::propagate", || {
+                let (found, method_needs, _) = crate::timings::pass("demand::propagate", || {
                     propagate(cx, &uses, &[], &generated, &mut sites)
                 });
                 if !method_needs {
@@ -191,35 +218,36 @@ fn compute_with(cx: &mut Ctx, walked: &mut Walked) -> Vec<Instance> {
         walked.upto = cx.defs.len();
         let full = walked.full;
         if full {
-            for m in dyn_method_args(cx, from) {
+            for m in of_unit::method_args(cx, from) {
                 if !walked.margs.contains(&m) {
                     walked.margs.push(m);
                 }
             }
         }
         let mut new = crate::timings::pass("demand::collect", || {
-            crate::inst_sites::collect_from(cx, false, from, full)
+            of_unit::uses_from(cx, from, full, walked.every)
         });
         collect_std_reached(cx, walked, full, &mut new);
         let mut dispatch = Dispatch::default();
         for (_, u) in &mut new {
-            for (t, span) in &u.types {
-                for (m, args) in dispatch.targets(cx, *t) {
-                    u.dyn_calls.push((m, args, *span));
-                }
-            }
+            velt_common::give_up::point();
+            u.dispatch(cx, &mut dispatch);
         }
         walked.uses.extend(new);
         let mut sites = FxHashMap::default();
-        let (found, method_needs) = crate::timings::pass("demand::propagate", || {
+        let (mut found, method_needs, needs) = crate::timings::pass("demand::propagate", || {
             propagate(cx, &walked.uses, &walked.margs, &generated, &mut sites)
         });
+        if full {
+            add_named(cx, &walked.uses, &needs, &mut found, &mut sites);
+        }
         walked.sites = sites;
         if full || !method_needs {
             return found;
         }
         *walked = Walked {
             full: true,
+            every: walked.every,
             ..Walked::default()
         };
     }
@@ -240,9 +268,11 @@ fn collect_std_reached(
     }
     let base = cx.unit_base;
     (walked.std_collected).extend(new.iter().map(|(d, _)| *d).filter(|d| d.0 < base));
-    let extra: FxHashSet<DefId> = (crate::body::lazy_std::units_live_set(cx).into_iter())
+    let extra: FxHashSet<DefId> = (crate::body::lazy_std::units_live_set(cx).set().iter())
+        .copied()
         .chain(walked.calls.unreached.iter().copied())
         .filter(|d| d.0 < base && !walked.std_collected.contains(d))
+        .filter(|d| walked.every || of_unit::adds(cx, *d))
         .collect();
     if extra.is_empty() {
         return;
@@ -351,7 +381,10 @@ fn may_reach(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls) -
         match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) => match f.kind {
                 FnKind::Free | FnKind::Static | FnKind::Extern => false,
-                FnKind::Method => (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d),
+                FnKind::Method => {
+                    (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d)
+                        || runs_by_name(cx, *d)
+                }
                 FnKind::Ctor | FnKind::IfaceDefault | FnKind::Closure => true,
             },
             _ => true,
@@ -390,19 +423,20 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
     crate::body::lazy_std::prepare_walk(cx);
     let cx = &*cx;
     let kept = kept_calls::Kept::of(cx, generated);
-    // The callees of the program's fields' defaults come after those of std's.
-    let mut own_fields = None;
+    // Those of the defaults of the program's fields.
+    let mut own_fields = vec![];
     for (i, done) in done.iter_mut().enumerate().take(cx.info.len()) {
         let d = DefId(i as u32);
         if !crate::body::lazy_std::walks(cx, d) {
             continue;
         }
-        if d.0 >= cx.unit_base {
-            own_fields.get_or_insert(fields.len());
-        }
+        let before = fields.len();
         match kept.field_calls(cx, d) {
             Some(callees) => fields.extend(callees.iter().map(|(_, callee)| *callee)),
             None => kept_calls::field_calls_in(cx, d, &mut |callee| fields.push(callee)),
+        }
+        if checked_whole(cx, d) {
+            own_fields.extend_from_slice(&fields[before..]);
         }
         if *done {
             continue;
@@ -417,15 +451,19 @@ fn record_calls(cx: &mut Ctx, generated: &FxHashSet<DefId>, recorded: &mut Calls
             None => kept_calls::calls_in(cx, d, &mut |callee, args| look(d, callee, args)),
         };
     }
-    let own_fields = &fields[own_fields.unwrap_or(fields.len())..];
-    record_unreached(cx, &kept, own_fields, (calls, targs), unreached);
+    record_unreached(cx, &kept, &own_fields, (calls, targs), unreached);
+}
+
+/// Is `d` code of the program or of a package, which is checked whether or not it is reached?
+fn checked_whole(cx: &Ctx, d: DefId) -> bool {
+    d.0 >= cx.unit_base || cx.of_unit_package(d)
 }
 
 /// In the app's stage of a check by units: record the calls of std's functions that lead to a
 /// generated one where only code calls them that the program doesn't reach: a dependency package's,
 /// or the default of a field (`own_fields`: their callees) of a class nothing makes. Such code is
-/// checked whole (`lazy_std`'s live set leaves it out, and with it what of std it alone calls), and
-/// a whole-program check has std's bodies it calls: what a generator refuses for a type there
+/// checked whole ([`checked_whole`]; `lazy_std`'s live set leaves it out, and with it what of std it
+/// alone calls), and a whole-program check has std's bodies it calls: what a generator refuses for a type there
 /// (`JSON.parse<{ a: number | undefined }>`) is an error of the program.
 fn record_unreached(
     cx: &Ctx,
@@ -438,7 +476,7 @@ fn record_unreached(
         return;
     }
     let mut work: Vec<DefId> = (calls.iter())
-        .filter(|(caller, ..)| *caller >= cx.unit_base)
+        .filter(|(caller, ..)| checked_whole(cx, DefId(*caller)))
         .map(|(_, callee, _)| *callee)
         .chain(own_fields.iter().copied())
         .collect();
@@ -469,14 +507,17 @@ fn add_params(to: &mut Vec<u32>, params: &[u32]) -> bool {
     to.len() > n
 }
 
-/// The concrete instances `uses` reach, and whether a method needs instances.
+/// The instances each unit needs in terms of its type parameters, with their guard bits.
+type Needs = FxHashMap<DefId, Vec<(DefId, Vec<TyId>, u64)>>;
+
+/// The concrete instances `uses` reach, whether a method needs instances, and what each unit does.
 fn propagate(
     cx: &mut Ctx,
     uses: &[(DefId, crate::inst_sites::Uses)],
     margs: &[(String, Vec<TyId>)],
     generated: &FxHashSet<DefId>,
     sites: &mut FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
-) -> (Vec<Instance>, bool) {
+) -> (Vec<Instance>, bool, Needs) {
     let reads = uses
         .iter()
         .enumerate()
@@ -485,16 +526,16 @@ fn propagate(
     // Each need carries guard bits (`inst_sites::carry_guard`): a call inside a primitive guard
     // of a type parameter is not instantiated where that parameter is an object, so generic
     // recursion that grows its type argument there stops (#1251), as the JSON check does.
-    let mut needs: FxHashMap<DefId, Vec<(DefId, Vec<TyId>, u64)>> = FxHashMap::default();
+    let mut needs = Needs::default();
     let mut found: Vec<Instance> = vec![];
     let mut seen: FxHashSet<(DefId, Vec<TyId>)> = FxHashSet::default();
     let mut depths: FxHashMap<TyId, u32> = FxHashMap::default();
     let mut finite: FxHashSet<TyId> = FxHashSet::default();
     while let Some(i) = rounds.pop() {
+        velt_common::give_up::point();
         let (f, u) = &uses[i];
         let mut reqs: Vec<(DefId, Vec<TyId>, Span, u64)> = vec![];
-        for (k, (d, targs, span)) in u.calls.iter().enumerate() {
-            let site = u.guards.get(k).copied().unwrap_or(0);
+        for ((d, targs, span), site) in u.calls() {
             if generated.contains(d) {
                 reqs.push((*d, targs.clone(), *span, site));
             }
@@ -582,13 +623,56 @@ fn propagate(
         let mut targets: Option<FxHashSet<DefId>> = None;
         (needs.keys()).any(|d| match cx.info.get(d.0 as usize) {
             Some(DefInfo::Fn(f)) if f.kind == FnKind::IfaceDefault => true,
-            Some(DefInfo::Fn(f)) if f.kind == FnKind::Method => targets
-                .get_or_insert_with(|| dispatch_targets(cx))
-                .contains(d),
+            Some(DefInfo::Fn(f)) if f.kind == FnKind::Method => {
+                (targets.get_or_insert_with(|| dispatch_targets(cx))).contains(d)
+                    || runs_by_name(cx, *d)
+            }
             _ => false,
         })
     };
-    (found, method_needs)
+    (found, method_needs, needs)
+}
+
+/// May a dynamic value run method `d` by name, one of a class of the program's (`crate::named_calls`)?
+/// Not asked in a check nothing lowers: what [`add_named`] would ask for reports nothing, so only the
+/// program needs it.
+fn runs_by_name(cx: &Ctx, d: DefId) -> bool {
+    !cx.lazy.check_only
+        && !super::plain_data::of_std(cx, d)
+        && crate::glue_reach::members_by_name(cx)
+}
+
+/// Adds the instances that the methods of the program's dynamic values need to `found`, where nothing can
+/// keep them from being generated: whether the program calls one by name isn't known.
+fn add_named(
+    cx: &mut Ctx,
+    uses: &[(DefId, crate::inst_sites::Uses)],
+    needs: &Needs,
+    found: &mut Vec<Instance>,
+    sites: &mut FxHashMap<(DefId, Vec<TyId>), Vec<Span>>,
+) {
+    if !needs.keys().any(|d| runs_by_name(cx, *d)) {
+        return;
+    }
+    let mut plain = FxHashSet::default();
+    crate::named_calls::each_converted(cx, uses, |cx, m, args| {
+        if !runs_by_name(cx, m) {
+            return;
+        }
+        for (g, gt, need) in needs.get(&m).into_iter().flatten() {
+            let gt: Option<Vec<TyId>> = gt.iter().map(|t| instantiate(cx, *t, args)).collect();
+            let Some(gt) = gt.filter(|gt| !sites.contains_key(&(*g, gt.clone()))) else {
+                continue;
+            };
+            if crate::inst_sites::carry_guard(cx, *need, args, 0).is_some()
+                && super::plain_data::never_fails(cx, *g, &gt, &mut plain)
+            {
+                let at = cx.def_spans[m.0 as usize];
+                sites.insert((*g, gt.clone()), vec![at]);
+                found.push((*g, gt, at));
+            }
+        }
+    });
 }
 
 /// Every method a dynamic call may run: the vtable entries of the classes and the methods of
@@ -602,63 +686,6 @@ fn dispatch_targets(cx: &Ctx) -> FxHashSet<DefId> {
     }
     for imp in cx.impls.iter().filter(|i| cx.has_impl(i)) {
         out.extend(imp.methods.iter().copied());
-    }
-    out
-}
-
-/// The concrete type arguments of the generic interface methods the program calls through an
-/// interface value or a bounded type parameter (`Callee::Dyn`, `Callee::ParamMethod`), by the
-/// method's name.
-fn dyn_method_args(cx: &mut Ctx, from: usize) -> Vec<(String, Vec<TyId>)> {
-    let mut calls: Vec<(DefId, u32, Vec<TyId>)> = vec![];
-    // Read in place (a finished unit's, in a check by units, is never written).
-    let tys = &cx.ty;
-    for d in cx.defs.iter().skip(from) {
-        let Some(crate::hir::Def::Fn(f)) = d else {
-            continue;
-        };
-        crate::visit_ref::exprs(&f.body.block, &mut |e: &crate::hir::Expr| {
-            let crate::hir::ExprKind::Call { callee, args } = &e.kind else {
-                return;
-            };
-            match callee {
-                crate::hir::Callee::Dyn {
-                    slot,
-                    method_type_args,
-                } if !method_type_args.is_empty() => {
-                    if let Some(TyKind::Dyn(iface, _)) =
-                        args.first().map(|a| tys.kind(a.ty).clone())
-                    {
-                        calls.push((iface, *slot, method_type_args.clone()));
-                    }
-                }
-                crate::hir::Callee::ParamMethod {
-                    iface,
-                    slot,
-                    method_type_args,
-                    ..
-                } if !method_type_args.is_empty() => {
-                    calls.push((*iface, *slot, method_type_args.clone()));
-                }
-                _ => {}
-            }
-        });
-    }
-    let mut out: Vec<(String, Vec<TyId>)> = vec![];
-    for (iface, slot, targs) in calls {
-        if targs.iter().any(|t| cx.ty.mentions_param(*t)) {
-            continue;
-        }
-        let Some(name) = cx
-            .iface(iface)
-            .and_then(|i| i.methods.get(slot as usize))
-            .map(|m| m.name.clone())
-        else {
-            continue;
-        };
-        if !out.iter().any(|(n, a)| *n == name && *a == targs) {
-            out.push((name, targs));
-        }
     }
     out
 }
@@ -736,7 +763,7 @@ fn parts(cx: &mut Ctx, t: TyId) -> Vec<TyId> {
 /// How deeply `t` nests a type parameter (at most [`MAX_DEPTH`] + 1; 0 without one), an object
 /// type through its fields; a type met again on the way (a recursive type) adds nothing. `memo`
 /// holds what is known.
-fn depth(cx: &mut Ctx, t: TyId, memo: &mut FxHashMap<TyId, u32>) -> u32 {
+pub(crate) fn depth(cx: &mut Ctx, t: TyId, memo: &mut FxHashMap<TyId, u32>) -> u32 {
     if let Some(&d) = memo.get(&t) {
         return d;
     }

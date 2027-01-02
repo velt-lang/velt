@@ -82,7 +82,7 @@ impl FnCx<'_, '_> {
         };
         hir::Stmt {
             kind: S::If {
-                cond: not_c,
+                cond: Box::new(not_c),
                 then: brk,
                 els: None,
             },
@@ -115,8 +115,8 @@ impl FnCx<'_, '_> {
                 });
                 let w = S::While {
                     label: p.label,
-                    cond: p.cond,
-                    body: p.body,
+                    cond: Box::new(p.cond),
+                    body: Box::new(p.body),
                     step: None,
                 };
                 Self::push(out, w, span);
@@ -125,7 +125,7 @@ impl FnCx<'_, '_> {
                 p.when_false.iter().for_each(|f| self.narrow(f));
             }
             ast::StmtKind::DoWhile { body, cond } => {
-                let entry = self.loop_entry(s, body.stmts.iter(), std::iter::once(cond));
+                let entry = self.loop_entry(s, body.stmts.iter(), std::iter::once(&**cond));
                 let stmts = self.keeping_known(entry, span, &mut |s, entry, _| {
                     s.do_while(body, cond, label, span, entry)
                 });
@@ -138,8 +138,8 @@ impl FnCx<'_, '_> {
                 body,
             } => self.for_loop(
                 init.as_deref(),
-                cond.as_ref(),
-                update.as_ref(),
+                cond.as_deref(),
+                update.as_deref(),
                 body,
                 label,
                 s,
@@ -224,11 +224,22 @@ impl FnCx<'_, '_> {
         if p.await_each {
             return self.for_await(iter, p, out);
         }
+        if self.for_of_union(iter, p, out) {
+            return;
+        }
         let it = self.for_of_source(iter);
+        // (What a `shared` holds is read where it is, never held in a variable: through the view.)
+        let by_index = self.reads_array_union(&it) && !frozen_source(self.cx, &it);
+        let it = match by_index {
+            true => it,
+            false => self.array_union_read(it, crate::body::Want::Borrow, iter.span),
+        };
         let (frozen, first) = (frozen_source(self.cx, &it), self.f.locals.len());
         let root = source_root(self.cx, &it);
         self.note_loop_misses(p.pattern.span, iter);
-        if !self.for_of_map(iter, &it, p, out) && !self.for_of_entries(iter, &it, p, out) {
+        if by_index {
+            self.for_of_array_union(it, p, out);
+        } else if !self.for_of_map(iter, &it, p, out) && !self.for_of_entries(iter, &it, p, out) {
             self.for_of(it, p, out)
         }
         if frozen {
@@ -341,8 +352,8 @@ impl FnCx<'_, '_> {
             // (for the literal only: `while ((true))` can end there).
             let w = S::While {
                 label,
-                cond: t,
-                body: b,
+                cond: Box::new(t),
+                body: Box::new(b),
                 step: None,
             };
             Self::push(&mut stmts, w, span);
@@ -359,9 +370,9 @@ impl FnCx<'_, '_> {
             let step = self.mk(H::Block(step_block), self.cx.ty.unit, cspan);
             let w = S::While {
                 label,
-                cond: t,
-                body: b,
-                step: Some(step),
+                cond: Box::new(t),
+                body: Box::new(b),
+                step: Some(Box::new(step)),
             };
             Self::push(&mut stmts, w, span);
         } else {
@@ -379,8 +390,8 @@ impl FnCx<'_, '_> {
             };
             let w = S::While {
                 label,
-                cond: t,
-                body,
+                cond: Box::new(t),
+                body: Box::new(body),
                 step: None,
             };
             Self::push(&mut stmts, w, span);
@@ -420,9 +431,9 @@ impl FnCx<'_, '_> {
         let w = hir::Stmt {
             kind: S::While {
                 label: p.label,
-                cond: p.cond,
-                body: p.body,
-                step: p.step,
+                cond: Box::new(p.cond),
+                body: Box::new(p.body),
+                step: p.step.map(Box::new),
             },
             span,
         };
@@ -467,8 +478,6 @@ impl FnCx<'_, '_> {
         let it = self.record_present_iter(it, iter, "");
         let it = self.unbrand(it);
         let it = self.widen_str_literals(it);
-        // `for (const x of xs)` over a `number[] | string[]` (#5142).
-        let it = self.array_union_read(it, crate::body::Want::Borrow, iter.span);
         // `for (const x of s)` over a `shared<T>`: the value inside (#36), whatever it iterates
         // (an array, a string, a `Map`, a `Set`, a typed array).
         let it = match *self.cx.ty.kind(it.ty) {
@@ -524,7 +533,9 @@ impl FnCx<'_, '_> {
             || self.is_consumable(elem)
             || self.cx.ty.array_rest_of(elem).is_some()
             || self.is_regexp_match(elem);
-        if array_pat && by_position || self.split_nested(p.pattern, elem).is_some() {
+        let getters = self.calls_getters(p.pattern, elem);
+        let by_position = array_pat && by_position;
+        if by_position || getters || self.split_nested(p.pattern, elem).is_some() {
             return self.for_of_destructuring(it, p, out);
         }
         let consume = self.consumes(&it, elem);
@@ -547,9 +558,9 @@ impl FnCx<'_, '_> {
         self.pop_scope();
         let f = S::ForOf {
             label,
-            binding,
-            iter: it,
-            body: b,
+            binding: Box::new(binding),
+            iter: Box::new(it),
+            body: Box::new(b),
             consume,
             share_elems: false,
             elems_stay: false,
@@ -562,7 +573,7 @@ impl FnCx<'_, '_> {
     fn for_of_destructuring(&mut self, it: hir::Expr, p: ForOfParts<'_>, out: &mut Vec<hir::Stmt>) {
         let syn = super::consume::Synth::new(p.span, self.f.locals.len());
         let decl = ast::Stmt {
-            kind: ast::StmtKind::Var(ast::VarDecl {
+            kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
                 kind: p.kind,
                 pattern: p.pattern.clone(),
                 ty: None,
@@ -570,7 +581,7 @@ impl FnCx<'_, '_> {
                 span: p.pattern.span,
                 c_const: false,
                 c_global: None,
-            }),
+            })),
             span: p.pattern.span,
         };
         let body = ast::Stmt {
@@ -673,7 +684,7 @@ fn item_loop(
         span: at,
     };
     let decl = ast::Stmt {
-        kind: ast::StmtKind::Var(ast::VarDecl {
+        kind: ast::StmtKind::Var(Box::new(ast::VarDecl {
             kind,
             pattern: pattern.clone(),
             ty: None,
@@ -681,7 +692,7 @@ fn item_loop(
             span: at,
             c_const: false,
             c_global: None,
-        }),
+        })),
         span: at,
     };
     let inner = ast::Stmt {
@@ -691,8 +702,8 @@ fn item_loop(
     ast::Stmt {
         kind: ast::StmtKind::ForOf {
             kind: ast::VarKind::Const,
-            pattern: item,
-            iter: iter.clone(),
+            pattern: Box::new(item),
+            iter: Box::new(iter.clone()),
             body: ast::Block {
                 stmts: vec![decl, inner],
                 span: body.span,

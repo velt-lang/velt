@@ -1,0 +1,16 @@
+// vpm: the error for a manifest that is there and that velt doesn't take.
+
+import { VpmError } from "../vpm_error";
+
+/**
+ * A `package.velt` that is there and that velt refuses. `path` is the file: the compiler says where in
+ * it (`veltc manifest`), which this reader doesn't know.
+ */
+export class ManifestRefused extends VpmError {
+  path: string;
+
+  constructor(path: string, why: string) {
+    super(`${path}: ${why}`);
+    this.path = path;
+  }
+}

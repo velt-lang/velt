@@ -51,10 +51,19 @@ pub(super) struct Memo {
     pub exact: bool,
     /// Of those, the module constants that hold a function.
     pub fns: FxHashMap<LocalId, DefId>,
+    /// A deep copy that the body at hand makes holds nothing of the root (`super::deep_copies`).
+    pub apart: bool,
     /// How many closures the walk is in to see what they return ([`super::reach`]).
     pub closures: u8,
     /// Every change of a root is wanted, not only the first (`super::worker_late`).
     pub every: bool,
+    /// Calls are followed however deep they go (`super::record`): what a walk cut short at
+    /// [`super::changes::MAX_DEPTH`] found is not kept, so each closure walked all it reaches again.
+    pub deep: bool,
+    /// Each type's walks are its own: no answer another type gave is taken.
+    pub alone: bool,
+    /// An answer another type gave is compared with a walk for the own type (`super::settled`).
+    pub checked: bool,
 }
 
 /// The classes below each class, by it ([`super::types::subclass_map`]).
@@ -115,7 +124,13 @@ impl WholeProgram {
             .clone()
     }
 
-    /// The same, found with something else.
+    /// The same and the function values, as a kept check found them.
+    pub(super) fn found_before(&self, lits: Rc<Literals>, d: Dynamic) {
+        let _ = self.lits.set(lits);
+        self.found(d);
+    }
+
+    /// What is converted, found with something else.
     pub(super) fn found(&self, d: Dynamic) {
         let _ = self.dynamic.set(Rc::new(d));
     }

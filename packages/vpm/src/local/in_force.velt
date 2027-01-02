@@ -1,0 +1,235 @@
+// vpm (internal): what the local files of an install changed: the line every command says of it, the
+// manifest the compiler builds with, and the versions of the lock, which hold.
+
+import { Data, DataKind, LOCAL_FILE } from "registry-core";
+import { isFile } from "../files/kind";
+import { dirname } from "velt/path";
+import { Lockfile, LOCK_FILE } from "../lock/lockfile";
+import { REGISTRY_SOURCE } from "../lock/locked_package";
+import { manifestAt } from "../manifest/manifest_at";
+import { localPath } from "../manifest/dependencies";
+import { findWorkspaceRoot, workspaceListing } from "../workspace/find";
+import { Member } from "../workspace/member";
+import { Workspace } from "../workspace/workspace";
+import { VpmError } from "../vpm_error";
+import { manifestText } from "./data_text";
+import { AUTO_LOCAL, LocalChoice, LocalLayer, localLayers, localPlaces } from "./local_layer";
+import { LocalOverrides } from "./local_overrides";
+
+/** What of an install came from local files. */
+export type LocalInForce = {
+  /** The files, the nearest first. */
+  files: string[];
+  /** `package.local.velt: dependencies.ui, build.cpu`. */
+  says: string;
+  /** The same for a command that is about something else: of many changes in one file, the first. */
+  shortly: string;
+  /** The text of a `package.velt` with the package's own fields and theirs; null for a whole workspace. */
+  manifest: string | null;
+};
+
+/** How many changes of one file every command names. */
+const MAX_SHOWN = 4;
+
+const LISTS: string[] = ["dependencies", "devDependencies"];
+
+/** `path` as the line names it: by its name beside the package, else in full. */
+function shownFile(path: string, root: string): string {
+  return dirname(path) == root ? LOCAL_FILE : path;
+}
+
+/** What `layer` changes: its fields, those that are objects by their entries. */
+function changes(layer: LocalLayer, overrides: LocalOverrides): string[] {
+  const out: string[] = [];
+  for (const [name, over] of overrides.byName) {
+    if (over.file == layer.path && overrides.used.has(name)) {
+      out.push(`dependencies.${name}`);
+    }
+  }
+  const { fields, fromSource } = layer;
+  for (let i = 0; i < fields.keys.length; i++) {
+    const key = fields.keys[i];
+    const value = fields.items[i];
+    if (LISTS.includes(key)) {
+      continue;
+    }
+    if (value.kind == DataKind.Object) {
+      out.push(...value.keys.map((entry: string): string => `${key}.${entry}`));
+    } else {
+      out.push(key);
+    }
+  }
+  if (fromSource.all || fromSource.names.length > 0) {
+    out.push("nativeFromSource");
+  }
+  return out;
+}
+
+/**
+ * What the local files changed in the package in `root`, whose data they made `data` (null for a whole
+ * workspace); null when nothing.
+ */
+export function inForce(
+  overrides: LocalOverrides,
+  root: string,
+  data: Data | null,
+): LocalInForce | null {
+  const files: string[] = [];
+  const parts: string[] = [];
+  const short: string[] = [];
+  for (const layer of overrides.layers) {
+    const changed = changes(layer, overrides);
+    if (changed.length > 0) {
+      files.push(layer.path);
+      const file = shownFile(layer.path, root);
+      parts.push(`${file}: ${changed.join(", ")}`);
+      short.push(
+        changed.length <= MAX_SHOWN
+          ? `${file}: ${changed.join(", ")}`
+          : `${file}: ${changed[0]} and ${changed.length - 1} more (-v names them)`,
+      );
+    }
+  }
+  if (files.length == 0) {
+    return null;
+  }
+  return {
+    files,
+    says: parts.join("; "),
+    shortly: short.join("; "),
+    manifest: data == null ? null : manifestText(data),
+  };
+}
+
+/** The line for `--locked`, or else `velt update`, which use no local file, when there is one in `root` or above it. */
+export function leftOut(root: string, locked: bool): string | null {
+  const found = localPlaces(root).filter(isFile);
+  if (found.length == 0) {
+    return null;
+  }
+  return `${found.map((path: string): string => shownFile(path, root)).join(", ")} left out: ${locked ? "--locked builds" : "`velt update` is about"} what is committed`;
+}
+
+/** What is said of a local file that is there and not used. The record doesn't see a change of its rights. */
+export function notUsed(file: { path: string; why: string }): string {
+  return `${file.path} is not used: ${file.why} (once that is changed, run \`velt install\`, and start \`velt dev\` or the editor again)`;
+}
+
+/** The parts of the line about local files, or null when there are none. */
+export function localLine(parts: (string | null)[]): string | null {
+  const said: string[] = [];
+  for (const part of parts) {
+    if (part != null) {
+      said.push(part);
+    }
+  }
+  return said.length == 0 ? null : said.join("; ");
+}
+
+/**
+ * The line for a dependency `name` of the package in `root` that was added while a local file takes it
+ * from elsewhere, or null.
+ */
+export function stillLed(root: string, name: string): string | null throws VpmError {
+  const workspaceRoot = workspaceListing(root) == null ? null : findWorkspaceRoot(root);
+  const { layers } = localLayers(root, workspaceRoot, AUTO_LOCAL);
+  const over = new LocalOverrides(layers, workspaceRoot, []).byName.get(name);
+  return over == null
+    ? null
+    : `${shownFile(over.file, root)} still takes \`${name}\` from ${localPath(over.dep) ?? "elsewhere"} in a build here`;
+}
+
+/** What the local files make of the package in `root`, before anything is resolved for it. */
+export type LocalView = {
+  /** The files read, the nearest first, and every place where one is looked for. */
+  files: string[];
+  places: string[];
+  /** The text of a `package.velt` that says what theirs and the package's own say, with absolute paths. */
+  manifest: string;
+};
+
+/** The view of the package in `root` with the files `choice` names. It fetches and writes nothing. */
+export function localView(root: string, choice: LocalChoice): LocalView throws VpmError {
+  const workspaceRoot = workspaceListing(root) == null ? null : findWorkspaceRoot(root);
+  const { layers, places } = localLayers(root, workspaceRoot, choice);
+  const { data, manifest } = Member.at(root);
+  const overrides = new LocalOverrides(layers, workspaceRoot, [manifest.name]);
+  return {
+    files: layers.map((l: LocalLayer): string => l.path),
+    places,
+    manifest: manifestText(overrides.dataOf(data, manifest, true)),
+  };
+}
+
+/**
+ * The names of the packages that the one with the dependencies `direct` is built from, directly or not, as
+ * `lock` has them; null when it lacks one.
+ */
+function builtFrom(direct: string[], lock: Lockfile | null): Set<string> | null {
+  const names = new Set(direct);
+  // A set's loop comes to what is added in it.
+  for (const name of names) {
+    const locked = lock?.get(name) ?? null;
+    if (locked == null) {
+      return null;
+    }
+    for (const next of locked.dependencies) {
+      names.add(next);
+    }
+  }
+  return names;
+}
+
+/**
+ * The local file that changes how the package in `root` is built, or null. Where the lock can't say what it
+ * is built from, any that takes a package from elsewhere may.
+ */
+export function changedBy(root: string): string | null throws VpmError {
+  const workspaceRoot = workspaceListing(root) == null ? null : findWorkspaceRoot(root);
+  const { layers } = localLayers(root, workspaceRoot, AUTO_LOCAL);
+  const own = layers.find((l: LocalLayer): bool => l.own);
+  if (own != null) {
+    return own.path;
+  }
+  if (layers.length == 0) {
+    return null;
+  }
+  const { name, dependencies, devDependencies } = manifestAt(root);
+  const members =
+    workspaceRoot == null
+      ? [name]
+      : Workspace.load(workspaceRoot).members.map((m: Member): string => m.name);
+  const { byName } = new LocalOverrides(layers, workspaceRoot, members);
+  const direct = [...dependencies.keys(), ...devDependencies.keys()];
+  const names = builtFrom(direct, Lockfile.read(workspaceRoot ?? root));
+  for (const [name, over] of byName) {
+    if (names == null || names.has(name)) {
+      return over.file;
+    }
+  }
+  return null;
+}
+
+/**
+ * A version the lock has holds while a local file is in force, as the lock isn't written then: throws when
+ * a package from a registry would be another one.
+ */
+export function checkHeld(
+  existing: Lockfile | null,
+  now: Lockfile,
+  says: string,
+): void throws VpmError {
+  for (const pkg of now.packages) {
+    const locked = existing?.get(pkg.name) ?? null;
+    if (
+      locked != null &&
+      locked.source == REGISTRY_SOURCE &&
+      pkg.source == REGISTRY_SOURCE &&
+      locked.version != pkg.version
+    ) {
+      throw new VpmError(
+        `\`${pkg.name}\` would be ${pkg.version}, and ${LOCK_FILE} has ${locked.version}, which stays while a local file is in force (${says}): ask for a version that ${locked.version} fits, or run \`velt install --local none\` once package.velt asks for the new one`,
+      );
+    }
+  }
+}

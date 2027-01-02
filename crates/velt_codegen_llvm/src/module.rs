@@ -3,7 +3,7 @@
 //! unit of it (see `units`).
 
 use rustc_hash::FxHashSet;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use velt_vir::vir::{self, Linkage};
@@ -49,14 +49,20 @@ const ALLOCATOR_ATTRS: [(Allocator, &str); 11] = [
     (Allocator::MiZallocAligned, "#18"),
 ];
 
-/// Intrinsic declarations requested while translating functions (deduplicated, sorted).
+/// Intrinsic declarations requested while translating functions (deduplicated, sorted), and what
+/// the functions of a module look up in one table.
 #[derive(Default)]
-pub(crate) struct Intrinsics(BTreeSet<String>);
+pub(crate) struct Intrinsics {
+    declarations: BTreeSet<String>,
+    /// Where each thread-local value is in its thread's block (function/tls.rs), made at
+    /// the first use of one.
+    pub(crate) thread_places: Option<BTreeMap<String, usize>>,
+}
 
 impl Intrinsics {
     /// Record that `declaration` (a full `declare ...` line) is needed.
     pub fn need(&mut self, declaration: String) {
-        self.0.insert(declaration);
+        self.declarations.insert(declaration);
     }
 }
 
@@ -158,10 +164,11 @@ pub(crate) fn emit_unit_capped(
         )?);
     }
     out.push('\n');
-    out.push_str(&crate::function::tls_globals(
-        program,
-        unit_defines_main(program, unit),
-    ));
+    let defines_main = unit_defines_main(program, unit);
+    out.push_str(&match target.threads {
+        true => crate::function::thread_blocks(program, defines_main),
+        false => crate::function::tls_globals(program, defines_main, target.library),
+    });
     let eh_definitions = crate::eh::definitions(program, target, personality_of(program, unit));
     out.push_str(&eh_definitions);
     for i in by_symbol(program, unit.declares.iter().copied()) {
@@ -186,14 +193,19 @@ pub(crate) fn emit_unit_capped(
     let mut bodies_of: Vec<(usize, Definition)> = own.chain(imported).collect();
     let symbol = |i: usize| program.funcs.get(i).map(|f| f.symbol.as_str());
     bodies_of.sort_by(|a, b| symbol(a.0).cmp(&symbol(b.0)));
+    let mut used = BTreeSet::new();
     for (i, how) in bodies_of {
-        if caps.left_out == Some(i) {
-            continue;
-        }
+        // One that was put away (`emit_objects_packing`) is taken out for as long as it is printed.
         let func = program
             .funcs
             .get(i)
-            .ok_or_else(|| format!("ICE: unit defines unknown function #{i}"))?;
+            .ok_or_else(|| format!("ICE: unit defines unknown function #{i}"))?
+            .whole();
+        let func = &*func;
+        used.extend(crate::units::Refs::of_function(func).externs);
+        if caps.left_out == Some(i) {
+            continue;
+        }
         bodies.push('\n');
         velt_vir::noting(
             &mut bodies,
@@ -218,7 +230,7 @@ pub(crate) fn emit_unit_capped(
     // (`memcmp`): one declaration of it.
     // The externs this module refers to: by its VIR, or by what the backend made of it (a math
     // operation's extern, called where the target has no instruction for it).
-    let used = unit_externs(program, unit, &[&out, &bodies]);
+    unit_externs(program, unit, &[&out, &bodies], &mut used);
     out.push_str(&extern_declarations(program, &used)?);
     let externs: FxHashSet<String> = (used.iter())
         .filter_map(|&i| program.externs.get(i))
@@ -234,7 +246,7 @@ pub(crate) fn emit_unit_capped(
         None if stated => Some(" \"target-features\"=\"+neon\""),
         None => None,
     };
-    for decl in &intrinsics.0 {
+    for decl in &intrinsics.declarations {
         // Or one the catch's definitions declare (`__C_specific_handler`, crate::eh).
         let declared = |n: &str| eh_definitions.lines().any(|l| declared_name(l) == Some(n));
         if declared_name(decl).is_some_and(|n| externs.contains(n) || declared(n)) {
@@ -430,17 +442,13 @@ fn with_target_features<'a>(decl: &'a str, features: Option<&str>) -> std::borro
 /// One `declare` per distinct extern symbol not defined in this module, except the atomic
 /// operations and WebAssembly's instructions, which are instructions (function/atomic.rs,
 /// function/wasm.rs) with no function behind them.
-/// The externs the code and data of `unit` refer to: its bodies (its own and the ones copied in)
-/// and its statics (its own and the ones copied in), and any extern the module's text `emitted`
+/// Adds to `used`, the externs the bodies of `unit` refer to (its own and the ones copied in), those
+/// of its statics (its own and the ones copied in), and any extern the module's text `emitted`
 /// names (code the backend emits for an operation may call an extern, vir.rs invariant 12).
-fn unit_externs(program: &vir::Program, unit: &Unit, emitted: &[&str]) -> BTreeSet<usize> {
-    let funcs = (unit.defines.iter().chain(&unit.imports)).filter_map(|&i| program.funcs.get(i));
+fn unit_externs(program: &vir::Program, unit: &Unit, emitted: &[&str], used: &mut BTreeSet<usize>) {
     let statics =
         (unit.statics.iter().chain(&unit.static_imports)).filter_map(|&i| program.statics.get(i));
-    let mut used: BTreeSet<usize> = (funcs.map(crate::units::Refs::of_function))
-        .chain(statics.map(crate::units::Refs::of_static))
-        .flat_map(|r| r.externs)
-        .collect();
+    used.extend(statics.flat_map(|s| crate::units::Refs::of_static(s).externs));
     let named: FxHashSet<&str> = emitted.iter().flat_map(|text| global_names(text)).collect();
     for (i, e) in program.externs.iter().enumerate() {
         let quoted = global_name(&e.symbol);
@@ -448,7 +456,6 @@ fn unit_externs(program: &vir::Program, unit: &Unit, emitted: &[&str]) -> BTreeS
             used.insert(i);
         }
     }
-    used
 }
 
 /// The global names LLVM text `text` mentions, after their `@`: a quoted one with its quotes
@@ -608,6 +615,17 @@ fn import_attrs(e: &vir::ExternFn) -> String {
     )
 }
 
+/// The attribute that makes the program's own `@export` function an export of a module for a JS host,
+/// which keeps it in the link; none for any other function.
+pub(crate) fn module_export(func: &vir::Function, target: &Target) -> String {
+    let exported =
+        target.os == crate::target::Os::WasmBrowser && velt_vir::wasm::is_program_export(func);
+    match exported {
+        true => format!(" \"wasm-export-name\"=\"{}\"", func.symbol),
+        false => String::new(),
+    }
+}
+
 /// The metadata id of the custom section listing the host functions: far above the ids debug
 /// info numbers from 0.
 const HOST_MANIFEST_ID: u32 = 2_000_000_000;
@@ -633,7 +651,7 @@ fn host_manifest(program: &vir::Program) -> String {
 fn allocator_declaration(e: &vir::ExternFn, kind: Allocator) -> CodegenResult<String> {
     let mut params = Vec::with_capacity(e.params.len());
     for (i, &p) in e.params.iter().enumerate() {
-        params.push(format!("{}{}", abi_type(p)?, kind.param_attrs(i)));
+        params.push(format!("{}{}", abi_type(p)?, kind.param_attrs(i, false)));
     }
     let group = ALLOCATOR_ATTRS
         .iter()
@@ -674,7 +692,10 @@ fn parameters(func: &vir::Function, named: bool) -> CodegenResult<String> {
             false => abi_type(p)?,
         };
         if let Some(kind) = allocator {
-            t.push_str(kind.param_attrs(i));
+            // Match veltc's debug_runtime(), including --release programs
+            // built by a debug compiler. Declarations and definitions agree.
+            let checked = cfg!(debug_assertions) && func.symbol == velt_vir::heap::REALLOC_WRAPPER;
+            t.push_str(kind.param_attrs(i, checked));
         }
         let a = func.param_attr(i);
         if a.noalias {

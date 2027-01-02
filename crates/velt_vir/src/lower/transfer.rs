@@ -178,6 +178,9 @@ impl Cx<'_> {
             if !matches!(a.base.map(|b| self.raw_kind(b)), Some(TyKind::Adt(b, _)) if *b == d) {
                 continue;
             }
+            if a.absent || self.never_thrown(a) {
+                continue;
+            }
             if a.generics != 0 {
                 return None;
             }
@@ -188,6 +191,13 @@ impl Cx<'_> {
                 .map(|s| self.intern(TyKind::Adt(s, vec![])))
                 .collect(),
         )
+    }
+
+    /// Is `a` the class of a thrown value that is no `Error` (std/lang/hooks/thrown.velt), in a program
+    /// that throws none? It extends `Error` and holds an `unknown`, but there is no value of it.
+    pub(super) fn never_thrown(&self, a: &hir::AdtDef) -> bool {
+        a.name == velt_common::std_item!(lang_hooks_thrown, "ThrownValue")
+            && !self.std_used("thrownValue")
     }
 
     /// Can a value of `t` reach a function or interface value (the many-threads check,
@@ -338,7 +348,7 @@ impl Cx<'_> {
             let hir::Def::Adt(a) = self.hir.def(s) else {
                 continue;
             };
-            if a.absent {
+            if a.absent || self.never_thrown(a) {
                 continue;
             }
             if a.generics != 0 {
@@ -469,30 +479,6 @@ impl Cx<'_> {
         self.uncopyable_in(t, true, true, &mut FxHashSet::default())
     }
 
-    /// May a value of type `t` have a promise in it, as a part of itself and not in an object it
-    /// points to? A share of the value is then a share of the promise. An `any` may be one, and what
-    /// an interface value holds may be a record with one.
-    pub(super) fn has_promise_part(&mut self, t: TyId) -> bool {
-        let (mut seen, mut left) = (FxHashSet::default(), vec![t]);
-        while let Some(t) = left.pop() {
-            if !seen.insert(t) {
-                continue;
-            }
-            if matches!(self.kind(t), TyKind::Promise(..)) || self.is_dynamic(t) {
-                return true;
-            }
-            match self.kind(t) {
-                TyKind::Dyn(d, _) => match self.implementor_tys(d) {
-                    Some(tys) => left.extend(tys),
-                    None => return true,
-                },
-                _ if self.ty(t) != Ty::Ptr => left.extend(self.part_types(t)),
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// `uncopyable_part`, or with `honour_clones` false: the part through which a
     /// field-by-field copy of `t` would duplicate a resource (whatever `clone()` methods its
     /// classes have). With `promises`, a promise counts as such a part.
@@ -506,14 +492,22 @@ impl Cx<'_> {
         if !seen.insert(t) {
             return None;
         }
-        let parts = match self.kind(t) {
+        let parts = match *self.raw_kind(t) {
             TyKind::Promise(..) if promises => return Some(t),
-            TyKind::Promise(..) => return None,
-            TyKind::Shared(_) | TyKind::Dyn(..) | TyKind::Closure(_) | TyKind::FnPtr { .. } => {
-                return None
+            TyKind::Promise(..)
+            | TyKind::Shared(_)
+            | TyKind::Dyn(..)
+            | TyKind::Closure(_)
+            | TyKind::FnPtr { .. } => return None,
+            TyKind::Adt(d, _) => {
+                if honour_clones && self.own_clone(t).is_some() {
+                    return None;
+                }
+                if self.dispose_of(d).is_some() {
+                    return Some(t);
+                }
+                self.part_types(t)
             }
-            TyKind::Adt(..) if honour_clones && self.own_clone(t).is_some() => return None,
-            TyKind::Adt(d, _) if self.dispose_of(d).is_some() => return Some(t),
             TyKind::Array(e) => vec![e],
             _ => self.part_types(t),
         };
@@ -588,24 +582,23 @@ impl Cx<'_> {
         false
     }
 
-    fn find_own_clones(&self, o: Overview<'_>) -> FxHashMap<DefId, DefId> {
+    fn find_own_clones(&mut self, o: Overview<'_>) -> FxHashMap<DefId, DefId> {
         let mut out = FxHashMap::default();
-        for (i, def) in self.hir.all_defs(o).iter().enumerate() {
+        let hir = self.hir;
+        for (i, def) in hir.all_defs(o).iter().enumerate() {
             let hir::Def::Fn(f) = def else { continue };
-            let Some(TyKind::Adt(owner, _)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
+            let Some(TyKind::Adt(owner, args)) = f.self_ty.map(|t| self.raw_kind(t).clone()) else {
                 continue;
             };
             let returns_self = matches!(self.raw_kind(f.ret), TyKind::Adt(r, _) if *r == owner);
-            let throws = f
-                .throws
-                .is_some_and(|e| !matches!(self.raw_kind(e), TyKind::Never));
-            if f.name.ends_with(".clone")
-                && f.params.len() == 1
-                && !f.is_async
-                && !throws
-                && returns_self
-            {
-                out.insert(owner, DefId(i as u32));
+            if !f.name.ends_with(".clone") || f.params.len() != 1 || f.is_async || !returns_self {
+                continue;
+            }
+            // Its type may say that it throws where it doesn't (`throws never` too): can_throw/.
+            let m = DefId(i as u32);
+            let says = (f.throws).is_some_and(|e| !matches!(self.raw_kind(e), TyKind::Never));
+            if !says || !self.instance_throws(m, &args) {
+                out.insert(owner, m);
             }
         }
         out

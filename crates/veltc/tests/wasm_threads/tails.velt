@@ -1,0 +1,9 @@
+declare host("page") function asked(): f64;
+
+function main(): void {
+  process.stdout.write("abc");
+  process.stderr.write("err");
+  if (asked() > 0) {
+    process.exit(3);
+  }
+}

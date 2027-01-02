@@ -3,9 +3,9 @@
 //! access"): during a call, memory reachable through a `BorrowMut` param is reachable through
 //! no other param, and `Borrow` params never alias a `BorrowMut` or `Owned` one.
 //!
-//! - `BorrowMut` (inferred modified) aggregate or class object → `noalias`, unless the type is
-//!   counted or borrowed inside counted objects (semantics stage 2: other references may reach
-//!   the value, `Cx::unique_refs`);
+//! - `BorrowMut` (inferred modified) aggregate or class object → `noalias`, except for strings,
+//!   counted types and types borrowed inside counted objects (semantics stage 2: other
+//!   references may reach the value, `Cx::unique_refs`);
 //! - `Borrow` aggregate or class object → `readonly` (again only for unique types), unless the
 //!   value holds a `Mutex` inline
 //!   (`m.with(...)` writes its lock word through a shared borrow) or the body writes the param
@@ -57,6 +57,9 @@
 //! may hand the callee the caller's own value instead of a copy.
 
 use rustc_hash::FxHashSet;
+
+mod lent;
+pub(super) use lent::lent_args;
 
 use velt_sema::hir::{self, AdtKind, PassMode, TyId, TyKind};
 
@@ -112,7 +115,11 @@ impl Cx<'_> {
             ..ParamAttrs::default()
         };
         match mode {
-            Some(PassMode::BorrowMut) => attrs.noalias = self.unique_refs(ty),
+            // With noalias LLVM can keep all three string words across memcpy and write them
+            // back afterwards. Updating the length first lets appendBytes tail-call memcpy.
+            Some(PassMode::BorrowMut) => {
+                attrs.noalias = !matches!(self.kind(ty), TyKind::Str) && self.unique_refs(ty);
+            }
             // A counted object may be written through a share of the param (`const o = p;
             // o.x = 1`), a pointer derived from it: not read-only then.
             // A shaped record turns into a plain one in place (`recordUnshape`) behind any
@@ -154,6 +161,18 @@ impl Cx<'_> {
             readonly: false,
             frozen: false,
         }
+    }
+
+    /// The attributes of a generated function whose last of `params` params is the out-pointer of a result of
+    /// type `out`. Only for a program run at once: `velt dev` tells by the size of what it points to whether the
+    /// function may throw (velt_codegen_cl `dev/facts.rs`), and nothing else asks.
+    pub(super) fn sized_out(&self, params: usize, out: Option<Ty>) -> Vec<ParamAttrs> {
+        let Some(out) = out.filter(|_| self.jit) else {
+            return vec![];
+        };
+        let mut attrs = vec![ParamAttrs::default(); params];
+        attrs[params - 1] = self.out_ptr_attrs(out);
+        attrs
     }
 
     /// Does a value of `ty` (a class: its object) contain a `Mutex` or an `Atomic` (which a
@@ -221,7 +240,7 @@ impl Cx<'_> {
             if class && depth > 0 {
                 return false;
             }
-            if self.hir.code_written().contains(&d) {
+            if self.marked(crate::lower::std_defs::not_there::Mark::CodeWritten, d) {
                 return true;
             }
         }

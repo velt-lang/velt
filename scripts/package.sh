@@ -15,7 +15,7 @@
 #   README.md  LICENSE-MIT  LICENSE-APACHE  NOTICE
 #
 # Usage: scripts/package.sh [--std-dir <dir>] [--skip-build] [--no-archive] [--lld <path>]
-#                           [--no-bundled-linker] [--no-musl]
+#                           [--no-bundled-linker] [--no-musl] [--profile <path>]
 #   --std-dir            std sources to ship (default: <repo>/std)
 #   --skip-build         reuse the existing cargo build (`velt` and the launcher are always built)
 #   --no-archive         only assemble the directory
@@ -23,6 +23,8 @@
 #                        once into $VELT_LLD_CACHE, ~/.cache/velt/lld-<LLVM version>)
 #   --no-bundled-linker  ship no lld and no link kits (programs link with the system linker)
 #   --no-musl            (Linux) skip the musl target pack
+#   --profile            build the compiler guided by this profile (scripts/guided-build.py makes
+#                        it on this machine; default: a plain build). Needs python3
 set -eu
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -32,6 +34,7 @@ archive=1
 lld=${VELT_LLD:-}
 bundled=1
 musl=1
+profile=
 while [ $# -gt 0 ]; do
     case "$1" in
         --std-dir) std_dir=$2; shift 2 ;;
@@ -40,6 +43,7 @@ while [ $# -gt 0 ]; do
         --lld) lld=$2; shift 2 ;;
         --no-bundled-linker) bundled=0; shift ;;
         --no-musl) musl=0; shift ;;
+        --profile) profile=$2; [ -n "$profile" ] || { echo "error: --profile names no file" >&2; exit 2; }; shift 2 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -59,8 +63,14 @@ wasi=0
 [ "$host" = x86_64-unknown-linux-gnu ] && wasi=1
 
 if [ "$build" = 1 ]; then
-    echo "building release veltc + velt_support + velt-kit..."
-    cargo build --release -p veltc -p velt_support -p velt_link --manifest-path "$repo/Cargo.toml"
+    if [ -n "$profile" ]; then
+        echo "building release velt_support + velt-kit, and veltc guided by $profile..."
+        cargo build --release -p velt_support -p velt_link --manifest-path "$repo/Cargo.toml"
+        python3 "$repo/scripts/guided-build.py" build "$profile"
+    else
+        echo "building release veltc + velt_support + velt-kit..."
+        cargo build --release -p veltc -p velt_support -p velt_link --manifest-path "$repo/Cargo.toml"
+    fi
     echo "building the WebAssembly runtime..."
     cargo build --release -p velt_support --target wasm32-unknown-unknown --manifest-path "$repo/Cargo.toml"
     if [ "$bundled" = 1 ] && [ "$musl" = 1 ]; then
@@ -81,8 +91,10 @@ if [ "$build" = 1 ]; then
 fi
 
 release="$target_dir/release"
+compiler="$release/velt"
+[ -z "$profile" ] || compiler="$target_dir/guided/$host/release/velt"
 wasm_rt="$target_dir/wasm32-unknown-unknown/release/libvelt_support.a"
-for f in "$release/velt" "$release/libvelt_support.a" "$wasm_rt"; do
+for f in "$compiler" "$release/libvelt_support.a" "$wasm_rt"; do
     [ -f "$f" ] || { echo "error: missing build output: $f" >&2; exit 1; }
 done
 
@@ -92,7 +104,7 @@ out="$dist/$name"
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/lib" "$out/std" "$out/share/velt/lldb" "$out/share/velt/warm"
 
-cp "$release/velt" "$out/bin/veltc"
+cp "$compiler" "$out/bin/veltc"
 cp "$release/libvelt_support.a" "$out/lib/"
 # The archive's compiler helpers are LLVM's compiler-rt (NOTICE): its license beside it.
 cp "$repo/crates/velt_link/kit/licenses/LLVM-LICENSE.txt" "$out/lib/LICENSE-LLVM.txt"
@@ -119,6 +131,8 @@ for list in programs.txt all.txt; do
         basename "$p" >>"$out/share/velt/warm/$list"
     done
 done
+# Those it builds as a user's program is built (crates/veltc/src/commands/warm.rs).
+cp -R "$repo/share/velt/warm/users" "$out/share/velt/warm/"
 if [ -d "$std_dir" ]; then
     cp -R "$std_dir/." "$out/std/"
     # std's white-box tests (`velt test std/`, docs/internals/design/std-layout.md §9) are not

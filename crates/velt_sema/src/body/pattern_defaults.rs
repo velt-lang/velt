@@ -209,6 +209,11 @@ impl FnCx<'_, '_> {
                 }
                 Some((inner, Applies::Always(d))) => (inner, d),
                 Some((inner, Applies::Never)) => (inner, field),
+                Some((inner, Applies::AsRead(d))) => {
+                    let read = self.temp_decl(field, out);
+                    let value = self.default_of_read(read, d);
+                    (inner, value)
+                }
                 None => (sub, field),
             };
             self.decl_with_defaults(kind, sub, value, out);
@@ -246,7 +251,7 @@ impl FnCx<'_, '_> {
         let v = VarDecl {
             kind: VarKind::Const,
             pattern: pat(P::Ident(name.clone()), span),
-            ty,
+            ty: ty.map(Box::new),
             init: Some(init),
             span,
             c_const: false,
@@ -324,10 +329,29 @@ impl FnCx<'_, '_> {
                     Some(hir::Nothing::Both) => Applies::UnlessPresent(default()),
                     _ => Applies::Never,
                 },
-                None => Applies::Never,
+                // A getter, or a member of a union, which one of its types may lack.
+                None => Applies::AsRead(default()),
             },
         };
         Some((pattern, applies))
+    }
+
+    /// `read`, a hidden variable, or the default `d` where it is `undefined`, by its type.
+    fn default_of_read(&mut self, read: Expr, d: Expr) -> Expr {
+        let Some(t) = self.temp_ty(&read) else {
+            return read;
+        };
+        if t == self.cx.ty.unit {
+            return d;
+        }
+        if self.cx.dynamic(t).is_some() {
+            return cond_expr(is_undefined(&read), as_any(d), read);
+        }
+        match self.cx.ty.nothing_of(t) {
+            Some(hir::Nothing::Undefined) => nullish(read, d),
+            Some(hir::Nothing::Both) => cond_expr(is_undefined(&read), d, read),
+            _ => read,
+        }
     }
 
     /// Can a value of type `t` be `undefined`?
@@ -361,6 +385,8 @@ impl FnCx<'_, '_> {
                     || super::object_rest::has_object_rest(inner)
                     || super::index_keys::has_index_key(inner)
             });
+            let nested =
+                nested || (elems.iter().zip(&elem_tys)).any(|(e, t)| self.calls_getters(e, *t));
             if applies || nested || rest.is_some() {
                 if elems.len() > elem_tys.len() {
                     // What an ordinary pattern reports, without taking it apart again.
@@ -526,6 +552,8 @@ enum Applies {
     UnlessPresent(Expr),
     /// Always: the field is `void`, `undefined` every time.
     Always(Expr),
+    /// By the type a read of it has: a getter's, or a union's member, which only a read tells.
+    AsRead(Expr),
 }
 
 /// `p` with every default removed (`[a, b = 1]` → `[a, b]`).
@@ -586,7 +614,7 @@ fn member(object: &Expr, prop: ast::Ident) -> Expr {
 fn int(n: usize, span: Span) -> Expr {
     mk(
         E::Lit(ast::Lit::Int {
-            value: n as u128,
+            value: velt_common::U128::new(n as u128),
             suffix: None,
         }),
         span,
@@ -641,8 +669,13 @@ fn nullish(lhs: Expr, rhs: Expr) -> Expr {
     )
 }
 
-/// `e as any`: a default for an `any` place is an `any` too, as in TypeScript.
-fn as_any(e: Expr) -> Expr {
+/// `e as any`: a default for an `any` place is an `any` too, as in TypeScript. A written `null` or
+/// `undefined` is one already: cast, it would count as put in any slot (`note_nothing_slot`), as the
+/// program's own `v === undefined ? null : v` doesn't.
+pub(in crate::body) fn as_any(e: Expr) -> Expr {
+    if matches!(e.kind, E::Lit(ast::Lit::Null | ast::Lit::Undefined)) {
+        return e;
+    }
     let span = e.span;
     let ty = ast::TypeExpr {
         kind: ast::TypeExprKind::Named {
@@ -654,7 +687,7 @@ fn as_any(e: Expr) -> Expr {
     mk(
         E::Cast {
             expr: Box::new(e),
-            ty,
+            ty: Box::new(ty),
         },
         span,
     )

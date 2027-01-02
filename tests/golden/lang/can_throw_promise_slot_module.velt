@@ -1,0 +1,15 @@
+// The class whose method throws before it has a promise is in another module than the interface
+// and its caller: the slot says so for all (#7066).
+import { Quiet, use } from "./_can_throw_promise_slot_module/load";
+import { Late } from "./_can_throw_promise_slot_module/late";
+
+console.log(await use(new Quiet(), 1));
+console.log(await use(new Late((n) => n * 10), 2));
+console.log(
+  await use(
+    new Late((n) => {
+      throw new RangeError("late " + n);
+    }),
+    3,
+  ),
+);

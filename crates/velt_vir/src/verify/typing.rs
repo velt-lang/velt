@@ -303,6 +303,26 @@ impl FnCheck<'_> {
         }
     }
 
+    /// A call through a pointer that is the address of a function known here: by the form the
+    /// function has. (What lowering puts in values and tables it checks itself, `stored_forms.rs`.)
+    fn check_known_target(&self, callee: &Callee) -> R<()> {
+        let Callee::Ptr(through) = callee else {
+            return Ok(());
+        };
+        let Operand::Const(Const::Func(f), _) = &through.target else {
+            return Ok(());
+        };
+        let known = (self.p.funcs.get(f.0 as usize))
+            .ok_or_else(|| format!("unknown function fn#{}", f.0))?;
+        if known.params != through.params || known.ret != through.ret {
+            return Err(format!(
+                "`{}` takes {:?} and returns {:?}, and is called as {:?} to {:?}",
+                known.symbol, known.params, known.ret, through.params, through.ret
+            ));
+        }
+        Ok(())
+    }
+
     fn check_call(
         &self,
         callee: &Callee,
@@ -335,8 +355,13 @@ impl FnCheck<'_> {
         }
         let (params, ret, noreturn, variadic) = self.callee_sig(callee)?;
         if params.len() != args.len() && !(variadic && args.len() > params.len()) {
+            let name = match callee {
+                Callee::Func(f) => &self.p.funcs[f.0 as usize].symbol,
+                Callee::Extern(e) => &self.p.externs[e.0 as usize].symbol,
+                _ => "a pointer",
+            };
             return Err(format!(
-                "call passes {} args, callee takes {}",
+                "call passes {} args, callee takes {} (`{name}`)",
                 args.len(),
                 params.len()
             ));
@@ -353,6 +378,7 @@ impl FnCheck<'_> {
                 ));
             }
         }
+        self.check_known_target(callee)?;
         for (i, (a, pt)) in args.iter().zip(params).enumerate() {
             let at = self.operand_ty(a)?;
             if at != *pt {
@@ -382,5 +408,68 @@ impl FnCheck<'_> {
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `main` calling `f(x)` through its address, by the form `params` to `ret`.
+    fn calling(params: Vec<Ty>, ret: Ty) -> Program {
+        let f = Function {
+            locals: vec![LocalDecl::new(Ty::F64, None)],
+            blocks: vec![BasicBlock {
+                stmts: vec![],
+                term: Terminator::Return(Operand::Copy(Place::local(Local(0)))),
+            }],
+            ..Function::new("f".into(), vec![Ty::F64], Ty::F64, Linkage::Internal)
+        };
+        let args = params.iter().enumerate();
+        let args = args
+            .map(|(i, _)| Operand::Copy(Place::local(Local(i as u32))))
+            .collect();
+        let (mut locals, n) = (vec![], params.len() as u32);
+        locals.extend(params.iter().map(|&t| LocalDecl::new(t, None)));
+        let dest = (ret != Ty::Unit).then(|| Place::local(Local(n)));
+        locals.extend(dest.iter().map(|_| LocalDecl::new(ret, None)));
+        let target = Operand::Const(Const::Func(FuncId(0)), Ty::Ptr);
+        let main = Function {
+            locals,
+            blocks: vec![
+                BasicBlock {
+                    stmts: vec![],
+                    term: Terminator::Call {
+                        callee: Callee::ptr(target, params.clone(), ret),
+                        args,
+                        dest,
+                        next: BlockId(1),
+                        unwind: None,
+                    },
+                },
+                BasicBlock {
+                    stmts: vec![],
+                    term: Terminator::Return(Operand::Const(Const::Unit, Ty::Unit)),
+                },
+            ],
+            ..Function::new("main".into(), params, Ty::Unit, Linkage::Internal)
+        };
+        Program {
+            funcs: vec![f, main],
+            ..Program::default()
+        }
+    }
+
+    #[test]
+    fn a_call_of_a_known_address_has_the_function_s_form() {
+        let verified = |params, ret| {
+            let p = calling(params, ret);
+            crate::verify_function(&p, FuncId(1), &p.funcs[1])
+        };
+        assert_eq!(verified(vec![Ty::F64], Ty::F64), Ok(()));
+        for (params, ret) in [(vec![Ty::F64, Ty::Ptr], Ty::Unit), (vec![Ty::F64], Ty::I64)] {
+            let said = verified(params, ret).expect_err("another form");
+            assert!(said[0].contains("`f` takes"), "{said:?}");
+        }
     }
 }

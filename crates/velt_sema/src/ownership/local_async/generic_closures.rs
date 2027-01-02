@@ -31,7 +31,7 @@ use super::graph::Graph;
 pub(super) type Site = (DefId, Vec<TyId>);
 
 /// What the walk saw of generic function values' interfaces.
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(super) struct DynCalls {
     /// Per interface and method slot, each `Dyn` call's function and type arguments.
     calls: FxHashMap<(DefId, u32), Vec<Site>>,

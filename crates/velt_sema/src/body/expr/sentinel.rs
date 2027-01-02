@@ -20,7 +20,7 @@ fn asserted(e: &ast::Expr) -> Option<(&ast::Expr, &ast::Expr, &ast::TypeExpr)> {
     let ast::ExprKind::Cast { expr, ty: from } = &inner.kind else {
         return None;
     };
-    (is_top(from) && !is_top(ty)).then(|| (inner, strip_parens(expr), ty))
+    (is_top(from) && !is_top(ty)).then(|| (inner, strip_parens(expr), &**ty))
 }
 
 /// A literal, a negative number or `undefined`.

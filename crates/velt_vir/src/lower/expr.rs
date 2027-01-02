@@ -25,8 +25,7 @@ impl FnLower<'_, '_> {
                 && !self.part_copy(from, to)
                 && !self.callable_copy(from, to)
             {
-                self.never_layout_stop(from, to);
-                self.cx.note_proxy_cast(from, to);
+                self.seen_as(from, to);
                 self.read_copy = read;
                 let v = self.consume(inner);
                 return self.union_upcast(v, from, to);
@@ -145,6 +144,11 @@ impl FnLower<'_, '_> {
     }
 
     pub(super) fn expr(&mut self, e: &hir::Expr) -> Operand {
+        self.expr_used(e, true)
+    }
+
+    /// Only the outermost expression of a statement can omit its result.
+    pub(super) fn expr_used(&mut self, e: &hir::Expr, used: bool) -> Operand {
         if self.dead() {
             return unit();
         }
@@ -158,7 +162,7 @@ impl FnLower<'_, '_> {
             // A read through a value of type `never` (never_receiver.rs).
             v
         } else {
-            self.expr_at(e)
+            self.expr_at(e, used)
         };
         self.forget_clean(clean);
         self.note_alloc_site(e);
@@ -171,7 +175,7 @@ impl FnLower<'_, '_> {
     }
 
     /// `expr` once the location is set.
-    fn expr_at(&mut self, e: &hir::Expr) -> Operand {
+    fn expr_at(&mut self, e: &hir::Expr, used: bool) -> Operand {
         use hir::ExprKind as K;
         match &e.kind {
             K::Lit(l) => self.lit(l, e.ty),
@@ -202,7 +206,7 @@ impl FnLower<'_, '_> {
                 // `super.m(args)` (`Program::super_calls`), taken by `call_def`.
                 let sup = self.cx.hir.super_call(e.span);
                 let prev = std::mem::replace(&mut self.super_call, sup);
-                let v = self.call_value(callee, args, e.ty);
+                let v = self.call_value(callee, args, e.ty, used);
                 self.super_call = prev;
                 v
             }
@@ -273,8 +277,7 @@ impl FnLower<'_, '_> {
                     let v = self.consume(inner);
                     return self.upcast_value(v, from, to, slot);
                 }
-                self.never_layout_stop(from, to);
-                self.cx.note_proxy_cast(from, to);
+                self.seen_as(from, to);
                 let v = self.expr(inner);
                 self.union_upcast(v, from, to)
             }
@@ -329,6 +332,9 @@ impl FnLower<'_, '_> {
             return self.c_value(d);
         }
         if let Some(slot) = self.slot_of(d) {
+            if let Some(f) = self.fixed_slot(d, slot) {
+                return f;
+            }
             // A module-level `let`: its slot, read in place (sema shares what it moves out).
             return Operand::Copy(self.module_slot(slot));
         }
@@ -360,7 +366,7 @@ impl FnLower<'_, '_> {
         if let Some(h) = self.half_of(ty) {
             let f = match &inner.kind {
                 hir::ExprKind::Lit(hir::Lit::Float(f)) if op == hir::UnOp::Neg => *f,
-                hir::ExprKind::Lit(hir::Lit::Int(n)) if op == hir::UnOp::Neg => *n as f64,
+                hir::ExprKind::Lit(hir::Lit::Int(n)) if op == hir::UnOp::Neg => n.get() as f64,
                 _ => super::ice("an operator on a storage float (sema widens its operands)"),
             };
             return super::half::half_lit(-f, h);
@@ -369,7 +375,7 @@ impl FnLower<'_, '_> {
         if op == hir::UnOp::Neg {
             match &inner.kind {
                 hir::ExprKind::Lit(hir::Lit::Int(n)) if t.is_int() => {
-                    return cint(super::operand::wrap_int(-(*n as i128), t), t)
+                    return cint(super::operand::wrap_int(-(n.get() as i128), t), t)
                 }
                 hir::ExprKind::Lit(hir::Lit::Float(f)) => {
                     return Operand::Const(Const::Float(-f), t)
@@ -419,6 +425,15 @@ impl FnLower<'_, '_> {
         Operand::Copy(Place::local(res))
     }
 
+    /// `fnMayThrow(f)` of an `f` of the function type `t`.
+    pub(super) fn fn_may_throw(&mut self, t: TyId) -> bool {
+        let t = self.sub(t);
+        match self.cx.kind(t) {
+            hir::TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)).is_some(),
+            _ => true,
+        }
+    }
+
     /// The value of a condition known per instantiation without running it: built from
     /// `holdsNull` and from CPU checks this build answers (cpu_checks.rs) with `!`, `&&` and
     /// `||` (std/prelude/map.velt). Other constant conditions are left to velt_opt, so their
@@ -435,6 +450,14 @@ impl FnLower<'_, '_> {
                 let t = self.sub(args.first()?.ty);
                 Some(self.holds_nothing(t))
             }
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::PromiseRejects),
+                ..
+            } => Some(self.first_rejects()),
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::FnMayThrow),
+                args,
+            } => Some(self.fn_may_throw(args.first()?.ty)),
             hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::IsExactClass),
                 args,
@@ -478,6 +501,13 @@ impl FnLower<'_, '_> {
                 Some(self.may_be_string(t))
             }
             hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::OwnHashBySecret),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                Some(self.own_hash_by_secret(t))
+            }
+            hir::ExprKind::Call {
                 callee: hir::Callee::Intrinsic(hir::Intrinsic::AnyIsPromise),
                 args,
             } => self.promise_folded(args),
@@ -502,6 +532,14 @@ impl FnLower<'_, '_> {
             } => {
                 let t = self.sub(args.first()?.ty);
                 (!self.cx.record_shaped(t)).then_some(false)
+            }
+            // No record of a type without views is one (record_view.rs).
+            hir::ExprKind::Call {
+                callee: hir::Callee::Intrinsic(hir::Intrinsic::RecordViewIs),
+                args,
+            } => {
+                let t = self.sub(args.first()?.ty);
+                (!self.cx.record_view(t)).then_some(false)
             }
             hir::ExprKind::Unary {
                 op: hir::UnOp::Not,

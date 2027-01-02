@@ -222,7 +222,18 @@ impl FnCx<'_, '_> {
         let name = |s: &Self, i: u32| s.env.params.get(i as usize).cloned();
         let key_ast = match self.cx.ty.kind(key.ty).clone() {
             TyKind::Param(j) => named(name(self, j)?, key.span),
-            TyKind::Op(TyOp::Inline(f), _) => self.cx.inline_form_ast(f),
+            TyKind::Op(TyOp::Inline(f), args) => {
+                let written = self.cx.inline_form_in(f, &args, &self.env.params);
+                let Some(written) = written else {
+                    let shown = self.cx.display(key.ty);
+                    self.cx.err(
+                        format!("reading or writing `x[k]` with a key of type `{shown}` in a generic function is not supported yet (#350)"),
+                        key.span,
+                    );
+                    return None;
+                };
+                written
+            }
             _ => return None,
         };
         let form = ast::TypeExpr {

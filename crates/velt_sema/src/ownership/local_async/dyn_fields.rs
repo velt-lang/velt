@@ -86,6 +86,12 @@ impl Propagation {
         dynamic: &mut types::Dynamic,
     ) -> bool {
         let mut changed = false;
+        for (n, w) in dynamic.stored.drain(..) {
+            if self.flags[n] & CROSSES == 0 {
+                self.set(n, CROSSES, Some(w));
+                changed = true;
+            }
+        }
         let found = std::mem::take(&mut dynamic.fn_fields);
         for ((key, ty), w) in by_name(cx, found.into_iter().map(|(k, t, w)| ((k, t.0), w))) {
             if !g.fn_fields.is_open(&key) {
@@ -163,11 +169,26 @@ impl Propagation {
             let of = |ws: &[Why]| -> Vec<Why> {
                 ws.iter().filter(|w| w.error == error).copied().collect()
             };
-            let any = best(&of(&dynamic));
+            let (kept, open): (Vec<Why>, Vec<Why>) = of(&dynamic).into_iter().partition(|w| w.kept);
+            let any = best(&open);
+            // A reason kept in std (`Why::kept`) speaks of what std made dynamic, not the program.
+            let mut kept_in: FxHashMap<DefId, Option<Why>> = FxHashMap::default();
             for d in &g.dynamic {
-                let (n, Some(why)) = (d.node, any) else {
+                let own = || {
+                    let mine: Vec<Why> = (kept.iter().copied())
+                        .filter(|w| super::heap_reaches(cx, w, d.owner))
+                        .collect();
+                    best(&mine)
+                };
+                let why = match (any, kept.is_empty()) {
+                    (Some(w), _) => Some(w),
+                    (None, true) => None,
+                    (None, false) => *kept_in.entry(d.owner).or_insert_with(own),
+                };
+                let (n, Some(why)) = (d.node, why) else {
                     continue;
                 };
+                more = true;
                 if self.may_add(n, Some(why)) {
                     let w = Why {
                         via: None,

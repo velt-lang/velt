@@ -94,11 +94,19 @@ pub(crate) fn add_impl(cx: &mut Ctx) {
         held_text: false,
         concat: false,
     });
+    give_one_error(cx);
     if crate::throws::common::common().types {
-        cx.ty.table.one_error = cx.any_type();
-        cx.ty.table.iterators = cx.iterator_defs();
         // What a call through a value throws is boxed as one.
         cx.any_impl();
+    }
+}
+
+/// With one error type for all, the types made from now on have it (`TyTable::one_error`): once the
+/// prelude is declared, or read back with std's unit, whose types have it already.
+pub(crate) fn give_one_error(cx: &mut Ctx) {
+    if crate::throws::common::common().types {
+        cx.ty.table.one_error = cx.common_error();
+        cx.ty.table.iterators = cx.iterator_defs();
     }
 }
 
@@ -632,6 +640,8 @@ fn literal_accessors(cx: &mut Ctx, d: DefId, members: &mut Vec<DynMember>) {
             _ => continue,
         };
         let setter = kind == DynMemberKind::Setter;
+        let rest = kind == DynMemberKind::Method
+            && held.is_some_and(|t| matches!(cx.ty.kind(t), TyKind::FnPtr { rest: true, .. }));
         if members
             .iter()
             .any(|m| m.name == name && (m.kind == DynMemberKind::Setter) == setter)
@@ -643,7 +653,7 @@ fn literal_accessors(cx: &mut Ctx, d: DefId, members: &mut Vec<DynMember>) {
             kind,
             def,
             owner,
-            rest: false,
+            rest,
         });
     }
 }
@@ -665,7 +675,7 @@ impl Ctx<'_> {
         let std_bodies = match self.units_stage {
             crate::units::Stage::Std => true,
             crate::units::Stage::Both => self.units && self.both_std_end == 0,
-            crate::units::Stage::App => false,
+            crate::units::Stage::App => self.makes_unit(),
         };
         if std_bodies {
             self.unit_sums.member_readers.note(by);
@@ -688,7 +698,12 @@ impl Ctx<'_> {
         }
         let by_name = crate::body::lazy_std::called_by_name(&m.path) && !m.path.ends_with(".test");
         self.fills_early.members_asked |= !m.is_std;
-        if !m.is_std || !by_name {
+        if m.is_std && by_name {
+            return;
+        }
+        // A std function is checked before the first call of it, also a call in code that is left out
+        // (`std_guard`): it counts once it is live.
+        if !self.reads_members_later(by) {
             self.note_dyn_members(by);
         }
     }

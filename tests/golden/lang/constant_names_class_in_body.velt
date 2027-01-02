@@ -1,0 +1,42 @@
+// A constant that names every class is first read in a function's body, and a static method nothing else
+// names is called through an `any` then.
+function kind(v: any) {
+  try {
+    return v.constructor;
+  } catch (e) {
+    return null;
+  }
+}
+
+function first(): number {
+  return LIST.length;
+}
+
+const early: any = { size: () => LIST.length };
+
+class Refused extends Error {
+  code = 7;
+}
+
+class Folder {
+  static onlyHere(k: number) {
+    return LIST.length * 10 + k;
+  }
+  static refuse(what: string) {
+    if (LIST.length > 0) {
+      throw new Refused(`no ${what}`);
+    }
+    return 1;
+  }
+}
+
+const LIST = [kind(1), kind("a"), kind(true)];
+
+console.log(first(), early.size());
+const k: any = kind(new Folder());
+console.log(k.onlyHere(4), k === Folder);
+try {
+  k.refuse("way");
+} catch (e: any) {
+  console.log(e.message, e.code, e instanceof Refused);
+}

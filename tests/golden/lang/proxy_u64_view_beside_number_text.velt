@@ -1,0 +1,26 @@
+// A program with a view of a `u64[]` through a proxy that may throw, beside numbers printed as text:
+// std's number formatting reads tables of that type, and its whole numbers print as integers.
+interface Mask {
+  words: u64[];
+}
+const mask = new Proxy({ words: [1, 2, 3] as u64[] } as any, {
+  get(t: any, k: string | symbol, r: any): any {
+    if (k === "missing") throw new Error("no such");
+    const v = Reflect.get(t, k, r);
+    return Array.isArray(v) ? new Proxy(v, { get: (o: any, i: any) => (i === "2" ? fail() : o[i]) }) : v;
+  },
+}) as Mask;
+function fail(): never {
+  throw new RangeError("word 2");
+}
+function word(m: Mask, i: usize): string {
+  return `${m.words[i]}`;
+}
+for (let i = 0; i < 3; i++) {
+  const half: number = i / 2;
+  try {
+    console.log(`${i} ${half} ${half * 4}: ${word(mask, i as usize)}`);
+  } catch (e) {
+    console.log(`${i} ${half * 2}: caught ${(e as Error).message}`);
+  }
+}

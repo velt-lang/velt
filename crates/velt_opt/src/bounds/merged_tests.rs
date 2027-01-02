@@ -65,11 +65,11 @@ fn program(shape: Shape) -> (Program, BlockId) {
     );
     let len_of = |h: Local| Place {
         local: h,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(1)].into(),
     };
     let data_of = |h: Local| Place {
         local: h,
-        proj: vec![Proj::Deref(Ty::Agg(hdr)), Proj::Field(0)],
+        proj: [Proj::Deref(Ty::Agg(hdr)), Proj::Field(0)].into(),
     };
     let floats = pb.agg("Vec3", 24, 8, &[(Ty::F64, 0), (Ty::F64, 8), (Ty::F64, 16)]);
     let with_pointer = pb.agg("Named", 24, 8, &[(Ty::Ptr, 0), (Ty::F64, 8), (Ty::F64, 16)]);
@@ -111,7 +111,7 @@ fn program(shape: Shape) -> (Program, BlockId) {
     if shape == Shape::PointerAssigned {
         let other_len = Place {
             local: other,
-            proj: vec![Proj::Field(1)],
+            proj: [Proj::Field(1)].into(),
         };
         fb.push(c1, Stmt::Assign(other_len, Rvalue::Use(int(1, Ty::U64))));
     }
@@ -185,7 +185,7 @@ fn program(shape: Shape) -> (Program, BlockId) {
             Stmt::Assign(
                 Place {
                     local: hv,
-                    proj: vec![Proj::Field(1)],
+                    proj: [Proj::Field(1)].into(),
                 },
                 Rvalue::Use(int(1, Ty::U64)),
             ),
@@ -203,7 +203,7 @@ fn program(shape: Shape) -> (Program, BlockId) {
                 Stmt::Assign(
                     Place {
                         local: s,
-                        proj: vec![Proj::Field(1)],
+                        proj: [Proj::Field(1)].into(),
                     },
                     Rvalue::Use(Operand::Const(Const::Float(1.0), Ty::F64)),
                 ),

@@ -33,7 +33,7 @@ impl FnCx<'_, '_> {
         let ast::ExprKind::Lit(ast::Lit::Int { value, .. }) = &i.kind else {
             return None;
         };
-        Some((v, u32::try_from(*value).ok()?))
+        Some((v, u32::try_from(value.get()).ok()?))
     }
 
     /// `__arm(v, i)` checked: a `bool` test of `v`'s member.

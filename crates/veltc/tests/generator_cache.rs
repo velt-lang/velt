@@ -885,6 +885,41 @@ fn std_s_json_generators_share_one_host() {
     }
 }
 
+/// That host is no project's: an edit in the `package.velt` of the one that had it built makes no
+/// other project build again (#8126).
+#[test]
+fn std_s_generator_host_reads_nothing_of_a_project() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let cache = tmp.path().join("cache");
+    let package = "import type { Package } from \"velt/package\";
+export const pkg: Package = { name: \"first\", version: \"0.1.0\" };
+";
+    let main = "class P { x: i64 = 0; }
+function main() { console.log(JSON.stringify(new P())); }
+";
+    let dir = |name: &str| {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("main.velt"), main).expect("main");
+        dir
+    };
+    let (first, second) = (dir("first"), dir("second"));
+    std::fs::write(first.join("package.velt"), package).expect("package");
+    assert_eq!(run(&first, &cache), "{\"x\":0}\n");
+    assert_eq!(run(&second, &cache), "{\"x\":0}\n");
+    let exe = format!("main{}", std::env::consts::EXE_SUFFIX);
+    // Written by every build that isn't a no-op, also one whose executable stays as it was.
+    let stamp = second.join(format!("target/velt/{exe}.build-stamp"));
+    let built = || std::fs::metadata(&stamp).and_then(|m| m.modified()).ok();
+    let before = built().expect("the second project's stamp");
+    let text = std::fs::read_to_string(&stamp).expect("stamp");
+    let of_first = first.display().to_string();
+    assert!(!text.contains(&of_first), "of another project:\n{text}");
+    std::fs::write(first.join("package.velt"), format!("{package}// edited\n")).expect("package");
+    assert_eq!(run(&second, &cache), "{\"x\":0}\n");
+    assert_eq!(built(), Some(before), "the second project was built again");
+}
+
 /// A build cache whose hosts can't be written (a read-only disk): the host is compiled in memory.
 #[test]
 fn a_program_builds_where_no_host_can_be_kept() {

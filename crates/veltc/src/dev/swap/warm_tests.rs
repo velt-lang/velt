@@ -9,21 +9,55 @@ use std::path::Path;
 use crate::dev::edits::{located, Snapshot};
 use crate::driver::{self, BuildOptions, Session};
 
-use super::warm_harness::{mutate, Rng};
+use super::warm_harness::{mutate, mutate_in_place, Rng};
 
 mod bodies;
+mod borrows;
 mod c_constants;
+mod checks;
+mod closure_places;
 mod closures;
+mod comments;
+mod components;
+mod constant_circles;
 mod copied_constants;
 mod differential;
+mod errors_asked;
+mod few;
+mod first_types;
 mod found;
 mod generators;
+mod generic_sources;
+mod imports;
+mod jsx_written;
+mod key_orders;
 mod lazy_return;
+mod libraries_graph;
+mod library_numbers;
 mod literals;
+mod literals_given;
+mod made_items;
+mod modes;
+mod more;
+mod numbers;
+mod one_body;
+mod places;
+mod plain;
 mod plain_tuples;
+mod proxies;
+mod quiet;
+mod reach_std;
 mod readers;
 mod same_types;
+mod self_consts;
+mod sized_numbers;
+mod std_methods;
 mod std_modules;
+mod std_uses;
+mod tested;
+mod throws;
+mod two_in_one;
+mod views_kept;
 
 use differential::{edit, refused, reloads, write, Differential, Reload};
 
@@ -85,12 +119,19 @@ function later(): Promise<number> {
     ),
 ];
 
-/// A body that first reaches a std function: its code was never checked or made live, so the
-/// reload refuses (it once failed in lowering, killing `velt dev`).
+/// A body that first reaches a std function: its code was never checked or made live, and is for the
+/// reload (one that didn't once failed in lowering, killing `velt dev`).
 #[test]
-fn a_body_edit_reaching_std_code_first_refuses() {
+fn a_body_edit_reaching_std_code_first_reloads_warm() {
     for (src, from, to) in FIRST_STD_USES {
-        refused(&edit(src, from, to), "std");
+        let out = edit(src, from, to);
+        // (What `main` throws is found from what it calls: it is another function where the sort may throw.)
+        let throws = to.contains("sort");
+        let warm = |r: &Reload| match r {
+            Reload::Warm => !throws,
+            Reload::Refused(why) => throws && why == "the edit changes main",
+        };
+        assert!(out.iter().all(warm), "{from}: {out:?}");
     }
 }
 
@@ -247,6 +288,17 @@ fn random_body_edits_reload_warm_to_the_cold_program() {
     assert!(spliced > 0, "{warm} warm, none spliced");
 }
 
+/// Are the edits of the long run ones that move nothing (`VELT_WARM_IN_PLACE`)? What a check notes by its
+/// place then stands where something else does.
+fn in_place() -> bool {
+    std::env::var_os("VELT_WARM_IN_PLACE").is_some()
+}
+
+/// Is each edit of the long run printed (`VELT_WARM_SAY`)?
+fn said() -> bool {
+    std::env::var_os("VELT_WARM_SAY").is_some()
+}
+
 /// `edits` random body edits of the golden `name`, one after the other, by the generator `seed`
 /// gives; without `guard`, also those the interface guard would send to the cold front end. How
 /// many reloaded warm, were refused, and were spliced; `None` when no check of it is kept.
@@ -261,14 +313,32 @@ fn random_edits(
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ ((seed as u64 + 1) * 0x1234_5678));
     let (mut now, mut done) = (src.clone(), (0, 0));
     for _ in 0..edits {
-        let Some(next) = mutate(&now, &mut rng) else {
+        let next = match in_place() {
+            true => mutate_in_place(&now, &mut rng),
+            false => mutate(&now, &mut rng),
+        };
+        let Some(next) = next else {
             continue;
         };
-        now = next;
+        if said() {
+            let differs = now.lines().zip(next.lines()).find(|(a, b)| a != b);
+            println!("{name}: {differs:?}");
+        }
+        // An edit no build takes is undone: each starts from a program.
+        let before = std::mem::replace(&mut now, next);
         d.interfaces = d.interfaces.take().filter(|_| guard);
         match d.reload(&[("main.velt", &now)]) {
             Reload::Warm => done.0 += 1,
-            Reload::Refused(_) => done.1 += 1,
+            Reload::Refused(why) => {
+                if said() {
+                    println!("  refused: {why}");
+                }
+                done.1 += 1;
+                now = match in_place() {
+                    true => before,
+                    false => now,
+                };
+            }
         }
     }
     Some((done, d.spliced, d.literals))
@@ -279,6 +349,8 @@ fn random_edits(
 /// edits each (6). Prints how many reloads were warm and spliced. About 3 s an edit on one core.
 /// `VELT_WARM_GUARD=off` leaves out the interface summaries, which send a warm check that is wrong
 /// about the whole program to the cold one: what the check itself misses shows then.
+/// `VELT_WARM_IN_PLACE=1`: edits that move nothing ([`mutate_in_place`]); `VELT_WARM_NAMES=any_,cast_`:
+/// of the goldens whose names begin so; `VELT_WARM_SAY=1` prints each edit.
 #[test]
 #[ignore = "long: hours on one core, run by shards"]
 fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
@@ -295,6 +367,10 @@ fn random_body_edits_of_the_goldens_reload_warm_to_the_cold_program() {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|e| e == "velt") && p.with_extension("out").exists())
         .filter_map(|p| Some(p.file_stem()?.to_string_lossy().into_owned()))
+        .filter(|n: &String| match var("VELT_WARM_NAMES") {
+            Some(of) => of.split(',').any(|p| n.starts_with(p)),
+            None => true,
+        })
         .collect();
     names.sort();
     let (mut warm, mut spliced, mut refused, mut bad) = (0, 0, 0, vec![]);
@@ -356,9 +432,12 @@ function twice(n: number): number { return n * 2; }
         session.load(&first).expect("load");
         let own = Snapshot::of_build(&sess, &opts.input);
         let mut carried = super::Carried {
+            c: false,
             seed: sess.counted_seed.take(),
+            params: sess.dev_params.clone(),
             own: Some(own.clone()),
             interfaces: None,
+            retired: Default::default(),
             kept: sess.kept.take(),
             kept_own: Some(own),
             kept_files: Some(driver::copy_files(&sess.sm)),
@@ -367,6 +446,19 @@ function twice(n: number): number { return n * 2; }
             kept_lowering: None,
             dev_program: None,
             ahead: Default::default(),
+            library: None,
+            lasting: crate::driver::lasting::library(),
+            refused: false,
+            generators: vec![],
+            c_libs: vec![],
+            open_libs: None,
+            c_inputs: vec![],
+            known: true,
+            unlike: false,
+            handed: None,
+            stale: Default::default(),
+            stand_for: vec![],
+            keeper: Default::default(),
             closures: Default::default(),
         };
         assert!(carried.kept.is_some(), "a dev build keeps its check");
@@ -374,6 +466,8 @@ function twice(n: number): number { return n * 2; }
         let flags = super::Report {
             verbose: true,
             details: false,
+            hands: false,
+            behind: true,
         };
         let reloaded = super::reload_with(&mut session, &opts, flags, &mut carried, |_| Ok(()));
         assert!(
@@ -544,8 +638,9 @@ export function peek(): number { note(); return 0; }
     assert_eq!(reasons[0], "", "{reasons:?}");
 }
 
-/// A closure that captures something more gets another environment: the splice lowers the
-/// program whole (once it lowered the closure against the old environment, an internal error).
+/// A closure that captures something more is another one, with an environment of its own. One that captures an
+/// array, which none did before, says something new of the program: it is lowered whole (once the splice
+/// lowered the closure against the old environment, an internal error).
 #[test]
 fn an_edit_changing_a_closures_captures_lowers_whole() {
     let src = "function main() { console.log(run()); }
@@ -559,9 +654,8 @@ function run(): number {
     let mut d = Differential::start(&[("main.velt", src)]).expect("the program builds");
     let out = d.reload(&[("main.velt", &src.replace("() => a;", "() => a + b[1];"))]);
     assert!(matches!(out, Reload::Warm), "{out:?}");
-    // (What a closure captures are params of its function too, which are compared first.)
     let whole = d.whole.clone().unwrap_or_default();
-    assert!(whole.contains("which params"), "{whole:?}");
+    assert!(whole.contains("(captures)"), "{whole:?}");
 }
 
 /// A function that only returns a CPU check is a check the build answers (cpu_checks.rs), and its

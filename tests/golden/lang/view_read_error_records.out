@@ -1,0 +1,21 @@
+key 4
+name 4
+values 1
+entries n,4
+json {"n":4}
+record spread 4
+for in 4
+key refused true the value is not a number (it is a string)
+name refused true the value is not a number (it is a string)
+values refused true the value is not a number (it is a string)
+entries refused true the value is not a number (it is a string)
+json refused true the value is not a number (it is a string)
+record spread refused true the value is not a number (it is a string)
+for in refused true the value is not a number (it is a string)
+spread 4
+spread with more {"n":4,"m":1}
+spread refused true the value is not a number (it is a string)
+spread with more refused true the value is not a number (it is a string)
+changed refused true the value is not a number (it is a string)
+changed back 5,2
+end

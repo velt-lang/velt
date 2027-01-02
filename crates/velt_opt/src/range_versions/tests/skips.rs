@@ -44,7 +44,7 @@ fn scalar_loop(body: impl FnOnce(&mut Loop, BlockId) -> BlockId) -> Program {
         let l = fb.local(Ty::U64);
         let place = Place {
             local: p,
-            proj: vec![Proj::Deref(Ty::Agg(agg)), Proj::Field(1)],
+            proj: [Proj::Deref(Ty::Agg(agg)), Proj::Field(1)].into(),
         };
         fb.assign(b, l, Rvalue::Use(Operand::Copy(place)));
         l

@@ -1,0 +1,125 @@
+// vpm (internal): whether a file that a search upward found is the user's own to follow, by who owns it
+// and who may write to it and its folders.
+
+import { realpathSync, statSync } from "velt/fs";
+import { platform } from "velt/os";
+import { dirname } from "velt/path";
+import { execSync } from "velt/process/child";
+import { parentOf } from "./paths";
+
+/** Who owns a file or folder, by number, and whether every user may write to it. */
+type Rights = { owner: number; open: bool };
+
+/** The rights of `path`, where its links lead; null when they can't be read. */
+function rightsOf(path: string): Rights | null {
+  try {
+    const { uid, mode } = statSync(path);
+    return { owner: uid, open: (mode & 0o002) != 0 };
+  } catch (e) {
+    return null;
+  }
+}
+
+/** The number of the user who runs velt, or -1 when it can't be told. */
+function userNumber(): number {
+  try {
+    // On Linux, also where there is no `id`: this process's own folder is its user's.
+    if (platform() == "linux") {
+      return statSync("/proc/self").uid;
+    }
+  } catch (e) {
+    // No `/proc`.
+  }
+  try {
+    const said = execSync("id", ["-u"]).stdout.trim();
+    return said == "" ? -1 : Number(said);
+  } catch (e) {
+    return -1;
+  }
+}
+
+/** The folder that the links of `file` lead to, when it is another than `dir`, the one it is in. */
+function folderLedTo(file: string, dir: string): string | null {
+  try {
+    const real = dirname(realpathSync(file));
+    return real == dir ? null : real;
+  } catch (e) {
+    // It is gone, which whoever reads it reports.
+    return null;
+  }
+}
+
+/**
+ * Why `file`, which is in the folder `root`, the package's, or in one above it, isn't to be followed:
+ * another user of this machine owns it or may write to it, or to a folder on the way. Null when it is.
+ *
+ * The owner of `root`, the user who runs velt and the administrator are trusted, and so is the owner of a
+ * folder on the way: who has the folder that a package is in can put another package there. In a `root`
+ * that is open to all, as everything is on some mounted disks, the letters say nothing: the file and the
+ * folders must then belong to one of the first three, and the file not to the administrator alone. On
+ * Windows rights aren't looked at. The compiler has the same rule (crates/vpm/src/rights.rs).
+ */
+export function notToFollow(root: string, file: string): string | null {
+  if (platform() == "win32") {
+    return null;
+  }
+  const own = rightsOf(root);
+  const lettersCount = own == null || !own.open;
+  const trusted = new Set<number>();
+  if (own != null) {
+    trusted.add(own.owner);
+  }
+  const isTrusted = (owner: number): bool => {
+    if (!trusted.has(owner)) {
+      // Asked only when it matters.
+      trusted.add(userNumber());
+    }
+    return trusted.has(owner);
+  };
+  const open = (
+    folder: string,
+  ): string => `${folder} is a folder that other users of this machine may write to (\`chmod o-w\` it, or put the project into a folder of its own below it)`;
+  const dir = dirname(file);
+  for (let at = root; at != dir;) {
+    at = parentOf(at) ?? dir;
+    const rights = rightsOf(at);
+    if (rights == null || (rights.open && lettersCount)) {
+      return open(at);
+    }
+    if (lettersCount) {
+      trusted.add(rights.owner);
+    } else if (rights.owner != 0 && !isTrusted(rights.owner)) {
+      return open(at);
+    }
+  }
+  const led = folderLedTo(file, dir);
+  if (led != null) {
+    const rights = rightsOf(led);
+    if (
+      rights == null ||
+      (rights.open && lettersCount) ||
+      (rights.owner != 0 && !isTrusted(rights.owner))
+    ) {
+      return open(led);
+    }
+  }
+  const rights = rightsOf(file);
+  if (rights == null || !(isTrusted(rights.owner) || (lettersCount && rights.owner == 0))) {
+    return "it is a file of another user";
+  }
+  return rights.open && lettersCount ? "other users of this machine may write to it" : null;
+}
+
+/**
+ * Whether `file`, which a search from the folder `start` upward found, is of another user than the one who
+ * runs velt, the administrator and the owner of `start`. Who may write to what isn't looked at. On Windows
+ * it never is.
+ */
+export function isOfAnother(start: string, file: string): bool {
+  if (platform() == "win32") {
+    return false;
+  }
+  // `stat` follows links, so `start` counts as the folder it leads to.
+  const owner = rightsOf(file)?.owner;
+  return owner != null && owner != 0 && owner != rightsOf(start)?.owner && owner != userNumber();
+}

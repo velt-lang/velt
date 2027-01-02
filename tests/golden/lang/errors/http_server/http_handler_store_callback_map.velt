@@ -1,5 +1,5 @@
 // The same in `map` (#854).
-import { serve } from "http-server";
+import { serve } from "velt/net/http/server";
 
 class App {
   plugins: string[] = ["a"];

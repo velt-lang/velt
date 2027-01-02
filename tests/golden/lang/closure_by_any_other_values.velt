@@ -1,0 +1,58 @@
+// What else a program stores by a key of an `any`, through a view, a proxy or `Reflect` is no function: one
+// kept in an object that isn't sent stays where it is (closure_by_any_kept).
+import { channel } from "velt/sync";
+
+class Parcel {
+  work: (() => void) | null = null;
+}
+
+class Kept {
+  own: (() => void) | null = null;
+}
+
+type Seen = { z: number };
+
+function put(o: any, key: string, f: () => void) {
+  o[key] = f;
+}
+
+function set(o: any, key: any, value: number) {
+  o[key] = value;
+}
+
+function main() {
+  let n = 0;
+  const k = new Kept();
+  put(k, "own", () => {
+    n += 1;
+  });
+  const p = new Parcel();
+  const a: any = p;
+  a.work = () => {
+    console.log("crossed");
+  };
+
+  const m: any = { z: 1 };
+  const key: any = "z";
+  m[key] = 2;
+  console.log(m.z);
+  set(m, key, 4);
+  console.log(m.z);
+  try {
+    m[key] = 5;
+  } catch (e) {
+    console.log(e);
+  }
+  const seen = m as Seen;
+  seen.z += 1;
+  Reflect.set(m, "z", seen.z + 1);
+  const proxy = new Proxy({ z: 7 }, {});
+  proxy.z += m.z;
+  console.log(m.z, proxy.z);
+
+  console.log(channel<Parcel[]>(1).trySend([p]));
+  k.own!();
+  console.log(n);
+}
+
+main();

@@ -33,7 +33,9 @@ options:
   --oracle <name>     node (default) or debug: compare the release modes with the debug build
   --wild              `gen`/`fuzz`: full-range wrapping integers and casts (implies --oracle debug)
   --std               `gen`/`fuzz`: random inputs through the std modules (url, encoding, crypto,
-                      csv, regex, datetime), checked against Node's implementations";
+                      csv, regex, datetime), checked against Node's implementations
+  --casts             `gen`/`fuzz`: writes to one object through an `any` and a typed name; a program
+                      may stop with a `TypeError`, but not print another value than Node";
 
 /// Parsed command line.
 struct Args {
@@ -104,6 +106,7 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
             run_timeout: Duration::from_secs(10),
             modes: Mode::ALL.to_vec(),
             oracle: Oracle::Node,
+            may_stop: false,
         },
         jobs: pool::default_jobs(),
         out: root.join("out"),
@@ -129,6 +132,10 @@ fn parse(argv: Vec<String>) -> Result<Args, String> {
                 args.cfg.oracle = Oracle::Debug;
             }
             "--std" => args.gen.std = true,
+            "--casts" => {
+                args.gen.casts = true;
+                args.cfg.may_stop = true;
+            }
             "--timeout" => {
                 let secs = parse_num(&value()?)? as u64;
                 args.cfg.run_timeout = Duration::from_secs(secs);

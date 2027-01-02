@@ -4,7 +4,7 @@
 //!
 //! The changed files are the ones `cargo xtask check` sees (crates/xtask/src/changes.rs). They
 //! select:
-//! - `cargo fmt --check -p <crates with changed Rust files>` (`--all` when the build
+//! - `cargo fmt --check -p <crates with changed Rust files>` (every crate when the build
 //!   configuration changed);
 //! - the gate's own `velt fmt --check std examples packages` when anything under them
 //!   changed, or when the formatter (`velt_fmt`) or a crate it depends on did (it takes about a
@@ -248,7 +248,7 @@ impl Runner<'_> {
 }
 
 /// Runs the checks `sel` selects. `Err` lists the failures and their fixes.
-pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
+pub fn run(root: &Path, graph: &Graph, sel: &Selection, reason: &str) -> Result<(), String> {
     println!("precheck: {reason}");
     crate::old_extension::check(root)?;
     let start = Instant::now();
@@ -257,16 +257,17 @@ pub fn run(root: &Path, sel: &Selection, reason: &str) -> Result<(), String> {
         failures: vec![],
         timings: vec![],
     };
-    // `cargo fmt` names the whole workspace `--all`.
-    let fmt_args = match &sel.rustfmt {
-        Crates::Workspace => Some(vec!["--all".to_string()]),
-        other => other.args(),
-    };
-    if let Some(packages) = fmt_args {
-        let mut fmt = cargo(&["fmt", "--check"]);
-        fmt.args(&packages);
-        let fix = format!("run `cargo fmt {}`", packages.join(" "));
-        r.step("cargo fmt --check", &mut fmt, fix);
+    if sel.rustfmt != Crates::None {
+        let packages = match &sel.rustfmt {
+            Crates::Packages(names) => Some(names),
+            _ => None,
+        };
+        let start = Instant::now();
+        let name = "cargo fmt --check";
+        if let Err(fix) = crate::check::fmt_groups::check(root, graph, packages, false) {
+            r.fail(name, fix);
+        }
+        r.timings.push((name.into(), start.elapsed().as_secs_f64()));
     }
     if sel.velt_fmt {
         velt_fmt(&mut r);
@@ -476,7 +477,7 @@ mod tests {
     #[test]
     fn changed_tests_get_the_timing_lint() {
         let s = sel(&[
-            "packages/web/tests/basic.test.velt",
+            "packages/http-router/tests/basic.test.velt",
             "tests/golden/std/timers.velt",
             "tests/golden/lang/timer_order.velt",
             "std/net/listen.velt",
@@ -485,7 +486,7 @@ mod tests {
         assert_eq!(
             s.timed,
             [
-                "packages/web/tests/basic.test.velt",
+                "packages/http-router/tests/basic.test.velt",
                 "tests/golden/std/timers.velt"
             ]
         );

@@ -332,6 +332,8 @@ fn an_object_serves_builds_of_its_own_kind_of_runtime() {
 thread_local! {
     /// The manifests this thread checked by hashing ([`Check::files`] without a record).
     pub(super) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The listed std files this thread looked at ([`StdFile::look`]).
+    pub(super) static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Make `path` last modified `secs` seconds ago.
@@ -378,6 +380,34 @@ fn a_checked_object_is_found_again_by_sizes_and_times() {
     assert!(found(None).is_some());
     assert!(found(None).is_some());
     assert_eq!(hashed(), before + 4);
+}
+
+/// The objects of a build list mostly the same std files: each is looked at once, and is the same for
+/// all of them however it changes meanwhile. The next build looks again.
+#[test]
+fn a_std_file_is_looked_at_once_for_all_objects_of_a_build() {
+    let (tmp, std_root) = std_with("once", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    let b = built(&std_root, &RELS);
+    let modules = ["m", "n", "o"];
+    for m in modules {
+        write(&dir, m, &b, &std_root, "velt 1", "t").unwrap();
+        set_age(&dir.join(format!("{m}.o")), 60);
+    }
+    let looked = || LOOKED.with(|n| n.get());
+    let build = Check::new(Some(cache_in(tmp.path())));
+    let before = looked();
+    let first = find(&build, &dir, "m", &std_root, "velt 1", "t").expect("found");
+    assert_eq!(looked(), before + RELS.len());
+    set_age(&under(&std_root, RELS[0]), 50);
+    for m in modules {
+        let found = find(&build, &dir, m, &std_root, "velt 1", "t").expect("found");
+        assert_eq!(found.files, first.files, "{m}");
+    }
+    assert_eq!(looked(), before + RELS.len(), "looked at again");
+    let next = Check::new(None);
+    let later = find(&next, &dir, "m", &std_root, "velt 1", "t").expect("found");
+    assert_ne!(later.files, first.files, "a new time of a file isn't seen");
 }
 
 /// Nothing is remembered of a file whose time is not settled, in the cache or in the process: a
@@ -484,4 +514,94 @@ fn a_build_looks_at_each_file_once() {
     std::fs::write(&file, "export const A = 12345;\n").unwrap();
     assert_eq!(check.stat(&file), first);
     assert_eq!(Check::new(None).stat(&file).map(|(size, _)| size), Some(24));
+}
+
+/// A build that has std's print looks at no std file for an object that checked out with the print; any
+/// change, of std, of the object or of its manifest, or a lost record, has it checked file by file.
+#[test]
+fn an_object_checked_out_with_std_s_print_is_found_by_it() {
+    let (tmp, std_root) = std_with("print", &FILES);
+    let dir = tmp.path().join("prefix/lib/hooks/t");
+    write(
+        &dir,
+        "m",
+        &built(&std_root, &RELS),
+        &std_root,
+        "velt 1",
+        "t",
+    )
+    .unwrap();
+    let ages = |secs| {
+        for f in ["m.o", "m.manifest"] {
+            set_age(&dir.join(f), secs);
+        }
+    };
+    ages(60);
+    let cache = cache_in(tmp.path());
+    let print = || crate::driver::all_std::std_print(&std_root).expect("a print");
+    // One build with the print it listed: whether the object is found, and the std files looked at.
+    let build = |cache, print: &str| {
+        let before = LOOKED.with(|n| n.get());
+        let mut check = Check::new(cache);
+        check.of_std(&std_root, print);
+        let found = find(&check, &dir, "m", &std_root, "velt 1", "t");
+        check.keep();
+        let looked = LOOKED.with(|n| n.get()) - before;
+        (found.map(|f| f.entries.len()), looked)
+    };
+    let some = Some(cache);
+    let whole = (Some(1), RELS.len());
+    let first = print();
+    assert_eq!(build(some, &first), whole);
+    assert_eq!(build(some, &first), (Some(1), 0));
+    // Without a cache there is no record, and a build without a print takes none.
+    assert_eq!(build(None, &first), whole);
+    let before = LOOKED.with(|n| n.get());
+    assert!(find(&Check::new(some), &dir, "m", &std_root, "velt 1", "t").is_some());
+    assert_eq!(LOOKED.with(|n| n.get()) - before, RELS.len());
+    // Another compiler's object isn't taken by the print either.
+    let mut other = Check::new(some);
+    other.of_std(&std_root, &first);
+    assert!(find(&other, &dir, "m", &std_root, "velt 2", "t").is_none());
+
+    // The object or its manifest written again: the first time file by file.
+    ages(50);
+    assert_eq!(build(some, &first), whole);
+    assert_eq!(build(some, &first), (Some(1), 0));
+
+    // An edit of std is another print: the object is of other sources.
+    let (rel, src) = FILES[1];
+    let file = under(&std_root, rel);
+    std::fs::write(&file, src.replace("10", "11")).unwrap();
+    set_age(&file, 30);
+    let edited = print();
+    assert_ne!(edited, first);
+    assert_eq!(build(some, &edited).0, None);
+    assert_eq!(build(some, &edited).0, None);
+    // A build that listed std before the edit took back: nothing is kept for a print std hasn't any more.
+    std::fs::write(&file, src).unwrap();
+    set_age(&file, 20);
+    assert_eq!(build(some, &edited), whole);
+    assert_eq!(build(some, &edited), whole);
+    let back = print();
+    assert_eq!(build(some, &back), whole);
+    assert_eq!(build(some, &back), (Some(1), 0));
+
+    // One byte of the object changed, its size the same: its time tells, and its hash that it isn't the one
+    // of the manifest. (With its old time too it would be taken, as every file here is.)
+    let object = dir.join("m.o");
+    let mut bytes = std::fs::read(&object).unwrap();
+    let len = bytes.len();
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&object, &bytes).unwrap();
+    set_age(&object, 40);
+    assert_eq!(std::fs::metadata(&object).unwrap().len(), len as u64);
+    assert_eq!(build(some, &back).0, None);
+    assert_eq!(build(some, &back).0, None);
+    // The right one again, at that time: found, and by the print from the next build on.
+    *bytes.last_mut().unwrap() ^= 1;
+    std::fs::write(&object, &bytes).unwrap();
+    set_age(&object, 35);
+    assert_eq!(build(some, &back), whole);
+    assert_eq!(build(some, &back), (Some(1), 0));
 }

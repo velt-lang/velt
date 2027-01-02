@@ -114,7 +114,7 @@ impl<'a> Printer<'a> {
                 self.arrow(
                     type_params,
                     params,
-                    (ret.as_ref(), throws.as_ref()),
+                    (ret.as_deref(), throws.as_deref()),
                     body,
                     *is_async,
                     head,

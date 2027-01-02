@@ -1,0 +1,28 @@
+// velt/probe: std functions that call what a program overrides, called by the program
+export class Item {
+  name: string;
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+export class Base {
+  one: Item = new Item("one" + String(1));
+  items: Item[] = [new Item("a" + String(1)), new Item("b" + String(2))];
+  changed(): void {}
+  keep(f: () => string): void {}
+  run(): void {
+    this.changed();
+  }
+  through(f: () => string): void {
+    this.keep(f);
+  }
+}
+export function poke(b: Base): void {
+  b.changed();
+}
+export function pokeTwice(b: Base): void {
+  poke(b);
+}
+export function hand(b: Base, f: () => string): void {
+  b.keep(f);
+}

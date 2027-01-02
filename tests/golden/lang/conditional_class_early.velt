@@ -1,0 +1,37 @@
+// The same conditional types in a field, a method signature and a body.
+interface Base { stop(): void }
+interface Both extends Base { run(): void }
+interface Single { run(): void }
+type Has<T> = T extends Single ? "yes" : "no";
+type Full<T> = T extends Both ? "yes" : "no";
+type Num<T> = T extends { run(): number } ? "yes" : "no";
+type Accept<T> = T extends { run(n: number): number } ? "yes" : "no";
+type Answer = { is: Num<TextResult> };
+
+class Early {
+  a: Has<string> = "no";
+  b: Has<number[]> = "no";
+  c: Has<{ a: number }> = "no";
+  d: Full<Missing> = "no";
+  e: Full<Runner> = "yes";
+  f: Full<Half> = "no";
+  g: Num<TextResult> = "no";
+  h: Num<Count> = "yes";
+  i: Answer = { is: "no" };
+  j: Accept<WrongArg> = "no";
+  k: Accept<Branches> = "yes";
+  read(x: Num<TextResult>): string { return x; }
+}
+class Missing { a = 1; }
+class Half { run(): void {} }
+class Runner { run(): void {} stop(): void {} }
+class TextResult { run() { return "s"; } }
+class Count { run() { return 4; } }
+class WrongArg { run(s: string) { return s.length; } }
+class Branches { run(n: number) { if (n > 0) return 1; return -1; } }
+const e = new Early();
+const full: Full<Runner> = e.e;
+const same: Num<Count> = e.h;
+const other: Num<TextResult> = e.g;
+console.log(e.a, e.b, e.c, e.d, full, e.f);
+console.log(other, same, e.i.is, e.j, e.k, e.read("no"));

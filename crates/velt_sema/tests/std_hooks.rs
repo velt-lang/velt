@@ -9,8 +9,8 @@
 mod common;
 
 use common::programs::{err_src, load_src, ok_src, Loaded};
-use velt_common::std_hooks::{Mode, Sig, HOOKS, T};
-use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyId, TyKind};
+use velt_common::std_hooks::{FnSig, Mode, Sig, HOOKS, T};
+use velt_sema::hir::{Def, DefId, FloatTy, FnDef, IntTy, Nothing, PassMode, Program, TyId, TyKind};
 
 /// A program that loads every module defining a hook: the prelude loads `velt/lang/hooks`, and
 /// the others come with what they implement (`Proxy`, `Set`, `Uint8Array`, `RegExp`, `JSON`; the globals
@@ -25,7 +25,7 @@ use velt_sema::hir::{Def, DefId, FloatTy, IntTy, Nothing, PassMode, Program, TyI
 /// as every program that calls an iterator helper does ([`ITERATION`]): without one, std's helper
 /// modules checked up front fail the exclusive-access check (#4399).
 const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_fn/declared\";\n\
-    import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/symbol_in\";\nimport \"velt/lang/record/defined_any\";\nimport \"velt/lang/record/spread\";\n\
+    import \"velt/lang/record/reflect\";\nimport \"velt/lang/record/symbol_in\";\nimport \"velt/lang/record/defined_any\";\nimport \"velt/lang/record/frozen\";\nimport \"velt/lang/record/spread\";\n\
     import \"velt/lang/record/spread_takes\";\nimport \"velt/lang/record/spread_defined\";\n\
     import \"velt/lang/hooks/any_record\";\nimport \"velt/lang/hooks/number_text\";\n\
     import \"velt/lang/hooks/proxy_equal\";\nimport \"velt/lang/hooks/proxy_record\";\n\
@@ -37,14 +37,15 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
     import \"velt/ffi/export\";\nimport \"velt/gpu/code\";\nimport \"velt/gpu/gpu\";\nimport \"velt/ffi/c_function\";\n\
     import \"velt/ffi/native_callback\";\nimport \"velt/ffi/c_str\";\n\
     import \"velt/lang/hooks/locale_compare\";\nimport \"velt/lang/hooks/sched\";\n\
-    import \"velt/lang/hooks/locale_case\";\n\
+    import \"velt/lang/hooks/locale_case\";\nimport \"velt/lang/hooks/assertion\";\n\
     import \"velt/lang/hooks/clock\";\n\
     import \"velt/lang/hooks/sched_blocking\";\nimport \"velt/lang/hooks/sched_host\";\n\
-    import \"velt/lang/hooks/sched_cells\";\n\
+    import \"velt/lang/hooks/sched_cells\";\nimport \"velt/lang/hooks/sched_library\";\n\
     import \"velt/process/child/child_reactor\";\nimport \"velt/net/dns/lookup_sched\";\n\
     import \"velt/net/tls/fd_server\";\nimport \"velt/net/tls/fd_client\";\n\
     import \"velt/net/tls/engine_client\";\nimport \"velt/net/tls/engine_handle\";\n\
     import \"velt/net/tls/engine_server\";\n\
+    import \"velt/text/regex/engine\";\n\
     import \"velt/lang/hooks/json_replace\";\n\
     import \"velt/lang/hooks/timer_callback\";\n\
     import \"velt/lang/hooks/class_statics\";\n\
@@ -59,12 +60,11 @@ const LOADS_ALL: &str = "import \"velt/lang/this_fn\";\nimport \"velt/lang/this_
 /// arguments of its methods, which a check serves on demand and this test's loader does not:
 /// imported for the checks with every std body, which compare their rows.
 const ITERATION: &str = "import \"velt/lang/map/iterator_helpers\";\n\
-    import \"velt/lang/map/iterator_helpers_throwing\";\nimport \"velt/lang/map/iterator_slices\";\n\
+    import \"velt/lang/map/iterator_slices\";\n\
     import \"velt/lang/hooks/range_iter\";\nimport \"velt/lang/hooks/any_args\";\n\
     import \"velt/lang/hooks/any_walk\";\nimport \"velt/lang/hooks/any_values\";\n\
     import \"velt/lang/hooks/any_generators\";\nimport \"velt/lang/hooks/any_elements\";\n\
-    import \"velt/lang/hooks/any_generator_view\";\n\
-    import \"velt/lang/hooks/any_generator_plain\";\n";
+    import \"velt/lang/hooks/any_generator_view\";\n";
 
 /// The prelude modules the driver's loader adds for what a program uses (a `Function` replacer
 /// of `JSON.stringify`, a `BigInt`) and this test's loader does not.
@@ -252,7 +252,7 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
         (T::Param(i), TyKind::Param(j)) => i == j,
         (T::Array(e), TyKind::Array(x)) => same(p, *x, env, e, why),
         (T::Promise(a, b), TyKind::Promise(x, y)) => {
-            same(p, *x, env, a, why) && same(p, *y, env, b, why)
+            same(p, *x, env, a, why) && error_slot(p, *y, env, b, why)
         }
         (T::Tuple(ws), TyKind::Tuple(xs)) => all(p, xs, env, ws, why),
         (T::OrNull(w), TyKind::Option(x, Nothing::Null)) => same(p, *x, env, w, why),
@@ -275,7 +275,7 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
             rest == rest_
                 && all(p, xs, env, params, why)
                 && same(p, *r, env, ret, why)
-                && same(p, *e, env, throws.unwrap_or(&never), why)
+                && error_slot(p, *e, env, throws.unwrap_or(&never), why)
         }
         // A union is a set: its members are in canonical order (velt_sema `Ctx::canon_key`),
         // the table's as written.
@@ -296,7 +296,15 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
         // `Ptr<T>` is a type kind of its own (`ffi_ptr_type`).
         (T::Named("Ptr", [w]), TyKind::Ptr(e)) => same(p, *e, env, w, why),
         (T::Named(n, ws), TyKind::Adt(d, args) | TyKind::Dyn(d, args)) => {
-            union_members(p, *d).is_none() && short_name(p, *d) == *n && all(p, args, env, ws, why)
+            // The second argument of an iterator or a generator is its error type.
+            let slot = p.types.one_error.is_some() && p.types.iterators.contains(d);
+            union_members(p, *d).is_none()
+                && short_name(p, *d) == *n
+                && args.len() == ws.len()
+                && (args.iter().zip(*ws).enumerate()).all(|(i, (t, w))| match slot && i == 1 {
+                    true => error_slot(p, *t, env, w, why),
+                    false => same(p, *t, env, w, why),
+                })
         }
         _ => false,
     };
@@ -304,6 +312,21 @@ fn same(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> 
         *why = format!("`{want}` is `{}` there", show(p, t, env));
     }
     ok
+}
+
+/// Is `t` what a function, promise or iterator type of the table's says it throws? With one error
+/// type it is that one, whatever the table names: no type says what is thrown.
+fn error_slot(p: &Program, t: TyId, env: Option<&Env>, want: &T, why: &mut String) -> bool {
+    match p.types.one_error {
+        Some(one) => {
+            let ok = resolve(p, t, env).0 == one;
+            if !ok && why.is_empty() {
+                *why = format!("an error type `{}`", show(p, t, env));
+            }
+            ok
+        }
+        None => same(p, t, env, want, why),
+    }
 }
 
 /// Does each of `ts` match a different one of `ws`, in any order?
@@ -331,16 +354,17 @@ fn all(p: &Program, ts: &[TyId], env: Option<&Env>, ws: &[T], why: &mut String) 
 /// what differs otherwise (a missing definition included). `p` is checked whole
 /// ([`check_eager`]): every hook's `throws` and parameter modes are inferred from its body.
 fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
-    let found = p.defs.iter().find(|d| match d {
+    let found = p.defs.iter().position(|d| match d {
         Def::Fn(f) => f.name == qualified,
         Def::Adt(a) => a.name == qualified,
         Def::ExternFn(x) => x.name == qualified,
         Def::Global(g) => g.name == qualified,
         _ => false,
     });
-    let Some(d) = found else {
+    let Some(at) = found else {
         return Some("no such definition".to_string());
     };
+    let d = &p.defs[at];
     let (f, s) = match (d, sig) {
         (Def::Adt(_), Sig::Class) => return None,
         // A type kind's declaration (`Ptr`, #3094): a struct whose name the compiler resolves.
@@ -397,6 +421,25 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
     let throws = f
         .throws
         .filter(|t| !matches!(p.types.kind(*t), TyKind::Never));
+    let throws = match p.types.one_error {
+        // The table says "whatever its caller's code throws": only that it may throw is known.
+        Some(_)
+            if matches!(
+                s.throws,
+                Some(T::Param(_) | T::Named("any" | "unknown" | "Error", _))
+            ) =>
+        {
+            match throws {
+                Some(_) => return modes_differ(f, s),
+                None => None,
+            }
+        }
+        // Every function that calls one through a value says the one error type: what it throws by
+        // name is compared. What a hook that throws nothing by the table lets through from a value
+        // ends the program at its call (velt_vir `Call::ends_by_throwing`).
+        Some(_) => p.named_errors.get(&DefId(at as u32)).copied(),
+        None => throws,
+    };
     match (throws, &s.throws) {
         (None, None) => {}
         (Some(t), Some(w)) => {
@@ -409,6 +452,11 @@ fn differs(p: &Program, qualified: &str, sig: &Sig) -> Option<String> {
         }
         (None, Some(w)) => return Some(format!("throws nothing, the table has `{w}`")),
     }
+    modes_differ(f, s)
+}
+
+/// The parameter of `f` that it takes another way than the table's `s` says.
+fn modes_differ(f: &FnDef, s: &FnSig) -> Option<String> {
     for (n, (x, w)) in f.params.iter().zip(s.params).enumerate() {
         let ok = matches!(
             (x.mode, w.mode),
@@ -429,7 +477,7 @@ fn wrong_hooks(p: &Program) -> Vec<String> {
     let mut wrong = vec![];
     for h in HOOKS {
         let q = h.qualified();
-        if let Some(why) = differs(p, &q, &h.sig) {
+        if let Some(why) = differs(p, q, &h.sig) {
             wrong.push(format!("{}: `{q}` is not `{}`: {why}", h.name, h.sig));
         }
     }
@@ -468,12 +516,18 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
         [
             "pow_f64",
             "pow_i64",
+            // A `Mutex`: nothing the program reaches takes one.
+            "mutex_lock",
+            "mutex_unlock",
             "panic_raise",
+            // A spawn, here and below: the program has none (`lazy_std::SCHED_JOBS`).
+            "sched_spawn",
             // The off-task hub (share_off.velt): a promise without the executor, or a function C
             // calls.
             "share_off",
             "share_off_id",
             "share_off_arm",
+            "sched_spawn_fut",
             // Tuple views: an `any` converted to or from a type holding a tuple in the program's
             // code (`Construct::TupleView`).
             "tuple_view_new",
@@ -526,6 +580,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "extra_late",
             "extra_key_names",
             "extra_inspect",
+            "extra_inspect_added",
             "extra_key_text",
             "class_object",
             "class_object_statics",
@@ -539,6 +594,7 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "any_tag_text",
             // A write of a frozen array through `any`.
             "frozen_array_refusal",
+            "mutex_lock_checked",
             "rw_read",
             "rw_read_unlock",
             "rw_write",
@@ -581,6 +637,10 @@ fn lazy_std_checks_the_lowered_hooks_of_the_values_a_program_has() {
             "added_put",
             "added_delete",
             "added_any",
+            // The array in the program's `any` is not a Buffer.
+            "any_bytes_to_string",
+            "any_bytes_write",
+            "any_bytes_equals",
         ]
     );
 }
@@ -745,6 +805,7 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
         entry_facts: None,
         known: None,
         same: None,
+        std_before: &[],
     };
     let opts = velt_sema::CheckOptions::default();
     let gen = Default::default();
@@ -755,22 +816,20 @@ fn check_renamed(src: &str, renamed: &[(&str, &str)]) -> String {
 
 /// A walk through `any` whose module is loaded without its hook is an internal error, as a
 /// missing iterator helper is, not a loop that runs no step or a spread that gives the `any`
-/// back (#2197): `anyWalk` and `anyValues` renamed in std, a check with a loader.
+/// back (#2197): `anyWalk` or `anyGenValues` renamed in std, a check with a loader.
 #[test]
 fn a_walk_through_any_missing_from_its_module_is_an_ice() {
-    let src = format!(
-        "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  \
-         for (const x of a) {{\n    n += 1;\n  }}\n  const b: any[] = [...a];\n  \
-         console.log(n, b.length);\n}}\n"
-    );
-    let err = check_renamed(
-        &src,
-        &[
-            ("std/lang/hooks/any_walk", "function anyWalk("),
-            ("std/lang/hooks/any_values", "function anyValues("),
-        ],
-    );
-    for hook in ["anyWalk", "anyValues"] {
+    let walks = "for (const x of a) { n += 1; }";
+    let spreads = "const b: any[] = [...a]; n = b.length;";
+    for (hook, module, code) in [
+        ("anyWalk", "std/lang/hooks/any_walk", walks),
+        ("anyGenValues", "std/lang/hooks/any_generators", spreads),
+    ] {
+        let src = format!(
+            "{ITERATION}function main() {{\n  const a: any = [1, 2, 3];\n  let n = 0;\n  {code}\n  \
+             console.log(n);\n}}\n"
+        );
+        let err = check_renamed(&src, &[(module, &format!("function {hook}("))]);
         assert!(
             err.contains(&format!("ICE: std's `{hook}`")),
             "no internal error for the missing `{hook}`:\n{err}"
@@ -829,8 +888,8 @@ const ROWS: &str = "function* g(): Generator<number> {\n  yield 1;\n}\n\
     console.log((255).toString(16));\n  console.log(BigInt(10) < 11);\n  const v: any = 3;\n  \
     console.log(\"%d!\", v);\n}\n";
 
-/// Each row sema found by a literal name (`bigIntOfString`, `jsonKeys`, `jsonSpaceOfNumber`,
-/// `generatorWiden`) or through a lookup with a fallback (`floatIndex`, `f64ToString`), renamed
+/// Each row sema found by a literal name (`bigIntOfString`, `jsonKeys`, `jsonSpaceOfNumber`)
+/// or through a lookup with a fallback (`floatIndex`, `f64ToString`), renamed
 /// in std, is an internal error, not a user error or a program built another way.
 #[test]
 fn a_row_sema_found_by_name_missing_is_an_ice() {
@@ -841,7 +900,6 @@ fn a_row_sema_found_by_name_missing_is_an_ice() {
             ("std/prelude/bigint/convert", "function bigIntOfString("),
             ("std/prelude/json/layout", "function jsonKeys("),
             ("std/prelude/json/layout", "function jsonSpaceOfNumber("),
-            ("std/prelude/iter", "function* generatorWiden<"),
             ("std/lang/hooks/number", "function floatIndex("),
             ("std/lang/hooks/number", "function f64ToString("),
         ],
@@ -850,7 +908,6 @@ fn a_row_sema_found_by_name_missing_is_an_ice() {
         "bigIntOfString",
         "jsonKeys",
         "jsonSpaceOfNumber",
-        "generatorWiden",
         "floatIndex",
         "f64ToString",
     ] {

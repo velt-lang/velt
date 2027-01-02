@@ -601,7 +601,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
     /// In the clone entry of closure `def`, for a copy that goes to another task: what the maker
     /// `env` still changes is reported as where it crosses by itself (closure_left.rs). The
     /// copy's own transfer entry finds variables of its own. Of a closure that may lead back to
-    /// itself (`ring`) only the variables' cells are asked about: the object it captured and the
+    /// itself (`ring`) only the variables' cells are reported: the object it captured and the
     /// environment hold each other, so they always look held.
     pub(in crate::lower) fn watch_copied(
         &mut self,
@@ -656,7 +656,7 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.release_cell_ptr(cell.clone(), ty);
         self.goto(done);
         self.switch_to(look);
-        let one = self.count_is_one(cell.clone());
+        let one = self.cell_is_unique(cell.clone(), ty);
         self.branch(one, unique, shared);
         self.switch_to(shared);
         let cp = self.operand_place(cell.clone(), Ty::Ptr);
@@ -678,6 +678,9 @@ impl<'c, 'h> FnLower<'c, 'h> {
         self.goto(done);
         self.switch_to(unique);
         self.cell_check(CellCheck::Give, vec![cell.clone()]);
+        if self.cx.cycle_cell(ty) {
+            self.untrack_sent(cell.clone());
+        }
         let cp = self.operand_place(cell, Ty::Ptr);
         self.transfer_in_place(proj(&cp, Proj::Deref(vt)), ty);
         self.goto(done);

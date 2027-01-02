@@ -161,8 +161,15 @@ fn read_index(
     r.bytes.is_empty().then_some((crc, out))
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Fill `buf` from `file` at offset `at`.
 pub(super) fn read_at(file: &File, buf: &mut [u8], at: u64) -> std::io::Result<()> {
+    #[cfg(test)]
+    READS.with(|n| n.set(n.get() + 1));
     #[cfg(unix)]
     {
         std::os::unix::fs::FileExt::read_exact_at(file, buf, at)

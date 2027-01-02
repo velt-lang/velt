@@ -11,7 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Block, Expr, ExprKind as E, LocalId, TyId};
+use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
 
 use super::super::change_messages::field_name;
 use super::touched::{Into, Touch, ELEMENT};
@@ -19,9 +19,12 @@ use super::{unshared, Whose};
 
 mod build;
 mod later;
+mod replaced;
 mod same;
 
 pub(super) use later::Later;
+pub(super) use replaced::GivenTo;
+pub(super) use same::{own_values, sets_field_of, starts_differ};
 
 use build::build;
 
@@ -123,6 +126,8 @@ pub(super) struct Flow {
     writes: FxHashMap<Whose, Vec<(Access, bool)>>,
     /// The calls each is given to of which it isn't known what they do.
     unknown: FxHashMap<Whose, Vec<Access>>,
+    /// What an array or a `Map` was given (`all.push(app)`).
+    kept: Vec<(Whose, Access)>,
     /// The changes made to parts of a value: assignments of a field or an element, and calls of a
     /// library's method that changes it.
     /// `true` for one that only adds to what is there (`c.n += 1`, `xs.push(x)`).
@@ -135,6 +140,13 @@ pub(super) struct Flow {
     dropped: FxHashSet<Span>,
     /// The `const`s that are a part of another value (`const x = c.inner`, `for (const j of jobs)`).
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
+    /// The closures `const`s and variables are declared with.
+    closures: FxHashMap<LocalId, DefId>,
+    /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
+    called: Vec<(LocalId, Vec<String>, Node)>,
+    /// The tasks started with what is installed on the workers (`inst.spawnOn(0, async (f) => …)`): the
+    /// install's local, the task's closure, with the local that has it, and where.
+    on_workers: Vec<(LocalId, (DefId, Option<LocalId>), Node)>,
     /// Does it wait for something, so that what it changes may change after the call returned?
     pub late: bool,
     loops: Vec<Loop>,
@@ -516,7 +528,7 @@ pub(super) fn place(cx: &Ctx, e: &Expr) -> Option<(Whose, Vec<String>)> {
 }
 
 /// The name of field `index` of type `ty`; of a tuple, its number.
-fn member(cx: &Ctx, ty: TyId, index: u32) -> String {
+pub(super) fn member(cx: &Ctx, ty: TyId, index: u32) -> String {
     let name = field_name(cx, ty, index);
     match name.is_empty() {
         true => index.to_string(),

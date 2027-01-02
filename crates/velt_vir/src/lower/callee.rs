@@ -6,6 +6,8 @@
 //! All dynamic calls use the *borrow ABI*: aggregates by pointer, the caller keeps ownership of
 //! every argument; entries that need adapting (owned params, env param) are thunks (glue/thunk.rs).
 
+mod bound;
+
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -44,9 +46,14 @@ impl super::Cx<'_> {
             | (TyKind::Shared(x), TyKind::Shared(y))
             | (TyKind::Ptr(x), TyKind::Ptr(y)) => self.match_ty(*x, *y, binds),
             (TyKind::Result(a, b), TyKind::Result(c, d))
-            | (TyKind::Map(a, b), TyKind::Map(c, d))
-            | (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+            | (TyKind::Map(a, b), TyKind::Map(c, d)) => {
                 self.match_ty(*a, *c, binds) && self.match_ty(*b, *d, binds)
+            }
+            // (Whether it may reject is found too, as for a function type below.)
+            (TyKind::Promise(a, b), TyKind::Promise(c, d)) => {
+                let written = self.hir.types().one_error.is_none()
+                    || matches!(self.raw_kind(*b), TyKind::Param(_));
+                self.match_ty(*a, *c, binds) && (!written || self.match_ty(*b, *d, binds))
             }
             // A function type's error type: a type parameter of an `extend` target, also where
             // it wrote none (sema's collect/ext_fn_errors.rs).
@@ -128,6 +135,13 @@ impl super::Cx<'_> {
     /// Indexes into `Program::impls` of the impls of `iface`, in program order (indexed once,
     /// since programs may hold thousands of impls of one interface).
     pub(super) fn impls_of(&mut self, iface: DefId) -> Rc<[u32]> {
+        self.note_reader(super::kept::About::Impls(iface));
+        self.impls_for(iface)
+    }
+
+    /// [`Self::impls_of`] for what an implementation of a type the program hadn't before doesn't change
+    /// (kept_impls.rs): the lookup of a type's own, and what a save asks again by itself.
+    pub(super) fn impls_for(&mut self, iface: DefId) -> Rc<[u32]> {
         crate::lower::record::answer_as(
             "impls_of",
             iface,
@@ -168,6 +182,8 @@ impl super::Cx<'_> {
             let mut args: Vec<TyId> = iface_args.iter().map(|&a| self.subst(a, &targs)).collect();
             args.push(implementor);
             (method, args)
+        } else if let Some(args) = self.inherited_targs(method, implementor) {
+            (method, args)
         } else if targs.is_empty() && self.fn_def(method).generics > 0 {
             // A method of a generic class in an implementation for one instance of it (sema's
             // `synth_ifaces`): the class's arguments, as its own table has them.
@@ -178,6 +194,35 @@ impl super::Cx<'_> {
         } else {
             (method, targs)
         }
+    }
+
+    /// The type arguments of `method` where a class that `cls` extends declares it: that class's, not
+    /// `cls`'s own (`Map`'s two in a `class Own<V> extends Map<string, V>`).
+    fn inherited_targs(&mut self, method: DefId, cls: TyId) -> Option<Vec<TyId>> {
+        let of = self.fn_def(method).self_ty?;
+        let TyKind::Adt(owner, _) = self.kind(of) else {
+            return None;
+        };
+        let mut bases = self.self_and_bases(cls).into_iter().skip(1);
+        bases.find_map(|b| match self.kind(b) {
+            TyKind::Adt(d, args) if d == owner => Some(args),
+            _ => None,
+        })
+    }
+}
+
+/// What a call gives beside its result.
+#[derive(Clone, Copy)]
+pub(super) struct Gives {
+    /// The error type its code says it throws, by which it returns its result.
+    pub throws: Option<TyId>,
+    /// Is it known to give no error all the same (`Cx::known_throws`)?
+    pub ok: bool,
+}
+
+impl From<Option<TyId>> for Gives {
+    fn from(throws: Option<TyId>) -> Gives {
+        Gives { throws, ok: false }
     }
 }
 
@@ -197,25 +242,44 @@ impl FnLower<'_, '_> {
     /// env: null }`; the thunk converts errors when `ty` allows more than `def` throws.
     pub(super) fn fn_ref(&mut self, def: DefId, targs: &[TyId], ty: TyId) -> Operand {
         let targs: Vec<TyId> = targs.iter().map(|&t| self.sub(t)).collect();
+        let (own, wanted) = self.fn_ref_errors(def, &targs, ty);
+        if own.is_some() && wanted.is_none() {
+            self.cx.meets(def, &targs, None, "its function type");
+        }
+        let adapt = (wanted != own).then_some(wanted).flatten();
+        let kind = ThunkKind::Env(adapt);
+        let thunk = self.cx.func(Work::Thunk(kind, def, targs.clone()));
+        self.cx.note_fn_value(def, thunk);
+        if self.cx.is_closure_literal(def) {
+            self.note_made_uncounted(def);
+        }
+        let a = self.cx.closure_agg();
+        let env = match adapt {
+            Some(_) => self.adapted_env(def, targs),
+            None => cint(0, Ty::Ptr),
+        };
+        let code = super::cfunc(thunk);
+        self.note_value(&code, ty, "a named function");
+        self.rvalue_temp(Ty::Agg(a), Rvalue::Aggregate(a, vec![code, env]))
+    }
+
+    /// The error type function `def` throws, and the one its value of type `ty` does: where they differ
+    /// the value has an environment.
+    pub(super) fn fn_ref_errors(
+        &mut self,
+        def: DefId,
+        targs: &[TyId],
+        ty: TyId,
+    ) -> (Option<TyId>, Option<TyId>) {
         let f = self.cx.fn_def(def);
         let own = (!f.is_async && !f.is_generator)
-            .then(|| self.cx.fn_throws(def, &targs))
+            .then(|| self.cx.fn_throws(def, targs))
             .flatten();
         let wanted = match self.kind(ty) {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
         };
-        if own.is_some() && wanted.is_none() {
-            self.cx.meets(def, &targs, None, "its function type");
-        }
-        let adapt = (wanted != own).then_some(wanted).flatten();
-        let thunk = self.cx.func(Work::Thunk(ThunkKind::Env(adapt), def, targs));
-        self.cx.note_fn_value(def, thunk);
-        let a = self.cx.closure_agg();
-        self.rvalue_temp(
-            Ty::Agg(a),
-            Rvalue::Aggregate(a, vec![super::cfunc(thunk), cint(0, Ty::Ptr)]),
-        )
+        (own, wanted)
     }
 
     /// Call `target(argv…)`, lowered already (`params`: their VIR types).
@@ -225,9 +289,9 @@ impl FnLower<'_, '_> {
         argv: Vec<Operand>,
         mut params: Vec<Ty>,
         ret: TyId,
-        throws: Option<TyId>,
+        throws: Gives,
     ) -> Operand {
-        let abi = self.cx.ret_abi(ret, throws);
+        let abi = self.cx.ret_abi(ret, throws.throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
@@ -243,7 +307,7 @@ impl FnLower<'_, '_> {
         first: Operand,
         args: &[hir::Expr],
         modes: Option<&[PassMode]>,
-        (ret, throws, on): (TyId, Option<TyId>, Option<SpawnedOn>),
+        (ret, throws, on): (TyId, impl Into<Gives>, Option<SpawnedOn>),
     ) -> Operand {
         let receiver_mut = modes.is_some_and(|m| m.first() == Some(&PassMode::BorrowMut));
         let arg_modes = modes.map(|m| m.get(1..).unwrap_or_default());
@@ -255,7 +319,7 @@ impl FnLower<'_, '_> {
         if asks && !self.dead() {
             self.pass_to(target.clone());
         }
-        let call = (target, params, ret, throws);
+        let call = (target, params, ret, throws.into());
         match on.zip(given) {
             Some((on, given)) => self.ask_call(call, first, argv, (args, spread), (on, given)),
             None => self.call_entry_at(call, first, argv),
@@ -266,13 +330,13 @@ impl FnLower<'_, '_> {
     /// first, what it returns, what it throws).
     pub(super) fn call_entry_at(
         &mut self,
-        (target, mut params, ret, throws): (Operand, Vec<Ty>, TyId, Option<TyId>),
+        (target, mut params, ret, throws): (Operand, Vec<Ty>, TyId, Gives),
         first: Operand,
         mut argv: Vec<Operand>,
     ) -> Operand {
         argv.insert(0, first);
         params.insert(0, Ty::Ptr);
-        let abi = self.cx.ret_abi(ret, throws);
+        let abi = self.cx.ret_abi(ret, throws.throws);
         if abi.out.is_some() {
             params.push(Ty::Ptr);
         }
@@ -288,8 +352,35 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         ty: TyId,
         transfer: bool,
+        used: bool,
     ) -> Operand {
-        self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer))
+        if transfer || !self.temps_go_early(args, ty) {
+            return self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, transfer, used));
+        }
+        self.start_given();
+        let v = self.unfrozen_args(|lw| lw.call_indirect_in(f, args, ty, false, used));
+        self.end_given(&[(v.clone(), ty)], &[], false);
+        v
+    }
+
+    /// Are the temporaries of the call let go of as it returns, not at the end of the statement? In a
+    /// program where a closure in one could be reported as held here by a `spawn` later in the statement
+    /// (closure_left.rs). Those made for `args` where the call makes a promise, whose state has shares of
+    /// its own then (`await f(counter())`); all, the share of the function called too, where its result is
+    /// a plain value (`c.get() + (await spawn(run(1)))`).
+    fn temps_go_early(&mut self, args: &[hir::Expr], ty: TyId) -> bool {
+        if !self.has_xfer() || self.cx.hir.closure_changes().is_empty() {
+            return false;
+        }
+        let ret = self.sub(ty);
+        if matches!(self.kind(ret), TyKind::Promise(..)) {
+            return args.iter().any(|a| {
+                let t = self.sub(a.ty);
+                self.cx.reaches_fn(t)
+            });
+        }
+        let vt = self.cx.ty(ret);
+        (vt == Ty::Unit || vt.is_scalar()) && !self.cx.needs_drop(ret)
     }
 
     fn call_indirect_in(
@@ -298,11 +389,15 @@ impl FnLower<'_, '_> {
         args: &[hir::Expr],
         ty: TyId,
         transfer: bool,
+        used: bool,
     ) -> Operand {
         // `f(...args)` of an `f: (...args: A) => R` where `A` is a tuple: its elements are
         // arguments of their own (`rest_tuple_args.rs`), which only the calls below pass.
         let spread = self.rest_tuple_arg(f, args);
         if !transfer && !spread {
+            if let Some(v) = self.bound_call(f, args, ty, used) {
+                return v;
+            }
             if let Some(v) = self.proxy_field_call(f, args, ty) {
                 return v;
             }
@@ -311,6 +406,16 @@ impl FnLower<'_, '_> {
         let throws = match self.cx.kind(fty) {
             TyKind::FnPtr { throws, .. } => self.cx.error_ty(Some(throws)),
             _ => None,
+        };
+        let targs = self.targs.clone();
+        let throws = match self.cx.known_throws(f, &targs) {
+            Some((yes, true)) => self.cx.hir.types().one_error.filter(|_| yes).into(),
+            Some((false, false)) => Gives { throws, ok: true },
+            None => {
+                self.cx.check_unknown(f);
+                Gives::from(throws)
+            }
+            Some((true, false)) => Gives::from(throws),
         };
         // Another member of this closure's recursive closure group, only ever called: its
         // code with this closure's env (frame_envs.rs).
@@ -344,10 +449,10 @@ impl FnLower<'_, '_> {
         let waits = matches!(self.kind(ret_ty), TyKind::Promise(..));
         let fv = match transfer {
             // A spawned call: transferred with the arguments (spawn_args.rs).
-            true => {
-                let v = self.consume(f);
-                self.own_value(v, fty)
-            }
+            true => self.given_on((true, fty), |lw| {
+                let v = lw.consume(f);
+                lw.own_value(v, fty)
+            }),
             // A function value read from a holder another reference reaches (a field of a
             // counted object, an element, a shared cell): the call may replace it there
             // (`this.f = …` in the function itself), which would drop its environment while it
@@ -493,9 +598,10 @@ impl FnLower<'_, '_> {
                 let bty = self.sub(base.ty);
                 self.cx.counted(bty) || self.callee_replaceable(base) || self.rooted_in_slot(base)
             }
-            K::UnwrapSome(base, _) | K::UnwrapVariant { expr: base, .. } | K::Downcast(base) => {
-                self.callee_replaceable(base)
-            }
+            K::UnwrapSome(base, _)
+            | K::UnwrapVariant { expr: base, .. }
+            | K::Downcast(base)
+            | K::Upcast(base) => self.callee_replaceable(base),
             _ => false,
         }
     }
