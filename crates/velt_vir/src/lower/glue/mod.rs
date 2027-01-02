@@ -204,6 +204,8 @@ pub(crate) enum Glue {
     WeakRetain,
     WeakRelease,
     WeakBoxTrace,
+    /// The trace of the box of a function value of the type (trace_env.rs).
+    FnBoxTrace,
     AnyTruthy,
     AnySame,
     AnyNumber,
@@ -415,9 +417,11 @@ impl Glue {
             | Glue::BitsEq
             | Glue::DataBitsEq => (vec![Ptr, Ptr], Bool),
             Glue::Hash | Glue::BitsHash | Glue::DataBitsHash => (vec![Ptr], U64),
-            Glue::Trace | Glue::TraceIn | Glue::ObjTrace | Glue::WeakBoxTrace => {
-                (vec![Ptr, Ptr, Ptr], Unit)
-            }
+            Glue::Trace
+            | Glue::TraceIn
+            | Glue::ObjTrace
+            | Glue::WeakBoxTrace
+            | Glue::FnBoxTrace => (vec![Ptr, Ptr, Ptr], Unit),
             // Called at their address by std with the object as one 64-bit word on every target
             // (cycles_collect.velt), as wasm32 checks an indirect call's signature.
             Glue::CycleDispose | Glue::CycleFields | Glue::CycleGone => (vec![U64], Unit),
@@ -545,6 +549,11 @@ impl<'c, 'h> FnLower<'c, 'h> {
             Glue::TraceIn => lw.trace_in_body(args[0], args[1], args[2], ty),
             Glue::ObjTrace => lw.obj_trace_body(args[0], args[1], args[2], ty),
             Glue::WeakBoxTrace => lw.weak_box_trace_body(args[0], args[1], args[2], ty),
+            Glue::FnBoxTrace => {
+                let data = Operand::Copy(Place::local(args[0]));
+                lw.trace_boxed_fn(data, ty, (args[1], args[2]));
+                lw.terminate(vir::Terminator::Return(super::unit()));
+            }
             Glue::WeakRetain => lw.weak_retain_body(args[0], ty),
             Glue::WeakRelease => lw.weak_release_body(args[0], ty),
             Glue::AnyTruthy => lw.any_truthy_body(args[0], ty),
