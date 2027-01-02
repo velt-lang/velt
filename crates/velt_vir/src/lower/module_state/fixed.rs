@@ -10,7 +10,7 @@
 //! `ReferenceError`, and is then the function itself, which the backend may call directly.
 //!
 //! A constant whose type has no count, or counts that are atomic (a number, a boolean, a text, a
-//! `shared<T>`, `null` and unions of those), is read through its slot, but without the lock as well
+//! `shared<T>`, `null`, a struct and unions of those), is read through its slot, but without the lock as well
 //! ([`FnLower::fixed_by_type`]): the slot never changes, the block stays until the process ends, and
 //! what is taken out of it is counted atomically. What a `shared<Mutex<T>>` holds is behind its own
 //! lock. With the leak counters on the block goes at the end, so there the lookup takes the lock.
@@ -199,8 +199,10 @@ impl Cx<'_> {
         let hir::Def::Adt(a) = self.hir.def(d) else {
             return None;
         };
-        // A struct may be changed where it lies.
-        if a.is_copy || a.kind != hir::AdtKind::Anon && a.kind != hir::AdtKind::Struct {
+        // Nothing changes a value of a type declared with `struct`. Others may be changed where they lie: a
+        // `Mutex`, a C struct whose address C code has.
+        let changed = a.is_copy && (!a.declared_struct || a.c_struct);
+        if changed || a.kind != hir::AdtKind::Anon && a.kind != hir::AdtKind::Struct {
             return None;
         }
         if !matches!(self.share_kind(t), ShareKind::Value | ShareKind::Plain) {
