@@ -286,6 +286,8 @@ pub(super) struct Boxing {
     /// The function types with a parameter at `never` that a function may be held as which takes
     /// another type there (never_seen.rs): a call through one asks the function's code.
     pub(super) never_fns: Set<TyId>,
+    /// The function types with members that the program makes plain functions of (any_fn_props.rs).
+    pub(super) bared_fns: Set<TyId>,
     /// The value types of the program's `RwLock`s, the lock set they reach (class hierarchies
     /// by root, other counted types), and those whose `read` is exclusive (locks.rs).
     pub(super) lock_values: Set<TyId>,
@@ -502,11 +504,9 @@ pub(super) struct Facts {
     captures: Notes<TyId>,
     /// The generic classes whose instantiations are looked for (`Boxing::class_instances`).
     instances_asked: Notes<DefId>,
-    /// Concrete types a vtable was built for: interface implementors and classes in a
-    /// hierarchy (transfers.rs).
+    /// Concrete types a vtable was built for: interface implementors and classes in a hierarchy (transfers.rs).
     vtable_types: Notes<TyId>,
-    /// Types of weak keys and weak map values (weak.rs), and of a `WeakRef` target that may be
-    /// a proxy.
+    /// Types of weak keys and weak map values (weak.rs), and of a `WeakRef` target that may be a proxy.
     weak_seeds: Notes<TyId>,
     /// Types of `WeakRef` targets and of `weak` fields and variables (weak.rs).
     weak_ref_seeds: Notes<TyId>,
@@ -522,8 +522,7 @@ pub(super) struct Facts {
     fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
     pub(super) object_types: Notes<TyId>,
-    /// An `any`, `unknown` or interface value is converted to `object`: it may hold any type
-    /// dynamic values hold.
+    /// An `any`, `unknown` or interface value is converted to `object`: it may hold any type dynamic values hold.
     pub(super) object_from_dyn: Note,
     /// Interfaces whose values are converted to `any` / `unknown`.
     dyn_to_any: Notes<DefId>,
@@ -592,6 +591,8 @@ pub(super) struct Facts {
     list_cuts: Notes<TyId>,
     /// The function types of `Boxing::never_fns`.
     pub(super) never_fns: Notes<TyId>,
+    /// The types of `Boxing::bared_fns`.
+    pub(super) bared_fns: Notes<TyId>,
 }
 
 impl Cx<'_> {
@@ -656,6 +657,7 @@ impl Cx<'_> {
         work.extend(self.facts.frozen_arrays.iter().copied());
         next.gens_ask.extend(self.facts.gens_ask.iter().copied());
         next.never_fns.extend(self.facts.never_fns.iter().copied());
+        next.bared_fns.extend(self.facts.bared_fns.iter().copied());
         // The array type of a field a constructor may leave unset is counted: only a boxed
         // array's slot holds the `undefined` box, which the program's tests of it find
         // (undefined_array.rs), whether or not the program shares such an array.
@@ -692,8 +694,7 @@ impl Cx<'_> {
             }
             // So does a part moved out of a container this pass counts: found here and not by the
             // next pass, which would find one level of a chain of kept objects at a time (#5602).
-            // Only where an object type is compared: other programs need no part of theirs
-            // counted for it.
+            // Only where an object type is compared: other programs need no part of theirs counted for it.
             if !self.facts.identity.is_empty() {
                 let parts: Vec<(TyId, TyId)> = self.facts.parts_out.iter().copied().collect();
                 let out = parts
