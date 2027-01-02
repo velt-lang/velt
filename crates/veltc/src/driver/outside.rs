@@ -19,8 +19,8 @@ use super::{BuildError, Session};
 /// slot: allocation, the memory and string helpers, and `errno` (macOS's `__error`, glibc's
 /// `__errno_location`, the CRT's `_errno`; Win32's `GetLastError` and `SetLastError`, Winsock's),
 /// ntdll's translation of a status to a Win32 error, giving up the thread's turn, the raise of
-/// an error a catch ends, and the end of the process (std/lang/hooks/exit.velt `endProcess`), as the
-/// runtime's exit was.
+/// an error a catch ends (on Windows with the filter that ends the process where none does), and the
+/// end of the process (std/lang/hooks/exit.velt `endProcess`), as the runtime's exit was.
 const PURE_C: &[&str] = &[
     "RtlNtStatusToDosError",
     "SwitchToThread",
@@ -29,6 +29,8 @@ const PURE_C: &[&str] = &[
     "ExitProcess",
     "abort",
     "_Unwind_RaiseException",
+    "RaiseException",
+    "SetUnhandledExceptionFilter",
     "malloc",
     "calloc",
     "realloc",
