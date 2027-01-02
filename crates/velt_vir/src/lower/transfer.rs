@@ -24,6 +24,8 @@
 //! releases it before the task starts ([`transfer_copy`](FnLower::transfer_copy),
 //! `async_fn/tasks.rs` `spawn`).
 
+mod twice;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use velt_sema::hir::{self, DefId, TyId, TyKind};
@@ -648,11 +650,12 @@ impl FnLower<'_, '_> {
     }
 
     /// A deep copy of `v` (type `ty`) for the program: a `clone()`, and what it takes out of a `shared`
-    /// or a frozen value (`const p = l[0]`). One that may hold a cycle is copied as a transfer copies
-    /// it: an object reached twice once, a cycle as a cycle (#508). A function may have captured the
-    /// object that holds it (an arrow in a class field, clone_ring.rs).
+    /// or a frozen value (`const p = l[0]`). One that may hold a cycle, or reach an object twice
+    /// (transfer/twice.rs), is copied as a transfer copies it: an object reached twice once, a cycle as a
+    /// cycle (#508). A function may have captured the object that holds it (an arrow in a class field,
+    /// clone_ring.rs).
     pub(super) fn copy_value(&mut self, v: Operand, ty: TyId) -> Operand {
-        match self.cx.may_cycle(ty) || self.cx.clone_rings(ty) {
+        match self.cx.may_cycle(ty) || self.cx.clone_rings(ty) || self.copies_twice(ty) {
             true => self.clone_keeping_identity(v, ty),
             false => self.clone_value(v, ty),
         }
@@ -665,11 +668,7 @@ impl FnLower<'_, '_> {
         if !self.cx.root_holds_counted(ty) {
             return self.clone_value(v, ty);
         }
-        let fns = self.cx.reaches_fn(ty);
-        self.xfer_begin_here(fns);
-        let copy = self.clone_value(v, ty);
-        self.xfer_end();
-        copy
+        self.with_copies(|lw| lw.clone_value(v, ty))
     }
 
     /// Panic: a value of `ty` that the program still shares would have to be copied for

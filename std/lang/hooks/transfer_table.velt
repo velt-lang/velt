@@ -64,6 +64,23 @@ export function lookup(t: usize, key: usize): usize {
   return 0;
 }
 
+/** `lookup` of an object that is no copy itself. */
+@inline("always")
+export function lookupSource(t: usize, key: usize): usize {
+  const n = ld(t + LISTED);
+  if (n > FEW) {
+    return inTable(t, key);
+  }
+  let at = t + LIST + n * 2 * W;
+  while (at > t + LIST) {
+    at -= 2 * W;
+    if (ld(at) == key) {
+      return ld(at + W);
+    }
+  }
+  return 0;
+}
+
 /** Is `a` or `b` a copy in the map of block `t`? */
 @inline("always")
 export function holdsEither(t: usize, a: usize, b: usize): bool {
@@ -88,7 +105,7 @@ export function note(t: usize, source: usize, copy: usize): void {
   const n = ld(t + LISTED);
   if (n >= FEW) {
     if (n == FEW) {
-      listToTable(t);
+      listToTable(t, true);
     }
     insert(t, source, copy);
     insert(t, copy, copy);
@@ -100,13 +117,32 @@ export function note(t: usize, source: usize, copy: usize): void {
   st(t + LISTED, n + 1);
 }
 
-/** The full list's pairs go into the table. */
+/** `note` where no copy is looked up (`lookupSource`). */
+@inline("always")
+export function noteSource(t: usize, source: usize, copy: usize): void {
+  const n = ld(t + LISTED);
+  if (n >= FEW) {
+    if (n == FEW) {
+      listToTable(t, false);
+    }
+    insert(t, source, copy);
+    return;
+  }
+  const at = t + LIST + n * 2 * W;
+  st(at, source);
+  st(at + W, copy);
+  st(t + LISTED, n + 1);
+}
+
+/** The full list's pairs go into the table, and with `copies` each copy as its own. */
 @noInline
-function listToTable(t: usize): void {
+function listToTable(t: usize, copies: bool): void {
   for (let i: usize = 0; i < FEW; i++) {
     const at = t + LIST + i * 2 * W;
     insert(t, ld(at), ld(at + W));
-    insert(t, ld(at + W), ld(at + W));
+    if (copies) {
+      insert(t, ld(at + W), ld(at + W));
+    }
   }
   st(t + LISTED, FEW + 1);
 }
@@ -175,9 +211,26 @@ export function clearMap(t: usize): void {
     st(t + LISTED, 0);
     return;
   }
-  // A transfer that filled no more than the list holds goes back to it; after one that did, the
-  // next starts in the table.
-  if (ld(t + LEN) <= 2 * FEW) {
+  clearTable(t, 2 * FEW);
+}
+
+/** `clearMap` after a copy that used `noteSource`. */
+@inline("always")
+export function clearSources(t: usize): void {
+  if (ld(t + LISTED) <= FEW) {
+    st(t + LISTED, 0);
+    return;
+  }
+  clearTable(t, FEW);
+}
+
+/**
+ * Forgets the table's entries. A transfer that filled no more than the list holds (`few` entries) goes
+ * back to it; after one that did, the next starts in the table.
+ */
+@noInline
+function clearTable(t: usize, few: usize): void {
+  if (ld(t + LEN) <= few) {
     st(t + LISTED, 0);
   }
   st(t + LEN, 0);
@@ -190,7 +243,7 @@ export function clearMap(t: usize): void {
     st(t + LISTED, 0);
     return;
   }
-  for (let i: usize = 0; i < cap * 2; i++) {
-    st(table + i * W, 0);
+  for (let i: usize = 0; i < cap; i++) {
+    st(table + i * 2 * W, 0);
   }
 }

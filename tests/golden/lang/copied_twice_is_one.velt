@@ -1,0 +1,130 @@
+// An object that a value reaches twice is one object in a copy of the value too, as `structuredClone`
+// keeps it in Node: in `clone()`, in what is read out of a `shared` list, and in what a reader of an
+// `RwLock` copies. Also where the type can't hold a ring, and through a list, a map, a subclass, an interface
+// and an object that isn't shared itself.
+class Link {
+  id: number;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+class Force {
+  n = 1;
+}
+class Strong extends Force {
+  more = 1;
+}
+class Part {
+  first: Link;
+  list: Link[] = [];
+  constructor(n: number) {
+    const a = new Link(n);
+    this.first = a;
+    this.list.push(a);
+    this.list.push(new Link(n + 1));
+  }
+}
+class Lists {
+  a: number[];
+  b: number[];
+  constructor() {
+    this.a = [1, 2];
+    this.b = this.a;
+  }
+}
+class Wrap {
+  l: Link;
+  constructor(l: Link) {
+    this.l = l;
+  }
+}
+class Wraps {
+  a: Wrap;
+  b: Wrap;
+  constructor(l: Link) {
+    this.a = new Wrap(l);
+    this.b = new Wrap(l);
+  }
+}
+class Mixed {
+  base: Force;
+  strong: Strong;
+  constructor() {
+    this.strong = new Strong();
+    this.base = this.strong;
+  }
+}
+interface Named {
+  name(): string;
+}
+class Person implements Named {
+  n: string;
+  constructor(n: string) {
+    this.n = n;
+  }
+  name(): string {
+    return this.n;
+  }
+}
+class Team {
+  lead: Named;
+  all: Named[];
+  constructor() {
+    const p = new Person("a person with a long name");
+    this.lead = p;
+    this.all = [p, new Person("another")];
+  }
+}
+class Index {
+  m = new Map<number, Link>();
+  newest: Link;
+  constructor() {
+    this.newest = new Link(9);
+    this.m.set(1, this.newest);
+    this.m.set(2, this.newest);
+  }
+}
+
+function look(p: Part): string {
+  const same = p.first === p.list[0];
+  p.first.id += 10;
+  return `${same} ${p.list[0].id} ${p.list[1].id}`;
+}
+
+const made = new Part(1);
+console.log("clone", look(made.clone()), look(made));
+
+const ls = new Lists().clone();
+ls.a.push(3);
+console.log("lists", ls.a === ls.b, ls.b.length);
+
+const ws = new Wraps(new Link(3)).clone();
+console.log("below two others", ws.a === ws.b, ws.a.l === ws.b.l);
+
+const mx = new Mixed().clone();
+console.log("subclass", mx.base === mx.strong, mx.base instanceof Strong);
+
+const t = new Team().clone();
+console.log("interface", t.lead === t.all[0], t.all[0].name(), t.all[1].name());
+
+const ix = new Index().clone();
+console.log("map", ix.m.get(1) === ix.newest, ix.m.get(2) === ix.newest, ix.m.size);
+
+const pair = [new Link(1)];
+pair.push(pair[0]);
+const two = pair.clone();
+console.log("list", two[0] === two[1], two[0] === pair[0]);
+
+const l = shared([new Part(20), new Part(30)]);
+const p = l[0];
+console.log("shared", p.first === p.list[0], p.list[0].id, look(p.clone()), l[0].first === l[0].list[0], l[0].first.id);
+
+const rw = shared(new RwLock<Part[]>([new Part(40)]));
+console.log("read", look(rw.read((ps) => ps[0].clone())), rw.read((ps) => ps[0].first.id));
+console.log(
+  "reader's list",
+  rw.read((ps) => {
+    const mine = [ps[0].list[1], ps[0].list[1]].clone();
+    return mine[0] === mine[1];
+  }),
+);

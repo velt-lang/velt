@@ -1,0 +1,91 @@
+// velt/lang/hooks (internal): the references a transfer releases at its end, each through its drop glue
+// (transfer.velt `xferDefer`): a list in its block, after the map's fields (transfer_table.velt).
+
+import { inline, noInline, stateDrop } from "velt/lang/intrinsics";
+import { release, zeroed } from "#xfer-mem";
+import { HEAD, KEEP, ld, st, W } from "./transfer_table";
+
+/**
+ * The deferred releases: `DEF_CAP` pairs of words, an object and its drop glue (a watched one: what
+ * describes it, `xferWatch`).
+ */
+export const DEF: usize = HEAD;
+export const DEF_CAP: usize = HEAD + 8;
+const DEF_LEN: usize = HEAD + 16;
+/**
+ * The function that releases the deferred where an object among them is watched, `releaseWatched`
+ * (transfer_watch.velt), else 0: called by its address, so that a program whose closures change
+ * nothing has none of it.
+ */
+export const WATCHES: usize = HEAD + 40;
+/** Two words for `releaseWatched`, and for a question about an object a lock counts (`locked`). */
+export const ASK: usize = HEAD + 48;
+
+/**
+ * Releases the references block `t` deferred, each through its drop glue; the watched objects
+ * after all others, which may hold them.
+ */
+export function releaseDeferred(t: usize): void {
+  const n = ld(t + DEF_LEN);
+  if (n == 0 && ld(t + WATCHES) == 0) {
+    return;
+  }
+  // The drop glue runs with the list taken out of the block: it may transfer a value itself.
+  const list = ld(t + DEF);
+  const cap = ld(t + DEF_CAP);
+  st(t + DEF, 0);
+  st(t + DEF_CAP, 0);
+  st(t + DEF_LEN, 0);
+  const watched = ld(t + WATCHES);
+  if (watched != 0) {
+    st(t + WATCHES, 0);
+    st(t + ASK, list);
+    st(t + ASK + W, n);
+    // SAFETY: transfer_watch.velt stored the address of `releaseWatched`, which takes the block's.
+    unsafe {
+      stateDrop(watched, t);
+    }
+  } else {
+    for (let i: usize = 0; i < n; i++) {
+      // The pair's first word is a slot holding the object, as drop glue takes it.
+      const at = list + i * 2 * W;
+      // SAFETY: `xferDefer` stored the object and its drop glue, a reference the transfer owns.
+      unsafe {
+        stateDrop(ld(at + W), at);
+      }
+    }
+  }
+  if (cap <= KEEP && ld(t + DEF) == 0) {
+    st(t + DEF, list);
+    st(t + DEF_CAP, cap);
+  } else {
+    release(list, cap * 2 * W);
+  }
+}
+
+/** `xferDefer` in the transfer under way, that of block `t`. */
+@inline("always")
+export function deferIn(t: usize, object: usize, drop: usize): void {
+  const n = ld(t + DEF_LEN);
+  if (n == ld(t + DEF_CAP)) {
+    moreDeferred(t, n);
+  }
+  const at = ld(t + DEF) + n * 2 * W;
+  st(at, object);
+  st(at + W, drop);
+  st(t + DEF_LEN, n + 1);
+}
+
+/** Makes room for more than the `n` pairs block `t` deferred, all it has room for. */
+@noInline
+function moreDeferred(t: usize, n: usize): void {
+  const bigger = n == 0 ? 16 : n * 2;
+  const list = zeroed(bigger * 2 * W);
+  const old = ld(t + DEF);
+  for (let i: usize = 0; i < n * 2; i++) {
+    st(list + i * W, ld(old + i * W));
+  }
+  release(old, n * 2 * W);
+  st(t + DEF, list);
+  st(t + DEF_CAP, bigger);
+}

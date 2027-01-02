@@ -2,7 +2,8 @@
 // of such a closure: its descriptor, and the counts of what it changes.
 
 import { addressLoad, stateDrop, strBorrowedWords } from "velt/lang/intrinsics";
-import { ASK, current } from "velt/lang/hooks/transfer";
+import { current } from "velt/lang/hooks/transfer";
+import { ASK } from "velt/lang/hooks/transfer_defer";
 import { ld, st, W } from "velt/lang/hooks/transfer_table";
 
 // A closure's descriptor (velt_vir glue/closure_left.rs): the word of its flags, with how many

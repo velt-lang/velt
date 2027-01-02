@@ -1,7 +1,7 @@
 // check: no leaks
 // `clone()` of a view (#1485) is a view of a copy of its object: writes to one leave the other,
-// and the copy, converted again, gives the cloned view. A copy of an array copies each element
-// on its own, as for any object.
+// and the copy, converted again, gives the cloned view. An object that an array
+// holds twice is one object in a copy of the array, as `structuredClone` makes it.
 type Item = { name: string; price: number };
 
 const tracked = new Proxy({ name: "proxy", price: 1 }, {}) as Item;
