@@ -149,7 +149,9 @@ pub(super) fn patch_calls(
                         if let Some(d) = (shared_from.as_ref())
                             .and_then(|(t, at)| super::infer::tuple_taken(cx, t, at + i, a))
                         {
-                            crate::kept_consts::keep(cx, d);
+                            // Under a lock's `with` say, no module state can be used: there it is
+                            // made again at each use, as before.
+                            crate::kept_consts::keep_for_fn(cx, d);
                         }
                     }
                 }
