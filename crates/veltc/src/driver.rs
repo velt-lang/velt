@@ -84,7 +84,7 @@ use optimize::{optimize_serving, optimize_stage};
 pub use options::{BuildOptions, HostBuild};
 pub(crate) use output::library_name;
 use output::{codegen_units, link_stage, write_file};
-pub use output::{default_dir, OutputPaths};
+pub use output::{default_dir, run_output, OutputPaths};
 pub use outside::check_generator_host;
 use pipeline::on_pipeline_thread;
 
