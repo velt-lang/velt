@@ -1,0 +1,71 @@
+// check: no leaks
+// The methods of an array held as `any` that come with the first call of one: `flat`, `findLast`,
+// `findLastIndex`, the copying forms and the iterators.
+const xs: any = JSON.parse('[3, [1, [2, [4]]], "a", null]');
+console.log(xs.flat(), xs.flat(2), xs.flat(0), xs.flat(Infinity).length, xs.flat(-1).length);
+const ns: any = [5, 1, 4, 10];
+console.log(
+  ns.findLast((x: any) => x < 5),
+  ns.findLast((x: any) => x > 50),
+  ns.findLastIndex((x: any) => x > 3),
+);
+console.log(
+  ns.findLastIndex((x: any) => x > 50),
+  ns.findLast((x: any, i: any, a: any) => a[i] === 1 && i === 1),
+);
+console.log(ns.toReversed(), ns.toSorted(), ns.toSorted((a: any, b: any) => a - b), ns);
+console.log(
+  ns.toSpliced(1, 2),
+  ns.toSpliced(1, 0, "x", { y: 1 }),
+  ns.toSpliced(-1),
+  ns.toSpliced(),
+  ns.toSpliced(1, undefined),
+);
+console.log(ns.with(0, "first"), ns.with(-1, null), ns.length);
+try {
+  ns.with(4, 1);
+} catch (e) {
+  console.log((e as Error).name, (e as Error).message);
+}
+try {
+  ns.toSorted(5);
+} catch (e) {
+  console.log((e as Error).name);
+}
+try {
+  ns.findLast(5);
+} catch (e) {
+  console.log((e as Error).message);
+}
+try {
+  ns.findLastIndex("x");
+} catch (e) {
+  console.log((e as Error).name);
+}
+for (const [i, x] of ns.entries()) {
+  console.log(i, x);
+}
+console.log([...ns.keys()], [...ns.values()].length);
+// A `Map`'s go on reading it as they go.
+const ages: any = new Map<string, number>([["a", 1]]);
+const names = ages.keys();
+ages.set("b", 2);
+console.log([...names], [...ages.entries()].length, ages.values().next().value);
+
+class Point {
+  constructor(public x: number) {}
+}
+
+const ps: any = [new Point(1), new Point(2)];
+const deep: any = [[ps]];
+console.log(
+  ps.toReversed()[0] === ps[1],
+  ps.findLast((p: any) => p.x === 1) === ps[0],
+  deep.flat(2).length,
+);
+console.log(
+  ps.map((p: any) => [p.x, p.x]).flat(),
+  ps.toSorted((a: any, b: any) => b.x - a.x).map((p: any) => p.x),
+);
+const nested: any = [[1, 2], [3]];
+console.log(nested.flat().length, nested.flat().concat(4), nested.with(1, 5));

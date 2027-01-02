@@ -14,7 +14,7 @@
 //! Kept apart from the rest of the table ([`super`]), which [`with_any_method_hooks`] gives to
 //! `hooks!` with these rows after it.
 
-use super::{Hook, HOOKS};
+use super::{Hook, HOOKS, LATER_LISTS};
 
 /// The kind of value a built-in method of an `any` is called on (a `method(…)` row's flag).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,14 +114,23 @@ pub fn methods(r: Receiver) -> impl Iterator<Item = (&'static str, &'static Hook
         })
 }
 
+/// The hook of `name`, a method of arrays that std has apart (std/lang/hooks/any_array_more.velt), as
+/// few programs call it through `any`: a call that names one asks for it.
+pub fn later_list_method(name: &str) -> Option<usize> {
+    super::HOOKS.iter().position(|h| {
+        h.module_entry == LATER_LISTS && h.item.strip_prefix("anyArr_").is_some_and(|m| m == name)
+    })
+}
+
 /// Is `item` (a definition's last name segment) a built-in method of a value held as `any`, a row
-/// of this table?
+/// of this table? Not one of [`LATER_LISTS`], which is live only where the program asks for it.
 pub fn is_any_method(item: &str) -> bool {
     // Every prefix is `any`, a capital and `_`: lazy std asks this of every std function, most of
     // which the first test rules out without a walk of the table.
     item.starts_with("any")
         && item.contains('_')
-        && HOOKS.iter().any(|h| h.method.is_some() && h.item == item)
+        && (HOOKS.iter())
+            .any(|h| h.method.is_some() && h.item == item && h.module_entry != LATER_LISTS)
 }
 
 /// The receiver whose prefix names `item` (a std function's last name segment) where no row of
@@ -221,6 +230,17 @@ macro_rules! with_any_method_hooks {
             any_arr_reduce_right => lang_hooks_any_array_methods, "anyArr_reduceRight", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
             any_arr_flat_map => lang_hooks_any_array_methods, "anyArr_flatMap", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
             any_arr_to_string => lang_hooks_any_array_methods, "anyArr_toString", sig(<A>(move [A], &[any]) -> any), lowered, method(Arr);
+            // any_array_more.velt, loaded with the first call that names one of them.
+            any_arr_flat => lang_hooks_any_array_more, "anyArr_flat", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
+            any_arr_find_last => lang_hooks_any_array_more, "anyArr_findLast", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_find_last_index => lang_hooks_any_array_more, "anyArr_findLastIndex", sig(<A>(move [A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_to_reversed => lang_hooks_any_array_more, "anyArr_toReversed", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
+            any_arr_to_sorted => lang_hooks_any_array_more, "anyArr_toSorted", sig(<A>(&[A], &[any]) -> any throws TypeError), lowered, method(Arr);
+            any_arr_to_spliced => lang_hooks_any_array_more, "anyArr_toSpliced", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
+            any_arr_with => lang_hooks_any_array_more, "anyArr_with", sig(<A>(&[A], &[any]) -> any throws RangeError), lowered, method(Arr);
+            any_arr_keys => lang_hooks_any_array_more, "anyArr_keys", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
+            any_arr_values => lang_hooks_any_array_more, "anyArr_values", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
+            any_arr_entries => lang_hooks_any_array_more, "anyArr_entries", sig(<A>(&[A], &[any]) -> any), lowered, method(Arr);
             any_bytes_to_string => lang_hooks_any_array_methods, "anyBytes_toString", sig((move [u8], &[any]) -> any throws TypeError), lowered, method(Bytes);
             any_bytes_write => lang_hooks_any_array_methods, "anyBytes_write", sig((&mut [u8], &[any]) -> any throws union(RangeError, TypeError)), lowered, method(Bytes);
             any_bytes_equals => lang_hooks_any_array_methods, "anyBytes_equals", sig((&[u8], &[any]) -> any throws TypeError), lowered, method(Bytes);

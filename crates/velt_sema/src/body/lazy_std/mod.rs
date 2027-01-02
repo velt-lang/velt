@@ -86,9 +86,9 @@ pub(crate) use live::extra_keys::keeps_keys;
 pub(crate) use live::kept::{kept_check, walks as std_walks};
 pub(crate) use live::Walk;
 pub(crate) use live::{
-    ask_hook, assume, bodies_taken, demanded as hooks_demanded, finish as finish_live,
-    first_loaded, forget_walk, has_keyed_types, hold_bodies, leave_out_code, live_defs,
-    live_keepers, mark_live, methods_by_owner, no_any_live, note_replaced, own_keepers,
+    ask_hook, ask_list_method, assume, bodies_taken, demanded as hooks_demanded,
+    finish as finish_live, first_loaded, forget_walk, has_keyed_types, hold_bodies, leave_out_code,
+    live_defs, live_keepers, mark_live, methods_by_owner, no_any_live, note_replaced, own_keepers,
     prepare_walk, program_walk, put_bodies_back, reach_again, std_then_program, takes_dynamic,
     too_late, types_erased, units_live_set, walk_base, walk_bodies_again, walk_check, walk_throws,
     walks, Assumed, UnitsWalk,

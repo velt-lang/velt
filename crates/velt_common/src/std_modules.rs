@@ -15,8 +15,7 @@
 //! assert_eq!(std_rel!(lang_proxy), "lang/proxy");
 //! assert_eq!(std_module!(lang_proxy), "std/lang/proxy");
 //! assert_eq!(std_item!(lang_proxy, "Proxy"), "std/lang/proxy::Proxy");
-//! assert_eq!(std_dir!(prelude), "std/prelude/");
-//! assert_eq!(std_specifier!(jsx), "velt/jsx");
+//! assert_eq!((std_dir!(prelude), std_specifier!(jsx)), ("std/prelude/", "velt/jsx"));
 //! ```
 
 /// The prefix of every std module's canonical path: `std/fs` is the module `velt/fs`.
@@ -96,6 +95,7 @@ table! {
     lang_hooks => "lang/hooks",
     lang_hooks_adapt => "lang/hooks/adapt",
     lang_hooks_any_array_methods => "lang/hooks/any_array_methods",
+    lang_hooks_any_array_more => "lang/hooks/any_array_more",
     lang_hooks_any_elements => "lang/hooks/any_elements",
     lang_hooks_any_generator_view => "lang/hooks/any_generator_view",
     lang_hooks_any_generators => "lang/hooks/any_generators",
@@ -508,11 +508,9 @@ pub const PROXY_FN_KEYS: [&str; 3] = ["call", "apply", "bind"];
 /// caller's behalf (`callOn` for `o[k](...)`, a `ThisFn`'s `apply`, an object literal's method read
 /// as a value (`literalMethod`), `Reflect.set`'s write, which runs a setter, a callback of `then`,
 /// `catch` and `finally` on a promise held as `any`, a helper's `toArray()` for a spread of an
-/// `any`, a generator's `next()` and `return()` for a spread or an array pattern of one (or of
-/// another iterator), or for one a typed function returns, the callback or comparator of an array
-/// method run on a proxy, those of the built-in methods of a value held as `any` (an array's, a
-/// `Map`'s and a `Set`'s, a string's `replace`), the accessors of an object literal whose keys are
-/// known at run time, the function `toJSON` an object of the program has as a member, the
+/// `any`, a generator's `next()` and `return()` where one is spread, unpacked or returned, the callback
+/// of an array method run on a proxy or of a built-in method of a value held as `any`, the accessors
+/// of an object literal whose keys are known at run time, an object's own function `toJSON`, the
 /// `[Symbol.iterator]()` of a class that extends `Set` for a loop over one held as `any`, the
 /// iterator method a proxy's trap gives, the method of a `Map` or a `Set` a trap reads to bind it):
 /// their calls through `any` throw as a user module's do (sema `throws/any_calls.rs`, lowering's
@@ -529,6 +527,7 @@ pub const ANY_CALL_MODULES: &[&str] = &[
     "std/lang/hooks/any_generators",
     "std/lang/hooks/any_generator_view",
     "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_more",
     "std/lang/hooks/any_array_sort",
     "std/lang/hooks/any_methods",
     "std/lang/hooks/any_string_patterns",
@@ -552,6 +551,7 @@ pub fn calls_any_for_caller(name: &str) -> bool {
 /// call through `any` runs them: the call of the program is the one that counts.
 const ANY_BUILTIN_MODULES: &[&str] = &[
     "std/lang/hooks/any_array_methods",
+    "std/lang/hooks/any_array_more",
     "std/lang/hooks/any_array_sort",
     "std/lang/hooks/any_methods",
     "std/lang/hooks/any_string_patterns",
