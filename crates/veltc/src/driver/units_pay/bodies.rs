@@ -48,6 +48,8 @@ fn few_for_build() -> (usize, usize) {
 /// (59), 197: 154 and 73 (115), 235: 168 and 77 (153). The second is for a program that never was checked
 /// whole: `Promise.all` leaves 52 and costs 20 ms more by the unit. One with a regular expression goes by
 /// the unit whatever it uses: the smallest leaves 29, and by the clock takes 95 ms whole and 65 by the unit.
+/// So does one with `Reflect` or `Proxy` ([`OwnUses::reflects`]): a whole check of `Reflect.has(a, "x")`
+/// looks at 677, 245 ms and 133.
 const FEW_FOR_CHECK: (usize, usize) = (130, 86);
 
 /// How much of std a program used in its last check.
@@ -142,8 +144,8 @@ impl Used {
             Some(n) => (n, whole),
             None => (self.functions, by_unit),
         };
-        let regex = check_only && self.much.0;
-        (n < few && !self.executor && !regex)
+        let much = check_only && self.much.0;
+        (n < few && !self.executor && !much)
             .then(|| format!("its last check used {n} functions of std, fewer than {few}"))
     }
 }
@@ -165,11 +167,15 @@ pub(super) fn executor_loaded(sess: &Session) -> bool {
 }
 
 /// Has the code of `loaded` outside std what brings many functions of std into every program that
-/// has it: a regular expression, or for a build, which takes in what a check knows without looking,
-/// `JSON.parse` or `JSON.stringify`?
+/// has it: a regular expression, for a check `Reflect` or `Proxy`, or for a build, which takes in what a
+/// check knows without looking, `JSON.parse` or `JSON.stringify`?
 pub(super) fn uses_much(check_only: bool, loaded: &Loaded) -> bool {
     let uses = own_uses(loaded);
-    uses.regex || !check_only && uses.json
+    let more = match check_only {
+        true => uses.reflects,
+        false => uses.json,
+    };
+    uses.regex || more
 }
 
 /// What the code of `loaded` outside std has, looked for once.
@@ -225,7 +231,81 @@ pub(super) fn names_much(check_only: bool, text: &str) -> bool {
             .iter()
             .any(|w| text.contains(w))
     };
-    text.contains("new RegExp") || !check_only && json() || has_regex(text.as_bytes())
+    let reflects =
+        || (["Reflect.", "new Proxy", "Proxy.revocable"].iter()).any(|w| text.contains(w));
+    text.contains("new RegExp")
+        || check_only && reflects()
+        || !check_only && json()
+        || has_regex(text.as_bytes())
+}
+
+/// Does the `text` of a program's root file look as if it printed a dynamic value and more after it
+/// (`console.log(k, v)` with a `k: any`)? The value may be a format string, whose `%j` brings all of
+/// JSON late in a whole check, which then starts over: 180 ms, and 76 by the unit. For the first check
+/// alone: how much of std it used tells the next.
+pub(super) fn prints_dynamic(text: &str) -> bool {
+    // (A large program goes by its rounds.)
+    let calls = text.match_indices("console.");
+    text.len() <= super::LARGE_PROGRAM
+        && calls
+            .filter_map(|(at, _)| format_value(&text[at..]))
+            .take(PRINTS_LOOKED_AT)
+            .any(|first| {
+                let end = first.find(|c: char| !is_name(c)).unwrap_or(first.len());
+                first.contains(" as any") || declared_dynamic(text, &first[..end])
+            })
+}
+
+/// Each of them is looked for in the whole text.
+const PRINTS_LOOKED_AT: usize = 50;
+
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '$')
+}
+
+/// Does `text` declare a variable or a parameter `name` of type `any` or `unknown`, or as what
+/// `JSON.parse` gives?
+fn declared_dynamic(text: &str, name: &str) -> bool {
+    !name.is_empty()
+        && text.match_indices(name).any(|(at, _)| {
+            let after = text[at + name.len()..].trim_start();
+            let of = |t: &str| {
+                after.strip_prefix(t).is_some_and(|rest| {
+                    let word = rest.trim_start().split(|c| !is_name(c)).next();
+                    matches!(word, Some("any" | "unknown"))
+                })
+            };
+            let parsed = || {
+                let value = after.strip_prefix('=').map(str::trim_start);
+                value.is_some_and(|v| v.starts_with("JSON.parse("))
+            };
+            !text[..at].ends_with(is_name) && (of(":") || parsed())
+        })
+}
+
+/// The first argument of the call that `text`, from a `console.` on, starts with, where it is no
+/// literal and another follows it.
+fn format_value(text: &str) -> Option<&str> {
+    let (name, args) = text["console.".len()..].split_once('(')?;
+    let args = args.trim_start();
+    let value = args.starts_with(|c| is_name(c) && !char::is_numeric(c) || c == '(');
+    if !value || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let (mut depth, mut quote) = (0, None);
+    for (at, c) in args.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quote = Some(c),
+            (None, '(' | '[' | '{') => depth += 1,
+            (None, ')') if depth == 0 => return None,
+            (None, ')' | ']' | '}') => depth -= 1,
+            (None, ',') if depth == 0 => return Some(&args[..at]),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Does the `text` have what takes the build of a small program over [`FEW_FOR_BUILD`]? One of functions,

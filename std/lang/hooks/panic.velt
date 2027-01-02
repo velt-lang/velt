@@ -67,6 +67,13 @@ function byteAt(at: usize): u8 {
  */
 @noInline
 export function panicExit(msg: string, flush: bool): never {
+  exiting(flush);
+  writePanicLine(msg);
+  endProcess(101);
+}
+
+/** The thread ends the process for a panic: what stdout holds goes to the OS (`flush`). */
+export function exiting(flush: bool): void {
   if (EXITING.get()) {
     endProcess(101);
   }
@@ -74,6 +81,4 @@ export function panicExit(msg: string, flush: bool): never {
   if (flush) {
     flushForExit();
   }
-  writePanicLine(msg);
-  endProcess(101);
 }

@@ -20,7 +20,7 @@ pub use touched::touched;
 
 use std::path::{Path, PathBuf};
 
-use crate::driver::{MORE, PLACES};
+use crate::driver::{GONE, MORE, PLACES};
 use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -397,15 +397,15 @@ pub fn classify(old: &Snapshot, new: &Snapshot) -> Edit {
         Ok(changed) => {
             let names = changed
                 .iter()
-                .map(|(_, name)| name.trim_start_matches(MORE));
+                .map(|(_, name)| name.trim_start_matches([MORE, GONE]));
             let names = names.filter(|n| *n != PLACES).map(str::to_string);
             Edit::Bodies(names.collect())
         }
     }
 }
 
-/// The function bodies changed from `old` to `new`, each with its file, in file order, the functions more
-/// ([`MORE`] before their names) after a file's others, and [`PLACES`] of a file that is another without
+/// The function bodies changed from `old` to `new`, each with its file, in file order, the definitions gone
+/// and more ([`GONE`] and [`MORE`] before their names) after a file's others, and [`PLACES`] of a file that is another without
 /// either; why not when something else changed. Where the names of a file's
 /// imports changed, `velt_sema::IMPORTS` with the file, and the bodies that name them.
 pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>, String> {
@@ -427,7 +427,7 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
             return Err(format!("{} was added or removed", path.display()));
         };
         let paired = more::paired(a, b).filter(|_| a.made == b.made);
-        let Some((pairs, more)) = paired else {
+        let Some(more::Paired { both, more, gone }) = paired else {
             return Err(format!(
                 "{}: a definition or import outside the functions changed",
                 path.display()
@@ -436,7 +436,7 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
         // The names imported otherwise, where an import differs.
         let mut imported: Option<Vec<String>> = None;
         let before = changed.len();
-        for (x, y) in pairs {
+        for (x, y) in both {
             if x.shape != y.shape {
                 if let Some(names) = import_names::changed(x, y) {
                     imported.get_or_insert_default().extend(names);
@@ -467,6 +467,10 @@ pub fn located(old: &Snapshot, new: &Snapshot) -> Result<Vec<(PathBuf, String)>,
                 }
             }
         }
+        changed.extend(
+            gone.iter()
+                .map(|d| (path.clone(), format!("{GONE}{}", d.name))),
+        );
         changed.extend(
             more.iter()
                 .map(|d| (path.clone(), format!("{MORE}{}", d.name))),
@@ -541,12 +545,22 @@ pub fn located_since(
     new: &Snapshot,
 ) -> Result<Vec<(PathBuf, String)>, String> {
     let mut found = located(base, new)?;
-    more::has_no_name_used(base, &found)?;
+    more::has_no_name_used((base, new), &found)?;
     if let Some(last) = last {
         let (last, more) = last.without_more(base);
-        for edit in located(&last, new)?.into_iter().chain(more) {
-            if !found.contains(&edit) {
-                found.push(edit);
+        for (path, name) in located(&last, new)?.into_iter().chain(more) {
+            // One that the running version is without and the kept check has: all of it is an edit.
+            let there = (base.files.get(&path).zip(name.strip_prefix(MORE)))
+                .and_then(|(f, name)| f.defs.iter().find(|d| d.name == name));
+            let names: Vec<String> = match there {
+                Some(d) => d.bodies.iter().map(|b| b.name.clone()).collect(),
+                None => vec![name],
+            };
+            for name in names {
+                let edit = (path.clone(), name);
+                if !found.contains(&edit) {
+                    found.push(edit);
+                }
             }
         }
     }

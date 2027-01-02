@@ -42,7 +42,7 @@ impl KeptCheck {
                 .map(|name| find_fn(&cx, name))
                 .collect::<Result<Vec<_>, String>>()?;
             crate::timings::start();
-            let from = check_again(&mut cx, &defs, &[], |_, _| Ok(()))?;
+            let from = check_again(&mut cx, &defs, (&[], &[]), |_, _| Ok(()))?;
             let other = kept_literals::bodies(&cx, defs.iter().copied()).and_then(|again| {
                 let (was, gpu) = (Version::default(), GpuCode::of(kept));
                 Versions::edit(kept, &cx, &was, &again, &gpu).err()

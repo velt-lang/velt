@@ -1,24 +1,21 @@
-// velt/lang/hooks (internal): the blocks of module state (module-level `let`s and stored constants,
-// rt_abi.md "Module state"), as the runtime made them (#2196 9c): one block per descriptor, made
-// by the thread that reaches it first (`newBlock`): zeroed, with the descriptor's size and
-// alignment, its entry recorded before the initializers run (they read the slots written before
-// them and report each slot done, `ready`), then `init`, and `rest` too for a block that is not
-// the program's first (code `velt dev` swaps in with a state of its own: the root file's slots,
-// whose `main` does not run again). Normally one block; `velt dev` brings a descriptor for each
-// version whose initializers changed, which takes over the running block (`takeOver`).
-// A slot read before its initializer ran is the runtime's uncaught `ReferenceError`.
+// velt/lang/hooks (internal): the blocks of module state (module-level `let`s and stored constants, rt_abi.md "Module
+// state"), as the runtime made them (#2196 9c): one block per descriptor, made by the thread that reaches it first
+// (`newBlock`): zeroed, with the descriptor's size and alignment, its entry recorded before the initializers run (they
+// read the slots written before them and report each slot done, `ready`), then `init`, and `rest` too for a block that
+// is not the program's first (code `velt dev` swaps in with a state of its own: the root file's slots, whose `main`
+// does not run again). Normally one block; `velt dev` brings a descriptor for each version whose initializers changed,
+// which takes over the running block (`takeOver`). A slot read before its initializer ran is the runtime's uncaught
+// `ReferenceError`.
 //
-// The caller holds the module lock, or no other thread can reach module state yet: the executor
-// in Velt's lock (sched_module.velt) on its workers, or a program without the executor (one
-// thread). At a normal end with the debug counters on, the blocks go (`dropAll`).
+// The caller holds the module lock, or no other thread can reach module state yet: the executor in Velt's lock
+// (sched_module.velt) on its workers, or a program without the executor (one thread). At a normal end with the debug
+// counters on, the blocks go (`dropAll`).
 //
-// Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once
-// into an object of the build cache, and a native program with module state calls its entry
-// points (`velt_hook_module_*`) as it called the runtime's, without loading it. The state below
-// (`DESC` … `CAP`) is this module's own, so nothing else imports it: lowering and the executor's
-// lock reach it through the hooks alone. Where the cache has no object, the program loads it,
-// so it imports little (its own words and C allocation, below): that is such a program's compile
-// time.
+// Prebuilt (velt_common `std_hooks/prebuilt.rs`): `velt cache warm` compiles this module once into an object of the
+// build cache, and a native program with module state calls its entry points (`velt_hook_module_*`) as it called the
+// runtime's, without loading it. The state below (`DESC` … `CAP`) is this module's own, so nothing else imports it:
+// lowering and the executor's lock reach it through the hooks alone. Where the cache has no object, the program loads
+// it, so it imports little (its own words and C allocation, below): that is such a program's compile time.
 
 import { addressLoad, addressStore, atomicFence, inline, noInline } from "velt/lang/intrinsics";
 // `init`, `rest` and `drop` take the block and return nothing: called as `stateDrop` calls (a
@@ -29,15 +26,6 @@ import { flushForExit, STDERR_NOW, writeStrCold } from "./stdout";
 // The blocks' memory and the environment: the C library's, or the runtime's on a JS host.
 import { blockFree, blockZeroed, statsAsked } from "#mem-lasting";
 import { endProcess } from "./exit";
-
-/**
- * Are the debug runtime's block counters on (`VELT_RC_STATS=1`)? Read from the C library and not
- * through velt/process, whose lock around the environment is state a program shares: this
- * module's object keeps none but its own. Asked once, when a program without tasks ends.
- */
-function counting(): bool {
-  return statsAsked();
-}
 
 /** The word at `a`: a word of a block's table entry or of a descriptor. */
 @inline("always")
@@ -75,18 +63,13 @@ function stop(message: string): never {
   endProcess(101);
 }
 
-/** `n` bytes set to 0, aligned to 16 (`#mem-lasting`); freed with `release`. */
+/** `n` bytes set to 0, aligned to 16 (`#mem-lasting`); freed with `blockFree`. */
 function zeroed(n: usize): usize {
   const p = blockZeroed(n);
   if (p === 0) {
     stop("panic: memory allocation of a module state block failed\n");
   }
   return p;
-}
-
-/** Frees what `zeroed` gave. */
-function release(p: usize): void {
-  blockFree(p);
 }
 
 /**
@@ -126,8 +109,9 @@ const DESC_REFRESH: usize = 48;
  * descriptor): the record before it, the new version's descriptor and the one whose block it takes
  * over, whether its initializers run now, whether the one that ran threw (the initializer says so:
  * velt_vir `module_state.rs` `exit_initializer`), and the initializers to run: how many, then for
- * each its slot, its function, and what became of it (0: not run yet). Before them, the
- * function that waits until all of the version's are in place, and a word of its own.
+ * each its slot, its function, and what became of it (0: not run yet, `FIRST`: nor in any version before, so
+ * the slot has no value). Before them, the function that waits until all of the version's are in place,
+ * and a word of its own.
  */
 const R_PREV: usize = 0;
 const R_DESC: usize = 8;
@@ -140,6 +124,9 @@ const R_RUNS: usize = 64;
 const RUN: usize = 24;
 const RAN: usize = 1;
 const THREW: usize = 2;
+const FIRST: usize = 3;
+/** `R_RUNNING` of a program that stands still: a slot it needs has no value. */
+const STOPPED: usize = 2;
 
 /**
  * How many of a block's slots are initialized, in the word this far before it as in its entry: a
@@ -177,9 +164,11 @@ export function moduleReady(state: usize, n: u64): void {
  * uncaught error): with the debug counters on (`VELT_RC_STATS=1`), the blocks go (`dropAll`), as
  * the runtime's drop at exit did, whatever the code (#3878); else they are kept to the end, as in
  * Node.
+ * The counters' switch (`VELT_RC_STATS=1`) is read from the C library and not through velt/process, whose lock around
+ * the environment is state a program shares: this module's object keeps none but its own.
  */
 export function moduleExit(code: i32): void {
-  if (counting()) {
+  if (statsAsked()) {
     dropAll();
   }
 }
@@ -284,7 +273,7 @@ function dropAll(): void {
     }
   }
   if (table !== 0) {
-    release(table);
+    blockFree(table);
   }
 }
 
@@ -331,7 +320,7 @@ function addEntry(desc: usize, p: usize, done: usize): usize {
     const bigger = zeroed(more * ENTRY);
     if (n !== 0) {
       copyWords(bigger, table, n * ENTRY);
-      release(table);
+      blockFree(table);
     }
     table = bigger;
     TABLE.store(table as u64, "relaxed");
@@ -399,7 +388,7 @@ export function alignedBlock(raw: usize, align: usize): usize {
 
 /** Gives back block `p` of `desc`, which `allocBlock` made and nothing uses any more. */
 function freeBlock(desc: usize, p: usize): void {
-  release(layoutOf(desc, DESC_ALIGN) <= C_ALIGN ? p - C_ALIGN : ld(p - C_ALIGN));
+  blockFree(layoutOf(desc, DESC_ALIGN) <= C_ALIGN ? p - C_ALIGN : ld(p - C_ALIGN));
 }
 
 /** The alignment of the C library's blocks (`calloc`). */
@@ -477,7 +466,9 @@ function newerEntry(newest: usize, r: usize): usize {
  * changed initializers `r` lists: they run over the values in the block, every other slot stays as
  * it is. A value replaced is not dropped: code that runs since before the reload may hold it
  * uncounted, as nothing assigns a module `const`. An initializer that throws reports the error and
- * leaves its slot alone. A slot the root file's `main` has not reached yet is initialized there.
+ * leaves its slot alone; where that never had a value no code may go on, and the host, which is asked to wait
+ * again and doesn't come back, restarts the program. A slot the root file's `main` has not reached yet is
+ * initialized there.
  * With a `newer` entry (`newerEntry`) none runs.
  */
 @noInline
@@ -500,7 +491,16 @@ function takeOver(desc: usize, r: usize, newer: usize): usize {
         stateDrop(ld(run + 8), p);
       }
     }
-    st(run + 16, ld(r + R_THREW) === 0 ? RAN : THREW);
+    const threw = ld(r + R_THREW) !== 0;
+    if (threw && ld(run + 16) === FIRST) {
+      flushForExit();
+      st(r + R_RUNNING, STOPPED);
+      // SAFETY: as in `newBlock`.
+      unsafe {
+        stateDrop(ld(r + R_WAIT), r);
+      }
+    }
+    st(run + 16, threw ? THREW : RAN);
   }
   st(r + R_RUNNING, 0);
   return p;

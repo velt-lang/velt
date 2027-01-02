@@ -196,7 +196,7 @@ impl<'a> Say<'a> {
             let params: Vec<TyId> = f.params[f.captures.len()..].iter().map(|p| p.ty).collect();
             out.push(fact(About::Typed, (d, params)));
         }
-        for (at, fns) in &own.fields {
+        for (at, fns) in own.fields.iter().chain(&own.methods) {
             match fns {
                 Some(fns) => out.extend(fns.iter().map(|g| fact(About::Stored, (at, Some(g))))),
                 None => out.push(fact(About::Stored, (at, None::<DefId>))),

@@ -4,6 +4,7 @@
 //! when either is set, so a build by units lowers the program the check by units checked.
 
 mod beside;
+mod print;
 
 use crate::commands::test::discover::Stat;
 use std::path::{Path, PathBuf};
@@ -445,6 +446,7 @@ pub struct StdFiles {
 }
 
 pub use beside::StdList;
+pub(crate) use print::now as std_print;
 
 /// [`std_files`] with their print, listed once per session.
 pub(crate) fn std_files_once(
@@ -455,7 +457,7 @@ pub(crate) fn std_files_once(
 }
 
 /// Is a file of std named `name` a module of it: not a test?
-fn is_std_module(name: &std::ffi::OsStr) -> bool {
+pub(crate) fn is_std_module(name: &std::ffi::OsStr) -> bool {
     let name = name.as_encoded_bytes();
     name.ends_with(b".velt") && !name.ends_with(b".test.velt")
 }
@@ -471,38 +473,25 @@ fn list_std_told(
     entering: &mut dyn FnMut(&Path),
 ) -> Result<StdFiles, BuildError> {
     let imports = std.join(vpm::imports::STD_IMPORTS_FILE);
-    let mut print = Some(velt_build_cache::KeyHasher::new());
     let mut files = vec![];
     let listed = crate::commands::test::discover::source_files_with_stats(std, known, entering);
     for (file, stat) in listed.map_err(BuildError::Failed)? {
         if !is_std_module(file.file_name().unwrap_or_default()) {
             continue;
         }
-        match stat.filter(|&(_, time)| vpm::probe::is_settled(time)) {
-            Some((size, time)) => {
-                if let Some(h) = &mut print {
-                    h.part(file.as_os_str().as_encoded_bytes());
-                    h.part(&size.to_le_bytes());
-                    h.part(&time.to_le_bytes());
-                }
-            }
-            None => print = None,
-        }
-        // std's conditional imports are data the loader reads, as a manifest is, not a module.
-        if file != imports {
-            files.push((file, stat));
-        }
+        files.push((file, stat));
     }
+    let print = print::of(
+        std,
+        files.iter().map(|(file, stat)| (file.as_path(), *stat)),
+    );
+    // std's conditional imports are data the loader reads, as a manifest is, not a module.
+    files.retain(|(file, _)| *file != imports);
     Ok(StdFiles {
         root: std.to_path_buf(),
         files,
-        print: print.map(|h| h.finish().hex()),
+        print,
     })
-}
-
-/// The print ([`StdFiles::print`]) of the standard library at `std` as it is now.
-pub(crate) fn std_print(std: &Path) -> Option<String> {
-    list_std(std, |_| None).ok()?.print
 }
 
 /// Every file of the standard library at `std` (its tests and its import map aside), sorted.

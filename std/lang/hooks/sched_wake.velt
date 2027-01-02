@@ -10,7 +10,7 @@ import { flushIdle, publishOutput } from "./stdout";
 import * as ld from "./sched_lead";
 import * as lk from "./sched_lock";
 import * as m from "./sched_mem";
-import { modeSeen } from "./sched_mode";
+import { isSolo, modeSeen, SEVERAL } from "./sched_mode";
 import * as nc from "./sched_node_catch";
 import * as out from "#sched-output";
 import * as q from "./sched_queue";
@@ -90,7 +90,9 @@ const COUNTING = new Atomic<u64>(0);
 
 /** The executor starts with the block counters on (sched_workers.velt): wakes are counted. */
 export function countWakes(): void {
-  wp.read();
+  if (SEVERAL) {
+    wp.read();
+  }
   COUNTING.store(1, "relaxed");
 }
 
@@ -227,7 +229,7 @@ function freePanicked(t: usize): void {
 @inline("always")
 export function schedule(t: usize): void {
   const w = tk.here();
-  if (w !== 0 && m.ld32(w + tk.E_SOLO) !== 0) {
+  if (w !== 0 && isSolo(w)) {
     // The only thread at the executor (its home): input during a reactor turn, else the second queue.
     if ((m.ld32(w + tk.E_DISPATCH) & tk.D_INPUT) !== 0) {
       q.pushIo(w, t);
@@ -304,7 +306,7 @@ export function schedule(t: usize): void {
  */
 @inline("always")
 export function scheduleNew(w: usize, t: usize): void {
-  if (w !== 0 && m.ld32(w + tk.E_SOLO) !== 0) {
+  if (w !== 0 && isSolo(w)) {
     // The only thread at the executor: no lock, its spawns counted (sched_tick.velt `interval`).
     q.pushRest(w, t, 0);
     tk.bump(w + tk.E_RLEN, 1);

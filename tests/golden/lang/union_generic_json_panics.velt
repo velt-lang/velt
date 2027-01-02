@@ -1,5 +1,5 @@
-// `JSON.stringify` of a generic union whose `unknown` member holds `undefined` stops the
-// program, as it does for a plain `unknown` holding it (Node returns `undefined`, #924).
+// `JSON.stringify` of a generic union whose `unknown` member holds `undefined` throws a
+// `TypeError`, as it does for a plain `unknown` holding it (Node returns `undefined`, #924).
 interface Mod<T> {
   default: T;
 }

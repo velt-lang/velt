@@ -18,6 +18,8 @@
 //! writes an array as `Array.prototype.join` does, an object literal by its own `toString` /
 //! `valueOf`, and another object as `Object.prototype.toString` does (`[object Object]`).
 
+mod generic;
+
 use velt_common::Span;
 use velt_syntax::ast;
 
@@ -27,6 +29,9 @@ use crate::body::{FnCx, Want};
 use crate::defs::{BodyState, RetSource};
 use crate::hir::{self, AdtKind, Callee, DefId, ExprKind as H, Intrinsic, TyId, TyKind, UseMode};
 use crate::hook_calls::{self as hooks, ty, Arg, Call, Form, HookTy};
+
+#[path = "any_join.rs"]
+mod join;
 
 /// `at`: a text helper's own parameter, the user's call site its stops report.
 fn site_param(span: Span) -> ast::Expr {
@@ -527,7 +532,7 @@ impl FnCx<'_, '_> {
         Some((ret, arity))
     }
 
-    /// `String(x)` of an `x` whose type is a type parameter `T` (issue #1462):
+    /// `String(x)` of a type parameter or a union with one as a member (issue #1462):
     /// `HoldsDynamic(<T>) ? <x's text as an any's> : ToString(x)`, a condition fixed per
     /// instantiation, so `T = any` (`unknown`, `object`) writes the value held as `String(x)`
     /// of an `any` does (`[object Object]`, its own `toString()`), and the other instantiations
@@ -546,7 +551,7 @@ impl FnCx<'_, '_> {
         hint: Hint,
         implicit: bool,
     ) -> Result<hir::Expr, hir::Expr> {
-        if !matches!(self.cx.ty.kind(h.ty), TyKind::Param(_)) || !self.writes_dynamic_text() {
+        if !self.writes_dynamic_text() || !self.param_or_member(h.ty) {
             return Err(h);
         }
         let Some(any) = self.any_ty() else {

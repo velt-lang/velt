@@ -23,6 +23,7 @@ pub(super) fn load_modules(
     opts: &BuildOptions,
     scope: &CheckScope,
 ) -> Result<loader::Loaded, BuildError> {
+    crate::small_pages::end();
     stamp::check_fetched(opts).map_err(BuildError::Failed)?;
     sess.other_releases = other_release::of(opts);
     let t = Instant::now();

@@ -1,4 +1,4 @@
-use super::{names_much, names_some, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
+use super::{names_much, names_some, prints_dynamic, uses_of, Used, FEW_FOR_BUILD, FEW_FOR_CHECK};
 
 #[test]
 fn each_way_has_a_limit_for_builds_and_one_for_checks() {
@@ -241,4 +241,51 @@ fn each_use_of_the_programs_code_is_found_on_its_own() {
     }
     let text = "class A { static get message(): string { return \"\"; } message2 = 1; }";
     assert_eq!(uses(text), [false; 5]);
+}
+
+/// `Reflect` and `Proxy` tell a check, by the text and by the code alike, and no build.
+#[test]
+fn reflect_and_proxy_tell_a_check() {
+    for (text, much) in [
+        ("console.log(Reflect.has(a, \"x\"));", true),
+        ("console.log(Reflect.ownKeys(a).length);", true),
+        ("const p = new Proxy({}, {});", true),
+        ("const p = Proxy.revocable({}, {});", true),
+        ("console.log(1);", false),
+    ] {
+        assert_eq!(names_much(true, text), much, "{text}");
+        assert!(!names_much(false, text), "{text}");
+        let (file, text) = (velt_common::FileId(0), format!("{text}\n"));
+        let (module, _) = velt_syntax::parse_file(file, &text);
+        assert_eq!(uses_of([&module].into_iter()).reflects, much, "{text}");
+    }
+}
+
+/// A line whose first argument may be a format string known only as the program runs.
+#[test]
+fn a_print_of_a_dynamic_value_and_more_is_told_by_the_text() {
+    for (text, prints) in [
+        ("m.forEach((v: any, k: any) => console.log(k, v));", true),
+        ("const x: any = 1;\nconsole.error(x.join(\"|\"), 2);", true),
+        ("const x = JSON.parse(t);\nconsole.log(x.a, x.b);", true),
+        ("console.log((x as any).a, 2);", true),
+        ("function f(x: unknown) { console.log(x, 1); }", true),
+        // One value, a literal first, a comma within the first, and no dynamic value at all.
+        ("const x: any = 1;\nconsole.log(x);", false),
+        ("const x: any = 1;\nconsole.log(\"a, b\", x);", false),
+        ("const x: any = 1;\nconsole.log(f(x, 2));", false),
+        ("const x: any = 1;\nconsole.log(x.join(\", \"));", false),
+        ("const x = 1;\nconsole.log(x, 2);", false),
+        (
+            "const x: any = 1;\nconst name = \"n\";\nconsole.log(name, x);",
+            false,
+        ),
+        (
+            "const ax: any = 1;\nconst x = 1;\nconsole.log(x, ax);",
+            false,
+        ),
+        ("const x: any = 1;\nconsole.log(", false),
+    ] {
+        assert_eq!(prints_dynamic(text), prints, "{text}");
+    }
 }

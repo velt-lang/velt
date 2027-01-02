@@ -343,7 +343,7 @@ impl FnLower<'_, '_> {
         // Only the numeric types `any` values hold have a descriptor to compare with (naming
         // another's would make its table and glue): the glue is built last, and again when
         // more appear (`Cx::late_glue`).
-        let held = |lw: &Self, k: TyKind| {
+        let held = |lw: &mut Self, k: TyKind| {
             (lw.cx.types.get(&k)).filter(|t| *t != ty && lw.cx.held_as_any(*t))
         };
         // A 64-bit integer: its value, exact past 2^53, wrapping as `as` wraps.

@@ -142,6 +142,9 @@ impl Cx<'_> {
                     self.lay.unmade_held.insert(ty);
                     return self.mark_of(ty);
                 }
+                // The table's to tell, as it was for the mark until the type was made: whoever
+                // names the table in another program comes by here.
+                let _apart = record::apart();
                 self.note_dyn_held(ty);
             }
         }
@@ -315,10 +318,10 @@ impl Cx<'_> {
         };
         // Every table has a display, which an `instanceof` test reads (class_test.rs).
         let display = match key {
-            VtableKey::Class(t)
-            | VtableKey::Disposed(t)
-            | VtableKey::Impl(_, t)
-            | VtableKey::Nothing(t) => self.display_of(t),
+            VtableKey::Class(t) | VtableKey::Disposed(t) | VtableKey::Nothing(t) => {
+                self.display_of(t, false)
+            }
+            VtableKey::Impl(index, t) => self.display_of(t, self.is_any_impl(index)),
             _ => self.empty_display(),
         };
         entries.push((SLOT_DISPLAY, Const::Static(display)));

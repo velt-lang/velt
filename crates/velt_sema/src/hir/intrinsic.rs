@@ -677,8 +677,7 @@ pub enum Intrinsic {
     /// call `x.key(args)`; each argument is converted to the parameter's type as by `AnyTo`. `text`
     /// names the callee in a `TypeError` (`x.key is not a function`).
     AnyCall,
-    /// `(f: borrow any, text: string, args: owned any...) -> any`: calling the function value `f`
-    /// holds (`text` as for `AnyCall`).
+    /// `(f: borrow any, text: string, args: owned any...) -> any`: a call of the function `f` holds.
     AnyApply,
     /// `(f: borrow any, this: borrow any, text: string, args: owned any...) -> any`: `AnyApply`
     /// with `this` for a function expression taking `this` (std/lang/this_fn's `ThisFn`): a member
@@ -709,6 +708,7 @@ pub enum Intrinsic {
     AnyPromise,
     /// `(x: borrow T) -> bool`: `x instanceof Promise`, by its table if dynamic (of a type parameter: `, true`).
     AnyIsPromise,
+    AnyClassText, // std only: `(x: borrow any, which: i64) -> string | undefined` (hir_encodings.md).
     /// std only: `(name: string literal) -> bool`, a constant: can the program call array method
     /// `name` through `any`, so its generic algorithm on a proxy can run (velt/lang/proxy/array)?
     /// True when `name` is called by name, a method by a computed name, or a method may be held
@@ -789,12 +789,12 @@ pub enum Intrinsic {
     /// integer literals in range (sema checks them): it is a `velt_simd_<T>_shuffle_<i0>_<i1>…` call.
     SimdShuffle(super::SimdTy, [u8; 16]),
     WorkerInstall, // std's `installOnWorkers`: a copy per worker (#5224, hir_encodings.md).
-    /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b):
-    /// the most threads the pool of C library `library` runs as the manifests set it (the
-    /// root's `nativeThreads`, else the package's `native.c.<lib>.threads`), 0 where neither
-    /// does. Lowering folds it to a constant from `LowerOptions::native_threads`; `library` is the
-    /// string literal of `collect/c_async.rs`; any other argument gives 0. Additive.
+    /// `(library: string) -> usize` (`nativeThreads`, velt/ffi's async C calls, #2187 step 6b): the most threads
+    /// the pool of C library `library` runs as the manifests set it (the root's `nativeThreads`, else the
+    /// package's `native.c.<lib>.threads`), 0 where neither does: a constant, `LowerOptions::native_threads`.
+    /// `library` is the string literal of `collect/c_async.rs`; any other argument gives 0. Additive.
     NativeThreads,
     FnMayThrow, // `(f: borrow F) -> bool` (`fnMayThrow`): may a value of the function type throw?
+    RegexImages, // `() -> string` (`regexImages`): the programs of patterns, `LowerOptions::regex_images`.
     PromiseRejects, // std's `promiseRejectsOfFirst` (std/lang/intrinsics/slot.velt).
 }

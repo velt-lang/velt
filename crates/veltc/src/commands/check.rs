@@ -443,8 +443,9 @@ fn check_target(target: &str) -> Result<(), BuildError> {
 /// What is said of a `target` velt knows nothing of.
 pub(super) fn unsupported(target: &str) -> String {
     format!(
-        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, Linux \
-         and Android, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and wasm32-unknown-unknown)"
+        "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS, \
+         Linux and Android, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and \
+         wasm32-unknown-unknown)"
     )
 }
 

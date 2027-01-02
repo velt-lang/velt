@@ -3,7 +3,8 @@
 import { realpathSync } from "velt/fs";
 import { setEnv } from "velt/process";
 import { becomeProgram, veltExe, VpmError } from "vpm";
-import { Context, LAUNCHER_VAR } from "./context";
+import { CLI_VAR, Context, LAUNCHER_VAR } from "./context";
+import { direct } from "./direct";
 import { describe, Resolved } from "./resolve";
 
 /**
@@ -30,12 +31,14 @@ function hopsSoFar(): i64 {
 }
 
 /**
- * Runs `resolved`'s `bin/velt` with this process's own arguments from `ownFrom` on, as they were given. On
- * Unix it doesn't return; on Windows it returns the exit code (see `becomeProgram`).
+ * Runs `resolved`'s `bin/velt`, or its compiler where that is what it would do (`direct`), with this
+ * process's own arguments from `ownFrom` on, as they were given: `args`. On Unix it doesn't return; on
+ * Windows it returns the exit code (see `becomeProgram`).
  */
 export function runToolchain(
   ctx: Context,
   resolved: Resolved,
+  args: string[],
   ownFrom: usize,
 ): i32 throws VpmError {
   const velt = veltExe(resolved.prefix);
@@ -55,5 +58,10 @@ export function runToolchain(
   setEnv(LAUNCHER_VAR, ctx.exe);
   setEnv(SELECTED_VAR, describe(resolved));
   setEnv(HOPS_VAR, `${hops + 1}`);
+  const at = direct(ctx, resolved, velt, args);
+  if (at != null) {
+    setEnv(CLI_VAR, at.velt);
+    return becomeProgram(at.compiler, [], ownFrom);
+  }
   return becomeProgram(velt, [], ownFrom);
 }

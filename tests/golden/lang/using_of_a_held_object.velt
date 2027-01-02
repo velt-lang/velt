@@ -1,0 +1,141 @@
+// `using x = o` disposes of `o` at the end of the block, also where something else holds it (#7738):
+// what `[Symbol.dispose]` changes is seen by every holder, who may go on using the object, and the
+// object's last drop doesn't run it again.
+class Own {
+  items: number[] = [1];
+  n = 0;
+  closed = 0;
+  [Symbol.dispose](): void {
+    this.items.push(9);
+    this.closed += 1;
+  }
+}
+
+class Sub extends Own {
+  extra = 1;
+}
+
+class Later {
+  closed = 0;
+  async [Symbol.asyncDispose](): Promise<void> {
+    await Promise.resolve();
+    this.closed += 1;
+  }
+}
+
+class Box {
+  own: Own = new Own();
+  maybe: Own | null = null;
+}
+
+function show(name: string, o: Own): void {
+  console.log(name, o.items.join(), o.n, o.closed);
+}
+
+function local(): void {
+  const p = new Own();
+  {
+    using q = p;
+    q.items.push(2);
+    q.n = 3;
+    show("in the block", p);
+  }
+  show("local", p);
+  p.n = 7;
+  p.items.push(4);
+  show("used after", p);
+}
+
+function parameter(o: Own): void {
+  using x = o;
+  x.n++;
+}
+
+function field(b: Box): void {
+  using x = b.own;
+  using none = b.maybe;
+  x.n = 5;
+}
+
+function element(list: Own[]): number {
+  using x = list[1];
+  return x.n + list.length;
+}
+
+function thrown(o: Own): void {
+  try {
+    using x = o;
+    x.n = 8;
+    throw new Error("in the block");
+  } catch (e) {
+    console.log((e as Error).message, o.closed);
+  }
+}
+
+function twice(o: Own): void {
+  using a = o;
+  using b = o;
+}
+
+function base(s: Sub): void {
+  const o: Own = s;
+  using x = o;
+}
+
+function* steps(o: Own): Generator<number> {
+  using x = o;
+  yield 1;
+  x.n = 6;
+  yield 2;
+}
+
+function captured(o: Own): () => number {
+  using x = o;
+  return () => o.closed;
+}
+
+async function waits(o: Own): Promise<void> {
+  using x = o;
+  await Promise.resolve();
+  x.n = 4;
+}
+
+async function later(o: Later): Promise<void> {
+  await using x = o;
+}
+
+async function main() {
+  local();
+  const o = new Own();
+  parameter(o);
+  show("parameter", o);
+  const b = new Box();
+  field(b);
+  show("field", b.own);
+  const list = [new Own(), new Own()];
+  console.log(element(list));
+  show("element", list[1]);
+  show("its neighbour", list[0]);
+  const t = new Own();
+  thrown(t);
+  show("thrown", t);
+  const w = new Own();
+  twice(w);
+  show("twice", w);
+  const s = new Sub();
+  base(s);
+  show("base", s);
+  const g = new Own();
+  for (const i of steps(g)) {
+    console.log("step", i, g.closed);
+  }
+  show("generator", g);
+  const c = new Own();
+  console.log("captured", captured(c)());
+  const a = new Own();
+  await waits(a);
+  show("async", a);
+  const l = new Later();
+  await later(l);
+  console.log("await using", l.closed);
+}
