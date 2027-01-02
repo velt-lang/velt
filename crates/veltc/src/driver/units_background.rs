@@ -36,7 +36,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use velt_sema::units_say;
+use velt_sema::{units_say, RefusedPackages};
 
 /// What a maker holds while it works, in the units' directory.
 const LOCK: &str = "making.lock";
@@ -53,8 +53,15 @@ const TAKES_THE_LOCK: Duration = Duration::from_secs(30);
 /// How long one does whose maker reached its time limit: a machine this slow isn't kept busy.
 const SLOW_FOR: Duration = Duration::from_secs(60 * 60);
 
-/// How long a mark that says the unit could not be made does.
+/// How long where that happened twice: it says nothing of the packages.
+const SLOW_TWICE_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// How long a mark that says the unit could not be made does, where that says nothing of the packages in it.
 pub(super) const REFUSED_FOR: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long a mark is kept that no command met. One that says what the packages are ([`NEVER`]) stands as long as it is
+/// there: its name is of this velt and the packages' contents.
+pub(super) const KEPT_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// A unit this command lacked.
 struct Wanted {
@@ -228,8 +235,9 @@ pub(crate) fn make_std(mark: &Path) -> Result<(), String> {
 
 /// `velt cache make-packages-unit --mark <file> --program <file>`: make the unit of std and the packages
 /// of `program`, by a check of it, with the environment [`start`] gave. A program with errors makes
-/// it too, as its packages are checked first. It is refused for a day only for what a package or the
-/// program is; else (a program that can't be loaded now, a full disk) a later command tries again once the
+/// it too, as its packages are checked first. What is found is of the program as it is now: a command that saw it with
+/// other packages, or others' contents, has its mark taken away. It is refused for good for what a package is, and for a day for what
+/// the program is; else (a program that can't be loaded now, a full disk) a later command tries again once the
 /// mark is old.
 pub(crate) fn make_packages(mark: &Path, program: &Path) -> Result<(), String> {
     let unit = mark.with_extension("unit");
@@ -244,13 +252,29 @@ pub(crate) fn make_packages(mark: &Path, program: &Path) -> Result<(), String> {
             (true, _) => Ok(Made::Yes),
             // The unit is of what the files hold now: a package was edited since the command that
             // lacked this one. What they held then may come back, and has it made then.
-            _ if velt_sema::have_packages_unit() => Ok(Made::Another),
+            _ if velt_sema::have_packages_unit() || makes_another(&unit) => Ok(Made::Another),
             // Something only the program can answer: a check says it again each time.
-            (false, Some(why)) => Ok(Made::No(why)),
+            (false, Some(RefusedPackages::ForTheProgram(why))) => Ok(Made::No(why)),
+            (false, Some(RefusedPackages::ForThem(why))) => Ok(Made::Never(why)),
             // Nothing is known against the packages: the program has errors, the disk is full.
             (false, None) => Ok(Made::Later(None)),
         }
     })
+}
+
+/// Does this process make another unit with packages than that of `file`, its mark or the unit itself?
+fn makes_another(file: &Path) -> bool {
+    let name = file.file_stem().unwrap_or_default().to_string_lossy();
+    velt_sema::makes_another(&name)
+}
+
+/// Does the mark of the unit `missed` say that it can't be made?
+pub(super) fn is_refused(missed: &velt_sema::MissedUnit) -> bool {
+    let Some(dir) = super::all_std::units_dir() else {
+        return false;
+    };
+    let mark = Mark(dir.join(format!("{}.mark", missed.name())));
+    mark.starts_with(NEVER) || mark.starts_with(REFUSED)
 }
 
 /// How the making of a unit ended.
@@ -260,6 +284,8 @@ enum Made {
     Another,
     /// It can't be made, and why.
     No(String),
+    /// Nor ever, for what is in it.
+    Never(String),
     /// It may be, another time; not when that fails too, where it says why.
     Later(Option<String>),
 }
@@ -298,13 +324,19 @@ fn make(mark: &Mark, f: impl FnOnce() -> Result<Made, String>) -> Result<(), Str
     std::thread::spawn(move || {
         std::thread::sleep(TIME_LIMIT);
         // The machine is busy or slow: tried again later.
-        slow.write(SLOW, "it took more than five minutes");
+        const WHY: &str = "it took more than five minutes";
+        match slow.starts_with(AFTER_SLOW) {
+            _ if makes_another(&slow.0) => slow.remove(),
+            true => slow.write(SLOW_TWICE, WHY),
+            false => slow.write(SLOW, WHY),
+        }
         std::process::exit(1);
     });
     let made = f();
     match &made {
         Ok(Made::Yes | Made::Another) => mark.remove(),
         Ok(Made::No(why)) | Err(why) => mark.refuse(why),
+        Ok(Made::Never(why)) => mark.write(NEVER, why),
         Ok(Made::Later(why)) => match (mark.is_second(), why) {
             (false, _) => mark.write(FAILED, "another time"),
             (true, Some(why)) => mark.refuse(why),
@@ -343,6 +375,8 @@ enum Found {
     Old,
     /// A maker failed for what may have been that once.
     Failed,
+    /// One took too long, a while ago.
+    WasSlow,
     /// A maker ended without a word, and the next one is this of the [`TRIES`].
     Ended(&'static str),
 }
@@ -350,14 +384,23 @@ enum Found {
 /// How the text of a mark begins that says the unit could not be made.
 const REFUSED: &str = "refused";
 
+/// The same where it never can.
+const NEVER: &str = "never";
+
 /// The same where it took too long.
 const SLOW: &str = "slow";
+
+/// The same for the maker after that one.
+const SLOW_TWICE: &str = "slow twice";
 
 /// The same where nothing is known against the unit.
 const FAILED: &str = "failed";
 
 /// How the mark of a maker begins that is started after one that [`FAILED`].
 const AGAIN: &str = "started again";
+
+/// The same after one that took too long ([`SLOW`]): when this one does too, the next one waits longer.
+const AFTER_SLOW: &str = "started after a slow one";
 
 /// How the marks of the makers begin that are started one after the other when each ended without a word:
 /// killed, the machine switched off. After the last one the mark stands for its time ([`STARTED_FOR`]).
@@ -375,6 +418,7 @@ impl Mark {
         let found = self.found();
         let how = match found {
             Found::Failed => AGAIN,
+            Found::WasSlow => AFTER_SLOW,
             Found::Ended(next) => next,
             _ => TRIES[0],
         };
@@ -382,7 +426,7 @@ impl Mark {
             Found::Stands(why) => return Err(why),
             // When two find it old, the second may take away the mark the first made: then both
             // start, and the lock lets one work.
-            Found::Old | Found::Failed | Found::Ended(_) => self.remove(),
+            Found::Old | Found::Failed | Found::WasSlow | Found::Ended(_) => self.remove(),
             Found::None => {}
         }
         let text = format!("{how}\n{}\n", crate::commands::version::version_line());
@@ -406,15 +450,28 @@ impl Mark {
             return Found::Old;
         };
         let text = std::fs::read_to_string(&self.0).unwrap_or_default();
+        if text.starts_with(NEVER) {
+            // It is in use: its time says so, by the day.
+            if age > REFUSED_FOR {
+                let file = std::fs::File::options().write(true).open(&self.0);
+                let _ = file.and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            }
+            let why = text.lines().nth(2).unwrap_or("no reason is noted");
+            return Found::Stands(format!("it can't be made of these packages: {why}"));
+        }
         match text.starts_with(REFUSED) {
             true if age < REFUSED_FOR => {
                 let why = text.lines().nth(2).unwrap_or("no reason is noted");
                 let tried = "it could not be made when that was tried within the last day";
                 Found::Stands(format!("{tried}: {why}"))
             }
+            false if text.starts_with(SLOW_TWICE) => match age < SLOW_TWICE_FOR {
+                true => Found::Stands("making it took too long twice within the last week".into()),
+                false => Found::WasSlow,
+            },
             false if text.starts_with(SLOW) => match age < SLOW_FOR {
                 true => Found::Stands("making it took too long within the last hour".into()),
-                false => Found::Old,
+                false => Found::WasSlow,
             },
             false if age < STARTED_FOR => match text.starts_with(FAILED) {
                 true => Found::Failed,
@@ -444,7 +501,11 @@ impl Mark {
 
     /// Was this maker started after one that failed?
     fn is_second(&self) -> bool {
-        std::fs::read_to_string(&self.0).is_ok_and(|t| t.starts_with(AGAIN))
+        self.starts_with(AGAIN)
+    }
+
+    fn starts_with(&self, how: &str) -> bool {
+        std::fs::read_to_string(&self.0).is_ok_and(|t| t.starts_with(how))
     }
 
     /// Says that the unit could not be made and `why`, in the mark that stands. One that is gone (the cache was
@@ -501,6 +562,19 @@ mod tests {
         assert!(mark.start().is_err_and(|e| e.ends_with("last hour")));
         aged(&mark, SLOW_FOR + Duration::from_secs(1));
         assert_eq!(mark.start(), Ok(()));
+        assert!(mark.starts_with(AFTER_SLOW));
+        // Twice says nothing of the packages either.
+        mark.write(SLOW_TWICE, "why");
+        aged(&mark, REFUSED_FOR * 2);
+        assert!(mark.start().is_err_and(|e| e.ends_with("last week")));
+        aged(&mark, SLOW_TWICE_FOR + Duration::from_secs(1));
+        assert_eq!(mark.start(), Ok(()));
+        // What the packages are stays so, and the mark in use is a new one again.
+        mark.write(NEVER, "why");
+        aged(&mark, KEPT_FOR * 2);
+        assert!(mark.start().is_err_and(|e| e.ends_with("packages: why")));
+        let now = std::fs::metadata(&mark.0).unwrap().modified().unwrap();
+        assert!(now.elapsed().unwrap() < REFUSED_FOR);
         // Cleaned away while the maker worked: a maker that fails then leaves none.
         mark.remove();
         mark.refuse("late");
