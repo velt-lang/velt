@@ -5,7 +5,7 @@
 // rare case the product cannot settle the rounding, the caller takes the general parser.
 
 import { f64FromBits } from "velt/lang/intrinsics/bits";
-import { POW5, POW5_SMALLEST, POW5_LARGEST } from "velt/lang/number/pow5";
+import { five } from "#powers";
 
 declare function velt_math_umulh(a: u64, b: u64): u64;
 declare function velt_math_clz64(x: u64): u64;
@@ -16,6 +16,9 @@ export struct Lemire {
   value: f64;
 }
 
+/** The powers of ten there are. */
+const POW5_SMALLEST: i64 = -342;
+const POW5_LARGEST: i64 = 308;
 const MANTISSA_BITS: i64 = 52;
 const MIN_EXPONENT: i64 = -1023;
 const INFINITE_POWER: i64 = 0x7ff;
@@ -34,13 +37,13 @@ export function decide(w: u64, q: i64): Lemire {
   const lz = velt_math_clz64(w);
   const wn = w << lz;
   // The product's high 128 bits, enough for the mantissa and the rounding bits (55 of them).
-  const index = ((q - POW5_SMALLEST) * 2) as usize;
-  let lo = wn * POW5[index];
-  let hi = velt_math_umulh(wn, POW5[index]);
+  const p = five(q);
+  let lo = wn * p.hi;
+  let hi = velt_math_umulh(wn, p.hi);
   const mask: u64 = 0xffffffffffffffff >> ((MANTISSA_BITS + 3) as u64);
   if ((hi & mask) == mask) {
     // The truncated power may be too small here: add the next 64 bits of it.
-    const second = velt_math_umulh(wn, POW5[index + 1]);
+    const second = velt_math_umulh(wn, p.lo);
     const sum = lo + second;
     if (second > sum) {
       hi = hi + 1;
