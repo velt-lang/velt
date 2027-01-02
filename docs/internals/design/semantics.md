@@ -37,7 +37,8 @@ So `.clone()` is never needed for strings, getters returning fields, `for...of` 
 counted cell only when the closure escapes).
 
 `[Symbol.dispose]()` runs when the last reference goes away; `using x = …` disposes at the end
-of the enclosing block, also of an object something else holds, and `await using` with `[Symbol.asyncDispose]()` works the same way. An
+of the enclosing block, also of an object something else holds, and `await using` with
+`[Symbol.asyncDispose]()` works the same way. An
 explicit `x[Symbol.dispose]()` of a class object runs the hook at the call, as JavaScript does;
 an object still held lives on, and its last drop doesn't run the hook again.
 

@@ -189,14 +189,10 @@ impl FnCx<'_, '_> {
     /// if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }
     /// ```
     ///
-    /// `isUnique` is true for an object something else holds too, as its class is disposed of
-    /// explicitly here (`hir::Program::disposed_explicitly`): the hook runs now, and the object's
-    /// last drop doesn't run it again (#7738).
+    /// `isUnique` is true for an object something else may hold too, as its class then counts as one
+    /// the program disposes of explicitly (`crate::ownership::using_held`): the hook runs now, and
+    /// the object's last drop doesn't run it again (#7738).
     fn using_cleanup(&mut self, mut recv: hir::Expr, l: hir::LocalId, span: Span) -> hir::Expr {
-        // The hook runs here whoever else holds the object (velt_vir `disposes_kept`).
-        if let TyKind::Adt(d, _) = self.cx.ty.kind(recv.ty) {
-            self.cx.disposed_explicitly.insert(*d);
-        }
         set_place_mode(&mut recv, UseMode::Borrow);
         let prop = ast::Ident {
             name: DISPOSE.to_string(),

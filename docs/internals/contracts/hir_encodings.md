@@ -861,8 +861,9 @@ functions with a written clause.
   cleanup is `if (isUnique(x)) { try { x[Symbol.dispose]() } finally { dropDisposed(x) } }`:
   the hook is an ordinary method call (`Direct` or `Virtual`), so its error is the enclosing
   code's, then `Intrinsic::DropDisposed` (additive), which drops the object without the hook and
-  leaves `x` `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). The
-  class is in `Program::disposed_explicitly` (below, #7738), for whose objects `isUnique` lowers to
+  leaves `x` `null` (the `catch` and the `finally` each hold a cleanup, so it borrows `x`). Where
+  something else may hold the object (`using x = o`, `kept.push(x)`, a closure over `x`), its class
+  is in `Program::disposed_explicitly` (below, #7738), for whose objects `isUnique` lowers to
   `true`: the hook runs at the scope's end whoever else holds the object, and `dropDisposed` leaves
   one another reference holds with a drop that doesn't run the hook again. `await using` has
   the same shape around `await x[Symbol.asyncDispose]()`.

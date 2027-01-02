@@ -49,6 +49,7 @@ pub(crate) fn soften_moves(cx: &mut Ctx) {
             E::Closure(c) if !shared_captures(cx, *c).is_empty() => spans.push(e.span),
             _ => {}
         });
+        super::using_held::note(cx, &f, &kinds);
         cx.defs.give(d, f);
         if !spans.is_empty() {
             cx.fn_info_mut(d).soft_moves.extend(spans);
