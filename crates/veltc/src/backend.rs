@@ -97,8 +97,17 @@ impl Backend {
                 let filling = std::env::var_os("VELT_STD_OBJECT_FILL").is_some();
                 let cache = cache.filter(|_| !filling).map(crate::build_cache::Objects);
                 let cache = cache.as_ref().map(|c| c as &dyn CodeCache);
+                let ready = (opts.optimize && opts.cpu.is_none())
+                    .then(|| crate::driver::std_functions::of_build(&opts.target))
+                    .flatten();
                 let (objs, stats) = velt_codegen_llvm::emit_objects_packing(
-                    program, opts, units, timings, cache, &give_back,
+                    program,
+                    opts,
+                    units,
+                    timings,
+                    cache,
+                    ready.as_deref(),
+                    &give_back,
                 )?;
                 Ok((objs, cache.map(|_| stats)))
             }

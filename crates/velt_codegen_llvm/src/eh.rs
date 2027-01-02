@@ -227,11 +227,11 @@ pub(crate) enum Personality {
 /// The definitions of `velt_eh_try` and its personality (where `personality` says), and of
 /// `velt_eh_catches`, for those the program calls.
 pub(crate) fn definitions(
-    program: &vir::Program,
+    externs: &[&vir::ExternFn],
     target: &Target,
     personality: Personality,
 ) -> String {
-    let calls = |f: fn(&str) -> bool| program.externs.iter().any(|e| f(&e.symbol));
+    let calls = |f: fn(&str) -> bool| externs.iter().any(|e| f(&e.symbol));
     let catching = Catching::of_triple(&target.triple);
     let mut out = String::new();
     if calls(eh::is_catches) {

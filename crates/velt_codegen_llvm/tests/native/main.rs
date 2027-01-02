@@ -12,6 +12,7 @@ mod corpus;
 mod harness;
 mod inlining;
 mod random;
+mod ready;
 mod rounding;
 
 use harness::Subject;

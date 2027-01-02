@@ -1,0 +1,15 @@
+import { readFile, readDir, stat, mkdir, rm, exists } from "velt/fs";
+
+async function size(path: string): Promise<number> {
+  return (await readFile(path)).length;
+}
+
+async function main() {
+  const sizes = await Promise.all(["/etc/hosts", "/etc/hostname"].map((p) => size(p)));
+  console.log(sizes.reduce((a, b) => a + b, 0));
+  await mkdir("/tmp/made", { recursive: true });
+  console.log((await readDir("/etc")).length > 0, (await stat("/etc/hosts")).size);
+  if (await exists("/tmp/made")) {
+    await rm("/tmp/made", { recursive: true });
+  }
+}

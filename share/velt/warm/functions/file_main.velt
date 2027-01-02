@@ -1,0 +1,15 @@
+import { readFile } from "velt/fs";
+
+async function main(): Promise<void> {
+  try {
+    const text = await readFile(process.argv[2] ?? "/etc/hosts");
+    const words = new Map<string, number>();
+    for (const w of text.split(/\s+/)) {
+      words.set(w, (words.get(w) ?? 0) + 1);
+    }
+    console.log(words.size, text.indexOf("localhost"), text.includes("#"));
+  } catch (e) {
+    console.error("cannot read", e);
+    process.exit(1);
+  }
+}

@@ -106,6 +106,16 @@ case "$said" in
 *"std's unit loaded from disk"*) echo "ok: std's shipped unit loaded" ;;
 *) echo "a first check did not take the toolchain's unit of std: $said" >&2; exit 1 ;;
 esac
+# std's functions compiled ahead (lib/std-functions/): without them a release build is right and slow, and
+# made by another compiler or for another target they are found by no program.
+step "std's compiled functions (shipped)"
+said=$(VELT_BUILD_CACHE=off VELT_STD_FUNCTIONS_SAY=1 "$velt" build --release "$repo/scripts/smoke-functions.velt" \
+    -o "$work/functions" 2>&1) || { echo "$said" >&2; exit 1; }
+linked=$(printf '%s\n' "$said" | sed -n 's/^velt: std functions: \([0-9]*\) of [0-9]* linked.*/\1/p')
+[ "${linked:-0}" -ge 100 ] || { echo "a release build linked ${linked:-none} of the toolchain's functions of std: $said" >&2; exit 1; }
+out=$("$work/functions" "$repo/scripts/smoke-functions.velt")
+[ "$out" = "read" ] || { echo "smoke-functions printed '$out'" >&2; exit 1; }
+echo "ok: $linked functions linked"
 # A wrong offset of `d_type` or `d_name` (std/fs/fd/darwin.velt, linux.velt) gives other names
 # or types than the golden's.
 step "directory entries (struct dirent's offsets)"

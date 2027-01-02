@@ -1,0 +1,4 @@
+import { readFile } from "velt/fs";
+
+const text = await readFile("/etc/hosts");
+console.log(text);

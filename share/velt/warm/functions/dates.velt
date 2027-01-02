@@ -1,0 +1,5 @@
+const d = new Date(2026, 0, 15, 12, 30);
+d.setDate(d.getDate() + 20);
+console.log(d.toISOString().length, d.getFullYear(), d.getMonth() + 1, d.getTime() > 0);
+console.log(new Date("2026-01-02T03:04:05Z").toISOString());
+console.log(Math.round(performance.now()) >= 0, Math.random() < 1);

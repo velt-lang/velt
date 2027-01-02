@@ -1,0 +1,6 @@
+import { readFile } from "velt/fs";
+
+async function main() {
+  const text = await readFile("/etc/hosts");
+  console.log(text.length);
+}

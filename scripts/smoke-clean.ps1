@@ -82,6 +82,24 @@ Remove-Item Env:VELT_BUILD_CACHE, Env:VELT_UNITS, Env:VELT_UNITS_SAY
 if ($Code -ne 0) { throw "velt check http_hello.velt failed ($Code): $Said" }
 if ($Said -notmatch "std's unit loaded from disk") { throw "a first check did not take the toolchain's unit of std: $Said" }
 Write-Host "ok: std's shipped unit loaded"
+# std's functions compiled ahead (lib\std-functions\): without them a release build is right and slow, and
+# made by another compiler or for another target they are found by no program.
+Step "std's compiled functions (shipped)"
+$Functions = Join-Path $Work "functions.exe"
+$Source = Join-Path $Repo "scripts\smoke-functions.velt"
+$env:VELT_BUILD_CACHE = "off"
+$env:VELT_STD_FUNCTIONS_SAY = "1"
+$ErrorActionPreference = "Continue"
+$Said = & $Velt build --release $Source -o $Functions 2>&1 | ForEach-Object { "$_" } | Out-String
+$Code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+Remove-Item Env:VELT_BUILD_CACHE, Env:VELT_STD_FUNCTIONS_SAY
+if ($Code -ne 0) { throw "velt build --release smoke-functions.velt failed ($Code): $Said" }
+$Linked = if ($Said -match "velt: std functions: (\d+) of \d+ linked") { [int]$Matches[1] } else { 0 }
+if ($Linked -lt 100) { throw "a release build linked $Linked of the toolchain's functions of std: $Said" }
+$Out = & $Functions $Source
+if ($LASTEXITCODE -ne 0 -or $Out -ne "read") { throw "smoke-functions printed '$Out' (exit $LASTEXITCODE)" }
+Write-Host "ok: $Linked functions linked"
 Step "directory entries"
 $Dirents = Join-Path $Work "dirents.exe"
 Velt build (Join-Path $Repo "tests\golden\std\fs_dirents.velt") -o $Dirents

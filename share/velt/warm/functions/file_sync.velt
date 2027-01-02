@@ -1,0 +1,9 @@
+import { readFileSync, writeFileSync, existsSync } from "velt/fs";
+
+const path = process.argv[2] ?? "/etc/hosts";
+if (!existsSync(path)) {
+  throw new Error(`no ${path}`);
+}
+const text = readFileSync(path);
+writeFileSync("/tmp/upper.txt", text.toUpperCase());
+console.log(text.split("\n").length, process.env["HOME"] ?? "none");

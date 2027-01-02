@@ -244,7 +244,7 @@ case "$host" in *apple-darwin) linker=system ;; esac
 velt_program() {
     echo "building $1..."
     rm -f "$dist/programs/$2"
-    (cd "$repo/packages/$1" && env -u VELT_STD -u VELT_CLI VELT_LINKER="$linker" \
+    (cd "$repo/packages/$1" && env -u VELT_STD -u VELT_CLI VELT_LINKER="$linker" VELT_STD_FUNCTIONS=off \
         "$out/bin/veltc" build --release -o "$dist/programs/$2") ||
         { echo "error: packages/$1 doesn't build" >&2; exit 1; }
     cp "$dist/programs/$2" "$out/bin/$2" || exit 1
@@ -253,6 +253,12 @@ mkdir -p "$dist/programs"
 # The launcher first: once `velt` is there, the compiler asks it about packages.
 velt_program velt-launcher velt-launcher
 velt_program velt-cli velt
+
+# std's functions compiled for release builds (veltc driver/std_functions.rs), with the programs of the
+# repository's share/velt/warm/functions, which no toolchain needs. After velt, which fetches the pinned
+# zig: its clang compiles them, as it does a user's program, whichever clang the steps before used.
+env -u VELT_STD -u VELT_CLANG VELT_BUILD_CACHE=off VELT_SHARE="$repo/share/velt" \
+    "$out/bin/veltc" cache std-functions --out "$out/lib/std-functions"
 
 if [ "$archive" = 1 ]; then
     COPYFILE_DISABLE=1 tar -czf "$dist/$name.tar.gz" -C "$dist" "$name"

@@ -1,0 +1,7 @@
+const data = JSON.parse('{"a":1,"b":[true,null,"x"],"c":{"d":2.5}}');
+console.log(data.a, data.b.length, data.c.d);
+data.e = "new";
+for (const key of Object.keys(data)) {
+  console.log(key, typeof data[key]);
+}
+console.log(JSON.stringify(data));
