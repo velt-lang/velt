@@ -170,13 +170,11 @@ fn a_build_goes_the_way_that_costs_less_as_the_program_changes() {
     let whole = |why: &'static str| Err(why);
     // Each program, and whether its build starts from the unit, or why it doesn't.
     let steps = [
-        ("little", LITTLE.to_string(), whole("modules of std, fewer")),
+        // It has tasks.
+        ("little", LITTLE.to_string(), Ok(())),
+        ("little noted", edited(LITTLE), Ok(())),
         ("more", more.clone(), Ok(())),
-        (
-            "little again",
-            LITTLE.to_string(),
-            whole("modules of std, fewer"),
-        ),
+        ("little again", LITTLE.to_string(), Ok(())),
         // Nothing tells of its rounds before the first check.
         ("rounds", rounds.clone(), Ok(())),
         ("rounds noted", edited(&rounds), whole("rounds, more than")),
@@ -270,8 +268,8 @@ fn how_much_of_std_a_program_uses_tells_which_way_it_goes() {
     let edits = [small, regex, regex, small, small, json, json, small];
     let by_unit = [false, true, true, false, false, true, true, false];
     assert_eq!(builds("edits.velt", &edits), by_unit);
-    // No `async` code, and nothing in its text tells that it uses much.
-    assert_eq!(builds("much.velt", &[MUCH; 4]), [false, true, true, true]);
+    // No `async` code, regular expression or JSON, but a `Map`.
+    assert_eq!(builds("much.velt", &[MUCH; 4]), [true; 4]);
     // Its text says so, the unit is left less than what sends a program by it, and a whole build looks at
     // more: it is built whole once at the most, and goes one way from then on.
     let groups = "const m = \"a1 b22 c333\".match(/([a-z])(\\d+)/);\n\
@@ -356,9 +354,9 @@ fn a_program_with_syntax_errors_is_loaded_once() {
     let dir = tmp.path();
     std::fs::write(dir.join("good.velt"), BEHIND).unwrap();
     std::fs::write(dir.join("bad.velt"), format!("{BEHIND}const = 1;\n")).unwrap();
-    let (ok, _, said) = velt(dir, "cache", &["build", "good.velt"], None);
+    let (ok, _, said) = velt(dir, "cache", &["check", "good.velt"], None);
     assert!(ok && said.contains("loaded again"), "{said}");
-    let (ok, _, said) = velt(dir, "cache", &["build", "bad.velt"], None);
+    let (ok, _, said) = velt(dir, "cache", &["check", "bad.velt"], None);
     assert!(!ok && !said.contains("loaded again"), "{said}");
 }
 

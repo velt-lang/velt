@@ -96,6 +96,9 @@ impl Containers {
         }
         for i in 0..cx.defs.len() {
             let d = DefId(i as u32);
+            if std_s_own(cx, d) {
+                continue;
+            }
             match &cx.defs[i] {
                 Some(Def::Fn(f)) => {
                     let Some(info) = cx.try_fn(d) else {
@@ -325,6 +328,16 @@ pub(super) fn is_element(cx: &Ctx, t: TyId) -> bool {
         _ => t,
     };
     types::is_dynamic(cx, t)
+}
+
+/// Is `d` a function or a type of std's unit, which the walk leaves out? Told without reading it: reading all
+/// of them took 70 ms of a small program's check by the unit.
+fn std_s_own(cx: &Ctx, d: DefId) -> bool {
+    use crate::units::{kind, Stage, NO_MODULE};
+    cx.units_stage == Stage::App
+        && !cx.shared_shapes.contains(&d)
+        && matches!(cx.unit_sums.places.get(d.0 as usize), Some((kind::FN | kind::ADT, m))
+            if m != NO_MODULE && cx.modules.get(m as usize).is_some_and(|m| m.is_std))
 }
 
 /// Is `d` a class or object type of std?
