@@ -74,9 +74,9 @@ impl Regions {
         }
     }
 
-    /// Is `place`, which a store goes into, a container made in the callback that only its variables have
-    /// ([`Regions::own_new`])? It may hold what is of either side: where it or a part of it goes on, that is asked.
-    /// Not in a `read` callback, which counts its value's objects in a way of its own.
+    /// Is `place`, which a store goes into, a container or an object literal made in the callback that only its
+    /// variables have ([`Regions::own_new`])? It may hold what is of either side: where it or a part of it goes on,
+    /// that is asked. Not in a `read` callback, which counts its value's objects in a way of its own.
     pub(super) fn is_own_new(&self, d: DefId, place: &Expr) -> bool {
         let E::Local(l, _) = unshared(place).kind else {
             return false;
@@ -84,15 +84,17 @@ impl Regions {
         self.read.is_none() && self.own_new.contains(&self.key((d, l)))
     }
 
-    /// Finds the variables of [`Regions::own_new`]: declared with a new array, `Map` or `Set`, or as another name
-    /// of such a one, and never assigned. (Another class's constructor may put the object somewhere.)
+    /// Finds the variables of [`Regions::own_new`]: declared with a new array, `Map` or `Set` or an object literal,
+    /// or as another name of such a one, and never assigned. (Another class's constructor may put the object
+    /// somewhere.)
     pub(super) fn find_own_new(&mut self, cx: &mut Ctx, bodies: &[(DefId, FnDef)]) {
         let mut assigned = FxHashSet::default();
         let mut named = vec![];
         for (d, f) in bodies {
             let mut made = Made::default();
             visit_ref::block(&f.body.block, &mut made);
-            let new = made.new.into_iter().filter(|(_, ty)| container(cx, *ty));
+            let new = (made.new.into_iter())
+                .filter(|(_, ty)| container(cx, *ty) || cx.is_object_type(*ty));
             self.own_new.extend(new.map(|(l, _)| (*d, l)));
             assigned.extend(made.assigned.into_iter().map(|l| self.key((*d, l))));
             let names = made.names.into_iter();
@@ -230,7 +232,7 @@ impl Visit for Made {
         };
         let x = unshared(init);
         match &x.kind {
-            E::New { .. } | E::ArrayLit(_) => self.new.push((*local, x.ty)),
+            E::New { .. } | E::ArrayLit(_) | E::AdtLit { .. } => self.new.push((*local, x.ty)),
             E::Local(l, _) => self.names.push((*local, *l)),
             _ => {}
         }

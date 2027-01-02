@@ -10,9 +10,13 @@
 
 use rustc_hash::FxHashMap;
 
+use super::regions::{crosses, Regions};
+use super::stores::{stored_closures, unshared};
+use crate::body::places::place_root;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
 use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
+use crate::visit_ref;
 
 /// Of each closure among `bodies`, those a callback is checked with: may its call make a promise from what it
 /// captured?
@@ -24,6 +28,50 @@ pub(super) fn promise_makers(cx: &mut Ctx, bodies: &[(DefId, FnDef)]) -> FxHashM
         (*d, makes)
     };
     bodies.iter().map(makes).collect()
+}
+
+/// The closures among `bodies` that are stored across the lock by what is known of the place (`o.in.f = () => { n++;
+/// return v.id; }`): a copy is stored, and one of a closure that changes a variable from outside stops the program.
+/// A call of a function of such a type is refused, as if it made a promise.
+pub(super) fn put_across(cx: &mut Ctx, r: &Regions, bodies: &[(DefId, FnDef)]) -> Vec<DefId> {
+    let mut stores = vec![];
+    for (d, f) in bodies {
+        visit_ref::exprs(&f.body.block, &mut |e| {
+            let (into, values) = match &e.kind {
+                E::Assign { place, value, .. } => match &place.kind {
+                    E::Field { base, .. } | E::Index { base, .. } => {
+                        (&**base, std::slice::from_ref(&**value))
+                    }
+                    _ => return,
+                },
+                E::Call { args, .. } if args.len() > 1 => (&args[0], &args[1..]),
+                _ => return,
+            };
+            let mut closures = vec![];
+            for x in values {
+                let mut x = unshared(x);
+                while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
+                    x = unshared(inner);
+                }
+                stored_closures(x, &mut closures);
+                // One made before, by the variable that has it.
+                let named = place_root(x).and_then(|l| r.made_fns.get(&(*d, l)));
+                closures.extend(named);
+            }
+            let own = closures.is_empty() || r.is_own_new(*d, into);
+            if let (false, Some(root)) = (own, place_root(into)) {
+                stores.push((r.get(*d, root), *d, values.to_vec(), closures));
+            }
+        });
+    }
+    let mut out = vec![];
+    for (dest, d, values, closures) in stores {
+        let bits = values.iter().fold(0, |b, x| b | r.mentions(cx, d, x));
+        if crosses(dest, bits) {
+            out.extend(closures);
+        }
+    }
+    out
 }
 
 /// May calling a function value of type `ty` make a promise from what the function captured? `makers`:

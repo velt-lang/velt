@@ -1,5 +1,6 @@
 // The callback of a lock calls functions it made itself and keeps in a list, an object, a `Map`, a class's
-// field or a variable: they run while the lock is held, and make no promise.
+// field or a variable: they run while the lock is held, and make no promise. One that is assigned to a field of
+// an object the callback made stays the function it is, with the variables it uses.
 class Nd {
   id = 0;
   next: Nd | null = null;
@@ -15,6 +16,11 @@ class Step {
 }
 
 const k = 1;
+
+interface Slot {
+  run: (() => number) | null;
+  node: Nd;
+}
 
 function main() {
   const m = shared(new Mutex(new Graph()));
@@ -70,6 +76,35 @@ function main() {
       undo.pop()!();
     }
     console.log("undo", g.nodes[0].id);
+  });
+  let count = 0;
+  const mine = new Nd();
+  m.with((g) => {
+    const first = g.nodes[0];
+    const slot: Slot = { run: null, node: first };
+    slot.run = () => {
+      count++;
+      return first.id;
+    };
+    const other = slot;
+    console.log("assigned", slot.run(), other.run!(), count);
+    let n = mine;
+    slot.run = () => {
+      n = g.nodes[1];
+      return n.id;
+    };
+    console.log(slot.run(), n.id);
+    let either = first;
+    const swap = () => {
+      either = mine;
+    };
+    const both: Slot = { run: null, node: either };
+    both.run = () => both.node.id + (both.run === null ? 0 : 1);
+    console.log(both.run());
+    swap();
+    both.node = either;
+    both.node.id = 30;
+    console.log(either.id, mine.id);
   });
   const rw = shared(new RwLock(new Graph()));
   rw.write((g) => {

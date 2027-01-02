@@ -346,6 +346,9 @@ fn crossings(
     r.find_own_new(cx, bodies);
     r.find_only_called(bodies);
     stores::grow(cx, &mut r, s, bodies);
+    for n in kept::put_across(cx, &r, bodies) {
+        r.promise_makers.insert(n, true);
+    }
     let std = cx.scopes[cx.fn_info(c).module].is_std;
     let mut made = vec![];
     for (d, f) in bodies.iter_mut() {

@@ -94,7 +94,7 @@ pub(super) struct Regions {
     pub(super) follow: bool,
     /// Variables of the bodies bound to a call's result (`const g = first(mine)`).
     pub(super) call_locals: FxHashSet<Key>,
-    /// Variables of the bodies that hold a new container, and never another (`super::given`).
+    /// Variables of the bodies that hold a new container or object literal, and never another (`super::given`).
     pub(super) own_new: FxHashSet<Key>,
     /// The closures that are only called, each call of which is known (`super::given`).
     pub(super) only_called: FxHashSet<DefId>,

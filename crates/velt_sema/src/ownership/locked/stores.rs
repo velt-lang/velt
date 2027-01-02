@@ -728,7 +728,7 @@ pub(super) fn wrap(e: &mut Expr, op: Intrinsic) {
 
 /// The closure literals `e` is or builds (an argument of a `new`, a field of an object literal,
 /// an element of an array or a tuple).
-fn stored_closures(e: &Expr, out: &mut Vec<DefId>) {
+pub(super) fn stored_closures(e: &Expr, out: &mut Vec<DefId>) {
     match &e.kind {
         E::Closure(n) => out.push(*n),
         E::New { args: xs, .. } | E::ArrayLit(xs) | E::Tuple(xs) => {

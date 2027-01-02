@@ -3,6 +3,10 @@ object 14 7
 map 7
 field count 34 70
 undo 7
+assigned 7 7 2
+7 7
+8
+30 30
 write 3
 read 3
 after 14 7,7
