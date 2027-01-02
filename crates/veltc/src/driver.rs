@@ -30,6 +30,7 @@ mod last_counted;
 mod load_stage;
 mod looked;
 pub(crate) mod memory;
+mod one_cause;
 mod one_go;
 mod optimize;
 mod options;
@@ -385,7 +386,8 @@ impl Session {
     /// All diagnostics rendered, separated by one blank line (empty if none), and after them, where a
     /// terminal shows it, what is to be said of packages of another release that have errors.
     pub fn render_diagnostics(&self) -> String {
-        let errors = self.diagnostics.iter().map(|d| d.render(&self.sm));
+        let said = one_cause::grouped(&self.diagnostics);
+        let errors = said.iter().map(|d| d.render(&self.sm));
         let parts: Vec<String> = errors.chain(other_release::said(self)).collect();
         parts.join("\n\n")
     }
