@@ -89,9 +89,9 @@ impl Ctx<'_> {
         out
     }
 
-    /// The object types (an object literal's hidden struct among them) that implement an interface
-    /// whose values are converted to `any`, or one that extends it: `ctx as unknown as Marked` of
-    /// a `ctx: Ctx` views the object `ctx` is.
+    /// The object types (an object literal's hidden struct among them) and the program's classes that
+    /// implement an interface whose values are converted to `any`, or one that extends it, with the
+    /// classes that extend those: `ctx as unknown as Marked` of a `ctx: Ctx` views the object `ctx` is.
     fn iface_objects(&mut self) -> Vec<TyId> {
         let mut ifaces = self.object_impls.views.ifaces.clone();
         self.own_sources(&mut ifaces);
@@ -106,10 +106,23 @@ impl Ctx<'_> {
         }
         let mut out: Vec<TyId> = vec![];
         for m in self.impls.iter().filter(|m| self.loads_impl(m)) {
-            let object = |t: TyId| self.literal_struct(t) || self.is_object_type(t);
+            let object =
+                |t: TyId| self.literal_struct(t) || self.is_object_type(t) || self.view_class(t);
             let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
             if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
                 out.push(m.ty);
+            }
+        }
+        for t in out.clone() {
+            let Some((d, _)) = self.class_of(t) else {
+                continue;
+            };
+            for sub in crate::ownership::subclasses_now(self, d) {
+                let plain = self.adt(sub).is_some_and(|a| a.generics.names.is_empty());
+                let sub = self.ty.intern(TyKind::Adt(sub, vec![]));
+                if plain && !out.contains(&sub) {
+                    out.push(sub);
+                }
             }
         }
         out

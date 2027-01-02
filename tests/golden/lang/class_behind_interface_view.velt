@@ -1,0 +1,52 @@
+// check: no leaks
+// A cast of a value of an interface type that holds an instance of a class is a view of the instance, as of
+// an object literal: what is written through it is there for every other view, a field the class lacks too
+// (#6430).
+interface Ctx {
+  name: string;
+  run(): number;
+}
+type Extra = { tag?: string };
+type Named = { name: string };
+class Plain implements Ctx {
+  name = "plain";
+  run(): number {
+    return this.name.length;
+  }
+}
+class Sub extends Plain {
+  more = [1, 2];
+}
+class Other implements Ctx {
+  constructor(public name: string) {}
+  run(): number {
+    return 0;
+  }
+}
+function mark(c: Ctx, tag: string): void {
+  (c as unknown as Extra).tag = tag;
+}
+function tagOf(c: Ctx): string | undefined {
+  return (c as unknown as Extra).tag;
+}
+function literal(name: string): Ctx {
+  return {
+    name,
+    run() {
+      return 1;
+    },
+  };
+}
+
+const all: Ctx[] = [new Plain(), new Sub(), new Other("other"), literal("literal")];
+all.forEach((c, i) => {
+  if (i !== 2) mark(c, `tag ${i}`);
+});
+for (const c of all) console.log(c.name, tagOf(c), JSON.stringify(Object.keys(c)));
+for (const c of all) (c as unknown as Named).name += "!";
+console.log(all.map((c) => `${c.name} ${c.run()}`).join());
+const sub = all[1] as Sub;
+console.log(sub.more.length, sub.name, (sub as unknown as Extra).tag);
+const k: Ctx = new Plain();
+(k as unknown as Extra).tag = "t";
+console.log((k as unknown as Extra).tag);
