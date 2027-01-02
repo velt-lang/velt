@@ -19,8 +19,7 @@ use crate::vir::{self, AggLayout, ExternFn, ExternId, FuncId, Function, StaticDa
 const POSITION: char = '\u{0}';
 
 impl<'h> Cx<'h> {
-    /// A pass over `hir` with the type table `types` (the HIR's, plus what earlier passes
-    /// interned) and the counted types `boxing`.
+    /// A pass over `hir` with the type table so far (`types`) and the counted types `boxing`.
     pub(super) fn new(hir: Whole<'h>, types: hir::TyTable, boxing: super::boxing::Boxing) -> Self {
         Cx {
             rejecting: Default::default(),
@@ -230,6 +229,7 @@ impl<'h> Cx<'h> {
             by_mode_target: None,
             asks_mode: FxHashSet::default(),
             closure_parents: FxHashMap::default(),
+            callers_captures: FxHashMap::default(),
             nothing_clashes: vec![],
             too_large: vec![],
             atomic_copies: vec![],
@@ -337,7 +337,7 @@ impl<'h> Cx<'h> {
         self.func_in(work, super::LkMode::Checked)
     }
 
-    /// The function for `work` called directly from code of read mode `mode`: it runs in that mode.
+    /// The function for `work` called directly from code of read mode `mode`, which it runs in.
     pub(super) fn func_direct(&mut self, work: Work, mode: super::LkMode) -> FuncId {
         self.func_in(work, mode)
     }
