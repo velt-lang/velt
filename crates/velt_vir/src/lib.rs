@@ -170,6 +170,9 @@ pub const ARRAY_LEN_MESSAGE: &str =
 /// array header.
 pub const STR_TEXT_AGG_NAME: &str = "string text";
 
+/// The name of the aggregate that is the module state's block.
+pub const STATE_AGG_NAME: &str = "module slots";
+
 /// The end of the name of every class object's aggregate (`<class> object`), which no other
 /// aggregate's name has: the LLVM backend tags the scalar fields of such objects for alias
 /// analysis (velt_codegen_llvm `tbaa.rs`).
@@ -357,6 +360,9 @@ pub struct LowerOptions<'a> {
     /// (`heap_end`), and every exit runs them first (`heap_exit`, which `velt_opt::heap_calls`
     /// calls in place of `endProcess`). Off, the program is the same without them.
     pub heap_checks: bool,
+    /// The program is a library: `velt_main` hands the root of `main` to std's `schedLibraryMain`
+    /// and returns (std/lang/hooks/sched_library.velt).
+    pub library: bool,
     /// Record where each cycle-capable type's values are made (allocation sites), for
     /// [`lower_with_cycle_sites`]. The facts the cycle analysis itself reads (closure
     /// environments, interface tables, generator frames) are recorded in every build; the

@@ -36,6 +36,24 @@ impl<'c, 'h> FnLower<'c, 'h> {
         hooks::sched_foreign_root(self, failed, finish, state).emit(self);
     }
 
+    /// A library's root `poll`, its state of `size` bytes at `state`, goes to std
+    /// (sched_library.velt), which moves the state to the heap and runs the first turn.
+    pub(super) fn library_root(&mut self, poll: Operand, state: &Operand, size: u64) {
+        let failed = super::cfunc(self.cx.func(Work::MainFailed));
+        let finish = super::cfunc(self.cx.func(Work::MainFinish));
+        let [poll, state, failed, finish] =
+            [poll, state.clone(), failed, finish].map(|o| self.as_usize(o));
+        hooks::sched_library_main(
+            self,
+            ty::USize::arg(poll),
+            ty::USize::arg(state),
+            ty::U64::arg(cint(size as i128, Ty::U64)),
+            ty::USize::arg(failed),
+            ty::USize::arg(finish),
+        )
+        .emit(self);
+    }
+
     /// After an exported function's call, in a program that notes `foreignLoop`: what a foreign
     /// loop's handler made ready on the first thread between `runReady()`s wakes the loop
     /// (sched_foreign_loop.velt `calledBack`).

@@ -698,6 +698,8 @@ impl Visit for Outside<'_, '_> {
                 self.passed(ctor, args);
             }
             E::Call { callee, args } => match callee {
+                // (One that never runs is passed nothing.)
+                Callee::Def(d, _) if crate::body::lazy_std::left_unchecked(self.cx, *d) => {}
                 Callee::Def(d, _) => self.passed(Some(*d), args),
                 Callee::Intrinsic(_) => {}
                 _ => self.passed(None, args),

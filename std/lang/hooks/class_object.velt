@@ -28,21 +28,13 @@ export function classCall(msg: string): never {
 /**
  * A call of a class's object through `any` (`pc(1)`, also of a proxy of one): Node's `TypeError`,
  * the message `msg` (a string) without its `TypeError: ` (velt_vir `any_not_fn.rs`), thrown
- * where a `catch` of the caller takes it. A call that is not supported yet stops with `msg`.
+ * where a `catch` of the caller takes it; so is that of a call that is not supported yet.
  * Cold: its callers' code around the call stays their hot code's (#4712).
  */
 @cold
 export function classCallError(msg: any): void {
   const m = msg as string;
   const n = strByteLen(m) as u64;
-  // By bytes, not `endsWith`, `startsWith` and `slice`, which bring the code that finds positions in
-  // a string into the program (18 KB) for a look at one of the compiler's own messages.
-  if (
-    n > 5 && strByteAt(m, n - 5) == 35 && strByteAt(m, n - 4) == 57 && strByteAt(m, n - 2) == 54
-  ) {
-    // "(#926)"
-    panic(m);
-  }
   // "TypeError: "
   const named = n > 11 && strByteAt(m, 0) == 84 && strByteAt(m, 4) == 69 && strByteAt(m, 9) == 58;
   throw new TypeError(named ? byteSlice(m, 11, n, (m.length as u64) - 11) : m);
@@ -57,6 +49,25 @@ export function classCallError(msg: any): void {
 @cold
 export function keyTypeError(before: string, key: string, after: string): any {
   throw new TypeError(before + panicKeyText(key) + after);
+}
+
+/** `throw new TypeError(…)` of `key in v` where `v` is no object (velt_vir `any_proto_key.rs`). Cold. */
+@cold
+export function inTypeError(key: string, v: any): any {
+  let shown = v === null ? "null" : v === undefined ? "undefined" : "a symbol";
+  if (typeof v === "string") {
+    shown = v as string;
+  } else if (typeof v === "number") {
+    shown = `${v as number}`;
+  } else if (typeof v === "boolean") {
+    shown = `${v as boolean}`;
+  }
+  // A well-known symbol's key is named as its member is: `[Symbol.iterator]`. (By bytes, as above.)
+  const n = strByteLen(key) as u64;
+  const known =
+    n > 9 && strByteAt(key, 0) == 91 && strByteAt(key, 1) == 83 && strByteAt(key, 7) == 46;
+  const name = known ? `Symbol(${byteSlice(key, 1, n - 1, n - 2)})` : panicKeyText(key);
+  throw new TypeError(`Cannot use 'in' operator to search for '${name}' in ${shown}`);
 }
 
 /**

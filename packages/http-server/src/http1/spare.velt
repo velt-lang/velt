@@ -1,0 +1,57 @@
+// http-server (internal): `SpareBuffers`, where the connections of a worker leave their `Buffers`.
+
+import { Buffers } from "./buffers";
+import { Head } from "./head";
+import { Out } from "./out";
+import { Parser } from "./parser";
+
+/// The buffers that no connection of the worker uses, at most one pair.
+export class SpareBuffers {
+  private spare: Buffers | null = null;
+
+  take(): Buffers | null {
+    const b = this.spare;
+    this.spare = null;
+    return b;
+  }
+
+  /// `b`, which nothing else holds.
+  give(b: Buffers) {
+    this.spare = b;
+  }
+}
+
+/// Each worker's connections have one (`acceptOn`), so its lock is free but for a connection that the
+/// runtime moved to another worker. What is stored under a lock is moved there when nobody else holds
+/// it and copied otherwise, so two connections never write into one buffer.
+export type Spares = shared<Mutex<SpareBuffers>>;
+
+export function newSpares(): Spares {
+  return shared(new Mutex(new SpareBuffers()));
+}
+
+/// A request may have come: `parser` and `out` get the buffers that no connection of the worker uses, or
+/// empty ones, which grow.
+export function takeBuffers(spares: Spares, parser: Parser, out: Out) {
+  const b = spares.with((s) => s.take()) ?? new Buffers();
+  if (parser.buf.length == 0) {
+    parser.buf = b.input;
+  }
+  if (out.buf.length == 0) {
+    out.buf = b.output;
+  }
+  parser.lent = b;
+}
+
+/// The connection waits: its buffers that hold nothing go to the next request of the worker. Nothing else
+/// may hold `b` or what is in it then, or the lock would be given a copy.
+export function giveBuffers(spares: Spares, parser: Parser, head: Head, out: Out) {
+  const b = parser.lent;
+  parser.lent = null;
+  if (b != null) {
+    parser.idle(head, b);
+    out.idle(b, parser.none);
+    b.trim();
+    spares.with((s) => s.give(b));
+  }
+}

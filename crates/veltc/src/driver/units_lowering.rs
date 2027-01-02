@@ -112,7 +112,8 @@ pub(super) fn load(
         }
         return super::load_stage(sess, opts, scope);
     }
-    if !(all_std::by_units() || all_std::auto(opts.release)) {
+    // A library's start is std's and no part of std's unit.
+    if opts.emit.library() || !(all_std::by_units() || all_std::auto(opts.release)) {
         return super::load_stage(sess, opts, scope);
     }
     // `velt dev`'s check has a unit of its own, by its key, which nothing makes ([`lacks`]).
@@ -162,7 +163,7 @@ fn load_where_it_pays(
         if sess.has_errors() {
             return Ok(loaded);
         }
-        let large = units_pay::is_large(sess, &loaded);
+        let large = units_pay::is_large(sess, opts, &loaded);
         let mut note = units_pay::Note::of(opts, scope).for_size(large);
         let mut why = units_pay::none_wanted(scope, &note, &loaded);
         if why.is_none() {

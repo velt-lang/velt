@@ -142,6 +142,7 @@ fn c_code_that_asks_for_the_macos_version_links_with_the_bundled_linker() {
         release: true,
         native: &[],
         c_libs: &[],
+        library: None,
     };
     velt_link::link_bundled(&request, &bundled).unwrap_or_else(|e| panic!("the link failed:\n{e}"));
     let ran = std::process::Command::new(&exe).status().unwrap();
