@@ -1,6 +1,6 @@
 //! `RwLock.read` of a value that holds a `Record`: readers run at once, as of any other plain data
 //! (velt_vir `boxing/locks.rs`). Not where the program defines accessors, which hold functions, nor
-//! where a read of a whole record writes it.
+//! where the records can link to each other.
 
 mod no_window;
 mod test_dir;
@@ -54,8 +54,31 @@ console.log(own[\"k\"]);";
 }
 
 #[test]
-fn a_record_a_read_turns_into_a_plain_one_is_read_alone() {
-    assert!(!at_once(&program(LITERAL, "")));
+fn a_literal_makes_a_plain_record_where_a_store_may_hold_it() {
+    // A read of a whole record made by a literal turns it into a plain one: two readers would both.
+    let src = program(LITERAL, "");
+    assert!(at_once(&src));
+    let literals = |src: &str| {
+        let vir = lowered(src);
+        let new = (vir.split("\nfn#"))
+            .find(|f| {
+                f.contains("recordShapedNew")
+                    && f.lines()
+                        .next()
+                        .is_some_and(|l| l.contains("recordShapedNew"))
+            })
+            .expect("the function that makes a literal's record")
+            .to_string();
+        new.contains("recordUnshape")
+    };
+    assert!(literals(&src));
+    // Readers of a `Mutex` take turns: nothing changes for its records, nor for those of a program
+    // without a store.
+    assert!(!literals(
+        &src.replace("RwLock", "Mutex")
+            .replace("store.write(", "store.with(")
+            .replace("store.read(", "store.with(")
+    ));
 }
 
 #[test]

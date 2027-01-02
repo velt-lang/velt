@@ -360,6 +360,7 @@ impl<'h> Cx<'h> {
             view: |t, v| TyId, u32 => cx.view(t, v);
             view_fn: |()| () => cx.view_fn();
             walk_reenters: |t| TyId => cx.walk_reenters(t);
+            plain_literals: |t| TyId => cx.plain_literals(t);
             widen: |t| TyId => cx.widen_agg(t);
             wrapper_env: |()| () => cx.wrapper_env_agg();
             written_as_any: |t| TyId => cx.written_as_any(t);
