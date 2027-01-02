@@ -83,6 +83,7 @@ pub(super) const NOTED_BY_STD: &[&str] = &[
     "askedSymbol",
     "catchesPanics",
     "classStatics",
+    "environment",
     "errorCause",
     "extraSource",
     "fetch-pool-reactor",
