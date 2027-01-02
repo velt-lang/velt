@@ -2,8 +2,8 @@
 //! "Which edits hot-swap").
 //!
 //! A restart is needed when live state could meet code built for another shape of it:
-//! - the module state's layout changed (a module-level `let` added or removed, or a slot's type
-//!   changed): unchanged functions would read the running block by the old layout;
+//! - the module state's layout changed otherwise than by slots at its end (`facts::ModuleState::takes`):
+//!   unchanged functions would read the running block by the old layout;
 //! - a layout live data may have changed (a struct/class gained or lost a field, a closure's
 //!   captures changed): some layout name lost a structure *and* gained another;
 //! - the table of a type values may be held by changed (an `any` table's entries);
@@ -181,12 +181,23 @@ pub(super) fn other_table(old: &Tables, new: &Tables) -> Option<String> {
     name.map(|name| format!("the table of {} changed", roles::display_type(name)))
 }
 
+/// Why an edit of what module-level variables start with restarts a program with isolates.
+pub(super) const COPIED: &str = "workers have copies of the module state that the edit changes";
+
 /// `module state gained a slot`, … when the state tuple's layout changed ([`layout_change`]
-/// leaves it out: it would call it an anonymous `tuple`).
+/// leaves it out).
 fn module_state_change(old: &Facts, new: &Facts) -> Option<String> {
-    let before = old.module_state.as_ref()?.layout.as_ref()?;
-    let after = new.module_state.as_ref()?.layout.as_ref()?;
-    if before.0 == after.0 {
+    let (old, new) = (old.module_state.as_ref()?, new.module_state.as_ref()?);
+    if old.takes(new).is_some() {
+        return None;
+    }
+    if (old.copied() || new.copied()) && old.key != new.key {
+        return Some(COPIED.to_string());
+    }
+    let (before, after) = (old.layout.as_ref()?, new.layout.as_ref()?);
+    // (A slot less may leave its place: velt_sema `closure_names/slots.rs`. Other names in the same layout are other
+    // variables: a block of their own would start all others over.)
+    if before == after && old.names() == new.names() {
         return None;
     }
     Some(match after.1.cmp(&before.1) {
@@ -197,30 +208,20 @@ fn module_state_change(old: &Facts, new: &Facts) -> Option<String> {
 }
 
 fn layout_change(old: &Facts, new: &Facts) -> Option<String> {
-    let state = |spelling: &str| is_state(old, spelling) || is_state(new, spelling);
-    other_layout(&old.layouts, &new.layouts, state)
+    other_layout(&old.layouts, &new.layouts)
 }
 
 /// A name both have, of which each has a layout the other hasn't; not the module state's.
-pub(super) fn other_layout(
-    old: &Layouts,
-    new: &Layouts,
-    is_state: impl Fn(&str) -> bool,
-) -> Option<String> {
-    let mut names: Vec<&String> = old.keys().filter(|name| new.contains_key(*name)).collect();
+pub(super) fn other_layout(old: &Layouts, new: &Layouts) -> Option<String> {
+    let both = |name: &&String| new.contains_key(*name) && *name != velt_vir::STATE_AGG_NAME;
+    let mut names: Vec<&String> = old.keys().filter(both).collect();
     names.sort();
     names.into_iter().find_map(|name| {
         let (before, after) = (&old[name], &new[name]);
-        let lost = (before.iter()).find(|(s, _)| !after.contains_key(*s) && !is_state(s))?;
-        let gained = (after.iter()).find(|(s, _)| !before.contains_key(*s) && !is_state(s))?;
+        let lost = (before.iter()).find(|(s, _)| !after.contains_key(*s))?;
+        let gained = (after.iter()).find(|(s, _)| !before.contains_key(*s))?;
         Some(describe_layout_change(name, *lost.1, *gained.1))
     })
-}
-
-/// Is `spelling` the layout of `facts`' module state (`module_state_change`)?
-fn is_state(facts: &Facts, spelling: &str) -> bool {
-    (facts.module_state.as_ref())
-        .is_some_and(|m| m.layout.as_ref().is_some_and(|l| l.0 == spelling))
 }
 
 /// `Point gained a field`, `the captures of main::{closure#0} changed`, … (from the field

@@ -63,7 +63,7 @@ use std_load::load_options;
 pub(crate) use std_load::{Served, StdLoad};
 mod warm;
 pub(crate) use units_pay::{apart as rounds_apart, check_starts};
-pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, PLACES};
+pub use warm::{between_saves, compile_for_jit_warm, copy_files, DevStart, MORE, PLACES};
 pub(crate) mod stamp;
 pub(crate) mod std_cache;
 pub(crate) use std_cache::{
@@ -161,6 +161,10 @@ pub struct Session {
     pub checked_twice: bool, // The errors are such a check's too, whose files aren't here.
     /// The packages that are of another release than this velt (`other_release`).
     pub other_releases: Vec<other_release::OtherRelease>,
+    /// Can the program's packages be in std's unit, as its last check found?
+    pub packages_fit: velt_sema::PackagesFit,
+    /// Those of them that may be there, as its last load found them.
+    pub(crate) packages: units_pay::packages::Once,
     /// Every std file below the std root, listed once (`all_std::std_files_once`).
     pub std_file_list: all_std::StdList,
     /// The last load has stubs of the std it doesn't reach (`all_std::load`).

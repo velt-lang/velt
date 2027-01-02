@@ -145,7 +145,7 @@ fn everything_else_is_another_change() {
         V1.replace("name: string = \"a\";", "name: string = \"b\";")
     ));
     assert!(other(V1.replace("./util", "./other")));
-    assert!(other(format!("{V1}\nfunction added() {{}}\n")));
+    assert!(other(format!("{V1}\nclass Added {{}}\n")));
     assert!(other(V1.replace("function twice", "function thrice")));
     // Code between definitions, whatever stands with it.
     let script = |s: &str| format!("{V1}\n{s}");

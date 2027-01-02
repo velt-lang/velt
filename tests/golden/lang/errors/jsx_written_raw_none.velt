@@ -1,0 +1,7 @@
+/** @jsxImportSource ./_jsx_written_raw_none */
+
+// A runtime that names tags whose children are no markup needs the function they go to.
+
+function main() {
+  const a = <p>one</p>;
+}

@@ -63,7 +63,7 @@ impl Whole {
     }
 
     /// The functions, by symbol, that differ in `other` or that only one of the two has; in order.
-    fn unlike(&self, other: &Whole) -> Vec<String> {
+    pub fn unlike(&self, other: &Whole) -> Vec<String> {
         let differs = |k: &&String| self.0.get(*k) != other.0.get(*k);
         let mut unlike: Vec<String> = (self.0.keys()).filter(differs).cloned().collect();
         let new = other.0.keys().filter(|k| !self.0.contains_key(*k));

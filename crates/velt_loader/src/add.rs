@@ -18,7 +18,7 @@ impl Loader<'_, '_> {
         origin: Origin,
     ) -> usize {
         let is_std = matches!(origin, Origin::Std(_));
-        self.size += self.counted(&origin, &src);
+        self.count(&origin, src.len());
         let before = match is_std {
             true => None,
             false => (self.opts.parsed.borrow_mut()).add(self.sm, path, &src),
@@ -44,11 +44,12 @@ impl Loader<'_, '_> {
         // check reaches it (#5249).
         let mut lazy_bodies = Default::default();
         if !is_std {
-            self.ambient.read_declarations(self.sm, path);
+            self.ambient.read_declarations(self.sm, path, file);
         }
         let ast = match before {
             Some(ast) => {
                 self.parsed_alone.insert(file);
+                self.ambient.defines(self.opts.packages, path, file);
                 ast
             }
             None => {
@@ -60,7 +61,7 @@ impl Loader<'_, '_> {
                 } else {
                     self.parses += 1;
                     let opts = velt_syntax::ParseOptions {
-                        defines: self.ambient.defines(),
+                        defines: self.ambient.defines(self.opts.packages, path, file),
                         for_js: self.opts.for_js,
                         ..vpm::sources::parse_options(path)
                     };
@@ -106,18 +107,20 @@ impl Loader<'_, '_> {
         index
     }
 
-    /// The bytes of `src`, a file from `origin`, that count for [`crate::LoadOptions::stop_above`].
-    fn counted(&self, origin: &Origin, src: &str) -> usize {
-        let counts = |name: &str| self.opts.counts.is_none_or(|counts| counts(name));
+    /// Counts the `bytes` of a file from `origin` for [`crate::LoadOptions::stop_above`].
+    fn count(&mut self, origin: &Origin, bytes: usize) {
+        let apart = |name: &str| (self.opts.apart.as_ref()).is_some_and(|a| a.names.contains(name));
         match origin {
-            Origin::Std(_) => 0,
-            Origin::Package { name, .. } if !counts(name) => 0,
-            _ => src.len(),
+            Origin::Std(_) => {}
+            Origin::Package { name, .. } if apart(name) => self.size.1 += bytes,
+            _ => self.size.0 += bytes,
         }
     }
 
     /// Is the load to end where it is ([`crate::LoadOptions::stop_above`])?
     pub(super) fn stops(&self) -> bool {
-        self.opts.stop_above.is_some_and(|most| self.size > most)
+        let (own, apart) = self.size;
+        let size = || (self.opts.apart.as_ref()).map_or(own, |a| a.counted(own, apart));
+        self.opts.stop_above.is_some_and(|most| size() > most)
     }
 }

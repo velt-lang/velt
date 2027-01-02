@@ -333,6 +333,31 @@ std's own object types: nearly every program has some, and none makes a cycle by
 that its holder keeps in place or alone, as most are: it is no block of its own, and what holds it is
 traced through it.
 
+**Arrays.** Many programs share some array, and few make a cycle of one, so an array type is tracked only
+where it lies on a cycle that no tracked class or object type is on, and no dynamic value (`walked_roots`
+looks once more at what those leave): a list whose function reads the list. Its box is an object type's in
+every other way. The type says what may be in it, not what is: an emitter whose `emit` has the type of its
+handlers has a tracked list, though nobody puts `emit` into it. Nor an array that may be a view, nor any in
+a program that holds `undefined` as an array (`undefined_array.rs`).
+
+`Map` and `Set` are classes of std, which the collector tracks anyway: sema asks for it where their type
+arguments lead back to them (`live_counted.rs` `Node::Of`), by which a cycle through the values of one goes.
+
+**Captured variables.** A variable that closures share is a cell, a counted block, and a cell that gets its
+value once a closure is made may come to hold that closure: `let f = null; f = () => f()`, two constants
+whose functions call each other (the first is made while the second has no value), `let p = { call: () =>
+p.n }`. Sema marks such a capture (`Capture::late`: a `let`, or a `const` whose initializer is running) and
+asks for the collector where one leads back to a closure that captures it (`live_counted.rs`
+`Node::Cell`). Lowering tracks the cell itself, by the type of its value, only where the cycle is one that
+no tracked class, object type or array is on (`walked_roots`, the third look; `CycleCapable::cells`,
+`Cx::cycle_cell`): its count word has a slot as an object's, its descriptor (`cycle_cell_desc`) drops the
+value, and the end of its scope is the release that adds it to the set (`release_tracked_cell`). Before
+such a variable gets its cell a due collection may start, as before an object literal. Never a cell the
+weak core may come to, whose count word gets its marks: one of a closure that a weak map's key or value
+leads to, and so every variable of that type (`Boxing::weak_cells`, listed by the walk of `close_weak`).
+In a program with a `WeakMap<Key, string>` all are tracked; with a `WeakMap<Key, () => number>`, none of
+the variables of any type that a `() => number` captures.
+
 A tracked class also has to lie on a cycle the collector can walk, one of links its trace glue reports
 between classes it traces (`boxing/cycles_walked.rs`). The type graph has more: a class whose only way
 back to itself is a closure would cost at every release and free nothing.
@@ -674,15 +699,16 @@ objects was released while shared. These cycles are not freed yet (#3119 step D)
 
 | Cycle through | Why |
 |---|---|
-| shared arrays, maps and sets only (`fs.push(() => fs.length)`), also when a tracked object hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
-| tracked objects, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later) | as above: no member joined a set |
+| arrays alone that hold each other through a dynamic value (`const a: unknown[] = []; a.push(a)`), also when a tracked object hangs off the cycle or holds it | they are in no set, so no collection starts from them, and one that frees their holder leaves them |
+| tracked objects, when only a block of the cycle was released while shared (`return a.kids` out of the function that made the cycle, and the array dropped later; a function of the cycle sent to another task, and dropped there) | as above: no member joined a set |
 | an object that two captured variables hold, both captured by its own closures, where nothing else on the cycle can hold one (`const a = new A(() => a.n + b.n); const b = a`) | the count of one cell looks like a holder outside |
-| closures and the variables they capture alone (`let f = () => f()`), without a tracked object, or with objects that only those variables hold (`let p: P \| null = null; p = { call: () => p!.n }`) | as for arrays: no collection starts from them |
-| a class whose dispose is also called explicitly or may keep `this`, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
+| closures and the variables they capture alone, where a weak map's key or value leads to a closure that captures a variable of the same type (`new WeakMap<Key, () => number>()` and `let f: (() => number) \| null = null; f = () => f!()`) | the weak core may come to such a cell and mark its count word, so none of that type is tracked |
+| a class whose dispose is also called explicitly or may keep `this`, as one does that makes a closure over it, and every class of its hierarchy | not tracked: its objects change their table when the dispose has run (`dispose_keeps.rs`) |
 | a function in an `any`, in a program where any object may be a weak map's key (`WeakMap<object, V>`) | every type an `any` holds is weakly held there, so none of its classes is tracked |
 | a field of an interface type nothing reads, holding an object of a class the program never shares (`im.back = b; b.q = im`) | the class is not counted, so its value is in a box of the interface value's own, which `trace_iface` leaves out; once the program reads the field the class is counted and the cycle is freed |
 | objects of object types only, in a program that makes no tracked class and copies no closure, where what the collection would free may run code of the program: a callback of the same type captures something with a dispose | no place to run it at: a literal is none, so it waits for the task's end |
-| a promise | its frame is not traced |
+| a promise, also one in a list, whose value or callback leads back to what holds it (`ps.push(Promise.resolve(() => ps.length))`) | its frame is not traced (#8464) |
+| a list of a type that a `WeakRef` refers to anywhere in the program (`WeakRef<F[]>`) | not tracked: what refers to it weakly has its count word |
 | a generator object (`a.g = gen(a)`) | not tracked |
 | objects a `Mutex` or an `RwLock` holds when their cycle is dropped | they are in no set, as another task may change them next |
 | a lock-set or freezable class, one whose objects are a weak map's keys or values, and every class such a one refers to, through others too | its count word carries other marks |
