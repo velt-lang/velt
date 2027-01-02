@@ -289,7 +289,7 @@ pub(crate) fn ensure_global(cx: &mut Ctx, d: DefId) {
         return ensure_global(cx, d);
     }
     let ty = ann.or(init.as_ref().map(|i| i.ty)).unwrap_or(cx.ty.error);
-    if let (Some(i), false, false) = (&init, mutable, cx.scopes[module].is_std) {
+    if let (Some(i), false) = (&init, cx.scopes[module].is_std) {
         cx.note_made_of(crate::extra_keys::named::Constant::Global(d), i, None);
     }
     // Kept as well when a function value in the initializer reads the constant.
@@ -512,7 +512,7 @@ fn drop_repeated_diags(cx: &mut Ctx, def: DefId) {
 fn check_body<'m>(cx: &mut Ctx<'m>, def: DefId, src: FnSource<'m>) -> hir::FnDef {
     let m = &cx.modules[cx.fn_info(def).module];
     let origin = if m.is_std {
-        crate::timings::note_std_body();
+        crate::timings::note_std_body(&cx.fn_info(def).name);
         "bodies: std"
     } else if m.is_dependency() {
         "bodies: packages"

@@ -1,6 +1,7 @@
 // A method that keeps its array and object arguments, read through `any` and called through it without
-// its object, in a program with a class behind a `Proxy`: the program stops with that reason, whether
-// the arguments are there or not, and a `catch` takes no part in it, as the reason is a limit of ours.
+// its object, in a program with a class behind a `Proxy`: a `TypeError` with that reason, whether the
+// arguments are there or not, which a `catch` takes; the program goes on. Node's method throws one too, of
+// the `this` it lacks.
 interface Ev {
   n: number;
 }
@@ -33,6 +34,11 @@ console.log(typeof keep, keep === held.keep, held.keep(list, { n: 4 }).length);
 try {
   keep(list, { n: 5 });
 } catch (e) {
-  console.log("not reached");
+  console.log((e as Error).name);
 }
-console.log("not reached");
+try {
+  keep();
+} catch (e) {
+  console.log((e as Error).name);
+}
+console.log("went on");

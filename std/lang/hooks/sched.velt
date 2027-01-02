@@ -461,18 +461,18 @@ export function schedModuleWithEnd(took: u8): void {
  * executor instead (velt_common `prebuilt.rs`).
  */
 export function schedModuleStateIso(desc: usize, copy: usize, slot: u64): usize {
-  if (!stdUsed("isolates")) {
-    return mod.state(desc, slot);
+  if (stdUsed("isolates")) {
+    return isolate.stateIso(desc, copy, slot);
   }
-  return isolate.stateIso(desc, copy, slot);
+  return mod.state(desc, slot);
 }
 
 /** `schedModuleBlock` in a program with isolates. */
 export function schedModuleBlockIso(desc: usize, copy: usize): usize {
-  if (!stdUsed("isolates")) {
-    return mod.block(desc);
+  if (stdUsed("isolates")) {
+    return isolate.blockIso(desc, copy);
   }
-  return isolate.blockIso(desc, copy);
+  return mod.block(desc);
 }
 
 /** The install of a value on the workers (velt/task): its snapshot of module state is taken next. */

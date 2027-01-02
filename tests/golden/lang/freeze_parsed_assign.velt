@@ -1,0 +1,20 @@
+// The only write is an `Object.assign` to the record the frozen object was cast from (#8282).
+type P = { n: number };
+
+function tried(name: string, f: () => unknown): void {
+  try {
+    console.log(name, f());
+  } catch (e) {
+    console.log(name, (e as Error).name, (e as Error).message);
+  }
+}
+
+const a: any = JSON.parse('{"n":1}');
+const o = a as P;
+Object.freeze(o);
+const r = a as Record<string, any>;
+tried("w", () => {
+  Object.assign(r, { n: 3 });
+  return 1;
+});
+console.log(a.n, o.n);

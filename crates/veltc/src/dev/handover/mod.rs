@@ -22,7 +22,7 @@
 //!   has for this very process ([`program`], `dev/handed.rs`); 0: none.
 //! - **Changed** (JIT host): `changed\n` → `ok\n`: the sources aren't those of the program it was handed any more.
 //! - **Unlike** (JIT host): `unlike <why>\n` → `ok\n`: that program isn't what its sources give.
-//! - **Read** (JIT host under `velt dev --control`): `read\n`, once it has read every file of its build.
+//! - **Read** (JIT host under `velt dev --control`): `read <its process id>\n`, once it has read every file of its build.
 //! - **Reload channel** (hot swap): after `go` the host keeps the connection, and the supervisor
 //!   sends `reload` there, with the files that changed, for every later version ([`reload`]). An answer
 //!   that asks for a restart ends in the version to restart into, as a program's reply does.
@@ -118,8 +118,8 @@ pub enum Request {
         /// macOS doesn't tell who was at the other end of a connection that is closed.
         host: Option<u32>,
     },
-    /// `read`: every file of the build is read.
-    Read,
+    /// `read <pid>`: every file of the build is read, says this process (as [`Request::Built`]'s `host`).
+    Read(Option<u32>),
     /// `program`: the version this process is to run ([`program::send`]).
     Program,
     /// `changed` or `unlike <why>`: what the check of the program this process was handed found.
@@ -158,11 +158,13 @@ pub fn read_request(stream: &Stream) -> io::Result<Request> {
             program: reload::read_program(&mut reader).unwrap_or(None),
         }));
     }
+    if let Some(pid) = first.strip_prefix("read ") {
+        return Ok(Request::Read(pid.parse().ok()));
+    }
     let failed = first.strip_prefix("built failed ");
     let ok = match first {
         "built ok" => true,
         _ if failed.is_some() => false,
-        "read" => return Ok(Request::Read),
         "program" => return Ok(Request::Program),
         "changed" => return Ok(Request::Told(Told::Changed)),
         "none-left" => return Ok(Request::Told(Told::NoneLeft)),
@@ -230,7 +232,7 @@ fn push_files(text: &mut String, files: &[ReadFile]) {
 
 /// Host side: every file of the build is read.
 pub fn report_read(socket: &OsStr) -> io::Result<()> {
-    (&connect(socket)?).write_all(b"read\n")
+    (&connect(socket)?).write_all(format!("read {}\n", std::process::id()).as_bytes())
 }
 
 /// Host side: what the check of the program this process was handed found. An error unless the supervisor has
@@ -371,7 +373,8 @@ mod tests {
             assert_eq!(read_line_unbuffered(&stop).unwrap(), "stop");
         });
         let s = server.accept().unwrap();
-        assert_eq!(read_request(&s).unwrap(), Request::Read);
+        let read = Request::Read(Some(std::process::id()));
+        assert_eq!(read_request(&s).unwrap(), read);
         let s = server.accept().unwrap();
         let failed = Request::Built {
             ok: false,

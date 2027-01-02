@@ -32,6 +32,25 @@ pub(super) fn check_bodies_from(cx: &mut Ctx, from: u32) {
     }
 }
 
+/// Before the bodies of a reload's edited functions are checked: what the check does before it checks any, for
+/// the definitions `more` it adds to the program (`crate::collect::collect_more`). The functions' bodies follow the
+/// edited ones.
+pub(crate) fn before_more(cx: &mut Ctx, more: &[DefId]) {
+    let Some(from) = more.iter().map(|d| d.0).min() else {
+        return;
+    };
+    super::literal_hosts::find(cx, from);
+    for &d in more {
+        super::ensure_global(cx, d);
+    }
+    for &d in more {
+        if cx.try_fn(d).is_some() {
+            super::defaults::param_defaults(cx, d);
+        }
+    }
+    super::literal_hosts::ensure_all(cx);
+}
+
 /// The definitions of std modules added during the check (`crate::std_load`): checked as
 /// [`check_bodies`] checks the program's, so what stays deferred is the same as if they had been
 /// there from the start. What they reach is `reach`'s, which is running.

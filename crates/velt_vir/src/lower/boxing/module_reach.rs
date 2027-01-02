@@ -41,11 +41,12 @@ impl Cx<'_> {
         if params.is_empty() {
             return;
         }
-        let (types, roots) = self.module_reach(state);
+        let reach = self.module_reach(state);
         for (f, i, t) in params {
-            let reached = types.contains(&t)
-                || matches!(self.kind(t), TyKind::Adt(d, _)
-                    if self.is_class(t) && roots.contains(&self.class_root(d)));
+            let reached = self.is_in_reach(&reach, t);
+            if self.jit {
+                self.was_unique.push((f, i, t, reached));
+            }
             if !reached {
                 continue;
             }
@@ -56,6 +57,33 @@ impl Cx<'_> {
                 attrs.frozen = false;
             }
         }
+    }
+
+    /// The functions of the versions before with a param that is `noalias` or `frozen` and may not be any more, or
+    /// may be again, as module state has other slots now (`other`) and reaches values of other types. (What else it
+    /// reaches them through, the facts, is what it was: `Cx::told_since`.)
+    pub(in crate::lower) fn reached_otherwise(&mut self, other: bool) -> Vec<FuncId> {
+        let built: FxHashSet<FuncId> = self.built_log.iter().flatten().copied().collect();
+        self.was_unique.retain(|(f, ..)| !built.contains(f));
+        let Some(state) = self.module_state_ty().filter(|_| other) else {
+            return vec![];
+        };
+        let reach = self.module_reach(state);
+        let again: FxHashSet<FuncId> = (self.was_unique.iter())
+            .filter(|&&(_, _, t, was)| self.is_in_reach(&reach, t) != was)
+            .map(|(f, ..)| *f)
+            .collect();
+        self.was_unique.retain(|(f, ..)| !again.contains(f));
+        let mut again: Vec<FuncId> = again.into_iter().collect();
+        again.sort_unstable_by_key(|f| f.0);
+        again
+    }
+
+    /// Is a value of `t` among those that [`Self::module_reach`] found?
+    fn is_in_reach(&self, (types, roots): &(FxHashSet<TyId>, FxHashSet<DefId>), t: TyId) -> bool {
+        types.contains(&t)
+            || matches!(self.kind(t), TyKind::Adt(d, _)
+                if self.is_class(t) && roots.contains(&self.class_root(d)))
     }
 
     /// The types of the values reachable from a value of `state` (the module state tuple),

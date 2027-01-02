@@ -285,7 +285,9 @@ fn generate<'m>(
 /// Whether generated module `m` holds something one of the source rewrites a check makes before
 /// it starts would change (`crate::check_timed`): a closure, a nested declaration, `globalThis`,
 /// `Object.defineProperty`, an item other than a function, a constant or a type alias, or two
-/// declarations of one name. Such code is checked in a check of its own.
+/// declarations of one name; or something the scan of the program's modules tells the whole check
+/// (`crate::source_scans::tells_the_check`: `Object.create(null)`, #8421). Such code is checked in
+/// a check of its own.
 pub fn needs_rewrite(m: &velt_syntax::ast::Module) -> bool {
     use velt_syntax::ast::{ExprKind, ItemKind, StmtKind};
     use velt_syntax::visit::{walk_module, Visit};
@@ -319,7 +321,7 @@ pub fn needs_rewrite(m: &velt_syntax::ast::Module) -> bool {
     }
     let mut f = Finder(false);
     walk_module(m, &mut f);
-    f.0
+    f.0 || crate::source_scans::tells_the_check(m)
 }
 
 /// Bind instance `inst` (of a collected module) to its generated body.
