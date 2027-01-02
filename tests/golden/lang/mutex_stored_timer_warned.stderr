@@ -1,0 +1,5 @@
+mutex_stored_timer_warned.velt:115:5: warning: this calls a function kept in the locked value that leaves something running, which may use what the function captured after `with` releases the lock
+mutex_stored_timer_warned.velt:117:7: warning: this calls a function kept in the locked value that leaves something running, which may use what the function captured after `with` releases the lock
+mutex_stored_timer_warned.velt:119:5: warning: this calls a function kept in the locked value that leaves something running, which may use what the function captured after `with` releases the lock
+mutex_stored_timer_warned.velt:48:24: warning: `later(…)` may change `job` in a closure that runs on another task: the change would be made to a copy of it
+mutex_stored_timer_warned.velt:49:28: warning: `later(…)` may change `job` in a closure that runs on another task: the change would be made to a copy of it

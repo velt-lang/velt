@@ -44,6 +44,7 @@ mod resources;
 mod stored_parts;
 mod stores;
 mod summary;
+mod timers;
 mod values;
 mod wrapped;
 
@@ -389,7 +390,10 @@ fn crossings_by(
             made.extend(promises::made_from_value(cx, &r, s, *d, f, !std));
         }
     }
-    if let (Some(before), false) = (before, made.is_empty()) {
+    if let (Some(before), false) = (
+        before,
+        made.iter().all(|m| matches!(m, promises::Made::Timer(_))),
+    ) {
         bodies.clone_from_slice(&before);
         return None;
     }
@@ -471,12 +475,14 @@ fn check_callback(
             }
         }
     }
-    for m in found.made {
+    let (timers, made): (Vec<_>, Vec<_>) =
+        (found.made.into_iter()).partition(|m| matches!(m, promises::Made::Timer(_)));
+    for m in made {
         let span = m.span();
         if !reported.insert(span) {
             continue;
         }
-        promise_error(cx, m);
+        promises::promise_error(cx, m);
     }
     for u in found.unfixable {
         if !reported.insert(u.span) {
@@ -501,6 +507,11 @@ fn check_callback(
         let of = found.mixed.iter().filter(|m| m.2 == how);
         let of = of.map(|&(l, at, _)| (l, at, false)).collect();
         later::later_uses(cx, res, c, (of, how), reported);
+    }
+    for m in timers {
+        if reported.insert(m.span()) {
+            promises::promise_error(cx, m);
+        }
     }
     wrapped::made_copied(cx, found.made_stored, reported);
     wrapped::wrapped_changers(cx, &found.kept, reported);
@@ -702,42 +713,6 @@ fn read_results(cx: &mut Ctx, r: &regions::Regions, c: DefId, f: &FnDef) -> Vec<
 fn short_name(cx: &Ctx, g: DefId) -> Option<String> {
     let name = cx.try_fn(g)?.name.rsplit(['.', ':']).next()?.to_string();
     (!name.starts_with(['#', '<'])).then_some(name)
-}
-
-fn promise_error(cx: &mut Ctx, m: promises::Made) {
-    let (msg, span) = match m {
-        promises::Made::Here(span, ty) => {
-            let t = cx.display(ty);
-            let msg = format!(
-                "this `{t}` uses the locked value, and would run after `with` releases the lock"
-            );
-            (msg, span)
-        }
-        promises::Made::Resource(span, ty) => {
-            let (t, why) = (cx.display(ty), cx.uncopyable_why(ty));
-            let part = cx.uncopyable_part(ty).unwrap_or(ty);
-            let pn = cx.display(part);
-            let msg = format!("the promise made here runs after `with` releases the lock, so it would need its own copy of this `{t}`, but {why}");
-            let note = format!("give `{pn}` a `clone()` method that duplicates the resource, take what the promise needs out of the value (`m.with((v) => v.x)`) and start it after `with`, or keep the resource shared: `shared(new Mutex(…))`");
-            cx.error(Diagnostic::error(msg, span).with_note(note));
-            return;
-        }
-        promises::Made::Kept(span) => {
-            let msg = "this calls a function kept in the locked value, and the promise it makes may use what that function captured after `with` releases the lock";
-            let note = "a function kept in a `Mutex`'s value that captured objects and makes a promise must be an async closure (each call gets its own copy of what it captured), or take what it needs as arguments; or take what you need out of the value and start the work after `with`";
-            cx.error(Diagnostic::error(msg, span).with_note(note));
-            return;
-        }
-        promises::Made::ByCall(span, name) if name.is_empty() => (
-            "this starts a promise with the locked value, which would run after `with` releases the lock".to_string(),
-            span,
-        ),
-        promises::Made::ByCall(span, name) => (
-            format!("`{name}` starts a promise with the locked value, which would run after `with` releases the lock"),
-            span,
-        ),
-    };
-    cx.error(Diagnostic::error(msg, span).with_note(AWAIT_OUTSIDE));
 }
 
 fn unfixable_error(cx: &mut Ctx, u: stores::Unfixable) {
