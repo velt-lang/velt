@@ -75,7 +75,8 @@ fn a_checked_copy_is_shared_only_where_its_element_is_replaced() {
     ] {
         let f = body(&v, name);
         assert_eq!(copies(&f), copied, "{name} copies the string:\n{f}");
-        let panics = f.matches("panicExit").count();
-        assert_eq!(panics, checked, "{name} checks its reads:\n{f}");
+        // A failed check throws, or stops the program in a function that gives no error on.
+        let fails = f.matches("fillThrownAt(").count() + f.matches("panicExit(").count();
+        assert_eq!(fails, checked, "{name} checks its reads:\n{f}");
     }
 }
