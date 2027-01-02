@@ -23,7 +23,9 @@ use velt_common::Span;
 use super::{looks, Sites, Var};
 use crate::any_iface_sites::std_def;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId, TyKind};
+use crate::hir::{
+    Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, LocalId, Pat, PatKind, TyId, TyKind,
+};
 use crate::record_traps::record_method;
 
 /// A change the program makes through an `any` or a record: by the variable it is of (or of a part of
@@ -159,9 +161,16 @@ impl Sites<'_, '_> {
     /// The variable `e` is a value of, or of a part of it, also seen as a record; where it is read.
     fn of(&self, e: &Expr) -> Option<(Var, Span)> {
         let mut e = e;
-        // What a promise gives is what the function returned.
-        while let E::Await(of) = &e.kind {
-            e = of;
+        // What a promise gives is what the function returned, and a value that is one the promise.
+        loop {
+            e = match &e.kind {
+                E::Await(of) => of,
+                E::Call {
+                    callee: Callee::Intrinsic(Intrinsic::AnyPromise),
+                    args,
+                } => args.first()?,
+                _ => break,
+            };
         }
         while let E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
@@ -250,6 +259,7 @@ impl Sites<'_, '_> {
                 self.flows(v, then);
                 return self.flows(v, els);
             }
+            E::Match { arms, .. } => return arms.iter().for_each(|a| self.flows(v, &a.body)),
             _ => {}
         }
         if !self.is_parse(value) && self.holds_others(value) {
@@ -377,6 +387,13 @@ impl Sites<'_, '_> {
                 }
                 Does::Other => {}
             },
+            E::Match { scrutinee, arms } => {
+                let mut bound = vec![];
+                arms.iter().for_each(|a| bindings(&a.pat, &mut bound));
+                for l in bound {
+                    self.flows((self.f, l), scrutinee);
+                }
+            }
             E::Assign { place, value } => {
                 if let E::Local(l, _) = &place.kind {
                     self.flows((self.f, *l), value);
@@ -504,6 +521,23 @@ impl Sites<'_, '_> {
             }
         }
         out
+    }
+}
+
+/// The variables pattern `p` binds to the value matched, or to a part of it.
+fn bindings(p: &Pat, out: &mut Vec<LocalId>) {
+    match &p.kind {
+        PatKind::Binding(l, _) => out.push(*l),
+        PatKind::Some(x) => bindings(x, out),
+        PatKind::Variant { args: all, .. } | PatKind::Tuple(all) | PatKind::Or(all) => {
+            all.iter().for_each(|x| bindings(x, out))
+        }
+        PatKind::Adt { fields } => fields.iter().for_each(|(_, x)| bindings(x, out)),
+        PatKind::Array { elems, rest } => {
+            elems.iter().for_each(|x| bindings(x, out));
+            out.extend(rest);
+        }
+        PatKind::Wildcard | PatKind::Lit(_) | PatKind::None | PatKind::InstanceOf(_) => {}
     }
 }
 
