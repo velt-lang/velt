@@ -2,9 +2,10 @@
 //! those of iOS with Xcode, so an author's machine may have neither. An entry made on another machine
 //! is kept while the package is what it was then.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use velt_common::{ndk, target as triples};
 use vpm::c_headers::{compile_digest, CHeaders, FILE};
 use vpm::manifest::Manifest;
 
@@ -83,14 +84,17 @@ pub(super) fn record(root: &Path, record: &mut CHeaders) -> Result<(), String> {
 }
 
 /// A digest of what the package at `root` has its declarations for `target` read with, besides the
-/// headers' own text: each C library's headers, defines and includes there (its `platforms` too), and
-/// the modules that declare C, of which `target` alone may load some.
+/// text of the headers it read: the oldest system, each C library's headers, defines and includes there
+/// (its `platforms` too), every header of the package, as a new one may be found before one that was read,
+/// and the modules that declare C, of which `target` alone may load some.
 fn read_with(root: &Path, manifest: &Manifest, target: &str) -> Result<String, String> {
     let mut h = Sha256::new();
     let mut add = |text: &str| {
         h.update((text.len() as u64).to_le_bytes());
         h.update(text);
     };
+    add(&ndk::clang_target(target));
+    add(&triples::clang_triple(target, &triples::ios_oldest()));
     for (name, library) in manifest.c_libraries.iter().flatten() {
         let library = library.for_target(target);
         add(name);
@@ -98,6 +102,11 @@ fn read_with(root: &Path, manifest: &Manifest, target: &str) -> Result<String, S
         add(&compile_digest(&library.defines, &library.includes));
         add(&library.headers.len().to_string());
         library.headers.iter().for_each(|header| add(header));
+    }
+    for header in headers_below(root)? {
+        let name = header.strip_prefix(root).unwrap_or(&header);
+        add(&name.to_string_lossy().replace('\\', "/"));
+        add(&crate::native::header_digest(&header).unwrap_or_default());
     }
     for file in vpm::contents::list_files(root)? {
         let path = root.join(&file);
@@ -114,6 +123,28 @@ fn read_with(root: &Path, manifest: &Manifest, target: &str) -> Result<String, S
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// The files at and below `dir` that C includes, by their names, in order; not those of build folders.
+fn headers_below(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    const ENDS: [&str; 6] = ["h", "hh", "hpp", "hxx", "inc", "def"];
+    let unread = |e| format!("cannot read `{}`: {e}", dir.display());
+    let mut found = vec![];
+    for entry in std::fs::read_dir(dir).map_err(unread)? {
+        let path = entry.map_err(unread)?.path();
+        if path.is_dir() {
+            if vpm::sources::walks_into(&path) {
+                found.extend(headers_below(&path)?);
+            }
+        } else if path
+            .extension()
+            .is_some_and(|e| ENDS.iter().any(|end| e.eq_ignore_ascii_case(end)))
+        {
+            found.push(path);
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
 /// Keeps the entry for `target` that the package's record had `before`, made where its headers are: when
 /// what it is read `with` is what it was, the entry for `like`, and every header that it read.
 fn keep(
@@ -127,23 +158,14 @@ fn keep(
         return false;
     };
     let (checked, constants) = (before.checked.get(name), before.constants.get(name));
-    let declared = |r: &CHeaders| {
-        let names = r.constants.get(like).map(|c| {
-            let declared = c
-                .values
-                .iter()
-                .map(|(n, c)| (n.clone(), c.declared.clone()));
-            declared.collect::<Vec<_>>()
-        });
-        (r.checked.get(like).cloned(), names)
-    };
+    let of_like = |r: &CHeaders| (r.checked.get(like).cloned(), r.constants.get(like).cloned());
     let libraries = checked.into_iter().flat_map(|l| l.values());
     let mut headers = (libraries.map(|l| &l.headers))
         .chain(constants.map(|c| &c.headers))
         .flatten();
     let same = (checked.is_some() || constants.is_some())
         && before.phones.get(name) == Some(&with)
-        && declared(before) == declared(now)
+        && of_like(before) == of_like(now)
         && headers.all(|(file, digest)| {
             crate::native::header_digest(&root.join(file)).as_ref() == Some(digest)
         });

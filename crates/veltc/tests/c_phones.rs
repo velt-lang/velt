@@ -352,7 +352,10 @@ fn an_entry_of_another_machine_goes_when_what_it_was_read_with_changes() {
     );
     let bind = dir.join("bind");
     // Constants alone: no library's entry tells of its defines.
-    let header = "#ifndef PHONE\n#define PHONE 0\n#endif\n#define KIND (LEVEL + PHONE)\n";
+    let header = "#include <v.h>\n#ifndef PHONE\n#define PHONE 0\n#endif\n\
+                  #ifdef __ANDROID__\n#if __has_include(\"conf.h\")\n#include \"conf.h\"\n#endif\n#endif\n\
+                  #ifndef KIND\n#define KIND (LEVEL + PHONE + V)\n#endif\n";
+    write(&bind.join("native/second/v.h"), "#define V 1\n");
     write(&bind.join("native/bind.h"), header);
     write(&bind.join("native/other.h"), "#define KIND 7\n");
     let lib = "import { more } from \"#more\";\n\ndeclare c const KIND: i32;\n\nexport function numbers(): i32 {\n  return KIND + more();\n}\n";
@@ -368,7 +371,7 @@ fn an_entry_of_another_machine_goes_when_what_it_was_read_with_changes() {
     let text_of = text_of
         .replace(
             "headers: [\"native/bind.h\"]",
-            "headers: [\"native/bind.h\"], defines: { LEVEL: \"1\" }, platforms: { android: { defines: { PHONE: \"5\" } } }",
+            "headers: [\"native/bind.h\"], defines: { LEVEL: \"1\" }, includes: [\"native/first\", \"native/second\"], platforms: { android: { defines: { PHONE: \"5\" } } }",
         )
         .replace(
             "native: {",
@@ -403,16 +406,27 @@ fn an_entry_of_another_machine_goes_when_what_it_was_read_with_changes() {
             false,
         ),
         ("src/more_android.velt", "LEVEL: i32", "LEVEL: i64", false),
+        // New headers, where nothing stood: one found before another, and one that is only asked for.
+        ("native/first/v.h", "", "#define V 3\n", false),
+        ("native/conf.h", "", "#define KIND 9\n", false),
     ] {
         assert!(record(Some(&ndk)), "{old}");
         let path = bind.join(file);
-        let before = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(before.matches(old).count(), 1, "{file}: {old}");
-        std::fs::write(&path, before.replace(old, new)).unwrap();
+        let before = std::fs::read_to_string(&path).ok();
+        match &before {
+            Some(text) => {
+                assert_eq!(text.matches(old).count(), 1, "{file}: {old}");
+                write(&path, &text.replace(old, new));
+            }
+            None => write(&path, new),
+        }
         if record(None) != kept {
             wrong.push(format!("{file}, {old}: kept is {}", !kept));
         }
-        std::fs::write(&path, before).unwrap();
+        match before {
+            Some(text) => write(&path, &text),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
