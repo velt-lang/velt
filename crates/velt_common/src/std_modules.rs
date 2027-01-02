@@ -308,6 +308,7 @@ table! {
     encoding_json_reader => "encoding/json/reader",
     encoding_json_writer => "encoding/json/writer",
     encoding_json_generated => "encoding/json/generated",
+    encoding_text => "encoding/text",
     /// `velt/arch/x86`, `velt/arch/arm`: a class per CPU feature with its `isSupported()` check
     /// (docs/internals/design/package-machine-code.md §2), which sema knows by these folders.
     arch_x86 => "arch/x86",
@@ -377,6 +378,7 @@ table! {
     host_promise => "host/promise",
     /// `IoError`, what an async host function's promise rejects with.
     io_error => "io/error",
+    io_streams => "io/streams",
     /// The default JSX provider (`jsxImportSource`).
     jsx => "jsx",
     /// `velt/math`'s `BigInt`, whose operators take BigInt operands only (sema
@@ -395,6 +397,7 @@ table! {
     /// The folder of the `fetch` classes (`Headers`, `Request`, `Response`, `Blob`).
     net_http_fetch => "net/http/fetch",
     net_http_fetch_response => "net/http/fetch/response",
+    net_url => "net/url",
     /// `velt/ops/operators`, the interfaces of the operator methods `velt/ops` exports (sema
     /// `collect/operators.rs`).
     ops_operators => "ops/operators",
@@ -412,6 +415,7 @@ table! {
     test => "test",
     test_registry => "test/registry",
     test_run => "test/run",
+    task_signal => "task/signal",
     text_regex_engine => "text/regex/engine",
     text_regex_regexp => "text/regex/regexp",
     text_regex_regexp_inspect => "text/regex/regexp_inspect",
