@@ -157,6 +157,35 @@ fn tasks_that_read_a_constant_with_atomic_counts_run_beside_each_other() {
     assert_eq!(said(&source, &[]), "met 0 met 0 2");
 }
 
+/// Nothing changes the value of a struct, so its constant needs no lock however it is used: compared,
+/// which asks for its place, and copied, in one program.
+#[test]
+fn tasks_that_read_a_struct_run_beside_each_other() {
+    let declared = "struct V {\n  readonly x: f64;\n  readonly y: f64;\n}\n\
+                    struct Named {\n  readonly at: V;\n  readonly name: string;\n}\n\
+                    const ZERO: V = { x: 0.0, y: 0.0 };\n\
+                    const HOME: Named = { at: ZERO, name: `home ${process.argv.length}` };\n\
+                    const same = (v: V): boolean => v === ZERO;\n\
+                    const given = (): V => ZERO;\n\
+                    const kept: V[] = [];\nfunction keep() {\n  kept.push(ZERO);\n}\n\
+                    function home(n: Named): boolean {\n  const all = [HOME];\n  return n === HOME && all[0].name === n.name;\n}";
+    let used =
+        "`${same({ x: 0.0, y: 0.0 })} ${same({ x: 1.0, y: 0.0 })} ${given().x} ${home(HOME)}`";
+    meets(declared, used, "true false 0 true");
+}
+
+/// C code that is given the address of a C struct may change it where it lies.
+#[test]
+fn a_c_struct_whose_place_is_used_is_read_with_the_lock() {
+    let declared = "declare c struct P {\n  x: i32;\n  y: i32;\n}\nconst P0: P = { x: 1, y: 2 };\n\
+                    function same(p: P): boolean {\n  return p === P0;\n}\n\
+                    const given = (): P => P0;";
+    let source = MEET.replace("10_000", "300");
+    let used = "given().y + (same(given()) ? 1 : 0)";
+    let source = source.replace("DECLARED", declared).replace("USE", used);
+    assert_eq!(said(&source, &[]), "alone 3 met 3");
+}
+
 #[test]
 fn a_task_waits_for_a_constant_that_is_not_initialized_yet() {
     assert_eq!(said(LATE, &[]), "42 after 1 4");
