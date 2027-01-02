@@ -105,24 +105,29 @@ impl Ctx<'_> {
             return vec![];
         }
         let mut out: Vec<TyId> = vec![];
+        let mut seen: FxHashSet<TyId> = FxHashSet::default();
         for m in self.impls.iter().filter(|m| self.loads_impl(m)) {
             let object =
                 |t: TyId| self.literal_struct(t) || self.is_object_type(t) || self.view_class(t);
-            let known = m.generics == 0 && !out.contains(&m.ty) && object(m.ty);
+            let known = m.generics == 0 && !seen.contains(&m.ty) && object(m.ty);
             if known && (ifaces.iter()).any(|&i| self.extends_or_is_iface(m.iface, i, 0)) {
+                seen.insert(m.ty);
                 out.push(m.ty);
             }
         }
-        for t in out.clone() {
-            let Some((d, _)) = self.class_of(t) else {
-                continue;
-            };
-            for sub in crate::ownership::subclasses_now(self, d) {
-                let plain = self.adt(sub).is_some_and(|a| a.generics.names.is_empty());
-                let sub = self.ty.intern(TyKind::Adt(sub, vec![]));
-                if plain && !out.contains(&sub) {
-                    out.push(sub);
-                }
+        let classes: Vec<DefId> = (out.iter())
+            .filter_map(|&t| self.class_of(t).map(|c| c.0))
+            .collect();
+        if classes.is_empty() {
+            return out;
+        }
+        // The classes that extend each, found in one walk.
+        let below = crate::ownership::subclass_map(self);
+        for &d in classes.iter().filter_map(|d| below.get(d)).flatten() {
+            let plain = self.adt(d).is_some_and(|a| a.generics.names.is_empty());
+            let t = self.ty.intern(TyKind::Adt(d, vec![]));
+            if plain && seen.insert(t) {
+                out.push(t);
             }
         }
         out
