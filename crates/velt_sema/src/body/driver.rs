@@ -388,8 +388,7 @@ pub(crate) fn ensure_body(cx: &mut Ctx, def: DefId) {
         return;
     };
     let inferred = f.ret_source == RetSource::Body;
-    // A copy of a static method (`collect::static_this`) reports only what the method's own
-    // check doesn't.
+    // A copy of a static method (`collect::static_this`) reports only what the method's own check doesn't.
     let copy_of = cx.static_copy_of.get(&def).copied();
     if let Some(m) = copy_of {
         ensure_body(cx, m);

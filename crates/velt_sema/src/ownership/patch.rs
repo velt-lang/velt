@@ -29,8 +29,7 @@ use crate::visit;
 
 /// Patch every call in `b`. `borrowed`: the body's borrowed function-typed params and captures
 /// (`fn_values::borrowed_fn_locals`). `awaits`: it is an `async` function's, so it may await a
-/// call. Returns whether a use mode changed; errors are reported
-/// once per span (`reported`).
+/// call. Returns whether a use mode changed; errors are reported once per span (`reported`).
 pub(super) fn patch_calls(
     cx: &mut Ctx,
     (b, awaits): (&mut Block, bool),
@@ -56,8 +55,7 @@ pub(super) fn patch_calls(
             E::Call { callee, args } => {
                 by_program = super::by_program::may_run_program(cx, callee);
                 // A closure literal passed to a parameter of a generic type may be kept as a
-                // `T` (`forward<T>(sink, t)` handing it to a method that stores it), so it
-                // escapes (`super::kept_fns`).
+                // `T` (`forward<T>(sink, t)` handing it to a method that stores it), so it escapes (`super::kept_fns`).
                 let generic = super::kept_fns::generic_param_args(cx, callee, args);
                 for (a, g) in args.iter().zip(&generic) {
                     if *g {
@@ -149,8 +147,7 @@ pub(super) fn patch_calls(
                         if let Some(d) = (shared_from.as_ref())
                             .and_then(|(t, at)| super::infer::tuple_taken(cx, t, at + i, a))
                         {
-                            // Under a lock's `with` say, no module state can be used: there it is
-                            // made again at each use, as before.
+                            // (Under a lock, without module state, it is made at each use.)
                             crate::kept_consts::keep_for_fn(cx, d);
                         }
                     }
@@ -287,8 +284,7 @@ fn generic_params(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Vec<bool> {
         .collect()
 }
 
-/// The one method of the program that a call `callee(args)` through an interface runs, where one
-/// alone implements it.
+/// The one method of the program that a call `callee(args)` through an interface runs, where one alone implements it.
 pub(super) fn sole_method(cx: &Ctx, callee: &Callee, args: &[Expr]) -> Option<DefId> {
     let Some(Target::Iface(iface, slot)) = call_target(cx, callee, args) else {
         return None;
@@ -781,8 +777,7 @@ fn callbacks(cx: &mut Ctx, args: &mut [Expr], own: u64, errors: &mut Vec<Diagnos
             .unwrap_or(Callback::None);
         let hit = match others {
             Callback::Modifies => true,
-            // A table can't be told apart from a copy here either: the function value may be
-            // the one that modifies it.
+            // A table can't be told apart from a copy here either: the function value may be the one that modifies it.
             Callback::Unknown => {
                 super::evidence::in_root_memory(arg)
                     || table_arg(cx, arg)
@@ -791,8 +786,7 @@ fn callbacks(cx: &mut Ctx, args: &mut [Expr], own: u64, errors: &mut Vec<Diagnos
             }
             Callback::None => false,
         };
-        // Only `Borrow` places change: Copy arguments are copied, receivers of any type
-        // borrowed.
+        // Only `Borrow` places change: Copy arguments are copied, receivers of any type borrowed.
         if hit {
             changed |= borrow_mut(cx, arg, errors);
         }

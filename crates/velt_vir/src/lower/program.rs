@@ -627,8 +627,7 @@ impl<'h> Cx<'h> {
         if !variadic {
             let id = self.extern_sym(symbol, params, ret, false);
             let had = &self.externs[id.0 as usize].c_abi;
-            // c_call.rs refused a declaration whose convention differs (a clash), so a symbol's
-            // calls agree on it.
+            // c_call.rs refused a declaration whose convention differs (a clash), so a symbol's calls agree on it.
             if had.is_some() && *had != c_abi {
                 ice(format_args!(
                     "C extern `{symbol}` interned with two calling conventions"
