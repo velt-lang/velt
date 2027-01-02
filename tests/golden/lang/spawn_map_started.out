@@ -1,0 +1,16 @@
+object none
+objectMap none,none
+loopOfHandles none
+loopOfHandles none
+loopBefore none
+oneHandle none
+named done 1 none
+nameInClosure done 1 none
+mapValues done 1 none
+field none
+fieldOutside none
+tuple none,none
+instance none,none
+closure none
+pattern 10 0
+rounds 1

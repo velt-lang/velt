@@ -1,0 +1,13 @@
+mapped [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+mappedEach [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+mappedCopy [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+first [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+put [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+pushed [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+own [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+again [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+same [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+numbers [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+read [{"v":1,"list":[1]},{"v":2,"list":[1]}]
+other 1 2 1
+given back [{"v":3,"list":[1]},{"v":4,"list":[1]}]

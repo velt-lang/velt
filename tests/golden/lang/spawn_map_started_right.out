@@ -1,0 +1,25 @@
+collected done 1
+collectedByName done 1,done 2
+collectedInMap done 1
+collectedFromQueue done 1
+putBack done 1
+objectId n1 1
+objectId n2 2
+objectId 1,2
+objectResult 1 done 1
+objectResult 2 done 2
+beforeWait n1
+beforeWait n2
+handlesName n1 1
+handlesName n2 2
+namedId done 2 2 2
+mapName 1,2 n1 2
+mapBack 2
+poolSize 2 n1 2
+tupleId n1 1
+tupleId n2 2
+instanceId 2,4
+closureId 2
+patternOwn done 1 none
+roundsAgain 6
+roundsNew 2

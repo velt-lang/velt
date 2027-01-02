@@ -1,0 +1,15 @@
+spawn_map_started.velt:147:24: warning: the spawned task may change `out` of `j` (through `work(…)`), and `j` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:46:23: warning: the spawned task may change `out` of a value reached from `this` (through `work(…)`), and `this` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:124:9: warning: the spawned task may change `out` of `p` (through `work(…)`), and `p` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:166:33: warning: the spawned task may change `v` of a value reached from `jobs` (through `count(…)`), and the loop gives `jobs` to another task too: such a change is lost
+spawn_map_started.velt:139:31: warning: the spawned task may change `out` of a value reached from `jobs` (through `work(…)`), and the program reads `jobs` after the `spawn`: such a change is lost
+spawn_map_started.velt:130:14: warning: the spawned task may change `out` of a value reached from `jobs` (through `work(…)`), and the program reads `jobs` after the `spawn`: such a change is lost
+spawn_map_started.velt:113:31: warning: the spawned task may change `out` of a value reached from `m` (through `run(…)`), and `m` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:104:31: warning: the spawned task may change `out` of a value reached from `jobs` (through `run(…)`), and `jobs` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:97:31: warning: the spawned task may change `out` of a value reached from `jobs` (through `run(…)`), and `jobs` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:89:14: warning: the spawned task may change `out` of a value reached from `jobs` (through `work(…)`), and `jobs` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:80:14: warning: the spawned task may change `out` of a value reached from `jobs` (through `work(…)`), and `jobs` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:71:14: warning: the spawned task may change `out` of a value reached from `jobs` (through `work(…)`), and `jobs` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:157:5: warning: the spawned task may change `v` of a value reached from `jobs` (through `run(…)`), and `jobs` is used after the `spawn`: such a change is lost
+spawn_map_started.velt:62:14: warning: the spawned task may change `out` of a value reached from `jobs` (through `work(…)`), and the program reads `jobs` after the `spawn`: such a change is lost
+spawn_map_started.velt:53:14: warning: the spawned task may change `out` of a value reached from `jobs` (through `work(…)`), and the program reads `jobs` after the `spawn`: such a change is lost

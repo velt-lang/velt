@@ -1,0 +1,36 @@
+copied 1
+copied 1
+copied 1
+copied 1
+spread 2
+at 1
+direct 1
+inner 2
+last 3
+last 3
+third 3
+from 2
+copied 1 1,2,3
+copied 1
+copied 3 1,2,3
+copied 1
+third 3
+third 3
+third 2,3
+copied [
+  Row { v: 1, w: 0, kids: [ [Object], [Object] ] },
+  Row { v: 2, w: 0, kids: [ [Object], [Object] ] },
+  Row { v: 3, w: 0, kids: [ [Object], [Object] ] }
+]
+copied Row { v: 1, w: 0, kids: [ { v: 1 }, { v: 2 } ] }
+copied 1
+last 3
+copied [{"v":1,"w":0,"kids":[{"v":1},{"v":2}]},{"v":2,"w":0,"kids":[{"v":1},{"v":2}]},{"v":3,"w":0,"kids":[{"v":1},{"v":2}]}]
+copied 1,2
+copied 3
+third 3
+adds 2
+copied [{"v":1,"w":0,"kids":[{"v":1},{"v":2}]},{"v":2,"w":0,"kids":[{"v":1},{"v":2}]},{"v":3,"w":0,"kids":[{"v":1},{"v":2}]}]
+copied 1
+copied 1
+inner 1,2

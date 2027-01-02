@@ -119,10 +119,14 @@ fn check_owners(
                     lit.captures.iter().any(|k| {
                         let var = Whose::Local(k.outer);
                         let s = Spawned {
+                            loose: false,
+                            precise: false,
+                            results: false,
                             at: w.span,
                             fields: &[],
                             whole: true,
                             early: true,
+                            written: None,
                         };
                         lit.body.locals[k.inner.0 as usize].name == *name
                             && (flow.assigned_after(var, w.span).is_some()

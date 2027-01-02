@@ -11,18 +11,21 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use velt_common::Span;
 
 use crate::ctx::Ctx;
-use crate::hir::{Block, DefId, Expr, ExprKind as E, LocalId, TyId};
+use crate::hir::{Block, Callee, DefId, Expr, ExprKind as E, Intrinsic, LocalId, TyId};
 
 use super::super::change_messages::field_name;
-use super::touched::{Into, Touch, ELEMENT};
-use super::{unshared, Whose};
+use super::touched::{is_element, Into, Touch, ELEMENT};
+use super::Whose;
 
 mod build;
+mod found;
 mod later;
+mod maybe;
 mod renewed;
 mod replaced;
 mod same;
 
+pub(super) use build::handles::{holder, Made};
 pub(super) use later::Later;
 pub(super) use replaced::GivenTo;
 pub(super) use same::{own_values, sets_field_of, starts_differ};
@@ -66,12 +69,19 @@ pub(super) struct Place {
 #[derive(Clone)]
 pub(super) struct Part {
     pub fields: Vec<String>,
-    /// It is on every way through the body.
+    /// It is on every way through the body, or [`each`](Self::each).
     pub sure: bool,
     /// It only adds to what is there.
     pub adds: bool,
     /// It may give it the value it has.
     pub same: bool,
+    /// It gives it that (`r.n = r.n`).
+    itself: bool,
+    /// It is made to each element of an array by a callback, or in a loop over a copy: where there is one. Or
+    /// not on every way through the body ([`Flow::maybe`]).
+    pub each: bool,
+    /// It is one of [`found::Found`]: a warning, as `each` is.
+    pub added: bool,
     /// How many steps into the value it is made: to one of its own fields or elements, one.
     levels: usize,
     /// It is made in what a new value holds (`xs = [...xs]; xs[0].n = 1`), which may be the old one's.
@@ -88,6 +98,14 @@ pub(super) struct Spawned<'a> {
     pub whole: bool,
     /// The change is made before the call returns; else by the time the task was awaited.
     pub early: bool,
+    /// What is only warned about counts too: handles awaited by other names, and in a loop.
+    pub loose: bool,
+    /// What a task gave is no read of what it was given.
+    pub precise: bool,
+    /// What the call gives holds nothing of the value.
+    pub results: bool,
+    /// Of a change that is [`Part::added`]: the fields as they are written, with the numbers of elements.
+    pub written: Option<&'a [String]>,
 }
 
 /// Asks what a function does with fields of a value it is given.
@@ -129,6 +147,15 @@ pub(super) struct Flow {
     /// The `await`s, and the locals each reads.
     awaits: Vec<(Node, Vec<LocalId>)>,
     reads: FxHashMap<Whose, Vec<Access>>,
+    /// The locals whose values others are made of or taken from, where those are promises or an
+    /// element of a loop ([`Flow::waits_for`]).
+    taken_from: FxHashMap<LocalId, Vec<LocalId>>,
+    /// Where a handle that may be missing was waited for (`await hs[0]`), and the locals it is read from.
+    waited: Vec<(Node, Vec<LocalId>)>,
+    /// What each local is given or has put into it: the locals awaited for it, and those it is read from.
+    holds: FxHashMap<LocalId, Vec<Made>>,
+    /// What the closures a body gives back read of what they captured.
+    given_back: Vec<(Whose, Access)>,
     /// The values given to each as a whole, or to fields of it; `true` where it is declared.
     writes: FxHashMap<Whose, Vec<(Access, bool)>>,
     /// The calls each is given to of which it isn't known what they do.
@@ -152,6 +179,10 @@ pub(super) struct Flow {
     parts: FxHashMap<LocalId, (Whose, Vec<String>)>,
     /// Which of those may be new values by then.
     renewed: renewed::Renewed,
+    /// What this check alone follows.
+    found: found::Found,
+    /// The places asked whether there is something ([`maybe`]).
+    tested: Vec<maybe::Test>,
     /// The closures `const`s and variables are declared with.
     closures: FxHashMap<LocalId, DefId>,
     /// The calls of functions in locals (`f()`) or in fields of them (`app.run()`): which, and where.
@@ -189,12 +220,27 @@ impl Flow {
         let c = self.calls.get(&s.at)?;
         let fields = s.fields;
         let mut reads = vec![];
-        for r in self.reads.get(&v)?.iter().filter(|r| r.meets(fields)) {
+        let also = self.found.reads_for(v, s.written.is_some());
+        let all = self.reads.get(&v).into_iter().flatten().chain(also);
+        let back = self.given_back.iter().filter(|x| s.loose && x.0 == v);
+        for r in all.chain(back.map(|x| &x.1)).filter(|r| r.meets(fields)) {
+            if (s.written).is_some_and(|w| self.found.is_other(r, w) || self.makes_copy(r)) {
+                continue;
+            }
             if r.touch(fields, ask).reads {
                 reads.push(r.at);
             }
         }
-        let written = self.written(v, fields, ask);
+        for (r, path) in s.written.iter().flat_map(|_| self.reads_of_copies(v)) {
+            let other = s.written.is_some_and(|w| found::are_apart(&path, w));
+            if r.meets(fields) && !other && r.touch(fields, ask).reads {
+                reads.push(r.at);
+            }
+        }
+        let mut written = self.written(v, fields, ask);
+        if s.written.is_some() {
+            written.extend(self.found.sets(v, fields));
+        }
         let r = self.first_certain(c, &reads, |_| written.clone(), s)?;
         Some(match c.before < r && r < c.at {
             true => Read::Again,
@@ -207,40 +253,54 @@ impl Flow {
     pub fn changes(&self, l: LocalId, ask: &mut dyn FnMut(Into) -> Vec<Part>) -> Vec<Part> {
         let v = Whose::Local(l);
         let mut found: Vec<Part> = vec![];
-        for (w, a, adds) in &self.stores {
-            if let Some(fields) = self.from(v, *w, &a.fields) {
-                let levels = a.fields.len() + usize::from(a.method);
-                let of = self.newness(*w, a.at, levels);
-                found.push(Part {
-                    fields,
-                    sure: self.runs(a.at) && of != New::Itself,
-                    adds: *adds,
-                    same: self.same.contains(&a.span),
-                    levels,
-                    held: of == New::Holder,
-                });
-            }
+        let stores = self.stores.iter().map(|x| (x, false));
+        for ((w, a, adds), also) in stores.chain(self.found.stores.iter().map(|x| (x, true))) {
+            let levels = a.fields.len() + usize::from(a.method);
+            let Some((fields, added)) = self.fields_from(v, (*w, a), also, levels) else {
+                continue;
+            };
+            let of = self.newness(*w, a.at, levels);
+            let itself = self.found.itself.contains(&a.span);
+            let maybe = !self.runs(a.at) && self.maybe(v, a, a.span);
+            found.push(Part {
+                fields,
+                sure: (maybe || self.runs(a.at)) && of != New::Itself && !(added && itself),
+                adds: *adds,
+                same: self.same.contains(&a.span),
+                itself,
+                each: maybe || added && self.may_miss(*w, a.span),
+                added,
+                levels,
+                held: of == New::Holder,
+            });
         }
-        for (w, list) in &self.reads {
+        let reads = self.reads.iter().map(|x| (x, false));
+        for ((w, list), also) in reads.chain(self.found.reads.iter().map(|x| (x, true))) {
             for a in list {
-                let (Some(into), Some(p)) = (a.into, self.from(v, *w, &a.fields)) else {
-                    continue;
-                };
+                let Some(into) = a.into else { continue };
+                let p = self.fields_from(v, (*w, a), also, a.fields.len() + 1);
+                let Some((p, added)) = p else { continue };
                 // Of a function that isn't a method, only that it may.
-                let sure = a.method && self.runs(a.at);
+                let each = self.found.each.contains(&a.at) && self.named_once(*w);
+                let maybe = !self.runs(a.at) && self.maybe(v, a, a.span);
+                let sure = (a.method || each) && (maybe || self.runs(a.at));
                 let unnamed = self.unnamed.contains(&a.span);
                 for x in ask(into) {
                     let levels = a.fields.len() + x.levels;
                     let of = self.newness(*w, a.at, levels);
                     let held = x.held || of == New::Holder;
+                    let changes = x.sure && !(x.itself && (each || added));
                     // What a new value holds may be new too: a program that runs such a method by an
                     // unnamed call isn't refused for what may be right.
-                    let sure = sure && x.sure && of != New::Itself && !(unnamed && x.held);
+                    let sure = sure && changes && of != New::Itself && !(unnamed && x.held);
                     found.push(Part {
                         fields: p.iter().cloned().chain(x.fields).collect(),
                         sure,
                         adds: x.adds,
                         same: x.same,
+                        itself: x.itself,
+                        each: x.each || each || maybe || added && self.may_miss(*w, a.span),
+                        added: x.added || added,
                         levels,
                         held,
                     });
@@ -438,7 +498,11 @@ impl Flow {
         let soon = match s.early {
             true => vec![],
             false => {
-                let mut stop = self.settled(c);
+                let mut stop = self.settled(c, s.loose);
+                let mut cut = cut.clone();
+                if s.loose {
+                    cut.extend(self.waited_out(call, &stop));
+                }
                 stop.push(call);
                 self.walk(Walk {
                     from: &self.next[call],
@@ -454,10 +518,129 @@ impl Flow {
     }
 
     /// The `await`s after which the task call `c` started is done.
-    fn settled(&self, c: &Call) -> Vec<Node> {
-        (self.awaits.iter().enumerate())
-            .filter(|(i, (_, by))| c.within.contains(i) || by.iter().any(|l| c.given.contains(l)))
+    fn settled(&self, c: &Call, loose: bool) -> Vec<Node> {
+        let given = |l: &LocalId| c.given.contains(l) || loose && self.waits_for(*l, &c.given);
+        let mut out: Vec<Node> = (self.awaits.iter().enumerate())
+            .filter(|(i, (_, by))| c.within.contains(i) || by.iter().any(given))
             .map(|(_, (n, _))| *n)
+            .collect();
+        let waited = self.waited.iter().filter(|(_, by)| by.iter().any(given));
+        out.extend(waited.filter(|_| loose).map(|(n, _)| *n));
+        out
+    }
+
+    /// Is one of `awaited` a handle of a task that the call at `at` started?
+    pub fn waits_at(&self, at: Span, awaited: &[LocalId]) -> bool {
+        let call = self.calls.get(&at);
+        call.is_some_and(|c| awaited.iter().any(|h| self.waits_for(*h, &c.given)))
+    }
+
+    /// May local `l` have what a task gave that the call at `at` started: `const r = await hs[0]`,
+    /// `rs.push(await h)`, or what is made of those? `all`: anything made of what the call gives is.
+    pub fn is_result(&self, at: Span, l: LocalId, all: bool) -> bool {
+        let Some(c) = self.calls.get(&at) else {
+            return false;
+        };
+        let (mut todo, mut seen) = (vec![l], vec![]);
+        while let Some(l) = todo.pop() {
+            if seen.contains(&l) {
+                continue;
+            }
+            seen.push(l);
+            if all && c.given.contains(&l) {
+                return true;
+            }
+            for (awaited, of) in self.holds.get(&l).into_iter().flatten() {
+                if awaited.iter().any(|h| self.waits_for(*h, &c.given)) {
+                    return true;
+                }
+                todo.extend(of);
+            }
+            if let Some((Whose::Local(of), _)) = self.parts.get(&l) {
+                todo.push(*of);
+            }
+            todo.extend(self.taken_from.get(&l).into_iter().flatten());
+        }
+        false
+    }
+
+    /// Does the body read `fields` of its parameter or capture `l` before it gives them another value? `ask`: does
+    /// a function it gives the value to.
+    pub fn reads_first(
+        &self,
+        l: LocalId,
+        fields: &[String],
+        ask: &mut dyn FnMut(Into, &[String]) -> bool,
+    ) -> bool {
+        let v = Whose::Local(l);
+        let sets = self
+            .stores
+            .iter()
+            .filter(|(w, a, _)| *w == v && a.sets(fields));
+        let stop: Vec<Node> = sets.map(|x| x.1.at).collect();
+        let seen = self.walk(Walk {
+            from: &[START],
+            stop: &stop,
+            cut: &[],
+        });
+        let mut reads = self.reads.get(&v).into_iter().flatten();
+        reads.any(|r| {
+            let rest = &fields[r.fields.len().min(fields.len())..];
+            seen[r.at] && r.meets(fields) && r.into.is_none_or(|i| ask(i, rest))
+        })
+    }
+
+    /// Does the call at `s`, in the next turn of a loop, read `fields` of `v` as the turn before left them?
+    pub fn reads_again(
+        &self,
+        v: Whose,
+        s: Spawned,
+        ask: &mut dyn FnMut(Into, &[String]) -> bool,
+    ) -> bool {
+        let Some(c) = self.calls.get(&s.at) else {
+            return false;
+        };
+        let mut reads = self.reads.get(&v).into_iter().flatten();
+        reads.any(|r| {
+            let rest = &s.fields[r.fields.len().min(s.fields.len())..];
+            let own = c.before < r.at && r.at < c.at && r.meets(s.fields);
+            own && r.into.is_none_or(|i| ask(i, rest))
+        })
+    }
+
+    /// Is local `l` one of the handles in `given`, or made of them (`const h = hs[0]`, `for (const h of hs)`)?
+    fn waits_for(&self, l: LocalId, given: &[LocalId]) -> bool {
+        let (mut todo, mut seen) = (vec![l], vec![]);
+        while let Some(l) = todo.pop() {
+            if given.contains(&l) {
+                return true;
+            }
+            if seen.contains(&l) || seen.len() > 8 {
+                continue;
+            }
+            seen.push(l);
+            if let Some((Whose::Local(of), _)) = self.parts.get(&l) {
+                todo.push(*of);
+            }
+            todo.extend(self.taken_from.get(&l).into_iter().flatten());
+        }
+        false
+    }
+
+    /// The ways out of the loops behind `call` each of whose turns waits at one of `settled`: the program runs them
+    /// for what there is to wait for.
+    fn waited_out(&self, call: Node, settled: &[Node]) -> Vec<(Node, Node)> {
+        let waits = |l: &&Loop| {
+            let in_it = settled.iter().filter(|n| l.has(**n));
+            !l.has(call)
+                && in_it
+                    .into_iter()
+                    .any(|n| self.always(&[l.body.1], &[l.from], *n, &[]))
+        };
+        self.loops
+            .iter()
+            .filter(waits)
+            .filter_map(|l| l.exit)
             .collect()
     }
 
@@ -546,7 +729,20 @@ impl Access {
 
 /// Is one of the parts `a` and `b` of a value the other, or in it?
 pub(super) fn meet(a: &[String], b: &[String]) -> bool {
-    a.iter().zip(b).all(|(x, y)| x == y)
+    let same = |(x, y): (&String, &String)| x == y || is_element(x) && is_element(y);
+    a.iter().zip(b).all(same)
+}
+
+/// `e` without the share made of it.
+pub(super) fn unshared(e: &Expr) -> &Expr {
+    match &e.kind {
+        E::Call {
+            callee: Callee::Intrinsic(Intrinsic::Share),
+            args,
+        } if args.len() == 1 => unshared(&args[0]),
+        E::Upcast(x) | E::WrapSome(x) | E::ToDyn { expr: x, .. } => unshared(x),
+        _ => e,
+    }
 }
 
 /// The value place `e` is, or is a part of, and the fields on the way, [`ELEMENT`] for an element.

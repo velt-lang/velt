@@ -1,0 +1,85 @@
+// A closure that goes to another task puts what it captured into a new object, by a function or by another
+// name of that, and changes what the new one holds: the program runs, with a warning at the call, as the
+// change may be to the object captured. Not where the new object only gets other new ones, or changes itself.
+class App {
+  n = 0;
+  next: App | null = null;
+  kids: App[] = [];
+  link(a: App): void {
+    this.next = a;
+  }
+}
+
+function put(t: App, a: App): void {
+  t.next = a;
+}
+
+function byFunction(o: App): void {
+  const v = new App();
+  put(v, o);
+  v.next!.n++;
+}
+
+function byMethod(o: App): void {
+  const v = new App();
+  v.link(o);
+  v.next!.n++;
+}
+
+function byName(o: App): void {
+  const v = new App();
+  const w = v;
+  w.next = o;
+  v.next!.n++;
+}
+
+function byClosure(o: App): void {
+  const v = new App();
+  const set = (): void => {
+    v.next = o;
+  };
+  set();
+  v.next!.n++;
+}
+
+function byPush(o: App): void {
+  const v = new App();
+  v.kids.push(o);
+  v.kids[0].n++;
+}
+
+function itself(o: App): void {
+  const v = new App();
+  put(v, o);
+  v.n++;
+}
+
+function others(o: App): void {
+  const v = new App();
+  put(v, new App());
+  v.next!.n += o.n + 1;
+}
+
+async function main(): Promise<void> {
+  const l = new App();
+  const lost = [0].map(() => l.n);
+  const a = () => byFunction(l);
+  const b = () => byMethod(l);
+  const c = () => byName(l);
+  const d = () => byClosure(l);
+  const e = () => byPush(l);
+  const f = () => itself(l);
+  const g = () => others(l);
+  await spawn(async () => {
+    a();
+    b();
+    c();
+    d();
+    e();
+    f();
+    g();
+  });
+  console.log(lost.length, l.n, l.next === null, l.kids.length);
+}
+
+main();
