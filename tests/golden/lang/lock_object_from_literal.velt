@@ -1,0 +1,61 @@
+// check: no leaks
+// An object made from a literal under a lock is that object, also where the program converts an `any` to its
+// type somewhere else: what the callback gets comes from no conversion.
+type Got = { is: "some"; names: readonly string[] } | { is: "none" };
+
+const ended: i64[] = [];
+
+class Counts {
+  [Symbol.dispose](): void {
+    ended.push(1);
+  }
+}
+
+class Odd {
+  is: "some" = "some";
+  names: readonly string[] = [];
+  readonly counts: Counts = new Counts();
+}
+
+function make(names: string): Got {
+  return names === "" ? { is: "none" } : { is: "some", names: names.split(",") };
+}
+
+function two(n: string): Got {
+  const g = make(n);
+  if (n === "q") {
+    return { is: "none" };
+  }
+  return g;
+}
+
+function from(x: any): Got {
+  return x as Got;
+}
+
+const lock = new Mutex<string[]>([]);
+lock.with((all) => {
+  const got = make("a,b");
+  all.push(got.is);
+});
+lock.with((all) => {
+  const got: Got = { is: "some", names: ["x"] };
+  all.push(got.is);
+});
+lock.with((all) => {
+  let got = make("");
+  got = make("b");
+  all.push(got.is === "some" ? got.names[0] : "-");
+});
+lock.with((all) => {
+  const got = two("a");
+  switch (got.is) {
+    case "some":
+      all.push(`${got.names.length}`);
+      break;
+    default:
+      all.push("none");
+  }
+});
+const odd: any = new Odd();
+console.log(from(odd).is, ended.length, lock.with((all) => all.join()));
