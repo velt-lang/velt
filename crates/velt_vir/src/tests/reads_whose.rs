@@ -2,7 +2,7 @@
 //! outside every read, and nothing tells whose it is (lower/rw_calls/whose.rs); in every other one they
 //! run beside each other. One program a form: one that takes turns hides all others in it.
 
-use super::counted_seed::{lower, reads};
+use super::counted_seed::{lower, reads, writes};
 
 const HEAD: &str = "class Node { id: number; constructor(id: number) { this.id = id; } }
 class Store { nodes: Node[] = [new Node(1), new Node(2)]; }
@@ -48,7 +48,8 @@ fn shares(read: &str) -> bool {
 }}
 "
     );
-    reads(&lower(&src, None).0)
+    let (v, _, _) = lower(&src, None);
+    reads(&v) && !writes(&v)
 }
 
 #[test]
