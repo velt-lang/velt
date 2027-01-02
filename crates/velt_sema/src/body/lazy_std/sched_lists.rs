@@ -51,14 +51,6 @@ pub(crate) const SCHED_HOOKS: &[&str] = &[
     velt_common::std_hook!(sched_module_with_end),
 ];
 
-/// Is `hook` one of the executor's, which are checked only where live code runs on it?
-pub(super) fn has(hook: &str) -> bool {
-    SCHED_HOOKS.contains(&hook)
-        || SCHED_JOBS.iter().any(|j| j.1 == hook)
-        || HOST_HOOKS.contains(&hook)
-        || super::MODULE_HOOKS.contains(&hook)
-}
-
 /// What std's code asks the executor for by name, with the hook lowering calls for it (velt_vir
 /// `lower/sched.rs`): the externs it serves (velt_common `SCHED_EXTERNS`), `sleep` and `spawn`. Each hook is
 /// checked once live code asks for its job ([`sched_job_hooks`]), so a program that only

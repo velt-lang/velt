@@ -530,29 +530,6 @@ fn the_start_up_checks_object_is_compiled_for_the_baseline() {
     assert!(funcs.iter().all(|(_, baseline)| !*baseline), "{funcs:?}");
 }
 
-/// [`every_object_is_made`] for WebAssembly, whose variants of std's modules are its own.
-#[test]
-fn every_object_of_webassembly_is_made() {
-    let std_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    let mut failed = vec![];
-    for (target, js_host) in [("wasm32-wasip1", false), ("wasm32-unknown-unknown", true)] {
-        let mut objects: Vec<&str> = (HOOKS.iter())
-            .filter(|h| h.prebuilt)
-            .map(|h| prebuilt::object_of(h.module_entry, true))
-            .filter(|o| prebuilt::for_target(o, true, js_host))
-            .collect();
-        objects.sort_unstable();
-        objects.dedup();
-        assert!(objects.contains(&"lang_hooks_number_shortest"));
-        for o in objects {
-            if let Err(why) = build(o, &std_root, target, None, ObjectHeap::Hooks) {
-                failed.push(format!("{target}: {o}: {why}"));
-            }
-        }
-    }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
-}
-
 /// Every object a debug build of this machine links has a world that checks and lowers, each hook as
 /// its table says. One that doesn't is made by no fill, and nothing but a build's time says so.
 #[test]

@@ -28,13 +28,14 @@ fn velt(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "{args:?}: {said}");
 }
 
-fn line(out: &Output) -> String {
-    assert_eq!(out.status.code(), Some(101), "{out:?}");
+fn line(out: &Output, status: i32) -> String {
+    assert_eq!(out.status.code(), Some(status), "{out:?}");
     String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n")
 }
 
 /// Each way a message has: a text, whole numbers of both signs, floats, a `bool`, a text of more than one
-/// byte a character, the place alone; the last lines of a `switch` are what the numbers say.
+/// byte a character, the place alone; the last lines of a `switch` are what the numbers say. `repeat` throws: an
+/// error nothing catches reads as natively too.
 const SAYS: &str = r#"import { setEnv } from "velt/process";
 
 // (A module of one thread asks its host for variables once it has set one.)
@@ -97,14 +98,22 @@ if (threads && writes !== 1) console.error(`${writes} writes`);
     velt(&work, &[&release[..], &["one.wasm"]].concat());
     velt(&work, &[&release[..], &["many.wasm", "--threads"]].concat());
     for which in 0..9 {
+        let (status, starts) = match which {
+            8 => (
+                1,
+                "Uncaught RangeError: Invalid count value: -1 at says.velt:",
+            ),
+            _ => (101, "panic: "),
+        };
         let which = which.to_string();
         let expected = line(
             &no_window::command(&native)
                 .env("WHICH", &which)
                 .output()
                 .unwrap(),
+            status,
         );
-        assert!(expected.starts_with("panic: "), "{expected}");
+        assert!(expected.starts_with(starts), "{expected}");
         for module in ["debug.wasm", "one.wasm", "many.wasm"] {
             let out = no_window::command("node")
                 .current_dir(&work)
@@ -112,7 +121,7 @@ if (threads && writes !== 1) console.error(`${writes} writes`);
                 .args([module, &which])
                 .output()
                 .expect("run node");
-            assert_eq!(line(&out), expected, "{module} {which}");
+            assert_eq!(line(&out, status), expected, "{module} {which}");
         }
     }
     // The one line that differs: the digits of a fraction would bring float printing into each program
@@ -123,7 +132,7 @@ if (threads && writes !== 1) console.error(`${writes} writes`);
         .args(["one.wasm", "9"])
         .output()
         .expect("run node");
-    let said = line(&out);
+    let said = line(&out, 101);
     let text = "panic: index out of bounds: the len is 4 but the index is not a whole number at says.velt:";
     assert!(said.starts_with(text), "{said}");
     let _ = std::fs::remove_dir_all(&work);
