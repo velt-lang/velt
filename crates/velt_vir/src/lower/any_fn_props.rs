@@ -183,7 +183,7 @@ impl FnLower<'_, '_> {
         let (p, absent) = self.fn_prop_find(data, key, ty, changed);
         let v = self.fn_prop_value(p);
         self.store(out.clone(), v);
-        self.ret_status(ST_OK);
+        self.ret_found();
         self.switch_to(absent);
         self.fn_own_get(data, key, out, ty);
         // What every function has from JavaScript itself or `Function.prototype`, not
