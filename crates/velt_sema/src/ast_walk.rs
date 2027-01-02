@@ -114,32 +114,36 @@ pub(crate) fn jsx_tag_roots<'a>(el: &'a ast::JsxElement, f: &mut dyn FnMut(&'a a
     }
 }
 
-/// Does `e` name `name` inside an arrow or function expression?
-pub(crate) fn reads_in_fn_value(e: &velt_syntax::ast::Expr, name: &str) -> bool {
-    use velt_syntax::ast::ExprKind as E;
+/// Gives `f` each name (also a JSX tag's) that `e` has inside an arrow or function expression, and each member
+/// read of a name there (`S.table`), with that name.
+pub(crate) fn names_in_fn_values(e: &ast::Expr, f: &mut dyn FnMut(Option<&str>, &str)) {
     use velt_syntax::visit::{walk_expr, Visit};
-    struct Names<'n>(&'n str, bool);
+    struct Names<'f>(&'f mut dyn FnMut(Option<&str>, &str));
     impl Visit<'_> for Names<'_> {
-        fn expr(&mut self, e: &velt_syntax::ast::Expr) {
-            self.1 |= matches!(&e.kind, E::Ident(i) if i.name == self.0);
-            if let E::Jsx(el) = &e.kind {
-                jsx_tag_roots(el, &mut |id| self.1 |= id.name == self.0);
+        fn expr(&mut self, e: &ast::Expr) {
+            match &e.kind {
+                E::Ident(i) => (self.0)(None, &i.name),
+                E::Member { object, prop, .. } => {
+                    if let E::Ident(of) = &object.kind {
+                        (self.0)(Some(&of.name), &prop.name);
+                    }
+                }
+                E::Jsx(el) => jsx_tag_roots(el, &mut |id| (self.0)(None, &id.name)),
+                _ => {}
             }
         }
     }
-    struct Fns<'n>(&'n str, bool);
+    /// The outermost functions: the one before ended at `.1`.
+    struct Fns<'f>(&'f mut dyn FnMut(Option<&str>, &str), u32);
     impl Visit<'_> for Fns<'_> {
-        fn expr(&mut self, e: &velt_syntax::ast::Expr) {
-            if !self.1 && matches!(e.kind, E::Arrow { .. } | E::Function(_)) {
-                let mut n = Names(self.0, false);
-                walk_expr(e, &mut n);
-                self.1 = n.1;
+        fn expr(&mut self, e: &ast::Expr) {
+            if matches!(e.kind, E::Arrow { .. } | E::Function(_)) && e.span.lo >= self.1 {
+                walk_expr(e, &mut Names(&mut *self.0));
+                self.1 = e.span.hi;
             }
         }
     }
-    let mut f = Fns(name, false);
-    walk_expr(e, &mut f);
-    f.1
+    walk_expr(e, &mut Fns(f, 0));
 }
 
 /// Like [`children`], mutably.
