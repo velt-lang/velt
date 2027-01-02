@@ -10,6 +10,7 @@ import {
   FromSource,
   Manifest,
   NATIVE_LIBRARIES_FILE,
+  NATIVE_TARGETS,
   normalizedName,
   ReleasedLibrary,
   Version,
@@ -49,19 +50,16 @@ export type NativeLibrary = {
   warning: string | null;
 };
 
-/** The triples C sources can be built for; WebAssembly has no C library. */
+/**
+ * The triples C sources can be built for: those a package can name, and the variants of them only the
+ * compiler knows; WebAssembly has no C library.
+ */
 function isBuildable(target: string): bool {
   return (
+    NATIVE_TARGETS.includes(target) ||
     target.startsWith("x86_64-pc-windows") ||
     target.startsWith("aarch64-pc-windows") ||
-    [
-      "aarch64-apple-darwin",
-      "x86_64-apple-darwin",
-      "x86_64-unknown-linux-gnu",
-      "aarch64-unknown-linux-gnu",
-      "x86_64-unknown-linux-musl",
-      "aarch64-unknown-linux-musl",
-    ].includes(target)
+    ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"].includes(target)
   );
 }
 

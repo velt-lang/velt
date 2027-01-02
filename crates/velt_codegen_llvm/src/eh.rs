@@ -291,7 +291,7 @@ pub(crate) fn personality_module(target: &Target) -> Option<String> {
     let ir = fill(ITANIUM_PERSONALITY).replacen("define linkonce_odr hidden", "define hidden", 1);
     Some(format!(
         "target triple = \"{}\"\n\n{ir}\nattributes {FN_ATTRS} = {{ {} }}\n",
-        target.triple,
+        target.clang_triple(),
         target.function_attributes().join(" ")
     ))
 }
