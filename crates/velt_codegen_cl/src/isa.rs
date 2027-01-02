@@ -236,7 +236,6 @@ mod tests {
     #[test]
     fn other_systems_are_refused() {
         for target in [
-            "aarch64-apple-ios",
             "x86_64-apple-ios",
             "aarch64-apple-tvos",
             "aarch64-linux-android",
@@ -259,6 +258,7 @@ mod tests {
             "x86_64-pc-windows-msvc",
             "x86_64-unknown-linux-gnu",
             "aarch64-apple-darwin",
+            "aarch64-apple-ios",
             "aarch64-apple-ios-sim",
         ] {
             let isa = make_isa(

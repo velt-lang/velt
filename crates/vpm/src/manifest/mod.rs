@@ -234,6 +234,7 @@ pub const NATIVE_TARGETS: &[&str] = &[
     "aarch64-unknown-linux-gnu",
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
+    "aarch64-apple-ios",
     "aarch64-apple-ios-sim",
     "x86_64-pc-windows-msvc",
     "aarch64-pc-windows-msvc",

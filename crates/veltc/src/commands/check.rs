@@ -412,7 +412,7 @@ fn std_scope(
 }
 
 /// `--target`'s triple is one velt builds for: x86_64 or aarch64 on Windows, macOS or Linux, the
-/// iOS simulator, or one of the WebAssembly targets (a typo would otherwise check for the conditions of `native`).
+/// iOS and its simulator, or one of the WebAssembly targets (a typo would otherwise check for the conditions of `native`).
 fn check_target(target: &str) -> Result<(), BuildError> {
     super::wasm::refuse_wasi_threads(target).map_err(BuildError::Failed)?;
     if let Some(why) = velt_common::target::refusal(target) {
@@ -424,7 +424,11 @@ fn check_target(target: &str) -> Result<(), BuildError> {
     let native = rest.is_some_and(|rest| {
         matches!(
             rest,
-            "pc-windows-msvc" | "unknown-linux-gnu" | "unknown-linux-musl" | "apple-ios-sim"
+            "pc-windows-msvc"
+                | "unknown-linux-gnu"
+                | "unknown-linux-musl"
+                | "apple-ios"
+                | "apple-ios-sim"
         ) || rest.starts_with("apple-darwin")
             || rest.starts_with("apple-macos")
     });
@@ -438,7 +442,7 @@ fn check_target(target: &str) -> Result<(), BuildError> {
 pub(super) fn unsupported(target: &str) -> String {
     format!(
         "unsupported target `{target}` (velt builds for x86_64 and aarch64 on Windows, macOS and \
-         Linux, aarch64-apple-ios-sim, wasm32-wasip1 and wasm32-unknown-unknown)"
+         Linux, aarch64-apple-ios and aarch64-apple-ios-sim, wasm32-wasip1 and wasm32-unknown-unknown)"
     )
 }
 
