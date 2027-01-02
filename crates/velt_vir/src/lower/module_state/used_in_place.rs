@@ -214,6 +214,16 @@ fn is_regexp(hir: crate::lower::whole::Whole<'_>, d: DefId) -> bool {
     matches!(hir.def(d), hir::Def::Adt(a) if a.name == "std/text/regex/regexp::RegExp")
 }
 
+/// Does function `f` set the `lastIndex` of a regular expression? It is one atomic word, but a task that sets
+/// and reads it in one turn would see what another task set in between, which JavaScript never shows.
+fn sets_last_index(hir: crate::lower::whole::Whole<'_>, f: DefId) -> bool {
+    let hir::Def::Fn(f) = hir.def(f) else {
+        return false;
+    };
+    let method = f.name.strip_prefix("std/text/regex/regexp::RegExp.");
+    method.is_some_and(|m| m == "set lastIndex" || m == velt_common::std_key!(set_last_index))
+}
+
 /// Are `args` of a regular expression a pattern and flags written there, without `g` and `y`?
 fn plain_regexp(args: &[hir::Expr]) -> bool {
     fn text(e: &hir::Expr) -> Option<&str> {
@@ -621,6 +631,9 @@ impl Uses<'_, '_> {
                 _ => a,
             };
             if let Some(t) = self.held(body, lent) {
+                if i == 0 && sets_last_index(self.cx.hir, f) {
+                    return self.no("given another lastIndex");
+                }
                 if mode != PassMode::Borrow || !whole || i >= 64 {
                     return self.no("given to a function that keeps it");
                 }

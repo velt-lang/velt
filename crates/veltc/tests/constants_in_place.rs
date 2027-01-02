@@ -166,6 +166,8 @@ fn a_constant_used_any_other_way_is_read_with_the_lock() {
         ("made by a function that keeps it", format!("{list}const k = new Keeps();\nfunction make(): string[] {{ const w = [\"one\"]; k.list = w; return w; }}\nconst W = make();"), "", "W[0]"),
         ("a search that moves", "const R = /a/g;".to_string(), "", "R.test(\"xa\")"),
         ("a search from where it is", "const R = /a/y;".to_string(), "", "R.test(\"ax\")"),
+        ("given another lastIndex", "const R = /a/;\nfunction up() { R.lastIndex = 3; }".to_string(), "up()", "R.test(\"xa\")"),
+        ("given another lastIndex as any value", "const R = /a/;\nfunction up(x: unknown) { R.lastIndex = x; }".to_string(), "up(\"3\")", "R.test(\"xa\")"),
         ("flags made somewhere", "const flag = [\"g\"].join();\nconst R = new RegExp(\"a\", flag);".to_string(), "", "R.test(\"xa\")"),
         ("a RegExp handed on", "const R = /a/;\nconst all: RegExp[] = [R];".to_string(), "", "all[0].test(\"xa\")"),
     ];
