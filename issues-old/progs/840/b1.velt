@@ -1,0 +1,9 @@
+class C {
+  "a-b": number = 1;          // error: expected identifier, found `"a-b"`
+  m(): number { return 2; }
+}
+enum E { "x-y" = 1 }          // error: expected identifier, found `"x-y"`
+function main() {
+  const c = new C();
+  console.log(c["m"]());      // TS: calls the method
+}

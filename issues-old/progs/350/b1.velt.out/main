@@ -1,0 +1,4 @@
+b1.velt:1:50: error: unexpected character `…`
+
+b1.velt:2:63: error: unexpected character `…`
+exit 1

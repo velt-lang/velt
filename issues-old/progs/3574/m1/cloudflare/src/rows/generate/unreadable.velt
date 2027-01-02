@@ -1,0 +1,68 @@
+// cloudflare (internal): the types no value of a row can be read into, found by the generator of rows and
+// reported at the call that asks for them. Generated code would fail on them too, but far from there.
+
+import { Model, Type } from "velt/generate";
+
+const JSON_VALUE = "std/prelude/json/json_value::JsonValue";
+
+/**
+ * What of type `id`, which is read through JSON text, no text can give, as a message names it; "" when
+ * all of it can be read. A union whose members JSON can't tell apart isn't found here: `JSON.parse`
+ * reports it.
+ */
+export function unreadable(model: Model, id: i64): string {
+  return search(model, id, []);
+}
+
+// `seen`: the types looked at already, for a type that holds itself.
+function search(model: Model, id: i64, seen: i64[]): string {
+  const t = model.type(id);
+  const k = t.kind;
+  if (k == "number" && (t.repr == "f16" || t.repr == "bf16")) {
+    return `\`${t.display}\``;
+  }
+  if (k == "number" || k == "boolean" || k == "string" || k == "literal" || k == "enum") {
+    return "";
+  }
+  if (seen.includes(id) || t.qualifiedName == JSON_VALUE) {
+    return "";
+  }
+  seen.push(id);
+  if (k == "option" && t.literal == "undefined") {
+    return `\`${t.display}\``;
+  }
+  if (k == "array" && t.literal != "rest") {
+    return search(model, t.args[0], seen);
+  }
+  if (k == "option") {
+    return search(model, t.args[0], seen);
+  }
+  if (k == "record" || (k == "map" && model.type(t.args[0]).kind == "string")) {
+    return search(model, t.args[1], seen);
+  }
+  if (k == "tuple" || k == "union") {
+    return first(model, k == "tuple" ? t.args : t.arms, seen);
+  }
+  if ((k == "object" || k == "struct" || k == "class") && !t.dynamic && !t.classValue) {
+    if (t.ctorAccess.length > 0) {
+      return `\`${t.display}\`, whose constructor is ${t.ctorAccess}`;
+    }
+    for (const f of t.fields) {
+      if (f.isPrivate || f.isEsPrivate) {
+        return `\`${t.display}\`, which has a private field \`${f.name}\``;
+      }
+    }
+    return first(model, t.fields.map((f) => f.type), seen);
+  }
+  return `\`${t.display}\``;
+}
+
+function first(model: Model, ids: i64[], seen: i64[]): string {
+  for (const id of ids) {
+    const found = search(model, id, seen);
+    if (found.length > 0) {
+      return found;
+    }
+  }
+  return "";
+}

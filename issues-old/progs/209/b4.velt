@@ -1,0 +1,2 @@
+type Args = Parameters<typeof increment>;            // [ctx: Ctx<CounterState>, by: i64]
+type Result = Awaited<ReturnType<typeof increment>>; // i64

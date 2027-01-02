@@ -1,0 +1,2 @@
+b1.velt:1:25: error: `velt:channel` is now `velt/sync` (`velt:` specifiers were removed; the modules: https://veltlang.com/docs/std/)
+exit 1

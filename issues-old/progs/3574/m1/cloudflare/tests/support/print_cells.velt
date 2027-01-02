@@ -1,0 +1,7 @@
+// Prints what every kind of field makes of every kind of value: the lines of
+// tests/field_kinds.out, which tests/field_kinds.test.velt compares with.
+//
+//   velt run tests/support/print_cells.velt > tests/field_kinds.out
+import { fieldKinds } from "./field_kinds";
+
+console.log(fieldKinds().join("\n"));

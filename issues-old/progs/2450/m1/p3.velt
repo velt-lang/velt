@@ -1,0 +1,19 @@
+import { serve } from "velt/net/http/server";
+type Handler = (req: Request) => Promise<Response>;
+const limit = (max: number) => (next: Handler): Handler => async (req) => {
+  const body = await req.clone().text();
+  if (body.length > max) return new Response("too big", { status: 413 });
+  return next(req);
+};
+const ok: Handler = async (req) => new Response("ok");
+async function main() {
+  const h = limit(5)(ok);
+  const s1 = limit(5)(ok);
+  const s = await serve({ port: 0 }, async (req) => await h(req));
+  const r = await fetch(`http://127.0.0.1:${s.port}/`, { method: "POST", body: "abc" }); console.log(await r.text());
+  await s.shutdown();
+  const t = await serve({ port: 0 }, s1);
+  const r2 = await fetch(`http://127.0.0.1:${t.port}/`, { method: "POST", body: "abcdefg" }); console.log(await r2.text());
+  await t.shutdown();
+}
+main();

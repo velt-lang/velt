@@ -1,0 +1,6 @@
+b4.velt:1:1: error: `main` function not found in the root module
+
+b4.velt:1:24: error: cannot find `increment` in this scope
+
+b4.velt:2:34: error: cannot find `increment` in this scope
+exit 1

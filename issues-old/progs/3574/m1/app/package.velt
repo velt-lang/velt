@@ -1,0 +1,13 @@
+import type { Package } from "velt/package";
+
+// packages/cloudflare's bindings.
+export const pkg: Package = {
+  name: "app",
+  version: "0.1.0",
+  dependencies: {
+    // fixture by the test.
+    "velt/net/http/server": { path: "../http-server" },
+    "velt/cloudflare": { path: "../cloudflare" },
+    "velt/cloudflare/host": { path: "../host-cloudflare" },
+  },
+};

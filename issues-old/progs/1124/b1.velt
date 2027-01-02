@@ -1,0 +1,3 @@
+function main() {
+  console.log(new Uint8Array(new Float64Array([NaN]).buffer));
+}

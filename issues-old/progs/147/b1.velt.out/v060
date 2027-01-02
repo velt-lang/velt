@@ -1,0 +1,2 @@
+b1.velt:8:35: error: cannot find `step` in this scope
+exit 1

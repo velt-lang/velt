@@ -21,3 +21,10 @@ Add the number of an older issue when one is plainly a duplicate: class DUP, lin
 ## Result
 Append to res<part>.tsv as you go, one line per issue, tab separated: number, class, one plain line (what is left, or for DONE what was run and what it printed; neutral words for memory matters: "a value is released early", never "use-after-free"), program file(s) relative to progs/. Every number of your part gets exactly one line. For DONE the program files must show main = expected in their .out folder, as they are checked again and quoted in the closing comment; the line must say which items were run.
 Your final message: counts per class, the MUST list with one line each, and anything odd. Nothing else.
+
+## Added for parts 6 and 7 (the oldest issues, mostly "follow-ups" lists and language wishes: many are done by now)
+- Many of these carry long lists. Test every unticked item, shortly. If nearly all work, still not DONE; write what is left.
+- `grep -w "#1234" named.txt`: an issue that a compiler message names stays open: class LATER (or MUST), not DONE.
+- A design or decision issue ("Language decision: ...", "TS compat: ...") is DONE when what it asks for works now.
+- Put kind "ordinary code that stops with a TypeError in Node-valid programs, or a wrong result without a message" in MUST even if it is old.
+- Stop any `velt dev` or server you started (by its recorded pid) before you end.

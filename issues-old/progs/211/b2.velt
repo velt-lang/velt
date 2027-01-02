@@ -1,0 +1,7 @@
+import { workerCount, currentWorker } from "velt:task";
+
+const n = workerCount();                        // the runtime's worker threads (VELT_THREADS or cores)
+for (let i = 0; i < n; i++) {
+  spawn(runShard(i, inboxes[i]), { worker: i }); // always polled on worker i
+}
+currentWorker();                                // i64: the worker running this task

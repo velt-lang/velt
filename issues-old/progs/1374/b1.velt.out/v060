@@ -1,0 +1,7 @@
+b1.velt:2:1: error: cannot write into an element of a tuple that is a temporary value: the write would change a copy
+  = note: tuples are values: read the tuple into a variable, change it there, and store it back where it came from
+
+b1.velt:4:1: error: cannot index a value of type `[f64, string] | undefined`
+
+b1.velt:5:1: error: cannot index a value of type `[f64, string] | undefined`
+exit 1

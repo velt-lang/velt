@@ -1,0 +1,6 @@
+b1.velt:5:5: error: cannot use `this.m` here: this call may modify `this` through another argument
+  --> b1.velt:5:17: `this` is modified by this closure
+  = note: a value the callee may modify must not be reachable through another argument of the same call; use a separate variable or `.clone()`
+
+b1.velt:1:1: error: `main` function not found in the root module
+exit 1

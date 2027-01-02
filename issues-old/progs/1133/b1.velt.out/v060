@@ -1,0 +1,6 @@
+b1.velt:2:18: error: method `bytes` is marked `override` but no base class has a method `bytes`
+
+b1.velt:2:18: error: `bytes` is an `extend` method of `Response` and cannot be redefined in a subclass yet
+  --> /home/user/w/v060/velt-0.6.0-x86_64-unknown-linux-gnu/std/net/http/fetch/typed.velt:16:9: the `extend` method
+  = note: `extend` methods are not virtual: a call through a `Response` would run the `extend` method; give the subclass's member another name
+exit 1

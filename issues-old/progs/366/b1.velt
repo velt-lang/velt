@@ -1,0 +1,7 @@
+class Box<T> {
+  next: Box<Box<T>> | null = null;
+}
+
+function main() {
+  console.log(new Box<i64>().next == null);
+}

@@ -1,0 +1,9 @@
+class R { n: i64 = 1; [Symbol.dispose]() { console.log("dispose", this.n); } }
+class Conn { input: R | null = new R(); }
+class Holder { r: R | null = null; put(x: R): void { this.r = x; } }
+const h = shared(new Mutex(new Holder()));
+function park(c: Conn) {
+  const r = c.input;
+  if (r != null) { c.input = null; h.with((v) => v.put(r)); }
+}
+function main() { park(new Conn()); console.log("ok"); }

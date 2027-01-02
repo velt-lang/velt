@@ -1,0 +1,4 @@
+p5.velt:2:16: error: no field `name` on type `<T>(T) => T`
+
+p5.velt:2:25: error: no field `length` on type `<T>(T) => T`
+exit 1

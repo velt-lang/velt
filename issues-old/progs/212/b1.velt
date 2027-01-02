@@ -1,0 +1,8 @@
+async function f(): Promise<i64> { await sleep(1); return 1; }
+
+async function main() {
+  const p = f();
+  const q = p;
+  console.log(await p, await q);   // Node: 1 1
+  // Velt: error: use of moved value `p`
+}

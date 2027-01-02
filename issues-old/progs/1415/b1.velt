@@ -1,0 +1,14 @@
+class Item { v: number = 3; constructor(v: number) { this.v = v; } }
+class Store { items: Item[] = [new Item(1), new Item(2)]; }
+function fold<A>(xs: Item[], acc: A, cb: (a: A, x: Item) => A): A { let a = acc; for (const x of xs) { a = cb(a, x); } return a; }
+function withNew(s: Store, cb: (i: Item) => void) { const i = new Item(s.items[0].v); cb(i); console.log(i.v); }
+
+function main() {
+  const s = shared(new Store());
+  const init: number[] = [];
+  s.items.reduce((a, x) => { a.push(x.v); return a; }, init);                       // array accumulator
+  s.items.reduce((a, x) => { a.set(x.v, x.v); return a; }, new Map<number, number>()); // map accumulator
+  s.items.reduce((a, x) => { a.n += x.v; return a; }, { n: 0 });                    // object accumulator
+  fold(s.items, [] as number[], (a, x) => { a.push(x.v); return a; });               // user fold
+  withNew(s, (i) => { i.v = 5; });                                                   // callback changes a fresh object
+}

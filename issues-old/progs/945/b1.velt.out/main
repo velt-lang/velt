@@ -1,0 +1,6 @@
+b1.velt:9:14: error: dynamic `import()` is not supported
+  = note: Velt loads every module while compiling, so a module named only at run time cannot be loaded
+
+b1.velt:10:24: error: dynamic `import()` is not supported
+  = note: Velt loads every module while compiling: import it with a static `import` at the top of the module (`import * as m from "…"`)
+exit 1

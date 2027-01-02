@@ -1,0 +1,2 @@
+export type AsyncErrored<T> = AsyncStateBase<T> & { readonly state: 'errored'; ... } & ValuePresence<T>;
+export type AsyncState<T> = AsyncIdle<T> | AsyncPending<T> | AsyncReady<T> | AsyncRefreshing<T> | AsyncErrored<T>;

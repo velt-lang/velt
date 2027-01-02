@@ -1,0 +1,4 @@
+b1.velt:19:31: error: this function throws `Invalid`, but the function type it is used as does not allow throwing
+  = note: it is used as `(Stock) => i64`
+  = note: catch the error inside the function, or write the function type with `throws Invalid`
+exit 1

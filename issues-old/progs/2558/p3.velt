@@ -1,0 +1,4 @@
+interface E { on(ev: "a", f: string): void; on(ev: "b", f: number): void; }
+class B implements E { on(ev: string, f: any): void { console.log(ev, f); } }
+const e: E = new B();
+e.on("a", "x"); e.on("b", 2);

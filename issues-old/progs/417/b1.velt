@@ -1,0 +1,2 @@
+const db = new Database("app.db");
+await serve({ port: 8080 }, async (req) => Response.json(db.query("select 1")));

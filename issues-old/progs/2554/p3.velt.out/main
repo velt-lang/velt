@@ -1,0 +1,3 @@
+p3.velt:4:11: error: `Object.freeze` of a `Shape` is not supported yet
+  = note: Node throws a `TypeError` when a frozen object's field is written, and Velt doesn't follow the writes of `Sq`, which implements `Shape`: freeze an object literal, `Object.freeze({ ... })`, or use a `Readonly<T>` type
+exit 1

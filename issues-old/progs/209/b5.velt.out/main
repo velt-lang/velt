@@ -1,0 +1,2 @@
+b5.velt:1:80: error: expected expression, found `...`
+exit 1

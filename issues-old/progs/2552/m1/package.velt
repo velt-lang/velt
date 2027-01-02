@@ -1,0 +1,7 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "big11",
+  version: "1.0.0",
+  entry: "src/lib.velt",
+};

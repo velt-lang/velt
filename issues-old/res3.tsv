@@ -33,7 +33,7 @@
 4296	DONE	instanceof of typed proxy and any proxy printed true false true as Node; golden any_proxy_target_class present	4296/b1.velt 4296/p1.velt
 4288	LATER	rejection report ordering across workers with threads; timing shape, not reproducible reliably here	
 4264	LATER	internal: C declarations with differing signatures on Windows and macOS only	
-4259	DONE	frozen array push and frozen field write inside the same try are caught, debug and --release, same text as Node	4259/b1.velt 4259/p1.velt 4259/p2.velt
+4259	DONE	frozen array push and frozen field write inside the same try are caught, debug and --release, same text as Node	4259/b1.velt 4259/p1.velt
 4256	LATER	internal scheduler path with no known user program reaching it	
 4251	LATER	speed only: await steps of inline Promise.all, needs cachegrind	
 4250	LATER	speed only: cheaper await step, needs cachegrind	
@@ -43,7 +43,7 @@
 4206	LATER	speed only: reference counting on method calls through a field	
 4192	LATER	this.box &&= v as a value on an unset constructor field still stops with TypeError where Node gives undefined; rare	4192/b1.velt 4192/p1.velt
 4187	LATER	held never-awaited rejected spawn handle still reported at exit: end not printed appears before the error; rare shape	4187/b1.velt
-4160	LATER	interface using fixed; a using whose hook reaches this via its own field still runs no hook at scope end and now panics at exit (cyclic garbage stored); rare shape	4160/p1.velt 4160/p2.velt
+4160	MUST	using: a hook that reaches this through the object's own field never runs, and the program now ends with a panic at its exit; v0.6.0 ran the hook late and ended well. Rare shape	4160/p2.velt 4160/p1.velt
 4156	NICE	weak field written from ?? loses its target when the local operand is at its last use (prints - where direct assignment prints the name)	4156/p1.velt 4156/p2.velt
 4141	LATER	internal lint and cycle analysis measurement task	
 4129	LATER	union, typed array, as value and interface-with-method cases match Node; new (class {})() still a parse error; code size and message wishes remain	4129/p1.velt 4129/p2.velt 4129/p3.velt 4129/p4.velt 4129/p5.velt 4129/p6.velt
@@ -62,6 +62,7 @@
 4008	LATER	setTimeout(any) and not-a-function catch fixed; new of a proxied function throws not a constructor, map(f: any) refused, URL error text differs (Invalid URL: bad)	4008/p1.velt 4008/p2.velt 4008/p3.velt 4008/p4.velt 4008/p5.velt
 4006	LATER	Set, typed array, any objects and -0 now compare as Node; only BigInt literals (10n) are still not parsed	4006/p2.velt 4006/p3.velt
 3992	LATER	optional nested object to unknown, in narrowing and === of union cast fixed; Promise<T> result still not widened to Promise<Shape> (mismatched types, v0.6.0 too)	3992/p1.velt 3992/p2.velt 3992/p3.velt 3992/p4.velt
+3990	LATER	https proxies done; left are two decisions: one proxy rule set for fetch and velt add, NO_PROXY for the proxy option	
 3979	LATER	speed only: inlining of throwing functions in programs with any calls, needs cachegrind	
 3970	LATER	compile speed only: prebuilt object adoption rehashes std files; needs an installed toolchain	
 3967	DONE	non-function call through any caught by the caller from a sync function, interface method, forEach callback and generator, printed caught o.ob is not a function as Node	3967/b1.velt 3967/p1.velt 3967/p2.velt 3967/p3.velt
@@ -73,7 +74,7 @@
 3900	LATER	internal: frozen instance clone glue reads, no behaviour fault	
 3862	NICE	port 0 twice, second listen on a bound port and EADDRINUSE code now match velt run; left: under velt dev, listen on the port of a closed listener fails with Address already in use	3862/m1/main.velt 3862/m1/main2.velt
 3850	LATER	panic on a C library thread losing buffered stdout; not run (needs a package with a C thread)	
-3834	LATER	queued async generator next() calls still resolve off Node's order	3834/b1.velt
+3834	LATER	near of #3692; queued async generator next() calls still resume a microtask late (output differs from Node)	3834/b1.velt
 3833	NICE	std objects past the console.log depth limit still print Name [Object] where Node prints its own form per class	3833/p1.velt
 3827	OWNER	Error.stack is recomputed after message changes (Error: b, Node Error: a); issue asks the owner about a read-time cache	3827/b1.velt
 3759	LATER	computed-key call through any of a Set method still stops: reading add through any not supported yet (clear message, v0.6.0 too)	3759/b1.velt
@@ -99,6 +100,20 @@
 3663	LATER	internationalized host names still rejected as Invalid URL (needs IDNA)	3663/p1.velt
 3660	LATER	defineProperty through a record view still does not reach the source (undefined, Node 3); rare	3660/b1.velt
 3655	LATER	JSON.stringify of an ArrayBufferView still a compile error (v0.6.0 too)	3655/p1.velt
-3653	LATER	toLocaleDateString with locale arguments is refused, so the BC year shape cannot be written with en-US (v0.6.0 too)	3653/p1.velt
+3653	NICE	toLocaleDateString/String write year 0 and -1 as 1/1/0 and 1/1/-1 (Node 1/1/1, 1/1/2); locale arguments refused	3653/p1.velt 3653/p2.velt
 3650	LATER	this-reading method value through a field calls with the wrong this (g, Node o); through a function result now refused; rare	3650/p1.velt 3650/p2.velt
 3646	NICE	with stdin closed at start the runtime's eventpoll lands on fd 0 and an inheriting child cat fails; Node opens /dev/null	3646/m1/child.velt
+3634	LATER	build time only: fetch pulls in TLS; needs build timing on a quiet machine	
+3631	LATER	internal executor change: module lock and worker 0 pinning	
+3622	LATER	toDateString and getUTCDate through any now work; a computed-key read of toISOString still stops with the #924 not-supported message	3622/p1.velt
+3621	LATER	internal liveness rule tests	
+3619	LATER	internal ICE reachable only by restoring a std helper; no user program known	
+3612	LATER	internal: add an ICE message in vir spill	
+3599	LATER	internal: C type in an on-demand std module changes VIR; needs a modified std	
+3593	MUST	Promise.race and Promise.all over one promise shared with another task hang: release build, 15 of 30 runs did not end (v0.6.0 not compared); needs several workers	3593/b1.velt
+3590	LATER	rare timer gaps with pending I/O only; needs probes with sockets or children, not run	
+3589	LATER	Node's first timers pass before loop start not modelled; rare	
+3579	LATER	speed only: MappedFile.copy checks arguments twice	
+3575	NICE	xs[1.5] === undefined or ?? d still stops: index out of bounds, not a whole number (Node true d)	3575/b1.velt 3575/p1.velt
+3574	LATER	internal sema slowness needs the old std shape; today's std passes the check of the same Worker in seconds	3574/p1.velt
+3990	LATER	fetch through https:// proxies, NO_PROXY for the option: wishes, refused with a message; not run	

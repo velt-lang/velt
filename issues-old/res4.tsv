@@ -43,3 +43,75 @@
 2923	LATER	velt dev internals: module_state_edits test still ignored for this issue; not run	
 2922	LATER	velt test still never caches a pure test file ('uses the clock, the file system and 1 more')	2922/m1/tests/pure.test.velt
 2917	LATER	passes on Linux debug and release (expected panic); the golden is still listed known failing on macos,windows, which cannot be seen here	2917/p1.velt
+2905	LATER	Windows only test hang; needs Windows	
+2859	LATER	labelled plain block still refused with a clear message (v0.6.0 too), Node runs it	2859/p1.velt
+2855	DONE	ran timer_spawned_busy on main's default (std) executor: 20/20 runs and 5/5 at VELT_THREADS=4 give the golden's order; only VELT_THREADS=1 says spin gave up, which the issue assigns to #2649	2855/p1.velt 2855/p2.velt
+2851	DONE	ran a subclass field initializer put = send and a closure got through a Proxy get trap, each sent to spawn: both refused at compile time (programs rewritten from the text, reviewer probes not available)	2851/p1.velt 2851/p2.velt
+2844	MUST	a closure changing a local in one Record is refused because another Record of the same closure type is spawned; v0.6.0 compiled it and printed done 1 (arrays and Maps are refused on both); needs spawn plus Records of closures	2844/p3.velt 2844/p1.velt 2844/p6.velt
+2843	LATER	inliner budget depends on numbering; the golden is still in eager_std_identity KNOWN; not run	
+2842	DONE	ran the net_tls golden with VELT_RC_STATS and the debug allocator, 10 debug and 10 release runs: blocks balanced every time, output equals the golden	2842/p1.velt
+2837	LATER	under heavy load a read's then still runs between chained microtasks (9 of 320 loaded runs print bad 1; idle bad 0; v0.6.0 was far worse)	2837/p1.velt
+2835	LATER	closures made in module-level or field initializers are still not refused; spawned ones stop at run time with a clear panic (v0.6.0 silently printed wrong counts)	2835/p3.velt 2835/p1.velt
+2819	DONE	using is disposed when a panic unwinds an async function (dispose b, caught); a disposal panicking during a re-raised panic aborts with 'panic while unwinding'	2819/p1.velt 2819/p2.velt
+2813	LATER	velt dev hot swap ordering window, internal; not run	
+2808	SIGX	generator errors on sigx's streaming sources through type-wide callback matches	
+2791	LATER	rest function used as (a, b?: unknown) still passes undefined into the rest array: a (1) where Node says a (0), no message; needs optional parameters in function types	2791/p1.velt
+2788	LATER	result widening from variadic tuple to array and from type parameter to constraint still refused (v0.6.0 too)	2788/p1.velt
+2787	DONE	cast of a rest-parameter function to a zero-parameter type is now refused with a clear message, which the issue names as acceptable (v0.6.0 compiled it and printed -1 -1 -1, Node 5 7 -1)	2787/p1.velt
+2782	DONE	lastIndexOf with NaN position, literal and typed number, prints 3 3 as Node	2782/p1.velt
+2747	LATER	still refused: printing an object literal with function fields, one literal as two interfaces, Object.create(null) without type; a[i] = a[1] on never[] still stops the compiler with ICE (type Error cannot be lowered)	2747/p8.velt 2747/p1.velt 2747/p2.velt
+2708	LATER	Windows only pooled-connection reset race; needs Windows	
+2705	NICE	an any holding a non-function cast twice to a function type compares unequal (false, Node true)	2705/b1.velt
+2704	NICE	(l as any).name of a conversion-wrapped function is empty, Node prints a	2704/p1.velt
+2694	LATER	a type inferred from an open Record read is still V | undefined and refused (v0.6.0 too)	2694/b1.velt
+2693	LATER	JSON.stringify(rec[k]) still refused with a clear message (v0.6.0 too)	2693/b1.velt
+2691	MUST	rec["missing"].value of a Record inside a try ends the whole program, the catch doesn't get it; Node catches a TypeError (v0.6.0 refused it at compile time)	2691/b1.velt
+2688	LATER	items 1-4 (listener identity, class casts, default T, null detail) give Node's output; item 5 left: AbortSignal has no addEventListener and is not an EventTarget (refused, v0.6.0 too)	2688/p4.velt 2688/p1.velt 2688/p2.velt 2688/p3.velt 2688/p5.velt
+2669	DONE	ran the issue program (async closure reaching a promise through a for-of element): prints a as Node, no panic	2669/b1.velt
+2645	LATER	generic assigned to its union works; testing both === undefined and === null is still refused (may be null)	2645/p2.velt 2645/p1.velt
+2643	LATER	named read after computed write of another type in a record view still throws TypeError where Node prints x	2643/b1.velt
+2641	SIGX	leftovers of sigx's causes: method assignment and sub-interface cast work now; augmentations (needs decision) and record view to object type remain	2641/p3.velt 2641/p1.velt 2641/p2.velt
+2632	LATER	generic function with callback used as a generic function value still refused (cannot use #a0), v0.6.0 too	2632/b1.velt
+2620	LATER	arrow returning an array with an any element still picks the wrong union member and throws TypeError (clearer message now; v0.6.0 too)	2620/b1.velt
+2618	DONE	mismatch on string | number beside an unrelated alias Foo prints string | f64, no alias name	2618/p1.velt
+2613	LATER	the race is refused at compile time now and the other cases behave; left: a valid hand-off inside with (send on busy, else keep) is still refused	2613/p2.velt 2613/p1.velt 2613/p3.velt
+2610	NICE	a field typed undefined written through any still prints nothing, Node prints null	2610/p1.velt
+2603	DONE	ran all the listed shapes (alias result, union alias, field initializer, array of closures, alias parameter, Map.get call, rest arguments, local arrow): prints a b c d d d d d d as Node	2603/p1.velt
+2602	DONE	error-set variables find nothing since every function has one error type (#7066): KNOWN list empty; compared --emit vir of throws_fn_type_values with and without VELT_NO_SITE_VARS, identical	2602/throws_fn_type_values.velt
+2599	NICE	isNaN, Math.max, new Date and in still do not call valueOf on an object in any: TypeError where Node answers	2599/p1.velt 2599/p2.velt 2599/p3.velt 2599/p4.velt
+2596	DONE	ran getter only, setter only and get/set pair with T | null returned as object literals: prints 1 5 null as Node	2596/p1.velt 2596/b1.velt
+2583	LATER	SIMD partial store of the full lane count is unchanged in partial.rs (shift by 64); std methods never pass the full count; not run	
+2580	DONE	ran all three: throwing comparators (direct, via a called check, destructured), throwing getter through any and rest on null are catchable, output equals Node	2580/p1.velt 2580/p2.velt
+2577	LATER	still: symbol keys dropped by rest and spread of any, array patterns on any and console.log of a typed function refused; null read and comparator parts work	2577/p1.velt 2577/p2.velt
+2570	LATER	union component props are now refused (no panic) and generic inherited fields and index-signature extends work; narrowed interface as its base is still refused	2570/p2.velt 2570/p1.veltx 2570/p3.velt
+2558	NICE	item 1 still ICEs (no impl of interface for type C literal), also through overloads (v0.6.0 refused that form with a message); items 2 and 3 fixed; name/length of generic functions still refused	2558/b1.velt 2558/p4.velt 2558/p5.velt
+2554	LATER	freeze and assign work on data interfaces; on an interface implemented by a class, freeze and assign are still refused (v0.6.0 too), as is defineProperty changing attributes	2554/p3.velt 2554/p4.velt 2554/p5.velt
+2552	NICE	publish of a large upload answered early with 413 still says Broken pipe (60 MB, 3 of 3); an 8 MB one showed the 413	2552/m1/src/lib.velt
+2543	DONE	module constant calling a generic function prints a without ICE; %o, JSON.stringify(Error), regex, WeakMap, URL and Proxy print as Node	2543/p1.velt 2543/p2.velt
+2542	MUST	const ns: N[] = [w, w] with a w of more fields makes two objects: new Set(ns).size is 2, Node 1, no message (v0.6.0 too)	2542/b1.velt
+2538	LATER	a pipelined request after Connection: close is still ignored (200 for the first, no 400)	2538/m1/p1.velt
+2523	LATER	call with another this on a method value in a field is refused with a clear message (v0.6.0 too); the reviewer's wrong-result program is not available	2523/b1.velt
+2520	LATER	generic function type shapes tsc accepts are still refused (v0.6.0 too)	2520/b1.velt 2520/b3.velt 2520/b4.velt
+2515	NICE	abort with no read waiting leaves the connection open: source never cancelled and server shutdown hangs	2515/m1/p1.velt
+2507	MUST	console.error with several arguments from concurrent tasks is still torn: about 140000 of 160000 lines mixed, no message, Node never tears	2507/b1.velt
+2496	LATER	typed array index and push through any work; still f.apply(null, anyList) refused to compile and apply on a function without this through any throws	2496/p1.velt 2496/b2.velt 2496/p2.velt
+2490	DONE	ran all four (variable set to null by a closure, this/array replaced, resolve as timer callback, replace with function): output equals Node	2490/b1.velt 2490/b2.velt 2490/b3.velt 2490/b4.velt 2490/p1.velt
+2487	NICE	5. is still a parse error (expected identifier), v0.6.0 too	2487/p1.velt
+2486	NICE	writing an element of an as const array is still accepted (tsc refuses)	2486/p1.velt
+2478	LATER	localeCompare of é and e + U+0301 gives 1 (Node 0) and other non-ASCII rows; ordinary accented names sort as Node	2478/p1.velt
+2468	MUST	o[name]() on a class instance held as any stops with a TypeError when name is computed (o["bump"]() works); Node calls it (v0.6.0 too)	2468/p1.velt 2468/b1.velt
+2463	DONE	velt native headers on a package with a declare c function and a failing tests/errors program: checked 1 C library on 8 targets and recorded c-headers.json	2463/m1/src/lib.velt
+2453	LATER	case-variant prefix needs a case-insensitive disk (macOS/Windows); other web path follow-ups not run	
+2452	LATER	second body read throws and absolute-form target routes now; malformed chunk 400, route patterns and the Hono benchmark not settled or not run	2452/m1/p1.velt 2538/m1/p1.velt
+2450	DONE	lost write in a curried middleware is now refused; bodyLimit handler captured by a route and cors, logger, requestId, bodyLimit, rateLimit, serveStatic in shared(...) run without panic (http-router is the former web package)	2450/m1/p1.velt 2450/m1/p3.velt 2450/m1/p4.velt 2450/m1/p5.velt
+2443	LATER	union of typeof K and {} still refuses a plain symbol (v0.6.0 too)	2443/p1.velt
+2434	NICE	string|any ternary fixed; velt fmt still not idempotent on both JSX shapes; a tag held in a const is refused even when valid	2434/m1/f.veltx 2434/p3.veltx 2434/p1.velt
+2422	DONE	ran all three: cyclic any conversion prints 1 1, discriminated literal argument prints circle, union field prints 1, as Node (v0.6.0 crashed, ICEd, threw)	2422/p1.velt 2422/p2.velt 2422/p3.velt
+2420	LATER	typeof ArrayBuffer/Uint8Array/ReadableStream is still refused with a message (v0.6.0 too)	2420/p1.velt
+2415	LATER	enum arrays and discriminated members from any work; push on a Record<string,string>[] view still throws where Node prints 2	2415/p3.velt
+2391	LATER	with-callback change and async identity fixed; i64 method value still refused, and a 200000-node list in shared() still segfaults in a debug build (release fine)	2391/p2.velt 2391/p3.velt 2391/p5.velt
+2375	NICE	a --host build that fails at link still leaves an unmarked directory (marker written only on success in commands/host.rs); read from source, not run	
+2365	NICE	calling a shared function held in a field is still refused (no method named f), v0.6.0 too	2365/p1.velt
+2359	DONE	ran the issue program with main() called: prints {"q":"1"} (v0.6.0 refused it)	2359/p1.velt
+2358	NICE	slice of a shared array element stored in a new object is still refused as changing a shared value, v0.6.0 too	2358/p1.velt
+2352	OWNER	b2 (throwing a non-Error) is refused on purpose on main; with an Error subclass the capture thrown to a catch that changes it is still not reported and the change is lost (prints 2 2 2 1), while the returned form is refused	2352/m1/p5.velt 2352/b2.velt 2352/m1/p6.velt

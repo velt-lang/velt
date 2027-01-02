@@ -1,0 +1,4 @@
+class C { t: [number, string] = [1, "a"]; }
+const x = new C();
+x.t[0] = (() => { x.t = [7, "z"]; return 2; })();
+console.log(x.t[0], x.t[1]);   // Node: 7 z (the write went to the old array)   Velt: 2 z

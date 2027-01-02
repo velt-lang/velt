@@ -1,0 +1,4 @@
+interface Log { log(x: string): void; log(x: number): void; }
+interface N extends Log { name: string; }
+const n: N = { name: "n", log(x: any) { console.log(x); } };
+n.log("a");

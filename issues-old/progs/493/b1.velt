@@ -1,0 +1,7 @@
+class Counter {
+  m: shared<Mutex<{ n: i64 }>> = shared(new Mutex({ n: 0 }));
+  calls = 0;
+  bump() {
+    this.m.with((v) => { v.n += 1; this.calls += 1; });
+  }
+}

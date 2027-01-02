@@ -1,0 +1,7 @@
+function f(): number {
+  const k = 1;
+  function a(): number { return k; }
+  a = () => 2;
+  return a();
+}
+console.log(f()); // Node: 2

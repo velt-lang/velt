@@ -1,0 +1,8 @@
+return new Proxy({} as Record<string, any>, {
+    get(_target, key) { if (typeof key === 'symbol') return undefined; return read(key, collect()); },
+    has(_target, key) { ... return keysOf(collect()).includes(key); },
+    ownKeys() { return keysOf(collect()); },
+    getOwnPropertyDescriptor(_target, key) {
+        ... return { value: read(key, state), enumerable: true, configurable: true, writable: false };
+    }
+});

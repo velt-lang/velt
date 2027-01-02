@@ -1,0 +1,3 @@
+p5.velt:7:31: error: `Object.defineProperty` changing the attributes of `x` is not supported yet
+  = note: with only a `value`, it sets the field (the property keeps its attributes, as in JavaScript)
+exit 1

@@ -1,0 +1,466 @@
+error: internal compiler error: VIR verification failed:
+  fn#12 _V4mainN17_7bclosure_230_7d bb0: type mismatch: assignment of Unit to place of type Agg(AggId(0))
+--- VIR ---
+agg#0 string size=24 align=8 { u64@0, u64@8, u64@16 }
+agg#1 closure size=16 align=8 { ptr@0, ptr@8 }
+agg#2  T0 } size=8 align=8 { f64@0 }
+agg#3  T1 }::{ status: "fulfilled"; value: T0 } size=16 align=8 { u32@0, agg#2@8 }
+agg#4  T0 } size=1 align=1 {  }
+agg#5  T1 }::{ status: "rejected"; reason: T1 } size=8 align=4 { u32@0, agg#4@4 }
+agg#6  T1 } size=16 align=8 { u32@0 }
+agg#7 std/prelude/promise::settledOf state size=40 align=8 { u32@16, ptr@24, ptr@32, bool@20 }
+agg#8 std/prelude/promise::promiseCatch state size=80 align=8 { u32@8, agg#7@16, agg#1@56, agg#6@16, ptr@72, ptr@32 }
+agg#9 f state size=16 align=8 { u32@8 }
+static#0 align=1 "\0"
+extern#0 velt_rt_fut_start(ptr, ptr) -> unit
+extern#1 velt_rt_fut_poll(ptr, ptr) -> u32
+extern#2 velt_rt_fut_drop(ptr) -> unit
+extern#3 velt_rt_microtask() -> ptr
+extern#4 velt_rt_fut_box(ptr, ptr, ptr, u64, u64) -> ptr
+extern#5 velt_rt_str_concat(ptr, ptr, ptr) -> unit
+extern#6 velt_rt_write_str(u32, ptr) -> unit
+extern#7 velt_rt_write_byte(u32, u8) -> unit
+extern#8 velt_rt_str_drop(ptr) -> unit
+extern#9 velt_rt_block_on(ptr, ptr) -> unit
+extern#10 velt_rt_statics_drop(ptr) -> unit
+
+fn#0 internal _V4main() -> unit {
+  let _0: ptr
+  let _1: ptr
+  let _2: ptr
+  let _3: agg#1
+  let _4: agg#1
+  let _5: ptr
+  let _6: bool
+  let _7: ptr
+  let _8: bool
+  let _9: ptr
+  let _10: u64
+  let _11: ptr
+  let _12: bool
+  let _13: ptr
+  let _14: agg#1
+  let _15: ptr
+  let _16: ptr
+  let _17: ptr
+  bb0:
+    _0 = call fn#2 _V1f() -> bb1
+  bb1:
+    call extern#0 velt_rt_fut_start(_0, 0_ptr) -> bb2
+  bb2:
+    _1 = _0
+    _2 = _1
+    _3 = agg#1 { fn#3, 0_ptr }
+    _4 = _3
+    _5 = _3.1
+    _6 = ne _5, 0_ptr
+    branch _6, bb4, bb3
+  bb3:
+    _14 = _4
+    _15 = &_14
+    _16 = call fn#1 _V3stdP7preludeP7promiseN12promiseCatch_T25f64_2c_20never_2c_20never(_2, _15) -> bb9
+  bb4:
+    _7 = (*_5 as agg#1).0
+    _8 = ne _7, 0_ptr
+    branch _8, bb5, bb6
+  bb5:
+    _9 = ptradd _5, -8_i64
+    _10 = add (*_9 as u64), 1_u64
+    (*_9 as u64) = _10
+    goto bb3
+  bb6:
+    _11 = (*_5 as agg#1).1
+    _12 = ne _11, 0_ptr
+    branch _12, bb7, bb3
+  bb7:
+    _13 = call (_11: fn(ptr) -> ptr)(_5) -> bb8
+  bb8:
+    _4.1 = _13
+    goto bb3
+  bb9:
+    call extern#0 velt_rt_fut_start(_16, 0_ptr) -> bb10
+  bb10:
+    _17 = &_16
+    call fn#4 _Gdrop_27Promise_3cf64_2c_20never_3e(_17) -> bb11
+  bb11:
+    return ()
+}
+
+fn#1 internal _V3stdP7preludeP7promiseN12promiseCatch_T25f64_2c_20never_2c_20never(ptr, ptr) -> ptr {
+  param _0: ptr
+  param _1: ptr
+  let _2: agg#8
+  let _3: ptr
+  let _4: ptr
+  bb0:
+    _2.0 = 0_u32
+    _2.4 = _0
+    _2.2 = (*_1 as agg#1)
+    _3 = &_2
+    _4 = call extern#4 velt_rt_fut_box(fn#5, fn#9, _3, 80_u64, 8_u64) -> bb1
+  bb1:
+    return _4
+}
+
+fn#2 internal _V1f() -> ptr {
+  let _0: agg#9
+  let _1: ptr
+  let _2: ptr
+  bb0:
+    _0.0 = 0_u32
+    _1 = &_0
+    _2 = call extern#4 velt_rt_fut_box(fn#10, fn#11, _1, 16_u64, 8_u64) -> bb1
+  bb1:
+    return _2
+}
+
+fn#3 internal _Gthunk_env__V4mainN17_7bclosure_230_7d(ptr) -> f64 {
+  param _0: ptr // first
+  let _1: f64
+  bb0:
+    _1 = call fn#12 _V4mainN17_7bclosure_230_7d() -> bb1
+  bb1:
+    return _1
+}
+
+fn#4 internal _Gdrop_27Promise_3cf64_2c_20never_3e(ptr) -> unit {
+  param _0: ptr
+  let _1: ptr
+  let _2: bool
+  bb0:
+    _1 = (*_0 as ptr)
+    _2 = ne _1, 0_ptr
+    branch _2, bb2, bb1
+  bb1:
+    return ()
+  bb2:
+    call extern#2 velt_rt_fut_drop(_1) -> bb3
+  bb3:
+    goto bb1
+}
+
+fn#5 internal _V3stdP7preludeP7promiseN12promiseCatch_T25f64_2c_20never_2c_20never$poll(ptr, ptr) -> u32 {
+  param _0: ptr [nonnull dereferenceable(80)] // state
+  param _1: ptr // cx
+  let _2: ptr
+  let _3: ptr
+  let _4: ptr
+  let _5: u32
+  let _6: bool
+  let _7: ptr
+  let _8: ptr
+  let _9: agg#6
+  let _10: ptr
+  let _11: u32
+  let _12: bool
+  let _13: ptr
+  let _14: bool
+  let _15: bool
+  let _16: ptr
+  let _17: ptr
+  let _18: f64
+  let _19: ptr
+  let _20: ptr
+  let _21: u32
+  bb0:
+    _21 = (*_0 as agg#8).0
+    switch _21 [0 => bb1, 2147483648 => bb2, 1 => bb5, 2147483649 => bb9, 2 => bb13, 2147483650 => bb17], default bb29
+  bb1:
+    (*_0 as agg#8).1.0 = 0_u32
+    (*_0 as agg#8).1.1 = (*_0 as agg#8).4
+    goto bb5
+  bb2:
+    _2 = &(*_0 as agg#8).4
+    call fn#4 _Gdrop_27Promise_3cf64_2c_20never_3e(_2) -> bb3
+  bb3:
+    _3 = &(*_0 as agg#8).2
+    call fn#6 _Gdrop_45fn_28never_29_20_3d_3e_20f64_20throws_20never(_3) -> bb4
+  bb4:
+    return 0_u32
+  bb5:
+    _4 = &(*_0 as agg#8).1
+    _5 = call fn#7 _V3stdP7preludeP7promiseN9settledOf_T14f64_2c_20never$poll(_4, _1) -> bb6
+  bb6:
+    _6 = eq _5, 0_u32
+    branch _6, bb7, bb8
+  bb7:
+    (*_0 as agg#8).0 = 1_u32
+    return 0_u32
+  bb8:
+    _9 = (*_4 as agg#6)
+    (*_0 as agg#8).3 = _9
+    _10 = call extern#3 velt_rt_microtask() -> bb12
+  bb9:
+    _7 = &(*_0 as agg#8).1
+    call fn#8 _V3stdP7preludeP7promiseN9settledOf_T14f64_2c_20never$drop(_7) -> bb10
+  bb10:
+    _8 = &(*_0 as agg#8).2
+    call fn#6 _Gdrop_45fn_28never_29_20_3d_3e_20f64_20throws_20never(_8) -> bb11
+  bb11:
+    return 0_u32
+  bb12:
+    (*_0 as agg#8).5 = _10
+    goto bb13
+  bb13:
+    _11 = call extern#1 velt_rt_fut_poll((*_0 as agg#8).5, _1) -> bb14
+  bb14:
+    _12 = eq _11, 0_u32
+    branch _12, bb15, bb16
+  bb15:
+    (*_0 as agg#8).0 = 2_u32
+    return 0_u32
+  bb16:
+    call extern#2 velt_rt_fut_drop((*_0 as agg#8).5) -> bb20
+  bb17:
+    call extern#2 velt_rt_fut_drop((*_0 as agg#8).5) -> bb18
+  bb18:
+    _13 = &(*_0 as agg#8).2
+    call fn#6 _Gdrop_45fn_28never_29_20_3d_3e_20f64_20throws_20never(_13) -> bb19
+  bb19:
+    return 0_u32
+  bb20:
+    _15 = eq (*_0 as agg#8).3.0, 1_u32
+    branch _15, bb23, bb22
+  bb21:
+    branch _14, bb24, bb25
+  bb22:
+    _14 = false
+    goto bb21
+  bb23:
+    _14 = true
+    goto bb21
+  bb24:
+    _16 = (*_0 as agg#8).2.0
+    _17 = (*_0 as agg#8).2.1
+    _18 = call (_16: fn(ptr) -> f64)(_17) -> bb26
+  bb25:
+    (*_0 as f64) = ((*_0 as agg#8).3 as agg#3).1.0
+    _20 = &(*_0 as agg#8).2
+    call fn#6 _Gdrop_45fn_28never_29_20_3d_3e_20f64_20throws_20never(_20) -> bb28
+  bb26:
+    (*_0 as f64) = _18
+    _19 = &(*_0 as agg#8).2
+    call fn#6 _Gdrop_45fn_28never_29_20_3d_3e_20f64_20throws_20never(_19) -> bb27
+  bb27:
+    (*_0 as agg#8).0 = 2147483647_u32
+    return 1_u32
+  bb28:
+    (*_0 as agg#8).0 = 2147483647_u32
+    return 1_u32
+  bb29:
+    return 0_u32
+}
+
+fn#6 internal _Gdrop_45fn_28never_29_20_3d_3e_20f64_20throws_20never(ptr) -> unit {
+  param _0: ptr
+  let _1: ptr
+  let _2: bool
+  let _3: ptr
+  let _4: bool
+  bb0:
+    _1 = (*_0 as agg#1).1
+    _2 = ne _1, 0_ptr
+    branch _2, bb2, bb1
+  bb1:
+    return ()
+  bb2:
+    _3 = (*_1 as agg#1).0
+    _4 = ne _3, 0_ptr
+    branch _4, bb3, bb1
+  bb3:
+    call (_3: fn(ptr) -> unit)(_1) -> bb4
+  bb4:
+    goto bb1
+}
+
+fn#7 internal _V3stdP7preludeP7promiseN9settledOf_T14f64_2c_20never$poll(ptr, ptr) -> u32 {
+  param _0: ptr [nonnull dereferenceable(40)] // state
+  param _1: ptr // cx
+  let _2: ptr
+  let _3: u32
+  let _4: bool
+  let _5: ptr
+  let _6: ptr
+  let _7: f64
+  let _8: agg#2
+  let _9: agg#6
+  let _10: ptr
+  let _11: u32
+  bb0:
+    _11 = (*_0 as agg#7).0
+    switch _11 [0 => bb1, 2147483648 => bb2, 1 => bb4, 2147483649 => bb8], default bb17
+  bb1:
+    (*_0 as agg#7).3 = false
+    (*_0 as agg#7).3 = true
+    (*_0 as agg#7).3 = false
+    (*_0 as agg#7).2 = (*_0 as agg#7).1
+    goto bb4
+  bb2:
+    _2 = &(*_0 as agg#7).1
+    call fn#4 _Gdrop_27Promise_3cf64_2c_20never_3e(_2) -> bb3
+  bb3:
+    return 0_u32
+  bb4:
+    _3 = call extern#1 velt_rt_fut_poll((*_0 as agg#7).2, _1) -> bb5
+  bb5:
+    _4 = eq _3, 0_u32
+    branch _4, bb6, bb7
+  bb6:
+    (*_0 as agg#7).0 = 1_u32
+    return 0_u32
+  bb7:
+    _6 = ptradd (*_0 as agg#7).2, 16_u64
+    _7 = (*_6 as f64)
+    call extern#2 velt_rt_fut_drop((*_0 as agg#7).2) -> bb13
+  bb8:
+    call extern#2 velt_rt_fut_drop((*_0 as agg#7).2) -> bb9
+  bb9:
+    branch (*_0 as agg#7).3, bb10, bb11
+  bb10:
+    _5 = &(*_0 as agg#7).1
+    call fn#4 _Gdrop_27Promise_3cf64_2c_20never_3e(_5) -> bb12
+  bb11:
+    return 0_u32
+  bb12:
+    goto bb11
+  bb13:
+    _8 = agg#2 { _7 }
+    (_9 as agg#3).0 = 0_u32
+    (_9 as agg#3).1 = _8
+    (*_0 as agg#6) = _9
+    branch (*_0 as agg#7).3, bb14, bb15
+  bb14:
+    _10 = &(*_0 as agg#7).1
+    call fn#4 _Gdrop_27Promise_3cf64_2c_20never_3e(_10) -> bb16
+  bb15:
+    (*_0 as agg#7).0 = 2147483647_u32
+    return 1_u32
+  bb16:
+    goto bb15
+  bb17:
+    return 0_u32
+}
+
+fn#8 internal _V3stdP7preludeP7promiseN9settledOf_T14f64_2c_20never$drop(ptr) -> unit {
+  param _0: ptr // state
+  let _1: u32
+  let _2: u32
+  bb0:
+    _1 = bitor (*_0 as agg#7).0, 2147483648_u32
+    (*_0 as agg#7).0 = _1
+    _2 = call fn#7 _V3stdP7preludeP7promiseN9settledOf_T14f64_2c_20never$poll(_0, 0_ptr) -> bb1
+  bb1:
+    return ()
+}
+
+fn#9 internal _V3stdP7preludeP7promiseN12promiseCatch_T25f64_2c_20never_2c_20never$drop(ptr) -> unit {
+  param _0: ptr // state
+  let _1: u32
+  let _2: u32
+  bb0:
+    _1 = bitor (*_0 as agg#8).0, 2147483648_u32
+    (*_0 as agg#8).0 = _1
+    _2 = call fn#5 _V3stdP7preludeP7promiseN12promiseCatch_T25f64_2c_20never_2c_20never$poll(_0, 0_ptr) -> bb1
+  bb1:
+    return ()
+}
+
+fn#10 internal _V1f$poll(ptr, ptr) -> u32 {
+  param _0: ptr [nonnull dereferenceable(16)] // state
+  param _1: ptr // cx
+  let _2: u32
+  bb0:
+    _2 = (*_0 as agg#9).0
+    switch _2 [0 => bb1, 2147483648 => bb2], default bb3
+  bb1:
+    (*_0 as f64) = 1.0_f64
+    (*_0 as agg#9).0 = 2147483647_u32
+    return 1_u32
+  bb2:
+    return 0_u32
+  bb3:
+    return 0_u32
+}
+
+fn#11 internal _V1f$drop(ptr) -> unit {
+  param _0: ptr // state
+  let _1: u32
+  let _2: u32
+  bb0:
+    _1 = bitor (*_0 as agg#9).0, 2147483648_u32
+    (*_0 as agg#9).0 = _1
+    _2 = call fn#10 _V1f$poll(_0, 0_ptr) -> bb1
+  bb1:
+    return ()
+}
+
+fn#12 internal _V4mainN17_7bclosure_230_7d() -> f64 {
+  let _0: u64
+  let _1: agg#0
+  let _2: ptr
+  let _3: agg#0
+  let _4: ptr
+  let _5: agg#0
+  let _6: ptr
+  let _7: ptr
+  let _8: ptr
+  let _9: i64
+  let _10: bool
+  bb0:
+    _0 = cast static#0 as u64
+    _1 = agg#0 { _0, 0_u64, 0_u64 }
+    _2 = &_1
+    _3 = ()
+    _4 = &_3
+    _6 = &_5
+    call extern#5 velt_rt_str_concat(_2, _4, _6) -> bb1
+  bb1:
+    _7 = &_5
+    call extern#6 velt_rt_write_str(1_u32, _7) -> bb2
+  bb2:
+    call extern#7 velt_rt_write_byte(1_u32, 10_u8) -> bb3
+  bb3:
+    _8 = &_5
+    _9 = cast (*_8 as agg#0).2 as i64
+    _10 = gt _9, 0_i64
+    branch _10, bb4, bb5
+  bb4:
+    call extern#8 velt_rt_str_drop(_8) -> bb7
+  bb5:
+    (*_8 as agg#0).0 = 0_u64
+    (*_8 as agg#0).1 = 0_u64
+    (*_8 as agg#0).2 = 0_u64
+    goto bb6
+  bb6:
+    return 0.0_f64
+  bb7:
+    goto bb6
+}
+
+fn#13 export velt_main() -> i32 {
+  let _0: u8
+  let _1: ptr
+  bb0:
+    _1 = &_0
+    call extern#9 velt_rt_block_on(fn#14, _1) -> bb1
+  bb1:
+    call extern#10 velt_rt_statics_drop(fn#15) -> bb2
+  bb2:
+    return 0_i32
+}
+
+fn#14 internal _Gsync_main_root(ptr, ptr) -> u32 {
+  param _0: ptr // state
+  param _1: ptr // cx
+  bb0:
+    call fn#0 _V4main() -> bb1
+  bb1:
+    return 1_u32
+}
+
+fn#15 internal _Gstatics_drop() -> unit {
+  bb0:
+    return ()
+}
+
+exit 101

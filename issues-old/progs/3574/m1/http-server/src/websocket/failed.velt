@@ -1,0 +1,87 @@
+// http-server (internal): the WebSocket a handler accepted (`acceptWebSocket`,
+// `upgradeWebSocket`) is kept on its response, so that when the handler then throws or panics
+// the server closes it with 1011 (internal error), as a request whose handler failed is answered
+// 500 (#2156). Without it the client would wait on an open socket nobody serves.
+
+import { WebSocket, WebSocketKeepAlive } from "velt/net/websocket";
+import { HttpResponse } from "../response";
+import { AcceptedSocket, SocketKeeper, SocketWatch } from "./watch";
+import { Http1Response } from "../http1/response";
+import { H2Response } from "../h2/response";
+
+/** Close code 1011: the server met a condition that kept it from serving the connection. */
+const INTERNAL_ERROR: i64 = 1011;
+
+/**
+ * Keeps `ws`, accepted on `res`'s connection or stream, for `closeFailedSocket`, and hands it
+ * to the server's keep-alive (`webSocketIdleTimeout`).
+ */
+export function keepSocket(res: HttpResponse, ws: WebSocket) {
+  let watch: SocketWatch | null = null;
+  if (res instanceof Http1Response) {
+    res.socket = new Accepted(ws);
+    watch = res.webSockets;
+  } else if (res instanceof H2Response) {
+    res.socket = new Accepted(ws);
+    watch = res.webSockets();
+  }
+  if (watch != null) {
+    const keeper = watch.keeper() ?? watch.keep(keepAlive(watch.times()));
+    keeper?.add(ws);
+  }
+}
+
+function keepAlive(times: [number, number]): SocketKeeper {
+  const [pingMs, idleMs] = times;
+  return new Keeper(new WebSocketKeepAlive({ pingInterval: pingMs, idleTimeout: idleMs }));
+}
+
+class Keeper implements SocketKeeper {
+  private alive: WebSocketKeepAlive;
+
+  constructor(alive: WebSocketKeepAlive) {
+    this.alive = alive;
+  }
+
+  add(ws: WebSocket) {
+    this.alive.add(ws);
+  }
+
+  stop() {
+    this.alive.stop();
+  }
+}
+
+class Accepted implements AcceptedSocket {
+  private ws: WebSocket;
+
+  constructor(ws: WebSocket) {
+    this.ws = ws;
+  }
+
+  async fail(): Promise<void> {
+    try {
+      await this.ws.close(INTERNAL_ERROR);
+    } catch (e) {
+      // The connection is gone already.
+    }
+  }
+}
+
+/**
+ * The handler of `res` failed: closes the WebSocket it accepted with 1011, after what it queued
+ * (nothing happens if it closed it already, or accepted none).
+ */
+export async function closeFailedSocket(res: HttpResponse) {
+  let ws: AcceptedSocket | null = null;
+  if (res instanceof Http1Response) {
+    ws = res.socket;
+    res.socket = null;
+  } else if (res instanceof H2Response) {
+    ws = res.socket;
+    res.socket = null;
+  }
+  if (ws != null) {
+    await ws.fail();
+  }
+}

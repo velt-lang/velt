@@ -1,0 +1,16 @@
+// reactivity/src/signal.ts: trap signatures, dynamic reads and writes by key
+get(obj, prop, receiver) { const value = Reflect.get(obj, prop); ... }
+arrayInstrumentations[method] = function (this: any, ...args: any[]) { ... }
+
+// server-renderer/src/server/state-signals.ts: indexing an any by a string | symbol
+get(target: any, prop: string | symbol) { return target[prop]; }
+set(target: any, prop: string | symbol, newValue: any) { target[prop] = newValue; return true; }
+
+// runtime-core: any in generic arguments, records and callbacks
+props: Record<string, any>;
+export type PluginInstallFn<Options = any> = (app: App, options?: Options) => void;
+ComponentSetupContext<any, any, any>
+(...args: any[]): any;
+
+// The `Function` type (12 uses), which behaves like a callable any
+type: string | typeof Fragment | Function;

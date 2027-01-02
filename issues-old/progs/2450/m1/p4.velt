@@ -1,0 +1,15 @@
+import { serve } from "velt/net/http/server";
+import { App, bodyLimit, rateLimit, Handler, Context } from "velt/net/http/router";
+const ok: Handler = async (req: Request) => new Response("ok");
+async function main() {
+  const h = bodyLimit(5)(ok);
+  const app = new App<{ n: number }>(() => ({ n: 0 }));
+  app.get("/", (c) => h(c.req));
+  const s = await serve({ port: 0 }, app.handler());
+  const r = await fetch(`http://127.0.0.1:${s.port}/`); console.log(r.status, await r.text());
+  await s.shutdown();
+  const t = await serve({ port: 0 }, bodyLimit(5)(ok));
+  const r2 = await fetch(`http://127.0.0.1:${t.port}/`); console.log(r2.status, await r2.text());
+  await t.shutdown();
+}
+main();

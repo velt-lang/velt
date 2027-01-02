@@ -1,0 +1,12 @@
+async function runMethod<S>(..., ctx: Ctx<S>, method: string, args: Value, chain: string[], deadline: f64): Promise<Reply> {
+  ...
+  ctx.chain = chain;
+  ctx.deadline = deadline;
+  return await m.invoke(ctx, args);
+}
+
+// and every actor-to-actor call reads them back:
+async call(type: string, key: string, method: string, argsJson: string): Promise<string> throws ActorError {
+  const r = await this.router.call(type, key, method, argsJson, this.chain, this.deadline);
+  ...
+}

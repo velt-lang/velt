@@ -1,0 +1,20 @@
+import { serve } from "velt/net/http/server";
+import { App, bodyLimit, rateLimit, cors, logger, requestId, serveStatic, Handler, Context } from "velt/net/http/router";
+const ok: Handler = async (req: Request) => new Response("ok");
+async function main() {
+  const a = shared(cors()(ok));
+  const b = shared(logger()(ok));
+  const c = shared(requestId()(ok));
+  const d = shared(bodyLimit(5)(ok));
+  const e = shared(rateLimit({ limit: 10, windowMs: 1000, key: (q: Request) => "k" })(ok));
+  const f = shared(serveStatic(".")(ok));
+  const rl = rateLimit({ limit: 10, windowMs: 1000, key: (q: Request) => "k" })(ok);
+  const m = shared(new Mutex<number>(0));
+  const app = new App<{ n: number }>(() => ({ n: 0 }));
+  app.get("/", (x) => rl(x.req));
+  const s = await serve({ port: 0 }, app.handler());
+  const r = await fetch(`http://127.0.0.1:${s.port}/`); console.log(r.status, await r.text());
+  await s.shutdown();
+  console.log("done");
+}
+main();

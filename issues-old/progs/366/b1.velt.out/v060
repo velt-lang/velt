@@ -1,0 +1,3 @@
+b1.velt:6:15: error: `Box<T>` refers to itself at a growing type argument (`Box<Box<T>>`), so a value of `Box<Box<i64>> | null` cannot be compiled
+  = note: Velt compiles each instantiation of a type separately, and each `Box<T>` needs one with a longer type argument, without end (TypeScript accepts the type); give the member a type that does not grow, or a `JsonValue`
+exit 1

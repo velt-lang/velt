@@ -1,0 +1,9 @@
+import { Channel, channel } from "velt/sync";
+class R { n: i64 = 1; [Symbol.dispose]() { console.log("dispose", this.n); } }
+class Holder {
+  r: R | null = null; busy: bool = false; ch = channel<R>(1);
+  put(x: R): void { if (this.busy) { this.ch.trySend(x); } else { this.r = x; } }
+}
+const h = shared(new Mutex(new Holder()));
+function park(r: R) { h.with((x) => x.put(r)); }
+function main() { park(new R()); console.log("ok"); }

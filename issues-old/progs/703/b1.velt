@@ -1,0 +1,23 @@
+// A Mutex.with callback can't throw, so validation inside the lock must catch and re-wrap errors.
+class Invalid extends Error {}
+
+class Stock {
+  left: i64 = 1;
+
+  take(n: i64): i64 throws Invalid {
+    if (n > this.left) {
+      throw new Invalid("not enough");
+    }
+    this.left -= n;
+    return this.left;
+  }
+}
+
+function main() {
+  const m = shared(new Mutex<Stock>(new Stock()));
+  try {
+    console.log(m.with((s) => s.take(2)));
+  } catch (e) {
+    console.log(e.message);
+  }
+}

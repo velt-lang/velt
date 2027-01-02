@@ -1,0 +1,4 @@
+type H = { "content-type": string };
+function f(h: H): string {
+  return h["content-type"];
+}

@@ -1,0 +1,11 @@
+interface N { val: string; m(s: string): number; }
+class Node1 implements N { val: string; constructor(v: string) { this.val = v; } m(s: string): number { this.val = s; return 0; } }
+const arr: N[] = [new Node1("a")];
+function clear(): string { arr.pop(); return "cleared"; }
+arr[0].m(clear());
+console.log(arr.length);
+class Box { inner: N; constructor(n: N) { this.inner = n; } }
+const box = new Box(new Node1("first"));
+function repl(): string { box.inner = new Node1("second"); return "replaced"; }
+box.inner.m(repl());
+console.log(box.inner.val);

@@ -1,0 +1,4 @@
+b1.velt:2:10: error: expected `)`, found `:`
+
+b1.velt:5:119: error: expected expression, found `...`
+exit 1

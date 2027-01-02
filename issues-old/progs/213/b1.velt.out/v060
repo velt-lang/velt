@@ -1,0 +1,4 @@
+b1.velt:1:32: error: expected identifier, found `,`
+
+b1.velt:9:1: error: expected expression, found `async`
+exit 1

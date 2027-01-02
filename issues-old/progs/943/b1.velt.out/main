@@ -1,0 +1,4 @@
+b1.velt:2:103: error: expected identifier, found `...`
+
+b1.velt:3:31: error: expected identifier, found `)`
+exit 1

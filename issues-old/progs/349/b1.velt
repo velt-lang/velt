@@ -1,0 +1,21 @@
+class Item {
+  v: i64 = 7;
+}
+
+class B {
+  constructor() {
+    this.show();
+  }
+  show() {}
+}
+
+class D extends B {
+  it: Item = new Item();
+  show() {
+    console.log(this.it.v); // Node: TypeError (this.it is undefined); Velt: reads a null pointer
+  }
+}
+
+function main() {
+  new D();
+}

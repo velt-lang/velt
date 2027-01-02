@@ -1,0 +1,5 @@
+function outer(lim: number): string {
+  function show(k: number, tag: string = "n" + lim): string { return tag + k; }
+  return show(2);
+}
+console.log(outer(3)); // Node: n32; Velt: cannot find `lim` in this scope

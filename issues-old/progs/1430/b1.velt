@@ -1,0 +1,4 @@
+const a: { items: number[] } = { items: [1] };
+({ items: a.items } = { items: [] });
+a.items.push(3);
+console.log(a.items); // Node [ 3 ]

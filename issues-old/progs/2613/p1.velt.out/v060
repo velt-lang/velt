@@ -1,0 +1,2 @@
+p1.velt:4:48: error: cannot infer the type of field `ch` from its initializer; write `ch: T = ...`
+exit 1

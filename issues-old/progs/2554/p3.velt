@@ -1,0 +1,5 @@
+interface Shape { area(): number; name: string; }
+class Sq implements Shape { name = "sq"; area() { return 4; } }
+const s: Shape = new Sq();
+const f = Object.freeze(s);
+console.log(f.area(), f.name);

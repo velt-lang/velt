@@ -1,0 +1,10 @@
+function atRunTime(v: i64): f32 {
+  return v as f32;
+}
+
+function main() {
+  const folded: f32[] = [1152921573326323713 as i64 as f32];
+  console.log(folded[0], atRunTime(1152921573326323713));
+  const other: f32[] = [9007199791611905 as i64 as f32];
+  console.log(other[0], atRunTime(9007199791611905));
+}

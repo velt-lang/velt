@@ -1,0 +1,6 @@
+function outer(lim: number): string {
+  function name(n: number): string { return "n" + n + lim; }
+  function show(k: number, tag: string = name(1)): string { return tag + k; }
+  return show(2);
+}
+console.log(outer(3)); // Node: n132; Velt: cannot find `name` in this scope

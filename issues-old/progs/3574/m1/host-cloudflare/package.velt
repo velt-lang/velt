@@ -1,0 +1,13 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "velt/cloudflare/host",
+  version: "0.1.0",
+  description: "Runs Velt programs on Cloudflare Workers: `velt build --host velt/cloudflare/host`",
+  host: {
+    target: "wasm32-unknown-unknown",
+    condition: "workers",
+    entry: "./src/worker.mjs",
+    scaffold: { "wrangler.toml": "./src/wrangler.toml" },
+  },
+};

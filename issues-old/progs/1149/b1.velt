@@ -1,0 +1,8 @@
+interface Src { read(): number; }
+function boom(): number { throw new RangeError("named"); }
+function mk(): Src { return { read: boom }; }
+function drive(x: Src): string {
+  const opts = { tag: () => "x" };
+  try { return opts.tag() + String(x.read()); } catch (e) { return "caught " + (e as Error).message; }
+}
+console.log(drive(mk()));

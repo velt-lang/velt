@@ -1,0 +1,16 @@
+p5.velt:2:16: error: no field `name` on type `<T>(T) => T`
+
+p5.velt:2:25: error: no field `length` on type `<T>(T) => T`
+
+p5.velt:5:15: error: no field `name` on type `(f64) => any`
+  = note: a function has no properties of its own here: give it a type with a call signature and the members (`interface F { (): void; x: number }`), cast it and write them right after (`const f = (() => {}) as F; f.x = 1;`)
+
+p5.velt:5:23: error: no field `length` on type `(f64) => any`
+  = note: a function has no properties of its own here: give it a type with a call signature and the members (`interface F { (): void; x: number }`), cast it and write them right after (`const f = (() => {}) as F; f.x = 1;`)
+
+p5.velt:6:22: error: no field `length` on type `(f64, f64, ...f64[]) => f64`
+  = note: a function has no properties of its own here: give it a type with a call signature and the members (`interface F { (): void; x: number }`), cast it and write them right after (`const f = (() => {}) as F; f.x = 1;`)
+
+p5.velt:6:39: error: no field `length` on type `(string, i64) => f64`
+  = note: a function has no properties of its own here: give it a type with a call signature and the members (`interface F { (): void; x: number }`), cast it and write them right after (`const f = (() => {}) as F; f.x = 1;`)
+exit 1

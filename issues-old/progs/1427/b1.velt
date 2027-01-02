@@ -1,0 +1,2 @@
+const r: Record<string, string | number> = { v: 3 };
+if (typeof r.v === "number") console.log(r.v * 2); // Node: 6

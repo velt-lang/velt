@@ -1,0 +1,10 @@
+p3.velt:1:45: error: overloaded interface methods are not supported yet: declare `on` once, with parameters that take every form (`a: string | number`)
+
+p3.velt:2:24: error: method `on` has a different signature than required by `E`
+
+p3.velt:4:22: error: mismatched types
+  = note: expected "a", found "b"
+
+p3.velt:4:27: error: mismatched types
+  = note: expected string, found f64
+exit 1

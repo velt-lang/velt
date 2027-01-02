@@ -1,0 +1,3 @@
+b1.velt:14:3: error: method `show` redefines a base class method
+  = note: mark it `override show(...)`
+exit 1

@@ -1,0 +1,8 @@
+b1.velt:4:81: error: expected expression, found `...`
+
+b1.velt:7:17: error: function implementation is missing or not immediately following the declaration of `computed`
+
+b1.velt:10:17: error: function implementation is missing or not immediately following the declaration of `useData`
+
+b1.velt:12:17: error: function implementation is missing or not immediately following the declaration of `lookupProvided`
+exit 1

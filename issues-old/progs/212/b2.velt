@@ -1,0 +1,14 @@
+// Copies freely: every copy refers to the same shards. (A class holding the shards' join
+// handles could not be shared: a promise has one owner.)
+export struct Host {
+  router: Router;
+  controls: Channel<Control>[];
+  done: Channel<i64>;
+  ...
+  async stop(): Promise<void> {
+    ...
+    for (let i: usize = 0; i < this.controls.length; i++) {
+      await this.done.receive();
+    }
+  }
+}

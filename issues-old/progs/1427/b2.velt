@@ -1,0 +1,3 @@
+function f(r: Record<string, any>) { return Object.keys(r).length; }
+const o = { label: "gg", z: 1 };
+console.log(f(o)); // Node: 2

@@ -1,0 +1,4 @@
+const env = await inbox.receive({ signal: AbortSignal.timeout(opts.idleAfterMs) });
+if (env == null) {
+  // closed and drained, or the signal fired: check `inbox.closed` / `signal.aborted`
+}

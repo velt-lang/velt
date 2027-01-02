@@ -1,0 +1,4 @@
+// two promise members
+function g(h: () => Promise<number> | Promise<string>) {}
+function k(h: () => number | Promise<number> | Promise<string>) {}
+async function main() { g(async () => 1); k(async () => 1); }

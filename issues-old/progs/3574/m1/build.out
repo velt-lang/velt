@@ -1,0 +1,5 @@
+error: could not find the Velt runtime library `libvelt_support.a`; searched:
+  /home/user/w/target/wasm32-unknown-unknown/debug/libvelt_support.a
+  /home/user/w/wasm32-unknown-unknown/target/libvelt_support.a
+  /home/user/w/target/lib/wasm32-unknown-unknown/libvelt_support.a
+build it with `cargo build -p velt_support --target wasm32-unknown-unknown` or set $VELT_SUPPORT_LIB

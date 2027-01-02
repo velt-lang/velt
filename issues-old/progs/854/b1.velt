@@ -1,0 +1,4 @@
+class C { count: number = 0; handle(req: Request): Response { this.count++; return new Response(`${this.count}`); } }
+const c = new C();
+await serve({ port: 0 }, async (req) => c.handle(req));
+// after 106 requests: Velt answers 1, Node 106

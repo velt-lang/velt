@@ -1,0 +1,2 @@
+b1.velt:2:48: error: cannot find `lim` in this scope
+exit 1

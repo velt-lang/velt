@@ -1,0 +1,15 @@
+b1.velt:9:3: error: this call may modify its argument, a `Item[]` read out of a `shared` value
+  = note: a shared value is read-only, since other tasks read it at the same time: pass a copy, or share a `Mutex`
+
+b1.velt:10:3: error: this call may modify its argument, a `Item[]` read out of a `shared` value
+  = note: a shared value is read-only, since other tasks read it at the same time: pass a copy, or share a `Mutex`
+
+b1.velt:11:3: error: this call may modify its argument, a `Item[]` read out of a `shared` value
+  = note: a shared value is read-only, since other tasks read it at the same time: pass a copy, or share a `Mutex`
+
+b1.velt:12:8: error: this call may modify its argument, a `Item[]` read out of a `shared` value
+  = note: a shared value is read-only, since other tasks read it at the same time: pass a copy, or share a `Mutex`
+
+b1.velt:13:11: error: this call may modify its argument, a `Store` read out of a `shared` value
+  = note: a shared value is read-only, since other tasks read it at the same time: pass a copy, or share a `Mutex`
+exit 1

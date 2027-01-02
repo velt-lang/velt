@@ -1,0 +1,14 @@
+// runtime-core/src/vnode-brand.ts, jsx-runtime.ts
+export const VNODE: unique symbol = Symbol('sigx:vnode');
+return { type: Text, props: EMPTY_PROPS, key: null, children: EMPTY_CHILDREN, dom: null, text, [VNODE]: true } as VNode;
+
+// reactivity/src/types.ts
+export const ComputedSymbol: unique symbol = Symbol('computed');
+export interface Computed<T> { readonly value: T; readonly [ComputedSymbol]: true; }
+
+// runtime-core/src/di/token.ts: a symbol factory typed as a generic function
+export const createToken = Symbol as unknown as <T>(description: string) => InjectionToken<T>;
+
+// runtime-core/src/defer.ts, server-renderer/src/node.ts
+provides?: Map<symbol, unknown>;
+if (Symbol.asyncIterator in source) { ... }

@@ -1,0 +1,4 @@
+for (let i = 0; i < 2; i++) {
+  conn.send("x");                    // iteration 2: conn is already inside the value
+  m.with((v) => { v.conn = conn; }); // stored as itself (no clone())
+}

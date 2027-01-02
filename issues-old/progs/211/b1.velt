@@ -1,0 +1,7 @@
+for (let i = 0; i < n; i++) {
+  spawn(runShard<C>(i, opts, inboxes[i], controls[i], router, config, done));
+}
+...
+const shard = shardOf(type, key, this.inboxes.length as i64) as usize;
+await this.inboxes[shard].send({ type, key, method, args, deadline, chain, reply });
+const r = await reply.receive();

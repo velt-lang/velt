@@ -1,0 +1,12 @@
+// reactivity/src/toSignal.ts
+type SignalKey<T> = Exclude<Extract<keyof T, string>, '$set'>;
+export type ToSignals<T extends object> = {
+    [K in keyof T as K extends SignalKey<T> ? K : never]: PropertySignal<T[K]>;
+};
+// runtime-core/src/component-types.ts
+type ExtractModelBindings<T> = T extends { __modelBindings?: infer M } ? NonNullable<M> : {};
+type ModelPropName<K extends string> = K extends "model" ? "model" : `model:${K}`;
+type _OptionalKeys<T> = { [K in keyof T]: undefined extends T[K] ? K : never }[keyof T];
+readonly [K in keyof TProps]-?: K extends keyof D ? NonNullable<TProps[K]> : TProps[K];
+// runtime-core/src/all.ts
+type ValuesOf<S> = { [K in keyof S]: S[K] extends AsyncState<infer V> ? V : never };

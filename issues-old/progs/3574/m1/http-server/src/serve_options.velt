@@ -1,0 +1,69 @@
+// http-server (internal): `HttpServeOptions`, what `serveHttp` and `serve` take: the address,
+// TLS, HTTP/2, and the limits and timeouts of a connection.
+
+import { TlsListenOptions } from "velt/net";
+
+/** Where and how a server listens (docs/serve-http.md). */
+export type HttpServeOptions = {
+  port: number;
+  host?: string;
+  /** The largest request head accepted, in bytes (431 beyond it). Default 16 KiB, as Node's. */
+  maxHeadSize?: number;
+  /** The most headers a request may have (431 beyond them). Default 100. */
+  maxHeaders?: number;
+  /**
+   * The most connections open at once, idle ones and WebSockets too: one more is closed as it is
+   * accepted, as with Node's `server.maxConnections`, so 0 lets none in. Default: no limit but the
+   * system's.
+   */
+  maxConnections?: number;
+  /** The largest request body accepted, in bytes (413 beyond it). Default 8 MiB. */
+  maxBodySize?: number;
+  /**
+   * Milliseconds a connection may wait for its next request (or the rest of one) before it is
+   * closed. Default 5000, as Node's `keepAliveTimeout`.
+   */
+  idleTimeout?: number;
+  /** Serve HTTPS: the certificate chain and key (PEM text), as `listenTls` takes them. */
+  tls?: TlsListenOptions;
+  /**
+   * Milliseconds a request's head may take to arrive in full, from its first byte (408 after,
+   * however steadily it trickles in). Default 60000, as Node's `headersTimeout`.
+   */
+  headersTimeout?: number;
+  /**
+   * Milliseconds a request's body may take to arrive, from its head (408 after). Default
+   * 300000, as Node's `requestTimeout`.
+   */
+  requestTimeout?: number;
+  /**
+   * Milliseconds a client may take nothing of what was written to it before its connection is
+   * closed (over HTTP/2, also a stream's window kept closed, which resets the stream): a client
+   * that never reads its response. One that reads slowly is not closed. The handler's write
+   * throws `IoError` `ETIMEDOUT` (`ECONNRESET` for a reset stream), and `signal()` aborts. Default
+   * 60000, as nginx's `send_timeout`; 0 (or `Infinity`) never closes one for that, as Node's `server.timeout`.
+   */
+  writeTimeout?: number;
+  /**
+   * Serve HTTP/2 too: over TLS (there the default is true) when the client chooses it with ALPN
+   * ("h2"), over plain TCP (there the default is false) when it starts with the HTTP/2 preface
+   * (h2c with prior knowledge), as a proxy told to speak HTTP/2 to the server does.
+   */
+  http2?: bool;
+  /** HTTP/2's SETTINGS_MAX_CONCURRENT_STREAMS: requests of a connection at once. Default 128. */
+  maxConcurrentStreams?: number;
+  /**
+   * Milliseconds after which a WebSocket connection nothing arrived from is pinged (a live
+   * client answers with a pong). Default 30000; 0 sends no pings.
+   */
+  webSocketPingInterval?: number;
+  /**
+   * Milliseconds after which a WebSocket connection nothing arrived from (no pong, no message)
+   * while it was being read is closed with 1001 (going away): a client gone without a close
+   * frame. Default 120000, as Bun's `idleTimeout`; 0 never closes one for that.
+   */
+  webSocketIdleTimeout?: number;
+};
+
+/** A request body larger than this is refused (413), unless `maxBodySize` says otherwise. */
+export const MAX_BODY: number = 8388608;

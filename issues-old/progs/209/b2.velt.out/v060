@@ -1,0 +1,11 @@
+b2.velt:1:16: error: cannot find `decode` in this scope
+
+b2.velt:1:37: error: `await` is only allowed inside async functions
+  = note: mark the enclosing function or arrow `async`
+
+b2.velt:1:43: error: cannot find `ctx` in this scope
+
+b2.velt:1:63: error: cannot find `from` in this scope
+
+b2.velt:1:1: error: `main` function not found in the root module
+exit 1

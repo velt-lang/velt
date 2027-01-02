@@ -1,0 +1,2 @@
+p4.velt:1:39: error: overloaded interface methods are not supported yet: declare `log` once, with parameters that take every form (`a: string | number`)
+exit 1

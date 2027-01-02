@@ -1,0 +1,85 @@
+// velt/net/http (internal): `H2Options`, the limits an HTTP/2 connection serves with, and their
+// defaults.
+
+import { ConnectionLimit } from "../connection_limit";
+import { TcpStream } from "velt/net";
+import { AbortSignal } from "velt/task";
+import { HttpRequest } from "../request";
+import { HttpResponse } from "../response";
+import { SocketWatch } from "../websocket/watch";
+import { WRITE_MS } from "../unsent";
+
+/// An HTTP/2 connection's limits.
+export type H2Options = {
+  /// SETTINGS_MAX_CONCURRENT_STREAMS: requests whose handlers run at once (default 128).
+  maxConcurrentStreams: i64;
+  /// SETTINGS_INITIAL_WINDOW_SIZE: request body bytes a stream may send before the handler reads
+  /// them (default 256 KiB).
+  streamWindow: i64;
+  /// The connection's receive window: request body bytes of all streams not yet read (1 MiB).
+  connectionWindow: i64;
+  /// SETTINGS_MAX_HEADER_LIST_SIZE: the largest request head (16 KiB, as HTTP/1.1's
+  /// `maxHeadSize`); a larger one gets 431.
+  maxHeaderListSize: i64;
+  /// The largest body `body()` collects (8 MiB).
+  maxBodySize: i64;
+  /// Milliseconds a connection without streams stays open (5000).
+  idleTimeout: number;
+  /// Milliseconds a request's body may take to arrive, from its head (300000, as HTTP/1.1's
+  /// `requestTimeout`): a handler reading it after that gets `IoError` `ETIMEDOUT` (408).
+  requestTimeout: i64;
+  /// Milliseconds a client may take nothing of what is to be sent, on the connection or on a stream
+  /// whose window it keeps closed (60000; 0: no limit, `writeTimeout`).
+  writeTimeout: number;
+  /// What watches the server's WebSockets (`webSocketIdleTimeout`), if anything does.
+  webSockets?: SocketWatch | null;
+};
+
+/// Whether a server speaks HTTP/2, as a type: `SpeaksH2` (h2/serve.velt) or `NoHttp2`. The server's
+/// code takes it as a type parameter, so a program whose servers all say `http2: false`, which use
+/// `NoHttp2` alone, builds none of HTTP/2 (`serveHttp`'s variants, serve.velt).
+export interface Http2 {
+  /// Serves `conn` as HTTP/2 with the limits `opts` until it ends. True for a socket handed over to linger.
+  serve(
+    conn: TcpStream,
+    initial: u8[],
+    opts: H2Options,
+    stopped: AbortSignal,
+    limit: shared<Mutex<ConnectionLimit>> | null,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  ): Promise<bool>;
+}
+
+/// No HTTP/2: never asked to serve, as such a server has no HTTP/2 limits.
+export class NoHttp2 implements Http2 {
+  async serve(
+    conn: TcpStream,
+    initial: u8[],
+    opts: H2Options,
+    stopped: AbortSignal,
+    limit: shared<Mutex<ConnectionLimit>> | null,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  ): Promise<bool> {
+    conn.close();
+    return false;
+  }
+}
+
+/// The defaults, with the HTTP/1.1 server's limits where they apply.
+export function h2Options(
+  maxHeaderListSize: i64 = 16384,
+  maxBodySize: i64 = 8388608,
+  idleTimeout: number = 5000,
+  requestTimeout: i64 = 300000,
+): H2Options {
+  return {
+    maxConcurrentStreams: 128,
+    streamWindow: 262144,
+    connectionWindow: 1048576,
+    maxHeaderListSize: maxHeaderListSize,
+    maxBodySize: maxBodySize,
+    idleTimeout: idleTimeout,
+    requestTimeout: requestTimeout,
+    writeTimeout: WRITE_MS,
+  };
+}

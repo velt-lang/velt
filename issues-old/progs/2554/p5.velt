@@ -1,0 +1,7 @@
+interface User { name: string; tags: string[]; }
+const u: User = { name: "a", tags: [] };
+const g = Object.assign(u, { name: "b" });
+console.log(g.name, u.name);
+const f: User = Object.freeze(u);
+console.log(f.name, Object.isFrozen(f), Object.isFrozen(u));
+Object.defineProperty(g, "x", { value: 1, configurable: true });

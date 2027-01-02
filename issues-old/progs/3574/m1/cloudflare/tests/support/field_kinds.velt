@@ -1,0 +1,94 @@
+// Shared by the row tests: one row type per kind of field.
+import { outcomes } from "./cells";
+
+enum Size {
+  Small = "a",
+  Large = "b",
+}
+
+enum Level {
+  One = 1,
+  Two = 2,
+}
+
+class City {
+  city: string = "";
+}
+
+class Holder {
+  v: i64 = 7;
+  extra: string | null = null;
+}
+
+type I64 = { v: i64 };
+type U8 = { v: u8 };
+type F64 = { v: f64 };
+type Bool = { v: bool };
+type Text = { v: string };
+type Bytes = { v: u8[] };
+type NullI64 = { v: i64 | null };
+type NullText = { v: string | null };
+type NullBytes = { v: u8[] | null };
+type OptI64 = { v?: i64 };
+type OptText = { v?: string };
+type OptNull = { v?: i64 | null };
+type OptBytes = { v?: u8[] };
+type StringEnum = { v: Size };
+type NumberEnum = { v: Level };
+type Words = { v: "a" | "b" };
+type NullWords = { v: "a" | "b" | null };
+type OptWords = { v?: "a" | "b" };
+type Numbers = { v: 1 | 2 };
+type One = { v: "a" };
+type Ints = { v: i64[] };
+type NullInts = { v: i64[] | null };
+type Pair = { v: [i64, i64] };
+type Nested = { v: { city: string } };
+type OptNested = { v?: { city: string } };
+type Class = { v: City };
+type Mixed = { v: string | i64 };
+type Dynamic = { v: JsonValue };
+type Names = { v: Record<string, string> };
+
+/** What each kind of field makes of each kind of value. */
+export function fieldKinds(): string[] {
+  const out: string[] = [];
+  const add = (lines: string[]) => {
+    for (const l of lines) {
+      out.push(l);
+    }
+  };
+  add(outcomes<I64>("i64", (r) => JSON.stringify(r)));
+  add(outcomes<U8>("u8", (r) => JSON.stringify(r)));
+  add(outcomes<F64>("f64", (r) => JSON.stringify(r)));
+  add(outcomes<Bool>("bool", (r) => JSON.stringify(r)));
+  add(outcomes<Text>("string", (r) => JSON.stringify(r)));
+  add(outcomes<Bytes>("u8[]", (r) => JSON.stringify(r)));
+  add(outcomes<NullI64>("i64 | null", (r) => JSON.stringify(r)));
+  add(outcomes<NullText>("string | null", (r) => JSON.stringify(r)));
+  add(outcomes<NullBytes>("u8[] | null", (r) => JSON.stringify(r)));
+  add(outcomes<OptI64>("v?: i64", (r) => `${"v" in r} ${JSON.stringify(r)}`));
+  add(outcomes<OptText>("v?: string", (r) => `${"v" in r} ${JSON.stringify(r)}`));
+  add(outcomes<OptNull>("v?: i64 | null", (r) => `${"v" in r} ${JSON.stringify(r)}`));
+  add(outcomes<OptBytes>("v?: u8[]", (r) => `${"v" in r} ${JSON.stringify(r)}`));
+  add(outcomes<StringEnum>("string enum", (r) => JSON.stringify(r)));
+  add(outcomes<NumberEnum>("number enum", (r) => JSON.stringify(r)));
+  add(outcomes<Words>(`"a" | "b"`, (r) => JSON.stringify(r)));
+  add(outcomes<NullWords>(`"a" | "b" | null`, (r) => JSON.stringify(r)));
+  add(outcomes<OptWords>(`v?: "a" | "b"`, (r) => `${"v" in r} ${JSON.stringify(r)}`));
+  add(outcomes<Numbers>("1 | 2", (r) => JSON.stringify(r)));
+  add(outcomes<One>(`"a"`, (r) => JSON.stringify(r)));
+  add(outcomes<Ints>("i64[]", (r) => JSON.stringify(r)));
+  add(outcomes<NullInts>("i64[] | null", (r) => JSON.stringify(r)));
+  add(outcomes<Pair>("[i64, i64]", (r) => JSON.stringify(r)));
+  add(outcomes<Nested>("{ city }", (r) => JSON.stringify(r)));
+  add(outcomes<OptNested>("v?: { city }", (r) => `${"v" in r} ${JSON.stringify(r)}`));
+  add(outcomes<Class>("class City", (r) => JSON.stringify(r)));
+  add(outcomes<Mixed>("string | i64", (r) => JSON.stringify(r)));
+  add(outcomes<Dynamic>("JsonValue", (r) => JSON.stringify(r)));
+  add(outcomes<Names>("Record<string, string>", (r) => JSON.stringify(r)));
+  add(outcomes<Holder>("class with defaults", (r) => JSON.stringify(r)));
+  add(outcomes<JsonValue>("a row as a JsonValue", (r) => JSON.stringify(r)));
+  add(outcomes<Record<string, JsonValue>>("a row as a record", (r) => JSON.stringify(r)));
+  return out;
+}

@@ -1,0 +1,9 @@
+class A extends Error {}
+async function main() {
+  const h = spawn(work());
+  try {
+    throw new A("x");
+  } finally {
+    await h;          // resumes on another worker
+  }
+}

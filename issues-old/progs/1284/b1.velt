@@ -1,0 +1,4 @@
+type Base = { id: number }; type Full = { id: number; name: string };
+const s = new Set<Base>(); const f: Full = { id: 1, name: "n" };
+s.add(f); console.log(s.has(f), s.size);   // Node: true 1
+// error: a value of type `Full` converts to `Base` by copying its fields, and this program uses `Base` values as keys compared by identity

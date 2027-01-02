@@ -1,0 +1,341 @@
+// http-server (internal): `serveHttp`, the HTTP server written in Velt on velt/net
+// (docs/serve-http.md): it binds, accepts, and serves each connection on a task of its own
+// (http1/connection.velt, and HTTP/2 in h2/). Nothing on the request path is module state (#1487).
+
+import { variant } from "velt/compiler";
+import { lookupOne } from "velt/net/dns";
+import { listen, listenTls, reusePortSpreads, spreadsConnections, TcpListener } from "velt/net";
+import { AbortController, AbortSignal, workerCount } from "velt/task";
+import { joinStop } from "velt/dev";
+import { SocketWatch } from "./websocket/watch";
+import { ConnectionLimit } from "./connection_limit";
+import { TlsLimit } from "./tls_limit";
+import { H2Options, h2Options, Http2, NoHttp2 } from "./h2/options";
+import { SpeaksH2 } from "./h2/serve";
+import { acceptEach, acceptOn, closeAll, OwnListeners } from "./accept";
+import { HEADERS_MS, IDLE_MS, Limits, REQUEST_MS } from "./http1/connection";
+import { newSpares } from "./http1/spare";
+import { byteClasses } from "./http1/head_parser";
+import { HeadParts } from "./http1/head_parts";
+import { HttpRequest } from "./request";
+import { HttpResponse } from "./response";
+import { HttpServeOptions, MAX_BODY } from "./serve_options";
+import { HttpServer } from "./server";
+import { timeLimit } from "./time_limit";
+import { WRITE_MS } from "./unsent";
+
+const DEFAULT_HOST = "127.0.0.1";
+/// A request head (request line and headers) larger than this is refused (431), as Node's
+/// `maxHeaderSize`.
+const MAX_HEAD: number = 16384;
+/// A request with more headers than this is refused (431).
+const MAX_HEADERS: number = 100;
+/// How quiet a WebSocket gets before it is pinged, and before it is closed, by default (Bun's
+/// `idleTimeout` is 120 s).
+const PING_MS: number = 30000;
+const WEBSOCKET_IDLE_MS: number = 120000;
+
+/**
+ * Binds `host:port` (default host 127.0.0.1; port 0 picks a free port) and serves `handler` in
+ * the background: an `async` handler answers each request through `res` (`res.send(...)`). A
+ * handler that throws, or returns without sending, gets a 500 or an empty 200.
+ */
+@variant(
+  "serveHttp1Default",
+  { arg: 0, lacks: "tls" },
+  { arg: 0, lacks: "host" },
+  { arg: 0, lacks: "http2" },
+)
+@variant(
+  "serveHttp1Default",
+  { arg: 0, lacks: "tls" },
+  { arg: 0, lacks: "host" },
+  { arg: 0, field: "http2", oneOf: [false] },
+)
+@variant("serveHttp1Plain", { arg: 0, lacks: "tls" }, { arg: 0, lacks: "http2" })
+@variant("serveHttp1Plain", { arg: 0, lacks: "tls" }, { arg: 0, field: "http2", oneOf: [false] })
+@variant("serveHttp1", { arg: 0, field: "http2", oneOf: [false] })
+@variant("serveHttpPlain", { arg: 0, lacks: "tls" })
+export async function serveHttp(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+): Promise<HttpServer> {
+  return await serveAny(opts, handler, new SpeaksH2());
+}
+
+/**
+ * `serveHttp` with `http2: false` written in its options (`@variant` makes such a call this one): a
+ * program that serves only so neither checks nor builds the HTTP/2 server.
+ */
+export async function serveHttp1(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+): Promise<HttpServer> {
+  return await serveAny(opts, handler, new NoHttp2());
+}
+
+/** `serveHttp`, with TLS when the options say so, and HTTP/2 as `http2` serves it. */
+async function serveAny<H extends Http2>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  http2: H,
+): Promise<HttpServer> {
+  const addr = addressOf(opts);
+  const tls = opts.tls;
+  if (tls == null) {
+    return await serveAt(
+      opts,
+      handler,
+      addr,
+      http2,
+      ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null,
+    );
+  }
+  // HTTP/2 first when the client offers it (ALPN), unless the options chose the protocols.
+  const alpn = tls.alpn ?? ((opts.http2 ?? true) ? ["h2", "http/1.1"] : ["http/1.1"]);
+  const listener = await listenTls(addr, { ...tls, alpn: alpn });
+  const max = opts.maxConnections;
+  const limit = max === undefined || Number.isNaN(max) ? null : new TlsLimit(max);
+  return await serveOn(opts, handler, listener, true, "", http2, limit);
+}
+
+/**
+ * `serveHttp` with options written without `tls`, but with `http2` (`@variant` makes such a call this one): a
+ * program that serves only so neither loads nor builds the TLS server (velt/net's `listenTls`).
+ */
+export async function serveHttpPlain(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+): Promise<HttpServer> {
+  return await serveAt(
+    opts,
+    handler,
+    addressOf(opts),
+    new SpeaksH2(),
+    ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null,
+  );
+}
+
+/**
+ * `serveHttp` with options written without `tls`, and without `http2` or with `http2: false`: a
+ * program that serves only so builds neither.
+ */
+export async function serveHttp1Plain(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+): Promise<HttpServer> {
+  return await serveAt(
+    opts,
+    handler,
+    addressOf(opts),
+    new NoHttp2(),
+    ownListeners() ? await inDigits(opts.host ?? DEFAULT_HOST) : null,
+  );
+}
+
+/** Plain HTTP/1 with no host option. The default is already numeric, so no DNS lookup is needed. */
+export async function serveHttp1Default(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+): Promise<HttpServer> {
+  return await serveAt(
+    opts,
+    handler,
+    addressOf(opts),
+    new NoHttp2(),
+    ownListeners() ? DEFAULT_HOST : null,
+  );
+}
+
+/**
+ * A plain server on `addr`. With a numeric `host`, bind one listener per worker, the others
+ * once the first connection came (`acceptEach`).
+ */
+async function serveAt<H extends Http2>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  addr: string,
+  http2: H,
+  host: string | null,
+): Promise<HttpServer> {
+  if (host == null) {
+    return await serveOn(opts, handler, await listen(addr), false, "", http2);
+  }
+  // A port another socket has (this program's own servers included) fails as without
+  // `reusePort`, which would let this server join the other's share of it. Not by a listener
+  // opened and closed first: it reset the clients that connected to it meanwhile.
+  const first = await listen(`${host}:${opts.port}`, { reusePort: true, exclusive: true });
+  return await serveOn(opts, handler, first, false, `${host}:${first.port}`, http2);
+}
+
+/**
+ * The numeric address for a listener per worker, or null for a single listener. Look up a name once
+ * so every listener binds the same address without a later lookup (`OwnListeners`). Null for a
+ * name that isn't found: `listen` says so.
+ */
+async function inDigits(host: string): Promise<string | null> {
+  let digits = true;
+  for (let i = 0; i < host.length && digits; i++) {
+    const c = host.charCodeAt(i);
+    digits = c == 46 || c == 58 || (c >= 48 && c <= 57);
+  }
+  if (digits || host.includes(":")) {
+    return host;
+  }
+  try {
+    const found = await lookupOne(host);
+    return found.includes(":") ? `[${found}]` : found;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * How a server on several workers takes its connections, `VELT_SERVE_ACCEPT` (for A/B rows):
+ * - by default, each worker accepts on a listener of its own where the OS spreads a port's
+ *   connections over its listeners (`reusePortSpreads()`: Linux); else as `one`: workers that
+ *   all accept on one listener take its connections in no set order (on Windows one worker may
+ *   take every connection while the others wait);
+ * - `shared`: each worker accepts on the one listener;
+ * - `one`: one task accepts, and hands each connection to the workers in turn (`acceptOn`).
+ */
+function acceptMode(): string {
+  return process.env.VELT_SERVE_ACCEPT ?? "";
+}
+
+/** Does each worker of a plain (not TLS) server listen on the port itself (`acceptMode`)? */
+function ownListeners(): bool {
+  return acceptMode() == "" && reusePortSpreads() && spreadsConnections() && workerCount() > 1;
+}
+
+/** Where `serveHttp` binds: `host:port`, the host 127.0.0.1 by default. */
+function addressOf(opts: HttpServeOptions): string {
+  return `${opts.host ?? DEFAULT_HOST}:${opts.port}`;
+}
+
+// `serveHttp` on `listener`, bound for it (`secure`: with TLS), and with `later` (not "") on the
+// listeners of the other workers, bound at `later` (its port shared: `ownListeners`) once the
+// first connection came. `http2` serves its HTTP/2.
+async function serveOn<H extends Http2>(
+  opts: HttpServeOptions,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  listener: TcpListener,
+  secure: bool,
+  later: string,
+  http2: H,
+  tlsLimit: ConnectionLimit | null = null,
+): Promise<HttpServer> {
+  const maxHead = (opts.maxHeadSize ?? MAX_HEAD) as i64;
+  const maxBody = (opts.maxBodySize ?? MAX_BODY) as i64;
+  let h2: H2Options | null = null;
+  if (opts.http2 ?? secure) {
+    const o = h2Options(
+      maxHead,
+      maxBody,
+      timeLimit(opts.idleTimeout, IDLE_MS),
+      timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
+    );
+    o.maxConcurrentStreams = (opts.maxConcurrentStreams ?? 128) as i64;
+    o.writeTimeout = timeLimit(opts.writeTimeout, WRITE_MS);
+    h2 = o;
+  }
+  const stop = new AbortController();
+  // Under `velt dev` the server also stops when the next version is about to start (velt/dev).
+  const dev = joinStop();
+  const stopped = dev == null ? stop.signal : AbortSignal.any([stop.signal, dev]);
+  // One keep-alive for the server's WebSockets: its task starts with the first one, and it
+  // stops once every connection has ended (the accept loops).
+  const pingMs = opts.webSocketPingInterval ?? PING_MS;
+  const idleMs = opts.webSocketIdleTimeout ?? WEBSOCKET_IDLE_MS;
+  let webSockets: SocketWatch | null = null;
+  if (pingMs > 0 || idleMs > 0) {
+    webSockets = new SocketWatch(pingMs, idleMs);
+  }
+  if (h2 != null) {
+    h2.webSockets = webSockets;
+  }
+  const maxHeaders = (opts.maxHeaders ?? MAX_HEADERS) as i64;
+  const idle = timeLimit(opts.idleTimeout, IDLE_MS) as i64;
+  const limits =
+    ({
+      headMs: timeLimit(opts.headersTimeout, HEADERS_MS) as i64,
+      requestMs: timeLimit(opts.requestTimeout, REQUEST_MS) as i64,
+      writeMs: timeLimit(opts.writeTimeout, WRITE_MS),
+      maxHeaders: maxHeaders,
+      connections:
+        opts.maxConnections === undefined || Number.isNaN(opts.maxConnections)
+          ? null
+          : shared(
+            new Mutex<ConnectionLimit>(tlsLimit ?? new ConnectionLimit(opts.maxConnections)),
+          ),
+      webSockets: webSockets,
+      parts: shared(new HeadParts()),
+      classes: shared(byteClasses()),
+      spares: newSpares(),
+      told: shared(new Atomic<bool>(false)),
+    } as Limits);
+  if (dev != null) {
+    const closing = spawn(closeWhen(stopped, listener));
+  }
+  const reload = dev != null;
+  // Spread over the workers when there are several, in a program with module state too (its
+  // handlers that touch it take the module lock for each poll): each accepts the connections it
+  // serves on a listener of its own (`acceptEach`, or on the one with `VELT_SERVE_ACCEPT=shared`),
+  // or else, and with one worker, one task hands them out in turn (`acceptOn`).
+  let done: Promise<void>;
+  const workers = listener.workers() as i64;
+  // The other workers' listeners (`later`), which `close()` closes with the first.
+  const own = shared(new Mutex(new OwnListeners()));
+  if (workers > 1 && (later != "" || acceptMode() == "shared")) {
+    done = spawn(
+      acceptEach(
+        listener,
+        later,
+        own,
+        handler,
+        maxHead,
+        maxBody,
+        idle,
+        limits,
+        stopped,
+        reload,
+        h2,
+        http2,
+        secure,
+        workers,
+      ),
+    );
+  } else {
+    done = spawn(
+      acceptOn(
+        listener,
+        -1,
+        workers,
+        handler,
+        maxHead,
+        maxBody,
+        idle,
+        limits,
+        stopped,
+        reload,
+        h2,
+        http2,
+        secure,
+        null,
+        shared(0),
+      ),
+    );
+  }
+  // All closed at once, so the port is free when `close()` returns (#1020).
+  const close = (): void => {
+    listener.close();
+    closeAll(own);
+  };
+  return new HttpServer(listener.port, close, stop, done);
+}
+
+/** Stops accepting once `stopped` is aborted (`close()` stops the listener itself). */
+async function closeWhen(stopped: AbortSignal, listener: TcpListener) {
+  await stopped.whenAborted();
+  listener.close();
+}

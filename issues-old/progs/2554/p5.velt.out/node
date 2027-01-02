@@ -1,0 +1,15 @@
+b b
+b true true
+t.mts:7
+Object.defineProperty(g, "x", { value: 1, configurable: true });
+       ^
+
+TypeError: Cannot define property x, object is not extensible
+    at Function.defineProperty (<anonymous>)
+    at <anonymous> (t.mts:7:8)
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)
+    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)
+
+Node.js v22.24.0
+exit 1

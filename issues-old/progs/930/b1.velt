@@ -1,0 +1,9 @@
+// reactivity/src/effect.ts
+run<T>(fn: () => T): T | undefined;
+link.prevActive = undefined;
+// runtime-core/src/renderer.ts
+function patch(oldVNode: VNode, newVNode: VNode, container: HostElement, parentNS: boolean | undefined = undefined) { ... }
+// runtime-core/src/component-types.ts
+type _OptionalKeys<T> = { [K in keyof T]: undefined extends T[K] ? K : never }[keyof T];
+// runtime-core/src/async/cell.ts
+if (isLiveClient()) void startRun(false);

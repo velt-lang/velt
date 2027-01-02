@@ -1,0 +1,5 @@
+b1.velt:3:7: error: cannot find `serve` in this scope
+
+b1.velt:3:33: error: type annotations needed for parameter `req`
+  = note: annotate it (`(x: i64) => ...`) or pass the function where a function type is expected
+exit 1

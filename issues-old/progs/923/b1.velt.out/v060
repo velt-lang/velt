@@ -1,0 +1,8 @@
+b1.velt:13:9: error: the `?` operator was removed
+  = note: a call that throws propagates its error automatically: remove the `?`
+  = note: for errors as values, return a union (`User | NotFound`) and narrow it
+
+b1.velt:13:10: error: expected `;`, found `:`
+
+b1.velt:14:39: error: expected expression, found `...`
+exit 1

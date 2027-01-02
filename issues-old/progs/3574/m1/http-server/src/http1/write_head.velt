@@ -1,0 +1,163 @@
+// http-server (internal): `writeHead`, the head of an HTTP/1.1 response (`Http1Response`): its
+// status line, `Server`, `Date`, the content type, the body's framing (`Content-Length`, chunks,
+// or none) and `Connection`, then the handler's headers, into the connection's `Out`; and
+// `setHeader`, how the handler sets those.
+
+import { TcpStream } from "velt/net";
+import { statusText } from "velt/net/http";
+import { lengthValue } from "../fields";
+import { oneChunk } from "./chunks";
+import { Out } from "./out";
+import { Http1Response } from "./response";
+
+const SP: u8 = 32;
+
+/**
+ * Writes the head of `r`: content type `parts.types[type]` (or `custom` when `type` < 0) unless
+ * the handler set one; `length` < 0 starts a streamed body, chunked, and `length` >= 0 with
+ * `streamed` one of that length. Throws if a response was started.
+ */
+export function writeHead(
+  r: Http1Response,
+  type: i64,
+  custom: string | null,
+  length: i64,
+  streamed: bool = false,
+) {
+  if (r.done && !r.clientGone()) {
+    throw new Error("the response was already sent");
+  }
+  if (custom != null) {
+    r.out.checkValue("content-type", custom);
+  }
+  r.done = true;
+  const out = r.out;
+  // A client that holds its body back until `100 Continue`: a streamed head goes out before
+  // the handler may read the body, so the 100 goes first, as Node sends it, and the connection
+  // stays open. A head written at once stays buffered until the handler returns, so a read
+  // before that still sends its 100 ahead of it.
+  const req = r.request;
+  if ((length < 0 || streamed) && req.expectsContinue && !req.continueSent) {
+    req.continueSent = true;
+    out.bytes(r.parts.continue_);
+  }
+  const code = r.statusCode as i64;
+  // No body (RFC 9110 §6.4.1): for HEAD the head says what GET's body would be, for 1xx, 204
+  // and 304 there is none to describe.
+  const noContent = (code >= 100 && code < 200) || code == 204 || code == 304;
+  r.noBody = r.headOnly || noContent;
+  if (code == 200 && !r.hasServer) {
+    out.bytes(r.parts.ok);
+  } else {
+    out.bytes(r.parts.statusStart);
+    out.number(code);
+    out.byte(SP);
+    out.text(statusText(r.statusCode));
+    if (r.hasServer) {
+      out.bytes(r.parts.dateOnly);
+    } else {
+      out.bytes(r.parts.serverDate);
+    }
+  }
+  out.bytes(r.date.bytes);
+  const sized = !r.hasType && !noContent && custom == null && length >= 0;
+  if (sized) {
+    out.bytes(r.parts.sized[type]);
+  } else if (!r.hasType && !noContent) {
+    out.bytes(r.parts.typeHead);
+    if (custom != null) {
+      out.text(custom);
+    } else {
+      out.bytes(r.parts.types[type]);
+    }
+  }
+  if (noContent) {
+    // Neither a length nor chunks: a streamed body is dropped.
+    r.streaming = length < 0 || streamed;
+    r.chunked = false;
+  } else if (length >= 0) {
+    if (!sized) {
+      out.bytes(r.parts.lengthHead);
+    }
+    out.number(r.headOnly && r.headLength >= 0 ? r.headLength : length);
+    r.streaming = streamed;
+    r.chunked = false;
+  } else {
+    r.streaming = true;
+    r.chunked = r.http11;
+    if (r.chunked) {
+      out.bytes(r.parts.chunkedHead);
+    } else {
+      r.keepAlive = false;
+    }
+  }
+  // The client holds its body back until `100 Continue`, which the handler has not asked for
+  // (it did not read yet): if it answers without reading, the body is not waited for, so the
+  // connection closes after this response (RFC 9110 §10.1.1).
+  if (req.expectsContinue && !req.continueSent) {
+    r.keepAlive = false;
+  }
+  if (!r.keepAlive) {
+    out.bytes(r.parts.closeHead);
+  } else if (!r.http11) {
+    // HTTP/1.0 closes unless told otherwise.
+    out.bytes(r.parts.keepAliveHead);
+  }
+  const extra = r.extra;
+  out.crlf();
+  const e = extra.buf;
+  out.bytesOf(e, extra.length);
+  out.crlf();
+}
+
+/// The head of a `101 Switching Protocols` response.
+export function writeSwitch(out: Out, protocol: string, fields: [string, string][]) {
+  out.text("HTTP/1.1 101 Switching Protocols\r\nUpgrade: ");
+  out.text(protocol);
+  out.text("\r\nConnection: Upgrade\r\n");
+  for (const h of fields) {
+    out.field(h[0], h[1]);
+  }
+  out.text("\r\n");
+}
+
+/// `HttpResponse.header` of `r`: a `Content-Length` is kept for a HEAD request, `Transfer-Encoding`
+/// is the server's own.
+export function setHeader(r: Http1Response, name: string, value: string) {
+  const start = r.extra.length;
+  const nameLength = r.extra.add(name, value);
+  // The name as written into the buffer, compared in place (no lowercase copy).
+  const b = r.extra.buf;
+  const end = start + nameLength;
+  if (nameLength == 14 && b.utf8EqualsIgnoreCase("content-length", start, end)) {
+    r.extra.length = start;
+    r.headLength = lengthValue(value);
+  } else if (nameLength == 17 && b.utf8EqualsIgnoreCase("transfer-encoding", start, end)) {
+    r.extra.length = start;
+  } else if (nameLength == 12 && b.utf8EqualsIgnoreCase("content-type", start, end)) {
+    r.hasType = true;
+  } else if (nameLength == 6 && b.utf8EqualsIgnoreCase("server", start, end)) {
+    r.hasServer = true;
+  }
+}
+
+/// A whole body sent chunked, so that the trailers can follow it (`TE: trailers`).
+export function writeWhole(r: Http1Response, type: i64, text: string | null, bytes: u8[] | null) {
+  writeHead(r, type, null, -1);
+  r.streaming = false;
+  if (!r.noBody) {
+    oneChunk(r.out, text, bytes);
+  }
+  r.endChunks();
+}
+
+/// Sends what is in `out` at once where the socket takes it: queued, it would leave the connection its
+/// buffer for responses (4 KiB), which nothing uses again and an open WebSocket would hold for hours.
+export function sendAtOnce(conn: TcpStream, out: Out) {
+  const length = out.length as number;
+  const sent = conn.tryWrite(out.buf, 0, length) as number;
+  if (sent < length) {
+    conn.writeBytesLater(out.buf, sent, length);
+  }
+  out.length = 0;
+}

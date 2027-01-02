@@ -1,0 +1,4 @@
+interface Box { readonly value: number; }
+let n = 0;
+const b: Box = { get value() { n += 1; return n; } };
+console.log(b.value, b.value);

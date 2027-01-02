@@ -1,0 +1,8 @@
+b1.velt:2:26: error: expected `;`, found `{`
+
+b1.velt:3:72: error: expected expression, found `...`
+
+b1.velt:6:11: error: expected `)`, found `:`
+
+b1.velt:13:9: error: expected `)`, found `:`
+exit 1

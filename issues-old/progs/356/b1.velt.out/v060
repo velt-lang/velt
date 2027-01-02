@@ -1,0 +1,2 @@
+b1.velt:3:19: error: cannot find `work` in this scope
+exit 1

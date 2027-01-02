@@ -1,0 +1,2 @@
+b1.velt:1:25: error: invalid module specifier `velt:channel` (use `./relative/path`, `velt/x` or a package name)
+exit 1

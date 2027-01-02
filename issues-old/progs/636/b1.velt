@@ -1,0 +1,9 @@
+function main() {
+  const start = process.cpuUsage();
+  let x = 0;
+  for (let i = 0; i < 10000000; i++) {
+    x += i % 7;
+  }
+  const d = process.cpuUsage(start);
+  console.log(x, d.user > 0, d.system >= 0); // node: 30000000 true true (x varies with the loop)
+}

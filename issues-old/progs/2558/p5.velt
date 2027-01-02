@@ -1,0 +1,6 @@
+function id<T>(x: T): T { return x; }
+console.log(id.name, id.length);
+const rec = { g: (a: number): number => a };
+const h: (x: number) => any = rec.g;
+console.log(h.name, h.length);
+console.log(Math.max.length, parseInt.length);

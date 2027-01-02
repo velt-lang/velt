@@ -1,0 +1,6 @@
+// T only known from the arrow: T | Promise<T>
+function f<T>(h: () => T | Promise<T>): void {}
+async function main() {
+  f(async () => 1);   // expected () => f64 | Promise<f64>, found () => Promise<f64>
+  f(() => "s");       // expected () => string | Promise<string>, found () => string
+}

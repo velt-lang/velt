@@ -1,0 +1,6 @@
+b3.velt:3:3: error: expected identifier, found `...`
+
+b3.velt:14:19: error: expected expression, found `...`
+
+b3.velt:18:50: error: expected expression, found `...`
+exit 1

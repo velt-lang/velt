@@ -1,0 +1,11 @@
+import { AsyncContext } from "velt:task";
+
+const callChain = new AsyncContext.Variable<string[]>({ defaultValue: [] });
+const deadline = new AsyncContext.Variable<f64>({ defaultValue: 0.0 });
+
+async function turn(env: Envelope): Promise<Reply> {
+  return await callChain.run(env.chain, () => deadline.run(env.deadline, () => invoke(env)));
+}
+
+// anywhere below, without parameters:
+const chain = callChain.get();      // string[]

@@ -1,0 +1,14 @@
+export class Method1<S, A, R> implements Method<S> {
+  name: string;
+  f: (ctx: Ctx<S>, a: A) => Promise<R> throws ActorError;
+  ...
+  invoke(ctx: Ctx<S>, args: Value): Promise<Reply> {
+    return call1<S, A, R>(this.name, this.f, ctx, args);
+  }
+}
+
+// ... and the same again as Method0 and Method2, with call0 / call2 and
+// method0 / method1 / method2 on the registry:
+new Methods<CounterState>()
+  .method1<i64, i64>("increment", async (ctx, by) => { ... })
+  .method0<CounterState>("current", async (ctx) => ctx.state.clone())

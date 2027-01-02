@@ -1,0 +1,5 @@
+class C { n: number | null = null }
+class G { _c = new C(); gl = ""; get c(): C { this.gl += "g"; return this._c; } }
+const g = new G();
+g.c.n ??= 5;
+console.log(g.gl); // Node: g; Velt: gg (debug and release)

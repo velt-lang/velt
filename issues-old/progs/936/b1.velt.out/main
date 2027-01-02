@@ -1,0 +1,4 @@
+b1.velt:9:64: error: expected expression, found `...`
+
+b1.velt:11:22: error: `typeof import(...)` of a whole module is not supported yet (#936)
+exit 1

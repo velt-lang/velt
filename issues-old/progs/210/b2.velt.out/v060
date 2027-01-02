@@ -1,0 +1,4 @@
+b2.velt:1:19: error: cannot find `inbox` in this scope
+
+b2.velt:1:63: error: cannot find `opts` in this scope
+exit 1

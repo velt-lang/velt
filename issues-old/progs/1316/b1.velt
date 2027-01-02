@@ -1,0 +1,6 @@
+function refill(a: number[]): void { a.length = 0; a.push(7, 9, 11, 13); }
+const xs = [1, 2];
+let n = 0;
+for (const [i, x] of xs.entries()) { console.log("e", i, x); if (i === 0) refill(xs); n++; }
+console.log(n);
+// Node walks the new contents (e 0 1, e 1 9, e 2 11, e 3 13 → 4); Velt: e 0 7, e 1 9, then -1

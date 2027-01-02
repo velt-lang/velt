@@ -1,0 +1,12 @@
+// reactivity/src/signal.ts: the core API
+export function signal<T extends Primitive>(target: T): PrimitiveSignal<T>;
+export function signal<T extends object>(target: T): Signal<T>;
+export function signal<T>(target: T): PrimitiveSignal<T> | Signal<T & object> { ... }
+// reactivity/src/computed.ts
+export function computed<T>(getter: ComputedGetter<T>): Computed<T>;
+export function computed<T>(options: WritableComputedOptions<T>): WritableComputed<T>;
+// runtime-core/src/use-data.ts, di/injectable.ts, di/factory.ts (one overload per arity)
+export function useData<R>(fn: ServerFnDataRef<[], R>, opts?: AsyncOptions): AsyncState<Awaited<R>>;
+export function useData<T>(key: string, fetcher: Fetcher<T, string>, opts?: AsyncOptions): AsyncState<T>;
+export function lookupProvided<T>(token: InjectionToken<T>): T | undefined;
+export function lookupProvided<T>(token: symbol): T | undefined;

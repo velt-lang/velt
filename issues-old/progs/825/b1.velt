@@ -1,0 +1,25 @@
+class P {
+  v: number = 0;
+}
+
+class B {
+  inner: P | null = new P();
+}
+
+function main() {
+  const b = new B();
+  let hits = 0;
+  for (let i = 0; i < 1000; i++) {
+    b.inner = new P();
+    const f = (): number => {
+      b.inner = null;
+      b.inner = new P();
+      return 1;
+    };
+    if (b.inner !== null) {
+      b.inner.v = f();
+    }
+    hits += b.inner!.v;
+  }
+  console.log("nullable", hits);
+}

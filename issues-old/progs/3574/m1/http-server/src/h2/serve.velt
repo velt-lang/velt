@@ -1,0 +1,80 @@
+// http-server (internal): `serveH2`, the entry point of an HTTP/2 connection: the HTTP/1.1
+// server hands it a connection that began with the HTTP/2 preface (h2c with prior knowledge) or
+// whose TLS handshake chose "h2" (ALPN), with what it read already.
+
+import { ConnectionLimit } from "../connection_limit";
+import { TcpStream } from "velt/net";
+import { AbortSignal, catchPanic, PanicError } from "velt/task";
+import { HttpRequest } from "../request";
+import { HttpResponse } from "../response";
+import { closeDoor } from "./far_writer";
+import { H2Connection } from "./connection";
+import { H2Options, Http2 } from "./options";
+import { H2Request } from "./request";
+import { H2Response } from "./response";
+import { closeFailedSocket } from "../websocket/failed";
+
+/// The HTTP/2 of a server that speaks it.
+export class SpeaksH2 implements Http2 {
+  async serve(
+    conn: TcpStream,
+    initial: u8[],
+    opts: H2Options,
+    stopped: AbortSignal,
+    limit: shared<Mutex<ConnectionLimit>> | null,
+    handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  ): Promise<bool> {
+    await serveH2(conn, initial, opts, stopped, handler, limit);
+    return limit != null;
+  }
+}
+
+/**
+ * Serves `conn` as an HTTP/2 connection until it ends (`initial`: the bytes read from it
+ * already, from the preface on). A handler that throws gets a 500 (the error is printed), unless
+ * the client reset its stream or the body was cut short; one that returns without sending gets
+ * an empty 200. Resolves once every handler has returned and the connection is closed.
+ */
+export async function serveH2(
+  conn: TcpStream,
+  initial: u8[],
+  opts: H2Options,
+  stopped: AbortSignal,
+  handler: (req: HttpRequest, res: HttpResponse) => Promise<void>,
+  limit: shared<Mutex<ConnectionLimit>> | null = null,
+): Promise<void> {
+  const c = new H2Connection(conn, opts, stopped, async (req: H2Request, res: H2Response) => {
+    try {
+      // A panic in the handler fails this stream only (#2008). The handler runs in
+      // `catchPanic`'s own poll.
+      await catchPanic(async () => await handler(req, res));
+    } catch (e) {
+      // A WebSocket the handler accepted on this stream is closed (1011).
+      await closeFailedSocket(res);
+      try {
+        if (req.bodyTooLarge() || req.timedOut()) {
+          if (!res.sent()) {
+            res.status(req.timedOut() ? 408 : 413);
+            res.send(req.timedOut() ? "Request Timeout" : "Payload Too Large");
+          }
+        } else if (!res.clientGone() && !req.bodyMalformed()) {
+          if (!res.sent()) {
+            res.status(500);
+            res.send("Internal Server Error");
+          } else {
+            // The head went out: the stream is reset, not ended as if complete.
+            res.fail();
+          }
+          // A panic's message was printed when it happened.
+          if (!(e instanceof PanicError)) {
+            console.error("request handler failed:", e);
+          }
+        }
+      } catch (e2) {
+        // Nothing more can be sent.
+      }
+    }
+  });
+  await c.run(initial, limit);
+  closeDoor(c);
+}

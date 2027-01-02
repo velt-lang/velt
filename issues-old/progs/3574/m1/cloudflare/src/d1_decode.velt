@@ -1,0 +1,28 @@
+// cloudflare (internal): D1's rows into typed values, by code generated for the row type
+// (src/rows/generated.velt): each column fills the field of its name, read from its cell as the
+// field's type.
+
+import { D1Rows } from "./d1_rows";
+import { RowError } from "./row_error";
+import { rowInto, rowsInto } from "./rows/generated";
+
+/** Every remaining row of `rows` as a `T`; `RowError` for one that does not fit. */
+export function decodeRows<T>(rows: D1Rows): T[] {
+  try {
+    return rowsInto<T>(rows);
+  } catch (e) {
+    throw new RowError(e.message);
+  }
+}
+
+/** The next row of `rows` as a `T`, or null when there is none; `RowError` as `decodeRows`. */
+export function decodeRow<T>(rows: D1Rows): T | null {
+  if (!rows.next()) {
+    return null;
+  }
+  try {
+    return rowInto<T>(rows);
+  } catch (e) {
+    throw new RowError(e.message);
+  }
+}

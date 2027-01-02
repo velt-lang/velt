@@ -1,0 +1,6 @@
+const u = [new Uint8Array(1)] as any[];
+u[0][0] = 300;
+console.log(u[0][0]);           // Node: 44
+const w: any = new Uint8Array(1);
+const v = (w[0] = 300);
+console.log(v, w[0]);           // Node: 300 44

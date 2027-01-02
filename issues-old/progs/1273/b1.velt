@@ -1,0 +1,3 @@
+enum E { A, B }
+enum S { X = "x" }
+console.log(typeof E.B === "number" ? "n" : "other", typeof S.X === "string" ? "s" : "other", typeof E.A);

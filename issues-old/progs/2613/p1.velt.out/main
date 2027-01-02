@@ -1,0 +1,4 @@
+p1.velt:10:36: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+  = note: `R` owns a resource and has no `clone()`, so the locked value would share it with the caller, and other threads would change its count while the caller holds it
+  = note: pass `r` on as the last reference (store it in the caller, which owns it, or send it over a channel), or give `R` a `clone()` method and store `r.clone()`
+exit 1

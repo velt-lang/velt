@@ -1,0 +1,4 @@
+function main() {
+  const s = "\ud800";
+  console.log(s.length, s.charCodeAt(0));
+}

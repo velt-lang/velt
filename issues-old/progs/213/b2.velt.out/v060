@@ -1,0 +1,2 @@
+b2.velt:1:30: error: `velt:task` is now `velt/task` (`velt:` specifiers were removed; the modules: https://veltlang.com/docs/std/)
+exit 1

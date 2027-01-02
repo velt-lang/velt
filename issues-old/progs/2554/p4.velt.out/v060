@@ -1,0 +1,2 @@
+p4.velt:4:25: error: `Object.assign` onto a primitive or interface value (`Shape`) is not supported yet: the target must be an object, a class instance or a `Record`
+exit 1

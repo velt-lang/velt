@@ -1,0 +1,4 @@
+function make(): () => void {
+  using r = new Resource();     // TS: disposed when make() returns
+  return () => r.use();         // Velt: the closure takes r; disposed when the closure drops
+}

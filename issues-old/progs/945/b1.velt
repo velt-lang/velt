@@ -1,0 +1,10 @@
+// reactivity/src/effect.ts, runtime-core/src/component-lifecycle.ts: a dev-only copy check
+assertSingleCopy(
+    '__SIGX_REACTIVITY__',
+    '@sigx/reactivity',
+    typeof __SIGX_VERSION__ === 'string' ? __SIGX_VERSION__ : 'unknown',
+    typeof import.meta.url === 'string' ? import.meta.url : ''
+);
+// server-renderer/src/client/chunk-loader.ts, client/scheduler.ts (browser side)
+const load = import(/* @vite-ignore */ url).then((mod: Record<string, any>) => { ... });
+const p = Promise.all([import('./hydration-core.js'), resolveClientPlugins()]);

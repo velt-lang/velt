@@ -1,0 +1,85 @@
+// cloudflare (internal): what the generated readers of rows call besides `D1Rows`' own getters: the
+// messages for a row that does not fit, and the cells and rows that are read through JSON text.
+
+import { D1Rows } from "../d1_rows";
+import { BLOB, BOOL, FLOAT, INT, JSON_TEXT, TEXT } from "../frame_writer";
+
+/** Whether `v` is an `i64` exactly: an integral number in [-2^63, 2^63), so not NaN. */
+export function exactInteger(v: f64): bool {
+  return v >= -9223372036854775808.0 && v < 9223372036854775808.0 && (v as i64) as f64 == v;
+}
+
+// Where a message's row is: nowhere for the only row (-1).
+function inRow(row: i64): string {
+  return row >= 0 ? ` (row ${row})` : "";
+}
+
+/** The error of a cell that isn't what its field takes: `column "id": expected i64 (row 0)`. */
+export function wrongCell(field: string, expected: string, row: i64): Error {
+  return new Error(`column "${field}": expected ${expected}${inRow(row)}`);
+}
+
+/** The error of a field no column fills. */
+export function missingColumn(field: string, row: i64): Error {
+  return new Error(`no column for field "${field}"${inRow(row)}`);
+}
+
+/**
+ * Cell `c`, of kind `k` and not NULL, as an `F` that its kind alone doesn't settle: an object or an
+ * array, which only JSON text in the frame gives, or a type the cell's own value may fit (a union
+ * of numbers and strings, a `JsonValue`). What doesn't fit says what was expected.
+ */
+export function jsonCell<F>(src: D1Rows, c: i64, k: u8, field: string, row: i64): F throws Error {
+  const text = cellJson(src, c, k);
+  try {
+    return JSON.parse<F>(text);
+  } catch (e) {
+    // The path says where inside the cell; `$` alone is the cell.
+    const m = e.message;
+    throw new Error(`column "${field}": ${m.endsWith(" at $") ? m.slice(0, -5) : m}${inRow(row)}`);
+  }
+}
+
+// The cell's value as JSON text.
+function cellJson(src: D1Rows, c: i64, k: u8): string {
+  if (k == INT) {
+    return `${src.int(c)}`;
+  }
+  if (k == FLOAT) {
+    return JSON.stringify(src.float(c));
+  }
+  if (k == TEXT) {
+    return JSON.stringify(src.text(c));
+  }
+  if (k == BLOB) {
+    return JSON.stringify(src.blob(c));
+  }
+  if (k == BOOL) {
+    return src.bool(c) ? "true" : "false";
+  }
+  return k == JSON_TEXT ? src.json(c) : "null";
+}
+
+// The current row as a JSON object.
+function rowJson(src: D1Rows): string {
+  const parts: string[] = [];
+  const n = src.columnCount();
+  for (let c: i64 = 0; c < n; c++) {
+    parts.push(`${JSON.stringify(src.columnName(c))}:${cellJson(src, c, src.kind(c))}`);
+  }
+  return `{${parts.join(",")}}`;
+}
+
+/** Every remaining row as a `T` that isn't read by column: a record, a `JsonValue`, a union. */
+export function rowsAsJson<T>(src: D1Rows): T[] throws Error {
+  const rows: string[] = [];
+  while (src.next()) {
+    rows.push(rowJson(src));
+  }
+  return JSON.parse<T[]>(`[${rows.join(",")}]`);
+}
+
+/** The current row as `rowsAsJson` reads each. */
+export function rowAsJson<T>(src: D1Rows): T throws Error {
+  return JSON.parse<T>(rowJson(src));
+}

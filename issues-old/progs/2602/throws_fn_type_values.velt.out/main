@@ -1,0 +1,2 @@
+--emit vir with and without VELT_NO_SITE_VARS=1: identical
+SAME

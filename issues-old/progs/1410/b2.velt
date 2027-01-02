@@ -1,0 +1,30 @@
+interface Base<T> {
+    refresh(): number;
+}
+interface Ready<T> extends Base<T> {
+    readonly state: 'ready';
+    readonly value: T;
+    readonly hasValue: true;
+    readonly error: null;
+}
+type Presence<T> = { readonly value: null; readonly hasValue: false } | { readonly value: T; readonly hasValue: true };
+type Errored<T> = Base<T> & { readonly state: 'errored'; readonly error: Error } & Presence<T>;
+type State<T> = Ready<T> | Errored<T>;
+
+function ready<T>(v: T): State<T> {
+    return { state: 'ready', value: v, hasValue: true, error: null, refresh: () => 1 };
+}
+function failed<T>(e: Error): State<T> {
+    return { state: 'errored', error: e, value: null, hasValue: false, refresh: () => 2 };
+}
+
+function demo(): void {
+    const members: State<number>[] = [ready(5), failed<number>(new Error('boom'))];
+    for (const m of members) {
+        const s = m.state;
+        console.log(s, m.hasValue, m.refresh());
+        if (m.state === 'errored') console.log(m.error.message);
+        if (m.hasValue) console.log(m.value + 1);
+    }
+}
+demo();

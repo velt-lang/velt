@@ -1,0 +1,7 @@
+p2.velt:8:43: error: `r` is still used after `put`, so the receiving task would get a copy, but `R` owns a resource (`[Symbol.dispose]`) and has no `clone()`
+  = note: pass the last reference (don't use `r` after the `put`), give `R` a `clone()` method that duplicates the resource, or share it instead of copying: `shared(new Mutex(…))`
+
+p2.velt:8:43: error: this stores `r` in the locked value, but `r` is a parameter its caller still holds
+  = note: `R` owns a resource and has no `clone()`, so the locked value would share it with the caller, and other threads would change its count while the caller holds it
+  = note: pass `r` on as the last reference (store it in the caller, which owns it, or send it over a channel), or give `R` a `clone()` method and store `r.clone()`
+exit 1

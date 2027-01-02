@@ -1,0 +1,8 @@
+// reactivity/src/signal.ts, collections.ts, computed.ts
+function isPrimitive(value: unknown): value is Primitive { ... }
+export function isCollection(value: unknown): value is Map<any, any> | Set<any> | WeakMap<any, any> | WeakSet<any> { ... }
+export function isComputed(value: unknown): value is Computed<unknown> { ... }
+// server-renderer/src/client/hydrate-core.ts: on an arrow
+const matchesTag = (node: Node | null): node is Element => ...;
+// serialize/src/index.ts: in a method signature
+test(value: unknown): value is T;

@@ -1,0 +1,31 @@
+// http-server (internal): `Buffers`, a read and a write buffer that the connections of a worker hand each
+// other (http1/spare.velt).
+
+/// The sizes of a connection's first buffers, and the largest ones that are handed on: larger ones
+/// go back to the allocator.
+export const INPUT_SIZE: i64 = 2064;
+export const OUTPUT_SIZE: i64 = 2048;
+const INPUT_MOST: i64 = 16400;
+const OUTPUT_MOST: i64 = 16384;
+
+/// The buffers of the connection that has them. It gives them away before it waits for its next request
+/// and takes some again when one comes, so that as many are in use as requests are being answered,
+/// not as connections are open. The allocator could hand them on as well, but a block of this size costs
+/// it several hundred instructions.
+///
+/// Their bytes are not cleared: a connection reads only what it wrote there itself (`Parser.end`,
+/// `Out.length`).
+export class Buffers {
+  input: u8[] = [];
+  output: u8[] = [];
+
+  /// Keeps no buffer that grew large.
+  trim() {
+    if ((this.input.length as i64) > INPUT_MOST) {
+      this.input = [];
+    }
+    if ((this.output.length as i64) > OUTPUT_MOST) {
+      this.output = [];
+    }
+  }
+}

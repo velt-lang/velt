@@ -1,0 +1,1 @@
+await serve({ port, worker: (req: Request): i64 => shardOf(routeKey(req.path), workerCount()) }, handler);

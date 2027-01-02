@@ -1,0 +1,4 @@
+b2.velt:7:3: error: expected identifier, found `...`
+
+b2.velt:9:5: error: expected expression, found `...`
+exit 1

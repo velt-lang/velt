@@ -1,0 +1,4 @@
+b1.velt:2:11: error: cannot use `<destructured 48 0>` (`never[]`) as `f64[]`
+  = note: TypeScript allows this, but other code still sees `<destructured 48 0>` as `never[]`: storing a `f64` that is not a `never` into it through the `f64[]` would break that
+  = note: convert a copy instead: `[...<destructured 48 0>]` or `<destructured 48 0>.map((x): f64 => x)` (a new `f64[]`)
+exit 1

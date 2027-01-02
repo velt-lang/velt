@@ -1,0 +1,9 @@
+class Res { [Symbol.dispose]() { console.log("disposed"); } }
+class Failed extends Error { r: Res = new Res(); }
+
+function cl<E>(e: E): E { return e.clone(); }
+
+function main() {
+  const a = new Failed("x");
+  const b = cl(a);          // a direct `a.clone()` is rejected; this copies the resource
+}                           // prints "disposed" twice

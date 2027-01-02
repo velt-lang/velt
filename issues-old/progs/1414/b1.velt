@@ -1,0 +1,2 @@
+const e: any = new RangeError("outer");
+throw e;

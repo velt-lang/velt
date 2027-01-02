@@ -1,0 +1,10 @@
+export const increment = Counter.method("increment", async (ctx, by: i64) => { ... });
+// MethodRef<[i64], i64>
+
+class Router {
+  async call<A extends unknown[], R>(m: MethodRef<A, R>, key: string, ...args: A): Promise<R> throws ActorError {
+    // JSON.stringify(args) encodes the tuple; the reply decodes with JSON.parse<R>
+  }
+}
+
+const n = await router.call(increment, "a", 1);   // n: i64; a wrong argument is a type error

@@ -1,0 +1,208 @@
+// http-server (internal): `Out`, an HTTP/1.1 connection's response bytes: every response to the
+// requests one read brought is encoded here, text without a copy in between, and leaves in one
+// write (`Http1Response.flush`). Also the encoding of a chunked body's framing.
+
+import { u8x16 } from "velt/simd";
+import { checkField } from "../fields";
+import { copyBytes, setBytes, writeUtf8 } from "../bytes";
+import { Buffers, OUTPUT_SIZE } from "./buffers";
+
+const CR: u8 = 13;
+const LF: u8 = 10;
+/// The response buffer a connection gets for its first response: it grows for larger
+/// responses, and goes back to this size once a buffer grown past `SHRINK_OUT_ABOVE` was
+/// written.
+const INITIAL_OUT: i64 = OUTPUT_SIZE;
+const SHRINK_OUT_ABOVE: i64 = 16384;
+/// The most bytes copied in place (`bytes`).
+const SHORT: i64 = 64;
+
+/// The responses not yet written to the connection: `buf[0..length)`. A connection waiting for
+/// its next request holds no buffer (`idle`): the next response gets one. Its bytes are not
+/// cleared: only `buf[0..length)`, written here, is ever read.
+export class Out {
+  buf: u8[] = [];
+  length: i64 = 0;
+  /// What handing it to the connection gave (`later`): the bytes still to be sent, or why there are
+  /// none, a number below 0. Kept here, since a variable a `with` callback sets is boxed.
+  left: i64 = 0;
+  /// The connection's error, when it failed.
+  failed: string = "";
+
+  /// Everything buffered was written: an empty buffer, its first size again if it grew large.
+  written() {
+    this.length = 0;
+    if ((this.buf.length as i64) > SHRINK_OUT_ABOVE) {
+      this.buf = Buffer.allocUnsafe(INITIAL_OUT as usize);
+    }
+  }
+
+  /// The connection waits for its next request: with nothing left to write, its buffer goes into `b`,
+  /// for another connection, and `none`, which is empty, is in its place.
+  idle(b: Buffers, none: u8[]) {
+    if (this.length == 0 && this.buf.length > 0) {
+      b.output = this.buf;
+      this.buf = none;
+    } else {
+      b.output = [];
+    }
+  }
+
+  /// Room for `n` more bytes.
+  reserve(n: i64) {
+    if (this.length + n > (this.buf.length as i64)) {
+      this.grow(n);
+    }
+  }
+
+  /// A larger buffer, with room for `n` more bytes.
+  private grow(n: i64) {
+    let size = (this.buf.length as i64) * 2;
+    if (size < INITIAL_OUT) {
+      size = INITIAL_OUT;
+    }
+    while (size < this.length + n) {
+      size *= 2;
+    }
+    const grown: u8[] = Buffer.allocUnsafe(size as usize);
+    if (this.length > 0) {
+      setBytes(grown, this.buf.slice(0, this.length), 0);
+    }
+    this.buf = grown;
+  }
+
+  /// The UTF-8 bytes of `s`.
+  text(s: string) {
+    this.textOf(s, Buffer.byteLength(s) as i64);
+  }
+
+  /// The UTF-8 bytes of `s`, `n` of them (`Buffer.byteLength(s)`).
+  textOf(s: string, n: i64) {
+    this.reserve(n);
+    writeUtf8(this.buf, s, this.length as usize);
+    this.length += n;
+  }
+
+  /// The bytes of `b` (pass a field through a local: one argument, not two).
+  bytes(b: u8[]) {
+    const n = b.length as i64;
+    this.reserve(n);
+    const at = this.length;
+    this.length = at + n;
+    if (n < 16 || n > SHORT) {
+      setBytes(this.buf, b, at as usize);
+      return;
+    }
+    // The parts of a head: 16 bytes at a time, the last 16 over some of those before.
+    const to = this.buf;
+    for (let i: i64 = 0; i + 16 < n; i += 16) {
+      u8x16.load(b, i as usize).store(to, (at + i) as usize);
+    }
+    u8x16.load(b, (n - 16) as usize).store(to, (at + n - 16) as usize);
+  }
+
+  /// The first `n` bytes of `b`.
+  bytesOf(b: u8[], n: i64) {
+    if (n == 0) {
+      return;
+    }
+    this.reserve(n);
+    copyBytes(b, this.buf, this.length, 0, n);
+    this.length += n;
+  }
+
+  /// The bytes of `data`, a `Uint8Array`.
+  view(data: Uint8Array) {
+    const n = data.length as i64;
+    this.reserve(n);
+    for (let i = 0; i < data.length; i++) {
+      this.buf[this.length + (i as i64)] = data[i] as u8;
+    }
+    this.length += n;
+  }
+
+  /// One byte.
+  byte(c: u8) {
+    this.reserve(1);
+    this.buf[this.length] = c;
+    this.length++;
+  }
+
+  /// CR LF.
+  crlf() {
+    this.reserve(2);
+    this.buf[this.length] = CR;
+    this.buf[this.length + 1] = LF;
+    this.length += 2;
+  }
+
+  /// `n` in decimal.
+  number(n: i64) {
+    this.reserve(20);
+    const start = this.length;
+    let v = n;
+    do {
+      this.buf[this.length] = (48 + v % 10) as u8;
+      this.length++;
+      v = v / 10;
+    } while (v > 0);
+    this.reverse(start);
+  }
+
+  /// A chunk's size line, before `n` bytes of data: `n` in hex, CR LF.
+  chunkSize(n: i64) {
+    this.reserve(20);
+    const start = this.length;
+    let v = n;
+    do {
+      const d = v % 16;
+      this.buf[this.length] = (d < 10 ? 48 + d : 87 + d) as u8;
+      this.length++;
+      v = v / 16;
+    } while (v > 0);
+    this.reverse(start);
+    this.buf[this.length] = CR;
+    this.buf[this.length + 1] = LF;
+    this.length += 2;
+  }
+
+  /// Header `name: value` and its CR LF, checked as `HttpResponse.header` checks them.
+  field(name: string, value: string) {
+    const start = this.length;
+    this.text(name);
+    const nameEnd = this.length;
+    this.text(": ");
+    const valueStart = this.length;
+    this.text(value);
+    checkField(this.buf, start, nameEnd, valueStart, this.length);
+    this.text("\r\n");
+  }
+
+  /// Throws `TypeError` for a value of header `name` that `field` would refuse; writes nothing. The
+  /// bytes are checked where they were written: several times as fast as by character.
+  checkValue(name: string, value: string) {
+    const start = this.length;
+    this.text(value);
+    const end = this.length;
+    this.length = start;
+    const b = this.buf;
+    for (let i = start; i < end; i++) {
+      if (b[i] < 32 ? b[i] != 9 : b[i] == 127) {
+        throw new TypeError(`invalid character in header ${name}`);
+      }
+    }
+  }
+
+  /// Reverses the bytes written since `start` (digits come least significant first).
+  private reverse(start: i64) {
+    let i = start;
+    let j = this.length - 1;
+    while (i < j) {
+      const t = this.buf[i];
+      this.buf[i] = this.buf[j];
+      this.buf[j] = t;
+      i++;
+      j--;
+    }
+  }
+}

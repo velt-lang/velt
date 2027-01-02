@@ -1,0 +1,6 @@
+"héllo".length;          // Velt 6, TypeScript 5
+"héllo".slice(0, 2);     // Velt "h", TypeScript "hé"
+"Zoë".length > 3;        // Velt true, TypeScript false
+"€".charCodeAt(0);       // Velt 226 (a byte), TypeScript 8364
+"😀".length;             // Velt 4, TypeScript 2
+"～" < "\u{1F600}";  // Velt true, TypeScript false

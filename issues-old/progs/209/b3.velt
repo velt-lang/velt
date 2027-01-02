@@ -1,0 +1,19 @@
+class TypedMethod<S, A extends unknown[], R> implements Method<S> {
+  f: (ctx: Ctx<S>, ...args: A) => Promise<R> throws ActorError;
+  ...
+  async invoke(ctx: Ctx<S>, args: JsonValue): Promise<Reply> {
+    const a = args.as<A>();               // tuple decode, length checked (#17, #19)
+    return okReply(JSON.stringify(await this.f(ctx, ...a)));
+  }
+}
+
+class Methods<S> {
+  method<A extends unknown[], R>(
+    name: string,
+    f: (ctx: Ctx<S>, ...args: A) => Promise<R> throws ActorError,
+  ): Methods<S> { ... }
+}
+
+new Methods<CounterState>()
+  .method("increment", async (ctx, by: i64) => { ... })   // A = [i64], R = i64
+  .method("current", async (ctx) => ctx.state)            // A = [],    R = CounterState

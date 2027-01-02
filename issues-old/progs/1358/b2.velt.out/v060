@@ -1,0 +1,2 @@
+panic: TypeError: Cannot add an element: an object of a fixed shape gets no new properties through `any` (#924)
+exit 101

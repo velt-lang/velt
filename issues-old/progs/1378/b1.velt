@@ -1,0 +1,7 @@
+interface L { p: Promise<number> }
+type U = { kind: "x"; v: L } | { kind: "y"; v: L };
+function pick(u: U): number { switch (u.kind) { case "x": return 1; case "y": return 2; } }
+async function main() {
+  const u: U = { kind: "x", v: { p: Promise.resolve(1) } };
+  console.log(pick(u));
+}

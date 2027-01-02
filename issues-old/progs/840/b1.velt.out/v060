@@ -1,0 +1,4 @@
+b1.velt:2:3: error: expected identifier, found `"a-b"`
+
+b1.velt:5:10: error: expected identifier, found `"x-y"`
+exit 1

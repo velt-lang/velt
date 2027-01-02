@@ -1,0 +1,3 @@
+function main() {
+  console.log("\v".length, "\f".length, "\b".length, JSON.stringify("a\vb\fc\bd"));
+}

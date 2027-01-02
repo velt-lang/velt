@@ -1,0 +1,3 @@
+p3.velt:4:25: error: `Object.freeze` of a `Shape` is not supported yet
+  = note: Velt freezes a new object literal, `Object.freeze({ ... })`, whose fields are then readonly; for other values, use a `Readonly<T>` type
+exit 1

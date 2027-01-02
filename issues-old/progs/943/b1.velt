@@ -1,0 +1,11 @@
+// runtime-core/src/di/factory.ts, utils/component-props.ts: rest in a function type
+export type FactoryFunction<TArgs extends unknown[], TInstance> = ((...args: TArgs) => TInstance) & { ... };
+export function createEmit(...): (event: string, ...args: any[]) => void { ... }
+// runtime-core/src/component-types.ts, di/token.ts: a generic function type
+export type EmitFn<TEvents extends Record<string, any>> = <TName extends EventNames<TEvents>>(
+    eventName: TName,
+    ...args: EventDetail<TEvents, TName> extends void ? [] : [detail: EventDetail<TEvents, TName>]
+) => void;
+export const createToken = Symbol as unknown as <T>(description: string) => InjectionToken<T>;
+// serialize/src/bytes.ts: a construct signature
+type ViewCtor = new (buffer: ArrayBuffer) => ArrayBufferView;

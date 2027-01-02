@@ -1,0 +1,15 @@
+b3.velt:1:7: error: cannot find `serve` in this scope
+
+b3.velt:1:15: error: cannot find `port` in this scope
+
+b3.velt:1:52: error: cannot find `shardOf` in this scope
+
+b3.velt:1:60: error: cannot find `routeKey` in this scope
+
+b3.velt:1:73: error: no field `path` on type `Request`
+  = note: objects have a fixed shape: fields cannot be added at runtime; use a `Map<string, V>` for dynamic keys
+
+b3.velt:1:80: error: cannot find `workerCount` in this scope
+
+b3.velt:1:98: error: cannot find `handler` in this scope
+exit 1

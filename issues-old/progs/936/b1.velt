@@ -1,0 +1,11 @@
+// runtime-core/src/jsx-runtime.ts: the type of a value (a symbol or a component)
+type: string | typeof Fragment | typeof Text | typeof Comment | Function;
+// runtime-core/src/app.ts, defer.ts, server-renderer/src/server/render-core.ts
+node = node.parent as typeof node;
+// runtime-core/src/component-types.ts
+signal: typeof signal;
+// runtime-core/src/model-modifiers.ts, props.ts; server-renderer/src/node.ts
+let timer: ReturnType<typeof setTimeout> | undefined;
+function keysOf(state: ReturnType<typeof collect>): string[] { ... }
+// server-renderer/src/client/scheduler.ts (browser side)
+type HydrationCore = typeof import('./hydration-core');

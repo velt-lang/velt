@@ -1,0 +1,6 @@
+const rec: Record<string, [number, string] | null> = { a: [1, "a"], b: [2, "b"] };
+rec["a"]![0] = 10;     // Velt: cannot write into an element of a tuple that is a temporary value
+const r2: Record<string, [number, string]> = { a: [1, "a"] };
+r2["a"][0] = 5;        // Velt: cannot index a value of type `[f64, string] | undefined`
+r2.a[1] = "z";         // same
+console.log(rec, r2);  // Node: { a: [ 10, 'a' ], b: [ 2, 'b' ] } { a: [ 5, 'z' ] }
