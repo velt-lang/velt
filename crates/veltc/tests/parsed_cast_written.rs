@@ -93,7 +93,15 @@ const CHANGES: [(&str, &str); 43] = [
 
 /// Bodies of `main` of their own: what changes the object is on its way before the cast, or the object is
 /// in another when it is changed.
-const WAYS: [(&str, &str); 25] = [
+const WAYS: [(&str, &str); 33] = [
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const f = (): any => a; f().n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; [1].map(() => a)[0].n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; const f = (): any => a.in; f().k = 6; console.log(o.in.k);", "6"),
+    ("const a: any = JSON.parse(TEXT); const p = given(a); const o = a as P; (await p).n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const p = given(a); const o = a as P; const b = await p; b.n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const p = given(a); const o = a as P; (await p).in.k = 6; console.log(o.in.k);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; (await given(a)).n = 6; console.log(o.n);", "6"),
+    ("const a: any = JSON.parse(TEXT); const o = a as P; await given(a).then((b) => { b.n = 6; }); console.log(o.n);", "6"),
     ("const a: any = JSON.parse(TEXT); const p = later(a); const o = a as P; await p; console.log(o.n);", "6"),
     ("const a: any = JSON.parse(TEXT); const p = viaLater(a); const o = a as P; await p; console.log(o.n);", "6"),
     ("const a: any = JSON.parse(TEXT); timer(a); const o = a as P; await sleep(30); console.log(o.n);", "6"),
@@ -123,6 +131,7 @@ const WAYS: [(&str, &str); 25] = [
 
 const LEAVING: &str = r#"const sleep = (ms: number) => new Promise<void>((done) => setTimeout(() => done(), ms));
 async function viaLater(x: any): Promise<void> { await later(x); }
+async function given(x: any): Promise<any> { return x; }
 function timer(x: any) { setTimeout(() => { x.n = 6; }, 1); }
 function setter(x: any): () => void { return () => { x.n = 6; }; }
 const setters: (() => void)[] = [];

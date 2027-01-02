@@ -7,7 +7,7 @@ use velt_common::Span;
 use crate::any_iface_sites::std_def;
 use crate::ctx::Ctx;
 use crate::defs::DefInfo;
-use crate::hir::{Callee, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyId};
+use crate::hir::{Callee, Expr, ExprKind as E, Intrinsic, Lit, LocalId, TyId, TyKind};
 
 /// The keys from what a variable holds to a member within it; `None`: one known only at run time.
 pub(super) type Keys = Vec<Option<String>>;
@@ -72,6 +72,20 @@ impl Look {
             (How::To(_), None) => true,
         }
     }
+}
+
+/// `t`, or what a promise of that type gives.
+pub(super) fn given(cx: &Ctx, t: TyId) -> TyId {
+    let t = cx.present(t);
+    match cx.ty.kind(t) {
+        TyKind::Promise(of, _) => cx.present(*of),
+        _ => t,
+    }
+}
+
+/// Is `t` a dynamic type, or that of a promise of one?
+pub(super) fn gives_dynamic(cx: &Ctx, t: TyId) -> bool {
+    cx.dynamic(given(cx, t)).is_some()
 }
 
 /// The key `e` is, where it is known.
@@ -169,7 +183,7 @@ pub(super) fn looks(cx: &Ctx, e: &Expr) -> Vec<Look> {
             }
             out
         }
-        Callee::Intrinsic(Intrinsic::AnyTo) if cx.dynamic(e.ty).is_some() => first(How::Taken),
+        Callee::Intrinsic(Intrinsic::AnyTo) if gives_dynamic(cx, e.ty) => first(How::Taken),
         Callee::Intrinsic(Intrinsic::AnyTo) => first(How::To(cx.present(e.ty))),
         _ if member(cx, e).is_some() => look(e, How::Taken).into_iter().collect(),
         _ => vec![],

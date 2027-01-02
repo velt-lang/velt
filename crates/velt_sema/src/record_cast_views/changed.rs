@@ -159,6 +159,10 @@ impl Sites<'_, '_> {
     /// The variable `e` is a value of, or of a part of it, also seen as a record; where it is read.
     fn of(&self, e: &Expr) -> Option<(Var, Span)> {
         let mut e = e;
+        // What a promise gives is what the function returned.
+        while let E::Await(of) = &e.kind {
+            e = of;
+        }
         while let E::Call {
             callee: Callee::Intrinsic(Intrinsic::AnyTo),
             args,
@@ -166,7 +170,7 @@ impl Sites<'_, '_> {
         {
             // Another type is a cast of its own ([`super::held`]).
             let to = self.cx.present(e.ty);
-            if self.cx.dynamic(to).is_none() {
+            if !looks::gives_dynamic(self.cx, to) {
                 self.cx.view_record(to)?;
             }
             e = args.first()?;
@@ -183,7 +187,7 @@ impl Sites<'_, '_> {
             E::Call {
                 callee: Callee::Def(d, _),
                 ..
-            } if !std_def(self.cx, *d) && self.cx.dynamic(e.ty).is_some() => {
+            } if !std_def(self.cx, *d) && looks::gives_dynamic(self.cx, e.ty) => {
                 Some((result(*d), e.span))
             }
             _ => None,
@@ -222,7 +226,7 @@ impl Sites<'_, '_> {
     /// Variable `v` is given `value`.
     pub(super) fn flows(&mut self, v: Var, value: &Expr) {
         let holds = |t: TyId| self.cx.dynamic(t).is_some() || self.cx.view_record(t).is_some();
-        if !holds(self.cx.present(value.ty)) {
+        if !holds(looks::given(self.cx, value.ty)) {
             return;
         }
         if let Some((of, at)) = self.of(value) {
@@ -236,7 +240,7 @@ impl Sites<'_, '_> {
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::AnyTo),
                 args,
-            } if self.cx.dynamic(value.ty).is_some() => {
+            } if looks::gives_dynamic(self.cx, value.ty) => {
                 return args.iter().for_each(|x| self.flows(v, x))
             }
             E::Block(b) if b.value.is_some() => {
@@ -319,7 +323,7 @@ impl Sites<'_, '_> {
             E::Call {
                 callee: Callee::Intrinsic(Intrinsic::AnyTo),
                 args,
-            } if self.cx.dynamic(e.ty).is_none() => {
+            } if !looks::gives_dynamic(self.cx, e.ty) => {
                 let value = args.first();
                 let of = value.and_then(|v| Some((v.span, self.of(v)?)));
                 self.flow.followed.extend(of.map(|o| o.1 .1));
@@ -413,15 +417,19 @@ impl Sites<'_, '_> {
         let methods = (self.cx.defs.iter().enumerate())
             .filter(|(_, f)| matches!(f, Some(Def::Fn(f)) if f.self_ty.is_some()))
             .map(|(i, _)| DefId(i as u32))
-            .filter(|d| !std_def(self.cx, *d));
-        let given: Vec<Var> = (values.iter().copied().chain(methods))
-            .filter_map(|d| run(&d))
+            .filter(|d| !std_def(self.cx, *d))
+            .collect::<Vec<_>>();
+        let given: Vec<Var> = (values.iter().chain(&methods))
+            .filter_map(|d| run(d))
             .flat_map(|(d, f)| {
                 let own = f.params.iter().skip(f.captures.len());
                 own.map(move |p| (d, p.local))
             })
             .collect();
         self.flow.came.extend(given);
+        // What such a function returns goes to whoever runs it.
+        let returned = (values.iter().chain(&methods)).map(|d| result(*d));
+        self.flow.goes.extend(returned);
         // Any other function runs where the program calls it by its name, with what that call gives; one
         // it never calls doesn't.
         let named: Vec<Var> = (self.cx.defs.iter().enumerate())
