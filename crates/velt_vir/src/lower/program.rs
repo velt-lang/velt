@@ -715,8 +715,7 @@ impl<'h> Cx<'h> {
     /// drop glue frees every box but this one (`dyn_drop_body`). It is a static of its own, never
     /// shared with other zero bytes, and its relocation (a pointer to itself, past the payload)
     /// gives it identity: std code served from the std cache refers to the program's box, not a
-    /// copy of its own (veltc `std_cache::statics::has_identity`). Memoized under a key no
-    /// content has (alignment 0).
+    /// copy of its own (veltc `std_cache::statics::has_identity`). Memoized under a key no content has (alignment 0).
     pub(super) fn undefined_box(&mut self) -> StaticId {
         let key = (b"undefined box".to_vec(), 0);
         if let Some(&id) = self.static_map.get(&key) {

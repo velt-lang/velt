@@ -508,11 +508,9 @@ pub(super) struct Facts {
     captures: Notes<TyId>,
     /// The generic classes whose instantiations are looked for (`Boxing::class_instances`).
     instances_asked: Notes<DefId>,
-    /// Concrete types a vtable was built for: interface implementors and classes in a
-    /// hierarchy (transfers.rs).
+    /// Concrete types a vtable was built for: interface implementors and classes in a hierarchy (transfers.rs).
     vtable_types: Notes<TyId>,
-    /// Types of weak keys and weak map values (weak.rs), and of a `WeakRef` target that may be
-    /// a proxy.
+    /// Types of weak keys and weak map values (weak.rs), and of a `WeakRef` target that may be a proxy.
     weak_seeds: Notes<TyId>,
     /// Types of `WeakRef` targets and of `weak` fields and variables (weak.rs).
     weak_ref_seeds: Notes<TyId>,
@@ -528,8 +526,7 @@ pub(super) struct Facts {
     fns_asked: Notes<TyId>,
     /// Concrete types converted to `object` straight from a typed value.
     pub(super) object_types: Notes<TyId>,
-    /// An `any`, `unknown` or interface value is converted to `object`: it may hold any type
-    /// dynamic values hold.
+    /// An `any`, `unknown` or interface value is converted to `object`: it may hold any type dynamic values hold.
     pub(super) object_from_dyn: Note,
     /// Interfaces whose values are converted to `any` / `unknown`.
     dyn_to_any: Notes<DefId>,
@@ -701,8 +698,7 @@ impl Cx<'_> {
             }
             // So does a part moved out of a container this pass counts: found here and not by the
             // next pass, which would find one level of a chain of kept objects at a time (#5602).
-            // Only where an object type is compared: other programs need no part of theirs
-            // counted for it.
+            // Only where an object type is compared: other programs need no part of theirs counted for it.
             if !self.facts.identity.is_empty() {
                 let parts: Vec<(TyId, TyId)> = self.facts.parts_out.iter().copied().collect();
                 let out = parts
