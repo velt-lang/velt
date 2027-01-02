@@ -1,0 +1,7 @@
+// A function with members made a plain function has lost them, and can't be told from one that never had
+// any: a member's name still stops the read, where another name gives `undefined`.
+const tagged = Object.assign((x: number): number => x, { tag: "t" });
+const plain: (x: number) => number = tagged;
+const f: any = plain;
+console.log(f.other, typeof f.displayName, f(3));
+console.log(f.tag);
