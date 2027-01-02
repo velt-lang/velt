@@ -1,0 +1,26 @@
+// An item and the length of a list read through a field that holds one of two kinds of list (#8403).
+// check: no leaks
+class Held { name: string; constructor(name: string) { this.name = name; } }
+type Kid = Held | string | f64 | null | Kid[] | f64[];
+class Box { kids: Kid = null; other: Kid[] | f64[] = [1]; }
+const box = new Box();
+function at(b: Box, i: number): Kid | undefined { return Array.isArray(b.kids) ? b.kids[i] : "none"; }
+function by(b: Box, i: number): string { if (!Array.isArray(b.kids)) return "none"; const k = b.kids[i]; return k instanceof Held ? k.name : Array.isArray(k) ? `list ${k.length}` : String(k); }
+console.log(by(box, 0), at(box, 0));
+box.kids = [new Held("a"), "b", 3, null, [1, 2]];
+console.log([0, 1, 2, 3, 4].map((i) => by(box, i)).join());
+const got = at(box, 0);
+if (got instanceof Held) got.name = "changed";
+console.log(by(box, 0), at(box, 1));
+// What is read stays when the list goes.
+const kept = at(box, 4);
+box.kids = [7, 8];
+console.log(kept, by(box, 0), by(box, 1), at(box, 1));
+// The index changes what the field holds: the list read first counts.
+function turn(b: Box): number { b.kids = ["new"]; return 0; }
+if (Array.isArray(box.kids)) console.log(box.kids[turn(box)]);
+console.log(by(box, 0));
+function last(b: Box): Kid { const ks = [b.kids]; const k = ks[0]; if (Array.isArray(ks[0])) return ks[0][ks[0].length - 1]; return k; }
+console.log(last(box));
+const made = (n: number): Kid[] | f64[] => n > 1 ? ["x", "y"] : [n];
+console.log(made(1)[0], made(2)[1], made(2).length, box.other[0]);
