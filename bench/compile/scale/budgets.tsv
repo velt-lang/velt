@@ -33,9 +33,8 @@ budget	check	100000	rounds	1
 budget	debug	10000	instr:parse	37413
 budget	debug	10000	instr:sema	281839
 budget	debug	10000	instr:lower	110149
-budget	debug	10000	instr:verify	12736
 budget	debug	10000	instr:optimize: numrep	53836
-budget	debug	10000	instr:optimize: VIR verify	11454
+budget	debug	10000	instr:optimize: VIR verify	21735
 budget	debug	10000	instr:optimize: rest	12949
 budget	debug	10000	instr:codegen	370304
 budget	debug	10000	instr:all	910436
@@ -49,9 +48,8 @@ budget	debug	10000	ir_lines	352772
 budget	debug	100000	instr:parse	13968
 budget	debug	100000	instr:sema	181747
 budget	debug	100000	instr:lower	69925
-budget	debug	100000	instr:verify	8008
 budget	debug	100000	instr:optimize: numrep	45668
-budget	debug	100000	instr:optimize: VIR verify	7179
+budget	debug	100000	instr:optimize: VIR verify	13261
 budget	debug	100000	instr:optimize: rest	9499
 budget	debug	100000	instr:codegen	236352
 budget	debug	100000	instr:generator host	7416

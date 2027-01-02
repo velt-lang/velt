@@ -1,5 +1,5 @@
 // velt/text (internal): the scan of prefilter.velt that looks at sixteen positions a step, with SIMD
-// compares, by a program's grams (`#regex-wide`).
+// compares, by a program's grams (on_native.velt).
 
 import { ctz64 } from "velt/lang/intrinsics/bits";
 import { inline, strLoadU8x16 } from "velt/lang/intrinsics";

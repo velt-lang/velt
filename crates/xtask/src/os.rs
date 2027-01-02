@@ -227,14 +227,16 @@ pub const GOLDEN_SHARDS: &[(&str, usize)] = &[
 /// the build of the goldens' job (.github/workflows/queue-goldens.yml). They take about as long
 /// as all the other tests together. The test splits them into 24 functions, which the shards
 /// share. macOS had two shards until their test runs reached 25 minutes and the slower job its
-/// 40-minute limit (2026-11-22). Windows has eight: with four, its jobs' test runs took 42 to 53
-/// minutes of the 60 (the nightly of 2026-12-19). So has Linux, which runs them in every train:
+/// 40-minute limit (2026-11-22). Windows has twelve, two parts each: with four, its jobs' test runs took 42 to 53
+/// minutes of the 60 (the nightly of 2026-12-19), and with eight the longest took 57 to 60 in each full nightly from
+/// 2026-12-29 on, and three were stopped at the 60 (2027-01-02). (Nine to eleven leave one job with three parts.)
+/// Linux, which runs them in every train, has eight:
 /// with four they took 30 to 40 minutes there (2026-12-23). And macOS: with four, all of them were
 /// stopped at the 60 minutes with half of their parts done (the nightlies of 2026-12-26 and 27).
 /// Every runner in [`QUEUE_OSES`] needs an entry, as for [`GOLDEN_SHARDS`].
 pub const WASM_SHARDS: &[(&str, usize)] = &[
     ("ubuntu-latest", 8),
-    ("windows-latest", 8),
+    ("windows-latest", 12),
     ("macos-latest", 8),
 ];
 
@@ -299,7 +301,8 @@ mod tests {
     fn the_webassembly_goldens_get_shards_of_their_own() {
         let all = wasm_shards_json(QUEUE_OSES);
         assert!(
-            all.contains(r#""windows-latest":["1/8","2/8","3/8","4/8","5/8","6/8","7/8","8/8"]"#),
+            all.contains(r#""windows-latest":["1/12","2/12","3/12","#)
+                && all.contains(r#""12/12"]"#),
             "{all}"
         );
         assert!(

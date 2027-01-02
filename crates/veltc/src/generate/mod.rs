@@ -18,6 +18,7 @@ pub(crate) mod editor;
 mod guard;
 mod host;
 mod process;
+pub(crate) mod regex;
 mod run;
 mod shipped;
 mod state;
