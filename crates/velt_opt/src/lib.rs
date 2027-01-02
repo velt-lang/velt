@@ -66,6 +66,8 @@
 //!   that repeats an earlier one on the same map and an equal key reuses its result, so an
 //!   inlined `m.set(k, (m.get(k) ?? 0) + 1)` probes once (#563).
 //! - `literal_hash`: with `map_probe`, after it, the hash of a key that is a literal is a constant.
+//! - `dead_ways`: before it, a pointer copied into a register that no way from there reads is not
+//!   copied (a result and the error share one after inlining);
 //! - `borrowed_copies`: once the rounds are done, a string local that only reads a copy of a
 //!   string (`const src = this.src`) borrows it instead of sharing it, when nothing can change
 //!   the source while the copy's text is read: no `strClone` / `strDrop` pair (#1670). Before
@@ -149,6 +151,7 @@ mod copyprop;
 mod dce;
 mod dead_fills;
 mod dead_funcs;
+mod dead_ways;
 mod debug_kept;
 mod debug_plan;
 mod decided_tests;
@@ -505,6 +508,9 @@ fn optimize_with(program: &mut vir::Program, level: OptLevel, t: &mut PassTiming
                 }
                 t.time("simplify_cfg", || simplify_cfg::run(func));
                 t.time("dce", || dce::run(&program.aggs, func));
+            }
+            for func in program.funcs.iter_mut().filter(|f| served.optimizes(f)) {
+                t.time("dead_ways", || dead_ways::run(func));
             }
             let borrowed = t.time("borrowed_copies", || {
                 borrowed_copies::counted::run(program, disposes)

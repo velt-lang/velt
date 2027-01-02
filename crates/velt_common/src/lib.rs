@@ -23,6 +23,7 @@ pub mod shown;
 pub mod std_modules;
 pub mod std_hooks;
 pub mod stop;
+pub mod target;
 mod u128_words;
 
 /// Index into a [`SourceMap`].
