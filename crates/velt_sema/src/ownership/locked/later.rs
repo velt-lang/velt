@@ -3,11 +3,88 @@
 //! then sees an object the value no longer holds, unlike JavaScript, so such a later use is an
 //! error, like a variable used after `shared(x)` took it (super module docs).
 
-use velt_common::Span;
+use rustc_hash::FxHashSet;
+use velt_common::{Diagnostic, Span};
 
+use super::values;
 use crate::ctx::Ctx;
-use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S};
+use crate::hir::{Def, DefId, Expr, ExprKind as E, LocalId, Stmt, StmtKind as S, TyId};
 use crate::visit::{self, VisitMut};
+
+/// How sure it is that a variable went into the locked value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stored {
+    /// By its name.
+    Named,
+    /// A call handed it back (`super::handed_back`): a warning.
+    HandedBack,
+    /// A call may have, or it may have gone into what isn't of the value: a warning.
+    Perhaps,
+}
+
+/// Report a variable used after the callback `c` stored it into the value as a copy, or as
+/// itself (a resource without `clone()`, `later`).
+pub(super) fn later_uses(
+    cx: &mut Ctx,
+    res: &mut values::Resolver,
+    c: DefId,
+    (inward, how): (Vec<(LocalId, Span, bool)>, Stored),
+    reported: &mut FxHashSet<Span>,
+) {
+    let Some(f) = res.parent(cx, c) else { return };
+    let at = cx.fn_info(c).span;
+    let mut seen = FxHashSet::default();
+    for (l, stored, itself) in inward {
+        if !seen.insert(l) {
+            continue;
+        }
+        let Some(use_at) = later_use(cx, f, l, at) else {
+            continue;
+        };
+        if !reported.insert(use_at) {
+            continue;
+        }
+        let (name, ty) = match &cx.defs[f.0 as usize] {
+            Some(Def::Fn(body)) => {
+                let local = &body.body.locals[l.0 as usize];
+                (local.name.clone(), local.ty)
+            }
+            _ => continue,
+        };
+        if itself {
+            resource_used_later(cx, &name, ty, use_at, stored);
+            continue;
+        }
+        let msg = match how {
+            Stored::Perhaps => format!("`{name}` is still used after `with` may have stored it in the locked value, which got a copy"),
+            Stored::Named | Stored::HandedBack => format!("`{name}` is still used after `with` stored it in the locked value, which got a copy"),
+        };
+        let d = match how {
+            Stored::Named => Diagnostic::error(msg, use_at),
+            Stored::HandedBack | Stored::Perhaps => Diagnostic::warning(msg, use_at),
+        };
+        cx.error(
+            d
+            .with_label(stored, "stored here as a copy: other threads use the value, and the original stays outside")
+            .with_note(format!("changes to `{name}` from here on do not reach the locked value; use it through the lock (`m.with((v) => …)`), or store `{name}.clone()` to make the copy explicit")),
+        );
+    }
+}
+
+/// `name` (of type `ty`, owning a resource without `clone()`) is used at `use_at` after a
+/// callback stored it into the value as itself, at `stored` (#458).
+fn resource_used_later(cx: &mut Ctx, name: &str, ty: TyId, use_at: Span, stored: Span) {
+    let part = cx.uncopyable_part(ty).unwrap_or(ty);
+    let pn = cx.display(part);
+    cx.error(
+        Diagnostic::error(
+            format!("`{name}` is still used after `with` stored it in the locked value"),
+            use_at,
+        )
+        .with_label(stored, format!("stored here as itself: `{pn}` owns a resource and has no `clone()`, so it cannot be copied"))
+        .with_note(format!("other threads use it through the lock from here on, so using `{name}` outside it would share it without the lock; use it through the lock (`m.with((v) => …)`), or give `{pn}` a `clone()` method that duplicates the resource and store `{name}.clone()`")),
+    );
+}
 
 /// A use of local `l` of function `f` after `at` (the callback storing it): later in the
 /// source, or anywhere in a loop around `at` that does not declare `l` (the next iteration;

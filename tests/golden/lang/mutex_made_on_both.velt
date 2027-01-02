@@ -1,0 +1,96 @@
+// An object made in a `with` or `write` callback that goes into the locked value and outside is a copy outside: by a
+// name, a container, an object that holds it, a closure or a method that gives it back. In the callback it stays one
+// object. A function that puts it into both itself is an error (lang/errors/mutex_call_puts_on_both); where only one
+// of its stores runs there is no word, and where both may, a warning.
+class Job {
+  parts: Job[] = [];
+  constructor(public id: number) {}
+}
+class Holder {
+  it: Job | null = null;
+  constructor(it: Job | null) {
+    this.it = it;
+  }
+}
+class Store {
+  jobs: Job[] = [];
+  last: Job | null = null;
+  make(id: number): Job {
+    const job = new Job(id);
+    this.last = job;
+    return job;
+  }
+  sort(rejected: Job[], id: number): void {
+    const job = new Job(id);
+    if (id > 0) {
+      this.jobs.push(job);
+    } else {
+      rejected.push(job);
+    }
+  }
+  note(log: Job[], verbose: boolean): void {
+    const job = new Job(40);
+    this.jobs.push(job);
+    if (verbose) {
+      log.push(job);
+    }
+  }
+}
+
+function main(): void {
+  const m = new Mutex<Store>(new Store());
+  const out: Job[] = [];
+  const held: Holder[] = [];
+  let kept: Job | null = null;
+  m.with((s) => {
+    const a = new Job(1);
+    s.jobs.push(a);
+    out.push(a);
+    const b = new Job(2);
+    out.push(b);
+    s.jobs.push(b);
+    const list = [new Job(3)];
+    s.jobs.push(list[0]);
+    held.push(new Holder(list[0]));
+    const part = new Job(4);
+    const whole = new Job(5);
+    whole.parts.push(part);
+    s.jobs.push(whole);
+    out.push(part);
+    const mk = (id: number): Job => {
+      const job = new Job(id);
+      s.jobs.push(job);
+      return job;
+    };
+    out.push(mk(6));
+    kept = s.make(7);
+    out.push(s.make(8));
+    // In the callback it is the one object.
+    a.id += 100;
+    list[0].id += 100;
+  });
+  const outside = (): string => [...out, ...held.map((h) => h.it!)].map((j) => j.id).join();
+  const inside = (): string => m.with((s) => [...s.jobs, s.last!].map((j) => j.id + "/" + j.parts.map((p) => p.id).join()).join());
+  console.log(outside(), (kept as Job | null)?.id);
+  console.log(inside());
+  for (const j of out) {
+    j.id = -1;
+  }
+  held[0].it!.id = -1;
+  console.log(inside());
+  m.with((s) => {
+    for (const j of s.jobs) {
+      j.id = 9;
+    }
+  });
+  console.log(outside());
+  const rejected: Job[] = [];
+  m.with((s) => {
+    s.sort(rejected, 1);
+    s.sort(rejected, -1);
+    s.note(rejected, false);
+  });
+  console.log(rejected.length, m.with((s) => s.jobs.length));
+}
+
+main();

@@ -47,6 +47,34 @@ impl Facts for Ctx<'_> {
     }
 }
 
+/// `Ctx`, but that of no function of the library it is told which argument its result is a part of.
+pub(super) struct Plain<'a, 'm>(pub(super) &'a mut Ctx<'m>);
+
+impl Facts for Plain<'_, '_> {
+    fn inert(&mut self, t: TyId) -> bool {
+        self.0.inert(t)
+    }
+
+    fn holds_promise(&mut self, t: TyId) -> bool {
+        self.0.holds_promise(t)
+    }
+
+    fn holds_shared(&mut self, t: TyId) -> bool {
+        holds_shared(self.0, t)
+    }
+
+    fn structured_clone(&self) -> Option<DefId> {
+        self.0.structured_clone()
+    }
+
+    fn results(&mut self, g: DefId) -> Results {
+        match results(self.0, g) {
+            Results::Args(_) => Results::Any,
+            of => of,
+        }
+    }
+}
+
 /// The facts about the types of some bodies, learned beforehand ([`Facts`]).
 pub(super) struct TypeFacts {
     inert: FxHashMap<TyId, bool>,

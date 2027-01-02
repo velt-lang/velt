@@ -1,0 +1,2 @@
+mutex_own_function_nested.velt:26:17: error: this calls a function kept in the locked value, and the promise it makes may use what that function captured after `with` releases the lock
+mutex_own_function_nested.velt:36:12: error: this calls a function kept in the locked value, and the promise it makes may use what that function captured after `with` releases the lock

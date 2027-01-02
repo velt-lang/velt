@@ -1,0 +1,2 @@
+mutex_own_helper_gives_out.velt:74:3: warning: `tags` is still used after `with` stored it in the locked value, which got a copy
+mutex_own_helper_gives_out.velt:79:3: warning: `more` is still used after `with` stored it in the locked value, which got a copy

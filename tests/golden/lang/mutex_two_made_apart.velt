@@ -1,0 +1,665 @@
+// Two objects made in a `with` callback by one name or in one container, one put into the locked value and the other
+// outside, and changed afterwards: each stays the object it is, as in Node (this file run there prints the same). A copy
+// is made only of what is surely in both (lang/mutex_made_on_both, lang/mutex_made_under_two_names).
+class Nd {
+  id: number;
+  kid: Nd | null = null;
+  constructor(id: number) {
+    this.id = id;
+  }
+}
+
+class Reg {
+  by = new Map<number, Nd>();
+  get(i: number): Nd {
+    let n = this.by.get(i);
+    if (n === undefined) {
+      n = new Nd(i);
+      this.by.set(i, n);
+    }
+    return n;
+  }
+  all(): Nd[] {
+    return [...this.by.values()];
+  }
+  *each(): Generator<Nd> {
+    for (const n of this.by.values()) {
+      yield n;
+    }
+  }
+  two(): [Nd, Nd] {
+    return [this.get(2), this.get(3)];
+  }
+  first(): Nd {
+    return this.get(2);
+  }
+}
+
+class G {
+  l: Nd[] = [new Nd(1)];
+  one: Nd | null = null;
+  by = new Map<number, Nd>();
+}
+
+function mk(i: number): Nd {
+  return new Nd(i);
+}
+
+function mk2(i: number): Nd[] {
+  return [new Nd(i), new Nd(i + 1)];
+}
+
+class Two {
+  a: Nd;
+  b: Nd;
+  constructor(a: Nd, b: Nd) {
+    this.a = a;
+    this.b = b;
+  }
+  flip(): void {
+    const t = this.a;
+    this.a = this.b;
+    this.b = t;
+  }
+  get fresh(): Nd {
+    return new Nd(3);
+  }
+  get cur(): Nd {
+    return this.a;
+  }
+}
+
+function st(g: G): string {
+  return g.l.map((n) => n.id + (n.kid === null ? "" : "/" + n.kid.id)).join() +
+    "|" +
+    (g.one === null ? "-" : g.one.id) +
+    "|" +
+    [...g.by.values()].map((n) => n.id).join();
+}
+
+function p1(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    const a = k.get(2);
+    const b = k.get(3);
+    g.l.push(a);
+    out.push(b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p2(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    k.get(2);
+    k.get(3);
+    for (const [i, n] of k.by) {
+      if (i === 2) {
+        g.l.push(n);
+      } else {
+        out.push(n);
+        n.id = 30;
+      }
+    }
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p3(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    k.two();
+    for (const n of k.each()) {
+      if (n.id === 2) {
+        g.l.push(n);
+      } else {
+        out.push(n);
+        n.id = 30;
+      }
+    }
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p4(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [mk(2), mk(3)];
+    g.l.push(l[0]);
+    out.push(l[1]);
+    l[1].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p5(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    const a = l[0];
+    const b = l[1];
+    g.l.push(a);
+    out.push(b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p6(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    g.l.push(l.pop()!);
+    out.push(l.pop()!);
+    out[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p7(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    const [a, b] = l;
+    g.l.push(a);
+    out.push(b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p8(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    const a = l.shift()!;
+    g.one = a;
+    for (const n of l) {
+      out.push(n);
+      n.id += 30;
+    }
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p9(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [2, 3, 4].map(mk);
+    l.forEach((n, i) => {
+      if (i % 2 === 0) {
+        g.l.push(n);
+      } else {
+        out.push(n);
+        n.id += 30;
+      }
+    });
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p10(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [2, 3, 4].map(mk);
+    g.l.push(...l.filter((n) => n.id === 2));
+    const r = l.filter((n) => n.id > 2);
+    out.push(...r);
+    r[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p11(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    const [a, b] = k.two();
+    g.l.push(a);
+    out.push(b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p12(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    g.l.push(k.first());
+    const b = k.get(3);
+    out.push(b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p13(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const a = mk(2);
+    const b = mk(3);
+    g.l.push(a);
+    out.push(b);
+    b.id = 30;
+    a.id = 20;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p14(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const o = { a: mk(2), b: mk(3) };
+    g.l.push(o.a);
+    out.push(o.b);
+    o.b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p15(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const m2 = new Map<number, Nd>([
+      [2, mk(2)],
+      [3, mk(3)],
+    ]);
+    g.l.push(m2.get(2)!);
+    const b = m2.get(3)!;
+    out.push(b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p16(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    const w = new Set<Nd>(l);
+    for (const n of w) {
+      if (n.id === 2) {
+        g.one = n;
+      } else {
+        out.push(n);
+        n.id = 30;
+      }
+    }
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p17(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const r = new Nd(5);
+    r.kid = mk(6);
+    g.one = r;
+    const c = mk(7);
+    out.push(c);
+    c.id = 70;
+    r.kid.id = 60;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p18(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const r = new Nd(5);
+    r.kid = mk(6);
+    g.one = r.kid;
+    r.kid = null;
+    out.push(r);
+    r.id = 50;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p19(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    let n = mk(2);
+    g.l.push(n);
+    n = mk(3);
+    out.push(n);
+    n.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p20(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    for (let i = 2; i < 5; i++) {
+      const n = mk(i);
+      if (i === 2) {
+        g.l.push(n);
+      } else {
+        out.push(n);
+        n.id += 30;
+      }
+    }
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p21(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    for (let i = 2; i < 5; i++) {
+      const n = k.get(i);
+      if (i === 2) {
+        g.l.push(n);
+      } else {
+        out.push(n);
+      }
+      n.id += 30;
+    }
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p22(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    l.sort((a, b) => b.id - a.id);
+    g.l.push(l[0]);
+    l[1].id = 20;
+    out.push(l[1]);
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p23(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const a = g.l[0];
+    const b = mk(3);
+    out.push(b);
+    b.id = 30;
+    a.id = 10;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p24(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    const a = k.get(2);
+    out.push(a);
+    a.id = 20;
+    const b = k.get(3);
+    g.by.set(3, b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p25(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    const hit = l.find((n) => n.id === 2)!;
+    const miss = l.find((n) => n.id === 3)!;
+    g.l.push(hit);
+    out.push(miss);
+    miss.id = 30;
+    hit.id = 20;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p26(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2).concat(mk2(4));
+    g.l = l.slice(0, 2);
+    const r = l.slice(2);
+    out.push(...r);
+    r[1].id = 50;
+    l[0].id = 20;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p27(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = mk2(2);
+    const s = l.splice(0, 1);
+    g.l.push(...s);
+    out.push(...l);
+    l[0].id = 30;
+    s[0].id = 20;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p28(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const k = new Reg();
+    const a = k.get(2);
+    const b = k.get(3);
+    g.l.push(a);
+    out.push(b);
+    b.id = 30;
+    a.id = 20;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p29(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const q = new Map<number, Nd>([
+      [1, mk(2)],
+      [2, mk(3)],
+    ]);
+    for (const [i, n] of q) {
+      if (i > 1) {
+        out.push(n);
+        n.id = 30;
+      } else {
+        g.l.push(n);
+        n.id = 20;
+      }
+    }
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p30(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const r = new Reg();
+    const a = r.get(2);
+    out.push(a);
+    const b = r.get(3);
+    g.l.push(b);
+    b.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p31(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const t = new Two(mk(2), mk(3));
+    g.l.push(t.a);
+    const k = t;
+    k.a = mk(3);
+    out.push(t.a);
+    t.a.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p32(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const q = new Map<number, Nd>([[1, mk(2)]]);
+    g.l.push(q.get(1)!);
+    q.set(1, mk(3));
+    out.push(q.get(1)!);
+    q.get(1)!.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p33(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const q = new Map<number, Nd>([[1, mk(2)]]);
+    g.l.push(q.get(1)!);
+    const k = q;
+    k.set(1, mk(3));
+    out.push(q.get(1)!);
+    q.get(1)!.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p34(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const q = new Map<number, Nd>([[1, mk(2)]]);
+    g.l.push(q.get(1)!);
+    const f = (): void => {
+      q.set(1, mk(3));
+    };
+    f();
+    out.push(q.get(1)!);
+    q.get(1)!.id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p35(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [mk(2)];
+    const h = { l };
+    g.l.push(l[0]);
+    h.l[0] = mk(3);
+    out.push(l[0]);
+    l[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p36(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [mk(2)];
+    const ls = [l];
+    g.l.push(l[0]);
+    ls.forEach((e) => {
+      e[0] = mk(3);
+    });
+    out.push(l[0]);
+    l[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+function p37(): string {
+  const m = new Mutex<G>(new G());
+  const out: Nd[] = [];
+  m.with((g) => {
+    const l = [mk(2), mk(3)];
+    g.l.push(l[0]);
+    const k = l;
+    k.reverse();
+    out.push(l[0]);
+    l[0].id = 30;
+  });
+  return m.with((g) => st(g)) + " " + out.map((n) => n.id).join();
+}
+
+console.log(
+  [
+    p1(),
+    p2(),
+    p3(),
+    p4(),
+    p5(),
+    p6(),
+    p7(),
+    p8(),
+    p9(),
+    p10(),
+    p11(),
+    p12(),
+    p13(),
+    p14(),
+    p15(),
+    p16(),
+    p17(),
+    p18(),
+    p19(),
+    p20(),
+    p21(),
+    p22(),
+    p23(),
+    p24(),
+    p25(),
+    p26(),
+    p27(),
+    p28(),
+    p29(),
+    p30(),
+    p31(),
+    p32(),
+    p33(),
+    p34(),
+    p35(),
+    p36(),
+    p37(),
+  ].join("\n"),
+);
