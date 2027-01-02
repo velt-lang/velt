@@ -22,6 +22,7 @@ mod candidates;
 mod dispatch;
 pub(in crate::ownership) use dispatch::never_runs;
 mod facts;
+mod given;
 mod gives;
 mod handles;
 pub(crate) mod hidden;
@@ -207,17 +208,18 @@ fn async_callback_error(cx: &mut Ctx, c: DefId) {
 /// Callback `c`, every closure made in it, and every closure a function value it calls (or
 /// passes to a call) may be (`values`), recursively, taken out of `cx`; with the spans of the
 /// function values resolved (to closures that are not async, and named functions) and the
-/// named functions of each.
+/// named functions and the closures of each.
 type Bodies = (
     Vec<(DefId, FnDef)>,
     FxHashSet<Span>,
-    FxHashMap<Span, Vec<DefId>>,
+    (FxHashMap<Span, Vec<DefId>>, FxHashMap<Span, Vec<DefId>>),
 );
 
 fn take_bodies(cx: &mut Ctx, res: &mut values::Resolver, c: DefId) -> Bodies {
     let mut seen: Vec<DefId> = vec![];
     let mut resolved = FxHashSet::default();
     let mut named: FxHashMap<Span, Vec<DefId>> = FxHashMap::default();
+    let mut closures_at: FxHashMap<Span, Vec<DefId>> = FxHashMap::default();
     let mut todo = vec![c];
     while let Some(d) = todo.pop() {
         if seen.contains(&d) {
@@ -247,7 +249,8 @@ fn take_bodies(cx: &mut Ctx, res: &mut values::Resolver, c: DefId) -> Bodies {
                 .partition(|&n| cx.fn_info(n).kind == crate::defs::FnKind::Closure);
             if closures.iter().all(|&n| !cx.fn_info(n).is_async) {
                 resolved.insert(v.span);
-                todo.extend(closures);
+                todo.extend(closures.iter().copied());
+                closures_at.insert(v.span, closures);
                 named.insert(v.span, fns);
             }
         }
@@ -258,7 +261,7 @@ fn take_bodies(cx: &mut Ctx, res: &mut values::Resolver, c: DefId) -> Bodies {
             bodies.push((d, f));
         }
     }
-    (bodies, resolved, named)
+    (bodies, resolved, (named, closures_at))
 }
 
 /// The closures made in a body, and the function values it calls or passes to a call.
@@ -297,6 +300,8 @@ struct Crossings {
     made: Vec<promises::Made>,
     unfixable: Vec<stores::Unfixable>,
     inward: Vec<(crate::hir::LocalId, Span, bool)>,
+    /// Stored into what may be of the locked value (`regions::MIXED`).
+    mixed: Vec<(crate::hir::LocalId, Span)>,
     stored_fns: Vec<(DefId, Span)>,
     made_stored: Vec<(DefId, crate::hir::LocalId, Span)>,
     kept: wrapped::Kept,
@@ -317,11 +322,12 @@ fn crossings(
     c: DefId,
     bodies: &mut [(DefId, FnDef)],
     resolved: FxHashSet<Span>,
-    named: FxHashMap<Span, Vec<DefId>>,
+    (named, closures): (FxHashMap<Span, Vec<DefId>>, FxHashMap<Span, Vec<DefId>>),
     (moved, read, all_lock_tys): Taking,
 ) -> Crossings {
     let mut r = regions::Regions::new(c, bodies, moved);
     r.sums = s.sums.clone();
+    r.promise_makers = kept::promise_makers(cx, bodies);
     r.read = read;
     if read.is_some() {
         let value = bodies.iter().find(|(d, _)| *d == c).and_then(|(_, f)| {
@@ -335,8 +341,14 @@ fn crossings(
         }
     }
     r.resolved = resolved;
-    r.named = named;
+    (r.named, r.closures) = (named, closures);
+    r.note_results(bodies);
+    r.find_own_new(cx, bodies);
+    r.find_only_called(bodies);
     stores::grow(cx, &mut r, s, bodies);
+    for n in kept::put_across(cx, &r, bodies) {
+        r.promise_makers.insert(n, true);
+    }
     let std = cx.scopes[cx.fn_info(c).module].is_std;
     let mut made = vec![];
     for (d, f) in bodies.iter_mut() {
@@ -367,6 +379,7 @@ fn crossings(
         made,
         unfixable,
         inward,
+        mixed: std::mem::take(&mut r.mixed),
         stored_fns,
         made_stored: std::mem::take(&mut r.made_stored),
         kept: wrapped::Kept {
@@ -441,7 +454,9 @@ fn check_callback(
     let inward = (found.inward.into_iter())
         .filter(|(l, ..)| !refused.contains(l))
         .collect();
-    later_uses(cx, res, c, inward, reported);
+    later::later_uses(cx, res, c, (inward, false), reported);
+    let mixed = found.mixed.into_iter().map(|(l, at)| (l, at, false));
+    later::later_uses(cx, res, c, (mixed.collect(), true), reported);
     wrapped::made_copied(cx, found.made_stored, reported);
     wrapped::wrapped_changers(cx, &found.kept, reported);
 }
@@ -636,65 +651,6 @@ fn read_results(cx: &mut Ctx, r: &regions::Regions, c: DefId, f: &FnDef) -> Vec<
         }
     }
     out
-}
-
-/// Report a variable used after the callback `c` stored it into the value as a copy, or as
-/// itself (a resource without `clone()`, `later`).
-fn later_uses(
-    cx: &mut Ctx,
-    res: &mut values::Resolver,
-    c: DefId,
-    inward: Vec<(crate::hir::LocalId, Span, bool)>,
-    reported: &mut FxHashSet<Span>,
-) {
-    let Some(f) = res.parent(cx, c) else { return };
-    let at = cx.fn_info(c).span;
-    let mut seen = FxHashSet::default();
-    for (l, stored, itself) in inward {
-        if !seen.insert(l) {
-            continue;
-        }
-        let Some(use_at) = later::later_use(cx, f, l, at) else {
-            continue;
-        };
-        if !reported.insert(use_at) {
-            continue;
-        }
-        let (name, ty) = match &cx.defs[f.0 as usize] {
-            Some(Def::Fn(body)) => {
-                let local = &body.body.locals[l.0 as usize];
-                (local.name.clone(), local.ty)
-            }
-            _ => continue,
-        };
-        if itself {
-            resource_used_later(cx, &name, ty, use_at, stored);
-            continue;
-        }
-        cx.error(
-            Diagnostic::error(
-                format!("`{name}` is still used after `with` stored it in the locked value, which got a copy"),
-                use_at,
-            )
-            .with_label(stored, "stored here as a copy: other threads use the value, and the original stays outside")
-            .with_note(format!("changes to `{name}` from here on do not reach the locked value; use it through the lock (`m.with((v) => …)`), or store `{name}.clone()` to make the copy explicit")),
-        );
-    }
-}
-
-/// `name` (of type `ty`, owning a resource without `clone()`) is used at `use_at` after a
-/// callback stored it into the value as itself, at `stored` (#458).
-fn resource_used_later(cx: &mut Ctx, name: &str, ty: crate::hir::TyId, use_at: Span, stored: Span) {
-    let part = cx.uncopyable_part(ty).unwrap_or(ty);
-    let pn = cx.display(part);
-    cx.error(
-        Diagnostic::error(
-            format!("`{name}` is still used after `with` stored it in the locked value"),
-            use_at,
-        )
-        .with_label(stored, format!("stored here as itself: `{pn}` owns a resource and has no `clone()`, so it cannot be copied"))
-        .with_note(format!("other threads use it through the lock from here on, so using `{name}` outside it would share it without the lock; use it through the lock (`m.with((v) => …)`), or give `{pn}` a `clone()` method that duplicates the resource and store `{name}.clone()`")),
-    );
 }
 
 fn promise_error(cx: &mut Ctx, m: promises::Made) {

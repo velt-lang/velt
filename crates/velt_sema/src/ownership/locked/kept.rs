@@ -4,14 +4,83 @@
 //! Which function it is is not known where it is called, so every function of the program
 //! with its type is considered: an async closure copies what it captured for each call, and a
 //! named function captures nothing, so those are safe; a synchronous closure that captured
-//! something able to hold an object and makes a promise is not.
+//! something able to hold an object and makes a promise is not. Those the callback made itself and keeps
+//! in an object or a list of its own (`const ops = { add: () => …  }; ops.add();`) are asked beforehand
+//! ([`promise_makers`]), as their bodies are out of the program's while the callback is checked.
 
+use rustc_hash::FxHashMap;
+
+use super::regions::{crosses, Regions};
+use super::stores::{stored_closures, unshared};
+use crate::body::places::place_root;
 use crate::ctx::Ctx;
 use crate::defs::{BodyState, FnKind};
-use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, Intrinsic, TyId, TyKind};
+use crate::hir::{Callee, Def, DefId, Expr, ExprKind as E, FnDef, Intrinsic, TyId, TyKind};
+use crate::visit_ref;
 
-/// May calling a function value of type `ty` make a promise from what the function captured?
-pub(super) fn may_promise_captures(cx: &mut Ctx, ty: TyId) -> bool {
+/// Of each closure among `bodies`, those a callback is checked with: may its call make a promise from what it
+/// captured?
+pub(super) fn promise_makers(cx: &mut Ctx, bodies: &[(DefId, FnDef)]) -> FxHashMap<DefId, bool> {
+    let makes = |(d, f): &(DefId, FnDef)| {
+        let ret = cx.fn_info(*d).ret;
+        let makes = holds_object(cx, captured(f))
+            && (cx.holds_promise(ret) || called(f).into_iter().any(|t| cx.holds_promise(t)));
+        (*d, makes)
+    };
+    bodies.iter().map(makes).collect()
+}
+
+/// The closures among `bodies` that are stored across the lock by what is known of the place (`o.in.f = () => { n++;
+/// return v.id; }`): a copy is stored, and one of a closure that changes a variable from outside stops the program.
+/// A call of a function of such a type is refused, as if it made a promise.
+pub(super) fn put_across(cx: &mut Ctx, r: &Regions, bodies: &[(DefId, FnDef)]) -> Vec<DefId> {
+    let mut stores = vec![];
+    for (d, f) in bodies {
+        visit_ref::exprs(&f.body.block, &mut |e| {
+            let (into, values) = match &e.kind {
+                E::Assign { place, value, .. } => match &place.kind {
+                    E::Field { base, .. } | E::Index { base, .. } => {
+                        (&**base, std::slice::from_ref(&**value))
+                    }
+                    _ => return,
+                },
+                E::Call { args, .. } if args.len() > 1 => (&args[0], &args[1..]),
+                _ => return,
+            };
+            let mut closures = vec![];
+            for x in values {
+                let mut x = unshared(x);
+                while let E::Upcast(inner) | E::WrapSome(inner) = &x.kind {
+                    x = unshared(inner);
+                }
+                stored_closures(x, &mut closures);
+                // One made before, by the variable that has it.
+                let named = place_root(x).and_then(|l| r.made_fns.get(&(*d, l)));
+                closures.extend(named);
+            }
+            let own = closures.is_empty() || r.is_own_new(*d, into);
+            if let (false, Some(root)) = (own, place_root(into)) {
+                stores.push((r.get(*d, root), *d, values.to_vec(), closures));
+            }
+        });
+    }
+    let mut out = vec![];
+    for (dest, d, values, closures) in stores {
+        let bits = values.iter().fold(0, |b, x| b | r.mentions(cx, d, x));
+        if crosses(dest, bits) {
+            out.extend(closures);
+        }
+    }
+    out
+}
+
+/// May calling a function value of type `ty` make a promise from what the function captured? `makers`:
+/// [`promise_makers`] of the callback that is checked.
+pub(super) fn may_promise_captures(
+    cx: &mut Ctx,
+    ty: TyId,
+    makers: &FxHashMap<DefId, bool>,
+) -> bool {
     let TyKind::FnPtr { params, ret, .. } = cx.ty.kind(ty).clone() else {
         return false;
     };
@@ -30,28 +99,36 @@ pub(super) fn may_promise_captures(cx: &mut Ctx, ty: TyId) -> bool {
         if !same {
             return false;
         }
-        let Some(Def::Fn(f)) = &cx.defs[d.0 as usize] else {
-            // Being checked as a callback right now: assume the worst.
-            return true;
+        // Read in place (a finished unit's closures, in a check by units, are never written).
+        let body = |cx: &Ctx, of: fn(&FnDef) -> Vec<TyId>| match cx.defs.get(d.0 as usize) {
+            Some(Some(Def::Fn(f))) => Some(of(f)),
+            _ => None,
         };
-        let caps: Vec<TyId> = f
-            .captures
-            .iter()
-            .map(|k| f.body.locals[k.inner.0 as usize].ty)
-            .collect();
-        let holds = caps.into_iter().any(|t| {
-            (cx.is_shared_value(t) && !cx.is_string_value(t)) || super::regions::holds_shared(cx, t)
-        });
-        holds && (cx.holds_promise(ret) || makes_promise(cx, d))
+        let Some(caps) = body(cx, captured) else {
+            // One of the callback that is checked; of another that is out now, the worst.
+            return makers.get(&d).copied().unwrap_or(true);
+        };
+        holds_object(cx, caps)
+            && (cx.holds_promise(ret)
+                || (body(cx, called).into_iter().flatten()).any(|t| cx.holds_promise(t)))
     })
 }
 
-/// Does closure `d`'s body make a promise (other than one it spawns)?
-fn makes_promise(cx: &mut Ctx, d: DefId) -> bool {
-    // Read in place (a finished unit's closures, in a check by units, are never written).
-    let Some(Def::Fn(f)) = cx.defs.get(d.0 as usize).and_then(|x| x.as_ref()) else {
-        return true;
-    };
+/// The types of what closure `f` captured.
+fn captured(f: &FnDef) -> Vec<TyId> {
+    let inner = f.captures.iter().map(|k| k.inner.0 as usize);
+    inner.map(|l| f.body.locals[l].ty).collect()
+}
+
+/// May a value of one of these types hold an object?
+fn holds_object(cx: &mut Ctx, types: Vec<TyId>) -> bool {
+    types.into_iter().any(|t| {
+        (cx.is_shared_value(t) && !cx.is_string_value(t)) || super::regions::holds_shared(cx, t)
+    })
+}
+
+/// The types of what the calls in the body of `f` give, but for those it spawns.
+fn called(f: &FnDef) -> Vec<TyId> {
     let mut types = vec![];
     let mut spawned = vec![];
     crate::visit_ref::exprs(&f.body.block, &mut |e: &Expr| match &e.kind {
@@ -62,5 +139,5 @@ fn makes_promise(cx: &mut Ctx, d: DefId) -> bool {
         E::Call { .. } | E::New { .. } if !spawned.contains(&e.span) => types.push(e.ty),
         _ => {}
     });
-    types.into_iter().any(|t| cx.holds_promise(t))
+    types
 }
