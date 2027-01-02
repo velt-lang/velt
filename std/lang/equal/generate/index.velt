@@ -35,6 +35,7 @@ import {
   numbersEqual,
   opaqueKind,
   presence,
+  textOf,
   unreadable,
   unsetOr,
 } from "velt/lang/equal/generate/facts";
@@ -71,6 +72,9 @@ function compare(out: Output, model: Model, id: i64, x: string, y: string, deep:
   }
   if (opaqueKind(t) == "bigint") {
     return `${x} === ${y}`;
+  }
+  if (opaqueKind(t) == "text") {
+    return `${textOf(t, x)} === ${textOf(t, y)}`;
   }
   if (k == "opaque" && t.qualifiedName == "std/prelude/json/json_value::JsonValue") {
     // Its private `deepEquals`, with the access of its type.
