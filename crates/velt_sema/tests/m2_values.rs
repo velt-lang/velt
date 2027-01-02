@@ -4,7 +4,7 @@
 mod common;
 
 use common::hir_walk::{calls, exprs, func};
-use common::programs::{err_src, ok_src};
+use common::programs::{err_src, load_src, ok_src};
 use velt_sema::hir::{
     Callee, Def, ExprKind as E, Intrinsic, PassMode, PatKind, StmtKind, TyKind, UseMode,
 };
@@ -561,4 +561,35 @@ function main() {}",
     );
     assert_eq!(r.matches("cannot find `nope`").count(), 1, "{r}");
     assert_eq!(r.matches("cannot find `nope2`").count(), 1, "{r}");
+}
+
+/// A module constant that an initializer gives to a function that keeps it, in a program checked again
+/// for its errors: only a program without others is told that a change is lost, as it is the read
+/// under a lock that the warning is about.
+#[test]
+fn a_constant_given_on_is_warned_about_only_where_nothing_else_is_wrong() {
+    let said = |main: &str| {
+        let l = load_src(&format!(
+            "type State = {{ count: number }};
+             class Service {{
+               state: State;
+               constructor(state: State) {{ this.state = state; }}
+               hit(): void {{ this.state.count++; }}
+             }}
+             const config: State = {{ count: 0 }};
+             const service = new Service(config);
+             const lock = new RwLock({{ n: 1 }});
+             let calls = 0;
+             function main() {{ {main} }}
+             main();"
+        ));
+        let (_, d) = l.check();
+        l.render(&d)
+    };
+    let lost = "a change through the `config` given on here is lost";
+    let read = said("service.hit(); console.log(lock.read((v) => v.n + config.count), calls);");
+    assert!(read.contains(lost) && !read.contains("error:"), "{read}");
+    let other =
+        said("service.hit(); console.log(config.count, lock.read((v) => v.n + calls)); calls++;");
+    assert!(other.contains("error:") && !other.contains(lost), "{other}");
 }
