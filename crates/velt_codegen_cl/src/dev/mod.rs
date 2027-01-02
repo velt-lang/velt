@@ -173,22 +173,6 @@ enum Coming {
 use roles::reaches_new_pinned;
 pub(crate) use widening::store_order;
 
-/// A word the loaded code reads and writes for the rest of the process, starting as `value`
-/// (like a function's slot, `trampoline::Slot`).
-fn leaked(value: u64) -> &'static std::sync::atomic::AtomicU64 {
-    Box::leak(Box::new(std::sync::atomic::AtomicU64::new(value)))
-}
-
-/// The host's word at `address` (a static atomic of the host's, in the symbol table
-/// [`DevSession::new`] takes), set to `value`.
-fn hosted(address: usize, value: u64) -> &'static std::sync::atomic::AtomicU64 {
-    // SAFETY: the host's symbol table names a process static's word by the address of a
-    // word of the host's (veltc `dev/host.c`, a `uint64_t`), which lives for the process.
-    let word = unsafe { &*(address as *const std::sync::atomic::AtomicU64) };
-    word.store(value, std::sync::atomic::Ordering::Relaxed);
-    word
-}
-
 /// A program loaded by [`DevSession::load`]: its code runs for the rest of the process, also
 /// after its session is dropped.
 #[derive(Clone, Copy, Debug)]

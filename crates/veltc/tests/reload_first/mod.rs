@@ -18,7 +18,7 @@ fn program(more: &str, shown: &str) -> String {
 
 fn start() -> (Dev, TestDir) {
     let dir = TestDir::new();
-    save(&dir.path().join("main.velt"), &program("", "`n=${n}`"));
+    save(&dir.path().join("main.velt"), program("", "`n=${n}`"));
     let dev = Dev::start(dir.path(), &["-v"]);
     dev.wait_stdout(Mark::default(), "n=20").unwrap();
     (dev, dir)
