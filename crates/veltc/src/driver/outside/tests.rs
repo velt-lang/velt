@@ -231,6 +231,62 @@ function main() {
     assert!(!found.contains("random numbers"), "{found}");
 }
 
+/// What tests do that reach nothing outside is no input on any OS: an `expect` that may throw and a
+/// `catch` (each OS's unwinder), a promise, a timer, std's texts and maps, a printed value.
+#[test]
+fn what_a_pure_test_does_is_no_input() {
+    let source = r#"import { expect } from "velt/test";
+async function later(n: number): Promise<number> {
+  await new Promise<void>((done) => { setTimeout(() => done(), 1); });
+  return n;
+}
+function fails(n: number): number {
+  if (n > 1) throw new Error("no " + n);
+  return n;
+}
+async function main() {
+  expect(1 + 1).toBe(2);
+  expect([1, 2]).toEqual([1, 2]);
+  expect(() => fails(2)).toThrow("no");
+  try { fails(3); } catch (e) { console.log((e as Error).message); }
+  const m = new Map<string, number>();
+  m.set("a-b".replace("-", "+").toUpperCase(), 1);
+  expect([...m.keys()].join("|").padStart(4, ".")).toBe(".A+B");
+  expect((1.256).toFixed(2)).toBe("1.26");
+  expect(/a(\d+)/.exec("xa12")![1]).toBe("12");
+  const r = await Promise.all([later(2), Promise.resolve(3)]);
+  expect(r[1]).toBe(3);
+  console.log("x", [1, 2.5], { a: 1 });
+}
+"#;
+    let found: Vec<String> = [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+    ]
+    .iter()
+    .map(|target| reaches(&compiled(source.into(), target), &[]))
+    .collect();
+    assert_eq!(found, ["-", "-", "-"]);
+}
+
+/// The executor calls Winsock by functions of velt/net's (`what_a_pure_test_does_is_no_input`); what a
+/// program's own sockets call by them counts.
+#[test]
+fn a_program_s_own_sockets_are_outside() {
+    let source = r#"import { connect } from "velt/net";
+async function main() {
+  const c = await connect("127.0.0.1:9");
+  await c.write("x");
+}
+"#;
+    for target in ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"] {
+        let found = reaches(&compiled(source.into(), target), &[]);
+        let calls = ["connect", "send"].map(|f| found.contains(&format!("`{f}`")));
+        assert_eq!(calls, [true; 2], "{target}: {found}");
+    }
+}
+
 /// Calls on a descriptor are covered by what produced it: a program that only uses sockets or
 /// child processes doesn't reach the file system, one that opens a file does, and a lone
 /// `close` of a number is outside as itself.
