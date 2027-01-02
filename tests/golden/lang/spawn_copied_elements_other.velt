@@ -1,0 +1,196 @@
+// A change of one element through a copy of the array or by `at` is nothing to one of another number, nor to a
+// call that asks which element a value is: no word, and as in Node.
+class Row {
+  v: number;
+  w = 0;
+  kids = [{ v: 1 }, { v: 2 }];
+  constructor(v: number) {
+    this.v = v;
+  }
+}
+
+class Rows {
+  rows = [new Row(1), new Row(2), new Row(3)];
+  copied(): void {
+    const rows = this.rows.slice();
+    rows[0].v = 9;
+  }
+  spread(): void {
+    const rows = [...this.rows];
+    const r = rows[1];
+    r.v = 9;
+  }
+  at(): void {
+    this.rows.at(0)!.v = 9;
+  }
+  direct(): void {
+    this.rows.slice()[0].v = 9;
+  }
+  inner(): void {
+    const rows = this.rows.slice();
+    rows[0].kids[1].v = 9;
+  }
+  last(): void {
+    this.rows.at(-1)!.v = 9;
+  }
+  third(): void {
+    const rows = this.rows.slice();
+    rows[2].v = 9;
+  }
+  from(): void {
+    const rows = this.rows.slice(1);
+    rows[0].v = 9;
+  }
+  adds(): void {
+    const rows = this.rows.slice(0, 2);
+    rows[0].kids.push({ v: 3 });
+  }
+  puts(): void {
+    const rows = this.rows.slice();
+    const r = rows[2];
+    this.rows = [r, rows[1]];
+  }
+}
+
+async function main(): Promise<void> {
+  const c0 = new Rows();
+  await spawn(async () => {
+    c0.copied();
+  });
+  console.log("copied", c0.rows[1].v);
+  const c1 = new Rows();
+  await spawn(async () => {
+    c1.copied();
+  });
+  console.log("copied", JSON.stringify(c1.rows[2]));
+  const c2 = new Rows();
+  await spawn(async () => {
+    c2.copied();
+  });
+  console.log("copied", c2.rows.at(1)!.v);
+  const c3 = new Rows();
+  await spawn(async () => {
+    c3.copied();
+  });
+  console.log("copied", c3.rows.at(-1)!.v);
+  const c4 = new Rows();
+  await spawn(async () => {
+    c4.copied();
+  });
+  console.log("copied", c4.rows.slice()[1].v);
+  const c5 = new Rows();
+  await spawn(async () => {
+    c5.copied();
+  });
+  console.log(
+    "copied",
+    c5.rows.includes(c5.rows[1]),
+    c5.rows.indexOf(c5.rows[2]),
+    c5.rows.lastIndexOf(c5.rows[0]),
+  );
+  const c6 = new Rows();
+  await spawn(async () => {
+    c6.spread();
+  });
+  console.log("spread", c6.rows[0].v, c6.rows.at(2)!.v);
+  const c7 = new Rows();
+  await spawn(async () => {
+    c7.at();
+  });
+  console.log("at", c7.rows.at(1)!.v, c7.rows[2].v);
+  const c8 = new Rows();
+  await spawn(async () => {
+    c8.at();
+  });
+  console.log("at", c8.rows.indexOf(c8.rows[1]));
+  const c9 = new Rows();
+  await spawn(async () => {
+    c9.direct();
+  });
+  console.log("direct", c9.rows[1].v, c9.rows.at(-1)!.v);
+  const c10 = new Rows();
+  await spawn(async () => {
+    c10.inner();
+  });
+  console.log("inner", c10.rows[0].kids[0].v, c10.rows[1].kids[1].v);
+  const c11 = new Rows();
+  await spawn(async () => {
+    c11.last();
+  });
+  console.log("last", c11.rows[0].v);
+  const c12 = new Rows();
+  await spawn(async () => {
+    c12.copied();
+  });
+  console.log(
+    "copied",
+    c12.rows.at(0)!.w,
+    c12.rows.slice(1)[0].w,
+    c12.rows.toReversed().map((r) => r.w).join(),
+  );
+  const c13 = new Rows();
+  await spawn(async () => {
+    c13.copied();
+  });
+  console.log("copied", c13.rows.slice(2).length, c13.rows.slice().length);
+  const c14 = new Rows();
+  await spawn(async () => {
+    c14.at();
+  });
+  console.log("at", c14.rows[2]);
+  const c15 = new Rows();
+  await spawn(async () => {
+    c15.copied();
+  });
+  console.log("copied", c15.rows.slice(1).map((r) => r.v).join());
+  const c16 = new Rows();
+  await spawn(async () => {
+    c16.copied();
+  });
+  console.log("copied", c16.rows.slice(1)[0].v, c16.rows.slice(1, 3)[1].v);
+  const c17 = new Rows();
+  await spawn(async () => {
+    c17.copied();
+  });
+  console.log("copied", c17.rows[c17.rows.length - 1].v);
+  const c18 = new Rows();
+  await spawn(async () => {
+    c18.from();
+  });
+  console.log("from", c18.rows[0].v, c18.rows[2].v);
+  const c19 = new Rows();
+  await spawn(async () => {
+    c19.copied();
+  });
+  console.log("copied", c19.rows.slice(1).some((r) => r.v === 9));
+  const c20 = new Rows();
+  await spawn(async () => {
+    c20.copied();
+  });
+  const d20 = c20.rows.slice(1, 3);
+  console.log("copied", d20.map((r) => r.v).join(), d20[0].v, d20.length);
+  const c21 = new Rows();
+  await spawn(async () => {
+    c21.copied();
+  });
+  const d21 = c21.rows.toSorted((a, b) => b.w - a.w);
+  console.log("copied", d21.map((r) => r.w).join(), d21[0].w);
+  const c22 = new Rows();
+  await spawn(async () => {
+    c22.adds();
+  });
+  console.log("adds", c22.rows.slice(1).map((r) => r.kids.length).join());
+  const c23 = new Rows();
+  await spawn(async () => {
+    c23.adds();
+  });
+  const d23 = c23.rows.slice();
+  console.log("adds", d23[1].kids.length);
+  const c24 = new Rows();
+  await spawn(async () => {
+    c24.inner();
+  });
+  console.log("inner", c24.rows[1].kids.map((k) => k.v).join());
+}
+
+main();

@@ -1,0 +1,14 @@
+spawn_changes_maybe.velt:123:7: warning: the spawned task may change `v` of a value reached from `rows`, and `rows` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:134:7: warning: the spawned task may change `v` of a value reached from `rows`, and `rows` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:145:7: warning: the spawned task may change `v` of a value reached from `m`, and `m` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:155:5: warning: the spawned task may change `v` of a value reached from `rows` (through `….add(…)`), and `rows` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:163:5: warning: the spawned task may change `v` of `s` (through `s.set(…)`), and `s` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:171:5: warning: the spawned task may change `v` of `s` (through `s.add(…)`), and `s` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:179:5: warning: the spawned task may change `n` of `s` (through `s.setN(…)`), and `s` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:187:5: warning: the spawned task may change `list` of `s` (through `s.push(…)`), and `s` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:195:5: warning: the spawned task may change `n` of `s` (through `s.early(…)`), and `s` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:204:5: warning: the spawned task may change `n` of `s` (through `s.setN(…)`), and `s` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:218:20: warning: the spawned task may change `v` of `s` (through `work(…)`), and `s` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:227:7: warning: the spawned task may change `v` of a value reached from `rows`, and `rows` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:240:5: warning: the spawned task may change `v` of a value reached from `rows`, and `rows` is used after the `spawn`: such a change is lost
+spawn_changes_maybe.velt:370:5: warning: the spawned task may change `v` of `rows` (through `rows.forEach(…)`), and `rows` is used after the `spawn`: such a change is lost
