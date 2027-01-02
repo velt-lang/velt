@@ -1,7 +1,9 @@
 // A function that reads `b.id` and that a task gets by something else than its name: in an object, a list or a
 // `Map`, through another function, from one that makes it, as an argument of the spawned call. The task has a
 // copy of `b`, so a change after the `spawn` is lost for it (Node prints the new value), which is a warning.
-// Nothing is said where the task doesn't call it after it waited, calls another one, or reads something else.
+// Nothing is said where the task doesn't call it after it waited, calls another one, or reads something else, and
+// where another function may be in its place, as in a `let`. A function that only ran as the value was made
+// (`make(c.items.filter((x) => x > c.id))`) isn't the task's.
 const nap = (ms: number) => new Promise<void>((r) => {
   setTimeout(r, ms);
 });
@@ -440,6 +442,254 @@ async function registry(): Promise<void> {
   console.log("registry", await t, b.id);
 }
 
+// Nor of these.
+class Cfg {
+  id = 1;
+  name = "cfg";
+  rate = 2;
+  items: number[] = [1, 2, 3];
+  hits = 0;
+}
+
+type Fn = () => number;
+
+interface Handlers {
+  onA: Fn;
+  onB: Fn;
+  label: string;
+}
+
+class Reg {
+  fs = new Map<string, Fn>();
+  n = 0;
+  add(k: string, f: Fn): this {
+    this.fs.set(k, f);
+    this.n++;
+    return this;
+  }
+  run(k: string): number {
+    const f = this.fs.get(k);
+    return f ? f() : -1;
+  }
+}
+
+class Bus {
+  subs: ((n: number) => void)[] = [];
+  on(f: (n: number) => void): void {
+    this.subs.push(f);
+  }
+  emit(n: number): number {
+    for (const s of this.subs) {
+      s(n);
+    }
+    return this.subs.length;
+  }
+}
+
+function mkH(xs: number[]): Handlers {
+  return { onA: () => xs.length, onB: () => 7, label: "h" + xs.length };
+}
+
+function mkReg(names: string[]): Reg {
+  const r = new Reg();
+  for (const n of names) {
+    r.add(n, () => n.length);
+  }
+  return r;
+}
+
+async function serve(h: Handlers): Promise<number> {
+  await nap(1);
+  return h.onB();
+}
+
+async function serveA(h: Handlers): Promise<number> {
+  await nap(1);
+  return h.onA();
+}
+
+async function useReg(r: Reg, k: string): Promise<number> {
+  await nap(1);
+  return r.run(k);
+}
+
+async function tmpfilter(): Promise<void> {
+  const c = new Cfg();
+  const h = mkH(c.items.filter((x) => x > c.id));
+  const t = spawn(async () => {
+    await nap(1);
+    return h.onA();
+  });
+  c.id = 5;
+  console.log("tmpfilter", await t);
+}
+
+async function tmpmap(): Promise<void> {
+  const c = new Cfg();
+  const r = mkReg(["a", "bb"].map((n) => n + c.name));
+  const t = spawn(useReg(r, "acfg"));
+  c.name = "x";
+  console.log("tmpmap", await t);
+}
+
+async function tmpsort(): Promise<void> {
+  const c = new Cfg();
+  const fs: Fn[] = [3, 1, 2].sort((a, b) => (a - b) * c.rate).map((n) => () => n);
+  const t = spawn(async () => {
+    await nap(1);
+    return fs[0]!();
+  });
+  c.rate = 9;
+  console.log("tmpsort", await t);
+}
+
+async function tmpargs(): Promise<void> {
+  const c = new Cfg();
+  const t = spawn(serve(mkH(c.items.map((x) => x * c.rate))));
+  c.rate = 9;
+  console.log("tmpargs", await t);
+}
+
+async function tmpargsA(): Promise<void> {
+  const c = new Cfg();
+  const t = spawn(serveA(mkH(c.items.filter((x) => x < c.rate))));
+  c.rate = 9;
+  console.log("tmpargsA", await t);
+}
+
+async function tmpiife(): Promise<void> {
+  const c = new Cfg();
+  const h: Handlers = (() => {
+    const n = c.id;
+    return { onA: () => n, onB: () => n, label: "" };
+  })();
+  const t = spawn(serve(h));
+  c.id = 9;
+  console.log("tmpiife", await t);
+}
+
+async function tmpany(): Promise<void> {
+  const c = new Cfg();
+  const a: any = { xs: c.items.filter((x) => x > c.id), go: () => 3 };
+  const t = spawn(async () => {
+    await nap(1);
+    return a.go() + a.xs.length;
+  });
+  c.id = 9;
+  console.log("tmpany", await t);
+}
+
+class W {
+  f: Fn;
+  n: number;
+  constructor(n: number) {
+    this.n = n;
+    this.f = () => n;
+  }
+}
+
+async function ctorTmp(): Promise<void> {
+  const c = new Cfg();
+  const w = new W(c.items.findIndex((x) => x === c.rate));
+  const t = spawn(async () => {
+    await nap(1);
+    return w.f();
+  });
+  c.rate = 3;
+  console.log("ctorTmp", await t);
+}
+
+async function replaced(): Promise<void> {
+  const c = new Cfg();
+  const h: Handlers = { onA: () => c.id, onB: () => 2, label: "" };
+  h.onA = () => 11;
+  const t = spawn(serveA(h));
+  c.id = 9;
+  console.log("replaced", await t);
+}
+
+async function replaced2(): Promise<void> {
+  const c = new Cfg();
+  const m = new Map<string, Fn>();
+  m.set("a", () => c.id);
+  m.set("a", () => 12);
+  const t = spawn(async () => {
+    await nap(1);
+    return m.get("a")!();
+  });
+  c.id = 9;
+  console.log("replaced2", await t);
+}
+
+async function cleared(): Promise<void> {
+  const c = new Cfg();
+  const fs: Fn[] = [];
+  fs.push(() => c.id);
+  fs.length = 0;
+  fs.push(() => 3);
+  const t = spawn(async () => {
+    await nap(1);
+    return fs.map((f) => f()).join();
+  });
+  c.id = 9;
+  console.log("cleared", await t);
+}
+
+async function popped(): Promise<void> {
+  const c = new Cfg();
+  const fs: Fn[] = [() => 3, () => c.id];
+  const last = fs.pop()!;
+  const t = spawn(async () => {
+    await nap(1);
+    return fs.map((f) => f()).join();
+  });
+  c.id = 9;
+  console.log("popped", await t, last());
+}
+
+async function otherIdx(): Promise<void> {
+  const c = new Cfg();
+  const fs: Fn[] = [() => 4, () => c.id];
+  const t = spawn(async () => {
+    await nap(1);
+    return fs[0]!();
+  });
+  c.id = 9;
+  console.log("otherIdx", await t);
+}
+
+async function condH(): Promise<void> {
+  const c = new Cfg();
+  const h: Handlers =
+    c.id > 5
+      ? { onA: () => c.id, onB: () => 1, label: "" }
+      : { onA: () => 4, onB: () => 2, label: "" };
+  const t = spawn(serveA(h));
+  c.id = 9;
+  console.log("condH", await t);
+}
+
+async function pushafter(): Promise<void> {
+  const c = new Cfg();
+  const fs: Fn[] = [() => 3];
+  const t = spawn(async () => {
+    await nap(1);
+    return 1;
+  });
+  fs.push(() => c.id);
+  c.id = 9;
+  console.log("pushafter", await t, fs.length);
+}
+
+async function spreadH(): Promise<void> {
+  const c = new Cfg();
+  const base = { onA: () => c.id, onB: () => 2, label: "" };
+  const h: Handlers = { ...base, onA: () => 3 };
+  const t = spawn(serveA(h));
+  c.id = 9;
+  console.log("spreadH", await t);
+}
+
 async function main() {
   await asAField();
   await method();
@@ -476,6 +726,22 @@ async function main() {
   await changedThenSpawned();
   await loop();
   await registry();
+  await tmpfilter();
+  await tmpmap();
+  await tmpsort();
+  await tmpargs();
+  await tmpargsA();
+  await tmpiife();
+  await tmpany();
+  await ctorTmp();
+  await replaced();
+  await replaced2();
+  await cleared();
+  await popped();
+  await otherIdx();
+  await condH();
+  await pushafter();
+  await spreadH();
 }
 
 await main();

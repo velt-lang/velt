@@ -33,3 +33,19 @@ sorted 1 9
 changedThenSpawned 4 5
 loop 0,1,2
 registry 8 7
+tmpfilter 2
+tmpmap 4
+tmpsort 1
+tmpargs 7
+tmpargsA 1
+tmpiife 1
+tmpany 5
+ctorTmp 1
+replaced 11
+replaced2 12
+cleared 3
+popped 3 9
+otherIdx 4
+condH 4
+pushafter 1 2
+spreadH 3

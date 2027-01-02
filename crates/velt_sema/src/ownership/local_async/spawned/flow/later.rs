@@ -175,6 +175,29 @@ impl Flow {
         (self.called.iter()).any(|(x, fields, n)| *x == l && fields.is_empty() && there(*n))
     }
 
+    /// Is `fields` of `v`, or what holds or is held by that, given another value somewhere?
+    pub fn is_changed(&self, v: Whose, fields: &[String]) -> bool {
+        let stored = (self.stores.iter()).any(|(w, a, _)| *w == v && a.meets(fields));
+        let writes = self.writes.get(&v).into_iter().flatten();
+        stored
+            || writes
+                .filter(|(_, declared)| !declared)
+                .any(|(w, _)| w.meets(fields))
+    }
+
+    /// Is local `l`, a list or a `Map`, changed by something else than the calls at `spans`?
+    pub fn changed_but_by(&self, l: LocalId, spans: &[Span]) -> bool {
+        let v = Whose::Local(l);
+        let stored = (self.stores.iter()).any(|(w, a, _)| *w == v && !spans.contains(&a.span));
+        let given = self
+            .reads
+            .get(&v)
+            .into_iter()
+            .flatten()
+            .any(|a| a.into.is_some_and(|i| i.1 != l) && a.method);
+        stored || given
+    }
+
     /// Is the function that parameter or capture `l` has at `place` certain to be called: here, or by a function
     /// `l` is given to (`ask`, with the rest of the way)? `whole`: what reads `l` takes it out; `any`: `l` is one.
     pub fn calls_in(

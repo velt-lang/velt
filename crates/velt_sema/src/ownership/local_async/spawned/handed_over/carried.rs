@@ -8,18 +8,15 @@
 //! ```
 //!
 //! The task's copy of what has the function has a copy of what that captured. That it is called there isn't
-//! always certain (another may be in its place), so a change is a warning, where what has it is certain to be
-//! called after the task has waited.
+//! always certain, so a change is a warning, where what has it is certain to be called after the task has waited.
+//! Followed is only what is written out ([`Body::in_value`]) and stays as it was; of anything else nothing is said.
 
 use super::super::body::InitOf;
 use super::super::flow::{member, At};
-use super::super::keys;
+use super::super::keys::{self, Key};
 use super::super::touched::container;
 use super::installed::By;
 use super::*;
-
-/// How deep functions in functions, and in parts of an object type, are looked for.
-const DEPTH: usize = 3;
 
 /// A function in something, and where in it.
 type Carried = (DefId, At);
@@ -42,7 +39,7 @@ impl Body<'_, '_> {
                             .into_iter()
                             .map(|n| (n, At::default()))
                             .collect(),
-                        None => self.carried_by(l),
+                        None => self.carried_by(l, at),
                     };
                     for (f, place) in has {
                         if (self.touched).calls(self.cx, ((*k, inner), ty), &place, true) {
@@ -65,9 +62,9 @@ impl Body<'_, '_> {
                     let has = match unshared(a).kind {
                         E::Local(l, _) => match self.flow.held_closure(l) {
                             Some(f) => vec![(f, At::default())],
-                            None => self.carried_by(l),
+                            None => self.carried_by(l, at),
                         },
-                        _ => self.in_value(a, a.ty),
+                        _ => self.in_value(a),
                     };
                     for (f, place) in has {
                         let into = ((*g, param), ty);
@@ -87,29 +84,87 @@ impl Body<'_, '_> {
         }
     }
 
-    /// The functions made in this body that local `l` has: in what it is declared with, or put into it as into a
-    /// list or a `Map`.
-    fn carried_by(&self, l: LocalId) -> Vec<Carried> {
+    /// The functions made in this body that local `l` has when the task at `at` is started: in what it is declared
+    /// with, or put into it as into a list or a `Map`. None where another may be in their place by then.
+    fn carried_by(&self, l: LocalId, at: Span) -> Vec<Carried> {
         let ty = self.f.body.locals[l.0 as usize].ty;
         let mut init = None;
         walk::block(&self.f.body.block, &mut InitOf(l, &mut init));
-        let mut out = init.map_or(vec![], |e| self.in_value(&e, ty));
-        if container(self.cx, ty) && has_function(self.cx, ty, DEPTH) {
-            let mut put = Put(l, vec![]);
-            walk::block(&self.f.body.block, &mut put);
-            out.extend(put.1);
+        let Some(init) = init.filter(|_| !self.flow.reassigned(l)) else {
+            return vec![];
+        };
+        if !container(self.cx, ty) {
+            let mut out = self.in_value(&init);
+            let any = self.cx.dynamic(ty).is_some();
+            let set = |path: &[String]| self.flow.is_changed(Whose::Local(l), path);
+            out.retain(|(_, place)| {
+                let path = place.path.as_deref().unwrap_or_default();
+                // (Of an `any` it isn't told which member is called.)
+                !set(path) && !(any && !path.is_empty())
+            });
+            return out;
+        }
+        let mut put = Put {
+            cx: self.cx,
+            into: l,
+            found: vec![],
+            spans: vec![],
+        };
+        walk::block(&self.f.body.block, &mut put);
+        let Put { found, spans, .. } = put;
+        let keyed = found.iter().any(|(_, p, _)| p.key.is_some());
+        let own = match &unshared(&init).kind {
+            E::ArrayLit(xs) => Some(xs.as_slice()),
+            _ => None,
+        };
+        // A list is followed where it has one function in all, and a `Map` where each has a key of its own.
+        let all = own.map_or(0, <[Expr]>::len) + found.len();
+        let apart = |k: &Option<Key>| {
+            let same = |p: &At| p.key.is_none() || p.key == Some(Key::Unknown) || p.key == *k;
+            found.iter().filter(|(_, p, _)| same(p)).count() < 2
+        };
+        if self.flow.changed_but_by(l, &spans) || !keyed && all != 1 {
+            return vec![];
+        }
+        let mut out: Vec<Carried> = match own {
+            Some([x]) if !keyed => self
+                .in_value(x)
+                .into_iter()
+                .map(|(k, _)| (k, At::default()))
+                .collect(),
+            _ => vec![],
+        };
+        for (k, place, span) in &found {
+            if let Some(k) = k.filter(|_| span.hi <= at.lo && apart(&place.key)) {
+                out.push((k, place.clone()));
+            }
         }
         out
     }
 
-    /// The functions made in `e`, whose value has type `ty`.
-    fn in_value(&self, e: &Expr, ty: TyId) -> Vec<Carried> {
+    /// The functions that value `e` is or has, as far as it is written out: a function, the members of an object
+    /// literal, and the arguments of a call that keeps them or gives them back (`new Hold(() => b.id)`). Not one
+    /// that only runs as the value is made (`b.xs.filter((x) => x > b.id)`), nor one of two.
+    fn in_value(&self, e: &Expr) -> Vec<Carried> {
         let mut out = vec![];
         self.in_literal(e, &[], &mut out);
-        if out.is_empty() && has_function(self.cx, ty, DEPTH) {
-            let mut made = Made(vec![]);
-            walk::expr(e, &mut made);
-            out.extend(made.0.into_iter().map(|k| (k, At::default())));
+        let (f, args, skip) = match &unshared(e).kind {
+            E::Call {
+                callee: Callee::Def(g, _),
+                args,
+            } => (*g, args, 0),
+            E::New { def, args, .. } => match self.cx.adt(*def).and_then(|a| a.ctor) {
+                Some(c) => (c, args, 1),
+                None => return out,
+            },
+            _ => return out,
+        };
+        for (i, a) in args.iter().enumerate() {
+            if let E::Closure(k) = unshared(a).kind {
+                if !in_library(self.cx, f) && keeps(self.cx, f, i + skip) {
+                    out.push((k, At::default()));
+                }
+            }
         }
         out
     }
@@ -132,13 +187,17 @@ impl Body<'_, '_> {
         }
     }
 
-    /// The functions made in function `k`.
+    /// The functions that function `k` makes and gives back.
     fn made_in(&self, k: DefId) -> Vec<DefId> {
-        let mut made = Made(vec![]);
-        if let Some(Def::Fn(f)) = &self.cx.defs[k.0 as usize] {
-            walk::block(&f.body.block, &mut made);
-        }
-        made.0
+        let Some(Def::Fn(f)) = &self.cx.defs[k.0 as usize] else {
+            return vec![];
+        };
+        let given = returned(&f.body.block);
+        let made = given.iter().filter_map(|e| match unshared(e).kind {
+            E::Closure(k) => Some(k),
+            _ => None,
+        });
+        made.collect()
     }
 
     /// The variables of this body that function `k`, made in it or in a function made in it, reads as a capture.
@@ -158,19 +217,35 @@ impl Body<'_, '_> {
     }
 }
 
-/// May a value of type `ty` have a function in it?
-fn has_function(cx: &Ctx, ty: TyId, depth: usize) -> bool {
-    let within = |t: &TyId| depth > 0 && has_function(cx, *t, depth - 1);
-    match cx.ty.kind(ty) {
-        TyKind::FnPtr { .. } | TyKind::Closure(_) => true,
-        TyKind::Option(t, _) | TyKind::Array(t) => within(t),
-        TyKind::Tuple(ts) => ts.iter().any(within),
-        TyKind::Adt(d, args) => {
-            let fields = cx.adt(*d).map(|a| &a.fields[..]).unwrap_or_default();
-            args.iter().any(within) || fields.iter().any(|f| within(&f.ty))
+/// Does function `f` keep its parameter `i`, or give it back: store it, put it into something or return it?
+fn keeps(cx: &Ctx, f: DefId, i: usize) -> bool {
+    struct Keeps(LocalId, bool);
+    impl Keeps {
+        fn given(&mut self, e: &Expr) {
+            self.1 |= matches!(unshared(e).kind, E::Local(l, _) if l == self.0);
         }
-        _ => false,
     }
+    impl Visit for Keeps {
+        fn expr(&mut self, e: &Expr) {
+            match &e.kind {
+                E::Assign { value, .. } => self.given(value),
+                E::ArrayLit(xs) | E::Tuple(xs) | E::AdtLit { fields: xs, .. } => {
+                    xs.iter().for_each(|x| self.given(x));
+                }
+                _ => {}
+            }
+        }
+    }
+    let Some(Def::Fn(g)) = &cx.defs[f.0 as usize] else {
+        return false;
+    };
+    let Some(p) = g.params.get(g.captures.len() + i) else {
+        return false;
+    };
+    let mut keeps = Keeps(p.local, false);
+    walk::block(&g.body.block, &mut keeps);
+    returned(&g.body.block).iter().for_each(|e| keeps.given(e));
+    keeps.1
 }
 
 /// The closures made in an expression or a body, not those in them.
@@ -184,27 +259,40 @@ impl Visit for Made {
     }
 }
 
-/// The closures a method of local `.0` is given (`fs.push(() => b.id)`), with the key beside it (`fs.set("a", …)`).
-struct Put(LocalId, Vec<Carried>);
+/// What is put into local `into` by `push` and `set`: the function, if it is one written there, with its key
+/// (`fs.set("a", () => b.id)`), and where; and the spans of those calls.
+struct Put<'a, 'c> {
+    cx: &'a Ctx<'c>,
+    into: LocalId,
+    found: Vec<(Option<DefId>, At, Span)>,
+    spans: Vec<Span>,
+}
 
-impl Visit for Put {
+impl Visit for Put<'_, '_> {
     fn expr(&mut self, e: &Expr) {
-        let E::Call { args, .. } = &e.kind else {
+        let E::Call { callee, args } = &e.kind else {
             return;
         };
-        let [of, rest @ ..] = args.as_slice() else {
-            return;
+        let name = match callee {
+            Callee::Intrinsic(Intrinsic::ArrayPush) => "push",
+            Callee::Def(d, _) if in_library(self.cx, *d) => match &self.cx.defs[d.0 as usize] {
+                Some(Def::Fn(f)) => f.name.rsplit('.').next().unwrap_or_default(),
+                _ => return,
+            },
+            _ => return,
         };
-        if matches!(unshared(of).kind, E::Local(l, _) if l == self.0) {
-            let key = (rest.len() > 1).then(|| keys::named(args));
-            let given = rest.iter().filter_map(|a| match unshared(a).kind {
+        let (of, x, key) = match (name, args.as_slice()) {
+            ("push", [of, x]) => (of, x, None),
+            ("set", [of, _, x]) => (of, x, Some(keys::named(args))),
+            _ => return,
+        };
+        if matches!(unshared(of).kind, E::Local(l, _) if l == self.into) {
+            let k = match unshared(x).kind {
                 E::Closure(k) => Some(k),
                 _ => None,
-            });
-            self.1.extend(given.map(|k| {
-                let key = key.clone();
-                (k, At { path: None, key })
-            }));
+            };
+            self.found.push((k, At { path: None, key }, e.span));
+            self.spans.push(e.span);
         }
     }
 }
