@@ -1,0 +1,9 @@
+// A program whose only encoder is `encodeURIComponent`, for instruction counts: texts of as many letters
+// as the first argument says, then one space if the second is "space"; 2,000,000 letters in all.
+const letters = Number(process.argv[2] ?? "50");
+const text = "abcdefghij".repeat(letters / 10) + ((process.argv.length > 3 ? process.argv[3] : "") === "space" ? " " : "");
+let sum = 0;
+for (let i = 0; i < 2000000 / letters; i++) {
+  sum += encodeURIComponent(text).length;
+}
+console.log(letters, sum);

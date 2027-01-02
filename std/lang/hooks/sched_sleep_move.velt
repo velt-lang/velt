@@ -31,7 +31,7 @@
 
 import { noInline } from "velt/lang/intrinsics";
 import * as m from "./sched_mem";
-import * as md from "./sched_mode";
+import { SEVERAL } from "./sched_mode";
 import * as sl from "./sched_sleep";
 import * as rl from "./sched_sleep_rule";
 import * as t from "./sched_task";
@@ -174,7 +174,7 @@ function one(e: usize, r: usize): void {
  * requests, their wakers and the dropped sleeps given back.
  */
 export function settle(e: usize): void {
-  while (md.SEVERAL && UNDER_WAY.load() !== 0) {
+  while (SEVERAL && UNDER_WAY.load() !== 0) {
     if (m.load(e + t.E_SLEEP_ASKS) !== 0) {
       serve(e);
     } else {

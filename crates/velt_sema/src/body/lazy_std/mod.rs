@@ -56,7 +56,7 @@ mod units_defs;
 
 pub(crate) use record_conversions::record_args;
 pub(crate) use record_conversions::{holds_string_record_once, may_view_record};
-use sched_lists::SCHED_CELL_HOOKS;
+use sched_lists::{sched_job_hooks, SCHED_CELL_HOOKS, SCHED_JOBS};
 pub(crate) use sched_lists::{HOST_HOOKS, SCHED_HOOKS};
 
 pub(crate) use hook_stubs::{declared as declared_hook, entries_linked, stub as hook_stub};
@@ -69,8 +69,8 @@ pub(crate) fn stub_hook(cx: &Ctx, d: DefId) -> Option<usize> {
 
 pub(crate) use live::roots::{finish_kept, named_by_module};
 pub(crate) use live::{
-    all_noted, enter_unnoted, in_unnoted, leave_unnoted, mark_hooks, never_made, note_facts,
-    note_new_facts, program_notes, used_before, walk_again, OWN_JSON_MODULE,
+    all_noted, enter_unnoted, in_unnoted, leave_unnoted, left_unchecked, mark_hooks, never_made,
+    note_facts, note_new_facts, program_notes, used_before, walk_again, OWN_JSON_MODULE,
 };
 pub use live::{ANY_BIGINT, ANY_COLLECTIONS, FN_METHODS, OWN_TO_JSON};
 pub(crate) use units_defs::{
@@ -186,6 +186,7 @@ pub(crate) fn is_helper(qualified: &str) -> bool {
             !h.fallback
                 && h.constructs.is_empty()
                 && !SCHED_HOOKS.contains(&qualified)
+                && !SCHED_JOBS.iter().any(|j| j.1 == qualified)
                 && !HOST_HOOKS.contains(&qualified)
                 && !MODULE_HOOKS.contains(&qualified)
                 && !share_off::SHARE_OFF_HOOKS.contains(&qualified)
@@ -290,6 +291,8 @@ pub(crate) struct Lazy {
     record_hooks: bool,
     /// Have [`SCHED_HOOKS`] been reached?
     sched_hooks: bool,
+    /// The jobs whose hooks were demanded ([`SCHED_JOBS`]).
+    sched_jobs: u32,
     /// Have [`MODULE_HOOKS`] been reached?
     module_hooks: bool,
     /// Have [`share_off::SHARE_OFF_HOOKS`] been reached?
@@ -374,6 +377,7 @@ impl Lazy {
             no_string_record: FxHashSet::default(),
             record_hooks: false,
             sched_hooks: false,
+            sched_jobs: 0,
             module_hooks: false,
             share_off_hooks: false,
             cpu_hook: false,
@@ -577,6 +581,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
         found[from..].sort_unstable();
         if lowers {
             sched_hooks(cx, &mut found);
+            sched_job_hooks(cx, &mut found);
             module_hooks(cx, &mut found);
             share_off::share_off_hooks(cx, &mut found);
             cpu_hook(cx, &mut found);
@@ -598,6 +603,7 @@ pub(crate) fn reach(cx: &mut Ctx) {
 /// program does again: none is live yet.
 pub(super) fn units_restart(cx: &mut Ctx) {
     (cx.lazy.record_hooks, cx.lazy.sched_hooks) = (false, false);
+    cx.lazy.sched_jobs = 0;
     cx.lazy.share_off_hooks = false;
     cx.lazy.literal_method_hook = false;
     cx.lazy.float_text = false;
@@ -764,7 +770,7 @@ mod tests;
 crate::units::codec::structs! {
     Lazy {
         on, check_all, jit, supervised, check_only, modules, unnoted, asked_hooks, subclasses, member_readers, user_record, own_record, generic_any,
-        record_conversion, generic_target, gives_list, no_string_record, record_hooks, sched_hooks, cpu_hook, string_core, float_text, dyn_held,
+        record_conversion, generic_target, gives_list, no_string_record, record_hooks, sched_hooks, cpu_hook, sched_jobs, string_core, float_text, dyn_held,
         dyn_generic, tag_named, dyn_array, cycle_closed, cycle_seen, cycles, live, stubs, printable, module_hooks,
         share_off_hooks, literal_this_names, literal_boxed_seen, literal_method_hook,
         literal_generic_box, literal_scan_from,

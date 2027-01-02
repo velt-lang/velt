@@ -21,7 +21,7 @@
 // for `relaxCount`.
 
 import { processEnv } from "./process";
-import * as md from "./sched_mode";
+import { SEVERAL } from "./sched_mode";
 import { writeStrCold } from "./stdout";
 
 // The runtime's write to a stream: process.velt's `processWrite` may throw (for standard
@@ -97,7 +97,7 @@ export function relaxCount(): u64 {
 /** Prints the counts to standard error when `VELT_RESCUE_STATS` asks for them (module docs). */
 export function report(): void {
   // Nothing to count without a monitor, which has a thread of its own.
-  const v = md.SEVERAL ? processEnv("VELT_RESCUE_STATS") : undefined;
+  const v = SEVERAL ? processEnv("VELT_RESCUE_STATS") : undefined;
   if (v === undefined || v.trim() === "0" || v.trim() === "") {
     return;
   }

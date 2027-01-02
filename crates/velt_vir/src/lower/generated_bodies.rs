@@ -6,7 +6,8 @@ use velt_sema::hir::{DefId, TyId};
 
 use super::record::{self, Say};
 use super::work_defs::work_target;
-use super::{ice, Cx, Work};
+use super::{Cx, Work};
+use crate::refusing::refuse;
 
 /// The definitions generated for the instances of generated functions (`hir::Program::generated`).
 #[derive(Default)]
@@ -32,7 +33,9 @@ impl Cx<'_> {
                 targs.clear();
             } else if self.generated().fns.contains(d) {
                 let name = &self.fn_def(*d).name;
-                ice(format_args!(
+                // One only a dynamic value may reach by name, of a type a generator might refuse, was not
+                // asked for (velt_sema `generated::demand`): its own body stops the program if it runs.
+                refuse(format_args!(
                     "no generated code for an instance of `{name}`"
                 ));
             }

@@ -151,6 +151,8 @@ impl Handover {
 fn sender(stream: &Stream) -> std::io::Result<Option<u32>> {
     match handover::peer_pid(stream) {
         Err(e) if handover::TELLS_WHO => Err(e),
+        // (Nobody's: of one that has gone.)
+        Ok(0) => Err(std::io::ErrorKind::NotConnected.into()),
         pid => Ok(pid.ok()),
     }
 }
@@ -163,8 +165,11 @@ fn serve(stream: Stream, state: &State) {
             ok,
             files,
             diagnostics,
+            host,
         }) => {
-            let Ok(pid) = sender(&stream) else { return };
+            let Ok(pid) = sender(&stream).or_else(|e| host.map(Some).ok_or(e)) else {
+                return;
+            };
             (state.reports)(Report::Built(Built {
                 ok,
                 files,
@@ -190,8 +195,8 @@ fn serve(stream: Stream, state: &State) {
                 let _ = handover::reply_heard(&stream);
             }
         }
-        Ok(Request::Read) => {
-            if let Ok(pid) = sender(&stream) {
+        Ok(Request::Read(host)) => {
+            if let Ok(pid) = sender(&stream).or_else(|e| host.map(Some).ok_or(e)) {
                 (state.reports)(Report::Read(pid));
             }
         }
@@ -245,4 +250,40 @@ fn keep_stop_channel(stream: Stream, channels: &StopChannels) {
 #[cfg(unix)]
 fn keep_stop_channel(stream: Stream, _: &StopChannels) {
     let _ = handover::reply_err(&stream, "stop channels are for Windows (SIGTERM here)");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A host closes the connection once it has said that every file is read, and ends when its build
+    /// failed: each report is taken as its own also where it has closed the
+    /// connection before anybody asks the system who it was, which macOS doesn't tell then.
+    #[test]
+    fn a_failed_build_is_its_host_s_after_the_host_has_gone() {
+        let mut server = Server::bind().unwrap();
+        let files = vec![std::path::PathBuf::from("/a/there/new.velt").into()];
+        handover::report_read(server.name()).unwrap();
+        let (tell, reports) = std::sync::mpsc::channel();
+        let state = State {
+            sockets: Sockets::default(),
+            stop_channels: StopChannels::default(),
+            offered: Offered::default(),
+            script: None,
+            reports: Box::new(move |report| tell.send(report).unwrap()),
+        };
+        let own = |pid: Option<u32>| match handover::TELLS_WHO {
+            true => pid == Some(std::process::id()),
+            false => pid.is_none_or(|pid| pid == std::process::id()),
+        };
+        serve(server.accept().unwrap(), &state);
+        assert!(matches!(reports.try_recv(), Ok(Report::Read(pid)) if own(pid)));
+        handover::report_build(server.name(), Some("[]"), &files).unwrap();
+        serve(server.accept().unwrap(), &state);
+        let Ok(Report::Built(built)) = reports.try_recv() else {
+            panic!("the report was not taken");
+        };
+        assert!(!built.ok && built.files == files);
+        assert!(own(built.pid));
+    }
 }

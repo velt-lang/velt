@@ -17,7 +17,7 @@ import * as th from "#sched-thread";
 import { processEnv } from "./process";
 import * as io from "./sched_io";
 import * as m from "./sched_mem";
-import * as md from "./sched_mode";
+import { SEVERAL } from "./sched_mode";
 import * as mod from "./sched_module";
 import * as t from "./sched_task";
 import { nameThread } from "./thread_name";
@@ -376,7 +376,7 @@ export function handlePauseSetup(): void {
  */
 @inline("always")
 export function handlePause(which: u64): void {
-  if (md.SEVERAL && HANDLE_PAUSE.load("relaxed") === which) {
+  if (SEVERAL && HANDLE_PAUSE.load("relaxed") === which) {
     handlePaused();
   }
 }
@@ -384,7 +384,7 @@ export function handlePause(which: u64): void {
 /** Is the handle pause on for window `which` (a window that waits for more than time first)? */
 @inline("always")
 export function handleHeld(which: u64): bool {
-  return md.SEVERAL && HANDLE_PAUSE.load("relaxed") === which;
+  return SEVERAL && HANDLE_PAUSE.load("relaxed") === which;
 }
 
 /**

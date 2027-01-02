@@ -1,36 +1,39 @@
-// velt/lang/hooks (internal): what other threads do at a worker of the executor in Velt
-// (sched_task.velt `E_MODE`): 0 where the program's thread is its only one. Where no thread can
-// start (`#sched-thread`, WebAssembly for one thread), it is 0 when compiling too, so the code for
-// several workers isn't built: each function that asks does it here.
+// velt/lang/hooks (internal): a worker's mode of the executor in Velt (sched_task.velt `E_MODE`), 0 as a
+// constant in a program that has the one worker: one
+// that never spawns, or any where no thread can start (`#sched-thread`, WebAssembly for one thread).
 
-import { inline } from "velt/lang/intrinsics";
-import * as th from "#sched-thread";
+import { inline, stdUsed } from "velt/lang/intrinsics";
+import { SUPPORTED } from "#sched-thread";
 import * as m from "./sched_mem";
-import { E_LAZY, E_MODE, E_SOLO } from "./sched_task";
+import { E_MODE, E_SOLO } from "./sched_task";
 
-/** Can there be several workers, each with a thread? */
-export const SEVERAL: bool = th.SUPPORTED;
+/** Can another worker run, or another thread use this one's sleeps? Not where no thread can start. */
+export const SEVERAL: bool = SUPPORTED;
 
-/** The mode of worker `e`, read by its own thread. */
+/**
+ * Worker `e`'s mode, read by its own thread (`E_MODE`). 0, the only thread at the executor, in a
+ * program that never spawns (`noteStdUse("spawns")`), whose other workers never start
+ * (sched_workers.velt `startAlone`).
+ */
 @inline("always")
-export function of(e: usize): u32 {
-  return SEVERAL ? m.ld32(e + E_MODE) : 0;
+export function modeOf(e: usize): u32 {
+  if (stdUsed("spawns")) {
+    return m.ld32(e + E_MODE);
+  }
+  return 0;
 }
 
-/** The mode of worker `e`, read by any thread. */
+/** `modeOf` of a worker whose thread may be another one. */
 @inline("always")
-export function ofAny(e: usize): u32 {
-  return SEVERAL ? m.load32Relaxed(e + E_MODE) : 0;
+export function modeSeen(e: usize): u32 {
+  if (stdUsed("spawns")) {
+    return m.load32Relaxed(e + E_MODE);
+  }
+  return 0;
 }
 
-/** Is worker 0 `e` lazy (sched_task.velt `E_LAZY`), read by its own thread? */
+/** Is worker `e` the only thread at the executor (`E_SOLO`)? */
 @inline("always")
-export function lazy(e: usize): bool {
-  return SEVERAL && m.ld(e + E_LAZY) !== 0;
-}
-
-/** Is worker `e` the only thread at the executor (sched_task.velt `E_SOLO`)? */
-@inline("always")
-export function solo(e: usize): bool {
+export function isSolo(e: usize): bool {
   return !SEVERAL || m.ld32(e + E_SOLO) !== 0;
 }

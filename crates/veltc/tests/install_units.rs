@@ -141,7 +141,7 @@ fn an_installed_toolchain_makes_the_unit_with_packages_once() {
     let refused = || {
         let all = std::fs::read_dir(&units).into_iter().flatten().flatten();
         all.filter_map(|e| std::fs::read_to_string(e.path()).ok())
-            .any(|t| t.starts_with("refused"))
+            .any(|t| t.starts_with("never"))
     };
     while !refused() {
         assert!(

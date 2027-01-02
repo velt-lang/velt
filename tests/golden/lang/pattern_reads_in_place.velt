@@ -1,0 +1,295 @@
+// An object pattern over an object that is stored in place (no field of a `Context` or an `Outer` is
+// assigned anywhere here, so neither is counted): the names refer to the parts where they are, and what
+// they hold stays when the caller's variable, a part below, or the name itself gets another value.
+class Box {
+  n: number = 1;
+  next: Box | null = null;
+}
+
+type Inner = { k: string; box: Box };
+type Props = { text: string; list: number[]; n: number; inner: Inner };
+type Context = { props: Props; box: Box; other: Box };
+type Outer = { ctx: Context; tag: string };
+
+function make(text: string): Context {
+  const box = new Box();
+  box.next = box;
+  const props: Props = {
+    text: text + ", long enough for a heap of its own",
+    list: [1, 2],
+    n: 3,
+    inner: { k: "k of " + text + ", long enough for the heap", box },
+  };
+  return { props, box, other: new Box() };
+}
+
+function mkInner(text: string): Inner {
+  return { k: text + ", an inner long enough for the heap", box: new Box() };
+}
+
+// Fills what was just released.
+function junk(): void {
+  const j: string[] = [];
+  for (let i = 0; i < 40; i++) {
+    j.push("junk " + i + ", long enough for the heap, over what was released");
+  }
+  if (j.length !== 40) {
+    console.log("never");
+  }
+}
+
+// What the caller passed gets another value while the names live.
+let held: Context = make("held");
+let outer: Outer = { ctx: make("outer"), tag: "t" };
+
+class Holder {
+  ctx: Context = make("holder");
+  list: Context[] = [make("l0"), make("l1")];
+}
+
+let holder = new Holder();
+let arr: Context[] = [make("a0"), make("a1")];
+let maybe: Context | null = make("maybe");
+let pair: [Context, number] = [make("pair"), 1];
+
+function reset(): void {
+  held = make("held");
+  outer = { ctx: make("outer"), tag: "t" };
+  holder = new Holder();
+  arr = [make("a0"), make("a1")];
+  maybe = make("maybe");
+  pair = [make("pair"), 1];
+}
+
+function replaceAll(): void {
+  held = make("held, replaced");
+  outer = { ctx: make("outer, replaced"), tag: "n" };
+  holder.ctx = make("holder, replaced");
+  holder.list = [];
+  holder = new Holder();
+  arr[0] = make("arr, replaced");
+  arr.length = 0;
+  arr = [];
+  maybe = null;
+  pair[0] = make("pair, replaced");
+  pair = [make("pair, replaced again"), 2];
+  junk();
+}
+
+function byParam({ props, box }: Context): string {
+  replaceAll();
+  return `${props.text} ${props.list.length} ${props.inner.k} ${box.n}`;
+}
+
+function byNested({ props: { text, inner: { k, box } }, other }: Context): string {
+  replaceAll();
+  return `${text} ${k} ${box.n} ${other.n}`;
+}
+
+function declared(c: Context): string {
+  const { props: { text, inner: { k, box } }, other } = c;
+  replaceAll();
+  return `${text} ${k} ${box.n} ${other.n}`;
+}
+
+function ofPart(c: Context): string {
+  const { text, inner } = c.props;
+  replaceAll();
+  return `${text} ${inner.k} ${inner.box.n}`;
+}
+
+function ofOuter(o: Outer): string {
+  const { ctx: { props: { inner } }, tag } = o;
+  const { props, other } = o.ctx;
+  replaceAll();
+  return `${inner.k} ${tag} ${props.text} ${other.n}`;
+}
+
+const arrow = ({ props }: Context) => {
+  replaceAll();
+  return props.text + props.inner.box.n;
+};
+
+function passedOn(c: Context): string {
+  return declared(c) + " / " + byNested(c);
+}
+
+function replaced(): void {
+  const fns: ((c: Context) => string)[] = [byParam, byNested, declared, ofPart, arrow, passedOn];
+  for (const f of fns) {
+    reset();
+    console.log(f(held));
+    reset();
+    console.log(f(outer.ctx));
+    reset();
+    console.log(f(holder.ctx));
+    reset();
+    console.log(f(holder.list[1]));
+    reset();
+    console.log(f(arr[1]));
+    reset();
+    console.log(f(maybe!));
+    reset();
+    console.log(f(pair[0]));
+  }
+  reset();
+  console.log(ofOuter(outer));
+}
+
+// A part below a name gets another value: by the function itself, through another name of the object,
+// by a call, by a function value, through an `any`.
+const written = ({ props: { text, n, list, inner }, props, box }: Context) => {
+  props.text = "changed, long enough for the heap";
+  props.n = 50;
+  props.list = [];
+  props.inner = mkInner("new");
+  junk();
+  return `${text} ${n} ${list.length} ${inner.k} ${props.text} ${props.inner.k} ${box.n}`;
+};
+
+function byAlias(c: Context): string {
+  const p = c.props;
+  const { props: { text, inner }, box } = c;
+  p.text = "changed by another name, long enough for the heap";
+  p.inner = mkInner("by another name");
+  junk();
+  return `${text} ${inner.k} ${c.props.text} ${box.n}`;
+}
+
+let keep: Props[] = [];
+
+function writeKept(): void {
+  keep[0].text = "changed through a module's variable, long enough";
+  keep[0].inner.k = "k through a module's variable, long enough";
+  keep[0].inner = mkInner("through a module's variable");
+  keep.length = 0;
+  junk();
+}
+
+function byCall(c: Context): string {
+  const { props: { text, inner: { k, box: b2 }, inner }, box } = c;
+  writeKept();
+  return `${text} ${k} ${b2.n} ${inner.k} ${c.props.text} ${box.n}`;
+}
+
+function byValue(c: Context, g: () => void): string {
+  const { props: { text, inner: { k, box: b2 } }, box } = c;
+  g();
+  return `${text} ${k} ${b2.n} ${c.props.text} ${box.n}`;
+}
+
+function writeAny(x: any): void {
+  x.text = "changed through an any, long enough for the heap";
+  x.inner = mkInner("through an any");
+  junk();
+}
+
+function byAny(c: Context): string {
+  const { props: { text, inner: { k } }, box } = c;
+  writeAny(c.props);
+  return `${text} ${k} ${c.props.text} ${box.n}`;
+}
+
+function throughName(c: Context): string {
+  const { props, props: { inner, text }, box } = c;
+  props.inner = mkInner("fresh");
+  props.text = "w";
+  box.n = 8;
+  inner.k = "written through the old inner";
+  junk();
+  return `${inner.k} ${props.inner.k} ${c.props.inner.k} ${c.props.text} ${text} ${c.box.n}`;
+}
+
+function below(): void {
+  console.log(written(make("written")));
+  console.log(byAlias(make("alias")));
+  const c = make("call");
+  keep.push(c.props);
+  console.log(byCall(c));
+  const d = make("value");
+  keep.push(d.props);
+  console.log(byValue(d, writeKept));
+  console.log(byAny(make("any")));
+  console.log(throughName(make("through")));
+}
+
+// The names themselves: given another value, kept, given away.
+function assigned(c: Context): string {
+  let { props, box, props: { text, n } } = c;
+  props = make("assigned").props;
+  box = new Box();
+  box.n = 77;
+  text += "!";
+  n += 1;
+  junk();
+  return `${props.text} ${c.props.text} ${box.n} ${c.box.n} ${text} ${n} ${c.props.n}`;
+}
+
+function partAssigned(o: Outer): string {
+  let { props, props: { text } } = o.ctx;
+  text += "!";
+  junk();
+  return `${text} ${o.ctx.props.text} ${props.n}`;
+}
+
+function givenAway(c: Context, sink: Props[], boxes: Box[]): string {
+  const { props, box, props: { inner } } = c;
+  sink.push(props);
+  boxes.push(box);
+  boxes.push(inner.box);
+  c.props.text = "seen by both";
+  junk();
+  return sink[0].text + boxes.length;
+}
+
+const keptBy = ({ props, props: { inner } }: Context) => () => props.text[0] + inner.k[5];
+
+function root(c: Context | null, t: [Context, Outer]): string {
+  if (c === null) {
+    return "none";
+  }
+  const { props: { text, inner }, box } = c;
+  const { ctx: { props }, tag } = t[1];
+  const [{ props: { n } }, { ctx: { other } }] = t;
+  c.props.text = "changed, long enough for the heap";
+  t[1].ctx.props.inner = mkInner("new");
+  junk();
+  return `${text} ${inner.k} ${box.n} ${props.inner.k} ${tag} ${n} ${other.n}`;
+}
+
+function caught(c: Context): string {
+  try {
+    const { props: { text } } = c;
+    throw new Error(text);
+  } catch (e) {
+    const { props: { inner }, box } = c;
+    junk();
+    return `${(e as Error).message} ${inner.k} ${box.n}`;
+  }
+}
+
+function names(): void {
+  console.log(assigned(make("names")));
+  console.log(partAssigned({ ctx: make("part"), tag: "t" }));
+  const sink: Props[] = [];
+  const boxes: Box[] = [];
+  let r = "";
+  {
+    const c = make("away");
+    r = givenAway(c, sink, boxes);
+  }
+  junk();
+  console.log(r, sink[0].text, boxes[0].n, boxes[1].n, sink[0].inner.k);
+  const fs = [keptBy(make("x")), keptBy(make("y"))];
+  junk();
+  console.log(fs.map((g) => g()).join(","));
+  console.log(
+    root(make("root"), [make("first"), { ctx: make("second"), tag: "t" }]),
+    root(null, [make("a"), { ctx: make("b"), tag: "u" }]),
+  );
+  console.log(caught(make("caught")));
+}
+
+replaced();
+below();
+names();
