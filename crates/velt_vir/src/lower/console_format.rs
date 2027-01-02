@@ -61,6 +61,7 @@ impl FnLower<'_, '_> {
         stream: &Operand,
         fmt: &str,
         mut vals: Vec<(Operand, TyId)>,
+        apart: bool,
     ) -> Result<(), Vec<(Operand, TyId)>> {
         if vals.len() < 2 || split(fmt, vals.len() - 1).is_none() {
             return Err(vals);
@@ -69,7 +70,8 @@ impl FnLower<'_, '_> {
         let Some(items) = Self::format_items(fmt, rest) else {
             super::ice("console format: an argument taken twice");
         };
-        if self.format_direct(&items) {
+        // `apart`: another thread's line could come between two pieces (console.rs).
+        if self.format_direct(&items) && (!apart || items.len() == 1) {
             self.write_items(stream, items);
         } else {
             self.build_items(stream, items);

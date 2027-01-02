@@ -1,0 +1,8 @@
+import type { Package } from "velt/package";
+
+export const pkg: Package = {
+  name: "android-library",
+  version: "0.1.0",
+  description: "The smallest library an Android app can load, and what its host asks of it",
+  native: { c: {} },
+};

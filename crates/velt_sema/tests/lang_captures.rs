@@ -190,3 +190,71 @@ fn a_late_const_typed_by_a_cast_reports_no_annotation_error() {
     assert!(r.contains("cannot find type `Missing`"), "{r}");
     assert!(!r.contains("type annotation needed"), "{r}");
 }
+
+/// What a function captures that reads itself as a value has a cell where the function may put itself there, so
+/// that the ring is collected (`ownership::own_rings`), and none where it can't, which would cost at each call.
+#[test]
+fn a_function_that_keeps_itself_has_its_lists_in_cells() {
+    let cell = |body: &str| {
+        let src = format!(
+            "type Op = (x: number) => number;
+             const given = (g: Op): void => {{}};
+             function declared(g: Op, n: number): number {{ return n; }}
+             let last: Op | null = null;
+             const keeps: Op[] = [];
+             function main() {{
+               const ops: Op[] = [(x) => x + 1];
+               const me: Op = (x) => {{ {body} return x; }};
+               console.log(me(1));
+             }}
+             main();"
+        );
+        boxed(&ok_src(&src), "main", "ops")
+    };
+    for body in [
+        "ops.push(me);",
+        "ops[0] = me;",
+        "const other = ops; other.push(me);",
+        "[1].forEach(() => { ops.push(me); });",
+        "ops[0](1); const o = { ops, me }; x += o.ops.length;",
+        "[1].forEach(() => { const o = { me }; x += o.me(1); ops.push(o.me); });",
+        "keeps.push(me); ops.push(keeps[0]);",
+        "ops.push((y) => me(y));",
+        "const other: Op = (y) => me(y); ops[0] = other;",
+        "const other = me; ops[0] = other;",
+    ] {
+        assert!(cell(body), "{body}");
+    }
+    for body in [
+        "if (x < 0) { given(me); } return ops[0](x);",
+        "for (const op of ops) { x += op(x); } if (last === me) { return 0; }",
+        "const op = ops[ops.length - 1]; x += op(x) + declared(me, 2);",
+        "ops.push((y) => y); me(x - 1);",
+        "x += [1, 2].map((y) => me(y - 2)).length + ops[0](x);",
+        "const other = me; x += other(x) + ops[0](x);",
+        "const f = () => ops[0](x); declared(me, 10); x += f();",
+    ] {
+        assert!(!cell(body), "{body}");
+    }
+    // What they are given is no number, but holds no function either.
+    let walk = |node: &str| {
+        let src = format!(
+            "class Tree {{ {node} kids: Tree[] = []; n = 1; }}
+             function main() {{
+               let sum = 0;
+               const seers: ((t: Tree) => void)[] = [(t) => {{ sum += t.n; }}];
+               const walk = (t: Tree): void => {{
+                 for (const see of seers) {{ see(t); }}
+                 t.kids.forEach(walk);
+               }};
+               walk(new Tree());
+               console.log(sum);
+             }}
+             main();"
+        );
+        boxed(&ok_src(&src), "main", "seers")
+    };
+    assert!(!walk(""));
+    // Nor is one that they hold in the way: `forEach` is only lent the function.
+    assert!(!walk("then: ((t: Tree) => void) | null = null;"));
+}

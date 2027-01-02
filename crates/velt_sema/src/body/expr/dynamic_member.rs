@@ -366,21 +366,8 @@ impl FnCx<'_, '_> {
             return Ok(self.error_expr(span));
         };
         // `xs.join(sep)`: an array held is joined as `Array.prototype.join` does (issue #1462).
-        if prop.name == "join" && args.len() <= 1 && !self.cx.scopes[self.module].is_std {
-            self.note_dyn_members();
-            let recv = self.share_if_place(recv);
-            return Ok(self.with_temp("<list>", recv, span, span, |lw, v| {
-                let site = super::any_text::text_site_arg(span);
-                let call = match args.first() {
-                    Some(sep) => {
-                        let sep = ty::Any::of(sep.clone());
-                        hooks::any_join_method(ty::Any::of(v.clone()), sep, site)
-                    }
-                    // None written is not `undefined`: another value's own `join` gets none (#3812).
-                    None => hooks::any_join_none(ty::Any::of(v.clone()), site),
-                };
-                lw.text_helper_call(call, span)
-            }));
+        if self.is_any_join(prop, args) {
+            return Ok(self.join_of_any(recv, any, prop, args, span));
         }
         let user = !self.cx.scopes[self.module].is_std;
         if user {

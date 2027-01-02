@@ -347,10 +347,19 @@ pub(super) fn given(cx: &Ctx, callee: &Callee, args: &[Expr], i: usize) -> Given
             I::IncludesEq if i > 0 => Given::Kept,
             _ => Given::Read(None),
         },
-        Callee::Virtual { .. }
-        | Callee::Dyn { .. }
-        | Callee::ParamMethod { .. }
-        | Callee::Indirect(_) => Given::Unknown,
+        // Through an interface that one method implements (an object literal's own method is called
+        // so): that method's parameter.
+        Callee::Dyn { .. } | Callee::ParamMethod { .. } => {
+            match crate::ownership::patch::sole_method(cx, callee, args) {
+                Some(m) => given(cx, &Callee::Def(m, vec![]), args, i),
+                None => Given::Unknown,
+            }
+        }
+        Callee::Indirect(_) => match super::own_method::given(cx, callee, args, i) {
+            Some(into) => Given::Into(into),
+            None => Given::Unknown,
+        },
+        Callee::Virtual { .. } => Given::Unknown,
     }
 }
 

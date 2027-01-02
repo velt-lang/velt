@@ -1,0 +1,27 @@
+TypeError: Reduce of empty array with no initial value
+TypeError: Reduce of empty array with no initial value
+TypeError: number 5 is not a function
+TypeError: undefined is not a function
+TypeError: string "x" is not a function
+TypeError: The comparison function must be either a function or undefined: 5
+TypeError: object null is not a function
+TypeError: undefined is not a function
+TypeError: Class constructor Plain cannot be invoked without 'new'
+TypeError: Class constructor Plain cannot be invoked without 'new'
+RangeError: Invalid count value: -1
+RangeError: Invalid count value: Infinity
+RangeError: Invalid string length
+RangeError: Invalid string length RangeError: Invalid string length
+string string
+RangeError: toFixed() digits argument must be between 0 and 100
+RangeError: toString() radix argument must be between 2 and 36
+RangeError: toPrecision() argument must be between 1 and 100
+TypeError: First argument to String.prototype.includes must not be a regular expression
+TypeError: String.prototype.matchAll called with a non-global RegExp argument
+TypeError: String.prototype.replaceAll called with a non-global RegExp argument
+RangeError: Incorrect locale information provided
+RangeError: Invalid time value
+RangeError: Invalid array length
+TypeError: Cannot read properties of undefined (reading 'constructor') TypeError: Cannot convert undefined or null to object
+TypeError
+4 TypeError TypeError
