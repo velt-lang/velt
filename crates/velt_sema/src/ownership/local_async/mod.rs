@@ -81,6 +81,8 @@ pub(crate) use graph::{libraries_left, Libraries};
 mod held_types;
 mod hits;
 mod holds;
+mod in_lock;
+pub(crate) use in_lock::LockChanges;
 mod installed_may;
 mod instances;
 mod keyed;
