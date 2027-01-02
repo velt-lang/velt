@@ -1,7 +1,8 @@
 // velt/net (internal): `TrustAnchor`, what path validation trusts of a root certificate, as
-// rustls's webpki keeps it: the subject's name, the public key and the name constraints.
-// Nothing else of a root counts: not its validity, its extended key usage, its basic
-// constraints or an extension nobody knows, and a v1 root is taken too.
+// rustls's webpki keeps it: the subject's name, the public key and the name constraints, and
+// beside them its keyUsage, which OpenSSL looks at. Nothing else of a root counts: not its
+// validity, its extended key usage, its basic constraints or an extension nobody knows, and a v1
+// root is taken too.
 
 import { keyAlgorithm } from "velt/net/tls/x509/algorithms";
 import { Certificate } from "velt/net/tls/x509/certificate";
@@ -16,16 +17,19 @@ export class TrustAnchor {
   spki: u8[];
   /** The nameConstraints extension's contents, or empty for none. */
   nameConstraints: u8[];
+  /** keyUsage's bits as `Certificate.keyUsage` has them, or -1 without the extension. */
+  keyUsage: i64;
   // The key's algorithm (`KEY_*`) and bytes, read from `spki` when first asked for.
   private algorithm: i32;
   private keyBytes: u8[];
   private parsed: bool;
 
-  /** An anchor from the three DER values (`nameConstraints` empty for none). */
-  constructor(subject: u8[], spki: u8[], nameConstraints: u8[]) {
+  /** An anchor from the three DER values (`nameConstraints` empty for none) and its keyUsage. */
+  constructor(subject: u8[], spki: u8[], nameConstraints: u8[], keyUsage: i64 = -1) {
     this.subject = subject;
     this.spki = spki;
     this.nameConstraints = nameConstraints;
+    this.keyUsage = keyUsage;
     this.algorithm = 0;
     this.keyBytes = [];
     this.parsed = false;
@@ -45,6 +49,7 @@ export class TrustAnchor {
         der.slice(c.subject.start as i64, c.subject.end as i64),
         der.slice(c.spki.start as i64, c.spki.end as i64),
         constraints.tag == 0 ? [] : der.slice(constraints.start as i64, constraints.end as i64),
+        c.keyUsage,
       );
     } catch (e) {
       if (e instanceof CertificateRefused && e.reason == REFUSED_VERSION) {

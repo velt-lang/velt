@@ -6,14 +6,18 @@
 // as the issuer; an issuer is one whose subject is the issuer field, byte for byte. A
 // certificate already on the path (same subject and key) is not taken again.
 //
-// Before a certificate's issuer is looked for: it is within its validity; the server's is not
-// a CA, an issuer is one, and a CA's pathLenConstraint covers the CAs under it; and an
-// extKeyUsage, when there, has serverAuth (on every certificate of the path). keyUsage is not
-// checked, as webpki does not.
+// Before a certificate's issuer is looked for: it is within its validity; an issuer is a CA, whose
+// pathLenConstraint covers the CAs under it; and an extKeyUsage, when there, has serverAuth (on
+// every certificate of the path).
+//
+// Two rules are OpenSSL's, and so Node's, in place of webpki's. A server's certificate may be a CA,
+// as the self-signed one of `openssl req -x509` is. And keyUsage counts where it is there: a
+// server's has one of what a server uses its key for, and an issuer's keyCertSign, an anchor's
+// too, but where the server's certificate is the anchor itself.
 //
 // When a path reaches an anchor, its signatures are checked from the anchor down, then the
 // name constraints of the anchor and of each CA over the certificates under it. An anchor is a
-// name and a key: its own validity and extensions do not count.
+// name and a key: its own validity and other extensions do not count.
 //
 // At most six intermediate certificates; 100 signature checks, 200,000 steps and 250,000
 // name-constraint comparisons for one validation, after which the search ends. When no path
@@ -31,7 +35,6 @@ import { Tlv } from "velt/net/tls/x509/tlv";
 import { TrustAnchor } from "velt/net/tls/x509/trust_anchor";
 import {
   BAD_ENCODING,
-  CA_USED_AS_END_ENTITY,
   CERT_EXPIRED,
   CERT_NOT_VALID_YET,
   EKU_NOT_FOUND,
@@ -44,6 +47,8 @@ import {
   MALFORMED_NAME_CONSTRAINT,
   mostSpecific,
   NAME_CONSTRAINT_VIOLATED,
+  NO_CERT_SIGN,
+  NO_SERVER_KEY_USAGE,
   PATH_LEN_VIOLATED,
   PATH_TOO_DEEP,
   refusedError,
@@ -56,6 +61,10 @@ import {
 
 const MAX_INTERMEDIATES: usize = 6;
 
+// keyUsage's digitalSignature, keyEncipherment and keyAgreement: a server uses its key for one.
+const KU_SERVER: i64 = 1 | 4 | 16;
+const KU_CERT_SIGN: i64 = 32;
+
 // Whether `a[as..ae]` and `b[bs..be]` are the same bytes.
 function sameBytes(a: u8[], as_: usize, ae: usize, b: u8[], bs: usize, be: usize): bool {
   if (ae - as_ != be - bs) {
@@ -67,6 +76,16 @@ function sameBytes(a: u8[], as_: usize, ae: usize, b: u8[], bs: usize, be: usize
     }
   }
   return true;
+}
+
+// Whether `cert` is what `anchor` was made of: its name and its key.
+function isAnchor(cert: Certificate, anchor: TrustAnchor): bool {
+  const s = anchor.subject;
+  const k = anchor.spki;
+  return (
+    sameBytes(cert.der, cert.subject.start, cert.subject.end, s, 0, s.length) &&
+    sameBytes(cert.der, cert.spki.start, cert.spki.end, k, 0, k.length)
+  );
 }
 
 /** One validation: the anchors, the certificates the server sent, the time and the budgets. */
@@ -134,6 +153,11 @@ export class PathBuilder {
       }
     }
     for (const anchor of named) {
+      const usage = anchor.keyUsage;
+      if (usage >= 0 && (usage & KU_CERT_SIGN) == 0 && !isAnchor(cert, anchor)) {
+        error = mostSpecific(error, NO_CERT_SIGN);
+        continue;
+      }
       let result = this.checkSignatures(anchor);
       if (result == VALID) {
         result = this.checkConstraints(anchor);
@@ -211,12 +235,15 @@ export class PathBuilder {
       return CERT_EXPIRED;
     }
     if (endEntity) {
-      if (cert.isCa) {
-        return CA_USED_AS_END_ENTITY;
+      if (cert.keyUsage >= 0 && (cert.keyUsage & KU_SERVER) == 0) {
+        return NO_SERVER_KEY_USAGE;
       }
     } else {
       if (!cert.isCa) {
         return END_ENTITY_USED_AS_CA;
+      }
+      if (cert.keyUsage >= 0 && (cert.keyUsage & KU_CERT_SIGN) == 0) {
+        return NO_CERT_SIGN;
       }
       if (cert.pathLen >= 0 && (subCas as i64) > cert.pathLen) {
         return PATH_LEN_VIOLATED;
