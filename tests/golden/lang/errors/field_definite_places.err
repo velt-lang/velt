@@ -1,0 +1,5 @@
+field_definite_places.velt:3:11: error: a static field cannot have a `!` (TypeScript's TS1255)
+
+field_definite_places.velt:4:4: error: a field with a value cannot have a `!` (TypeScript's TS1263)
+
+field_definite_places.velt:7:4: error: expected `:` or `(`, found `!`

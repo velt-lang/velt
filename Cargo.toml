@@ -12,6 +12,7 @@ license = "MIT OR Apache-2.0"
 sha2 = "0.11.1"
 velt_common = { path = "crates/velt_common" }
 velt_syntax = { path = "crates/velt_syntax" }
+velt_js = { path = "crates/velt_js" }
 velt_sema = { path = "crates/velt_sema" }
 velt_loader = { path = "crates/velt_loader" }
 velt_vir = { path = "crates/velt_vir" }

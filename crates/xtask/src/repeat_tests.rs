@@ -53,20 +53,20 @@ fn a_changed_helper_selects_the_tests_beside_it() {
         "tests/std/net/a.test.velt",
         "tests/std/net/b.test.velt",
         "tests/std/fs/c.test.velt",
-        "packages/web/tests/support.velt",
-        "packages/web/tests/x.test.velt",
+        "packages/http-router/tests/support.velt",
+        "packages/http-router/tests/x.test.velt",
     ];
     let s = sel(
         &[
             "tests/std/net/_server.velt",
-            "packages/web/tests/support.velt",
+            "packages/http-router/tests/support.velt",
         ],
         &files,
     );
     assert_eq!(
         s.velt_tests.iter().map(String::as_str).collect::<Vec<_>>(),
         [
-            "packages/web/tests/x.test.velt",
+            "packages/http-router/tests/x.test.velt",
             "tests/std/net/a.test.velt",
             "tests/std/net/b.test.velt",
         ]

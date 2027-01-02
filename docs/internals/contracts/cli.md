@@ -5,12 +5,13 @@ commands are the Rust program `veltc` beside it, which `velt` becomes; how the t
 [install-record.md](install-record.md).
 
 ```
+velt build --js <file> [-o <dir>] [--release] [--locked] [--json]
 velt build [<file.velt>] [-o <out>] [--release] [-g] [--backend cranelift|llvm] [--target <triple> | --host <package>] [--threads] [--static] [--cpu <name>] [--emit vir|llvm|obj|exe] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [--json] [-v] [--timings]
 velt run   [<file.velt>] [--release] [-g] [--target <triple>] [--threads] [--static] [--cpu <name>] [--backend cranelift|llvm] [--report numbers] [--locked] [--local <file>|none] [--no-generators] [-v] [--timings] [-- <program args>...]
 velt check [<file.velt>] [--target <triple>] [--perf [--deps]] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [--no-generators] [-v]
 velt check --ts-compat [<file|dir>...] [--fix[=safe|review]] [--json] [--locked] [--local <file>|none] [-v]
 velt check --std [--json] [-v]
-velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--control] [--locked] [--local <file>|none] [-v] [--timings] [-- <program args>...]
+velt dev   [<file.velt>] [--exe [--release] [-g] [--cpu <name>] [--backend <name>]] [--js <file>] [--control] [--locked] [--local <file>|none] [-v] [--timings] [-- <program args>...]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--local <file>|none] [--jobs <n> | -j <n>] [--no-cache] [--no-fallback] [--watch] [-v]
 velt test  [<file|dir>] [--filter <text> [--exact] [--pass-with-no-tests]] [--release] [--cpu <name>] [--locked] [--local <file>|none] --no-run [--json]
 velt new   <name> [--template app|cli|api|websocket|lib] [--lib]
@@ -48,6 +49,8 @@ velt registry serve [--dir <d>] [--port <n>] [--host <addr>]   # package registr
 velt registry user add|remove|token <name> [--dir <d>] [--open]
 velt registry owner add|remove <pkg> <user> [--dir <d>]
 velt doctor                            # checks toolchain setup + smoke test
+velt tool  [<package> [<name> [<args>...]]]    # the tools the project's packages bring: lists them, or runs one
+velt <name> [<args>...]                # the tool <name> of one of the project's packages, where it is no command above
 velt toolchain list [--available] | install <v> [--default] | remove <t> [--force] | self-update | prune [--dry-run] | default [<t>] | which | link <name> <prefix> | unlink <name> | --version   # the launcher's
 velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 ```
@@ -70,6 +73,27 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   it.
 - `build --report numbers` (also `run`): lists the `number` variables in loops that stay doubles.
   A build with `--report` writes no build stamp.
+- **Tools of packages** (`packages/velt-cli/src/package_tools`; manifest.md `tools`): a word that is no
+  command of Velt's is the name of a tool of a package in the `dependencies` or `devDependencies` of the
+  package around the current directory. Velt's own words come first, always: a tool called like one is
+  only reached as `velt tool <package> <name>`, and so is a name that two packages have, which the short
+  form refuses. A package that is there only through another offers none; the error names it.
+  **A tool runs only when somebody types its name.** No other command, no editor and no install builds or
+  runs one; `velt --help`, `velt tool` and a mistyped word read names from the packages' manifests. None
+  of this installs or fetches: where the packages aren't installed as `package.velt` and the lockfile
+  have them (the install record isn't current), that is the answer, with `velt install`. The help outside
+  a project, or in one with a mistake, leaves the tools out.
+  A tool is built by `veltc tool` as a program of the project: its versions, its `allowNative`; its own
+  imports are its package's. What is built is in `$VELT_HOME/tools/<hash of the project's path>/<package>/`,
+  where no checkout or archive of a project can put one, and is built again when `velt build` would;
+  `velt clean` removes it.
+  `velt` then becomes the tool (`becomeProgram`): all after its name goes to it byte for byte, `--help`
+  and `--` too, with the streams and the environment as they are; its exit code is `velt`'s. It starts
+  in the project's root. `$VELT_TOOL_CWD` is the directory it was typed in, and `$VELT_TOOL_INFO` the
+  path of a JSON file, `{ "format": 1, "velt", "version", "project", "packages": [{ "name", "version",
+  "dir", "direct", "dev", "through" }] }`: the `velt` that runs, the project's root, and its packages;
+  `through` has the names of the packages that depend on one. Exit codes of `velt` itself: 2 for a name
+  it can't tell, 1 for a tool that doesn't build or packages that aren't installed.
 - **Member selection**: `check`, `test`, `build`, `fmt` and `doc` take
   `--workspace`, `-p <glob>` / `--package <glob>` (repeatable; `-p=`/`--package=` too),
   `--affected [<base>]` (`--affected=<base>`) and `--fail-fast`; `run` and `dev` take `-p
@@ -253,6 +277,30 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
   another OS without `--target` ("add `--target <arch>-unknown-linux-musl`"; `velt run` names
   `velt build --static --target …`), a target that isn't
   Linux, with `--host`. `velt dev` doesn't take it.
+- **`--js`** (`velt build --js <file> [-o <dir>] [--release]`): the file, a page's first, and what it imports,
+  written as JavaScript modules (`velt_js`; `commands::js`) into `<dir>`, else
+  `target/velt/js/<stem>`: `<stem>-<hash>.js` with `.js.map` for each, where the hash covers the
+  module and all it reaches, and `js.json`: `entry`, `files` (source, from the package's root, or
+  `<package>/<module>`, to the module's name), `maps` (the source
+  maps, which hold the sources: a server sends them only when it is told to) and `external` (packages left for whoever joins the
+  modules). Modules a build before listed there are removed; other files stay. `--json` prints the
+  list. The build has the condition `browser` (manifest.md) and no target's. What stays are the
+  imports that are used as values, `import("./page")` among them. Three errors, the first two with
+  the imports that lead there: a value of std; a file that a `#name` gives to another build,
+  imported by its path or given as the first file; and whatever `velt check --ts-compat` finds in the
+  files that must mean the same in both: those that the page shares with the program, and every
+  `.velt` file. Not checked are the first file, what a `#name` gives to `browser`, and the `.ts` and `.tsx`
+  files that only those import or that are another package's. A file that only the server imports, but
+  that takes nothing of std and that no `#name` gives to a build, is like any other: a page that names it gets
+  it. The TSX runtime (`jsx.importSource`)
+  needs a form for a page; one that exports `template`, `block`, `child`, `spread`, `model`, `style` and
+  `attributes` gets shapes (`velt_js::Tsx`), any other
+  calls; one that gives `template` or `block` and not all seven is an error that names the ones it lacks.
+  With `--release` the modules are written as a page ships them (`velt_js::How::small`): without comments,
+  and with white space only between two tokens that need it and where the end of a line may end a
+  statement; a text, a template's text, a regular expression and JSX text keep every character, and
+  the maps lead from each token to its place. Without it what stays keeps its line and column. Refused with it: `--target`, `--host`, `--static`, `--cpu`, `--threads`, `--backend`,
+  `--emit`, `-g` and `--report`; and no file.
 - `playground`: serves a page where programs are edited, compiled
   on the server to `wasm32-unknown-unknown` (`POST /api/compile[?release=1]`, body = source →
   `200 application/wasm` or `422` diagnostics text with paths as `main.velt`; another method on
@@ -898,6 +946,9 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
     accepted only with `--exe`.
   - Listening sockets survive restarts: the supervisor owns them and hands them to each version
     (`VELT_DEV_SOCKET`), so no connection is refused during a reload and port 0 keeps its port.
+  - `--js <file>`: a page's first file. What `velt build --js` would write of it is kept in a folder
+    that programs find in `VELT_DEV_SCRIPT` and read with `velt/dev`'s `script` and `scriptChange`
+    (hot-reload.md "A page's script"). Not with `--control`.
   - `--control`: for a program that starts it, an editor say: "velt dev --control" below.
 - `test --watch`: runs the tests, then again after every change to a file the test builds read,
   a test file or the manifest/lockfile (each run discovers test files anew). Runs until
@@ -1156,7 +1207,8 @@ velt --version | -V | version          # velt <ver> (<git hash> <host triple>)
 
   Set by `velt` for its compiler: `VELT_CLI` (its own path).
   Set by `velt dev` for the program (not for users): `VELT_DEV_SOCKET` (a Unix socket path, or a
-  named pipe `\\.\pipe\velt-dev-<pid>-<n>` on Windows). Set by the launcher for the toolchain:
+  named pipe `\\.\pipe\velt-dev-<pid>-<n>` on Windows), and with `--js` `VELT_DEV_SCRIPT` (the folder
+  of the page's script). Set by the launcher for the toolchain:
   `VELT_LAUNCHER`, `VELT_TOOLCHAIN_SELECTED`, `VELT_LAUNCHER_HOPS`; like the launcher's own, they
   are no part of what a kept answer, a build stamp or a test stamp goes by (veltc
   `stamp::CHOOSES_VELT`). Set by the test runner for a harness: `VELT_TEST_PLAN`,

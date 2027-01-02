@@ -128,6 +128,7 @@ pub fn host_command(args: &DevArgs) -> ExitCode {
     let c_sources = super::native::Early::of(opts.packages.as_ref());
     // The functions the last start called: their code is made before the program starts, the others' behind it.
     let called = place.as_ref().map(Place::called).unwrap_or_default();
+    super::restart_behind::wait_for_test();
     // The version the last process built, if there is one and this process can run it.
     let mut behind = None;
     let handed = (socket.as_ref())

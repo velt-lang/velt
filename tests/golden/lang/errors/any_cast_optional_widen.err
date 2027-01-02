@@ -1,0 +1,1 @@
+any_cast_optional_widen.velt:14:7: error: a `() => void` converts to `(string | undefined) => void` by passing it only the first arguments, and this program makes a `() => void` from a function taking parameters `() => void` doesn't list
