@@ -122,7 +122,7 @@ pub(crate) fn compile(
     unwind.register(&module)?;
     #[cfg(unix)]
     {
-        bytes += crate::unwind::jit_systemv::register(&module, &built.unwind)?;
+        bytes += crate::unwind::jit_systemv::register(&module, &built.unwind, built.eh.as_ref())?;
     }
     timings.push(("unwind", start.elapsed()));
     #[cfg(unix)]

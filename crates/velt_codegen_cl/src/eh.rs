@@ -1,16 +1,17 @@
 //! `velt_eh_try`, the LSDAs of functions with landing pads and their personality (`velt_vir::eh`,
-//! docs/internals/design/unwinding.md), defined in each object that needs them, local to it.
+//! docs/internals/design/unwinding.md), defined in each object or JIT module that needs them, local to it.
 //!
-//! In an object for a target with the Itanium unwinder, `velt_eh_try` calls `code(env)` with a
+//! For a target with the Itanium unwinder, `velt_eh_try` calls `code(env)` with a
 //! `try_call_indirect` whose catch-all handler returns the exception object (the first payload
 //! register), and a call with a cleanup pad is a `try_call` too (function/terminator.rs).
 //! Cranelift records each handler's offset; this module writes a function's GCC LSDA from them
 //! (one call-site entry per call with a handler, in `udata4`) and defines the personality
 //! routine, which reads it: it claims only Velt's class, at a catch (`velt_eh_try`), and lands at
 //! cleanups in the cleanup phase. The `.eh_frame` writer gives those functions' FDEs a CIE naming
-//! the personality and an LSDA pointer (unwind/eh_frame.rs). In an object for Windows x64
+//! the personality and an LSDA pointer (unwind/eh_frame.rs; for JIT code unwind/jit_systemv.rs, which
+//! registers them). In an object for Windows x64
 //! `velt_eh_try` is fixed machine code under `__C_specific_handler` (crate::eh_seh). Elsewhere
-//! (the JIT, WebAssembly, Windows on arm64) `velt_eh_try` is a plain call that returns null and
+//! (the JIT on Windows, WebAssembly, Windows on arm64) `velt_eh_try` is a plain call that returns null and
 //! nothing has a landing pad.
 
 use cranelift_codegen::ir::condcodes::IntCC;
@@ -34,7 +35,7 @@ const CONTINUE_UNWIND: i64 = 8;
 const SEARCH_PHASE: i64 = 1;
 const HANDLER_FRAME: i64 = 4;
 
-/// What an object holds for landing pads, for its `.eh_frame`.
+/// What an object or a JIT module holds for landing pads, for its `.eh_frame`.
 #[derive(Clone, Debug)]
 pub(crate) struct EhSymbols {
     /// The personality routine.
@@ -198,11 +199,10 @@ pub(crate) fn define<M: Module>(
     add_lsda(module, call_conv, eh_symbols, try_fn, &sites, unwind)
 }
 
-/// Whether `module`'s `velt_eh_try` catches (see [`define`]): an Itanium target and an object
-/// module (only object modules set a TLS model: the JIT registers no LSDA, crate::tls::native).
+/// Whether `module`'s `velt_eh_try` catches (see [`define`]): in an object and in the JIT alike, for a
+/// target with the Itanium unwinder.
 pub(crate) fn catches(isa: &dyn TargetIsa) -> bool {
-    let triple = isa.triple().to_string();
-    Catching::of_triple(&triple) == Catching::Itanium && crate::tls::native(isa)
+    Catching::of_triple(&isa.triple().to_string()) == Catching::Itanium
 }
 
 /// `velt_eh_catches` (declared as `id`): returns 1 where this module's `velt_eh_try` catches (with
