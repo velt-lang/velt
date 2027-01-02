@@ -275,7 +275,11 @@ impl FnLower<'_, '_> {
             );
             self.rvalue_temp(Ty::Bool, Rvalue::Binary(BinOp::Eq, x, y))
         } else {
-            let f = self.cx.func(Work::Glue(Glue::Same, ty));
+            // A tuple is an array in JavaScript, and so itself with a `NaN` in it too. Each holder may
+            // have a box of its own, so it is found by its parts, `NaN`s being equal.
+            let tuple = matches!(self.cx.kind(ty), TyKind::Tuple(_)) && self.cx.may_hold_nan(ty);
+            let glue = if tuple { Glue::KeySame } else { Glue::Same };
+            let f = self.cx.func(Work::Glue(glue, ty));
             let out = Place::local(self.temp(Ty::Bool));
             let args = vec![
                 Operand::Copy(Place::local(a)),
